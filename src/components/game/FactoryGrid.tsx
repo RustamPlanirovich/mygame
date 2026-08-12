@@ -48,6 +48,12 @@ import {
 } from '../../core/systems/baseDefenseStatus';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
 import { getIconTexture, preloadIconTextures } from '../ui/icons/pixiIcon';
+import {
+  buildTerrainLayer,
+  getTerrainTile,
+  loadTerrainTile,
+  terrainLayerKey,
+} from './terrainTexture';
 
 // Grid display mode - динамический, берётся из текущей карты.
 // ВАЖНО: схема карт (core/gameTypes.maps.ts -> GridType) допускает ТОЛЬКО 'square' | 'hex',
@@ -273,6 +279,13 @@ export function FactoryGrid() {
   const appRef = useRef<PIXI.Application | null>(null);
   const worldRef = useRef<PIXI.Container | null>(null);
   const graphicsRef = useRef<PIXI.Graphics | null>(null);
+  /*
+   * Слой грунта: фон поля + статические спрайты подложки, лежит под общим Graphics сетки.
+   * Собирается не покадрово, а по ключу (см. terrainKeyRef) — иначе 40 000 спрайтов большой
+   * карты пересоздавались бы 20 раз в секунду.
+   */
+  const terrainLayerRef = useRef<PIXI.Container | null>(null);
+  const terrainKeyRef = useRef<string>('');
   const textLayerRef = useRef<PIXI.Container | null>(null);
   /*
    * Слой бейджей поверх слоя иконок: уровень здания рисуется в правом нижнем углу клетки, а
@@ -308,6 +321,8 @@ export function FactoryGrid() {
       // Трещины на здании с выработанной жилой (bigplan 38).
       RUIN_ICON,
     ]);
+    // Подложка клеток — тем же приёмом: без предзагрузки карта первую секунду голая.
+    void loadTerrainTile();
   }, []);
 
   const camRef = useRef({
@@ -540,6 +555,18 @@ export function FactoryGrid() {
         stars.circle(x, y, size).fill({ color, alpha: brightness });
       }
       world.addChild(stars);
+
+      /*
+       * Грунт — между звёздами и сеткой. Render group: содержимое статично, и pixi кеширует
+       * его инструкции отрисовки вместо того, чтобы каждый кадр обходить десятки тысяч детей.
+       */
+      const terrainLayer = new PIXI.Container();
+      terrainLayer.isRenderGroup = true;
+      terrainLayerRef.current = terrainLayer;
+      // Слой новый и пустой: ключ сбрасываем, иначе после пересоздания app (StrictMode,
+      // смена слота) он совпал бы со старым и подложка никогда бы не построилась.
+      terrainKeyRef.current = '';
+      world.addChild(terrainLayer);
 
       const g = new PIXI.Graphics();
       graphicsRef.current = g;
@@ -1107,8 +1134,26 @@ export function FactoryGrid() {
 
     const isHex = currentGridMode === 'hex';
 
-    // Grid background - темнее, как в Industry Idle
-    g.rect(0, 0, worldSize.w, worldSize.h).fill({ color: THEME_COLORS.cyberDark, alpha: 1.0 });
+    /*
+     * Фон поля и грунт под клетками переехали в отдельный статический слой (terrainTexture.ts).
+     * Здесь только проверка ключа: пересобираем слой, если сменилась карта, геометрия или
+     * доехала текстура подложки. Сам `g` фон больше не рисует — он бы закрыл грунт.
+     */
+    const terrainLayer = terrainLayerRef.current;
+    if (terrainLayer) {
+      const terrainOpts = {
+        geometry: currentGridMode,
+        width: grid.width,
+        height: grid.height,
+        worldW: worldSize.w,
+        worldH: worldSize.h,
+      };
+      const key = terrainLayerKey(terrainOpts);
+      if (key !== terrainKeyRef.current) {
+        buildTerrainLayer(terrainLayer, terrainOpts);
+        terrainKeyRef.current = key;
+      }
+    }
 
     /*
      * Контур клетки текущей геометрии вокруг её центра. Единственное место, где форма клетки
@@ -1259,6 +1304,13 @@ export function FactoryGrid() {
 
     // Low zoom optimization flags
     const isZoomVeryLow = cam.zoom < 0.5;
+    /*
+     * Есть ли под клетками грунт. От этого зависит заливка ПУСТОЙ клетки: без подложки она
+     * рисовалась `cyberDark` с альфой 0.4 (иначе пустая клетка ничем не отличалась бы от фона),
+     * а поверх песка та же заливка просто гасит его в грязь. Заливки базы и зданий остаются:
+     * они полупрозрачные, грунт сквозь них виден, и без них не отличить занятую клетку.
+     */
+    const hasTerrain = !isHex && !!getTerrainTile();
     const buildingAlphaBoost = isZoomVeryLow ? 0.5 : 0.35;
     const lowZoomStrokeAlpha = 0.9;
     
@@ -1308,7 +1360,7 @@ export function FactoryGrid() {
         // THEME_COLORS объявлен `as const`, поэтому без аннотации fill/strokeColor
         // сузились бы до литерала значения по умолчанию и любая перекраска ниже не типилась бы.
         let fill: number = COLOR_DEFAULT_FILL;
-        let alpha = 0.4;
+        let alpha = hasTerrain ? 0 : 0.4;
         let strokeColor: number = COLOR_DEFAULT_STROKE;
         let strokeAlpha = 0.6;
         let strokeWidth = 1;
@@ -1335,12 +1387,22 @@ export function FactoryGrid() {
              }
         }
         
-        // Draw Fill
-        traceCell(g, px, py);
-        g.fill({ color: fill, alpha });
+        // Draw Fill. Полностью прозрачную заливку не выдаём в Graphics: это лишний путь в
+        // батчере на каждую пустую клетку, а на карте их подавляющее большинство.
+        if (alpha > 0) {
+          traceCell(g, px, py);
+          g.fill({ color: fill, alpha });
+        }
 
-        // Draw Stroke (Conditional)
-        const shouldDrawStroke = showText || (hasBuilding && isZoomVeryLow);
+        /*
+         * Draw Stroke (Conditional).
+         * Серая рамка вокруг ПУСТОЙ клетки была вторым способом обозначить границу; с грунтом
+         * границу задаёт зазор между плитками, а рамка поверх песка читается как грязная обводка.
+         * У базы и зданий обводка остаётся: она несёт статус (подсветка, низкий зум), а не сетку.
+         */
+        const outlinesEmptyCell = !isBase && !hasBuilding;
+        const shouldDrawStroke =
+          (showText || (hasBuilding && isZoomVeryLow)) && !(hasTerrain && outlinesEmptyCell);
         if (shouldDrawStroke) {
            const finalAlpha = strokeAlpha * (showText ? 0.5 : 1);
            traceCell(g, px, py);
