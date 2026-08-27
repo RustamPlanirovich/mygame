@@ -43,6 +43,7 @@ import {
   TILE_SPECIALS,
   TILE_VISUAL_LIMITS,
   collectOverrides,
+  defaultScale,
   defaultTileVisual,
   isDefaultVisual,
   resolveTileVisual,
@@ -51,7 +52,7 @@ import {
   type TileVisualKind,
 } from '../../core/tiles/tileVisual';
 import { getTileArt, loadTileArt, tileArtDataUrl } from '../game/tileArt';
-import { TERRAIN_ART_OPTS, TERRAIN_URL } from '../game/terrainTexture';
+import { TERRAIN_ART_OPTS, TERRAIN_URL, terrainArtFrame } from '../game/terrainTexture';
 import {
   createTilePreset,
   deleteTilePreset,
@@ -139,11 +140,15 @@ const UI_ICON_ENTRIES: TileEntry[] = (() => {
 /** Имена значков для выпадающего списка «другой значок». */
 const GLYPH_NAMES: string[] = Object.keys(GLYPH_PATHS).sort();
 
-/** Размер и положение рисунка в превью — та же формула, что и в FactoryGrid. */
+/**
+ * Размер и положение рисунка в превью — та же формула, что и в FactoryGrid: у картинки
+ * единица размера — холст художника (калиброванный по плитке грунта), у значка — клетка.
+ */
 function layoutIcon(visual: TileVisual, aspect: number | null) {
-  const span = PREVIEW_CELL * visual.scale;
-  const width = aspect ? Math.min(span, span / aspect) : span;
-  const height = aspect ? width * aspect : span;
+  const width = aspect
+    ? (PREVIEW_CELL / terrainArtFrame()) * visual.scale
+    : PREVIEW_CELL * visual.scale;
+  const height = aspect ? width * aspect : width;
   return {
     width,
     height,
@@ -270,6 +275,33 @@ export function AdminTiles({ viewerRole }: { viewerRole: AdminRole }) {
     [selected],
   );
 
+  /**
+   * Смена картинки тайла. Вместе с ней возвращается штатный размер: у картинки и у значка
+   * единицы разные (холст художника против доли клетки), и перенос числа между ними давал
+   * рисунок вдвое мельче нужного — ровно то, из-за чего арт приходилось калибровать руками.
+   */
+  const changeArt = useCallback(
+    (next: string | null) => {
+      if (!selected) return;
+      setSaved(false);
+      setWorking((prev) => {
+        const current = resolveTileVisual(selected.key, prev);
+        if (current.art === next) return prev;
+        const flipped = (current.art === null) !== (next === null);
+        const value: TileVisual = {
+          ...current,
+          art: next,
+          scale: flipped ? defaultScale(selected.key, next !== null) : current.scale,
+        };
+        const copy = { ...prev };
+        if (isDefaultVisual(selected.key, value)) delete copy[selected.key];
+        else copy[selected.key] = value;
+        return copy;
+      });
+    },
+    [selected],
+  );
+
   const resetTile = useCallback(() => {
     if (!selected) return;
     setSaved(false);
@@ -293,14 +325,14 @@ export function AdminTiles({ viewerRole }: { viewerRole: AdminRole }) {
         });
         const asset = await uploadTileAsset(file.name, data);
         setAssets((prev) => [...prev.filter((a) => a.url !== asset.url), asset]);
-        patch({ art: asset.url });
+        changeArt(asset.url);
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
         setBusy(false);
       }
     },
-    [patch],
+    [changeArt],
   );
 
   const onSave = useCallback(async () => {
@@ -589,7 +621,7 @@ export function AdminTiles({ viewerRole }: { viewerRole: AdminRole }) {
                 <Field label="Картинка" hint="Без картинки рисуется значок">
                   <OptionPicker
                     value={visual.art ?? ''}
-                    onChange={(next) => patch({ art: next === '' ? null : next })}
+                    onChange={(next) => changeArt(next === '' ? null : next)}
                     searchable={assets.length > 8}
                     options={[
                       {
@@ -738,9 +770,9 @@ export function AdminTiles({ viewerRole }: { viewerRole: AdminRole }) {
                       Размер и сдвиг заданы в долях клетки, поэтому одинаково работают на
                       квадратной и гексовой карте. Значения больше единицы выводят рисунок за
                       клетку — это разрешено: высокий арт ложится на соседний ряд, нижние ряды
-                      рисуются поверх верхних. Размер относится ко ВСЕЙ картинке вместе с её
-                      прозрачными полями — они не обрезаются, поэтому файлу с широкими полями
-                      нужен размер больше единицы, чтобы рисунок дотянул до краёв клетки.
+                      рисуются поверх верхних. У картинки размер 1 — это «как нарисовано»:
+                      холст файла вместе с прозрачными полями ложится на клетку так же, как
+                      холст плитки грунта, поэтому ассеты художника не нужно подгонять.
                     </>
                   )}{' '}
                   Значение по умолчанию: {formatVisual(defaultTileVisual(selected.key))}.

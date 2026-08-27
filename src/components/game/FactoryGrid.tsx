@@ -53,6 +53,7 @@ import {
   buildTerrainLayer,
   getTerrainTile,
   loadTerrainTile,
+  terrainArtFrame,
   terrainLayerKey,
 } from './terrainTexture';
 import { getTileArt, loadTileArt } from './tileArt';
@@ -1343,6 +1344,11 @@ export function FactoryGrid() {
      */
     const visuals = getTileVisuals();
     const artUnit = isHex ? HEX_HEIGHT : CELL;
+    /*
+     * Во сколько раз холст файла шире клетки при размере 1. Ассеты нарисованы на том же
+     * холсте, что и грунт, поэтому калибровка у них общая — см. terrainArtFrame().
+     */
+    const artCanvas = artUnit / terrainArtFrame();
 
     /**
      * Рисует иконку тайла и возвращает спрайт (или null: иконка скрыта в настройках либо
@@ -1362,15 +1368,20 @@ export function FactoryGrid() {
       const visual = resolveTileVisual(key, visuals);
       if (visual.hidden) return null;
 
-      const span = artUnit * visual.scale;
       const art = visual.art ? getTileArt(visual.art) : null;
       let sp: PIXI.Sprite;
 
       if (art) {
         sp = takeSpriteFromPool(art.texture);
-        // Картинка цветная: тинт обязан быть белым, иначе её перекрасит. Пропорции сохраняем,
-        // вписывая арт по УЗКОЙ стороне — заданный размер это габарит, а не растяжение.
-        const w = Math.min(span, span / art.aspect);
+        /*
+         * Картинка цветная: тинт обязан быть белым, иначе её перекрасит.
+         *
+         * На клетку кладётся ВЕСЬ холст файла вместе с прозрачными полями, а размер задаёт,
+         * сколько клеток занимает плитка грунта на этом холсте. Поэтому рисунок садится ровно
+         * туда, куда его поставил художник относительно плитки: лужа нефти в край клетки,
+         * газовый фонтан — выше неё. Пропорции холста сохраняем.
+         */
+        const w = artCanvas * visual.scale;
         sp.width = w;
         sp.height = w * art.aspect;
         sp.tint = 0xffffff;
@@ -1380,6 +1391,8 @@ export function FactoryGrid() {
         const texture = getIconTexture(visual.glyph ?? glyph);
         if (!texture) return null;
         sp = takeSpriteFromPool(texture);
+        // У значка нет холста художника: его габарит и есть доля клетки.
+        const span = artUnit * visual.scale;
         sp.width = span;
         sp.height = span;
         // Глифы растеризованы белыми, цвет им даёт только тинт.

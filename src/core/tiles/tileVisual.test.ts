@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   collectArtUrls,
   collectOverrides,
+  defaultScale,
   defaultTileVisual,
   isDefaultVisual,
   normalizeTileVisual,
@@ -30,10 +31,29 @@ describe('значения по умолчанию', () => {
     expect(defaultTileVisual('deposit:ore').scale).toBe(0.5);
   });
 
-  it('у трёх жил есть готовый арт художника', () => {
-    expect(defaultTileVisual('deposit:oil').art).toBe('/tiles/tile_oil_lake.png');
-    expect(defaultTileVisual('deposit:chrome').art).toBe('/tiles/tile_chrome.png');
-    expect(defaultTileVisual('deposit:natural_gas').art).toBe('/tiles/tile_sand_gas.png');
+  it('у трёх жил есть готовый арт художника — в штатном размере, без калибровки', () => {
+    for (const key of ['deposit:oil', 'deposit:chrome', 'deposit:natural_gas']) {
+      expect(defaultTileVisual(key).art).toMatch(/^\/tiles\/.+\.png$/);
+      expect(defaultTileVisual(key).scale).toBe(1);
+    }
+  });
+});
+
+describe('штатный размер при смене картинки', () => {
+  /*
+   * Единица размера у картинки и у значка разная: у картинки это холст художника
+   * (калиброванный по плитке грунта), у значка — доля клетки. Перенос числа между ними и
+   * давал «арт вдвое мельче, чем нарисовано».
+   */
+  it('картинка живёт в единицах холста', () => {
+    expect(defaultScale('deposit:oil', true)).toBe(1);
+    expect(defaultScale('building:miner_mk1', true)).toBe(1);
+  });
+
+  it('значок возвращается к прежним долям клетки', () => {
+    expect(defaultScale('deposit:oil', false)).toBe(0.5);
+    expect(defaultScale('building:miner_mk1', false)).toBe(0.6);
+    expect(defaultScale('special:warning', false)).toBe(0.3);
   });
 });
 
