@@ -425,17 +425,12 @@ function createTokenBucketLimiter({ capacity, refillPerSecond, name }) {
  * @param {import('pg').Pool} pool
  * @param {import('express').RequestHandler} authMiddleware
  */
-export function createAdminRoutes(app, pool, authMiddleware) {
-  const mutationLimiter = createTokenBucketLimiter({
-    capacity: clampInt(process.env.ADMIN_RATE_LIMIT_BURST, 5, 10_000, 120),
-    refillPerSecond: Math.max(0.1, Number(process.env.ADMIN_RATE_LIMIT_PER_SEC ?? 2)),
-    name: 'admin-mutations',
-  });
-
-  // --------------------------------------------------------------------------
-  // Роли и журнал
-  // --------------------------------------------------------------------------
-
+/**
+ * Фабрика ролевых стражей. Живёт на уровне модуля, потому что роль проверяет не только
+ * админка: редактор тайлов (server/tile-visuals.js) — отдельный модуль с собственными
+ * маршрутами, а второй копии проверки прав в проекте быть не должно.
+ */
+export function createRoleGuard(pool) {
   /** Кто выполняет запрос (роль всегда из БД, никогда из тела запроса). */
   async function loadActor(req) {
     if (req.userRole && req.userEmail) {
@@ -449,7 +444,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
    * Требует роль не ниже указанной. Ставится ПОСЛЕ authMiddleware.
    * Роль всегда берётся из users.role — значение из запроса не используется.
    */
-  function requireRole(minRole) {
+  return function requireRole(minRole) {
     const needed = ROLE_RANK[minRole];
     return async function roleGuard(req, res, next) {
       try {
@@ -478,8 +473,21 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         }
       }
     };
-  }
+  };
+}
 
+export function createAdminRoutes(app, pool, authMiddleware) {
+  const mutationLimiter = createTokenBucketLimiter({
+    capacity: clampInt(process.env.ADMIN_RATE_LIMIT_BURST, 5, 10_000, 120),
+    refillPerSecond: Math.max(0.1, Number(process.env.ADMIN_RATE_LIMIT_PER_SEC ?? 2)),
+    name: 'admin-mutations',
+  });
+
+  // --------------------------------------------------------------------------
+  // Роли и журнал
+  // --------------------------------------------------------------------------
+
+  const requireRole = createRoleGuard(pool);
   const guard = requireRole;
 
   /** Запись в журнал администратора. Никогда не бросает исключение наружу. */

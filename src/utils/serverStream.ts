@@ -32,7 +32,20 @@ export type ServerStreamEvent =
    * (utils/grantsApi.ts), поэтому потерянное событие ничего не ломает: игрок получит начисление
    * при следующей загрузке. Payload нужен только для мгновенной реакции UI.
    */
-  | { type: 'admin.grant.pending'; payload: PendingGrantPayload };
+  | { type: 'admin.grant.pending'; payload: PendingGrantPayload }
+  /**
+   * Администратор изменил внешний вид тайлов (редактор карты). Событие несёт ВЕСЬ набор:
+   * он мал (десятки записей), а пропущенное хаб не досылает — с частичным патчем клиент
+   * разъехался бы с сервером до перезагрузки страницы.
+   */
+  | { type: 'tiles.updated'; payload: TileVisualsPayload };
+
+export interface TileVisualsPayload {
+  version: number;
+  /** Какой сохранённый набор применён — по нему редактор помечает строку в истории. */
+  appliedPresetId?: number | null;
+  entries: Record<string, unknown>;
+}
 
 export interface PendingGrantPayload {
   grantId: string;

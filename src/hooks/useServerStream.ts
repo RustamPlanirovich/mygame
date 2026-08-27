@@ -12,6 +12,8 @@ import { useChatStore } from '../features/chatStore';
 import { useUiStore } from '../features/uiStore';
 import { useGameStore } from '../features/gameStore';
 import { useMarketAlertStore } from '../features/marketAlertStore';
+import { useTileVisualStore } from '../features/tileVisualStore';
+import type { TileVisual } from '../core/tiles/tileVisual';
 import { rememberSaveRevision } from '../features/saveRevision';
 import { resourceLabel } from '../core/i18n/label';
 import { TRADE_LABEL } from '../core/constants/labels';
@@ -73,6 +75,21 @@ export function useServerStream(): StreamStatus {
             // Панель чата открыта? Тогда не растим счётчик непрочитанных.
             const isChatOpen = useUiStore.getState().section === 'chat';
             useChatStore.getState().receive(event.payload, isChatOpen);
+            break;
+          }
+
+          case 'tiles.updated': {
+            /*
+             * Администратор поменял внешний вид клеток (редактор тайлов). Применяем сразу:
+             * ради этого правка и рассылается — карта у всех обновляется без перезагрузки.
+             * Свой черновик редактора при этом сбрасывается: сервер только что сказал, как
+             * теперь выглядит мир, и держать поверх него неотправленную правку — врать себе.
+             */
+            useTileVisualStore.getState().applyRemote({
+              version: event.payload.version,
+              appliedPresetId: event.payload.appliedPresetId ?? null,
+              entries: event.payload.entries as Record<string, TileVisual>,
+            });
             break;
           }
 

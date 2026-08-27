@@ -12,7 +12,16 @@
  */
 
 import { useEffect, useState } from 'react';
-import { History, LayoutDashboard, LogIn, Megaphone, Shield, Users, Wrench } from 'lucide-react';
+import {
+  History,
+  LayoutDashboard,
+  LogIn,
+  Map as MapIcon,
+  Megaphone,
+  Shield,
+  Users,
+  Wrench,
+} from 'lucide-react';
 import { Alert, ErrorBoundary, Modal, Tabs, type TabItem } from '../ui';
 import { useAdminActions, useAdminStore } from '../../features/adminStore';
 import {
@@ -28,15 +37,17 @@ import { AdminPlayerDetail } from './AdminPlayerDetail';
 import { AdminAudit } from './AdminAudit';
 import { AdminAnnouncements } from './AdminAnnouncements';
 import { AdminMaintenance } from './AdminMaintenance';
+import { AdminTiles } from './AdminTiles';
 import { RoleBadge } from './parts';
 
-type TabId = 'overview' | 'players' | 'audit' | 'announcements' | 'maintenance';
+type TabId = 'overview' | 'players' | 'audit' | 'announcements' | 'tiles' | 'maintenance';
 
 const TAB_LABELS: Record<TabId, string> = {
   overview: 'Обзор',
   players: 'Игроки',
   audit: 'Аудит',
   announcements: 'Объявления',
+  tiles: 'Редактор тайлов',
   maintenance: 'Обслуживание',
 };
 
@@ -88,6 +99,9 @@ export function AdminPanel({
       case 'announcements':
         void actions.loadAnnouncements();
         break;
+      case 'tiles':
+        // Конфигурацию тайлов грузит сам редактор: она нужна и игре, а не только панели.
+        break;
       case 'maintenance':
         break;
     }
@@ -127,6 +141,7 @@ export function AdminPanel({
       icon: <Megaphone size={13} />,
       badge: announcementCount > 0 ? announcementCount : undefined,
     },
+    { id: 'tiles', label: TAB_LABELS.tiles, icon: <MapIcon size={13} /> },
     { id: 'maintenance', label: TAB_LABELS.maintenance, icon: <Wrench size={13} /> },
   ];
 
@@ -193,6 +208,7 @@ export function AdminPanel({
               {tab === 'players' && <AdminPlayers viewerId={currentUserId} />}
               {tab === 'audit' && <AdminAudit />}
               {tab === 'announcements' && <AdminAnnouncements viewerRole={role} />}
+              {tab === 'tiles' && <AdminTiles viewerRole={role} />}
               {tab === 'maintenance' && <AdminMaintenance viewerRole={role} />}
             </ErrorBoundary>
           </div>

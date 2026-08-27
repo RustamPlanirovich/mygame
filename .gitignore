@@ -30,3 +30,6 @@ sourcemaps
 *.njsproj
 *.sln
 *.sw?
+
+# Загруженный из админки арт тайлов: рантайм-данные, не исходники (server/tile-visuals.js)
+uploads

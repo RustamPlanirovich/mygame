@@ -1,0 +1,1173 @@
+/**
+ * РЕДАКТОР ТАЙЛОВ КАРТЫ.
+ *
+ * ЗАЧЕМ. Как выглядит клетка — картинка, размер, сдвиг, прозрачность — было зашито в код
+ * рендера. Подвинуть иконку или подставить арт художника можно было только правкой исходников
+ * и деплоем. Здесь это делается мышью, а сохранение становится ЗНАЧЕНИЕМ ПО УМОЛЧАНИЮ ДЛЯ
+ * ВСЕХ игроков: сервер рассылает правку по SSE, и открытые вкладки перерисовываются сами.
+ *
+ * ПОЧЕМУ ПРЕВЬЮ РИСУЕТСЯ СРЕДСТВАМИ DOM, А НЕ PIXI. Второй канвас в модалке означал бы вторую
+ * копию логики отрисовки, которая неизбежно разъедется с настоящей. Здесь повторяется ровно
+ * одна формула из FactoryGrid (вписать по узкой стороне, сдвинуть от центра клетки), а сам
+ * рисунок берётся из ТОГО ЖЕ загрузчика (tileArt.ts) и с теми же настройками — иначе превью
+ * показывало бы не то, что окажется на карте.
+ *
+ * ПОЧЕМУ ПРАВКА СРАЗУ УХОДИТ В ЧЕРНОВИК СТОРА. Чтобы посмотреть тайл на настоящей карте,
+ * достаточно закрыть панель: черновик виден только этому администратору и не уходит на
+ * сервер до кнопки «Сохранить для всех».
+ */
+
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Check,
+  ChevronDown,
+  Clock,
+  Eye,
+  EyeOff,
+  FolderOpen,
+  Image as ImageIcon,
+  Pencil,
+  RotateCcw,
+  Save,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { Alert, Badge, EmptyState, Field, Panel, Tabs, type TabItem } from '../ui';
+import { EMOJI_GLYPH, GLYPH_ALIASES, GLYPH_PATHS, GameIcon, NAMED_GLYPH } from '../ui/icons';
+import { BUILDING_EMOJI, DEPOSIT_EMOJI } from '../../core/constants/buildingEmoji';
+import { depositLabel } from '../../core/i18n/label';
+import { useGameStore } from '../../features/gameStore';
+import { useTileVisualStore } from '../../features/tileVisualStore';
+import {
+  TILE_SPECIALS,
+  TILE_VISUAL_LIMITS,
+  collectOverrides,
+  defaultTileVisual,
+  isDefaultVisual,
+  resolveTileVisual,
+  tileVisualKey,
+  type TileVisual,
+  type TileVisualKind,
+} from '../../core/tiles/tileVisual';
+import { getTileArt, loadTileArt, tileArtDataUrl } from '../game/tileArt';
+import { TERRAIN_ART_OPTS, TERRAIN_URL } from '../game/terrainTexture';
+import {
+  createTilePreset,
+  deleteTilePreset,
+  fetchTileAssets,
+  fetchTilePreset,
+  fetchTilePresets,
+  renameTilePreset,
+  uploadTileAsset,
+  type TileAsset,
+  type TilePreset,
+} from '../../utils/tileVisualApi';
+import type { AdminRole } from '../../utils/adminApi';
+
+/** Сторона клетки в превью. Крупнее игровой (48), иначе не видно, что именно двигаешь. */
+const PREVIEW_CELL = 92;
+
+interface TileEntry {
+  key: string;
+  kind: TileVisualKind;
+  title: string;
+  glyph: string;
+}
+
+function useCatalog(): TileEntry[] {
+  const buildings = useGameStore((s) => s.buildings);
+  return useMemo(() => {
+    const names = new Map(buildings.map((b) => [b.id, b.name]));
+
+    const deposits: TileEntry[] = Object.keys(DEPOSIT_EMOJI).map((id) => ({
+      key: tileVisualKey('deposit', id),
+      kind: 'deposit',
+      title: depositLabel(id),
+      glyph: DEPOSIT_EMOJI[id],
+    }));
+
+    const buildingEntries: TileEntry[] = Object.keys(BUILDING_EMOJI)
+      // База — служебный тайл: её рисует отдельная ветка рендера, и ключ у неё свой.
+      .filter((id) => id !== 'base')
+      .map((id) => ({
+        key: tileVisualKey('building', id),
+        kind: 'building',
+        // Название берём из каталога зданий, а не из id: сырой id в интерфейсе запрещён.
+        title: names.get(id) ?? id,
+        glyph: BUILDING_EMOJI[id],
+      }));
+
+    const specials: TileEntry[] = TILE_SPECIALS.map((s) => ({
+      key: tileVisualKey('special', s.id),
+      kind: 'special',
+      title: s.label,
+      glyph: s.glyph,
+    }));
+
+    return [...deposits, ...buildingEntries, ...specials, ...UI_ICON_ENTRIES];
+  }, [buildings]);
+}
+
+/**
+ * Иконки интерфейса — всё, что компоненты передают в GameIcon: эмодзи из данных игры,
+ * смысловые имена («market», «research») и имена значков набора («grid_view», «bolt»).
+ *
+ * Список собирается из самих таблиц набора, а не пишется руками: иначе он разошёлся бы с
+ * реальностью на первой же новой иконке. Считается один раз на модуль — таблицы статические.
+ */
+const UI_ICON_ENTRIES: TileEntry[] = (() => {
+  const seen = new Set<string>();
+  const out: TileEntry[] = [];
+  const push = (id: string, group: string) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    out.push({
+      key: tileVisualKey('icon', id),
+      kind: 'icon',
+      title: `${id} · ${group}`,
+      glyph: id,
+    });
+  };
+  for (const emoji of Object.keys(EMOJI_GLYPH)) push(emoji, 'эмодзи данных');
+  for (const name of Object.keys(NAMED_GLYPH)) push(name, 'смысловое имя');
+  for (const name of Object.keys(GLYPH_ALIASES)) push(name, 'алиас набора');
+  for (const name of Object.keys(GLYPH_PATHS)) push(name, 'значок набора');
+  return out;
+})();
+
+/** Имена значков для выпадающего списка «другой значок». */
+const GLYPH_NAMES: string[] = Object.keys(GLYPH_PATHS).sort();
+
+/** Размер и положение рисунка в превью — та же формула, что и в FactoryGrid. */
+function layoutIcon(visual: TileVisual, aspect: number | null) {
+  const span = PREVIEW_CELL * visual.scale;
+  const width = aspect ? Math.min(span, span / aspect) : span;
+  const height = aspect ? width * aspect : span;
+  return {
+    width,
+    height,
+    left: PREVIEW_CELL / 2 + visual.offsetX * PREVIEW_CELL - width / 2,
+    top: PREVIEW_CELL / 2 + visual.offsetY * PREVIEW_CELL - height / 2,
+  };
+}
+
+export function AdminTiles({ viewerRole }: { viewerRole: AdminRole }) {
+  const entries = useTileVisualStore((s) => s.entries);
+  const status = useTileVisualStore((s) => s.status);
+  const version = useTileVisualStore((s) => s.version);
+  const appliedPresetId = useTileVisualStore((s) => s.appliedPresetId);
+  const setDraft = useTileVisualStore((s) => s.setDraft);
+  const clearDraft = useTileVisualStore((s) => s.clearDraft);
+  const save = useTileVisualStore((s) => s.save);
+  const reload = useTileVisualStore((s) => s.reload);
+
+  const catalog = useCatalog();
+
+  const [working, setWorking] = useState<Record<string, TileVisual>>(entries);
+  const [selectedKey, setSelectedKey] = useState<string>(catalog[0]?.key ?? '');
+  const [kindTab, setKindTab] = useState<TileVisualKind>('deposit');
+  const [query, setQuery] = useState('');
+  const [assets, setAssets] = useState<TileAsset[]>([]);
+  const [presets, setPresets] = useState<TilePreset[]>([]);
+  /** Название, под которым уйдёт ближайшее сохранение. Пусто — снимок по дате. */
+  const [saveName, setSaveName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  /** Растёт, когда доехала очередная картинка: превью пересобирается по нему. */
+  const [artTick, setArtTick] = useState(0);
+  const fileRef = useRef<HTMLInputElement | null>(null);
+
+  const isAdmin = viewerRole === 'admin';
+
+  // Черновик редактора живёт в сторе — карта под панелью показывает его сразу.
+  useEffect(() => {
+    setDraft(working);
+  }, [working, setDraft]);
+
+  // Конфигурация с сервера могла приехать позже, чем открылась вкладка.
+  useEffect(() => {
+    void useTileVisualStore.getState().ensureLoaded();
+  }, []);
+
+  // Правка другого администратора (или первая загрузка) — берём её за основу.
+  useEffect(() => {
+    setWorking(entries);
+  }, [entries]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    fetchTileAssets()
+      .then(setAssets)
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [isAdmin]);
+
+  const reloadPresets = useCallback(() => {
+    if (!isAdmin) return;
+    fetchTilePresets()
+      .then((r) => setPresets(r.presets))
+      .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+  }, [isAdmin]);
+
+  // Список перечитываем и после сохранения: версия конфигурации меняется — значит в истории
+  // появилась новая строка (или применилась старая).
+  useEffect(() => {
+    reloadPresets();
+  }, [reloadPresets, version]);
+
+  /**
+   * Картинки превью грузим тем же загрузчиком, что и карта: арт — целиком, с прозрачными
+   * полями, грунт — обрезанным. Иначе превью показывало бы не то, что окажется на карте.
+   */
+  useEffect(() => {
+    const urls = new Set<string>();
+    for (const visual of Object.values(working)) if (visual.art) urls.add(visual.art);
+    for (const asset of assets) urls.add(asset.url);
+    let alive = true;
+    const bump = () => {
+      if (alive) setArtTick((t) => t + 1);
+    };
+    if (!getTileArt(TERRAIN_URL, TERRAIN_ART_OPTS)) void loadTileArt(TERRAIN_URL, TERRAIN_ART_OPTS).then(bump);
+    for (const url of urls) {
+      if (getTileArt(url)) continue;
+      void loadTileArt(url).then(bump);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [working, assets]);
+
+  const selected = catalog.find((t) => t.key === selectedKey) ?? catalog[0];
+  const visual = selected ? resolveTileVisual(selected.key, working) : null;
+
+  const changedKeys = useMemo(() => new Set(Object.keys(collectOverrides(working))), [working]);
+  /** Есть ли что сохранять: сравниваем набор отличий от значений по умолчанию с серверным. */
+  const dirty = useMemo(() => {
+    const next = collectOverrides(working);
+    const nextKeys = Object.keys(next).sort();
+    const savedKeys = Object.keys(entries).sort();
+    if (nextKeys.length !== savedKeys.length) return true;
+    if (nextKeys.some((key, i) => key !== savedKeys[i])) return true;
+    return nextKeys.some((key) => JSON.stringify(next[key]) !== JSON.stringify(entries[key]));
+  }, [working, entries]);
+
+  const patch = useCallback(
+    (change: Partial<TileVisual>) => {
+      if (!selected) return;
+      setSaved(false);
+      setWorking((prev) => {
+        const current = resolveTileVisual(selected.key, prev);
+        const next = { ...current, ...change };
+        const copy = { ...prev };
+        // Значение по умолчанию не храним: пустая запись в базе — это будущий сюрприз,
+        // когда значение по умолчанию в коде изменится, а «правка» его молча перебьёт.
+        if (isDefaultVisual(selected.key, next)) delete copy[selected.key];
+        else copy[selected.key] = next;
+        return copy;
+      });
+    },
+    [selected],
+  );
+
+  const resetTile = useCallback(() => {
+    if (!selected) return;
+    setSaved(false);
+    setWorking((prev) => {
+      const copy = { ...prev };
+      delete copy[selected.key];
+      return copy;
+    });
+  }, [selected]);
+
+  const onUpload = useCallback(
+    async (file: File) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const data = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ''));
+          reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
+          reader.readAsDataURL(file);
+        });
+        const asset = await uploadTileAsset(file.name, data);
+        setAssets((prev) => [...prev.filter((a) => a.url !== asset.url), asset]);
+        patch({ art: asset.url });
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [patch],
+  );
+
+  const onSave = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await save(collectOverrides(working), { label: saveName.trim() || undefined });
+      setSaveName('');
+      setSaved(true);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [save, working, saveName]);
+
+  /** Взять набор из истории в редактор: применение — отдельным действием. */
+  const onLoadPreset = useCallback(async (id: number) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const preset = await fetchTilePreset(id);
+      setWorking(preset.entries);
+      setSaved(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, []);
+
+  /** Вернуть набор всем игрокам. presetId передаётся, чтобы возврат не плодил копии в истории. */
+  const onApplyPreset = useCallback(
+    async (id: number) => {
+      setBusy(true);
+      setError(null);
+      try {
+        const preset = await fetchTilePreset(id);
+        setWorking(preset.entries);
+        await save(preset.entries, { presetId: id });
+        setSaved(true);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [save],
+  );
+
+  /** Отложить текущий набор под именем, не показывая его игрокам. */
+  const onSaveAsPreset = useCallback(async () => {
+    const name = saveName.trim();
+    if (!name) {
+      setError('Введите название набора в поле рядом с кнопкой сохранения.');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await createTilePreset(name, collectOverrides(working));
+      setSaveName('');
+      reloadPresets();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [saveName, working, reloadPresets]);
+
+  const onRenamePreset = useCallback(
+    async (id: number, name: string) => {
+      setError(null);
+      try {
+        await renameTilePreset(id, name);
+        reloadPresets();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [reloadPresets],
+  );
+
+  const onDeletePreset = useCallback(
+    async (id: number) => {
+      setError(null);
+      try {
+        await deleteTilePreset(id);
+        reloadPresets();
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [reloadPresets],
+  );
+
+  if (!isAdmin) {
+    return (
+      <Alert tone="info" title="Недоступно для модератора">
+        Внешний вид карты меняет только администратор: правка применяется ко всем игрокам.
+      </Alert>
+    );
+  }
+
+  const visibleTiles = catalog.filter((tile) => {
+    if (tile.kind !== kindTab) return false;
+    const q = query.trim().toLowerCase();
+    return q === '' || tile.title.toLowerCase().includes(q) || tile.key.includes(q);
+  });
+
+  // Подписи короткие, ряд прокручивается: в колонке 280px четыре полных слова не помещались,
+  // и вкладка «Интерфейс» просто уезжала за край без единого признака, что она есть.
+  const tabs: ReadonlyArray<TabItem<TileVisualKind>> = [
+    { id: 'deposit', label: 'Жилы' },
+    { id: 'building', label: 'Здания' },
+    { id: 'special', label: 'Служебные' },
+    { id: 'icon', label: 'Интерфейс' },
+  ];
+
+  const isUiIcon = selected?.kind === 'icon';
+  const artData = visual?.art ? tileArtDataUrl(visual.art) : null;
+  const artAspect = visual?.art ? (getTileArt(visual.art)?.aspect ?? null) : null;
+  const terrain = tileArtDataUrl(TERRAIN_URL, TERRAIN_ART_OPTS);
+  const terrainAspect = getTileArt(TERRAIN_URL, TERRAIN_ART_OPTS)?.aspect ?? 1;
+  const box = visual ? layoutIcon(visual, artAspect) : null;
+
+  return (
+    <div className="flex h-full min-h-0 flex-col gap-3" data-art-tick={artTick}>
+      <Alert tone="warning" title="Правка видна всем игрокам">
+        Сохранение становится значением по умолчанию для всей игры: у открытых вкладок карта
+        перерисуется без перезагрузки. До сохранения изменения видит только этот браузер —
+        закройте панель, чтобы посмотреть их на настоящей карте.
+      </Alert>
+
+      {error && (
+        <Alert tone="danger" title="Не выполнено">
+          {error}
+        </Alert>
+      )}
+      {saved && !dirty && (
+        <Alert tone="info" title="Сохранено">
+          Конфигурация разослана игрокам и добавлена в список сохранённых — вернуться к ней
+          можно в любой момент.
+        </Alert>
+      )}
+
+      {/*
+        * grid-rows-[minmax(0,1fr)]: без явной строки нулевой минимальной высоты ряд грида
+        * растягивается под содержимое, и список из четырёхсот иконок утаскивал вниз всю
+        * админ-панель — прокручивалось окно целиком, а не список.
+        */}
+      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 lg:grid-cols-[280px_1fr]">
+        {/* Список тайлов */}
+        <Panel title="Тайлы и иконки" className="min-h-0 overflow-hidden">
+          <div className="flex h-full min-h-0 flex-col gap-2">
+            <div className="shrink-0 overflow-x-auto">
+              <Tabs items={tabs} value={kindTab} onChange={setKindTab} size="sm" scroll />
+            </div>
+            <div className="relative shrink-0">
+              <Search
+                size={12}
+                className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-content-faint"
+                aria-hidden="true"
+              />
+              <input
+                className="input input-xs w-full pl-6"
+                placeholder="Поиск"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+              {visibleTiles.length === 0 && <EmptyState title="Ничего не найдено" />}
+              {visibleTiles.map((tile) => {
+                const tileVisual = resolveTileVisual(tile.key, working);
+                const thumb = tileVisual.art ? tileArtDataUrl(tileVisual.art) : null;
+                const active = tile.key === selectedKey;
+                return (
+                  <button
+                    key={tile.key}
+                    type="button"
+                    onClick={() => setSelectedKey(tile.key)}
+                    className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-2xs transition ${
+                      active ? 'bg-surface-raised text-content' : 'text-content-muted hover:bg-surface-raised/60'
+                    }`}
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center">
+                      {thumb ? (
+                        <img src={thumb} alt="" className="max-h-6 max-w-6 object-contain" />
+                      ) : (
+                        <GameIcon icon={tile.glyph} size={14} />
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{tile.title}</span>
+                    {tileVisual.hidden && <EyeOff size={11} className="shrink-0 text-content-faint" />}
+                    {changedKeys.has(tile.key) && (
+                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </Panel>
+
+        {/* Превью, настройки и история */}
+        <div className="flex min-h-0 flex-col gap-3">
+        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 xl:grid-cols-[auto_1fr]">
+          <Panel
+            className="min-h-0 overflow-hidden"
+            bodyClassName="overflow-auto"
+            title={selected ? selected.title : 'Тайл'}
+            subtitle={
+              isUiIcon
+                ? 'Иконка в тех размерах, в которых её показывает интерфейс'
+                : 'Девять соседних клеток: так видно, как тайл ложится на соседей'
+            }
+          >
+            {isUiIcon && visual && selected ? (
+              <UiIconPreview iconId={selected.glyph} hidden={visual.hidden} />
+            ) : (
+            <div
+              className="mx-auto grid w-max grid-cols-3 overflow-hidden rounded"
+              style={{ gap: 2 }}
+            >
+              {Array.from({ length: 9 }, (_, i) => (
+                <div
+                  key={i}
+                  className="relative"
+                  style={{
+                    width: PREVIEW_CELL,
+                    height: PREVIEW_CELL,
+                    backgroundColor: '#1b1d27',
+                    backgroundImage: terrain ? `url(${terrain})` : undefined,
+                    backgroundSize: `${PREVIEW_CELL}px ${PREVIEW_CELL * terrainAspect}px`,
+                    backgroundRepeat: 'no-repeat',
+                    // Центральная клетка — та, которую настраиваем.
+                    outline: i === 4 ? '1px solid rgba(255,255,255,0.35)' : undefined,
+                    outlineOffset: -1,
+                  }}
+                >
+                  {visual && box && !visual.hidden && (
+                    <span
+                      className="pointer-events-none absolute flex items-center justify-center"
+                      style={{
+                        left: box.left,
+                        top: box.top,
+                        width: box.width,
+                        height: box.height,
+                        opacity: visual.opacity,
+                      }}
+                    >
+                      {artData ? (
+                        <img
+                          src={artData}
+                          alt=""
+                          style={{ width: '100%', height: '100%', objectFit: 'fill' }}
+                        />
+                      ) : (
+                        <GameIcon icon={selected?.glyph ?? ''} size={Math.round(box.width)} />
+                      )}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+            )}
+          </Panel>
+
+          <Panel
+            title="Настройки"
+            className="min-h-0 overflow-hidden"
+            bodyClassName="overflow-y-auto"
+            actions={
+              <button type="button" className="btn-ghost btn-xs" onClick={resetTile}>
+                <RotateCcw size={11} aria-hidden="true" />
+                Сбросить тайл
+              </button>
+            }
+          >
+            {!visual || !selected ? (
+              <EmptyState title="Выберите тайл слева" />
+            ) : (
+              <div className="space-y-3">
+                <Field label="Картинка" hint="Без картинки рисуется значок">
+                  <OptionPicker
+                    value={visual.art ?? ''}
+                    onChange={(next) => patch({ art: next === '' ? null : next })}
+                    searchable={assets.length > 8}
+                    options={[
+                      {
+                        value: '',
+                        label: 'Значок (без картинки)',
+                        preview: <RawGlyph name={visual.glyph ?? selected.glyph} />,
+                      },
+                      ...assets.map((asset) => ({
+                        value: asset.url,
+                        label: asset.name,
+                        hint: asset.source === 'upload' ? 'загружен' : undefined,
+                        preview: <AssetThumb url={asset.url} />,
+                      })),
+                    ]}
+                  />
+                </Field>
+
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    disabled={busy}
+                    onClick={() => fileRef.current?.click()}
+                  >
+                    <Upload size={11} aria-hidden="true" />
+                    Загрузить картинку
+                  </button>
+                  <input
+                    ref={fileRef}
+                    type="file"
+                    accept="image/png,image/webp,image/jpeg"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (file) void onUpload(file);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    onClick={() => patch({ hidden: !visual.hidden })}
+                  >
+                    {visual.hidden ? <Eye size={11} aria-hidden="true" /> : <EyeOff size={11} aria-hidden="true" />}
+                    {visual.hidden ? 'Показывать' : 'Скрыть с карты'}
+                  </button>
+                </div>
+
+                <Field
+                  label="Другой значок из набора"
+                  hint="Действует, когда картинка не назначена"
+                >
+                  <OptionPicker
+                    value={visual.glyph ?? ''}
+                    onChange={(next) => patch({ glyph: next === '' ? null : next })}
+                    searchable
+                    options={[
+                      {
+                        value: '',
+                        label: 'Штатный значок',
+                        preview: <RawGlyph name={selected.glyph} />,
+                      },
+                      ...GLYPH_NAMES.map((name) => ({
+                        value: name,
+                        label: name,
+                        preview: <RawGlyph name={name} />,
+                      })),
+                    ]}
+                  />
+                </Field>
+
+                <Field label="Цвет" hint="Пусто — цвет берётся из темы">
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="color"
+                      className="h-6 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
+                      value={visual.color ?? '#e6e6e6'}
+                      onChange={(e) => patch({ color: e.target.value })}
+                    />
+                    <input
+                      className="input input-xs w-28"
+                      placeholder="#rrggbb"
+                      value={visual.color ?? ''}
+                      onChange={(e) => {
+                        const next = e.target.value.trim();
+                        patch({ color: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(next) ? next : null });
+                      }}
+                    />
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => patch({ color: null })}
+                    >
+                      Цвет темы
+                    </button>
+                  </div>
+                </Field>
+
+                <SliderField
+                  label={isUiIcon ? 'Размер (множитель от вёрстки)' : 'Размер (доля клетки)'}
+                  value={visual.scale}
+                  min={TILE_VISUAL_LIMITS.scaleMin}
+                  max={3}
+                  step={0.01}
+                  onChange={(scale) => patch({ scale })}
+                />
+                {/* Сдвиг имеет смысл только на клетке: в потоке вёрстки иконку двигать нечем. */}
+                {!isUiIcon && (
+                  <>
+                    <SliderField
+                      label="Сдвиг по горизонтали"
+                      value={visual.offsetX}
+                      min={-1.5}
+                      max={1.5}
+                      step={0.01}
+                      onChange={(offsetX) => patch({ offsetX })}
+                    />
+                    <SliderField
+                      label="Сдвиг по вертикали"
+                      value={visual.offsetY}
+                      min={-1.5}
+                      max={1.5}
+                      step={0.01}
+                      onChange={(offsetY) => patch({ offsetY })}
+                    />
+                  </>
+                )}
+                <SliderField
+                  label="Прозрачность"
+                  value={visual.opacity}
+                  min={TILE_VISUAL_LIMITS.opacityMin}
+                  max={1}
+                  step={0.01}
+                  onChange={(opacity) => patch({ opacity })}
+                />
+
+                <p className="text-3xs leading-relaxed text-content-faint">
+                  {isUiIcon ? (
+                    <>
+                      Настройка действует везде, где интерфейс показывает эту иконку: верхняя
+                      панель, левый рельс, списки, всплывающие сообщения. Размер — множитель к
+                      тому, что задаёт вёрстка: 1 — как сейчас, 1.5 — в полтора раза крупнее.
+                    </>
+                  ) : (
+                    <>
+                      Размер и сдвиг заданы в долях клетки, поэтому одинаково работают на
+                      квадратной и гексовой карте. Значения больше единицы выводят рисунок за
+                      клетку — это разрешено: высокий арт ложится на соседний ряд, нижние ряды
+                      рисуются поверх верхних. Размер относится ко ВСЕЙ картинке вместе с её
+                      прозрачными полями — они не обрезаются, поэтому файлу с широкими полями
+                      нужен размер больше единицы, чтобы рисунок дотянул до краёв клетки.
+                    </>
+                  )}{' '}
+                  Значение по умолчанию: {formatVisual(defaultTileVisual(selected.key))}.
+                </p>
+              </div>
+            )}
+          </Panel>
+        </div>
+
+        <PresetList
+          presets={presets}
+          appliedPresetId={appliedPresetId}
+          busy={busy}
+          onLoad={onLoadPreset}
+          onApply={onApplyPreset}
+          onRename={onRenamePreset}
+          onDelete={onDeletePreset}
+        />
+        </div>
+      </div>
+
+      {/* Нижняя панель действий */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2">
+        <span className="flex items-center gap-2 text-2xs text-content-faint">
+          <ImageIcon size={12} aria-hidden="true" />
+          Изменено тайлов: <Badge tone={changedKeys.size > 0 ? 'accent' : 'neutral'}>{changedKeys.size}</Badge>
+          <span title="Счётчик сохранений, а не список: сами наборы — в «Сохранённых конфигурациях» выше">
+            сохранений всего: {version}
+          </span>
+          {status === 'error' && <Badge tone="danger">конфигурация не загрузилась</Badge>}
+        </span>
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            disabled={busy}
+            onClick={() => {
+              setWorking(entries);
+              clearDraft();
+              setSaved(false);
+              void reload();
+            }}
+          >
+            <RotateCcw size={11} aria-hidden="true" />
+            Вернуть сохранённое
+          </button>
+          <input
+            className="input input-xs w-56"
+            placeholder="Название сохранения"
+            maxLength={80}
+            value={saveName}
+            onChange={(e) => setSaveName(e.target.value)}
+          />
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            disabled={busy || saveName.trim() === ''}
+            onClick={() => void onSaveAsPreset()}
+            title="Сохранить набор в список, не показывая его игрокам"
+          >
+            <FolderOpen size={11} aria-hidden="true" />
+            Отложить под названием
+          </button>
+          <button type="button" className="btn-primary btn-xs" disabled={busy || !dirty} onClick={onSave}>
+            <Save size={11} aria-hidden="true" />
+            Сохранить для всех
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Значок набора без учёта правок администратора.
+ *
+ * Именно «сырой»: в списке выбора нужно видеть, ЧТО ты выбираешь. GameIcon применил бы к нему
+ * настройку с тем же ключом — и скрытый значок в списке выглядел бы пустой строкой, а
+ * перекрашенный врал бы про свой вид.
+ */
+function RawGlyph({ name, size = 16 }: { name: string; size?: number }) {
+  const d = GLYPH_PATHS[GLYPH_ALIASES[name] ?? name];
+  if (!d) return <span className="text-3xs text-content-faint">—</span>;
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
+/** Миниатюра картинки из набора арта: тот же обрезанный рисунок, что ляжет на карту. */
+function AssetThumb({ url }: { url: string }) {
+  const data = tileArtDataUrl(url);
+  if (!data) return <span className="text-3xs text-content-faint">…</span>;
+  return <img src={data} alt="" className="max-h-5 max-w-5 object-contain" />;
+}
+
+interface PickerOption {
+  value: string;
+  label: string;
+  hint?: string;
+  preview: ReactNode;
+}
+
+/**
+ * Выпадающий список, в котором видно сам вариант.
+ *
+ * Нативный <select> не умеет рисовать внутри себя ни SVG, ни картинку — а выбирать значок или
+ * тайл по одному имени файла невозможно. Поэтому кнопка + всплывающий список: с превью,
+ * с поиском (значков полторы сотни) и закрытием по клику мимо и по Esc.
+ */
+function OptionPicker({
+  value,
+  options,
+  onChange,
+  searchable = false,
+}: {
+  value: string;
+  options: PickerOption[];
+  onChange: (value: string) => void;
+  searchable?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const boxRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  const current = options.find((o) => o.value === value) ?? options[0];
+  const q = query.trim().toLowerCase();
+  const visible = q === '' ? options : options.filter((o) => o.label.toLowerCase().includes(q));
+
+  return (
+    <div ref={boxRef} className="relative">
+      <button
+        type="button"
+        className="input input-xs flex w-full items-center gap-2 text-left"
+        onClick={() => {
+          setOpen((v) => !v);
+          setQuery('');
+        }}
+      >
+        <span className="flex h-4 w-4 shrink-0 items-center justify-center">{current?.preview}</span>
+        <span className="min-w-0 flex-1 truncate">{current?.label ?? '—'}</span>
+        <ChevronDown size={11} className="shrink-0 text-content-faint" aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div
+          className="absolute left-0 right-0 top-full z-30 mt-1 rounded border shadow-lg"
+          style={{ background: 'var(--surface-2)', borderColor: 'var(--edge)' }}
+        >
+          {searchable && (
+            <input
+              className="input input-xs m-1 w-[calc(100%-0.5rem)]"
+              autoFocus
+              placeholder="Поиск"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+          )}
+          <div className="max-h-64 overflow-y-auto p-1">
+            {visible.length === 0 && (
+              <p className="px-2 py-1 text-3xs text-content-faint">Ничего не найдено</p>
+            )}
+            {visible.map((option) => (
+              <button
+                key={option.value}
+                type="button"
+                onClick={() => {
+                  onChange(option.value);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-2xs ${
+                  option.value === value
+                    ? 'bg-surface-raised text-content'
+                    : 'text-content-muted hover:bg-surface-raised/60'
+                }`}
+              >
+                <span className="flex h-5 w-5 shrink-0 items-center justify-center">
+                  {option.preview}
+                </span>
+                <span className="min-w-0 flex-1 truncate">{option.label}</span>
+                {option.hint && (
+                  <span className="shrink-0 text-3xs text-content-faint">{option.hint}</span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Превью иконки интерфейса в тех размерах, которыми её реально рисуют панели.
+ *
+ * Ничего не пересчитывает руками: рисует ОБЫЧНЫЙ GameIcon с тем же ключом. Правка уже лежит
+ * в черновике стора, а значит применяется здесь ровно тем же кодом, что и в самой игре —
+ * второй реализации «как это будет выглядеть», способной разойтись с настоящей, не заводим.
+ */
+function UiIconPreview({ iconId, hidden }: { iconId: string; hidden: boolean }) {
+  const sizes = [11, 13, 17, 24, 48];
+  return (
+    <div className="flex flex-wrap items-end justify-center gap-4 py-3">
+      {sizes.map((size) => (
+        <div key={size} className="flex flex-col items-center gap-1">
+          <span className="flex items-center justify-center" style={{ minHeight: 48 }}>
+            {hidden ? (
+              <span className="text-3xs text-content-faint">скрыта</span>
+            ) : (
+              <GameIcon icon={iconId} size={size} />
+            )}
+          </span>
+          <span className="text-3xs text-content-faint">{size}px</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * История конфигураций.
+ *
+ * Версия в подвале — это счётчик сохранений, по нему нельзя ни выбрать, ни вернуть прошлый
+ * вид карты. Здесь лежат сами наборы: каждое сохранение попадает сюда целиком, с названием
+ * (или снимком по дате, если названия не дали), и любой можно вернуть в один клик.
+ */
+function PresetList({
+  presets,
+  appliedPresetId,
+  busy,
+  onLoad,
+  onApply,
+  onRename,
+  onDelete,
+}: {
+  presets: TilePreset[];
+  appliedPresetId: number | null;
+  busy: boolean;
+  onLoad: (id: number) => void;
+  onApply: (id: number) => void;
+  onRename: (id: number, name: string) => void;
+  onDelete: (id: number) => void;
+}) {
+  const [renamingId, setRenamingId] = useState<number | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  // Удаление подтверждается вторым кликом по той же кнопке: набор восстановить неоткуда.
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+
+  return (
+    <Panel
+      title="Сохранённые конфигурации"
+      subtitle="Каждое сохранение попадает сюда целиком — любое можно вернуть"
+      className="max-h-72 shrink-0 overflow-hidden"
+    >
+      {presets.length === 0 ? (
+        <EmptyState
+          title="Пока ничего не сохранено"
+          hint="Первое сохранение появится здесь автоматически — с названием, которое вы введёте внизу."
+        />
+      ) : (
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+          {presets.map((preset) => {
+            const applied = preset.id === appliedPresetId;
+            return (
+              <div
+                key={preset.id}
+                className={`flex flex-wrap items-center gap-2 rounded px-2 py-1.5 text-2xs ${
+                  applied ? 'bg-surface-raised' : 'hover:bg-surface-raised/60'
+                }`}
+              >
+                <Clock size={11} className="shrink-0 text-content-faint" aria-hidden="true" />
+
+                {renamingId === preset.id ? (
+                  <input
+                    className="input input-xs min-w-0 flex-1"
+                    autoFocus
+                    maxLength={80}
+                    value={renameValue}
+                    onChange={(e) => setRenameValue(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && renameValue.trim() !== '') {
+                        onRename(preset.id, renameValue.trim());
+                        setRenamingId(null);
+                      }
+                      if (e.key === 'Escape') setRenamingId(null);
+                    }}
+                    onBlur={() => setRenamingId(null)}
+                  />
+                ) : (
+                  <span className="min-w-0 flex-1 truncate text-content">{preset.name}</span>
+                )}
+
+                {applied && (
+                  <Badge tone="accent">
+                    <Check size={10} aria-hidden="true" /> на карте
+                  </Badge>
+                )}
+                <span className="shrink-0 text-content-faint">
+                  правок: {preset.entryCount} · {new Date(preset.createdAt).toLocaleString('ru-RU')}
+                </span>
+
+                <span className="flex shrink-0 gap-1">
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    disabled={busy}
+                    onClick={() => onLoad(preset.id)}
+                    title="Открыть этот набор в редакторе, не применяя игрокам"
+                  >
+                    <FolderOpen size={11} aria-hidden="true" />
+                    Открыть
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    disabled={busy || applied}
+                    onClick={() => onApply(preset.id)}
+                    title="Вернуть этот набор всем игрокам"
+                  >
+                    <RotateCcw size={11} aria-hidden="true" />
+                    Вернуть всем
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    onClick={() => {
+                      setRenamingId(preset.id);
+                      setRenameValue(preset.name);
+                    }}
+                    title="Переименовать"
+                  >
+                    <Pencil size={11} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className={confirmDeleteId === preset.id ? 'btn-danger btn-xs' : 'btn-ghost btn-xs'}
+                    onClick={() => {
+                      if (confirmDeleteId === preset.id) {
+                        onDelete(preset.id);
+                        setConfirmDeleteId(null);
+                      } else {
+                        setConfirmDeleteId(preset.id);
+                      }
+                    }}
+                    title="Удалить набор"
+                  >
+                    <Trash2 size={11} aria-hidden="true" />
+                    {confirmDeleteId === preset.id ? 'Точно?' : ''}
+                  </button>
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+/** Ползунок с числом рядом: мышью — грубо, полем ввода — точно. */
+function SliderField({
+  label,
+  value,
+  min,
+  max,
+  step,
+  onChange,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <Field label={label}>
+      <div className="flex items-center gap-2">
+        <input
+          type="range"
+          className="flex-1"
+          min={min}
+          max={max}
+          step={step}
+          value={value}
+          onChange={(e) => onChange(Number(e.target.value))}
+        />
+        <input
+          type="number"
+          className="input input-xs w-20"
+          min={min}
+          max={max}
+          step={step}
+          value={Number(value.toFixed(3))}
+          onChange={(e) => {
+            const next = Number(e.target.value);
+            if (Number.isFinite(next)) onChange(Math.min(max, Math.max(min, next)));
+          }}
+        />
+      </div>
+    </Field>
+  );
+}
+
+function formatVisual(visual: TileVisual): string {
+  const parts = [`размер ${visual.scale}`];
+  if (visual.offsetX !== 0 || visual.offsetY !== 0) {
+    parts.push(`сдвиг ${visual.offsetX} / ${visual.offsetY}`);
+  }
+  if (visual.opacity !== 1) parts.push(`прозрачность ${visual.opacity}`);
+  parts.push(visual.art ? 'своя картинка' : 'штатный значок');
+  return parts.join(', ');
+}

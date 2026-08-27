@@ -26,6 +26,7 @@ import { setActiveGridGeometry, gridDistance } from '../../core/math/hexGeometry
 import {
   CELL,
   GAP,
+  HEX_HEIGHT,
   HEX_SIZE,
   cellCenterIn,
   cellStepIn,
@@ -54,6 +55,14 @@ import {
   loadTerrainTile,
   terrainLayerKey,
 } from './terrainTexture';
+import { getTileArt, loadTileArt } from './tileArt';
+import { getTileVisuals, useTileVisualStore } from '../../features/tileVisualStore';
+import {
+  collectArtUrls,
+  colorToNumber,
+  resolveTileVisual,
+  tileVisualKey,
+} from '../../core/tiles/tileVisual';
 
 // Grid display mode - динамический, берётся из текущей карты.
 // ВАЖНО: схема карт (core/gameTypes.maps.ts -> GridType) допускает ТОЛЬКО 'square' | 'hex',
@@ -74,6 +83,12 @@ const DRAG_THRESHOLD_PX = 4;
  * плита, и она читается на клетке даже 24 пикселями.
  */
 const RUIN_ICON = 'broken_image';
+
+/*
+ * z-порядок подписей в слое иконок. Заведомо выше любого номера спрайта из пула: иконка
+ * теперь может быть крупнее клетки (редактор тайлов), а цифра под ней нечитаема.
+ */
+const TEXT_Z_INDEX = 1_000_000;
 
 /*
  * Стабильная «пустая карта уровней» для селектора. Литерал `|| {}` каждый раз возвращал бы НОВЫЙ
@@ -323,7 +338,19 @@ export function FactoryGrid() {
     ]);
     // Подложка клеток — тем же приёмом: без предзагрузки карта первую секунду голая.
     void loadTerrainTile();
+    // Общая для всех игроков настройка вида тайлов (редактор карты в админке).
+    void useTileVisualStore.getState().ensureLoaded();
   }, []);
+
+  /*
+   * Картинки тайлов. Список берётся из ДЕЙСТВУЮЩЕЙ конфигурации, поэтому эффект перезапускается
+   * и когда админ поменял арт у себя в редакторе, и когда правка приехала по SSE у всех
+   * остальных: новый файл должен быть на экране без перезагрузки страницы.
+   */
+  const tileVisualRevision = useTileVisualStore((s) => s.revision);
+  useEffect(() => {
+    for (const url of collectArtUrls(getTileVisuals())) void loadTileArt(url);
+  }, [tileVisualRevision]);
 
   const camRef = useRef({
     zoom: 1,
@@ -573,6 +600,13 @@ export function FactoryGrid() {
       world.addChild(g);
 
       const textLayer = new PIXI.Container();
+      /*
+       * Порядок вывода задаём zIndex, а не порядком детей. Спрайты берутся из пула, слоты
+       * достаются разным клеткам по мере движения камеры, и без сортировки «кто поверх кого»
+       * менялось бы от кадра к кадру. А перекрытия теперь штатны: редактор тайлов разрешает
+       * сделать иконку больше клетки, и высокий арт обязан ложиться на верхний ряд предсказуемо.
+       */
+      textLayer.sortableChildren = true;
       textLayerRef.current = textLayer;
       world.addChild(textLayer);
 
@@ -1219,6 +1253,8 @@ export function FactoryGrid() {
         t.visible = true;
         // Прозрачность сбрасываем: слот мог достаться от вызывающего, который её приглушал.
         t.alpha = 1;
+        // Подписи держим над иконками: слой отсортирован, а иконка может быть больше клетки.
+        t.zIndex = TEXT_Z_INDEX;
         // Добавляем на слой если еще не добавлен
         if (textLayer && t.parent !== textLayer) {
           textLayer.addChild(t);
@@ -1226,6 +1262,7 @@ export function FactoryGrid() {
       } else {
         // Создаем новый только если пул пуст
         t = new PIXI.Text({ text, style });
+        t.zIndex = TEXT_Z_INDEX;
         textPool.push(t);
         if (textLayer) textLayer.addChild(t);
       }
@@ -1266,12 +1303,10 @@ export function FactoryGrid() {
     let iconPoolIndex = 0;
 
     /**
-     * Возвращает спрайт с иконкой по её ключу (эмодзи из данных здания).
-     * null, если текстура ещё не растеризована — кадром позже она появится.
+     * Спрайт из пула под уже готовую текстуру. Общая часть глифов и тайлов месторождений:
+     * пул один (спрайты взаимозаменяемы), различаются только размер, якорь и тинт.
      */
-    const getIconFromPool = (icon: string, size: number): PIXI.Sprite | null => {
-      const texture = getIconTexture(icon);
-      if (!texture) return null;
+    function takeSpriteFromPool(texture: PIXI.Texture): PIXI.Sprite {
       let sp: PIXI.Sprite;
       if (iconPoolIndex < iconPool.length) {
         sp = iconPool[iconPoolIndex];
@@ -1283,15 +1318,78 @@ export function FactoryGrid() {
         iconPool.push(sp);
         if (textLayer) textLayer.addChild(sp);
       }
-      sp.anchor.set(0.5, 0.5);
-      sp.width = size;
-      sp.height = size;
       sp.alpha = 1;
-      // Textures rasterise white so the tint is the only thing colouring them;
-      // the default is the map foreground, matching the reference's buildings.
-      sp.tint = THEME_COLORS.cyberText;
       sp.rotation = 0;
+      /*
+       * z-порядок = порядок отрисовки. Клетки обходятся рядами сверху вниз, поэтому нижний
+       * ряд ложится ПОВЕРХ верхнего — так же, как грунт (terrainTexture.ts). Без этого
+       * перекрытие определялось бы номером слота в пуле, то есть менялось бы при панораме.
+       */
+      sp.zIndex = iconPoolIndex;
       iconPoolIndex++;
+      return sp;
+    }
+
+    /*
+     * ЕДИНАЯ ТОЧКА ОТРИСОВКИ ИКОНКИ КЛЕТКИ (редактор тайлов).
+     *
+     * Раньше каждое место рисовало иконку само и знало свой магический размер
+     * (`CELL * 0.6`, `HEX_SIZE * 0.8`, «18 пикселей»). Теперь размер, сдвиг, прозрачность и
+     * сама картинка приходят из общей конфигурации (core/tiles/tileVisual.ts), которую правит
+     * администратор; вызывающий говорит только, ЧТО он рисует и где центр клетки.
+     *
+     * Единица измерения — клетка: `scale` и сдвиги задаются в её долях, поэтому одна и та же
+     * настройка работает и на квадратной карте, и на гексовой.
+     */
+    const visuals = getTileVisuals();
+    const artUnit = isHex ? HEX_HEIGHT : CELL;
+
+    /**
+     * Рисует иконку тайла и возвращает спрайт (или null: иконка скрыта в настройках либо
+     * текстура ещё не готова — кадром позже она появится).
+     *
+     * `glyph` — штатный значок набора; он используется, когда картинка не назначена.
+     * `alpha` — прозрачность, которую посчитал сам рендер (стройка, пауза, остаток жилы);
+     * настройка тайла её домножает, а не отменяет.
+     */
+    const drawTileIcon = (
+      key: string,
+      glyph: string,
+      x: number,
+      y: number,
+      alpha = 1,
+    ): PIXI.Sprite | null => {
+      const visual = resolveTileVisual(key, visuals);
+      if (visual.hidden) return null;
+
+      const span = artUnit * visual.scale;
+      const art = visual.art ? getTileArt(visual.art) : null;
+      let sp: PIXI.Sprite;
+
+      if (art) {
+        sp = takeSpriteFromPool(art.texture);
+        // Картинка цветная: тинт обязан быть белым, иначе её перекрасит. Пропорции сохраняем,
+        // вписывая арт по УЗКОЙ стороне — заданный размер это габарит, а не растяжение.
+        const w = Math.min(span, span / art.aspect);
+        sp.width = w;
+        sp.height = w * art.aspect;
+        sp.tint = 0xffffff;
+      } else {
+        // Значок можно подменить другим из набора — тогда меняется ВХОД резолвера, а дальше
+        // всё как обычно: текстуры кешируются по имени значка, лишней растеризации нет.
+        const texture = getIconTexture(visual.glyph ?? glyph);
+        if (!texture) return null;
+        sp = takeSpriteFromPool(texture);
+        sp.width = span;
+        sp.height = span;
+        // Глифы растеризованы белыми, цвет им даёт только тинт.
+        sp.tint = colorToNumber(visual.color) ?? THEME_COLORS.cyberText;
+      }
+
+      sp.anchor.set(0.5, 0.5);
+      sp.x = x + visual.offsetX * artUnit;
+      sp.y = y + visual.offsetY * artUnit;
+      sp.alpha = alpha * visual.opacity;
       return sp;
     };
 
@@ -1427,12 +1525,7 @@ export function FactoryGrid() {
 
                       // Source Icon (Lightning)
                       if (isSource && showDetailedText && textLayer) {
-                          const powerIcon = getIconFromPool('⚡', 18);
-                          if (powerIcon) {
-                            powerIcon.x = px;
-                            powerIcon.y = py - iconSpan / 4;
-                            powerIcon.alpha = 0.75;
-                          }
+                          drawTileIcon('special:power_source', '⚡', px, py - iconSpan / 4, 0.75);
                       }
 
                       // Warning Frame (Red) - Unpowered
@@ -1443,11 +1536,7 @@ export function FactoryGrid() {
 
                            // Warning Icon — в левом верхнем углу клетки, но внутри её формы.
                            if (showDetailedText && textLayer) {
-                               const warningIcon = getIconFromPool('⚠', 14);
-                               if (warningIcon) {
-                                 warningIcon.x = px - iconSpan / 4;
-                                 warningIcon.y = py - iconSpan / 4;
-                               }
+                               drawTileIcon('special:warning', '⚠', px - iconSpan / 4, py - iconSpan / 4);
                             }
                       }
                   }
@@ -1457,10 +1546,8 @@ export function FactoryGrid() {
 
         if (textLayer && showText) {
           if (isBase) {
-            const t = getIconFromPool('🏠', isHex ? HEX_SIZE : CELL * 0.62);
+            const t = drawTileIcon('special:base', '🏠', px, py);
             if (t) {
-              t.x = px;
-              t.y = py;
               /*
                * Красный дом + пульсирующая рамка, пока по базе действительно идёт урон
                * (bigplan 39). Раньше единственным следом попадания была просевшая полоса HP
@@ -1511,23 +1598,22 @@ export function FactoryGrid() {
 
             const centerX = px;
             const centerY = py;
-            const t = getIconFromPool(emoji, isHex ? HEX_SIZE : CELL * 0.6);
+            /*
+             * Прозрачность считаем ДО отрисовки: настройка тайла её домножает, и выставлять
+             * альфу после вызова значило бы затирать заданную администратором.
+             */
+            const stateAlpha = isRuined ? 0.35 : job ? 0.45 : isDisabled ? 0.7 : 1;
+            const t = drawTileIcon(
+              tileVisualKey('building', buildingId),
+              emoji,
+              centerX,
+              centerY - (isDisabled ? 6 : 0),
+              stateAlpha,
+            );
             if (t) {
-              t.x = centerX;
-              t.y = centerY - (isDisabled ? 6 : 0);
-              // Отключённое здание гасим и красим в красный, как раньше делал стиль текста.
-              if (isDisabled) {
-                t.tint = THEME_COLORS.cyberRed;
-                t.alpha = 0.7;
-              }
-              // Недостроенное — полупрозрачное: видно, что это ещё «стройка», а не здание.
-              if (job) {
-                t.alpha = 0.45;
-              }
-              if (isRuined) {
-                t.tint = THEME_COLORS.cyberGray;
-                t.alpha = 0.35;
-              }
+              // Отключённое здание красим в красный, как раньше делал стиль текста.
+              if (isDisabled) t.tint = THEME_COLORS.cyberRed;
+              if (isRuined) t.tint = THEME_COLORS.cyberGray;
             }
 
             if (isRuined) {
@@ -1537,13 +1623,8 @@ export function FactoryGrid() {
               g.stroke({ color: THEME_COLORS.cyberRed, width: 2, alpha: 0.55 });
 
               if (showDetailedText) {
-                const crack = getIconFromPool(RUIN_ICON, isHex ? HEX_SIZE * 0.9 : CELL * 0.55);
-                if (crack) {
-                  crack.x = centerX;
-                  crack.y = centerY;
-                  crack.tint = THEME_COLORS.cyberRed;
-                  crack.alpha = 0.85;
-                }
+                const crack = drawTileIcon('special:ruin', RUIN_ICON, centerX, centerY, 0.85);
+                if (crack) crack.tint = THEME_COLORS.cyberRed;
               }
             }
 
@@ -1593,15 +1674,16 @@ export function FactoryGrid() {
                   }
                 } else if (defense.turretsStarved && showDetailedText) {
                   // Молния = «цели есть, а стрелять нечем»: причина в энергосети, не в обороне.
-                  const icon = getIconFromPool('⚡', 14);
-                  if (icon) {
-                    // Левый нижний угол: правый верхний уже занят звездой эволюции и
-                    // процентом логистического штрафа, левый верхний — значком «нет питания».
-                    icon.x = centerX - iconSpan / 4;
-                    icon.y = centerY + iconSpan / 4;
-                    icon.tint = THEME_COLORS.cyberRed;
-                    icon.alpha = 0.9;
-                  }
+                  // Левый нижний угол: правый верхний уже занят звездой эволюции и
+                  // процентом логистического штрафа, левый верхний — значком «нет питания».
+                  const icon = drawTileIcon(
+                    'special:power_starved',
+                    '⚡',
+                    centerX - iconSpan / 4,
+                    centerY + iconSpan / 4,
+                    0.9,
+                  );
+                  if (icon) icon.tint = THEME_COLORS.cyberRed;
                 }
               } else if (buildingId === BASE_SHIELD_ID) {
                 const broken = shieldRatio <= 0;
@@ -1623,13 +1705,14 @@ export function FactoryGrid() {
                   g.arc(px, py, ringRadius, start, start + Math.PI * 2 * shieldRatio)
                     .stroke({ color: THEME_COLORS.cyberBlue, width: 3, alpha: 0.95 });
                 } else if (showDetailedText) {
-                  const icon = getIconFromPool('⚠', 14);
-                  if (icon) {
-                    icon.x = centerX - iconSpan / 4;
-                    icon.y = centerY + iconSpan / 4;
-                    icon.tint = THEME_COLORS.cyberRed;
-                    icon.alpha = 0.9;
-                  }
+                  const icon = drawTileIcon(
+                    'special:warning',
+                    '⚠',
+                    centerX - iconSpan / 4,
+                    centerY + iconSpan / 4,
+                    0.9,
+                  );
+                  if (icon) icon.tint = THEME_COLORS.cyberRed;
                 }
               }
             }
@@ -1694,20 +1777,17 @@ export function FactoryGrid() {
             
             // Добавляем звездочку для эволюционированных зданий
             if (evolutionLevel > 0 && showDetailedText) {
-              const star = getIconFromPool('⭐', 13);
-              if (star) {
-                star.x = centerX + (isHex ? 12 : 18);
-                star.y = centerY - 8;
-              }
+              drawTileIcon(
+                'special:evolution',
+                '⭐',
+                centerX + (isHex ? 12 : 18),
+                centerY - 8,
+              );
             }
 
             // Иконка паузы когда здание отключено
             if (isDisabled && showDetailedText) {
-              const pauseIcon = getIconFromPool('⏸️', 13);
-              if (pauseIcon) {
-                pauseIcon.x = centerX - (isHex ? 10 : 15);
-                pauseIcon.y = centerY - 6;
-              }
+              drawTileIcon('special:paused', '⏸️', centerX - (isHex ? 10 : 15), centerY - 6);
             }
 
             /*
@@ -1769,14 +1849,18 @@ export function FactoryGrid() {
                */
               const exhausted = isDepositExhausted(grid.depositReserves, k);
               const left = depositRatio(grid.depositReserves, k);
-              const t = getIconFromPool(
-                exhausted ? RUIN_ICON : getDepositEmoji(dep),
-                isHex ? HEX_SIZE * 0.8 : CELL * 0.5,
-              );
-              if (t) {
-                t.alpha = exhausted ? 0.3 : 0.25 + left * 0.35;
-                t.x = px;
-                t.y = py;
+              if (exhausted) {
+                drawTileIcon('special:deposit_exhausted', RUIN_ICON, px, py);
+              } else {
+                /*
+                 * Насыщенность = остаток жилы. Диапазон зависит от того, картинка это или
+                 * глиф: блёклый монохромный значок читается как «подсказка потише», а цветной
+                 * арт на альфе 0.3 выглядит грязью на песке, а не нефтяным озером.
+                 */
+                const key = tileVisualKey('deposit', dep);
+                const hasArt = resolveTileVisual(key, visuals).art !== null;
+                const alpha = hasArt ? 0.7 + left * 0.3 : 0.25 + left * 0.35;
+                drawTileIcon(key, getDepositEmoji(dep), px, py, alpha);
               }
             }
           }
@@ -1843,12 +1927,7 @@ export function FactoryGrid() {
         // Иконка логистического узла
         if (showDetailedText && textLayer) {
           const hubCenter = cellCenter(cx, cy);
-          const logisticsIcon = getIconFromPool('📦', 18);
-          if (logisticsIcon) {
-            logisticsIcon.x = hubCenter.px;
-            logisticsIcon.y = hubCenter.py - iconSpan / 4;
-            logisticsIcon.alpha = 0.75;
-          }
+          drawTileIcon('special:logistics', '📦', hubCenter.px, hubCenter.py - iconSpan / 4, 0.75);
         }
       }
       
@@ -1998,7 +2077,10 @@ export function FactoryGrid() {
       allBuildingsWithCoords,
       activeLogisticsHubs,
       powerSources,
-      currentGridMode
+      currentGridMode,
+      // Правка вида тайлов (редактор карты) должна появляться сразу — и у автора правки,
+      // и у остальных игроков, которым она приехала по SSE.
+      tileVisualRevision
   ]);
 
   // Обработчики модального окна

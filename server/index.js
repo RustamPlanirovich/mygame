@@ -18,7 +18,8 @@ import { startAIOracle, stopAIOracle } from './ai-oracle.js';
 import { startMarketSim, stopMarketSim, createMarketSimRoutes } from './market-sim/index.js';
 import { createP2PLendingRoutes, initP2PLendingTables } from './p2p-lending.js';
 import { createOfflineTradingRoutes, initOfflineTradingTables } from './offline-trading.js';
-import { createAdminRoutes, initAdminTables, bootstrapRoleForEmail } from './admin.js';
+import { createAdminRoutes, createRoleGuard, initAdminTables, bootstrapRoleForEmail } from './admin.js';
+import { createTileVisualRoutes, initTileVisualTables } from './tile-visuals.js';
 import { realtimeHub } from './realtime.js';
 import { createChatRoutes, initChatTables } from './chat.js';
 import { createPlansRoutes, initPlansTables } from './plans.js';
@@ -1248,6 +1249,9 @@ await initChatTables(pool);
 // Списки производства: «что мне нужно построить» + заметки игрока (bigplan.md, пункт 37)
 await initPlansTables(pool);
 
+// Редактор тайлов карты: общий для всех игроков внешний вид клеток
+await initTileVisualTables(pool);
+
 // Регистрация маршрутов для торговой биржи и гильдий
 createMarketRoutes(app, pool, authMiddleware);
 createMarketSimRoutes(app, pool);
@@ -1278,6 +1282,12 @@ createPlansRoutes(app, pool, authMiddleware);
 
 // Админ-панель (/api/admin/*) и публичные объявления (/api/announcements)
 createAdminRoutes(app, pool, authMiddleware);
+
+/*
+ * Редактор тайлов (/api/tiles/*). Роли проверяет тот же страж, что и админка: правка меняет
+ * карту у ВСЕХ игроков, поэтому доступ только у администратора, а чтение — у любого вошедшего.
+ */
+createTileVisualRoutes(app, pool, authMiddleware, createRoleGuard(pool));
 
 if (isProduction) {
   /*
