@@ -7,6 +7,8 @@ import { memo, useState } from 'react';
 import Decimal from 'break_eternity.js';
 import { useFinanceStore } from '../../../features/financeStore';
 import { formatNumber, D } from '../../../core/math/format';
+import { FINANCE_CONFIG } from '../../../core/gameTypes.finance';
+import { OFFLINE_MAX_SECONDS } from '../../../core/systems/offlineProgress';
 import { Panel, Stat } from '../../ui';
 
 interface BankAccountProps {
@@ -15,6 +17,15 @@ interface BankAccountProps {
 }
 
 const QUICK_PERCENTS = [10, 25, 50, 100];
+
+/**
+ * «0.050» → «0.05», «14.0» → «14»: хвост из нулей в подписи ставки только шумит.
+ * Нули режем ТОЛЬКО после точки — иначе «100.0» превратилось бы в «10».
+ */
+const trimZeros = (value: number, decimals: number) => {
+  const text = value.toFixed(decimals);
+  return text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
+};
 
 /*
  * memo со сравнением по ЗНАЧЕНИЮ: tick() отдаёт новый экземпляр Decimal каждые 50 мс,
@@ -73,10 +84,22 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
     }
   };
 
-  const periodRatePercent = (bank.interestRate * 100).toFixed(1);
-  // Расчет годовой ставки при сложных процентах: (1 + r)^n - 1, где n = кол-во периодов в году
-  const periodsPerYear = (365 * 24 * 60) / 5; // Периодов по 5 минут в году
-  const annualRatePercent = ((Math.pow(1 + bank.interestRate, periodsPerYear) - 1) * 100).toFixed(0);
+  /*
+   * Ставка за пятиминутку — доли процента, `toFixed(1)` показывал бы «0.1%» вместо «0.05%».
+   * Годовую ставку тут больше не считаем: при сложном проценте `Math.pow(1.02, 105120)` не
+   * влезал в double, и панель честно печатала «≈Infinity% годовых».
+   */
+  const periodRatePercent = trimZeros(bank.interestRate * 100, 3);
+  const periodsPerDay = (24 * 60) / 5;
+  const dailyRatePercent = trimZeros(bank.interestRate * periodsPerDay * 100, 1);
+
+  // Проценты капают только на тело вклада: сверх потолка деньги просто лежат.
+  const principalCap = D(FINANCE_CONFIG.SAVINGS_INTEREST_PRINCIPAL_CAP);
+  const savings = D(bank.savingsBalance);
+  const earningPrincipal = savings.gt(principalCap) ? principalCap : savings;
+  const perPeriodIncome = earningPrincipal.mul(bank.interestRate);
+  const capReached = savings.gt(principalCap);
+  const offlineHours = Math.floor(OFFLINE_MAX_SECONDS / 3600);
 
   return (
     <div className="space-y-4">
@@ -97,7 +120,7 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
               label="Сберегательный счёт"
               value={`${formatNumber(D(bank.savingsBalance))} ₡`}
               tone="accent"
-              hint={`+${periodRatePercent}% каждые 5 мин`}
+              hint={`+${formatNumber(perPeriodIncome)} ₡ каждые 5 мин`}
             />
           </div>
         </div>
@@ -122,7 +145,8 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
             <div>
               <div className="text-emerald-400 font-medium">Процентная ставка</div>
               <div className="text-sm text-slate-400">
-                Начисление каждые 5 минут
+                Начисление каждые 5 минут на первые{' '}
+                <span className="font-mono tabular-nums">{formatNumber(principalCap)}</span> ₡
               </div>
             </div>
             <div className="text-right">
@@ -287,7 +311,18 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
           <li>Проценты начисляются автоматически каждые 5 минут</li>
           <li>
             Ставка: <span className="font-mono tabular-nums">{periodRatePercent}</span>% за период
-            (≈<span className="font-mono tabular-nums">{annualRatePercent}</span>% годовых при сложных %)
+            (≈<span className="font-mono tabular-nums">{dailyRatePercent}</span>% в сутки)
+          </li>
+          <li>
+            Доход идёт с первых{' '}
+            <span className="font-mono tabular-nums">{formatNumber(principalCap)}</span> ₡ вклада —
+            {capReached
+              ? ' ваш вклад уже выше потолка, излишек просто хранится'
+              : ' сверх этой суммы деньги просто хранятся'}
+          </li>
+          <li>
+            За время отсутствия начисляется не больше, чем за{' '}
+            <span className="font-mono tabular-nums">{offlineHours}</span> ч — как и у офлайн-добычи
           </li>
           <li>Сбережения защищены и не используются для покупок</li>
           <li>Вы можете снять средства в любой момент без штрафов</li>

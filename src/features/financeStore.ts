@@ -21,6 +21,8 @@ import {
   FINANCE_CONFIG,
   INITIAL_FINANCE_STATE,
 } from '../core/gameTypes.finance';
+import { computeSavingsInterest } from '../core/systems/savingsInterest';
+import { OFFLINE_MAX_SECONDS } from '../core/systems/offlineProgress';
 import { createAllStocks } from '../core/constants/stocks';
 import { createAllFunds, LOAN_PRODUCTS, calculateInterestRate } from '../core/constants/funds';
 import {
@@ -296,42 +298,40 @@ export const useFinanceStore = create<FinanceStore>()(
         return true;
       },
       
+      /*
+       * Начисление процентов. Вся арифметика — в чистом `computeSavingsInterest`
+       * (`core/systems/savingsInterest.ts`), там же объяснено, почему ставка линейная,
+       * с ограниченного тела вклада и с потолком отсутствия. Здесь только состояние.
+       */
       processInterest: () => {
         const state = get();
         const now = Date.now();
-        const timeSinceLastInterest = now - state.bank.lastInterestPaid;
-        
-        if (timeSinceLastInterest < FINANCE_CONFIG.INTEREST_INTERVAL_MS) {
-          return;
-        }
-        
-        const savings = D(state.bank.savingsBalance);
-        if (savings.lte(0)) {
-          set({
-            bank: {
-              ...state.bank,
-              lastInterestPaid: now,
-            },
-          });
-          return;
-        }
-        
-        // Рассчитываем проценты
-        // interestRate - это ставка за один период (5 минут), например 0.02 = 2%
-        const periods = Math.floor(timeSinceLastInterest / FINANCE_CONFIG.INTEREST_INTERVAL_MS);
-        const ratePerPeriod = state.bank.interestRate; // Ставка напрямую за период
-        
-        // Сложные проценты
-        const multiplier = Math.pow(1 + ratePerPeriod, periods);
-        const newSavings = savings.mul(multiplier);
-        const interest = newSavings.sub(savings);
-        const newTotalInterest = D(state.bank.stats.totalInterestEarned).add(interest);
-        
+
+        const result = computeSavingsInterest({
+          savings: D(state.bank.savingsBalance),
+          ratePerPeriod: state.bank.interestRate,
+          principalCap: D(FINANCE_CONFIG.SAVINGS_INTEREST_PRINCIPAL_CAP),
+          elapsedMs: now - state.bank.lastInterestPaid,
+          intervalMs: FINANCE_CONFIG.INTEREST_INTERVAL_MS,
+          // Тот же потолок, что у офлайн-добычи: банк не может быть выгоднее базы.
+          maxElapsedMs: OFFLINE_MAX_SECONDS * 1000,
+        });
+
+        // Период не закрылся — трогать состояние нечем: цикл дёргает это раз в 5 секунд,
+        // и лишний set() гонял бы перерисовку всей финансовой панели впустую.
+        if (result.consumedMs === 0) return;
+
+        // Часы игрока могли уехать назад (перевод времени, сон машины): `lastInterestPaid`
+        // из будущего дал бы elapsedMs < 0 и мёртвый счёт, поэтому не даём уйти вперёд now.
+        const nextPaid = Math.min(state.bank.lastInterestPaid + result.consumedMs, now);
+        const newSavings = D(state.bank.savingsBalance).add(result.interest);
+        const newTotalInterest = D(state.bank.stats.totalInterestEarned).add(result.interest);
+
         set({
           bank: {
             ...state.bank,
             savingsBalance: newSavings.toString(),
-            lastInterestPaid: now,
+            lastInterestPaid: nextPaid,
             stats: {
               ...state.bank.stats,
               totalInterestEarned: newTotalInterest.toString(),
@@ -1281,7 +1281,18 @@ export function hydrateFinance(raw: unknown): void {
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 
   useFinanceStore.setState({
-    bank: isObj(r.bank) ? { ...INITIAL_FINANCE_STATE.bank, ...(r.bank as object) } : INITIAL_FINANCE_STATE.bank,
+    /*
+     * Ставка НЕ берётся из сейва (см. BankAccount.interestRate): это параметр баланса.
+     * Сейвы, записанные со старой ставкой 2% за пятиминутку, иначе навсегда остались бы
+     * с экспоненциальным вкладом, сколько бы мы ни правили константу.
+     */
+    bank: isObj(r.bank)
+      ? {
+          ...INITIAL_FINANCE_STATE.bank,
+          ...(r.bank as object),
+          interestRate: FINANCE_CONFIG.SAVINGS_INTEREST_RATE,
+        }
+      : INITIAL_FINANCE_STATE.bank,
     loans: arr(r.loans, INITIAL_FINANCE_STATE.loans),
     maxLoanCapacity: str(r.maxLoanCapacity, INITIAL_FINANCE_STATE.maxLoanCapacity),
     creditScore: num(r.creditScore, INITIAL_FINANCE_STATE.creditScore),

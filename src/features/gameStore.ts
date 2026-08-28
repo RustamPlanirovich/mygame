@@ -45,7 +45,7 @@ import { RESOURCE_LABEL } from '../core/constants/labels';
 // body (serializeGame/loadSavePayload are called from actions; the INITIAL_* are read inside
 // decoders), never at module-evaluation time — ESM live bindings are already initialised by
 // the time either side runs.
-import { serializeGame, loadSavePayload } from './gameSave';
+import { serializeGame, loadSavePayload, migrateSave } from './gameSave';
 // Финансы — отдельный store, поэтому их снимок добавляется к payload здесь, а не внутри
 // serializeGame (который работает только с GameState).
 import { serializeFinance, hydrateFinance, registerGameCreditsAdapter, resetFinanceState } from './financeStore';
@@ -8826,10 +8826,18 @@ export const useGameStore = create<GameState>((set, get) => ({
          * this merge is deliberately additive so restoring the lost progression cannot
          * regress what already worked.
          */
-        const restored = loadSavePayload(save);
+        /*
+         * Один миграционный проход на весь payload, и его результат идёт И в GameState,
+         * И в финансы. Раньше `hydrateFinance` получал СЫРОЙ save, и правки миграций для
+         * секции finance терялись — а v3 именно там сдувает вклад, раздутый старой
+         * ставкой 2% за пятиминутку. migrateSave идемпотентна, повторный вызов внутри
+         * loadSavePayload ничего не меняет.
+         */
+        const migrated = migrateSave(save);
+        const restored = loadSavePayload(migrated);
         // Финансы живут в отдельном store; без этого портфель, вклады и кредиты
         // терялись при каждом входе (clearAllUserData стирает finance-storage).
-        hydrateFinance((save as { finance?: unknown }).finance);
+        hydrateFinance(migrated.finance);
         // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
         hydrateAppliedGrants((save as { appliedGrants?: unknown }).appliedGrants);
 
@@ -9484,10 +9492,18 @@ export const useGameStore = create<GameState>((set, get) => ({
          * this merge is deliberately additive so restoring the lost progression cannot
          * regress what already worked.
          */
-        const restored = loadSavePayload(save);
+        /*
+         * Один миграционный проход на весь payload, и его результат идёт И в GameState,
+         * И в финансы. Раньше `hydrateFinance` получал СЫРОЙ save, и правки миграций для
+         * секции finance терялись — а v3 именно там сдувает вклад, раздутый старой
+         * ставкой 2% за пятиминутку. migrateSave идемпотентна, повторный вызов внутри
+         * loadSavePayload ничего не меняет.
+         */
+        const migrated = migrateSave(save);
+        const restored = loadSavePayload(migrated);
         // Финансы живут в отдельном store; без этого портфель, вклады и кредиты
         // терялись при каждом входе (clearAllUserData стирает finance-storage).
-        hydrateFinance((save as { finance?: unknown }).finance);
+        hydrateFinance(migrated.finance);
         // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
         hydrateAppliedGrants((save as { appliedGrants?: unknown }).appliedGrants);
 

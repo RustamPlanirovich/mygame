@@ -168,8 +168,10 @@ const MEGASTRUCTURE_BUILD_SECONDS: Partial<Record<MegastructureId, number>> = Ob
  *      the energy telemetry; canonicalises the platform `shieldMaxHp` key.
  * v2 = building automation rules (bigplan 42): the never-executed `tileSettings.conditions`
  *      become `tileSettings.rules`, which the game loop actually runs.
+ * v3 = savings account de-inflation: balances blown up by the old 2%-per-5-minutes compound
+ *      interest are cut back to the deposited principal.
  */
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 
 // ============================================================================
 // SECTION 1 — primitive + Decimal codecs (symmetric by construction)
@@ -3148,10 +3150,57 @@ const migrateV1toV2: MigrationStep = (save) => {
   return next;
 };
 
+/**
+ * v2 -> v3: сдуть сберегательный счёт, раздутый старой ставкой.
+ *
+ * Ставка была 2% за 5 минут со СЛОЖНЫМ процентом и без потолка отсутствия, поэтому вклад
+ * 500 000 ₡, пролежавший три недели, показывал 2·10⁵⁵ ₡ (5768 периодов по 1.02). Оставить
+ * это нельзя: снятие переводит деньги в игровые кредиты, то есть один старый вклад
+ * обесценивает и производство, и биржу до конца партии.
+ *
+ * Чем срезаем. Единственная честная опора — статистика самого счёта: `totalDeposited` и
+ * `totalWithdrawn` пишутся на переводах игрока и процентами не раздуваются. Тело вклада =
+ * внесено минус снято; оставляем его с запасом ×1.5 («заработанные проценты» игроку всё же
+ * причитаются). Если статистики нет (0 внесено) — не трогаем ничего: доказательств раздутия
+ * нет, а срезать чужой законный вклад хуже, чем оставить лишнее.
+ */
+const migrateV2toV3: MigrationStep = (save) => {
+  const next: AnyRec = { ...save };
+
+  const finance = rec(next.finance);
+  const bank = rec(finance.bank);
+  if (typeof bank.savingsBalance !== 'string') {
+    next.saveVersion = 3;
+    return next;
+  }
+
+  const stats = rec(bank.stats);
+  const savings = D(bank.savingsBalance);
+  const body = D(stats.totalDeposited ?? 0).sub(D(stats.totalWithdrawn ?? 0)).max(D(0));
+
+  if (body.gt(0) && savings.gt(body.mul(1.5))) {
+    const capped = body.mul(1.5);
+    next.finance = {
+      ...finance,
+      bank: {
+        ...bank,
+        savingsBalance: capped.toString(),
+        // Статистику приводим к тому же порядку: иначе «всего заработано процентов»
+        // осталось бы с 10⁵⁵ и графики чистой стоимости снова уехали бы в бесконечность.
+        stats: { ...stats, totalInterestEarned: capped.sub(body).max(D(0)).toString() },
+      },
+    };
+  }
+
+  next.saveVersion = 3;
+  return next;
+};
+
 /** version -> step that upgrades it to version+1. */
 const MIGRATIONS: Record<number, MigrationStep> = {
   0: migrateV0toV1,
   1: migrateV1toV2,
+  2: migrateV2toV3,
 };
 
 /**
