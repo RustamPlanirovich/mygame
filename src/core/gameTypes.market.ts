@@ -616,7 +616,15 @@ export function calculateTraderBadges(
   return badges;
 }
 
-// Бонусы гильдии по уровню
+/**
+ * Бонусы гильдии по уровню.
+ *
+ * ЗЕРКАЛО server/guild-bonuses.js — правится ТОЛЬКО вместе с ним. Сервер решает,
+ * действует бонус или нет (комиссия, срок ордера, ранг в книге); здесь пороги
+ * нужны лишь чтобы панель гильдии показывала тот же список. Пока копий было три,
+ * а реализации не было вовсе, панель обещала priority_orders и bulk_discount,
+ * которых в коде не существовало (Scens/15, §7).
+ */
 export function getGuildBonuses(level: number): GuildBonus[] {
   const bonuses: GuildBonus[] = [];
   

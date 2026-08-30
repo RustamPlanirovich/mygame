@@ -32,6 +32,13 @@ import {
   isTradeableResource,
   isUuid,
 } from './market-vault.js';
+import {
+  GUILD_FEE,
+  feePercentFor,
+  hasGuildBonus,
+  orderPriorityRank,
+} from './guild-bonuses.js';
+import { grantTradeExperience } from './guild-progress.js';
 
 /**
  * МОДЕЛЬ КОМИССИИ (была несогласованной, теперь сходится до последнего знака)
@@ -62,9 +69,12 @@ import {
 
 // Константы
 const MARKET_CONSTANTS = {
-  BASE_FEE_PERCENT: 2,
-  GUILD_FEE_PERCENT: 1.5,
-  VIP_FEE_PERCENT: 1,
+  /*
+   * Ставки комиссии и пороги бонусов гильдии живут в guild-bonuses.js: их читает
+   * ещё и market-vault.js, а список бонусов показывает GuildPanel. Пока значения
+   * дублировались здесь, priority_orders и bulk_discount были объявлены в UI и
+   * не существовали в коде (Scens/15, §7).
+   */
   VIP_VOLUME_THRESHOLD: 1_000_000,
   MAX_ACTIVE_ORDERS: 100,
   MIN_ORDER_QUANTITY: 10,
@@ -299,8 +309,21 @@ export async function initMarketTables(pool) {
       ADD COLUMN IF NOT EXISTS fee_percent NUMERIC NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS escrow_resource NUMERIC NOT NULL DEFAULT 0,
       ADD COLUMN IF NOT EXISTS escrow_credits NUMERIC NOT NULL DEFAULT 0,
-      ADD COLUMN IF NOT EXISTS escrow_backed BOOLEAN NOT NULL DEFAULT FALSE;
+      ADD COLUMN IF NOT EXISTS escrow_backed BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS priority_rank SMALLINT NOT NULL DEFAULT 0;
   `);
+  /*
+   * priority_rank — бонус гильдии priority_orders (уровень 3+): при РАВНОЙ цене
+   * ордер участника такой гильдии исполняется раньше. Фиксируется при постановке
+   * по той же причине, что и fee_percent: уровень гильдии может измениться, пока
+   * ордер стоит в книге, и очередь поехала бы задним числом. Ценовой приоритет
+   * бонус не нарушает — сортировка по цене остаётся первой.
+   */
+  await pool.query(
+    `CREATE INDEX IF NOT EXISTS idx_orders_book
+       ON market_orders(resource, order_type, price_per_unit, priority_rank DESC, created_at)
+       WHERE status IN ('open', 'partial');`
+  );
   await pool.query(`
     DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'market_orders_escrow_nonneg') THEN
@@ -501,7 +524,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         params.push(status);
       }
       
-      query += ` ORDER BY o.price_per_unit ${type === 'buy' ? 'DESC' : 'ASC'}, o.created_at ASC`;
+      // Тот же порядок, что в matchOrder: иначе книга показывает очередь,
+      // которой не будет при исполнении.
+      query += ` ORDER BY o.price_per_unit ${type === 'buy' ? 'DESC' : 'ASC'}, o.priority_rank DESC, o.created_at ASC`;
       query += ` LIMIT $${paramIndex++} OFFSET $${paramIndex++}`;
       params.push(parseInt(limit), parseInt(offset));
       
@@ -643,18 +668,21 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         }
       }
 
-      // Получаем гильдию и проверяем бонусы
+      /*
+       * Бонусы гильдии. Уровень читается ОДИН раз и дальше расходится по трём
+       * решениям — сроку жизни ордера, ставке комиссии и рангу в книге. Раньше
+       * здесь стояло голое `level >= 7`, а комиссию считали по `!!guildId`:
+       * порог 7 жил в одном месте, порог 1 — в другом, а порогов 3 и 5 не было
+       * нигде, хотя панель гильдии их показывала.
+       */
       const guildId = traderResult.rows[0]?.guild_id || null;
-      let hasExtendedDuration = false;
-
+      let guildLevel = 0;
       if (guildId) {
         const guildResult = await client.query('SELECT level FROM guilds WHERE id = $1', [guildId]);
-        if (guildResult.rows.length > 0 && guildResult.rows[0].level >= 7) {
-          hasExtendedDuration = true;
-        }
+        guildLevel = Number(guildResult.rows[0]?.level) || 0;
       }
 
-      const duration = hasExtendedDuration
+      const duration = hasGuildBonus(guildLevel, 'extended_order_time')
         ? MARKET_CONSTANTS.EXTENDED_ORDER_DURATION_MS
         : MARKET_CONSTANTS.DEFAULT_ORDER_DURATION_MS;
 
@@ -662,7 +690,11 @@ export function createMarketRoutes(app, pool, authMiddleware) {
 
       // --- Расчёт эскроу ----------------------------------------------------
       // Процент комиссии фиксируется в ордере: см. «МОДЕЛЬ КОМИССИИ» в шапке файла.
-      const feePercentU = feePercentUnits(traderResult.rows[0]?.total_volume, !!guildId);
+      // Оптовая скидка (bulk_discount) считается от номинала ордера, поэтому
+      // goodsU нужен и продавцу, у которого эскроу — ресурс, а не кредиты.
+      const goodsU = mulUnits(qtyU, priceU);
+      const feePercentU = feePercentUnits(traderResult.rows[0]?.total_volume, guildLevel, goodsU);
+      const priorityRank = orderPriorityRank(guildLevel);
       const isSell = type === 'sell';
       const escrowResourceKey = isSell ? resource : VAULT_CREDITS;
       let escrowResourceU = 0n;
@@ -671,7 +703,6 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       if (isSell) {
         escrowResourceU = qtyU;
       } else {
-        const goodsU = mulUnits(qtyU, priceU);
         // Резерв комиссии — с округлением ВВЕРХ, фактическая при исполнении — ВНИЗ.
         escrowCreditsU = goodsU + feeUnits(goodsU, feePercentU, 'ceil');
       }
@@ -699,8 +730,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       const orderResult = await client.query(
         `INSERT INTO market_orders
           (player_id, order_type, resource, quantity, quantity_filled, price_per_unit, expires_at, guild_id,
-           fee_percent, escrow_resource, escrow_credits, escrow_backed)
-         VALUES ($1, $2, $3, $4::numeric, 0, $5::numeric, $6, $7, $8::numeric, $9::numeric, $10::numeric, TRUE)
+           fee_percent, escrow_resource, escrow_credits, escrow_backed, priority_rank)
+         VALUES ($1, $2, $3, $4::numeric, 0, $5::numeric, $6, $7, $8::numeric, $9::numeric, $10::numeric, TRUE,
+                 $11::smallint)
          RETURNING id, player_id, order_type, resource, quantity::text AS quantity,
                    quantity_filled::text AS quantity_filled, price_per_unit::text AS price_per_unit,
                    fee_percent::text AS fee_percent, escrow_resource::text AS escrow_resource,
@@ -716,6 +748,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
           fromUnits(feePercentU),
           fromUnits(escrowResourceU),
           fromUnits(escrowCreditsU),
+          priorityRank,
         ]
       );
 
@@ -1703,15 +1736,15 @@ async function rollbackQuietly(client) {
  * Процент комиссии в точных юнитах (шкала 12) по той же лестнице, что и раньше.
  * Порог VIP сравнивается точно, без float: total_volume приходит из NUMERIC строкой.
  */
-function feePercentUnits(totalVolumeText, hasGuild) {
+function feePercentUnits(totalVolumeText, guildLevel, goodsU = 0n) {
   const volumeU = dbUnits(totalVolumeText ?? '0');
   const vipThresholdU = toUnits(String(MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD), 0);
-  const percent =
-    volumeU >= vipThresholdU
-      ? MARKET_CONSTANTS.VIP_FEE_PERCENT
-      : hasGuild
-        ? MARKET_CONSTANTS.GUILD_FEE_PERCENT
-        : MARKET_CONSTANTS.BASE_FEE_PERCENT;
+  const bulkThresholdU = toUnits(String(GUILD_FEE.BULK_ORDER_VALUE), 0);
+  const percent = feePercentFor({
+    isVip: volumeU >= vipThresholdU,
+    guildLevel,
+    isBulk: goodsU >= bulkThresholdU,
+  });
   return toUnits(String(percent), 2);
 }
 
@@ -1813,7 +1846,7 @@ async function matchOrder(client, takerOrder, playerId) {
           AND expires_at > NOW()
           AND quantity - quantity_filled > 0
           AND NOT (id = ANY($5::uuid[]))
-        ORDER BY price_per_unit ${priceOrder}, created_at ASC, id ASC
+        ORDER BY price_per_unit ${priceOrder}, priority_rank DESC, created_at ASC, id ASC
         LIMIT 1
         FOR UPDATE SKIP LOCKED`,
       [resource, oppositeType, takerOrder.price_per_unit, playerId, skipIds]
@@ -1938,6 +1971,18 @@ async function matchOrder(client, takerOrder, playerId) {
     if (sellerFeeU > 0n) {
       await vaultDebit(client, sellerId, VAULT_CREDITS, sellerFeeU, 'trade_fee', tradeId);
     }
+
+    /*
+     * Опыт гильдии за закрытую сделку (Scens/15, §7). Это ОСНОВНОЙ источник опыта:
+     * раньше единственным был взнос в казну по курсу «кредит/100», а такая величина
+     * инфлирует вместе с экономикой — на третьем престиже один игрок закрывал гильдию
+     * до максимума за минуту. Число сделок растёт со временем игрока, а не с его
+     * прогрессом, поэтому и вклад остаётся осмысленным на любом этапе.
+     *
+     * В той же транзакции, что и расчёт: опыт за сделку, которая откатилась, — это
+     * ровно тот класс расхождений, от которого биржу здесь и защищали.
+     */
+    await grantTradeExperience(client, [buyerId, sellerId]);
 
     // --- Ордера -------------------------------------------------------------
     const makerSpentResourceU = takerIsBuy ? tradeQuantityU : 0n;

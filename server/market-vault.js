@@ -60,6 +60,8 @@
  */
 
 import { RESOURCE_UNIVERSE } from './market-sim/universe.js';
+// Ставки комиссии и пороги бонусов гильдии — один источник на весь сервер.
+import { GUILD_FEE, feePercentFor } from './guild-bonuses.js';
 
 // ============================================================================
 // КОНСТАНТЫ
@@ -584,17 +586,29 @@ async function rollback(client) {
   }
 }
 
-/** Комиссия игрока (та же лестница, что в market.js) — как строка процентов. */
-async function feePercentUnitsFor(client, playerId) {
+/**
+ * Комиссия игрока — та же лестница, что на бирже, и теперь буквально та же:
+ * ставки и пороги бонусов гильдии считает guild-bonuses.js. Раньше здесь лежала
+ * копия лестницы числами, и уровень гильдии на неё не влиял — членство в гильдии
+ * 1-го уровня давало ту же скидку, что и 10-го.
+ *
+ * @param {bigint} goodsU номинал сделки в кредитах — нужен для bulk_discount
+ */
+async function feePercentUnitsFor(client, playerId, goodsU = 0n) {
   const r = await client.query(
-    'SELECT total_volume::text AS total_volume, guild_id FROM traders WHERE player_id = $1',
+    `SELECT t.total_volume::text AS total_volume, g.level AS guild_level
+       FROM traders t
+       LEFT JOIN guilds g ON g.id = t.guild_id
+      WHERE t.player_id = $1`,
     [playerId]
   );
   const volumeU = r.rows[0] ? dbUnits(r.rows[0].total_volume) : 0n;
-  const hasGuild = !!r.rows[0]?.guild_id;
-  if (volumeU >= 1_000_000n * SCALE_UNIT) return toUnits('1', 2);
-  if (hasGuild) return toUnits('1.5', 2);
-  return toUnits('2', 2);
+  const percent = feePercentFor({
+    isVip: volumeU >= 1_000_000n * SCALE_UNIT,
+    guildLevel: Number(r.rows[0]?.guild_level) || 0,
+    isBulk: goodsU >= BigInt(GUILD_FEE.BULK_ORDER_VALUE) * SCALE_UNIT,
+  });
+  return toUnits(String(percent), 2);
 }
 
 /**
@@ -1151,7 +1165,7 @@ export function createVaultRoutes(app, pool, authMiddleware) {
         return;
       }
 
-      const feePctU = await feePercentUnitsFor(client, req.userId);
+      const feePctU = await feePercentUnitsFor(client, req.userId, wantCreditsU ?? 0n);
       const inserted = await client.query(
         `INSERT INTO market_direct_offers
            (seller_id, buyer_id, offer_resource, offer_amount, want_credits, want_resource, want_amount,

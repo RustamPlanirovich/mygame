@@ -4,6 +4,10 @@
  */
 
 import { realtimeHub } from './realtime.js';
+// Пороги бонусов держит guild-bonuses.js: их же читает рынок, иначе панель
+// гильдии и биржа расходятся (Scens/15, §7).
+import { depositExperience, getGuildBonuses, guildLevelExperience } from './guild-bonuses.js';
+import { grantGuildExperience } from './guild-progress.js';
 
 // Константы гильдий
 const GUILD_CONSTANTS = {
@@ -25,22 +29,11 @@ function getMaxGuildMembers(level) {
 }
 
 /**
- * Получение опыта для следующего уровня
+ * Порог опыта для следующего уровня. Формула — в guild-bonuses.js: её же читает
+ * начисление опыта в guild-progress.js, а копия здесь разъехалась бы с ним.
  */
 function getGuildLevelExperience(level) {
-  return 1000 * Math.pow(2, level - 1);
-}
-
-/**
- * Получение бонусов гильдии по уровню
- */
-function getGuildBonuses(level) {
-  const bonuses = [];
-  if (level >= 1) bonuses.push('trade_fee_reduction');
-  if (level >= 3) bonuses.push('priority_orders');
-  if (level >= 5) bonuses.push('bulk_discount');
-  if (level >= 7) bonuses.push('extended_order_time');
-  return bonuses;
+  return guildLevelExperience(level);
 }
 
 /**
@@ -746,26 +739,16 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         [depositAmount, id, playerId]
       );
       
-      // Добавляем опыт гильдии (1 опыт за каждые 100 кредитов)
-      const experienceGain = Math.floor(depositAmount / 100);
-      if (experienceGain > 0) {
-        await client.query(
-          'UPDATE guilds SET experience = experience + $1 WHERE id = $2',
-          [experienceGain, id]
-        );
-        
-        // Проверяем повышение уровня
-        const guildResult = await client.query('SELECT level, experience FROM guilds WHERE id = $1', [id]);
-        const guild = guildResult.rows[0];
-        const expNeeded = getGuildLevelExperience(guild.level);
-        
-        if (parseFloat(guild.experience) >= expNeeded && guild.level < GUILD_CONSTANTS.MAX_LEVEL) {
-          await client.query(
-            'UPDATE guilds SET level = level + 1, max_members = $1 WHERE id = $2',
-            [getMaxGuildMembers(guild.level + 1), id]
-          );
-        }
-      }
+      /*
+       * Опыт за взнос — ЛОГАРИФМ суммы, а не «кредит/100» (Scens/15, §7).
+       *
+       * Старая линейная шкала ломалась о Decimal-экономику: на первом забеге до 10-го
+       * уровня было не добраться, а уже на третьем престиже один игрок закрывал гильдию
+       * целиком за минуту, после чего вклад терял смысл навсегда. Основной источник
+       * опыта теперь — действия (закрытые сделки), а взнос остаётся как ускоритель,
+       * который нельзя превратить в кнопку «победить».
+       */
+      await grantGuildExperience(client, id, depositExperience(String(depositAmount)));
       
       await client.query('COMMIT');
       
