@@ -80,8 +80,13 @@ export const Minimap = () => {
   const mapSize = isExpanded ? MINIMAP_SIZE * 2 : MINIMAP_SIZE;
 
   return (
-    /* Слева внизу: справа теперь лежит панель управления, поверх карты. */
-    <div className="absolute bottom-3 left-3 z-10 animate-scale-in">
+    /*
+     * Позиция задаётся снаружи: мини-карта лежит в левой нижней КОЛОНКЕ вместе с логом
+     * ИКАРа (App.tsx). Пока у обоих было своё `absolute bottom-3 left-3`, они стояли по
+     * одному адресу и перекрывали друг друга — а высота мини-карты ещё и меняется при
+     * разворачивании, так что подобрать смещение константой было нельзя.
+     */
+    <div className="pointer-events-auto animate-scale-in">
       <div className="glass rounded-md border border-edge p-3 shadow-elev-3">
         <div className="flex items-center justify-between mb-2">
           <span className="stat-label">Мини-карта</span>

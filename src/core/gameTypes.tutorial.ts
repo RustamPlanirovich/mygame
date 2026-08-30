@@ -1,40 +1,15 @@
-// Tutorial system types
-
-export type TutorialStepId = 
-  | 'welcome'
-  | 'first_building'
-  | 'energy_system'
-  | 'resources'
-  | 'research'
-  | 'proximity'
-  | 'market'
-  | 'policies'
-  | 'galaxies'
-  | 'fleet'
-  | 'complete';
-
-export interface TutorialStep {
-  id: TutorialStepId;
-  title: string;
-  description: string;
-  highlight?: string; // CSS selector to highlight element
-  position?: 'center' | 'top' | 'bottom' | 'left' | 'right';
-  action?: {
-    type: 'click' | 'build' | 'research' | 'open_panel';
-    target?: string;
-  };
-  canSkip?: boolean;
-  nextStep?: TutorialStepId;
-  condition?: () => boolean; // Function to check if step should be shown
-}
-
-export interface TutorialState {
-  isActive: boolean;
-  isCompleted: boolean;
-  currentStep: TutorialStepId | null;
-  completedSteps: TutorialStepId[];
-  skippedSteps: TutorialStepId[];
-}
+/*
+ * Типы обучения (TutorialStep/TutorialState) удалены вместе с самим обучением.
+ *
+ * Одиннадцать слайдов из constants/tutorial.ts не видел ни один игрок: TutorialModal не был
+ * смонтирован ни в одном компоненте, а поле `step.action` ни к чему не подключалось — даже
+ * смонтированное обучение проматывалось без единого действия (Scens/14, разрывы №2 и №3).
+ * Их содержание разобрано на реплики по триггеру (core/icarus/lines.ts) и на фрагменты
+ * архива (core/icarus/archive.ts): теперь оно приходит в момент, когда механика касается
+ * игрока, а не одним экраном в начале, который забывается к тому времени, когда пригодится.
+ *
+ * В сейве этих типов никогда не было, поэтому миграция не нужна.
+ */
 
 export interface Quest {
   id: string;
@@ -75,4 +50,35 @@ export interface ScenarioState {
   collapsed: boolean;
   /** Игрок отказался от сценария: панель не показывается вообще. */
   dismissed: boolean;
+}
+
+/**
+ * ГОЛОС ИКАРА (Scens/15-Новый-сценарий.md, §2).
+ *
+ * Отдельно от ScenarioState: цель отвечает на «что делать», а ИКАР — на «что вообще
+ * происходит». Живёт в сейве, а не в uiPrefs: «какие реплики уже прозвучали» — это
+ * прогресс игрока, а не настройка интерфейса. Если бы это лежало в localStorage, то
+ * пролог проигрывался бы заново на другом устройстве и не проигрывался бы после
+ * престижа на том же.
+ */
+export interface IcarusState {
+  /** id реплики → когда прозвучала (мс). Реплики без кулдауна отсюда больше не звучат. */
+  said: Record<string, number>;
+  /**
+   * Последние реплики для панели. Обрезается, чтобы сейв не рос без предела.
+   *
+   * `speaker` — кто говорит. Канал один на всё повествование (иначе сцена торговца
+   * потребовала бы второго лога, а игрок — второго места, куда смотреть), но приписывать
+   * ИКАРу чужие слова нельзя, поэтому у реплики есть автор. Отсутствие поля означает ИКАРа.
+   */
+  log: { id: string; text: string; at: number; speaker?: string }[];
+  /**
+   * Восстановленные фрагменты архива (core/icarus/archive.ts) — id в порядке получения.
+   * Здесь же, а не отдельной секцией сейва: это тот же голос, просто другой его канал.
+   */
+  archive: string[];
+  /** Плотность речи: 'all' | 'new' | 'critical'. */
+  verbosity: string;
+  /** Когда ИКАР говорил в последний раз — из этого считается пауза между репликами. */
+  lastSpokeAt: number;
 }

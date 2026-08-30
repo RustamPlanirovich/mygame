@@ -14,6 +14,10 @@ export type PanelSectionId =
   | 'quests'
   | 'combat'
   | 'market'
+  // Вольный торговец (Scens/15, §4): появляется только после сцены знакомства.
+  | 'trader'
+  // Журнал фрагментов архива (Scens/15, §2): появляется с первым фрагментом.
+  | 'archive'
   | 'finance'
   | 'analytics'
   | 'research'

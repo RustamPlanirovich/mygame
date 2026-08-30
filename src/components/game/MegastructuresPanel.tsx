@@ -1,7 +1,7 @@
 
 import { useGameStore } from '../../features/gameStore';
 import { MEGASTRUCTURES, canBuildMegastructure } from '../../core/constants/megastructures';
-import { GAME_ENDINGS, checkEndingRequirements } from '../../core/constants/megastructures';
+import { GAME_ENDINGS, checkEndingRequirements, endingCheckStateFrom } from '../../core/constants/megastructures';
 import type { MegastructureId, EndingId } from '../../core/gameTypes';
 import { formatNumber } from '../../core/math/format';
 import Decimal from 'break_eternity.js';
@@ -17,7 +17,6 @@ export function MegastructuresPanel() {
     research,
     startMegastructure,
     toggleMegastructure,
-    galaxies,
   } = useGameStore();
 
   /*
@@ -195,15 +194,12 @@ export function MegastructuresPanel() {
 
   const renderEndingProgress = (id: EndingId) => {
     const ending = GAME_ENDINGS[id];
-    const progress = checkEndingRequirements(id, {
-      galaxies: [], // Simplified
-      platforms: galaxies.platforms,
-      ships: useGameStore.getState().fleet.ships,
-      megastructures,
-      contracts: 0, // TODO: track completed contracts
-      technologies: research.technologies,
-      activePolicies: useGameStore.getState().politics.activePolicies,
-    });
+    /*
+     * Здесь стояла своя сборка состояния с `galaxies: []` и `contracts: 0`: панель
+     * показывала прогресс, посчитанный не по игре игрока, а кнопка проверяла его по
+     * настоящему стору. Теперь и показ, и проверка идут через endingCheckStateFrom.
+     */
+    const progress = checkEndingRequirements(id, endingCheckStateFrom(useGameStore.getState()));
 
     return (
       <div 

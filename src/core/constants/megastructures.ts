@@ -1,6 +1,8 @@
 import Decimal from 'break_eternity.js';
-import type { Megastructure, MegastructureId, GameEnding, EndingId } from '../gameTypes';
+import type { Megastructure, MegastructureId, GameEnding, EndingId, TechnologyId, GameState } from '../gameTypes';
 import { resourceLabel } from '../i18n/label';
+import { TECHNOLOGIES } from './technologies';
+import { ANCIENT_ARTIFACT_COUNT, countAncientArtifacts } from './ancientArtifacts';
 
 // Мегаструктуры - финальные постройки для эндгейма
 export const MEGASTRUCTURES: Record<MegastructureId, Megastructure> = {
@@ -193,17 +195,144 @@ export const GAME_ENDINGS: Record<EndingId, Omit<GameEnding, 'unlocked' | 'achie
 };
 
 // Функция для проверки требований концовки
+/**
+ * Порог концовки «Император Галактики»: числа взяты из её же specialCondition.
+ */
+const EMPEROR_PLATFORMS = 50;
+const EMPEROR_SHIPS = 200;
+
+/** Порог концовки «Освободитель». */
+const LIBERATOR_CONTRACTS = 500;
+
+/**
+ * Милитаристские политики.
+ *
+ * Категория 'military' в policies.ts содержит ЧЕТЫРЕ политики, и одна из них —
+ * «Мирное сосуществование». Считать её военной значило бы запретить пацифисту
+ * ровно ту политику, которая описывает его путь. Поэтому список явный.
+ */
+const MILITARIST_POLICIES = ['military_economy', 'defense_reinforcement', 'aggressive_expansion'];
+
+/** Технология, до которой (включительно) надо дойти для концовки «Цифровой Бог». */
+const DIGITAL_GOD_TECH: TechnologyId = 'galactic_rule';
+
+/** Технология, обязательная для концовки «Цикл Возрождения». */
+const REBIRTH_TECH: TechnologyId = 'ai_restoration';
+
+/**
+ * Технология и всё, что ей предшествует. Рекурсия по prerequisites, а не «все
+ * технологии эр 1..N»: дерево не плоское, и в поздних эрах есть ветки, к финалу
+ * отношения не имеющие. Защита от циклов — на случай опечатки в prerequisites.
+ */
+function technologyClosure(rootId: TechnologyId): TechnologyId[] {
+  const seen = new Set<TechnologyId>();
+  const stack: TechnologyId[] = [rootId];
+  while (stack.length > 0) {
+    const id = stack.pop() as TechnologyId;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    for (const prerequisite of TECHNOLOGIES[id]?.prerequisites ?? []) {
+      if (!seen.has(prerequisite)) stack.push(prerequisite);
+    }
+  }
+  return [...seen];
+}
+
+/**
+ * Проверка специального условия концовки.
+ *
+ * ПОЧЕМУ ЭТО ОТДЕЛЬНАЯ ФУНКЦИЯ, А НЕ КОММЕНТАРИЙ «TODO»
+ * Раньше здесь стояло: `missing.push(ending.requirements.specialCondition)` —
+ * безусловно, с пояснением «для простоты добавляем как не выполнено». specialCondition
+ * задан у ВСЕХ четырёх концовок, значит missing.length >= 1 всегда, значит met === false
+ * всегда. Ни одна концовка не была достижима ни при каком состоянии игры, а вместе с
+ * ними были недоступны четыре престиж-улучшения тира 4 (Scens/14, разрыв №1).
+ *
+ * Возвращает `null`, если условие выполнено, иначе — текст недостающего С ЦИФРАМИ:
+ * «50 платформ» без «(12/50)» не говорит игроку, близок он или нет.
+ */
+function checkSpecialCondition(
+  endingId: EndingId,
+  state: EndingCheckState
+): string | null {
+  switch (endingId) {
+    case 'galactic_emperor': {
+      const platforms = state.platforms?.length ?? 0;
+      const ships = state.ships?.length ?? 0;
+      if (platforms >= EMPEROR_PLATFORMS && ships >= EMPEROR_SHIPS) return null;
+      return `Постройте ${EMPEROR_PLATFORMS} платформ (${platforms}/${EMPEROR_PLATFORMS}) и флот из ${EMPEROR_SHIPS} кораблей (${ships}/${EMPEROR_SHIPS})`;
+    }
+
+    case 'digital_god': {
+      const required = technologyClosure(DIGITAL_GOD_TECH);
+      const researched = required.filter((id) => state.technologies?.[id]);
+      if (researched.length === required.length) return null;
+      return `Исследуйте всё до «${TECHNOLOGIES[DIGITAL_GOD_TECH]?.name ?? DIGITAL_GOD_TECH}» (${researched.length}/${required.length})`;
+    }
+
+    case 'liberator': {
+      const active = state.activePolicies ?? [];
+      const militarist = active.filter((id) => MILITARIST_POLICIES.includes(id));
+      if (state.contracts >= LIBERATOR_CONTRACTS && militarist.length === 0) return null;
+      if (militarist.length > 0) {
+        return `Отключите военные политики (активно: ${militarist.length}) и завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`;
+      }
+      return `Завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`;
+    }
+
+    case 'rebirth_cycle': {
+      const found = countAncientArtifacts(state.artifacts ?? []);
+      const restored = Boolean(state.technologies?.[REBIRTH_TECH]);
+      if (found >= ANCIENT_ARTIFACT_COUNT && restored) return null;
+      if (!restored) {
+        return `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT}) и исследуйте «${TECHNOLOGIES[REBIRTH_TECH]?.name ?? REBIRTH_TECH}»`;
+      }
+      return `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT})`;
+    }
+
+    default:
+      return null;
+  }
+}
+
+/**
+ * Сборка состояния для проверки концовок — ОДНА на всех.
+ *
+ * Раньше состояние собирали в трёх местах по-своему, и панель концовок
+ * (MegastructuresPanel) передавала `galaxies: []` и `contracts: 0` с пометками
+ * «Simplified» и «TODO». То есть игрок в интерфейсе видел прогресс, посчитанный
+ * НЕ по своей игре: галактик всегда ноль, контрактов всегда ноль. Кнопка при этом
+ * читала настоящие значения из стора — показ и проверка расходились.
+ */
+export function endingCheckStateFrom(state: GameState): EndingCheckState {
+  return {
+    // «Контролировать галактику» в этой игре и значит «открыть её».
+    galaxies: state.galaxies.unlockedGalaxies.map(() => ({ explored: true })),
+    platforms: state.galaxies.platforms,
+    ships: state.fleet.ships,
+    megastructures: state.megastructures,
+    contracts: state.stats.contractsCompleted,
+    technologies: state.research.technologies,
+    activePolicies: state.politics.activePolicies,
+    artifacts: state.artifacts.discovered,
+  };
+}
+
+export interface EndingCheckState {
+  galaxies: { explored?: boolean }[];
+  platforms: unknown[];
+  ships: unknown[];
+  megastructures: { built?: Record<string, { active?: boolean } | undefined> } | undefined;
+  contracts: number;
+  technologies: Partial<Record<TechnologyId, boolean>>;
+  activePolicies: string[];
+  /** Найденные артефакты — нужны только концовке «Цикл Возрождения». */
+  artifacts?: readonly { id: string }[];
+}
+
 export function checkEndingRequirements(
   endingId: EndingId,
-  state: {
-    galaxies: any[];
-    platforms: any[];
-    ships: any[];
-    megastructures: any;
-    contracts: number;
-    technologies: any;
-    activePolicies: string[];
-  }
+  state: EndingCheckState
 ): { met: boolean; progress: number; missingRequirements: string[] } {
   const ending = GAME_ENDINGS[endingId];
   const missing: string[] = [];
@@ -243,12 +372,15 @@ export function checkEndingRequirements(
     }
   }
 
-  // Специальные условия добавляются как отдельные требования
+  // Специальное условие концовки — см. checkSpecialCondition.
   if (ending.requirements.specialCondition) {
     total++;
-    // Эти проверки будут специфичны для каждой концовки
-    // Для простоты добавляем их как "не выполнено" с описанием
-    missing.push(ending.requirements.specialCondition);
+    const unmet = checkSpecialCondition(endingId, state);
+    if (unmet === null) {
+      progress++;
+    } else {
+      missing.push(unmet);
+    }
   }
 
   const progressPercent = total > 0 ? (progress / total) * 100 : 0;

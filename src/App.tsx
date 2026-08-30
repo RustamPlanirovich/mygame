@@ -6,6 +6,7 @@ import { TopBar } from './components/game/TopBar';
 import { FactoryGrid } from './components/game/FactoryGrid';
 import { SelectionActionBar } from './components/game/SelectionActionBar';
 import { ScenarioGuide } from './components/game/ScenarioGuide';
+import { IcarusLog } from './components/game/IcarusLog';
 import { BaseAttackOverlay } from './components/game/BaseAttackOverlay';
 import { useServerStream } from './hooks/useServerStream';
 import { useAudio } from './hooks/useAudio';
@@ -390,10 +391,19 @@ function App() {
       */}
       <main className="relative min-h-0 flex-1 overflow-hidden">
         <FactoryGrid />
-        {!device.isMobile && <Minimap />}
         {!device.isMobile && <QuickRail />}
         {/* Ориентир «что делать дальше» (пункты 20, 29): постоянный, а не одноразовое обучение */}
         <ScenarioGuide />
+        {/*
+          Левый нижний угол — одна КОЛОНКА, а не два элемента по одному адресу.
+          Голос ИКАРа (Scens/15, §2) и мини-карта оба стояли на `absolute bottom-3 left-3`
+          и перекрывали друг друга; высота мини-карты ещё и удваивается при разворачивании,
+          поэтому развести их фиксированным отступом было нельзя — разводит flex.
+        */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2">
+          <IcarusLog />
+          {!device.isMobile && <Minimap />}
+        </div>
         {/* Панель массовых действий: появляется только при непустом выделении (пункты 10, 28) */}
         <SelectionActionBar />
         {/* Тревога «на базу напали» (пункт 39): живёт только во время волны */}

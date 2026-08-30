@@ -146,6 +146,7 @@ import { INITIAL_NANO_SWARM } from '../core/constants/nanoSwarm';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import type { JobKind } from '../core/systems/jobs';
 import { migrateLegacyConditions } from '../core/systems/buildingRules';
+import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 
 /**
  * Время постройки мегаструктур из каталога, в секундах. Нужно для миграции старых сейвов,
@@ -2198,10 +2199,14 @@ const encAscension = (src: AscensionState) => ({
   ascensionCount: nonNegInt(src.ascensionCount, 0),
   ascensionPoints: num(src.ascensionPoints, 0),
   lifetimeAscensionPoints: num(src.lifetimeAscensionPoints, 0),
+  /*
+   * Требования пишутся в сейв для читаемости дампа, но при загрузке НЕ читаются:
+   * это правила игры, а не прогресс. См. decAscension.
+   */
   requirements: {
-    minPrestigeCount: num(src.requirements?.minPrestigeCount, 10),
-    minQuantumPoints: num(src.requirements?.minQuantumPoints, 1_000_000),
-    allMegastructures: bool(src.requirements?.allMegastructures, true),
+    minPrestigeCount: num(src.requirements?.minPrestigeCount, BASE_ASCENSION_REQUIREMENTS.minPrestigeCount),
+    minQuantumPoints: num(src.requirements?.minQuantumPoints, BASE_ASCENSION_REQUIREMENTS.minQuantumPoints),
+    allMegastructures: bool(src.requirements?.allMegastructures, BASE_ASCENSION_REQUIREMENTS.allMegastructures),
   },
   multipliers: {
     qpGain: num(src.multipliers?.qpGain, 1),
@@ -2223,7 +2228,6 @@ const encAscension = (src: AscensionState) => ({
 
 const decAscension = (raw: unknown): AscensionState => {
   const r = rec(raw);
-  const req = rec(r.requirements);
   const mul = rec(r.multipliers);
   const unl = rec(r.unlocks);
   const stats = rec(r.stats);
@@ -2232,11 +2236,15 @@ const decAscension = (raw: unknown): AscensionState => {
     ascensionCount: nonNegInt(r.ascensionCount, 0),
     ascensionPoints: Math.max(0, num(r.ascensionPoints, 0)),
     lifetimeAscensionPoints: Math.max(0, num(r.lifetimeAscensionPoints, 0)),
-    requirements: {
-      minPrestigeCount: num(req.minPrestigeCount, defaults.requirements.minPrestigeCount),
-      minQuantumPoints: num(req.minQuantumPoints, defaults.requirements.minQuantumPoints),
-      allMegastructures: bool(req.allMegastructures, defaults.requirements.allMegastructures),
-    } satisfies AscensionRequirements,
+    /*
+     * ТРЕБОВАНИЯ БЕРУТСЯ ИЗ КОНСТАНТ, А НЕ ИЗ СЕЙВА.
+     *
+     * Это правила игры, а не состояние игрока: сохранённая копия означала бы, что
+     * баланс правится только для новых аккаунтов. Порог престижей опустили с 10 до 6
+     * (Scens/15, §5) — у всех, кто уже играет, в сейве лежит 10, и они одни остались бы
+     * со старым требованием навсегда.
+     */
+    requirements: { ...BASE_ASCENSION_REQUIREMENTS } satisfies AscensionRequirements,
     multipliers: {
       qpGain: num(mul.qpGain, defaults.multipliers.qpGain),
       globalProduction: num(mul.globalProduction, defaults.multipliers.globalProduction),
@@ -2551,6 +2559,120 @@ const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').Scenari
       : [],
     collapsed: r.collapsed === true,
     dismissed: r.dismissed === true,
+  };
+};
+
+// ------------------------------------------------------------------ icarus --
+
+/*
+ * Голос ИКАРа (Scens/15, §2). В сейве, а не в uiPrefs: «какие реплики уже прозвучали» —
+ * прогресс, а не настройка. В localStorage это значило бы, что пролог играет заново на
+ * втором устройстве и НЕ играет после престижа на первом.
+ *
+ * Лог обрезается и здесь, а не только в сторе: сейв читается и от старых клиентов, и
+ * распухший массив реплик попал бы в каждое автосохранение целиком.
+ */
+const ICARUS_SAVE_LOG_LIMIT = 30;
+
+const encIcarus = (src: import('../core/gameTypes.tutorial').IcarusState | undefined) => ({
+  said: Object.fromEntries(
+    Object.entries(src?.said ?? {}).map(([id, at]) => [String(id), nonNegInt(at, 0)])
+  ),
+  log: encArray((src?.log ?? []).slice(-ICARUS_SAVE_LOG_LIMIT), (entry) => ({
+    id: String(entry?.id ?? ''),
+    text: String(entry?.text ?? ''),
+    at: nonNegInt(entry?.at, 0),
+    // Автор реплики: без него сцена торговца после перезагрузки стала бы речью ИКАРа.
+    ...(entry?.speaker ? { speaker: String(entry.speaker) } : {}),
+  })),
+  // Журнал не обрезаем: фрагментов конечное число и это собираемая коллекция.
+  archive: Array.isArray(src?.archive) ? src.archive.map((id) => String(id)) : [],
+  verbosity: String(src?.verbosity ?? 'new'),
+  lastSpokeAt: nonNegInt(src?.lastSpokeAt, 0),
+});
+
+const decIcarus = (raw: unknown): import('../core/gameTypes.tutorial').IcarusState => {
+  const r = rec(raw);
+  const said: Record<string, number> = {};
+  for (const [id, at] of Object.entries(rec(r.said))) {
+    if (typeof id === 'string' && id.length > 0) said[id] = nonNegInt(at, 0);
+  }
+  const log = Array.isArray(r.log)
+    ? r.log
+        .map((entry) => rec(entry))
+        .filter((entry) => typeof entry.text === 'string' && entry.text.length > 0)
+        .map((entry) => ({
+          id: String(entry.id ?? ''),
+          text: String(entry.text),
+          at: nonNegInt(entry.at, 0),
+          ...(typeof entry.speaker === 'string' && entry.speaker.length > 0
+            ? { speaker: entry.speaker }
+            : {}),
+        }))
+        .slice(-ICARUS_SAVE_LOG_LIMIT)
+    : [];
+  // Неизвестная плотность — не ошибка сейва, а старый или чужой клиент: молча к умолчанию.
+  const verbosity =
+    r.verbosity === 'all' || r.verbosity === 'new' || r.verbosity === 'critical'
+      ? r.verbosity
+      : 'new';
+  const archive = Array.isArray(r.archive)
+    ? r.archive.filter((id): id is string => typeof id === 'string' && id.length > 0)
+    : [];
+  return { said, log, archive, verbosity, lastSpokeAt: nonNegInt(r.lastSpokeAt, 0) };
+};
+
+// -------------------------------------------------------------- npcTrader --
+
+/*
+ * Вольный торговец (Scens/15, §4). В сейве, потому что встреча — событие забега: без
+ * этого сцена знакомства играла бы заново при каждой перезагрузке, а обучающая сделка
+ * «один к одному» становилась бы бесконечным источником редких металлов.
+ */
+const encTraderDeal = (deal: import('../core/constants/npcTrader').TraderDeal) => ({
+  id: String(deal?.id ?? ''),
+  gives: String(deal?.gives ?? ''),
+  givesAmount: num(deal?.givesAmount, 0),
+  wants: String(deal?.wants ?? ''),
+  wantsAmount: num(deal?.wantsAmount, 0),
+  tutorial: deal?.tutorial === true,
+});
+
+const encNpcTrader = (src: import('../core/constants/npcTrader').NpcTraderState | undefined) => ({
+  met: src?.met === true,
+  firstDealDone: src?.firstDealDone === true,
+  deals: encArray(src?.deals ?? [], encTraderDeal),
+  refreshAt: nonNegInt(src?.refreshAt, 0),
+});
+
+const decNpcTrader = (raw: unknown): import('../core/constants/npcTrader').NpcTraderState => {
+  const r = rec(raw);
+  const deals = Array.isArray(r.deals)
+    ? r.deals
+        .map((entry) => rec(entry))
+        // Сделка без вменяемых сторон непокупаема и только мусорит панель.
+        .filter(
+          (deal) =>
+            typeof deal.id === 'string' &&
+            typeof deal.gives === 'string' &&
+            typeof deal.wants === 'string' &&
+            num(deal.givesAmount, 0) > 0 &&
+            num(deal.wantsAmount, 0) > 0
+        )
+        .map((deal) => ({
+          id: String(deal.id),
+          gives: String(deal.gives) as import('../core/gameTypes').ResourceType,
+          givesAmount: num(deal.givesAmount, 0),
+          wants: String(deal.wants) as import('../core/gameTypes').ResourceType,
+          wantsAmount: num(deal.wantsAmount, 0),
+          tutorial: deal.tutorial === true,
+        }))
+    : [];
+  return {
+    met: r.met === true,
+    firstDealDone: r.firstDealDone === true,
+    deals,
+    refreshAt: nonNegInt(r.refreshAt, 0),
   };
 };
 
@@ -2961,6 +3083,8 @@ export interface GameSaveV1 {
   grid: SavedGrid;
   /** Прогресс сценария (bigplan.md, пункты 20, 29). Пер-слотовый. */
   scenario: ReturnType<typeof encScenario>;
+  icarus: ReturnType<typeof encIcarus>;
+  npcTrader: ReturnType<typeof encNpcTrader>;
   /** Настройки интерфейса (bigplan.md, пункт 30.2). Пер-слотовые. */
   uiPrefs: ReturnType<typeof encUiPrefs>;
   research: SavedResearch;
@@ -3014,6 +3138,8 @@ export function serializeGame(state: GameState): GameSaveV1 {
     combat: encCombat(state.combat),
     grid: encGrid(state.grid),
     scenario: encScenario(state.scenario),
+    icarus: encIcarus(state.icarus),
+    npcTrader: encNpcTrader(state.npcTrader),
     uiPrefs: encUiPrefs(state.uiPrefs),
     research: encResearch(state.research),
     demons: encDemons(state.demons),
@@ -3264,6 +3390,8 @@ export function deserializeGame(raw: unknown): Partial<GameState> {
     combat: decCombat(save.combat),
     grid: decGrid(save.grid, DEFAULT_GRID as unknown as GridState),
     scenario: decScenario(save.scenario),
+    icarus: decIcarus(save.icarus),
+    npcTrader: decNpcTrader(save.npcTrader),
     uiPrefs: decUiPrefs(save.uiPrefs),
     research: decResearch(save.research),
     demons: decDemons(save.demons),

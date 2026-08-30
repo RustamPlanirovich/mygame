@@ -1,0 +1,145 @@
+/**
+ * ДВИЖОК РЕПЛИК ИКАРА (Scens/15-Новый-сценарий.md, §2).
+ *
+ * Чистая функция выбора: состояние игры + что уже сказано + время → одна реплика или
+ * ничего. Ни таймеров, ни подписок, ни побочек — всё это снаружи, в игровом цикле.
+ * Так выбор реплики проверяется тестом, а не наблюдением за экраном.
+ *
+ * ПОЧЕМУ РОВНО ОДНА РЕПЛИКА ЗА ВЫЗОВ
+ * Пачка сработавших условий, вываленная разом, — это ровно то модальное окно, от
+ * которого мы уходим, только в логе. ИКАР говорит по одной строке и с паузой.
+ */
+
+import type { GameState } from '../gameTypes';
+import { ICARUS_LINES, PROLOGUE_LINES, type IcarusChannel, type IcarusLine } from './lines';
+
+/**
+ * Плотность речи. Три позиции, а не вкл/выкл: выключив ИКАРа совсем, игрок теряет
+ * сюжет и уже не возвращается, поэтому «выкл» здесь не предусмотрено вовсе.
+ */
+export type IcarusVerbosity = 'all' | 'new' | 'critical';
+
+const CHANNELS_BY_VERBOSITY: Record<IcarusVerbosity, readonly IcarusChannel[]> = {
+  all: ['critical', 'system', 'flavor'],
+  new: ['critical', 'system'],
+  critical: ['critical'],
+};
+
+/** Пауза между репликами. Критические её не соблюдают: угроза не ждёт очереди. */
+export const MIN_GAP_MS = 12_000;
+
+/** Пауза между репликами пролога — он должен читаться, а не мелькать. */
+export const PROLOGUE_GAP_MS = 3_500;
+
+export interface IcarusSelection {
+  line: IcarusLine;
+  /** Реплика пролога: цикл проигрывает их подряд, не дожидаясь условий. */
+  isPrologue: boolean;
+}
+
+export interface IcarusSelectInput {
+  state: GameState;
+  /** id → когда сказана (мс). Реплика без cooldownSec, попавшая сюда, больше не звучит. */
+  said: Readonly<Record<string, number>>;
+  nowMs: number;
+  verbosity: IcarusVerbosity;
+  /** Когда ИКАР говорил в последний раз. 0 — ещё не говорил. */
+  lastSpokeAt: number;
+}
+
+/**
+ * Безопасный вызов условия.
+ *
+ * Условия — авторские данные, и они читают состояние глубоко (`state.politics.activePolicies`
+ * и т.п.). Одна опечатка в одном условии не должна лишать игрока ВСЕХ реплик: без этой
+ * обёртки первое же упавшее условие роняло выбор целиком, и голос ИКАРа замолкал навсегда.
+ * То же правило уже действует для цепочки целей (constants/scenario.ts) и для фрагментов
+ * архива.
+ */
+function safe(predicate: ((state: GameState) => boolean) | undefined, state: GameState): boolean {
+  if (!predicate) return false;
+  try {
+    return predicate(state) === true;
+  } catch (e) {
+    console.warn('[icarus] условие реплики упало:', e);
+    return false;
+  }
+}
+
+/** Прозвучит ли реплика ещё раз: либо не звучала, либо кулдаун истёк. */
+function isReady(line: IcarusLine, said: Readonly<Record<string, number>>, nowMs: number): boolean {
+  const saidAt = said[line.id];
+  if (saidAt === undefined) return true;
+  if (line.cooldownSec === undefined) return false;
+  return nowMs - saidAt >= line.cooldownSec * 1000;
+}
+
+/**
+ * Реплики, которые больше не нужно говорить: игрок разобрался сам.
+ * Возвращаются отдельно, чтобы вызывающий пометил их сказанными БЕЗ показа.
+ */
+export function obsoleteLines(
+  state: GameState,
+  said: Readonly<Record<string, number>>
+): IcarusLine[] {
+  return ICARUS_LINES.filter(
+    (line) => said[line.id] === undefined && safe(line.obsolete, state)
+  );
+}
+
+/**
+ * Следующая реплика — или `null`, если ИКАР молчит.
+ *
+ * Порядок решений:
+ *   1. пролог, если он ещё не досказан, — строго по order и со своей паузой;
+ *   2. иначе: фильтр по плотности → готовности → условию, и первая по списку.
+ * Внутри ICARUS_LINES порядок массива и есть приоритет, поэтому угрозы стоят выше
+ * объяснений: при одновременном срабатывании звучит то, что важнее.
+ */
+export function selectIcarusLine(input: IcarusSelectInput): IcarusSelection | null {
+  const { state, said, nowMs, verbosity, lastSpokeAt } = input;
+
+  const nextPrologue = [...PROLOGUE_LINES]
+    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+    .find((line) => said[line.id] === undefined);
+
+  if (nextPrologue) {
+    if (lastSpokeAt > 0 && nowMs - lastSpokeAt < PROLOGUE_GAP_MS) return null;
+    return { line: nextPrologue, isPrologue: true };
+  }
+
+  const allowed = CHANNELS_BY_VERBOSITY[verbosity] ?? CHANNELS_BY_VERBOSITY.new;
+  const candidates = ICARUS_LINES.filter(
+    (line) =>
+      allowed.includes(line.channel) &&
+      isReady(line, said, nowMs) &&
+      !safe(line.obsolete, state) &&
+      safe(line.when, state)
+  );
+  if (candidates.length === 0) return null;
+
+  // Критическое пробивает паузу; всё остальное её ждёт.
+  const critical = candidates.find((line) => line.channel === 'critical');
+  if (critical) return { line: critical, isPrologue: false };
+
+  if (lastSpokeAt > 0 && nowMs - lastSpokeAt < MIN_GAP_MS) return null;
+  return { line: candidates[0], isPrologue: false };
+}
+
+/**
+ * Пометить пролог прозвучавшим, ничего не показывая.
+ *
+ * Нужно при загрузке сейва, сделанного ДО появления ИКАРа: у такого сейва пустой `said`,
+ * и без этого игрок с развитой базой внезапно услышал бы «энергии на четыре минуты».
+ * Пролог — про первые секунды забега, и для чужого забега он ложь.
+ */
+export function markPrologueSeen(
+  said: Readonly<Record<string, number>>,
+  nowMs: number
+): Record<string, number> {
+  const next = { ...said };
+  for (const line of PROLOGUE_LINES) {
+    if (next[line.id] === undefined) next[line.id] = nowMs;
+  }
+  return next;
+}

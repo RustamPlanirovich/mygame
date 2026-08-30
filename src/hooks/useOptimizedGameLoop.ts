@@ -80,6 +80,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
   const rulesCheckRef = useRef<number>(0);
   const financeCheckRef = useRef<number>(0);
   const mapCheckRef = useRef<number>(0);
+  const icarusCheckRef = useRef<number>(0);
   const frameCountRef = useRef<number>(0);
   const fpsRef = useRef<number>(0);
   const lastFpsUpdateRef = useRef<number>(0);
@@ -193,6 +194,24 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
       if (rulesCheckRef.current >= 1) {
         rulesCheckRef.current = 0;
         useGameStore.getState().applyBuildingRules();
+      }
+
+      /*
+       * Голос ИКАРа (Scens/15, §2): раз в 2 секунды.
+       * ЗДЕСЬ, а не в `tick`, по той же причине, что и правила зданий и completeMap:
+       * реплика — это свой `set`, и вызов из апдейтера тика был бы вложенным `set`
+       * внутри `set` (bigplan, пункт 36). Реже нельзя — пролог из восьми реплик
+       * растянулся бы на минуты; чаще незачем: между репликами и так стоит пауза,
+       * и лишние вызовы просто вернут null.
+       */
+      icarusCheckRef.current += dt;
+      if (icarusCheckRef.current >= 2) {
+        icarusCheckRef.current = 0;
+        const narrative = useGameStore.getState();
+        // Торговец проверяется ПЕРЕД репликой: его сцена сама пишет в тот же лог,
+        // и пусть она займёт паузу канала, а не перебьёт уже сказанное.
+        narrative.updateNpcTrader();
+        narrative.speakIcarus();
       }
 
       /*

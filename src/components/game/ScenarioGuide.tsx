@@ -13,20 +13,28 @@
 import { ChevronDown, ChevronUp, Target, X } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { SCENARIO } from '../../core/constants/scenario';
+import { availableScenarioSteps, currentScenarioStep } from '../../core/constants/scenario';
 import { formatNumber } from '../../core/math/format';
 import { D } from '../../core/math/format';
 
 export function ScenarioGuide() {
   const scenario = useGameStore((s) => s.scenario);
+  const prestigeCount = useGameStore((s) => s.prestige.prestigeCount);
   const setCollapsed = useGameStore((s) => s.setScenarioCollapsed);
   const dismiss = useGameStore((s) => s.dismissScenario);
   const openSection = useUiStore((s) => s.open);
 
   if (scenario.dismissed) return null;
 
-  const done = scenario.currentIndex >= SCENARIO.length;
-  const step = done ? null : SCENARIO[scenario.currentIndex];
+  /*
+   * Считаем от доступных шагов, а не от всей цепочки: часть шагов заперта до своих глав
+   * (Scens/15, §5). «3/14», когда достижимо десять, — тот же обман, что серая кнопка
+   * запертого раздела.
+   */
+  const available = availableScenarioSteps(prestigeCount);
+  const step = currentScenarioStep(prestigeCount, scenario.completedIds);
+  const done = step === null;
+  const doneCount = available.filter((s) => scenario.completedIds.includes(s.id)).length;
 
   return (
     <div className="pointer-events-auto absolute left-3 top-3 z-20 w-[min(22rem,calc(100vw-1.5rem))]">
@@ -40,10 +48,10 @@ export function ScenarioGuide() {
         >
           <Target size={13} className="shrink-0 text-cyber-green" />
           <span className="min-w-0 flex-1 truncate text-xs text-cyber-green">
-            {done ? 'Все цели пройдены' : step!.title}
+            {done ? 'Цели этой главы пройдены' : step!.title}
           </span>
           <span className="shrink-0 font-mono text-[10px] tabular-nums text-cyber-text-dim">
-            {Math.min(scenario.currentIndex, SCENARIO.length)}/{SCENARIO.length}
+            {doneCount}/{available.length}
           </span>
           {scenario.collapsed ? (
             <ChevronDown size={13} className="shrink-0 text-cyber-text-dim" />

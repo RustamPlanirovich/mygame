@@ -121,7 +121,20 @@ import { type EnemyType, ENEMY_DEFINITIONS, getBossForLevel, createPlatformEnemy
 import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
 import { EVENT_CONFIGS, EVENT_EFFECTS, BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, isRareEvent } from '../core/constants/randomEvents';
 import { getAchievementById } from '../core/constants/achievements';
-import { MEGASTRUCTURES, GAME_ENDINGS, canBuildMegastructure, getMegastructureRewards, checkEndingRequirements } from '../core/constants/megastructures';
+import { MEGASTRUCTURES, GAME_ENDINGS, canBuildMegastructure, getMegastructureRewards, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
+import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
+import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
+import { markPrologueSeen, obsoleteLines, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
+import { newArchiveFragments } from '../core/icarus/archive';
+import {
+  DEAL_REFRESH_MS,
+  TRADER_LINES,
+  TRADER_NAME,
+  TRADER_WANTS,
+  firstDeal,
+  generateDeals,
+  shouldMeetTrader,
+} from '../core/constants/npcTrader';
 import { PRESTIGE_UPGRADES, calculateQuantumPoints, canBuyPrestigeUpgrade, getTotalPrestigeBonuses } from '../core/constants/prestige';
 import { calculateArtifactBonuses, calculateMaxSlots, calculateUsedSlots, getUpgradeCost, shouldDropArtifactFromGalaxy, generateGalaxyArtifact } from '../utils/artifactHelpers';
 import {
@@ -156,6 +169,8 @@ import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedul
 import { isEmptyPlan, planDemolition } from '../core/systems/demolition';
 import {
   EXTRACTABLE_DEPOSITS,
+  STARTER_MAP_DEPOSITS,
+  absentOnGrid,
   drainDeposit,
   ensureReserves,
   generateDepositField,
@@ -182,7 +197,7 @@ import {
 import { computePlatformDefense, platformDefenseDps } from '../core/systems/platformDefense';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { playSfx } from '../core/audio/sfx';
-import { SCENARIO, type ScenarioStep } from '../core/constants/scenario';
+import { currentScenarioStep, type ScenarioStep } from '../core/constants/scenario';
 import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
 /*
@@ -855,6 +870,32 @@ export const INITIAL_SCENARIO: import('../core/gameTypes.tutorial').ScenarioStat
 };
 
 /**
+ * Начальный голос ИКАРа (Scens/15, §2). Пустой `said` означает, что пролог ещё не звучал:
+ * именно это, а не отдельный флаг, — признак нового забега.
+ */
+export const INITIAL_ICARUS: import('../core/gameTypes.tutorial').IcarusState = {
+  said: {},
+  log: [],
+  archive: [],
+  verbosity: 'new',
+  lastSpokeAt: 0,
+};
+
+/** Сколько реплик держим в логе. Больше не нужно ни панели, ни сейву. */
+export const ICARUS_LOG_LIMIT = 30;
+
+/**
+ * Торговец до знакомства не существует (Scens/15, §4): ни панели, ни предложений.
+ * Пустые deals — не «ещё не загрузились», а «сцена ещё не сыграна».
+ */
+export const INITIAL_NPC_TRADER: import('../core/constants/npcTrader').NpcTraderState = {
+  met: false,
+  firstDealDone: false,
+  deals: [],
+  refreshAt: 0,
+};
+
+/**
  * Настройки интерфейса по умолчанию (bigplan.md, пункт 30.2).
  *
  * Шесть стартовых пинов — те же, что раньше стояли умолчанием в колонке
@@ -930,11 +971,12 @@ const INITIAL_ASCENSION: import('../core/gameTypes').AscensionState = {
   ascensionCount: 0,
   ascensionPoints: 0,
   lifetimeAscensionPoints: 0,
-  requirements: {
-    minPrestigeCount: 10,
-    minQuantumPoints: 1_000_000,
-    allMegastructures: true,
-  },
+  /*
+   * Требования вознесения — правила игры, а не прогресс игрока, поэтому берутся из
+   * constants/ascension.ts, а не переписываются здесь числом. Копия расходилась:
+   * порог престижей опустили с 10 до 6 в константах, а сейв продолжал бы носить 10.
+   */
+  requirements: { ...BASE_ASCENSION_REQUIREMENTS },
   multipliers: {
     qpGain: 1.0,
     globalProduction: 1.0,
@@ -2934,7 +2976,15 @@ const ensureGridSize = (
   };
 };
 
-const INITIAL_DEPOSIT_FIELD = generateDeposits(BASE_GRID_SIZE, BASE_GRID_SIZE);
+/*
+ * Стартовое поле раскладывается НЕ всеми типами: редких металлов и урана на этой планете
+ * не бывает (Scens/15, §4). Это не обеднение старта, а причина, по которой в игре вообще
+ * появляется торговля: первая постройка, которой нужен титан, упирается в то, что добыть
+ * его здесь нельзя ни при каком развитии.
+ */
+const INITIAL_DEPOSIT_FIELD = generateDeposits(BASE_GRID_SIZE, BASE_GRID_SIZE, {
+  types: STARTER_MAP_DEPOSITS,
+});
 
 const DEFAULT_GRID = {
   width: BASE_GRID_SIZE,
@@ -3439,6 +3489,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Отчёт об офлайн-добыче появляется только после загрузки сейва (см. loadGame).
   offlineMining: null,
   scenario: { ...INITIAL_SCENARIO },
+  icarus: { ...INITIAL_ICARUS, said: {}, log: [], archive: [] },
+  npcTrader: { ...INITIAL_NPC_TRADER, deals: [] },
   uiPrefs: { ...INITIAL_UI_PREFS, buildPanel: { ...INITIAL_UI_PREFS.buildPanel } },
 
   // Energy balance telemetry
@@ -7001,6 +7053,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Expeditions completion
       let nextExpedition = state.expedition;
+      let nextArtifacts = state.artifacts;
       if (state.expedition.active && now >= state.expedition.endsAt && state.expedition.reward) {
         const parts: string[] = [];
         for (const [k, v] of Object.entries(state.expedition.reward)) {
@@ -7019,6 +7072,29 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (bp > 0) {
           blueprints = blueprints.add(D(bp));
           parts.push(`чертежи: +${bp}`);
+        }
+
+        /*
+         * Древние Артефакты (Scens/15, §9). Единственный их источник: аномалия в
+         * экспедиции при открытой Галактике 7 «Древние Руины».
+         *
+         * ПОЧЕМУ ИМЕННО ЗДЕСЬ. Концовка «Цикл Возрождения» требует все семь, но
+         * артефакты в игре выпадали ТОЛЬКО из процедурных галактик, а те открываются
+         * после третьего вознесения — то есть заведомо позже самой концовки. Флаг
+         * anomaly уже существовал и давал лишь бонусную сталь; руины — единственное
+         * место в сеттинге, где древнее и лежит. Порядок выдачи фиксированный, дублей
+         * не бывает: nextAncientArtifact отдаёт первый ненайденный.
+         */
+        if (state.expedition.anomaly && state.galaxies.unlockedGalaxies.includes(ANCIENT_ARTIFACT_GALAXY)) {
+          const ancient = nextAncientArtifact(state.artifacts.discovered, now);
+          if (ancient) {
+            nextArtifacts = {
+              ...state.artifacts,
+              discovered: [...state.artifacts.discovered, ancient],
+              totalFound: state.artifacts.totalFound + 1,
+            };
+            parts.push(`Древний артефакт: ${ancient.name}`);
+          }
         }
 
         nextExpedition = {
@@ -8401,27 +8477,33 @@ export const useGameStore = create<GameState>((set, get) => ({
       let scenarioReward: ScenarioStep['reward'] | null = null;
       let scenarioDoneTitle: string | null = null;
 
-      if (
-        !state.scenario.dismissed &&
-        state.scenario.currentIndex < SCENARIO.length &&
-        now - lastScenarioCheckAt >= SCENARIO_CHECK_INTERVAL_MS
-      ) {
+      /*
+       * Указателем служит completedIds, а не currentIndex: шаги про биржу, контракты,
+       * политику и экспансию заперты до своих глав (Scens/15, §5), и жёсткий индекс
+       * останавливал бы цепочку на запертом шаге до самого престижа, который его
+       * откроет. currentIndex остаётся — но как «сколько сделано» для показа, не как
+       * позиция в массиве.
+       */
+      if (!state.scenario.dismissed && now - lastScenarioCheckAt >= SCENARIO_CHECK_INTERVAL_MS) {
         lastScenarioCheckAt = now;
-        const step = SCENARIO[state.scenario.currentIndex];
+        const step = currentScenarioStep(state.prestige.prestigeCount, state.scenario.completedIds);
 
         let satisfied = false;
-        try {
-          satisfied = step.check(state) === true;
-        } catch (e) {
-          // Условия — авторские данные; ошибка в одном не должна ронять тик.
-          console.warn(`[scenario] условие шага "${step.id}" упало:`, e);
+        if (step) {
+          try {
+            satisfied = step.check(state) === true;
+          } catch (e) {
+            // Условия — авторские данные; ошибка в одном не должна ронять тик.
+            console.warn(`[scenario] условие шага "${step.id}" упало:`, e);
+          }
         }
 
-        if (satisfied) {
+        if (step && satisfied) {
+          const completedIds = [...state.scenario.completedIds, step.id];
           nextScenario = {
             ...state.scenario,
-            currentIndex: state.scenario.currentIndex + 1,
-            completedIds: [...state.scenario.completedIds, step.id],
+            currentIndex: completedIds.length,
+            completedIds,
           };
           scenarioReward = step.reward ?? null;
           scenarioDoneTitle = step.title;
@@ -8506,6 +8588,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ? { meta: { ...state.meta, lifetimeEnergyProduced, blueprints } }
           : {}),
         expedition: nextExpedition,
+        artifacts: nextArtifacts,
         nanoSwarm: state.nanoSwarm,
         productionMatrix: state.productionMatrix,
         quantumNet: state.quantumNet,
@@ -9167,7 +9250,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               deposits: grid.deposits as Record<string, DepositType>,
               reserves: (grid.depositReserves ?? {}) as DepositReserves,
             }
-          : generateDeposits(grid.width, grid.height);
+          : generateDeposits(grid.width, grid.height, { types: STARTER_MAP_DEPOSITS });
 
         const desired = desiredGridSizeForResearch(loadedResearch.levels);
         /*
@@ -9252,6 +9335,21 @@ export const useGameStore = create<GameState>((set, get) => ({
            * сбрасывалась бы на первый шаг при каждой загрузке, и ориентир стал бы шумом.
            */
           scenario: restored.scenario ?? { ...INITIAL_SCENARIO },
+          /*
+           * Голос ИКАРа (Scens/15, §2). Сейв старее этой правки секции не содержит, и
+           * `said` приходит пустым — а это признак нового забега, по которому играется
+           * пролог. Для уже застроенной базы он был бы ложью («энергии на четыре минуты»
+           * при трёх десятках зданий), поэтому пролог помечается прозвучавшим молча.
+           */
+          // Торговец из сейва: встреча — событие забега (Scens/15, §4).
+          npcTrader: restored.npcTrader ?? { ...INITIAL_NPC_TRADER },
+          icarus: (() => {
+            const loaded = restored.icarus ?? { ...INITIAL_ICARUS };
+            const midGame = Object.keys(restored.grid?.tiles ?? {}).length > 0;
+            return midGame && Object.keys(loaded.said).length === 0
+              ? { ...loaded, said: markPrologueSeen(loaded.said, Date.now()) }
+              : loaded;
+          })(),
           /*
            * Настройки интерфейса (bigplan.md, пункт 30.2). Сейв старее этой правки
            * секции не содержит — тогда берём умолчания, а реальные пины подтянет
@@ -10254,7 +10352,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               deposits: grid.deposits as Record<string, DepositType>,
               reserves: (grid.depositReserves ?? {}) as DepositReserves,
             }
-          : generateDeposits(grid.width, grid.height);
+          : generateDeposits(grid.width, grid.height, { types: STARTER_MAP_DEPOSITS });
 
         // Apply sector expansion (never shrink existing saves).
         const desired = desiredGridSizeForResearch(loadedResearch.levels);
@@ -10323,6 +10421,21 @@ export const useGameStore = create<GameState>((set, get) => ({
            * сбрасывалась бы на первый шаг при каждой загрузке, и ориентир стал бы шумом.
            */
           scenario: restored.scenario ?? { ...INITIAL_SCENARIO },
+          /*
+           * Голос ИКАРа (Scens/15, §2). Сейв старее этой правки секции не содержит, и
+           * `said` приходит пустым — а это признак нового забега, по которому играется
+           * пролог. Для уже застроенной базы он был бы ложью («энергии на четыре минуты»
+           * при трёх десятках зданий), поэтому пролог помечается прозвучавшим молча.
+           */
+          // Торговец из сейва: встреча — событие забега (Scens/15, §4).
+          npcTrader: restored.npcTrader ?? { ...INITIAL_NPC_TRADER },
+          icarus: (() => {
+            const loaded = restored.icarus ?? { ...INITIAL_ICARUS };
+            const midGame = Object.keys(restored.grid?.tiles ?? {}).length > 0;
+            return midGame && Object.keys(loaded.said).length === 0
+              ? { ...loaded, said: markPrologueSeen(loaded.said, Date.now()) }
+              : loaded;
+          })(),
           /*
            * Настройки интерфейса (bigplan.md, пункт 30.2). Сейв старее этой правки
            * секции не содержит — тогда берём умолчания, а реальные пины подтянет
@@ -11594,6 +11707,225 @@ export const useGameStore = create<GameState>((set, get) => ({
       .catch((e: unknown) => console.warn('[offline] не удалось сохранить после выдачи', e));
   },
 
+  /**
+   * Одна реплика ИКАРа, если для неё пришло время (Scens/15, §2).
+   *
+   * ВЫЗЫВАЕТСЯ ИЗ ИГРОВОГО ЦИКЛА, А НЕ ИЗ `tick`. Это тот же запрет, что и у
+   * completeMap и правил зданий: здесь свой `set`, и вызов из апдейтера `tick` был бы
+   * вложенным `set` внутри `set` — внешний `return state` вернул бы снимок ДО него и
+   * молча откатил бы и реплику, и всё, что тик успел начислить (bigplan, пункт 36).
+   *
+   * Выбор реплики — чистая функция в core/icarus: здесь только запись результата.
+   */
+  speakIcarus: () => {
+    const state = get();
+    const nowMs = Date.now();
+    const verbosity = state.icarus.verbosity as IcarusVerbosity;
+
+    // Реплики, которые объяснять уже нечего: помечаем сказанными МОЛЧА.
+    const obsolete = obsoleteLines(state, state.icarus.said);
+    /*
+     * Фрагменты архива (Scens/15, §2). Проверяются здесь же, а не своим таймером: условия
+     * читают то же состояние, и второй проход по нему ради необязательного текста —
+     * расточительство. В лог уходит только ОДНА строка-уведомление: сам текст ждёт в
+     * журнале, потому что этот канал игрок вправе не читать.
+     */
+    const fragments = newArchiveFragments(state, state.icarus.archive);
+    const selection = selectIcarusLine({
+      state,
+      said: state.icarus.said,
+      nowMs,
+      verbosity,
+      lastSpokeAt: state.icarus.lastSpokeAt,
+    });
+    if (!selection && obsolete.length === 0 && fragments.length === 0) return;
+
+    set((s) => {
+      const said = { ...s.icarus.said };
+      for (const line of obsolete) said[line.id] = nowMs;
+
+      let log = s.icarus.log;
+      let lastSpokeAt = s.icarus.lastSpokeAt;
+      if (selection) {
+        const text = selection.line.dynamicText?.(s) ?? selection.line.text;
+        said[selection.line.id] = nowMs;
+        // Лог обрезается: сейв слота и так пишется целиком при каждом автосохранении.
+        log = [...s.icarus.log, { id: selection.line.id, text, at: nowMs }].slice(-ICARUS_LOG_LIMIT);
+        lastSpokeAt = nowMs;
+      }
+
+      if (fragments.length > 0) {
+        log = [
+          ...log,
+          ...fragments.map((fragment) => ({
+            id: `archive_notice_${fragment.id}`,
+            text: `Восстановлен фрагмент архива: ${fragment.title}`,
+            at: nowMs,
+          })),
+        ].slice(-ICARUS_LOG_LIMIT);
+        lastSpokeAt = nowMs;
+      }
+
+      return {
+        icarus: {
+          ...s.icarus,
+          said,
+          log,
+          lastSpokeAt,
+          archive:
+            fragments.length > 0
+              ? [...s.icarus.archive, ...fragments.map((fragment) => fragment.id)]
+              : s.icarus.archive,
+        },
+      };
+    });
+  },
+
+  /**
+   * Торговец: знакомство и обновление предложений (Scens/15, §4).
+   *
+   * ВЫЗЫВАЕТСЯ ИЗ ИГРОВОГО ЦИКЛА — как и speakIcarus, по правилу «побочки не из tick»:
+   * здесь свой `set` и добавление реплик в лог.
+   *
+   * Условие знакомства — чистая функция shouldMeetTrader: сцена не должна зависеть от
+   * того, где именно её проверяют.
+   */
+  updateNpcTrader: () => {
+    const state = get();
+    const now = Date.now();
+    /*
+     * Чего нет на карте — считаем ПО ФАКТУ разложенных клеток, а не по описанию карты:
+     * стартовое поле генерируется до выбора карты, и maps.currentMapId в этот момент
+     * указывает на другую. Ошибка в эту сторону дала бы торговца, который предлагает
+     * нефть при работающей нефтяной вышке.
+     */
+    const absent = absentOnGrid(state.grid.deposits ?? {});
+    if (absent.length === 0) return;
+
+    if (!state.npcTrader.met) {
+      /*
+       * «Взялся за постройку, которой нужен отсутствующий ресурс» — читаем ВЫБРАННОЕ
+       * здание, а не перехватываем клик: выбор уже лежит в состоянии, и отдельный хук в
+       * selectBuild завёл бы второе место, где сцена может запуститься.
+       */
+      const selectedId = state.grid.selectedBuildId;
+      const selected = selectedId ? state.buildings.find((b) => b.id === selectedId) : undefined;
+      const selectedBuildingNeedsAbsent = selected
+        ? Object.keys(selected.baseCost).some((res) => (absent as string[]).includes(res))
+        : false;
+
+      const ready = shouldMeetTrader({
+        placedBuildings: Object.keys(state.grid.tiles).length,
+        wantsInStock: getBuf(state.grid.buffers, 'base', TRADER_WANTS).toNumber(),
+        selectedBuildingNeedsAbsent,
+      });
+      if (!ready) return;
+
+      // Сцена: две реплики ИКАРа и предложение торговца. Одним набором, а не по одной —
+      // это единая сцена, и разрывать её паузами канала нечего.
+      const scene = [
+        { id: 'trader_discovery', text: TRADER_LINES.discovery, speaker: undefined },
+        { id: 'trader_signal', text: TRADER_LINES.signal, speaker: undefined },
+        { id: 'trader_offer', text: TRADER_LINES.offer, speaker: TRADER_NAME },
+      ];
+
+      set((s) => ({
+        npcTrader: {
+          ...s.npcTrader,
+          met: true,
+          deals: [firstDeal(absent[0])],
+          refreshAt: now + DEAL_REFRESH_MS,
+        },
+        icarus: {
+          ...s.icarus,
+          log: [...s.icarus.log, ...scene.map((line) => ({ ...line, at: now }))].slice(
+            -ICARUS_LOG_LIMIT,
+          ),
+          lastSpokeAt: now,
+        },
+      }));
+      return;
+    }
+
+    // Обучающая сделка не протухает: пока она не закрыта, обновлять нечего.
+    if (!state.npcTrader.firstDealDone || now < state.npcTrader.refreshAt) return;
+
+    set((s) => ({
+      npcTrader: {
+        ...s.npcTrader,
+        deals: generateDeals(absent, TRADER_WANTS),
+        refreshAt: now + DEAL_REFRESH_MS,
+      },
+    }));
+  },
+
+  acceptTraderDeal: (dealId: string) => {
+    const state = get();
+    const deal = state.npcTrader.deals.find((d) => d.id === dealId);
+    if (!deal) return;
+
+    // Платим ИЗ БАЗОВОГО БУФЕРА, а не из resources: буфер — единственный владелец запаса,
+    // а resources это его отражение (см. syncResourcesFromBase).
+    const stock = getBuf(state.grid.buffers, 'base', deal.wants);
+    if (stock.lt(D(deal.wantsAmount))) return;
+
+    /*
+     * Обмен не должен превращаться в тихую потерю. Ёмкость склада ограничена, и если
+     * полученное в неё не влезает, честнее отказать заранее, чем принять нефть и срезать
+     * привезённое ближайшим clampBaseBufferToCaps — игрок увидел бы, что заплатил за
+     * половину груза, и не понял бы, почему.
+     */
+    const cap = state.resources[deal.gives]?.max ?? D(0);
+    const already = getBuf(state.grid.buffers, 'base', deal.gives);
+    if (already.add(D(deal.givesAmount)).gt(cap)) return;
+
+    const now = Date.now();
+    set((s) => {
+      let buffers = setBuf(s.grid.buffers, 'base', deal.wants, stock.sub(D(deal.wantsAmount)));
+      const has = getBuf(buffers, 'base', deal.gives);
+      buffers = setBuf(buffers, 'base', deal.gives, has.add(D(deal.givesAmount)));
+      // Страховка на случай, если ёмкость успела уменьшиться между проверкой и записью.
+      buffers = clampBaseBufferToCaps(buffers, s.resources);
+
+      const resources = syncResourcesFromBase({ ...s.resources }, buffers);
+
+      const firstDealDone = s.npcTrader.firstDealDone || deal.tutorial === true;
+      // После обучающей сделки торговец переходит на обычные цены — и говорит об этом.
+      const closing = deal.tutorial
+        ? [
+            { id: 'trader_thanks', text: TRADER_LINES.thanks, speaker: TRADER_NAME, at: now },
+            { id: 'trader_lesson', text: TRADER_LINES.lesson, at: now },
+          ]
+        : [];
+
+      return {
+        resources,
+        grid: { ...s.grid, buffers },
+        npcTrader: {
+          ...s.npcTrader,
+          firstDealDone,
+          deals: deal.tutorial
+            ? generateDeals(absentOnGrid(s.grid.deposits ?? {}), TRADER_WANTS)
+            : s.npcTrader.deals.filter((d) => d.id !== dealId),
+          refreshAt: deal.tutorial ? now + DEAL_REFRESH_MS : s.npcTrader.refreshAt,
+        },
+        ...(closing.length > 0
+          ? {
+              icarus: {
+                ...s.icarus,
+                log: [...s.icarus.log, ...closing].slice(-ICARUS_LOG_LIMIT),
+                lastSpokeAt: now,
+              },
+            }
+          : {}),
+      };
+    });
+  },
+
+  setIcarusVerbosity: (verbosity: string) => {
+    set((s) => (s.icarus.verbosity === verbosity ? s : { icarus: { ...s.icarus, verbosity } }));
+  },
+
   setScenarioCollapsed: (collapsed: boolean) => {
     set((s) => (s.scenario.collapsed === collapsed ? s : { scenario: { ...s.scenario, collapsed } }));
   },
@@ -12446,7 +12778,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     resources = syncResourcesFromBase(resources, buffers);
 
     // Создаём полностью новый grid с чистыми tiles
-    const freshDeposits = generateDeposits(DEFAULT_GRID.width, DEFAULT_GRID.height);
+    const freshDeposits = generateDeposits(DEFAULT_GRID.width, DEFAULT_GRID.height, {
+      types: STARTER_MAP_DEPOSITS,
+    });
     const freshGrid = {
       ...DEFAULT_GRID,
       tiles: {} as Record<string, string>,
@@ -12513,6 +12847,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       stats: { ...INITIAL_PLAYER_STATS, sessionsCount: 1, currentSessionStart: now },
       // Новая игра — новый сценарий: цели вроде «постройте склад» снова актуальны.
       scenario: { ...INITIAL_SCENARIO },
+  icarus: { ...INITIAL_ICARUS, said: {}, log: [], archive: [] },
+  npcTrader: { ...INITIAL_NPC_TRADER, deals: [] },
       // Непринятая офлайн-добыча принадлежала прошлой партии — в новую она не переезжает.
       offlineMining: null,
       lastTick: now,
@@ -12819,22 +13155,13 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Проверить требования для концовки
   checkEndingRequirements: (endingId: EndingId) => {
     set((state) => {
-      const result = checkEndingRequirements(endingId, {
-        /*
-         * These two were hardcoded `[]` and `0` with a TODO, which made two of the four endings
-         * mathematically unreachable: `galaxiesControlled` counts `galaxies.filter(g => g.explored)`
-         * (always 0 on an empty array) and `civilizationsHelped` is `floor(contracts / 5)`
-         * (always 0). Unlocking a galaxy is what "controlling" it means in this game, and
-         * completed contracts are now tracked in stats.
-         */
-        galaxies: state.galaxies.unlockedGalaxies.map((id) => ({ id, explored: true })),
-        platforms: state.galaxies.platforms,
-        ships: state.fleet.ships,
-        megastructures: state.megastructures,
-        contracts: state.stats.contractsCompleted,
-        technologies: state.research.technologies,
-        activePolicies: state.politics.activePolicies,
-      });
+      /*
+       * Сборка состояния переехала в endingCheckStateFrom (constants/megastructures.ts):
+       * те же данные нужны панели концовок, а она собирала их по-своему и с нулями.
+       * Здесь раньше были захардкожены `[]` и `0`, из-за чего «Император» и «Освободитель»
+       * были математически недостижимы.
+       */
+      const result = checkEndingRequirements(endingId, endingCheckStateFrom(state));
 
       // Обновить прогресс концовки
       const newProgress = {
@@ -12858,22 +13185,13 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!endingData) return state;
 
       // Проверить, выполнены ли требования
-      const result = checkEndingRequirements(endingId, {
-        /*
-         * These two were hardcoded `[]` and `0` with a TODO, which made two of the four endings
-         * mathematically unreachable: `galaxiesControlled` counts `galaxies.filter(g => g.explored)`
-         * (always 0 on an empty array) and `civilizationsHelped` is `floor(contracts / 5)`
-         * (always 0). Unlocking a galaxy is what "controlling" it means in this game, and
-         * completed contracts are now tracked in stats.
-         */
-        galaxies: state.galaxies.unlockedGalaxies.map((id) => ({ id, explored: true })),
-        platforms: state.galaxies.platforms,
-        ships: state.fleet.ships,
-        megastructures: state.megastructures,
-        contracts: state.stats.contractsCompleted,
-        technologies: state.research.technologies,
-        activePolicies: state.politics.activePolicies,
-      });
+      /*
+       * Сборка состояния переехала в endingCheckStateFrom (constants/megastructures.ts):
+       * те же данные нужны панели концовок, а она собирала их по-своему и с нулями.
+       * Здесь раньше были захардкожены `[]` и `0`, из-за чего «Император» и «Освободитель»
+       * были математически недостижимы.
+       */
+      const result = checkEndingRequirements(endingId, endingCheckStateFrom(state));
 
       if (!result.met) {
         // Показать недостающие требования
@@ -13107,6 +13425,30 @@ export const useGameStore = create<GameState>((set, get) => ({
         megastructures: INITIAL_MEGASTRUCTURES,
         endgame: INITIAL_ENDGAME,
         
+        /*
+         * ГОЛОС ИКАРА ПРИ ПРЕСТИЖЕ (Scens/15, §6).
+         *
+         * Сбрасывается только «что уже сказано» и лог: пролог должен прозвучать заново, и
+         * ровно в этом весь смысл сцены — текст повторяется слово в слово, а одна строка
+         * меняется («Кто здесь? — Мы уже знакомы»). Без сброса `said` реприза не играла бы
+         * никогда, потому что реплики пролога помечены сказанными навсегда.
+         *
+         * Журнал архива и плотность речи ПЕРЕЖИВАЮТ престиж: сохраняется личность ИКАРа, а
+         * не станция. Восстановленные фрагменты — его память, а плотность — выбор игрока,
+         * и отбирать их при сбросе значит наказывать за прохождение.
+         */
+        icarus: {
+          ...INITIAL_ICARUS,
+          archive: state.icarus.archive,
+          verbosity: state.icarus.verbosity,
+        },
+        /*
+         * Торговец остаётся знакомым. Он часть той же памяти ИКАРа, что и архив, а
+         * повторять сцену знакомства каждый забег — ровно та надоедливость, от которой
+         * уходит весь §2. Предложения обнуляются: их выдаст updateNpcTrader заново.
+         */
+        npcTrader: { ...state.npcTrader, deals: [], refreshAt: 0 },
+
         // Сохраняем престиж
         prestige: newPrestige,
         lastTick: now,

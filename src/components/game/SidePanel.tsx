@@ -3,7 +3,10 @@ import { useShallow } from 'zustand/react/shallow';
 import Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useFinanceStore } from '../../features/financeStore';
+import { TraderPanel } from './TraderPanel';
+import { ArchivePanel } from './ArchivePanel';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
+import { isSectionUnlocked } from '../../core/constants/chapters';
 import { GameIcon } from '../ui/icons';
 import { ChevronLeft, X } from 'lucide-react';
 
@@ -89,6 +92,8 @@ const GROUPS: SectionGroup[] = [
     title: 'Экономика',
     items: [
       { id: 'market', label: 'Рынок', icon: 'market', Component: MarketPanel },
+      // Торговец стоит рядом с рынком: это первое, что игрок про торговлю узнаёт.
+      { id: 'trader', label: 'Торговец', icon: 'handshake', Component: TraderPanel },
       { id: 'finance', label: 'Финансы', icon: 'bank' },
       { id: 'logistics', label: 'Логистика', icon: 'truck', Component: IntergalacticLogisticsPanel },
     ],
@@ -124,6 +129,8 @@ const GROUPS: SectionGroup[] = [
       { id: 'events', label: 'События', icon: 'siren', Component: RandomEventsPanel },
       { id: 'rewards', label: 'Награды', icon: 'gift', Component: DailyRewardsPanel },
       { id: 'settings', label: 'Настройки', icon: 'gear', Component: SettingsPanel },
+      // Архив — рядом со справкой: это чтение, а не механика.
+      { id: 'archive', label: 'Архив', icon: 'book', Component: ArchivePanel },
       { id: 'help', label: 'Справка', icon: 'question', Component: HelpPanel },
     ],
   },
@@ -187,6 +194,10 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   // чтобы не забыть, поэтому счётчик виден и с закрытой панелью.
   const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
 
+  // Число престижей решает, какие разделы вообще существуют (главы, Scens/15 §5).
+  const prestigeCount = useGameStore((s) => s.prestige.prestigeCount);
+  const traderMet = useGameStore((s) => s.npcTrader.met);
+  const archiveCount = useGameStore((s) => s.icarus.archive.length);
   const quests = useGameStore((s) => s.quests.activeQuests);
   const claimQuestReward = useGameStore((s) => s.claimQuestReward);
   const creditsBalance = useGameStore((s) => s.currency.credits);
@@ -264,6 +275,29 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     [activeEventsCount, recentAchievements, claimableQuests, chatUnread, pinnedPlanItems],
   );
 
+  /*
+   * Главы (Scens/15, §5): раздел, до которого игрок ещё не дошёл, НЕ показывается вовсе.
+   * Не серая кнопка — серая кнопка задаёт вопрос «почему нельзя?», а отсутствие раздела
+   * не задаёт. Пустая группа тоже исчезает: заголовок «Экономика» без единого пункта
+   * сообщал бы ровно то, что мы прячем.
+   */
+  const visibleGroups = useMemo(
+    () =>
+      GROUPS.map((group) => ({
+        ...group,
+        items: group.items.filter(
+          (item) =>
+            isSectionUnlocked(item.id, prestigeCount) &&
+            // Торговца нет, пока не сыграна сцена знакомства: его открывает не глава,
+            // а событие, поэтому условие отдельное.
+            (item.id !== 'trader' || traderMet) &&
+            // Журнал архива — пока в нём нечего читать, раздела нет.
+            (item.id !== 'archive' || archiveCount > 0),
+        ),
+      })).filter((group) => group.items.length > 0),
+    [prestigeCount, traderMet, archiveCount],
+  );
+
   const handleClose = () => {
     close();
     selectTile(null);
@@ -284,7 +318,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     if (section === 'menu') {
       return (
         <div className="p-2">
-          {GROUPS.map((group) => (
+          {visibleGroups.map((group) => (
             <div key={group.title} className="mb-3">
               <div className="px-1 pb-1 text-3xs font-semibold uppercase tracking-wider text-content-faint">
                 {group.title}

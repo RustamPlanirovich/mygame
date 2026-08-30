@@ -2,6 +2,7 @@ import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { useGameStore } from '../../features/gameStore';
 import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
 import { GameIcon } from '../ui/icons';
+import { isSectionUnlocked } from '../../core/constants/chapters';
 
 /*
  * Быстрая панель на левом краю карты. Раньше любой раздел открывался в два-три клика
@@ -25,6 +26,10 @@ export function QuickRail() {
   const section = useUiStore((s) => s.section);
   const toggle = useUiStore((s) => s.toggle);
 
+  // Главы (Scens/15, §5): «Рынка» в первом забеге нет — значит нет и кнопки.
+  const prestigeCount = useGameStore((s) => s.prestige.prestigeCount);
+  const rail = RAIL.filter((item) => isSectionUnlocked(item.id, prestigeCount));
+
   const enemies = useGameStore((s) => s.combat.enemies.length);
   const claimableQuests = useGameStore(
     (s) => s.quests.activeQuests.filter((q) => q.isCompleted && q.isActive).length,
@@ -46,7 +51,7 @@ export function QuickRail() {
       className="absolute left-2 top-2 z-20 flex flex-col overflow-hidden rounded-md border"
       style={{ background: 'var(--surface-2)', borderColor: 'var(--edge)' }}
     >
-      {RAIL.map((item) => {
+      {rail.map((item) => {
         const active = section === item.id;
         const badge = badgeFor(item.id);
         return (

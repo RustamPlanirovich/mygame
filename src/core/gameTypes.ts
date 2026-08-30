@@ -1254,6 +1254,16 @@ export interface GameState {
    */
   scenario: import('./gameTypes.tutorial').ScenarioState;
   /**
+   * Голос ИКАРа (Scens/15, §2): что уже прозвучало и что показывать в панели.
+   * Заменяет мёртвые слайды обучения — см. core/icarus/lines.ts.
+   */
+  icarus: import('./gameTypes.tutorial').IcarusState;
+  /**
+   * Вольный торговец (Scens/15, §4): единственный источник ресурсов, которых на этой
+   * планете не бывает, и сюжетный повод, ради которого в игре появляется торговля.
+   */
+  npcTrader: import('./constants/npcTrader').NpcTraderState;
+  /**
    * Настройки интерфейса, привязанные К СЛОТУ (bigplan.md, пункт 30.2).
    *
    * Раньше закреплённые ресурсы лежали в колонке `users.pinned_resources` — одной на
@@ -1430,6 +1440,14 @@ export interface GameState {
    * Свернуть/развернуть подсказку сценария (bigplan.md, пункт 20).
    * Свёрнутая подсказка остаётся активной — просто не занимает места на экране.
    */
+  /** Познакомить с торговцем, если для этого пришло время, и обновить его предложения. */
+  updateNpcTrader: () => void;
+  /** Принять сделку торговца. Ничего не делает, если запаса не хватает. */
+  acceptTraderDeal: (dealId: string) => void;
+  /** Проверить условия и, если пора, произнести одну реплику ИКАРа. */
+  speakIcarus: () => void;
+  /** Плотность речи ИКАРа: 'all' | 'new' | 'critical'. */
+  setIcarusVerbosity: (verbosity: string) => void;
   setScenarioCollapsed: (collapsed: boolean) => void;
   /** Полностью отказаться от сценария. Обратно включается в настройках. */
   dismissScenario: () => void;

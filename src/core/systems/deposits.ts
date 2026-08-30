@@ -78,6 +78,51 @@ export const DEPOSIT_PROFILES: Record<DepositType, DepositProfile> = {
 export const EXTRACTABLE_DEPOSITS = Object.keys(DEPOSIT_PROFILES) as DepositType[];
 
 /**
+ * Чего на карте не бывает (Scens/15-Новый-сценарий.md, §4).
+ *
+ * Отсутствие ресурса — не пробел в данных, а игровое свойство места: именно оно даёт
+ * причину торговать. Пока «нет титана» существовало только как отсутствие строки в
+ * availableDeposits, сказать об этом игроку было нечем — и рынок оставался абстрактной
+ * панелью, которую он открывает, потому что она есть, а не потому что она нужна.
+ */
+export function absentDeposits(available: readonly DepositType[]): DepositType[] {
+  const present = new Set(available);
+  return EXTRACTABLE_DEPOSITS.filter((type) => !present.has(type));
+}
+
+/**
+ * Чего нет НА КОНКРЕТНОЙ КАРТЕ — по факту разложенных клеток, а не по её описанию.
+ *
+ * Единственный надёжный источник: описание карты и то, что реально сгенерировано, могут
+ * разойтись (стартовое поле 18×18 создаётся до выбора карты, и `maps.currentMapId` в этот
+ * момент указывает на другую). Торговец обязан предлагать ровно то, чего игрок здесь не
+ * добудет, — ошибка в эту сторону превращает сцену в бессмыслицу: «нет нефти» при работающей
+ * нефтяной вышке.
+ */
+export function absentOnGrid(deposits: Record<string, DepositType>): DepositType[] {
+  const present = new Set<DepositType>(Object.values(deposits));
+  return EXTRACTABLE_DEPOSITS.filter((type) => !present.has(type));
+}
+
+/**
+ * Месторождения стартовой карты 18×18.
+ *
+ * Редких металлов и урана здесь нет НАМЕРЕННО. Первая же постройка, которой нужен титан,
+ * упирается в то, что на этой планете его не бывает, — и это единственный честный повод
+ * познакомить игрока с торговлей. Раньше стартовое поле раскладывало все десять типов,
+ * поэтому на первой карте не было ничего, чего нельзя добыть самому.
+ */
+export const STARTER_MAP_DEPOSITS: DepositType[] = [
+  'ore',
+  'ice',
+  'carbon',
+  'sand',
+  'natural_gas',
+  'oil',
+  'copper',
+];
+
+/**
  * Какое месторождение нужно зданию под собой.
  *
  * Таблица жила в ТРЁХ местах сразу: в gameStore, в TileInspector и прямо в обработчике
