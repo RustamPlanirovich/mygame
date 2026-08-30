@@ -52,10 +52,17 @@ export const REPEATABLE_RESEARCHES: Record<RepeatableResearchId, RepeatableResea
     icon: '🗜️',
     currentLevel: 0,
     maxLevelPerAscension: 100,
+    /*
+     * Было `iron` и `silicon` — ресурсов с такими id в игре НЕТ (в игре `ore` и цепочка
+     * sand → semiconductors, см. комментарий в constants/policies.ts). Обработчик покупки
+     * берёт всё, кроме credits и quantumPoints, из state.resources, а при отсутствии
+     * ключа молча выходит — то есть исследование не покупалось ни при каком запасе
+     * (Scens/14, разрыв №6).
+     */
     baseCost: {
-      iron: 10_000_000,
+      ore: 10_000_000,
       copper: 5_000_000,
-      silicon: 1_000_000,
+      semiconductors: 1_000_000,
     },
     costScaling: 1.5,
     effect: {
@@ -93,8 +100,14 @@ export const REPEATABLE_RESEARCHES: Record<RepeatableResearchId, RepeatableResea
     icon: '🧠',
     currentLevel: 0,
     maxLevelPerAscension: 100,
+    /*
+     * Было `data` — такого ресурса в игре нет вовсе. Ближайшее по смыслу и уже
+     * существующее — вычислительная цепочка: интегральные схемы и компьютеры. Они же
+     * тематически совпадают с «нейронными сетями», а `data` было просто выдумкой.
+     */
     baseCost: {
-      data: 100_000,
+      integrated_circuit: 100_000,
+      computer: 10_000,
       credits: 1_000_000,
     },
     costScaling: 1.5,
@@ -113,8 +126,12 @@ export const REPEATABLE_RESEARCHES: Record<RepeatableResearchId, RepeatableResea
     icon: '🌌',
     currentLevel: 0,
     maxLevelPerAscension: 100,
+    /*
+     * Было `darkMatter` в camelCase, а ресурс называется `dark_matter`. Ключ не совпадал,
+     * значит state.resources[key] === undefined, значит покупка не проходила никогда.
+     */
     baseCost: {
-      darkMatter: 10_000,
+      dark_matter: 10_000,
       antimatter: 1_000_000,
     },
     costScaling: 1.5,
