@@ -1,330 +1,408 @@
 /**
- * Production Chain Helpers
- * 
- * Анализ и визуализация цепочек производства ресурсов (Factorio-style)
+ * Цепочки производства: анализ графа с поля для вкладки «Цепочки».
+ *
+ * Сам граф (кто сколько производит и потребляет) считает чистый модуль
+ * core/systems/productionGraph.ts — по клеткам поля и итогам тика. Раньше он жил здесь и
+ * брал «потребление» как 1% от цены постройки каждого здания каталога (пункт 5 от Rustam):
+ * все проценты, дефициты и «куда идёт» на вкладке были выдуманы. Здесь остался только
+ * анализ поверх настоящих чисел: цепочки, узкие места, вывод по узлу и подсказки.
+ *
+ * Ниже, отдельным блоком, — дерево «из чего делается» для закреплённых чек-листов
+ * (ProductionChainOverlay). Оно строится по каталогу, а не по полю: там вопрос «что нужно
+ * построить», а не «сколько сейчас производится».
  */
 
-import Decimal from 'break_eternity.js';
-import type { 
-  ResourceType, 
-  Building,
-  ProductionNode,
-  ProductionChain,
-  ProductionChainAnalysis,
-  ResourceState
-} from '../core/gameTypes';
-import { RESOURCE_LABEL } from '../core/constants/labels';
+import type Decimal from 'break_eternity.js';
+import type { ResourceType, Building } from '../core/gameTypes';
+import { resourceLabel } from '../core/i18n/label';
+import { formatNumber } from '../core/math/format';
+import { formatDuration } from '../core/gameTypes.analytics';
+import {
+  applyLiveData,
+  buildFieldGraph,
+  isOverflowing,
+  stockRunwaySeconds,
+  type FieldInput,
+  type GraphNode,
+  type LiveInput,
+  type ProductionGraph,
+} from '../core/systems/productionGraph';
+
+export type { FieldInput, FlowSource, GraphNode, LiveInput, ProductionGraph, StockInfo } from '../core/systems/productionGraph';
+export { isOverflowing, stockRunwaySeconds } from '../core/systems/productionGraph';
 
 // ============================================================================
-// Production Chain Analysis
+// ГРАФ
 // ============================================================================
 
 /**
- * Строит граф производства для всех ресурсов
+ * Граф по полю, сверенный со стором, если передан `live`.
+ *
+ * Компонент зовёт шаги по отдельности (поле мемоизируется по ссылкам, сверка — раз в
+ * секунду); эта обёртка — для тестов и разовых расчётов.
  */
-export function buildProductionGraph(
-  buildings: Building[],
-  resources: Record<ResourceType, ResourceState>
-): Map<ResourceType, ProductionNode> {
-  const graph = new Map<ResourceType, ProductionNode>();
+export function buildProductionGraph(field: FieldInput, live?: LiveInput): ProductionGraph {
+  const graph = buildFieldGraph(field);
+  return live ? applyLiveData(graph, live) : graph;
+}
 
-  // Инициализируем узлы для всех ресурсов
-  const resourceTypes = Object.keys(resources) as ResourceType[];
-  for (const resource of resourceTypes) {
-    graph.set(resource, {
-      resource,
-      production: new Decimal(0),
-      consumption: new Decimal(0),
-      balance: new Decimal(0),
-      producers: [],
-      consumers: [],
-      efficiency: 1,
-    });
+// ============================================================================
+// ЦЕПОЧКИ
+// ============================================================================
+
+export interface ChainPath {
+  startResource: ResourceType;
+  endResource: ResourceType;
+  nodes: GraphNode[];
+  /** Узел с наименьшим покрытием, если оно ниже 80%. */
+  bottleneck: ResourceType | null;
+  /** Среднее покрытие узлов цепочки 0..1. */
+  efficiency: number;
+}
+
+/** Ниже этого покрытия ресурс — узкое место: потребители заметно недополучают. */
+export const BOTTLENECK_THRESHOLD = 0.8;
+
+/*
+ * Потолки обхода. Граф с поля почти всегда дерево на десяток узлов, но у поздней базы
+ * рёбер много, а число простых путей растёт экспоненциально — без потолка вкладка
+ * могла бы подвесить вкладку браузера на одном открытии.
+ */
+const MAX_CHAINS = 40;
+const MAX_DFS_STEPS = 5000;
+
+/**
+ * Рёбра «из r делают s»: на поле есть здание, которое потребляет r и производит s.
+ *
+ * Энергия — не материал: её потребляет почти каждое здание, и через неё всё было бы
+ * связано со всем (именно так прежняя версия выводила «энергия идёт в руду и сталь»).
+ */
+function materialEdges(graph: ProductionGraph): Map<ResourceType, ResourceType[]> {
+  const producesByBuilding = new Map<string, ResourceType[]>();
+  for (const [resource, node] of graph) {
+    if (resource === 'energy') continue;
+    for (const p of node.producers) {
+      const list = producesByBuilding.get(p.key);
+      if (list) list.push(resource);
+      else producesByBuilding.set(p.key, [resource]);
+    }
   }
 
-  // Анализируем каждое здание
-  for (const building of buildings) {
-    if (building.count === 0) continue;
-
-    const totalCount = building.count;
-
-    // Производство
-    if (building.production) {
-      for (const [resource, amountPerBuilding] of Object.entries(building.production)) {
-        const resType = resource as ResourceType;
-        const node = graph.get(resType);
-        if (node) {
-          const totalProduction = amountPerBuilding.mul(totalCount);
-          node.production = node.production.add(totalProduction);
-          node.producers.push(building.id);
-        }
+  const out = new Map<ResourceType, ResourceType[]>();
+  for (const [resource, node] of graph) {
+    if (resource === 'energy') continue;
+    const next = new Set<ResourceType>();
+    for (const c of node.consumers) {
+      for (const made of producesByBuilding.get(c.key) ?? []) {
+        if (made !== resource) next.add(made);
       }
     }
-
-    // Потребление
-    if (building.baseCost) {
-      for (const [resource, cost] of Object.entries(building.baseCost)) {
-        const resType = resource as ResourceType;
-        const node = graph.get(resType);
-        if (node) {
-          // Потребление = стоимость на количество зданий (упрощённо, для отображения)
-          // В реальности здания не потребляют непрерывно, но для визуализации цепочки это полезно
-          const consumptionRate = cost.mul(0.01); // Условное потребление
-          node.consumption = node.consumption.add(consumptionRate);
-          node.consumers.push(building.id);
-        }
-      }
-    }
+    if (next.size > 0) out.set(resource, [...next].sort());
   }
+  return out;
+}
 
-  // Рассчитываем баланс и эффективность для каждого узла
-  for (const [, node] of graph) {
-    node.balance = node.production.sub(node.consumption);
-    
-    // Эффективность: насколько хорошо покрыто потребление
-    if (node.consumption.gt(0)) {
-      node.efficiency = Math.min(1, node.production.div(node.consumption).toNumber());
-    } else {
-      node.efficiency = node.production.gt(0) ? 1 : 0;
-    }
+function makeChain(path: readonly ResourceType[], graph: ProductionGraph): ChainPath {
+  const nodes = path.map((r) => graph.get(r)).filter((n): n is GraphNode => Boolean(n));
+  let weakest: GraphNode | null = null;
+  let total = 0;
+  for (const node of nodes) {
+    total += node.efficiency;
+    if (!weakest || node.efficiency < weakest.efficiency) weakest = node;
   }
-
-  return graph;
+  return {
+    startResource: path[0],
+    endResource: path[path.length - 1],
+    nodes,
+    bottleneck: weakest && weakest.efficiency < BOTTLENECK_THRESHOLD ? weakest.resource : null,
+    efficiency: nodes.length > 0 ? total / nodes.length : 0,
+  };
 }
 
 /**
- * Находит цепочки производства от базовых ресурсов к конечным продуктам
+ * Цепочки от сырья к конечным продуктам по зданиям, которые реально стоят на поле.
+ *
+ * Сырьё — ресурс, который во что-то перерабатывается, но сам ни из чего не делается
+ * (добывается). Конечный продукт — ресурс, который делается, но дальше не идёт. На каждую
+ * пару «сырьё → продукт» — один путь, первый найденный: вкладке нужна картина, а не
+ * перечень всех вариантов.
  */
-export function findProductionChains(
-  graph: Map<ResourceType, ProductionNode>
-): ProductionChain[] {
-  const chains: ProductionChain[] = [];
+export function findProductionChains(graph: ProductionGraph): ChainPath[] {
+  const out = materialEdges(graph);
+  const hasIncoming = new Set<ResourceType>();
+  for (const targets of out.values()) for (const t of targets) hasIncoming.add(t);
 
-  // Определяем базовые ресурсы (только производятся, не потребляются)
-  const baseResources: ResourceType[] = [];
-  const endResources: ResourceType[] = [];
+  const starts = [...out.keys()].filter((r) => !hasIncoming.has(r)).sort();
+  const chains: ChainPath[] = [];
+  let steps = 0;
 
-  for (const [resource, node] of graph) {
-    if (node.production.gt(0) && node.consumption.eq(0)) {
-      baseResources.push(resource);
-    }
-    if (node.consumption.gt(0) && node.producers.length === 0) {
-      endResources.push(resource);
-    }
-  }
+  for (const start of starts) {
+    const seenEnds = new Set<ResourceType>();
+    const path: ResourceType[] = [start];
+    const onPath = new Set<ResourceType>([start]);
 
-  // Строим цепочки от каждого базового ресурса
-  for (const startRes of baseResources) {
-    for (const endRes of endResources) {
-      const chain = buildChain(startRes, endRes, graph);
-      if (chain && chain.nodes.length > 1) {
-        chains.push(chain);
+    const dfs = (current: ResourceType): void => {
+      if (chains.length >= MAX_CHAINS || ++steps > MAX_DFS_STEPS) return;
+      const next = out.get(current);
+      if (!next) {
+        if (path.length > 1 && !seenEnds.has(current)) {
+          seenEnds.add(current);
+          chains.push(makeChain(path, graph));
+        }
+        return;
       }
-    }
+      for (const n of next) {
+        if (onPath.has(n)) continue; // цикл переработки — дальше по нему не идём
+        path.push(n);
+        onPath.add(n);
+        dfs(n);
+        onPath.delete(n);
+        path.pop();
+      }
+    };
+
+    dfs(start);
   }
 
   return chains;
 }
 
+// ============================================================================
+// АНАЛИЗ И ПОДСКАЗКИ
+// ============================================================================
+
+export type SuggestionTone = 'critical' | 'warning' | 'info' | 'ok';
+
+export interface ChainSuggestion {
+  tone: SuggestionTone;
+  text: string;
+}
+
+export interface ChainAnalysis {
+  chains: ChainPath[];
+  /** Ресурсы с покрытием ниже BOTTLENECK_THRESHOLD, худшие первыми. */
+  bottlenecks: ResourceType[];
+  suggestions: ChainSuggestion[];
+  /** Среднее покрытие по всем потребляемым ресурсам; 1 — если никто ничего не потребляет. */
+  efficiency: number;
+}
+
+/** «1.20/с» — единица всегда рядом с числом: голое «1.2» на вкладке читалось как штуки. */
+export function formatPerSecond(value: Decimal): string {
+  return `${formatNumber(value)}/с`;
+}
+
+/** Баланс со знаком: «+1.20/с», «−3.00/с» (типографский минус, как в верхней строке). */
+export function formatBalance(balance: Decimal): string {
+  return balance.gte(0) ? `+${formatPerSecond(balance)}` : `−${formatPerSecond(balance.abs())}`;
+}
+
+/** Совпадают ли производство и потребление с точностью до процента от большего из них. */
+function isBalanced(node: GraphNode): boolean {
+  const scale = node.production.max(node.consumption);
+  return node.balance.abs().lte(scale.mul(0.01));
+}
+
 /**
- * Строит цепочку от начального ресурса к конечному
+ * Узкие места — по всем узлам графа, а не только по найденным цепочкам.
+ *
+ * Прежде список брался из цепочек, и энергия (она в цепочки не входит, см. materialEdges)
+ * никогда не попадала в узкие места — хотя именно её дефицит режет выпуск всей базы.
  */
-function buildChain(
-  start: ResourceType,
-  end: ResourceType,
-  graph: Map<ResourceType, ProductionNode>
-): ProductionChain | null {
-  const visited = new Set<ResourceType>();
-  const path: ProductionNode[] = [];
+function findBottlenecks(graph: ProductionGraph): ResourceType[] {
+  return [...graph.values()]
+    .filter((n) => n.consumption.gt(0) && n.efficiency < BOTTLENECK_THRESHOLD)
+    .sort((a, b) => a.efficiency - b.efficiency || a.resource.localeCompare(b.resource))
+    .map((n) => n.resource);
+}
 
-  function dfs(current: ResourceType): boolean {
-    if (visited.has(current)) return false;
-    visited.add(current);
-
-    const node = graph.get(current);
-    if (!node) return false;
-
-    path.push(node);
-
-    if (current === end) return true;
-
-    // Ищем следующие узлы через потребителей
-    for (const consumer of node.consumers) {
-      // Упрощённая логика - в реальности нужно смотреть, что потребляет каждое здание
-      // Для демонстрации просто продолжаем поиск
-      const nextResources = Array.from(graph.keys()).filter(r => 
-        graph.get(r)?.producers.includes(consumer)
-      );
-      
-      for (const nextRes of nextResources) {
-        if (dfs(nextRes)) return true;
-      }
-    }
-
-    path.pop();
-    return false;
+function deficitSuggestion(node: GraphNode): ChainSuggestion {
+  const need = node.consumption.sub(node.production);
+  let text =
+    `${resourceLabel(node.resource)}: производится ${formatPerSecond(node.production)}, ` +
+    `нужно ${formatPerSecond(node.consumption)} — не хватает ${formatPerSecond(need)}.`;
+  const runway = stockRunwaySeconds(node);
+  if (runway !== null) {
+    text += ` Запаса хватит на ${formatDuration(runway)}.`;
+  } else if (node.stock && node.stock.amount.gt(0)) {
+    text += ' Склад пока не убывает — часть потребителей простаивает.';
   }
+  if (node.resource === 'energy') {
+    text += ' Когда накопитель опустеет, упадёт выпуск всех зданий.';
+  }
+  return { tone: node.efficiency < 0.5 ? 'critical' : 'warning', text };
+}
 
-  if (dfs(start)) {
+function overflowSuggestion(node: GraphNode): ChainSuggestion {
+  if (node.resource === 'energy') {
     return {
-      startResource: start,
-      endResource: end,
-      nodes: [...path],
-      bottleneck: findBottleneck(path),
-      efficiency: calculateChainEfficiency(path),
+      tone: 'info',
+      text: `Накопитель энергии полон: излишек ${formatPerSecond(node.balance)} теряется. Можно ставить новых потребителей.`,
     };
   }
-
-  return null;
-}
-
-/**
- * Находит узкое место в цепочке (наименьшая эффективность)
- */
-function findBottleneck(nodes: ProductionNode[]): ResourceType | null {
-  if (nodes.length === 0) return null;
-
-  let bottleneck = nodes[0];
-  for (const node of nodes) {
-    if (node.efficiency < bottleneck.efficiency) {
-      bottleneck = node;
-    }
-  }
-
-  return bottleneck.efficiency < 0.8 ? bottleneck.resource : null;
-}
-
-/**
- * Рассчитывает общую эффективность цепочки
- */
-function calculateChainEfficiency(nodes: ProductionNode[]): number {
-  if (nodes.length === 0) return 0;
-
-  let totalEfficiency = 0;
-  for (const node of nodes) {
-    totalEfficiency += node.efficiency;
-  }
-
-  return totalEfficiency / nodes.length;
-}
-
-/**
- * Анализирует все цепочки производства и даёт рекомендации
- */
-export function analyzeProductionChains(
-  buildings: Building[],
-  resources: Record<ResourceType, ResourceState>
-): ProductionChainAnalysis {
-  const graph = buildProductionGraph(buildings, resources);
-  const chains = findProductionChains(graph);
-
-  // Находим все узкие места
-  const bottlenecks: ResourceType[] = [];
-  for (const chain of chains) {
-    if (chain.bottleneck && !bottlenecks.includes(chain.bottleneck)) {
-      bottlenecks.push(chain.bottleneck);
-    }
-  }
-
-  // Генерируем рекомендации
-  const suggestions = generateSuggestions(graph, bottlenecks, chains);
-
-  // Общая эффективность
-  let totalEfficiency = 0;
-  if (chains.length > 0) {
-    for (const chain of chains) {
-      totalEfficiency += chain.efficiency;
-    }
-    totalEfficiency /= chains.length;
-  }
-
   return {
-    chains,
-    bottlenecks,
-    suggestions,
-    efficiency: totalEfficiency,
+    tone: 'info',
+    text:
+      `Склад «${resourceLabel(node.resource)}» полон: излишек ${formatPerSecond(node.balance)} теряется. ` +
+      'Продайте его, пустите в переработку или расширьте склад.',
   };
 }
 
-/**
- * Генерирует рекомендации по улучшению производства
- */
 function generateSuggestions(
-  graph: Map<ResourceType, ProductionNode>,
-  bottlenecks: ResourceType[],
-  chains: ProductionChain[]
-): string[] {
-  const suggestions: string[] = [];
+  graph: ProductionGraph,
+  bottlenecks: readonly ResourceType[],
+  chains: readonly ChainPath[],
+): ChainSuggestion[] {
+  const suggestions: ChainSuggestion[] = [];
 
-  // Рекомендации по узким местам
-  for (const bottleneck of bottlenecks) {
-    const node = graph.get(bottleneck);
-    if (node) {
-      if (node.efficiency < 0.5) {
-        suggestions.push(
-          `⚠️ Критическое узкое место: ${getResourceName(bottleneck)}. ` +
-          `Производство: ${node.production.toNumber().toFixed(1)}/с, ` +
-          `Потребление: ${node.consumption.toNumber().toFixed(1)}/с. ` +
-          `Увеличьте производство минимум в ${(1 / node.efficiency).toFixed(1)}x`
-        );
-      } else if (node.efficiency < 0.8) {
-        suggestions.push(
-          `⚠️ Узкое место: ${getResourceName(bottleneck)}. ` +
-          `Рекомендуется увеличить производство на ${((1 - node.efficiency) * 100).toFixed(0)}%`
-        );
-      }
-    }
+  /*
+   * Вне энергосети — первым: такое здание не работает вовсе, и это самая дешёвая починка.
+   * Одно здание числится в узле каждого своего ресурса — сводим по id, клеток у него везде
+   * одинаково.
+   */
+  const unpowered = new Map<string, { label: string; tiles: number }>();
+  for (const node of graph.values()) {
+    for (const row of node.unpowered) unpowered.set(row.key, { label: row.label, tiles: row.tiles });
+  }
+  if (unpowered.size > 0) {
+    const list = [...unpowered.values()].map((r) => `${r.label} ×${r.tiles}`).join(', ');
+    suggestions.push({
+      tone: 'warning',
+      text: `Вне зоны энергосети стоят без дела: ${list}. Поставьте рядом генератор или подстанцию.`,
+    });
   }
 
-  // Рекомендации по переизбытку
-  for (const [resource, node] of graph) {
-    if (node.production.gt(0) && node.consumption.eq(0) && node.balance.gt(100)) {
-      suggestions.push(
-        `💡 Переизбыток: ${getResourceName(resource)} (+${node.balance.toNumber().toFixed(1)}/с). ` +
-        `Можно снизить производство или найти применение`
-      );
-    }
+  for (const resource of bottlenecks) {
+    const node = graph.get(resource);
+    if (node) suggestions.push(deficitSuggestion(node));
   }
 
-  // Рекомендации по неэффективным цепочкам
   for (const chain of chains) {
     if (chain.efficiency < 0.6 && chain.nodes.length > 2) {
-      suggestions.push(
-        `🔧 Неэффективная цепочка: ${getResourceName(chain.startResource)} → ` +
-        `${getResourceName(chain.endResource)} (${(chain.efficiency * 100).toFixed(0)}%). ` +
-        `Оптимизируйте промежуточные звенья`
-      );
+      suggestions.push({
+        tone: 'warning',
+        text:
+          `Цепочка ${resourceLabel(chain.startResource)} → ${resourceLabel(chain.endResource)} ` +
+          `работает на ${(chain.efficiency * 100).toFixed(0)}%: подтяните промежуточные звенья.`,
+      });
     }
   }
 
-  // Общие рекомендации
-  const balancedResources = Array.from(graph.values()).filter(
-    n => n.efficiency >= 0.9 && n.efficiency <= 1.1
-  ).length;
-  const totalResources = graph.size;
+  for (const node of graph.values()) {
+    if (isOverflowing(node)) suggestions.push(overflowSuggestion(node));
+  }
 
-  if (balancedResources / totalResources > 0.8) {
-    suggestions.push(
-      `✅ Отличный баланс производства! ${balancedResources}/${totalResources} ` +
-      `ресурсов работают эффективно`
-    );
+  const consumed = [...graph.values()].filter((n) => n.consumption.gt(0));
+  if (consumed.length > 0 && bottlenecks.length === 0) {
+    const covered = consumed.filter((n) => n.efficiency >= 0.99).length;
+    suggestions.push({
+      tone: 'ok',
+      text: `Потребители обеспечены: ${covered} из ${consumed.length} потребляемых ресурсов закрыты полностью.`,
+    });
   }
 
   return suggestions;
 }
 
-/**
- * Получает читаемое название ресурса
- */
-function getResourceName(resource: ResourceType): string {
-  // Локальная таблица покрывала 6 ресурсов из 73, остальные подсказки печатались
-  // английским id ("natural_gas"). RESOURCE_LABEL — канонический полный словарь.
-  return RESOURCE_LABEL[resource] || resource;
+export function analyzeProductionChains(graph: ProductionGraph): ChainAnalysis {
+  const chains = findProductionChains(graph);
+  const bottlenecks = findBottlenecks(graph);
+
+  const consumed = [...graph.values()].filter((n) => n.consumption.gt(0));
+  const efficiency =
+    consumed.length > 0 ? consumed.reduce((sum, n) => sum + n.efficiency, 0) / consumed.length : 1;
+
+  return {
+    chains,
+    bottlenecks,
+    suggestions: generateSuggestions(graph, bottlenecks, chains),
+    efficiency,
+  };
 }
 
+// ============================================================================
+// ВЫВОД ПО УЗЛУ
+// ============================================================================
+
+export type VerdictTone = 'bad' | 'warn' | 'good' | 'info' | 'muted';
+
 /**
- * Получает цвет для визуализации эффективности
+ * Один короткий вывод вместо трёх чисел, которые игрок должен сопоставлять сам.
+ *
+ * Расчёт сверяется с фактом склада: «дефицит» при складе, который не убывает, — это не
+ * дефицит, а простаивающие потребители (выходы полны или нет сырья), и сказать надо
+ * именно это. Ровно такое противоречие — «дефицит» при полном накопителе — и было
+ * исходной жалобой.
  */
+export function nodeVerdict(node: GraphNode): { tone: VerdictTone; text: string } {
+  const hasConsumption = node.consumption.gt(0);
+
+  if (hasConsumption && node.efficiency < 0.99) {
+    const need = formatPerSecond(node.consumption.sub(node.production));
+    const runway = stockRunwaySeconds(node);
+    if (runway !== null) {
+      return {
+        tone: 'bad',
+        text: `Дефицит ${need}: запас тает, его хватит на ${formatDuration(runway)}. Добавьте производство или снимите часть потребителей.`,
+      };
+    }
+    if (node.stock && node.stock.amount.gt(0)) {
+      return {
+        tone: 'warn',
+        text: `По расчёту не хватает ${need}, но склад сейчас не убывает — часть потребителей простаивает (выходы заполнены или нет сырья).`,
+      };
+    }
+    return {
+      tone: 'bad',
+      text: `Дефицит: не хватает ${need}, потребители получают ${(node.efficiency * 100).toFixed(0)}% нужного. Добавьте производство или снимите часть потребителей.`,
+    };
+  }
+
+  if (hasConsumption && isBalanced(node)) {
+    return { tone: 'good', text: 'Производство и потребление совпадают — запас не растёт и не тает.' };
+  }
+  if (hasConsumption) {
+    return { tone: 'info', text: `Профицит ${formatBalance(node.balance)} сверх нужд потребителей.` };
+  }
+  if (node.production.gt(0)) {
+    return { tone: 'muted', text: 'Ресурс никто не потребляет — весь объём идёт на склад.' };
+  }
+  return { tone: 'muted', text: 'Сейчас не производится и не потребляется.' };
+}
+
+// ============================================================================
+// СВЯЗИ И ОФОРМЛЕНИЕ
+// ============================================================================
+
+/**
+ * Из каких ресурсов делается данный и во что он идёт — по зданиям на поле.
+ *
+ * Энергия в списки не попадает: она не материал, её ест почти каждое здание. У самой
+ * энергии `outputs` всегда пуст — она уходит в ЗДАНИЯ, а не в ресурсы, и вкладка
+ * показывает её потребителей (`node.consumers`), а не «руду и сталь».
+ */
+export function getRelatedResources(
+  resource: ResourceType,
+  graph: ProductionGraph,
+): { inputs: ResourceType[]; outputs: ResourceType[] } {
+  const node = graph.get(resource);
+  if (!node) return { inputs: [], outputs: [] };
+
+  const producerKeys = new Set(node.producers.map((p) => p.key));
+  const consumerKeys = new Set(node.consumers.map((c) => c.key));
+  const inputs: ResourceType[] = [];
+  const outputs: ResourceType[] = [];
+
+  for (const [other, otherNode] of graph) {
+    if (other === resource || other === 'energy') continue;
+    if (otherNode.consumers.some((c) => producerKeys.has(c.key))) inputs.push(other);
+    if (resource !== 'energy' && otherNode.producers.some((p) => consumerKeys.has(p.key))) outputs.push(other);
+  }
+
+  return { inputs, outputs };
+}
+
+/** Цвет покрытия потребности. */
 export function getEfficiencyColor(efficiency: number): string {
   if (efficiency >= 0.9) return '#6aeda1'; // green
   if (efficiency >= 0.7) return '#ffb86c'; // amber
@@ -332,74 +410,18 @@ export function getEfficiencyColor(efficiency: number): string {
   return '#ff5555'; // red
 }
 
-/**
- * Форматирует баланс ресурса
- */
-export function formatBalance(balance: Decimal): string {
-  const num = balance.toNumber();
-  const sign = num >= 0 ? '+' : '';
-  return `${sign}${num.toFixed(1)}/с`;
-}
-
-/**
- * Получает статус цепочки
- */
-export function getChainStatus(chain: ProductionChain): {
-  label: string;
-  color: string;
-} {
-  if (chain.efficiency >= 0.9) {
-    return { label: 'Отлично', color: '#6aeda1' };
-  }
-  if (chain.efficiency >= 0.7) {
-    return { label: 'Хорошо', color: '#ffb86c' };
-  }
-  if (chain.efficiency >= 0.5) {
-    return { label: 'Удовлетворительно', color: '#fca62f' };
-  }
+/** Словесный статус цепочки по её среднему покрытию. */
+export function getChainStatus(chain: ChainPath): { label: string; color: string } {
+  if (chain.efficiency >= 0.9) return { label: 'Отлично', color: '#6aeda1' };
+  if (chain.efficiency >= 0.7) return { label: 'Хорошо', color: '#ffb86c' };
+  if (chain.efficiency >= 0.5) return { label: 'Удовлетворительно', color: '#fca62f' };
   return { label: 'Плохо', color: '#ff5555' };
 }
 
-/**
- * Находит связанные ресурсы для данного ресурса
- */
-export function getRelatedResources(
-  resource: ResourceType,
-  graph: Map<ResourceType, ProductionNode>
-): {
-  inputs: ResourceType[];
-  outputs: ResourceType[];
-} {
-  const node = graph.get(resource);
-  if (!node) return { inputs: [], outputs: [] };
+// ============================================================================
+// ДЕРЕВО «ИЗ ЧЕГО ДЕЛАЕТСЯ» ДЛЯ ЗАКРЕПЛЁННЫХ ЧЕК-ЛИСТОВ (по каталогу, без чисел)
+// ============================================================================
 
-  const inputs: ResourceType[] = [];
-  const outputs: ResourceType[] = [];
-
-  // Входы - ресурсы, которые потребляются производителями этого ресурса
-  for (const producer of node.producers) {
-    for (const [otherRes, otherNode] of graph) {
-      if (otherNode.consumers.includes(producer)) {
-        if (!inputs.includes(otherRes)) {
-          inputs.push(otherRes);
-        }
-      }
-    }
-  }
-
-  // Выходы - ресурсы, которые производятся потребителями этого ресурса
-  for (const consumer of node.consumers) {
-    for (const [otherRes, otherNode] of graph) {
-      if (otherNode.producers.includes(consumer)) {
-        if (!outputs.includes(otherRes)) {
-          outputs.push(otherRes);
-        }
-      }
-    }
-  }
-
-  return { inputs, outputs };
-}
 
 /**
  * Информация о шаге в производственной цепочке

@@ -1,0 +1,139 @@
+/**
+ * Анализ цепочек поверх графа с поля: цепочки, узкие места, вывод по узлу, связи.
+ *
+ * Главное — что анализ опирается на настоящие потоки: энергия не «идёт в руду и сталь»
+ * (так прежняя версия читала цену постройки), а вывод по узлу не кричит «дефицит», когда
+ * склад полон или не убывает.
+ */
+
+import { describe, expect, it } from 'vitest';
+import { D } from '../core/math/format';
+import type { Building } from '../core/gameTypes';
+import type { FieldInput, GraphNode, LiveInput } from '../core/systems/productionGraph';
+import {
+  analyzeProductionChains,
+  buildProductionGraph,
+  findProductionChains,
+  formatBalance,
+  getRelatedResources,
+  nodeVerdict,
+} from './productionChainHelpers';
+
+function building(id: string, name: string, extra: Partial<Building> = {}): Building {
+  return { id, name, description: '', baseCost: {}, costFactor: 1.15, production: {}, count: 1, ...extra } as Building;
+}
+
+const GENERATOR = building('generator', 'Генератор', { production: { energy: D(5) } });
+const MINER = building('miner_mk1', 'Авто-Майнер v1', {
+  baseCost: { energy: D(100) },
+  production: { ore: D(0.6) },
+  energyConsumption: D(1.8),
+});
+const CARBON = building('carbon_harvester_mk1', 'Сборщик Углерода v1', {
+  production: { carbon: D(0.3) },
+  energyConsumption: D(1.5),
+});
+const SMELTER = building('steel_smelter_mk1', 'Плавильня: Сталь', {
+  baseCost: { energy: D(400), ore: D(120), carbon: D(60) },
+  consumption: { energy: D(1.2), ore: D(0.8), carbon: D(0.4) },
+  production: { steel: D(0.4) },
+});
+
+function field(over: Partial<FieldInput> = {}): FieldInput {
+  return {
+    tiles: { '0,0': 'generator', '1,0': 'miner_mk1', '2,0': 'carbon_harvester_mk1', '3,0': 'steel_smelter_mk1' },
+    buildings: [GENERATOR, MINER, CARBON, SMELTER],
+    deposits: { '1,0': 'ore', '2,0': 'carbon' },
+    ...over,
+  };
+}
+
+function live(over: Partial<LiveInput> = {}): LiveInput {
+  return { resources: {}, energyProduction: D(5), energyConsumption: D(4.5), energyDemonRent: D(0), ...over };
+}
+
+describe('цепочки по зданиям на поле', () => {
+  it('руда и углерод → сталь; энергия в цепочки не входит', () => {
+    const chains = findProductionChains(buildProductionGraph(field()));
+    const pairs = chains.map((c) => `${c.startResource}>${c.endResource}`).sort();
+    expect(pairs).toEqual(['carbon>steel', 'ore>steel']);
+    expect(chains.every((c) => c.nodes.every((n) => n.resource !== 'energy'))).toBe(true);
+  });
+
+  it('без перерабатывающего здания цепочек нет', () => {
+    const g = buildProductionGraph(field({ tiles: { '0,0': 'generator', '1,0': 'miner_mk1' } }));
+    expect(findProductionChains(g)).toEqual([]);
+  });
+
+  it('узкое место — ресурс с покрытием ниже 80%, и энергия тоже в него попадает', () => {
+    // Энергии 5 при нужде 4.5 + 3 аренды → 67%; углерода 0.3 из 0.4 и руды 0.6 из 0.8 → 75%.
+    const g = buildProductionGraph(field(), live({ energyDemonRent: D(3) }));
+    const analysis = analyzeProductionChains(g);
+    expect(analysis.bottlenecks).toEqual(['energy', 'carbon', 'ore']);
+    expect(analysis.chains.find((c) => c.startResource === 'ore')!.bottleneck).toBe('ore');
+    expect(analysis.suggestions.some((s) => s.text.startsWith('Руда'))).toBe(true);
+  });
+});
+
+describe('связи ресурсов', () => {
+  it('у энергии «куда идёт» пуст — она уходит в здания, а не в руду и сталь', () => {
+    const g = buildProductionGraph(field(), live());
+    expect(getRelatedResources('energy', g).outputs).toEqual([]);
+    expect(g.get('energy')!.consumers.map((c) => c.label)).toContain('Авто-Майнер v1');
+  });
+
+  it('сталь делается из руды и углерода, руда идёт в сталь; энергия не материал', () => {
+    const g = buildProductionGraph(field(), live());
+    expect(getRelatedResources('steel', g).inputs.sort()).toEqual(['carbon', 'ore']);
+    expect(getRelatedResources('ore', g).outputs).toEqual(['steel']);
+  });
+});
+
+describe('вывод по узлу', () => {
+  const withStock = (node: GraphNode, amount: number, max: number, actual: number): GraphNode => ({
+    ...node,
+    stock: { amount: D(amount), max: D(max), actual: D(actual) },
+  });
+
+  it('полный накопитель и плюс — никакого «дефицита»', () => {
+    const g = buildProductionGraph(field(), live({ resources: { energy: { amount: D(1000), max: D(1000), production: D(0) } } }));
+    const verdict = nodeVerdict(g.get('energy')!);
+    expect(verdict.tone).not.toBe('bad');
+    expect(verdict.text).not.toMatch(/Дефицит/);
+  });
+
+  it('минус по расчёту при нетающем складе — простой потребителей, а не дефицит', () => {
+    const ore = buildProductionGraph(field()).get('ore')!; // 0.6 против 0.8
+    expect(nodeVerdict(withStock(ore, 50, 500, 0)).tone).toBe('warn');
+    expect(nodeVerdict(withStock(ore, 50, 500, -0.2)).text).toMatch(/хватит на 4м 10с/);
+    expect(nodeVerdict(withStock(ore, 0, 500, 0)).tone).toBe('bad');
+  });
+});
+
+describe('formatBalance', () => {
+  it('знак и единица всегда рядом с числом', () => {
+    expect(formatBalance(D(1.5))).toBe('+1.50/с');
+    expect(formatBalance(D(-12))).toBe('−12.0/с');
+    expect(formatBalance(D(0))).toBe('+0.00/с');
+  });
+});
+
+describe('подсказки', () => {
+  it('здания вне энергосети — одной подсказкой, без повторов по ресурсам', () => {
+    const gen = { ...GENERATOR, powerGridRadius: 1 };
+    const g = buildProductionGraph(
+      field({
+        buildings: [gen, MINER, CARBON, SMELTER],
+        tiles: { '0,0': 'generator', '6,0': 'steel_smelter_mk1', '7,0': 'miner_mk1' },
+        deposits: { '7,0': 'ore' },
+        width: 10,
+        height: 10,
+      }),
+    );
+    const hints = analyzeProductionChains(g).suggestions.filter((s) => s.text.includes('энергосети'));
+    expect(hints).toHaveLength(1);
+    // Плавильня числится в узлах руды, углерода и стали — в тексте она одна.
+    expect(hints[0].text.match(/Плавильня: Сталь ×1/g)).toHaveLength(1);
+    expect(hints[0].text).toContain('Авто-Майнер v1 ×1');
+  });
+});

@@ -1163,35 +1163,6 @@ export interface SignalInterceptionState {
   signalsEnabled: boolean;
 }
 
-// ============================================================================
-// Production Chains System (infinitely.md - Factorio-lite mechanics)
-// ============================================================================
-
-export interface ProductionNode {
-  resource: ResourceType;
-  production: Decimal;              // Производство в секунду
-  consumption: Decimal;             // Потребление в секунду
-  balance: Decimal;                 // Баланс (production - consumption)
-  producers: string[];              // ID зданий-производителей
-  consumers: string[];              // ID зданий-потребителей
-  efficiency: number;               // 0-1, насколько эффективно используется
-}
-
-export interface ProductionChain {
-  startResource: ResourceType;
-  endResource: ResourceType;
-  nodes: ProductionNode[];
-  bottleneck: ResourceType | null;  // Узкое место в цепи
-  efficiency: number;               // 0-1, общая эффективность цепи
-}
-
-export interface ProductionChainAnalysis {
-  chains: ProductionChain[];
-  bottlenecks: ResourceType[];
-  suggestions: string[];            // Рекомендации по улучшению
-  efficiency: number;               // Общая эффективность производства
-}
-
 /** Сортировка списка зданий в панели строительства. */
 export type BuildPanelSort = 'name' | 'cost' | 'placed';
 
