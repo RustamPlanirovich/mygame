@@ -49,7 +49,7 @@ import { serializeGame, loadSavePayload, migrateSave } from './gameSave';
 // Финансы — отдельный store, поэтому их снимок добавляется к payload здесь, а не внутри
 // serializeGame (который работает только с GameState).
 import { serializeFinance, hydrateFinance, registerGameCreditsAdapter, resetFinanceState } from './financeStore';
-import { baseResearchPointsPerSecond } from '../core/production/currencyRates';
+import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../core/production/currencyRates';
 import { loadCurrentSaveIdFromServer, saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
 import { rememberSaveRevision, getSaveRevisionFor } from './saveRevision';
@@ -131,11 +131,14 @@ import {
   TRADER_LINES,
   TRADER_NAME,
   TRADER_WANTS,
+  pickTraderWants,
   firstDeal,
   generateDeals,
   shouldMeetTrader,
+  freshTraderDemand,
+  quoteTraderSale,
 } from '../core/constants/npcTrader';
-import { PRESTIGE_UPGRADES, calculateQuantumPoints, canBuyPrestigeUpgrade, getTotalPrestigeBonuses } from '../core/constants/prestige';
+import { PRESTIGE_UPGRADES, calculateQuantumPoints, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeUpgradeCost } from '../core/constants/prestige';
 import { calculateArtifactBonuses, calculateMaxSlots, calculateUsedSlots, getUpgradeCost, shouldDropArtifactFromGalaxy, generateGalaxyArtifact } from '../utils/artifactHelpers';
 import {
   canClaimDailyReward,
@@ -144,7 +147,7 @@ import {
   updateDailyLogin,
   updateTimeBasedRewards,
 } from '../utils/dailyRewardsHelpers';
-import { STARTER_QUESTS } from '../core/constants/quests';
+import { STARTER_QUESTS, questReward } from '../core/constants/quests';
 import { getTotalRepeatableBonuses, getMaxLevelPerAscension, calculateRepeatableCost } from '../utils/repeatableResearchHelpers';
 import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredBoosts, isSignalExpired, getSignalRewardDescription, createBoostFromReward } from '../utils/signalHelpers';
 import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
@@ -161,6 +164,8 @@ import { createJob, splitCompleted, type Job } from '../core/systems/jobs';
 import { scanGrid } from '../core/systems/gridScan';
 import { createBufferAccess } from '../core/systems/tickBuffers';
 import { computeEnergyBalance } from '../core/systems/energyBalance';
+import { chapterPrestigeOf, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
+import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
@@ -197,7 +202,7 @@ import {
 import { computePlatformDefense, platformDefenseDps } from '../core/systems/platformDefense';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { playSfx } from '../core/audio/sfx';
-import { currentScenarioStep, type ScenarioStep } from '../core/constants/scenario';
+import { SCENARIO_DONE_TITLE, currentScenarioStep, type ScenarioStep } from '../core/constants/scenario';
 import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
 /*
@@ -332,7 +337,13 @@ function collectRuleReadings(state: GameState): RuleReadings {
 }
 import { generateMap } from '../utils/mapGenerator';
 import { getMapDefinition, isMapUnlocked, nextMapAfter, type MapUnlockProgress } from '../core/constants/maps';
-import { CULTURE_BUILDINGS, isCultureBuilding, aggregateCultureEffects } from '../core/constants/cultureBuildings';
+import {
+  CULTURE_BUILDINGS,
+  isCultureBuilding,
+  isCultureBuildingAvailable,
+  aggregateCultureEffects,
+  cultureGridBuildings,
+} from '../core/constants/cultureBuildings';
 import { getCultureLevel, getCultureProgress } from '../core/constants/cultureLevels';
 import { calculateHappiness, calculateHappinessTrend, smoothHappinessTransition } from '../utils/happinessCalculator';
 import type { PrestigeUpgradeId } from '../core/gameTypes';
@@ -463,7 +474,19 @@ function advanceQuests(
   return changed ? { ...quests, activeQuests } : quests;
 }
 
-const WAVE_INTERVAL_SECONDS = 60;
+/*
+ * 120, а не 60 (Scens/17 §4.1, Scens/18): при волне в 18 с минутный интервал держал базу в бою
+ * 30 % времени — для фабричной игры много. «Мирное сосуществование» удваивает до 240.
+ */
+const WAVE_INTERVAL_SECONDS = 120;
+/*
+ * Первая волна забега — не раньше десяти минут (Scens/18, §4). Раньше она шла на 60-й секунде,
+ * а первую турель игрок физически мог поставить минут через 15–25 (сталь → технология →
+ * плавильня, плюс 550 ⚡ при ёмкости 500): база стояла на 0 HP и работала на половину всё
+ * это время. Если оборона появилась раньше — ждать незачем, волна через обычный интервал
+ * (см. тик: waveEndsAt === 0 означает «волн в этом забеге ещё не было»).
+ */
+const FIRST_WAVE_DELAY_SECONDS = 600;
 const WAVE_DURATION_SECONDS = 18;
 const SPAWN_INTERVAL_SECONDS = 1.8;
 const BASE_MAX_HP = D(100);
@@ -865,7 +888,8 @@ const INITIAL_ACHIEVEMENTS: import('../core/gameTypes').AchievementsState = {
 export const INITIAL_SCENARIO: import('../core/gameTypes.tutorial').ScenarioState = {
   currentIndex: 0,
   completedIds: [],
-  collapsed: false,
+  // Одна строка по умолчанию (Scens/17, §3.3): подсказка — навигация, а не текст для чтения.
+  collapsed: true,
   dismissed: false,
 };
 
@@ -881,8 +905,12 @@ export const INITIAL_ICARUS: import('../core/gameTypes.tutorial').IcarusState = 
   lastSpokeAt: 0,
 };
 
-/** Сколько реплик держим в логе. Больше не нужно ни панели, ни сейву. */
-export const ICARUS_LOG_LIMIT = 30;
+/**
+ * Сколько реплик держим в логе. Было 30 — ровно под плашку; с вкладкой «Реплики» в архиве
+ * (Scens/17, §3.4) лог стал тем местом, где пропущенное можно перечитать, и 30 реплик — это
+ * один вечер. Сотня коротких строк в сейве — единицы килобайт.
+ */
+export const ICARUS_LOG_LIMIT = 100;
 
 /**
  * Торговец до знакомства не существует (Scens/15, §4): ни панели, ни предложений.
@@ -891,8 +919,10 @@ export const ICARUS_LOG_LIMIT = 30;
 export const INITIAL_NPC_TRADER: import('../core/constants/npcTrader').NpcTraderState = {
   met: false,
   firstDealDone: false,
+  wants: TRADER_WANTS,
   deals: [],
   refreshAt: 0,
+  demand: {},
 };
 
 /**
@@ -909,13 +939,20 @@ export const INITIAL_NPC_TRADER: import('../core/constants/npcTrader').NpcTrader
 export const MAX_PINNED_RESOURCES = 14;
 
 export const INITIAL_UI_PREFS: import('../core/gameTypes').UiPrefsState = {
-  pinnedResources: ['energy', 'ore', 'ice', 'carbon', 'steel', 'dark_matter'],
+  // Без тёмной материи: экзотика восьмой эры на первом экране новичка ни о чём не говорит.
+  pinnedResources: ['energy', 'ore', 'ice', 'carbon', 'steel'],
   accountPinsImported: false,
   buildPanel: {
     onlyPositive: false,
     onlyAffordable: false,
     onlyUnlocked: true,
     sortBy: 'name',
+    category: 'all',
+  },
+  // Главный экран — это карта (Scens/17, §2): лог и мини-карта стартуют свёрнутыми.
+  layout: {
+    icarusLogExpanded: false,
+    minimapOpen: false,
   },
 };
 
@@ -954,6 +991,7 @@ const INITIAL_PRESTIGE: import('../core/gameTypes').PrestigeState = {
   availableQuantumPoints: 0,
   prestigeCount: 0,
   upgrades: {},
+  blueprints: [],
   stats: {
     totalPlaytime: 0,
     totalCreditsEarned: D(0),
@@ -1083,14 +1121,264 @@ const INITIAL_SIGNAL_INTERCEPTION: import('../core/gameTypes').SignalInterceptio
 // Maps - Initial State (Phase 4)
 // ============================================================================
 const INITIAL_MAPS: import('../core/gameTypes.maps').ActiveMapState = {
-  currentMapId: 'map_training_ground',
-  unlockedMaps: ['map_training_ground', 'map_barren_moon'],
+  // Место крушения, а не мирная тренировочная площадка: у первой главы есть оборона (Scens/18, §0).
+  currentMapId: 'map_crash_site',
+  unlockedMaps: ['map_crash_site', 'map_training_ground', 'map_barren_moon'],
   mapProgress: {},
   activeMapData: null,
   mapSeed: Date.now(),
   currentEvent: null,
   eventHistory: [],
 };
+
+/**
+ * Разложить планету под новый забег: геометрия, жилы, стартовые ресурсы, пустое поле.
+ *
+ * Одна функция на два входа (Scens/17, §4.7): кнопка перелёта (`startMap`) и перезапуск
+ * протокола с выбором планеты (`performPrestige`). Раньше это жило только внутри startMap, а
+ * престиж ставил поле `DEFAULT_GRID` и не трогал ни `maps.currentMapId`, ни геометрию: престиж
+ * с гексагональной карты давал квадратное поле 18×18, которое считалось по гекс-соседству.
+ *
+ * Разблокировку карты НЕ проверяет — это делает вызывающий, и делает ДО сброса: требования
+ * карт читают технологии этого забега, а престиж их обнуляет.
+ */
+function mapRunPatch(
+  state: GameState,
+  mapId: MapId,
+  mapDef: NonNullable<ReturnType<typeof getMapDefinition>>,
+  opts: { keepEconomy: boolean },
+): Pick<GameState, 'maps' | 'grid' | 'resources' | 'currency' | 'combat' | 'buildings'> {
+  /*
+   * Геометрия сетки — свойство карты (bigplan.md, пункты 21, 31). Устанавливаем её ДО
+   * генерации, потому что дальше всё соседство (близость, районы, энергосеть, логистика)
+   * считается по ней. Раньше расстояния везде считались евклидово по (x, y), и на четырёх
+   * hex-картах из девяти это была чужая геометрия.
+   */
+  setActiveGridGeometry(mapDef.gridType === 'hex' ? 'hex' : 'square');
+
+  // Генерируем новый seed для карты
+  const newSeed = Date.now();
+  
+  // Генерируем данные карты
+  const mapData = generateMap(mapDef, newSeed);
+
+  // Получаем размеры карты
+  const { width, height } = mapDef.gridDimensions;
+
+  /*
+   * Месторождения карты (bigplan.md, пункт 38).
+   *
+   * Здесь была третья реализация раскладки: `width*height*density` бросков «случайная
+   * клетка ← случайный тип из списка». Она давала ровный шум с равными шансами у руды и
+   * урана и не знала ни про запасы, ни про то, что игроку нужны стартовые ресурсы рядом с
+   * базой. Теперь это тот же генератор, что и на стартовой карте, — с жилами, весами
+   * редкости и иссякаемыми запасами.
+   *
+   * `depositDensity` карты трактуется как ДОЛЯ занятых клеток. Раньше это же число
+   * означало «сколько бросков сделать», то есть с учётом попаданий в занятые клетки
+   * фактическое покрытие всегда выходило меньше объявленного.
+   */
+  const availableDeposits = mapDef.availableDeposits.filter((d) =>
+    (EXTRACTABLE_DEPOSITS as string[]).includes(d),
+  ) as DepositType[];
+
+  // Модификаторы карты богатят или обедняют жилы — то же правило, что в MODIFIER_EFFECTS.
+  const richness = mapDef.modifiers.includes('rich_deposits')
+    ? 1.5
+    : mapDef.modifiers.includes('poor_deposits')
+      ? 0.7
+      : 1;
+
+  const mapField = generateDepositField({
+    width,
+    height,
+    base: getBasePos({ width, height }),
+    geometry: mapDef.gridType === 'hex' ? 'hex' : 'square',
+    ratePerSecond: depositRateOf,
+    types: availableDeposits,
+    coverage: mapDef.depositDensity,
+    richness,
+  });
+  const newDeposits = mapField.deposits;
+
+  /*
+   * Ресурсы. Обычный перелёт обнуляет склад и кладёт только стартовые ресурсы карты. Перелёт
+   * в составе престижа (keepEconomy) склад НЕ обнуляет: там уже лежит то, что сохранило
+   * улучшение «сохранение ресурсов», и стартовые ресурсы карты добавляются сверху.
+   */
+  const newResources = { ...state.resources };
+  const newBuffers: typeof state.grid.buffers = { base: {} };
+
+  for (const resType of Object.keys(newResources) as ResourceType[]) {
+    if (!newResources[resType]) continue;
+    const kept = opts.keepEconomy ? newResources[resType].amount : D(0);
+    newResources[resType] = { ...newResources[resType], amount: kept };
+    if (kept.gt(0)) newBuffers.base![resType] = kept.toString();
+  }
+
+  if (mapDef.startingResources) {
+    for (const [resType, amount] of Object.entries(mapDef.startingResources)) {
+      const type = resType as ResourceType;
+      if (newResources[type]) {
+        const startAmount = newResources[type].amount.add(D(amount));
+        // Если стартовое значение больше max, увеличиваем max
+        const newMax = startAmount.gt(newResources[type].max)
+          ? startAmount
+          : newResources[type].max;
+
+        newResources[type] = {
+          ...newResources[type],
+          amount: startAmount,
+          max: newMax,
+        };
+
+        newBuffers.base![type] = startAmount.toString();
+      }
+    }
+  }
+
+  /*
+   * Кредиты. Обычный перелёт — ровно стартовые кредиты карты (не добавляем к текущим). В
+   * престиже стартовые кредиты уже посчитаны улучшениями (getRunStartCurrency), и карта их
+   * только поднимает до своего минимума: иначе выбор бедной планеты отнимал бы купленный бонус.
+   */
+  const newCurrency = {
+    ...state.currency,
+    credits: opts.keepEconomy
+      ? state.currency.credits.max(D(mapDef.startingCredits))
+      : D(mapDef.startingCredits),
+  };
+  
+  // Сбрасываем боевое состояние для новой карты
+  const isPeaceful = mapDef.modifiers.includes('peaceful');
+  const newCombat = {
+    ...state.combat,
+    enemies: [], // Убираем всех врагов
+    waveEndsAt: 0,
+    // Новая карта — новая база с нуля: та же отсрочка первой волны, что и у новой партии (Scens/18, §4).
+    nextWaveAt: isPeaceful ? Date.now() + 999999999 : Date.now() + FIRST_WAVE_DELAY_SECONDS * 1000,
+  };
+
+  /*
+   * generateMap отдаёт «сырую» карту (GeneratedMap: тайлы, депозиты, позиция базы) — это
+   * материал для сетки, а не запись о партии. В state.maps.activeMapData лежит
+   * GeneratedMapData: чем игрок сейчас занят и с какими модификаторами. Раньше сюда клали
+   * сырую карту целиком, и всё, что читает activeMapData (модификаторы, статистика,
+   * события карты), получало undefined.
+   */
+  const activeMapData: GeneratedMapData = {
+    mapId,
+    startedAt: Date.now(),
+    gridType: mapData.gridType,
+    gridDimensions: { width, height },
+    modifiers: mapDef.modifiers,
+    activeEvents: [],
+    discoveredArtifacts: [],
+    stats: {
+      buildingsPlaced: 0,
+      resourcesProduced: 0,
+      enemiesDefeated: 0,
+      eventsTriggered: 0,
+    },
+  };
+
+  /*
+   * Счётчики каталога сбрасываются ВМЕСТЕ с полем.
+   *
+   * `building.count` означает «сколько таких зданий стоит СЕЙЧАС»: снос его уменьшает,
+   * престиж и вознесение обнуляют, энергобаланс и загрязнение по нему отсеивают здания
+   * (`count <= 0`). А цена следующей копии — `baseCost × costFactor^count`.
+   *
+   * startMap стирал tiles и не трогал count: на новой карте игрок платил цену, набитую
+   * на предыдущей, за здание, которого у него больше нет. На «Бесплодной Луне» это давало
+   * замкнутый круг — Малый Конденсатор, единственный источник лимита энергии на раннем
+   * этапе, стоил под 900 энергии при потолке 500-800, то есть накопить на него было
+   * нельзя в принципе. Кредитами тоже: creditCost масштабируется тем же множителем.
+   *
+   * Не обнуляем, а ПЕРЕСЧИТЫВАЕМ по уцелевшим клеткам: орбитальные платформы
+   * (`galaxies.platforms`) карту переживают и строятся из того же каталога тем же
+   * счётчиком — их здания остаются на месте, значит и счётчики должны остаться.
+   */
+  const survivingCounts = new Map<string, number>();
+  for (const platform of state.galaxies?.platforms ?? []) {
+    for (const buildingId of Object.values(platform.grid?.tiles ?? {})) {
+      if (typeof buildingId !== 'string') continue;
+      survivingCounts.set(buildingId, (survivingCounts.get(buildingId) ?? 0) + 1);
+    }
+  }
+  const newBuildings = state.buildings.map((b) => ({
+    ...b,
+    count: survivingCounts.get(b.id) ?? 0,
+  }));
+
+  return {
+    maps: {
+      ...state.maps,
+      currentMapId: mapId,
+      unlockedMaps: state.maps.unlockedMaps.includes(mapId)
+        ? state.maps.unlockedMaps
+        : [...state.maps.unlockedMaps, mapId],
+      activeMapData,
+      mapSeed: newSeed,
+      currentEvent: null,
+    },
+    grid: {
+      ...state.grid,
+      width,
+      height,
+      deposits: newDeposits,
+      depositReserves: mapField.reserves,
+      tiles: {}, // Очищаем постройки для новой карты
+      tileLevels: {},
+      tileEvolutionLevels: {},
+      tileDisabled: {},
+      /*
+       * Незавершённые работы тоже принадлежат СТЁРТОМУ полю. Оставшись, они висели бы
+       * на координатах новой карты: клетка считается занятой стройкой (effectiveDisabledTiles),
+       * а по истечении срока работа «завершается» — с уведомлением о здании, которого нет,
+       * и записью уровня на чужую клетку.
+       */
+      tileJobs: {},
+      buffers: newBuffers,
+    },
+    resources: newResources,
+    currency: newCurrency,
+    combat: newCombat,
+    buildings: newBuildings,
+  };
+}
+
+/**
+ * Культурное здание ставится с главы культуры и с нужного уровня культуры — те же два замка,
+ * что в панели строительства. Проверка здесь, а не только в интерфейсе: иначе здание из будущей
+ * главы ставилось бы горячей клавишей или повтором последней постройки.
+ */
+function isCultureBuildingPlaceable(state: GameState, buildingId: string): boolean {
+  if (!isCultureBuilding(buildingId)) return true;
+  if (!isSectionUnlocked('culture', chapterPrestigeOf(state))) return false;
+  return isCultureBuildingAvailable(
+    buildingId as import('../core/gameTypes.culture').CultureBuildingType,
+    state.culture?.currentLevel ?? 1,
+  );
+}
+
+/** Стартовая планета: сюда перезапускается протокол, пока другие планеты не открыты главой. */
+const STARTER_MAP_ID: MapId = 'map_crash_site';
+
+/**
+ * Планета следующего забега (Scens/17, §4.7). Выбор чужой планеты — возможность пятой главы
+ * (`FEATURE_CHAPTER.maps`); до неё, и для любой запертой или неизвестной карты, протокол
+ * перезапускается там, где упал корабль. Проверяется по состоянию ДО сброса.
+ */
+function resolveRunMap(state: GameState, target: MapId | undefined): MapId {
+  if (!target || target === STARTER_MAP_ID) return STARTER_MAP_ID;
+  if (!isFeatureUnlocked('maps', chapterPrestigeOf(state))) return STARTER_MAP_ID;
+  const def = getMapDefinition(target);
+  if (!def) return STARTER_MAP_ID;
+  const unlocked =
+    state.maps.unlockedMaps.includes(target) || isMapUnlocked(def, mapUnlockProgressOf(state));
+  return unlocked ? target : STARTER_MAP_ID;
+}
 
 /**
  * Прогресс игрока в том виде, в каком его читают требования карт.
@@ -1168,7 +1456,14 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'generator_mk1',
     name: 'Аварийный Генератор',
     description: "Старый, но надежный генератор. Вырабатывает мало энергии. Радиус покрытия: 3 клетки.",
-    baseCost: { energy: D(5) },
+    /*
+     * Без цены в энергии (Scens/18, §1). При дефиците потребители съедают ровно всё
+     * произведённое и буфер не растёт; генератор за 5 ⚡ после первого же майнера
+     * (1,8 ⚡/с против 1 ⚡/с) становился недостижим — проверено прогоном стора:
+     * энергия 0, эффективность 0,56, кредиты лежат. Источник энергии обязан ставиться
+     * и при пустом накопителе, иначе из дефицита нет выхода, кроме сноса.
+     */
+    baseCost: {},
     creditCost: D(50),
     costFactor: 1.15,
     production: { energy: D(1) },
@@ -1889,7 +2184,13 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'research_center_mk1',
     name: 'Исследовательский Центр v1',
     description: 'Генерирует очки исследований (RP) для разблокировки новых технологий.',
-    baseCost: { steel: D(200), computer: D(50), plastic: D(100) },
+    /*
+     * Сталь и лёд, а не компьютеры и пластик (Scens/18, §2). Компьютеры — третья эра
+     * (~34 000 🔬), а это единственное здание, которое очки исследований производит: первая
+     * глава ждала бы лабораторию 60 часов на демоне-Архивариусе. Лёд гарантирован у базы
+     * (STARTER_DEPOSITS) — в отличие от меди, которой на конкретной карте может не быть.
+     */
+    baseCost: { steel: D(200), ice: D(120) },
     creditCost: D(5000),
     costFactor: 1.22,
     production: { },
@@ -2454,13 +2755,19 @@ const INITIAL_BUILDINGS: Building[] = [
     consumption: { omega_matter: D(0.0005), time_crystal: D(0.002), dark_matter: D(0.1) },
     energyConsumption: D(2000.0),
     count: 0
-  }
+  },
+  /*
+   * Культурные здания — в общем каталоге сетки (Scens/17, §3.9): ставятся тем же путём, что и
+   * все остальные. До этого их нельзя было поставить ниоткуда — см. cultureGridBuildings.
+   */
+  ...cultureGridBuildings(),
 ];
 
 // Инициализация правил близости для зданий
 const initializeBuildingProximityRules = (buildings: Building[]): Building[] => {
   return buildings.map(building => {
-    const rules = getProximityRulesForBuilding(building.name);
+    // По паспорту здания (id и данные), а не по имени: имена локализованы — см. proximityRules.ts.
+    const rules = getProximityRulesForBuilding(building);
     if (rules) {
       return { ...building, proximityRules: rules };
     }
@@ -2865,6 +3172,20 @@ const withDepositReserves = <T extends {
 
 const BASE_GRID_SIZE = 18;
 const SECTOR_EXPAND_STEP = 2;
+
+/**
+ * Размер поля после покупки следующего уровня «Сектор: Расширение» — для окна подтверждения
+ * у «+» на карте (Scens/17, §4.4). Та же формула, что в buyUpgrade (ensureGridSize берёт
+ * максимум): на большой карте первые уровни могут не добавить ни клетки, и окно должно
+ * сказать это до покупки, а не после.
+ */
+export const sectorSizeAfterExpansion = (
+  grid: { width: number; height: number },
+  level: number,
+): { width: number; height: number } => ({
+  width: Math.max(grid.width, BASE_GRID_SIZE + (Math.max(0, level) + 1) * SECTOR_EXPAND_STEP),
+  height: Math.max(grid.height, BASE_GRID_SIZE + (Math.max(0, level) + 1) * SECTOR_EXPAND_STEP),
+});
 
 const desiredGridSizeForResearch = (levels: ResearchState['levels']) => {
   const l = Math.max(0, levels.sector_expansion ?? 0);
@@ -3350,7 +3671,7 @@ const INITIAL_COMBAT: CombatState = {
   shieldHp: D(0),
 
   enemies: [],
-  nextWaveAt: Date.now() + WAVE_INTERVAL_SECONDS * 1000,
+  nextWaveAt: Date.now() + FIRST_WAVE_DELAY_SECONDS * 1000,
   waveEndsAt: 0,
   nextSpawnAt: 0,
   
@@ -3491,7 +3812,11 @@ export const useGameStore = create<GameState>((set, get) => ({
   scenario: { ...INITIAL_SCENARIO },
   icarus: { ...INITIAL_ICARUS, said: {}, log: [], archive: [] },
   npcTrader: { ...INITIAL_NPC_TRADER, deals: [] },
-  uiPrefs: { ...INITIAL_UI_PREFS, buildPanel: { ...INITIAL_UI_PREFS.buildPanel } },
+  uiPrefs: {
+    ...INITIAL_UI_PREFS,
+    buildPanel: { ...INITIAL_UI_PREFS.buildPanel },
+    layout: { ...INITIAL_UI_PREFS.layout },
+  },
 
   // Energy balance telemetry
   energyProduction: D(0),
@@ -3745,6 +4070,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (buildingIndex === -1) return state;
 
         const building = state.buildings[buildingIndex];
+        // Здание за квантовым чертежом не ставится без него (Scens/18, §6) — проверка та же, что в панели.
+        if (!isBuildingBlueprintOwned(building.id, state)) return state;
+        if (!isCultureBuildingPlaceable(state, building.id)) return state;
         const cost = calculateCost(building);
 
         for (const [resType, amount] of Object.entries(cost)) {
@@ -3853,6 +4181,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (buildingIndex === -1) return state;
 
       const building = state.buildings[buildingIndex];
+      // Здание за квантовым чертежом не ставится без него (Scens/18, §6) — проверка та же, что в панели.
+      if (!isBuildingBlueprintOwned(building.id, state)) return state;
+      if (!isCultureBuildingPlaceable(state, building.id)) return state;
       const cost = calculateCost(building);
 
       for (const [resType, amount] of Object.entries(cost)) {
@@ -4537,6 +4868,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!canResearchTechnology(id, state.research.technologies, state.currency.researchPoints.toNumber())) {
         return state;
       }
+      // Технология за квантовым чертежом: без чертежа не исследуется, сколько бы 🔬 ни было.
+      if (!isTechnologyBlueprintOwned(id, state)) return state;
       
       // Deduct research points
       const newRP = state.currency.researchPoints.sub(tech.cost);
@@ -4933,7 +5266,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const nextMarket = { ...INITIAL_MARKET, nextUpdateAt: now + MARKET_UPDATE_SECONDS * 1000 };
       const nextCombat: CombatState = {
         ...INITIAL_COMBAT,
-        nextWaveAt: now + WAVE_INTERVAL_SECONDS * 1000,
+        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS * 1000,
         waveEndsAt: 0,
         nextSpawnAt: 0,
       };
@@ -6523,7 +6856,13 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       const currentContracts = nextMarket.contracts ?? [];
       const hasExpired = currentContracts.some(c => c.expiresAt <= now);
-      const spawnDue = now >= nextContractAt;
+      /*
+       * Новые контракты — только с главы, где у них есть панель (Scens/18, §7). В первой главе
+       * они копились до пяти в состоянии, которого игрок не видит, и в момент открытия рынка
+       * его встречали «пять горящих контрактов». Истёкшие по-прежнему убираются.
+       */
+      const contractsOpen = isSectionUnlocked('market', chapterPrestigeOf(state));
+      const spawnDue = contractsOpen && now >= nextContractAt;
       if (hasExpired || spawnDue) {
         let contracts = hasExpired ? currentContracts.filter(c => c.expiresAt > now) : currentContracts;
         if (spawnDue) {
@@ -6712,6 +7051,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         const turret = state.buildings.find((b) => b.id === BASE_TURRET_ID);
         const turretCount = baseDefenseCounts.find((b) => b.id === BASE_TURRET_ID)?.count ?? 0;
         const turretCombat = turret?.combat;
+        /*
+         * Соседство турелей (радар, перекрёстный огонь — proximityRules.ts). Выпуска у турели
+         * нет, поэтому множитель близости, который тик применяет к `production`, до неё не
+         * доходил: правила «+25 % урона от радара» были описаны и не действовали. Средний по
+         * всем турелям — как и у производства (updateAllProximityMultipliers): суммарный урон
+         * тот же, что при подсчёте по каждой.
+         */
+        const turretProximityMult = buildingsMap.get(BASE_TURRET_ID)?.proximityMultiplier ?? 1;
 
         // Оборонные политики поднимают потолок щита; текущий HP ниже зажимается по нему,
         // поэтому при снятии политики излишек щита срезается сам собой.
@@ -6742,6 +7089,18 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         // Only process waves and combat if base is alive AND map is not peaceful
         if (baseHp.gt(0) && !isPeacefulMap) {
+          /*
+           * Оборона уже стоит, а первой волны ещё не было (waveEndsAt === 0 — в этом забеге
+           * волн не случалось): десятиминутная отсрочка больше не нужна, волна через обычный
+           * интервал. Игрок, поставивший турель на третьей минуте, получает бой, а не ожидание.
+           */
+          if (
+            state.combat.waveEndsAt === 0 &&
+            turretCount + shieldCount > 0 &&
+            nextWaveAt > now + WAVE_INTERVAL_SECONDS * 1000
+          ) {
+            nextWaveAt = now + WAVE_INTERVAL_SECONDS * 1000;
+          }
           // Start a new wave
           if (now >= nextWaveAt && enemies.length === 0) {
             waveEndsAt = now + WAVE_DURATION_SECONDS * 1000;
@@ -6893,6 +7252,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             // defense — как оборонительное сооружение.
             let damage = turretCombat.dps
               .mul(combatMult)
+              .mul(turretProximityMult)
               .mul(aegisTurretOverdriveMult)
               .mul(turretCount)
               .mul(dt)
@@ -7139,6 +7499,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         policyCreditsPerSecond: policyEffects.creditsPerSecond,
         influenceMultiplier: specials.influence,
         activePolicies: state.politics.activePolicies,
+        // Соседство и районы для лабораторий, ферм и политцентров (у них нет `production`).
+        proximityMultipliers: currencyProximityMultipliers(buildingsWithProximity),
       });
       let nextCurrency = currencyStep.currency;
 
@@ -8486,7 +8848,7 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       if (!state.scenario.dismissed && now - lastScenarioCheckAt >= SCENARIO_CHECK_INTERVAL_MS) {
         lastScenarioCheckAt = now;
-        const step = currentScenarioStep(state.prestige.prestigeCount, state.scenario.completedIds);
+        const step = currentScenarioStep(chapterPrestigeOf(state), state.scenario.completedIds);
 
         let satisfied = false;
         if (step) {
@@ -8513,7 +8875,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (scenarioDoneTitle) {
         newNotifications.push({
           type: 'success' as const,
-          title: 'Цель выполнена',
+          title: SCENARIO_DONE_TITLE,
           message: scenarioDoneTitle,
         });
       }
@@ -9358,6 +9720,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           uiPrefs: restored.uiPrefs ?? {
             ...INITIAL_UI_PREFS,
             buildPanel: { ...INITIAL_UI_PREFS.buildPanel },
+            layout: { ...INITIAL_UI_PREFS.layout },
           },
           stats: {
             ...INITIAL_PLAYER_STATS,
@@ -10444,6 +10807,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           uiPrefs: restored.uiPrefs ?? {
             ...INITIAL_UI_PREFS,
             buildPanel: { ...INITIAL_UI_PREFS.buildPanel },
+            layout: { ...INITIAL_UI_PREFS.layout },
           },
           stats: {
             ...INITIAL_PLAYER_STATS,
@@ -11808,6 +12172,13 @@ export const useGameStore = create<GameState>((set, get) => ({
        * здание, а не перехватываем клик: выбор уже лежит в состоянии, и отдельный хук в
        * selectBuild завёл бы второе место, где сцена может запуститься.
        */
+      /*
+       * Чем торговец берёт плату — первый кандидат, которого на складе хватает на сделку
+       * (Scens/16, §1.5). Раньше это была ровно нефть, и игрок без нефтяной ветки не
+       * встречал торговца никогда.
+       */
+      const wants = pickTraderWants((resource) => getBuf(state.grid.buffers, 'base', resource).toNumber());
+
       const selectedId = state.grid.selectedBuildId;
       const selected = selectedId ? state.buildings.find((b) => b.id === selectedId) : undefined;
       const selectedBuildingNeedsAbsent = selected
@@ -11816,7 +12187,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const ready = shouldMeetTrader({
         placedBuildings: Object.keys(state.grid.tiles).length,
-        wantsInStock: getBuf(state.grid.buffers, 'base', TRADER_WANTS).toNumber(),
+        wantsInStock: wants ? getBuf(state.grid.buffers, 'base', wants).toNumber() : 0,
         selectedBuildingNeedsAbsent,
       });
       if (!ready) return;
@@ -11825,15 +12196,16 @@ export const useGameStore = create<GameState>((set, get) => ({
       // это единая сцена, и разрывать её паузами канала нечего.
       const scene = [
         { id: 'trader_discovery', text: TRADER_LINES.discovery, speaker: undefined },
-        { id: 'trader_signal', text: TRADER_LINES.signal, speaker: undefined },
-        { id: 'trader_offer', text: TRADER_LINES.offer, speaker: TRADER_NAME },
+        { id: 'trader_signal', text: TRADER_LINES.signal(wants ?? TRADER_WANTS), speaker: undefined },
+        { id: 'trader_offer', text: TRADER_LINES.offer(wants ?? TRADER_WANTS), speaker: TRADER_NAME },
       ];
 
       set((s) => ({
         npcTrader: {
           ...s.npcTrader,
           met: true,
-          deals: [firstDeal(absent[0])],
+          wants: wants ?? TRADER_WANTS,
+          deals: [firstDeal(absent[0], wants ?? TRADER_WANTS)],
           refreshAt: now + DEAL_REFRESH_MS,
         },
         icarus: {
@@ -11853,7 +12225,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((s) => ({
       npcTrader: {
         ...s.npcTrader,
-        deals: generateDeals(absent, TRADER_WANTS),
+        deals: generateDeals(absent, s.npcTrader.wants ?? TRADER_WANTS),
+        // Спрос на кредиты пополняется тем же окном, что и предложения (Scens/17, §4.2).
+        demand: freshTraderDemand(),
         refreshAt: now + DEAL_REFRESH_MS,
       },
     }));
@@ -11905,9 +12279,11 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...s.npcTrader,
           firstDealDone,
           deals: deal.tutorial
-            ? generateDeals(absentOnGrid(s.grid.deposits ?? {}), TRADER_WANTS)
+            ? generateDeals(absentOnGrid(s.grid.deposits ?? {}), s.npcTrader.wants ?? TRADER_WANTS)
             : s.npcTrader.deals.filter((d) => d.id !== dealId),
           refreshAt: deal.tutorial ? now + DEAL_REFRESH_MS : s.npcTrader.refreshAt,
+          // Обучающая сделка делает торговца «своим»: с этого момента он и покупает за кредиты.
+          demand: deal.tutorial ? freshTraderDemand() : s.npcTrader.demand,
         },
         ...(closing.length > 0
           ? {
@@ -11918,6 +12294,31 @@ export const useGameStore = create<GameState>((set, get) => ({
               },
             }
           : {}),
+      };
+    });
+  },
+
+  /**
+   * Сбыт торговцу за кредиты (Scens/17, §4.2). Как и обмен, платит ИЗ БАЗОВОГО БУФЕРА: буфер —
+   * единственный владелец запаса. Продаётся всё, что есть, в пределах остатка спроса окна.
+   */
+  sellToTrader: (resource: ResourceType) => {
+    set((s) => {
+      if (!s.npcTrader.met || !s.npcTrader.firstDealDone) return s;
+      const stock = getBuf(s.grid.buffers, 'base', resource);
+      const left = s.npcTrader.demand?.[resource] ?? 0;
+      const quote = quoteTraderSale(resource, stock.toNumber(), left);
+      if (quote.amount <= 0) return s;
+
+      const buffers = setBuf(s.grid.buffers, 'base', resource, stock.sub(D(quote.amount)).max(D(0)));
+      return {
+        resources: syncResourcesFromBase({ ...s.resources }, buffers),
+        grid: { ...s.grid, buffers },
+        currency: { ...s.currency, credits: s.currency.credits.add(D(quote.credits)) },
+        npcTrader: {
+          ...s.npcTrader,
+          demand: { ...s.npcTrader.demand, [resource]: left - quote.amount },
+        },
       };
     });
   },
@@ -11974,6 +12375,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const buildPanel = patch.buildPanel
         ? { ...current.buildPanel, ...patch.buildPanel }
         : current.buildPanel;
+      const layout = patch.layout ? { ...current.layout, ...patch.layout } : current.layout;
 
       const imported =
         patch.accountPinsImported === undefined
@@ -11989,15 +12391,21 @@ export const useGameStore = create<GameState>((set, get) => ({
         (buildPanel.onlyPositive === current.buildPanel.onlyPositive &&
           buildPanel.onlyAffordable === current.buildPanel.onlyAffordable &&
           buildPanel.onlyUnlocked === current.buildPanel.onlyUnlocked &&
-          buildPanel.sortBy === current.buildPanel.sortBy);
+          buildPanel.sortBy === current.buildPanel.sortBy &&
+          buildPanel.category === current.buildPanel.category);
+      const layoutSame =
+        layout === current.layout ||
+        (layout.icarusLogExpanded === current.layout.icarusLogExpanded &&
+          layout.minimapOpen === current.layout.minimapOpen);
 
-      if (pinnedSame && panelSame && imported === current.accountPinsImported) return state;
+      if (pinnedSame && panelSame && layoutSame && imported === current.accountPinsImported) return state;
 
       return {
         uiPrefs: {
           pinnedResources: pinnedSame ? current.pinnedResources : pinned,
           accountPinsImported: imported,
           buildPanel: panelSame ? current.buildPanel : buildPanel,
+          layout: layoutSame ? current.layout : layout,
         },
       };
     });
@@ -12765,6 +13173,8 @@ export const useGameStore = create<GameState>((set, get) => ({
      */
     resetTickSchedule();
     resetBuildingRuleCache();
+    // Новая партия — на месте крушения, а оно квадратное: геометрия прошлой гекс-карты не должна пережить сброс.
+    setActiveGridGeometry('square');
 
     /*
      * Финансы живут в отдельном сторе, и resetGame их не трогал — новая игра начиналась
@@ -12811,7 +13221,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         baseHp: BASE_MAX_HP,
         baseMaxHp: BASE_MAX_HP,
         enemies: [],
-        nextWaveAt: now + WAVE_INTERVAL_SECONDS * 1000,
+        // Первая волна новой партии — с отсрочкой (Scens/18, §4), а не через минуту.
+        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS * 1000,
         waveEndsAt: 0,
         nextSpawnAt: 0,
       },
@@ -13247,6 +13658,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           endings: newEndings,
           victoryAchieved: true,
           victoryEndingId: endingId,
+          // Сцена концовки (Scens/16, §6): модалка читает это поле и гасит его по «Продолжить».
+          pendingScene: endingId,
         },
         galaxies: {
           ...state.galaxies,
@@ -13254,6 +13667,32 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       };
     });
+  },
+
+  /**
+   * Купить квантовый чертёж (Scens/18, §6). Проверка — чистая blueprintPurchaseBlock: те же
+   * причины, что видит панель. Чертежи живут в prestige и переживают престиж вместе с улучшениями.
+   */
+  buyBlueprint: (blueprintId: string) => {
+    set((state) => {
+      const bp = getBlueprint(blueprintId);
+      if (!bp) return state;
+      if (blueprintPurchaseBlock(bp, state, chapterPrestigeOf(state)) !== null) return state;
+      return {
+        prestige: {
+          ...state.prestige,
+          availableQuantumPoints: state.prestige.availableQuantumPoints - bp.cost,
+          blueprints: [...(state.prestige.blueprints ?? []), bp.id],
+        },
+      };
+    });
+  },
+
+  /** Игрок закрыл сцену концовки. Поле не сохраняется в сейв, но гасим явно, чтобы модалка не висела. */
+  dismissEndingScene: () => {
+    set((state) =>
+      state.endgame.pendingScene ? { endgame: { ...state.endgame, pendingScene: null } } : state,
+    );
   },
 
   // === ФАЗА 9.3: ПРЕСТИЖ-СИСТЕМА ===
@@ -13290,6 +13729,20 @@ export const useGameStore = create<GameState>((set, get) => ({
     const quantumPoints = calculateQuantumPoints({
       runCredits: runCredits.lt(0) ? D(0) : runCredits,
       researchPoints: state.currency.researchPoints,
+      // Здания — по клеткам базы, а не по счётчику каталога.
+      buildingsPlaced: Object.keys(state.grid.tiles).length,
+      /*
+       * Технологии — только те, что игрок ИССЛЕДОВАЛ в этом забеге: стартовая `basic_mining`
+       * и эры 1–3, которые выдаёт улучшение «Квантовая База Знаний», не считаются. Иначе
+       * улучшение превращалось бы в бесплатные очки за каждый престиж — ровно та дыра, что
+       * уже была с `Math.max(1, …)`.
+       */
+      technologiesResearched: Object.values(TECHNOLOGIES).filter(
+        (tech) =>
+          state.research.technologies[tech.id] &&
+          tech.cost > 0 &&
+          !(state.prestige.upgrades['quantum_tech_unlock'] && tech.era <= 3),
+      ).length,
       influence: runInfluence.lt(0) ? D(0) : runInfluence,
       megastructuresBuilt,
       endingsAchieved,
@@ -13302,7 +13755,9 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   // Выполнить престиж (сброс прогресса с сохранением улучшений)
-  performPrestige: () => {
+  performPrestige: (targetMapId) => {
+    // Планета следующего забега — по состоянию ДО сброса (см. resolveRunMap).
+    const runMapId = resolveRunMap(get(), targetMapId);
     set((state) => {
       // Рассчитать получаемые Quantum Points
       const quantumGain = get().calculatePrestigeGain();
@@ -13387,7 +13842,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       ];
 
-      return {
+      const reset = {
         // Сброс основных систем
         resources: syncResourcesFromBase(freshState, DEFAULT_GRID.buffers),
         buildings: BUILDINGS_WITH_PROXIMITY.map(b => ({ ...b, count: 0 })),
@@ -13397,7 +13852,14 @@ export const useGameStore = create<GameState>((set, get) => ({
           influence: startingInfluence,
         },
         market: INITIAL_MARKET,
-        combat: INITIAL_COMBAT,
+        combat: {
+          ...INITIAL_COMBAT,
+          // INITIAL_COMBAT посчитан при загрузке модуля: без переустановки волна шла в первую секунду забега.
+          nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS * 1000,
+          waveEndsAt: 0,
+          nextSpawnAt: 0,
+          enemies: [],
+        },
         grid: DEFAULT_GRID,
         research: {
           ...INITIAL_RESEARCH,
@@ -13456,6 +13918,30 @@ export const useGameStore = create<GameState>((set, get) => ({
         energyConsumption: D(0),
         energyEfficiency: 1.0,
       };
+
+      /*
+       * Где начинается новый забег (Scens/17, §4.7). Перелёт на другую планету — часть
+       * перезапуска протокола, а не отдельный второй сброс рядом с ним. Стартовая планета —
+       * то самое поле DEFAULT_GRID; но и тогда карта и геометрия ставятся явно: раньше престиж
+       * с гекс-карты оставлял гекс-геометрию и чужой currentMapId на квадратном поле.
+       */
+      if (runMapId === STARTER_MAP_ID) {
+        setActiveGridGeometry('square');
+        return {
+          ...reset,
+          maps: {
+            ...state.maps,
+            currentMapId: STARTER_MAP_ID,
+            activeMapData: null,
+            currentEvent: null,
+          },
+        };
+      }
+      const runMap = getMapDefinition(runMapId)!;
+      return {
+        ...reset,
+        ...mapRunPatch({ ...state, ...reset } as GameState, runMapId, runMap, { keepEconomy: true }),
+      };
     });
   },
 
@@ -13471,7 +13957,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const upgrade = PRESTIGE_UPGRADES[upgradeId];
       const currentLevel = state.prestige.upgrades[upgradeId] || 0;
-      const cost = upgrade.cost * (currentLevel + 1);
+      const cost = prestigeUpgradeCost(upgradeId, currentLevel);
 
       // Проверка для улучшений за концовки.
       // Соответствия «улучшение -> конкретная концовка» в данных нет, поэтому условие такое,
@@ -14651,33 +15137,35 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((state) => {
       const quest = state.quests.activeQuests.find(q => q.id === questId);
       if (!quest || !quest.isCompleted) return state;
-      
+      // Награда — из определения поручения, а не из сейва (см. questReward).
+      const reward = questReward(quest);
+
       // Выдаем награды
       let newState = { ...state };
       
-      if (quest.reward.credits) {
+      if (reward.credits) {
         newState.currency = {
           ...newState.currency,
-          credits: newState.currency.credits.add(D(quest.reward.credits)),
+          credits: newState.currency.credits.add(D(reward.credits)),
         };
       }
       
-      if (quest.reward.researchPoints) {
+      if (reward.researchPoints) {
         newState.currency = {
           ...newState.currency,
-          researchPoints: newState.currency.researchPoints.add(D(quest.reward.researchPoints)),
+          researchPoints: newState.currency.researchPoints.add(D(reward.researchPoints)),
         };
       }
       
-      if (quest.reward.influence) {
+      if (reward.influence) {
         newState.currency = {
           ...newState.currency,
-          influence: newState.currency.influence.add(D(quest.reward.influence)),
+          influence: newState.currency.influence.add(D(reward.influence)),
         };
       }
       
-      if (quest.reward.resources) {
-        for (const [resType, amount] of Object.entries(quest.reward.resources)) {
+      if (reward.resources) {
+        for (const [resType, amount] of Object.entries(reward.resources)) {
           const type = resType as ResourceType;
           const res = newState.resources[type];
           const cur = getBuf(newState.grid.buffers, 'base', type);
@@ -14755,160 +15243,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         return state;
       }
 
-      /*
-       * Геометрия сетки — свойство карты (bigplan.md, пункты 21, 31). Устанавливаем её ДО
-       * генерации, потому что дальше всё соседство (близость, районы, энергосеть, логистика)
-       * считается по ней. Раньше расстояния везде считались евклидово по (x, y), и на четырёх
-       * hex-картах из девяти это была чужая геометрия.
-       */
-      setActiveGridGeometry(mapDef.gridType === 'hex' ? 'hex' : 'square');
-
-      // Генерируем новый seed для карты
-      const newSeed = Date.now();
-      
-      // Генерируем данные карты
-      const mapData = generateMap(mapDef, newSeed);
-
-      // Получаем размеры карты
-      const { width, height } = mapDef.gridDimensions;
-
-      /*
-       * Месторождения карты (bigplan.md, пункт 38).
-       *
-       * Здесь была третья реализация раскладки: `width*height*density` бросков «случайная
-       * клетка ← случайный тип из списка». Она давала ровный шум с равными шансами у руды и
-       * урана и не знала ни про запасы, ни про то, что игроку нужны стартовые ресурсы рядом с
-       * базой. Теперь это тот же генератор, что и на стартовой карте, — с жилами, весами
-       * редкости и иссякаемыми запасами.
-       *
-       * `depositDensity` карты трактуется как ДОЛЯ занятых клеток. Раньше это же число
-       * означало «сколько бросков сделать», то есть с учётом попаданий в занятые клетки
-       * фактическое покрытие всегда выходило меньше объявленного.
-       */
-      const availableDeposits = mapDef.availableDeposits.filter((d) =>
-        (EXTRACTABLE_DEPOSITS as string[]).includes(d),
-      ) as DepositType[];
-
-      // Модификаторы карты богатят или обедняют жилы — то же правило, что в MODIFIER_EFFECTS.
-      const richness = mapDef.modifiers.includes('rich_deposits')
-        ? 1.5
-        : mapDef.modifiers.includes('poor_deposits')
-          ? 0.7
-          : 1;
-
-      const mapField = generateDepositField({
-        width,
-        height,
-        base: getBasePos({ width, height }),
-        geometry: mapDef.gridType === 'hex' ? 'hex' : 'square',
-        ratePerSecond: depositRateOf,
-        types: availableDeposits,
-        coverage: mapDef.depositDensity,
-        richness,
-      });
-      const newDeposits = mapField.deposits;
-
-      // Сбрасываем ресурсы и устанавливаем только стартовые ресурсы карты
-      const newResources = { ...state.resources };
-      const newBuffers: typeof state.grid.buffers = { base: {} };
-      
-      // Сначала обнуляем все ресурсы
-      for (const resType of Object.keys(newResources) as ResourceType[]) {
-        if (newResources[resType]) {
-          newResources[resType] = {
-            ...newResources[resType],
-            amount: D(0),
-          };
-        }
-      }
-      
-      // Затем устанавливаем только стартовые ресурсы карты
-      if (mapDef.startingResources) {
-        for (const [resType, amount] of Object.entries(mapDef.startingResources)) {
-          const type = resType as ResourceType;
-          if (newResources[type]) {
-            const startAmount = D(amount);
-            // Если стартовое значение больше max, увеличиваем max
-            const newMax = startAmount.gt(newResources[type].max) 
-              ? startAmount 
-              : newResources[type].max;
-            
-            newResources[type] = {
-              ...newResources[type],
-              amount: startAmount,
-              max: newMax,
-            };
-            
-            newBuffers.base![type] = startAmount.toString();
-          }
-        }
-      }
-      
-      // Устанавливаем только стартовые кредиты карты (не добавляем к текущим)
-      const newCurrency = {
-        ...state.currency,
-        credits: D(mapDef.startingCredits),
-      };
-      
-      // Сбрасываем боевое состояние для новой карты
-      const isPeaceful = mapDef.modifiers.includes('peaceful');
-      const newCombat = {
-        ...state.combat,
-        enemies: [], // Убираем всех врагов
-        waveEndsAt: 0,
-        nextWaveAt: isPeaceful ? Date.now() + 999999999 : Date.now() + WAVE_INTERVAL_SECONDS * 1000,
-      };
-
-      /*
-       * generateMap отдаёт «сырую» карту (GeneratedMap: тайлы, депозиты, позиция базы) — это
-       * материал для сетки, а не запись о партии. В state.maps.activeMapData лежит
-       * GeneratedMapData: чем игрок сейчас занят и с какими модификаторами. Раньше сюда клали
-       * сырую карту целиком, и всё, что читает activeMapData (модификаторы, статистика,
-       * события карты), получало undefined.
-       */
-      const activeMapData: GeneratedMapData = {
-        mapId,
-        startedAt: Date.now(),
-        gridType: mapData.gridType,
-        gridDimensions: { width, height },
-        modifiers: mapDef.modifiers,
-        activeEvents: [],
-        discoveredArtifacts: [],
-        stats: {
-          buildingsPlaced: 0,
-          resourcesProduced: 0,
-          enemiesDefeated: 0,
-          eventsTriggered: 0,
-        },
-      };
-
-      return {
-        maps: {
-          ...state.maps,
-          currentMapId: mapId,
-          unlockedMaps: alreadyUnlocked
-            ? state.maps.unlockedMaps
-            : [...state.maps.unlockedMaps, mapId],
-          activeMapData,
-          mapSeed: newSeed,
-          currentEvent: null,
-        },
-        grid: {
-          ...state.grid,
-          width,
-          height,
-          deposits: newDeposits,
-          depositReserves: mapField.reserves,
-          tiles: {}, // Очищаем постройки для новой карты
-          tileLevels: {},
-          tileEvolutionLevels: {},
-          tileDisabled: {},
-          buffers: newBuffers,
-        },
-        resources: newResources,
-        currency: newCurrency,
-        combat: newCombat,
-      };
+      return mapRunPatch(state, mapId, mapDef, { keepEconomy: false });
     });
   },
 
@@ -14978,12 +15313,17 @@ export const useGameStore = create<GameState>((set, get) => ({
     const mapDef = currentMapId ? getMapDefinition(currentMapId) : null;
     const nextId = currentMapId ? nextMapAfter(currentMapId) : null;
     const nextDef = nextId ? getMapDefinition(nextId) : null;
+    // Пока раздела карт нет (пятая глава), «открыта карта» — сообщение о том, чего игрок
+    // не видит. До неё веха — просто веха.
+    const mapsVisible = isFeatureUnlocked('maps', chapterPrestigeOf(get()));
     get().addNotification({
       type: 'success',
       title: '🏁 Карта пройдена',
-      message: nextDef
-        ? `${mapDef?.name ?? 'Карта'} освоена. Открыта карта «${nextDef.name}».`
-        : `${mapDef?.name ?? 'Карта'} освоена. Это последняя карта в списке.`,
+      message: !mapsVisible
+        ? `${mapDef?.name ?? 'Карта'} освоена: станция выросла до отметки, веха записана.`
+        : nextDef
+          ? `${mapDef?.name ?? 'Карта'} освоена. Открыта карта «${nextDef.name}».`
+          : `${mapDef?.name ?? 'Карта'} освоена. Это последняя карта в списке.`,
     });
   },
 

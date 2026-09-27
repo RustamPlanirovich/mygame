@@ -14,7 +14,13 @@
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber, D } from '../../core/math/format';
 import { resourceLabel } from '../../core/i18n/label';
-import { TRADER_NAME } from '../../core/constants/npcTrader';
+import {
+  TRADER_BUYS,
+  TRADER_BUY_DEMAND,
+  TRADER_NAME,
+  quoteTraderSale,
+  traderBuyPrice,
+} from '../../core/constants/npcTrader';
 import { GameIcon } from '../ui/icons';
 
 export function TraderPanel() {
@@ -22,6 +28,7 @@ export function TraderPanel() {
   const buffers = useGameStore((s) => s.grid.buffers);
   const resources = useGameStore((s) => s.resources);
   const accept = useGameStore((s) => s.acceptTraderDeal);
+  const sell = useGameStore((s) => s.sellToTrader);
 
   const stockOf = (resource: string) => {
     const raw = buffers.base?.[resource as keyof typeof buffers.base];
@@ -39,7 +46,7 @@ export function TraderPanel() {
         </div>
         <p className="mt-1 text-[11px] leading-snug text-cyber-text-dim">
           {trader.firstDealDone
-            ? 'Меняю то, чего под ногами не бывает, на то, чего у вас в избытке. Курс мой, обид не держим.'
+            ? 'Меняю то, чего под ногами не бывает, на то, чего у вас в избытке. Сталь, стекло и пластик беру и за кредиты — дешевле биржи, зато сразу. Курс мой, обид не держим.'
             : 'У меня встал добывающий модуль, а контракт горит. Меняюсь один к одному, не торгуясь.'}
         </p>
       </div>
@@ -112,6 +119,52 @@ export function TraderPanel() {
               </div>
             );
           })}
+        </div>
+      )}
+
+      {/*
+        Сбыт за кредиты (Scens/17, §4.2): локальный рынок до биржи. Спрос ограничен окном
+        обновления предложений — это сбыт, а не бесконечный кран кредитов.
+      */}
+      {trader.firstDealDone && (
+        <div className="mt-3">
+          <div className="mb-1 px-1 text-[10px] uppercase tracking-wider text-cyber-text-dim">
+            Покупаю за кредиты
+          </div>
+          <div className="flex flex-col gap-1">
+            {TRADER_BUYS.map((resource) => {
+              const stock = stockOf(resource);
+              const left = trader.demand?.[resource] ?? 0;
+              const quote = quoteTraderSale(resource, stock.toNumber(), left);
+              return (
+                <div key={resource} className="flex items-center gap-2 rounded border border-cyber-border px-2 py-1.5">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-[11px] text-cyber-text">
+                      {resourceLabel(resource)} · {formatNumber(D(traderBuyPrice(resource)))} ₡/ед.
+                    </div>
+                    <div className="font-mono text-[10px] tabular-nums text-cyber-text-dim">
+                      возьмёт ещё {formatNumber(D(left))} из {formatNumber(D(TRADER_BUY_DEMAND))} · у вас: {formatNumber(stock)}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-xs shrink-0 disabled:opacity-40"
+                    disabled={quote.amount <= 0}
+                    title={
+                      left <= 0
+                        ? 'Спрос выкуплен — обновится вместе с предложениями'
+                        : quote.amount <= 0
+                          ? `Нет ${resourceLabel(resource)} на складе`
+                          : `Продать ${formatNumber(D(quote.amount))} за ${formatNumber(D(quote.credits))} ₡`
+                    }
+                    onClick={() => sell(resource)}
+                  >
+                    {quote.amount > 0 ? `+${formatNumber(D(quote.credits))} ₡` : 'Продать'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
         </div>
       )}
     </div>

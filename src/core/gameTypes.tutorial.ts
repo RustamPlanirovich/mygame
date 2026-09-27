@@ -13,6 +13,12 @@
 
 export interface Quest {
   id: string;
+  /**
+   * С какого престижа поручение показывается (главы, Scens/16 §2). Не задано — с первого
+   * забега. Поручение про галактику в первом забеге, где раздела «Галактики» нет, висело
+   * невыполнимым и задавало вопрос «а где это?» — ровно тот, который главы должны снимать.
+   */
+  prestigeRequired?: number;
   title: string;
   description: string;
   type: 'build' | 'research' | 'produce' | 'explore' | 'combat';

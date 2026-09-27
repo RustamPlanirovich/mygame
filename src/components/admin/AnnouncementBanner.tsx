@@ -84,12 +84,14 @@ export function AnnouncementBanner() {
   const visible = announcements.filter((item) => !dismissed.includes(item.id));
   if (visible.length === 0) return null;
 
-  // На узком экране справа оставлено место под кнопку мобильного меню (она z-50),
-  // иначе баннер накрыл бы её собой.
+  /*
+   * Баннер стоит в потоке страницы над шапкой (Scens/17, §3.6), а не висит поверх карты:
+   * раньше он закрывал верх поля и спорил с очередью сообщений за правый верхний угол.
+   */
   return (
-    <div className="pointer-events-none fixed left-2 right-14 top-2 z-40 space-y-2 sm:left-1/2 sm:right-auto sm:w-[min(92vw,560px)] sm:-translate-x-1/2">
+    <div className="relative z-40 shrink-0 space-y-1 px-2 pt-1">
       {visible.map((item) => (
-        <div key={item.id} className="pointer-events-auto animate-slide-up glass rounded-lg shadow-elev-3">
+        <div key={item.id} className="animate-slide-up">
           <Alert
             tone={toneFor(item.severity)}
             title={

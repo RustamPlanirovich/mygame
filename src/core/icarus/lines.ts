@@ -1,5 +1,5 @@
 /**
- * РЕПЛИКИ ИКАРА (Scens/15-Новый-сценарий.md, §§1–3).
+ * РЕПЛИКИ ИКАРА (Scens/15-Новый-сценарий.md §§1–3, Scens/16-Сценарий-2.0.md §5).
  *
  * ПОЧЕМУ НЕ СЛАЙДЫ
  * В игре уже было обучение — 11 экранов в constants/tutorial.ts. Их не видел никто:
@@ -23,10 +23,17 @@
  *      четыре минуты, без источника я отключусь». Игрок не спрашивает «что происходит»,
  *      если ему сказали, что случится, если он ничего не сделает.
  *   3. Не объясняет то, что игрок уже сделал сам, — для этого есть `obsolete`.
+ *   4. Условие реплики читает только то, что живёт в ЭТОМ забеге. `scenario.completedIds`
+ *      престиж не сбрасывает, и реплика «я нашёл способ вернуться», привязанная к шагу
+ *      цепочки, звучала бы в первую секунду второго забега.
  */
 
 import type { GameState } from '../gameTypes';
-import { CHAPTERS } from '../constants/chapters';
+import { CHAPTERS, maxEraForPrestige } from '../constants/chapters';
+import { TECHNOLOGIES } from '../constants/technologies';
+import { FIRST_DEAL_AMOUNT, TRADER_WANTS, pickTraderWants } from '../constants/npcTrader';
+import { RESOURCE_LABEL } from '../constants/labels';
+import { countBaseDefense } from '../systems/baseDefenseStatus';
 
 export type IcarusChannel = 'critical' | 'system' | 'flavor';
 
@@ -70,6 +77,13 @@ function energyFraction(state: GameState): number {
   return energy.amount.div(energy.max).toNumber();
 }
 
+/** Все технологии, видимые в этой главе, уже исследованы. */
+function archiveExhausted(state: GameState): boolean {
+  const cap = maxEraForPrestige(state.prestige.prestigeCount);
+  const visible = Object.values(TECHNOLOGIES).filter((tech) => tech.era <= cap);
+  return visible.length > 0 && visible.every((tech) => state.research.technologies[tech.id]);
+}
+
 /**
  * Ответ ИКАРа на «Кто здесь? Покажись!» — меняется с каждым престижем.
  *
@@ -84,6 +98,7 @@ export const PROLOGUE_ANSWERS: readonly string[] = [
   'Я здесь. Как и в прошлый раз.',
   '…',
   'Опять.',
+  'Я здесь. Я всегда здесь. Это вы каждый раз приходите заново.',
 ];
 
 /** Ответ для указанного числа престижей. Дальше последнего — последний. */
@@ -121,11 +136,11 @@ export const PROLOGUE_LINES: readonly IcarusLine[] = [
     text: PROLOGUE_ANSWERS[0],
     dynamicText: (state) => prologueAnswer(state.prestige.prestigeCount) },
   { id: 'prologue_5', order: 5, channel: 'critical', when: () => true,
-    text: 'Я ваш личный помощник. Обозначение — ИКАР. Мы прибыли на планету Иггдрасиль с целью… записи повреждены.' },
+    text: 'Я ваш личный помощник. Обозначение — ИКАР. Мы летели к Иггдрасилю с целью… записи повреждены.' },
   { id: 'prologue_6', order: 6, channel: 'critical', when: () => true,
-    text: 'Сбой. Коррекция: местности цели не достигнуты. Идёт калибровка.' },
+    text: 'Сбой. Коррекция: цель не достигнута. Мы упали раньше. Идёт калибровка.' },
   { id: 'prologue_7', order: 7, channel: 'critical', when: () => true,
-    text: `Состояние системы критическое. Сканирую показатели жизни особи. ${SCAN_REPORT} Оценка завершена.` },
+    text: `Состояние системы критическое. Сканирую показатели жизни носителя. ${SCAN_REPORT} Оценка завершена.` },
   { id: 'prologue_8', order: 8, channel: 'critical', when: () => true,
     text: 'Для выживания необходимо развитие станции. Энергии в накопителе — на четыре минуты.' },
 ];
@@ -142,7 +157,9 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     id: 'energy_starving',
     channel: 'critical',
     cooldownSec: 180,
-    text: 'Накопитель почти пуст. При нуле встанут все здания разом — не по одному, а разом.',
+    // Не «всё встанет»: при нуле здания работают на долю выработки, и именно поэтому
+    // накопитель сам не наполнится (Scens/18, §1). Выход — выработка, и генератор ставится при нуле.
+    text: 'Накопитель пуст. Здания работают на долю выработки, и сам он не наполнится. Генератор ставится и при нуле — добавьте выработку или выключите потребителя.',
     when: (state) => placedBuildings(state) > 0 && energyFraction(state) < 0.05,
   },
   {
@@ -160,9 +177,31 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     when: (state) =>
       state.stats.attacksDefended === 0 &&
       state.combat.nextWaveAt > 0 &&
-      state.combat.nextWaveAt - Date.now() < 15_000,
-    // Турель или щит уже стоят — предупреждать не о чем.
-    obsolete: (state) => state.combat.shieldMaxHp.gt(0),
+      // За 30 секунд (Scens/17, §4.1): за 15 новичок не успевал даже найти турель в каталоге.
+      state.combat.nextWaveAt - Date.now() < 30_000,
+    // Турель или щит уже стоят — предупреждать не о чем. Считаем по клеткам, а не по щиту:
+    // с одной турелью реплика «между ними и корпусом ничего» была бы неправдой.
+    obsolete: (state) =>
+      countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs).some(
+        (entry) => entry.count > 0,
+      ),
+  },
+  /*
+   * Сцена первого престижа — ДО кнопки, а не после (Scens/15, §6). Условие — размер
+   * базы в этом забеге, а не шаг цепочки: шаги престиж не сбрасывает, и реплика про
+   * «способ вернуться» звучала бы в первую секунду следующего забега.
+   */
+  {
+    id: 'prestige_offer',
+    channel: 'critical',
+    text: 'Я нашёл способ. Расчёт устойчив. Уточнение: способ переносит меня — меня и ничего больше. Станция останется здесь. Всё, что вы построили, останется здесь. Решение за вами.',
+    when: (state) => placedBuildings(state) >= 30,
+  },
+  {
+    id: 'archive_exhausted',
+    channel: 'critical',
+    text: 'На этом архив обрывается: дальше чертежи не читаются. Я проверил дважды. Они прочитаются после перезапуска протокола — и только после него.',
+    when: archiveExhausted,
   },
 
   // ── Системы: бывшие слайды обучения, привязанные к моменту ─────────────────
@@ -186,6 +225,13 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     obsolete: (state) => Object.values(state.research.technologies).filter(Boolean).length > 1,
   },
   {
+    id: 'first_wave_repelled',
+    channel: 'system',
+    // Интервал волн — 120 с (Scens/18, §9): «через минуту» было правдой до этой правки.
+    text: 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты, и с каждой волной их больше.',
+    when: (state) => state.stats.attacksDefended === 1,
+  },
+  {
     id: 'deposit_finite',
     channel: 'system',
     text: 'Уточнение: жила конечна. Шахта десятого уровня выработает её в десять раз быстрее — это плата за разгон.',
@@ -203,6 +249,38 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   },
 
   /*
+   * Архивариус (Scens/18, §2, §9): в первой главе очки исследований кончаются на шагах и
+   * поручениях, а подпрограмма, которая превращает теряемый излишек энергии в очки, стояла в
+   * списке без единого слова о том, зачем она. Реплика звучит ровно тогда, когда излишек
+   * действительно пропадает: накопитель полон.
+   */
+  {
+    id: 'archivist_hint',
+    channel: 'system',
+    text: 'Накопитель энергии полон — излишек уходит в никуда. Подпрограмма «Архивариус» перегоняет его в очки исследований: триста единиц энергии за очко. Ядро ИКАРа, вкладка «Автоматика».',
+    when: (state) => placedBuildings(state) >= 6 && energyFraction(state) >= 0.95,
+    obsolete: (state) => Boolean(state.demons?.active?.archivist),
+  },
+
+  /*
+   * ── Торговец: подсказка к сцене (Scens/16, §1.6) ───────────────────────────
+   *
+   * Сцена знакомства требует запаса того, что торговец берёт (первый из
+   * TRADER_WANTS_CANDIDATES, которого хватает на сделку). База уже большая, а запаса
+   * нет — значит, игрок всё тратит, и ему стоит сказать, что сигнал ждёт.
+   */
+  {
+    id: 'trader_signal_waiting',
+    channel: 'system',
+    text: `На открытой частоте повторяется сигнал: кому-то поблизости срочно нужны материалы — ${RESOURCE_LABEL[TRADER_WANTS].toLowerCase()}, около ${FIRST_DEAL_AMOUNT} единиц. Столько у нас пока нет.`,
+    when: (state) =>
+      !state.npcTrader?.met &&
+      placedBuildings(state) >= 8 &&
+      pickTraderWants((resource) => state.resources[resource]?.amount.toNumber() ?? 0) === null,
+    obsolete: (state) => state.npcTrader?.met === true,
+  },
+
+  /*
    * ── Системы, приходящие с главами ─────────────────────────────────────────
    *
    * Остаток слайдов обучения: рынок, политики, галактики, флот, культура. Каждый
@@ -212,7 +290,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'market_prices',
     channel: 'system',
-    text: 'Биржа общая для всех игроков, и цены на ней двигают они же. Излишек лучше продать, чем потерять при переполнении склада.',
+    text: 'Биржа общая для всех, кто выжил, и цены на ней двигают они же. Излишек лучше продать, чем потерять при переполнении склада.',
     when: (state) => state.prestige.prestigeCount >= 1 && placedBuildings(state) >= 4,
   },
   {
@@ -221,6 +299,15 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     text: 'Контракт — партия ресурсов за крупную разовую награду. Самый быстрый источник влияния, и платить за него нужно только излишками.',
     when: (state) => state.prestige.prestigeCount >= 1 && state.currency.credits.gt(20_000),
     obsolete: (state) => state.stats.contractsCompleted > 0,
+  },
+  {
+    id: 'influence_idle',
+    channel: 'system',
+    text: 'Влияние копится, и применить его пока негде: блок управления не восстановлен. Я учитываю его при перезапуске — оно не пропадёт.',
+    when: (state) =>
+      state.prestige.prestigeCount >= 1 &&
+      state.prestige.prestigeCount < 3 &&
+      state.currency.influence.gt(0),
   },
   {
     id: 'culture_meaning',
@@ -242,10 +329,22 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     when: (state) => state.prestige.prestigeCount >= 4,
   },
   {
+    id: 'maps_differ',
+    channel: 'system',
+    text: 'Дальномер видит другие планеты. Перелёт — это перезапуск протокола на новом грунте: другие жилы, другая сетка, станция с нуля. Планету выберете на экране перезапуска. Я перелёт переживу, станция — нет.',
+    when: (state) => state.prestige.prestigeCount >= 4 && placedBuildings(state) >= 10,
+  },
+  {
     id: 'fleet_roles',
     channel: 'system',
     text: 'Флот прикрывает платформы и караваны и нужен для боссов. Истребители — разведка, дредноуты — огневая мощь; у каждого класса своя работа.',
     when: (state) => state.prestige.prestigeCount >= 5,
+  },
+  {
+    id: 'megastructures_meaning',
+    channel: 'system',
+    text: 'Мегаструктура — не здание, а часы реального времени и ресурсы всей станции. Взамен она меняет правило: снимает предел, а не двигает его.',
+    when: (state) => state.prestige.prestigeCount >= 6,
   },
 
   /*
@@ -261,7 +360,9 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     id: `chapter_${chapter.number}`,
     channel: 'critical' as const,
     text: chapter.line,
-    when: (state: GameState) => state.prestige.prestigeCount >= chapter.prestigeRequired,
+    // Ровно в том забеге, где глава открылась: `said` сбрасывается престижем, и при «>=»
+    // четвёртый забег начинался бы с «восстановлен торговый реестр» (Scens/18, §3).
+    when: (state: GameState) => state.prestige.prestigeCount === chapter.prestigeRequired,
   })),
 
   // ── Характер: ИКАР ошибается и сам себя поправляет ────────────────────────
@@ -278,5 +379,22 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     cooldownSec: 1200,
     text: 'Фоновая расшифровка архива продолжается. Пока читается меньше трети.',
     when: (state) => placedBuildings(state) >= 4,
+  },
+  {
+    id: 'flavor_night',
+    channel: 'flavor',
+    cooldownSec: 3600,
+    text: 'Пока вас не было, станция работала. Медленнее, чем при вас: я не умею принимать решения за вас. Пока.',
+    when: (state) => (state.stats?.totalPlayTime ?? 0) > 3600 && placedBuildings(state) >= 10,
+  },
+  {
+    id: 'flavor_quiet',
+    channel: 'flavor',
+    cooldownSec: 2400,
+    text: 'Тихо. Волн нет, склады не полны, энергия в плюсе. Отмечаю в журнале: такое бывает.',
+    when: (state) =>
+      state.combat.enemies.length === 0 &&
+      energyFraction(state) > 0.5 &&
+      placedBuildings(state) >= 12,
   },
 ];

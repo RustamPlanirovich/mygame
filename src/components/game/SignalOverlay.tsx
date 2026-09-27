@@ -11,35 +11,17 @@ import {
   getSignalIcon, 
   getSignalColor,
   getBoostTypeName,
-  formatBoostTimeRemaining,
   getSignalRewardDescription 
 } from '../../utils/signalHelpers';
-import { Sparkles, X } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { GameIcon } from '../ui/icons';
 
 export const SignalOverlay = () => {
   const signalInterception = useGameStore(state => state.signalInterception);
   const claimSignal = useGameStore(state => state.claimSignal);
-  const { activeSignal, activeBoosts } = signalInterception;
+  const { activeSignal } = signalInterception;
 
   const [timeRemaining, setTimeRemaining] = useState<number>(0);
-
-  // Плашка буста висит поверх правой панели и перехватывает клики: пока буст не истечёт,
-  // кнопки под ней недоступны. Крестик прячет только индикатор, сам буст продолжает работать.
-  const [dismissedBoosts, setDismissedBoosts] = useState<string[]>([]);
-  const visibleBoosts = activeBoosts.filter(b => !dismissedBoosts.includes(b.id));
-
-  // Чистим список скрытых, когда бусты истекают, чтобы он не рос бесконечно.
-  useEffect(() => {
-    setDismissedBoosts(prev => {
-      const alive = prev.filter(id => activeBoosts.some(b => b.id === id));
-      return alive.length === prev.length ? prev : alive;
-    });
-  }, [activeBoosts]);
-
-  const dismissBoost = (id: string) => {
-    setDismissedBoosts(prev => (prev.includes(id) ? prev : [...prev, id]));
-  };
 
   // Обновляем таймер каждую секунду
   useEffect(() => {
@@ -66,16 +48,11 @@ export const SignalOverlay = () => {
     }
   };
 
-  if (!activeSignal || activeSignal.claimed) {
-    // Показываем только активные бусты
-    return visibleBoosts.length > 0 ? (
-      <div className="fixed top-20 right-4 z-30 space-y-2">
-        {visibleBoosts.map((boost) => (
-          <BoostIndicator key={boost.id} boost={boost} onDismiss={dismissBoost} />
-        ))}
-      </div>
-    ) : null;
-  }
+  /*
+   * Бусты и кнопка сигнала с таймером живут в общей очереди сообщений (Toasts, Scens/17,
+   * §3.6, §4.8). Здесь осталась только точка на карте — «золотое печенье» как было.
+   */
+  if (!activeSignal || activeSignal.claimed) return null;
 
   const progress = (timeRemaining / activeSignal.duration) * 100;
   const icon = getSignalIcon(activeSignal.type);
@@ -141,75 +118,7 @@ export const SignalOverlay = () => {
         </div>
       </div>
 
-      {/* Активные бусты в углу */}
-      {visibleBoosts.length > 0 && (
-        <div className="fixed top-20 right-4 z-30 space-y-2">
-          {visibleBoosts.map((boost) => (
-            <BoostIndicator key={boost.id} boost={boost} onDismiss={dismissBoost} />
-          ))}
-        </div>
-      )}
     </>
-  );
-};
-
-// Индикатор активного буста
-const BoostIndicator = ({
-  boost,
-  onDismiss,
-}: {
-  boost: import('../../core/gameTypes').ActiveBoost;
-  onDismiss: (id: string) => void;
-}) => {
-  const [timeLeft, setTimeLeft] = useState<string>('');
-
-  useEffect(() => {
-    const updateTimer = () => {
-      setTimeLeft(formatBoostTimeRemaining(boost));
-    };
-
-    updateTimer();
-    const interval = setInterval(updateTimer, 1000);
-
-    return () => clearInterval(interval);
-  }, [boost]);
-
-  const progress = ((boost.expiresAt - Date.now()) / (boost.expiresAt - boost.startedAt)) * 100;
-
-  return (
-    <div className="glass rounded-md border border-edge p-3 shadow-elev-3 min-w-[200px] animate-slide-in-right">
-      <div className="flex items-start justify-between mb-2">
-        <div className="flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-cyber-green" />
-          <span className="text-sm font-bold text-cyber-text">{boost.type}</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-cyber-green font-mono">{timeLeft}</span>
-          <button
-            type="button"
-            onClick={() => onDismiss(boost.id)}
-            className="text-cyber-text-dim hover:text-cyber-text transition-colors -mr-1 -mt-0.5 p-0.5 rounded hover:bg-cyber-bg-darker"
-            title="Скрыть плашку (буст продолжит действовать)"
-            aria-label="Скрыть плашку буста"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-      
-      <div className="flex items-center gap-2 mb-2">
-        <span className="text-xl font-bold text-cyber-green">x{boost.multiplier}</span>
-        <span className="text-xs text-cyber-text-dim">производство</span>
-      </div>
-
-      {/* Прогресс-бар */}
-      <div className="w-full h-1.5 bg-cyber-bg-darker rounded-full overflow-hidden">
-        <div 
-          className="h-full bg-gradient-to-r from-cyber-green to-cyber-accent transition-all duration-1000 ease-linear"
-          style={{ width: `${Math.max(0, progress)}%` }}
-        />
-      </div>
-    </div>
   );
 };
 

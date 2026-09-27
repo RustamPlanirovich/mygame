@@ -50,6 +50,12 @@ export type PanelSectionId =
  */
 export type MarketTabId = 'spot' | 'contracts' | 'trading' | 'global';
 
+/**
+ * Вкладки панели «Ядро ИКАРа» (Scens/17, §4.5). Здесь по той же причине, что и вкладка рынка:
+ * ссылки «ИКАР → Оборона» из боя и «ИКАР → Производство» из исследований ведут сразу на место.
+ */
+export type IcarusTabId = 'automation' | 'defense' | 'production' | 'recon';
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
@@ -61,6 +67,19 @@ interface UiState {
   /** Какая вкладка открыта внутри раздела «Рынок». */
   marketTab: MarketTabId;
   setMarketTab: (tab: MarketTabId) => void;
+
+  /**
+   * Слой «Потоки» на карте (Scens/17, §4.6): стрелки между зданиями. Не в сейве: это взгляд
+   * на поле в моменте, а не настройка партии, — как массовое выделение ниже.
+   */
+  showFlows: boolean;
+  toggleFlows: () => void;
+
+  /** Какая вкладка открыта в «Ядре ИКАРа». */
+  icarusTab: IcarusTabId;
+  /** Открыть «Ядро ИКАРа» на нужной вкладке. */
+  openIcarus: (tab: IcarusTabId) => void;
+  setIcarusTab: (tab: IcarusTabId) => void;
 
   /*
    * МАССОВОЕ ВЫДЕЛЕНИЕ КЛЕТОК (bigplan.md, пункты 10 и 28).
@@ -101,6 +120,14 @@ export const useUiStore = create<UiState>((set) => ({
 
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),
+
+  showFlows: false,
+  toggleFlows: () => set((state) => ({ showFlows: !state.showFlows })),
+
+  icarusTab: 'automation',
+  // Раздел панели называется 'demons' по историческим причинам (горячие клавиши, ссылки).
+  openIcarus: (icarusTab) => set({ section: 'demons', icarusTab }),
+  setIcarusTab: (icarusTab) => set((state) => (state.icarusTab === icarusTab ? state : { icarusTab })),
 
   selectedTiles: [],
   isBoxSelecting: false,

@@ -4,9 +4,34 @@ import type Decimal from 'break_eternity.js';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore, calculateCost } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format';
-import type { Building, BuildPanelSort, DepositType, ResourceType, UiPrefsState } from '../../core/gameTypes';
+import type {
+  Building,
+  BuildPanelCategory,
+  DepositType,
+  ResearchState,
+  ResourceType,
+  UiPrefsState,
+} from '../../core/gameTypes';
+import type { CultureBuilding, CultureBuildingType } from '../../core/gameTypes.culture';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isBuildingUnlocked, getTechnologyForBuilding } from '../../core/constants/technologies';
+import { selectChapterPrestige } from '../../core/constants/chapters';
+import {
+  BLUEPRINT_BY_BUILDING,
+  blueprintForBuilding,
+  isBuildingBlueprintOwned,
+} from '../../core/constants/blueprints';
+import {
+  BUILD_CATEGORY_TABS,
+  buildingCategory,
+  isBuildingPanelVisible,
+  type BuildingCategory,
+} from '../../core/constants/buildCategories';
+import {
+  getCultureBuilding,
+  isCultureBuilding,
+  isCultureBuildingAvailable,
+} from '../../core/constants/cultureBuildings';
 import { getBuildingEmoji, getDepositEmoji } from '../../core/constants/buildingEmoji';
 import { getBuildingsWithCoordinates } from '../../utils/proximityHelpers';
 import {
@@ -15,12 +40,14 @@ import {
   getTotalProximityMultiplier,
 } from '../../core/math/proximity';
 import { GameIcon } from '../ui/icons';
-import { Lock, Search } from 'lucide-react';
+import { Tabs } from '../ui';
+import { ChevronDown, ChevronRight, Lock, MoreHorizontal, Search } from 'lucide-react';
 import { buildDurationSeconds } from '../../core/systems/construction';
 import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted } from '../../core/systems/deposits';
+import { BuildOptions } from './build/BuildOptions';
 
 /*
- * Строительство в стиле Industry Idle: один плоский список с поиском, а не колода
+ * Строительство в стиле Industry Idle: плоский список с поиском, а не колода
  * карточек. В каждой строке ровно то, что решает выбор:
  *
  *   [✓] Нефтяная вышка  +15%  (3)                Сталь 500 · Медь 200
@@ -30,6 +57,13 @@ import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted } from '../../core/sys
  * Модификатор клетки — не декоративный процент: это реальный множитель близости
  * (proximityRules) для ВЫБРАННОЙ клетки. Тот же множитель применяет тик, поэтому
  * «+15%» означает ровно +15% к производству именно здесь.
+ *
+ * Над списком — вкладки-категории (Scens/17, §3.9): «Энергия», «Добыча», … Категория
+ * выводится из паспорта здания (core/constants/buildCategories.ts). Внутри вкладки
+ * доступное идёт первым, а закрытое технологией собирается в одну свёрнутую строку
+ * «ещё N за технологиями ▸» — сотня серых строк иначе хоронила бы те пять, что можно
+ * поставить прямо сейчас. Поиск ищет по всему каталогу главы, мимо вкладок: игрок, который
+ * набрал «сталь», не должен гадать, в какой категории лежит плавильня.
  */
 
 /*
@@ -58,52 +92,60 @@ const DEPOSIT_LABEL: Record<DepositType, string> = {
  * остальным, а на другом устройстве не применялись вовсе. Старый ключ подчищает
  * cleanupLegacyLocalStorage().
  */
-type SortBy = BuildPanelSort;
 type Filters = UiPrefsState['buildPanel'];
 
-/** Ползунок как в референсе: подпись слева, переключатель справа. */
-function Switch({
-  checked,
-  onChange,
-  label,
-  icon,
-  title,
-}: {
-  checked: boolean;
-  onChange: (v: boolean) => void;
-  label: string;
-  icon?: string;
-  title?: string;
-}) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      onClick={() => onChange(!checked)}
-      title={title}
-      className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-white/[0.04]"
-    >
-      {icon && <GameIcon icon={icon} size={14} className="text-warning" />}
-      <span className="flex-1 text-3xs font-semibold uppercase tracking-wider text-content-muted">
-        {label}
-      </span>
-      <span
-        className="relative h-4 w-8 shrink-0 rounded-full transition-colors"
-        style={{ background: checked ? 'var(--accent)' : 'var(--ink-700)' }}
-      >
-        <span
-          className="absolute top-0.5 h-3 w-3 rounded-full transition-all"
-          style={{ background: 'var(--ink-950)', left: checked ? '1.125rem' : '0.125rem' }}
-        />
-      </span>
-    </button>
-  );
+/**
+ * Культурное здание, если это оно. У культурных зданий своя карточка (cultureBuildings.ts):
+ * культура, наука и счастье в `production` не видны, а именно они решают выбор.
+ */
+const cultureDefOf = (id: string): CultureBuilding | undefined =>
+  isCultureBuilding(id) ? getCultureBuilding(id as CultureBuildingType) : undefined;
+
+/** Здания за квантовыми чертежами — их единицы, проверять весь каталог незачем. */
+const BLUEPRINT_BUILDING_IDS = Object.keys(BLUEPRINT_BY_BUILDING);
+
+/** Что культурное здание даёт базе — одной строкой, как вход/выход у завода. */
+function cultureYield(def: CultureBuilding): string {
+  return [
+    def.culturePerSecond.gt(0) ? `+${formatNumber(def.culturePerSecond)} культуры/с` : null,
+    def.sciencePerSecond.gt(0) ? `+${formatNumber(def.sciencePerSecond)} науки/с` : null,
+    def.happinessBonus > 0 ? `+${def.happinessBonus} счастья` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * Почему здание закрыто так, что уходит в свёрнутый хвост списка. Чертёж сюда не входит:
+ * здание за чертежом видно в общем списке с ценой в QP — это выбор игрока, а не «ещё рано».
+ */
+function gateOf(
+  id: string,
+  technologies: ResearchState['technologies'],
+  cultureLevel: number,
+): 'tech' | 'culture' | null {
+  if (!isBuildingUnlocked(id, technologies)) return 'tech';
+  if (isCultureBuilding(id) && !isCultureBuildingAvailable(id as CultureBuildingType, cultureLevel)) {
+    return 'culture';
+  }
+  return null;
 }
 
 export function BuildPanel() {
   const buildings = useGameStore((s) => s.buildings);
   const research = useGameStore((s) => s.research);
+  // Культурный уровень открывает культурные здания так же, как технология — заводы.
+  const cultureLevel = useGameStore((s) => s.culture.currentLevel);
+  const prestigeCount = useGameStore(selectChapterPrestige);
+  /*
+   * Здания, ждущие квантового чертежа (Scens/18, §6). Селектор, а не getState() в рендере:
+   * чертёж покупают в другой панели, и список обязан перестроиться, как только это случилось.
+   * Чертежей — единицы, а useShallow держит ссылку, пока их состав не изменился.
+   */
+  const blueprintLockedIds = useGameStore(
+    useShallow((s) => BLUEPRINT_BUILDING_IDS.filter((id) => !isBuildingBlueprintOwned(id, s))),
+  );
+  const blueprintLocked = useMemo(() => new Set(blueprintLockedIds), [blueprintLockedIds]);
   const selectBuild = useGameStore((s) => s.selectBuild);
   const placeSelectedBuildAt = useGameStore((s) => s.placeSelectedBuildAt);
   const setHighlightedBuilding = useGameStore((s) => s.setHighlightedBuilding);
@@ -142,6 +184,8 @@ export function BuildPanel() {
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
+  // Меню «⋯» — не настройка партии, а раскрытый на минуту блок: в сейве ему не место.
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const filters = useGameStore((s) => s.uiPrefs.buildPanel);
   const setUiPrefs = useGameStore((s) => s.setUiPrefs);
   // Никакого локального состояния и никакой записи в localStorage: значение и его
@@ -226,11 +270,44 @@ export function BuildPanel() {
     return map;
   }, [buildings, resources]);
 
-  const rows = useMemo(() => {
-    let list = buildings;
+  /*
+   * Каталог этой главы — одна точка правды для вкладок, поиска и списка. Здание из главы,
+   * которая ещё не наступила, не показывается вовсе: подсказка «требуется технология X»
+   * вела бы к технологии, которой в дереве игрока нет, а культурное здание до раздела
+   * «Культура» — к системе, которой нет на экране.
+   */
+  const panelCatalog = useMemo(
+    () => buildings.filter((b) => isBuildingPanelVisible(b, prestigeCount)),
+    [buildings, prestigeCount],
+  );
 
-    if (debouncedQuery) {
-      const q = debouncedQuery.toLowerCase();
+  const categoryOf = useMemo(() => {
+    const map: Record<string, BuildingCategory> = {};
+    for (const b of buildings) map[b.id] = buildingCategory(b);
+    return map;
+  }, [buildings]);
+
+  // Пустая категория вкладкой не показывается: «Оборона» без единого здания в этой главе —
+  // тот же вопрос «а почему пусто?», что и серая кнопка закрытого раздела.
+  const tabs = useMemo(() => {
+    const present = new Set(panelCatalog.map((b) => categoryOf[b.id]));
+    return BUILD_CATEGORY_TABS.filter((tab) => tab.id === 'all' || present.has(tab.id as BuildingCategory));
+  }, [panelCatalog, categoryOf]);
+
+  const searching = debouncedQuery.trim().length > 0;
+  // Сохранённая вкладка могла опустеть (или прийти из сейва другой главы) — тогда «Все».
+  // В сейв это не пишется: вернётся глава — вернётся и вкладка.
+  const savedCategory: BuildPanelCategory = tabs.some((tab) => tab.id === filters.category)
+    ? filters.category
+    : 'all';
+  const activeCategory: BuildPanelCategory = searching ? 'all' : savedCategory;
+
+  const { open, gated } = useMemo(() => {
+    let list = panelCatalog;
+
+    if (searching) {
+      // Поиск — по всему каталогу главы, мимо вкладок.
+      const q = debouncedQuery.trim().toLowerCase();
       const matchesResource = (dict?: Partial<Record<ResourceType, unknown>>) =>
         dict
           ? Object.keys(dict).some((res) => {
@@ -247,11 +324,10 @@ export function BuildPanel() {
           matchesResource(b.consumption) ||
           matchesResource(b.baseCost),
       );
+    } else if (activeCategory !== 'all') {
+      list = list.filter((b) => categoryOf[b.id] === activeCategory);
     }
 
-    if (filters.onlyUnlocked) {
-      list = list.filter((b) => isBuildingUnlocked(b.id, research.technologies));
-    }
     if (filters.onlyAffordable) {
       list = list.filter((b) => affordable[b.id]);
     }
@@ -279,17 +355,54 @@ export function BuildPanel() {
       });
     }
 
-    return sorted;
+    // Доступное первым, за ним — ждущее чертежа, в хвосте — закрытое технологией.
+    // Разбиение сохраняет порядок сортировки внутри каждой группы.
+    const ready: Building[] = [];
+    const needBlueprint: Building[] = [];
+    const closed: { building: Building; gate: 'tech' | 'culture' }[] = [];
+    for (const b of sorted) {
+      const gate = gateOf(b.id, research.technologies, cultureLevel);
+      if (gate) closed.push({ building: b, gate });
+      else if (blueprintLocked.has(b.id)) needBlueprint.push(b);
+      else ready.push(b);
+    }
+    return { open: [...ready, ...needBlueprint], gated: closed };
   }, [
-    buildings,
+    panelCatalog,
+    categoryOf,
+    searching,
     debouncedQuery,
+    activeCategory,
     filters,
     affordable,
     tileModifiers,
     placedCounts,
     research.technologies,
+    cultureLevel,
+    blueprintLocked,
     tileDeposit,
   ]);
+
+  // Свёрнутый хвост — это флажок «свернуть закрытые» из меню «⋯», а не отдельное локальное
+  // состояние: одно значение в сейве слота, и клик по строке меняет ровно его.
+  const gatedCollapsed = filters.onlyUnlocked;
+  const gatedLabel = gated.every((g) => g.gate === 'tech')
+    ? 'за технологиями'
+    : gated.every((g) => g.gate === 'culture')
+      ? 'за культурным уровнем'
+      : 'за технологиями и культурой';
+  const shownCount = open.length + (gatedCollapsed ? 0 : gated.length);
+  // Фильтр, спрятанный в «⋯», иначе выглядит как «зданий нет», и не догадаться, где их вернуть.
+  const filtersHideRows = filters.onlyPositive || filters.onlyAffordable;
+
+  const pickCategory = (category: BuildPanelCategory) => {
+    patch({ category });
+    // Клик по вкладке посреди поиска — это «покажи категорию», а не «ищи внутри неё».
+    if (query) {
+      setQuery('');
+      setDebouncedQuery('');
+    }
+  };
 
   const handlePick = (b: Building, unlocked: boolean) => {
     if (!unlocked) return;
@@ -311,6 +424,224 @@ export function BuildPanel() {
     if (fitsTile && affordable[b.id] && grid.selected) {
       placeSelectedBuildAt(grid.selected);
     }
+  };
+
+  const renderRow = (b: Building) => {
+    const techUnlocked = isBuildingUnlocked(b.id, research.technologies);
+    // Квантовый чертёж (Scens/18, §6): здание видно, но не строится без него.
+    const blueprint = blueprintForBuilding(b.id);
+    const needsBlueprint = Boolean(blueprint) && blueprintLocked.has(b.id);
+    // Культурное здание открывается культурным уровнем — тот же замок, что был у списка
+    // в панели «Культура» (isCultureBuildingAvailable), чтобы место постройки его не обходило.
+    const cultureDef = cultureDefOf(b.id);
+    const cultureLocked = gateOf(b.id, research.technologies, cultureLevel) === 'culture';
+    const unlocked = techUnlocked && !needsBlueprint && !cultureLocked;
+    const requiredTech = techUnlocked ? null : getTechnologyForBuilding(b.id);
+    const armed = grid.selectedBuildId === b.id;
+    const highlighted = highlightedBuildingId === b.id;
+    const modifier = tileModifiers[b.id] ?? 0;
+    const placed = placedCounts[b.id] ?? 0;
+    const cost = calculateCost(b);
+    const canPay = affordable[b.id];
+    const requiredDeposit = DEPOSIT_BY_BUILDING[b.id];
+    // Выработанная жила — такой же отказ, как её отсутствие: строить шахту негде.
+    const depositMismatch =
+      Boolean(requiredDeposit) && (tileDeposit !== requiredDeposit || tileDepositExhausted);
+
+    const inputs = Object.entries(b.consumption ?? {});
+    const outputs = Object.entries(b.production ?? {});
+
+    return (
+      <div
+        key={b.id}
+        onMouseEnter={() => unlocked && setHighlightedBuilding(b.id)}
+        onMouseLeave={() => grid.selectedBuildId !== b.id && setHighlightedBuilding(null)}
+        className="border-b transition-colors"
+        style={{
+          borderColor: 'var(--edge-subtle)',
+          background: armed
+            ? 'rgb(62 224 127 / 0.12)'
+            : highlighted
+              ? 'rgb(94 216 242 / 0.07)'
+              : 'transparent',
+          opacity: unlocked ? 1 : 0.45,
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => handlePick(b, unlocked)}
+          disabled={!unlocked}
+          title={buildTooltip(b, cost, modifier, requiredDeposit)}
+          className="flex w-full items-start gap-2 px-3 py-2 text-left disabled:cursor-not-allowed"
+        >
+          {/* флажок = «этим строим сейчас» */}
+          <span
+            className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border"
+            style={{
+              borderColor: armed ? 'var(--accent)' : 'var(--edge-strong)',
+              background: armed ? 'var(--accent)' : 'transparent',
+            }}
+          >
+            {armed && (
+              <svg viewBox="0 0 24 24" width="10" height="10" fill="var(--ink-950)">
+                <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
+              </svg>
+            )}
+          </span>
+
+          <GameIcon
+            icon={getBuildingEmoji(b.id)}
+            size={15}
+            className={`mt-px shrink-0 ${armed ? 'text-accent' : 'text-content-muted'}`}
+          />
+
+          <div className="min-w-0 flex-1">
+            {/* название + модификатор клетки + сколько уже стоит */}
+            <div className="flex items-baseline gap-1.5">
+              {/* Не по карману — гасим название, а не строку целиком: строку ещё
+                  можно нажать, чтобы запомнить выбор и построить, когда накопится. */}
+              <span
+                className={`truncate text-xs font-semibold ${
+                  canPay ? 'text-content-primary' : 'text-content-muted'
+                }`}
+              >
+                {b.name}
+              </span>
+              {grid.selected && (
+                <span
+                  className={`font-mono text-3xs font-bold ${
+                    modifier > 0
+                      ? 'text-accent'
+                      : modifier < 0
+                        ? 'text-danger'
+                        : 'text-content-faint'
+                  }`}
+                  title="Модификатор этой клетки: бонус или штраф от соседних зданий"
+                >
+                  {modifier > 0 ? '+' : ''}
+                  {modifier}%
+                </span>
+              )}
+              <span className="font-mono text-3xs text-content-faint">({placed})</span>
+            </div>
+
+            {/* вход / выход */}
+            {inputs.length > 0 || b.energyConsumption ? (
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-3xs text-content-muted">
+                <GameIcon icon="import" size={11} className="text-warning" />
+                {inputs.map(([res, amount]) => (
+                  <span key={res} className="whitespace-nowrap">
+                    <GameIcon icon={RESOURCE_SHORT[res as ResourceType]} size={11} />{' '}
+                    {RESOURCE_LABEL[res as ResourceType]} ×{formatNumber(amount)}
+                  </span>
+                ))}
+                {b.energyConsumption && b.energyConsumption.gt(0) && (
+                  <span className="whitespace-nowrap text-content-faint">
+                    <GameIcon icon="bolt" size={11} /> {formatNumber(b.energyConsumption)}/с
+                  </span>
+                )}
+              </div>
+            ) : null}
+
+            {outputs.length > 0 ? (
+              <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-3xs text-info">
+                <GameIcon icon="export" size={11} className="text-accent" />
+                {outputs.map(([res, amount]) => (
+                  <span key={res} className="whitespace-nowrap">
+                    <GameIcon icon={RESOURCE_SHORT[res as ResourceType]} size={11} />{' '}
+                    {RESOURCE_LABEL[res as ResourceType]} ×{formatNumber(amount)}
+                  </span>
+                ))}
+              </div>
+            ) : cultureDef && cultureYield(cultureDef) ? (
+              <div className="mt-0.5 text-3xs text-info">{cultureYield(cultureDef)}</div>
+            ) : (
+              inputs.length === 0 && (
+                <div className="mt-0.5 line-clamp-1 text-3xs text-content-faint">
+                  {b.description}
+                </div>
+              )
+            )}
+
+            {/* почему нельзя поставить именно здесь */}
+            {requiredDeposit && (
+              <div
+                className={`mt-0.5 text-3xs ${
+                  depositMismatch ? 'text-content-faint' : 'text-accent'
+                }`}
+              >
+                <GameIcon icon={getDepositEmoji(requiredDeposit)} size={11} /> нужно
+                месторождение: {DEPOSIT_LABEL[requiredDeposit]}
+              </div>
+            )}
+            {!unlocked && requiredTech && (
+              <div className="mt-0.5 text-3xs text-danger">
+                нужна технология: {requiredTech.name} ({formatNumber(requiredTech.cost)} RP)
+              </div>
+            )}
+            {cultureLocked && cultureDef && (
+              <div className="mt-0.5 text-3xs text-danger">
+                нужен культурный уровень {cultureDef.requiredCultureLevel ?? 1}
+              </div>
+            )}
+            {needsBlueprint && blueprint && (
+              <div className="mt-0.5 text-3xs text-warning">
+                чертёж «{blueprint.name}»: {blueprint.cost} QP — панель «Престиж»
+              </div>
+            )}
+          </div>
+
+          {/* цена: то, что реально списывается при постройке */}
+          <div className="flex shrink-0 flex-col items-end gap-0.5">
+            {!unlocked ? (
+              <Lock size={13} className="text-content-faint" />
+            ) : (
+              Object.entries(cost).map(([res, amount]) => {
+                const r = resources[res as ResourceType];
+                const enough = Boolean(r) && r.amount.gte(amount);
+                // Цена выше ёмкости склада — ждать бесполезно: накопитель не наполнится
+                // никогда (турель 550 ⚡ при ёмкости 500). Это другая подсказка, чем «не хватает».
+                const overCap = Boolean(r) && r.max.gt(0) && amount.gt(r.max);
+                return (
+                  <span
+                    key={res}
+                    className={`whitespace-nowrap font-mono text-3xs tabular-nums ${
+                      enough ? 'text-info' : overCap ? 'text-warning' : 'text-danger'
+                    }`}
+                    title={`${RESOURCE_LABEL[res as ResourceType]}: ${formatNumber(amount)}${
+                      enough
+                        ? ''
+                        : overCap
+                          ? ` — больше ёмкости (${formatNumber(r.max)}): сначала поднимите лимит хранения`
+                          : ' — не хватает'
+                    }`}
+                  >
+                    {formatNumber(amount)}{' '}
+                    <GameIcon icon={RESOURCE_SHORT[res as ResourceType]} size={11} />
+                  </span>
+                );
+              })
+            )}
+            {unlocked && Object.keys(cost).length === 0 && (
+              <span className="font-mono text-3xs text-accent">бесплатно</span>
+            )}
+            {/*
+              Время постройки (bigplan.md, пункт 18): игрок должен видеть его ДО клика.
+              Считается с учётом кривой обучения, поэтому у уже привычного здания
+              показанное время меньше.
+            */}
+            {unlocked && (
+              <span
+                className="whitespace-nowrap font-mono text-3xs tabular-nums text-content-faint"
+                title="Время постройки. Уменьшается по мере того, как вы строите такие здания."
+              >
+                ~{buildDurationSeconds(b, placed)}с
+              </span>
+            )}
+          </div>
+        </button>
+      </div>
+    );
   };
 
   return (
@@ -355,260 +686,97 @@ export function BuildPanel() {
         )}
       </div>
 
-      {/* ——— поиск ——— */}
+      {/* ——— поиск и меню «⋯» ——— */}
       <div className="shrink-0 px-3 pt-2">
-        <div className="relative">
-          <Search
-            size={13}
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-content-faint"
-          />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Введите название здания или ресурса"
-            className="w-full rounded-md py-1.5 pl-8 pr-3 text-xs"
-          />
+        <div className="flex items-center gap-1.5">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              size={13}
+              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-content-faint"
+            />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Введите название здания или ресурса"
+              className="w-full rounded-md py-1.5 pl-8 pr-3 text-xs"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setOptionsOpen((v) => !v)}
+            aria-expanded={optionsOpen}
+            aria-label="Фильтры и сортировка"
+            title={
+              filtersHideRows
+                ? 'Фильтры и сортировка — включён фильтр, часть зданий скрыта'
+                : 'Фильтры и сортировка'
+            }
+            className="icon-btn relative shrink-0"
+            style={optionsOpen ? { color: 'var(--accent)' } : undefined}
+          >
+            <MoreHorizontal size={16} />
+            {filtersHideRows && (
+              <span
+                className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full"
+                style={{ background: 'var(--accent)' }}
+              />
+            )}
+          </button>
         </div>
       </div>
+      {optionsOpen && <BuildOptions filters={filters} onChange={patch} />}
 
-      {/* ——— переключатели ——— */}
-      <div className="shrink-0 border-b" style={{ borderColor: 'var(--edge)' }}>
-        <Switch
-          checked={filters.onlyPositive}
-          onChange={(v) => patch({ onlyPositive: v })}
-          icon="bulb"
-          label="только положительные модификаторы клетки"
-          title="Оставить в списке только здания, которые на выбранной клетке получают бонус от соседей"
+      {/* ——— вкладки-категории ——— */}
+      <div className="shrink-0 overflow-x-auto px-1 pt-1">
+        <Tabs
+          items={tabs.map((tab) => ({ id: tab.id, label: tab.label }))}
+          value={activeCategory}
+          onChange={pickCategory}
+          size="sm"
+          scroll
         />
-        <div className="flex items-center gap-3 px-3 pb-2 text-3xs">
-          <label className="flex cursor-pointer items-center gap-1.5 text-content-muted">
-            <input
-              type="checkbox"
-              checked={filters.onlyUnlocked}
-              onChange={(e) => patch({ onlyUnlocked: e.target.checked })}
-              className="h-3 w-3 accent-[var(--accent)]"
-            />
-            открытые
-          </label>
-          <label className="flex cursor-pointer items-center gap-1.5 text-content-muted">
-            <input
-              type="checkbox"
-              checked={filters.onlyAffordable}
-              onChange={(e) => patch({ onlyAffordable: e.target.checked })}
-              className="h-3 w-3 accent-[var(--accent)]"
-            />
-            по карману
-          </label>
-          <select
-            value={filters.sortBy}
-            onChange={(e) => patch({ sortBy: e.target.value as SortBy })}
-            className="ml-auto rounded py-0.5 pl-1.5 pr-5 text-3xs"
-            title="Порядок списка"
-          >
-            <option value="name">по названию</option>
-            <option value="cost">по стоимости</option>
-            <option value="placed">по количеству</option>
-          </select>
-        </div>
       </div>
 
       {/* ——— список ——— */}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        {rows.map((b) => {
-          const unlocked = isBuildingUnlocked(b.id, research.technologies);
-          const requiredTech = unlocked ? null : getTechnologyForBuilding(b.id);
-          const armed = grid.selectedBuildId === b.id;
-          const highlighted = highlightedBuildingId === b.id;
-          const modifier = tileModifiers[b.id] ?? 0;
-          const placed = placedCounts[b.id] ?? 0;
-          const cost = calculateCost(b);
-          const canPay = affordable[b.id];
-          const requiredDeposit = DEPOSIT_BY_BUILDING[b.id];
-          // Выработанная жила — такой же отказ, как её отсутствие: строить шахту негде.
-          const depositMismatch =
-            Boolean(requiredDeposit) && (tileDeposit !== requiredDeposit || tileDepositExhausted);
+        {open.map(renderRow)}
 
-          const inputs = Object.entries(b.consumption ?? {});
-          const outputs = Object.entries(b.production ?? {});
-
-          return (
-            <div
-              key={b.id}
-              onMouseEnter={() => unlocked && setHighlightedBuilding(b.id)}
-              onMouseLeave={() => grid.selectedBuildId !== b.id && setHighlightedBuilding(null)}
-              className="border-b transition-colors"
-              style={{
-                borderColor: 'var(--edge-subtle)',
-                background: armed
-                  ? 'rgb(62 224 127 / 0.12)'
-                  : highlighted
-                    ? 'rgb(94 216 242 / 0.07)'
-                    : 'transparent',
-                opacity: unlocked ? 1 : 0.45,
-              }}
-            >
-              <button
-                type="button"
-                onClick={() => handlePick(b, unlocked)}
-                disabled={!unlocked}
-                title={buildTooltip(b, cost, modifier, requiredDeposit)}
-                className="flex w-full items-start gap-2 px-3 py-2 text-left disabled:cursor-not-allowed"
-              >
-                {/* флажок = «этим строим сейчас» */}
-                <span
-                  className="mt-0.5 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-sm border"
-                  style={{
-                    borderColor: armed ? 'var(--accent)' : 'var(--edge-strong)',
-                    background: armed ? 'var(--accent)' : 'transparent',
-                  }}
-                >
-                  {armed && (
-                    <svg viewBox="0 0 24 24" width="10" height="10" fill="var(--ink-950)">
-                      <path d="M9 16.17 4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z" />
-                    </svg>
-                  )}
+        {/*
+          Закрытое технологией — одной строкой в хвосте: список показывает, что можно
+          поставить сейчас, а не всё, что когда-нибудь откроется.
+        */}
+        {gated.length > 0 && (
+          <button
+            type="button"
+            onClick={() => patch({ onlyUnlocked: !gatedCollapsed })}
+            aria-expanded={!gatedCollapsed}
+            className="flex w-full items-center gap-1.5 border-b px-3 py-2 text-left text-3xs text-content-muted transition-colors hover:bg-white/[0.04]"
+            style={{ borderColor: 'var(--edge-subtle)' }}
+          >
+            <Lock size={11} className="shrink-0 text-content-faint" />
+            {gatedCollapsed ? (
+              <>
+                <span className="flex-1">
+                  ещё {gated.length} {gatedLabel}
                 </span>
+                <ChevronRight size={12} className="shrink-0" />
+              </>
+            ) : (
+              <>
+                <span className="flex-1">свернуть закрытые ({gated.length})</span>
+                <ChevronDown size={12} className="shrink-0" />
+              </>
+            )}
+          </button>
+        )}
+        {!gatedCollapsed && gated.map((g) => renderRow(g.building))}
 
-                <GameIcon
-                  icon={getBuildingEmoji(b.id)}
-                  size={15}
-                  className={`mt-px shrink-0 ${armed ? 'text-accent' : 'text-content-muted'}`}
-                />
-
-                <div className="min-w-0 flex-1">
-                  {/* название + модификатор клетки + сколько уже стоит */}
-                  <div className="flex items-baseline gap-1.5">
-                    {/* Не по карману — гасим название, а не строку целиком: строку ещё
-                        можно нажать, чтобы запомнить выбор и построить, когда накопится. */}
-                    <span
-                      className={`truncate text-xs font-semibold ${
-                        canPay ? 'text-content-primary' : 'text-content-muted'
-                      }`}
-                    >
-                      {b.name}
-                    </span>
-                    {grid.selected && (
-                      <span
-                        className={`font-mono text-3xs font-bold ${
-                          modifier > 0
-                            ? 'text-accent'
-                            : modifier < 0
-                              ? 'text-danger'
-                              : 'text-content-faint'
-                        }`}
-                        title="Модификатор этой клетки: бонус или штраф от соседних зданий"
-                      >
-                        {modifier > 0 ? '+' : ''}
-                        {modifier}%
-                      </span>
-                    )}
-                    <span className="font-mono text-3xs text-content-faint">({placed})</span>
-                  </div>
-
-                  {/* вход / выход */}
-                  {inputs.length > 0 || b.energyConsumption ? (
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-3xs text-content-muted">
-                      <GameIcon icon="import" size={11} className="text-warning" />
-                      {inputs.map(([res, amount]) => (
-                        <span key={res} className="whitespace-nowrap">
-                          <GameIcon icon={RESOURCE_SHORT[res as ResourceType]} size={11} />{' '}
-                          {RESOURCE_LABEL[res as ResourceType]} ×{formatNumber(amount)}
-                        </span>
-                      ))}
-                      {b.energyConsumption && b.energyConsumption.gt(0) && (
-                        <span className="whitespace-nowrap text-content-faint">
-                          <GameIcon icon="bolt" size={11} /> {formatNumber(b.energyConsumption)}/с
-                        </span>
-                      )}
-                    </div>
-                  ) : null}
-
-                  {outputs.length > 0 ? (
-                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-3xs text-info">
-                      <GameIcon icon="export" size={11} className="text-accent" />
-                      {outputs.map(([res, amount]) => (
-                        <span key={res} className="whitespace-nowrap">
-                          <GameIcon icon={RESOURCE_SHORT[res as ResourceType]} size={11} />{' '}
-                          {RESOURCE_LABEL[res as ResourceType]} ×{formatNumber(amount)}
-                        </span>
-                      ))}
-                    </div>
-                  ) : (
-                    inputs.length === 0 && (
-                      <div className="mt-0.5 line-clamp-1 text-3xs text-content-faint">
-                        {b.description}
-                      </div>
-                    )
-                  )}
-
-                  {/* почему нельзя поставить именно здесь */}
-                  {requiredDeposit && (
-                    <div
-                      className={`mt-0.5 text-3xs ${
-                        depositMismatch ? 'text-content-faint' : 'text-accent'
-                      }`}
-                    >
-                      <GameIcon icon={getDepositEmoji(requiredDeposit)} size={11} /> нужно
-                      месторождение: {DEPOSIT_LABEL[requiredDeposit]}
-                    </div>
-                  )}
-                  {!unlocked && requiredTech && (
-                    <div className="mt-0.5 text-3xs text-danger">
-                      нужна технология: {requiredTech.name} ({formatNumber(requiredTech.cost)} RP)
-                    </div>
-                  )}
-                </div>
-
-                {/* цена: то, что реально списывается при постройке */}
-                <div className="flex shrink-0 flex-col items-end gap-0.5">
-                  {!unlocked ? (
-                    <Lock size={13} className="text-content-faint" />
-                  ) : (
-                    Object.entries(cost).map(([res, amount]) => {
-                      const r = resources[res as ResourceType];
-                      const enough = Boolean(r) && r.amount.gte(amount);
-                      return (
-                        <span
-                          key={res}
-                          className={`whitespace-nowrap font-mono text-3xs tabular-nums ${
-                            enough ? 'text-info' : 'text-danger'
-                          }`}
-                          title={`${RESOURCE_LABEL[res as ResourceType]}: ${formatNumber(amount)}${
-                            enough ? '' : ' — не хватает'
-                          }`}
-                        >
-                          {formatNumber(amount)}{' '}
-                          <GameIcon icon={RESOURCE_SHORT[res as ResourceType]} size={11} />
-                        </span>
-                      );
-                    })
-                  )}
-                  {unlocked && Object.keys(cost).length === 0 && (
-                    <span className="font-mono text-3xs text-accent">бесплатно</span>
-                  )}
-                  {/*
-                    Время постройки (bigplan.md, пункт 18): игрок должен видеть его ДО клика.
-                    Считается с учётом кривой обучения, поэтому у уже привычного здания
-                    показанное время меньше.
-                  */}
-                  {unlocked && (
-                    <span
-                      className="whitespace-nowrap font-mono text-3xs tabular-nums text-content-faint"
-                      title="Время постройки. Уменьшается по мере того, как вы строите такие здания."
-                    >
-                      ~{buildDurationSeconds(b, placed)}с
-                    </span>
-                  )}
-                </div>
-              </button>
-            </div>
-          );
-        })}
-
-        {rows.length === 0 && (
+        {open.length === 0 && gated.length === 0 && (
           <div className="empty-state m-3">
-            Ничего не найдено. Снимите фильтры или измените запрос.
+            {filtersHideRows
+              ? 'Ничего не найдено. Снимите фильтры в меню «⋯» или измените запрос.'
+              : 'Ничего не найдено. Измените запрос.'}
           </div>
         )}
       </div>
@@ -625,8 +793,10 @@ export function BuildPanel() {
           </span>
         ) : (
           <span>
-            Показано {rows.length} из {buildings.length}. Наведение подсвечивает такие здания на
-            карте.{' '}
+            {searching
+              ? `Найдено ${open.length + gated.length} по всему каталогу. `
+              : `Показано ${shownCount} из ${panelCatalog.length}. `}
+            Наведение подсвечивает такие здания на карте.{' '}
             {/* Массовое выделение (пункты 10, 28) иначе никак не обнаружить: жестам неоткуда
                 взяться в интерфейсе, а Alt+drag не угадывается. */}
             <span className="text-content-muted">

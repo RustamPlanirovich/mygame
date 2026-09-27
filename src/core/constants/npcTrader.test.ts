@@ -9,11 +9,19 @@ import { describe, it, expect } from 'vitest';
 import {
   DEALS_ON_OFFER,
   FIRST_DEAL_AMOUNT,
+  TRADER_LINES,
   TRADER_MARKUP,
   TRADER_WANTS,
+  TRADER_WANTS_CANDIDATES,
   firstDeal,
   generateDeals,
+  pickTraderWants,
   shouldMeetTrader,
+  TRADER_BUYS,
+  TRADER_BUY_DEMAND,
+  freshTraderDemand,
+  quoteTraderSale,
+  traderBuyPrice,
 } from './npcTrader';
 import { BASE_RESOURCE_PRICES } from './market';
 import { STARTER_MAP_DEPOSITS, absentDeposits } from '../systems/deposits';
@@ -26,7 +34,9 @@ describe('стартовая карта даёт повод торговать',
   });
 
   it('то, что просит торговец, на карте ЕСТЬ — иначе меняться нечем', () => {
-    expect(STARTER_MAP_DEPOSITS).toContain(TRADER_WANTS);
+    // Сталь не жила, а продукт стартовой руды и углерода — она есть у всех к десятому зданию.
+    const ok = TRADER_WANTS === 'steel' || (STARTER_MAP_DEPOSITS as string[]).includes(TRADER_WANTS);
+    expect(ok).toBe(true);
   });
 
   it('базовая тройка на месте: старт не должен быть невозможным', () => {
@@ -37,7 +47,7 @@ describe('стартовая карта даёт повод торговать',
 });
 
 describe('условие знакомства', () => {
-  it('без запаса нефти сцена не запускается — меняться нечем', () => {
+  it('без запаса сцена не запускается — меняться нечем', () => {
     expect(
       shouldMeetTrader({ placedBuildings: 40, wantsInStock: 0, selectedBuildingNeedsAbsent: true })
     ).toBe(false);
@@ -115,5 +125,66 @@ describe('обычные сделки', () => {
 
   it('без отсутствующих ресурсов торговцу нечего предложить', () => {
     expect(generateDeals([], TRADER_WANTS, rng)).toEqual([]);
+  });
+});
+
+describe('чем торговец берёт плату (Scens/16, §1.5)', () => {
+  it('берёт первый кандидат, которого хватает на сделку, а не ровно нефть', () => {
+    const stock: Record<string, number> = { steel: 5, oil: FIRST_DEAL_AMOUNT };
+    expect(pickTraderWants((r) => stock[r] ?? 0)).toBe('oil');
+    const steelOnly: Record<string, number> = { steel: FIRST_DEAL_AMOUNT };
+    expect(pickTraderWants((r) => steelOnly[r] ?? 0)).toBe('steel');
+  });
+
+  it('без запаса ни одного кандидата — знакомиться рано', () => {
+    expect(pickTraderWants(() => 0)).toBeNull();
+  });
+
+  it('все кандидаты добываются или производятся на стартовой карте — иначе меняться нечем', () => {
+    // Сталь — переработка стартовой руды и углерода; остальное — жилы стартовой карты.
+    for (const candidate of TRADER_WANTS_CANDIDATES) {
+      const ok = candidate === 'steel' || (STARTER_MAP_DEPOSITS as string[]).includes(candidate);
+      expect(ok, candidate).toBe(true);
+    }
+  });
+
+  it('реплики сцены называют то, что торговец действительно берёт', () => {
+    expect(TRADER_LINES.offer('steel')).toContain('сталь');
+    expect(TRADER_LINES.signal('oil')).toContain('нефть');
+  });
+});
+
+/**
+ * Сбыт за кредиты (Scens/17, §4.2): локальный рынок первой главы. Две стороны: торговец
+ * должен реально платить (иначе кредиты первой главы по-прежнему кончаются к 30-му зданию), и
+ * он не должен быть краном — ни выгоднее биржи, ни без предела.
+ */
+describe('торговец покупает за кредиты', () => {
+  it('платит за сталь, стекло и пластик — и дешевле биржи', () => {
+    for (const resource of TRADER_BUYS) {
+      const base = BASE_RESOURCE_PRICES[resource]!.toNumber();
+      expect(traderBuyPrice(resource)).toBeGreaterThan(0);
+      expect(traderBuyPrice(resource)).toBeLessThan(base);
+    }
+  });
+
+  it('продаёт всё, что есть, но не больше спроса', () => {
+    expect(quoteTraderSale('steel', 50, TRADER_BUY_DEMAND).amount).toBe(50);
+    expect(quoteTraderSale('steel', 10_000, TRADER_BUY_DEMAND).amount).toBe(TRADER_BUY_DEMAND);
+    expect(quoteTraderSale('steel', 10_000, 0)).toEqual({ amount: 0, credits: 0 });
+  });
+
+  it('кредиты — по его цене и целыми', () => {
+    const quote = quoteTraderSale('steel', 100, TRADER_BUY_DEMAND);
+    expect(quote.credits).toBe(Math.floor(100 * traderBuyPrice('steel')));
+  });
+
+  it('того, чего он не покупает, не берёт', () => {
+    expect(quoteTraderSale('ore', 1000, 1000).amount).toBe(0);
+  });
+
+  it('свежее окно — полный спрос по каждому ресурсу', () => {
+    const demand = freshTraderDemand();
+    for (const resource of TRADER_BUYS) expect(demand[resource]).toBe(TRADER_BUY_DEMAND);
   });
 });

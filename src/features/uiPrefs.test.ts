@@ -17,7 +17,11 @@ import type { ResourceType } from '../core/gameTypes';
 
 beforeEach(() => {
   useGameStore.setState({
-    uiPrefs: { ...INITIAL_UI_PREFS, buildPanel: { ...INITIAL_UI_PREFS.buildPanel } },
+    uiPrefs: {
+      ...INITIAL_UI_PREFS,
+      buildPanel: { ...INITIAL_UI_PREFS.buildPanel },
+      layout: { ...INITIAL_UI_PREFS.layout },
+    },
   });
 });
 
@@ -80,6 +84,27 @@ describe('сохранение настроек в сейв слота', () => {
     expect(restored.uiPrefs?.accountPinsImported).toBe(true);
   });
 
+  it('категория строительства и развёрнутые плашки переживают круг (Scens/17, §2)', () => {
+    useGameStore.getState().setUiPrefs({
+      buildPanel: { category: 'defense' },
+      layout: { minimapOpen: true },
+    });
+    // Патч одного поля раскладки не трогает другое.
+    expect(prefs().layout.icarusLogExpanded).toBe(false);
+
+    const restored = loadSavePayload(serializeGame(useGameStore.getState()));
+    expect(restored.uiPrefs?.buildPanel.category).toBe('defense');
+    expect(restored.uiPrefs?.layout).toEqual({ icarusLogExpanded: false, minimapOpen: true });
+  });
+
+  it('сейв до Scens/17: категория «все», плашки свёрнуты', () => {
+    const restored = loadSavePayload({
+      uiPrefs: { pinnedResources: ['ore'], buildPanel: { sortBy: 'cost' } },
+    });
+    expect(restored.uiPrefs?.buildPanel.category).toBe('all');
+    expect(restored.uiPrefs?.layout).toEqual({ icarusLogExpanded: false, minimapOpen: false });
+  });
+
   it('сейв БЕЗ секции даёт undefined, а не умолчания', () => {
     /*
      * Разница принципиальная: undefined означает «настроек ещё не было», и тогда пины
@@ -96,5 +121,10 @@ describe('сохранение настроек в сейв слота', () => {
     });
     expect(restored.uiPrefs?.pinnedResources).toEqual([]);
     expect(restored.uiPrefs?.buildPanel.sortBy).toBe('name');
+  });
+
+  it('незнакомая категория из сейва превращается в «все»', () => {
+    const restored = loadSavePayload({ uiPrefs: { buildPanel: { category: 'космос' } } });
+    expect(restored.uiPrefs?.buildPanel.category).toBe('all');
   });
 });

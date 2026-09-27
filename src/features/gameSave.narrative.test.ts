@@ -78,10 +78,12 @@ describe('торговец переживает сохранение', () => {
       npcTrader: {
         met: true,
         firstDealDone: true,
+        wants: 'oil',
         deals: [
           { id: 'deal_0', gives: 'titanium', givesAmount: 120, wants: 'oil', wantsAmount: 700 },
         ],
         refreshAt: 5000,
+        demand: { steel: 120, glass: 0 },
       },
     });
 
@@ -93,6 +95,15 @@ describe('торговец переживает сохранение', () => {
     expect(trader.deals).toHaveLength(1);
     expect(trader.deals[0].gives).toBe('titanium');
     expect(trader.deals[0].wantsAmount).toBe(700);
+    // Остаток спроса на кредиты (Scens/17, §4.2) — и нулевой остаток тоже: он значит «уже выкуплено».
+    expect(trader.demand).toEqual({ steel: 120, glass: 0 });
+  });
+
+  it('сейв до сбыта за кредиты: знакомому торговцу — свежий спрос, незнакомому — никакого', () => {
+    const met = section(deserializeGame({ npcTrader: { met: true, firstDealDone: true } }).npcTrader, 'npcTrader');
+    expect(met.demand.steel).toBeGreaterThan(0);
+    const stranger = section(deserializeGame({ npcTrader: { met: false } }).npcTrader, 'npcTrader');
+    expect(stranger.demand).toEqual({});
   });
 
   it('непокупаемая сделка из битого сейва отбрасывается, а не мусорит панель', () => {

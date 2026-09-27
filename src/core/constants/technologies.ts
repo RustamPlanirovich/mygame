@@ -6,7 +6,7 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
   basic_mining: {
     id: 'basic_mining',
     name: 'Базовая добыча',
-    description: 'Открывает доступ к базовым ресурсам: уголь, железо, медь',
+    description: 'Восстановленные чертежи добытчиков: руда, углерод, медь',
     era: 1,
     cost: 0, // Starting technology
     prerequisites: [],
@@ -18,20 +18,23 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
       resources: ['ore', 'carbon', 'copper']
     }
   },
+  /*
+   * Была «Простые электростанции» за 150 🔬 с пустым списком зданий: угольной станции в
+   * каталоге нет, а Аварийный Генератор нельзя прятать за технологию — он единственный
+   * источник энергии на старте и цель первого поручения. Технология-предпосылка, которая
+   * ничего не открывает, в первом забеге читалась как обман: шаг цепочки «откройте
+   * технологию» закрывался ею, и игрок получал за свои очки ничего. Теперь она открывает
+   * Энергохранилище — здание, которое до этого лежало в каталоге без замка (Scens/16, §1.5).
+   */
   simple_power: {
     id: 'simple_power',
-    name: 'Простые электростанции',
-    description: 'Разблокирует первые источники энергии на основе угля',
+    name: 'Энергохранилища',
+    description: 'Крупные накопители: запас энергии на волну и на ночь',
     era: 1,
     cost: 150,
     prerequisites: ['basic_mining'],
     unlocks: {
-      // Угольной электростанции в каталоге нет. Ближайшее здание — generator_mk1, но это
-      // «Аварийный Генератор»: единственный источник энергии на старте и цель первого квеста
-      // (quest_first_generator, 50 RP). Закрыть его технологией = игрок не может ни построить
-      // что-либо (вся стоимость зданий в энергии), ни заработать первые RP. Оставляем пустым:
-      // технология работает как предпосылка для solar_panels и gas_power.
-      buildings: []
+      buildings: ['energy_storage_mk1']
     }
   },
   basic_processing: {
@@ -39,7 +42,14 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     name: 'Базовая переработка',
     description: 'Позволяет перерабатывать руду в сталь и другие базовые материалы',
     era: 1,
-    cost: 250,
+    /*
+     * 150, а не 250: столько очков цепочка целей и стартовые поручения дают к моменту
+     * шага «откройте переработку» (energy → mining → chains + два поручения). При 250
+     * игрок упирался в шаг «сырьё есть, строить нечего» без единого способа добыть
+     * недостающие 🔬, кроме как угадать, что за десять зданий дают 500 (Scens/16, §1.4).
+     * Сумму проверяет тест в chapters.test.ts.
+     */
+    cost: 150,
     prerequisites: ['basic_mining'],
     unlocks: {
       buildings: ['steel_smelter_mk1'], // в каталоге сталелитейное здание называется «Плавильня: Сталь»
@@ -91,7 +101,8 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     cost: 2200,
     prerequisites: ['basic_processing'],
     unlocks: {
-      buildings: ['oil_refinery_mk1', 'gas_refinery_mk1', 'chemical_plant_mk1'],
+      // Здания на химикатах, бензине и сплавах раньше не имели технологии и висели в каталоге с первой минуты (Scens/17, §1.1).
+      buildings: ['oil_refinery_mk1', 'gas_refinery_mk1', 'chemical_plant_mk1', 'fuel_power_plant_mk1', 'liquid_fuel_plant_mk1', 'dynamite_factory_mk1', 'battery_factory_mk1', 'chrome_alloy_smelter_mk1', 'titanium_alloy_smelter_mk1', 'chrome_mine_mk1', 'titanium_mine_mk1'],
       resources: ['gasoline', 'chemicals']
     }
   },
@@ -103,7 +114,8 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     cost: 3200,
     prerequisites: ['advanced_processing'],
     unlocks: {
-      buildings: ['glass_factory_mk1'],
+      // Волокно — из пластика, двигатель — из волокна: без этой технологии им нечего потреблять.
+      buildings: ['glass_factory_mk1', 'fiber_factory_mk1', 'engine_factory_mk1'],
       resources: ['plastic', 'glass']
     }
   },
@@ -152,7 +164,8 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     cost: 12000,
     prerequisites: ['microchips'],
     unlocks: {
-      buildings: ['computer_factory_mk1', 'bitcoin_farm_mk1'],
+      // Лаборатория суперкомпьютеров — после компьютеров, а не с первой минуты.
+      buildings: ['computer_factory_mk1', 'bitcoin_farm_mk1', 'supercomputer_lab_mk1'],
       resources: ['computer']
     }
   },

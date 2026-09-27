@@ -4,6 +4,7 @@
 
 import type { Building, BuildingType } from '../gameTypes';
 import { activeGridDistance } from './hexGeometry';
+import { buildingCategory, type BuildingPassport } from '../constants/buildCategories';
 
 export type ProximityRuleType = 'bonus' | 'penalty' | 'required' | 'incompatible';
 
@@ -67,73 +68,57 @@ export function getAdjacentBuildings(
  * Единственный правильный способ — activeGridDistance из core/math/hexGeometry.
  */
 
+/** Категория соседа в правилах близости и районах. */
+export type ProximityCategory = NonNullable<ProximityRule['targetCategory']>;
+
+/** Космос отдельной вкладки строительства не имеет — узнаём его по id (ids каталога английские). */
+const SPACE_ID = /rocket|space|satellite|spaceship|colony|launch/;
+
 /**
- * Определить категорию здания по его типу
+ * Категория здания для правил близости и районов — по паспорту здания, а не по названию.
+ *
+ * Здесь искались подстроки «mine», «factory», «plant» в `building.name`, а имена в каталоге
+ * русские: ни одно здание не попадало ни в одну категорию, и правила вида «+10 % за завод
+ * рядом» и районы не срабатывали никогда. Паспортная категория та же, что у вкладок панели
+ * строительства (core/constants/buildCategories), — игрок видит одну классификацию везде.
  */
-export function getBuildingCategory(buildingName: string): string | null {
-  const name = buildingName.toLowerCase();
-  
-  // Добывающие
-  if (name.includes('mine') || name.includes('well') || name.includes('quarry') || 
-      name.includes('extractor') || name.includes('prospector')) {
-    return 'mining';
+export function getBuildingCategory(building: BuildingPassport): ProximityCategory | null {
+  if (SPACE_ID.test(building.id)) return 'space';
+  switch (buildingCategory(building)) {
+    case 'energy':
+      return 'energy';
+    case 'mining':
+      return 'mining';
+    case 'processing':
+      return 'production';
+    case 'defense':
+      return 'military';
+    case 'science':
+      return 'research';
+    case 'storage':
+      return 'storage';
+    default:
+      return null;
   }
-  
-  // Энергетические
-  if (name.includes('power') || name.includes('solar') || name.includes('generator') || 
-      name.includes('reactor') || name.includes('battery') || name.includes('storage') && name.includes('energy')) {
-    return 'energy';
-  }
-  
-  // Производственные
-  if (name.includes('factory') || name.includes('plant') || name.includes('refinery') || 
-      name.includes('foundry') || name.includes('workshop') || name.includes('assembler')) {
-    return 'production';
-  }
-  
-  // Военные
-  if (name.includes('turret') || name.includes('radar') || name.includes('weapon') || 
-      name.includes('artillery') || name.includes('defense') || name.includes('military')) {
-    return 'military';
-  }
-  
-  // Исследовательские
-  if (name.includes('lab') || name.includes('research') || name.includes('observatory') || 
-      name.includes('academy')) {
-    return 'research';
-  }
-  
-  // Космические
-  if (name.includes('rocket') || name.includes('space') || name.includes('satellite') || 
-      name.includes('spaceport') || name.includes('launch')) {
-    return 'space';
-  }
-  
-  // Складские
-  if (name.includes('warehouse') || name.includes('silo') || name.includes('depot')) {
-    return 'storage';
-  }
-  
-  return null;
 }
 
 /**
  * Проверить, соответствует ли здание правилу близости
  */
 function matchesProximityRule(building: Building, rule: ProximityRule): boolean {
-  // Проверка по типу здания
+  // Проверка по типу здания — по id: имена локализованы, а правила ключены id (proximityRules.ts).
   if (rule.targetBuildingType) {
     const types = Array.isArray(rule.targetBuildingType) 
       ? rule.targetBuildingType 
       : [rule.targetBuildingType];
-    if (!types.includes(building.name as BuildingType)) {
+    if (!types.includes(building.id as BuildingType)) {
       return false;
     }
   }
   
   // Проверка по категории
   if (rule.targetCategory) {
-    const category = getBuildingCategory(building.name);
+    const category = getBuildingCategory(building);
     if (category !== rule.targetCategory) {
       return false;
     }
@@ -146,17 +131,27 @@ function matchesProximityRule(building: Building, rule: ProximityRule): boolean 
  * Вычислить бонусы/штрафы от близости для конкретного здания
  */
 export function calculateProximityBonus(
-  _building: Building, // Префикс _ показывает, что параметр не используется напрямую
+  building: Building,
   neighbors: Building[],
   rules?: ProximityRule[]
 ): ProximityBonus[] {
   if (!rules || rules.length === 0) return [];
   
   const bonuses: ProximityBonus[] = [];
+  const self = building.coord;
   
   for (const rule of rules) {
+    /*
+     * Соседей передают на МАКСИМАЛЬНЫЙ радиус из всех правил здания, а у каждого правила свой:
+     * без этой проверки «затенение вплотную» (радиус 1) считало заводы в трёх клетках.
+     */
+    const inRadius = self
+      ? neighbors.filter(
+          (n) => n.coord && activeGridDistance(n.coord.x, n.coord.y, self.x, self.y) <= rule.radius,
+        )
+      : neighbors;
     // Найти здания, соответствующие правилу
-    const matchingNeighbors = neighbors.filter(n => matchesProximityRule(n, rule));
+    const matchingNeighbors = inRadius.filter(n => matchesProximityRule(n, rule));
     
     // Проверить количество
     const count = matchingNeighbors.length;

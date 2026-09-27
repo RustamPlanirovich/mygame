@@ -3,6 +3,7 @@ import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format.ts';
 import type { DemonId, TradeResourceType } from '../../core/gameTypes';
 import { DEMON_DEFS } from '../../core/constants/progression';
+import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { TRADE_LABEL } from '../../core/constants/labels';
 import { Skull, Settings } from 'lucide-react';
 import { GameIcon, IconText } from '../ui/icons';
@@ -37,6 +38,7 @@ const TRADEABLE_RESOURCES: TradeResourceType[] = [
 
 export function DemonsPanel() {
   const demons = useGameStore((s) => s.demons);
+  const prestigeCount = useGameStore(selectChapterPrestige);
   const buildings = useGameStore((s) => s.buildings);
   const toggleDemon = useGameStore((s) => s.toggleDemon);
   const toggleBrokerAutoSell = useGameStore((s) => s.toggleBrokerAutoSell);
@@ -55,13 +57,14 @@ export function DemonsPanel() {
       <div className="flex items-center justify-between mb-2">
         <h2 className="text-lg text-cyber-green uppercase tracking-wide flex items-center gap-1.5">
           <Skull size={16} className="text-cyber-green" />
-          <span>Демоны</span>
+          <span>Подпрограммы</span>
         </h2>
         <div className="text-[10px] text-cyber-text-dim">аренда за <GameIcon icon="⚡" />/с</div>
       </div>
 
       <div className="space-y-1.5">
-        {ORDER.map((id) => {
+        {/* Smart-Broker и Снабженец торгуют на бирже — до её главы их нет (Scens/16, §1.3). */}
+        {ORDER.filter((id) => isDemonUnlocked(id, prestigeCount)).map((id) => {
           const def = DEMON_DEFS[id];
           const active = Boolean(demons.active[id]);
           const paid = Boolean(demons.rentPaid?.[id]);
@@ -105,7 +108,7 @@ export function DemonsPanel() {
 
       {oracleHint ? (
         <div className="text-[10px] text-cyber-text-dim mt-2">
-          <GameIcon icon="🔮" /> Oracle: <span className="text-cyber-text">{oracleHint.name}</span>
+          <GameIcon icon="🔮" /> Аналитик: <span className="text-cyber-text">{oracleHint.name}</span>
           <span className="text-cyber-gray-light"> · ROI ≈ {oracleHint.roi}с</span>
         </div>
       ) : null}
@@ -122,7 +125,7 @@ export function DemonsPanel() {
             className="flex items-center gap-2 text-xs text-cyber-blue hover:text-cyber-green transition-colors mb-2"
           >
             <Settings size={14} />
-            <span>Настройки автопродажи Smart-Broker</span>
+            <span>Настройки автопродажи Брокера</span>
             <span className="text-cyber-gray-light"><IconText>{showBrokerSettings ? '▼' : '▶'}</IconText></span>
           </button>
 

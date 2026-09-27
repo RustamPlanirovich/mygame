@@ -64,6 +64,7 @@ export const LORE_ARTICLES: HelpArticle[] = [
 
   {
     id: 'lore-galaxies',
+    prestigeRequired: 4,
     section: 'lore',
     title: 'Семь галактик',
     summary: 'Что известно о каждой из достижимых через Врата Прыжка систем.',
@@ -147,6 +148,7 @@ export const LORE_ARTICLES: HelpArticle[] = [
 
   {
     id: 'lore-endings',
+    prestigeRequired: 6,
     section: 'lore',
     title: 'Пути завершения',
     summary: 'Четыре концовки и что каждая из них означает для человечества.',

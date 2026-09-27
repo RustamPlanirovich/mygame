@@ -26,6 +26,8 @@ import { useFinanceStore } from './financeStore';
 
 const API_BASE = `${import.meta.env.VITE_API_URL || ''}/api`;
 
+const pendingP2P = new Map<string, string>();
+
 async function fetchWithAuth(url: string, options: RequestInit = {}) {
   const token = localStorage.getItem('authToken');
   const headers: HeadersInit = {
@@ -34,8 +36,17 @@ async function fetchWithAuth(url: string, options: RequestInit = {}) {
     ...options.headers,
   };
 
+  const mutation = url.startsWith('/p2p/') && options.method && options.method !== 'GET';
+  const fingerprint = `${token}:${options.method}:${url}:${options.body ?? ''}`;
+  if (mutation) {
+    // Сетевой сбой сохраняет ключ для повтора; ответ сервера завершает логическую операцию.
+    if (!pendingP2P.has(fingerprint)) pendingP2P.set(fingerprint, crypto.randomUUID());
+    Object.assign(headers, { 'X-P2P-Version': '2', 'Idempotency-Key': pendingP2P.get(fingerprint) });
+  }
   const response = await fetch(`${API_BASE}${url}`, { ...options, headers });
-  return response.json();
+  const result = await response.json();
+  if (mutation) pendingP2P.delete(fingerprint);
+  return result;
 }
 
 // ==========================================
@@ -93,6 +104,10 @@ interface AdvisorStore {
   myLoansAsLender: P2PLoan[];
   myLoansAsBorrower: P2PLoan[];
   p2pStats: P2PStats | null;
+  p2pCreditScore: number;
+  p2pRequests: { id: string; borrowerName: string; amount: string; interestRate: number; termDays: number; purpose: string; expiresAt: number }[];
+  fetchP2PRequests: () => Promise<void>;
+  fundP2PRequest: (id: string) => Promise<{ success: boolean; error?: string }>;
 
   // AI дивиденды
   dividendPrediction: AIDividendPrediction | null;
@@ -144,7 +159,8 @@ interface AdvisorStore {
     amount: string,
     interestRate: number,
     termDays: number,
-    minCreditScore: number
+    minCreditScore: number,
+    requiresCollateral?: boolean
   ) => Promise<{ success: boolean; error?: string }>;
   cancelP2POffer: (offerId: string) => Promise<boolean>;
   borrowP2P: (
@@ -202,6 +218,8 @@ export const useAdvisorStore = create<AdvisorStore>()(
       myLoansAsLender: [],
       myLoansAsBorrower: [],
       p2pStats: null,
+      p2pCreditScore: 500,
+      p2pRequests: [],
       dividendPrediction: null,
       lastDividendUpdate: 0,
       aiEnabled: false,
@@ -592,13 +610,15 @@ export const useAdvisorStore = create<AdvisorStore>()(
 
       fetchMyP2PData: async () => {
         try {
-          const [offersRes, lenderRes, borrowerRes] = await Promise.all([
+          const [offersRes, lenderRes, borrowerRes, profileRes] = await Promise.all([
             fetchWithAuth('/p2p/my/offers'),
             fetchWithAuth('/p2p/my/loans-as-lender'),
             fetchWithAuth('/p2p/my/loans-as-borrower'),
+            fetchWithAuth('/p2p/my/profile'),
           ]);
 
           set({
+            p2pCreditScore: profileRes.ok ? profileRes.profile.score : get().p2pCreditScore,
             myP2POffers: offersRes.ok ? offersRes.offers : [],
             myLoansAsLender: lenderRes.ok ? lenderRes.loans : [],
             myLoansAsBorrower: borrowerRes.ok ? borrowerRes.loans : [],
@@ -620,11 +640,27 @@ export const useAdvisorStore = create<AdvisorStore>()(
         }
       },
 
-      createP2POffer: async (amount, interestRate, termDays, minCreditScore) => {
+      fetchP2PRequests: async () => {
+        try {
+          const response = await fetchWithAuth('/p2p/requests');
+          if (response.ok) set({ p2pRequests: response.requests });
+        } catch (error) { console.error('Не удалось загрузить запросы финансирования', error); }
+      },
+
+      fundP2PRequest: async (id) => {
+        try {
+          const response = await fetchWithAuth(`/p2p/requests/${id}/fund`, { method: 'POST' });
+          if (!response.ok) return { success: false, error: response.error };
+          await Promise.all([get().fetchMyP2PData(), get().fetchP2PRequests()]);
+          return { success: true };
+        } catch (error) { return { success: false, error: String(error) }; }
+      },
+
+      createP2POffer: async (amount, interestRate, termDays, minCreditScore, requiresCollateral = false) => {
         try {
           const response = await fetchWithAuth('/p2p/offers', {
             method: 'POST',
-            body: JSON.stringify({ amount: parseFloat(amount), interestRate, termDays, minCreditScore }),
+            body: JSON.stringify({ amount, interestRate, termDays, minCreditScore, requiresCollateral }),
           });
 
           if (response.ok) {
@@ -679,7 +715,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
         try {
           const response = await fetchWithAuth(`/p2p/loans/${loanId}/pay`, {
             method: 'POST',
-            body: JSON.stringify({ amount: parseFloat(amount) }),
+            body: JSON.stringify({ amount }),
           });
 
           if (response.ok) {
@@ -1253,6 +1289,8 @@ export const useAdvisorStore = create<AdvisorStore>()(
           myLoansAsLender: [],
           myLoansAsBorrower: [],
           p2pStats: null,
+          p2pCreditScore: 500,
+          p2pRequests: [],
           offlineProfit: null,
           autoTraderStats: {
             startingBalance: '0',

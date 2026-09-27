@@ -13,7 +13,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useGameStore } from './gameStore';
+import { BUILDINGS_WITH_PROXIMITY, calculateCost, sectorSizeAfterExpansion, useGameStore } from './gameStore';
 import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
 import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
@@ -92,5 +92,192 @@ describe('геометрия следует за картой', () => {
     // и лучше узнать об этом здесь, чем спустя месяц.
     expect(MAP_DEFINITIONS.some((m) => m.gridType === 'hex')).toBe(true);
     expect(MAP_DEFINITIONS.some((m) => m.gridType === 'square')).toBe(true);
+  });
+});
+
+/*
+ * Регрессия: переход на новую карту оставлял счётчики зданий от предыдущей.
+ *
+ * Поле стиралось, а `building.count` — нет, и цена (`baseCost × costFactor^count`) оставалась
+ * набитой на прошлой карте. На «Бесплодной Луне» это был тупик: Малый Конденсатор, который
+ * ЕДИНСТВЕННЫЙ поднимает лимит энергии в начале, стоил больше самого лимита.
+ */
+describe('счётчики зданий на новой карте', () => {
+  const BATTERY = 'battery_mk1';
+
+  /** Ставит счётчик зданию так, будто игрок настроил их на прошлой карте. */
+  function pretendBuilt(buildingId: string, count: number) {
+    useGameStore.setState((s) => ({
+      buildings: s.buildings.map((b) => (b.id === buildingId ? { ...b, count } : b)),
+    }));
+  }
+
+  it('счётчик обнуляется вместе с полем', () => {
+    pretendBuilt(BATTERY, 21);
+    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+
+    const battery = useGameStore.getState().buildings.find((b) => b.id === BATTERY)!;
+    expect(battery.count).toBe(0);
+  });
+
+  it('цена первого здания на новой карте — базовая, а не набитая на прошлой', () => {
+    const base = calculateCost(
+      BUILDINGS_WITH_PROXIMITY.find((b) => b.id === BATTERY)!,
+      1,
+    ).energy!;
+
+    pretendBuilt(BATTERY, 21);
+    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+
+    const battery = useGameStore.getState().buildings.find((b) => b.id === BATTERY)!;
+    const cost = calculateCost(battery, 1).energy!;
+
+    expect(cost.toNumber()).toBeCloseTo(base.toNumber(), 6);
+    // И он по карману: лимит энергии на старте карты его перекрывает.
+    expect(cost.lte(useGameStore.getState().resources.energy.max)).toBe(true);
+  });
+
+  it('здания на орбитальных платформах карту переживают — их счётчики остаются', () => {
+    pretendBuilt(BATTERY, 5);
+    // Платформа не принадлежит карте: два конденсатора на ней продолжают стоять.
+    useGameStore.setState((s) => ({
+      galaxies: {
+        ...s.galaxies,
+        platforms: [
+          { id: 'p1', grid: { tiles: { '1,1': BATTERY, '2,2': BATTERY } } } as any,
+        ],
+      },
+    }));
+
+    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+
+    const battery = useGameStore.getState().buildings.find((b) => b.id === BATTERY)!;
+    expect(battery.count).toBe(2);
+  });
+
+  it('незавершённые работы прошлой карты не переезжают на новую', () => {
+    useGameStore.setState((s) => ({
+      grid: {
+        ...s.grid,
+        tileJobs: {
+          '3,3': { kind: 'build', buildingId: BATTERY, startedAt: 0, duration: 1000 } as any,
+        },
+      },
+    }));
+
+    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+    expect(useGameStore.getState().grid.tileJobs).toEqual({});
+  });
+});
+
+/**
+ * Перелёт как часть перезапуска протокола (Scens/17, §4.7).
+ *
+ * Отдельной кнопки «Карты» больше нет: планету следующего забега выбирают на экране
+ * престижа. Проверяется три вещи: выбор работает с пятой главы и только для открытой карты;
+ * забег действительно начинается на выбранной планете (геометрия, размер, currentMapId); и
+ * престиж с гекс-карты без выбора возвращает на квадратное место крушения, а не оставляет
+ * гекс-геометрию на квадратном поле, как было раньше.
+ */
+describe('перезапуск протокола с выбором планеты', () => {
+  const enoughForPrestige = (prestigeCount: number) =>
+    useGameStore.setState((s) => ({
+      // Прогресс забега, иначе престиж ничего не делает.
+      currency: { ...s.currency, credits: s.currency.credits.add(1e9) },
+      prestige: { ...s.prestige, prestigeCount },
+    }));
+
+  it('с пятой главы забег начинается на выбранной открытой планете', () => {
+    satisfyRequirement(HEX_MAP.id);
+    enoughForPrestige(4);
+
+    useGameStore.getState().performPrestige(HEX_MAP.id as any);
+
+    const { maps, grid, prestige } = useGameStore.getState();
+    expect(prestige.prestigeCount).toBe(5);
+    expect(maps.currentMapId).toBe(HEX_MAP.id);
+    expect(grid.width).toBe(HEX_MAP.gridDimensions.width);
+    expect(grid.height).toBe(HEX_MAP.gridDimensions.height);
+    expect(getActiveGridGeometry()).toBe('hex');
+    expect(Object.keys(grid.tiles)).toHaveLength(0);
+  });
+
+  it('до пятой главы выбор игнорируется: протокол перезапускается на месте крушения', () => {
+    satisfyRequirement(HEX_MAP.id);
+    enoughForPrestige(1);
+
+    useGameStore.getState().performPrestige(HEX_MAP.id as any);
+
+    expect(useGameStore.getState().prestige.prestigeCount).toBe(2);
+    expect(useGameStore.getState().maps.currentMapId).toBe('map_crash_site');
+    expect(getActiveGridGeometry()).toBe('square');
+  });
+
+  it('запертую планету выбрать нельзя даже в пятой главе', () => {
+    enoughForPrestige(4);
+
+    useGameStore.getState().performPrestige(HEX_MAP.id as any);
+
+    expect(useGameStore.getState().maps.currentMapId).toBe('map_crash_site');
+  });
+
+  it('престиж с гекс-карты без выбора возвращает квадратную геометрию', () => {
+    satisfyRequirement(HEX_MAP.id);
+    useGameStore.getState().startMap(HEX_MAP.id as any);
+    expect(getActiveGridGeometry()).toBe('hex');
+    enoughForPrestige(0);
+
+    useGameStore.getState().performPrestige();
+
+    const { maps, grid } = useGameStore.getState();
+    expect(maps.currentMapId).toBe('map_crash_site');
+    expect(getActiveGridGeometry()).toBe('square');
+    expect(grid.width).toBe(getMapDefinition('map_crash_site')!.gridDimensions.width);
+  });
+});
+
+/**
+ * «+» у края поля (Scens/17, §4.4): окно подтверждения показывает размер после покупки, и он
+ * обязан совпасть с тем, что сделает buyUpgrade, — иначе кнопка обещает одно, а даёт другое.
+ * Проверяется и большая карта, где первые уровни не добавляют ни клетки.
+ */
+describe('расширение сектора: окно обещает то, что даст покупка', () => {
+  const fund = () =>
+    useGameStore.setState((s) => ({
+      grid: {
+        ...s.grid,
+        buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, energy: '1e9', steel: '1e9' } },
+      },
+      resources: {
+        ...s.resources,
+        energy: { ...s.resources.energy, amount: s.resources.energy.amount.add(1e9), max: s.resources.energy.max.add(1e9) },
+        steel: { ...s.resources.steel, amount: s.resources.steel.amount.add(1e9), max: s.resources.steel.max.add(1e9) },
+      },
+    }));
+
+  it('на стартовом поле +2×2', () => {
+    fund();
+    const before = useGameStore.getState().grid;
+    const promised = sectorSizeAfterExpansion(before, 0);
+    expect(promised).toEqual({ width: before.width + 2, height: before.height + 2 });
+
+    useGameStore.getState().buyUpgrade('sector_expansion');
+    const after = useGameStore.getState().grid;
+    expect({ width: after.width, height: after.height }).toEqual(promised);
+  });
+
+  it('на большой карте первый уровень честно ничего не добавляет', () => {
+    const big = MAP_DEFINITIONS.find((m) => m.gridDimensions.width >= 22 && m.gridType === 'square')
+      ?? MAP_DEFINITIONS.find((m) => m.gridDimensions.width >= 22)!;
+    satisfyRequirement(big.id);
+    useGameStore.getState().startMap(big.id as any);
+    fund();
+    const before = useGameStore.getState().grid;
+    const promised = sectorSizeAfterExpansion(before, 0);
+    expect(promised).toEqual({ width: before.width, height: before.height });
+
+    useGameStore.getState().buyUpgrade('sector_expansion');
+    const after = useGameStore.getState().grid;
+    expect({ width: after.width, height: after.height }).toEqual(promised);
   });
 });

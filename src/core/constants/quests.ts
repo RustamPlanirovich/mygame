@@ -1,10 +1,33 @@
+/**
+ * ПОРУЧЕНИЯ (Scens/16-Сценарий-2.0.md, §4).
+ *
+ * Параллельный цепочке целей слой наград. Цепочка ведёт за руку и объясняет механику,
+ * поручения — платят за то, что игрок и так сделает, и дают на старте очки исследований,
+ * которых больше взять негде.
+ *
+ * ПОЧЕМУ ТЕКСТЫ — ГОЛОСОМ ИКАРА
+ * Было «Постройте Генератор Mk1 для производства энергии» рядом с репликой «энергии в
+ * накопителе на четыре минуты»: два помощника, один сухой, второй живой, в одном логе.
+ * Теперь поручение — это то, что ИКАР просит сделать, а не пункт списка.
+ *
+ * ПОЧЕМУ У ПОРУЧЕНИЙ ЕСТЬ ГЛАВА
+ * Четыре из десяти поручений (продажа, галактика, платформа, корабль) целились в
+ * системы, которых в первом забеге не существует. Они висели невыполнимыми всю первую
+ * главу — и первое, что видел новичок в панели «Поручения», был список того, чего он
+ * сделать не может. `prestigeRequired` прячет их до своей главы; панель фильтрует.
+ *
+ * ТЕКСТ БЕРЁТСЯ ОТСЮДА, А НЕ ИЗ СЕЙВА
+ * Список поручений копируется в сейв целиком (activeQuests), поэтому у старых сейвов
+ * остались бы старые заголовки. Панель показывает title/description из QUEST_DEFS по id,
+ * а в сейве живёт только прогресс.
+ */
 import type { Quest } from '../gameTypes.tutorial';
 
 export const STARTER_QUESTS: Quest[] = [
   {
     id: 'quest_first_generator',
-    title: 'Первый источник энергии',
-    description: 'Постройте Генератор Mk1 для производства энергии',
+    title: 'Дайте мне ток',
+    description: 'Аварийный генератор — слабый, но он единственный, что можно поставить прямо сейчас.',
     type: 'build',
     target: 'generator_mk1',
     targetAmount: 1,
@@ -18,11 +41,11 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_coal_mine',
-    title: 'Добыча ресурсов',
+    title: 'Углерод для плавильни',
     // Было target: 'coal_mine' — такого здания нет, и угля нет даже среди ресурсов
     // (в игре `carbon`). Квест не мог выполниться никогда, а это 30 RP на старте,
     // когда других источников исследований почти нет.
-    description: 'Постройте Сборщик Углерода',
+    description: 'Сталь варится из руды и углерода. Сборщик углерода ставится на его жилу — она тоже рядом.',
     type: 'build',
     target: 'carbon_harvester_mk1',
     targetAmount: 1,
@@ -36,8 +59,8 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_research_lab',
-    title: 'Наука - сила!',
-    description: 'Постройте Исследовательский центр',
+    title: 'Мне нужно, чтобы кто-то читал архив',
+    description: 'Исследовательский центр даёт очки исследований каждую секунду. Без него чертежи открываются только поручениями.',
     type: 'build',
     // Было 'research_center' без суффикса — 200 RP висели недостижимыми.
     target: 'research_center_mk1',
@@ -52,23 +75,25 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_first_tech',
-    title: 'Первое открытие',
-    description: 'Исследуйте любую технологию',
+    title: 'Первый восстановленный чертёж',
+    description: 'Любая технология в панели «Исследования». Дальше архив читается легче.',
     type: 'research',
     target: 'any',
     targetAmount: 1,
     currentAmount: 0,
+    // Было +10 влияния: в первом забеге его негде применить, а блок управления
+    // восстанавливается только в четвёртой главе. Очки исследований нужнее.
     reward: {
       credits: 2000,
-      influence: 10,
+      researchPoints: 50,
     },
     isCompleted: false,
     isActive: true,
   },
   {
     id: 'quest_ten_buildings',
-    title: 'Промышленная база',
-    description: 'Постройте 10 зданий',
+    title: 'Десять модулей — уже станция',
+    description: 'Десять зданий любого типа. С этого размера начинают работать районы и соседство.',
     type: 'build',
     target: 'any',
     targetAmount: 10,
@@ -76,15 +101,15 @@ export const STARTER_QUESTS: Quest[] = [
     reward: {
       credits: 5000,
       researchPoints: 500,
-      influence: 25,
     },
     isCompleted: false,
     isActive: true,
   },
   {
     id: 'quest_sell_resources',
-    title: 'Торговец',
-    description: 'Продайте ресурсы на рынке',
+    prestigeRequired: 1,
+    title: 'Проверить, чего стоят наши излишки',
+    description: 'Продайте что-нибудь на бирже. Цену назначают другие выжившие, и она меняется.',
     type: 'produce',
     target: 'market_sale',
     targetAmount: 1,
@@ -97,8 +122,9 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_unlock_galaxy',
-    title: 'За пределы дома',
-    description: 'Откройте вторую галактику',
+    prestigeRequired: 4,
+    title: 'Дальномер показывает вторую систему',
+    description: 'Откройте Газовые Гиганты — их отпирает газовая разведка. Там есть то, чего нет здесь.',
     type: 'explore',
     // Было 'gas_giants' — настоящий id второй галактики в galaxies.ts другой.
     target: 'galaxy_2_gas_giants',
@@ -114,8 +140,9 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_build_platform',
-    title: 'Космический форпост',
-    description: 'Постройте платформу в любой галактике',
+    prestigeRequired: 4,
+    title: 'Форпост, который работает без нас',
+    description: 'Платформа в любой открытой галактике: своя сетка, свои жилы, своя оборона.',
     type: 'build',
     target: 'platform',
     targetAmount: 1,
@@ -129,8 +156,9 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_first_ship',
-    title: 'Флот начинается',
-    description: 'Постройте первый корабль',
+    prestigeRequired: 5,
+    title: 'Собрать корабль по чужому чертежу',
+    description: 'Первый корабль флота. Чертёж старше меня, но он собирается из того, что мы уже делаем.',
     type: 'build',
     target: 'ship',
     targetAmount: 1,
@@ -144,8 +172,8 @@ export const STARTER_QUESTS: Quest[] = [
   },
   {
     id: 'quest_defeat_enemy',
-    title: 'Первая кровь',
-    description: 'Уничтожьте врага',
+    title: 'Показать им, что станция огрызается',
+    description: 'Уничтожьте хотя бы одного из тех, кто приходит по расписанию. Турели считаются.',
     type: 'combat',
     target: 'enemy',
     targetAmount: 1,
@@ -153,9 +181,29 @@ export const STARTER_QUESTS: Quest[] = [
     reward: {
       credits: 10000,
       researchPoints: 500,
-      influence: 100,
     },
     isCompleted: false,
     isActive: true,
   },
 ];
+
+/** Определение поручения по id — текст и глава берутся отсюда, прогресс из сейва. */
+export const QUEST_DEFS: Readonly<Record<string, Quest>> = Object.fromEntries(
+  STARTER_QUESTS.map((quest) => [quest.id, quest])
+);
+
+/**
+ * Награда поручения — из определения, а не из сейва (Scens/18, §7). Текст уже берётся так же:
+ * сейв хранит поручение целиком, и без этого старые сейвы навсегда платили бы старые награды —
+ * в том числе влияние в первой главе, которое из поручений сознательно убрано (Scens/16, §1.4).
+ * Поручение, которого в определениях нет (удалено из игры), платит то, что записано у него.
+ */
+export function questReward(quest: Quest): Quest['reward'] {
+  return QUEST_DEFS[quest.id]?.reward ?? quest.reward;
+}
+
+/** Поручения, которые видны при таком числе престижей. */
+export function isQuestVisible(quest: Quest, prestigeCount: number): boolean {
+  const def = QUEST_DEFS[quest.id] ?? quest;
+  return prestigeCount >= (def.prestigeRequired ?? 0);
+}

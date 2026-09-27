@@ -9,7 +9,7 @@ import {
   getBuildingEmoji,
   getDepositEmoji,
 } from '../../core/constants/buildingEmoji';
-import type { Building } from '../../core/gameTypes';
+import type { Building, ResourceType } from '../../core/gameTypes';
 import { getMapDefinition } from '../../core/constants/maps';
 import type { GridType } from '../../core/gameTypes.maps';
 import { ProximityWarningModal } from './ProximityWarningModal';
@@ -22,7 +22,8 @@ import { calculateLogisticsEfficiency } from '../../utils/logisticsHelpers';
 import { getCurrentEvolution } from '../../core/constants/buildingEvolutions';
 import { jobProgress } from '../../core/systems/construction';
 import { playSfx } from '../../core/audio/sfx';
-import { setActiveGridGeometry, gridDistance } from '../../core/math/hexGeometry';
+import { setActiveGridGeometry, gridDistance, getActiveGridGeometry } from '../../core/math/hexGeometry';
+import { UPGRADE_DEFS } from '../../core/constants/progression';
 import {
   CELL,
   GAP,
@@ -48,6 +49,8 @@ import {
   countBaseDefense,
 } from '../../core/systems/baseDefenseStatus';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
+import { createFlowWindow, flowEdges, flowWidth, isInputStarved, recordTransports } from '../../core/systems/flowMap';
+import { EFFICIENCY_WARN, tileEfficiency } from '../../core/systems/tileEfficiency';
 import { getIconTexture, preloadIconTextures } from '../ui/icons/pixiIcon';
 import {
   buildTerrainLayer,
@@ -72,6 +75,22 @@ import {
 // и помечал ошибкой TS2367 на сравнении `currentGridMode === 'isometric'`.
 // Мёртвый режим удалён — тип теперь честно совпадает с тем, что реально бывает в данных.
 type GridMode = GridType;
+
+/** Радиус «+» расширения сектора в мировых пикселях (Scens/17, §4.4). */
+const SECTOR_EXPAND_RADIUS = 16;
+
+/**
+ * Где стоит «+» расширения сектора, в мировых координатах; `null` — кнопки нет: на платформе
+ * (у неё своя сетка и свой размер) и когда апгрейд выкуплен до конца.
+ */
+function sectorExpandButtonAt(): { x: number; y: number } | null {
+  const s = useGameStore.getState();
+  if (s.galaxies.activePlatformId) return null;
+  const level = s.research.levels.sector_expansion ?? 0;
+  if (level >= UPGRADE_DEFS.sector_expansion.maxLevel) return null;
+  const ws = worldSizeIn(getActiveGridGeometry(), s.grid.width, s.grid.height);
+  return { x: ws.w + SECTOR_EXPAND_RADIUS + 8, y: ws.h + SECTOR_EXPAND_RADIUS + 8 };
+}
 
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 4.0;
@@ -611,6 +630,88 @@ export function FactoryGrid() {
       textLayerRef.current = textLayer;
       world.addChild(textLayer);
 
+      /*
+       * Потоки (Scens/17, §4.6): стрелки между зданиями, толщина — объём, красная — дефицит на
+       * входе. Слой над иконками и под бейджами: стрелка не должна прятать уровень здания.
+       * Перевозки тика копятся в скользящем окне (core/systems/flowMap) и только пока слой
+       * включён: выключенный слой не держит ни окна, ни отрисовки. Перерисовка — 5 раз в секунду:
+       * окно всё равно трёхсекундное, чаще картина не меняется.
+       */
+      const flowLayer = new PIXI.Graphics();
+      world.addChild(flowLayer);
+      const flowWindow = createFlowWindow();
+      let lastTransports: unknown = null;
+      let lastFlowDraw = 0;
+      let flowShown = false;
+      const drawFlows = () => {
+        const s = useGameStore.getState();
+        const show = useUiStore.getState().showFlows && !s.galaxies.activePlatformId;
+        if (!show) {
+          if (flowShown) {
+            flowLayer.clear();
+            flowWindow.clear();
+            lastTransports = null;
+            flowShown = false;
+          }
+          return;
+        }
+        const now = Date.now();
+        const transports = s.grid.activeTransports;
+        if (transports && transports !== lastTransports) {
+          recordTransports(flowWindow, transports, now);
+          lastTransports = transports;
+        }
+        if (now - lastFlowDraw < 200) return;
+        lastFlowDraw = now;
+        flowShown = true;
+        flowLayer.clear();
+
+        const base = getBasePos(s.grid);
+        const baseKey = `${base.x},${base.y}`;
+        for (const edge of flowEdges(flowWindow, now)) {
+          const width = flowWidth(edge.perSecond);
+          if (width <= 0) continue;
+          const consumerId = s.grid.tiles[edge.toKey];
+          const consumer = consumerId ? s.buildings.find((b) => b.id === consumerId) : undefined;
+          const need = Number(consumer?.consumption?.[edge.resource as ResourceType]?.toString() ?? 0);
+          const buffered = Number(s.grid.buffers[edge.toKey]?.[edge.resource as ResourceType] ?? 0);
+          const starved = isInputStarved(buffered, need);
+          const color = starved
+            ? THEME_COLORS.cyberRed
+            : edge.fromKey === baseKey
+              ? THEME_COLORS.cyberBlue
+              : THEME_COLORS.cyberGreen;
+
+          const a = cellCenter(edge.from.x, edge.from.y);
+          const b = cellCenter(edge.to.x, edge.to.y);
+          const dx = b.px - a.px;
+          const dy = b.py - a.py;
+          const len = Math.hypot(dx, dy);
+          if (len < 1) continue;
+          const ux = dx / len;
+          const uy = dy / len;
+          flowLayer
+            .moveTo(a.px, a.py)
+            .lineTo(b.px, b.py)
+            .stroke({ color, width, alpha: 0.7, cap: 'round' });
+          // Наконечник на 60 % пути: у самой клетки его закрыла бы иконка потребителя.
+          const tipX = a.px + dx * 0.6;
+          const tipY = a.py + dy * 0.6;
+          const head = 4 + width;
+          flowLayer
+            .poly([
+              tipX + ux * head,
+              tipY + uy * head,
+              tipX - uy * head * 0.6,
+              tipY + ux * head * 0.6,
+              tipX + uy * head * 0.6,
+              tipY - ux * head * 0.6,
+            ])
+            .fill({ color, alpha: 0.9 });
+        }
+      };
+      app.ticker.add(drawFlows);
+
       // Бейджи уровня — своим слоем над иконками, см. badgeLayerRef.
       const badgeLayer = new PIXI.Container();
       badgeLayerRef.current = badgeLayer;
@@ -626,6 +727,32 @@ export function FactoryGrid() {
        */
       const boxLayer = new PIXI.Graphics();
       world.addChild(boxLayer);
+
+      /*
+       * «+» у края поля (Scens/17, §4.4): расширение сектора — на карте, как в Factorio, а не
+       * строкой в списке апгрейдов ядра. Поле растёт вправо и вниз (так устроен ensureGridSize),
+       * поэтому кнопка стоит за правым нижним углом — там, где появятся новые клетки. Рисуем
+       * своим слоем каждый кадр: это одна окружность, а размер поля и уровень меняются редко,
+       * но меняются из любого места (апгрейд в панели, загрузка сейва).
+       */
+      const expandLayer = new PIXI.Graphics();
+      world.addChild(expandLayer);
+      const drawExpandButton = () => {
+        expandLayer.clear();
+        const at = sectorExpandButtonAt();
+        if (!at) return;
+        expandLayer
+          .circle(at.x, at.y, SECTOR_EXPAND_RADIUS)
+          .fill({ color: THEME_COLORS.cyberBlack, alpha: 0.85 })
+          .stroke({ color: THEME_COLORS.cyberGreen, width: 2, alpha: 0.9 });
+        const arm = SECTOR_EXPAND_RADIUS * 0.5;
+        expandLayer
+          .rect(at.x - arm, at.y - 1.5, arm * 2, 3)
+          .fill({ color: THEME_COLORS.cyberGreen })
+          .rect(at.x - 1.5, at.y - arm, 3, arm * 2)
+          .fill({ color: THEME_COLORS.cyberGreen });
+      };
+      app.ticker.add(drawExpandButton);
 
       const drawSelectionBox = () => {
         boxLayer.clear();
@@ -698,6 +825,14 @@ export function FactoryGrid() {
       const handlePrimaryClick = (sx: number, sy: number) => {
         const wp = screenToWorld(sx, sy);
         const s = useGameStore.getState();
+
+        // «+» за краем поля: не клетка, а вход в расширение сектора (Scens/17, §4.4).
+        const expandAt = sectorExpandButtonAt();
+        if (expandAt && Math.hypot(wp.x - expandAt.x, wp.y - expandAt.y) <= SECTOR_EXPAND_RADIUS + 4) {
+          playSfx('click');
+          gameEvents.emit(GAME_EVENTS.SECTOR_EXPAND);
+          return;
+        }
         
         // Получаем актуальный grid из store (не из замыкания!)
         const currentGrid = s.galaxies.activePlatformId 
@@ -745,9 +880,12 @@ export function FactoryGrid() {
           const isOnPlatform = !!s.galaxies.activePlatformId;
           const check = checkBuildingPlacement(x, y, building, s.buildings, currentGrid.tiles, isOnPlatform);
           
-          // Если нет предупреждений или качество хорошее - строим сразу
-          if (check.warnings.length === 0 || 
-              (check.quality === 'optimal' || check.quality === 'good')) {
+          /*
+           * Окно — только когда есть о чём предупредить (вне сети, штраф соседства). Строка
+           * «бонус есть» — не повод для лишнего клика: с ожившими правилами соседства окно
+           * всплывало бы на каждую удачную постановку.
+           */
+          if (!check.warnings.some((w) => w.level !== 'info')) {
             placeSelectedBuildAt(pos);
           } else {
             // Показываем модальное окно с предупреждениями
@@ -1449,6 +1587,9 @@ export function FactoryGrid() {
      * чтобы карта и плашка тревоги не разошлись в трактовке.
      */
     const nowMs = Date.now();
+    // Глобальные множители для полосы эффективности: эффект перерисовывается каждым тиком
+    // (зависит от буферов), так что снимок стора здесь всегда свежий.
+    const storeNow = useGameStore.getState();
     const defense = computeBaseDefenseStatus(combat, baseDefenseCounts, nowMs, isPeacefulMap);
     // На платформе рисуется чужая сетка, а combat описывает только главную базу.
     const defenseAlarm = defense.alarm && !activePlatformId;
@@ -1482,8 +1623,13 @@ export function FactoryGrid() {
         } else if (hasBuilding) {
              const isHighlighted = grid.highlightedBuildingId && buildingId === grid.highlightedBuildingId;
              if (isHighlighted) {
+                 /*
+                  * Подсветка — гранью, а не заливкой (Scens/17, §5.3): заливка 60 % закрывала
+                  * арт здания ровно тогда, когда игрок его ищет. Лёгкий тон оставлен, чтобы
+                  * клетка выделялась и на низком зуме, где рамки тонкие.
+                  */
                  fill = COLOR_HIGHLIGHT_FILL;
-                 alpha = 0.6;
+                 alpha = 0.1;
                  strokeColor = COLOR_HIGHLIGHT_STROKE;
                  strokeAlpha = 1.0;
                  strokeWidth = 3;
@@ -1754,40 +1900,48 @@ export function FactoryGrid() {
               }
             }
 
-            // КРУГОВОЙ ИНДИКАТОР ЗАГРУЗКИ для работающих зданий
-            // Здание работает если не отключено вручную и не находится в стройке
-            if (!isDisabled && !job && showDetailedText) {
+            /*
+             * ЭФФЕКТИВНОСТЬ — ПОЛОСА У НИЖНЕЙ ГРАНИ (Scens/17, §5.3).
+             *
+             * Здесь была вращающаяся зелёная дуга — одинаковая у здания на 100 % и на 20 %.
+             * Полоса считается из тех же множителей, что режут выпуск в тике (энергосеть,
+             * загрязнение, логистика), плюс «нет питания» и «пусто на входе»
+             * (core/systems/tileEfficiency). Длина — доля эффективности, цвет — зелёный,
+             * жёлтый или красный. Левее бейджа уровня: правый нижний угол занят им.
+             */
+            if (!isDisabled && !job && !isRuined && showDetailedText) {
               const bRef = buildingsById[buildingId];
-              // Показываем индикатор только для зданий с производством или потреблением
-              if (bRef && (bRef.production || bRef.consumption)) {
-                const time = Date.now() / 1000;
-                const rotationSpeed = 0.1; // Полный оборот за 10 секунд (медленнее)
-                const startAngle = (time * rotationSpeed * Math.PI * 2) % (Math.PI * 2);
-                const arcLength = Math.PI * 0.5; // Длина дуги (90 градусов)
-                const endAngle = startAngle + arcLength;
-                
-                const indicatorRadius = isHex ? HEX_SIZE * 0.7 : CELL / 2 - 4;
-                const cx = centerX;
-                const cy = centerY;
-                
-                // Рисуем вращающуюся дугу вокруг иконки здания (начинаем новый путь для каждой дуги)
-                // Основная дуга - более тусклый цвет
-                const mainStartX = cx + Math.cos(startAngle) * indicatorRadius;
-                const mainStartY = cy + Math.sin(startAngle) * indicatorRadius;
-                g.moveTo(mainStartX, mainStartY);
-                g.arc(cx, cy, indicatorRadius, startAngle, endAngle)
-                  .stroke({ color: THEME_COLORS.cyberGreen, width: 1.5, alpha: 0.35 });
-                
-                // Дополнительная полупрозрачная дуга для эффекта "хвоста"
-                const tailAngle = startAngle - arcLength * 0.5;
-                const tailStartX = cx + Math.cos(tailAngle) * indicatorRadius;
-                const tailStartY = cy + Math.sin(tailAngle) * indicatorRadius;
-                g.moveTo(tailStartX, tailStartY);
-                g.arc(cx, cy, indicatorRadius, tailAngle, startAngle)
-                  .stroke({ color: THEME_COLORS.cyberGreen, width: 1.5, alpha: 0.15 });
+              const produced = bRef ? Object.keys(bRef.production ?? {}) : [];
+              const consumed = bRef ? Object.entries(bRef.consumption ?? {}) : [];
+              if (bRef && (produced.length > 0 || consumed.length > 0)) {
+                const tileBuf = grid.buffers[k];
+                const starved = consumed.some(([res, perSecond]) =>
+                  res !== 'energy' &&
+                  isInputStarved(Number(tileBuf?.[res as ResourceType] ?? 0), Number(perSecond?.toString() ?? 0)),
+                );
+                const eff = tileEfficiency({
+                  powered: poweredTiles.has(k) || Boolean(bRef.powerGridRadius && bRef.powerGridRadius > 0),
+                  energyOnly: produced.length > 0 && produced.every((r) => r === 'energy'),
+                  energyEfficiency: storeNow.energyEfficiency,
+                  pollutionEfficiency: storeNow.pollution.efficiencyMultiplier,
+                  logisticsEfficiency: calculateLogisticsEfficiency({ x, y }, basePos, activeLogisticsHubs, buildingId),
+                  starved,
+                });
+                const color =
+                  eff.tone === 'ok' ? THEME_COLORS.cyberGreen : eff.tone === 'warn' ? THEME_COLORS.cyberYellow : THEME_COLORS.cyberRed;
+                // Нижняя грань: у квадрата — край клетки, у плоского гекса — его нижнее ребро.
+                const left = centerX - (isHex ? HEX_SIZE / 2 : CELL / 2 - 4);
+                const right = centerX + (isHex ? HEX_SIZE * 0.15 : CELL / 4);
+                const barY = centerY + (isHex ? HEX_HEIGHT / 2 - 3 : CELL / 2 - 3);
+                const full = right - left;
+                g.moveTo(left, barY).lineTo(right, barY).stroke({ color: THEME_COLORS.cyberBlack, width: 3, alpha: 0.55 });
+                // Пустой вход при хороших множителях — полная красная полоса, а не почти полная зелёная длина.
+                const shown = eff.tone === 'bad' && eff.ratio >= EFFICIENCY_WARN ? 1 : eff.ratio;
+                const filled = Math.max(2, full * shown);
+                g.moveTo(left, barY).lineTo(left + filled, barY).stroke({ color, width: 2, alpha: 0.95 });
               }
             }
-            
+
             // Добавляем звездочку для эволюционированных зданий
             if (evolutionLevel > 0 && showDetailedText) {
               drawTileIcon(
@@ -2053,8 +2207,8 @@ export function FactoryGrid() {
         if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue;
 
         const p = cellCenter(gx, gy);
+        // Только грань, без заливки (Scens/17, §5.3): выделенные клетки должны оставаться видны.
         traceCell(g, p.px, p.py, -1, 6);
-        g.fill({ color: THEME_COLORS.cyberYellow, alpha: 0.12 });
         g.stroke({ color: THEME_COLORS.cyberYellow, width: 2, alpha: 0.95 });
       }
     }

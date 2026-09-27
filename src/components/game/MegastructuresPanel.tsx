@@ -87,7 +87,7 @@ export function MegastructuresPanel() {
             </div>
             <div className="w-full bg-gray-700 rounded-full h-1.5">
               <div 
-                className="bg-gradient-to-r from-yellow-500 to-yellow-600 h-1.5 rounded-full transition-all duration-300"
+                className="bg-yellow-500 h-1.5 rounded-full transition-all duration-300"
                 style={{ width: `${progressOf(inProgress, now) * 100}%` }}
               />
             </div>
@@ -166,7 +166,7 @@ export function MegastructuresPanel() {
             {check.canBuild ? (
               <button
                 onClick={() => startMegastructure(id)}
-                className="w-full mt-2 px-3 py-1.5 bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white font-bold rounded-lg transition-all text-[11px]"
+                className="w-full mt-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg transition-all text-[11px]"
               >
                 <GameIcon icon="🚀" /> Начать строительство
               </button>
@@ -200,6 +200,7 @@ export function MegastructuresPanel() {
      * настоящему стору. Теперь и показ, и проверка идут через endingCheckStateFrom.
      */
     const progress = checkEndingRequirements(id, endingCheckStateFrom(useGameStore.getState()));
+    const achieved = Boolean(useGameStore.getState().endgame.endings[id]?.unlocked);
 
     return (
       <div 
@@ -212,6 +213,12 @@ export function MegastructuresPanel() {
       >
         <h3 className="text-sm font-bold text-white mb-1">{ending.name}</h3>
         <p className="text-[10px] text-gray-300 mb-2"><IconText>{ending.description}</IconText></p>
+        {/* Сцена концовки — голос ИКАРа, только после того, как она достигнута (Scens/16, §6). */}
+        {achieved && ending.epilogue && (
+          <p className="text-[10px] italic text-cyan-200 mb-2 border-l-2 border-cyan-500/50 pl-2">
+            <IconText>{ending.epilogue}</IconText>
+          </p>
+        )}
         
         <div className="mb-2">
           <div className="flex justify-between text-[10px] text-gray-300 mb-0.5">
@@ -222,8 +229,8 @@ export function MegastructuresPanel() {
             <div 
               className={`h-1.5 rounded-full transition-all duration-300 ${
                 progress.met 
-                  ? 'bg-gradient-to-r from-yellow-500 to-orange-500' 
-                  : 'bg-gradient-to-r from-blue-500 to-purple-500'
+                  ? 'bg-yellow-500'
+                  : 'bg-blue-500'
               }`}
               style={{ width: `${progress.progress}%` }}
             />

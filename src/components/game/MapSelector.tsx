@@ -18,6 +18,10 @@ interface MapSelectorProps {
   currentMapId?: string;
   onSelectMap: (mapId: string) => void;
   onClose: () => void;
+  /** Заголовок окна; у экрана перезапуска протокола он свой (Scens/17, §4.7). */
+  title?: string;
+  /** Подпись кнопки подтверждения вместо «Начать игру / Перезапустить». */
+  confirmLabel?: string;
 }
 
 // Цвета сложности
@@ -60,6 +64,8 @@ export function MapSelector({
   currentMapId,
   onSelectMap,
   onClose,
+  title = 'Выбор карты',
+  confirmLabel,
 }: MapSelectorProps) {
   const [selectedMapId, setSelectedMapId] = useState<string | null>(currentMapId ?? null);
   const [filter, setFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
@@ -91,7 +97,7 @@ export function MapSelector({
     <Modal
       open
       onClose={onClose}
-      title="Выбор карты"
+      title={title}
       icon={<Map size={18} />}
       size="xl"
       footer={
@@ -111,7 +117,7 @@ export function MapSelector({
                 : 'bg-cyber-gray/30 text-cyber-text-dim cursor-not-allowed'
             }`}
           >
-            {selectedMapId === currentMapId ? 'Перезапустить' : 'Начать игру'}
+            {confirmLabel ?? (selectedMapId === currentMapId ? 'Перезапустить' : 'Начать игру')}
           </button>
         </div>
       }

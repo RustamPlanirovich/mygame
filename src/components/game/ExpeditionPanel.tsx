@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
+import { useUiStore } from '../../features/uiStore';
 import { formatNumber, D } from '../../core/math/format.ts';
 import type { ShipModuleId, ShipSlot } from '../../core/gameTypes';
 import { Rocket } from 'lucide-react';
@@ -11,13 +12,10 @@ import {
   computeShipSteelBonusChance,
 } from '../../core/constants/ship';
 import {
-  STAR_CHART_UPGRADE_DEFS,
   computeStarChartAnomalyChance,
   computeStarChartDurationMultiplier,
-  starChartUpgradeCost,
 } from '../../core/constants/starChart';
 import { GameIcon, IconText } from '../ui/icons';
-import { resourceLabel } from '../../core/i18n/label';
 
 export function ExpeditionPanel() {
   const expedition = useGameStore((s) => s.expedition);
@@ -28,7 +26,7 @@ export function ExpeditionPanel() {
   const selectShipModule = useGameStore((s) => s.selectShipModule);
   const unlockShipModule = useGameStore((s) => s.unlockShipModule);
   const starChart = useGameStore((s) => s.starChart);
-  const buyStarChartUpgrade = useGameStore((s) => s.buyStarChartUpgrade);
+  const openIcarus = useUiStore((s) => s.openIcarus);
 
   const { active, secondsLeft } = useMemo(() => {
     const active = expedition.active;
@@ -154,52 +152,14 @@ export function ExpeditionPanel() {
           </div>
         </div>
 
-        <div className="mt-4 border-t border-cyber-gray/40 pt-3">
-          <div className="text-xs text-cyber-text-dim mb-2">Навигационная карта</div>
-
-          <div className="grid gap-2">
-            {(['subspace', 'anomaly'] as const).map((id) => {
-              const def = STAR_CHART_UPGRADE_DEFS[id];
-              const level = starChart.levels[id] ?? 0;
-              const cost = starChartUpgradeCost(id, level);
-              const canBuy = Object.entries(cost).every(([res, amt]) => resources[res as keyof typeof resources].amount.gte(amt));
-              const atMax = level >= def.maxLevel;
-
-              const costText = Object.entries(cost)
-                .map(([res, amt]) => `${formatNumber(amt)}${res === 'energy' ? '⚡' : ` ${resourceLabel(res)}`}`)
-                .join(', ');
-
-              const hint = id === 'subspace'
-                ? `Сейчас: x${shipUi.subspaceMult.toFixed(2)} к времени`
-                : `Сейчас: ${shipUi.anomalyChancePct}% шанс`;
-
-              return (
-                <div key={id} className="cyber-panel">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="text-cyber-blue font-bold">{def.name}</div>
-                      <div className="text-xs text-cyber-text-dim"><IconText>{def.description}</IconText></div>
-                      <div className="text-xs text-cyber-text-dim mt-1">
-                        Уровень: <span className="text-cyber-text">{level}</span>
-                        <span className="text-cyber-gray-light"> / {def.maxLevel}</span>
-                        <span className="text-cyber-gray-light"> · {hint}</span>
-                      </div>
-                    </div>
-
-                    <button
-                      className="cyber-button text-xs py-2 px-3"
-                      disabled={active || atMax || !canBuy}
-                      onClick={() => buyStarChartUpgrade(id)}
-                    >
-                      <div className="text-center">{atMax ? 'МАКС' : 'УЛУЧШИТЬ'}</div>
-                      <div className="text-[10px] mt-1 text-cyber-text-dim"><IconText>{atMax ? '—' : costText || '—'}</IconText></div>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+        {/* Навигационная карта переехала в «Ядро ИКАРа» → «Разведка» (Scens/17, §4.5). */}
+        <button
+          type="button"
+          className="mt-3 w-full rounded border border-cyber-gray/40 px-2 py-1.5 text-left text-[10px] text-cyber-text-dim hover:text-cyber-text"
+          onClick={() => openIcarus('recon')}
+        >
+          <GameIcon icon="🧭" /> Навигационная карта: ИКАР → Разведка ▸
+        </button>
 
         <button
           className="cyber-button text-sm py-2 px-4 w-full mt-3"

@@ -32,9 +32,18 @@ export const CREDITS_PER_SECOND: Readonly<Record<string, number>> = {
   bitcoin_farm_mk1: 5.0,
 };
 
+/**
+ * Множители близости по id здания (соседство и районы, proximityRules.ts). У лабораторий и
+ * ферм нет `production`, поэтому множитель, который тик применяет к выпуску, до их очков и
+ * кредитов не доходил: «научный кампус +8 % за лабораторию» и охлаждение фермы не действовали.
+ * Без аргумента — ставка без соседства (так её считает офлайн-оценка).
+ */
+export type ProximityMultipliers = Readonly<Record<string, number>>;
+
 function sumPlaced(
   tiles: Readonly<Record<string, string | undefined>>,
   rates: Readonly<Record<string, number>>,
+  multipliers?: ProximityMultipliers,
 ): Decimal {
   // Counting per rate-bearing id is O(tiles) once, rather than O(tiles) per id as the tick used
   // to do with a separate Object.values(...).filter(...) pass for each building.
@@ -45,7 +54,7 @@ function sumPlaced(
 
   let total = D(0);
   for (const [id, count] of Object.entries(counts)) {
-    total = total.add(D(rates[id]).mul(count));
+    total = total.add(D(rates[id]).mul(count).mul(multipliers?.[id] ?? 1));
   }
   return total;
 }
@@ -53,14 +62,29 @@ function sumPlaced(
 /** Base research points/second from placed buildings, before efficiency and multipliers. */
 export const baseResearchPointsPerSecond = (
   tiles: Readonly<Record<string, string | undefined>>,
-): Decimal => sumPlaced(tiles, RP_PER_SECOND);
+  multipliers?: ProximityMultipliers,
+): Decimal => sumPlaced(tiles, RP_PER_SECOND, multipliers);
 
 /** Base influence/second from placed buildings, before efficiency. */
 export const baseInfluencePerSecond = (
   tiles: Readonly<Record<string, string | undefined>>,
-): Decimal => sumPlaced(tiles, INFLUENCE_PER_SECOND);
+  multipliers?: ProximityMultipliers,
+): Decimal => sumPlaced(tiles, INFLUENCE_PER_SECOND, multipliers);
 
 /** Base credits/second from placed buildings, before efficiency. */
 export const baseCreditsPerSecond = (
   tiles: Readonly<Record<string, string | undefined>>,
-): Decimal => sumPlaced(tiles, CREDITS_PER_SECOND);
+  multipliers?: ProximityMultipliers,
+): Decimal => sumPlaced(tiles, CREDITS_PER_SECOND, multipliers);
+
+/** Множители близости только тех зданий, что печатают валюту, — из каталога с посчитанным соседством. */
+export function currencyProximityMultipliers(
+  buildings: ReadonlyArray<{ id: string; proximityMultiplier?: number }>,
+): ProximityMultipliers {
+  const out: Record<string, number> = {};
+  for (const b of buildings) {
+    if (RP_PER_SECOND[b.id] === undefined && CREDITS_PER_SECOND[b.id] === undefined && INFLUENCE_PER_SECOND[b.id] === undefined) continue;
+    if (b.proximityMultiplier !== undefined && b.proximityMultiplier !== 1) out[b.id] = b.proximityMultiplier;
+  }
+  return out;
+}

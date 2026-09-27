@@ -29,16 +29,6 @@ export function checkBuildingPlacement(
   skipPowerCheck: boolean = false
 ): PlacementCheck {
   const warnings: ProximityWarning[] = [];
-  
-  // Если у здания нет правил близости, размещение всегда OK
-  if (!building.proximityRules || building.proximityRules.length === 0) {
-    return {
-      canPlace: true,
-      warnings: [],
-      quality: 'neutral',
-      multiplier: 1,
-    };
-  }
 
   // Получаем здания с координатами
   const buildingsWithCoords = getBuildingsWithCoordinates(buildings, tiles);
@@ -54,15 +44,32 @@ export function checkBuildingPlacement(
       const distance = nearest && nearest.coord 
         ? Math.abs(nearest.coord.x - x) + Math.abs(nearest.coord.y - y)
         : -1;
-      
+
+      /*
+       * Предупреждение, а не запрет. Эта проверка стояла ПОСЛЕ «нет правил близости — всё
+       * хорошо», а правил не находило ни одно здание (proximityRules.ts), поэтому она не
+       * срабатывала никогда. С ожившими правилами «критическое» запретило бы ставить майнер
+       * до генератора — обычный порядок стройки. Здание вне сети стоит молча (Scens/18, §7),
+       * и сказать об этом при постановке — польза, а решать — игроку.
+       */
       warnings.push({
-        level: 'critical',
+        level: 'warning',
         icon: '⚡',
         message: nearest 
-          ? `Здание вне зоны энергопокрытия! Ближайший источник энергии на расстоянии ${distance} клеток.`
-          : 'Здание вне зоны энергопокрытия! Постройте электростанцию или подстанцию.',
+          ? `Здание вне зоны энергопокрытия: работать не будет, пока рядом нет источника. Ближайший — в ${distance} клетках.`
+          : 'Здание вне зоны энергопокрытия: работать не будет. Поставьте рядом генератор или подстанцию.',
       });
     }
+  }
+
+  // Правил соседства нет — оценивать больше нечего.
+  if (!building.proximityRules || building.proximityRules.length === 0) {
+    return {
+      canPlace: true,
+      warnings,
+      quality: warnings.length > 0 ? 'warning' : 'neutral',
+      multiplier: 1,
+    };
   }
   
   // Оцениваем качество размещения
@@ -92,7 +99,8 @@ export function checkBuildingPlacement(
         const types = Array.isArray(rule.targetBuildingType) 
           ? rule.targetBuildingType 
           : [rule.targetBuildingType];
-        matches = neighbors.filter(n => types.includes(n.name)).length;
+        // По id, как движок близости: имена локализованы (proximityRules.ts).
+        matches = neighbors.filter(n => types.includes(n.id)).length;
       }
 
       if (matches === 0) {
@@ -119,7 +127,8 @@ export function checkBuildingPlacement(
         const types = Array.isArray(rule.targetBuildingType)
           ? rule.targetBuildingType
           : [rule.targetBuildingType];
-        matches = neighbors.filter(n => types.includes(n.name)).length;
+        // По id, как движок близости: имена локализованы (proximityRules.ts).
+        matches = neighbors.filter(n => types.includes(n.id)).length;
       }
 
       if (matches > 0) {

@@ -1,5 +1,5 @@
 /**
- * ГЛАВЫ (Scens/15-Новый-сценарий.md, §5).
+ * ГЛАВЫ (Scens/15-Новый-сценарий.md §5, Scens/16-Сценарий-2.0.md §2).
  *
  * ЗАЧЕМ
  * Первый забег раздавлен: 81 здание за 49 технологий в девяти эрах, и рядом с ними
@@ -18,12 +18,27 @@
  * внутри уже открытой системы покупаются за QP — это выбор игрока; сама система
  * открывается автоматически, потому что это глава, её нельзя пропустить.
  *
+ * ОДНА ГЛАВА — ОДИН ИСТОЧНИК ПРАВДЫ (Scens/16, §1)
+ * До этого файла главы закрывали только разделы боковой панели, а всё остальное
+ * жило своей жизнью: дерево технологий показывало «Мегаструктуры» в первом забеге,
+ * кнопка «Карты» в шапке предлагала улететь на другую планету за час до того, как
+ * сюжет сообщал, что границы карты — не границы, Политический центр копил влияние
+ * для системы, которой ещё нет, а демон Smart-Broker продавал на бирже, которой
+ * «не существует». Каждая такая дыра — вопрос игрока «а почему это есть, а того нет?».
+ * Поэтому глава теперь описывает ВСЁ, что открывает: разделы, потолок эр технологий,
+ * отдельные здания и демонов, кнопки шапки. Панели читают отсюда, а не держат свои списки.
+ *
  * ЧЕГО ЗДЕСЬ НЕТ
  * Раздел, закрытый главой, не показывается ВООБЩЕ. Серая кнопка задаёт вопрос
  * «почему нельзя?», отсутствие раздела — нет.
  */
 
+import type { DemonId, GameState } from '../gameTypes';
 import type { PanelSectionId } from '../../features/uiStore';
+import { TECHNOLOGIES } from './technologies';
+
+/** Возможности вне боковой панели, которые тоже открываются главой. */
+export type ChapterFeature = 'maps';
 
 export interface Chapter {
   /** Номер главы; 1 — первый забег. */
@@ -33,12 +48,30 @@ export interface Chapter {
   title: string;
   /** Разделы интерфейса, которые глава открывает. */
   sections: PanelSectionId[];
+  /**
+   * Старшая эра технологий, видимая в этой главе. Не накопительно: у каждой главы
+   * своя цифра, и она не убывает (это проверяет тест).
+   *
+   * Эры 1–3 — добыча, переработка, электроника: дерево первой главы ≈ 60 000 🔬, это 8–10
+   * часов с четырьмя лабораториями. Четвёртая (военная) эра — со второй главы: с ней дерево
+   * первого забега стоило бы 320 000 🔬 и 45 часов (Scens/18, §7), а стартовые турель и щит
+   * живут вне дерева и оборону первой главы обеспечивают. Космическая (5) и галактическая
+   * (6) эры бессмысленны без галактик и флота, а «Доминация» (7) и дальше — без
+   * мегаструктур: их чертежи приходят вместе с главой.
+   */
+  maxEra: number;
+  /** Здания вне дерева технологий, которые появляются в каталоге с этой главы. */
+  buildings?: string[];
+  /** Демоны, которые появляются в панели с этой главы. */
+  demons?: DemonId[];
+  /** Кнопки и режимы вне боковой панели. */
+  features?: ChapterFeature[];
   /** Что ИКАР говорит в момент открытия. */
   line: string;
 }
 
 /**
- * Шесть глав.
+ * Семь глав.
  *
  * Порог вознесения опущен с 10 престижей до 6 ровно под этот список: седьмого сюжетного
  * повода нет, а требование «сделай ещё четыре раза» гоняло бы игрока по пустым забегам —
@@ -51,49 +84,76 @@ export const CHAPTERS: readonly Chapter[] = [
     title: 'Аварийные протоколы',
     // Добыча, энергия, переработка и оборона. Всё, без чего станция не стоит.
     sections: [],
+    maxEra: 3,
     line: 'Для выживания необходимо развитие станции.',
   },
   {
     number: 2,
     prestigeRequired: 1,
-    title: 'Торговый реестр',
-    sections: ['market', 'finance', 'logistics'],
-    line: 'Восстановлен торговый реестр. Мы не одни.',
+    title: 'Мы не одни',
+    /*
+     * Биржа, контракты, финансы, гильдия и чат приходят одной главой: все они —
+     * «другие люди». Чат в первом забеге противоречил бы самой реплике «мы не одни».
+     * Демоны-торговцы — тоже здесь: Smart-Broker продаёт на бирже, Снабженец на ней
+     * покупает, и в первом забеге оба были дырой в стене, за которой биржи «нет».
+     */
+    sections: ['market', 'finance', 'chat'],
+    // Военная эра: оружие, радары, атом, турели Mk.II — второй забег, когда база уже стоит.
+    maxEra: 4,
+    demons: ['smart_broker', 'supplier'],
+    line: 'Восстановлен торговый реестр. Частоты заняты чужими голосами. Мы не одни.',
   },
   {
     number: 3,
     prestigeRequired: 2,
     title: 'Не только завод',
     sections: ['culture'],
-    line: 'Станция может быть не только заводом.',
+    maxEra: 4,
+    line: 'Обнаружен блок, не отвечающий ни за добычу, ни за оборону. Станция может быть не только заводом.',
   },
   {
     number: 4,
     prestigeRequired: 3,
     title: 'Блок управления',
     sections: ['politics'],
-    line: 'Восстановлен блок управления. Решения теперь ваши.',
+    maxEra: 4,
+    // Политический центр производит влияние, а влияние тратится на политики: до этой
+    // главы он копил валюту для системы, которой не существовало.
+    buildings: ['political_center_mk1'],
+    line: 'Восстановлен блок управления. Я больше не могу решать за вас. Решения теперь ваши.',
   },
   {
     number: 5,
     prestigeRequired: 4,
     title: 'Границы карты',
-    sections: ['galaxies', 'platforms'],
-    line: 'Границы карты — не границы.',
+    /*
+     * Галактики, платформы, караваны между ними, артефакты — и другие планеты. Логистика
+     * стояла во второй главе, хотя возит грузы между галактиками, которых там ещё нет;
+     * артефакты не были заперты вовсе и показывали пустой раздел с первой минуты.
+     */
+    sections: ['galaxies', 'platforms', 'logistics', 'artifacts'],
+    maxEra: 6,
+    features: ['maps'],
+    line: 'Дальномер восстановлен. Границы карты — не границы. Там, за ними, есть другие.',
   },
   {
     number: 6,
     prestigeRequired: 5,
     title: 'Чертежи',
     sections: ['fleet'],
-    line: 'Найдены чертежи. Мы можем уйти отсюда сами.',
+    maxEra: 6,
+    line: 'Найдены чертежи корабля. Версия старше моей. Мы можем уйти отсюда сами.',
   },
   {
     number: 7,
     prestigeRequired: 6,
     title: 'Зачем мы летели',
     sections: ['megastructures'],
-    line: 'Я вспомнил, зачем мы летели.',
+    maxEra: 9,
+    // Тёмная материя нужна варп-ядрам и антиматерии — восьмой эре. Конденсатор без
+    // технологии стоял в каталоге с первой минуты и производил ресурс, которому не было применения.
+    buildings: ['dark_matter_condenser_mk1'],
+    line: 'Ядро архива читается. Я вспомнил, зачем мы летели.',
   },
 ];
 
@@ -110,11 +170,121 @@ export const SECTION_CHAPTER: Partial<Record<PanelSectionId, number>> = Object.f
   )
 );
 
+/** Здание → номер престижа, с которого оно видно в каталоге. Только для зданий вне дерева. */
+export const BUILDING_CHAPTER: Readonly<Record<string, number>> = Object.fromEntries(
+  CHAPTERS.flatMap((chapter) =>
+    (chapter.buildings ?? []).map((id) => [id, chapter.prestigeRequired])
+  )
+);
+
+/** Демон → номер престижа, с которого он появляется в панели. */
+export const DEMON_CHAPTER: Partial<Record<DemonId, number>> = Object.fromEntries(
+  CHAPTERS.flatMap((chapter) =>
+    (chapter.demons ?? []).map((id) => [id, chapter.prestigeRequired])
+  )
+);
+
+/** Возможность вне панели → номер престижа. */
+export const FEATURE_CHAPTER: Partial<Record<ChapterFeature, number>> = Object.fromEntries(
+  CHAPTERS.flatMap((chapter) =>
+    (chapter.features ?? []).map((id) => [id, chapter.prestigeRequired])
+  )
+);
+
 /** Доступен ли раздел при таком числе престижей. Незнакомый раздел — доступен всегда. */
 export function isSectionUnlocked(section: PanelSectionId, prestigeCount: number): boolean {
   const required = SECTION_CHAPTER[section];
   return required === undefined || prestigeCount >= required;
 }
+
+/** Доступна ли возможность шапки (например, выбор карты) при таком числе престижей. */
+export function isFeatureUnlocked(feature: ChapterFeature, prestigeCount: number): boolean {
+  const required = FEATURE_CHAPTER[feature];
+  return required === undefined || prestigeCount >= required;
+}
+
+/** Показывать ли демона при таком числе престижей. */
+export function isDemonUnlocked(demon: DemonId, prestigeCount: number): boolean {
+  const required = DEMON_CHAPTER[demon];
+  return required === undefined || prestigeCount >= required;
+}
+
+/** Старшая видимая эра технологий при таком числе престижей. */
+export function maxEraForPrestige(prestigeCount: number): number {
+  return currentChapter(prestigeCount).maxEra;
+}
+
+/**
+ * Видно ли здание в каталоге при таком числе престижей.
+ *
+ * Два замка, оба — «этого ещё нет», а не «это пока серое»:
+ *   - здание вне дерева, приписанное главе (BUILDING_CHAPTER);
+ *   - здание из технологии эры старше потолка главы. Без этого правила каталог показывал
+ *     бы «Завод Космических Станций — требуется Космические станции», а такой технологии
+ *     в дереве игрока нет, и подсказка вела в пустоту.
+ */
+export function isBuildingChapterVisible(buildingId: string, prestigeCount: number): boolean {
+  const byChapter = BUILDING_CHAPTER[buildingId];
+  if (byChapter !== undefined && prestigeCount < byChapter) return false;
+
+  const cap = maxEraForPrestige(prestigeCount);
+  for (const tech of Object.values(TECHNOLOGIES)) {
+    if (tech.unlocks.buildings?.includes(buildingId) && tech.era > cap) return false;
+  }
+  return true;
+}
+
+/**
+ * Улики прогресса, по которым глава считается для тех, кто дошёл до системы ДО того, как
+ * появились главы (Scens/18, §5).
+ *
+ * Главы гейтят по числу престижей. Но на живом сервере есть игроки на нулевом престиже с
+ * открытыми галактиками, платформами и флотом: после обновления они лишились бы разделов,
+ * которыми уже пользуются, — и панелей, чтобы вернуться. Поэтому глава = МАКСИМУМ из
+ * престижей и улик. Улика — то, чего новый игрок в запертой главе получить не может: закрыть
+ * контракт без панели контрактов нельзя, поставить корабль без панели флота нельзя. Значит,
+ * новым игрокам правило ничего не открывает раньше времени, а старым ничего не отбирает.
+ */
+export type ChapterEvidence = Pick<GameState, 'prestige'> &
+  Partial<Pick<GameState, 'stats' | 'culture' | 'politics' | 'galaxies' | 'fleet' | 'megastructures' | 'research'>>;
+
+/** Престиж главы, требуемый уликами: 0, если улик нет. */
+export function chapterEvidencePrestige(state: ChapterEvidence): number {
+  let evidence = 0;
+  const seen = (required: number) => {
+    if (required > evidence) evidence = required;
+  };
+
+  if ((state.stats?.contractsCompleted ?? 0) > 0) seen(SECTION_CHAPTER.market ?? 0);
+  if ((state.culture?.currentLevel ?? 1) >= 2) seen(SECTION_CHAPTER.culture ?? 0);
+  if ((state.politics?.activePolicies?.length ?? 0) > 0) seen(SECTION_CHAPTER.politics ?? 0);
+  if ((state.galaxies?.unlockedGalaxies?.length ?? 0) >= 2 || (state.galaxies?.platforms?.length ?? 0) > 0) {
+    seen(SECTION_CHAPTER.galaxies ?? 0);
+  }
+  if ((state.fleet?.ships?.length ?? 0) > 0) seen(SECTION_CHAPTER.fleet ?? 0);
+  if (Object.values(state.megastructures?.built ?? {}).some((m) => m?.active)) {
+    seen(SECTION_CHAPTER.megastructures ?? 0);
+  }
+
+  // Исследованная технология из эры выше потолка — улика той главы, где эта эра открывается.
+  const researched = state.research?.technologies;
+  if (researched) {
+    for (const tech of Object.values(TECHNOLOGIES)) {
+      if (!researched[tech.id]) continue;
+      const chapter = CHAPTERS.find((c) => c.maxEra >= tech.era);
+      if (chapter) seen(chapter.prestigeRequired);
+    }
+  }
+  return evidence;
+}
+
+/** Число престижей, по которому считаются главы: настоящие престижи или улики — что больше. */
+export function chapterPrestigeOf(state: ChapterEvidence): number {
+  return Math.max(state.prestige.prestigeCount, chapterEvidencePrestige(state));
+}
+
+/** Селектор для панелей: `useGameStore(selectChapterPrestige)`. Возвращает число — снимок стабилен. */
+export const selectChapterPrestige = (state: GameState): number => chapterPrestigeOf(state);
 
 /** Текущая глава по числу престижей. Дальше последней — последняя. */
 export function currentChapter(prestigeCount: number): Chapter {

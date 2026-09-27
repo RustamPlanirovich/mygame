@@ -8,11 +8,22 @@ import {
   canResearchTechnology,
 } from '../../core/constants/technologies';
 import { GameIcon, IconText } from '../ui/icons';
+import { maxEraForPrestige, selectChapterPrestige } from '../../core/constants/chapters';
+import { blueprintForTechnology, isBlueprintOwned } from '../../core/constants/blueprints';
+
+/** Все эры дерева. Восьмая и девятая раньше не рисовались вовсе — список обрывался на семи. */
+const ALL_ERAS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 export function TechTreePanel() {
   const research = useGameStore((s) => s.research);
   const currency = useGameStore((s) => s.currency);
   const researchTechnology = useGameStore((s) => s.researchTechnology);
+  const prestigeCount = useGameStore(selectChapterPrestige);
+  /*
+   * Эры старше потолка главы не показываются вообще (Scens/16, §1.2): «Мегаструктуры»
+   * в первом забеге, где раздела мегаструктур нет, — это вопрос без ответа.
+   */
+  const maxEra = maxEraForPrestige(prestigeCount);
 
   return (
     <div className="border border-cyber-blue/30 rounded-md overflow-hidden">
@@ -27,7 +38,7 @@ export function TechTreePanel() {
       </div>
       
       <div className="p-3 max-h-[500px] overflow-y-auto space-y-3">
-        {[1, 2, 3, 4, 5, 6, 7].map((era) => {
+        {ALL_ERAS.filter((era) => era <= maxEra).map((era) => {
           const eraTechs = getTechnologiesByEra(era);
           const anyUnlocked = eraTechs.some(tech => research.technologies[tech.id]);
           const anyAvailable = eraTechs.some(tech => 
@@ -59,7 +70,10 @@ export function TechTreePanel() {
               <div className="grid grid-cols-1 gap-1">
                 {eraTechs.map((tech) => {
                   const unlocked = research.technologies[tech.id];
-                  const canResearch = !unlocked && canResearchTechnology(
+                  // Технология за квантовым чертежом: показывается, но не исследуется без него.
+                  const blueprint = blueprintForTechnology(tech.id);
+                  const blueprintLocked = Boolean(blueprint) && !isBlueprintOwned(blueprint!, useGameStore.getState());
+                  const canResearch = !unlocked && !blueprintLocked && canResearchTechnology(
                     tech.id, 
                     research.technologies, 
                     currency.researchPoints.toNumber()
@@ -98,6 +112,12 @@ export function TechTreePanel() {
                           {!unlocked && missingPrereqs.length > 0 && (
                             <div className="text-cyber-red text-[10px] mt-1">
                               <GameIcon icon="🔒" /> Требуется: {missingPrereqs.map(id => TECHNOLOGIES[id].name).join(', ')}
+                            </div>
+                          )}
+
+                          {!unlocked && blueprintLocked && blueprint && (
+                            <div className="text-cyber-yellow text-[10px] mt-1">
+                              <GameIcon icon="🔒" /> Чертёж «{blueprint.name}» за {blueprint.cost} QP — панель «Престиж»
                             </div>
                           )}
                           

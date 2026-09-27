@@ -45,6 +45,13 @@ function VolumeSlider({
   );
 }
 
+/** Три позиции плотности речи ИКАРа — те же, что IcarusVerbosity. */
+const ICARUS_VERBOSITY_OPTIONS: { id: 'all' | 'new' | 'critical'; label: string; title: string }[] = [
+  { id: 'all', label: 'Всё', title: 'Все реплики, включая атмосферные' },
+  { id: 'new', label: 'Новое', title: 'Объяснения механик и важное' },
+  { id: 'critical', label: 'Важное', title: 'Только то, без чего непонятно, что происходит' },
+];
+
 export const SettingsPanel: React.FC = () => {
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
   const [activeTab, setActiveTab] = useState<'graphics' | 'gameplay' | 'ui' | 'audio' | 'hotkeys' | 'saves'>('gameplay');
@@ -53,6 +60,10 @@ export const SettingsPanel: React.FC = () => {
   const saveGame = useGameStore(state => state.saveGame);
   const scenarioDismissed = useGameStore(state => state.scenario.dismissed);
   const restoreScenario = useGameStore(state => state.restoreScenario);
+  // Плотность речи ИКАРа живёт в сейве (она часть его «личности» и переживает престиж), а
+  // переключатель переехал сюда с плашки на карте (Scens/17, §3.4): его трогают раз за игру.
+  const icarusVerbosity = useGameStore(state => state.icarus.verbosity);
+  const setIcarusVerbosity = useGameStore(state => state.setIcarusVerbosity);
   const loadGame = useGameStore(state => state.loadGame);
   
   const { confirm: showConfirm, DialogComponent: ConfirmDialogComponent } = useConfirmDialog();
@@ -258,6 +269,30 @@ export const SettingsPanel: React.FC = () => {
         {/* Gameplay Settings */}
         {activeTab === 'gameplay' && (
           <div className="space-y-4">
+            <div className="bg-cyber-dark p-4 rounded-lg border border-cyber-gray">
+              <h3 className="text-sm font-bold text-cyber-blue mb-1">Голос ИКАРа</h3>
+              <p className="mb-3 text-xs text-cyber-text-dim">
+                Как часто ИКАР говорит. Выключить совсем нельзя: без него теряется сюжет.
+              </p>
+              <div className="flex gap-1.5">
+                {ICARUS_VERBOSITY_OPTIONS.map((option) => (
+                  <button
+                    key={option.id}
+                    type="button"
+                    title={option.title}
+                    className={`flex-1 rounded border px-2 py-1.5 text-xs transition-colors ${
+                      icarusVerbosity === option.id
+                        ? 'border-cyber-blue bg-cyber-blue/20 text-cyber-blue'
+                        : 'border-cyber-gray text-cyber-text-dim hover:text-cyber-text'
+                    }`}
+                    onClick={() => setIcarusVerbosity(option.id)}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
             <div className="bg-cyber-dark p-4 rounded-lg border border-cyber-gray">
               <h3 className="text-sm font-bold text-cyber-blue mb-3">Игровой процесс</h3>
               

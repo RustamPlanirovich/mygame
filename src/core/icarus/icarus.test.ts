@@ -15,7 +15,7 @@ import {
   obsoleteLines,
   selectIcarusLine,
 } from './icarus';
-import { ICARUS_LINES, PROLOGUE_LINES, prologueAnswer } from './lines';
+import { ICARUS_LINES, PROLOGUE_ANSWERS, PROLOGUE_LINES, prologueAnswer } from './lines';
 
 /**
  * Минимальный срез состояния: движок читает только эти поля, а собирать полный
@@ -93,7 +93,8 @@ describe('пролог', () => {
   it('ответ на «Покажись!» меняется с престижем и не выходит за список', () => {
     expect(prologueAnswer(0)).toContain('Запрос не реализуем');
     expect(prologueAnswer(1)).toBe('Мы уже знакомы.');
-    expect(prologueAnswer(999)).toBe('Опять.');
+    // Дальше списка — последний ответ, какой бы он ни был: проверяем правило, а не текст.
+    expect(prologueAnswer(999)).toBe(PROLOGUE_ANSWERS[PROLOGUE_ANSWERS.length - 1]);
     expect(prologueAnswer(-5)).toContain('Запрос не реализуем');
   });
 
@@ -215,6 +216,25 @@ describe('реплики по триггеру', () => {
       lastSpokeAt: 0,
     });
     expect(picked?.line.id).not.toBe('research_points');
+  });
+});
+
+describe('Архивариус (Scens/18, §9)', () => {
+  const archivist = ICARUS_LINES.find((line) => line.id === 'archivist_hint')!;
+  const sixBuildings = { grid: { tiles: Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [`${i},0`, 'solar_panel_mk1'])) } };
+
+  it('говорит, когда накопитель полон и излишек пропадает', () => {
+    expect(archivist.when(stateWith(sixBuildings))).toBe(true);
+  });
+
+  it('молчит, пока в накопителе есть место', () => {
+    const half = { resources: { energy: { amount: D(200), max: D(500), production: D(0) } } };
+    expect(archivist.when(stateWith({ ...sixBuildings, ...half }))).toBe(false);
+  });
+
+  it('гаснет, если Архивариус уже включён', () => {
+    expect(archivist.obsolete!(stateWith({ demons: { active: { archivist: true } } }))).toBe(true);
+    expect(archivist.obsolete!(stateWith({ demons: { active: {} } }))).toBe(false);
   });
 });
 

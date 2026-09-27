@@ -6,7 +6,7 @@ import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
 import { ArchivePanel } from './ArchivePanel';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
-import { isSectionUnlocked } from '../../core/constants/chapters';
+import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { GameIcon } from '../ui/icons';
 import { ChevronLeft, X } from 'lucide-react';
 
@@ -28,7 +28,7 @@ import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore'
 const CombatPanel = lazy(() => import('./CombatPanel').then((m) => ({ default: m.CombatPanel })));
 const MarketPanel = lazy(() => import('./MarketPanel').then((m) => ({ default: m.MarketPanel })));
 const ResearchPanel = lazy(() => import('./ResearchPanel').then((m) => ({ default: m.ResearchPanel })));
-const DemonsPanel = lazy(() => import('./DemonsPanel').then((m) => ({ default: m.DemonsPanel })));
+const IcarusCorePanel = lazy(() => import('./icarus/IcarusCorePanel').then((m) => ({ default: m.IcarusCorePanel })));
 const PrestigePanel = lazy(() => import('./PrestigePanel').then((m) => ({ default: m.PrestigePanel })));
 const ArtifactsPanel = lazy(() => import('./ArtifactsPanel').then((m) => ({ default: m.ArtifactsPanel })));
 const DailyRewardsPanel = lazy(() => import('./DailyRewardsPanel').then((m) => ({ default: m.DailyRewardsPanel })));
@@ -75,17 +75,49 @@ interface SectionGroup {
   items: Section[];
 }
 
+/*
+ * Порядок групп и пунктов — по частоте (Scens/17, §3.7): сначала то, что нажимают десятки раз
+ * за сессию, «Прочее» — внизу. Экономика ниже развития и космоса: в первой главе её нет вовсе,
+ * а со второй она нужна реже, чем строительство и исследования.
+ */
 const GROUPS: SectionGroup[] = [
   {
     title: 'Фабрика',
     items: [
       { id: 'build', label: 'Строительство', icon: 'crane', Component: BuildPanel },
       { id: 'inspector', label: 'Инспектор', icon: 'eye', Component: TileInspector },
-      { id: 'power', label: 'Энергия и экология', icon: 'bolt' },
       { id: 'chains', label: 'Цепочки', icon: 'network', Component: ProductionChainVisualizer },
+      { id: 'power', label: 'Энергия и экология', icon: 'bolt' },
       // Планы (пункт 37) стоят рядом с цепочками: там игрок понимает, ЧТО нужно, здесь — записывает.
       { id: 'plans', label: 'Планы', icon: 'clipboard', Component: PlansPanel },
       { id: 'analytics', label: 'Аналитика', icon: 'chartBars', Component: AnalyticsPanel },
+    ],
+  },
+  {
+    title: 'Развитие',
+    items: [
+      { id: 'research', label: 'Исследования', icon: 'research', Component: ResearchPanel },
+      /*
+       * Ядро ИКАРа (Scens/17, §4.5): подпрограммы, Эгида, Нано-рой, апгрейды ядра, матрица,
+       * навигационная карта. id раздела — 'demons' по историческим причинам: на него
+       * завязаны горячие клавиши и ссылки.
+       */
+      { id: 'demons', label: 'Ядро ИКАРа', icon: 'memory', Component: IcarusCorePanel },
+      { id: 'prestige', label: 'Престиж', icon: 'starburst', Component: PrestigePanel },
+      { id: 'culture', label: 'Культура', icon: 'statue', Component: CulturePanel },
+      { id: 'politics', label: 'Политика', icon: 'crown', Component: PoliticsPanel },
+      { id: 'megastructures', label: 'Мегаструктуры', icon: 'megastructure', Component: MegastructuresPanel },
+      { id: 'artifacts', label: 'Артефакты', icon: 'gem', Component: ArtifactsPanel },
+    ],
+  },
+  {
+    title: 'Космос и бой',
+    items: [
+      { id: 'combat', label: 'Бой', icon: 'swords', Component: CombatPanel },
+      { id: 'expedition', label: 'Экспедиция', icon: 'telescope', Component: ExpeditionPanel },
+      { id: 'galaxies', label: 'Галактики', icon: 'galaxy', Component: GalaxyMap },
+      { id: 'platforms', label: 'Платформы', icon: 'platform', Component: PlatformsPanel },
+      { id: 'fleet', label: 'Флот', icon: 'rocket', Component: FleetPanel },
     ],
   },
   {
@@ -99,39 +131,17 @@ const GROUPS: SectionGroup[] = [
     ],
   },
   {
-    title: 'Развитие',
+    title: 'Прочее',
     items: [
-      { id: 'research', label: 'Исследования', icon: 'research', Component: ResearchPanel },
-      { id: 'culture', label: 'Культура', icon: 'statue', Component: CulturePanel },
-      { id: 'politics', label: 'Политика', icon: 'crown', Component: PoliticsPanel },
-      { id: 'megastructures', label: 'Мегаструктуры', icon: 'megastructure', Component: MegastructuresPanel },
-      { id: 'prestige', label: 'Престиж', icon: 'starburst', Component: PrestigePanel },
-      { id: 'artifacts', label: 'Артефакты', icon: 'gem', Component: ArtifactsPanel },
-    ],
-  },
-  {
-    title: 'Космос и бой',
-    items: [
-      { id: 'galaxies', label: 'Галактики', icon: 'galaxy', Component: GalaxyMap },
-      { id: 'platforms', label: 'Платформы', icon: 'platform', Component: PlatformsPanel },
-      { id: 'fleet', label: 'Флот', icon: 'rocket', Component: FleetPanel },
-      { id: 'expedition', label: 'Экспедиция', icon: 'telescope', Component: ExpeditionPanel },
-      { id: 'combat', label: 'Бой', icon: 'swords', Component: CombatPanel },
-      { id: 'demons', label: 'Демоны', icon: 'demon', Component: DemonsPanel },
-    ],
-  },
-  {
-    title: 'Задания и прочее',
-    items: [
-      { id: 'chat', label: 'Чат', icon: 'chat' },
-      { id: 'quests', label: 'Квесты', icon: 'quest' },
+      { id: 'quests', label: 'Поручения', icon: 'quest' },
       { id: 'achievements', label: 'Достижения', icon: 'trophy', Component: AchievementsPanel },
       { id: 'events', label: 'События', icon: 'siren', Component: RandomEventsPanel },
       { id: 'rewards', label: 'Награды', icon: 'gift', Component: DailyRewardsPanel },
-      { id: 'settings', label: 'Настройки', icon: 'gear', Component: SettingsPanel },
+      { id: 'chat', label: 'Чат', icon: 'chat' },
       // Архив — рядом со справкой: это чтение, а не механика.
       { id: 'archive', label: 'Архив', icon: 'book', Component: ArchivePanel },
       { id: 'help', label: 'Справка', icon: 'question', Component: HelpPanel },
+      { id: 'settings', label: 'Настройки', icon: 'gear', Component: SettingsPanel },
     ],
   },
 ];
@@ -195,9 +205,10 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
 
   // Число престижей решает, какие разделы вообще существуют (главы, Scens/15 §5).
-  const prestigeCount = useGameStore((s) => s.prestige.prestigeCount);
+  const prestigeCount = useGameStore(selectChapterPrestige);
   const traderMet = useGameStore((s) => s.npcTrader.met);
   const archiveCount = useGameStore((s) => s.icarus.archive.length);
+  const icarusLines = useGameStore((s) => s.icarus.log.length);
   const quests = useGameStore((s) => s.quests.activeQuests);
   const claimQuestReward = useGameStore((s) => s.claimQuestReward);
   const creditsBalance = useGameStore((s) => s.currency.credits);
@@ -291,11 +302,11 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
             // Торговца нет, пока не сыграна сцена знакомства: его открывает не глава,
             // а событие, поэтому условие отдельное.
             (item.id !== 'trader' || traderMet) &&
-            // Журнал архива — пока в нём нечего читать, раздела нет.
-            (item.id !== 'archive' || archiveCount > 0),
+            // Архив — пока в нём нечего читать (ни фрагмента, ни реплики), раздела нет.
+            (item.id !== 'archive' || archiveCount > 0 || icarusLines > 0),
         ),
       })).filter((group) => group.items.length > 0),
-    [prestigeCount, traderMet, archiveCount],
+    [prestigeCount, traderMet, archiveCount, icarusLines],
   );
 
   const handleClose = () => {
@@ -306,16 +317,24 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   if (section === null) return null;
 
-  const active = SECTIONS.find((s) => s.id === section);
+  /*
+   * Раздел из будущей главы не открывается и обходными путями: тост «кто-то покупает ваш
+   * материал» (marketNavigation) и горячая клавиша «M» зовут `open('market')` напрямую, и
+   * без этого сторожа биржа рисовалась бы в первом забеге, где её «не существует».
+   * Вместо запертого раздела — меню всех разделов: игрок видит, что у него есть.
+   */
+  const guardedSection: PanelSectionId = isSectionUnlocked(section, prestigeCount) ? section : 'menu';
+
+  const active = SECTIONS.find((s) => s.id === guardedSection);
   const title =
-    section === 'menu'
+    guardedSection === 'menu'
       ? 'Управление'
-      : section === 'inspector' && grid.selected
+      : guardedSection === 'inspector' && grid.selected
         ? `Инспектор — (${grid.selected.x}, ${grid.selected.y})`
         : (active?.label ?? 'Управление');
 
   const renderSection = () => {
-    if (section === 'menu') {
+    if (guardedSection === 'menu') {
       return (
         <div className="p-2">
           {visibleGroups.map((group) => (
@@ -351,14 +370,14 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
       );
     }
 
-    if (section === 'power') return <PowerSection />;
-    if (section === 'finance') {
+    if (guardedSection === 'power') return <PowerSection />;
+    if (guardedSection === 'finance') {
       return <FinancePanel creditsBalance={creditsBalance} onTransfer={handleFinanceTransfer} />;
     }
-    if (section === 'quests') {
+    if (guardedSection === 'quests') {
       return <QuestsPanel quests={quests} onClaimReward={claimQuestReward} />;
     }
-    if (section === 'chat') {
+    if (guardedSection === 'chat') {
       // streamOnline приходит из App: чат должен честно сказать, что связи нет,
       // иначе молчащий канал не отличить от отсутствия сообщений.
       return <ChatPanel streamOnline={streamOnline} />;
@@ -391,7 +410,11 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
             <ChevronLeft size={17} />
           </button>
         )}
-        <span className="flex-1 truncate px-1 text-center text-sm font-bold">{title}</span>
+        {/* Единый заголовок (Scens/17, §5.4): иконка раздела + название + «назад/закрыть». */}
+        <span className="flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-sm font-bold">
+          <GameIcon icon={guardedSection === 'menu' ? 'grid_view' : (active?.icon ?? 'grid_view')} size={15} mono />
+          <span className="truncate">{title}</span>
+        </span>
         <button
           type="button"
           onClick={handleClose}

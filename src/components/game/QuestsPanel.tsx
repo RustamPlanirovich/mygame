@@ -6,6 +6,8 @@ import { useGameStore } from '../../features/gameStore';
 import { RESOURCE_LABEL } from '../../core/constants/labels';
 import type { ResourceType, TechnologyId } from '../../core/gameTypes';
 import { GameIcon, IconText } from '../ui/icons';
+import { QUEST_DEFS, isQuestVisible, questReward } from '../../core/constants/quests';
+import { selectChapterPrestige } from '../../core/constants/chapters';
 
 interface QuestsPanelProps {
   quests: Quest[];
@@ -21,7 +23,9 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
   const research = useGameStore(s => s.research);
   const grid = useGameStore(s => s.grid);
   
-  const inProgressQuests = quests.filter(q => q.isActive && !q.isCompleted);
+  const prestigeCount = useGameStore(selectChapterPrestige);
+  // Поручение из будущей главы не показывается: невыполнимый пункт — это вопрос «а где это?».
+  const inProgressQuests = quests.filter(q => q.isActive && !q.isCompleted && isQuestVisible(q, prestigeCount));
 
   const getQuestIcon = (type: Quest['type']) => {
     switch (type) {
@@ -224,10 +228,10 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
                       <div className="flex items-start justify-between gap-2">
                         <div className="flex-1">
                           <h4 className={`font-bold text-sm ${quest.isCompleted ? 'text-cyber-green' : 'text-cyber-text'}`}>
-                            <IconText>{quest.title}</IconText>
+                            <IconText>{QUEST_DEFS[quest.id]?.title ?? quest.title}</IconText>
                           </h4>
                           <p className="text-xs text-cyber-text-dim mt-1">
-                            <IconText>{quest.description}</IconText>
+                            <IconText>{QUEST_DEFS[quest.id]?.description ?? quest.description}</IconText>
                           </p>
                         </div>
                         <button
@@ -276,7 +280,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
                       <div className="mt-2 flex items-center gap-2">
                         <Gift size={12} className="text-cyber-yellow" />
                         <span className={`text-[10px] text-cyber-yellow ${quest.isCompleted ? 'font-bold' : ''}`}>
-                          {renderQuestRewards(quest.reward)}
+                          {renderQuestRewards(questReward(quest))}
                         </span>
                       </div>
                       

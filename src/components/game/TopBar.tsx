@@ -4,19 +4,17 @@ import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { D, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
-import { TECHNOLOGIES } from '../../core/constants/technologies';
-import { ACHIEVEMENTS } from '../../core/constants/achievements';
-import { GALAXIES } from '../../core/constants/galaxies';
-import { getMapDefinition } from '../../core/constants/maps';
+import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import {
   baseInfluencePerSecond,
   baseResearchPointsPerSecond,
+  currencyProximityMultipliers,
 } from '../../core/production/currencyRates';
 import { usePinnedResources } from '../../hooks/usePinnedResources';
 import { WarehousePopover } from './WarehousePopover';
 import { GameIcon, hasGlyph } from '../ui/icons';
 import type { ResourceType } from '../../core/gameTypes';
-import { LayoutGrid, Map as MapIcon, Shield, UserCircle } from 'lucide-react';
+import { LayoutGrid, UserCircle } from 'lucide-react';
 
 /*
  * Единая строка ресурсов — «пульс» игры (как в Industry Idle).
@@ -26,6 +24,13 @@ import { LayoutGrid, Map as MapIcon, Shield, UserCircle } from 'lucide-react';
  * то есть треть экрана уходила на числа, которые меняются раз в секунду. Теперь это
  * одна строка 34px: значение + скорость изменения, а разборы (энергобаланс, экология,
  * склад, аналитика) открываются по клику.
+ *
+ * Scens/17, §3.1: в шапке осталось только то, за чем следят каждую секунду, — валюты,
+ * энергия, закреплённые ресурсы и тревоги. Счётчики (здания, технологии, флот, достижения,
+ * галактики, время в игре) переехали во вкладку «Статистика» профиля, вход в админку — в
+ * профиль, выбор планеты — на экран перезапуска протокола (§4.7). Мусор больше не отдельный
+ * чип: он живёт внутри чипа энергии и появляется, только когда уже штрафует (раздел у них
+ * и так один — «Энергия и экология»). Было ~19 элементов, стало 9–11.
  */
 
 const tone = (d: Decimal | number | null | undefined) => {
@@ -94,20 +99,13 @@ function Chip({
   );
 }
 
-function formatPlaytime(totalSeconds: number): string {
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  return hours > 0 ? `${hours}ч ${minutes}м` : `${minutes}м`;
-}
-
 interface TopBarProps {
   onOpenProfile: () => void;
-  onOpenMaps: () => void;
-  onOpenAdmin?: () => void;
+  /** Телефон: две строки (валюты / ресурсы) вместо одной, которая обрезалась на третьем чипе. */
   compact?: boolean;
 }
 
-export function TopBar({ onOpenProfile, onOpenMaps, onOpenAdmin, compact = false }: TopBarProps) {
+export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const openPanel = useUiStore((s) => s.open);
   const togglePanel = useUiStore((s) => s.toggle);
 
@@ -129,23 +127,20 @@ export function TopBar({ onOpenProfile, onOpenMaps, onOpenAdmin, compact = false
 
   // Скорости RP/влияния считаются из размещённых клеток, а не из каталога зданий.
   const tiles = useGameStore((s) => s.grid.tiles);
+  const buildings = useGameStore((s) => s.buildings);
+  // Тот же множитель соседства, что применяет тик: каталог после тика несёт proximityMultiplier.
+  const proximity = useMemo(() => currencyProximityMultipliers(buildings), [buildings]);
   const rpRate = useMemo(
-    () => baseResearchPointsPerSecond(tiles).mul(energyEfficiency),
-    [tiles, energyEfficiency],
+    () => baseResearchPointsPerSecond(tiles, proximity).mul(energyEfficiency),
+    [tiles, proximity, energyEfficiency],
   );
   const influenceRate = useMemo(
-    () => baseInfluencePerSecond(tiles).mul(energyEfficiency),
-    [tiles, energyEfficiency],
+    () => baseInfluencePerSecond(tiles, proximity).mul(energyEfficiency),
+    [tiles, proximity, energyEfficiency],
   );
 
-  const buildings = useGameStore((s) => s.buildings);
-  const research = useGameStore((s) => s.research);
-  const fleet = useGameStore((s) => s.fleet);
-  const galaxies = useGameStore((s) => s.galaxies);
   const combat = useGameStore((s) => s.combat);
-  const achievements = useGameStore((s) => s.achievements);
-  const stats = useGameStore((s) => s.stats);
-  const maps = useGameStore((s) => s.maps);
+  const prestigeCount = useGameStore(selectChapterPrestige);
 
   const { pins, isPinned, togglePin, isFull: pinsFull, maxPins } = usePinnedResources();
   const [warehouseOpen, setWarehouseOpen] = useState(false);
@@ -163,12 +158,9 @@ export function TopBar({ onOpenProfile, onOpenMaps, onOpenAdmin, compact = false
 
   const energyBalance = energyProduction.sub(energyConsumption);
   const powerDeficit = energyEfficiency < 1;
-
-  const totalBuildings = Object.keys(tiles).length;
-  const unlockedTech = Object.values(research.technologies).filter(Boolean).length;
-  const totalTech = Object.keys(TECHNOLOGIES).length;
-  const unlockedAchievements = Object.keys(achievements.unlocked).length;
-  const unlockedGalaxies = galaxies.unlockedGalaxies?.length ?? 0;
+  // Мусор показываем, только когда он уже штрафует: 100 % экологии — не новость.
+  const wasteMultiplier = pollution.efficiencyMultiplier;
+  const wastePenalty = wasteMultiplier < 0.995;
 
   const activeEnemies = combat.enemies.length;
   const waveActive = combat.waveEndsAt > Date.now();
@@ -180,227 +172,228 @@ export function TopBar({ onOpenProfile, onOpenMaps, onOpenAdmin, compact = false
         ? { label: 'ВОЛНА', cls: 'badge badge-warning' }
         : null;
 
-  const playtimeSeconds =
-    (stats?.totalPlayTime ?? 0) +
-    (stats?.currentSessionStart ? Math.floor((Date.now() - stats.currentSessionStart) / 1000) : 0);
-  const currentMap = maps?.currentMapId ? getMapDefinition(maps.currentMapId) : null;
+  const politicsOpen = isSectionUnlocked('politics', prestigeCount);
 
-  return (
-    /*
-     * z-40 — выше правой панели (z-30): всплывающий склад живёт внутри шапки, а значит
-     * внутри её контекста наложения. При z-20 его собственный z-50 ничего не решал и
-     * панель перекрывала половину склада.
-     */
-    <header
-      className="relative z-40 flex h-[34px] shrink-0 items-stretch border-b text-content-secondary"
-      style={{ background: 'var(--surface-1)', borderColor: 'var(--edge)' }}
-    >
+  // ——— валюты: всегда первыми, чтобы взгляд знал куда падать ———
+  const currencies = (
+    <>
+      <Chip
+        icon="credits"
+        iconTone="text-warning"
+        value={formatNumber(currency.credits)}
+        title="Кредиты — основная валюта строительства. Клик: финансы"
+        onClick={() => openPanel('finance')}
+      />
+      <Chip
+        icon="bolt"
+        iconTone={powerDeficit ? 'text-danger' : 'text-accent'}
+        value={`${signed(energyBalance)}/с`}
+        delta={`${Math.round(energyEfficiency * 100)}%`}
+        deltaTone={powerDeficit ? 'text-danger' : 'text-content-faint'}
+        title={`Энергобаланс\nПроизводство: +${formatNumber(energyProduction)}/с\nПотребление: −${formatNumber(
+          energyConsumption,
+        )}/с\nЭффективность: ${(energyEfficiency * 100).toFixed(0)}%\nМусор: ${formatNumber(
+          pollution.wasteAmount,
+        )}, экологическая эффективность ${(wasteMultiplier * 100).toFixed(1)}%\nКлик: энергия и экология`}
+        onClick={() => openPanel('power')}
+      >
+        {wastePenalty && (
+          <span
+            className={`ml-0.5 flex items-center gap-0.5 font-mono text-3xs tabular-nums ${
+              wasteMultiplier < 0.9 ? 'text-warning' : 'text-content-faint'
+            }`}
+          >
+            <GameIcon icon="waste" size={11} />
+            {(wasteMultiplier * 100).toFixed(0)}%
+          </span>
+        )}
+      </Chip>
+      <Chip
+        icon="research"
+        iconTone="text-info"
+        value={formatNumber(currency.researchPoints)}
+        delta={signed(rpRate)}
+        deltaTone={tone(rpRate)}
+        title={`Очки исследований\n+${formatNumber(rpRate)}/с\nКлик: исследования`}
+        onClick={() => openPanel('research')}
+      />
       {/*
-       * Валюты и ресурсы лежат в ОДНОЙ прокручиваемой полосе. Раньше валюты были жёстко
-       * прибиты слева, и на телефоне (390px) пять фиксированных чипов выдавливали правый
-       * блок за край экрана — вместе с кнопкой «Меню», единственным способом открыть панель,
-       * пока быстрой панели слева нет.
-       */}
-      <div className="no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">
-        {/* ——— валюты: всегда первыми, чтобы взгляд знал куда падать ——— */}
-        <Chip
-          icon="credits"
-          iconTone="text-warning"
-          value={formatNumber(currency.credits)}
-          title="Кредиты — основная валюта строительства. Клик: финансы"
-          onClick={() => openPanel('finance')}
-        />
-        <Chip
-          icon="bolt"
-          iconTone={powerDeficit ? 'text-danger' : 'text-accent'}
-          value={`${signed(energyBalance)}/с`}
-          delta={`${Math.round(energyEfficiency * 100)}%`}
-          deltaTone={powerDeficit ? 'text-danger' : 'text-content-faint'}
-          title={`Энергобаланс\nПроизводство: +${formatNumber(energyProduction)}/с\nПотребление: −${formatNumber(
-            energyConsumption,
-          )}/с\nЭффективность: ${(energyEfficiency * 100).toFixed(0)}%\nКлик: энергия и экология`}
-          onClick={() => openPanel('power')}
-        />
-        <Chip
-          icon="waste"
-          iconTone={pollution.efficiencyMultiplier < 0.9 ? 'text-warning' : 'text-content-muted'}
-          value={formatNumber(pollution.wasteAmount)}
-          delta={`${(pollution.efficiencyMultiplier * 100).toFixed(0)}%`}
-          deltaTone={pollution.efficiencyMultiplier < 0.9 ? 'text-warning' : 'text-content-faint'}
-          title={`Мусор: ${formatNumber(pollution.wasteAmount)}\nЭкологическая эффективность: ${(
-            pollution.efficiencyMultiplier * 100
-          ).toFixed(1)}%\nКлик: энергия и экология`}
-          onClick={() => openPanel('power')}
-        />
-        <Chip
-          icon="research"
-          iconTone="text-info"
-          value={formatNumber(currency.researchPoints)}
-          delta={signed(rpRate)}
-          deltaTone={tone(rpRate)}
-          title={`Очки исследований\n+${formatNumber(rpRate)}/с\nКлик: исследования`}
-          onClick={() => openPanel('research')}
-        />
+        * Влияние появляется вместе с контрактами (вторая глава), а тратится только с
+        * четвёртой: до неё чип не кликается и честно говорит, что валюта копится
+        * (Scens/16, §1.3). В первом забеге его нет вовсе — как и того, что его даёт.
+        */}
+      {(prestigeCount >= 1 || currency.influence.gt(0)) && (
         <Chip
           icon="crown"
           iconTone="text-violet-400"
           value={formatNumber(currency.influence)}
           delta={signed(influenceRate)}
           deltaTone={tone(influenceRate)}
-          title={`Влияние\n+${formatNumber(influenceRate)}/с\nКлик: политика`}
-          onClick={() => openPanel('politics')}
+          title={
+            politicsOpen
+              ? `Влияние\n+${formatNumber(influenceRate)}/с\nКлик: политика`
+              : `Влияние\n+${formatNumber(influenceRate)}/с\nКопится: блок управления ещё не восстановлен`
+          }
+          onClick={politicsOpen ? () => openPanel('politics') : undefined}
         />
+      )}
+    </>
+  );
 
-        <div className="my-1.5 w-px shrink-0" style={{ background: 'var(--edge)' }} />
-
-        {/* ——— закреплённые ресурсы: значение + скорость ——— */}
-        {pinned.map((key) => {
-          const r = resources[key];
-          if (!r?.amount || !r.max) return null;
-          const rate = r.production ?? D(0);
-          const full = r.max.gt(0) && r.amount.gte(r.max);
-          return (
-            <Chip
-              key={key}
-              icon={RESOURCE_SHORT[key]}
-              iconTone={full ? 'text-danger' : 'text-content-muted'}
-              value={formatNumber(r.amount)}
-              delta={full ? 'ПОЛНО' : signed(rate)}
-              deltaTone={full ? 'text-danger' : tone(rate)}
-              title={`${RESOURCE_LABEL[key]}\n${formatNumber(r.amount)} / ${formatNumber(
-                r.max,
-              )}\n${signed(rate)}/с\nКлик: склад`}
-              onClick={() => setWarehouseOpen(true)}
-            />
-          );
-        })}
-
-        {threat && (
-          <div className="flex h-full items-center px-2">
-            <span className={threat.cls} title="Идёт атака — откройте раздел «Бой»">
-              {threat.label}
-            </span>
-          </div>
-        )}
-        {hasFullStorage && (
-          <div className="flex h-full items-center px-1">
-            <span className="badge badge-danger" title="Часть складов заполнена — производство простаивает">
-              СКЛАД ПОЛОН
-            </span>
-          </div>
-        )}
-      </div>
-
-      {/* ——— справа: склад, сводка, служебные кнопки ——— */}
-      <div className="flex shrink-0 items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
-        <button
-          ref={warehouseButtonRef}
-          type="button"
-          onClick={() => setWarehouseOpen((v) => !v)}
-          title="Склад: все ресурсы и закрепление в этой строке"
-          className="flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
-        >
-          <GameIcon icon="crate" size={14} className="text-accent" />
-          <span className="hidden sm:inline">Склад</span>
-        </button>
-
-        {!compact && (
-          <div className="hidden items-stretch border-l xl:flex" style={{ borderColor: 'var(--edge)' }}>
-            <Chip
-              icon="factory"
-              value={String(totalBuildings)}
-              title={`Зданий на карте: ${totalBuildings}\nКлик: строительство`}
-              onClick={() => openPanel('build')}
-            />
-            <Chip
-              icon="node"
-              value={`${unlockedTech}/${totalTech}`}
-              title="Изучено технологий. Клик: исследования"
-              onClick={() => openPanel('research')}
-            />
-            <Chip
-              icon="rocket"
-              value={String(fleet.ships.length)}
-              title="Корабли флота. Клик: флот"
-              onClick={() => openPanel('fleet')}
-            />
-            <Chip
-              icon="trophy"
-              value={`${unlockedAchievements}/${ACHIEVEMENTS.length}`}
-              title="Достижения. Клик: список"
-              onClick={() => openPanel('achievements')}
-            />
-            <Chip
-              icon="galaxy"
-              value={`${unlockedGalaxies}/${Object.keys(GALAXIES).length}`}
-              title="Открытые галактики. Клик: карта галактик"
-              onClick={() => openPanel('galaxies')}
-            />
-          </div>
-        )}
-
-        <div className="flex items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
-          <div
-            className="hidden h-full items-center gap-1.5 px-2 lg:flex"
-            title={`Время в игре: ${formatPlaytime(playtimeSeconds)}`}
-          >
-            <GameIcon icon="clock" size={13} className="text-content-faint" />
-            <span className="font-mono text-3xs tabular-nums text-content-muted">
-              {formatPlaytime(playtimeSeconds)}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={onOpenMaps}
-            title={currentMap ? `Карта: ${currentMap.name}` : 'Выбор карты'}
-            className="flex h-full items-center gap-1.5 px-2 text-xs transition-colors hover:bg-white/[0.06]"
-          >
-            <MapIcon size={14} className="text-info" />
-            <span className="hidden truncate text-3xs text-content-muted xl:inline">
-              {currentMap?.name ?? 'Карты'}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => togglePanel('menu')}
-            title="Все разделы игры"
-            className="flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
-          >
-            <LayoutGrid size={14} className="text-accent" />
-            <span className="hidden sm:inline">Меню</span>
-          </button>
-          {onOpenAdmin && (
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              title="Админ-панель"
-              className="flex h-full items-center px-2 transition-colors hover:bg-white/[0.06]"
-            >
-              <Shield size={14} className="text-warning" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onOpenProfile}
-            title="Профиль, сохранения, настройки"
-            className="flex h-full items-center px-2 transition-colors hover:bg-white/[0.06]"
-          >
-            <UserCircle size={15} className="text-info" />
-          </button>
-        </div>
-      </div>
-
-      <WarehousePopover
-        open={warehouseOpen}
-        onClose={() => setWarehouseOpen(false)}
-        anchorRef={warehouseButtonRef}
-        resources={resources}
-        buildings={buildings}
-        isPinned={isPinned}
-        togglePin={togglePin}
-        isFull={pinsFull}
-        maxPins={maxPins}
+  // ——— закреплённые ресурсы: значение + скорость ———
+  const pinnedChips = pinned.map((key) => {
+    const r = resources[key];
+    if (!r?.amount || !r.max) return null;
+    const rate = r.production ?? D(0);
+    const full = r.max.gt(0) && r.amount.gte(r.max);
+    return (
+      <Chip
+        key={key}
+        icon={RESOURCE_SHORT[key]}
+        iconTone={full ? 'text-danger' : 'text-content-muted'}
+        value={formatNumber(r.amount)}
+        delta={full ? 'ПОЛНО' : signed(rate)}
+        deltaTone={full ? 'text-danger' : tone(rate)}
+        title={`${RESOURCE_LABEL[key]}\n${formatNumber(r.amount)} / ${formatNumber(
+          r.max,
+        )}\n${signed(rate)}/с\nКлик: склад`}
+        onClick={() => setWarehouseOpen(true)}
       />
+    );
+  });
+
+  // ——— тревоги: бейджи, а не чипы — у них нет числа, за которым следят ———
+  const alarms = (
+    <>
+      {threat && (
+        <button
+          type="button"
+          className="flex h-full items-center px-2"
+          title="Идёт атака — клик: раздел «Бой»"
+          onClick={() => openPanel('combat')}
+        >
+          <span className={threat.cls}>{threat.label}</span>
+        </button>
+      )}
+      {hasFullStorage && (
+        <button
+          type="button"
+          className="flex h-full items-center px-1"
+          title="Часть складов заполнена — производство простаивает. Клик: склад"
+          onClick={() => setWarehouseOpen(true)}
+        >
+          <span className="badge badge-danger">СКЛАД ПОЛОН</span>
+        </button>
+      )}
+    </>
+  );
+
+  const warehouseButton = (
+    <button
+      ref={warehouseButtonRef}
+      type="button"
+      onClick={() => setWarehouseOpen((v) => !v)}
+      title="Склад: все ресурсы и закрепление в этой строке"
+      className="flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
+    >
+      <GameIcon icon="crate" size={14} className="text-accent" />
+      <span className="hidden sm:inline">Склад</span>
+    </button>
+  );
+
+  const menuAndProfile = (
+    <div className="flex shrink-0 items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
+      <button
+        type="button"
+        onClick={() => togglePanel('menu')}
+        title="Все разделы игры"
+        className="flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
+      >
+        <LayoutGrid size={14} className="text-accent" />
+        <span className="hidden sm:inline">Меню</span>
+      </button>
+      <button
+        type="button"
+        onClick={onOpenProfile}
+        title="Профиль: статистика, сохранения, настройки"
+        className="flex h-full items-center px-2 transition-colors hover:bg-white/[0.06]"
+      >
+        <UserCircle size={15} className="text-info" />
+      </button>
+    </div>
+  );
+
+  const warehouse = (
+    <WarehousePopover
+      open={warehouseOpen}
+      onClose={() => setWarehouseOpen(false)}
+      anchorRef={warehouseButtonRef}
+      resources={resources}
+      buildings={buildings}
+      isPinned={isPinned}
+      togglePin={togglePin}
+      isFull={pinsFull}
+      maxPins={maxPins}
+    />
+  );
+
+  const divider = <div className="my-1.5 w-px shrink-0" style={{ background: 'var(--edge)' }} />;
+
+  /*
+   * z-40 — выше правой панели (z-30): всплывающий склад живёт внутри шапки, а значит
+   * внутри её контекста наложения. При z-20 его собственный z-50 ничего не решал и
+   * панель перекрывала половину склада.
+   */
+  const headerStyle = { background: 'var(--surface-1)', borderColor: 'var(--edge)' };
+
+  if (compact) {
+    /*
+     * Телефон (Scens/17, §3.10): одна строка на 390px обрезалась на третьем чипе, и что
+     * было за ним, игрок не видел никогда. Две строки: валюты с меню — сверху, ресурсы
+     * со складом и тревогами — снизу. Каждая строка прокручивается сама по себе.
+     */
+    return (
+      <header className="relative z-40 shrink-0 border-b text-content-secondary" style={headerStyle}>
+        <div className="flex h-[32px] items-stretch">
+          <div className="no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">{currencies}</div>
+          {menuAndProfile}
+        </div>
+        <div className="flex h-[28px] items-stretch border-t" style={{ borderColor: 'var(--edge)' }}>
+          <div className="no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">
+            {pinnedChips}
+            {alarms}
+          </div>
+          <div className="flex shrink-0 items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
+            {warehouseButton}
+          </div>
+        </div>
+        {warehouse}
+      </header>
+    );
+  }
+
+  return (
+    <header
+      className="relative z-40 flex h-[34px] shrink-0 items-stretch border-b text-content-secondary"
+      style={headerStyle}
+    >
+      {/*
+       * Валюты и ресурсы лежат в ОДНОЙ прокручиваемой полосе. Раньше валюты были жёстко
+       * прибиты слева, и на узком окне фиксированные чипы выдавливали правый блок за край
+       * экрана — вместе с кнопкой «Меню».
+       */}
+      <div className="no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">
+        {currencies}
+        {divider}
+        {pinnedChips}
+        {alarms}
+      </div>
+
+      <div className="flex shrink-0 items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
+        {warehouseButton}
+      </div>
+      {menuAndProfile}
+      {warehouse}
     </header>
   );
 }

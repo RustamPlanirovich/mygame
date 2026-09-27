@@ -558,7 +558,7 @@ app.get('/api/preferences/pinned-resources', authMiddleware, async (req, res) =>
     
     res.json({ 
       ok: true, 
-      pinnedResources: result.rows[0].pinned_resources || ['energy', 'ore', 'ice', 'carbon', 'steel', 'dark_matter']
+      pinnedResources: result.rows[0].pinned_resources || ['energy', 'ore', 'ice', 'carbon', 'steel']
     });
   } catch (e) {
     res.status(500).json({ ok: false, error: String(e?.message ?? e) });

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useOptimizedGameLoop } from './hooks/useOptimizedGameLoop';
 import { useGameStore } from './features/gameStore';
 import { useUiStore } from './features/uiStore';
@@ -8,16 +8,17 @@ import { SelectionActionBar } from './components/game/SelectionActionBar';
 import { ScenarioGuide } from './components/game/ScenarioGuide';
 import { IcarusLog } from './components/game/IcarusLog';
 import { BaseAttackOverlay } from './components/game/BaseAttackOverlay';
+import { EndingSceneModal } from './components/game/EndingSceneModal';
 import { useServerStream } from './hooks/useServerStream';
 import { useAudio } from './hooks/useAudio';
 import { SidePanel } from './components/game/SidePanel';
 import { QuickRail } from './components/game/QuickRail';
-import { EventNotificationToast } from './components/game/EventNotificationToast';
-import { NotificationToast } from './components/game/NotificationToast';
+import { Toasts } from './components/game/Toasts';
 import { MarketOfferToast } from './components/game/MarketOfferToast';
 import { SignalOverlay } from './components/game/SignalOverlay';
 import { ProductionChainOverlay } from './components/game/ProductionChainOverlay';
 import { Minimap } from './components/game/Minimap';
+import { SectorExpandPrompt } from './components/game/SectorExpandPrompt';
 import { AuthForm } from './components/auth/AuthForm';
 import { useOfflineTrading } from './components/game/finance/OfflineProfitModal';
 import { useAdvisorStore } from './features/advisorStore';
@@ -45,7 +46,6 @@ const SaveManager = lazy(() => import('./components/game/SaveManager').then((m) 
 const GameSlotsManager = lazy(() => import('./components/game/GameSlotsManager').then((m) => ({ default: m.GameSlotsManager })));
 const ProfilePanel = lazy(() => import('./components/game/ProfilePanel').then((m) => ({ default: m.ProfilePanel })));
 const CheatPanel = lazy(() => import('./components/game/CheatPanel').then((m) => ({ default: m.CheatPanel })));
-const MapSelector = lazy(() => import('./components/game/MapSelector').then((m) => ({ default: m.MapSelector })));
 const OfflineProfitModal = lazy(() => import('./components/game/finance/OfflineProfitModal').then((m) => ({ default: m.OfflineProfitModal })));
 const OfflineMiningModal = lazy(() => import('./components/game/OfflineMiningModal').then((m) => ({ default: m.OfflineMiningModal })));
 const AdminPanel = lazy(() => import('./components/admin').then((m) => ({ default: m.AdminPanel })));
@@ -91,9 +91,6 @@ function App() {
   // Cheat panel state
   const [showCheatPanel, setShowCheatPanel] = useState(false);
   
-  // Map selector state
-  const [showMapSelector, setShowMapSelector] = useState(false);
-
   // Admin panel state (вход показывается только персоналу)
   const [showAdmin, setShowAdmin] = useState(false);
   const staffRole: AdminRole | null =
@@ -113,10 +110,9 @@ function App() {
   const closeProfile = useCallback(() => setShowProfile(false), []);
   const closeGameSlots = useCallback(() => setShowGameSlots(false), []);
   const closeCheatPanel = useCallback(() => setShowCheatPanel(false), []);
-  const closeMapSelector = useCallback(() => setShowMapSelector(false), []);
   const closeAdmin = useCallback(() => setShowAdmin(false), []);
   const openProfile = useCallback(() => setShowProfile(true), []);
-  const openMapSelector = useCallback(() => setShowMapSelector(true), []);
+  const openHelpModal = useCallback(() => setShowHelpModal(true), []);
   const openAdmin = useCallback(() => setShowAdmin(true), []);
   const openSaveManagerFromProfile = useCallback(() => {
     setShowProfile(false);
@@ -183,33 +179,9 @@ function App() {
     usePlansStore.getState().load(currentSlotId, true);
   }, [user, currentSlotId]);
   
-  // Get map-related state
-  const maps = useGameStore(state => state.maps);
-  const research = useGameStore(state => state.research);
-  const ascension = useGameStore(state => state.ascension);
-  const stats = useGameStore(state => state.stats);
-  const startMap = useGameStore(state => state.startMap);
-  
-  // Вычисляем общее время игры в часах (сохранённое + текущая сессия)
-  const totalPlaytimeSeconds = (stats?.totalPlayTime ?? 0) + 
-    (stats?.currentSessionStart ? Math.floor((Date.now() - stats.currentSessionStart) / 1000) : 0);
-  const playtimeHours = totalPlaytimeSeconds / 3600;
-  
   // Используем целевой FPS из настроек (по умолчанию 60 для desktop, 30 для mobile)
   const targetFPS = settings?.graphics?.targetFPS ?? recommendedSettings.targetFPS;
 
-  // research.technologies is a Record<TechnologyId, boolean>; MapSelector wants a Set of the
-  // ids that are actually true.
-  const unlockedTechnologies = useMemo(
-    () =>
-      new Set(
-        Object.entries(research?.technologies ?? {})
-          .filter(([, isUnlocked]) => isUnlocked)
-          .map(([id]) => id),
-      ),
-    [research?.technologies],
-  );
-  
   // Initialize optimized game loop with target FPS
   const { getFPS } = useOptimizedGameLoop(targetFPS);
   
@@ -376,13 +348,14 @@ function App() {
         </div>
       )}
 
-      {/* Одна строка ресурсов вместо четырёх ярусов панелей */}
-      <TopBar
-        onOpenProfile={openProfile}
-        onOpenMaps={openMapSelector}
-        onOpenAdmin={staffRole ? openAdmin : undefined}
-        compact={device.isMobile}
-      />
+      {/*
+        Объявления администрации — НАД шапкой, в потоке страницы (Scens/17, §3.6): висящий
+        поверх карты баннер закрывал её верх и спорил с очередью сообщений за угол.
+      */}
+      <AnnouncementBanner />
+
+      {/* Одна строка ресурсов вместо четырёх ярусов панелей (на телефоне — две) */}
+      <TopBar onOpenProfile={openProfile} compact={device.isMobile} />
 
       {/*
         Карта занимает всё остальное место, а правая панель лежит НАД ней (как в
@@ -391,7 +364,8 @@ function App() {
       */}
       <main className="relative min-h-0 flex-1 overflow-hidden">
         <FactoryGrid />
-        {!device.isMobile && <QuickRail />}
+        {/* На телефоне быстрой панели слева нет места — там она нижней полосой (Scens/17, §3.10). */}
+        <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} />
         {/* Ориентир «что делать дальше» (пункты 20, 29): постоянный, а не одноразовое обучение */}
         <ScenarioGuide />
         {/*
@@ -400,25 +374,31 @@ function App() {
           и перекрывали друг друга; высота мини-карты ещё и удваивается при разворачивании,
           поэтому развести их фиксированным отступом было нельзя — разводит flex.
         */}
-        <div className="pointer-events-none absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2">
-          <IcarusLog />
+        <div
+          className={`pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-2 ${
+            device.isMobile ? 'bottom-14' : 'bottom-3'
+          }`}
+        >
           {!device.isMobile && <Minimap />}
+          <IcarusLog />
         </div>
         {/* Панель массовых действий: появляется только при непустом выделении (пункты 10, 28) */}
         <SelectionActionBar />
         {/* Тревога «на базу напали» (пункт 39): живёт только во время волны */}
         <BaseAttackOverlay />
+        {/* Окно «+» у края поля: расширение сектора с карты (Scens/17, §4.4) */}
+        <SectorExpandPrompt />
         <SidePanel streamOnline={streamStatus === 'open'} />
       </main>
 
-      {/* Event notification toasts */}
-      <EventNotificationToast />
-      
-      {/* General notification toasts */}
-      <NotificationToast />
+      {/* Одна очередь сообщений: уведомления, события, сигнал перехвата, бусты (Scens/17, §3.6) */}
+      <Toasts />
 
       {/* Предложения продать по чужой заявке на бирже (пункт 17): клик ведёт в раздел биржи */}
       <MarketOfferToast />
+
+      {/* Сцена концовки (Scens/16, §6): одна из шести модалок за игру */}
+      <EndingSceneModal />
       
       {/* Signal Interception Overlay */}
       <SignalOverlay />
@@ -448,6 +428,8 @@ function App() {
               onShowSaveManager={openSaveManagerFromProfile}
               onShowGameSlots={openGameSlotsFromProfile}
               onClose={closeProfile}
+              onShowHelp={openHelpModal}
+              onOpenAdmin={staffRole ? openAdmin : undefined}
             />
           </Suspense>
         </Modal>
@@ -474,34 +456,10 @@ function App() {
         </Suspense>
       )}
       
-      {/* Map Selector Modal */}
-      {showMapSelector && (
-        <Suspense fallback={null}>
-        <MapSelector
-          // ResearchState has `technologies: Record<TechnologyId, boolean>` — there is no
-          // `unlocked` array, so this was `new Set(undefined)`: an EMPTY set. Every map gated
-          // behind a technology was therefore permanently locked.
-          unlockedTechnologies={unlockedTechnologies}
-          // AscensionState has `ascensionCount`, not `level` — this was always 0, so maps
-          // gated behind an ascension level never unlocked either.
-          ascensionLevel={ascension?.ascensionCount ?? 0}
-          playtimeHours={playtimeHours}
-          currentMapId={maps?.currentMapId ?? undefined}
-          onSelectMap={(mapId) => {
-            // startMap делает всё: ставит текущую карту, генерирует её и переключает
-            // геометрию сетки. Раньше перед ним вызывался ещё selectMap, который менял
-            // только id карты — если запуск не состоялся, игра оставалась с чужим id:
-            // поле рисовалось по геометрии одной карты, а играло по данным другой.
-            startMap(mapId as any);
-            setShowMapSelector(false);
-          }}
-          onClose={closeMapSelector}
-        />
-        </Suspense>
-      )}
-      
-      {/* Объявления администрации — для всех игроков */}
-      <AnnouncementBanner />
+      {/*
+        Выбора карты здесь больше нет (Scens/17, §4.7): перелёт на другую планету — часть
+        перезапуска протокола, и экран выбора живёт в панели престижа.
+      */}
 
       {/* Админ-панель — только для admin и moderator */}
       {/* Монтируем только когда открыта: иначе lazy-чанк админки подтянется у персонала сразу. */}

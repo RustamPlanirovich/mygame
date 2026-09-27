@@ -147,6 +147,9 @@ export interface ActiveMapState {
 
 // ID карт
 export type MapId =
+  // Стартовая планета новой партии — место крушения (Scens/18, §0). Не мирная: у первой
+  // главы есть оборона, а на «Тренировочной площадке» волн не бывает вовсе.
+  | 'map_crash_site'
   | 'map_training_ground'
   | 'map_barren_moon'
   | 'map_crystal_caves'

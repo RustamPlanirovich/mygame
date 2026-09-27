@@ -23,20 +23,25 @@ import { BuildingBrowser } from './BuildingBrowser';
 import { ResourceBrowser } from './ResourceBrowser';
 import { TechBrowser } from './TechBrowser';
 import { PolicyBrowser } from './PolicyBrowser';
+import { useGameStore } from '../../../features/gameStore';
+import { selectChapterPrestige } from '../../../core/constants/chapters';
 
 /** Точка входа по умолчанию: с неё начинается любая партия. */
 const DEFAULT_ENTRY_ID = 'quickstart';
 
 function useFilteredEntries(query: string): { entries: readonly HelpEntry[]; searching: boolean } {
   const deferred = useDeferredValue(query);
+  const prestigeCount = useGameStore(selectChapterPrestige);
   return useMemo(() => {
+    // Статьи о системах из будущих глав не показываются — как и сами системы.
+    const visible = HELP_ENTRIES.filter((entry) => prestigeCount >= (entry.prestigeRequired ?? 0));
     const needle = deferred.trim().toLowerCase();
-    if (!needle) return { entries: HELP_ENTRIES, searching: false };
+    if (!needle) return { entries: visible, searching: false };
     return {
-      entries: HELP_ENTRIES.filter((entry) => searchableText(entry).includes(needle)),
+      entries: visible.filter((entry) => searchableText(entry).includes(needle)),
       searching: true,
     };
-  }, [deferred]);
+  }, [deferred, prestigeCount]);
 }
 
 const ReferenceView: React.FC<{ kind: 'buildings' | 'resources' | 'technologies' | 'policies' }> = ({

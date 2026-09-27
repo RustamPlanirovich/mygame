@@ -71,6 +71,7 @@
 Поддержка чисел до **e1e308** (10^10^308) благодаря break_eternity.js
 
 ## 📚 Документация
+- [Торговая гильдия](docs/TRADING_GUILD_IMPLEMENTATION.md) — торговля при малом онлайне, развитие и кредиты; [план реализации](docs/TRADING_GUILD_PLAN.md)
 - [INFINITELY_COMPLETE.md](docs/INFINITELY_COMPLETE.md) - Полный отчет о завершении
 - [BIG_NUMBERS.md](docs/BIG_NUMBERS.md) - Система больших чисел
 - [ASCENSION.md](docs/ASCENSION.md) - Система вознесения

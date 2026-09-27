@@ -1190,6 +1190,21 @@ export interface ProductionChainAnalysis {
 export type BuildPanelSort = 'name' | 'cost' | 'placed';
 
 /**
+ * Вкладка-категория панели строительства (Scens/17, §3.9). `all` — весь каталог одним
+ * списком, как было до категорий: поиск по-прежнему ищет по всему каталогу.
+ */
+export type BuildPanelCategory =
+  | 'all'
+  | 'energy'
+  | 'mining'
+  | 'processing'
+  | 'defense'
+  | 'science'
+  | 'storage'
+  | 'culture'
+  | 'other';
+
+/**
  * Настройки интерфейса, которые обязаны быть пер-слотовыми (bigplan.md, пункт 30.2).
  * Живут в сейве, а не в аккаунте и не в localStorage: они описывают конкретную партию.
  */
@@ -1211,6 +1226,17 @@ export interface UiPrefsState {
     onlyAffordable: boolean;
     onlyUnlocked: boolean;
     sortBy: BuildPanelSort;
+    category: BuildPanelCategory;
+  };
+  /**
+   * Свёрнуто или развёрнуто то, что лежит поверх карты (Scens/17, §2 п. 3): по умолчанию
+   * всё свёрнуто до строки или кнопки, развёрнутое помнится между сессиями.
+   */
+  layout: {
+    /** Лог ИКАРа показывает последние реплики, а не одну строку. */
+    icarusLogExpanded: boolean;
+    /** Мини-карта раскрыта поверх поля, а не свёрнута в кнопку. */
+    minimapOpen: boolean;
   };
 }
 
@@ -1444,6 +1470,8 @@ export interface GameState {
   updateNpcTrader: () => void;
   /** Принять сделку торговца. Ничего не делает, если запаса не хватает. */
   acceptTraderDeal: (dealId: string) => void;
+  /** Продать торговцу за кредиты всё, что есть, в пределах его спроса (Scens/17, §4.2). */
+  sellToTrader: (resource: ResourceType) => void;
   /** Проверить условия и, если пора, произнести одну реплику ИКАРа. */
   speakIcarus: () => void;
   /** Плотность речи ИКАРа: 'all' | 'new' | 'critical'. */
@@ -1460,6 +1488,7 @@ export interface GameState {
   setUiPrefs: (patch: {
     pinnedResources?: ResourceType[];
     buildPanel?: Partial<UiPrefsState['buildPanel']>;
+    layout?: Partial<UiPrefsState['layout']>;
     accountPinsImported?: boolean;
   }) => void;
   // Megastructures system (Фаза 9)
@@ -1468,10 +1497,17 @@ export interface GameState {
   // Endgame system (Фаза 9)
   checkEndingRequirements: (endingId: EndingId) => void;
   achieveEnding: (endingId: EndingId) => void;
+  dismissEndingScene: () => void;
   // Prestige system (Фаза 9.3)
   calculatePrestigeGain: () => number;
-  performPrestige: () => void;
+  /**
+   * Перезапуск протокола. `targetMapId` — планета следующего забега (Scens/17, §4.7): чужая
+   * планета принимается с пятой главы и только открытая; иначе — место крушения.
+   */
+  performPrestige: (targetMapId?: import('./gameTypes.maps').MapId) => void;
   buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId) => void;
+  /** Купить квантовый чертёж за QP (Scens/18, §6). */
+  buyBlueprint: (blueprintId: string) => void;
   toggleFastMode: () => void;
   // Ascension system (Phase 2 - infinitely.md)
   checkAscensionRequirements: () => boolean;
@@ -1712,6 +1748,11 @@ export interface GameEnding {
   id: EndingId;
   name: string;
   description: string;
+  /**
+   * Что говорит ИКАР, когда концовка достигнута (Scens/16, §6). Сцена, а не описание:
+   * описание рассказывает, что игрок сделал, эпилог — что это значило для него самого.
+   */
+  epilogue?: string;
   requirements: {
     galaxiesControlled?: number;
     megastructuresBuilt?: MegastructureId[];
@@ -1734,6 +1775,8 @@ export interface EndgameState {
   // Victory achieved?
   victoryAchieved: boolean;
   victoryEndingId?: EndingId;
+  /** Концовка, сцену которой ещё не показали. Не сериализуется: сцена — событие сессии. */
+  pendingScene?: EndingId | null;
 }
 
 // Фаза 9.3: Престиж-система
@@ -1752,6 +1795,8 @@ export type PrestigeUpgradeId =
   | 'quantum_mega_boost' // Megastructures build 50% faster
   | 'quantum_perfect_efficiency' // No energy loss
   | 'quantum_transcendence' // Ultimate upgrade
+  | 'quantum_overdrive' // Бесконечное: +3 % производства за уровень (сток QP до вознесения)
+  | 'quantum_archive' // Бесконечное: +3 % исследований за уровень
   | 'imperial_legacy' // From Galactic Emperor ending
   | 'divine_machine' // From Digital God ending
   | 'enlightened_one' // From Liberator ending
@@ -1764,7 +1809,12 @@ export interface PrestigeUpgrade {
   icon: string;
   // Cost in Quantum Points
   cost: number;
-  // Maximum level (1 = one-time purchase)
+  /**
+   * Рост цены за уровень. Не задан — линейный (`cost × (уровень + 1)`), как у конечных
+   * улучшений. Для бесконечных — множитель: `cost × growth^уровень` (Scens/18, §6).
+   */
+  costGrowth?: number;
+  // Maximum level (1 = one-time purchase, 0 = без предела)
   maxLevel: number;
   // Prerequisites (other upgrades that must be purchased first)
   prerequisites: PrestigeUpgradeId[];
@@ -1795,6 +1845,8 @@ export interface PrestigeState {
   prestigeCount: number;
   // Purchased upgrades and their levels
   upgrades: Partial<Record<PrestigeUpgradeId, number>>;
+  /** Купленные квантовые чертежи (constants/blueprints.ts). Переживают престиж, как и улучшения. */
+  blueprints?: string[];
   // Statistics from previous runs
   stats: {
     totalPlaytime: number; // seconds

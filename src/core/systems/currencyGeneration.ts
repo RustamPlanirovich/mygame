@@ -19,12 +19,12 @@ import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type { CurrencyState } from '../gameTypes';
 import { POLICIES } from '../constants/policies';
-import { baseInfluencePerSecond, baseResearchPointsPerSecond } from '../production/currencyRates';
-
-/** id здания, чей единственный смысл — печатать кредиты. */
-const BITCOIN_FARM_ID = 'bitcoin_farm_mk1';
-/** Кредитов в секунду с одной фермы. */
-const CREDITS_PER_FARM_PER_SEC = 5.0;
+import {
+  baseCreditsPerSecond,
+  baseInfluencePerSecond,
+  baseResearchPointsPerSecond,
+  type ProximityMultipliers,
+} from '../production/currencyRates';
 
 export interface CurrencyGenerationInput {
   currency: CurrencyState;
@@ -52,6 +52,11 @@ export interface CurrencyGenerationInput {
   influenceMultiplier: number;
   /** Активные политики: с них берётся содержание. */
   activePolicies: readonly string[];
+  /**
+   * Множители соседства и районов по id (currencyProximityMultipliers): научный кампус для
+   * лабораторий, охлаждение для ферм. Без них — ставка без соседства.
+   */
+  proximityMultipliers?: ProximityMultipliers;
 }
 
 export interface CurrencyGenerationResult {
@@ -74,6 +79,7 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
     policyCreditsPerSecond,
     influenceMultiplier,
     activePolicies,
+    proximityMultipliers,
   } = input;
 
   let credits = currency.credits;
@@ -88,7 +94,7 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
    * показывала ровно то число, которое тик и производит: раньше она читала
    * несуществующее поле Building.production.researchPoints и всегда рисовала +0/с.
    */
-  const rpPerSec = baseResearchPointsPerSecond(tiles);
+  const rpPerSec = baseResearchPointsPerSecond(tiles, proximityMultipliers);
   if (rpPerSec.gt(0)) {
     researchPoints = researchPoints.add(
       rpPerSec
@@ -101,13 +107,10 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
     );
   }
 
-  // Биткоин-фермы печатают кредиты.
-  let farms = 0;
-  for (const key in tiles) {
-    if (tiles[key] === BITCOIN_FARM_ID) farms++;
-  }
-  if (farms > 0) {
-    credits = credits.add(D(CREDITS_PER_FARM_PER_SEC).mul(farms).mul(dt).mul(energyEfficiency));
+  // Биткоин-фермы печатают кредиты (ставка — в currencyRates, там же, где у очков и влияния).
+  const farmCreditsPerSec = baseCreditsPerSecond(tiles, proximityMultipliers);
+  if (farmCreditsPerSec.gt(0)) {
+    credits = credits.add(farmCreditsPerSec.mul(dt).mul(energyEfficiency));
   }
 
   /*
@@ -119,7 +122,7 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
   }
 
   // Влияние с политических центров.
-  const influencePerSec = baseInfluencePerSecond(tiles);
+  const influencePerSec = baseInfluencePerSecond(tiles, proximityMultipliers);
   if (influencePerSec.gt(0)) {
     influence = influence.add(
       influencePerSec.mul(dt).mul(energyEfficiency).mul(influenceMultiplier),

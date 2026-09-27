@@ -206,6 +206,48 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   },
 
   // TIER 4: Ультимативные улучшения и награды за концовки
+  /*
+   * ДВА БЕСКОНЕЧНЫХ УЛУЧШЕНИЯ — СТОК QP МЕЖДУ МАГАЗИНОМ И ВОЗНЕСЕНИЕМ (Scens/18, §6).
+   *
+   * Все конечные улучшения вместе стоят ≈ 2 800 QP, вознесение требует 1 000 000. Между ними
+   * очки было не на что тратить: повторяемые исследования и эволюции открываются ПОСЛЕ
+   * вознесения. Цена ×1,15 за уровень: 30-й уровень стоит ~530, 60-й ~35 000, 80-й ~570 000 —
+   * то есть улучшения тянутся ровно через ту пропасть, что была пустой, а эффект ×1,03 за
+   * уровень к 80-му даёт ×10, что ниже любого множителя вознесения. Это временный сток:
+   * обещанные Scens/15 «здания внутри главы за QP» остаются отдельной задачей.
+   */
+  quantum_overdrive: {
+    id: 'quantum_overdrive',
+    name: 'Квантовый Разгон',
+    description: 'Без предела: +3 % ко всему производству за уровень. Цена растёт с каждым уровнем.',
+    icon: '♾️',
+    cost: 8,
+    costGrowth: 1.15,
+    maxLevel: 0,
+    prerequisites: ['quantum_production'],
+    effects: {
+      productionMultiplier: 1.03,
+    },
+    tier: 2,
+    category: 'production',
+  },
+
+  quantum_archive: {
+    id: 'quantum_archive',
+    name: 'Квантовый Архив',
+    description: 'Без предела: +3 % к скорости исследований за уровень. Цена растёт с каждым уровнем.',
+    icon: '♾️',
+    cost: 8,
+    costGrowth: 1.15,
+    maxLevel: 0,
+    prerequisites: ['quantum_research'],
+    effects: {
+      researchMultiplier: 1.03,
+    },
+    tier: 2,
+    category: 'research',
+  },
+
   quantum_transcendence: {
     id: 'quantum_transcendence',
     name: 'Квантовая Трансценденция',
@@ -302,9 +344,27 @@ export function calculateQuantumPoints(state: {
   megastructuresBuilt: number;
   endingsAchieved: number;
   galaxiesUnlocked?: number;
+  /** Зданий на карте в момент престижа (Scens/18, §1). */
+  buildingsPlaced?: number;
+  /** Исследованных технологий (Scens/18, §1). */
+  technologiesResearched?: number;
   prestigeCount: number;
 }): number {
   let quantumPoints = 0;
+
+  /*
+   * ОЧКИ ЗА ТО, ЧТО ПЕРВЫЙ ЗАБЕГ УМЕЕТ ПРОИЗВОДИТЬ (Scens/18, §1).
+   *
+   * Остальные слагаемые в первой главе недостижимы: биржи и контрактов нет (кредиты за забег
+   * ~50 k при пороге 500 k), политцентр и влияние — четвёртая глава, галактики — пятая,
+   * а очки исследований считаются по ОСТАТКУ — то есть игрок, который тратит их на технологии,
+   * как велит цепочка, получал ноль и серую кнопку «недостаточно прогресса». Здания и
+   * технологии — ровно то, что цепочка первой главы просит («30 зданий», «откройте
+   * переработку»), и ровно то, что видно на карте. 30 зданий + 12 технологий = 7 QP:
+   * хватает на два улучшения первого тира и на то, чтобы престиж был выбором, а не тупиком.
+   */
+  quantumPoints += Math.floor((state.buildingsPlaced ?? 0) / 10);
+  quantumPoints += Math.floor((state.technologiesResearched ?? 0) / 3);
 
   // Базовые очки от прогресса (удвоенные коэффициенты)
   // 1 QP за каждые 500k кредитов (было 1M)
@@ -339,6 +399,25 @@ export function calculateQuantumPoints(state: {
 }
 
 // Проверка, можно ли купить улучшение престижа
+/**
+ * Цена следующего уровня улучшения. ЕДИНСТВЕННОЕ место с формулой: раньше она была
+ * скопирована в панель (дважды) и в стор, и бесконечные улучшения пришлось бы дописывать
+ * в три места.
+ */
+export function prestigeUpgradeCost(upgradeId: PrestigeUpgradeId, currentLevel: number): number {
+  const upgrade = PRESTIGE_UPGRADES[upgradeId];
+  if (!upgrade) return Infinity;
+  if (upgrade.costGrowth && upgrade.costGrowth > 1) {
+    return Math.ceil(upgrade.cost * Math.pow(upgrade.costGrowth, currentLevel));
+  }
+  return upgrade.cost * (currentLevel + 1);
+}
+
+/** Есть ли у улучшения потолок уровней. `maxLevel: 0` — без предела. */
+export function isInfinitePrestigeUpgrade(upgradeId: PrestigeUpgradeId): boolean {
+  return (PRESTIGE_UPGRADES[upgradeId]?.maxLevel ?? 1) === 0;
+}
+
 export function canBuyPrestigeUpgrade(
   upgradeId: PrestigeUpgradeId,
   state: PrestigeState
@@ -350,12 +429,12 @@ export function canBuyPrestigeUpgrade(
 
   // Проверка уровня
   const currentLevel = state.upgrades[upgradeId] || 0;
-  if (currentLevel >= upgrade.maxLevel) {
+  if (upgrade.maxLevel > 0 && currentLevel >= upgrade.maxLevel) {
     return { canBuy: false, reason: 'Максимальный уровень достигнут' };
   }
 
   // Проверка стоимости
-  const cost = upgrade.cost * (currentLevel + 1); // Линейный рост стоимости
+  const cost = prestigeUpgradeCost(upgradeId, currentLevel);
   if (state.availableQuantumPoints < cost) {
     return { canBuy: false, reason: `Недостаточно Quantum Points (нужно ${cost})` };
   }

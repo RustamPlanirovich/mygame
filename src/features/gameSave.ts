@@ -40,6 +40,7 @@ import type Decimal from 'break_eternity.js';
 import { D } from '../core/math/format.ts';
 import { normalizeNanoAllocation } from '../core/constants/nanoSwarm';
 import { POLICIES } from '../core/constants/policies';
+import { freshTraderDemand } from '../core/constants/npcTrader';
 import type {
   AegisState,
   AscensionState,
@@ -171,8 +172,10 @@ const MEGASTRUCTURE_BUILD_SECONDS: Partial<Record<MegastructureId, number>> = Ob
  *      become `tileSettings.rules`, which the game loop actually runs.
  * v3 = savings account de-inflation: balances blown up by the old 2%-per-5-minutes compound
  *      interest are cut back to the deposited principal.
+ * v4 = building counts recomputed from the tiles that actually exist: startMap wiped the field
+ *      without resetting the counters, so prices stayed inflated from the previous map.
  */
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 // ============================================================================
 // SECTION 1 — primitive + Decimal codecs (symmetric by construction)
@@ -2146,6 +2149,7 @@ interface SavedPrestige {
   lifetimeQuantumPoints: number;
   availableQuantumPoints: number;
   prestigeCount: number;
+  blueprints?: string[];
   upgrades: Record<string, number>;
   stats: {
     totalPlaytime: number;
@@ -2162,6 +2166,7 @@ const encPrestige = (src: PrestigeState): SavedPrestige => ({
   availableQuantumPoints: num(src.availableQuantumPoints, 0),
   prestigeCount: nonNegInt(src.prestigeCount, 0),
   upgrades: encNumRecord<PrestigeUpgradeId>(src.upgrades),
+  blueprints: encArray(src.blueprints ?? [], (id) => String(id)),
   stats: {
     totalPlaytime: num(src.stats?.totalPlaytime, 0),
     totalCreditsEarned: encD(src.stats?.totalCreditsEarned),
@@ -2180,6 +2185,8 @@ const decPrestige = (raw: unknown): PrestigeState => {
     availableQuantumPoints: Math.max(0, num(r.availableQuantumPoints, 0)),
     prestigeCount: nonNegInt(r.prestigeCount, 0),
     upgrades: decNumRecord<PrestigeUpgradeId>(r.upgrades),
+    // Сейвы до чертежей: пустой список; то, что уже построено, считается уликой (blueprints.ts).
+    blueprints: Array.isArray(r.blueprints) ? r.blueprints.filter((id): id is string => typeof id === 'string') : [],
     stats: {
       totalPlaytime: Math.max(0, num(stats.totalPlaytime, 0)),
       totalCreditsEarned: decD(stats.totalCreditsEarned, 0),
@@ -2572,7 +2579,8 @@ const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').Scenari
  * Лог обрезается и здесь, а не только в сторе: сейв читается и от старых клиентов, и
  * распухший массив реплик попал бы в каждое автосохранение целиком.
  */
-const ICARUS_SAVE_LOG_LIMIT = 30;
+// Столько же, сколько держит стор (ICARUS_LOG_LIMIT): иначе вкладка «Реплики» теряла бы хвост при каждой загрузке.
+const ICARUS_SAVE_LOG_LIMIT = 100;
 
 const encIcarus = (src: import('../core/gameTypes.tutorial').IcarusState | undefined) => ({
   said: Object.fromEntries(
@@ -2641,8 +2649,12 @@ const encTraderDeal = (deal: import('../core/constants/npcTrader').TraderDeal) =
 const encNpcTrader = (src: import('../core/constants/npcTrader').NpcTraderState | undefined) => ({
   met: src?.met === true,
   firstDealDone: src?.firstDealDone === true,
+  wants: String(src?.wants ?? ''),
   deals: encArray(src?.deals ?? [], encTraderDeal),
   refreshAt: nonNegInt(src?.refreshAt, 0),
+  demand: Object.fromEntries(
+    Object.entries(src?.demand ?? {}).map(([resource, left]) => [String(resource), nonNegInt(left, 0)])
+  ),
 });
 
 const decNpcTrader = (raw: unknown): import('../core/constants/npcTrader').NpcTraderState => {
@@ -2671,8 +2683,22 @@ const decNpcTrader = (raw: unknown): import('../core/constants/npcTrader').NpcTr
   return {
     met: r.met === true,
     firstDealDone: r.firstDealDone === true,
+    // Сейвы до Scens/16 не знали, чем торговец берёт плату: тогда это была нефть по умолчанию.
+    wants: (typeof r.wants === 'string' && r.wants ? r.wants : 'oil') as import('../core/gameTypes').ResourceType,
     deals,
     refreshAt: nonNegInt(r.refreshAt, 0),
+    /*
+     * Остаток спроса торговца на кредиты (Scens/17, §4.2). Сейвы до этой правки его не знают:
+     * знакомому торговцу, у которого обучающая сделка закрыта, выдаём свежее окно — иначе
+     * сбыт появился бы только после ближайшего обновления предложений, через полчаса.
+     */
+    demand: isRec(r.demand)
+      ? Object.fromEntries(
+          Object.entries(rec(r.demand)).map(([resource, left]) => [resource, nonNegInt(left, 0)])
+        )
+      : r.firstDealDone === true
+        ? freshTraderDemand()
+        : {},
   };
 };
 
@@ -2699,8 +2725,18 @@ const encUiPrefs = (src: import('../core/gameTypes').UiPrefsState | undefined) =
     onlyAffordable: bool(src?.buildPanel?.onlyAffordable, false),
     onlyUnlocked: bool(src?.buildPanel?.onlyUnlocked, true),
     sortBy: str(src?.buildPanel?.sortBy, 'name'),
+    category: str(src?.buildPanel?.category, 'all'),
+  },
+  layout: {
+    icarusLogExpanded: bool(src?.layout?.icarusLogExpanded, false),
+    minimapOpen: bool(src?.layout?.minimapOpen, false),
   },
 });
+
+/** Категории панели строительства — список, по которому сейв сверяется при чтении. */
+const BUILD_PANEL_CATEGORIES: readonly import('../core/gameTypes').BuildPanelCategory[] = [
+  'all', 'energy', 'mining', 'processing', 'defense', 'science', 'storage', 'culture', 'other',
+];
 
 const decUiPrefs = (raw: unknown): import('../core/gameTypes').UiPrefsState | undefined => {
   /*
@@ -2711,7 +2747,9 @@ const decUiPrefs = (raw: unknown): import('../core/gameTypes').UiPrefsState | un
   if (raw == null || typeof raw !== 'object') return undefined;
   const r = rec(raw);
   const panel = rec(r.buildPanel);
+  const layout = rec(r.layout);
   const sortBy = str(panel.sortBy, 'name');
+  const category = str(panel.category, 'all');
   return {
     pinnedResources: Array.isArray(r.pinnedResources)
       ? r.pinnedResources.filter((id): id is ResourceType => typeof id === 'string')
@@ -2725,6 +2763,14 @@ const decUiPrefs = (raw: unknown): import('../core/gameTypes').UiPrefsState | un
         sortBy === 'cost' || sortBy === 'placed' || sortBy === 'name'
           ? (sortBy as import('../core/gameTypes').BuildPanelSort)
           : 'name',
+      category: (BUILD_PANEL_CATEGORIES as readonly string[]).includes(category)
+        ? (category as import('../core/gameTypes').BuildPanelCategory)
+        : 'all',
+    },
+    // Сейвы до Scens/17 секции не знают: свёрнуто — как у новой партии.
+    layout: {
+      icarusLogExpanded: bool(layout.icarusLogExpanded, false),
+      minimapOpen: bool(layout.minimapOpen, false),
     },
   };
 };
@@ -3322,11 +3368,71 @@ const migrateV2toV3: MigrationStep = (save) => {
   return next;
 };
 
+/**
+ * v3 -> v4: счётчики зданий пересчитываются по реально стоящим зданиям.
+ *
+ * `building.count` — это «сколько таких зданий стоит СЕЙЧАС»: по нему считается цена
+ * следующей копии (`baseCost × costFactor^count`), и снос его уменьшает. Но `startMap`
+ * стирал поле и НЕ трогал счётчики, поэтому на новой карте игрок платил цену, набитую на
+ * предыдущей, за здание, которого у него больше нет. На «Бесплодной Луне» это был тупик:
+ * Малый Конденсатор — единственный ранний источник лимита энергии — стоил под 900 энергии
+ * при потолке 500-800, то есть накопить на него нельзя было ни ресурсами, ни кредитами.
+ *
+ * startMap починен, но уже сохранённые партии остались бы с раздутыми счётчиками до конца
+ * игры, поэтому чиним их здесь. Опора надёжная: счётчик наращивают ТОЛЬКО постановки на
+ * клетку (база и орбитальные платформы) — `buyBuilding` без клетки в игре не вызывается
+ * ниоткуда, а зданий, которые считаются, но нигде не стоят, в каталоге нет.
+ *
+ * Если ни одной клетки в сейве нет вообще (пустой или битый `grid`), не трогаем ничего:
+ * обнулить счётчики по отсутствию доказательств хуже, чем оставить как есть.
+ */
+const migrateV3toV4: MigrationStep = (save) => {
+  const next: AnyRec = { ...save };
+
+  if (!Array.isArray(next.buildings)) {
+    next.saveVersion = 4;
+    return next;
+  }
+
+  const placed = new Map<string, number>();
+  let sawAnyTile = false;
+
+  const countTiles = (tiles: unknown) => {
+    if (!isRec(tiles)) return;
+    for (const buildingId of Object.values(tiles)) {
+      if (typeof buildingId !== 'string' || !buildingId) continue;
+      sawAnyTile = true;
+      placed.set(buildingId, (placed.get(buildingId) ?? 0) + 1);
+    }
+  };
+
+  countTiles(rec(next.grid).tiles);
+  const platforms = rec(next.galaxies).platforms;
+  if (Array.isArray(platforms)) {
+    for (const p of platforms) countTiles(rec(rec(p).grid).tiles);
+  }
+
+  if (!sawAnyTile) {
+    next.saveVersion = 4;
+    return next;
+  }
+
+  next.buildings = next.buildings.map((entry: unknown) => {
+    const e = rec(entry);
+    if (typeof e.id !== 'string') return entry;
+    return { ...e, count: placed.get(e.id) ?? 0 };
+  });
+
+  next.saveVersion = 4;
+  return next;
+};
+
 /** version -> step that upgrades it to version+1. */
 const MIGRATIONS: Record<number, MigrationStep> = {
   0: migrateV0toV1,
   1: migrateV1toV2,
   2: migrateV2toV3,
+  3: migrateV3toV4,
 };
 
 /**

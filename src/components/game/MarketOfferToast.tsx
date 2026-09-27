@@ -27,7 +27,8 @@ export function MarketOfferToast() {
   if (alerts.length === 0) return null;
 
   return (
-    <div className="pointer-events-none fixed bottom-4 right-4 z-[190] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2">
+    // На телефоне внизу — полоса быстрых кнопок (Scens/17, §3.10): карточка встаёт над ней.
+    <div className="pointer-events-none fixed bottom-14 right-4 z-[190] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 md:bottom-4">
       {alerts.map((alert) => (
         <div
           key={alert.id}

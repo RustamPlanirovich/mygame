@@ -7,67 +7,88 @@
  * действия. Здесь пролог и все объяснения идут ПОТОКОМ в лог, поверх карты: игрок
  * читает играя, а не читает вместо игры.
  *
- * Панель узкая, свёртывается до одной строки и никогда не перехватывает клики по карте
- * вне своей рамки. Выключить ИКАРа совсем нельзя — только убавить плотность до
- * «критическое»: без него игрок теряет сюжет и уже не возвращается.
+ * ОДНА СТРОКА ПО УМОЛЧАНИЮ (Scens/17, §3.4)
+ * Развёрнутый лог висел на карте всю партию, хотя читают его раз в несколько минут. Теперь
+ * видна последняя реплика в одну строку и счётчик того, что пришло, пока игрок не смотрел;
+ * клик раскрывает последние десять. Развёрнутость помнится в сейве слота (uiPrefs.layout).
+ * Полный лог — вкладка «Реплики» раздела «Архив», плотность речи — в «Настройках»: её
+ * трогают раз за игру, и держать три кнопки на плашке поверх карты незачем.
+ *
+ * Выключить ИКАРа совсем нельзя — только убавить плотность до «важное»: без него игрок
+ * теряет сюжет и уже не возвращается.
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Radio } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
+import { useUiStore } from '../../features/uiStore';
 
-/** Подписи плотности — те же три позиции, что в IcarusVerbosity. */
-const VERBOSITY_LABELS: { id: string; label: string; title: string }[] = [
-  { id: 'all', label: 'Всё', title: 'Все реплики, включая атмосферные' },
-  { id: 'new', label: 'Новое', title: 'Объяснения механик и важное' },
-  { id: 'critical', label: 'Важное', title: 'Только то, без чего непонятно, что происходит' },
-];
-
-/** Сколько реплик показываем. Лог в состоянии длиннее — панели столько не нужно. */
-const VISIBLE_LINES = 6;
+/** Сколько реплик показывает развёрнутая плашка. Остальное — во вкладке «Реплики» архива. */
+const VISIBLE_LINES = 10;
 
 export function IcarusLog() {
   const log = useGameStore((s) => s.icarus.log);
-  const verbosity = useGameStore((s) => s.icarus.verbosity);
-  const setVerbosity = useGameStore((s) => s.setIcarusVerbosity);
+  const expanded = useGameStore((s) => s.uiPrefs.layout.icarusLogExpanded);
+  const setUiPrefs = useGameStore((s) => s.setUiPrefs);
+  const openSection = useUiStore((s) => s.open);
 
-  const [collapsed, setCollapsed] = useState(false);
+  /*
+   * «Прочитано» — всё, что прозвучало до монтирования (это история из сейва) и до последнего
+   * раза, когда лог был развёрнут. Время, а не длина лога: лог обрезается по лимиту, и
+   * длина перестаёт расти ровно тогда, когда реплик больше всего.
+   */
+  const [seenAt, setSeenAt] = useState(() => Date.now());
+  useEffect(() => {
+    if (expanded) setSeenAt(Date.now());
+  }, [expanded, log.length]);
+
   const bottomRef = useRef<HTMLDivElement | null>(null);
-
   // Новая реплика всегда видна: иначе игрок узнаёт о ней, только пролистав вручную.
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ block: 'end' });
-  }, [log.length]);
+    if (expanded) bottomRef.current?.scrollIntoView({ block: 'end' });
+  }, [log.length, expanded]);
 
   if (log.length === 0) return null;
 
   const visible = log.slice(-VISIBLE_LINES);
   const last = log[log.length - 1];
+  const unread = expanded ? 0 : log.filter((entry) => entry.at > seenAt).length;
+
+  const toggle = () => setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
 
   return (
-    /* Позицию задаёт левая нижняя колонка в App.tsx — см. комментарий в Minimap. */
+    /* Позицию задаёт левая нижняя колонка в App.tsx. */
     <div className="pointer-events-auto w-[min(24rem,calc(100vw-1.5rem))]">
       <div className="rounded border border-cyber-blue/40 bg-cyber-black/95 shadow-lg">
         <button
           type="button"
           className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
-          onClick={() => setCollapsed(!collapsed)}
-          title={collapsed ? 'Развернуть' : 'Свернуть'}
+          onClick={toggle}
+          title={expanded ? 'Свернуть' : 'Развернуть последние реплики'}
         >
           <Radio size={13} className="shrink-0 text-cyber-blue" />
           <span className="min-w-0 flex-1 truncate text-xs text-cyber-blue">
-            {collapsed ? `${last.speaker ? `${last.speaker}: ` : ''}${last.text}` : 'ИКАР'}
+            {expanded ? 'ИКАР' : `${last.speaker ? `${last.speaker}: ` : ''}${last.text}`}
           </span>
-          {collapsed ? (
-            <ChevronUp size={13} className="shrink-0 text-cyber-text-dim" />
-          ) : (
+          {unread > 0 && (
+            <span
+              className="shrink-0 rounded-full px-1.5 text-3xs font-bold tabular-nums text-ink-950"
+              style={{ background: 'var(--info)' }}
+              title={`Новых реплик: ${unread}`}
+            >
+              {unread}
+            </span>
+          )}
+          {expanded ? (
             <ChevronDown size={13} className="shrink-0 text-cyber-text-dim" />
+          ) : (
+            <ChevronUp size={13} className="shrink-0 text-cyber-text-dim" />
           )}
         </button>
 
-        {!collapsed && (
+        {expanded && (
           <>
-            <div className="max-h-40 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2">
+            <div className="max-h-48 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2">
               {visible.map((entry, index) => (
                 <p
                   key={`${entry.id}_${entry.at}`}
@@ -88,27 +109,22 @@ export function IcarusLog() {
               ))}
               <div ref={bottomRef} />
             </div>
-
-            {/*
-              Плотность речи — три позиции, а не тумблер вкл/выкл: см. шапку файла.
-            */}
-            <div className="flex items-center gap-1 border-t border-cyber-blue/20 px-2.5 py-1.5">
-              <span className="mr-1 text-[10px] text-cyber-text-dim">Говорить:</span>
-              {VERBOSITY_LABELS.map((option) => (
-                <button
-                  key={option.id}
-                  type="button"
-                  title={option.title}
-                  className={`rounded px-1.5 py-0.5 text-[10px] ${
-                    verbosity === option.id
-                      ? 'bg-cyber-blue/20 text-cyber-blue'
-                      : 'text-cyber-text-dim hover:text-cyber-text'
-                  }`}
-                  onClick={() => setVerbosity(option.id)}
-                >
-                  {option.label}
-                </button>
-              ))}
+            <div className="flex items-center justify-between border-t border-cyber-blue/20 px-2.5 py-1">
+              <button
+                type="button"
+                className="text-[10px] text-cyber-text-dim hover:text-cyber-text"
+                onClick={() => openSection('archive')}
+              >
+                Все реплики и архив ▸
+              </button>
+              <button
+                type="button"
+                className="text-[10px] text-cyber-text-dim hover:text-cyber-text"
+                onClick={() => openSection('settings')}
+                title="Плотность речи ИКАРа"
+              >
+                Как часто говорить ▸
+              </button>
             </div>
           </>
         )}

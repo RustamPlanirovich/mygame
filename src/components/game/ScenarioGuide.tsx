@@ -8,23 +8,81 @@
  *
  * Панель не мешает: её можно свернуть до одной строки или закрыть совсем (вернуть — в настройках
  * сценария внизу подсказки).
+ *
+ * ПО УМОЛЧАНИЮ — ОДНА СТРОКА (Scens/17, §3.3). Текст «зачем / где» читают один раз, а плашка
+ * висит всю партию поверх карты. Свёрнутый вид — заголовок-проблема и счётчик; клик
+ * разворачивает объяснение. Выполненный шаг вспыхивает «✓ +300 ₡» на две секунды, и следующий
+ * приходит уже свёрнутым. На телефоне подсказка свёрнута всегда: развёрнутая закрывала
+ * половину экрана, и сохранённое «развёрнуто» с десктопа там не действует.
  */
 
-import { ChevronDown, ChevronUp, Target, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, ChevronDown, ChevronUp, Target, X } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { availableScenarioSteps, currentScenarioStep } from '../../core/constants/scenario';
+import {
+  SCENARIO,
+  SCENARIO_DONE_TITLE,
+  availableScenarioSteps,
+  currentScenarioStep,
+  type ScenarioStep,
+} from '../../core/constants/scenario';
 import { formatNumber } from '../../core/math/format';
 import { D } from '../../core/math/format';
+import { selectChapterPrestige } from '../../core/constants/chapters';
+import { useDevice } from '../../hooks/useDevice';
+
+/** Сколько живёт вспышка выполненного шага. */
+const FLASH_MS = 2000;
+
+function rewardText(reward: ScenarioStep['reward']): string {
+  if (!reward) return '';
+  return [
+    reward.credits && `+${formatNumber(D(reward.credits))} ₡`,
+    reward.researchPoints && `+${formatNumber(D(reward.researchPoints))} иссл.`,
+    reward.influence && `+${formatNumber(D(reward.influence))} вл.`,
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
 
 export function ScenarioGuide() {
   const scenario = useGameStore((s) => s.scenario);
-  const prestigeCount = useGameStore((s) => s.prestige.prestigeCount);
+  // Глава — по престижам или уликам (Scens/18, §5), как и у всех панелей.
+  const prestigeCount = useGameStore(selectChapterPrestige);
   const setCollapsed = useGameStore((s) => s.setScenarioCollapsed);
   const dismiss = useGameStore((s) => s.dismissScenario);
   const openSection = useUiStore((s) => s.open);
+  const setUiPrefs = useGameStore((s) => s.setUiPrefs);
+  const { isMobile } = useDevice();
+  // На телефоне — своё «развёрнуто» на время показа, не трогающее сохранённое.
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  /*
+   * Вспышка выполненного шага. Признак — свежее уведомление тика «Цель выполнена», а не рост
+   * completedIds: загрузка сейва тоже «добавляет» шаги, и по росту массива вспыхивало бы всё
+   * пройденное раньше. У уведомления есть время — старое из сейва не вспыхнет.
+   */
+  const latest = useGameStore((s) => s.galaxies.notifications[0]);
+  const [flash, setFlash] = useState<{ title: string; reward: string } | null>(null);
+  useEffect(() => {
+    if (!latest || latest.title !== SCENARIO_DONE_TITLE) return;
+    if (Date.now() - latest.timestamp > FLASH_MS) return;
+    const step = SCENARIO.find((candidate) => candidate.title === latest.message);
+    setFlash({ title: latest.message, reward: rewardText(step?.reward) });
+    const timer = setTimeout(() => {
+      setFlash(null);
+      // Следующий шаг приходит свёрнутым: развёрнутым его оставил бы прошлый шаг.
+      setCollapsed(true);
+      setMobileOpen(false);
+    }, FLASH_MS);
+    return () => clearTimeout(timer);
+  }, [latest, setCollapsed]);
 
   if (scenario.dismissed) return null;
+
+  const collapsed = isMobile ? !mobileOpen : scenario.collapsed;
+  const toggleCollapsed = () => (isMobile ? setMobileOpen((v) => !v) : setCollapsed(!scenario.collapsed));
 
   /*
    * Считаем от доступных шагов, а не от всей цепочки: часть шагов заперта до своих глав
@@ -37,14 +95,28 @@ export function ScenarioGuide() {
   const doneCount = available.filter((s) => scenario.completedIds.includes(s.id)).length;
 
   return (
-    <div className="pointer-events-auto absolute left-3 top-3 z-20 w-[min(22rem,calc(100vw-1.5rem))]">
+    /*
+     * На десктопе слева стоит быстрая панель (QuickRail, 36px + отступ): подсказка лежала
+     * ровно поверх её верхних кнопок, и «Строительство» с «Инспектором» были недоступны,
+     * пока игрок не свернёт цепочку (Scens/17, §1.1). md — тот же порог, что isMobile.
+     */
+    <div className="pointer-events-auto absolute left-3 top-3 z-20 w-[min(22rem,calc(100vw-1.5rem))] md:left-12">
       <div className="rounded border border-cyber-green/40 bg-cyber-black/95 shadow-lg">
         {/* Заголовок: виден всегда, в том числе в свёрнутом виде */}
+        {flash ? (
+          <div className="flex w-full items-center gap-2 bg-cyber-green/15 px-2.5 py-1.5" role="status">
+            <Check size={13} className="shrink-0 text-cyber-green" />
+            <span className="min-w-0 flex-1 truncate text-xs text-cyber-green">{flash.title}</span>
+            {flash.reward && (
+              <span className="shrink-0 font-mono text-[10px] tabular-nums text-cyber-green">{flash.reward}</span>
+            )}
+          </div>
+        ) : (
         <button
           type="button"
           className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
-          onClick={() => setCollapsed(!scenario.collapsed)}
-          title={scenario.collapsed ? 'Развернуть' : 'Свернуть'}
+          onClick={toggleCollapsed}
+          title={collapsed ? 'Развернуть' : 'Свернуть'}
         >
           <Target size={13} className="shrink-0 text-cyber-green" />
           <span className="min-w-0 flex-1 truncate text-xs text-cyber-green">
@@ -53,14 +125,15 @@ export function ScenarioGuide() {
           <span className="shrink-0 font-mono text-[10px] tabular-nums text-cyber-text-dim">
             {doneCount}/{available.length}
           </span>
-          {scenario.collapsed ? (
+          {collapsed ? (
             <ChevronDown size={13} className="shrink-0 text-cyber-text-dim" />
           ) : (
             <ChevronUp size={13} className="shrink-0 text-cyber-text-dim" />
           )}
         </button>
+        )}
 
-        {!scenario.collapsed && (
+        {!collapsed && !flash && (
           <div className="border-t border-cyber-green/20 px-2.5 py-2">
             {done ? (
               <p className="text-[11px] leading-snug text-cyber-text-dim">
@@ -83,15 +156,7 @@ export function ScenarioGuide() {
 
                 {step!.reward && (
                   <p className="mt-1.5 font-mono text-[10px] tabular-nums text-cyber-text-dim">
-                    Награда:{' '}
-                    {[
-                      step!.reward.credits && `${formatNumber(D(step!.reward.credits))} ₡`,
-                      step!.reward.researchPoints &&
-                        `${formatNumber(D(step!.reward.researchPoints))} иссл.`,
-                      step!.reward.influence && `${formatNumber(D(step!.reward.influence))} вл.`,
-                    ]
-                      .filter(Boolean)
-                      .join(', ')}
+                    Награда: {rewardText(step!.reward)}
                   </p>
                 )}
 
@@ -100,7 +165,11 @@ export function ScenarioGuide() {
                     <button
                       type="button"
                       className="btn-primary btn-xs"
-                      onClick={() => openSection(step!.section!)}
+                      onClick={() => {
+                        // Шаг про культуру ведёт сразу на нужную вкладку каталога, а не на «Все».
+                        if (step!.buildCategory) setUiPrefs({ buildPanel: { category: step!.buildCategory } });
+                        openSection(step!.section!);
+                      }}
                     >
                       Показать где
                     </button>

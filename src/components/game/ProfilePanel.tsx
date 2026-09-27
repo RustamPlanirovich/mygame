@@ -10,7 +10,10 @@ import {
 import { useGameStore } from '../../features/gameStore';
 import { DEFAULT_SETTINGS } from '../../core/gameTypes.settings';
 import type { GameSettings } from '../../core/gameTypes.settings';
-import { Save, LogOut, User, Mail, Shield, Clock, Gamepad2 } from 'lucide-react';
+import { Save, LogOut, User, Mail, Shield, Clock, Gamepad2, Settings, HelpCircle } from 'lucide-react';
+import { Tabs } from '../ui';
+import { useUiStore } from '../../features/uiStore';
+import { ProfileStats } from './ProfileStats';
 
 /**
  * Куда сейчас пишется прогресс. Игрок видел только кнопку «Управление сохранениями»
@@ -33,9 +36,28 @@ interface ProfilePanelProps {
   onShowSaveManager: () => void;
   onShowGameSlots: () => void;
   onClose: () => void;
+  /** Справка — модалка уровня App (F1); профиль лишь зовёт её. */
+  onShowHelp: () => void;
+  /** Вход в админку — только персоналу; кнопка переехала сюда из шапки (Scens/17, §3.1). */
+  onOpenAdmin?: () => void;
 }
 
-export const ProfilePanel = ({ onShowSaveManager, onShowGameSlots, onClose }: ProfilePanelProps) => {
+type ProfileTab = 'account' | 'stats';
+
+const PROFILE_TABS = [
+  { id: 'account' as const, label: 'Аккаунт' },
+  { id: 'stats' as const, label: 'Статистика' },
+];
+
+export const ProfilePanel = ({
+  onShowSaveManager,
+  onShowGameSlots,
+  onClose,
+  onShowHelp,
+  onOpenAdmin,
+}: ProfilePanelProps) => {
+  const [tab, setTab] = useState<ProfileTab>('account');
+  const openSection = useUiStore((s) => s.open);
   const [settings, setSettings] = useState<GameSettings>(DEFAULT_SETTINGS);
   const [isSaving, setIsSaving] = useState(false);
   const [sessionInfo, setSessionInfo] = useState<{
@@ -161,7 +183,53 @@ export const ProfilePanel = ({ onShowSaveManager, onShowGameSlots, onClose }: Pr
   };
 
   return (
+    <div>
+      <div className="px-4 pt-3">
+        <Tabs items={PROFILE_TABS} value={tab} onChange={setTab} size="sm" />
+      </div>
+      {tab === 'stats' ? (
+        <ProfileStats onNavigate={onClose} />
+      ) : (
     <div className="p-4 space-y-6">
+      {/*
+        Настройки и справка продублированы здесь (Scens/17, §3.7): в профиль идут, когда
+        «что-то не так», и искать их в меню разделов в этот момент — лишний круг.
+      */}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          className="btn flex items-center gap-1.5"
+          onClick={() => {
+            openSection('settings');
+            onClose();
+          }}
+        >
+          <Settings className="h-3.5 w-3.5" /> Настройки
+        </button>
+        <button
+          type="button"
+          className="btn flex items-center gap-1.5"
+          onClick={() => {
+            onClose();
+            onShowHelp();
+          }}
+        >
+          <HelpCircle className="h-3.5 w-3.5" /> Справка
+        </button>
+        {onOpenAdmin && (
+          <button
+            type="button"
+            className="btn flex items-center gap-1.5 text-warning"
+            onClick={() => {
+              onClose();
+              onOpenAdmin();
+            }}
+          >
+            <Shield className="h-3.5 w-3.5" /> Админ-панель
+          </button>
+        )}
+      </div>
+
       {/* Информация о пользователе */}
       <div className="bg-cyber-darker border border-cyber-gray rounded-lg p-4 space-y-3">
         <h3 className="text-lg font-bold text-cyber-green flex items-center gap-2">
@@ -765,6 +833,8 @@ export const ProfilePanel = ({ onShowSaveManager, onShowGameSlots, onClose }: Pr
           Выйти из аккаунта
         </button>
       </div>
+    </div>
+      )}
     </div>
   );
 };

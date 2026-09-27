@@ -1,7 +1,12 @@
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format';
-import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses } from '../../core/constants/prestige';
+import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeUpgradeCost } from '../../core/constants/prestige';
+import { BASE_ASCENSION_REQUIREMENTS } from '../../core/constants/ascension';
+import { QuantumBlueprintsSection } from './QuantumBlueprintsSection';
+import { PrestigeMapPicker } from './PrestigeMapPicker';
+import { isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import type { PrestigeUpgradeId } from '../../core/gameTypes';
+import type { MapId } from '../../core/gameTypes.maps';
 import { RotateCcw, Zap, Star, Info } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Modal } from '../ui';
@@ -24,6 +29,12 @@ export function PrestigePanel() {
 
   const [activeTab, setActiveTab] = useState<TabType>('prestige');
   const [selectedUpgrade, setSelectedUpgrade] = useState<PrestigeUpgradeId | null>(null);
+
+  // Планета следующего забега (Scens/17, §4.7): по умолчанию та же, что сейчас.
+  const chapterPrestige = useGameStore(selectChapterPrestige);
+  const canChoosePlanet = isFeatureUnlocked('maps', chapterPrestige);
+  const currentMapId = useGameStore((s) => (s.maps?.currentMapId ?? 'map_crash_site') as MapId);
+  const [runMapId, setRunMapId] = useState<MapId>(currentMapId);
 
   /*
    * Панель подписана на весь стор (`useGameStore()` без селектора), поэтому
@@ -54,9 +65,9 @@ export function PrestigePanel() {
   const renderUpgrade = (upgradeId: PrestigeUpgradeId) => {
     const upgrade = PRESTIGE_UPGRADES[upgradeId];
     const currentLevel = prestige.upgrades[upgradeId] || 0;
-    const cost = upgrade.cost * (currentLevel + 1);
+    const cost = prestigeUpgradeCost(upgradeId, currentLevel);
     const check = canBuyPrestigeUpgrade(upgradeId, prestige);
-    const maxed = currentLevel >= upgrade.maxLevel;
+    const maxed = upgrade.maxLevel > 0 && currentLevel >= upgrade.maxLevel;
 
     return (
       <div
@@ -79,7 +90,7 @@ export function PrestigePanel() {
           
           {currentLevel > 0 && (
             <div className="ml-1.5 px-1.5 py-0.5 bg-blue-600 rounded text-white text-[10px] font-bold flex-shrink-0">
-              Lv {currentLevel}/{upgrade.maxLevel}
+              Lv {currentLevel}/{upgrade.maxLevel || '∞'}
             </div>
           )}
         </div>
@@ -96,7 +107,7 @@ export function PrestigePanel() {
             disabled={!check.canBuy}
             className={`w-full px-2 py-1.5 rounded font-bold text-[11px] transition-all ${
               check.canBuy
-                ? 'bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white'
+                ? 'bg-blue-600 hover:bg-blue-700 text-white'
                 : 'bg-gray-700 text-gray-500 cursor-not-allowed'
             }`}
           >
@@ -214,7 +225,8 @@ export function PrestigePanel() {
         </div>
 
         {/* Кнопка престижа */}
-        <div className="mt-2 p-2 bg-gradient-to-r from-purple-900/50 to-blue-900/50 rounded-lg">
+        {/* Градиент на панели — только у кнопки престижа (Scens/17, §5.4): карточка вокруг плоская. */}
+        <div className="mt-2 p-2 rounded-lg border border-purple-500/30 bg-purple-900/20">
           <p className="text-white text-center mb-1 text-[11px]">
             При престиже вы получите: <span className="font-bold text-cyan-400">{quantumGain} Quantum Points</span>
           </p>
@@ -233,8 +245,9 @@ export function PrestigePanel() {
               Quantum Points
             </p>
           )}
+          {canChoosePlanet && <PrestigeMapPicker value={runMapId} onChange={setRunMapId} />}
           <button
-            onClick={performPrestige}
+            onClick={() => performPrestige(canChoosePlanet ? runMapId : undefined)}
             disabled={quantumGain <= 0}
             className={`w-full px-4 py-2 rounded-lg font-bold text-sm transition-all ${
               quantumGain > 0
@@ -278,6 +291,9 @@ export function PrestigePanel() {
           {upgradesByTier[4].map(renderUpgrade)}
         </div>
       </div>
+
+      {/* Квантовые чертежи: здания и технологии внутри открытых глав (Scens/18, §6) */}
+      <QuantumBlueprintsSection />
         </>
       )}
 
@@ -350,8 +366,10 @@ export function PrestigePanel() {
           <div className="cyber-panel p-2">
             <h3 className="text-sm font-bold text-white mb-1.5">Требования для Вознесения:</h3>
             <div className="space-y-0.5 text-[10px]">
-              <div className={prestige.prestigeCount >= 10 ? 'text-green-400' : 'text-red-400'}>
-                <IconText>{prestige.prestigeCount >= 10 ? '✓' : '✗'}</IconText> 10+ Престижей ({prestige.prestigeCount}/10)
+              {/* Порог — из констант: здесь стояла захардкоженная десятка, а правило давно 6. */}
+              <div className={prestige.prestigeCount >= BASE_ASCENSION_REQUIREMENTS.minPrestigeCount ? 'text-green-400' : 'text-red-400'}>
+                <IconText>{prestige.prestigeCount >= BASE_ASCENSION_REQUIREMENTS.minPrestigeCount ? '✓' : '✗'}</IconText>{' '}
+                {BASE_ASCENSION_REQUIREMENTS.minPrestigeCount}+ Престижей ({prestige.prestigeCount}/{BASE_ASCENSION_REQUIREMENTS.minPrestigeCount})
               </div>
               <div className={prestige.lifetimeQuantumPoints >= 1000000 ? 'text-green-400' : 'text-red-400'}>
                 <IconText>{prestige.lifetimeQuantumPoints >= 1000000 ? '✓' : '✗'}</IconText> 1M+ Lifetime QP ({formatNumber(prestige.lifetimeQuantumPoints)}/1M)
@@ -363,7 +381,7 @@ export function PrestigePanel() {
           </div>
 
           {/* Кнопка Вознесения */}
-          <div className="cyber-panel p-2 bg-gradient-to-r from-purple-900/50 to-pink-900/50">
+          <div className="cyber-panel p-2">
             <p className="text-white text-center mb-1 text-[11px]">
               При вознесении вы получите: <span className="font-bold text-purple-400">{ascensionGain} Ascension Points</span>
             </p>
@@ -393,9 +411,9 @@ export function PrestigePanel() {
         (() => {
           const upgrade = PRESTIGE_UPGRADES[selectedUpgrade];
           const currentLevel = prestige.upgrades[selectedUpgrade] || 0;
-          const cost = upgrade.cost * (currentLevel + 1);
+          const cost = prestigeUpgradeCost(selectedUpgrade, currentLevel);
           const check = canBuyPrestigeUpgrade(selectedUpgrade, prestige);
-          const maxed = currentLevel >= upgrade.maxLevel;
+          const maxed = upgrade.maxLevel > 0 && currentLevel >= upgrade.maxLevel;
 
           return (
             <Modal
@@ -404,7 +422,7 @@ export function PrestigePanel() {
               size="sm"
               icon={<span className="text-2xl leading-none"><GameIcon icon={upgrade.icon} /></span>}
               title={upgrade.name}
-              subtitle={currentLevel > 0 ? `Уровень ${currentLevel}/${upgrade.maxLevel}` : undefined}
+              subtitle={currentLevel > 0 ? `Уровень ${currentLevel}/${upgrade.maxLevel || '∞'}` : undefined}
             >
               <div className="p-4">
                   <p className="text-sm text-gray-300 mb-4"><IconText>{upgrade.description}</IconText></p>
@@ -480,7 +498,7 @@ export function PrestigePanel() {
                       disabled={!check.canBuy}
                       className={`w-full px-4 py-3 rounded-lg font-bold text-base transition-all ${
                         check.canBuy
-                          ? 'bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white'
+                          ? 'bg-blue-600 hover:bg-blue-700 text-white'
                           : 'bg-gray-700 text-gray-500 cursor-not-allowed'
                       }`}
                     >

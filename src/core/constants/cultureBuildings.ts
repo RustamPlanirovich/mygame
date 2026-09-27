@@ -1,5 +1,6 @@
 import { D } from '../math/format';
 import type { CultureBuilding, CultureBuildingType } from '../gameTypes.culture';
+import type { Building } from '../gameTypes';
 import type Decimal from 'break_eternity.js';
 
 // ==========================================
@@ -578,4 +579,32 @@ export function getCultureBuildingTypes(): CultureBuildingType[] {
  */
 export function isCultureBuilding(buildingId: string): boolean {
   return buildingId in CULTURE_BUILDINGS;
+}
+
+/**
+ * Культурные здания как здания СЕТКИ — для общего каталога (Scens/17, §3.9).
+ *
+ * Каталог культуры существовал отдельно от каталога сетки, а поставить здание можно только из
+ * второго: `placeSelectedBuildAt` ищет его в `state.buildings`. Список в панели «Культура» при
+ * этом нигде не монтировался. Итог — ни одно из этих зданий нельзя было поставить, тик культуры
+ * (он считает культурные здания по счётчикам каталога) всегда давал ноль, уровень культуры
+ * навсегда оставался первым, и третья глава («Не только завод») не проходилась.
+ *
+ * Производства ресурсов у них нет — культура, наука и счастье считаются в фазе культуры тика по
+ * этим же определениям; здесь только то, что нужно сетке: цена, рост цены, пассивная энергия и
+ * входы, если они есть.
+ */
+export function cultureGridBuildings(): Building[] {
+  return Object.values(CULTURE_BUILDINGS).map((c) => ({
+    id: c.id,
+    name: c.name,
+    description: c.description,
+    baseCost: c.baseCost,
+    creditCost: c.creditCost,
+    costFactor: c.costFactor,
+    production: {},
+    ...(c.consumption ? { consumption: c.consumption } : {}),
+    energyConsumption: c.energyConsumption,
+    count: 0,
+  }));
 }

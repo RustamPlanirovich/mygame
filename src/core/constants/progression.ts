@@ -85,17 +85,18 @@ export const DEMON_DEFS: Record<
   }
 > = {
   smart_broker: {
-    name: 'Smart-Broker',
+    // Названия подпрограмм — по функции, а не по мифологии (Scens/17, §4.5).
+    name: 'Брокер',
     description: 'Автопродажа излишков: сначала за ⚡, потом за 💰 кредиты.',
     energyPerSecond: D(2.0),
   },
   overclocker: {
-    name: 'Overclocker',
+    name: 'Разгон',
     description: 'Ускоряет заводы в 2 раза, но ест ⚡ каждую секунду.',
     energyPerSecond: D(6.0),
   },
   oracle: {
-    name: 'Oracle',
+    name: 'Аналитик',
     description: 'Подсказывает, какое здание выгоднее по окупаемости (ROI).',
     energyPerSecond: D(2.5),
   },

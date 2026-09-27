@@ -48,6 +48,7 @@ export const HELP_REFERENCES: readonly HelpReference[] = [
   },
   {
     id: 'ref-policies',
+    prestigeRequired: 3,
     section: 'reference',
     title: 'Все политики',
     summary: 'Стоимость, содержание и эффекты каждой политики по категориям.',

@@ -62,6 +62,12 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
 export interface HelpArticle {
   id: string;
   section: HelpSectionId;
+  /**
+   * С какого престижа статья показывается (главы, Scens/16 §1.3). Справка о бирже в
+   * забеге, где биржи нет, отвечала на вопрос, которого игрок ещё не задал, и задавала
+   * свой: «а где это?». Не задано — видна всегда.
+   */
+  prestigeRequired?: number;
   title: string;
   /** Одна строка над текстом: о чём статья. */
   summary: string;
@@ -77,6 +83,7 @@ export interface HelpArticle {
 export interface HelpReference {
   id: string;
   section: 'reference';
+  prestigeRequired?: number;
   title: string;
   summary: string;
   keywords?: string;

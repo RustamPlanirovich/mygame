@@ -33,14 +33,14 @@ function determineDistrictType(buildings: Building[]): DistrictType | null {
   const categories = new Map<string, number>();
   
   for (const building of buildings) {
-    const category = getBuildingCategory(building.name);
+    const category = getBuildingCategory(building);
     if (category) {
       categories.set(category, (categories.get(category) || 0) + 1);
     }
   }
   
-  // Специальные проверки для определенных типов зданий
-  const names = buildings.map(b => b.name.toLowerCase());
+  // Специальные проверки для определенных типов зданий: по id (он английский) и по имени.
+  const names = buildings.map(b => `${b.id} ${b.name}`.toLowerCase());
   
   // Электронный район: полупроводники, микросхемы, компьютеры, дисплеи
   const electronicsKeywords = ['semiconductor', 'circuit', 'computer', 'display', 'полупроводник', 'микросхем', 'компьютер', 'экран'];
@@ -136,8 +136,8 @@ function getDistrictDescription(type: DistrictType, bonus: number): string {
  * Проверить, принадлежит ли здание к типу района
  */
 function isBuildingInDistrict(building: Building, districtType: DistrictType): boolean {
-  const category = getBuildingCategory(building.name);
-  const name = building.name.toLowerCase();
+  const category = getBuildingCategory(building);
+  const name = `${building.id} ${building.name}`.toLowerCase();
   
   switch (districtType) {
     case 'electronics':
@@ -172,14 +172,21 @@ function isBuildingInDistrict(building: Building, districtType: DistrictType): b
  */
 function dbscan(buildings: Building[], epsilon: number, minPoints: number): Building[][] {
   if (buildings.length === 0) return [];
-  
+
+  /*
+   * Посещённость — по КЛЕТКЕ, а не по id. Здесь стояло `visited.add(building.id)`, а у пяти
+   * майнеров id один на всех: первый помечал посещёнными всех остальных, и район из одинаковых
+   * зданий — «добывающий сектор из шахт» — не собирался никогда. Сосед исключался тоже по id,
+   * то есть одинаковые здания не считались соседями друг другу вовсе.
+   */
+  const cellOf = (b: Building) => `${b.coord!.x},${b.coord!.y}`;
   const visited = new Set<string>();
   const clusters: Building[][] = [];
   
   for (const building of buildings) {
-    if (!building.coord || visited.has(building.id)) continue;
+    if (!building.coord || visited.has(cellOf(building))) continue;
     
-    visited.add(building.id);
+    visited.add(cellOf(building));
     
     // Найти соседей
     /*
@@ -188,7 +195,7 @@ function dbscan(buildings: Building[], epsilon: number, minPoints: number): Buil
       * районы собирались не из тех зданий.
       */
     const neighbors = buildings.filter(b => {
-      if (!b.coord || b.id === building.id) return false;
+      if (!b.coord || cellOf(b) === cellOf(building)) return false;
       return activeGridDistance(b.coord.x, b.coord.y, building.coord!.x, building.coord!.y) <= epsilon;
     });
     
@@ -200,14 +207,14 @@ function dbscan(buildings: Building[], epsilon: number, minPoints: number): Buil
     
     while (queue.length > 0) {
       const current = queue.shift()!;
-      if (visited.has(current.id)) continue;
+      if (visited.has(cellOf(current))) continue;
       
-      visited.add(current.id);
+      visited.add(cellOf(current));
       cluster.push(current);
       
       // Найти соседей текущего здания
       const currentNeighbors = buildings.filter(b => {
-        if (!b.coord || b.id === current.id || visited.has(b.id)) return false;
+        if (!b.coord || cellOf(b) === cellOf(current) || visited.has(cellOf(b))) return false;
         return activeGridDistance(b.coord.x, b.coord.y, current.coord!.x, current.coord!.y) <= epsilon;
       });
       
@@ -232,7 +239,7 @@ export function detectDistricts(buildingsWithCoords: Building[]): District[] {
   const buildingsByCategory = new Map<string, Building[]>();
   
   for (const building of buildingsWithCoords) {
-    const category = getBuildingCategory(building.name);
+    const category = getBuildingCategory(building);
     if (!category) continue;
     
     if (!buildingsByCategory.has(category)) {

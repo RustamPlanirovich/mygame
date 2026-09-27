@@ -221,7 +221,8 @@ export const applySettings = (settings: GameSettings) => {
  * при первой загрузке (см. usePinnedResources). Новых записей сюда больше не делается.
  */
 export const loadPinnedResourcesFromServer = async (): Promise<ResourceType[]> => {
-  const DEFAULT_PINNED: ResourceType[] = ['energy', 'ore', 'ice', 'carbon', 'steel', 'dark_matter'];
+  // Тёмная материя — экзотика восьмой эры; закреплять её на первом экране новичка незачем (Scens/17, §1.2).
+  const DEFAULT_PINNED: ResourceType[] = ['energy', 'ore', 'ice', 'carbon', 'steel'];
   
   if (!isAuthenticated()) {
     return DEFAULT_PINNED;

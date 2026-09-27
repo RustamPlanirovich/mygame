@@ -88,8 +88,18 @@ export async function initDb() {
   await pool.query(`
     ALTER TABLE users ADD COLUMN IF NOT EXISTS settings JSONB DEFAULT '{}';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS current_save_id INTEGER;
-    ALTER TABLE users ADD COLUMN IF NOT EXISTS pinned_resources JSONB DEFAULT '["energy", "ore", "ice", "carbon", "steel", "dark_matter"]';
+    ALTER TABLE users ADD COLUMN IF NOT EXISTS pinned_resources JSONB DEFAULT '["energy", "ore", "ice", "carbon", "steel"]';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS current_slot_id INTEGER;
+  `);
+
+  /*
+   * ADD COLUMN IF NOT EXISTS не трогает умолчание у колонки, которая уже есть: база, созданная
+   * до Scens/17, продолжала закреплять новичкам тёмную материю — экзотику восьмой эры — рядом с
+   * рудой и льдом. SET DEFAULT идемпотентен и касается только новых строк; у существующих
+   * игроков закрепления уже переехали в сейв слота (uiPrefs) и здесь не меняются.
+   */
+  await pool.query(`
+    ALTER TABLE users ALTER COLUMN pinned_resources SET DEFAULT '["energy", "ore", "ice", "carbon", "steel"]';
   `);
 
   // Таблица игровых слотов
