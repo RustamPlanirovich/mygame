@@ -3,17 +3,17 @@
  * Глобальный рынок кредитов между игроками
  */
 
-import { memo, useState, useEffect } from 'react';
+import { memo, useState, useEffect, useRef } from 'react';
 import { useAdvisorStore } from '../../../features/advisorStore';
-import { useFinanceStore } from '../../../features/financeStore';
-import { useGameStore } from '../../../features/gameStore';
+import { useMarketStore } from '../../../features/marketStore';
+import { VAULT_CREDITS } from '../../../core/gameTypes.market';
 import { formatNumber, D } from '../../../core/math/format';
 import { P2P_LENDING_CONFIG } from '../../../core/gameTypes.ai';
 import type { P2PLoanOffer, P2PLoan } from '../../../core/gameTypes.ai';
 import { EmptyState, Field, Panel, Stat, Tabs, type TabItem } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 
-type P2PTab = 'market' | 'my-offers' | 'as-lender' | 'as-borrower' | 'create';
+type P2PTab = 'market' | 'my-offers' | 'as-lender' | 'as-borrower' | 'create' | 'requests';
 
 // memo: родительская FinancePanel рендерится на каждый тик, пропсов у компонента нет.
 export const P2PLending = memo(P2PLendingImpl);
@@ -25,9 +25,11 @@ function P2PLendingImpl() {
     interestRate: 10,
     termDays: 30,
     minCreditScore: 500,
+    requiresCollateral: false,
   });
 
   const {
+    p2pRequests, fetchP2PRequests, fundP2PRequest,
     p2pOffers,
     myP2POffers,
     myLoansAsLender,
@@ -42,31 +44,22 @@ function P2PLendingImpl() {
     payP2PLoan,
   } = useAdvisorStore();
 
-  // Точечные подписки: раньше `useFinanceStore()` будил всю панель P2P на каждый
-  // set() финансового стора (тик цен акций, начисление процентов и т.д.).
-  const creditScore = useFinanceStore((s) => s.creditScore);
-
-  /*
-   * P2P-кредиты работают с ИГРОВЫМИ кредитами, как и банковские (см. registerGameCreditsAdapter
-   * в gameStore). Раньше обе ветки ходили в bank.balance — расчётный счёт биржи, — и игрок,
-   * взявший кредит, не видел денег на своём балансе.
-   */
-  const gameCredits = useGameStore((s) => s.currency.credits);
-
-  const takeCredits = (amount: ReturnType<typeof D>): boolean => {
-    let ok = false;
-    useGameStore.setState((s) => {
-      if (s.currency.credits.lt(amount)) return s;
-      ok = true;
-      return { currency: { ...s.currency, credits: s.currency.credits.sub(amount) } };
-    });
-    return ok;
-  };
-
-  const giveCredits = (amount: ReturnType<typeof D>): void => {
-    useGameStore.setState((s) => ({
-      currency: { ...s.currency, credits: s.currency.credits.add(amount) },
-    }));
+  const creditScore = useAdvisorStore(s => s.p2pCreditScore);
+  const vaultAvailable = useMarketStore(s => s.vaultCredits.available);
+  const fetchVault = useMarketStore(s => s.fetchVault);
+  const depositToVault = useMarketStore(s => s.depositToVault);
+  const withdrawFromVault = useMarketStore(s => s.withdrawFromVault);
+  const availableCredits = D(vaultAvailable);
+  const [transferAmount, setTransferAmount] = useState('1000');
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+  const perform = async (action: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    setBusy(true);
+    try { await action(); } finally {
+      await fetchVault(); busyRef.current = false; setBusy(false);
+    }
   };
 
   // Загрузка данных
@@ -74,19 +67,17 @@ function P2PLendingImpl() {
     fetchP2POffers();
     fetchMyP2PData();
     fetchP2PStats();
-  }, [fetchP2POffers, fetchMyP2PData, fetchP2PStats]);
+    fetchP2PRequests();
+    fetchVault();
+    const timer = setInterval(() => { fetchP2POffers(); fetchMyP2PData(); fetchP2PRequests(); fetchVault(); }, 30_000);
+    return () => clearInterval(timer);
+  }, [fetchP2POffers, fetchMyP2PData, fetchP2PStats, fetchP2PRequests, fetchVault]);
 
   const handleCreateOffer = async () => {
     // Проверяем баланс
     const amount = D(createForm.amount);
-    if (amount.gt(gameCredits)) {
-      alert('❌ Недостаточно кредитов колонии');
-      return;
-    }
-
-    // Списываем со счёта
-    if (!takeCredits(amount)) {
-      alert('❌ Не удалось списать средства');
+    if (amount.gt(availableCredits)) {
+      alert('❌ Недостаточно кредитов в сейфе');
       return;
     }
 
@@ -94,15 +85,14 @@ function P2PLendingImpl() {
       createForm.amount,
       createForm.interestRate / 100,
       createForm.termDays,
-      createForm.minCreditScore
+      createForm.minCreditScore,
+      createForm.requiresCollateral
     );
 
     if (result.success) {
       alert(`✅ Оффер создан! ${formatNumber(amount)} ₡ заблокировано до взятия кредита или отмены.`);
       setActiveTab('my-offers');
     } else {
-      // Возвращаем деньги
-      giveCredits(amount);
       alert(`❌ Ошибка: ${result.error}`);
     }
   };
@@ -110,9 +100,7 @@ function P2PLendingImpl() {
   const handleCancelOffer = async (offer: P2PLoanOffer) => {
     const success = await cancelP2POffer(offer.id);
     if (success) {
-      // Возвращаем деньги на счёт
-      giveCredits(D(offer.amount));
-      alert(`✅ Оффер отменён. ${formatNumber(D(offer.amount))} ₡ возвращено в кредиты колонии.`);
+      alert(`✅ Оффер отменён. ${formatNumber(D(offer.amount))} ₡ возвращено в сейф биржи.`);
     } else {
       alert('❌ Не удалось отменить оффер');
     }
@@ -126,10 +114,8 @@ function P2PLendingImpl() {
 
     const result = await borrowP2P(offer.id, creditScore);
     if (result.success) {
-      // Зачисляем деньги на счёт (за вычетом комиссии)
-      giveCredits(D(result.amountReceived || '0'));
       alert(
-        `✅ Кредит получен! ${formatNumber(D(result.amountReceived || '0'))} ₡ зачислено в кредиты колонии.`
+        `✅ Кредит получен! ${formatNumber(D(result.amountReceived || '0'))} ₡ зачислено в сейф биржи.`
       );
       setActiveTab('as-borrower');
     } else {
@@ -139,14 +125,8 @@ function P2PLendingImpl() {
 
   const handlePayLoan = async (loan: P2PLoan, amount: string) => {
     const payAmount = D(amount);
-    if (payAmount.gt(gameCredits)) {
-      alert('❌ Недостаточно кредитов колонии');
-      return;
-    }
-
-    // Списываем со счёта
-    if (!takeCredits(payAmount)) {
-      alert('❌ Не удалось списать средства');
+    if (payAmount.gt(availableCredits)) {
+      alert('❌ Недостаточно кредитов в сейфе');
       return;
     }
 
@@ -154,8 +134,6 @@ function P2PLendingImpl() {
     if (result.success) {
       alert(`✅ Платёж ${formatNumber(payAmount)} ₡ проведён успешно!`);
     } else {
-      // Возвращаем деньги
-      giveCredits(payAmount);
       alert(`❌ Ошибка: ${result.error}`);
     }
   };
@@ -166,6 +144,7 @@ function P2PLendingImpl() {
 
   const tabs: TabItem<P2PTab>[] = [
     { id: 'market', label: 'Рынок', icon: <span aria-hidden="true"><GameIcon icon="🏪" /></span> },
+    { id: 'requests', label: 'Запросы финансирования' },
     { id: 'create', label: 'Создать', icon: <span aria-hidden="true"><GameIcon icon="➕" /></span> },
     {
       id: 'my-offers',
@@ -234,6 +213,23 @@ function P2PLendingImpl() {
 
   return (
     <div className="space-y-4">
+      <Panel title="Сейф кредитования">
+        <p className="text-sm mb-2">Доступно: {formatNumber(availableCredits)} ₡. Выдача, погашение и возврат займов проходят через сейф биржи, в том числе когда вы офлайн.</p>
+        <div className="flex flex-wrap gap-2">
+          <input aria-label="Сумма перевода" type="number" min="0.000001" step="0.000001" value={transferAmount} onChange={e => setTransferAmount(e.target.value)} />
+          <button className="btn-primary" disabled={busy} onClick={() => perform(async () => {
+            const result = await depositToVault(VAULT_CREDITS, transferAmount);
+            if (!result.ok) alert(result.message);
+            else if (result.warning) alert(result.warning);
+          })}>Пополнить из колонии</button>
+          <button className="btn" disabled={busy} onClick={() => perform(async () => {
+            const result = await withdrawFromVault(VAULT_CREDITS, transferAmount);
+            if (!result.ok) alert(result.message);
+            else if (result.warning) alert(result.warning);
+          })}>Вывести в колонию</button>
+        </div>
+        <p className="text-xs text-slate-400 mt-2">Комиссия выдачи — 1% суммы займа. По новым займам комиссия возврата — 1% процентов; основной долг возвращается полностью. Старые займы сохраняют прежнюю комиссию 1% платежа.</p>
+      </Panel>
       {/* Статистика рынка */}
       {p2pStats && (
         <Panel title="💱 P2P Кредитный рынок">
@@ -296,8 +292,8 @@ function P2PLendingImpl() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleBorrow(offer)}
-                        disabled={creditScore < offer.minCreditScore}
+                        onClick={() => perform(() => handleBorrow(offer))}
+                        disabled={busy || creditScore < offer.minCreditScore}
                         className="btn-primary"
                       >
                         Взять
@@ -305,6 +301,7 @@ function P2PLendingImpl() {
                     </div>
                     <div className="flex items-center gap-4 text-sm text-slate-400">
                       <span>Кредитор: {offer.lenderName}</span>
+                      {offer.requiresCollateral && <span>Залог кредитами на всю сумму долга</span>}
                       <span>Мин. рейтинг: <span className="font-mono tabular-nums">{offer.minCreditScore}</span></span>
                       <span>До: <span className="font-mono tabular-nums">{formatDate(offer.expiresAt)}</span></span>
                     </div>
@@ -312,6 +309,25 @@ function P2PLendingImpl() {
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {activeTab === 'requests' && (
+          <div className="space-y-3">
+            {p2pRequests.length === 0 && <EmptyState title="Сейчас нет запросов финансирования" />}
+            {p2pRequests.map(request => (
+              <div className="card space-y-2" key={request.id}>
+                <p className="font-bold">{request.borrowerName}</p>
+                <p>{request.purpose}</p>
+                <p>{formatNumber(D(request.amount))} ₡ · {(request.interestRate * 100).toFixed(1)}% годовых · {request.termDays} дней</p>
+                <p className="text-xs text-slate-400">Возврат обеспечен резервом гильдии. Предложение до {formatDate(request.expiresAt)}.</p>
+                <button className="btn-primary" disabled={busy || D(request.amount).gt(availableCredits)} onClick={() => perform(async () => {
+                  const result = await fundP2PRequest(request.id);
+                  if (!result.success) alert(result.error);
+                  else setActiveTab('as-lender');
+                })}>Предоставить заём</button>
+              </div>
+            ))}
           </div>
         )}
 
@@ -370,6 +386,10 @@ function P2PLendingImpl() {
               </Field>
             </div>
 
+            <label className="flex gap-2 text-sm">
+              <input type="checkbox" checked={createForm.requiresCollateral} onChange={e => setCreateForm({ ...createForm, requiresCollateral: e.target.checked })} />
+              Залог кредитами на полную сумму долга; резерв возвращается после оплаты или используется в срок погашения.
+            </label>
             {/* Предварительный расчёт */}
             <div className="card">
               <div className="stat-label mb-2">Ожидаемый доход:</div>
@@ -396,12 +416,12 @@ function P2PLendingImpl() {
 
             <div className="flex items-center justify-between">
               <div className="text-sm text-slate-400">
-                Кредиты колонии: <span className="font-mono tabular-nums">{formatNumber(gameCredits)}</span> ₡
+                Кредиты в сейфе: <span className="font-mono tabular-nums">{formatNumber(availableCredits)}</span> ₡
               </div>
               <button
                 type="button"
-                onClick={handleCreateOffer}
-                disabled={D(createForm.amount).gt(gameCredits)}
+                onClick={() => perform(handleCreateOffer)}
+                disabled={busy || D(createForm.amount).gt(availableCredits)}
                 className="btn-info"
               >
                 Создать оффер
@@ -433,7 +453,7 @@ function P2PLendingImpl() {
                       {offer.status === 'open' && (
                         <button
                           type="button"
-                          onClick={() => handleCancelOffer(offer)}
+                          disabled={busy} onClick={() => perform(() => handleCancelOffer(offer))}
                           className="btn-danger btn-xs"
                         >
                           Отменить
@@ -500,7 +520,7 @@ function P2PLendingImpl() {
             ) : (
               <div className="space-y-2">
                 {myLoansAsBorrower.map((loan) => (
-                  <LoanPaymentCard key={loan.id} loan={loan} onPay={handlePayLoan} available={gameCredits} />
+                  <LoanPaymentCard key={loan.id} loan={loan} onPay={(loan, amount) => { void perform(() => handlePayLoan(loan, amount)); }} available={availableCredits} />
                 ))}
               </div>
             )}
@@ -519,7 +539,7 @@ function LoanPaymentCard({
 }: {
   loan: P2PLoan;
   onPay: (loan: P2PLoan, amount: string) => void;
-  /** Доступные игровые кредиты — платить теперь можно только ими. */
+  /** Свободные кредиты серверного сейфа. */
   available: ReturnType<typeof D>;
 }) {
   const [payAmount, setPayAmount] = useState('');
@@ -577,7 +597,7 @@ function LoanPaymentCard({
         {loan.daysOverdue > 0 && <span className="text-red-400">Просрочка: <span className="font-mono tabular-nums">{loan.daysOverdue}</span> дн.</span>}
       </div>
 
-      {loan.status === 'active' && (
+      {(loan.status === 'active' || loan.status === 'defaulted') && D(loan.remainingBalance).gt(0) && (
         <div className="flex items-center gap-2 mt-2">
           <input
             type="number"

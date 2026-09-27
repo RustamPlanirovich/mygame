@@ -3,6 +3,7 @@
  * Фаза 1: Мультиплеерная торговля
  */
 
+import { getTradingGuildDevelopments } from './trading-guild/index.js';
 import { realtimeHub } from './realtime.js';
 // Пороги бонусов держит guild-bonuses.js: их же читает рынок, иначе панель
 // гильдии и биржа расходятся (Scens/15, §7).
@@ -40,6 +41,17 @@ function getGuildLevelExperience(level) {
  * Создание роутов для гильдий
  */
 export function createGuildRoutes(app, pool, authMiddleware) {
+  app.use('/api/guilds/:id', async (req, res, next) => {
+    if (req.method === 'GET') return next();
+    try {
+      const guild = await pool.query('SELECT organization_key FROM guilds WHERE id = $1', [req.params.id]);
+      if (guild.rows[0]?.organization_key) {
+        return res.status(403).json({ ok: false, error: 'GUILD_CLOSED', message: 'Закрытая торговая гильдия.' });
+      }
+      next();
+    } catch (error) { next(error); }
+  });
+
   
   // ==========================================
   // ГИЛЬДИИ
@@ -56,7 +68,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         SELECT 
           g.*,
           COUNT(gm.player_id) as member_count,
-          u.email as leader_name
+          split_part(u.email, '@', 1) as leader_name
         FROM guilds g
         LEFT JOIN guild_members gm ON g.id = gm.guild_id
         LEFT JOIN users u ON g.leader_id = u.id
@@ -78,6 +90,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       
       const result = await pool.query(query, params);
       
+      const developments = await getTradingGuildDevelopments(pool);
       const countQuery = search 
         ? `SELECT COUNT(*) FROM guilds WHERE name ILIKE $1 OR tag ILIKE $1`
         : 'SELECT COUNT(*) FROM guilds';
@@ -97,7 +110,9 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           treasury: row.treasury.toString(),
           maxMembers: row.max_members,
           memberCount: parseInt(row.member_count),
-          bonuses: getGuildBonuses(row.level),
+          membershipClosed: Boolean(row.organization_key),
+          development: developments.get(row.id) ?? null,
+          bonuses: row.organization_key ? [] : getGuildBonuses(row.level),
           createdAt: new Date(row.created_at).getTime()
         })),
         total: parseInt(countResult.rows[0].count)
@@ -121,7 +136,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           g.*,
           gm.role as my_role,
           gm.contribution as my_contribution,
-          u.email as leader_name,
+          split_part(u.email, '@', 1) as leader_name,
           (SELECT COUNT(*) FROM guild_members WHERE guild_id = g.id) as member_count
         FROM guild_members gm
         JOIN guilds g ON gm.guild_id = g.id
@@ -150,7 +165,8 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           treasury: row.treasury.toString(),
           maxMembers: row.max_members,
           memberCount: parseInt(row.member_count),
-          bonuses: getGuildBonuses(row.level),
+          membershipClosed: Boolean(row.organization_key),
+          bonuses: row.organization_key ? [] : getGuildBonuses(row.level),
           createdAt: new Date(row.created_at).getTime(),
           myRole: row.my_role,
           myContribution: row.my_contribution.toString()
@@ -172,7 +188,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       const guildResult = await pool.query(`
         SELECT 
           g.*,
-          u.email as leader_name
+          split_part(u.email, '@', 1) as leader_name
         FROM guilds g
         LEFT JOIN users u ON g.leader_id = u.id
         WHERE g.id = $1
@@ -184,6 +200,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       }
       
       const guild = guildResult.rows[0];
+      const developments = await getTradingGuildDevelopments(pool);
       
       // Получаем членов гильдии
       const membersResult = await pool.query(`
@@ -212,7 +229,9 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           experienceForNextLevel: getGuildLevelExperience(guild.level).toString(),
           treasury: guild.treasury.toString(),
           maxMembers: guild.max_members,
-          bonuses: getGuildBonuses(guild.level),
+          membershipClosed: Boolean(guild.organization_key),
+          development: developments.get(guild.id) ?? null,
+          bonuses: guild.organization_key ? [] : getGuildBonuses(guild.level),
           createdAt: new Date(guild.created_at).getTime(),
           members: membersResult.rows.map(m => ({
             playerId: m.player_id.toString(),

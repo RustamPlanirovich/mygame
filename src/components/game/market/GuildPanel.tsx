@@ -2,6 +2,7 @@
  * Панель гильдии
  */
 
+import { GuildDevelopmentCard } from './GuildDevelopmentCard';
 import { useEffect, useState } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
 import { formatVolume } from '../../../utils/marketApi';
@@ -47,7 +48,7 @@ export function GuildPanel() {
   const sendGuildMessage = useMarketStore((s) => s.sendGuildMessage);
   const isLoading = useMarketStore((s) => s.isLoading);
 
-  const [view, setView] = useState<'my' | 'search' | 'create'>('my');
+  const [view, setView] = useState<'my' | 'search' | 'create'>('search');
   const [searchQuery, setSearchQuery] = useState('');
   const [newGuildName, setNewGuildName] = useState('');
   const [newGuildTag, setNewGuildTag] = useState('');
@@ -67,6 +68,15 @@ export function GuildPanel() {
       return () => clearInterval(interval);
     }
   }, [myGuild, fetchGuildChat]);
+
+  useEffect(() => {
+    const interval = setInterval(() => fetchGuilds(searchQuery), 30_000);
+    return () => clearInterval(interval);
+  }, [fetchGuilds, searchQuery]);
+
+  const partners = guilds.filter(guild => guild.membershipClosed).map(guild => (
+    <GuildDevelopmentCard key={guild.id} guild={guild} />
+  ));
 
   const handleSearch = () => {
     fetchGuilds(searchQuery);
@@ -116,6 +126,7 @@ export function GuildPanel() {
   if (myGuild) {
     return (
       <div className="space-y-4">
+        {partners}
         {/* Информация о гильдии */}
         <div className="bg-gray-800 rounded-lg p-4">
           <div className="flex items-center justify-between mb-4">
@@ -245,6 +256,7 @@ export function GuildPanel() {
   // Если не состоит в гильдии
   return (
     <div className="space-y-4">
+      {partners}
       {/* Переключатель */}
       <div className="flex gap-2">
         <button
@@ -300,7 +312,7 @@ export function GuildPanel() {
           )}
 
           <div className="space-y-2">
-            {guilds.map(guild => (
+            {guilds.filter(guild => !guild.membershipClosed).map(guild => (
               <div
                 key={guild.id}
                 className="bg-gray-700 rounded-lg p-3 flex items-center justify-between"

@@ -1,0 +1,220 @@
+/** Реальные расчёты в отдельной схеме явно указанной тестовой PostgreSQL. */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import express from 'express';
+import crypto from 'node:crypto';
+import { initMarketTables } from './market.js';
+import { initP2PLendingTables, createP2PLendingRoutes } from './p2p-lending.js';
+import { p2pTransaction, createLoanOffer, closeLoanOffer, borrowLoan, payLoan,
+  maintainLoans, initP2PSettlement, fundLoanRequest, creditProfile } from './p2p-service.js';
+import { lockVaultRows, vaultCredit, dbUnits, VAULT_CREDITS } from './market-vault.js';
+import { initTradingGuild, stepTradingGuild } from './trading-guild/index.js';
+import { STEP_MS } from './trading-guild/engine.js';
+import { createTradingGuildMetrics } from './trading-guild/metrics.js';
+import { createRoleGuard } from './admin.js';
+
+const url = process.env.TEST_GUILD_DATABASE_URL;
+describe.skipIf(!url)('Серверное кредитование — PostgreSQL', () => {
+  let admin, pool, server, base, lender, borrower;
+  const schema = `p2p_test_${process.pid}_${Date.now()}`;
+  beforeAll(async () => {
+    admin = new pg.Pool({ connectionString: url });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 8 });
+    await pool.query("CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'player')");
+    await initMarketTables(pool);
+    await initP2PLendingTables(pool);
+    await pool.query('CREATE TABLE market_sim_resource_quotes (resource TEXT PRIMARY KEY, price NUMERIC)');
+    await initTradingGuild(pool);
+    const app = express(); app.use(express.json());
+    const auth = (req, _res, next) => { req.userId = Number(req.get('Test-User')); next(); };
+    createP2PLendingRoutes(app, pool, auth);
+    createTradingGuildMetrics(app, pool, auth, createRoleGuard(pool));
+    server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    base = `http://127.0.0.1:${server.address().port}/api/p2p`;
+  }, 30000);
+  afterAll(async () => {
+    if (server) await new Promise(resolve => server.close(resolve));
+    await pool?.end();
+    if (admin) { await admin.query(`DROP SCHEMA ${schema} CASCADE`); await admin.end(); }
+  });
+  beforeEach(async () => {
+    await pool.query('TRUNCATE users, market_vault_ledger RESTART IDENTITY CASCADE');
+    lender = (await pool.query("INSERT INTO users (email,password) VALUES ('lender@test.invalid','') RETURNING id")).rows[0].id;
+    borrower = (await pool.query("INSERT INTO users (email,password) VALUES ('borrower@test.invalid','') RETURNING id")).rows[0].id;
+    await fund(lender, '100000');
+  });
+  const tx = fn => p2pTransaction(pool, fn);
+  async function fund(playerId, amount) {
+    await tx(async c => { await lockVaultRows(c, [{ playerId, resource: VAULT_CREDITS }]);
+      await vaultCredit(c, playerId, VAULT_CREDITS, dbUnits(amount), 'test_deposit'); });
+  }
+  async function balance(playerId, field = 'available') {
+    const r = (await pool.query(`SELECT ${field}::text AS value FROM market_vault WHERE player_id=$1 AND resource=$2`, [playerId, VAULT_CREDITS])).rows[0];
+    return dbUnits(r?.value ?? '0');
+  }
+  async function offer(extra = {}) {
+    return tx(c => createLoanOffer(c, lender, { amount: '1000', interestRate: '0.1', termDays: 365, ...extra }));
+  }
+  async function api(path, user, body, key = crypto.randomUUID(), version = '2', method = 'POST') {
+    const response = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', 'Test-User': String(user), 'X-P2P-Version': version, 'Idempotency-Key': key },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+    return { status: response.status, body: await response.json() };
+  }
+  async function ledger() {
+    const rows = await pool.query(`SELECT v.* FROM market_vault v LEFT JOIN
+      (SELECT player_id,resource,SUM(delta) AS total FROM market_vault_ledger GROUP BY player_id,resource) l
+      USING(player_id,resource) WHERE v.available + v.locked <> COALESCE(l.total,0) OR v.available < 0 OR v.locked < 0`);
+    expect(rows.rows).toEqual([]);
+  }
+
+  it('резервирует предложение, выдаёт деньги и возвращает долг кредитору без его браузера', async () => {
+    const o = await offer();
+    expect(await balance(lender, 'locked')).toBe(dbUnits('1000'));
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    expect(await balance(borrower)).toBe(dbUnits('990'));
+    await fund(borrower, '110');
+    await tx(c => payLoan(c, loan.id, borrower, '1100'));
+    expect(await balance(lender)).toBe(dbUnits('100099'));
+    expect(await balance(lender, 'locked')).toBe(0n);
+    expect(await balance(borrower)).toBe(0n);
+    await ledger();
+  });
+  it('отмена и истечение возвращают обеспечение ровно один раз', async () => {
+    const o = await offer();
+    await tx(c => closeLoanOffer(c, o.id, lender));
+    await tx(c => closeLoanOffer(c, o.id, lender));
+    const expired = await offer();
+    await tx(c => maintainLoans(c, new Date(expired.expires_at).getTime() + 1));
+    expect(await balance(lender)).toBe(dbUnits('100000'));
+    await ledger();
+  });
+  it('два заёмщика не получают один и тот же капитал', async () => {
+    const o = await offer();
+    const second = (await pool.query("INSERT INTO users(email,password) VALUES ('second@test.invalid','') RETURNING id")).rows[0].id;
+    const outcomes = await Promise.allSettled([borrower, second].map(id => tx(c => borrowLoan(c, o.id, id))));
+    expect(outcomes.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    expect((await pool.query('SELECT * FROM p2p_loans')).rowCount).toBe(1);
+    await ledger();
+  });
+  it('повтор HTTP с тем же ключом не создаёт второй оффер; старый клиент отклоняется', async () => {
+    const key = crypto.randomUUID();
+    const data = { amount: '1000', interestRate: 0.1, termDays: 7 };
+    const first = await api('/offers', lender, data, key);
+    const repeat = await api('/offers', lender, data, key);
+    expect(first.body.ok, JSON.stringify(first.body)).toBe(true);
+    expect(repeat.body).toEqual(first.body);
+    expect(await balance(lender, 'locked')).toBe(dbUnits('1000'));
+    expect((await api('/offers', lender, { ...data, amount: '2000' }, key)).status).toBe(409);
+    expect((await api('/offers', lender, data, crypto.randomUUID(), '1')).status).toBe(426);
+  });
+  it('платёж не доверяет рейтингу клиента, отрицательной сумме и повтору запроса', async () => {
+    const strict = await offer({ minCreditScore: 800 });
+    expect((await api(`/borrow/${strict.id}`, borrower, { creditScore: 850 })).status).toBe(400);
+    const o = await offer();
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    expect((await api(`/loans/${loan.id}/pay`, borrower, { amount: '-100' })).status).toBe(400);
+    const key = crypto.randomUUID();
+    const response = await api(`/loans/${loan.id}/pay`, borrower, { amount: '100' }, key);
+    expect(response.body.ok).toBe(true);
+    expect((await api(`/loans/${loan.id}/pay`, borrower, { amount: '100' }, key)).body).toEqual(response.body);
+    expect(await balance(borrower)).toBe(dbUnits('890'));
+    await ledger();
+  });
+  it('залог блокируется по-настоящему и погашает долг в срок', async () => {
+    const o = await offer({ requiresCollateral: true });
+    await expect(tx(c => borrowLoan(c, o.id, borrower))).rejects.toThrow('Залог');
+    await fund(borrower, '1100');
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    expect(await balance(borrower, 'locked')).toBe(dbUnits('1100'));
+    await tx(c => maintainLoans(c, new Date(loan.due_date).getTime() + 1));
+    expect(await balance(borrower, 'locked')).toBe(0n);
+    expect(await balance(lender)).toBe(dbUnits('100099'));
+    await ledger();
+  });
+  it('дробление платежей не меняет комиссию и не оставляет долг', async () => {
+    const { loan } = await tx(async c => borrowLoan(c, (await createLoanOffer(c, lender,
+      { amount: '1000', interestRate: '0.1', termDays: 365 })).id, borrower));
+    await fund(borrower, '110');
+    for (let i = 0; i < 10; i++) await tx(c => payLoan(c, loan.id, borrower, '110'));
+    expect(await balance(lender)).toBe(dbUnits('100099'));
+    expect((await creditProfile(pool, borrower)).score).toBe(510);
+    await ledger();
+  });
+  it('перенос старых офферов и платежей возвращает средства однократно', async () => {
+    for (const table of ['p2p_loan_offers', 'p2p_loans', 'p2p_loan_payments']) await pool.query(`ALTER TABLE ${table} DROP CONSTRAINT ${table}_server_settlement`);
+    const old = (await pool.query(`INSERT INTO p2p_loan_offers (lender_id,amount,interest_rate,term_days,expires_at)
+      VALUES ($1,1000,0.1,365,NOW()+INTERVAL '1 day') RETURNING id`, [lender])).rows[0];
+    const loan = (await pool.query(`INSERT INTO p2p_loans (lender_id,borrower_id,principal,interest_rate,term_days,remaining_balance,due_date)
+      VALUES ($1,$2,1000,0.1,365,1000,NOW()+INTERVAL '1 year') RETURNING id`, [lender, borrower])).rows[0];
+    await pool.query('INSERT INTO p2p_loan_payments (loan_id,amount,principal_part,interest_part) VALUES ($1,100,90,10)', [loan.id]);
+    await initP2PSettlement(pool);
+    await initP2PSettlement(pool);
+    expect(await balance(lender)).toBe(dbUnits('101099'));
+    expect((await pool.query('SELECT status FROM p2p_loan_offers WHERE id=$1', [old.id])).rows[0].status).toBe('cancelled');
+    // Старый процесс тоже не обходит защиту прямой записью в БД.
+    await expect(pool.query(`INSERT INTO p2p_loan_offers (lender_id,amount,interest_rate,term_days,expires_at)
+      VALUES ($1,1000,0.1,7,NOW())`, [lender])).rejects.toThrow();
+    await ledger();
+  });
+  it('гильдия выдаёт заём и публикует запрос с покрытым возвратом', async () => {
+    const now = Date.now();
+    const guildId = await initTradingGuild(pool, now);
+    await stepTradingGuild(pool, { now, lendingEnabled: true });
+    const guild = (await pool.query('SELECT * FROM trading_guild_state WHERE guild_id=$1', [guildId])).rows[0];
+    const offers = (await pool.query("SELECT * FROM p2p_loan_offers WHERE lender_id=$1 AND status='open'", [guild.player_id])).rows;
+    expect(offers).toHaveLength(1);
+    await tx(c => borrowLoan(c, offers[0].id, borrower, now));
+    const later = now + 4 * 3600000;
+    await stepTradingGuild(pool, { now: later, lendingEnabled: true });
+    const request = (await pool.query("SELECT * FROM p2p_loan_requests WHERE status='open'")).rows[0];
+    expect(request).toBeDefined();
+    await expect(tx(c => fundLoanRequest(c, request.id, borrower, later))).rejects.toThrow();
+    const results = await Promise.allSettled([1,2].map(() => tx(c => fundLoanRequest(c, request.id, lender, later))));
+    expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+    const funded = results.find(r => r.status === 'fulfilled').value.loan;
+    expect(dbUnits(funded.guarantee_credits)).toBe(dbUnits(funded.remaining_balance));
+    await stepTradingGuild(pool, { now: later + STEP_MS, enabled: false, lendingEnabled: false });
+    const before = await balance(lender);
+    await tx(c => maintainLoans(c, new Date(funded.due_date).getTime() + 1));
+    expect(await balance(lender)).toBeGreaterThan(before + dbUnits('2000'));
+    expect((await pool.query('SELECT remaining_balance::text AS amount FROM p2p_loans WHERE id=$1',[funded.id])).rows[0].amount).toBe('0');
+    await ledger();
+  });
+
+  it('кредитный выключатель срабатывает сразу и сохраняет торговые ордеры', async () => {
+    const now = Date.now();
+    await initTradingGuild(pool, now);
+    await stepTradingGuild(pool, { now, lendingEnabled: true });
+    const before = (await pool.query("SELECT id FROM market_orders WHERE status = 'open' ORDER BY id")).rows;
+    await stepTradingGuild(pool, { now: now + 1000, lendingEnabled: false });
+    expect((await pool.query("SELECT id FROM market_orders WHERE status = 'open' ORDER BY id")).rows).toEqual(before);
+    expect((await pool.query("SELECT * FROM p2p_loan_offers WHERE status = 'open'")).rows).toEqual([]);
+    expect((await pool.query('SELECT unallocated::text AS amount FROM p2p_guarantee_funds')).rows[0].amount).toBe('0');
+    await ledger();
+  });
+
+  it('гильдия сама принимает подходящий оффер игрока, дорогой остаётся открытым', async () => {
+    const now = Date.now();
+    await initTradingGuild(pool, now);
+    await stepTradingGuild(pool, { now, lendingEnabled: true });
+    const expensive = await offer({ interestRate: '0.4', termDays: 7 });
+    const affordable = await offer({ interestRate: '0.1', termDays: 7 });
+    await stepTradingGuild(pool, { now: now + 4 * 3600000, lendingEnabled: true });
+    const statuses = (await pool.query('SELECT id,status FROM p2p_loan_offers WHERE id=ANY($1::uuid[])', [[expensive.id, affordable.id]])).rows;
+    expect(statuses.find(r => r.id === expensive.id).status).toBe('open');
+    expect(statuses.find(r => r.id === affordable.id).status).toBe('active');
+    await ledger();
+  });
+
+  it('метрики гильдии доступны только сотрудникам', async () => {
+    await initTradingGuild(pool);
+    const endpoint = base.replace('/api/p2p', '/api/admin/trading-guild');
+    expect((await fetch(endpoint, { headers: { 'Test-User': String(lender) } })).status).toBe(403);
+    await pool.query("UPDATE users SET role='admin' WHERE id=$1", [lender]);
+    const result = await (await fetch(endpoint, { headers: { 'Test-User': String(lender) } })).json();
+    expect(result.ok).toBe(true);
+    expect(result.guild.balances).toHaveLength(5);
+    expect(result.guild.loans.debt).toBe('0');
+  });
+});

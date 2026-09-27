@@ -1,25 +1,8 @@
-/**
- * Модуль P2P кредитования
- * Глобальный рынок кредитов между игроками
- */
+/** Предложения и займы. Денежные операции выполняет общий серверный сервис. */
+import { isUuid } from './market-vault.js';
+import { initP2PSettlement, p2pTransaction, createLoanOffer, closeLoanOffer, borrowLoan,
+  payLoan, maintainLoans, creditProfile, fundLoanRequest } from './p2p-service.js';
 
-const P2P_CONSTANTS = {
-  MIN_LOAN_AMOUNT: 1000,
-  MAX_LOAN_AMOUNT: 10000000,
-  MIN_INTEREST_RATE: 0.01,
-  MAX_INTEREST_RATE: 0.5,
-  MIN_TERM_DAYS: 1,
-  MAX_TERM_DAYS: 365,
-  OFFER_LIFETIME_MS: 7 * 24 * 60 * 60 * 1000,
-  PLATFORM_FEE_PERCENT: 1,
-  MAX_ACTIVE_OFFERS: 10,
-  MAX_ACTIVE_LOANS_AS_LENDER: 20,
-  MAX_ACTIVE_LOANS_AS_BORROWER: 5,
-};
-
-/**
- * Инициализация таблиц P2P кредитования
- */
 export async function initP2PLendingTables(pool) {
   // Таблица офферов (предложений кредитов)
   await pool.query(`
@@ -75,617 +58,134 @@ export async function initP2PLendingTables(pool) {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_p2p_loans_lender ON p2p_loans(lender_id);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_p2p_loans_borrower ON p2p_loans(borrower_id);`);
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_p2p_loans_status ON p2p_loans(status);`);
+  await initP2PSettlement(pool);
 }
 
-/**
- * Создание роутов P2P кредитования
- */
+export function offerDTO(row) {
+  return { id: row.id, lenderId: String(row.lender_id), lenderName: row.lender_name,
+    amount: String(row.amount), interestRate: Number(row.interest_rate), termDays: row.term_days,
+    minCreditScore: row.min_credit_score, requiresCollateral: row.requires_collateral,
+    status: row.status, createdAt: new Date(row.created_at).getTime(), expiresAt: new Date(row.expires_at).getTime() };
+}
+
+export function loanDTO(row) {
+  return { id: row.id, offerId: row.offer_id, lenderId: String(row.lender_id), borrowerId: String(row.borrower_id),
+    lenderName: row.lender_name, borrowerName: row.borrower_name, principal: String(row.principal),
+    interestRate: Number(row.interest_rate), termDays: row.term_days, remainingBalance: String(row.remaining_balance),
+    status: row.status, startDate: new Date(row.start_date).getTime(), dueDate: new Date(row.due_date).getTime(),
+    interestPaid: String(row.interest_paid), daysOverdue: row.days_overdue,
+    collateralCredits: String(row.collateral_credits), repaymentFeeMode: row.fee_mode };
+}
+
 export function createP2PLendingRoutes(app, pool, authMiddleware) {
-  console.log('[P2P] Registering P2P lending routes...');
-  
-  // ==========================================
-  // ОФФЕРЫ (ПРЕДЛОЖЕНИЯ КРЕДИТОВ)
-  // ==========================================
-
-  /**
-   * GET /api/p2p/offers - Получить все открытые офферы
-   */
-  console.log('[P2P] Adding GET /api/p2p/offers route');
-  app.get('/api/p2p/offers', async (req, res) => {
+  // Старый интерфейс сам начисляет деньги. Он обязан обновиться до любой новой мутации.
+  app.use('/api/p2p', (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && req.get('X-P2P-Version') !== '2') {
+      return res.status(426).json({ ok: false, error: 'Обновите страницу: расчёты кредитов перенесены в сейф биржи.' });
+    }
+    next();
+  });
+  const failure = (res, error) => {
+    if (!error.status) console.error('[p2p]', error.message);
+    res.status(error.status ?? 500).json({ ok: false, error: error.status ? error.message : 'Не удалось выполнить кредитную операцию.' });
+  };
+  const read = fn => async (req, res) => { try { res.json({ ok: true, ...await fn(req) }); } catch (e) { failure(res, e); } };
+  const mutate = fn => async (req, res) => {
+    const key = req.get('Idempotency-Key');
+    if (!isUuid(key) || Object.values(req.params).some(id => !isUuid(id))) {
+      return res.status(400).json({ ok: false, error: 'Некорректный идентификатор запроса.' });
+    }
     try {
-      const { minAmount, maxAmount, maxRate, minTerm, maxTerm, minCreditScore, limit = 50, offset = 0 } =
-        req.query;
-
-      let query = `
-        SELECT 
-          o.*,
-          u.email as lender_name
-        FROM p2p_loan_offers o
-        JOIN users u ON o.lender_id = u.id
-        WHERE o.status = 'open' AND o.expires_at > NOW()
-      `;
-      const params = [];
-      let paramIndex = 1;
-
-      if (minAmount) {
-        query += ` AND o.amount >= $${paramIndex++}`;
-        params.push(parseFloat(minAmount));
-      }
-      if (maxAmount) {
-        query += ` AND o.amount <= $${paramIndex++}`;
-        params.push(parseFloat(maxAmount));
-      }
-      if (maxRate) {
-        query += ` AND o.interest_rate <= $${paramIndex++}`;
-        params.push(parseFloat(maxRate));
-      }
-      if (minTerm) {
-        query += ` AND o.term_days >= $${paramIndex++}`;
-        params.push(parseInt(minTerm));
-      }
-      if (maxTerm) {
-        query += ` AND o.term_days <= $${paramIndex++}`;
-        params.push(parseInt(maxTerm));
-      }
-      if (minCreditScore) {
-        query += ` AND o.min_credit_score <= $${paramIndex++}`;
-        params.push(parseInt(minCreditScore));
-      }
-
-      query += ` ORDER BY o.interest_rate ASC, o.amount DESC`;
-      query += ` LIMIT $${paramIndex++} OFFSET $${paramIndex++}`;
-      params.push(parseInt(limit), parseInt(offset));
-
-      const result = await pool.query(query, params);
-
-      res.json({
-        ok: true,
-        offers: result.rows.map((row) => ({
-          id: row.id,
-          lenderId: row.lender_id.toString(),
-          lenderName: row.lender_name,
-          amount: row.amount.toString(),
-          interestRate: parseFloat(row.interest_rate),
-          termDays: row.term_days,
-          minCreditScore: row.min_credit_score,
-          requiresCollateral: row.requires_collateral,
-          status: row.status,
-          createdAt: new Date(row.created_at).getTime(),
-          expiresAt: new Date(row.expires_at).getTime(),
-        })),
+      if (JSON.stringify(req.body ?? {}).length > 4096) throw Object.assign(new Error('Слишком большой запрос.'), { status: 400 });
+      const output = await p2pTransaction(pool, async client => {
+        const operation = `${req.method}:${req.path}`;
+        const payload = req.body ?? {};
+        const existing = await client.query('SELECT * FROM p2p_operations WHERE player_id = $1 AND key = $2', [req.userId, key]);
+        if (existing.rowCount) {
+          const old = existing.rows[0];
+          const same = await client.query('SELECT $1::jsonb = $2::jsonb AS same', [JSON.stringify(payload), JSON.stringify(old.payload)]);
+          if (old.operation !== operation || !same.rows[0].same) throw Object.assign(new Error('Идентификатор уже использован для другой операции.'), { status: 409 });
+          return old.result;
+        }
+        const result = { ok: true, ...await fn(client, req) };
+        await client.query('INSERT INTO p2p_operations (player_id, key, operation, payload, result) VALUES ($1,$2,$3,$4,$5)',
+          [req.userId, key, operation, JSON.stringify(payload), JSON.stringify(result)]);
+        return result;
       });
-    } catch (e) {
-      console.error('Error fetching P2P offers:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      res.json(output);
+    } catch (error) { failure(res, error); }
+  };
+
+  app.get('/api/p2p/offers', read(async req => {
+    const params = [];
+    let where = "o.status = 'open' AND o.expires_at > NOW() AND o.settlement_version = 2";
+    for (const [field, column, comparison] of [
+      ['minAmount','amount','>='], ['maxAmount','amount','<='], ['maxRate','interest_rate','<='],
+      ['minTerm','term_days','>='], ['maxTerm','term_days','<='], ['minCreditScore','min_credit_score','<='],
+    ]) {
+      if (req.query[field] === undefined) continue;
+      const value = Number(req.query[field]);
+      if (!Number.isFinite(value)) throw Object.assign(new Error('Некорректный фильтр.'), { status: 400 });
+      params.push(value); where += ` AND o.${column} ${comparison} $${params.length}`;
     }
-  });
-
-  /**
-   * POST /api/p2p/offers - Создать оффер (выставить деньги в кредит)
-   */
-  app.post('/api/p2p/offers', authMiddleware, async (req, res) => {
-    try {
-      const { amount, interestRate, termDays, minCreditScore = 300, requiresCollateral = false } = req.body;
-      const lenderId = req.userId;
-
-      // Валидация
-      if (!amount || amount < P2P_CONSTANTS.MIN_LOAN_AMOUNT || amount > P2P_CONSTANTS.MAX_LOAN_AMOUNT) {
-        return res.status(400).json({
-          ok: false,
-          error: `Сумма должна быть от ${P2P_CONSTANTS.MIN_LOAN_AMOUNT} до ${P2P_CONSTANTS.MAX_LOAN_AMOUNT}`,
-        });
-      }
-
-      if (
-        !interestRate ||
-        interestRate < P2P_CONSTANTS.MIN_INTEREST_RATE ||
-        interestRate > P2P_CONSTANTS.MAX_INTEREST_RATE
-      ) {
-        return res.status(400).json({
-          ok: false,
-          error: `Ставка должна быть от ${P2P_CONSTANTS.MIN_INTEREST_RATE * 100}% до ${P2P_CONSTANTS.MAX_INTEREST_RATE * 100}%`,
-        });
-      }
-
-      if (!termDays || termDays < P2P_CONSTANTS.MIN_TERM_DAYS || termDays > P2P_CONSTANTS.MAX_TERM_DAYS) {
-        return res.status(400).json({
-          ok: false,
-          error: `Срок должен быть от ${P2P_CONSTANTS.MIN_TERM_DAYS} до ${P2P_CONSTANTS.MAX_TERM_DAYS} дней`,
-        });
-      }
-
-      // Проверяем лимит активных офферов
-      const activeOffersResult = await pool.query(
-        `SELECT COUNT(*) FROM p2p_loan_offers WHERE lender_id = $1 AND status = 'open'`,
-        [lenderId]
-      );
-
-      if (parseInt(activeOffersResult.rows[0].count) >= P2P_CONSTANTS.MAX_ACTIVE_OFFERS) {
-        return res.status(400).json({
-          ok: false,
-          error: `Максимум ${P2P_CONSTANTS.MAX_ACTIVE_OFFERS} активных офферов`,
-        });
-      }
-
-      const expiresAt = new Date(Date.now() + P2P_CONSTANTS.OFFER_LIFETIME_MS);
-
-      const result = await pool.query(
-        `INSERT INTO p2p_loan_offers 
-         (lender_id, amount, interest_rate, term_days, min_credit_score, requires_collateral, expires_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING *`,
-        [lenderId, amount, interestRate, termDays, minCreditScore, requiresCollateral, expiresAt]
-      );
-
-      const offer = result.rows[0];
-
-      res.json({
-        ok: true,
-        offer: {
-          id: offer.id,
-          lenderId: offer.lender_id.toString(),
-          amount: offer.amount.toString(),
-          interestRate: parseFloat(offer.interest_rate),
-          termDays: offer.term_days,
-          minCreditScore: offer.min_credit_score,
-          requiresCollateral: offer.requires_collateral,
-          status: offer.status,
-          createdAt: new Date(offer.created_at).getTime(),
-          expiresAt: new Date(offer.expires_at).getTime(),
-        },
-      });
-    } catch (e) {
-      console.error('Error creating P2P offer:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    }
-  });
-
-  /**
-   * DELETE /api/p2p/offers/:id - Отменить оффер
-   */
-  app.delete('/api/p2p/offers/:id', authMiddleware, async (req, res) => {
-    try {
-      const { id } = req.params;
-      const lenderId = req.userId;
-
-      const result = await pool.query(
-        `UPDATE p2p_loan_offers 
-         SET status = 'cancelled' 
-         WHERE id = $1 AND lender_id = $2 AND status = 'open'
-         RETURNING id`,
-        [id, lenderId]
-      );
-
-      if (result.rowCount === 0) {
-        return res.status(404).json({ ok: false, error: 'Оффер не найден или уже закрыт' });
-      }
-
-      res.json({ ok: true });
-    } catch (e) {
-      console.error('Error cancelling P2P offer:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    }
-  });
-
-  // ==========================================
-  // ВЗЯТИЕ КРЕДИТА
-  // ==========================================
-
-  /**
-   * POST /api/p2p/borrow/:offerId - Взять кредит по офферу
-   */
-  app.post('/api/p2p/borrow/:offerId', authMiddleware, async (req, res) => {
-    const client = await pool.connect();
-
-    try {
-      await client.query('BEGIN');
-
-      const { offerId } = req.params;
-      const { creditScore } = req.body; // Кредитный рейтинг заёмщика
-      const borrowerId = req.userId;
-
-      // Получаем оффер
-      const offerResult = await client.query(
-        `SELECT * FROM p2p_loan_offers 
-         WHERE id = $1 AND status = 'open' AND expires_at > NOW()
-         FOR UPDATE`,
-        [offerId]
-      );
-
-      if (offerResult.rowCount === 0) {
-        await client.query('ROLLBACK');
-        return res.status(404).json({ ok: false, error: 'Оффер не найден или уже закрыт' });
-      }
-
-      const offer = offerResult.rows[0];
-
-      // Нельзя брать кредит у самого себя
-      if (offer.lender_id === borrowerId) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({ ok: false, error: 'Нельзя взять кредит у самого себя' });
-      }
-
-      // Проверяем кредитный рейтинг
-      if (creditScore < offer.min_credit_score) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({
-          ok: false,
-          error: `Требуется кредитный рейтинг не менее ${offer.min_credit_score}`,
-        });
-      }
-
-      // Проверяем лимит активных кредитов заёмщика
-      const borrowerLoansResult = await client.query(
-        `SELECT COUNT(*) FROM p2p_loans WHERE borrower_id = $1 AND status = 'active'`,
-        [borrowerId]
-      );
-
-      if (parseInt(borrowerLoansResult.rows[0].count) >= P2P_CONSTANTS.MAX_ACTIVE_LOANS_AS_BORROWER) {
-        await client.query('ROLLBACK');
-        return res.status(400).json({
-          ok: false,
-          error: `Максимум ${P2P_CONSTANTS.MAX_ACTIVE_LOANS_AS_BORROWER} активных кредитов`,
-        });
-      }
-
-      // Рассчитываем общую сумму к возврату
-      const principal = parseFloat(offer.amount);
-      const interestRate = parseFloat(offer.interest_rate);
-      const termDays = offer.term_days;
-      const totalInterest = principal * interestRate * (termDays / 365);
-      const remainingBalance = principal + totalInterest;
-      const dueDate = new Date(Date.now() + termDays * 24 * 60 * 60 * 1000);
-
-      // Обновляем оффер
-      await client.query(`UPDATE p2p_loan_offers SET status = 'active' WHERE id = $1`, [offerId]);
-
-      // Создаём кредит
-      const loanResult = await client.query(
-        `INSERT INTO p2p_loans 
-         (offer_id, lender_id, borrower_id, principal, interest_rate, term_days, remaining_balance, due_date)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING *`,
-        [offerId, offer.lender_id, borrowerId, principal, interestRate, termDays, remainingBalance, dueDate]
-      );
-
-      await client.query('COMMIT');
-
-      const loan = loanResult.rows[0];
-
-      res.json({
-        ok: true,
-        loan: {
-          id: loan.id,
-          offerId: loan.offer_id,
-          lenderId: loan.lender_id.toString(),
-          borrowerId: loan.borrower_id.toString(),
-          principal: loan.principal.toString(),
-          interestRate: parseFloat(loan.interest_rate),
-          termDays: loan.term_days,
-          remainingBalance: loan.remaining_balance.toString(),
-          status: loan.status,
-          startDate: new Date(loan.start_date).getTime(),
-          dueDate: new Date(loan.due_date).getTime(),
-        },
-        // Сумма которую получает заёмщик (за вычетом комиссии)
-        amountReceived: (principal * (1 - P2P_CONSTANTS.PLATFORM_FEE_PERCENT / 100)).toString(),
-      });
-    } catch (e) {
-      await client.query('ROLLBACK');
-      console.error('Error borrowing P2P loan:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    } finally {
-      client.release();
-    }
-  });
-
-  // ==========================================
-  // МОИ КРЕДИТЫ
-  // ==========================================
-
-  /**
-   * GET /api/p2p/my/offers - Мои офферы
-   */
-  app.get('/api/p2p/my/offers', authMiddleware, async (req, res) => {
-    try {
-      const lenderId = req.userId;
-
-      const result = await pool.query(
-        `SELECT * FROM p2p_loan_offers WHERE lender_id = $1 ORDER BY created_at DESC`,
-        [lenderId]
-      );
-
-      res.json({
-        ok: true,
-        offers: result.rows.map((row) => ({
-          id: row.id,
-          lenderId: row.lender_id.toString(),
-          amount: row.amount.toString(),
-          interestRate: parseFloat(row.interest_rate),
-          termDays: row.term_days,
-          minCreditScore: row.min_credit_score,
-          requiresCollateral: row.requires_collateral,
-          status: row.status,
-          createdAt: new Date(row.created_at).getTime(),
-          expiresAt: new Date(row.expires_at).getTime(),
-        })),
-      });
-    } catch (e) {
-      console.error('Error fetching my P2P offers:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    }
-  });
-
-  /**
-   * GET /api/p2p/my/loans-as-lender - Кредиты где я кредитор
-   */
-  app.get('/api/p2p/my/loans-as-lender', authMiddleware, async (req, res) => {
-    try {
-      const lenderId = req.userId;
-
-      // Автоматически закрываем кредиты с нулевым балансом
-      await pool.query(
-        `UPDATE p2p_loans 
-         SET status = 'paid' 
-         WHERE lender_id = $1 AND status = 'active' AND remaining_balance <= 0.01`,
-        [lenderId]
-      );
-
-      const result = await pool.query(
-        `SELECT l.*, u.email as borrower_name
-         FROM p2p_loans l
-         JOIN users u ON l.borrower_id = u.id
-         WHERE l.lender_id = $1
-         ORDER BY l.start_date DESC`,
-        [lenderId]
-      );
-
-      res.json({
-        ok: true,
-        loans: result.rows.map((row) => ({
-          id: row.id,
-          offerId: row.offer_id,
-          lenderId: row.lender_id.toString(),
-          borrowerId: row.borrower_id.toString(),
-          borrowerName: row.borrower_name,
-          principal: row.principal.toString(),
-          interestRate: parseFloat(row.interest_rate),
-          termDays: row.term_days,
-          remainingBalance: row.remaining_balance.toString(),
-          status: row.status,
-          startDate: new Date(row.start_date).getTime(),
-          dueDate: new Date(row.due_date).getTime(),
-          interestPaid: row.interest_paid.toString(),
-          daysOverdue: row.days_overdue,
-        })),
-      });
-    } catch (e) {
-      console.error('Error fetching loans as lender:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    }
-  });
-
-  /**
-   * GET /api/p2p/my/loans-as-borrower - Кредиты где я заёмщик
-   */
-  app.get('/api/p2p/my/loans-as-borrower', authMiddleware, async (req, res) => {
-    try {
-      const borrowerId = req.userId;
-
-      // Автоматически закрываем кредиты с нулевым балансом
-      await pool.query(
-        `UPDATE p2p_loans 
-         SET status = 'paid' 
-         WHERE borrower_id = $1 AND status = 'active' AND remaining_balance <= 0.01`,
-        [borrowerId]
-      );
-
-      const result = await pool.query(
-        `SELECT l.*, u.email as lender_name
-         FROM p2p_loans l
-         JOIN users u ON l.lender_id = u.id
-         WHERE l.borrower_id = $1
-         ORDER BY l.start_date DESC`,
-        [borrowerId]
-      );
-
-      res.json({
-        ok: true,
-        loans: result.rows.map((row) => ({
-          id: row.id,
-          offerId: row.offer_id,
-          lenderId: row.lender_id.toString(),
-          lenderName: row.lender_name,
-          borrowerId: row.borrower_id.toString(),
-          principal: row.principal.toString(),
-          interestRate: parseFloat(row.interest_rate),
-          termDays: row.term_days,
-          remainingBalance: row.remaining_balance.toString(),
-          status: row.status,
-          startDate: new Date(row.start_date).getTime(),
-          dueDate: new Date(row.due_date).getTime(),
-          interestPaid: row.interest_paid.toString(),
-          daysOverdue: row.days_overdue,
-        })),
-      });
-    } catch (e) {
-      console.error('Error fetching loans as borrower:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    }
-  });
-
-  /**
-   * POST /api/p2p/loans/:id/pay - Погасить P2P кредит
-   */
-  app.post('/api/p2p/loans/:id/pay', authMiddleware, async (req, res) => {
-    const client = await pool.connect();
-
-    try {
-      await client.query('BEGIN');
-
-      const { id } = req.params;
-      const { amount } = req.body;
-      const borrowerId = req.userId;
-
-      // Получаем кредит
-      const loanResult = await client.query(
-        `SELECT * FROM p2p_loans 
-         WHERE id = $1 AND borrower_id = $2 AND status = 'active'
-         FOR UPDATE`,
-        [id, borrowerId]
-      );
-
-      if (loanResult.rowCount === 0) {
-        await client.query('ROLLBACK');
-        return res.status(404).json({ ok: false, error: 'Кредит не найден' });
-      }
-
-      const loan = loanResult.rows[0];
-      const remainingBalance = parseFloat(loan.remaining_balance);
-      const paymentAmount = Math.min(parseFloat(amount), remainingBalance);
-
-      // Рассчитываем части платежа
-      const principal = parseFloat(loan.principal);
-      const interestRate = parseFloat(loan.interest_rate);
-      const totalInterest = principal * interestRate * (loan.term_days / 365);
-      const interestRatio = totalInterest / (principal + totalInterest);
-
-      const interestPart = paymentAmount * interestRatio;
-      const principalPart = paymentAmount - interestPart;
-
-      const newBalance = Math.max(0, remainingBalance - paymentAmount);
-      // Кредит полностью погашен если остаток меньше 1 копейки или равен 0
-      const isFullyPaid = newBalance < 0.01 || Math.abs(remainingBalance - paymentAmount) < 0.01;
-      const newInterestPaid = parseFloat(loan.interest_paid) + interestPart;
-      
-      // Финальный баланс: если погашен полностью, ставим точный 0
-      const finalBalance = isFullyPaid ? 0 : newBalance;
-
-      // Обновляем кредит
-      await client.query(
-        `UPDATE p2p_loans 
-         SET remaining_balance = $1, 
-             interest_paid = $2, 
-             status = $3,
-             last_payment_date = NOW()
-         WHERE id = $4`,
-        [finalBalance, newInterestPaid, isFullyPaid ? 'paid' : 'active', id]
-      );
-
-      // Записываем платёж
-      await client.query(
-        `INSERT INTO p2p_loan_payments (loan_id, amount, principal_part, interest_part)
-         VALUES ($1, $2, $3, $4)`,
-        [id, paymentAmount, principalPart, interestPart]
-      );
-
-      await client.query('COMMIT');
-
-      res.json({
-        ok: true,
-        payment: {
-          amount: paymentAmount.toString(),
-          principalPart: principalPart.toString(),
-          interestPart: interestPart.toString(),
-          remainingBalance: Math.max(0, newBalance).toString(),
-          isFullyPaid,
-        },
-        // Сумма которую получает кредитор (за вычетом комиссии)
-        amountToLender: (paymentAmount * (1 - P2P_CONSTANTS.PLATFORM_FEE_PERCENT / 100)).toString(),
-      });
-    } catch (e) {
-      await client.query('ROLLBACK');
-      console.error('Error paying P2P loan:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    } finally {
-      client.release();
-    }
-  });
-
-  // ==========================================
-  // СТАТИСТИКА
-  // ==========================================
-
-  /**
-   * GET /api/p2p/stats - Статистика P2P рынка
-   */
-  app.get('/api/p2p/stats', async (_req, res) => {
-    try {
-      const [offersStats, loansStats, avgRateResult] = await Promise.all([
-        pool.query(`
-          SELECT 
-            COUNT(*) as total_offers,
-            COALESCE(SUM(amount), 0) as total_amount_available
-          FROM p2p_loan_offers 
-          WHERE status = 'open' AND expires_at > NOW()
-        `),
-        pool.query(`
-          SELECT 
-            COUNT(*) as total_loans,
-            COALESCE(SUM(principal), 0) as total_volume,
-            COUNT(CASE WHEN status = 'active' THEN 1 END) as active_loans,
-            COUNT(CASE WHEN status = 'paid' THEN 1 END) as paid_loans,
-            COUNT(CASE WHEN status = 'defaulted' THEN 1 END) as defaulted_loans
-          FROM p2p_loans
-        `),
-        pool.query(`
-          SELECT COALESCE(AVG(interest_rate), 0.1) as avg_rate
-          FROM p2p_loan_offers
-          WHERE status = 'open' AND expires_at > NOW()
-        `),
-      ]);
-
-      res.json({
-        ok: true,
-        stats: {
-          openOffers: parseInt(offersStats.rows[0].total_offers) || 0,
-          availableAmount: offersStats.rows[0].total_amount_available?.toString() || '0',
-          averageRate: parseFloat(avgRateResult.rows[0].avg_rate) || 0.1,
-          totalLoans: parseInt(loansStats.rows[0].total_loans) || 0,
-          activeLoans: parseInt(loansStats.rows[0].active_loans) || 0,
-          paidLoans: parseInt(loansStats.rows[0].paid_loans) || 0,
-          defaultedLoans: parseInt(loansStats.rows[0].defaulted_loans) || 0,
-          totalVolume: loansStats.rows[0].total_volume?.toString() || '0',
-        },
-      });
-    } catch (e) {
-      console.error('Error fetching P2P stats:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
-    }
-  });
-
-  /**
-   * Фоновая задача: обновление просроченных кредитов
-   */
-  async function updateOverdueLoans() {
-    try {
-      // Обновляем days_overdue для просроченных кредитов
-      await pool.query(`
-        UPDATE p2p_loans 
-        SET days_overdue = EXTRACT(DAY FROM NOW() - due_date)::INTEGER
-        WHERE status = 'active' AND due_date < NOW()
-      `);
-
-      // Помечаем кредиты как дефолтные если просрочка > 30 дней
-      await pool.query(`
-        UPDATE p2p_loans 
-        SET status = 'defaulted'
-        WHERE status = 'active' AND days_overdue > 30
-      `);
-
-      // Помечаем истёкшие офферы
-      await pool.query(`
-        UPDATE p2p_loan_offers 
-        SET status = 'expired'
-        WHERE status = 'open' AND expires_at < NOW()
-      `);
-    } catch (e) {
-      console.error('Error updating overdue loans:', e);
-    }
+    const result = await pool.query(`SELECT o.*, split_part(u.email, '@', 1) AS lender_name
+      FROM p2p_loan_offers o JOIN users u ON u.id = o.lender_id WHERE ${where}
+      ORDER BY o.interest_rate, o.created_at LIMIT 100`, params);
+    return { offers: result.rows.map(offerDTO) };
+  }));
+  app.get('/api/p2p/my/profile', authMiddleware, read(async req => ({ profile: await creditProfile(pool, req.userId) })));
+  app.get('/api/p2p/my/offers', authMiddleware, read(async req => ({ offers: (await pool.query(
+    'SELECT * FROM p2p_loan_offers WHERE lender_id = $1 ORDER BY created_at DESC LIMIT 200', [req.userId])).rows.map(offerDTO) })));
+  for (const side of ['lender', 'borrower']) {
+    app.get(`/api/p2p/my/loans-as-${side}`, authMiddleware, read(async req => ({ loans: (await pool.query(
+      `SELECT l.*, split_part(a.email, '@', 1) AS lender_name, split_part(b.email, '@', 1) AS borrower_name
+       FROM p2p_loans l JOIN users a ON a.id = l.lender_id JOIN users b ON b.id = l.borrower_id
+       WHERE l.${side}_id = $1 ORDER BY l.start_date DESC LIMIT 200`, [req.userId])).rows.map(loanDTO) })));
   }
+  app.post('/api/p2p/offers', authMiddleware, mutate(async (client, req) => ({ offer: offerDTO(await createLoanOffer(client, req.userId, req.body)) })));
+  app.delete('/api/p2p/offers/:id', authMiddleware, mutate(async (client, req) => {
+    await closeLoanOffer(client, req.params.id, req.userId); return {};
+  }));
+  app.post('/api/p2p/borrow/:id', authMiddleware, mutate(async (client, req) => {
+    const result = await borrowLoan(client, req.params.id, req.userId);
+    return { loan: loanDTO(result.loan), amountReceived: result.amountReceived };
+  }));
+  app.post('/api/p2p/loans/:id/pay', authMiddleware, mutate(async (client, req) => ({ payment: await payLoan(client, req.params.id, req.userId, req.body?.amount) })));
 
-  // Запускаем обновление каждый час
-  setInterval(updateOverdueLoans, 60 * 60 * 1000);
-  // И сразу при старте
-  updateOverdueLoans();
+  app.get('/api/p2p/requests', read(async () => {
+    const rows = await pool.query(`SELECT r.*, split_part(u.email, '@', 1) AS borrower_name
+      FROM p2p_loan_requests r JOIN users u ON u.id = r.borrower_id
+      WHERE r.status = 'open' AND r.expires_at > NOW() ORDER BY r.created_at LIMIT 100`);
+    return { requests: rows.rows.map(r => ({ id: r.id, borrowerName: r.borrower_name, amount: String(r.amount),
+      interestRate: Number(r.interest_rate), termDays: r.term_days, purpose: r.purpose, expiresAt: new Date(r.expires_at).getTime() })) };
+  }));
+  app.post('/api/p2p/requests/:id/fund', authMiddleware, mutate(async (client, req) => {
+    const result = await fundLoanRequest(client, req.params.id, req.userId);
+    return { loan: loanDTO(result.loan) };
+  }));
+  app.get('/api/p2p/stats', read(async () => {
+    const offers = (await pool.query(`SELECT COUNT(*)::int AS n, COALESCE(SUM(amount),0)::text AS amount,
+      COALESCE(AVG(interest_rate),0)::text AS rate FROM p2p_loan_offers WHERE status = 'open' AND expires_at > NOW()`)).rows[0];
+    const loans = (await pool.query(`SELECT COUNT(*)::int AS n, COALESCE(SUM(principal),0)::text AS volume,
+      COUNT(*) FILTER(WHERE status='active')::int AS active, COUNT(*) FILTER(WHERE status='paid')::int AS paid,
+      COUNT(*) FILTER(WHERE status='defaulted')::int AS defaults FROM p2p_loans`)).rows[0];
+    return { stats: { openOffers: offers.n, availableAmount: offers.amount, averageRate: Number(offers.rate),
+      totalLoans: loans.n, activeLoans: loans.active, paidLoans: loans.paid, defaultedLoans: loans.defaults, totalVolume: loans.volume } };
+  }));
 }
+
+let timer;
+let running;
+export async function startP2PMaintenance(pool) {
+  const tick = () => {
+    if (running) return running;
+    running = p2pTransaction(pool, client => maintainLoans(client)).catch(error => console.error('[p2p] обслуживание:', error.message))
+      .finally(() => { running = null; });
+    return running;
+  };
+  await tick();
+  clearInterval(timer);
+  timer = setInterval(tick, 60_000);
+  timer.unref();
+}
+export async function stopP2PMaintenance() { clearInterval(timer); await running; }

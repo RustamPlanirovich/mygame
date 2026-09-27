@@ -12,11 +12,13 @@ import {
   startMarketMaintenance,
   stopMarketMaintenance,
 } from './market.js';
+import { startTradingGuild, stopTradingGuild } from './trading-guild/index.js';
+import { createTradingGuildMetrics } from './trading-guild/metrics.js';
 import { createGuildRoutes } from './guilds.js';
 import { createAIRoutes } from './ai.js';
 import { startAIOracle, stopAIOracle } from './ai-oracle.js';
 import { startMarketSim, stopMarketSim, createMarketSimRoutes } from './market-sim/index.js';
-import { createP2PLendingRoutes, initP2PLendingTables } from './p2p-lending.js';
+import { createP2PLendingRoutes, initP2PLendingTables, startP2PMaintenance, stopP2PMaintenance } from './p2p-lending.js';
 import { createOfflineTradingRoutes, initOfflineTradingTables } from './offline-trading.js';
 import { createAdminRoutes, createRoleGuard, initAdminTables, bootstrapRoleForEmail } from './admin.js';
 import { createTileVisualRoutes, initTileVisualTables } from './tile-visuals.js';
@@ -116,7 +118,7 @@ app.use((req, res, next) => {
     res.header('Vary', 'Origin');
   }
   res.header('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.header('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-P2P-Version, Idempotency-Key');
   
   // Handle preflight
   if (req.method === 'OPTIONS') {
@@ -191,7 +193,7 @@ const authMiddleware = async (req, res, next) => {
            AND (u.last_seen_at IS NULL OR u.last_seen_at < NOW() - INTERVAL '1 minute')
          RETURNING u.id
        )
-       SELECT u.id AS user_id, u.email, u.role, u.ban_reason,
+       SELECT u.id AS user_id, u.email, u.role, u.ban_reason, u.service_account,
               (fs.expires_at > NOW()) AS session_alive,
               (u.banned_until IS NOT NULL AND u.banned_until > NOW()) AS is_banned,
               CASE WHEN u.banned_until = 'infinity'::timestamptz THEN NULL ELSE u.banned_until END AS banned_until
@@ -220,7 +222,7 @@ const authMiddleware = async (req, res, next) => {
       return;
     }
 
-    if (!account.session_alive) {
+    if (!account.session_alive || account.service_account) {
       res.status(401).json({ ok: false, error: 'INVALID_TOKEN' });
       return;
     }
@@ -350,7 +352,7 @@ app.post('/api/auth/login', rateLimit(LIMITS.auth), async (req, res) => {
     // Пароли могут быть как scrypt-хешами, так и старыми открытыми значениями,
     // поэтому выбираем по e-mail и сверяем в Node.
     const result = await pool.query(
-      `SELECT id, email, password, role, ban_reason, settings, current_save_id, pinned_resources, current_slot_id,
+      `SELECT id, email, password, role, ban_reason, settings, current_save_id, pinned_resources, current_slot_id, service_account,
               (banned_until IS NOT NULL AND banned_until > NOW()) AS is_banned,
               CASE WHEN banned_until = 'infinity'::timestamptz THEN NULL ELSE banned_until END AS banned_until
        FROM users WHERE email = $1`,
@@ -362,7 +364,7 @@ app.post('/api/auth/login', rateLimit(LIMITS.auth), async (req, res) => {
     const stored = row ? row.password : await getDummyStoredHash();
     const check = await verifyPassword(password, stored);
 
-    if (!row || !check.ok) {
+    if (!row || !check.ok || row.service_account) {
       res.status(401).json({ ok: false, error: 'INVALID_CREDENTIALS' });
       return;
     }
@@ -391,7 +393,7 @@ app.post('/api/auth/login', rateLimit(LIMITS.auth), async (req, res) => {
       return;
     }
 
-    const { password: _password, is_banned: _isBanned, ...user } = row;
+    const { password: _password, is_banned: _isBanned, service_account: _serviceAccount, ...user } = row;
 
     // Если у пользователя нет слота - создаем ему слот по умолчанию
     if (!user.current_slot_id) {
@@ -1238,10 +1240,13 @@ await initMarketTables(pool);
 // столбцом synthetic и опирается на её существование.
 await startMarketSim(pool);
 
+
 // Инициализация таблиц для синхронизации
 
 // Инициализация таблиц для P2P кредитования
 await initP2PLendingTables(pool);
+await startP2PMaintenance(pool);
+await startTradingGuild(pool);
 
 // Чат: общий канал (гильдейский живёт в market.js вместе с таблицами гильдий)
 await initChatTables(pool);
@@ -1256,6 +1261,7 @@ await initTileVisualTables(pool);
 createMarketRoutes(app, pool, authMiddleware);
 createMarketSimRoutes(app, pool);
 createGuildRoutes(app, pool, authMiddleware);
+createTradingGuildMetrics(app, pool, authMiddleware, createRoleGuard(pool));
 
 // Регистрация маршрутов для синхронизации
 
@@ -1390,6 +1396,8 @@ const server = app.listen(PORT, HOST, () => {
 
 async function shutdown(signal) {
   console.log(`[server] ${signal} received, shutting down`);
+  await stopTradingGuild();
+  await stopP2PMaintenance();
   stopMarketSim();
   stopMarketMaintenance();
   stopAIOracle();

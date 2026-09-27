@@ -114,6 +114,18 @@ export interface TradeGuildDTO {
   myRole?: 'leader' | 'officer' | 'member';
   myContribution?: string;
   memberCount?: number;
+  membershipClosed?: boolean;
+  development?: {
+    nextSupplyAt: number | null;
+    completedProjects: number;
+    project: {
+      title: string;
+      effect: string;
+      finishAt: number | null;
+      materials: { resource: string; required: string; supplied: string }[];
+    } | null;
+    events: { at: number; text: string }[];
+  } | null;
 }
 
 export type GuildBonus = 

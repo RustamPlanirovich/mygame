@@ -124,6 +124,9 @@ export async function initMarketTables(pool) {
     );
   `);
 
+  await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS service_account BOOLEAN NOT NULL DEFAULT FALSE`);
+  await pool.query(`ALTER TABLE guilds ADD COLUMN IF NOT EXISTS organization_key TEXT UNIQUE`);
+
   // Таблица членов гильдий
   await pool.query(`
     CREATE TABLE IF NOT EXISTS guild_members (
@@ -591,31 +594,6 @@ export function createMarketRoutes(app, pool, authMiddleware) {
     const { type, resource, quantity, pricePerUnit } = req.body ?? {};
     const playerId = req.userId;
 
-    // --- Валидация до открытия транзакции -----------------------------------
-    if (!type || !['buy', 'sell'].includes(type)) {
-      res.status(400).json({ ok: false, error: 'INVALID_ORDER_TYPE', message: 'Тип ордера должен быть buy или sell.' });
-      return;
-    }
-    if (!isTradeableResource(resource) || !TRADEABLE_RESOURCES.includes(resource)) {
-      res.status(400).json({ ok: false, error: 'INVALID_RESOURCE', message: 'Этот ресурс не торгуется на бирже.' });
-      return;
-    }
-    const qtyU = readPositiveAmount(quantity);
-    const minQtyU = toUnits(String(MARKET_CONSTANTS.MIN_ORDER_QUANTITY), 6);
-    if (qtyU === null || qtyU < minQtyU) {
-      res.status(400).json({
-        ok: false,
-        error: 'INVALID_QUANTITY',
-        message: `Минимальный объём ордера — ${MARKET_CONSTANTS.MIN_ORDER_QUANTITY} единиц, не более 6 знаков после запятой.`,
-      });
-      return;
-    }
-    const priceU = readPositiveAmount(pricePerUnit);
-    if (priceU === null) {
-      res.status(400).json({ ok: false, error: 'INVALID_PRICE', message: 'Некорректная цена (до 6 знаков после запятой).' });
-      return;
-    }
-
     // beginTx() ВНУТРИ try: получение соединения из пула тоже может упасть
     // ('timeout exceeded when trying to connect'). Раньше эта ошибка улетала
     // мимо обработчика в дефолтный error handler Express и отдавалась HTML-ом
@@ -631,149 +609,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       // строк сейфа (подробнее — в шапке server/market-vault.js).
       await acquireMarketLock(client);
 
-      // Проверка лимита активных ордеров
-      const activeOrdersResult = await client.query(
-        "SELECT COUNT(*)::int AS n FROM market_orders WHERE player_id = $1 AND status IN ('open', 'partial')",
-        [playerId]
-      );
-      if (activeOrdersResult.rows[0].n >= MARKET_CONSTANTS.MAX_ACTIVE_ORDERS) {
-        await rollbackQuietly(client);
-        res.status(400).json({
-          ok: false,
-          error: 'MAX_ORDERS_REACHED',
-          message: `Нельзя держать больше ${MARKET_CONSTANTS.MAX_ACTIVE_ORDERS} активных ордеров.`,
-        });
-        return;
-      }
-
-      // Проверка cooldown
-      const traderResult = await client.query(
-        'SELECT last_order_time, guild_id, total_volume::text AS total_volume FROM traders WHERE player_id = $1',
-        [playerId]
-      );
-
-      if (MARKET_CONSTANTS.ORDER_COOLDOWN_MS > 0 && traderResult.rows[0]?.last_order_time) {
-        const lastOrderTime = new Date(traderResult.rows[0].last_order_time).getTime();
-        const now = Date.now();
-        if (now - lastOrderTime < MARKET_CONSTANTS.ORDER_COOLDOWN_MS) {
-          await rollbackQuietly(client);
-          const remainingMs = MARKET_CONSTANTS.ORDER_COOLDOWN_MS - (now - lastOrderTime);
-          res.status(400).json({
-            ok: false,
-            error: 'ORDER_COOLDOWN',
-            message: 'Слишком часто. Подождите пару секунд перед следующим ордером.',
-            remainingSeconds: Math.ceil(remainingMs / 1000),
-          });
-          return;
-        }
-      }
-
-      /*
-       * Бонусы гильдии. Уровень читается ОДИН раз и дальше расходится по трём
-       * решениям — сроку жизни ордера, ставке комиссии и рангу в книге. Раньше
-       * здесь стояло голое `level >= 7`, а комиссию считали по `!!guildId`:
-       * порог 7 жил в одном месте, порог 1 — в другом, а порогов 3 и 5 не было
-       * нигде, хотя панель гильдии их показывала.
-       */
-      const guildId = traderResult.rows[0]?.guild_id || null;
-      let guildLevel = 0;
-      if (guildId) {
-        const guildResult = await client.query('SELECT level FROM guilds WHERE id = $1', [guildId]);
-        guildLevel = Number(guildResult.rows[0]?.level) || 0;
-      }
-
-      const duration = hasGuildBonus(guildLevel, 'extended_order_time')
-        ? MARKET_CONSTANTS.EXTENDED_ORDER_DURATION_MS
-        : MARKET_CONSTANTS.DEFAULT_ORDER_DURATION_MS;
-
-      const expiresAt = new Date(Date.now() + duration);
-
-      // --- Расчёт эскроу ----------------------------------------------------
-      // Процент комиссии фиксируется в ордере: см. «МОДЕЛЬ КОМИССИИ» в шапке файла.
-      // Оптовая скидка (bulk_discount) считается от номинала ордера, поэтому
-      // goodsU нужен и продавцу, у которого эскроу — ресурс, а не кредиты.
-      const goodsU = mulUnits(qtyU, priceU);
-      const feePercentU = feePercentUnits(traderResult.rows[0]?.total_volume, guildLevel, goodsU);
-      const priorityRank = orderPriorityRank(guildLevel);
-      const isSell = type === 'sell';
-      const escrowResourceKey = isSell ? resource : VAULT_CREDITS;
-      let escrowResourceU = 0n;
-      let escrowCreditsU = 0n;
-
-      if (isSell) {
-        escrowResourceU = qtyU;
-      } else {
-        // Резерв комиссии — с округлением ВВЕРХ, фактическая при исполнении — ВНИЗ.
-        escrowCreditsU = goodsU + feeUnits(goodsU, feePercentU, 'ceil');
-      }
-      const requiredU = isSell ? escrowResourceU : escrowCreditsU;
-
-      const lockedRows = await lockVaultRows(client, [{ playerId, resource: escrowResourceKey }]);
-      const balance = vaultBalance(lockedRows, playerId, escrowResourceKey);
-      if (balance.availableU < requiredU) {
-        await rollbackQuietly(client);
-        res.status(400).json({
-          ok: false,
-          error: 'INSUFFICIENT_VAULT_BALANCE',
-          message: isSell
-            ? 'В сейфе биржи недостаточно ресурса. Сначала внесите его через пополнение сейфа.'
-            : 'В сейфе биржи недостаточно кредитов (нужна ещё и комиссия). Сначала внесите кредиты.',
-          resource: escrowResourceKey,
-          required: fromUnits(requiredU),
-          available: fromUnits(balance.availableU),
-          shortfall: fromUnits(requiredU - balance.availableU),
-        });
-        return;
-      }
-
-      // Создаём ордер (уже с эскроу-полями)
-      const orderResult = await client.query(
-        `INSERT INTO market_orders
-          (player_id, order_type, resource, quantity, quantity_filled, price_per_unit, expires_at, guild_id,
-           fee_percent, escrow_resource, escrow_credits, escrow_backed, priority_rank)
-         VALUES ($1, $2, $3, $4::numeric, 0, $5::numeric, $6, $7, $8::numeric, $9::numeric, $10::numeric, TRUE,
-                 $11::smallint)
-         RETURNING id, player_id, order_type, resource, quantity::text AS quantity,
-                   quantity_filled::text AS quantity_filled, price_per_unit::text AS price_per_unit,
-                   fee_percent::text AS fee_percent, escrow_resource::text AS escrow_resource,
-                   escrow_credits::text AS escrow_credits, status, created_at, expires_at, guild_id`,
-        [
-          playerId,
-          type,
-          resource,
-          fromUnits(qtyU),
-          fromUnits(priceU),
-          expiresAt,
-          guildId,
-          fromUnits(feePercentU),
-          fromUnits(escrowResourceU),
-          fromUnits(escrowCreditsU),
-          priorityRank,
-        ]
-      );
-
-      const newOrder = orderResult.rows[0];
-
-      // Обеспечение уходит available -> locked. Ссылка в журнале — id ордера.
-      await vaultLock(
-        client,
-        playerId,
-        escrowResourceKey,
-        requiredU,
-        'escrow_lock',
-        newOrder.id
-      );
-
-      // Обновляем время последнего ордера
-      await client.query(
-        `INSERT INTO traders (player_id, player_name, last_order_time)
-         VALUES ($1, (SELECT email FROM users WHERE id = $1), NOW())
-         ON CONFLICT (player_id) DO UPDATE SET last_order_time = NOW()`,
-        [playerId]
-      );
-
-      // Пытаемся сопоставить с существующими ордерами (расчёт — сразу и в сейфе)
-      const executedTrades = await matchOrder(client, newOrder, playerId);
+      const { newOrder, executedTrades } = await placeMarketOrder(client, {
+        playerId, type, resource, quantity, pricePerUnit,
+      });
 
       // Дочитываем ордер ТЕМ ЖЕ КЛИЕНТОМ И ДО COMMIT.
       //
@@ -893,6 +731,10 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         res.status(503).json({ ok: false, error: 'MARKET_BUSY', message: 'Биржа занята, попробуйте ещё раз через секунду.' });
         return;
       }
+      if (e.payload) {
+        res.status(e.status).json({ ok: false, ...e.payload });
+        return;
+      }
       // Наружу — только код инварианта; полный текст (с id и суммами) в логе.
       console.error('Error creating order:', e);
       res.status(500).json({ ok: false, error: invariantCode(e) ?? 'INTERNAL', message: 'Не удалось выставить ордер.' });
@@ -919,6 +761,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
     let client = null;
     try {
       client = await beginTx(pool);
+      await acquireMarketLock(client);
       const orderRes = await client.query(
         `SELECT id, player_id, order_type, resource, trim_scale(quantity)::text AS quantity,
                 trim_scale(quantity_filled)::text AS quantity_filled,
@@ -1305,11 +1148,12 @@ export function createMarketRoutes(app, pool, authMiddleware) {
           g.tag as guild_tag
         FROM traders t
         LEFT JOIN guilds g ON t.guild_id = g.id
+        JOIN users u ON u.id = t.player_id AND NOT u.service_account
         ORDER BY t.${orderColumn} DESC
         LIMIT $1 OFFSET $2
       `, [parseInt(limit), parseInt(offset)]);
       
-      const countResult = await pool.query('SELECT COUNT(*) FROM traders');
+      const countResult = await pool.query('SELECT COUNT(*) FROM traders t JOIN users u ON u.id = t.player_id WHERE NOT u.service_account');
       
       const traders = result.rows.map(row => {
         const isGuildLeader = row.leader_id && row.leader_id === row.player_id;
@@ -1768,7 +1612,7 @@ async function refundOrderEscrow(client, order) {
 }
 
 /** Закрыть активный ордер в статус status и вернуть неисполненный остаток эскроу. */
-async function closeOrderAndRefund(client, order, status) {
+export async function closeOrderAndRefund(client, order, status) {
   const keys = [];
   if (dbUnits(order.escrow_resource) > 0n) keys.push({ playerId: order.player_id, resource: order.resource });
   if (dbUnits(order.escrow_credits) > 0n) keys.push({ playerId: order.player_id, resource: VAULT_CREDITS });
@@ -1982,7 +1826,8 @@ async function matchOrder(client, takerOrder, playerId) {
      * В той же транзакции, что и расчёт: опыт за сделку, которая откатилась, — это
      * ровно тот класс расхождений, от которого биржу здесь и защищали.
      */
-    await grantTradeExperience(client, [buyerId, sellerId]);
+    const participants = await client.query('SELECT 1 FROM users WHERE id = ANY($1::int[]) AND service_account', [[buyerId, sellerId]]);
+    if (participants.rowCount === 0) await grantTradeExperience(client, [buyerId, sellerId]);
 
     // --- Ордера -------------------------------------------------------------
     const makerSpentResourceU = takerIsBuy ? tradeQuantityU : 0n;
@@ -2122,3 +1967,176 @@ async function applyFillToOrder(client, orderId, tradeQuantityU, spentResourceU,
 }
 
 export { MARKET_CONSTANTS, TRADEABLE_RESOURCES };
+
+function orderError(status, payload) {
+  return Object.assign(new Error(payload.message || payload.error), { status, payload });
+}
+
+/** Общая постановка обеспеченного ордера. Вызывающий владеет транзакцией. */
+export async function placeMarketOrder(client, { playerId, type, resource, quantity, pricePerUnit,
+  organization = false, now = Date.now() }) {
+  await acquireMarketLock(client);
+  // Проверки общие для HTTP и фонового участника.
+  if (!type || !['buy', 'sell'].includes(type)) {
+    throw orderError(400, { ok: false, error: 'INVALID_ORDER_TYPE', message: 'Тип ордера должен быть buy или sell.' });
+  }
+  if (!isTradeableResource(resource) || !TRADEABLE_RESOURCES.includes(resource)) {
+    throw orderError(400, { ok: false, error: 'INVALID_RESOURCE', message: 'Этот ресурс не торгуется на бирже.' });
+  }
+  const qtyU = readPositiveAmount(quantity);
+  const minQtyU = toUnits(String(MARKET_CONSTANTS.MIN_ORDER_QUANTITY), 6);
+  if (qtyU === null || qtyU < minQtyU) {
+    throw orderError(400, {
+      ok: false,
+      error: 'INVALID_QUANTITY',
+      message: `Минимальный объём ордера — ${MARKET_CONSTANTS.MIN_ORDER_QUANTITY} единиц, не более 6 знаков после запятой.`,
+    });
+  }
+  const priceU = readPositiveAmount(pricePerUnit);
+  if (priceU === null) {
+    throw orderError(400, { ok: false, error: 'INVALID_PRICE', message: 'Некорректная цена (до 6 знаков после запятой).' });
+  }
+
+  // Проверка лимита активных ордеров
+  const activeOrdersResult = await client.query(
+    "SELECT COUNT(*)::int AS n FROM market_orders WHERE player_id = $1 AND status IN ('open', 'partial')",
+    [playerId]
+  );
+  if (activeOrdersResult.rows[0].n >= MARKET_CONSTANTS.MAX_ACTIVE_ORDERS) {
+
+    throw orderError(400, {
+      ok: false,
+      error: 'MAX_ORDERS_REACHED',
+      message: `Нельзя держать больше ${MARKET_CONSTANTS.MAX_ACTIVE_ORDERS} активных ордеров.`,
+    });
+  }
+
+  // Проверка cooldown
+  const traderResult = await client.query(
+    'SELECT last_order_time, guild_id, total_volume::text AS total_volume FROM traders WHERE player_id = $1',
+    [playerId]
+  );
+
+  if (!organization && MARKET_CONSTANTS.ORDER_COOLDOWN_MS > 0 && traderResult.rows[0]?.last_order_time) {
+    const lastOrderTime = new Date(traderResult.rows[0].last_order_time).getTime();
+    const now = Date.now();
+    if (now - lastOrderTime < MARKET_CONSTANTS.ORDER_COOLDOWN_MS) {
+
+      const remainingMs = MARKET_CONSTANTS.ORDER_COOLDOWN_MS - (now - lastOrderTime);
+      throw orderError(400, {
+        ok: false,
+        error: 'ORDER_COOLDOWN',
+        message: 'Слишком часто. Подождите пару секунд перед следующим ордером.',
+        remainingSeconds: Math.ceil(remainingMs / 1000),
+      });
+    }
+  }
+
+  /*
+   * Бонусы гильдии. Уровень читается ОДИН раз и дальше расходится по трём
+   * решениям — сроку жизни ордера, ставке комиссии и рангу в книге. Раньше
+   * здесь стояло голое `level >= 7`, а комиссию считали по `!!guildId`:
+   * порог 7 жил в одном месте, порог 1 — в другом, а порогов 3 и 5 не было
+   * нигде, хотя панель гильдии их показывала.
+   */
+  const guildId = traderResult.rows[0]?.guild_id || null;
+  let guildLevel = 0;
+  if (guildId && !organization) {
+    const guildResult = await client.query('SELECT level FROM guilds WHERE id = $1', [guildId]);
+    guildLevel = Number(guildResult.rows[0]?.level) || 0;
+  }
+
+  const duration = hasGuildBonus(guildLevel, 'extended_order_time')
+    ? MARKET_CONSTANTS.EXTENDED_ORDER_DURATION_MS
+    : MARKET_CONSTANTS.DEFAULT_ORDER_DURATION_MS;
+
+  const expiresAt = new Date(now + (organization ? 10 * 60 * 1000 : duration));
+
+  // --- Расчёт эскроу ----------------------------------------------------
+  // Процент комиссии фиксируется в ордере: см. «МОДЕЛЬ КОМИССИИ» в шапке файла.
+  // Оптовая скидка (bulk_discount) считается от номинала ордера, поэтому
+  // goodsU нужен и продавцу, у которого эскроу — ресурс, а не кредиты.
+  const goodsU = mulUnits(qtyU, priceU);
+  const feePercentU = feePercentUnits(organization ? '0' : traderResult.rows[0]?.total_volume, guildLevel, goodsU);
+  const priorityRank = orderPriorityRank(guildLevel);
+  const isSell = type === 'sell';
+  const escrowResourceKey = isSell ? resource : VAULT_CREDITS;
+  let escrowResourceU = 0n;
+  let escrowCreditsU = 0n;
+
+  if (isSell) {
+    escrowResourceU = qtyU;
+  } else {
+    // Резерв комиссии — с округлением ВВЕРХ, фактическая при исполнении — ВНИЗ.
+    escrowCreditsU = goodsU + feeUnits(goodsU, feePercentU, 'ceil');
+  }
+  const requiredU = isSell ? escrowResourceU : escrowCreditsU;
+
+  const lockedRows = await lockVaultRows(client, [{ playerId, resource: escrowResourceKey }]);
+  const balance = vaultBalance(lockedRows, playerId, escrowResourceKey);
+  if (balance.availableU < requiredU) {
+
+    throw orderError(400, {
+      ok: false,
+      error: 'INSUFFICIENT_VAULT_BALANCE',
+      message: isSell
+        ? 'В сейфе биржи недостаточно ресурса. Сначала внесите его через пополнение сейфа.'
+        : 'В сейфе биржи недостаточно кредитов (нужна ещё и комиссия). Сначала внесите кредиты.',
+      resource: escrowResourceKey,
+      required: fromUnits(requiredU),
+      available: fromUnits(balance.availableU),
+      shortfall: fromUnits(requiredU - balance.availableU),
+    });
+  }
+
+  // Создаём ордер (уже с эскроу-полями)
+  const orderResult = await client.query(
+    `INSERT INTO market_orders
+      (player_id, order_type, resource, quantity, quantity_filled, price_per_unit, expires_at, guild_id,
+       fee_percent, escrow_resource, escrow_credits, escrow_backed, priority_rank)
+     VALUES ($1, $2, $3, $4::numeric, 0, $5::numeric, $6, $7, $8::numeric, $9::numeric, $10::numeric, TRUE,
+             $11::smallint)
+     RETURNING id, player_id, order_type, resource, quantity::text AS quantity,
+               quantity_filled::text AS quantity_filled, price_per_unit::text AS price_per_unit,
+               fee_percent::text AS fee_percent, escrow_resource::text AS escrow_resource,
+               escrow_credits::text AS escrow_credits, status, created_at, expires_at, guild_id`,
+    [
+      playerId,
+      type,
+      resource,
+      fromUnits(qtyU),
+      fromUnits(priceU),
+      expiresAt,
+      guildId,
+      fromUnits(feePercentU),
+      fromUnits(escrowResourceU),
+      fromUnits(escrowCreditsU),
+      priorityRank,
+    ]
+  );
+
+  const newOrder = orderResult.rows[0];
+
+  // Обеспечение уходит available -> locked. Ссылка в журнале — id ордера.
+  await vaultLock(
+    client,
+    playerId,
+    escrowResourceKey,
+    requiredU,
+    'escrow_lock',
+    newOrder.id
+  );
+
+  // Обновляем время последнего ордера
+  await client.query(
+    `INSERT INTO traders (player_id, player_name, last_order_time)
+     VALUES ($1, (SELECT email FROM users WHERE id = $1), NOW())
+     ON CONFLICT (player_id) DO UPDATE SET last_order_time = NOW()`,
+    [playerId]
+  );
+
+  // Пытаемся сопоставить с существующими ордерами (расчёт — сразу и в сейфе)
+  const executedTrades = await matchOrder(client, newOrder, playerId);
+
+  return { newOrder, executedTrades };
+}
