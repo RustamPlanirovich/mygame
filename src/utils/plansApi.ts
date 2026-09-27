@@ -10,6 +10,7 @@
  */
 
 import { getAuthHeaders } from './settingsApi';
+import { MAX_SUBPLAN_DEPTH } from '../core/plans/planTree';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -28,6 +29,12 @@ export interface PlanItem {
   doneAt: string | null;
   pinned: boolean;
   sortOrder: number;
+  /**
+   * Пункт, под которым лежит этот подплан; null — пункт верхнего уровня. Подплан появляется
+   * кликом по ресурсу в расшифровке «что нужно» (см. PlanItemRequirements), дерево собирает
+   * core/plans/planTree.ts.
+   */
+  parentItemId: number | null;
 }
 
 export interface ProductionPlan {
@@ -49,6 +56,8 @@ export interface PlanItemDraft {
   text?: string | null;
   targetCount?: number | null;
   pinned?: boolean;
+  /** Родитель подплана — пункт того же списка. Сервер проверяет и принадлежность, и глубину. */
+  parentItemId?: number | null;
 }
 
 export interface PlanItemPatch {
@@ -78,6 +87,10 @@ export function humanizePlansError(code: string | undefined): string {
     case 'PLAN_NOT_FOUND':
     case 'ITEM_NOT_FOUND':
       return 'Список или пункт уже удалён — обновите панель';
+    case 'PARENT_NOT_FOUND':
+      return 'Пункт, под который добавляется подплан, уже удалён — обновите панель';
+    case 'TOO_DEEP':
+      return `Подпланы вкладываются не глубже ${MAX_SUBPLAN_DEPTH} уровней — добавьте ресурс отдельным пунктом`;
     case 'SLOT_NOT_FOUND':
       return 'Слот сохранения не найден — перезагрузите страницу';
     case 'NOT_AUTHENTICATED':
@@ -107,9 +120,23 @@ async function request<T>(
   }
 }
 
+/**
+ * Пункт в том виде, в каком его ждёт клиент. Нужен ради одного поля: сервер до подпланов
+ * parentItemId не отдавал, и пока фронт и API выкатываются не строго вместе, `undefined`
+ * вместо null превращал бы каждую проверку «это корень?» в ложь.
+ */
+function normalizeItem(raw: PlanItem): PlanItem {
+  return { ...raw, parentItemId: raw.parentItemId ?? null };
+}
+
 export function fetchPlans(slotId: number | null): Promise<ApiResult<ProductionPlan[]>> {
   const query = slotId !== null ? `?slotId=${encodeURIComponent(slotId)}` : '';
-  return request(`/api/plans${query}`, { method: 'GET' }, (data) => (data.plans ?? []) as ProductionPlan[]);
+  return request(`/api/plans${query}`, { method: 'GET' }, (data) =>
+    ((data.plans ?? []) as ProductionPlan[]).map((plan) => ({
+      ...plan,
+      items: (plan.items ?? []).map(normalizeItem),
+    })),
+  );
 }
 
 export function createPlan(input: {
@@ -148,7 +175,7 @@ export function addPlanItems(planId: number, items: PlanItemDraft[]): Promise<Ap
   return request(
     `/api/plans/${planId}/items`,
     { method: 'POST', body: JSON.stringify({ items }) },
-    (data) => (data.items ?? []) as PlanItem[],
+    (data) => ((data.items ?? []) as PlanItem[]).map(normalizeItem),
   );
 }
 
@@ -156,7 +183,7 @@ export function updatePlanItem(itemId: number, patch: PlanItemPatch): Promise<Ap
   return request(
     `/api/plans/items/${itemId}`,
     { method: 'PATCH', body: JSON.stringify(patch) },
-    (data) => data.item as PlanItem,
+    (data) => normalizeItem(data.item as PlanItem),
   );
 }
 

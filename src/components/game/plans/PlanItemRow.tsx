@@ -5,15 +5,19 @@
  * игры — сколько таких зданий уже стоит и сколько ресурса на складе. Без этого игрок отмечал бы
  * пункты по памяти и всё равно шёл проверять на карте.
  *
+ * Под пунктом-зданием и пунктом-ресурсом — расшифровка «что нужно» (PlanItemRequirements):
+ * какие здания построить и что им добыть. Без неё «Пластик 0/100» не говорил, что делать.
+ *
  * Про подписки на gameStore: тик идёт 20 раз в секунду, поэтому селектор возвращает уже
  * ГОТОВУЮ СТРОКУ (formatNumber) и целый процент, а не Decimal. Zustand сравнивает результат
  * через Object.is: строка меняется только когда меняется то, что видно на экране, и строка
  * перерисовывается на порядки реже, чем идёт тик.
  */
 
-import { useState } from 'react';
-import { Check, Pin, Trash2, Hammer, Lock } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, Pin, Trash2, Hammer, Lock } from 'lucide-react';
 import type { ResourceType } from '../../../core/gameTypes';
+import type { RequirementBuilding, RequirementInput } from '../../../core/plans/planChain';
 import type { PlanItem } from '../../../utils/plansApi';
 import { useGameStore } from '../../../features/gameStore';
 import { useUiStore } from '../../../features/uiStore';
@@ -21,12 +25,23 @@ import { resourceLabel } from '../../../core/i18n/label';
 import { formatNumber } from '../../../core/math/format';
 import { isBuildingUnlocked, getTechnologyForBuilding } from '../../../core/constants/technologies';
 import { GameIcon } from '../../ui/icons';
+import { PlanItemRequirements, type SubplanState } from './PlanItemRequirements';
 
 interface PlanItemRowProps {
   item: PlanItem;
   onToggleDone: (done: boolean) => void;
   onTogglePinned: (pinned: boolean) => void;
   onRemove: () => void;
+  /**
+   * Подсветить строку: игрок нажал на ресурс, который в списке уже есть, или только что
+   * добавил подплан. Строка прокручивается в видимую область и раскрывает свою расшифровку.
+   * Число, а не флаг: второй клик по тому же ресурсу, пока подсветка ещё горит, тоже должен
+   * прокрутить к строке, а флаг true → true эффект не перезапускает. 0 — не подсвечена.
+   */
+  highlightNonce?: number;
+  /** Состояние ресурса в контексте всего списка — решает PlanCard, он видит все пункты. */
+  subplanState: (resource: string) => SubplanState;
+  onPickResource: (input: RequirementInput, forBuilding: RequirementBuilding | null) => void;
 }
 
 /** Прогресс пункта: «сколько уже есть» из игры против цели, если цель задана. */
@@ -68,8 +83,29 @@ function useResourceProgress(refId: string | null, target: number | null): Progr
   };
 }
 
-export function PlanItemRow({ item, onToggleDone, onTogglePinned, onRemove }: PlanItemRowProps) {
+export function PlanItemRow({
+  item,
+  onToggleDone,
+  onTogglePinned,
+  onRemove,
+  highlightNonce = 0,
+  subplanState,
+  onPickResource,
+}: PlanItemRowProps) {
   const [confirmRemove, setConfirmRemove] = useState(false);
+  /*
+   * Расшифровка открыта у несделанного пункта: ради неё игрок и открыл список. У сделанного —
+   * свёрнута, чтобы закрытые пункты не занимали полпанели. Состояние локальное, как у карточки.
+   */
+  const [showNeeds, setShowNeeds] = useState(!item.done);
+  const rowRef = useRef<HTMLDivElement>(null);
+  const highlighted = highlightNonce > 0;
+
+  useEffect(() => {
+    if (highlightNonce === 0) return;
+    setShowNeeds(true);
+    rowRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }, [highlightNonce]);
 
   const buildingProgress = useBuildingProgress(item.kind === 'building' ? item.refId : null, item.targetCount);
   const resourceProgress = useResourceProgress(item.kind === 'resource' ? item.refId : null, item.targetCount);
@@ -109,11 +145,19 @@ export function PlanItemRow({ item, onToggleDone, onTogglePinned, onRemove }: Pl
     openSection('build');
   };
 
+  const hasNeeds = item.kind !== 'note' && Boolean(item.refId);
+
   return (
     <div
-      className="rounded-md border px-2 py-1.5"
+      ref={rowRef}
+      className="rounded-md border px-2 py-1.5 transition-shadow"
       style={{
-        borderColor: readyButUnchecked ? 'rgb(62 224 127 / 0.35)' : 'var(--edge)',
+        borderColor: highlighted
+          ? 'var(--info)'
+          : readyButUnchecked
+            ? 'rgb(62 224 127 / 0.35)'
+            : 'var(--edge)',
+        boxShadow: highlighted ? '0 0 0 1px var(--info)' : undefined,
         background: item.done ? 'var(--surface-2)' : 'var(--surface-3)',
         opacity: item.done ? 0.65 : 1,
       }}
@@ -172,11 +216,33 @@ export function PlanItemRow({ item, onToggleDone, onTogglePinned, onRemove }: Pl
             <p className="mt-0.5 text-3xs text-accent">Цель уже достигнута — можно отметить</p>
           )}
 
-          {item.kind === 'building' && !unlocked && (
+          {/* В открытой расшифровке технология уже названа — второй раз её не повторяем. */}
+          {item.kind === 'building' && !unlocked && !showNeeds && (
             <p className="mt-0.5 flex items-center gap-1 text-3xs text-warning">
               <Lock size={9} />
               Нужна технология: {getTechnologyForBuilding(item.refId ?? '')?.name ?? '—'}
             </p>
+          )}
+
+          {hasNeeds && (
+            <button
+              type="button"
+              onClick={() => setShowNeeds((v) => !v)}
+              className="mt-0.5 flex items-center gap-0.5 text-3xs text-content-faint transition-colors hover:text-content-secondary"
+              aria-expanded={showNeeds}
+            >
+              {showNeeds ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+              {showNeeds ? 'Скрыть, что нужно' : 'Что нужно?'}
+            </button>
+          )}
+
+          {hasNeeds && showNeeds && (
+            <PlanItemRequirements
+              kind={item.kind === 'building' ? 'building' : 'resource'}
+              refId={item.refId ?? ''}
+              subplanState={subplanState}
+              onPickResource={onPickResource}
+            />
           )}
         </div>
 

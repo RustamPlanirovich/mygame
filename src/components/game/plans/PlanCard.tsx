@@ -4,15 +4,32 @@
  * Карточка свёрнута по умолчанию и показывает только заголовок и прогресс: у игрока обычно
  * несколько списков, и развернуть все — значит потерять обзор в панели шириной 400px.
  * Развёрнутость держим локально, а не в сейве: это состояние одного открытия панели.
+ *
+ * Пункты рисуются деревом: клик по ресурсу в расшифровке «что нужно» добавляет подплан под
+ * пунктом. Решение «добавить или подсветить уже добавленное» принимается здесь, потому что
+ * только карточка видит весь список (см. findResourceItem в core/plans/planTree.ts).
  */
 
-import { useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Archive, ChevronDown, ChevronRight, Pencil, Pin, Trash2, Undo2 } from 'lucide-react';
-import type { PlanItemDraft, PlanItemPatch, ProductionPlan } from '../../../utils/plansApi';
+import type { PlanItem, PlanItemDraft, PlanItemPatch, ProductionPlan } from '../../../utils/plansApi';
+import type { RequirementBuilding, RequirementInput } from '../../../core/plans/planChain';
+import {
+  buildPlanTree,
+  canNestUnder,
+  findResourceItem,
+  type PlanTreeNode,
+} from '../../../core/plans/planTree';
 import { planProgress } from '../../../features/plansStore';
 import { AddItemForm } from './AddItemForm';
 import { ChainSuggest } from './ChainSuggest';
 import { PlanItemRow } from './PlanItemRow';
+import type { SubplanState } from './PlanItemRequirements';
+
+/** Сколько горит подсветка найденного/добавленного пункта. */
+const HIGHLIGHT_MS = 1600;
+/** Потолок целевого количества — тот же, что у колонки INTEGER на сервере. */
+const MAX_TARGET_COUNT = 1_000_000_000;
 
 interface PlanCardProps {
   plan: ProductionPlan;
@@ -22,7 +39,8 @@ interface PlanCardProps {
   onTogglePinned: (pinned: boolean) => void;
   onToggleArchived: (archived: boolean) => void;
   onRemove: () => void;
-  onAddItems: (drafts: PlanItemDraft[]) => Promise<boolean>;
+  /** Созданные пункты или null при отказе (см. plansStore.addItems). */
+  onAddItems: (drafts: PlanItemDraft[]) => Promise<PlanItem[] | null>;
   onPatchItem: (itemId: number, patch: PlanItemPatch) => void;
   onRemoveItem: (itemId: number) => void;
 }
@@ -42,6 +60,95 @@ export function PlanCard({
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(plan.title);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [highlight, setHighlight] = useState<{ id: number; nonce: number } | null>(null);
+  /** Ресурсы, подплан по которым уже в полёте: двойной клик не должен создавать два пункта. */
+  const pendingRef = useRef(new Set<string>());
+
+  const tree = useMemo(() => buildPlanTree(plan.items), [plan.items]);
+
+  /*
+   * Только что созданный список должен открыться развёрнутым, но начальное значение useState
+   * для этого не годится: карточка монтируется, как только стор получил ответ сервера, а
+   * PlansPanel узнаёт id нового списка на тик позже — и defaultExpanded приходил уже в
+   * смонтированную, свёрнутую карточку. Игрок создавал «Сделать: Пластик» и видел закрытую
+   * строку вместо подсказки, ради которой указывал цель.
+   */
+  useEffect(() => {
+    if (defaultExpanded) setExpanded(true);
+  }, [defaultExpanded]);
+
+  useEffect(() => {
+    if (!highlight) return;
+    const timer = window.setTimeout(() => setHighlight(null), HIGHLIGHT_MS);
+    return () => window.clearTimeout(timer);
+  }, [highlight]);
+
+  const flash = (id: number) => setHighlight((prev) => ({ id, nonce: (prev?.nonce ?? 0) + 1 }));
+
+  /** ChainSuggest и AddItemForm ждут «получилось или нет», а не сами пункты. */
+  const addItemsOk = (drafts: PlanItemDraft[]) =>
+    onAddItems(drafts).then((created) => created !== null);
+
+  const subplanStateFor = (parent: PlanItem) => (resource: string): SubplanState => {
+    if (findResourceItem(plan.items, resource)) return 'in-plan';
+    return canNestUnder(plan.items, parent.id) ? 'can-add' : 'too-deep';
+  };
+
+  /**
+   * Клик по ресурсу в расшифровке. Уже есть в списке — подсвечиваем его (второй «сталь» была
+   * бы той же работой, записанной дважды). Нет — добавляем подпланом под этот пункт.
+   */
+  const pickResource = async (
+    parent: PlanItem,
+    input: RequirementInput,
+    forBuilding: RequirementBuilding | null,
+  ) => {
+    const existing = findResourceItem(plan.items, input.resource);
+    if (existing) {
+      flash(existing.id);
+      return;
+    }
+    if (!canNestUnder(plan.items, parent.id) || pendingRef.current.has(input.resource)) return;
+
+    // Цель подплана — сколько нужно на постройку: «Сталь 0/50» говорит больше, чем «Сталь 0».
+    // Для входа «в работе» числа-цели нет: там важна не сумма, а то, что ресурс вообще идёт.
+    const needed = input.toBuild ? Math.ceil(input.toBuild.toNumber()) : null;
+    const draft: PlanItemDraft = {
+      kind: 'resource',
+      refId: input.resource,
+      parentItemId: parent.id,
+      text: forBuilding ? `для «${forBuilding.label}»` : null,
+      targetCount: needed !== null && Number.isFinite(needed) ? Math.min(needed, MAX_TARGET_COUNT) : null,
+    };
+
+    pendingRef.current.add(input.resource);
+    try {
+      const created = await onAddItems([draft]);
+      if (created?.[0]) flash(created[0].id);
+    } finally {
+      pendingRef.current.delete(input.resource);
+    }
+  };
+
+  const renderNode = (node: PlanTreeNode<PlanItem>) => (
+    <div key={node.item.id}>
+      <PlanItemRow
+        item={node.item}
+        highlightNonce={highlight?.id === node.item.id ? highlight.nonce : 0}
+        subplanState={subplanStateFor(node.item)}
+        onPickResource={(input, forBuilding) => pickResource(node.item, input, forBuilding)}
+        onToggleDone={(value) => onPatchItem(node.item.id, { done: value })}
+        onTogglePinned={(value) => onPatchItem(node.item.id, { pinned: value })}
+        onRemove={() => onRemoveItem(node.item.id)}
+      />
+      {node.children.length > 0 && (
+        // Отступ с линией слева: видно, к какому пункту относится подплан, даже когда их много.
+        <div className="ml-2 mt-1 space-y-1 border-l pl-1.5" style={{ borderColor: 'var(--edge-strong)' }}>
+          {node.children.map(renderNode)}
+        </div>
+      )}
+    </div>
+  );
 
   const { done, total } = planProgress(plan);
   const ratio = total > 0 ? done / total : 0;
@@ -172,26 +279,16 @@ export function PlanCard({
               Список пуст. Добавьте здание, ресурс или заметку — или попросите подсказать цепочку.
             </p>
           ) : (
-            <div className="space-y-1">
-              {plan.items.map((item) => (
-                <PlanItemRow
-                  key={item.id}
-                  item={item}
-                  onToggleDone={(value) => onPatchItem(item.id, { done: value })}
-                  onTogglePinned={(value) => onPatchItem(item.id, { pinned: value })}
-                  onRemove={() => onRemoveItem(item.id)}
-                />
-              ))}
-            </div>
+            <div className="space-y-1">{tree.map(renderNode)}</div>
           )}
 
           <ChainSuggest
             goalKind={plan.goalKind}
             goalRef={plan.goalRef}
             autoOpen={plan.items.length === 0}
-            onAdd={onAddItems}
+            onAdd={addItemsOk}
           />
-          <AddItemForm onAdd={(draft) => onAddItems([draft])} />
+          <AddItemForm onAdd={(draft) => addItemsOk([draft])} />
         </div>
       )}
     </div>

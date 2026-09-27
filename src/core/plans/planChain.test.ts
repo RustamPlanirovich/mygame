@@ -10,7 +10,14 @@
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
 import type { Building } from '../gameTypes';
-import { buildingInputs, pickProducer, producersOf, suggestChain } from './planChain';
+import {
+  buildingInputs,
+  explainRequirements,
+  pickProducer,
+  producersOf,
+  rankProducers,
+  suggestChain,
+} from './planChain';
 
 const D = (n: number) => new Decimal(n);
 
@@ -148,5 +155,158 @@ describe('suggestChain', () => {
     expect(suggestChain({ kind: 'resource', refId: 'нет_такого' }, CATALOG)).toEqual([]);
     // Энергия исключена сознательно: её потребляет всё, и подсказка вырождалась бы в генератор.
     expect(suggestChain({ kind: 'resource', refId: 'energy' }, CATALOG)).toEqual([]);
+  });
+});
+
+/*
+ * Расшифровка пункта «что нужно» — ответ на жалобу «Пластик 0/100 — и что с этим делать?».
+ * Каталог повторяет настоящую цепочку пластика; id зданий настоящие, потому что от них зависят
+ * технология (advanced_processing, oil_drilling, automation) и жила (oil_well_mk1 → нефть).
+ */
+const PLASTIC_CATALOG: Building[] = [
+  building({
+    id: 'oil_well_mk1',
+    name: 'Нефтяная вышка',
+    production: { oil: D(0.4) },
+    consumption: { energy: D(1) },
+    baseCost: { energy: D(300), steel: D(40) },
+    creditCost: D(900),
+  }),
+  building({
+    id: 'oil_refinery_mk1',
+    name: 'Нефтезавод',
+    production: { gasoline: D(0.35), plastic: D(0.2) },
+    consumption: { energy: D(2), oil: D(0.5) },
+    baseCost: { energy: D(600), steel: D(50), glass: D(30) },
+    creditCost: D(1800),
+  }),
+  building({
+    id: 'recycler_mk1',
+    name: 'Переработчик мусора',
+    production: { ore: D(2), plastic: D(0.5) },
+    baseCost: { steel: D(300), computer: D(80) },
+    energyConsumption: D(15),
+    creditCost: D(12000),
+  }),
+  building({ id: 'plastic_press_a', name: 'Пресс А', production: { plastic: D(1) }, creditCost: D(20000) }),
+  building({ id: 'plastic_press_b', name: 'Пресс Б', production: { plastic: D(1) }, creditCost: D(30000) }),
+  building({ id: 'smelter_mk1', name: 'Плавильня', production: { steel: D(0.4) }, creditCost: D(800) }),
+];
+
+describe('rankProducers', () => {
+  it('ставит лучший тир первым, а pickProducer берёт именно его', () => {
+    const ranked = rankProducers('plastic', PLASTIC_CATALOG).map((b) => b.id);
+    expect(ranked).toEqual(['oil_refinery_mk1', 'recycler_mk1', 'plastic_press_a', 'plastic_press_b']);
+    expect(pickProducer('plastic', PLASTIC_CATALOG)?.id).toBe(ranked[0]);
+  });
+
+  it('не переставляет каталог игры на месте', () => {
+    const before = PLASTIC_CATALOG.map((b) => b.id);
+    rankProducers('plastic', PLASTIC_CATALOG);
+    expect(PLASTIC_CATALOG.map((b) => b.id)).toEqual(before);
+  });
+});
+
+describe('explainRequirements', () => {
+  it('пластик: какие здания его делают и что нужно лучшему из них', () => {
+    const req = explainRequirements({ kind: 'resource', refId: 'plastic' }, PLASTIC_CATALOG, { maxProducers: 2 });
+    expect(req?.build.map((b) => b.label)).toEqual(['Нефтезавод', 'Переработчик мусора']);
+    // Четыре производителя, показано два — остальные числом, строкой «и ещё 2».
+    expect(req?.moreProducers).toBe(2);
+    expect(req?.inputsFor?.refId).toBe('oil_refinery_mk1');
+
+    // Нефть — вход в работе, сталь и стекло — на постройку. Энергии среди них нет.
+    expect(req?.inputs.map((i) => i.resource)).toEqual(['oil', 'steel', 'glass']);
+    const oil = req!.inputs[0];
+    expect(oil.perSecond?.toNumber()).toBe(0.5);
+    expect(oil.toBuild).toBeNull();
+    const steel = req!.inputs[1];
+    expect(steel.perSecond).toBeNull();
+    expect(steel.toBuild?.toNumber()).toBe(50);
+  });
+
+  it('энергию выносит отдельной строкой: и в работе, и на постройку', () => {
+    const req = explainRequirements({ kind: 'resource', refId: 'plastic' }, PLASTIC_CATALOG);
+    expect(req?.energy?.perSecond?.toNumber()).toBe(2);
+    expect(req?.energy?.toBuild?.toNumber()).toBe(600);
+  });
+
+  it('пассивное потребление энергии тоже считается «энергией в работе»', () => {
+    const req = explainRequirements({ kind: 'building', refId: 'recycler_mk1' }, PLASTIC_CATALOG);
+    expect(req?.energy?.perSecond?.toNumber()).toBe(15);
+    expect(req?.energy?.toBuild).toBeNull();
+  });
+
+  it('показывает, сколько уже стоит, и цену следующего здания, а не первого', () => {
+    const built = PLASTIC_CATALOG.map((b) => (b.id === 'oil_refinery_mk1' ? { ...b, count: 2 } : b));
+    const req = explainRequirements({ kind: 'resource', refId: 'plastic' }, built);
+    expect(req?.build[0]).toMatchObject({ refId: 'oil_refinery_mk1', built: 2 });
+    // baseCost × costFactor^count: 50 × 1,15² — цена третьего, а не первого нефтезавода.
+    expect(req?.inputs.find((i) => i.resource === 'steel')?.toBuild?.toNumber()).toBeCloseTo(50 * 1.15 ** 2, 6);
+  });
+
+  it('цену берёт у вызывающего, если он её передал — показанная и списанная цены совпадают', () => {
+    const req = explainRequirements({ kind: 'resource', refId: 'plastic' }, PLASTIC_CATALOG, {
+      costOf: () => ({ steel: D(7) }),
+    });
+    expect(req?.inputs.find((i) => i.resource === 'steel')?.toBuild?.toNumber()).toBe(7);
+    // Стекла в «цене» вызывающего нет — значит, на постройку его не нужно.
+    expect(req?.inputs.find((i) => i.resource === 'glass')?.toBuild).toBeNull();
+  });
+
+  it('называет технологию, которой не хватает, и молчит, когда она есть', () => {
+    const refinery = { kind: 'building', refId: 'oil_refinery_mk1' } as const;
+    const noTech = {} as Record<string, boolean>;
+    const locked = explainRequirements(refinery, PLASTIC_CATALOG, { unlockedTech: noTech });
+    expect(locked?.build[0]).toMatchObject({ refId: 'oil_refinery_mk1', lockedBy: 'advanced_processing' });
+
+    const open = explainRequirements(refinery, PLASTIC_CATALOG, {
+      unlockedTech: { advanced_processing: true } as Record<string, boolean>,
+    });
+    expect(open?.build[0].lockedBy).toBeNull();
+
+    // Для ресурса закрытый производитель уступает первое место открытому (как в pickProducer):
+    // вход расписывается для того, что игрок может построить прямо сейчас.
+    const plastic = explainRequirements({ kind: 'resource', refId: 'plastic' }, PLASTIC_CATALOG, { unlockedTech: noTech });
+    expect(plastic?.inputsFor).toMatchObject({ refId: 'plastic_press_a', lockedBy: null });
+  });
+
+  it('добытчику называет жилу и говорит, если её нет на этой карте', () => {
+    const req = explainRequirements({ kind: 'resource', refId: 'oil' }, PLASTIC_CATALOG);
+    expect(req?.build[0]).toMatchObject({ refId: 'oil_well_mk1', deposit: 'oil', depositAbsent: false });
+
+    const absent = explainRequirements({ kind: 'resource', refId: 'oil' }, PLASTIC_CATALOG, { absentDeposits: ['oil'] });
+    expect(absent?.build[0].depositAbsent).toBe(true);
+
+    // У перерабатывающего здания жилы нет, и «нет на карте» к нему не относится.
+    const refinery = explainRequirements({ kind: 'building', refId: 'oil_refinery_mk1' }, PLASTIC_CATALOG, {
+      absentDeposits: ['oil'],
+    });
+    expect(refinery?.build[0]).toMatchObject({ deposit: null, depositAbsent: false });
+  });
+
+  it('помечает вход, который не делает ни одно здание, — подплан по нему ответит «только биржа»', () => {
+    const req = explainRequirements({ kind: 'building', refId: 'recycler_mk1' }, PLASTIC_CATALOG);
+    expect(req?.inputs.map((i) => [i.resource, i.producible])).toEqual([
+      ['steel', true],
+      ['computer', false],
+    ]);
+  });
+
+  it('для пункта-здания «построить» — оно само, без «и ещё»', () => {
+    const req = explainRequirements({ kind: 'building', refId: 'oil_well_mk1' }, PLASTIC_CATALOG);
+    expect(req?.build.map((b) => b.refId)).toEqual(['oil_well_mk1']);
+    expect(req?.moreProducers).toBe(0);
+    expect(req?.inputs.map((i) => i.resource)).toEqual(['steel']);
+  });
+
+  it('ресурс без производителя: пустое «построить», а не выдуманное здание', () => {
+    const req = explainRequirements({ kind: 'resource', refId: 'computer' }, PLASTIC_CATALOG);
+    expect(req).toEqual({ build: [], moreProducers: 0, inputsFor: null, inputs: [], energy: null });
+  });
+
+  it('неизвестная цель и энергия — null', () => {
+    expect(explainRequirements({ kind: 'building', refId: 'нет_такого' }, PLASTIC_CATALOG)).toBeNull();
+    expect(explainRequirements({ kind: 'resource', refId: 'energy' }, PLASTIC_CATALOG)).toBeNull();
   });
 });

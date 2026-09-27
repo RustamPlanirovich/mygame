@@ -26,6 +26,7 @@ import {
   type PlanItemPatch,
   type ProductionPlan,
 } from '../utils/plansApi';
+import { collectSubtreeIds } from '../core/plans/planTree';
 
 interface PlansState {
   plans: ProductionPlan[];
@@ -47,7 +48,11 @@ interface PlansState {
   setPlanArchived: (planId: number, archived: boolean) => Promise<void>;
   remove: (planId: number) => Promise<void>;
 
-  addItems: (planId: number, drafts: PlanItemDraft[]) => Promise<boolean>;
+  /**
+   * Созданные пункты (с серверными id) или null при отказе. Пункты, а не boolean: вызывающему
+   * подплана нужно знать id нового пункта, чтобы подсветить его в дереве.
+   */
+  addItems: (planId: number, drafts: PlanItemDraft[]) => Promise<PlanItem[] | null>;
   patchItem: (planId: number, itemId: number, patch: PlanItemPatch) => Promise<void>;
   removeItem: (planId: number, itemId: number) => Promise<void>;
 
@@ -174,7 +179,7 @@ export const usePlansStore = create<PlansState>((set, get) => ({
   },
 
   addItems: async (planId, drafts) => {
-    if (drafts.length === 0) return false;
+    if (drafts.length === 0) return null;
 
     /*
      * Пункты добавляем ПО ОТВЕТУ сервера, без оптимистичного черновика: у нового пункта есть
@@ -184,17 +189,18 @@ export const usePlansStore = create<PlansState>((set, get) => ({
     const result = await addPlanItems(planId, drafts);
     if (!result.ok || !result.data) {
       set({ error: humanizePlansError(result.error) });
-      return false;
+      return null;
     }
 
+    const created = result.data;
     set((state) => ({
       plans: replacePlan(state.plans, planId, (plan) => ({
         ...plan,
-        items: sortItems([...plan.items, ...result.data!]),
+        items: sortItems([...plan.items, ...created]),
       })),
       error: null,
     }));
-    return true;
+    return created;
   },
 
   patchItem: async (planId, itemId, patch) => {
@@ -237,10 +243,15 @@ export const usePlansStore = create<PlansState>((set, get) => ({
   removeItem: async (planId, itemId) => {
     const previous = get().plans;
     set({
-      plans: replacePlan(previous, planId, (plan) => ({
-        ...plan,
-        items: plan.items.filter((item) => item.id !== itemId),
-      })),
+      plans: replacePlan(previous, planId, (plan) => {
+        /*
+         * Вместе с подпланами: сервер удалит их каскадом (ON DELETE CASCADE по parent_item_id),
+         * и если убрать локально только сам пункт, его дети до перезагрузки висели бы в корне
+         * списка — а отметка или удаление любого из них отвечали бы «пункт уже удалён».
+         */
+        const removed = collectSubtreeIds(plan.items, itemId);
+        return { ...plan, items: plan.items.filter((item) => !removed.has(item.id)) };
+      }),
       error: null,
     });
 

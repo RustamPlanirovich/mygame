@@ -37,6 +37,17 @@ export const MAX_BULK_ITEMS = 60;
 export const ITEM_KINDS = ['building', 'resource', 'note'];
 
 /**
+ * Подпланы: пункт может лежать под другим пунктом того же списка (parent_item_id). Клик по
+ * ресурсу в расшифровке «что нужно» добавляет его подпланом — «не знаю, где делается нефть».
+ *
+ * Предел вложенности: корень — глубина 0, самый глубокий подплан — MAX_SUBPLAN_DEPTH. Проверка
+ * здесь, а не только в клиенте: иначе залипшая кнопка или старая вкладка могла бы вкладывать
+ * пункты бесконечно, а рекурсивный запрос глубины рос бы вместе с ними. Число обязано совпадать
+ * с MAX_SUBPLAN_DEPTH в src/core/plans/planTree.ts — это сверяет plans.test.js.
+ */
+export const MAX_SUBPLAN_DEPTH = 4;
+
+/**
  * Целевое количество: сколько зданий построить / сколько ресурса накопить.
  * Хранится как INTEGER, поэтому потолок — заведомо безопасное для int4 значение.
  */
@@ -85,6 +96,16 @@ export function normalizeSlotId(raw) {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
+/**
+ * id пункта-родителя. Как и слот, SERIAL — только положительное целое; всё остальное значит
+ * «без родителя», а не ошибку: старый клиент поле не присылает вовсе.
+ */
+export function normalizeItemId(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const value = Number(raw);
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
 function normalizeTargetCount(raw) {
   if (raw === null || raw === undefined || raw === '') return null;
   const value = Number(raw);
@@ -123,6 +144,7 @@ export function normalizeItemInput(raw) {
     text: text.length > 0 ? text : null,
     targetCount: normalizeTargetCount(raw.targetCount ?? raw.target_count),
     pinned: Boolean(raw.pinned),
+    parentItemId: normalizeItemId(raw.parentItemId ?? raw.parent_item_id),
   };
 }
 
@@ -135,6 +157,27 @@ export function normalizeItemsPayload(body) {
     if (item) normalized.push(item);
   }
   return normalized;
+}
+
+/**
+ * Можно ли вложить присланные пункты под их родителей.
+ *
+ * `parentDepths` — глубина каждого найденного родителя В ЭТОМ ЖЕ СПИСКЕ (см. запрос в POST).
+ * Родителя нет среди найденных — значит, его удалили в другой вкладке или он из чужого/другого
+ * списка; вкладывать туда нельзя ни в том, ни в другом случае. Отказ целиком, а не пропуск
+ * пункта: подплан добавляется одним кликом, и молча проглоченный клик выглядел бы как
+ * «не нажалось».
+ *
+ * Возвращает код ошибки или null.
+ */
+export function checkSubplanParents(items, parentDepths) {
+  for (const item of items) {
+    if (item.parentItemId === null) continue;
+    const depth = parentDepths.get(item.parentItemId);
+    if (depth === undefined) return 'PARENT_NOT_FOUND';
+    if (depth + 1 > MAX_SUBPLAN_DEPTH) return 'TOO_DEEP';
+  }
+  return null;
 }
 
 /** Строка БД → форма для клиента. Одно место маппинга snake_case → camelCase. */
@@ -150,6 +193,8 @@ function rowToItem(row) {
     pinned: row.pinned,
     sortOrder: row.sort_order,
     createdAt: row.created_at,
+    // ?? null: строка из запроса без этой колонки не должна превращаться в undefined у клиента.
+    parentItemId: row.parent_item_id ?? null,
   };
 }
 
@@ -203,6 +248,41 @@ export async function initPlansTables(pool) {
     );
   `);
 
+  /*
+   * Подпланы (см. MAX_SUBPLAN_DEPTH). Колонка добавляется к уже существующей таблице, поэтому
+   * ALTER, а не правка CREATE TABLE выше. Старый код сервера про колонку не знает и продолжает
+   * работать: она допускает NULL, а все его SELECT/INSERT перечисляют колонки явно.
+   *
+   * ON DELETE CASCADE — удаление пункта уносит его подпланы: «нефть под пластиком» без
+   * пластика бессмысленна, а оставленная, она всплыла бы в корень непонятной строкой.
+   *
+   * Колонка и внешний ключ — двумя шагами, ключ под проверкой pg_constraint по явному имени
+   * (так же сделано в market.js и p2p-service.js). Тогда идемпотентность не зависит от того, как
+   * конкретная версия PostgreSQL обходится с ограничениями внутри `ADD COLUMN IF NOT EXISTS` для
+   * уже существующей колонки, и повторный старт сервера гарантированно не добавит второй ключ.
+   */
+  await pool.query(`
+    ALTER TABLE production_plan_items ADD COLUMN IF NOT EXISTS parent_item_id INTEGER;
+  `);
+  await pool.query(`
+    DO $$
+    BEGIN
+      IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+         WHERE conname = 'production_plan_items_parent_fk'
+           AND conrelid = 'production_plan_items'::regclass
+      ) THEN
+        ALTER TABLE production_plan_items
+          ADD CONSTRAINT production_plan_items_parent_fk
+          FOREIGN KEY (parent_item_id) REFERENCES production_plan_items(id) ON DELETE CASCADE;
+      END IF;
+    END $$;
+  `);
+  // Каскадное удаление ищет детей по parent_item_id — без индекса это полный проход таблицы.
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_production_plan_items_parent ON production_plan_items(parent_item_id);
+  `);
+
   // Основной запрос — «все планы игрока в текущем слоте», поэтому индекс составной.
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_production_plans_user_slot ON production_plans(user_id, slot_id);
@@ -248,7 +328,8 @@ export function createPlansRoutes(app, pool, authMiddleware) {
 
       // Пункты одним запросом на все планы: запрос на план давал бы N+1 на каждое открытие панели.
       const items = await pool.query(
-        `SELECT id, plan_id, kind, ref_id, text, target_count, done, done_at, pinned, sort_order, created_at
+        `SELECT id, plan_id, parent_item_id, kind, ref_id, text, target_count, done, done_at, pinned,
+                sort_order, created_at
            FROM production_plan_items
           WHERE plan_id = ANY($1::int[])
           ORDER BY pinned DESC, sort_order ASC, id ASC`,
@@ -436,15 +517,51 @@ export function createPlansRoutes(app, pool, authMiddleware) {
       }
 
       /*
+       * Родители подпланов: только из ЭТОГО списка (plan_id = $1), а список уже проверен на
+       * владельца выше — значит, чужой пункт родителем стать не может. Глубина — число предков,
+       * рекурсия ограничена пределом (+1, чтобы «слишком глубоко» было видно), так что даже
+       * испорченные данные с циклом не раскрутят запрос бесконечно.
+       */
+      const parentIds = [...new Set(items.map((i) => i.parentItemId).filter((id) => id !== null))];
+      if (parentIds.length > 0) {
+        const parents = await pool.query(
+          `WITH RECURSIVE chain AS (
+             SELECT id AS start_id, parent_item_id, 0 AS depth
+               FROM production_plan_items
+              WHERE plan_id = $1 AND id = ANY($2::int[])
+             UNION ALL
+             SELECT c.start_id, p.parent_item_id, c.depth + 1
+               FROM chain c
+               JOIN production_plan_items p ON p.id = c.parent_item_id
+              WHERE c.depth <= $3
+           )
+           SELECT start_id AS id, MAX(depth)::int AS depth FROM chain GROUP BY start_id`,
+          [planId, parentIds, MAX_SUBPLAN_DEPTH]
+        );
+        const depths = new Map(parents.rows.map((row) => [row.id, row.depth]));
+        const problem = checkSubplanParents(items, depths);
+        if (problem === 'PARENT_NOT_FOUND') {
+          res.status(404).json({ ok: false, error: problem });
+          return;
+        }
+        if (problem) {
+          res.status(409).json({ ok: false, error: problem, limit: MAX_SUBPLAN_DEPTH });
+          return;
+        }
+      }
+
+      /*
        * Одна INSERT ... SELECT из массивов вместо N запросов: пункты цепочки должны появиться
        * атомарно, а порядок — совпасть с порядком в присланном массиве (unnest сохраняет его).
        */
       const inserted = await pool.query(
-        `INSERT INTO production_plan_items (plan_id, kind, ref_id, text, target_count, pinned, sort_order)
-         SELECT $1, kind, ref_id, text, target_count, pinned, $2::int + ordinality
-           FROM unnest($3::text[], $4::text[], $5::text[], $6::int[], $7::bool[])
-                WITH ORDINALITY AS t(kind, ref_id, text, target_count, pinned, ordinality)
-         RETURNING id, kind, ref_id, text, target_count, done, done_at, pinned, sort_order, created_at`,
+        `INSERT INTO production_plan_items
+                (plan_id, parent_item_id, kind, ref_id, text, target_count, pinned, sort_order)
+         SELECT $1, parent_item_id, kind, ref_id, text, target_count, pinned, $2::int + ordinality
+           FROM unnest($3::text[], $4::text[], $5::text[], $6::int[], $7::bool[], $8::int[])
+                WITH ORDINALITY AS t(kind, ref_id, text, target_count, pinned, parent_item_id, ordinality)
+         RETURNING id, parent_item_id, kind, ref_id, text, target_count, done, done_at, pinned,
+                   sort_order, created_at`,
         [
           planId,
           maxOrder,
@@ -453,6 +570,7 @@ export function createPlansRoutes(app, pool, authMiddleware) {
           items.map((i) => i.text),
           items.map((i) => i.targetCount),
           items.map((i) => i.pinned),
+          items.map((i) => i.parentItemId),
         ]
       );
 
@@ -460,6 +578,14 @@ export function createPlansRoutes(app, pool, authMiddleware) {
 
       res.json({ ok: true, items: inserted.rows.map(rowToItem) });
     } catch (e) {
+      /*
+       * 23503 — нарушение внешнего ключа: родителя удалили в другой вкладке между проверкой и
+       * вставкой. Это не поломка сервера, а тот же «родителя нет», и ответ должен быть тем же.
+       */
+      if (e?.code === '23503') {
+        res.status(404).json({ ok: false, error: 'PARENT_NOT_FOUND' });
+        return;
+      }
       console.error('[plans] POST /api/plans/:id/items:', e?.message ?? e);
       res.status(500).json({ ok: false, error: 'INTERNAL' });
     }
@@ -508,8 +634,8 @@ export function createPlansRoutes(app, pool, authMiddleware) {
                 updated_at = NOW()
           WHERE i.id = $1
             AND i.plan_id IN (SELECT id FROM production_plans WHERE user_id = $2)
-          RETURNING i.id, i.plan_id, i.kind, i.ref_id, i.text, i.target_count, i.done, i.done_at,
-                    i.pinned, i.sort_order, i.created_at`,
+          RETURNING i.id, i.plan_id, i.parent_item_id, i.kind, i.ref_id, i.text, i.target_count,
+                    i.done, i.done_at, i.pinned, i.sort_order, i.created_at`,
         [itemId, req.userId, done, pinned, text, targetCount, clearTarget]
       );
 
@@ -529,6 +655,7 @@ export function createPlansRoutes(app, pool, authMiddleware) {
     }
   });
 
+  /** Удаление пункта вместе с его подпланами (ON DELETE CASCADE по parent_item_id). */
   app.delete('/api/plans/items/:itemId', authMiddleware, async (req, res) => {
     try {
       const itemId = Number(req.params.itemId);

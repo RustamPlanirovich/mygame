@@ -12,8 +12,10 @@
  * Тесты — planChain.test.ts.
  */
 
-import type { Building, ResourceType, TechnologyId } from '../gameTypes';
-import { isBuildingUnlocked } from '../constants/technologies';
+import type Decimal from 'break_eternity.js';
+import type { Building, DepositType, ResourceType, TechnologyId } from '../gameTypes';
+import { isBuildingUnlocked, TECHNOLOGIES } from '../constants/technologies';
+import { requiredDepositForBuilding } from '../systems/deposits';
 
 /** Цель списка: либо ресурс, который нужно получить, либо конкретное здание. */
 export interface ChainTarget {
@@ -92,24 +94,21 @@ export function producersOf(resource: string, buildings: Building[]): Building[]
 }
 
 /**
- * Какое из производящих зданий предложить.
+ * Производители ресурса в порядке предпочтения.
  *
  * Ресурс обычно делают несколько тиров (v1/v2/v3), и вываливать все — значит утопить подсказку.
  * Порядок предпочтения: разблокированное → уже построенное (значит, игрок пользуется именно этим
  * тиром) → более дешёвое. Сортировка полная и детерминированная: одинаковый ввод даёт одинаковый
  * список, иначе подсказка «прыгала» бы между открытиями панели.
  */
-export function pickProducer(
+export function rankProducers(
   resource: string,
   buildings: Building[],
   unlockedTech?: Record<TechnologyId, boolean>,
-): Building | null {
-  const producers = producersOf(resource, buildings);
-  if (producers.length === 0) return null;
-
+): Building[] {
   const unlocked = (b: Building) => (unlockedTech ? isBuildingUnlocked(b.id, unlockedTech) : true);
 
-  return producers.slice().sort((a, b) => {
+  return producersOf(resource, buildings).sort((a, b) => {
     const byUnlocked = Number(unlocked(b)) - Number(unlocked(a));
     if (byUnlocked !== 0) return byUnlocked;
 
@@ -121,7 +120,16 @@ export function pickProducer(
     if (costA !== costB) return costA - costB;
 
     return a.id.localeCompare(b.id);
-  })[0];
+  });
+}
+
+/** Какое из производящих зданий предложить — первое в порядке rankProducers. */
+export function pickProducer(
+  resource: string,
+  buildings: Building[],
+  unlockedTech?: Record<TechnologyId, boolean>,
+): Building | null {
+  return rankProducers(resource, buildings, unlockedTech)[0] ?? null;
 }
 
 /**
@@ -196,4 +204,191 @@ export function suggestChain(
     .map((item, index) => ({ item, index }))
     .sort((a, b) => b.item.depth - a.item.depth || a.index - b.index)
     .map(({ item }) => item);
+}
+
+/* ───────────────────────── Расшифровка пункта: «что нужно» ─────────────────────────
+ *
+ * Жалоба владельца игры: пункт «Пластик 0/100» показывал только число и полоску, и из него
+ * нельзя было понять, ЧТО делать. Игроку нужен ответ одним взглядом: «построй такие-то здания,
+ * добудь такие-то ресурсы». suggestChain отвечает на другой вопрос (развернуть всю цепочку
+ * вглубь до сырья, чтобы добавить пачкой), а здесь — ровно один шаг: кто делает этот ресурс
+ * и что нужно этому зданию. Шаг глубже игрок открывает сам кликом по ресурсу (подплан) —
+ * так дерево растёт только там, где он правда не знает ответа.
+ */
+
+/** Здание в строке «Нужно построить». */
+export interface RequirementBuilding {
+  refId: string;
+  /** Название из каталога — подпись в JSX берётся отсюда, а не из id. */
+  label: string;
+  /** Сколько таких уже стоит. */
+  built: number;
+  /** Технология, без которой здание не построить; null — открыто. */
+  lockedBy: TechnologyId | null;
+  /** Жила под зданием, если это добытчик (bigplan 38), иначе null. */
+  deposit: DepositType | null;
+  /** Жила нужна, но на текущей карте её нет — построить можно будет только на другой. */
+  depositAbsent: boolean;
+}
+
+/** Ресурс в строке «Нужно добыть/произвести». */
+export interface RequirementInput {
+  resource: string;
+  /** Расход одного здания в работе, ед./с; null — в работе не тратится. */
+  perSecond: Decimal | null;
+  /** Сколько нужно на постройку СЛЕДУЮЩЕГО такого здания; null — в цене его нет. */
+  toBuild: Decimal | null;
+  /**
+   * Делает ли его хоть одно здание каталога. Нет — подплан по клику ответит «только биржа»,
+   * и лучше сказать это сразу, чем обещать цепочку, которой нет.
+   */
+  producible: boolean;
+}
+
+export interface Requirements {
+  /** Что построить: производители ресурса (лучший первым) или само здание пункта. */
+  build: RequirementBuilding[];
+  /** Сколько производителей не влезло в `build` — строка «и ещё N». */
+  moreProducers: number;
+  /** Чей вход расписан в `inputs` — первое здание из `build`. */
+  inputsFor: RequirementBuilding | null;
+  inputs: RequirementInput[];
+  /**
+   * Энергия отдельно, одной строкой, а не пунктом «добыть»: по той же причине, по которой её
+   * нет в цепочке (IGNORED_RESOURCES) — её тратит почти всё, у неё свой экран баланса, и
+   * «подплан: энергия» вырождался бы в генератор под каждым пунктом. Но и молчать о ней нельзя:
+   * нефтезавод без 2 ⚡/с просто не заработает. null — энергия зданию не нужна.
+   */
+  energy: { perSecond: Decimal | null; toBuild: Decimal | null } | null;
+}
+
+export interface RequirementOptions {
+  /** Разблокированные технологии; без них здания считаются открытыми (как в suggestChain). */
+  unlockedTech?: Record<TechnologyId, boolean>;
+  /** Сколько производителей перечислить. Больше трёх в панель 400px не читается. */
+  maxProducers?: number;
+  /** Жилы, которых нет на текущей карте (absentOnGrid). */
+  absentDeposits?: readonly DepositType[];
+  /**
+   * Цена следующего здания. Передаётся снаружи, потому что настоящая цена живёт в gameStore
+   * (calculateCost: рост по costFactor плюс множитель политик), а показанная и списанная цены
+   * обязаны совпадать. По умолчанию — baseCost × costFactor^count, без политик.
+   */
+  costOf?: (building: Building) => Partial<Record<ResourceType, Decimal>>;
+}
+
+const DEFAULT_MAX_PRODUCERS = 3;
+
+function defaultCostOf(building: Building): Partial<Record<ResourceType, Decimal>> {
+  const cost: Partial<Record<ResourceType, Decimal>> = {};
+  const factor = Math.pow(building.costFactor, building.count);
+  for (const [resource, amount] of Object.entries(building.baseCost ?? {})) {
+    if (amount) cost[resource as ResourceType] = amount.mul(factor);
+  }
+  return cost;
+}
+
+/**
+ * Технология, которая держит здание закрытым. Именно «первая НЕисследованная» из упоминающих
+ * его, а не просто первая упоминающая (getTechnologyForBuilding): если здание открывают две
+ * технологии и одна уже есть, подпись «нужна технология» должна назвать недостающую.
+ */
+function lockingTechnology(
+  buildingId: string,
+  unlockedTech: Record<TechnologyId, boolean> | undefined,
+): TechnologyId | null {
+  if (!unlockedTech) return null;
+  for (const tech of Object.values(TECHNOLOGIES)) {
+    if (tech.unlocks.buildings?.includes(buildingId) && !unlockedTech[tech.id]) return tech.id;
+  }
+  return null;
+}
+
+function describeBuilding(building: Building, options: RequirementOptions): RequirementBuilding {
+  const deposit = requiredDepositForBuilding(building.id);
+  return {
+    refId: building.id,
+    label: building.name,
+    built: building.count,
+    lockedBy: lockingTechnology(building.id, options.unlockedTech),
+    deposit,
+    depositAbsent: deposit !== null && (options.absentDeposits?.includes(deposit) ?? false),
+  };
+}
+
+/** Положительное количество или null — «ноль в данных» и «нет в данных» для игрока одно и то же. */
+function positive(amount: Decimal | undefined): Decimal | null {
+  return amount && amount.gt(0) ? amount : null;
+}
+
+/**
+ * Вход здания с количествами: то же множество, что buildingInputs (сначала расход в работе,
+ * потом цена постройки), но с цифрами — «вход 0,5/с», «50 на постройку».
+ */
+function describeInputs(
+  building: Building,
+  buildings: Building[],
+  costOf: (building: Building) => Partial<Record<ResourceType, Decimal>>,
+): Pick<Requirements, 'inputs' | 'energy'> {
+  const cost = costOf(building);
+  const inputs: RequirementInput[] = buildingInputs(building).map((resource) => ({
+    resource,
+    perSecond: positive(building.consumption?.[resource as ResourceType]),
+    toBuild: positive(cost[resource as ResourceType]),
+    producible: producersOf(resource, buildings).length > 0,
+  }));
+
+  // Пассивное потребление (energyConsumption) и расход в рецепте — для игрока одна и та же «энергия в работе».
+  const recipeEnergy = positive(building.consumption?.energy);
+  const passiveEnergy = positive(building.energyConsumption);
+  const perSecond =
+    recipeEnergy && passiveEnergy ? recipeEnergy.add(passiveEnergy) : (recipeEnergy ?? passiveEnergy);
+  const toBuild = positive(cost.energy);
+
+  return { inputs, energy: perSecond || toBuild ? { perSecond, toBuild } : null };
+}
+
+/**
+ * Что нужно, чтобы выполнить пункт списка: какие здания построить и какие ресурсы им добыть.
+ *
+ * Для ресурса «Построить» — его производители (до maxProducers, остальные числом), а вход
+ * расписан для первого из них — того же, кого выбрал бы pickProducer. Для здания «Построить» —
+ * оно само. null — цель неизвестна каталогу (пункт из старой версии, здание убрали) или это
+ * энергия, которая сюда не относится.
+ *
+ * Ресурс без производителя даёт пустой `build`: это честный ответ «зданиями не делается»,
+ * и UI говорит его словами, а не молчит.
+ */
+export function explainRequirements(
+  target: ChainTarget,
+  buildings: Building[],
+  options: RequirementOptions = {},
+): Requirements | null {
+  const maxProducers = Math.max(1, options.maxProducers ?? DEFAULT_MAX_PRODUCERS);
+  const costOf = options.costOf ?? defaultCostOf;
+
+  let ranked: Building[];
+  if (target.kind === 'building') {
+    const building = buildings.find((b) => b.id === target.refId);
+    if (!building) return null;
+    ranked = [building];
+  } else {
+    if (IGNORED_RESOURCES.has(target.refId)) return null;
+    ranked = rankProducers(target.refId, buildings, options.unlockedTech);
+  }
+
+  const shown = ranked.slice(0, maxProducers);
+  const build = shown.map((b) => describeBuilding(b, options));
+  const primary = shown[0];
+  const { inputs, energy } = primary
+    ? describeInputs(primary, buildings, costOf)
+    : { inputs: [], energy: null };
+
+  return {
+    build,
+    moreProducers: ranked.length - shown.length,
+    inputsFor: build[0] ?? null,
+    inputs,
+    energy,
+  };
 }
