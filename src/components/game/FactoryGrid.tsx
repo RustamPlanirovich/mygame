@@ -22,8 +22,7 @@ import { calculateLogisticsEfficiency } from '../../utils/logisticsHelpers';
 import { getCurrentEvolution } from '../../core/constants/buildingEvolutions';
 import { jobProgress } from '../../core/systems/construction';
 import { playSfx } from '../../core/audio/sfx';
-import { setActiveGridGeometry, gridDistance, getActiveGridGeometry } from '../../core/math/hexGeometry';
-import { UPGRADE_DEFS } from '../../core/constants/progression';
+import { setActiveGridGeometry, gridDistance } from '../../core/math/hexGeometry';
 import {
   CELL,
   GAP,
@@ -75,22 +74,6 @@ import {
 // и помечал ошибкой TS2367 на сравнении `currentGridMode === 'isometric'`.
 // Мёртвый режим удалён — тип теперь честно совпадает с тем, что реально бывает в данных.
 type GridMode = GridType;
-
-/** Радиус «+» расширения сектора в мировых пикселях (Scens/17, §4.4). */
-const SECTOR_EXPAND_RADIUS = 16;
-
-/**
- * Где стоит «+» расширения сектора, в мировых координатах; `null` — кнопки нет: на платформе
- * (у неё своя сетка и свой размер) и когда апгрейд выкуплен до конца.
- */
-function sectorExpandButtonAt(): { x: number; y: number } | null {
-  const s = useGameStore.getState();
-  if (s.galaxies.activePlatformId) return null;
-  const level = s.research.levels.sector_expansion ?? 0;
-  if (level >= UPGRADE_DEFS.sector_expansion.maxLevel) return null;
-  const ws = worldSizeIn(getActiveGridGeometry(), s.grid.width, s.grid.height);
-  return { x: ws.w + SECTOR_EXPAND_RADIUS + 8, y: ws.h + SECTOR_EXPAND_RADIUS + 8 };
-}
 
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 4.0;
@@ -676,11 +659,16 @@ export function FactoryGrid() {
           const need = Number(consumer?.consumption?.[edge.resource as ResourceType]?.toString() ?? 0);
           const buffered = Number(s.grid.buffers[edge.toKey]?.[edge.resource as ResourceType] ?? 0);
           const starved = isInputStarved(buffered, need);
+          // Цвета расшифрованы в FlowLegend — менять только вместе с ней.
           const color = starved
             ? THEME_COLORS.cyberRed
-            : edge.fromKey === baseKey
-              ? THEME_COLORS.cyberBlue
-              : THEME_COLORS.cyberGreen;
+            : edge.resource === 'energy'
+              ? THEME_COLORS.cyberYellow
+              : edge.fromKey === baseKey
+                ? THEME_COLORS.cyberBlue
+                : edge.toKey === baseKey
+                  ? THEME_COLORS.purple
+                  : THEME_COLORS.cyberGreen;
 
           const a = cellCenter(edge.from.x, edge.from.y);
           const b = cellCenter(edge.to.x, edge.to.y);
@@ -727,32 +715,6 @@ export function FactoryGrid() {
        */
       const boxLayer = new PIXI.Graphics();
       world.addChild(boxLayer);
-
-      /*
-       * «+» у края поля (Scens/17, §4.4): расширение сектора — на карте, как в Factorio, а не
-       * строкой в списке апгрейдов ядра. Поле растёт вправо и вниз (так устроен ensureGridSize),
-       * поэтому кнопка стоит за правым нижним углом — там, где появятся новые клетки. Рисуем
-       * своим слоем каждый кадр: это одна окружность, а размер поля и уровень меняются редко,
-       * но меняются из любого места (апгрейд в панели, загрузка сейва).
-       */
-      const expandLayer = new PIXI.Graphics();
-      world.addChild(expandLayer);
-      const drawExpandButton = () => {
-        expandLayer.clear();
-        const at = sectorExpandButtonAt();
-        if (!at) return;
-        expandLayer
-          .circle(at.x, at.y, SECTOR_EXPAND_RADIUS)
-          .fill({ color: THEME_COLORS.cyberBlack, alpha: 0.85 })
-          .stroke({ color: THEME_COLORS.cyberGreen, width: 2, alpha: 0.9 });
-        const arm = SECTOR_EXPAND_RADIUS * 0.5;
-        expandLayer
-          .rect(at.x - arm, at.y - 1.5, arm * 2, 3)
-          .fill({ color: THEME_COLORS.cyberGreen })
-          .rect(at.x - 1.5, at.y - arm, 3, arm * 2)
-          .fill({ color: THEME_COLORS.cyberGreen });
-      };
-      app.ticker.add(drawExpandButton);
 
       const drawSelectionBox = () => {
         boxLayer.clear();
@@ -826,14 +788,6 @@ export function FactoryGrid() {
         const wp = screenToWorld(sx, sy);
         const s = useGameStore.getState();
 
-        // «+» за краем поля: не клетка, а вход в расширение сектора (Scens/17, §4.4).
-        const expandAt = sectorExpandButtonAt();
-        if (expandAt && Math.hypot(wp.x - expandAt.x, wp.y - expandAt.y) <= SECTOR_EXPAND_RADIUS + 4) {
-          playSfx('click');
-          gameEvents.emit(GAME_EVENTS.SECTOR_EXPAND);
-          return;
-        }
-        
         // Получаем актуальный grid из store (не из замыкания!)
         const currentGrid = s.galaxies.activePlatformId 
           ? s.galaxies.platforms.find(p => p.id === s.galaxies.activePlatformId)?.grid || s.grid
@@ -1139,22 +1093,11 @@ export function FactoryGrid() {
         updateCameraClamp();
         // Сохраняем позицию камеры в БД (throttled)
         saveCameraThrottled(cam.x, cam.y, cam.zoom);
-        
-        // Автоматически расширяем сетку при отдалении
-        const s = useGameStore.getState();
-        const r = app.renderer;
-        const vw = r.width;
-        const vh = r.height;
-        
-        // Вычисляем сколько клеток видно в viewport при текущем зуме с запасом
-        const visibleCellsX = Math.ceil(vw / (cam.zoom * (CELL + GAP))) + 4;
-        const visibleCellsY = Math.ceil(vh / (cam.zoom * (CELL + GAP))) + 4;
-        
-        // Расширяем сетку если нужно
-        const minGridSize = Math.max(visibleCellsX, visibleCellsY);
-        if (s.grid.width < minGridSize || s.grid.height < minGridSize) {
-          s.expandGrid(minGridSize, minGridSize);
-        }
+        /*
+         * Здесь сетка сама дорастала до размера видимой области при отдалении колесом
+         * (expandGrid) — с новой случайной полосой месторождений. Размер поля меняет только
+         * покупка «Сектор: Расширение» (Ядро ИКАРа → Производство).
+         */
       };
 
       const onKeyDownLocal = (e: KeyboardEvent) => {

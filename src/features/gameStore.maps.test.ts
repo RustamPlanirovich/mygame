@@ -13,7 +13,7 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDINGS_WITH_PROXIMITY, calculateCost, sectorSizeAfterExpansion, useGameStore } from './gameStore';
+import { BUILDINGS_WITH_PROXIMITY, calculateCost, getBasePos, useGameStore } from './gameStore';
 import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
 import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
@@ -237,11 +237,15 @@ describe('перезапуск протокола с выбором планет
 });
 
 /**
- * «+» у края поля (Scens/17, §4.4): окно подтверждения показывает размер после покупки, и он
- * обязан совпасть с тем, что сделает buyUpgrade, — иначе кнопка обещает одно, а даёт другое.
- * Проверяется и большая карта, где первые уровни не добавляют ни клетки.
+ * «Сектор: Расширение» — единственное, что меняет размер поля (просьба Rustam).
+ *
+ * Формула была `18 + 2×уровень` для любой карты: на «Бесплодной Луне» (12×12) первый уровень
+ * давал сразу 20×20, а загрузка сейва без всякой покупки растила поле до 18×18. Ещё поле росло
+ * само при отдалении колесом. Теперь — размер карты плюс два ряда за уровень, а база остаётся
+ * на своей клетке: поле растёт вправо и вниз, и центр уезжал бы с каждым уровнем.
  */
-describe('расширение сектора: окно обещает то, что даст покупка', () => {
+describe('расширение сектора', () => {
+  const SMALL = MAP_DEFINITIONS.find((m) => m.gridType === 'square' && m.gridDimensions.width < 18)!;
   const fund = () =>
     useGameStore.setState((s) => ({
       grid: {
@@ -255,29 +259,52 @@ describe('расширение сектора: окно обещает то, ч�
       },
     }));
 
-  it('на стартовом поле +2×2', () => {
-    fund();
+  it('на маленькой карте уровень добавляет ровно два ряда, а не дотягивает до 18', () => {
+    satisfyRequirement(SMALL.id);
+    useGameStore.getState().startMap(SMALL.id as any);
     const before = useGameStore.getState().grid;
-    const promised = sectorSizeAfterExpansion(before, 0);
-    expect(promised).toEqual({ width: before.width + 2, height: before.height + 2 });
+    expect({ width: before.width, height: before.height }).toEqual(SMALL.gridDimensions);
 
+    fund();
     useGameStore.getState().buyUpgrade('sector_expansion');
     const after = useGameStore.getState().grid;
-    expect({ width: after.width, height: after.height }).toEqual(promised);
+    expect({ width: after.width, height: after.height }).toEqual({
+      width: SMALL.gridDimensions.width + 2,
+      height: SMALL.gridDimensions.height + 2,
+    });
   });
 
-  it('на большой карте первый уровень честно ничего не добавляет', () => {
-    const big = MAP_DEFINITIONS.find((m) => m.gridDimensions.width >= 22 && m.gridType === 'square')
-      ?? MAP_DEFINITIONS.find((m) => m.gridDimensions.width >= 22)!;
-    satisfyRequirement(big.id);
-    useGameStore.getState().startMap(big.id as any);
-    fund();
+  it('база не переезжает, а старые клетки поля не меняются', () => {
+    satisfyRequirement(SMALL.id);
+    useGameStore.getState().startMap(SMALL.id as any);
     const before = useGameStore.getState().grid;
-    const promised = sectorSizeAfterExpansion(before, 0);
-    expect(promised).toEqual({ width: before.width, height: before.height });
+    const baseBefore = getBasePos(before);
 
+    fund();
+    useGameStore.getState().buyUpgrade('sector_expansion');
+    fund();
     useGameStore.getState().buyUpgrade('sector_expansion');
     const after = useGameStore.getState().grid;
-    expect({ width: after.width, height: after.height }).toEqual(promised);
+
+    expect(getBasePos(after)).toEqual(baseBefore);
+    // Центр нового поля — другая клетка: без закрепления база уехала бы туда.
+    expect({ x: Math.floor(after.width / 2), y: Math.floor(after.height / 2) }).not.toEqual(baseBefore);
+    for (const [key, deposit] of Object.entries(before.deposits ?? {})) {
+      expect(after.deposits?.[key], key).toBe(deposit);
+    }
+  });
+
+  it('перелёт с купленными уровнями сразу даёт карту нужного размера', () => {
+    fund();
+    useGameStore.getState().buyUpgrade('sector_expansion');
+    satisfyRequirement(SMALL.id);
+    useGameStore.getState().startMap(SMALL.id as any);
+    const grid = useGameStore.getState().grid;
+    // Иначе поле дорастало бы до уровней при следующей загрузке сейва.
+    expect({ width: grid.width, height: grid.height }).toEqual({
+      width: SMALL.gridDimensions.width + 2,
+      height: SMALL.gridDimensions.height + 2,
+    });
+    expect(grid.basePos ?? null).toBeNull();
   });
 });

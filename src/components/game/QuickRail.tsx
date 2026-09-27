@@ -104,7 +104,7 @@ export function QuickRail({ variant = 'rail' }: { variant?: 'rail' | 'bottom' })
         <button
           type="button"
           onClick={toggleFlows}
-          title={showFlows ? 'Скрыть потоки на карте' : 'Потоки: стрелки между зданиями, толщина — объём, красная — дефицит'}
+          title={showFlows ? 'Скрыть потоки на карте' : 'Показать потоки: куда едут ресурсы и энергия (стрелки на карте)'}
           aria-label="Потоки на карте"
           aria-pressed={showFlows}
           className="relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"

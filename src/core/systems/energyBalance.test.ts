@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { computeEnergyBalance, type EnergyBalanceInput } from './energyBalance';
+import { computeEnergyBalance, withUnpoweredTiles, type EnergyBalanceInput } from './energyBalance';
 import { D } from '../math/format';
 import type { Building } from '../gameTypes';
 
@@ -237,5 +237,44 @@ describe('профицит', () => {
   it('пустая база: ни выработки, ни расхода — полная эффективность', () => {
     const r = computeEnergyBalance(input());
     expect(r.efficiency).toBe(1);
+  });
+});
+
+/**
+ * Здания вне энергосети в балансе не стоят (вкладка «Цепочки» писала «не хватает 12/с» при
+ * полном накопителе): тик их пропускает целиком, и их спрос был мнимым.
+ */
+describe('withUnpoweredTiles', () => {
+  const byId = new Map<string, Pick<Building, 'powerGridRadius'>>([
+    ['gen', { powerGridRadius: 3 }],
+    ['mine', {}],
+  ]);
+  const tiles = new Map([
+    ['gen', ['0,0']],
+    ['mine', ['1,0', '9,9']],
+  ]);
+  const poweredNearOrigin = (x: number, y: number) => x + y <= 3;
+
+  it('клетку вне сети помечает простаивающей, источник и клетку в сети — нет', () => {
+    const out = withUnpoweredTiles({}, tiles, byId, poweredNearOrigin);
+    expect(out).toEqual({ '9,9': true });
+  });
+
+  it('всё запитано — та же ссылка: по ней кэшируются ставки', () => {
+    const disabled = { '5,5': true };
+    expect(withUnpoweredTiles(disabled, tiles, byId, () => true)).toBe(disabled);
+  });
+
+  it('спрос здания вне сети уходит из баланса', () => {
+    const tileDisabled = withUnpoweredTiles({}, tiles, byId, poweredNearOrigin);
+    const both = new Map([
+      ['gen', ['0,0']],
+      ['mine', ['1,0', '9,9']],
+    ]);
+    const balance = computeEnergyBalance(
+      input({ buildings: [GENERATOR, CONSUMER], tilesByBuildingId: both, tileDisabled }),
+    );
+    // Одна запитанная шахта из двух.
+    expect(balance.consumption.toNumber()).toBe(4);
   });
 });

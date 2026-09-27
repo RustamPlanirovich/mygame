@@ -873,6 +873,8 @@ const decCombat = (raw: unknown): CombatState => {
 interface SavedGrid {
   width: number;
   height: number;
+  /** Закреплённая клетка базы (см. getBasePos); null — база в центре поля. */
+  basePos: { x: number; y: number } | null;
   selected: { x: number; y: number } | null;
   tiles: Record<string, string>;
   tileLevels: Record<string, number>;
@@ -1059,6 +1061,7 @@ const decMarketPolicy = (raw: unknown): NonNullable<GridState['marketPolicy']> =
 const encGrid = (src: GridState): SavedGrid => ({
   width: nonNegInt(src.width, DEFAULT_GRID.width),
   height: nonNegInt(src.height, DEFAULT_GRID.height),
+  basePos: src.basePos ? { x: nonNegInt(src.basePos.x, 0), y: nonNegInt(src.basePos.y, 0) } : null,
   selected: src.selected ? { x: num(src.selected.x, 0), y: num(src.selected.y, 0) } : null,
   tiles: cloneJson(src.tiles, {}),
   tileLevels: encNumRecord(src.tileLevels),
@@ -1090,6 +1093,14 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
   const out: GridState = {
     width: nonNegInt(r.width, base.width),
     height: nonNegInt(r.height, base.height),
+    /*
+     * Нет поля (сейв до закрепления) — база в центре, как и была: getBasePos считает её так
+     * же. Поле за пределами сетки getBasePos тоже игнорирует, поэтому здесь только форма.
+     */
+    basePos:
+      isRec(r.basePos) && Number.isInteger(rec(r.basePos).x) && Number.isInteger(rec(r.basePos).y)
+        ? { x: rec(r.basePos).x as number, y: rec(r.basePos).y as number }
+        : null,
     selected:
       isRec(r.selected) &&
       typeof selected.x === 'number' &&

@@ -22,6 +22,27 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Radio } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
+import { followIcarusLink, icarusLineLink, type IcarusLink } from '../../features/icarusLinks';
+
+/**
+ * Ссылка «туда, о чём говорит ИКАР». Отдельная кнопка, а не вся строка: строка свёрнутого
+ * лога — это ещё и кнопка «развернуть», и два действия на одном нажатии путали бы.
+ */
+export function IcarusLinkButton({ link }: { link: IcarusLink }) {
+  return (
+    <button
+      type="button"
+      onClick={(e) => {
+        e.stopPropagation();
+        followIcarusLink(link.target);
+      }}
+      className="shrink-0 rounded border border-cyber-blue/40 px-1.5 py-px text-[10px] text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
+      title={`Открыть: ${link.label}`}
+    >
+      {link.label} ▸
+    </button>
+  );
+}
 
 /** Сколько реплик показывает развёрнутая плашка. Остальное — во вкладке «Реплики» архива. */
 const VISIBLE_LINES = 10;
@@ -55,14 +76,16 @@ export function IcarusLog() {
   const unread = expanded ? 0 : log.filter((entry) => entry.at > seenAt).length;
 
   const toggle = () => setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
+  const lastLink = icarusLineLink(last.id);
 
   return (
     /* Позицию задаёт левая нижняя колонка в App.tsx. */
     <div className="pointer-events-auto w-[min(24rem,calc(100vw-1.5rem))]">
       <div className="rounded border border-cyber-blue/40 bg-cyber-black/95 shadow-lg">
+        <div className="flex items-center">
         <button
           type="button"
-          className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
+          className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left"
           onClick={toggle}
           title={expanded ? 'Свернуть' : 'Развернуть последние реплики'}
         >
@@ -85,16 +108,26 @@ export function IcarusLog() {
             <ChevronUp size={13} className="shrink-0 text-cyber-text-dim" />
           )}
         </button>
+        {!expanded && lastLink && (
+          <span className="pr-2">
+            <IcarusLinkButton link={lastLink} />
+          </span>
+        )}
+        </div>
 
         {expanded && (
           <>
             <div className="max-h-48 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2">
-              {visible.map((entry, index) => (
+              {visible.map((entry, index) => {
+                const link = icarusLineLink(entry.id);
+                return (
                 <p
                   key={`${entry.id}_${entry.at}`}
                   className={`text-[11px] leading-snug ${
                     index === visible.length - 1 ? 'text-cyber-text' : 'text-cyber-text-dim'
-                  } ${index > 0 ? 'mt-1.5' : ''}`}
+                  } ${index > 0 ? 'mt-1.5' : ''} ${link ? 'cursor-pointer hover:text-cyber-text' : ''}`}
+                  onClick={link ? () => followIcarusLink(link.target) : undefined}
+                  title={link ? `Открыть: ${link.label}` : undefined}
                 >
                   {/*
                     Канал один на всё повествование, но говорить в нём может не только
@@ -105,8 +138,14 @@ export function IcarusLog() {
                     <span className="mr-1 text-cyber-yellow">{entry.speaker}:</span>
                   )}
                   {entry.text}
+                  {link && (
+                    <span className="ml-1.5 inline-block align-baseline">
+                      <IcarusLinkButton link={link} />
+                    </span>
+                  )}
                 </p>
-              ))}
+                );
+              })}
               <div ref={bottomRef} />
             </div>
             <div className="flex items-center justify-between border-t border-cyber-blue/20 px-2.5 py-1">

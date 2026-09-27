@@ -36,6 +36,4 @@ export const gameEvents = new GameEventEmitter();
 export const GAME_EVENTS = {
   GO_TO_BASE: 'goToBase',
   FIT_CAMERA: 'fitCamera',
-  // Клик по «+» у края поля (Scens/17, §4.4): FactoryGrid ловит клик, окно цены — SectorExpandPrompt.
-  SECTOR_EXPAND: 'sectorExpand',
 } as const;

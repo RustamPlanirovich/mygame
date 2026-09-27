@@ -1,0 +1,55 @@
+/**
+ * Ссылки в репликах ИКАРа (просьба Rustam: «нажал — перешёл туда, о чём говорит ИКАР»).
+ *
+ * Ссылка ищется по id реплики, и опечатка в ключе молча выключила бы её: кнопка просто не
+ * появится, и ни один экран об этом не скажет. Поэтому ключи сверяются с настоящими репликами,
+ * а у каждой реплики главы — той самой «Найдены чертежи корабля» — ссылка обязана быть.
+ */
+
+import { beforeEach, describe, expect, it } from 'vitest';
+import { followIcarusLink, icarusLineLink, linkedLineIds } from './icarusLinks';
+import { useUiStore } from './uiStore';
+import { useGameStore } from './gameStore';
+import { ICARUS_LINES, PROLOGUE_LINES } from '../core/icarus/lines';
+import { CHAPTERS } from '../core/constants/chapters';
+
+/** Реплики сцены торговца живут в gameStore.updateNpcTrader, а не в lines.ts. */
+const TRADER_SCENE = ['trader_discovery', 'trader_signal', 'trader_offer', 'trader_thanks'];
+
+beforeEach(() => {
+  useGameStore.getState().resetGame();
+  useUiStore.setState({ section: null });
+});
+
+describe('ссылки реплик', () => {
+  it('каждый ключ — настоящая реплика', () => {
+    const real = new Set([...PROLOGUE_LINES, ...ICARUS_LINES].map((line) => line.id).concat(TRADER_SCENE));
+    for (const id of linkedLineIds()) expect(real.has(id), id).toBe(true);
+  });
+
+  it('у каждой реплики главы есть ссылка; чертежи корабля ведут во флот', () => {
+    for (const chapter of CHAPTERS.filter((c) => c.prestigeRequired > 0)) {
+      expect(icarusLineLink(`chapter_${chapter.number}`), `глава ${chapter.number}`).not.toBeNull();
+    }
+    const blueprints = CHAPTERS.find((c) => c.line.startsWith('Найдены чертежи корабля'))!;
+    expect(icarusLineLink(`chapter_${blueprints.number}`)?.target).toEqual({ kind: 'section', section: 'fleet' });
+  });
+
+  it('реплике-настроению ссылка не нужна', () => {
+    expect(icarusLineLink('flavor_quiet')).toBeNull();
+    expect(icarusLineLink('prologue_1')).toBeNull();
+  });
+
+  it('переход открывает раздел, вкладку ядра и категорию постройки', () => {
+    followIcarusLink(icarusLineLink('chapter_6')!.target);
+    expect(useUiStore.getState().section).toBe('fleet');
+
+    followIcarusLink(icarusLineLink('archivist_hint')!.target);
+    expect(useUiStore.getState().section).toBe('demons');
+    expect(useUiStore.getState().icarusTab).toBe('automation');
+
+    followIcarusLink(icarusLineLink('energy_starving')!.target);
+    expect(useUiStore.getState().section).toBe('build');
+    expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('energy');
+  });
+});

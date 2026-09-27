@@ -42,6 +42,7 @@ export function DemonsPanel() {
   const buildings = useGameStore((s) => s.buildings);
   const toggleDemon = useGameStore((s) => s.toggleDemon);
   const toggleBrokerAutoSell = useGameStore((s) => s.toggleBrokerAutoSell);
+  const rentNow = useGameStore((s) => s.energyDemonRent);
   const [showBrokerSettings, setShowBrokerSettings] = useState(false);
 
   const oracleHint = useMemo(() => {
@@ -59,7 +60,16 @@ export function DemonsPanel() {
           <Skull size={16} className="text-cyber-green" />
           <span>Подпрограммы</span>
         </h2>
-        <div className="text-[10px] text-cyber-text-dim">аренда за <GameIcon icon="⚡" />/с</div>
+        <div className="text-[10px] text-cyber-text-dim text-right">
+          {rentNow.gt(0) ? (
+            <>
+              списывается <span className="font-mono text-cyber-text">{formatNumber(rentNow)}</span>
+              <GameIcon icon="⚡" />/с
+            </>
+          ) : (
+            <>аренда за <GameIcon icon="⚡" />/с</>
+          )}
+        </div>
       </div>
 
       <div className="space-y-1.5">
@@ -114,7 +124,10 @@ export function DemonsPanel() {
       ) : null}
       
       <div className="text-[10px] text-cyber-text-dim mt-2">
-        <GameIcon icon="💡" /> Эффекты работают только при оплате (хватает <GameIcon icon="⚡" />).
+        <GameIcon icon="💡" /> Аренда списывается с накопителя каждую секунду, пока подпрограмма включена. При
+        полном накопителе генераторы сразу доливают списанное, поэтому запас на складе может не
+        меняться — сама аренда видна в энергобалансе вверху. Не хватило <GameIcon icon="⚡" /> — подпрограмма в эту
+        секунду не работает.
       </div>
 
       {/* Smart-Broker Settings */}

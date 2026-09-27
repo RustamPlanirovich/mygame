@@ -6,7 +6,7 @@
  */
 
 import { useMemo } from 'react';
-import { useGameStore } from '../../../features/gameStore';
+import { useGameStore, runGridSize } from '../../../features/gameStore';
 import { formatNumber } from '../../../core/math/format';
 import type { UpgradeId } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
@@ -44,6 +44,21 @@ export function CoreUpgradesSection() {
   const demons = useGameStore((s) => s.demons);
   const resources = useGameStore((s) => s.resources);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
+  const gridWidth = useGameStore((s) => s.grid.width);
+  const gridHeight = useGameStore((s) => s.grid.height);
+  const mapId = useGameStore((s) => s.maps.currentMapId);
+
+  /*
+   * Размер поля до и после следующего уровня. Расширение — единственный способ изменить поле
+   * (раньше ещё был «+» у края карты и самопроизвольный рост при загрузке), поэтому цифры
+   * стоят прямо у кнопки: игрок видит, что именно покупает. Поле, выращенное старыми сейвами
+   * сверх формулы, не уменьшается — тогда ближайшие уровни честно ничего не добавляют.
+   */
+  const sectorNext = useMemo(() => {
+    const level = research.levels.sector_expansion ?? 0;
+    const target = runGridSize(mapId, { ...research.levels, sector_expansion: level + 1 });
+    return { width: Math.max(gridWidth, target.width), height: Math.max(gridHeight, target.height) };
+  }, [research.levels, mapId, gridWidth, gridHeight]);
 
   const summary = useMemo(() => {
     const levels = research.levels;
@@ -100,6 +115,23 @@ export function CoreUpgradesSection() {
                 Ур.: {level}/{def.maxLevel}
                 <span className="text-cyber-gray-light"> · {EFFECT_TEXT[id]}</span>
               </div>
+              {id === 'sector_expansion' && (
+                <div className="text-[10px] text-cyber-text-dim mt-0.5 font-mono tabular-nums">
+                  Поле {gridWidth}×{gridHeight}
+                  {!atMax && (
+                    <>
+                      {' → '}
+                      <span className="text-cyber-text">
+                        {sectorNext.width}×{sectorNext.height}
+                      </span>
+                      {sectorNext.width === gridWidth && sectorNext.height === gridHeight && (
+                        <span className="font-sans text-cyber-yellow"> · поле уже больше этого уровня</span>
+                      )}
+                    </>
+                  )}
+                  <span className="font-sans text-cyber-gray-light"> · новые клетки справа и снизу</span>
+                </div>
+              )}
             </div>
 
             <button

@@ -875,6 +875,12 @@ export interface GalaxiesState {
 export interface GridState {
   width: number;
   height: number;
+  /**
+   * Клетка базы, закреплённая расширением сектора (см. getBasePos). Нет поля — база в центре:
+   * так стоит любое свежее поле, а поле растёт только вправо и вниз, и без закрепления центр
+   * уезжал бы с каждым купленным уровнем.
+   */
+  basePos?: GridCoord | null;
   selected: GridCoord | null;
   // key = "x,y"; value = buildingId
   tiles: Record<string, string>;
@@ -1319,6 +1325,13 @@ export interface GameState {
   energyProduction: Decimal; // Total energy produced per second
   energyConsumption: Decimal; // Total energy consumed per second (passive + active)
   energyEfficiency: number; // 0-1, how much of potential production is realized
+  /**
+   * Аренда подпрограмм, списанная за секунду (Ядро ИКАРа → Автоматика). Отдельно от
+   * `energyConsumption`: та — паспортный расход зданий, из неё считается эффективность сети,
+   * а аренда списывается с накопителя раньше и режет не выпуск, а сам демон. В сейв не
+   * пишется — это витрина, её пересчитывает каждый тик.
+   */
+  energyDemonRent: Decimal;
   
   // Actions
   addResource: (type: ResourceType, amount: Decimal | number) => void;
@@ -1362,7 +1375,6 @@ export interface GameState {
   overwriteSave: (saveId: number, saveName: string) => Promise<{ ok: boolean; save?: unknown; error?: string }>;
   selectTile: (pos: GridCoord | null) => void;
   setCameraPosition: (x: number, y: number, zoom: number) => void;
-  expandGrid: (minWidth: number, minHeight: number) => void;
   selectBuild: (buildingId: string | null) => void;
   setHighlightedBuilding: (buildingId: string | null) => void;
   placeSelectedBuildAt: (pos: GridCoord) => void;

@@ -57,7 +57,7 @@ export function TileInspector() {
     };
   }, [selectedKey, deposit, grid.depositReserves]);
 
-  const basePos = useMemo(() => getBasePos({ width: grid.width, height: grid.height }), [grid.width, grid.height]);
+  const basePos = useMemo(() => getBasePos(grid), [grid]);
   const isBaseSelected = Boolean(grid.selected && grid.selected.x === basePos.x && grid.selected.y === basePos.y);
 
   const building = useMemo(() => {

@@ -163,7 +163,7 @@ import {
 import { createJob, splitCompleted, type Job } from '../core/systems/jobs';
 import { scanGrid } from '../core/systems/gridScan';
 import { createBufferAccess } from '../core/systems/tickBuffers';
-import { computeEnergyBalance } from '../core/systems/energyBalance';
+import { computeEnergyBalance, withUnpoweredTiles } from '../core/systems/energyBalance';
 import { chapterPrestigeOf, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
@@ -1162,8 +1162,13 @@ function mapRunPatch(
   // Генерируем данные карты
   const mapData = generateMap(mapDef, newSeed);
 
-  // Получаем размеры карты
-  const { width, height } = mapDef.gridDimensions;
+  /*
+   * Размер поля — карта плюс уже купленные уровни «Сектор: Расширение» (runGridSize). Перелёт
+   * исследования не сбрасывает, и раньше новая карта ставилась в паспортном размере, а
+   * загрузка сейва потом дорастала её до уровней — то есть поле менялось при перезагрузке.
+   * В престиже уровни уже обнулены сбросом, и это просто размер карты.
+   */
+  const { width, height } = runGridSize(mapId, state.research.levels);
 
   /*
    * Месторождения карты (bigplan.md, пункт 38).
@@ -1178,16 +1183,8 @@ function mapRunPatch(
    * означало «сколько бросков сделать», то есть с учётом попаданий в занятые клетки
    * фактическое покрытие всегда выходило меньше объявленного.
    */
-  const availableDeposits = mapDef.availableDeposits.filter((d) =>
-    (EXTRACTABLE_DEPOSITS as string[]).includes(d),
-  ) as DepositType[];
-
-  // Модификаторы карты богатят или обедняют жилы — то же правило, что в MODIFIER_EFFECTS.
-  const richness = mapDef.modifiers.includes('rich_deposits')
-    ? 1.5
-    : mapDef.modifiers.includes('poor_deposits')
-      ? 0.7
-      : 1;
+  // Жилы и густота — по карте (mapDepositOptions): то же правило получит и полоса расширения.
+  const depositOptions = mapDepositOptions(mapId);
 
   const mapField = generateDepositField({
     width,
@@ -1195,9 +1192,9 @@ function mapRunPatch(
     base: getBasePos({ width, height }),
     geometry: mapDef.gridType === 'hex' ? 'hex' : 'square',
     ratePerSecond: depositRateOf,
-    types: availableDeposits,
-    coverage: mapDef.depositDensity,
-    richness,
+    types: depositOptions.types,
+    coverage: depositOptions.coverage,
+    richness: depositOptions.richness,
   });
   const newDeposits = mapField.deposits;
 
@@ -1326,6 +1323,8 @@ function mapRunPatch(
       ...state.grid,
       width,
       height,
+      // Новое поле — база в центре; закреплённая клетка прошлой карты здесь чужая.
+      basePos: null,
       deposits: newDeposits,
       depositReserves: mapField.reserves,
       tiles: {}, // Очищаем постройки для новой карты
@@ -3079,11 +3078,29 @@ const recomputeCaps = (
   return next;
 };
 
-// Функция для получения позиции базы - теперь это центр карты (должна быть до generateDeposits)
-export const getBasePos = (grid: { width: number; height: number }): GridCoord => ({
-  x: Math.floor(grid.width / 2),
-  y: Math.floor(grid.height / 2),
-});
+/**
+ * Клетка базы. На свежем поле — центр карты; после расширения сектора — там, где база стояла.
+ *
+ * Поле растёт вправо и вниз, и центр при каждом уровне «Сектор: Расширение» уезжал на клетку
+ * по диагонали — база переезжала на место, где уже могло стоять здание, а радиусы энергосети
+ * и логистики сдвигались вместе с ней. Поэтому расширение закрепляет прежнюю клетку
+ * (`grid.basePos`, см. ensureGridSize), а центр — только значение по умолчанию.
+ */
+export const getBasePos = (grid: { width: number; height: number; basePos?: GridCoord | null }): GridCoord => {
+  const pinned = grid.basePos;
+  if (
+    pinned &&
+    Number.isInteger(pinned.x) &&
+    Number.isInteger(pinned.y) &&
+    pinned.x >= 0 &&
+    pinned.y >= 0 &&
+    pinned.x < grid.width &&
+    pinned.y < grid.height
+  ) {
+    return { x: pinned.x, y: pinned.y };
+  }
+  return { x: Math.floor(grid.width / 2), y: Math.floor(grid.height / 2) };
+};
 
 /**
  * Ставка добычи на первом уровне по типу месторождения (bigplan.md, пункт 38).
@@ -3173,26 +3190,55 @@ const withDepositReserves = <T extends {
 const BASE_GRID_SIZE = 18;
 const SECTOR_EXPAND_STEP = 2;
 
-/**
- * Размер поля после покупки следующего уровня «Сектор: Расширение» — для окна подтверждения
- * у «+» на карте (Scens/17, §4.4). Та же формула, что в buyUpgrade (ensureGridSize берёт
- * максимум): на большой карте первые уровни могут не добавить ни клетки, и окно должно
- * сказать это до покупки, а не после.
- */
-export const sectorSizeAfterExpansion = (
-  grid: { width: number; height: number },
-  level: number,
-): { width: number; height: number } => ({
-  width: Math.max(grid.width, BASE_GRID_SIZE + (Math.max(0, level) + 1) * SECTOR_EXPAND_STEP),
-  height: Math.max(grid.height, BASE_GRID_SIZE + (Math.max(0, level) + 1) * SECTOR_EXPAND_STEP),
-});
+/** Паспортный размер карты забега; без карты — стартовое поле. */
+const mapGridSize = (mapId: MapId | null | undefined): { width: number; height: number } => {
+  const def = mapId ? getMapDefinition(mapId) : null;
+  return def ? { ...def.gridDimensions } : { width: BASE_GRID_SIZE, height: BASE_GRID_SIZE };
+};
 
-const desiredGridSizeForResearch = (levels: ResearchState['levels']) => {
-  const l = Math.max(0, levels.sector_expansion ?? 0);
-  return {
-    width: BASE_GRID_SIZE + l * SECTOR_EXPAND_STEP,
-    height: BASE_GRID_SIZE + l * SECTOR_EXPAND_STEP,
-  };
+/**
+ * Размер поля забега: паспортный размер карты плюс купленные уровни «Сектор: Расширение».
+ *
+ * ПОЧЕМУ ОТ КАРТЫ, А НЕ ОТ 18
+ * Формула была `18 + 2×уровень` для любой карты, и загрузка сейва растила сетку до неё.
+ * На «Бесплодной Луне» (12×12) каждая перезагрузка страницы давала 18×18 — с новой
+ * случайной полосой месторождений, — хотя игрок ничего не покупал; а первый купленный
+ * уровень прыгал сразу на 20×20 вместо обещанных «+2×2». Теперь поле меняет только покупка
+ * уровня, и ровно на два ряда.
+ */
+export const sectorGridSize = (
+  mapSize: { width: number; height: number },
+  level: number,
+): { width: number; height: number } => {
+  const extra = Math.max(0, Math.floor(level || 0)) * SECTOR_EXPAND_STEP;
+  return { width: mapSize.width + extra, height: mapSize.height + extra };
+};
+
+/** Размер поля для карты `mapId` при уровне расширения из `levels`. */
+export const runGridSize = (mapId: MapId | null | undefined, levels: ResearchState['levels']) =>
+  sectorGridSize(mapGridSize(mapId), levels.sector_expansion ?? 0);
+
+/**
+ * Какие жилы и какой густоты у карты: одно правило на первую раскладку (mapRunPatch) и на
+ * полосу, добавленную расширением. Раньше полоса раскладывалась по всему списку добываемых
+ * жил — на «Бесплодной Луне» расширение приносило уран и титан, которых на этой карте нет.
+ */
+const mapDepositOptions = (
+  mapId: MapId | null | undefined,
+): { types: DepositType[]; coverage?: number; richness?: number } => {
+  const def = mapId ? getMapDefinition(mapId) : null;
+  if (!def) return { types: STARTER_MAP_DEPOSITS };
+  const types = def.availableDeposits.filter((d) =>
+    (EXTRACTABLE_DEPOSITS as string[]).includes(d),
+  ) as DepositType[];
+  // Модификаторы карты богатят или обедняют жилы — то же правило, что в MODIFIER_EFFECTS.
+  const richness = def.modifiers.includes('rich_deposits')
+    ? 1.5
+    : def.modifiers.includes('poor_deposits')
+      ? 0.7
+      : 1;
+  // Пустой список генератор понимает как «все добываемые» — так было и до выноса сюда.
+  return { types, coverage: def.depositDensity, richness };
 };
 
 /**
@@ -3207,14 +3253,19 @@ const scatterDepositsInto = (
   deposits: Record<string, DepositType>,
   reserves: DepositReserves,
   area: { x0: number; y0: number; x1: number; y1: number },
-  grid: { width: number; height: number },
+  grid: { width: number; height: number; basePos?: GridCoord | null },
+  mapId: MapId | null | undefined,
 ) => {
+  const options = mapDepositOptions(mapId);
   const generated = generateDepositField({
     width: grid.width,
     height: grid.height,
     base: getBasePos(grid),
     geometry: getActiveGridGeometry(),
     ratePerSecond: depositRateOf,
+    types: options.types,
+    coverage: options.coverage,
+    richness: options.richness,
     taken: (key) => deposits[key] !== undefined,
     area,
   });
@@ -3229,13 +3280,13 @@ const scatterDepositsInto = (
  * ПОЧЕМУ ТОЛЬКО РАСШИРЕНИЕ
  * Здесь стояло безусловное `width = mapWidth; height = mapHeight`, и это молча съедало
  * половину базы при перезагрузке страницы. Сетка растёт ВЫШЕ размеров карты законным
- * образом: buyUpgrade('sector_expansion') зовёт ensureGridSize на 18 + 2×уровень и на
- * размеры карты не смотрит. На карте 16×16 с третьим уровнем исследования сетка — 24×24,
+ * образом: buyUpgrade('sector_expansion') зовёт ensureGridSize на размер карты + 2×уровень
+ * (runGridSize). На карте 16×16 с третьим уровнем исследования сетка — 24×24,
  * ровно это уходило в сейв, а загрузка обрезала её обратно до 16×16.
  *
  * Симптом ровно такой, каким его видел игрок: после перезагрузки видна не вся карта, а
  * покупка следующего уровня «Сектор: Расширение» возвращает её целиком (тот же
- * ensureGridSize снова растит сетку до 18 + 2×уровень) и сверх того добавляет свои клетки.
+ * ensureGridSize снова растит сетку) и сверх того добавляет свои клетки.
  *
  * Обрезка была вдвойне разрушительной: getBasePos — это ЦЕНТР сетки (width/2, height/2),
  * поэтому вместе с шириной уезжала и база — на клетку, где уже могло стоять здание.
@@ -3251,33 +3302,41 @@ export const gridSizeForLoadedMap = (
   height: Math.max(current.height, mapDimensions.height),
 });
 
+/**
+ * Дорастить сетку до размера (никогда не уменьшает).
+ *
+ * Нижнего порога в 18 клеток здесь больше нет: он превращал любую маленькую карту в 18×18
+ * при первом же вызове, то есть при загрузке сейва и при покупке расширения. База остаётся
+ * на своей клетке (`basePos`), новые полосы получают жилы этой карты.
+ */
 const ensureGridSize = (
-  grid: typeof DEFAULT_GRID,
+  grid: typeof DEFAULT_GRID & { basePos?: GridCoord | null },
   targetWidth: number,
   targetHeight: number,
+  mapId: MapId | null | undefined,
 ) => {
-  const nextW = Math.max(grid.width, Math.max(BASE_GRID_SIZE, Math.floor(targetWidth)));
-  const nextH = Math.max(grid.height, Math.max(BASE_GRID_SIZE, Math.floor(targetHeight)));
+  const nextW = Math.max(grid.width, Math.max(1, Math.floor(targetWidth)));
+  const nextH = Math.max(grid.height, Math.max(1, Math.floor(targetHeight)));
   if (nextW === grid.width && nextH === grid.height) return grid;
 
   const deposits: Record<string, DepositType> = { ...(grid.deposits ?? {}) };
   const reserves: DepositReserves = { ...(grid.depositReserves ?? {}) };
-  const nextGrid = { width: nextW, height: nextH };
+  const basePos = getBasePos(grid);
+  const nextGrid = { width: nextW, height: nextH, basePos };
 
   // New columns for existing rows.
   if (nextW > grid.width) {
-    scatterDepositsInto(deposits, reserves, { x0: grid.width, y0: 0, x1: nextW, y1: grid.height }, nextGrid);
+    scatterDepositsInto(deposits, reserves, { x0: grid.width, y0: 0, x1: nextW, y1: grid.height }, nextGrid, mapId);
   }
   // New rows for full width (including new columns).
   if (nextH > grid.height) {
-    scatterDepositsInto(deposits, reserves, { x0: 0, y0: grid.height, x1: nextW, y1: nextH }, nextGrid);
+    scatterDepositsInto(deposits, reserves, { x0: 0, y0: grid.height, x1: nextW, y1: nextH }, nextGrid, mapId);
   }
 
   /*
    * База никогда не стоит на месторождении. Здесь чистилась клетка (nextW-1, nextH-1) —
-   * правый нижний угол, — тогда как база это ЦЕНТР сетки (getBasePos). То есть страховка
-   * стирала случайную жилу на краю и не защищала настоящую клетку базы; после расширения
-   * центр уезжает, и под ядром вполне могло оказаться месторождение.
+   * правый нижний угол, — тогда как база это отдельная клетка (getBasePos). То есть страховка
+   * стирала случайную жилу на краю и не защищала настоящую клетку базы.
    */
   const nextBase = getBasePos(nextGrid);
   const baseKey = `${nextBase.x},${nextBase.y}`;
@@ -3291,6 +3350,7 @@ const ensureGridSize = (
     ...grid,
     width: nextW,
     height: nextH,
+    basePos,
     selected,
     deposits,
     depositReserves: reserves,
@@ -3821,6 +3881,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Energy balance telemetry
   energyProduction: D(0),
   energyConsumption: D(0),
+  energyDemonRent: D(0),
   energyEfficiency: 1.0,
 
   addResource: (type, amount) => {
@@ -3958,39 +4019,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((state) => ({
       grid: { ...state.grid, cameraX: x, cameraY: y, cameraZoom: zoom },
     }));
-  },
-
-  expandGrid: (minWidth, minHeight) => {
-    set((state) => {
-      // Получаем максимальный размер от текущей карты
-      const currentMapId = state.maps?.currentMapId;
-      let maxWidth = 100; // fallback
-      let maxHeight = 100;
-      
-      if (currentMapId) {
-        const mapDef = getMapDefinition(currentMapId);
-        if (mapDef) {
-          maxWidth = mapDef.gridDimensions.width;
-          maxHeight = mapDef.gridDimensions.height;
-        }
-      }
-      
-      // Ограничиваем расширение размером карты
-      const desired = {
-        width: Math.min(maxWidth, Math.max(state.grid.width, minWidth)),
-        height: Math.min(maxHeight, Math.max(state.grid.height, minHeight)),
-      };
-      
-      // Если сетка уже достаточно большая или достигла лимита, ничего не делаем
-      if (desired.width <= state.grid.width && desired.height <= state.grid.height) {
-        return state;
-      }
-      
-      // Используем ensureGridSize для расширения
-      const grid = ensureGridSize(state.grid as any, desired.width, desired.height) as any;
-      
-      return { grid };
-    });
   },
 
   selectBuild: (buildingId) => {
@@ -4838,8 +4866,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       const levels = { ...state.research.levels, [id]: curLevel + 1 };
       let grid = { ...state.grid, buffers };
       if (id === 'sector_expansion') {
-        const desired = desiredGridSizeForResearch(levels);
-        grid = ensureGridSize(grid as any, desired.width, desired.height) as any;
+        const mapId = state.maps.currentMapId;
+        const desired = runGridSize(mapId, levels);
+        grid = ensureGridSize(grid as any, desired.width, desired.height, mapId) as any;
       }
       const capsMult = computeCapsMultiplier(levels, state.meta.qubits);
 
@@ -5533,6 +5562,13 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Optional diagnostics: break down energy drains by subsystem.
       let energyDrainDemonsTick = D_ZERO;
+      /*
+       * Только аренда, без сдельной части: сдельная зависит от того, сколько демон сделал в этом
+       * тике, и в «−N/с» у энергобаланса она прыгала бы. Аренда — постоянная плата, и её игрок
+       * должен видеть там же, где расход зданий: при полном накопителе списание незаметно
+       * (генераторы тут же доливают), и казалось, что демон заплачен один раз.
+       */
+      let energyDrainDemonsRentTick = D_ZERO;
       let energyDrainMarketImportTick = D_ZERO;
       let energyDrainBuildingsLegacyTick = D_ZERO;
       let energyDrainBuildingsConsumptionTick = D_ZERO;
@@ -5566,6 +5602,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         buffers = setBuf(buffers, baseKey, 'energy', have.sub(need));
         energyConsumedTick = energyConsumedTick.add(need);
         energyDrainDemonsTick = energyDrainDemonsTick.add(need);
+        energyDrainDemonsRentTick = energyDrainDemonsRentTick.add(need);
         demonsPaid[id] = true;
       }
 
@@ -5834,6 +5871,11 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // АВТОМАТИЧЕСКАЯ ЛОГИСТИКА: Находим ближайшие источники для каждого потребителя
       // Структура для хранения активных транспортов (для визуализации)
+      /*
+       * Сколько перевозок за шаг записать для слоя «Потоки». Это витрина, а не логистика:
+       * перевозки идут и без записи. Предел держит сейв и отрисовку ограниченными на огромной базе.
+       */
+      const MAX_RECORDED_TRANSPORTS = 200;
       const activeTransports: Array<{
         from: { x: number; y: number };
         to: { x: number; y: number };
@@ -5854,7 +5896,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const energyBalance = computeEnergyBalance({
         buildings: buildingsWithProximity,
         tilesByBuildingId,
-        tileDisabled,
+        // Здания вне энергосети тик ниже пропускает — их спрос в балансе был мнимым.
+        tileDisabled: withUnpoweredTiles(tileDisabled, tilesByBuildingId, buildingsMap, isPoweredFast),
         tileLevels,
         tileEvolutionLevels,
         autoStoppedBuildingIds,
@@ -6113,7 +6156,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                         // Decoding positions from keys is slightly expensive, maybe optimize?
                         // For now keep it to maintain feature parity.
                         // Can optimize by checking if we really need to push to activeTransports
-                        if (activeTransports.length < 50) { // Limit visualization count optimization
+                        if (activeTransports.length < MAX_RECORDED_TRANSPORTS) {
                             const sourcePos = sourceKey === baseKey ? getBasePos(state.grid) : parseKey(sourceKey);
                             if (sourcePos) {
                                 activeTransports.push({
@@ -6389,6 +6432,11 @@ export const useGameStore = create<GameState>((set, get) => ({
 
                 if (produced.gt(0)) {
                   energyProducedTick = energyProducedTick.add(produced);
+                  // Для слоя «Потоки»: энергия не везётся, но идёт в накопитель базы — и игрок
+                  // должен видеть, какая станция сколько даёт.
+                  if (tilePos && activeTransports.length < MAX_RECORDED_TRANSPORTS) {
+                    activeTransports.push({ from: tilePos, to: basePosition, resource: 'energy', amount: produced });
+                  }
                 }
                 
                 if (produced.gt(0)) {
@@ -6554,6 +6602,15 @@ export const useGameStore = create<GameState>((set, get) => ({
             buffers = setBuf(buffers, tileKey, resourceType, localAmount.sub(toTransfer));
             const baseAmount = getBuf(buffers, baseKey, resourceType);
             buffers = setBuf(buffers, baseKey, resourceType, baseAmount.add(toTransfer));
+            /*
+             * Вывоз на склад базы — самый частый поток на карте, а в перевозки он не писался:
+             * слой «Потоки» видел только подвоз входов заводам, и на базе из шахт и генераторов
+             * кнопка не рисовала ничего.
+             */
+            if (activeTransports.length < MAX_RECORDED_TRANSPORTS) {
+              const from = parseKey(tileKey);
+              if (from) activeTransports.push({ from, to: basePosition, resource: resourceType, amount: toTransfer });
+            }
           }
         }
       }
@@ -8984,6 +9041,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         // (totalEnergyProduction/Consumption already include building levels and evolution)
         energyProduction: totalEnergyProduction,
         energyConsumption: totalEnergyConsumption,
+        energyDemonRent: dt > 0 ? energyDrainDemonsRentTick.div(dt) : D_ZERO,
         energyEfficiency,
         ...(traceFlows
           ? {
@@ -9548,6 +9606,8 @@ export const useGameStore = create<GameState>((set, get) => ({
               deposits: save.grid.deposits ?? state.grid.deposits,
               width: save.grid.width ?? state.grid.width,
               height: save.grid.height ?? state.grid.height,
+              // Явно, а не из `...state.grid`: иначе база из текущей сессии уехала бы в чужой сейв.
+              basePos: restored.grid?.basePos ?? null,
               selected: save.grid.selected ?? null,
               selectedBuildId: save.grid.selectedBuildId ?? null,
               activeTransports: save.grid.activeTransports ?? [],
@@ -9614,23 +9674,26 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
           : generateDeposits(grid.width, grid.height, { types: STARTER_MAP_DEPOSITS });
 
-        const desired = desiredGridSizeForResearch(loadedResearch.levels);
         /*
+         * Размер поля — ровно тот, что в сейве. Дорастить его можно только до «карта +
+         * купленные уровни расширения» (runGridSize): у нормального сейва он уже такой, и
+         * сетка не меняется. Раньше здесь стояло `18 + 2×уровень` без оглядки на карту, и
+         * маленькая карта росла при каждой перезагрузке страницы.
+         *
          * `deposits` обязан попасть в возвращаемый grid. Второй путь загрузки (loadSavePayload
          * ниже) так и делает, а здесь результат generateDeposits просто выбрасывался: сейв без
          * поля deposits — старый или созданный до его появления — грузился с пустой картой
          * месторождений, и добывающие здания было некуда ставить.
          */
+        const loadedMapId = save.maps?.currentMapId ?? INITIAL_MAPS.currentMapId;
+        const desired = runGridSize(loadedMapId, loadedResearch.levels);
         const expandedGrid = withDepositReserves(
-          grid.width < desired.width || grid.height < desired.height
-            ? {
-                ...grid,
-                deposits: depositField.deposits,
-                depositReserves: depositField.reserves,
-                width: Math.max(grid.width, desired.width),
-                height: Math.max(grid.height, desired.height),
-              }
-            : { ...grid, deposits: depositField.deposits, depositReserves: depositField.reserves },
+          ensureGridSize(
+            { ...grid, deposits: depositField.deposits, depositReserves: depositField.reserves } as any,
+            desired.width,
+            desired.height,
+            loadedMapId,
+          ) as any,
         );
 
         console.log('✅ Состояние подготовлено, возвращаем новое состояние');
@@ -10619,6 +10682,8 @@ export const useGameStore = create<GameState>((set, get) => ({
               ...state.grid,
               width: typeof save.grid.width === 'number' ? save.grid.width : state.grid.width,
               height: typeof save.grid.height === 'number' ? save.grid.height : state.grid.height,
+              // Явно, а не из `...state.grid`: см. то же место в loadGameFromSave.
+              basePos: restored.grid?.basePos ?? null,
               selected: save.grid.selected && typeof save.grid.selected.x === 'number' && typeof save.grid.selected.y === 'number'
                 ? { x: save.grid.selected.x, y: save.grid.selected.y }
                 : null,
@@ -10717,8 +10782,9 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
           : generateDeposits(grid.width, grid.height, { types: STARTER_MAP_DEPOSITS });
 
-        // Apply sector expansion (never shrink existing saves).
-        const desired = desiredGridSizeForResearch(loadedResearch.levels);
+        // Размер поля — из сейва; дорастить можно только до «карта + уровни» (см. runGridSize).
+        const loadedMapId = save.maps?.currentMapId ?? INITIAL_MAPS.currentMapId;
+        const desired = runGridSize(loadedMapId, loadedResearch.levels);
         const expanded = ensureGridSize(
           withDepositReserves({
             ...grid,
@@ -10728,6 +10794,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           }) as any,
           desired.width,
           desired.height,
+          loadedMapId,
         ) as any;
         const nextGrid = { ...expanded, buffers: nextBuffers };
 
@@ -13708,7 +13775,14 @@ export const useGameStore = create<GameState>((set, get) => ({
      * влияния, то есть кнопка «Престиж» снова была бы активна сразу после престижа.
      */
     const runStart = getRunStartCurrency(state.prestige, state.ascension);
-    const runCredits = state.currency.credits.sub(runStart.credits);
+    /*
+     * Планета тоже даёт стартовые кредиты: престиж с выбором планеты поднимает кредиты до её
+     * минимума (mapRunPatch, keepEconomy). У «Творческого режима» это миллион — без этой
+     * поправки перезапуск на нём снова и снова приносил бы QP за подаренные кредиты.
+     */
+    const currentMapDef = state.maps.currentMapId ? getMapDefinition(state.maps.currentMapId) : null;
+    const mapStartCredits = D(currentMapDef?.startingCredits ?? 0);
+    const runCredits = state.currency.credits.sub(runStart.credits.max(mapStartCredits));
     const runInfluence = state.currency.influence.sub(runStart.influence);
 
     // Get artifact bonuses
@@ -13883,7 +13957,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         pollution: INITIAL_POLLUTION,
         intergalacticLogistics: INITIAL_INTERGALACTIC_LOGISTICS,
         randomEvents: INITIAL_RANDOM_EVENTS,
-        achievements: INITIAL_ACHIEVEMENTS,
+        /*
+         * Достижения ПЕРЕЖИВАЮТ престиж. Их условия читают пожизненную статистику (`stats`:
+         * убитые враги, отражённые атаки), которую престиж не сбрасывает, — поэтому сброшенные
+         * достижения открывались заново через секунду после престижа и снова платили награду.
+         * «Непобедимый» (+5000 влияния) и «Убийца демонов» (+1000) — это 6 QP сырого прогресса,
+         * то есть кнопка «Престиж» снова становилась активной, и её можно было жать бесконечно.
+         */
+        achievements: state.achievements,
         megastructures: INITIAL_MEGASTRUCTURES,
         endgame: INITIAL_ENDGAME,
         
@@ -13916,6 +13997,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         lastTick: now,
         energyProduction: D(0),
         energyConsumption: D(0),
+        energyDemonRent: D(0),
         energyEfficiency: 1.0,
       };
 
@@ -14137,7 +14219,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         pollution: INITIAL_POLLUTION,
         intergalacticLogistics: INITIAL_INTERGALACTIC_LOGISTICS,
         randomEvents: INITIAL_RANDOM_EVENTS,
-        achievements: INITIAL_ACHIEVEMENTS,
+        // Достижения переживают и вознесение — по той же причине, что и престиж (см. performPrestige).
+        achievements: state.achievements,
         megastructures: INITIAL_MEGASTRUCTURES,
         endgame: INITIAL_ENDGAME,
         
@@ -14182,6 +14265,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         lastTick: now,
         energyProduction: D(0),
         energyConsumption: D(0),
+        energyDemonRent: D(0),
         energyEfficiency: 1.0,
       };
     });
@@ -15288,6 +15372,25 @@ export const useGameStore = create<GameState>((set, get) => ({
         nextMapId !== null &&
         !state.maps.unlockedMaps.includes(nextMapId as import('../core/gameTypes.maps').MapId);
 
+      /*
+       * Отметка «засчитано» нужна и тогда, когда записи о партии нет. Её нет на месте крушения:
+       * новая игра и престиж ставят туда `activeMapData: null`. Без записи отметку было некуда
+       * поставить, проверка раз в 2 секунды снова видела «цель достигнута», и прохождение
+       * засчитывалось заново — со счётчиком (в живом сейве 1143 прохождения одной карты) и
+       * уведомлением «Карта пройдена» каждые две секунды.
+       */
+      const mapDef = getMapDefinition(currentMapId);
+      const runRecord: GeneratedMapData = activeMapData ?? {
+        mapId: currentMapId,
+        startedAt: now,
+        gridType: mapDef?.gridType ?? 'square',
+        gridDimensions: { width: state.grid.width, height: state.grid.height },
+        modifiers: mapDef?.modifiers ?? [],
+        activeEvents: [],
+        discoveredArtifacts: [],
+        stats: { buildingsPlaced: 0, resourcesProduced: 0, enemiesDefeated: 0, eventsTriggered: 0 },
+      };
+
       return {
         maps: {
           ...state.maps,
@@ -15302,7 +15405,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           unlockedMaps: unlocksNext
             ? [...state.maps.unlockedMaps, nextMapId as import('../core/gameTypes.maps').MapId]
             : state.maps.unlockedMaps,
-          activeMapData: activeMapData ? { ...activeMapData, completedAt: now } : null,
+          activeMapData: { ...runRecord, completedAt: now },
         },
       };
     });

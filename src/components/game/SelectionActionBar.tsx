@@ -31,6 +31,7 @@ export function SelectionActionBar() {
   const buildings = useGameStore((s) => s.buildings);
   const gridWidth = useGameStore((s) => s.grid.width);
   const gridHeight = useGameStore((s) => s.grid.height);
+  const pinnedBase = useGameStore((s) => s.grid.basePos ?? null);
   const removeBuildingsAt = useGameStore((s) => s.removeBuildingsAt);
   const setBuildingsDisabled = useGameStore((s) => s.setBuildingsDisabled);
 
@@ -41,7 +42,7 @@ export function SelectionActionBar() {
    * и фактическая расходились бы при любой правке правил.
    */
   const plan = useMemo(() => {
-    const basePos = getBasePos({ width: gridWidth, height: gridHeight });
+    const basePos = getBasePos({ width: gridWidth, height: gridHeight, basePos: pinnedBase });
     return planDemolition(
       selectedTiles,
       tiles,
@@ -49,7 +50,7 @@ export function SelectionActionBar() {
       calculateCost,
       { baseKey: `${basePos.x},${basePos.y}`, tileJobs },
     );
-  }, [selectedTiles, tiles, buildings, tileJobs, gridWidth, gridHeight]);
+  }, [selectedTiles, tiles, buildings, tileJobs, gridWidth, gridHeight, pinnedBase]);
 
   // Сколько из выделенного реально можно выключить: склады и оборона не отключаются.
   const disableable = useMemo(

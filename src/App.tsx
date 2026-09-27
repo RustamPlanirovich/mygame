@@ -18,7 +18,7 @@ import { MarketOfferToast } from './components/game/MarketOfferToast';
 import { SignalOverlay } from './components/game/SignalOverlay';
 import { ProductionChainOverlay } from './components/game/ProductionChainOverlay';
 import { Minimap } from './components/game/Minimap';
-import { SectorExpandPrompt } from './components/game/SectorExpandPrompt';
+import { FlowLegend } from './components/game/FlowLegend';
 import { AuthForm } from './components/auth/AuthForm';
 import { useOfflineTrading } from './components/game/finance/OfflineProfitModal';
 import { useAdvisorStore } from './features/advisorStore';
@@ -379,6 +379,8 @@ function App() {
             device.isMobile ? 'bottom-14' : 'bottom-3'
           }`}
         >
+          {/* Легенда слоя «Потоки»: кнопки слоя на телефоне нет, значит и легенды. */}
+          {!device.isMobile && <FlowLegend />}
           {!device.isMobile && <Minimap />}
           <IcarusLog />
         </div>
@@ -386,8 +388,6 @@ function App() {
         <SelectionActionBar />
         {/* Тревога «на базу напали» (пункт 39): живёт только во время волны */}
         <BaseAttackOverlay />
-        {/* Окно «+» у края поля: расширение сектора с карты (Scens/17, §4.4) */}
-        <SectorExpandPrompt />
         <SidePanel streamOnline={streamStatus === 'open'} />
       </main>
 

@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import Decimal from 'break_eternity.js';
-import { useGameStore } from '../../features/gameStore';
+import { useGameStore, getBasePos } from '../../features/gameStore';
 import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
 import { ArchivePanel } from './ArchivePanel';
@@ -185,6 +185,8 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         tiles: active.tiles,
         width: active.width,
         height: active.height,
+        // Клетка базы закрепляется расширением сектора — центр поля ей больше не равен.
+        basePos: active.basePos ?? null,
         onPlatform: Boolean(platformId),
       };
     }),
@@ -229,11 +231,12 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   const selectedKey = grid.selected ? `${grid.selected.x},${grid.selected.y}` : null;
   const buildingOnTile = selectedKey ? grid.tiles[selectedKey] : null;
+  const basePos = getBasePos(grid);
   const isBaseTile =
     !grid.onPlatform &&
     grid.selected !== null &&
-    grid.selected.x === Math.floor(grid.width / 2) &&
-    grid.selected.y === Math.floor(grid.height / 2);
+    grid.selected.x === basePos.x &&
+    grid.selected.y === basePos.y;
 
   /*
    * Клик по карте сам решает, что показать: занятая клетка — инспектор, пустая —

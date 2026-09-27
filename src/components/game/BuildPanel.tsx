@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { activeGridDistance } from '../../core/math/hexGeometry';
 import type Decimal from 'break_eternity.js';
 import { useShallow } from 'zustand/react/shallow';
-import { useGameStore, calculateCost } from '../../features/gameStore';
+import { useGameStore, calculateCost, getBasePos } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format';
 import type {
   Building,
@@ -166,6 +166,8 @@ export function BuildPanel() {
         selectedBuildId: active.selectedBuildId,
         width: active.width,
         height: active.height,
+        // Клетка базы закрепляется расширением сектора — центр поля ей больше не равен.
+        basePos: active.basePos ?? null,
       };
     }),
   );
@@ -209,10 +211,9 @@ export function BuildPanel() {
     selectedKey && tileDeposit && isDepositExhausted(grid.depositReserves, selectedKey),
   );
   const tileOccupied = selectedKey ? Boolean(grid.tiles[selectedKey]) : false;
+  const basePos = getBasePos(grid);
   const isBaseTile =
-    grid.selected !== null &&
-    grid.selected.x === Math.floor(grid.width / 2) &&
-    grid.selected.y === Math.floor(grid.height / 2);
+    grid.selected !== null && grid.selected.x === basePos.x && grid.selected.y === basePos.y;
   const canBuildHere = Boolean(grid.selected) && !tileOccupied && !isBaseTile;
 
   // Сколько зданий каждого типа уже стоит на карте.

@@ -113,6 +113,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const energyProduction = useGameStore((s) => s.energyProduction);
   const energyConsumption = useGameStore((s) => s.energyConsumption);
   const energyEfficiency = useGameStore((s) => s.energyEfficiency);
+  const demonRent = useGameStore((s) => s.energyDemonRent);
   const pollution = useGameStore((s) => s.pollution);
 
   // Ресурсы активной платформы, если игрок на ней; иначе — база.
@@ -156,7 +157,12 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     [resources],
   );
 
-  const energyBalance = energyProduction.sub(energyConsumption);
+  /*
+   * Аренда подпрограмм — такой же постоянный расход, как у зданий, только списывается с
+   * накопителя напрямую. Без неё здесь «+2/с» при включённом Брокере за 2/с, и при полном
+   * накопителе (генераторы тут же доливают списанное) казалось, что аренда заплачена разово.
+   */
+  const energyBalance = energyProduction.sub(energyConsumption).sub(demonRent);
   const powerDeficit = energyEfficiency < 1;
   // Мусор показываем, только когда он уже штрафует: 100 % экологии — не новость.
   const wasteMultiplier = pollution.efficiencyMultiplier;
@@ -190,9 +196,11 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         value={`${signed(energyBalance)}/с`}
         delta={`${Math.round(energyEfficiency * 100)}%`}
         deltaTone={powerDeficit ? 'text-danger' : 'text-content-faint'}
-        title={`Энергобаланс\nПроизводство: +${formatNumber(energyProduction)}/с\nПотребление: −${formatNumber(
+        title={`Энергобаланс\nПроизводство: +${formatNumber(energyProduction)}/с\nПотребление зданий: −${formatNumber(
           energyConsumption,
-        )}/с\nЭффективность: ${(energyEfficiency * 100).toFixed(0)}%\nМусор: ${formatNumber(
+        )}/с${
+          demonRent.gt(0) ? `\nАренда подпрограмм: −${formatNumber(demonRent)}/с` : ''
+        }\nЭффективность: ${(energyEfficiency * 100).toFixed(0)}%\nМусор: ${formatNumber(
           pollution.wasteAmount,
         )}, экологическая эффективность ${(wasteMultiplier * 100).toFixed(1)}%\nКлик: энергия и экология`}
         onClick={() => openPanel('power')}

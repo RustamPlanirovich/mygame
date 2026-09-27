@@ -83,6 +83,41 @@ function tileActive(key: string, tileDisabled: Record<string, boolean>): boolean
   return !tileDisabled[key];
 }
 
+/**
+ * Клетки, которые для энергобаланса считаются простаивающими: к уже остановленным добавляются
+ * здания вне зоны энергосети.
+ *
+ * Тик такие здания пропускает целиком («не производят и не потребляют»), а баланс их расход
+ * считал. Шапка показывала «−7/с» и «дефицит», хотя накопитель рос; вкладка «Цепочки» писала
+ * «не хватает 12/с» при полном складе. А когда накопитель пустел, мнимый спрос резал
+ * эффективность всей базы. Источники энергии проверку не проходят: они сами задают сеть.
+ *
+ * Нет таких клеток — возвращается ИСХОДНАЯ ссылка: по ней кэшируются ставки производства.
+ */
+export function withUnpoweredTiles(
+  tileDisabled: Record<string, boolean>,
+  tilesByBuildingId: Map<string, string[]>,
+  buildingsById: Map<string, Pick<Building, 'powerGridRadius'>>,
+  isPowered: (x: number, y: number) => boolean,
+): Record<string, boolean> {
+  let out: Record<string, boolean> | null = null;
+  for (const [buildingId, keys] of tilesByBuildingId) {
+    const building = buildingsById.get(buildingId);
+    if (!building || (building.powerGridRadius ?? 0) > 0) continue;
+    for (const key of keys) {
+      if (tileDisabled[key]) continue;
+      const comma = key.indexOf(',');
+      if (comma < 0) continue;
+      const x = Number(key.slice(0, comma));
+      const y = Number(key.slice(comma + 1));
+      if (!Number.isFinite(x) || !Number.isFinite(y) || isPowered(x, y)) continue;
+      if (!out) out = { ...tileDisabled };
+      out[key] = true;
+    }
+  }
+  return out ?? tileDisabled;
+}
+
 export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
   const {
     buildings,

@@ -1,0 +1,118 @@
+/**
+ * РЕПЛИКА ИКАРА → МЕСТО В ИНТЕРФЕЙСЕ (просьба Rustam).
+ *
+ * ИКАР говорит о конкретных вещах — «Найдены чертежи корабля», «Подпрограмма „Архивариус“…
+ * вкладка „Автоматика“», — а искать, где это, игроку приходилось самому. Теперь у реплики есть
+ * ссылка: клик открывает раздел, о котором речь.
+ *
+ * Связь живёт здесь, а не в самих репликах (core/icarus/lines.ts): реплики — чистые данные
+ * сценария и ничего не знают об оболочке интерфейса, а переход связывает два стора (uiStore —
+ * что открыто, gameStore — категория панели строительства в сейве слота). Ключ — id реплики:
+ * он же лежит в каждой записи лога (`icarus.log[].id`), поэтому ссылку получают и реплики из
+ * старых сейвов, без новой секции сохранения.
+ */
+
+import type { BuildPanelCategory } from '../core/gameTypes';
+import { CHAPTERS } from '../core/constants/chapters';
+import { useGameStore } from './gameStore';
+import { useUiStore, type IcarusTabId, type MarketTabId, type PanelSectionId } from './uiStore';
+
+export type IcarusTarget =
+  | { kind: 'section'; section: PanelSectionId; buildCategory?: BuildPanelCategory; marketTab?: MarketTabId }
+  | { kind: 'icarus'; tab: IcarusTabId };
+
+export interface IcarusLink {
+  /** Подпись кнопки: куда ведёт, двумя-тремя словами. */
+  label: string;
+  target: IcarusTarget;
+}
+
+const section = (
+  label: string,
+  id: PanelSectionId,
+  extra: { buildCategory?: BuildPanelCategory; marketTab?: MarketTabId } = {},
+): IcarusLink => ({ label, target: { kind: 'section', section: id, ...extra } });
+
+/** Реплики с фиксированным id. Реплики-настроение (flavor_*) и пролог ссылок не имеют — им некуда вести. */
+const LINKS: Readonly<Record<string, IcarusLink>> = {
+  prologue_8: section('Поставить генератор', 'build', { buildCategory: 'energy' }),
+  energy_starving: section('Поставить генератор', 'build', { buildCategory: 'energy' }),
+  energy_balance: section('Энергобаланс', 'power'),
+  base_under_fire: section('Оборона', 'combat'),
+  first_wave_incoming: section('Поставить турель', 'build', { buildCategory: 'defense' }),
+  first_wave_repelled: section('Оборона', 'combat'),
+  prestige_offer: section('Перезапуск протокола', 'prestige'),
+  archive_exhausted: section('Перезапуск протокола', 'prestige'),
+  proximity_rules: section('Строительство', 'build'),
+  research_points: section('Исследования', 'research'),
+  storage_caps: section('Построить склад', 'build', { buildCategory: 'storage' }),
+  archivist_hint: { label: 'Ядро ИКАРа → Автоматика', target: { kind: 'icarus', tab: 'automation' } },
+  market_prices: section('Биржа', 'market'),
+  contracts_hint: section('Контракты', 'market', { marketTab: 'contracts' }),
+  culture_meaning: section('Культура', 'culture'),
+  policies_slots: section('Политика', 'politics'),
+  galaxies_differ: section('Галактики', 'galaxies'),
+  // Планета выбирается на экране перезапуска — туда и ведёт реплика про другие планеты.
+  maps_differ: section('Выбор планеты', 'prestige'),
+  fleet_roles: section('Флот', 'fleet'),
+  megastructures_meaning: section('Мегаструктуры', 'megastructures'),
+  // Сцена торговца (gameStore.updateNpcTrader): раздел появляется вместе с ней.
+  trader_discovery: section('Торговец', 'trader'),
+  trader_signal: section('Торговец', 'trader'),
+  trader_offer: section('Торговец', 'trader'),
+  trader_thanks: section('Торговец', 'trader'),
+};
+
+/** Id реплик со ссылкой по фиксированному ключу — для теста против настоящих реплик. */
+export function linkedLineIds(): string[] {
+  return Object.keys(LINKS);
+}
+
+/** Подписи первых разделов глав — реплика главы ведёт в то, что глава открыла. */
+const CHAPTER_SECTION_LABEL: Partial<Record<PanelSectionId, string>> = {
+  market: 'Биржа',
+  culture: 'Культура',
+  politics: 'Политика',
+  galaxies: 'Галактики',
+  fleet: 'Флот',
+  megastructures: 'Мегаструктуры',
+};
+
+/**
+ * Куда ведёт реплика. `null` — никуда: говорить про место в интерфейсе ей не о чем.
+ *
+ * Реплики глав (`chapter_N`) выводятся из CHAPTERS, как и сами реплики: «Найдены чертежи
+ * корабля» — строка шестой главы, и её раздел (флот) берётся оттуда же, а не вторым списком.
+ */
+export function icarusLineLink(lineId: string): IcarusLink | null {
+  const fixed = LINKS[lineId];
+  if (fixed) return fixed;
+
+  // Уведомление о фрагменте архива: сам текст ждёт в журнале.
+  if (lineId.startsWith('archive_notice_')) return section('Архив', 'archive');
+
+  const chapterMatch = /^chapter_(\d+)$/.exec(lineId);
+  if (chapterMatch) {
+    const chapter = CHAPTERS.find((c) => c.number === Number(chapterMatch[1]));
+    const first = chapter?.sections[0];
+    const label = first ? CHAPTER_SECTION_LABEL[first] : undefined;
+    if (first && label) return section(label, first);
+    // Глава без раздела в списке подписей — ведём в постройку, если она открыла здания.
+    if (chapter?.buildings?.length) return section('Строительство', 'build');
+  }
+  return null;
+}
+
+/** Выполнить переход. */
+export function followIcarusLink(target: IcarusTarget): void {
+  const ui = useUiStore.getState();
+  if (target.kind === 'icarus') {
+    ui.openIcarus(target.tab);
+    return;
+  }
+  if (target.buildCategory) {
+    useGameStore.getState().setUiPrefs({ buildPanel: { category: target.buildCategory } });
+  }
+  if (target.marketTab) ui.setMarketTab(target.marketTab);
+  ui.open(target.section);
+}

@@ -6,6 +6,9 @@ export function EnergyBalancePanel() {
   const energyProduction = useGameStore((s) => s.energyProduction);
   const energyConsumption = useGameStore((s) => s.energyConsumption);
   const energyEfficiency = useGameStore((s) => s.energyEfficiency);
+  // Аренда подпрограмм — отдельной строкой: см. пояснение в TopBar.
+  const demonRent = useGameStore((s) => s.energyDemonRent);
+  const balance = energyProduction.sub(energyConsumption).sub(demonRent);
   
   // Calculate percentage for progress bar
   const percentage = energyConsumption.gt(0) 
@@ -61,11 +64,17 @@ export function EnergyBalancePanel() {
           <span>Потребление:</span>
           <span className="font-mono text-cyber-blue">-{formatNumber(energyConsumption)}/с</span>
         </div>
+        {demonRent.gt(0) && (
+          <div className="flex justify-between text-cyber-text-dim">
+            <span>Аренда подпрограмм:</span>
+            <span className="font-mono text-cyber-blue">-{formatNumber(demonRent)}/с</span>
+          </div>
+        )}
         <div className="flex justify-between text-cyber-text-dim">
           <span>Баланс:</span>
-          <span className={`font-mono ${getTextColor()}`}>
-            {energyProduction.sub(energyConsumption).gte(0) ? '+' : ''}
-            {formatNumber(energyProduction.sub(energyConsumption))}/с
+          <span className={`font-mono ${balance.gte(0) ? getTextColor() : 'text-red-400'}`}>
+            {balance.gte(0) ? '+' : ''}
+            {formatNumber(balance)}/с
           </span>
         </div>
       </div>

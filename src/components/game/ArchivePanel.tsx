@@ -15,6 +15,8 @@ import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { ARCHIVE_FRAGMENTS, archiveFragment } from '../../core/icarus/archive';
 import { Tabs } from '../ui';
+import { icarusLineLink } from '../../features/icarusLinks';
+import { IcarusLinkButton } from './IcarusLog';
 
 type ArchiveTab = 'lines' | 'fragments';
 
@@ -65,6 +67,15 @@ export function ArchivePanel() {
                 </span>
               </div>
               <p className="mt-0.5 text-[11px] leading-snug text-cyber-text">{entry.text}</p>
+              {/* Та же ссылка «туда, о чём речь», что и в логе на карте. */}
+              {(() => {
+                const link = icarusLineLink(entry.id);
+                return link ? (
+                  <div className="mt-1">
+                    <IcarusLinkButton link={link} />
+                  </div>
+                ) : null;
+              })()}
             </div>
           ))}
         </div>
