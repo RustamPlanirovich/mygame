@@ -2372,7 +2372,10 @@ payload: сейв может быть старым, а вместимость с
   `/api/market/prices/:resource/history` с корзинами (`server/market-price-history.js`),
   `PriceHistoryChart` во вкладке «Цены», `LineChart.yDomain`; `core/market/tradeMargin.ts` и
   плитки «моя маржа за час / за сутки» в «Истории» (`buyerFee`/`sellerFee` в ответе истории).
-- [ ] **7. Карта дня.**
+- [x] **7. Карта дня.** `server/daily.js` (seed из даты, `daily_runs`, `GET /api/daily`,
+  `POST /api/daily/score`), секция `daily` в состоянии, `startDailyRun` через `mapRunPatch` с seed
+  (жилы теперь тоже из seed — `core/math/seededRng.ts`), отдельный слот с передачей через
+  `sessionStorage`, отправка пика из игрового цикла через 30 минут, `DailyMapPanel`.
 
 ## Где живёт код (этап 0.2)
 

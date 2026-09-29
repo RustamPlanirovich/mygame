@@ -32,6 +32,7 @@ const IcarusCorePanel = lazy(() => import('./icarus/IcarusCorePanel').then((m) =
 const PrestigePanel = lazy(() => import('./PrestigePanel').then((m) => ({ default: m.PrestigePanel })));
 const ArtifactsPanel = lazy(() => import('./ArtifactsPanel').then((m) => ({ default: m.ArtifactsPanel })));
 const DailyRewardsPanel = lazy(() => import('./DailyRewardsPanel').then((m) => ({ default: m.DailyRewardsPanel })));
+const DailyMapPanel = lazy(() => import('./DailyMapPanel').then((m) => ({ default: m.DailyMapPanel })));
 const ProductionChainVisualizer = lazy(() => import('./ProductionChainVisualizer').then((m) => ({ default: m.ProductionChainVisualizer })));
 const ChatPanel = lazy(() => import('./ChatPanel').then((m) => ({ default: m.ChatPanel })));
 const ExpeditionPanel = lazy(() => import('./ExpeditionPanel').then((m) => ({ default: m.ExpeditionPanel })));
@@ -137,6 +138,8 @@ const GROUPS: SectionGroup[] = [
       { id: 'achievements', label: 'Достижения', icon: 'trophy', Component: AchievementsPanel },
       { id: 'events', label: 'События', icon: 'siren', Component: RandomEventsPanel },
       { id: 'rewards', label: 'Награды', icon: 'gift', Component: DailyRewardsPanel },
+      // Карта дня (Scens/19, этап 7): общая раскладка на сутки, зачёт — пик производства за 30 минут.
+      { id: 'daily', label: 'Карта дня', icon: 'event', Component: DailyMapPanel },
       { id: 'chat', label: 'Чат', icon: 'chat' },
       // Архив — рядом со справкой: это чтение, а не механика.
       { id: 'archive', label: 'Архив', icon: 'book', Component: ArchivePanel },

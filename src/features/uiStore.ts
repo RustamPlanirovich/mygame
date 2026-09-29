@@ -37,6 +37,8 @@ export type PanelSectionId =
   | 'rewards'
   | 'chains'
   | 'plans'
+  // Карта дня (Scens/19, этап 7): общая раскладка на сутки и таблица результатов.
+  | 'daily'
   | 'chat'
   | 'expedition'
   | 'power'

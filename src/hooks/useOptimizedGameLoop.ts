@@ -3,6 +3,8 @@ import { useGameStore } from '../features/gameStore';
 import { useFinanceStore } from '../features/financeStore';
 import { checkAchievements } from '../utils/achievementsHelpers';
 import { playSfx } from '../core/audio/sfx';
+import { DAILY_RUN_MS } from '../core/constants/daily';
+import { submitDailyScore } from '../utils/dailyApi';
 import { getMapDefinition, mapCompletionGoal } from '../core/constants/maps';
 import type { GameState } from '../core/gameTypes';
 
@@ -81,6 +83,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
   const financeCheckRef = useRef<number>(0);
   const mapCheckRef = useRef<number>(0);
   const icarusCheckRef = useRef<number>(0);
+  const dailyCheckRef = useRef<number>(0);
   const frameCountRef = useRef<number>(0);
   const fpsRef = useRef<number>(0);
   const lastFpsUpdateRef = useRef<number>(0);
@@ -218,6 +221,22 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
        * Прохождение карты: раз в 2 секунды. Реже нельзя — игрок ждал бы отметки после
        * последнего здания; чаще незачем — критерий меняется только при постройке.
        */
+      /*
+       * КАРТА ДНЯ (Scens/19, этап 7): через 30 минут забега пик производства уходит в таблицу —
+       * один раз. Здесь, а не в tick: отправка — побочка с сетью, а tick чистый. Сначала
+       * помечаем в сторе, потом шлём: упавший запрос не должен отправлять счёт дважды при
+       * следующем проходе (попытка «ещё раз» — с панели, новым забегом).
+       */
+      dailyCheckRef.current += dt;
+      if (dailyCheckRef.current >= 5) {
+        dailyCheckRef.current = 0;
+        const s = useGameStore.getState();
+        if (s.daily.day && s.daily.submittedScore === null && Date.now() - s.daily.startedAt >= DAILY_RUN_MS) {
+          const score = s.prestige.runPeakValuePerSec.toNumber();
+          s.markDailySubmitted(score);
+          void submitDailyScore(s.daily.day, score).catch((e) => console.warn('[daily] отправка счёта не удалась:', e));
+        }
+      }
       mapCheckRef.current += dt;
       if (mapCheckRef.current >= 2) {
         mapCheckRef.current = 0;

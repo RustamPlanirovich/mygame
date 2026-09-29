@@ -171,6 +171,7 @@ import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { productionValuePerSec } from '../core/systems/runPeak';
 import { EMPTY_MASTERY, bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
+import { seededRng } from '../core/math/seededRng';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
@@ -897,6 +898,14 @@ export const INITIAL_SCENARIO: import('../core/gameTypes.tutorial').ScenarioStat
   unlockedAll: false,
 };
 
+/** Обычная партия: карты дня нет (Scens/19, этап 7). */
+export const INITIAL_DAILY: import('../core/gameTypes').DailyRunState = {
+  day: null,
+  seed: null,
+  startedAt: 0,
+  submittedScore: null,
+};
+
 /**
  * Начальный голос ИКАРа (Scens/15, §2). Пустой `said` означает, что пролог ещё не звучал:
  * именно это, а не отдельный флаг, — признак нового забега.
@@ -1211,7 +1220,8 @@ function mapRunPatch(
   state: GameState,
   mapId: MapId,
   mapDef: NonNullable<ReturnType<typeof getMapDefinition>>,
-  opts: { keepEconomy: boolean },
+  /** `seed` — карта дня (Scens/19, этап 7): одна раскладка на всех; без него — по часам. */
+  opts: { keepEconomy: boolean; seed?: number },
 ): Pick<GameState, 'maps' | 'grid' | 'resources' | 'currency' | 'combat' | 'buildings'> {
   /*
    * Геометрия сетки — свойство карты (bigplan.md, пункты 21, 31). Устанавливаем её ДО
@@ -1221,8 +1231,8 @@ function mapRunPatch(
    */
   setActiveGridGeometry(mapDef.gridType === 'hex' ? 'hex' : 'square');
 
-  // Генерируем новый seed для карты
-  const newSeed = Date.now();
+  // Seed карты: заданный (карта дня) или по часам.
+  const newSeed = opts.seed ?? Date.now();
   
   // Генерируем данные карты
   const mapData = generateMap(mapDef, newSeed);
@@ -1260,6 +1270,8 @@ function mapRunPatch(
     types: depositOptions.types,
     coverage: depositOptions.coverage,
     richness: depositOptions.richness,
+    // Карта дня (Scens/19, этап 7): жилы из того же зерна, иначе «одна раскладка на всех» — по часам.
+    rng: opts.seed !== undefined ? seededRng(newSeed) : undefined,
   });
   const newDeposits = mapField.deposits;
 
@@ -3916,6 +3928,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Отчёт об офлайн-добыче появляется только после загрузки сейва (см. loadGame).
   offlineMining: null,
   scenario: { ...INITIAL_SCENARIO },
+  daily: { ...INITIAL_DAILY },
   icarus: { ...INITIAL_ICARUS, said: {}, log: [], archive: [] },
   npcTrader: { ...INITIAL_NPC_TRADER, deals: [] },
   uiPrefs: {
@@ -12495,6 +12508,26 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((s) => (s.scenario.collapsed === collapsed ? s : { scenario: { ...s.scenario, collapsed } }));
   },
 
+  startDailyRun: (day, seed) => {
+    /*
+     * КАРТА ДНЯ (Scens/19, этап 7). Новая партия на месте крушения с seed дня: raскладка та же,
+     * что у всех. resetGame делает всё остальное (геометрия, финансы, расписание тика), а
+     * mapRunPatch с seed заменяет случайные жилы общими. Вызывается в отдельном слоте — основной
+     * сейв не трогается (см. DailyMapPanel).
+     */
+    get().resetGame();
+    const mapDef = getMapDefinition(STARTER_MAP_ID);
+    if (!mapDef) return;
+    set((state) => ({
+      ...mapRunPatch(state, STARTER_MAP_ID, mapDef, { keepEconomy: false, seed }),
+      daily: { day, seed, startedAt: Date.now(), submittedScore: null },
+    }));
+  },
+
+  markDailySubmitted: (score) => {
+    set((s) => (s.daily.submittedScore !== null ? s : { daily: { ...s.daily, submittedScore: score } }));
+  },
+
   dismissScenario: () => {
     /*
      * «Не нужно» = «открыть всё сразу» (Scens/19, этап 1.3): в первом забеге разделы открывает
@@ -13433,6 +13466,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       stats: { ...INITIAL_PLAYER_STATS, sessionsCount: 1, currentSessionStart: now },
       // Новая игра — новый сценарий: цели вроде «постройте склад» снова актуальны.
       scenario: { ...INITIAL_SCENARIO },
+  daily: { ...INITIAL_DAILY },
   icarus: { ...INITIAL_ICARUS, said: {}, log: [], archive: [] },
   npcTrader: { ...INITIAL_NPC_TRADER, deals: [] },
       // Непринятая офлайн-добыча принадлежала прошлой партии — в новую она не переезжает.

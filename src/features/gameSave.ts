@@ -2598,6 +2598,26 @@ const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').Scenari
   };
 };
 
+// ------------------------------------------------------------------- daily --
+
+/** Карта дня (Scens/19, этап 7): день, seed, старт и отправленный счёт — пер-слотово. */
+const encDaily = (src: import('../core/gameTypes').DailyRunState) => ({
+  day: typeof src?.day === 'string' ? src.day : null,
+  seed: typeof src?.seed === 'number' && Number.isFinite(src.seed) ? src.seed : null,
+  startedAt: num(src?.startedAt, 0),
+  submittedScore: typeof src?.submittedScore === 'number' && Number.isFinite(src.submittedScore) ? src.submittedScore : null,
+});
+
+const decDaily = (raw: unknown): import('../core/gameTypes').DailyRunState => {
+  const r = rec(raw);
+  return {
+    day: typeof r.day === 'string' && r.day ? r.day : null,
+    seed: typeof r.seed === 'number' && Number.isFinite(r.seed) ? r.seed : null,
+    startedAt: num(r.startedAt, 0),
+    submittedScore: typeof r.submittedScore === 'number' && Number.isFinite(r.submittedScore) ? r.submittedScore : null,
+  };
+};
+
 // ------------------------------------------------------------------ icarus --
 
 /*
@@ -3158,6 +3178,8 @@ export interface GameSaveV1 {
   grid: SavedGrid;
   /** Прогресс сценария (bigplan.md, пункты 20, 29). Пер-слотовый. */
   scenario: ReturnType<typeof encScenario>;
+  /** Карта дня (Scens/19, этап 7). Необязательное: старый сейв — обычная партия. */
+  daily?: ReturnType<typeof encDaily>;
   icarus: ReturnType<typeof encIcarus>;
   npcTrader: ReturnType<typeof encNpcTrader>;
   /** Настройки интерфейса (bigplan.md, пункт 30.2). Пер-слотовые. */
@@ -3213,6 +3235,7 @@ export function serializeGame(state: GameState): GameSaveV1 {
     combat: encCombat(state.combat),
     grid: encGrid(state.grid),
     scenario: encScenario(state.scenario),
+    daily: encDaily(state.daily),
     icarus: encIcarus(state.icarus),
     npcTrader: encNpcTrader(state.npcTrader),
     uiPrefs: encUiPrefs(state.uiPrefs),
@@ -3525,6 +3548,7 @@ export function deserializeGame(raw: unknown): Partial<GameState> {
     combat: decCombat(save.combat),
     grid: decGrid(save.grid, DEFAULT_GRID as unknown as GridState),
     scenario: decScenario(save.scenario),
+    daily: decDaily(save.daily),
     icarus: decIcarus(save.icarus),
     npcTrader: decNpcTrader(save.npcTrader),
     uiPrefs: decUiPrefs(save.uiPrefs),

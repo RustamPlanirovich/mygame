@@ -2,6 +2,7 @@ import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { useOptimizedGameLoop } from './hooks/useOptimizedGameLoop';
 import { useGameStore } from './features/gameStore';
 import { useUiStore } from './features/uiStore';
+import { consumeDailyHandoff } from './utils/dailyApi';
 import { TopBar } from './components/game/TopBar';
 import { FactoryGrid } from './components/game/FactoryGrid';
 import { SelectionActionBar } from './components/game/SelectionActionBar';
@@ -276,6 +277,15 @@ function App() {
       loadGame().then(() => {
         // Проверяем и обновляем daily login после загрузки
         checkAndUpdateDailyLogin();
+        /*
+         * КАРТА ДНЯ (Scens/19, этап 7): метка из панели переживает перезагрузку при смене слота;
+         * забег стартует только в свежем слоте (в нём ещё нет карты дня), иначе повторный вход в
+         * тот же слот начинал бы его заново и стирал базу.
+         */
+        const handoff = consumeDailyHandoff();
+        if (handoff && useGameStore.getState().daily.day !== handoff.day) {
+          useGameStore.getState().startDailyRun(handoff.day, handoff.seed);
+        }
         /*
          * Очередь админских выдач (bigplan.md, пункт 9) — строго ПОСЛЕ загрузки: начисление
          * прибавляется к состоянию в памяти, и сделай мы это раньше, загруженный сейв его бы

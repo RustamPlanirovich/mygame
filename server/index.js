@@ -25,6 +25,7 @@ import { createTileVisualRoutes, initTileVisualTables } from './tile-visuals.js'
 import { realtimeHub } from './realtime.js';
 import { createChatRoutes, initChatTables } from './chat.js';
 import { createPlansRoutes, initPlansTables } from './plans.js';
+import { createDailyRoutes, initDailyTables } from './daily.js';
 import {
   compression,
   rateLimit,
@@ -1253,6 +1254,8 @@ await initChatTables(pool);
 
 // Списки производства: «что мне нужно построить» + заметки игрока (bigplan.md, пункт 37)
 await initPlansTables(pool);
+// Карта дня (Scens/19, этап 7): таблица результатов; ссылается на users — после initDb.
+await initDailyTables(pool);
 
 // Редактор тайлов карты: общий для всех игроков внешний вид клеток
 await initTileVisualTables(pool);
@@ -1285,6 +1288,7 @@ createChatRoutes(app, pool, authMiddleware);
 
 // Списки производства (/api/plans) — bigplan.md, пункт 37
 createPlansRoutes(app, pool, authMiddleware);
+createDailyRoutes(app, pool, authMiddleware);
 
 // Админ-панель (/api/admin/*) и публичные объявления (/api/announcements)
 createAdminRoutes(app, pool, authMiddleware);

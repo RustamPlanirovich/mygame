@@ -1052,6 +1052,20 @@ export interface TimeBasedRewardsState {
   maxStoredContainers: number;      // Максимум контейнеров (2-3)
 }
 
+/**
+ * Забег на карте дня (Scens/19, этап 7). Живёт в сейве слота: карта дня — отдельный слот,
+ * и после перезагрузки игра обязана помнить, что это он и когда начался.
+ */
+export interface DailyRunState {
+  /** 'YYYY-MM-DD' (UTC) или null — обычная партия. */
+  day: string | null;
+  seed: number | null;
+  /** Когда забег начался, мс. Через DAILY_RUN_MINUTES счёт отправляется один раз. */
+  startedAt: number;
+  /** Отправленный счёт (пик ₡/с) или null, пока не отправлен. */
+  submittedScore: number | null;
+}
+
 /** Ручные действия, за которые открываются подпрограммы (core/systems/demonMastery.ts). */
 export interface MasteryCounters {
   /** Продажи на бирже и торговцу — руками. */
@@ -1280,6 +1294,8 @@ export interface GameState {
    * вместо одноразового обучения из слайдов.
    */
   scenario: import('./gameTypes.tutorial').ScenarioState;
+  /** Карта дня (Scens/19, этап 7). */
+  daily: DailyRunState;
   /**
    * Голос ИКАРа (Scens/15, §2): что уже прозвучало и что показывать в панели.
    * Заменяет мёртвые слайды обучения — см. core/icarus/lines.ts.
@@ -1486,6 +1502,10 @@ export interface GameState {
   setScenarioCollapsed: (collapsed: boolean) => void;
   /** Полностью отказаться от сценария. Обратно включается в настройках. */
   dismissScenario: () => void;
+  /** Карта дня (Scens/19, этап 7): новый забег на общей раскладке дня. */
+  startDailyRun: (day: string, seed: number) => void;
+  /** Счёт отправлен — второй раз не отправлять. */
+  markDailySubmitted: (score: number) => void;
   /** Вернуть сценарий тем, кто его закрыл. */
   restoreScenario: () => void;
   /**
