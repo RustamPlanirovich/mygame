@@ -138,7 +138,7 @@ import {
   freshTraderDemand,
   quoteTraderSale,
 } from '../core/constants/npcTrader';
-import { PRESTIGE_UPGRADES, calculateQuantumPoints, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeUpgradeCost } from '../core/constants/prestige';
+import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeUpgradeCost, quantumPointBreakdown, type QuantumPointsInput } from '../core/constants/prestige';
 import { calculateArtifactBonuses, calculateMaxSlots, calculateUsedSlots, getUpgradeCost, shouldDropArtifactFromGalaxy, generateGalaxyArtifact } from '../utils/artifactHelpers';
 import {
   canClaimDailyReward,
@@ -165,10 +165,11 @@ import { scanGrid } from '../core/systems/gridScan';
 import { createStorageRouter, expandWarehouseProductionMultipliers } from '../core/systems/storageNetwork';
 import { createBufferAccess } from '../core/systems/tickBuffers';
 import { computeEnergyBalance, withUnpoweredTiles } from '../core/systems/energyBalance';
-import { chapterPrestigeOf, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
+import { chapterPrestigeOf, chapterStepsRemaining, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { outputMultiplier } from '../core/systems/productionOutput';
+import { productionValuePerSec } from '../core/systems/runPeak';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
@@ -892,6 +893,7 @@ export const INITIAL_SCENARIO: import('../core/gameTypes.tutorial').ScenarioStat
   // Одна строка по умолчанию (Scens/17, §3.3): подсказка — навигация, а не текст для чтения.
   collapsed: true,
   dismissed: false,
+  unlockedAll: false,
 };
 
 /**
@@ -993,6 +995,7 @@ const INITIAL_PRESTIGE: import('../core/gameTypes').PrestigeState = {
   prestigeCount: 0,
   upgrades: {},
   blueprints: [],
+  runPeakValuePerSec: D(0),
   stats: {
     totalPlaytime: 0,
     totalCreditsEarned: D(0),
@@ -1053,6 +1056,64 @@ function getRunStartCurrency(
       .add(ascension.multipliers.startingCredits),
     influence: INITIAL_CURRENCY.influence.add(bonuses.startingInfluence),
   };
+}
+
+/**
+ * Вход формулы QP по состоянию — один на кнопку престижа и на экран перезапуска
+ * (Scens/19, этап 4.2). Экспортируется ради панели: считать это дважды значит разъехаться.
+ */
+export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
+  /*
+   * Прогресс забега = текущий баланс минус то, с чем забег начался. Стартовые бонусы
+   * престижа и вознесения выдаются при сбросе, и без вычитания они сами превращались бы
+   * в QP: у прокачанного игрока свежий забег начинается с сотен тысяч кредитов и тысяч
+   * влияния, то есть кнопка «Престиж» снова была бы активна сразу после престижа.
+   */
+  const runStart = getRunStartCurrency(state.prestige, state.ascension);
+  /*
+   * Планета тоже даёт стартовые кредиты: престиж с выбором планеты поднимает кредиты до её
+   * минимума (mapRunPatch, keepEconomy). У «Творческого режима» это миллион — без этой
+   * поправки перезапуск на нём снова и снова приносил бы QP за подаренные кредиты.
+   */
+  const currentMapDef = state.maps.currentMapId ? getMapDefinition(state.maps.currentMapId) : null;
+  const mapStartCredits = D(currentMapDef?.startingCredits ?? 0);
+  const runCredits = state.currency.credits.sub(runStart.credits.max(mapStartCredits));
+  const runInfluence = state.currency.influence.sub(runStart.influence);
+
+  return {
+    runCredits: runCredits.lt(0) ? D(0) : runCredits,
+    researchPoints: state.currency.researchPoints,
+    /*
+     * Не «сколько зданий стоит», а «сколько база производила на пике» (Scens/19, этап 0.2):
+     * десять генераторов на стартовые кредиты давали 1 QP и горящую кнопку на первой минуте.
+     */
+    peakValuePerSec: state.prestige.runPeakValuePerSec,
+    /*
+     * Технологии — только те, что игрок ИССЛЕДОВАЛ в этом забеге: стартовая `basic_mining`
+     * и эры 1–3, которые выдаёт улучшение «Квантовая База Знаний», не считаются. Иначе
+     * улучшение превращалось бы в бесплатные очки за каждый престиж — ровно та дыра, что
+     * уже была с `Math.max(1, …)`.
+     */
+    technologiesResearched: Object.values(TECHNOLOGIES).filter(
+      (tech) =>
+        state.research.technologies[tech.id] &&
+        tech.cost > 0 &&
+        !(state.prestige.upgrades['quantum_tech_unlock'] && tech.era <= 3),
+    ).length,
+    influence: runInfluence.lt(0) ? D(0) : runInfluence,
+    megastructuresBuilt: Object.keys(state.megastructures.built).length,
+    endingsAchieved: Object.values(state.endgame.endings).filter((e) => e.unlocked).length,
+    // Награда за главу — когда её шаги пройдены (те же ворота, что и у performPrestige).
+    chapterCleared: chapterStepsRemaining(chapterPrestigeOf(state), state.scenario.completedIds).length === 0,
+    prestigeCount: state.prestige.prestigeCount,
+  };
+}
+
+/** Множители к QP сверх формулы: артефакты, вознесение, повторяемые исследования. */
+export function prestigeGainMultiplier(state: GameState): number {
+  const artifactBonuses = calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped);
+  const repeatableBonuses = getTotalRepeatableBonuses(state.repeatableResearch.researches);
+  return artifactBonuses.prestigeGain * state.ascension.multipliers.qpGain * repeatableBonuses.qpGainMultiplier;
 }
 
 // ============================================================================
@@ -1542,7 +1603,13 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'turret_mk1',
     name: 'Турель Mk.I',
     description: 'Автоматическая турель. Стреляет по Глитчам и потребляет энергию во время боя.',
-    baseCost: { energy: D(550), steel: D(12) },
+    /*
+     * 450 ⚡, а не 550 (Scens/19, этап 2.2). Стартовый лимит накопителя — 500: турель за 550
+     * нельзя было купить в принципе, пока игрок не догадается поставить два конденсатора,
+     * о которых цепочка первой главы не говорит ни слова. Проба жадным ботом по цепочке
+     * (gameStore.firstSteel.test.ts) упиралась в это молча. Сталь — настоящие ворота, они на месте.
+     */
+    baseCost: { energy: D(450), steel: D(12) },
     creditCost: D(1200),
     costFactor: 1.18,
     production: {},
@@ -6788,6 +6855,20 @@ export const useGameStore = create<GameState>((set, get) => ({
         };
       }
 
+      /*
+       * ПИК ПРОИЗВОДСТВА ЗАБЕГА (Scens/19, этап 0.2) — в core/systems/runPeak.ts.
+       * Те же нетто-ставки, что видит панель ресурсов, × энергоэффективность этого тика.
+       * Новый объект prestige — только когда пик вырос: иначе панель престижа
+       * перерисовывалась бы 20 раз в секунду впустую.
+       */
+      let nextPrestige = state.prestige;
+      {
+        const value = productionValuePerSec(productionRates, energyEfficiency);
+        if (value.gt(state.prestige.runPeakValuePerSec ?? D(0))) {
+          nextPrestige = { ...state.prestige, runPeakValuePerSec: value };
+        }
+      }
+
       // Production Matrix: Auto-Sort (delete cheap resources to prevent clogging)
       if (autoSortEnabled) {
         for (const r of ['ore', 'ice', 'carbon'] as const) {
@@ -8890,7 +8971,12 @@ export const useGameStore = create<GameState>((set, get) => ({
        * откроет. currentIndex остаётся — но как «сколько сделано» для показа, не как
        * позиция в массиве.
        */
-      if (!state.scenario.dismissed && now - lastScenarioCheckAt >= SCENARIO_CHECK_INTERVAL_MS) {
+      /*
+       * Закрытая подсказка цепочку НЕ останавливает (Scens/19, этап 1.3): шаги открывают разделы
+       * и запирают престиж, и остановленная цепочка заморозила бы интерфейс. dismissed — только
+       * «не показывать панель».
+       */
+      if (now - lastScenarioCheckAt >= SCENARIO_CHECK_INTERVAL_MS) {
         lastScenarioCheckAt = now;
         const step = currentScenarioStep(chapterPrestigeOf(state), state.scenario.completedIds);
 
@@ -9023,6 +9109,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         ...(nextStats !== state.stats ? { stats: nextStats } : {}),
         // Прогресс сценария — только при реальном продвижении.
         ...(nextScenario !== state.scenario ? { scenario: nextScenario } : {}),
+        // Пик производства забега — только когда вырос (см. runPeak.ts).
+        ...(nextPrestige !== state.prestige ? { prestige: nextPrestige } : {}),
         lastTick: now,
         // Use theoretical capacity so UI shows consistent values with analytics
         // (totalEnergyProduction/Consumption already include building levels and evolution)
@@ -12386,7 +12474,16 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   dismissScenario: () => {
-    set((s) => (s.scenario.dismissed ? s : { scenario: { ...s.scenario, dismissed: true } }));
+    /*
+     * «Не нужно» = «открыть всё сразу» (Scens/19, этап 1.3): в первом забеге разделы открывает
+     * цепочка, и закрыть её, не открыв разделы, значило бы запереть игрока в интерфейсе из трёх
+     * кнопок. Сама цепочка при этом продолжает двигаться в тике — просто без панели.
+     */
+    set((s) =>
+      s.scenario.dismissed && s.scenario.unlockedAll
+        ? s
+        : { scenario: { ...s.scenario, dismissed: true, unlockedAll: true } },
+    );
   },
 
   restoreScenario: () => {
@@ -13753,70 +13850,19 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Рассчитать сколько Quantum Points игрок получит при престиже
   calculatePrestigeGain: () => {
+    // Вход формулы и множители — в quantumPointsInputOf / prestigeGainMultiplier (их же
+    // читает экран перезапуска, Scens/19 этап 4.2): расчёт обязан быть один.
     const state = get();
-
-    /*
-     * Прогресс забега = текущий баланс минус то, с чем забег начался. Стартовые бонусы
-     * престижа и вознесения выдаются при сбросе, и без вычитания они сами превращались бы
-     * в QP: у прокачанного игрока свежий забег начинается с сотен тысяч кредитов и тысяч
-     * влияния, то есть кнопка «Престиж» снова была бы активна сразу после престижа.
-     */
-    const runStart = getRunStartCurrency(state.prestige, state.ascension);
-    /*
-     * Планета тоже даёт стартовые кредиты: престиж с выбором планеты поднимает кредиты до её
-     * минимума (mapRunPatch, keepEconomy). У «Творческого режима» это миллион — без этой
-     * поправки перезапуск на нём снова и снова приносил бы QP за подаренные кредиты.
-     */
-    const currentMapDef = state.maps.currentMapId ? getMapDefinition(state.maps.currentMapId) : null;
-    const mapStartCredits = D(currentMapDef?.startingCredits ?? 0);
-    const runCredits = state.currency.credits.sub(runStart.credits.max(mapStartCredits));
-    const runInfluence = state.currency.influence.sub(runStart.influence);
-
-    // Get artifact bonuses
-    const artifactBonuses = calculateArtifactBonuses(
-      state.artifacts.discovered,
-      state.artifacts.equipped
-    );
-    
-    // Get repeatable bonuses
-    const repeatableBonuses = getTotalRepeatableBonuses(state.repeatableResearch.researches);
-    
-    // Подсчет построенных мегаструктур
-    const megastructuresBuilt = Object.keys(state.megastructures.built).length;
-    
-    // Подсчет достигнутых концовок
-    const endingsAchieved = Object.values(state.endgame.endings).filter(e => e.unlocked).length;
-    
-    const quantumPoints = calculateQuantumPoints({
-      runCredits: runCredits.lt(0) ? D(0) : runCredits,
-      researchPoints: state.currency.researchPoints,
-      // Здания — по клеткам базы, а не по счётчику каталога.
-      buildingsPlaced: Object.keys(state.grid.tiles).length,
-      /*
-       * Технологии — только те, что игрок ИССЛЕДОВАЛ в этом забеге: стартовая `basic_mining`
-       * и эры 1–3, которые выдаёт улучшение «Квантовая База Знаний», не считаются. Иначе
-       * улучшение превращалось бы в бесплатные очки за каждый престиж — ровно та дыра, что
-       * уже была с `Math.max(1, …)`.
-       */
-      technologiesResearched: Object.values(TECHNOLOGIES).filter(
-        (tech) =>
-          state.research.technologies[tech.id] &&
-          tech.cost > 0 &&
-          !(state.prestige.upgrades['quantum_tech_unlock'] && tech.era <= 3),
-      ).length,
-      influence: runInfluence.lt(0) ? D(0) : runInfluence,
-      megastructuresBuilt,
-      endingsAchieved,
-      prestigeCount: state.prestige.prestigeCount,
-    });
-    
-    // Apply artifact prestige gain bonus, ascension qpGain multiplier, and repeatable QP bonus
-    return Math.floor(quantumPoints * artifactBonuses.prestigeGain * 
-      state.ascension.multipliers.qpGain * repeatableBonuses.qpGainMultiplier);
+    return Math.floor(quantumPointBreakdown(quantumPointsInputOf(state)).total * prestigeGainMultiplier(state));
   },
 
   // Выполнить престиж (сброс прогресса с сохранением улучшений)
   performPrestige: (targetMapId) => {
+    /*
+     * ВОРОТА ГЛАВЫ (Scens/19, этап 0.3): престиж — финал главы. Пока её шаги не пройдены,
+     * перезапуска нет, сколько бы QP ни обещала формула. Панель показывает те же шаги.
+     */
+    if (chapterStepsRemaining(chapterPrestigeOf(get()), get().scenario.completedIds).length > 0) return;
     // Планета следующего забега — по состоянию ДО сброса (см. resolveRunMap).
     const runMapId = resolveRunMap(get(), targetMapId);
     set((state) => {
@@ -13841,6 +13887,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         lifetimeQuantumPoints: state.prestige.lifetimeQuantumPoints + quantumGain,
         availableQuantumPoints: state.prestige.availableQuantumPoints + quantumGain,
         prestigeCount: state.prestige.prestigeCount + 1,
+        // Пик — прогресс ЭТОГО забега; следующий начинает с нуля (runPeak.ts).
+        runPeakValuePerSec: D(0),
         stats: {
           totalPlaytime: state.prestige.stats.totalPlaytime + playTime,
           totalCreditsEarned: state.prestige.stats.totalCreditsEarned.add(state.currency.credits),

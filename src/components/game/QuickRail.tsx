@@ -3,7 +3,7 @@ import { useGameStore } from '../../features/gameStore';
 import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
-import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
 
 /*
  * Быстрая панель на левом краю карты. Раньше любой раздел открывался в два-три клика
@@ -53,8 +53,11 @@ export function QuickRail({
   // Закреплённые незакрытые пункты планов (пункт 37) — то, что игрок сам попросил не забыть.
   const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
 
-  const last = waveActive ? COMBAT : isSectionUnlocked('market', prestigeCount) ? MARKET : null;
-  const rail = [...RAIL, ...(last ? [last] : [])].filter((item) => isSectionUnlocked(item.id, prestigeCount));
+  // Замок первого забега (Scens/19, этап 1.1): исследования и цепочки появляются на рельсе
+  // своим шагом, а не с первой секунды.
+  const scenario = useGameStore((s) => s.scenario);
+  const last = waveActive ? COMBAT : isSectionOpen('market', prestigeCount, scenario) ? MARKET : null;
+  const rail = [...RAIL, ...(last ? [last] : [])].filter((item) => isSectionOpen(item.id, prestigeCount, scenario));
 
   const badgeFor = (id: PanelSectionId) => {
     if (id === 'menu') return claimableQuests + pinnedPlanItems;

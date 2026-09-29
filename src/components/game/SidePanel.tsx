@@ -6,7 +6,7 @@ import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
 import { ArchivePanel } from './ArchivePanel';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
-import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import { GameIcon } from '../ui/icons';
 import { ChevronLeft, X } from 'lucide-react';
 
@@ -295,13 +295,16 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
    * не задаёт. Пустая группа тоже исчезает: заголовок «Экономика» без единого пункта
    * сообщал бы ровно то, что мы прячем.
    */
+  // Замок первого забега: разделы открывает цепочка (Scens/19, этап 1.1). Объект сценария
+  // меняется только при продвижении, поэтому подписка на него панель не дёргает.
+  const scenario = useGameStore((s) => s.scenario);
   const visibleGroups = useMemo(
     () =>
       GROUPS.map((group) => ({
         ...group,
         items: group.items.filter(
           (item) =>
-            isSectionUnlocked(item.id, prestigeCount) &&
+            isSectionOpen(item.id, prestigeCount, scenario) &&
             // Торговца нет, пока не сыграна сцена знакомства: его открывает не глава,
             // а событие, поэтому условие отдельное.
             (item.id !== 'trader' || traderMet) &&
@@ -309,7 +312,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
             (item.id !== 'archive' || archiveCount > 0 || icarusLines > 0),
         ),
       })).filter((group) => group.items.length > 0),
-    [prestigeCount, traderMet, archiveCount, icarusLines],
+    [prestigeCount, scenario, traderMet, archiveCount, icarusLines],
   );
 
   const handleClose = () => {
@@ -326,7 +329,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
    * без этого сторожа биржа рисовалась бы в первом забеге, где её «не существует».
    * Вместо запертого раздела — меню всех разделов: игрок видит, что у него есть.
    */
-  const guardedSection: PanelSectionId = isSectionUnlocked(section, prestigeCount) ? section : 'menu';
+  const guardedSection: PanelSectionId = isSectionOpen(section, prestigeCount, scenario) ? section : 'menu';
 
   const active = SECTIONS.find((s) => s.id === guardedSection);
   const title =

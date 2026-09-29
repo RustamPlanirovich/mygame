@@ -1,10 +1,12 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { D, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
-import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { productionValuePerSec } from '../../core/systems/runPeak';
+import { detectBottlenecks } from '../../utils/bottleneckDetector';
 import {
   baseInfluencePerSecond,
   baseResearchPointsPerSecond,
@@ -147,6 +149,35 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const [warehouseOpen, setWarehouseOpen] = useState(false);
   const warehouseButtonRef = useRef<HTMLButtonElement | null>(null);
 
+  /*
+   * ТАЙМЕР ВОЛНЫ С ПЕРВОЙ МИНУТЫ (Scens/19, этап 2.1). Дедлайн, который виден заранее, — это
+   * гонка; дедлайн, о котором узнают за 30 секунд, — удар. Отсчёт свой, раз в секунду: стор
+   * не обязан менять объект combat каждый тик, а бейдж обязан тикать.
+   */
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const scenario = useGameStore((s) => s.scenario);
+  const chainsOpen = isSectionOpen('chains', prestigeCount, scenario);
+
+  /*
+   * ЧИСЛО-ГЕРОЙ (Scens/19, этап 3.1): стоимость производства в секунду — то же число, по
+   * которому престиж считает пик (runPeak.ts), — и подпись «держит: …» из детектора узких
+   * мест. Азарт гика — «увидел число → понял, что держит → расшил → выросло», и всё три части
+   * обязаны быть в одном чипе. Считается раз в секунду (по `now`), а не на каждый тик:
+   * детектор обходит здания × ресурсы, а число всё равно меняется медленнее, чем тик.
+   */
+  const hero = useMemo(() => {
+    const rates: Partial<Record<ResourceType, Decimal>> = {};
+    for (const [key, r] of Object.entries(resources)) rates[key as ResourceType] = r.production;
+    const value = productionValuePerSec(rates, energyEfficiency);
+    const worst = detectBottlenecks(buildings, resources)[0] ?? null;
+    return { value, worst };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
+  }, [now]);
+
   const pinned = useMemo(
     () => pins.filter((k) => Boolean(resources[k])).map((k) => k as ResourceType),
     [pins, resources],
@@ -225,6 +256,24 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         title={`Очки исследований\n+${formatNumber(rpRate)}/с\nКлик: исследования`}
         onClick={() => openPanel('research')}
       />
+      {/* Число-герой: производство и что его держит (Scens/19, этап 3.1). Клик — «Цепочки», когда они открыты. */}
+      <Chip
+        icon="precision_manufacturing"
+        iconTone={hero.worst ? 'text-warning' : 'text-success'}
+        value={`${formatNumber(hero.value)} ₡/с`}
+        title={`Производство станции: стоимость выпуска в секунду по базовым ценам, с учётом энергии.\nПо пику этого числа считается престиж.${
+          hero.worst
+            ? `\nДержит: ${RESOURCE_LABEL[hero.worst.resource]} — не хватает ${formatNumber(D(hero.worst.deficit))}/с. ${hero.worst.recommendation}`
+            : '\nУзких мест нет.'
+        }${chainsOpen ? '\nКлик: цепочки' : ''}`}
+        onClick={chainsOpen ? () => openPanel('chains') : undefined}
+      >
+        {hero.worst && (
+          <span className="ml-0.5 font-mono text-3xs text-warning">
+            держит: {RESOURCE_SHORT[hero.worst.resource] ?? RESOURCE_LABEL[hero.worst.resource]}
+          </span>
+        )}
+      </Chip>
       {/*
         * Влияние появляется вместе с контрактами (вторая глава), а тратится только с
         * четвёртой: до неё чип не кликается и честно говорит, что валюта копится
@@ -271,8 +320,38 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   });
 
   // ——— тревоги: бейджи, а не чипы — у них нет числа, за которым следят ———
+  /*
+   * До волны: показывается всегда, пока волны нет и она вообще запланирована (у мирной карты
+   * nextWaveAt — «через 30 лет», такой отсчёт не показываем). Последняя минута — красным.
+   * Клик ведёт в «Бой», только если раздел уже открыт: в первом забеге он приходит шагом
+   * про оборону (Scens/19, этап 1.1), а до него бейдж — просто часы.
+   */
+  const secondsToWave = combat.baseHp.gt(0) && !threat ? Math.ceil((combat.nextWaveAt - now) / 1000) : 0;
+  const waveCountdown = secondsToWave > 0 && secondsToWave < 3600 ? secondsToWave : null;
+  const combatOpen = isSectionOpen('combat', prestigeCount, scenario);
+  const waveLabel =
+    waveCountdown !== null
+      ? `${Math.floor(waveCountdown / 60)}:${String(waveCountdown % 60).padStart(2, '0')}`
+      : '';
+
   const alarms = (
     <>
+      {waveCountdown !== null && (
+        <button
+          type="button"
+          className="flex h-full items-center px-2"
+          title={
+            combatOpen
+              ? 'До следующей волны. Клик: раздел «Бой»'
+              : 'До следующей волны. Турель или щит — в «Строительстве», когда дойдёте до обороны'
+          }
+          onClick={combatOpen ? () => openPanel('combat') : undefined}
+        >
+          <span className={waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : 'badge badge-warning'}>
+            ВОЛНА {waveLabel}
+          </span>
+        </button>
+      )}
       {threat && (
         <button
           type="button"

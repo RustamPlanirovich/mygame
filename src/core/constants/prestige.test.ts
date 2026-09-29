@@ -21,13 +21,23 @@ const firstRun = {
 };
 
 describe('первый престиж достижим без биржи и влияния', () => {
-  it('30 зданий и потраченные на технологии очки дают больше нуля', () => {
-    const qp = calculateQuantumPoints({ ...firstRun, buildingsPlaced: 30, technologiesResearched: 12 });
-    expect(qp).toBeGreaterThan(0);
+  it('честная база первой главы (~14 ₡/с на пике) и 12 технологий дают 7 QP', () => {
+    const qp = calculateQuantumPoints({ ...firstRun, peakValuePerSec: D(14), technologiesResearched: 12 });
+    expect(qp).toBe(7);
   });
 
-  it('без зданий и технологий первый забег по-прежнему даёт ноль — кнопка не бесплатная', () => {
+  it('без производства и технологий первый забег по-прежнему даёт ноль — кнопка не бесплатная', () => {
     expect(calculateQuantumPoints(firstRun)).toBe(0);
+  });
+
+  /*
+   * Scens/19, этап 0.2: раньше слагаемое «1 QP за 10 зданий» давало престиж за десять
+   * аварийных генераторов на стартовые кредиты. Зданий в формуле больше нет вообще —
+   * платит только то, что база производила.
+   */
+  it('здания сами по себе не дают QP: пик производства ноль — ноль и очков', () => {
+    const qp = calculateQuantumPoints({ ...firstRun, peakValuePerSec: D(0), technologiesResearched: 0 });
+    expect(qp).toBe(0);
   });
 
   it('старые слагаемые не сломаны: галактики и мегаструктуры считаются', () => {

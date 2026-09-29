@@ -13,6 +13,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useGameStore } from './gameStore';
+import { availableScenarioSteps } from '../core/constants/scenario';
 import { checkAchievements } from '../utils/achievementsHelpers';
 import { MAP_DEFINITIONS } from '../core/constants/maps';
 import { D } from '../core/math/format';
@@ -23,10 +24,12 @@ const veteranStats = () =>
     stats: { ...s.stats, enemiesKilled: 1084, attacksDefended: 129 },
   }));
 
-/** Прогресс забега, за который престиж честно платит. */
+/** Прогресс забега, за который престиж честно платит, и пройденные шаги главы (ворота, Scens/19). */
 const earnRun = () =>
   useGameStore.setState((s) => ({
     currency: { ...s.currency, credits: s.currency.credits.add(D(5e6)) },
+    // Только шаги первой главы: после престижа ворота второй держат QP на нуле — это и проверяется.
+    scenario: { ...s.scenario, completedIds: availableScenarioSteps(0).map((step) => step.id) },
   }));
 
 beforeEach(() => {

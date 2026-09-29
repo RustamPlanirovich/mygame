@@ -62,10 +62,27 @@ export interface ScenarioStep {
   section?: PanelSectionId;
   /** Если панель — строительство: какую вкладку-категорию в ней открыть. */
   buildCategory?: BuildPanelCategory;
+  /**
+   * Что этот шаг ОТКРЫВАЕТ в интерфейсе первого забега (Scens/19, этап 1.1) — в момент,
+   * когда шаг становится текущим, а не когда выполнен: игроку нужна панель, чтобы шаг закрыть.
+   *
+   * Девятнадцать разделов на старте — это и есть «надо всё протыкать». Раздел появляется, когда
+   * игрок в него упёрся, и единственная кнопка на экране — та, что нужна сейчас. Со второй главы
+   * замка нет: вернувшийся игрок всё знает. Раздел, которого нет ни у одного шага, открыт всегда.
+   */
+  opens?: ScenarioOpens;
   /** Условие выполнения. Чистая функция по состоянию — её можно проверить тестом. */
   check: (state: GameState) => boolean;
   reward?: { credits?: number; researchPoints?: number; influence?: number };
 }
+
+export interface ScenarioOpens {
+  sections?: PanelSectionId[];
+  buildCategories?: BuildPanelCategory[];
+}
+
+/** Шаг-финал главы: закрывается престижем, а не действием на карте. Воротами главы не считается. */
+export const CHAPTER_FINAL_STEP_ID = 'endless';
 
 /** Сколько клеток занято зданием с данным id. */
 function placedCount(state: GameState, buildingId: string): number {
@@ -122,6 +139,7 @@ export const SCENARIO: ScenarioStep[] = [
   },
   {
     id: 'chains',
+    opens: { sections: ['chains'] },
     title: 'Что-то одно тормозит всю станцию',
     why: 'Цепочка идёт со скоростью самого медленного звена: пока узкое место не расшито, новые здания ничего не добавят. Вкладка «Цепочки» показывает, какое именно звено держит. Пять зданий — и связи между ними уже видно.',
     where: 'Панель «Цепочки»',
@@ -132,6 +150,8 @@ export const SCENARIO: ScenarioStep[] = [
   },
   {
     id: 'research',
+    // Поручения — второй источник очков исследований; открываются вместе с наукой.
+    opens: { sections: ['research', 'quests'], buildCategories: ['science'] },
     title: 'Половина чертежей станции не читается',
     why: 'Восстановленных чертежей у меня мало, остальные закрыты технологиями. Очки исследований дают поручения и лаборатории. Первое, что стоит прочитать, — переработка: без неё из руды нельзя собрать ничего.',
     where: 'Панель «Исследования», «Базовая переработка»',
@@ -141,6 +161,7 @@ export const SCENARIO: ScenarioStep[] = [
   },
   {
     id: 'processing',
+    opens: { buildCategories: ['processing'] },
     title: 'Сырьё есть, строить из него нечего',
     why: 'Ни одна конструкция не собирается из руды напрямую. Ценность появляется в переработке: руда + углерод → сталь, а из стали уже всё остальное. Плавильне нужен свой сборщик углерода рядом.',
     where: 'Панель «Строительство», поиск по слову «сталь»',
@@ -150,12 +171,29 @@ export const SCENARIO: ScenarioStep[] = [
   },
   {
     id: 'storage',
+    // Планы — «что построить» — появляются, когда есть из чего выбирать.
+    opens: { sections: ['plans'], buildCategories: ['storage'] },
     title: 'Склад полон — добыча уходит в никуда',
     why: 'При полном складе производство не копится в запас — оно просто не идёт. Склад поднимает вместимость и даёт запас на время вашего отсутствия: станция работает и без вас, но только пока есть куда складывать.',
     where: 'Панель «Строительство»',
     section: 'build',
     check: (s) => placedCount(s, 'warehouse_mk1') > 0,
     reward: { credits: 800 },
+  },
+  {
+    /*
+     * Автоматика — шаг, а не раздел «по умолчанию» (Scens/19, §1, оговорка (в)): подпрограммы
+     * ИКАРа не учил ни один шаг, и при разделах-по-шагам панель просто повисла бы. Любая из них —
+     * условие; аренда энергией, покупки нет, так что шаг закрывается сразу после склада.
+     */
+    id: 'automation',
+    opens: { sections: ['demons'] },
+    title: 'Часть работы я могу делать сам',
+    why: 'У меня есть подпрограммы: Геолог бережёт жилу, Санитар жжёт мусор, Архивариус превращает лишнюю энергию в науку. Каждая берёт плату энергией, пока включена, — и выключается одним щелчком, когда энергии не хватает.',
+    where: 'Панель «Автоматика»',
+    section: 'demons',
+    check: (s) => Object.values(s.demons.active).some(Boolean),
+    reward: { credits: 1000 },
   },
   {
     id: 'levels',
@@ -168,6 +206,7 @@ export const SCENARIO: ScenarioStep[] = [
   },
   {
     id: 'defense',
+    opens: { sections: ['combat'], buildCategories: ['defense'] },
     title: 'Сигнатуры на подходе, между ними и корпусом — ничего',
     why: 'Волны приходят по расписанию и бьют прямо по корпусу: 12 урона за каждого долетевшего при сотне прочности. Турель стреляет, щит принимает удар; оба едят энергию во время боя, поэтому ставить их надо до атаки, а не после.',
     where: 'Панель «Строительство», поиск «турель»',
@@ -177,6 +216,11 @@ export const SCENARIO: ScenarioStep[] = [
   },
   {
     id: 'scale',
+    // Всё, чему цепочка не учит, приходит пакетом на масштабе — с репликой ИКАРа (icarus/lines.ts).
+    opens: {
+      sections: ['analytics', 'expedition', 'events', 'rewards', 'achievements'],
+      buildCategories: ['other'],
+    },
     title: 'Станция выросла, а работает как маленькая',
     why: 'На этом масштабе решает уже не количество зданий, а их расположение: районы и соседство дают множители, которых иначе не получить. Подсказку видно при выборе места.',
     where: 'Карта, панель «Аналитика» для проверки',
@@ -272,6 +316,8 @@ export const SCENARIO: ScenarioStep[] = [
   // ── Финал каждой главы ────────────────────────────────────────────────────
   {
     id: 'endless',
+    // Престиж появляется, когда глава пройдена, — до этого раздела в первом забеге нет.
+    opens: { sections: ['prestige'] },
     title: 'Дальше — только через перезапуск',
     why: 'Потолок этого цикла достигнут: дальше растёт только время, а не результат. Аварийный протокол можно запустить заново — но переносит он меня, и ничего больше. Станция останется здесь. Зато в следующем цикле архив читается дальше: то, чего сейчас нет, появится.',
     where: 'Панель «Престиж»',
@@ -320,4 +366,44 @@ export function currentScenarioStep(
 ): ScenarioStep | null {
   const done = new Set(completedIds);
   return availableScenarioSteps(prestigeCount).find((step) => !done.has(step.id)) ?? null;
+}
+
+// ── Первый забег: разделы открываются шагами (Scens/19, этап 1.1) ────────────
+
+/** Раздел → шаг первого забега, который его открывает. Раздела нет в таблице — он открыт всегда. */
+export const FIRST_RUN_SECTION_STEP: Partial<Record<PanelSectionId, string>> = Object.fromEntries(
+  SCENARIO.flatMap((step) => (step.opens?.sections ?? []).map((section) => [section, step.id])),
+);
+
+/** Вкладка каталога → шаг первого забега, который её открывает. */
+export const FIRST_RUN_CATEGORY_STEP: Partial<Record<BuildPanelCategory, string>> = Object.fromEntries(
+  SCENARIO.flatMap((step) => (step.opens?.buildCategories ?? []).map((category) => [category, step.id])),
+);
+
+/**
+ * Шаги первого забега, до которых игрок дошёл: выполненные плюс текущий.
+ *
+ * Текущий — тоже: панель нужна, чтобы шаг закрыть. Считается по совокупности выполненных, а не
+ * по индексу, — тем же правилом, что и currentScenarioStep.
+ */
+export function firstRunReachedSteps(completedIds: readonly string[]): Set<string> {
+  const reached = new Set(completedIds);
+  const current = currentScenarioStep(0, completedIds);
+  if (current) reached.add(current.id);
+  return reached;
+}
+
+/** Открыт ли раздел в первом забеге при таком прогрессе цепочки. */
+export function isSectionOpenInFirstRun(section: PanelSectionId, completedIds: readonly string[]): boolean {
+  const step = FIRST_RUN_SECTION_STEP[section];
+  return step === undefined || firstRunReachedSteps(completedIds).has(step);
+}
+
+/** Открыта ли вкладка каталога в первом забеге. «Все» — всегда. */
+export function isBuildCategoryOpenInFirstRun(
+  category: BuildPanelCategory,
+  completedIds: readonly string[],
+): boolean {
+  const step = FIRST_RUN_CATEGORY_STEP[category];
+  return step === undefined || firstRunReachedSteps(completedIds).has(step);
 }

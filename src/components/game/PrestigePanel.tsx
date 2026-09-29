@@ -1,10 +1,11 @@
 import { useGameStore } from '../../features/gameStore';
-import { formatNumber } from '../../core/math/format';
+import { D, formatNumber } from '../../core/math/format';
 import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeUpgradeCost } from '../../core/constants/prestige';
 import { BASE_ASCENSION_REQUIREMENTS } from '../../core/constants/ascension';
 import { QuantumBlueprintsSection } from './QuantumBlueprintsSection';
 import { PrestigeMapPicker } from './PrestigeMapPicker';
-import { isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { PrestigeRunSummary } from './PrestigeRunSummary';
+import { chapterStepsRemaining, isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import type { PrestigeUpgradeId } from '../../core/gameTypes';
 import type { MapId } from '../../core/gameTypes.maps';
 import { RotateCcw, Zap, Star, Info } from 'lucide-react';
@@ -33,6 +34,7 @@ export function PrestigePanel() {
   // Планета следующего забега (Scens/17, §4.7): по умолчанию та же, что сейчас.
   const chapterPrestige = useGameStore(selectChapterPrestige);
   const canChoosePlanet = isFeatureUnlocked('maps', chapterPrestige);
+  const scenarioCompleted = useGameStore((s) => s.scenario.completedIds);
   const currentMapId = useGameStore((s) => (s.maps?.currentMapId ?? 'map_crash_site') as MapId);
   const [runMapId, setRunMapId] = useState<MapId>(currentMapId);
 
@@ -45,6 +47,12 @@ export function PrestigePanel() {
   const closeUpgrade = useCallback(() => setSelectedUpgrade(null), []);
 
   const quantumGain = calculatePrestigeGain();
+  /*
+   * Ворота главы (Scens/19, этап 0.3): престиж — финал главы. Пока её шаги не пройдены, кнопка
+   * закрыта и называет первый невыполненный шаг — тот же, что показывает подсказка цепочки.
+   */
+  const stepsRemaining = chapterStepsRemaining(chapterPrestige, scenarioCompleted);
+  const chapterCleared = stepsRemaining.length === 0;
   const totalBonuses = getTotalPrestigeBonuses(prestige);
   const canAscend = checkAscensionRequirements();
   const ascensionGain = calculateAscensionGain();
@@ -224,18 +232,29 @@ export function PrestigePanel() {
           </div>
         </div>
 
+        {/* Что останется, что уйдёт, за что платят — до кнопки, а не после (Scens/19, этап 4.2). */}
+        <PrestigeRunSummary />
+
         {/* Кнопка престижа */}
         {/* Градиент на панели — только у кнопки престижа (Scens/17, §5.4): карточка вокруг плоская. */}
         <div className="mt-2 p-2 rounded-lg border border-purple-500/30 bg-purple-900/20">
           <p className="text-white text-center mb-1 text-[11px]">
             При престиже вы получите: <span className="font-bold text-cyan-400">{quantumGain} Quantum Points</span>
           </p>
+          {/* За что платят: пик производства забега, а не число зданий (Scens/19, этап 0.2). */}
+          <p className="text-[10px] text-gray-400 text-center mb-1">
+            Пик производства за забег: {formatNumber(prestige.runPeakValuePerSec ?? D(0))} ₡/с
+          </p>
           {/*
             * При нулевой прибавке кнопка заблокирована — без подписи это выглядело бы как
             * поломка. QP даёт только прогресс текущего забега, поэтому сразу после престижа
             * жать снова нечего.
             */}
-          {quantumGain > 0 ? (
+          {!chapterCleared ? (
+            <p className="text-[10px] text-yellow-400 text-center mb-2">
+              Глава не пройдена: осталось {stepsRemaining.length} — «{stepsRemaining[0].title}»
+            </p>
+          ) : quantumGain > 0 ? (
             <p className="text-[10px] text-gray-400 text-center mb-2">
               Прогресс будет сброшен, но престиж-улучшения сохранятся
             </p>
@@ -248,9 +267,9 @@ export function PrestigePanel() {
           {canChoosePlanet && <PrestigeMapPicker value={runMapId} onChange={setRunMapId} />}
           <button
             onClick={() => performPrestige(canChoosePlanet ? runMapId : undefined)}
-            disabled={quantumGain <= 0}
+            disabled={quantumGain <= 0 || !chapterCleared}
             className={`w-full px-4 py-2 rounded-lg font-bold text-sm transition-all ${
-              quantumGain > 0
+              quantumGain > 0 && chapterCleared
                 ? 'bg-gradient-to-r from-purple-600 to-pink-600 hover:from-purple-700 hover:to-pink-700 text-white animate-pulse'
                 : 'bg-gray-700 text-gray-500 cursor-not-allowed'
             }`}

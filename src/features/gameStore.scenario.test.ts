@@ -81,14 +81,29 @@ describe('продвижение цепочки', () => {
     expect(useGameStore.getState().scenario).toBe(before);
   });
 
-  it('закрытый сценарий не проверяется и не двигается', () => {
+  /*
+   * Scens/19, этап 1.3: раньше закрытый сценарий останавливал цепочку. Теперь шаги открывают
+   * разделы и запирают престиж, поэтому «закрыть» — это скрыть панель И открыть всё сразу, а
+   * цепочка продолжает двигаться без панели.
+   */
+  it('закрытый сценарий скрывает панель, открывает всё и продолжает двигаться', () => {
     useGameStore.getState().dismissScenario();
+    expect(useGameStore.getState().scenario.dismissed).toBe(true);
+    expect(useGameStore.getState().scenario.unlockedAll).toBe(true);
+
     useGameStore.setState((s) => ({
       grid: { ...s.grid, tiles: { ...s.grid.tiles, '0,0': 'generator_mk1' } },
     }));
 
     tickWithTimeAdvance();
-    expect(useGameStore.getState().scenario.currentIndex).toBe(0);
+    expect(useGameStore.getState().scenario.completedIds).toEqual([SCENARIO[0].id]);
+  });
+
+  it('«вернуть» не закрывает разделы, которые уже открыли', () => {
+    useGameStore.getState().dismissScenario();
+    useGameStore.getState().restoreScenario();
+    expect(useGameStore.getState().scenario.dismissed).toBe(false);
+    expect(useGameStore.getState().scenario.unlockedAll).toBe(true);
   });
 
   it('пройденная цепочка больше не двигается и не падает', () => {
@@ -135,7 +150,7 @@ describe('управление подсказкой', () => {
 describe('сохранение прогресса', () => {
   it('прогресс переживает сериализацию', () => {
     useGameStore.setState({
-      scenario: { currentIndex: 4, completedIds: ['energy', 'mining'], collapsed: true, dismissed: false },
+      scenario: { currentIndex: 4, completedIds: ['energy', 'mining'], collapsed: true, dismissed: false, unlockedAll: false },
     });
 
     const saved = serializeGame(useGameStore.getState());

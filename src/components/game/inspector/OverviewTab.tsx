@@ -9,7 +9,7 @@ import type Decimal from 'break_eternity.js';
 import { ArrowUp, ArrowDown, Sparkles, Power, PowerOff } from 'lucide-react';
 import { useGameStore, BASE_RESOURCE_MAX } from '../../../features/gameStore';
 import { D, formatNumber, formatPercent } from '../../../core/math/format';
-import type { ResourceType } from '../../../core/gameTypes';
+import type { BuildPanelCategory, ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
 import {
@@ -24,7 +24,9 @@ import { jobProgress } from '../../../core/systems/construction';
 import { outputMultiplier } from '../../../core/systems/productionOutput';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
-import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
+import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
+import { isInputStarved } from '../../../core/systems/flowMap';
+import { useUiStore } from '../../../features/uiStore';
 import { expandWarehouseProductionMultipliers, isStorageBuilding } from '../../../core/systems/storageNetwork';
 import { GameIcon, IconText } from '../../ui/icons';
 import { formatJobRemaining, type BuildingTileContext, type TilePlacement } from './model';
@@ -108,6 +110,32 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const powered = placement ? placement.power.isPowered : true;
 
   /*
+   * Чего не хватает зданию (Scens/19, этап 3.2). Вход — по складу базы, как считает тик
+   * (isInputStarved: запас меньше секундной нормы); выход — полный лимит ресурса. Энергия
+   * не вход: у неё своё состояние «вне зоны покрытия» выше.
+   */
+  const starvedInput = useMemo<ResourceType | null>(() => {
+    if (platformId || isDisabled || activeJob || isRuined) return null;
+    for (const [res, perSecond] of Object.entries(building.consumption ?? {})) {
+      if (res === 'energy') continue;
+      const have = resources[res as ResourceType]?.amount ?? D(0);
+      if (isInputStarved(have.toNumber(), Number(perSecond?.toString() ?? 0))) return res as ResourceType;
+    }
+    return null;
+  }, [platformId, isDisabled, activeJob, isRuined, building.consumption, resources]);
+  const outputFull = useMemo<ResourceType | null>(() => {
+    if (platformId || isDisabled || activeJob || isRuined) return null;
+    for (const res of Object.keys(building.production ?? {})) {
+      if (res === 'energy') continue;
+      const r = resources[res as ResourceType];
+      if (r && r.max.gt(0) && r.amount.gte(r.max.mul(0.99))) return res as ResourceType;
+    }
+    return null;
+  }, [platformId, isDisabled, activeJob, isRuined, building.production, resources]);
+  const openSection = useUiStore((s) => s.open);
+  const setUiPrefs = useGameStore((s) => s.setUiPrefs);
+
+  /*
    * Эффективность — доля паспортной выработки, которую клетка реально получает от условий:
    * режим, энергосеть, загрязнение, соседство, логистика. Считается ТОЙ ЖЕ функцией, что
    * тик (outputMultiplier), с единицей вместо уровня, эволюции и прочих бонусов: иначе
@@ -162,7 +190,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
    * «ЗДАНИЕ ОТКЛЮЧЕНО» и «ВНЕ ЗОНЫ ЭНЕРГОПОКРЫТИЯ» были отдельными блоками в разных концах
    * прокрутки и могли одновременно говорить «работает» и «не работает».
    */
-  const status: { tone: Tone; title: string; hint: string } = activeJob
+  const status: { tone: Tone; title: string; hint: string; action?: { label: string; category: BuildPanelCategory } } = activeJob
     ? {
         tone: 'info',
         title: activeJob.kind === 'build' ? '🏗️ Не работает: идёт постройка' : '🏗️ Не работает: идёт улучшение',
@@ -188,6 +216,28 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
         tone: 'bad',
         title: '⚠️ ВНЕ ЗОНЫ ЭНЕРГОПОКРЫТИЯ',
         hint: '💡 Постройте электростанцию или подстанцию поблизости! Где ближайший источник — во вкладке «Соседство».',
+      }
+    : starvedInput
+    ? {
+        /*
+         * «Почему стоит» одной строкой (Scens/19, этап 3.2): самый нужный ответ в factory-игре.
+         * Раньше запитанное здание без сырья писало «работает» — и игрок искал поломку в энергосети.
+         */
+        tone: 'bad',
+        title: `⏸️ Стоит: нет ресурса «${RESOURCE_LABEL[starvedInput]}»`,
+        hint: 'На складе пусто, здание ждёт вход. Нужен добытчик или переработчик этого ресурса рядом — или подвоз со склада.',
+        action: {
+          label: 'Где взять',
+          // Сырьё добывают на жиле, остальное — переработка: открываем нужную вкладку каталога.
+          category: (EXTRACTABLE_DEPOSITS as readonly string[]).includes(starvedInput) ? 'mining' : 'processing',
+        },
+      }
+    : outputFull
+    ? {
+        tone: 'bad',
+        title: `⏸️ Стоит: склад полон — «${RESOURCE_LABEL[outputFull]}»`,
+        hint: 'Некуда складывать выпуск. Поставьте склад, потребителя этого ресурса или продайте излишек.',
+        action: { label: 'Склад', category: 'storage' },
       }
     : {
         tone: 'ok',
@@ -249,6 +299,18 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               <div className="text-[10px] text-cyber-gray-light mt-0.5">
                 <IconText>{status.hint}</IconText>
               </div>
+              {status.action && (
+                <button
+                  type="button"
+                  className="btn btn-xs mt-1"
+                  onClick={() => {
+                    setUiPrefs({ buildPanel: { category: status.action!.category } });
+                    openSection('build');
+                  }}
+                >
+                  {status.action.label}
+                </button>
+              )}
             </div>
             {canDisable && (
               <button

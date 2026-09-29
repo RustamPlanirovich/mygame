@@ -29,11 +29,13 @@
  */
 
 import type { GameState } from '../gameTypes';
-import { CHAPTERS, maxEraForPrestige } from '../constants/chapters';
+import { CHAPTERS, chapterPrestigeOf, chapterStepsRemaining, currentChapter, maxEraForPrestige } from '../constants/chapters';
+import { isSectionOpenInFirstRun } from '../constants/scenario';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { FIRST_DEAL_AMOUNT, TRADER_WANTS, pickTraderWants } from '../constants/npcTrader';
 import { RESOURCE_LABEL } from '../constants/labels';
 import { countBaseDefense } from '../systems/baseDefenseStatus';
+import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
 export type IcarusChannel = 'critical' | 'system' | 'flavor';
 
@@ -70,6 +72,19 @@ function placedBuildings(state: GameState): number {
   return Object.keys(state.grid.tiles).length;
 }
 
+/** Порог «жила на исходе»: доля остатка, при которой ИКАР предупреждает (Scens/19, этап 2.4). */
+export const DEPOSIT_LOW_RATIO = 0.15;
+
+/** Клетки с добытчиком, у которых жила выработана ниже порога, но ещё не кончилась. */
+function lowDeposits(state: GameState): string[] {
+  const reserves = state.grid.depositReserves;
+  if (!reserves) return [];
+  return Object.entries(state.grid.tiles ?? {}).filter(([key, buildingId]) => {
+    if (!buildingId || !BUILDING_DEPOSIT_REQUIREMENT[buildingId]) return false;
+    return depositLeft(reserves, key) > 0 && depositRatio(reserves, key) < DEPOSIT_LOW_RATIO;
+  }).map(([key]) => key);
+}
+
 /** Доля заполнения накопителя энергии, 0..1. `max = 0` считаем пустым баком. */
 function energyFraction(state: GameState): number {
   const energy = state.resources.energy;
@@ -82,6 +97,43 @@ function archiveExhausted(state: GameState): boolean {
   const cap = maxEraForPrestige(state.prestige.prestigeCount);
   const visible = Object.values(TECHNOLOGIES).filter((tech) => tech.era <= cap);
   return visible.length > 0 && visible.every((tech) => state.research.technologies[tech.id]);
+}
+
+/**
+ * Реплики «раздел открылся» первого забега (Scens/19, этап 1.4).
+ *
+ * Условие — то же, по которому раздел появляется в меню (isSectionOpenInFirstRun): реплика
+ * звучит в тот же тик, что и кнопка, и не может разойтись с ней. `scenario` читается
+ * осторожно: тесты реплик собирают состояние по кусочкам.
+ */
+function sectionOpenedLines(): IcarusLine[] {
+  const firstRun = (state: GameState) =>
+    state.prestige?.prestigeCount === 0 && state.scenario?.unlockedAll !== true;
+  const opened = (state: GameState, section: Parameters<typeof isSectionOpenInFirstRun>[0]) =>
+    firstRun(state) && isSectionOpenInFirstRun(section, state.scenario?.completedIds ?? []);
+  const veteran = (state: GameState) => !firstRun(state);
+
+  const line = (
+    id: string,
+    section: Parameters<typeof isSectionOpenInFirstRun>[0],
+    text: string,
+  ): IcarusLine => ({
+    id,
+    channel: 'system',
+    text,
+    when: (state) => opened(state, section),
+    obsolete: veteran,
+  });
+
+  return [
+    line('section_chains', 'chains', 'Открыл «Цепочки». Там видно, какое звено держит станцию: чинить надо его, а не строить ещё.'),
+    line('section_research', 'research', 'Открыл «Исследования» и «Поручения». Чертежи читаются за очки исследований; поручения — второй их источник.'),
+    line('section_plans', 'plans', 'Открыл «Планы». Записывайте, что строить: список переживает перезапуск, в отличие от станции.'),
+    line('section_demons', 'demons', 'Открыл «Автоматику». Мои подпрограммы берут плату энергией, пока включены, — и делают за вас рутину.'),
+    line('section_combat', 'combat', 'Открыл «Бой». Там расписание волн и состояние корпуса. Обороне нужна энергия во время боя — считайте её заранее.'),
+    line('section_analytics', 'analytics', 'Открыл остальное: «Аналитика», «Экспедиции», «События», «Награды», «Достижения». Станция уже большая — этим её и держат.'),
+    line('section_prestige', 'prestige', 'Открыл «Перезапуск». Читайте, что останется, а что уйдёт, прежде чем нажать: это расчёт, а не кнопка.'),
+  ];
 }
 
 /**
@@ -171,6 +223,45 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       state.combat.enemies.length > 0 && state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7)),
   },
   {
+    /*
+     * За три минуты, а не за тридцать секунд (Scens/19, этап 2.1): турель — это 12 стали, а
+     * сталь — плавильня, руда и углерод; за полминуты этого не собрать, за три — можно, если
+     * плавильня уже есть. Реплика первой волны ниже остаётся: она про «уже поздно».
+     */
+    id: 'wave_in_three_minutes',
+    channel: 'critical',
+    text: 'Три минуты до сигнатур. Турели нужны 12 стали и энергия — если плавильня уже работает, успеваете.',
+    when: (state) =>
+      state.stats.attacksDefended === 0 &&
+      state.combat.waveEndsAt === 0 &&
+      state.combat.nextWaveAt > 0 &&
+      state.combat.nextWaveAt - Date.now() < 180_000,
+    obsolete: (state) =>
+      countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs).some(
+        (entry) => entry.count > 0,
+      ),
+  },
+  {
+    /*
+     * Жила на исходе (Scens/19, этап 2.4): выработанная жила — разрушенный добытчик
+     * (deposits.ts, bigplan 38), и узнать об этом постфактум значит потерять здание молча.
+     * Говорим при 15 % остатка, повторяем не чаще получаса: за это время игрок либо нашёл
+     * новую жилу, либо решил, что ему всё равно.
+     */
+    id: 'deposit_running_low',
+    channel: 'critical',
+    cooldownSec: 1800,
+    text: 'Жила под добытчиком почти выработана. Когда она кончится, здание разрушится — ставьте следующее на свежую жилу заранее.',
+    dynamicText: (state) => {
+      const low = lowDeposits(state);
+      const type = state.grid.deposits?.[low[0]];
+      const name = type ? RESOURCE_LABEL[type as keyof typeof RESOURCE_LABEL] ?? type : 'ресурса';
+      const pct = Math.round(depositRatio(state.grid.depositReserves, low[0]) * 100);
+      return `Жила ${name} под добытчиком выработана: осталось ${pct} %. Когда она кончится, здание разрушится — ставьте следующее на свежую жилу заранее.`;
+    },
+    when: (state) => lowDeposits(state).length > 0,
+  },
+  {
     id: 'first_wave_incoming',
     channel: 'critical',
     text: 'Сигнатуры на подходе. У станции 100 единиц прочности и ничего между ней и ними.',
@@ -203,6 +294,36 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     text: 'На этом архив обрывается: дальше чертежи не читаются. Я проверил дважды. Они прочитаются после перезапуска протокола — и только после него.',
     when: archiveExhausted,
   },
+
+  {
+    /*
+     * КОНЕЦ ГЛАВЫ (Scens/19, этап 4.3). Шаги главы пройдены — престиж открыт, и это событие,
+     * а не тост «цель выполнена». Главное, что здесь сказано: улетать не обязательно, станция
+     * остаётся. Кто знает, что его не выгоняют, легче уходит сам. Один раз за забег.
+     */
+    id: 'chapter_cleared',
+    channel: 'system',
+    text: 'Глава пройдена. Перезапуск протокола открыт: я перенесусь, станция останется здесь. Спешить некуда — но следующий цикл поднимется быстрее.',
+    dynamicText: (state) =>
+      currentChapter(chapterPrestigeOf(state)).number === 1
+        ? 'Этот мир отдал всё, что мог. Протокол не держится за планеты — он растёт сквозь них. Перезапуск открыт: с собой вы берёте память, квантовые узлы и то, чему научились; станция останется здесь. Улетать не обязательно — но следующий цикл поднимется быстрее.'
+        : 'Глава пройдена. Перезапуск протокола открыт: я перенесусь, станция останется здесь. Спешить некуда — но следующий цикл поднимется быстрее.',
+    when: (state) => {
+      if (!state.prestige || !state.scenario) return false;
+      const chapter = chapterPrestigeOf(state);
+      const steps = state.scenario.completedIds ?? [];
+      // «Пройдена» — когда шаги ЭТОЙ главы закрыты и хотя бы один из них есть: у главы без
+      // шагов финала нет, и говорить не о чем.
+      return chapterStepsRemaining(chapter, steps).length === 0 && chapterStepsRemaining(chapter, []).length > 0;
+    },
+  },
+
+  // ── Раздел открылся: первый забег, разделы приходят шагами (Scens/19, этап 1.4) ──
+  //
+  // Не тост «открыт раздел X», а ИКАР, который говорит, зачем он: это единственный момент,
+  // когда объяснение читают. Звучит один раз за забег (без кулдауна); ветерану (престиж > 0)
+  // и тому, кто нажал «Открыть всё», гасится молча — разделы у него и так открыты все.
+  ...sectionOpenedLines(),
 
   // ── Системы: бывшие слайды обучения, привязанные к моменту ─────────────────
   {

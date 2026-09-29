@@ -1698,6 +1698,9 @@ export function FactoryGrid() {
      */
     const energyEfficiencyNow = showcase ? 1 : storeNow.energyEfficiency;
     const pollutionEfficiencyNow = showcase ? 1 : storeNow.pollution.efficiencyMultiplier;
+    // Выбран потребитель (не источник) энергии — покрытие рисуется ярче (Scens/19, этап 3.3).
+    const selectedBuildDef = grid.selectedBuildId ? buildingsById[grid.selectedBuildId] : undefined;
+    const coverageEmphasis = Boolean(selectedBuildDef) && !((selectedBuildDef?.powerGridRadius ?? 0) > 0);
     const defense = showcase
       ? computeBaseDefenseStatus(showcaseCombat, baseDefenseCounts, nowMs, false)
       : computeBaseDefenseStatus(combat, baseDefenseCounts, nowMs, isPeacefulMap);
@@ -1793,7 +1796,12 @@ export function FactoryGrid() {
              // 1. Green overlay for powered tiles
              if (isPowered) {
                   traceCell(g, px, py);
-                  g.fill({ color: THEME_COLORS.cyberGreen, alpha: 0.08 });
+                  /*
+                   * Выбран потребитель энергии — покрытие ярче (Scens/19, этап 3.3): игрок
+                   * выбирает клетку и должен видеть, где здание будет запитано, а где встанет
+                   * молча (ловушка радиуса из Scens/18, §7). Без выбора — прежний фон.
+                   */
+                  g.fill({ color: THEME_COLORS.cyberGreen, alpha: coverageEmphasis ? 0.22 : 0.08 });
              }
 
              // 2. Logic for buildings (Source icons, Warnings)

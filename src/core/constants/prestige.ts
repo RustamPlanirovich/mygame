@@ -1,5 +1,9 @@
 import Decimal from 'break_eternity.js';
 import type { PrestigeUpgrade, PrestigeUpgradeId, PrestigeState } from '../gameTypes';
+import { quantumPointsForPeak } from '../systems/runPeak';
+
+/** QP за пройденную главу (Scens/19, этап 0.3). Начисляется вне штрафа за повторные престижи. */
+export const CHAPTER_CLEAR_QP = 3;
 
 // Престиж-улучшения (покупаются за Quantum Points)
 export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
@@ -336,7 +340,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
  * прогресс. Значения забега (кредиты, RP, влияние, мегаструктуры, концовки) обнуляются при
  * сбросе, поэтому после престижа честный результат — 0 QP.
  */
-export function calculateQuantumPoints(state: {
+export interface QuantumPointsInput {
   /** Кредиты, заработанные за текущий забег (без стартового бонуса престижа). */
   runCredits: Decimal;
   researchPoints: Decimal;
@@ -344,51 +348,98 @@ export function calculateQuantumPoints(state: {
   megastructuresBuilt: number;
   endingsAchieved: number;
   galaxiesUnlocked?: number;
-  /** Зданий на карте в момент престижа (Scens/18, §1). */
-  buildingsPlaced?: number;
+  /** Пик стоимости производства за забег, ₡/с (Scens/19, этап 0.2; core/systems/runPeak.ts). */
+  peakValuePerSec?: Decimal;
   /** Исследованных технологий (Scens/18, §1). */
   technologiesResearched?: number;
+  /** Шаги главы пройдены — престиж как финал главы (Scens/19, этап 0.3). */
+  chapterCleared?: boolean;
   prestigeCount: number;
-}): number {
-  let quantumPoints = 0;
+}
 
-  /*
-   * ОЧКИ ЗА ТО, ЧТО ПЕРВЫЙ ЗАБЕГ УМЕЕТ ПРОИЗВОДИТЬ (Scens/18, §1).
-   *
-   * Остальные слагаемые в первой главе недостижимы: биржи и контрактов нет (кредиты за забег
-   * ~50 k при пороге 500 k), политцентр и влияние — четвёртая глава, галактики — пятая,
-   * а очки исследований считаются по ОСТАТКУ — то есть игрок, который тратит их на технологии,
-   * как велит цепочка, получал ноль и серую кнопку «недостаточно прогресса». Здания и
-   * технологии — ровно то, что цепочка первой главы просит («30 зданий», «откройте
-   * переработку»), и ровно то, что видно на карте. 30 зданий + 12 технологий = 7 QP:
-   * хватает на два улучшения первого тира и на то, чтобы престиж был выбором, а не тупиком.
-   */
-  quantumPoints += Math.floor((state.buildingsPlaced ?? 0) / 10);
-  quantumPoints += Math.floor((state.technologiesResearched ?? 0) / 3);
+/** Одно слагаемое формулы — для экрана перезапуска «получишь» (Scens/19, этап 4.2). */
+export interface QuantumPointTerm {
+  id: 'peak' | 'technologies' | 'credits' | 'research' | 'influence' | 'megastructures' | 'endings' | 'galaxies';
+  label: string;
+  qp: number;
+}
 
-  // Базовые очки от прогресса (удвоенные коэффициенты)
-  // 1 QP за каждые 500k кредитов (было 1M)
-  quantumPoints += Math.floor(state.runCredits.div(500000).toNumber());
+export interface QuantumPointBreakdown {
+  /** Слагаемые до штрафа; нулевые опущены. */
+  terms: QuantumPointTerm[];
+  /** Сумма слагаемых до штрафа. */
+  subtotal: number;
+  /** Множитель штрафа за повторные престижи, 0..1. */
+  penalty: number;
+  /** Награда за пройденную главу (вне штрафа). */
+  chapterBonus: number;
+  total: number;
+}
 
-  // 1 QP за каждые 50k RP (было 100k)
-  quantumPoints += Math.floor(state.researchPoints.div(50000).toNumber());
-
-  // 1 QP за каждые 1k влияния (было 50k)
-  quantumPoints += Math.floor(state.influence.div(1000).toNumber());
-
-  // Бонусы
-  // +100 QP за каждую построенную мегаструктуру (было 50)
-  quantumPoints += state.megastructuresBuilt * 100;
-
-  // +200 QP за каждую достигнутую концовку (было 100)
-  quantumPoints += state.endingsAchieved * 200;
-
-  // +50 QP за каждую разблокированную галактику
-  quantumPoints += (state.galaxiesUnlocked || 0) * 50;
+/**
+ * Разложение QP по слагаемым — одна формула на кнопку и на экран «получишь».
+ *
+ * ОЧКИ ЗА ТО, ЧТО ПЕРВЫЙ ЗАБЕГ УМЕЕТ ПРОИЗВОДИТЬ (Scens/18, §1; Scens/19, этап 0.2).
+ * Остальные слагаемые в первой главе недостижимы: биржи и контрактов нет (кредиты за забег
+ * ~50 k при пороге 500 k), политцентр и влияние — четвёртая глава, галактики — пятая,
+ * а очки исследований считаются по ОСТАТКУ — то есть игрок, который тратит их на технологии,
+ * как велит цепочка, получал ноль и серую кнопку «недостаточно прогресса».
+ *
+ * Было «1 QP за 10 зданий» — и десять аварийных генераторов на стартовые кредиты давали
+ * престиж на первой минуте. Теперь платит ПИК ПРОИЗВОДСТВА: √(₡/с) — честная база первой
+ * главы (~14 ₡/с) даёт те же 3 QP, мёртвые здания — ноль. С 12 технологиями это 7 QP:
+ * два улучшения первого тира, престиж остаётся выбором, а не тупиком.
+ */
+export function quantumPointBreakdown(state: QuantumPointsInput): QuantumPointBreakdown {
+  const raw: QuantumPointTerm[] = [
+    { id: 'peak', label: 'пик производства', qp: quantumPointsForPeak(state.peakValuePerSec) },
+    { id: 'technologies', label: 'технологии (1 за 3)', qp: Math.floor((state.technologiesResearched ?? 0) / 3) },
+    // Базовые очки от прогресса (удвоенные коэффициенты): 1 QP за 500k кредитов, 50k 🔬, 1k влияния.
+    { id: 'credits', label: 'кредиты забега (1 за 500 k)', qp: Math.floor(state.runCredits.div(500000).toNumber()) },
+    { id: 'research', label: 'остаток очков исследований (1 за 50 k)', qp: Math.floor(state.researchPoints.div(50000).toNumber()) },
+    { id: 'influence', label: 'влияние (1 за 1 k)', qp: Math.floor(state.influence.div(1000).toNumber()) },
+    { id: 'megastructures', label: 'мегаструктуры (100 за каждую)', qp: state.megastructuresBuilt * 100 },
+    { id: 'endings', label: 'концовки (200 за каждую)', qp: state.endingsAchieved * 200 },
+    { id: 'galaxies', label: 'галактики (50 за каждую)', qp: (state.galaxiesUnlocked || 0) * 50 },
+  ];
+  const terms = raw.filter((t) => t.qp > 0);
+  const subtotal = raw.reduce((sum, t) => sum + t.qp, 0);
 
   // Уменьшающаяся отдача от повторных престижей (улучшен с 0.9 до 0.92)
-  const prestigePenalty = Math.pow(0.92, state.prestigeCount);
-  quantumPoints = Math.floor(quantumPoints * prestigePenalty);
+  const penalty = Math.pow(0.92, state.prestigeCount);
+
+  /*
+   * Награда за пройденную главу (Scens/19, этап 0.3) — вне штрафа за повторы: глава пройдена
+   * или нет, и это не «прогресс, который обесценивается». Три, а не семь: честный первый забег
+   * с воротами уже даёт ~7 QP пиком и технологиями, и семь сверху удвоили бы экономику
+   * магазина, откалиброванную в Scens/18 §6.
+   */
+  const chapterBonus = state.chapterCleared ? CHAPTER_CLEAR_QP : 0;
+  const total = Math.max(0, Math.floor(subtotal * penalty) + chapterBonus);
+  return { terms, subtotal, penalty, chapterBonus, total };
+}
+
+/**
+ * Прогноз входа формулы через `seconds` секунд при текущих ставках валют (Scens/19, этап 4.2).
+ * Пик производства не растёт сам: он уже максимум забега. Растут только валюты — и только
+ * если у станции есть их ставка (в первой главе — нет, и прогноз честно плоский).
+ */
+export function forecastQuantumPointsInput(
+  input: QuantumPointsInput,
+  ratesPerSec: { credits: Decimal; researchPoints: Decimal; influence: Decimal },
+  seconds: number,
+): QuantumPointsInput {
+  const s = Math.max(0, seconds);
+  return {
+    ...input,
+    runCredits: input.runCredits.add(ratesPerSec.credits.mul(s)),
+    researchPoints: input.researchPoints.add(ratesPerSec.researchPoints.mul(s)),
+    influence: input.influence.add(ratesPerSec.influence.mul(s)),
+  };
+}
+
+export function calculateQuantumPoints(state: QuantumPointsInput): number {
+  const quantumPoints = quantumPointBreakdown(state).total;
 
   /*
    * Ноль — допустимый результат: без прогресса престиж не даёт ничего и кнопка гаснет.

@@ -15,6 +15,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BUILDINGS_WITH_PROXIMITY, calculateCost, getBasePos, useGameStore } from './gameStore';
 import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
+import { SCENARIO } from '../core/constants/scenario';
 import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
 /** Первая гексагональная карта в списке: она закрыта требованием технологии. */
@@ -185,6 +186,8 @@ describe('перезапуск протокола с выбором планет
       // Прогресс забега, иначе престиж ничего не делает.
       currency: { ...s.currency, credits: s.currency.credits.add(1e9) },
       prestige: { ...s.prestige, prestigeCount },
+      // Ворота главы (Scens/19, этап 0.3): без пройденных шагов престижа нет.
+      scenario: { ...s.scenario, completedIds: SCENARIO.map((step) => step.id) },
     }));
 
   it('с пятой главы забег начинается на выбранной открытой планете', () => {

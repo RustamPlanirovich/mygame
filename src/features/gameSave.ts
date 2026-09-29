@@ -2162,6 +2162,8 @@ interface SavedPrestige {
   prestigeCount: number;
   blueprints?: string[];
   upgrades: Record<string, number>;
+  /** Пик производства забега (Scens/19, этап 0.2). Старые сейвы: нет поля → ноль. */
+  runPeakValuePerSec?: DecStr;
   stats: {
     totalPlaytime: number;
     totalCreditsEarned: DecStr;
@@ -2178,6 +2180,7 @@ const encPrestige = (src: PrestigeState): SavedPrestige => ({
   prestigeCount: nonNegInt(src.prestigeCount, 0),
   upgrades: encNumRecord<PrestigeUpgradeId>(src.upgrades),
   blueprints: encArray(src.blueprints ?? [], (id) => String(id)),
+  runPeakValuePerSec: encD(src.runPeakValuePerSec),
   stats: {
     totalPlaytime: num(src.stats?.totalPlaytime, 0),
     totalCreditsEarned: encD(src.stats?.totalCreditsEarned),
@@ -2198,6 +2201,7 @@ const decPrestige = (raw: unknown): PrestigeState => {
     upgrades: decNumRecord<PrestigeUpgradeId>(r.upgrades),
     // Сейвы до чертежей: пустой список; то, что уже построено, считается уликой (blueprints.ts).
     blueprints: Array.isArray(r.blueprints) ? r.blueprints.filter((id): id is string => typeof id === 'string') : [],
+    runPeakValuePerSec: decD(r.runPeakValuePerSec, 0).max(0),
     stats: {
       totalPlaytime: Math.max(0, num(stats.totalPlaytime, 0)),
       totalCreditsEarned: decD(stats.totalCreditsEarned, 0),
@@ -2562,6 +2566,7 @@ const encScenario = (src: import('../core/gameTypes.tutorial').ScenarioState) =>
   completedIds: encArray(src?.completedIds, (id) => String(id)),
   collapsed: src?.collapsed === true,
   dismissed: src?.dismissed === true,
+  unlockedAll: src?.unlockedAll === true,
 });
 
 const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').ScenarioState => {
@@ -2577,6 +2582,12 @@ const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').Scenari
       : [],
     collapsed: r.collapsed === true,
     dismissed: r.dismissed === true,
+    /*
+     * Сейв до Scens/19: если игрок уже закрыл подсказки, разделы у него были открыты все —
+     * не отбирать. Кто подсказки не закрывал, замок первого забега получает как новый игрок:
+     * его цепочка и так на нужном шаге, разделы до него открыты.
+     */
+    unlockedAll: r.unlockedAll === true || r.dismissed === true,
   };
 };
 

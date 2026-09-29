@@ -6,7 +6,7 @@
  * (генератор стоил 5 ⚡, буфер при дефиците не растёт) — проверено выключением.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useGameStore } from './gameStore';
+import { getBasePos, useGameStore } from './gameStore';
 
 // Шаг 0,1 с вместо 0,05: 210 игровых секунд за ~2 000 тиков, иначе тест не укладывается в лимит
 // времени, когда набор идёт параллельно. На выводы шаг не влияет: энергия считается по dt.
@@ -37,8 +37,12 @@ function oreAndSpots() {
     .filter(([, d]) => d === 'ore')
     .map(([k]) => k.split(',').map(Number))
     .sort((a, b) => Math.abs(a[0] - bx) + Math.abs(a[1] - by) - Math.abs(b[0] - bx) - Math.abs(b[1] - by))[0];
+  // Клетка базы в `tiles` не значится, но постановка на неё молча отказывает: жила у центра
+  // иногда давала spots[0] = база, и тест падал в зависимости от раскладки (Scens/19, этап 2.2).
+  const b = getBasePos(g);
   const free = (x: number, y: number) =>
-    x >= 0 && y >= 0 && x < g.width && y < g.height && !S().grid.tiles[key(x, y)] && !S().grid.deposits?.[key(x, y)];
+    x >= 0 && y >= 0 && x < g.width && y < g.height && !(x === b.x && y === b.y) &&
+    !S().grid.tiles[key(x, y)] && !S().grid.deposits?.[key(x, y)];
   const spots: [number, number][] = [];
   for (let dx = -2; dx <= 2; dx++) {
     for (let dy = -2; dy <= 2; dy++) {

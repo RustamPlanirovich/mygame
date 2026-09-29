@@ -33,9 +33,17 @@
  * «почему нельзя?», отсутствие раздела — нет.
  */
 
-import type { DemonId, GameState } from '../gameTypes';
+import type { BuildPanelCategory, DemonId, GameState } from '../gameTypes';
+import type { ScenarioState } from '../gameTypes.tutorial';
 import type { PanelSectionId } from '../../features/uiStore';
 import { TECHNOLOGIES } from './technologies';
+import {
+  CHAPTER_FINAL_STEP_ID,
+  SCENARIO,
+  isBuildCategoryOpenInFirstRun,
+  isSectionOpenInFirstRun,
+  type ScenarioStep,
+} from './scenario';
 
 /** Возможности вне боковой панели, которые тоже открываются главой. */
 export type ChapterFeature = 'maps';
@@ -195,6 +203,51 @@ export const FEATURE_CHAPTER: Partial<Record<ChapterFeature, number>> = Object.f
 export function isSectionUnlocked(section: PanelSectionId, prestigeCount: number): boolean {
   const required = SECTION_CHAPTER[section];
   return required === undefined || prestigeCount >= required;
+}
+
+/** Что от сценария нужно замкам первого забега. */
+export type ScenarioGate = Pick<ScenarioState, 'completedIds' | 'unlockedAll'>;
+
+/**
+ * Открыт ли раздел С УЧЁТОМ первого забега (Scens/19, этап 1.1).
+ *
+ * Два замка подряд: глава (isSectionUnlocked) и — только при нуле престижей и без «открыть
+ * всё» — шаг цепочки, который раздел открывает. Глава считается по уликам (chapterPrestigeOf),
+ * поэтому ветеран на нулевом престиже с открытыми галактиками замка первого забега не увидит.
+ */
+export function isSectionOpen(section: PanelSectionId, prestigeCount: number, scenario: ScenarioGate): boolean {
+  if (!isSectionUnlocked(section, prestigeCount)) return false;
+  if (prestigeCount > 0 || scenario.unlockedAll) return true;
+  return isSectionOpenInFirstRun(section, scenario.completedIds);
+}
+
+/** Открыта ли вкладка каталога с учётом первого забега. Замок главы у вкладок — «Культура» (buildCategories.ts). */
+export function isBuildCategoryOpen(
+  category: BuildPanelCategory,
+  prestigeCount: number,
+  scenario: ScenarioGate,
+): boolean {
+  if (prestigeCount > 0 || scenario.unlockedAll) return true;
+  return isBuildCategoryOpenInFirstRun(category, scenario.completedIds);
+}
+
+/**
+ * Невыполненные шаги ТЕКУЩЕЙ главы — ворота престижа (Scens/19, этап 0.3).
+ *
+ * Престиж — финал главы, а не порог по числу: пока её шаги не пройдены, перезапуск не
+ * предлагается. Только шаги своей главы, а не всё доступное: игрок, дошедший до третьей главы
+ * до появления ворот, не обязан возвращаться к шагам второй. Финал «дальше — через перезапуск»
+ * закрывается самим престижем и воротами не считается.
+ */
+export function chapterStepsRemaining(prestigeCount: number, completedIds: readonly string[]): ScenarioStep[] {
+  const chapter = currentChapter(prestigeCount);
+  const done = new Set(completedIds);
+  return SCENARIO.filter(
+    (step) =>
+      (step.prestigeRequired ?? 0) === chapter.prestigeRequired &&
+      step.id !== CHAPTER_FINAL_STEP_ID &&
+      !done.has(step.id),
+  );
 }
 
 /** Доступна ли возможность шапки (например, выбор карты) при таком числе престижей. */

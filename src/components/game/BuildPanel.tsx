@@ -15,7 +15,7 @@ import type {
 import type { CultureBuilding, CultureBuildingType } from '../../core/gameTypes.culture';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isBuildingUnlocked, getTechnologyForBuilding } from '../../core/constants/technologies';
-import { selectChapterPrestige } from '../../core/constants/chapters';
+import { isBuildCategoryOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import {
   BLUEPRINT_BY_BUILDING,
   blueprintForBuilding,
@@ -277,9 +277,18 @@ export function BuildPanel() {
    * вела бы к технологии, которой в дереве игрока нет, а культурное здание до раздела
    * «Культура» — к системе, которой нет на экране.
    */
+  // Замок первого забега (Scens/19, этап 1.1): вкладка каталога появляется своим шагом цепочки
+  // (переработка — после исследований, оборона — с волной). Вкладки считаются по каталогу,
+  // поэтому закрытая категория исчезает вместе со своими зданиями, а не серым ярлыком.
+  const scenario = useGameStore((s) => s.scenario);
   const panelCatalog = useMemo(
-    () => buildings.filter((b) => isBuildingPanelVisible(b, prestigeCount)),
-    [buildings, prestigeCount],
+    () =>
+      buildings.filter(
+        (b) =>
+          isBuildingPanelVisible(b, prestigeCount) &&
+          isBuildCategoryOpen(buildingCategory(b), prestigeCount, scenario),
+      ),
+    [buildings, prestigeCount, scenario],
   );
 
   const categoryOf = useMemo(() => {

@@ -1830,6 +1830,11 @@ export interface PrestigeState {
   upgrades: Partial<Record<PrestigeUpgradeId, number>>;
   /** Купленные квантовые чертежи (constants/blueprints.ts). Переживают престиж, как и улучшения. */
   blueprints?: string[];
+  /**
+   * Пик стоимости производства (₡/с) за ТЕКУЩИЙ забег — см. core/systems/runPeak.ts.
+   * Обнуляется престижем; это и есть «прогресс забега», за который платит формула QP.
+   */
+  runPeakValuePerSec: Decimal;
   // Statistics from previous runs
   stats: {
     totalPlaytime: number; // seconds

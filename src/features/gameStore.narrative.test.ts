@@ -12,6 +12,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useGameStore } from './gameStore';
+import { SCENARIO } from '../core/constants/scenario';
 import { PROLOGUE_LINES, prologueAnswer } from '../core/icarus/lines';
 import { FIRST_DEAL_AMOUNT, TRADER_WANTS } from '../core/constants/npcTrader';
 import { D } from '../core/math/format';
@@ -80,6 +81,8 @@ describe('реприза при престиже', () => {
     // Престижу нужен прогресс: без него performPrestige ничего не делает.
     useGameStore.setState((s) => ({
       currency: { ...s.currency, credits: D(1e9) },
+      // Ворота главы (Scens/19, этап 0.3): без пройденных шагов престижа нет.
+      scenario: { ...s.scenario, completedIds: SCENARIO.map((step) => step.id) },
     }));
     useGameStore.getState().performPrestige();
     expect(useGameStore.getState().prestige.prestigeCount).toBe(1);
@@ -97,6 +100,8 @@ describe('реприза при престиже', () => {
     useGameStore.setState((s) => ({
       icarus: { ...s.icarus, archive: ['archive_manifest'], verbosity: 'critical' },
       currency: { ...s.currency, credits: D(1e9) },
+      // Ворота главы (Scens/19, этап 0.3): без пройденных шагов престижа нет.
+      scenario: { ...s.scenario, completedIds: SCENARIO.map((step) => step.id) },
     }));
 
     useGameStore.getState().performPrestige();

@@ -1,0 +1,120 @@
+/**
+ * ЭКРАН ПЕРЕЗАПУСКА: «останется / уйдёт / получишь» (Scens/19, этап 4.2).
+ *
+ * Сброс отталкивает не сам по себе, а когда о потере узнают после нажатия. Три колонки
+ * говорят заранее, что переживёт перезапуск, что уйдёт и за что платят QP — теми же
+ * функциями, что и кнопка (quantumPointsInputOf, quantumPointBreakdown, prestigeGainMultiplier),
+ * поэтому разойтись с ней они не могут.
+ *
+ * Прогноз «через 30 мин / 2 ч» — расчёт для гика: пик производства сам не растёт, растут
+ * только валюты со ставкой, и в первой главе прогноз честно плоский. Тогда единственный
+ * способ поднять QP — поднять пик, и это сказано словами.
+ */
+import { useMemo } from 'react';
+import { prestigeGainMultiplier, quantumPointsInputOf, useGameStore } from '../../features/gameStore';
+import { D, formatNumber } from '../../core/math/format';
+import {
+  forecastQuantumPointsInput,
+  getTotalPrestigeBonuses,
+  quantumPointBreakdown,
+} from '../../core/constants/prestige';
+import {
+  baseCreditsPerSecond,
+  baseInfluencePerSecond,
+  baseResearchPointsPerSecond,
+  currencyProximityMultipliers,
+} from '../../core/production/currencyRates';
+
+const HALF_HOUR = 1800;
+const HOUR = 3600;
+const TWO_HOURS = 7200;
+
+function Column({ title, tone, items }: { title: string; tone: string; items: string[] }) {
+  return (
+    <div className="min-w-0">
+      <div className={`text-[10px] font-bold uppercase tracking-wide mb-1 ${tone}`}>{title}</div>
+      <ul className="space-y-0.5 text-[10px] text-gray-300">
+        {items.map((item) => (
+          <li key={item} className="leading-snug">
+            {item}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+export function PrestigeRunSummary() {
+  const state = useGameStore();
+
+  const summary = useMemo(() => {
+    const input = quantumPointsInputOf(state);
+    const breakdown = quantumPointBreakdown(input);
+    const mult = prestigeGainMultiplier(state);
+    const gainNow = Math.floor(breakdown.total * mult);
+
+    // Ставки валют — как их считает тик и показывает шапка: клетки × соседство × энергия.
+    const proximity = currencyProximityMultipliers(state.buildings);
+    const eff = state.energyEfficiency;
+    const rates = {
+      credits: baseCreditsPerSecond(state.grid.tiles, proximity).mul(eff),
+      researchPoints: baseResearchPointsPerSecond(state.grid.tiles, proximity).mul(eff),
+      influence: baseInfluencePerSecond(state.grid.tiles, proximity).mul(eff),
+    };
+    const at = (seconds: number) =>
+      Math.floor(quantumPointBreakdown(forecastQuantumPointsInput(input, rates, seconds)).total * mult);
+    const perHour = at(HOUR) - gainNow;
+
+    const bonuses = getTotalPrestigeBonuses(state.prestige);
+    const buildingsPlaced = Object.keys(state.grid.tiles).length;
+    const upgradesBought = Object.values(state.prestige.upgrades).filter((lvl) => (lvl ?? 0) > 0).length;
+    const blueprints = state.prestige.blueprints?.length ?? 0;
+    const achievements = Object.keys(state.achievements.unlocked ?? {}).length;
+    const archive = state.icarus.archive.length;
+
+    const keep = [
+      `${formatNumber(D(state.prestige.availableQuantumPoints + gainNow))} QP и ${upgradesBought} купленных улучшений`,
+      blueprints > 0 ? `квантовые чертежи: ${blueprints}` : 'квантовые чертежи',
+      achievements > 0 ? `достижения: ${achievements}` : 'достижения',
+      archive > 0 ? `архив ИКАРа: ${archive} фрагм.` : 'память ИКАРа и торговец',
+      'вознесение и его множители',
+    ];
+    const lose = [
+      `станция: ${buildingsPlaced} зданий и всё поле`,
+      `технологии: ${input.technologiesResearched ?? 0} исследованных`,
+      bonuses.resourceRetention > 0
+        ? `склад: останется ${bonuses.resourceRetention.toFixed(0)} % («Квантовая память»)`
+        : 'склад: весь запас ресурсов',
+      'кредиты и очки исследований сверх стартового бонуса',
+    ];
+    const gain = [
+      ...breakdown.terms.map((t) => `${t.label}: +${t.qp}`),
+      ...(state.prestige.prestigeCount > 0 ? [`штраф за повторы: ×${breakdown.penalty.toFixed(2)}`] : []),
+      ...(breakdown.chapterBonus > 0 ? [`глава пройдена: +${breakdown.chapterBonus}`] : []),
+      ...(mult !== 1 ? [`множители артефактов и вознесения: ×${mult.toFixed(2)}`] : []),
+      `итого: ${gainNow} QP`,
+    ];
+
+    return { gainNow, perHour, at30: at(HALF_HOUR), at120: at(TWO_HOURS), keep, lose, gain, flat: perHour === 0 };
+  }, [state]);
+
+  return (
+    <div className="mt-2 p-2 rounded-lg border border-gray-700 bg-black/20">
+      <div className="grid grid-cols-3 gap-2">
+        <Column title="Останется" tone="text-green-400" items={summary.keep} />
+        <Column title="Уйдёт" tone="text-red-400" items={summary.lose} />
+        <Column title="Получишь" tone="text-cyan-400" items={summary.gain} />
+      </div>
+      {/* Прогноз: когда сбрасывать выгоднее. Плоский прогноз — тоже ответ: растите пик. */}
+      <div className="mt-2 pt-2 border-t border-gray-700 text-[10px] text-gray-300">
+        Сейчас <span className="font-bold text-cyan-400">{summary.gainNow}</span> · через 30 мин{' '}
+        <span className="font-bold">{summary.at30}</span> · через 2 ч <span className="font-bold">{summary.at120}</span>
+        {summary.flat ? (
+          <span className="text-gray-400"> — при этих ставках больше не станет: QP растут только с пиком производства.</span>
+        ) : (
+          <span className="text-gray-400"> — примерно {summary.perHour} QP в час при нынешних ставках валют.</span>
+        )}
+      </div>
+    </div>
+  );
+}
