@@ -157,7 +157,14 @@ function layoutIcon(visual: TileVisual, aspect: number | null) {
   };
 }
 
-export function AdminTiles({ viewerRole }: { viewerRole: AdminRole }) {
+export function AdminTiles({
+  viewerRole,
+  onPreviewOnMap,
+}: {
+  viewerRole: AdminRole;
+  /** Открыть витрину карты (bigplan 47): все здания и жилы во всех состояниях. */
+  onPreviewOnMap?: () => void;
+}) {
   const entries = useTileVisualStore((s) => s.entries);
   const status = useTileVisualStore((s) => s.status);
   const version = useTileVisualStore((s) => s.version);
@@ -465,6 +472,17 @@ export function AdminTiles({ viewerRole }: { viewerRole: AdminRole }) {
         Сохранение становится значением по умолчанию для всей игры: у открытых вкладок карта
         перерисуется без перезагрузки. До сохранения изменения видит только этот браузер —
         закройте панель, чтобы посмотреть их на настоящей карте.
+        {/*
+          На своей базе редко стоит всё, что правишь: витрина показывает каждое здание и жилу,
+          причём во всех состояниях (пауза, стройка, руина), — черновик виден и там.
+        */}
+        {isAdmin && onPreviewOnMap && (
+          <div className="mt-2">
+            <button type="button" className="btn btn-xs" onClick={onPreviewOnMap}>
+              Показать на витрине карты
+            </button>
+          </div>
+        )}
       </Alert>
 
       {error && (

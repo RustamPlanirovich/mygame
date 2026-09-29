@@ -14,6 +14,9 @@ import { getMapDefinition } from '../../core/constants/maps';
 import type { GridType } from '../../core/gameTypes.maps';
 import { ProximityWarningModal } from './ProximityWarningModal';
 import { PlatformBanner } from './PlatformBanner';
+import { ShowcaseBanner } from './ShowcaseBanner';
+import { useShowcaseStore } from '../../features/showcaseStore';
+import { showcaseCombatInput } from '../../core/showcase/showcaseGrid';
 import { checkBuildingPlacement } from '../../hooks/useProximityWarnings';
 // Радиусы разворачиваются в poweredTiles/activeLogisticsHubs один раз в useMemo ниже,
 // поэтому пер-тайловые isInRadius / isBuildingPowered / isInLogisticsZone здесь не нужны.
@@ -80,6 +83,9 @@ const ZOOM_MAX = 4.0;
 
 const DRAG_THRESHOLD_PX = 4;
 
+// Отступ витрины от верха экрана: над ней висит её плашка (ShowcaseBanner).
+const SHOWCASE_TOP_OFFSET_PX = 200;
+
 /*
  * Трещины на здании, под которым выработалась жила (bigplan 38). Имя Material-иконки, а не
  * эмодзи: в наборе игры нет эмодзи с трещинами, зато `broken_image` — это ровно расколотая
@@ -143,6 +149,15 @@ const TEXT_STYLES = {
     fontWeight: '600',
     fontFamily: 'Arial, sans-serif',
   }),
+  // Заголовки секций витрины администратора (bigplan 47): стоят на пустых строках поля.
+  // Тёмная обводка обязательна: жёлтое на песке грунта без неё не читается.
+  showcaseTitle: new PIXI.TextStyle({
+    fill: THEME_COLORS.cyberYellow,
+    fontSize: 15,
+    fontWeight: '700',
+    fontFamily: 'Arial, sans-serif',
+    stroke: { color: THEME_COLORS.cyberBlack, width: 4 },
+  }),
   /*
    * Уровень здания в правом нижнем углу клетки. Два стиля вместо перекраски одного:
    * `style.fill = …` мутирует ОБЩИЙ объект стиля и дёргает 'update' у всех текстов на нём
@@ -176,11 +191,25 @@ function clamp(n: number, min: number, max: number) {
 export function FactoryGrid() {
   // Получаем тип сетки из текущей карты
   const currentMapId = useGameStore((s) => s.maps.currentMapId);
-  const currentGridMode: GridMode = useMemo(() => {
+  const mapGridMode: GridMode = useMemo(() => {
     if (!currentMapId) return 'square';
     const mapDef = getMapDefinition(currentMapId);
     return mapDef?.gridType ?? 'square';
   }, [currentMapId]);
+  /*
+   * ВИТРИНА АДМИНИСТРАТОРА (bigplan 47): вместо сетки базы рисуется сетка витрины из своего
+   * стора. Она вне GameState — тик её не трогает, автосейв не видит.
+   *
+   * Геометрия витрины своя (арт тайла проверяют и на квадратах, и на гексах), поэтому режимов
+   * два: `currentGridMode` — как РИСУЕМ, `mapGridMode` — какая геометрия у карты. Логике игры
+   * (setActiveGridGeometry ниже) отдаётся только второй: иначе переключатель витрины сменил бы
+   * правила соседства в идущем под ней тике.
+   */
+  const showcase = useShowcaseStore((s) => (s.active ? s.grid : null));
+  const showcaseGeometry = useShowcaseStore((s) => s.geometry);
+  const showcaseDefense = useShowcaseStore((s) => s.defense);
+  const showcaseSelected = useShowcaseStore((s) => s.selected);
+  const currentGridMode: GridMode = showcase ? (showcaseGeometry ?? mapGridMode) : mapGridMode;
   // На мирных картах волн не бывает — боевую индикацию там рисовать не по чему (bigplan 39).
   const isPeacefulMap = useMemo(() => {
     if (!currentMapId) return false;
@@ -196,7 +225,7 @@ export function FactoryGrid() {
   
   // КРИТИЧНО: Подписываемся только на нужные части стейта, чтобы избежать лишних ререндеров
   // Если активна платформа - используем её сетку, иначе главную базу
-  const grid = useGameStore((s) => {
+  const gameGrid = useGameStore((s) => {
     const activePlatform = s.galaxies.activePlatformId 
       ? s.galaxies.platforms.find(p => p.id === s.galaxies.activePlatformId) 
       : null;
@@ -224,6 +253,12 @@ export function FactoryGrid() {
       tileLevels: (activeGrid as any).tileLevels || EMPTY_TILE_LEVELS,
       width: activeGrid.width,
       height: activeGrid.height,
+      /*
+       * Закреплённая клетка базы (см. getBasePos). Без неё getBasePos(grid) в отрисовке
+       * всегда давал центр: после «Сектор: Расширение» домик и маркер базы уезжали в новый
+       * центр, а штраф логистики на карте считался от чужой клетки.
+       */
+      basePos: activeGrid.basePos ?? null,
     };
   }, (a, b) => {
     // Shallow compare для оптимизации
@@ -239,8 +274,30 @@ export function FactoryGrid() {
            a.tileJobs === b.tileJobs &&
            a.tileLevels === b.tileLevels &&
            a.width === b.width &&
-           a.height === b.height;
+           a.height === b.height &&
+           a.basePos?.x === b.basePos?.x &&
+           a.basePos?.y === b.basePos?.y;
   });
+  const grid: typeof gameGrid = useMemo(() => {
+    if (!showcase) return gameGrid;
+    return {
+      tiles: showcase.tiles,
+      deposits: showcase.deposits,
+      depositReserves: showcase.depositReserves,
+      selected: showcaseSelected,
+      selectedBuildId: null,
+      // Подсветку витрина задаёт по клеткам (showcase.highlighted), а не по id здания.
+      highlightedBuildingId: null,
+      buffers: showcase.buffers as typeof gameGrid.buffers,
+      tileEvolutionLevels: showcase.tileEvolutionLevels,
+      tileDisabled: showcase.tileDisabled,
+      tileJobs: showcase.tileJobs,
+      tileLevels: showcase.tileLevels,
+      width: showcase.width,
+      height: showcase.height,
+      basePos: showcase.basePos,
+    };
+  }, [showcase, showcaseSelected, gameGrid]);
   const combat = useGameStore((s) => s.combat);
   const buildings = useGameStore((s) => s.buildings);
   /*
@@ -253,9 +310,14 @@ export function FactoryGrid() {
   const baseTileDisabled = useGameStore((s) => s.grid.tileDisabled);
   const baseTileJobs = useGameStore((s) => s.grid.tileJobs);
   const baseDefenseCounts = useMemo(
-    () => countBaseDefense(baseTiles, baseTileDisabled, baseTileJobs),
-    [baseTiles, baseTileDisabled, baseTileJobs],
+    () =>
+      showcase
+        ? countBaseDefense(showcase.tiles, showcase.tileDisabled, showcase.tileJobs)
+        : countBaseDefense(baseTiles, baseTileDisabled, baseTileJobs),
+    [showcase, baseTiles, baseTileDisabled, baseTileJobs],
   );
+  // Бой витрины выдуманный, но считается той же computeBaseDefenseStatus, что и настоящий.
+  const showcaseCombat = useMemo(() => showcaseCombatInput(showcaseDefense), [showcaseDefense]);
   /*
    * Боевая индикация (bigplan 39) относится к ГЛАВНОЙ базе: state.combat описывает только её,
    * у платформ бой считается отдельно (galaxies.platforms[].combat). Когда открыта платформа,
@@ -286,6 +348,8 @@ export function FactoryGrid() {
   // Throttle для обновления камеры в БД - не сохраняем каждый кадр
   const lastCameraSaveRef = useRef<number>(0);
   const saveCameraThrottled = (x: number, y: number, zoom: number) => {
+    // Камера витрины — не камера базы: в сейв слота её класть нельзя.
+    if (useShowcaseStore.getState().active) return;
     const now = Date.now();
     if (now - lastCameraSaveRef.current > 500) { // Сохраняем максимум раз в 500ms
       lastCameraSaveRef.current = now;
@@ -417,10 +481,13 @@ export function FactoryGrid() {
    * игрок видит гексы, а бонусы соседства считаются по квадратам. Здесь мы синхронизируем её
    * с тем же значением, по которому реально рисуется сетка, — рассогласование становится
    * невозможным.
+   *
+   * Исключение — витрина администратора: она рисуется в своей геометрии, а игра под ней идёт
+   * в геометрии карты, поэтому сюда идёт mapGridMode.
    */
   useEffect(() => {
-    setActiveGridGeometry(currentGridMode === 'hex' ? 'hex' : 'square');
-  }, [currentGridMode]);
+    setActiveGridGeometry(mapGridMode === 'hex' ? 'hex' : 'square');
+  }, [mapGridMode]);
 
   // ЦЕНТР клетки в мировых пикселях — в обеих геометриях. Всё, что рисуется на клетке
   // (иконка, дуга, рамка), позиционируется от центра; прямоугольник квадратной клетки
@@ -434,6 +501,43 @@ export function FactoryGrid() {
     () => worldSizeIn(currentGridMode, grid.width, grid.height),
     [grid.width, grid.height, currentGridMode],
   );
+
+  /*
+   * Вход в витрину и выход из неё. Камеру базы запоминаем и возвращаем как была: иначе после
+   * витрины игрок оказался бы в чужом месте своей карты, с чужим зумом.
+   *
+   * Эффект объявлен ДО эффекта по worldSize и сам обновляет worldSizeRef: тот прижал бы камеру
+   * базы к размерам витрины раньше, чем мы её запомним.
+   */
+  const showcaseActive = showcase !== null;
+  const savedGameCamRef = useRef<{ zoom: number; x: number; y: number; interacted: boolean } | null>(null);
+  useEffect(() => {
+    const cam = camRef.current;
+    worldSizeRef.current = worldSize;
+    if (showcaseActive) {
+      savedGameCamRef.current = { ...cam };
+      cam.interacted = false;
+      fitCameraRef.current?.();
+    } else if (savedGameCamRef.current) {
+      Object.assign(cam, savedGameCamRef.current);
+      savedGameCamRef.current = null;
+      updateCameraClampRef.current?.();
+    }
+    // worldSize читается в момент переключения, подписка на него — у эффекта ниже.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showcaseActive]);
+
+  /*
+   * Анимации витрины. В игре сцена перерисовывается каждым тиком (меняются буферы), и на этом
+   * держатся пульс рамки «без питания», тревога и бегущие дуги турели. У витрины буферы
+   * неподвижны — перерисовку даёт этот счётчик, с той же частотой, что тик.
+   */
+  const [showcaseFrame, setShowcaseFrame] = useState(0);
+  useEffect(() => {
+    if (!showcaseActive) return;
+    const id = window.setInterval(() => setShowcaseFrame((f) => f + 1), 50);
+    return () => window.clearInterval(id);
+  }, [showcaseActive]);
 
   useEffect(() => {
     worldSizeRef.current = worldSize;
@@ -516,9 +620,10 @@ export function FactoryGrid() {
         allBuildingsWithCoords: buildingsWithCoords,
         activeLogisticsHubs: logisticsHubs,
         powerSources: sources,
-        poweredTiles: poweredSet
+        // Витрина задаёт питание по клеткам: радиусы её станций накрыли бы клетку «без питания».
+        poweredTiles: showcase ? new Set(Object.keys(showcase.powered)) : poweredSet
     };
-  }, [grid.tiles, buildingsById, currentGridMode]);
+  }, [grid.tiles, buildingsById, currentGridMode, showcase]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -628,7 +733,11 @@ export function FactoryGrid() {
       let flowShown = false;
       const drawFlows = () => {
         const s = useGameStore.getState();
-        const show = useUiStore.getState().showFlows && !s.galaxies.activePlatformId;
+        // Потоки — перевозки тика базы: на витрине они легли бы стрелками на чужие клетки.
+        const show =
+          useUiStore.getState().showFlows &&
+          !s.galaxies.activePlatformId &&
+          !useShowcaseStore.getState().active;
         if (!show) {
           if (flowShown) {
             flowLayer.clear();
@@ -786,6 +895,21 @@ export function FactoryGrid() {
 
       const handlePrimaryClick = (sx: number, sy: number) => {
         const wp = screenToWorld(sx, sy);
+
+        /*
+         * На витрине клик только показывает, что стоит на клетке (плашка витрины). Ни выбора
+         * клетки базы, ни постройки: координаты витрины к сетке базы отношения не имеют.
+         */
+        const showcaseState = useShowcaseStore.getState();
+        if (showcaseState.active && showcaseState.grid) {
+          const gp = pixelToGrid(wp.x, wp.y);
+          const inside =
+            gp.x >= 0 && gp.y >= 0 && gp.x < showcaseState.grid.width && gp.y < showcaseState.grid.height;
+          playSfx('click');
+          showcaseState.select(inside ? gp : null);
+          return;
+        }
+
         const s = useGameStore.getState();
 
         // Получаем актуальный grid из store (не из замыкания!)
@@ -883,6 +1007,19 @@ export function FactoryGrid() {
         const ws = worldSizeRef.current;
         if (!(ws.w > 0 && ws.h > 0 && vw > 0 && vh > 0)) return;
 
+        /*
+         * Витрина читается сверху вниз: жилы, состояния, весь каталог. Вписываем её по ширине и
+         * прижимаем к верху под плашку. Зум не ниже 0.8: при меньшем карта прячет значки
+         * паузы, звёзды и бейджи уровня (showDetailedText), а ради них витрина и открыта.
+         */
+        if (useShowcaseStore.getState().active) {
+          cam.zoom = clamp(Math.min((vw * 0.94) / ws.w, 1.6), 0.8, ZOOM_MAX);
+          cam.x = (vw - ws.w * cam.zoom) / 2;
+          cam.y = SHOWCASE_TOP_OFFSET_PX;
+          updateCameraClamp();
+          return;
+        }
+
         // Получаем текущий grid из store
         const currentGrid = useGameStore.getState().grid;
         
@@ -936,7 +1073,8 @@ export function FactoryGrid() {
          * Alt+drag — рамка выделения. Alt, а не просто drag: левое перетаскивание уже занято
          * панорамированием (viewport.md), и отбирать его нельзя. Shift дополняет выделение.
          */
-        if ((e as any).button === 0 && e.altKey) {
+        // На витрине массового выделения нет: действовать по её клеткам нечем.
+        if ((e as any).button === 0 && e.altKey && !useShowcaseStore.getState().active) {
           const wp = screenToWorld(sx, sy);
           boxRef.current.active = true;
           boxRef.current.additive = e.shiftKey;
@@ -998,7 +1136,7 @@ export function FactoryGrid() {
            * Обычный клик по карте при непустом выделении его сбрасывает: иначе выделение
            * «залипает» и следующее массовое действие сработает не по тем клеткам.
            */
-          if (e.shiftKey) {
+          if (e.shiftKey && !useShowcaseStore.getState().active) {
             const wp = screenToWorld(sx, sy);
             const gp = pixelToGrid(wp.x, wp.y);
             const s = useGameStore.getState();
@@ -1148,6 +1286,12 @@ export function FactoryGrid() {
       // Подписка на событие перехода к базе
       const unsubscribeGoToBase = gameEvents.on(GAME_EVENTS.GO_TO_BASE, () => {
         const cam = camRef.current;
+        // На витрине «к базе» значит «в начало витрины»; камеру базы не трогаем и не сохраняем.
+        if (useShowcaseStore.getState().active) {
+          cam.interacted = false;
+          fitCameraRef.current?.();
+          return;
+        }
         const r = app.renderer;
         const vw = r.width;
         const vh = r.height;
@@ -1533,9 +1677,26 @@ export function FactoryGrid() {
     // Глобальные множители для полосы эффективности: эффект перерисовывается каждым тиком
     // (зависит от буферов), так что снимок стора здесь всегда свежий.
     const storeNow = useGameStore.getState();
-    const defense = computeBaseDefenseStatus(combat, baseDefenseCounts, nowMs, isPeacefulMap);
+    /*
+     * Витрина показывает иконки, а не состояние базы админа: общие множители ей не нужны —
+     * иначе при просевшей энергосети базы весь каталог на витрине пожелтел бы. Жёлтую и
+     * красную полосу витрина задаёт своими клетками (штраф логистики, пустой вход).
+     */
+    const energyEfficiencyNow = showcase ? 1 : storeNow.energyEfficiency;
+    const pollutionEfficiencyNow = showcase ? 1 : storeNow.pollution.efficiencyMultiplier;
+    const defense = showcase
+      ? computeBaseDefenseStatus(showcaseCombat, baseDefenseCounts, nowMs, false)
+      : computeBaseDefenseStatus(combat, baseDefenseCounts, nowMs, isPeacefulMap);
     // На платформе рисуется чужая сетка, а combat описывает только главную базу.
-    const defenseAlarm = defense.alarm && !activePlatformId;
+    const defenseAlarm = defense.alarm && (showcase !== null || !activePlatformId);
+    /*
+     * Логистическая эффективность клетки. В игре — расстояние до базы и зон складов; на витрине
+     * штраф стоит только там, где его показывают, иначе рамки «-N%» легли бы на весь каталог.
+     */
+    const logisticsAt = (x: number, y: number, buildingId: string) =>
+      showcase
+        ? showcase.logistics[`${x},${y}`] ?? 1
+        : calculateLogisticsEfficiency({ x, y }, basePos, activeLogisticsHubs, buildingId);
     const shieldRatio = defense.shieldRatio;
     const baseTakingDamage = defense.takingDamage;
     // Общий пульс тревоги: одна фаза на все индикаторы, иначе рамки мигают вразнобой и рябят.
@@ -1564,7 +1725,9 @@ export function FactoryGrid() {
              fill = COLOR_BASE_FILL;
              alpha = 0.3;
         } else if (hasBuilding) {
-             const isHighlighted = grid.highlightedBuildingId && buildingId === grid.highlightedBuildingId;
+             const isHighlighted = showcase
+               ? Boolean(showcase.highlighted[k])
+               : grid.highlightedBuildingId && buildingId === grid.highlightedBuildingId;
              if (isHighlighted) {
                  /*
                   * Подсветка — гранью, а не заливкой (Scens/17, §5.3): заливка 60 % закрывала
@@ -1865,9 +2028,9 @@ export function FactoryGrid() {
                 const eff = tileEfficiency({
                   powered: poweredTiles.has(k) || Boolean(bRef.powerGridRadius && bRef.powerGridRadius > 0),
                   energyOnly: produced.length > 0 && produced.every((r) => r === 'energy'),
-                  energyEfficiency: storeNow.energyEfficiency,
-                  pollutionEfficiency: storeNow.pollution.efficiencyMultiplier,
-                  logisticsEfficiency: calculateLogisticsEfficiency({ x, y }, basePos, activeLogisticsHubs, buildingId),
+                  energyEfficiency: energyEfficiencyNow,
+                  pollutionEfficiency: pollutionEfficiencyNow,
+                  logisticsEfficiency: logisticsAt(x, y, buildingId),
                   starved,
                 });
                 const color =
@@ -1978,6 +2141,23 @@ export function FactoryGrid() {
       }
     }
     
+    /*
+     * Заголовки секций витрины. Стоят на пустых строках (их обеспечивает showcaseGrid), по
+     * высоте — посередине между чётной и нечётной клеткой строки: на гексах нечётные столбцы
+     * сдвинуты на полклетки вниз, и по центру чётной клетки текст задевал бы ряд выше.
+     */
+    if (showcase && textLayer && showText) {
+      for (const { y, text } of showcase.titles) {
+        const a = cellCenter(0, y);
+        const b = cellCenter(1, y);
+        const t = getTextFromPool(text, TEXT_STYLES.showcaseTitle);
+        // Якорь задаём всегда: слот пула мог достаться от штрафа логистики с якорем (1, 0).
+        t.anchor.set(0, 0.5);
+        t.x = a.px - iconSpan / 2 + 4;
+        t.y = (a.py + b.py) / 2;
+      }
+    }
+
     // Скрываем неиспользуемые текстовые объекты из пула
     // Скрываем неиспользованные тексты из пула
     for (let i = textPoolIndex; i < textPool.length; i++) {
@@ -2064,12 +2244,7 @@ export function FactoryGrid() {
           if (building.logisticsRadius && building.logisticsRadius > 0) continue;
 
           // Проверяем логистическую эффективность (передаём buildingId для добывающих зданий)
-          const logisticsEfficiency = calculateLogisticsEfficiency(
-            { x, y },
-            basePos,
-            activeLogisticsHubs,
-            buildingId // ID здания для проверки добывающих
-          );
+          const logisticsEfficiency = logisticsAt(x, y, buildingId);
           
           if (logisticsEfficiency < 1.0 && showDetailedText) {
             const { px, py } = cellCenter(x, y);
@@ -2100,7 +2275,8 @@ export function FactoryGrid() {
     g.circle(baseMarkerCenter.px, baseMarkerCenter.py, 8).fill({ color: THEME_COLORS.cyberGreen, alpha: 0.8 });
 
     // Enemies (visual only) - показываем только при достаточном зуме и ограничиваем количество
-    if (combat.enemies.length > 0 && showText) {
+    // Враги — бой базы: на витрине они ползли бы по чужому полю.
+    if (!showcase && combat.enemies.length > 0 && showText) {
       const laneCount = Math.min(8, combat.enemies.length);
       // Сильно ограничиваем количество врагов при слабом зуме
       const maxEnemies = cam.zoom > 0.8 ? 16 : cam.zoom > 0.5 ? 8 : 4;
@@ -2142,8 +2318,9 @@ export function FactoryGrid() {
      * Массовое выделение (bigplan.md, пункты 10 и 28). Рисуем ПОСЛЕ одиночного выделения,
      * чтобы жёлтая рамка выделенных клеток была видна поверх зелёной рамки активной клетки.
      */
-    if (selectedTiles.length > 0) {
-      for (const key of selectedTiles) {
+    const shownSelectedTiles = showcase ? showcase.massSelected : selectedTiles;
+    if (shownSelectedTiles.length > 0) {
+      for (const key of shownSelectedTiles) {
         const comma = key.indexOf(',');
         const gx = Number(key.slice(0, comma));
         const gy = Number(key.slice(comma + 1));
@@ -2169,6 +2346,10 @@ export function FactoryGrid() {
       grid.tileLevels,
       // Подсветка выделенных клеток должна появляться сразу после протяжки рамки.
       selectedTiles,
+      // Витрина: своя сетка и подмены, свой бой и покадровая перерисовка ради анимаций.
+      showcase,
+      showcaseCombat,
+      showcaseFrame,
       /*
        * Не сам combat, а ключ тревоги (bigplan 39): он меняется каждым тиком, пока идёт бой,
        * и замирает в тишине. Так пульсация обороны, заряд щита и краснота базы обновляются
@@ -2244,8 +2425,9 @@ export function FactoryGrid() {
         Плашка платформы (имя, кнопка «На базу» и срок до разрушения) живёт отдельным
         компонентом: платформа пересобирается каждым тиком, и подписка на неё здесь
         перерисовывала бы всю сцену 20 раз в секунду.
+        На витрине администратора плашку платформы заменяет плашка витрины: под ней не платформа.
       */}
-      <PlatformBanner />
+      {showcase ? <ShowcaseBanner /> : <PlatformBanner />}
 
       {/* Модальное окно предупреждений */}
       {pendingPlacement && modalData && (

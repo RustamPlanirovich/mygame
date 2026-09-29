@@ -1,6 +1,7 @@
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { useGameStore } from '../../features/gameStore';
 import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
+import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
 import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 
@@ -27,8 +28,16 @@ const RAIL: Array<{ id: PanelSectionId; icon: string; label: string }> = [
 const COMBAT = { id: 'combat' as const, icon: 'swords', label: 'Бой' };
 const MARKET = { id: 'market' as const, icon: 'market', label: 'Рынок' };
 
-export function QuickRail({ variant = 'rail' }: { variant?: 'rail' | 'bottom' }) {
+export function QuickRail({
+  variant = 'rail',
+  showcaseAllowed = false,
+}: {
+  variant?: 'rail' | 'bottom';
+  /** Кнопка витрины карты (bigplan 47) — только для роли admin, решает App по сессии. */
+  showcaseAllowed?: boolean;
+}) {
   const section = useUiStore((s) => s.section);
+  const showcaseActive = useShowcaseStore((s) => s.active);
   const toggle = useUiStore((s) => s.toggle);
   const showFlows = useUiStore((s) => s.showFlows);
   const toggleFlows = useUiStore((s) => s.toggleFlows);
@@ -115,6 +124,33 @@ export function QuickRail({ variant = 'rail' }: { variant?: 'rail' | 'bottom' })
           }}
         >
           <GameIcon icon="truck" size={17} mono />
+        </button>
+      )}
+
+      {/*
+        Витрина карты (bigplan 47): все здания и жилы во всех состояниях — для работы над
+        иконками. Переключатель, а не раздел: витрина подменяет само поле. На телефоне её нет —
+        иконки рисуют и проверяют за большим экраном.
+      */}
+      {!bottom && showcaseAllowed && (
+        <button
+          type="button"
+          onClick={() => {
+            const sc = useShowcaseStore.getState();
+            if (sc.active) sc.close();
+            else sc.open();
+          }}
+          title={showcaseActive ? 'Закрыть витрину и вернуться к базе' : 'Витрина карты: все здания и жилы во всех состояниях'}
+          aria-label="Витрина карты"
+          aria-pressed={showcaseActive}
+          className="relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
+          style={{
+            borderColor: 'var(--edge)',
+            background: showcaseActive ? 'rgb(255 184 108 / 0.16)' : 'transparent',
+            color: showcaseActive ? 'var(--warning)' : 'var(--text-muted)',
+          }}
+        >
+          <GameIcon icon="palette" size={17} mono />
         </button>
       )}
     </div>

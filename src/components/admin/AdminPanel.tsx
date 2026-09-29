@@ -38,6 +38,7 @@ import { AdminAudit } from './AdminAudit';
 import { AdminAnnouncements } from './AdminAnnouncements';
 import { AdminMaintenance } from './AdminMaintenance';
 import { AdminTiles } from './AdminTiles';
+import { useShowcaseStore } from '../../features/showcaseStore';
 import { RoleBadge } from './parts';
 
 type TabId = 'overview' | 'players' | 'audit' | 'announcements' | 'tiles' | 'maintenance';
@@ -208,7 +209,16 @@ export function AdminPanel({
               {tab === 'players' && <AdminPlayers viewerId={currentUserId} />}
               {tab === 'audit' && <AdminAudit />}
               {tab === 'announcements' && <AdminAnnouncements viewerRole={role} />}
-              {tab === 'tiles' && <AdminTiles viewerRole={role} />}
+              {tab === 'tiles' && (
+                <AdminTiles
+                  viewerRole={role}
+                  // Витрина — поле под панелью: чтобы её увидеть, панель закрываем.
+                  onPreviewOnMap={() => {
+                    useShowcaseStore.getState().open();
+                    onClose();
+                  }}
+                />
+              )}
               {tab === 'maintenance' && <AdminMaintenance viewerRole={role} />}
             </ErrorBoundary>
           </div>

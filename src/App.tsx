@@ -23,6 +23,7 @@ import { AuthForm } from './components/auth/AuthForm';
 import { useOfflineTrading } from './components/game/finance/OfflineProfitModal';
 import { useAdvisorStore } from './features/advisorStore';
 import { usePlansStore } from './features/plansStore';
+import { useShowcaseStore } from './features/showcaseStore';
 import { useAutosave } from './hooks/useAutosave';
 import { useGameHotkeys } from './hooks/useHotkeys';
 import { useMarketTransactions } from './hooks/useMarketTransactions';
@@ -326,6 +327,16 @@ function App() {
     }
   }, [device.isMobile, settings, recommendedSettings]);
 
+  /*
+   * Витрина карты (bigplan 47) — инструмент администратора. Её стор живёт дольше сессии, и без
+   * этого выход из админского аккаунта и вход игроком в той же вкладке оставил бы на экране
+   * витрину вместо базы.
+   */
+  const isAdmin = user?.role === 'admin';
+  useEffect(() => {
+    if (!isAdmin) useShowcaseStore.getState().close();
+  }, [isAdmin]);
+
   // Показываем форму авторизации, если не проверили авторизацию или пользователь не залогинен
   if (!isAuthChecked) {
     return (
@@ -365,7 +376,7 @@ function App() {
       <main className="relative min-h-0 flex-1 overflow-hidden">
         <FactoryGrid />
         {/* На телефоне быстрой панели слева нет места — там она нижней полосой (Scens/17, §3.10). */}
-        <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} />
+        <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} showcaseAllowed={isAdmin} />
         {/* Ориентир «что делать дальше» (пункты 20, 29): постоянный, а не одноразовое обучение */}
         <ScenarioGuide />
         {/*
