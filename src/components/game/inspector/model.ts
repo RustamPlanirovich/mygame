@@ -19,6 +19,7 @@ import type {
 } from '../../../core/gameTypes';
 import { effectiveDisabledTiles, jobRemainingMs, type TileJob } from '../../../core/systems/construction';
 import { scanGrid } from '../../../core/systems/gridScan';
+import { nearestStorage, type StorageNode, type StorageTarget } from '../../../core/systems/storageNetwork';
 import { activeGridDistance } from '../../../core/math/hexGeometry';
 import {
   calculateDistance,
@@ -96,9 +97,23 @@ export interface LogisticsPlacement {
   efficiency: number;
 }
 
+/**
+ * Склад сети, куда здание сдаёт выпуск и откуда берёт входы (bigplan 48) — тот же выбор, что
+ * у тика, когда он пишет перевозки для слоя «Потоки».
+ */
+export interface StoragePlacement {
+  target: StorageTarget;
+  isBase: boolean;
+  /** «база» или «Складской Модуль (11, 8)» — подпись для вкладок. */
+  label: string;
+  /** Работающие склады поля: инспектор склада считает по ним, кого он обслуживает. */
+  nodes: StorageNode[];
+}
+
 export interface TilePlacement {
   power: PowerPlacement;
   logistics: LogisticsPlacement;
+  storage: StoragePlacement;
 }
 
 /**
@@ -160,7 +175,19 @@ export function useTilePlacement(ctx: BuildingTileContext): TilePlacement | null
       ),
     };
 
-    return { power: { isPowerSource, radius, isPowered, nearest }, logistics };
+    const baseTarget: StorageTarget = { key: `${basePos.x},${basePos.y}`, pos: basePos };
+    const target = nearestStorage(coord, baseTarget, scan.activeStorageNodes);
+    const isBase = target.key === baseTarget.key;
+    const storage: StoragePlacement = {
+      target,
+      isBase,
+      label: isBase
+        ? 'база'
+        : `${buildingsById.get(grid.tiles[target.key])?.name ?? 'Склад'} (${target.pos.x}, ${target.pos.y})`,
+      nodes: scan.activeStorageNodes,
+    };
+
+    return { power: { isPowerSource, radius, isPowered, nearest }, logistics, storage };
   }, [
     platformId,
     buildings,

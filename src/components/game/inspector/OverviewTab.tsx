@@ -7,11 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type Decimal from 'break_eternity.js';
 import { ArrowUp, ArrowDown, Sparkles, Power, PowerOff } from 'lucide-react';
-import {
-  useGameStore,
-  BASE_RESOURCE_MAX,
-  expandWarehouseProductionMultipliers,
-} from '../../../features/gameStore';
+import { useGameStore, BASE_RESOURCE_MAX } from '../../../features/gameStore';
 import { D, formatNumber, formatPercent } from '../../../core/math/format';
 import type { ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
@@ -29,9 +25,11 @@ import { outputMultiplier } from '../../../core/systems/productionOutput';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
+import { expandWarehouseProductionMultipliers, isStorageBuilding } from '../../../core/systems/storageNetwork';
 import { GameIcon, IconText } from '../../ui/icons';
 import { formatJobRemaining, type BuildingTileContext, type TilePlacement } from './model';
 import { PlatformTileNotice } from './shared';
+import { StorageContents } from './StorageContents';
 
 interface OverviewTabProps {
   ctx: BuildingTileContext;
@@ -325,6 +323,9 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           )}
         </div>
       )}
+
+      {/* Что лежит на складе и кто сюда возит (bigplan 48). Только база: у платформы склад свой. */}
+      {placement && isStorageBuilding(building) && <StorageContents ctx={ctx} placement={placement} />}
 
       {/* Остаток жилы под добывающим зданием: по нему видно, когда искать новое место. */}
       {depositInfo && !isRuined ? (

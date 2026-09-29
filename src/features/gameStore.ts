@@ -162,6 +162,7 @@ import {
 } from '../core/systems/construction';
 import { createJob, splitCompleted, type Job } from '../core/systems/jobs';
 import { scanGrid } from '../core/systems/gridScan';
+import { createStorageRouter, expandWarehouseProductionMultipliers } from '../core/systems/storageNetwork';
 import { createBufferAccess } from '../core/systems/tickBuffers';
 import { computeEnergyBalance, withUnpoweredTiles } from '../core/systems/energyBalance';
 import { chapterPrestigeOf, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
@@ -1516,7 +1517,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'warehouse_mk1',
     name: 'Складской Модуль',
-    description: 'Увеличивает вместимость центральной БАЗЫ для всех ресурсов за уровень (сырьё/переработка/космос/спец.). Улучшает логистику в радиусе 2 клеток.',
+    description: 'Часть общего склада базы: добавляет вместимость всем ресурсам за уровень (сырьё/переработка/космос/спец.). Здания в радиусе 2 клеток сдают выпуск сюда и берут входы отсюда, без штрафа дальности.',
     baseCost: { energy: D(250), ore: D(25) },
     creditCost: D(500),
     costFactor: 1.15,
@@ -2108,7 +2109,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'advanced_warehouse_mk1',
     name: 'Продвинутое Хранилище v1',
-    description: 'Значительно увеличивает вместимость центральной БАЗЫ для всех ресурсов за уровень. Улучшает логистику в радиусе 5 клеток.',
+    description: 'Часть общего склада базы: значительно добавляет вместимость всем ресурсам за уровень. Здания в радиусе 5 клеток сдают выпуск сюда и берут входы отсюда, без штрафа дальности.',
     baseCost: { steel: D(400), titanium_alloy: D(100), robot: D(25) },
     creditCost: D(18000),
     costFactor: 1.20,
@@ -2986,31 +2987,6 @@ export const platformStorageCaps = (
       : { amount: D(0), max: cap, production: D(0) };
   }
   return out;
-};
-
-export const expandWarehouseProductionMultipliers = (
-  buildingId: string,
-  productionMultipliers: Partial<Record<ResourceType, Decimal>> | undefined,
-  baseCaps: Record<ResourceType, Decimal>
-): Partial<Record<ResourceType, Decimal>> => {
-  if (!productionMultipliers) return {};
-
-  // Старый склад давал бонус только 4 ресурсам. Для остальных — автозаполнение,
-  // чтобы вместимость росла для всех ресурсов (как задумано).
-  const isWarehouse = buildingId === 'warehouse_mk1' || buildingId === 'advanced_warehouse_mk1';
-  if (!isWarehouse) return productionMultipliers;
-
-  const scale = buildingId === 'advanced_warehouse_mk1' ? D(1) : D('0.5');
-  const next: Partial<Record<ResourceType, Decimal>> = { ...productionMultipliers };
-
-  for (const r of Object.keys(baseCaps) as ResourceType[]) {
-    // Энергию держим отдельно через конденсаторы/энергохранилища.
-    if (r === 'energy') continue;
-    if (next[r]) continue;
-    next[r] = D(baseCaps[r]).mul(scale);
-  }
-
-  return next;
 };
 
 const recomputeCaps = (
@@ -5925,6 +5901,15 @@ export const useGameStore = create<GameState>((set, get) => ({
       // ОПТИМИЗАЦИЯ: for...of вместо forEach (быстрее в V8)
       // Получаем позицию базы ОДИН раз за тик
       const basePosition = getBasePos(state.grid);
+      /*
+       * Сеть складов (bigplan 48): запас один — буфер базы, но груз здания в зоне склада
+       * записывается в перевозки как едущий в ближайший склад, а не в базу. Стрелки слоя
+       * «Потоки» раньше вели в базу от всех зданий, и склады выглядели неработающими.
+       */
+      const storageFor = createStorageRouter(
+        { key: `${basePosition.x},${basePosition.y}`, pos: basePosition },
+        scan.activeStorageNodes,
+      );
       
       for (const b of buildingsWithProximity) {
         if (b.count <= 0) continue;
@@ -6157,7 +6142,8 @@ export const useGameStore = create<GameState>((set, get) => ({
                         // For now keep it to maintain feature parity.
                         // Can optimize by checking if we really need to push to activeTransports
                         if (activeTransports.length < MAX_RECORDED_TRANSPORTS) {
-                            const sourcePos = sourceKey === baseKey ? getBasePos(state.grid) : parseKey(sourceKey);
+                            // Со склада базы вход едет из ближайшего к потребителю склада сети.
+                            const sourcePos = sourceKey === baseKey ? storageFor(tileKey, tilePos).pos : parseKey(sourceKey);
                             if (sourcePos) {
                                 activeTransports.push({
                                   from: { x: sourcePos.x, y: sourcePos.y },
@@ -6605,11 +6591,12 @@ export const useGameStore = create<GameState>((set, get) => ({
             /*
              * Вывоз на склад базы — самый частый поток на карте, а в перевозки он не писался:
              * слой «Потоки» видел только подвоз входов заводам, и на базе из шахт и генераторов
-             * кнопка не рисовала ничего.
+             * кнопка не рисовала ничего. Едет он в ближайший склад сети — базу или складской
+             * модуль, в зоне которого стоит здание (bigplan 48).
              */
             if (activeTransports.length < MAX_RECORDED_TRANSPORTS) {
               const from = parseKey(tileKey);
-              if (from) activeTransports.push({ from, to: basePosition, resource: resourceType, amount: toTransfer });
+              if (from) activeTransports.push({ from, to: storageFor(tileKey, from).pos, resource: resourceType, amount: toTransfer });
             }
           }
         }

@@ -111,10 +111,11 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
         <div className="text-xs text-cyber-text-dim mb-1"><GameIcon icon="ℹ️" /> Что это такое?</div>
         <div className="text-[10px] text-cyber-gray-light leading-relaxed">
           <strong className="text-cyber-text">База</strong> — центральное хранилище всех ресурсов.<br/>
-          • Все произведённые ресурсы стекаются сюда<br/>
+          • Сюда стекается выпуск всех зданий, которым база ближе складских модулей<br/>
           • Отсюда берутся ресурсы для строительства и торговли<br/>
           • Энергия распределяется централизованно из базы<br/>
-          • <span className="text-cyber-blue">Складские модули</span> увеличивают вместимость базы
+          • <span className="text-cyber-blue">Складские модули</span> — часть того же склада: добавляют вместимость
+          и принимают груз зданий в своей зоне, запас у базы и складов общий
         </div>
       </div>
 

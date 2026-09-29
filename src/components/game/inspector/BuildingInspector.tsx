@@ -89,7 +89,7 @@ export function BuildingInspector({ ctx }: { ctx: BuildingTileContext }) {
             }}
           />
         )}
-        {tab === 'resources' && <ResourcesTab ctx={ctx} />}
+        {tab === 'resources' && <ResourcesTab ctx={ctx} placement={placement} />}
         {tab === 'neighborhood' && <NeighborhoodTab ctx={ctx} placement={placement} />}
         {tab === 'settings' && <SettingsTab ctx={ctx} initialTab={settingsTab} />}
       </div>

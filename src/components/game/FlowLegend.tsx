@@ -17,8 +17,9 @@ import { THEME_COLORS, hexToCss } from '../../core/constants/themeColors';
 /** Порядок — от самого частого потока к редкому. */
 const ROWS: Array<{ color: number; label: string }> = [
   { color: THEME_COLORS.cyberYellow, label: 'энергия в накопитель базы' },
-  { color: THEME_COLORS.purple, label: 'продукция на склад базы' },
-  { color: THEME_COLORS.cyberBlue, label: 'со склада базы в здание' },
+  // «Склад» — база или складской модуль, в зоне которого стоит здание (bigplan 48).
+  { color: THEME_COLORS.purple, label: 'продукция на склад' },
+  { color: THEME_COLORS.cyberBlue, label: 'со склада в здание' },
   { color: THEME_COLORS.cyberGreen, label: 'из здания в здание' },
   { color: THEME_COLORS.cyberRed, label: 'заводу не хватает входа' },
 ];
@@ -63,6 +64,7 @@ export function FlowLegend() {
           </ul>
           <p className="mt-1 text-[10px] text-cyber-gray-light">
             Толщина — объём в секунду за последние 3 с. Стрелка показывает, куда едет груз.
+            Склад — база или складской модуль, в зоне которого стоит здание: запас у них общий.
           </p>
           {!hasTransports && (
             <p className="mt-1 text-[10px] text-cyber-yellow">

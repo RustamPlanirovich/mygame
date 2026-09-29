@@ -11,13 +11,15 @@ import { D, formatNumber } from '../../../core/math/format';
 import type { ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { GameIcon } from '../../ui/icons';
-import type { BuildingTileContext } from './model';
+import type { BuildingTileContext, TilePlacement } from './model';
 
 /** Ресурсы, которые показывает буфер клетки. Список прежний: буфер рисовался только по ним. */
 const BUFFER_RESOURCES: ResourceType[] = ['ore', 'ice', 'carbon', 'steel', 'dark_matter'];
 
-export function ResourcesTab({ ctx }: { ctx: BuildingTileContext }) {
+export function ResourcesTab({ ctx, placement }: { ctx: BuildingTileContext; placement: TilePlacement | null }) {
   const { grid, tileKey, building, level: buildingLevel, platformTileState } = ctx;
+  // Склад сети, с которым работает клетка (bigplan 48); на платформе — её собственный склад.
+  const storageLabel = placement?.storage.label ?? 'склад платформы';
 
   // Get resources from active platform or main base
   const resources = useGameStore((s) => {
@@ -42,14 +44,14 @@ export function ResourcesTab({ ctx }: { ctx: BuildingTileContext }) {
       const have = rawHave ? D(rawHave) : D(0);
       // С автоматической доставкой ресурсы всегда доступны - не показываем "нет ресурса"
       const missing = false;
-      return { r, needPerSec, have, missing, source: r === 'energy' ? 'база' : 'буфер' };
+      return { r, needPerSec, have, missing, source: r === 'energy' ? 'база' : `буфер ← ${storageLabel}` };
     });
 
     const outputs = Object.entries(building.production ?? {}).map(([res, perSecond]) => {
       const r = res as ResourceType;
       const prodPerSec = D(perSecond);
-      // Все ресурсы идут через локальный буфер на базу
-      return { r, prodPerSec, target: 'база' };
+      // Выпуск копится в буфере клетки и уходит в ближайший склад сети; энергия — в накопитель базы.
+      return { r, prodPerSec, target: r === 'energy' ? 'база' : storageLabel };
     });
 
     const hasInputs = inputs.some((i) => i.needPerSec.gt(0));
@@ -61,7 +63,7 @@ export function ResourcesTab({ ctx }: { ctx: BuildingTileContext }) {
       .map((i) => i.r);
 
     return { inputs, outputs, hasInputs, hasOutputs, isBlocked, missingList };
-  }, [building, grid.buffers, tileKey]);
+  }, [building, grid.buffers, tileKey, storageLabel]);
 
   const bufferAmount = (r: ResourceType) => (tileBuffer[r] ? D(tileBuffer[r]!) : D(0));
   const bufferShown = BUFFER_RESOURCES.filter((r) => {
@@ -151,8 +153,8 @@ export function ResourcesTab({ ctx }: { ctx: BuildingTileContext }) {
 
       <div className="text-[10px] text-cyber-gray-light italic">
         <GameIcon icon="📦" /> Все ресурсы производятся в локальном буфере здания<br/>
-        <GameIcon icon="🔄" /> Автоматическая доставка от ближайшего источника (здание или база)<br/>
-        <GameIcon icon="💡" /> Излишки базовых ресурсов (20+ сек) отправляются на базу
+        <GameIcon icon="🔄" /> Автоматическая доставка от ближайшего источника (здание или склад)<br/>
+        <GameIcon icon="💡" /> Излишки сверх 10 секунд выпуска уходят в ближайший склад: базу или складской модуль, в зоне которого стоит здание
       </div>
 
       {ioInfo.hasInputs ? (
@@ -216,7 +218,7 @@ export function ResourcesTab({ ctx }: { ctx: BuildingTileContext }) {
       <div className="pt-2 border-t border-cyber-gray/50">
         <div className="text-xs text-cyber-text-dim mb-2">Локальный буфер клетки</div>
         <div className="text-[10px] text-cyber-gray-light mb-2 italic">
-          <GameIcon icon="ℹ️" /> Все ресурсы автоматически отправляются на базу<br/>
+          <GameIcon icon="ℹ️" /> Всё сверх рабочего буфера уходит в склад: {storageLabel}<br/>
           <GameIcon icon="🔄" /> Здесь показан рабочий буфер (10 секунд производства)
         </div>
         <div className="space-y-1.5">

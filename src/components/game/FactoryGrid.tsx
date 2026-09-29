@@ -52,6 +52,7 @@ import {
 } from '../../core/systems/baseDefenseStatus';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
 import { createFlowWindow, flowEdges, flowWidth, isInputStarved, recordTransports } from '../../core/systems/flowMap';
+import { isStorageBuilding } from '../../core/systems/storageNetwork';
 import { EFFICIENCY_WARN, tileEfficiency } from '../../core/systems/tileEfficiency';
 import { getIconTexture, preloadIconTextures } from '../ui/icons/pixiIcon';
 import {
@@ -731,6 +732,9 @@ export function FactoryGrid() {
       let lastTransports: unknown = null;
       let lastFlowDraw = 0;
       let flowShown = false;
+      // Клетки складских модулей — узлы сети складов (bigplan 48); пересчёт только при смене поля.
+      let storageKeysOf: unknown = null;
+      let storageKeys = new Set<string>();
       const drawFlows = () => {
         const s = useGameStore.getState();
         // Потоки — перевозки тика базы: на витрине они легли бы стрелками на чужие клетки.
@@ -760,6 +764,16 @@ export function FactoryGrid() {
 
         const base = getBasePos(s.grid);
         const baseKey = `${base.x},${base.y}`;
+        if (storageKeysOf !== s.grid.tiles) {
+          const byId = new Map(s.buildings.map((b) => [b.id, b]));
+          storageKeys = new Set();
+          for (const key in s.grid.tiles) {
+            if (isStorageBuilding(byId.get(s.grid.tiles[key]))) storageKeys.add(key);
+          }
+          storageKeysOf = s.grid.tiles;
+        }
+        // Склад сети — та же база: груз в него и из него красится как груз в базу и из базы.
+        const isStorageKey = (key: string) => key === baseKey || storageKeys.has(key);
         for (const edge of flowEdges(flowWindow, now)) {
           const width = flowWidth(edge.perSecond);
           if (width <= 0) continue;
@@ -773,9 +787,9 @@ export function FactoryGrid() {
             ? THEME_COLORS.cyberRed
             : edge.resource === 'energy'
               ? THEME_COLORS.cyberYellow
-              : edge.fromKey === baseKey
+              : isStorageKey(edge.fromKey)
                 ? THEME_COLORS.cyberBlue
-                : edge.toKey === baseKey
+                : isStorageKey(edge.toKey)
                   ? THEME_COLORS.purple
                   : THEME_COLORS.cyberGreen;
 

@@ -139,6 +139,11 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
               <span className="text-cyber-text-dim">До базы</span>
               <span className="font-mono text-cyber-text">{placement.logistics.distanceToBase} кл.</span>
             </div>
+            {/* Тот же выбор склада, что у тика и слоя «Потоки» (bigplan 48). */}
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-cyber-text-dim">Сдаёт выпуск в</span>
+              <span className="font-mono text-cyber-text text-right">{placement.storage.label}</span>
+            </div>
             <div className="flex items-center justify-between">
               <span className="text-cyber-text-dim">Выпуск после доставки</span>
               <span className={`font-mono ${placement.logistics.efficiency < 1 ? 'text-orange-400' : 'text-cyber-green'}`}>

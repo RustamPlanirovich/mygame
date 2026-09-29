@@ -24,6 +24,7 @@
 
 import type { Building } from '../gameTypes';
 import { activeGridDistance } from '../math/hexGeometry';
+import { isStorageBuilding, type StorageNode } from './storageNetwork';
 
 export interface GridScanInput {
   /** Клетки: `"x,y"` → id здания. */
@@ -53,6 +54,11 @@ export interface GridScan {
   tilesByBuildingId: Map<string, string[]>;
   activePowerSources: PowerSource[];
   activeLogisticsHubs: LogisticsHub[];
+  /**
+   * Работающие склады — узлы сети складов (storageNetwork, bigplan 48): здания в их зоне
+   * сдают выпуск сюда. Остановленный или строящийся склад груз не принимает.
+   */
+  activeStorageNodes: StorageNode[];
   /** Запитана ли клетка. O(1). */
   isPowered: (x: number, y: number) => boolean;
 }
@@ -113,6 +119,7 @@ export function scanGrid(input: GridScanInput): GridScan {
   const tilesByBuildingId = new Map<string, string[]>();
   const activePowerSources: PowerSource[] = [];
   const activeLogisticsHubs: LogisticsHub[] = [];
+  const activeStorageNodes: StorageNode[] = [];
 
   for (const key in tiles) {
     const id = tiles[key];
@@ -138,7 +145,10 @@ export function scanGrid(input: GridScanInput): GridScan {
     if (!pos) continue;
 
     if (hasPower) activePowerSources.push({ x: pos.x, y: pos.y, r: def.powerGridRadius! });
-    if (hasLogistics) activeLogisticsHubs.push({ x: pos.x, y: pos.y, radius: def.logisticsRadius! });
+    if (hasLogistics) {
+      activeLogisticsHubs.push({ x: pos.x, y: pos.y, radius: def.logisticsRadius! });
+      if (isStorageBuilding(def)) activeStorageNodes.push({ key, x: pos.x, y: pos.y, radius: def.logisticsRadius! });
+    }
   }
 
   const powered = buildPowerMap(activePowerSources, width, height);
@@ -147,6 +157,7 @@ export function scanGrid(input: GridScanInput): GridScan {
     tilesByBuildingId,
     activePowerSources,
     activeLogisticsHubs,
+    activeStorageNodes,
     isPowered: (x: number, y: number) => powered.has(encode(x, y)),
   };
 }
