@@ -41,6 +41,7 @@ import { D } from '../core/math/format.ts';
 import { normalizeNanoAllocation } from '../core/constants/nanoSwarm';
 import { POLICIES } from '../core/constants/policies';
 import { freshTraderDemand } from '../core/constants/npcTrader';
+import { EMPTY_MASTERY } from '../core/systems/demonMastery';
 import type {
   AegisState,
   AscensionState,
@@ -79,6 +80,7 @@ import type {
   PlatformCombatState,
   PlatformEnemy,
   PlayerStats,
+  MasteryCounters,
   PoliticsState,
   PollutionState,
   PrestigeState,
@@ -2509,6 +2511,8 @@ interface SavedPlayerStats {
   rareEventRewards: number;
   chainReactionsSurvived: number;
   uniquePoliciesActivated: string[];
+  /** Ручные действия для подпрограмм (Scens/19, этап 5). Старый сейв — без поля → нули. */
+  mastery?: Record<string, number>;
 }
 
 const encPlayerStats = (src: PlayerStats): SavedPlayerStats => ({
@@ -2529,6 +2533,7 @@ const encPlayerStats = (src: PlayerStats): SavedPlayerStats => ({
   rareEventRewards: nonNegInt(src.rareEventRewards, 0),
   chainReactionsSurvived: nonNegInt(src.chainReactionsSurvived, 0),
   uniquePoliciesActivated: encArray(src.uniquePoliciesActivated, (p) => String(p)),
+  mastery: encNumRecord<keyof MasteryCounters>({ ...EMPTY_MASTERY, ...(src.mastery ?? {}) }),
 });
 
 const decPlayerStats = (raw: unknown): PlayerStats => {
@@ -2551,6 +2556,8 @@ const decPlayerStats = (raw: unknown): PlayerStats => {
     rareEventRewards: nonNegInt(r.rareEventRewards, 0),
     chainReactionsSurvived: nonNegInt(r.chainReactionsSurvived, 0),
     uniquePoliciesActivated: decArray(r.uniquePoliciesActivated, (p) => String(p)),
+    // Подпрограммы за мастерство (Scens/19, этап 5): старый сейв — нули, всё закрыто, как у новичка.
+    mastery: { ...EMPTY_MASTERY, ...decNumRecord<keyof MasteryCounters>(r.mastery) },
   };
 };
 

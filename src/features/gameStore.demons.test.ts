@@ -20,7 +20,24 @@ beforeEach(() => {
   useGameStore.setState((s) => ({
     grid: { ...s.grid, tiles: {}, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, energy: '500' } } },
     resources: { ...s.resources, energy: { ...s.resources.energy, amount: D(500), max: D(1000) } },
+    // Подпрограммы открываются мастерством (Scens/19, этап 5); здесь проверяется аренда, а не замок.
+    stats: { ...s.stats, mastery: { ...s.stats.mastery, manualSales: 3, buildingsPlaced: 10 } },
   }));
+});
+
+describe('замок мастерства', () => {
+  it('без ручных действий подпрограмма не включается, с ними — включается', () => {
+    useGameStore.setState((s) => ({ stats: { ...s.stats, mastery: { ...s.stats.mastery, minersPlaced: 2 } } }));
+    useGameStore.getState().toggleDemon('geologist');
+    expect(useGameStore.getState().demons.active.geologist).toBe(false);
+
+    useGameStore.setState((s) => ({ stats: { ...s.stats, mastery: { ...s.stats.mastery, minersPlaced: 3 } } }));
+    useGameStore.getState().toggleDemon('geologist');
+    expect(useGameStore.getState().demons.active.geologist).toBe(true);
+    // Выключить можно всегда.
+    useGameStore.getState().toggleDemon('geologist');
+    expect(useGameStore.getState().demons.active.geologist).toBe(false);
+  });
 });
 
 describe('аренда подпрограмм', () => {

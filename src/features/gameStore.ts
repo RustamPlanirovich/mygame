@@ -170,6 +170,7 @@ import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechn
 import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { productionValuePerSec } from '../core/systems/runPeak';
+import { EMPTY_MASTERY, bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
@@ -968,6 +969,8 @@ export const INITIAL_PLAYER_STATS: import('../core/gameTypes').PlayerStats = {
   lifetimeCreditsEarned: D(0),
   lifetimeCreditsSpent: D(0),
   contractsCompleted: 0,
+  // Ручные действия, за которые открываются подпрограммы (Scens/19, этап 5).
+  mastery: { ...EMPTY_MASTERY },
   // Счётчики событий (bigplan.md, пункты 11 и 26) — см. комментарий у PlayerStats.
   enemiesKilled: 0,
   bossKills: 0,
@@ -4327,6 +4330,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       placedOk = true;
 
       return {
+        // Поставленное здание и добытчик на жиле — мастерство Аналитика и Геолога (Scens/19, этап 5).
+        stats: bumpMastery(bumpMastery(state.stats, 'buildingsPlaced'), 'minersPlaced', requiredDeposit ? 1 : 0),
         resources: capped,
         buildings: newBuildings,
         grid: {
@@ -4526,6 +4531,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         : state.currency;
 
       return {
+        // Снос руками — мастерство Санитара (Scens/19, этап 5); считаем клетки, а не клики.
+        stats: bumpMastery(state.stats, 'manualDemolitions', plan.keys.length),
         grid: {
           ...state.grid,
           tiles: nextTiles,
@@ -4660,6 +4667,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         grid: { ...state.grid, buffers: nextBuffers },
         currency: nextCurrency,
         quests: updatedQuests,
+        // Ручная продажа — мастерство Брокера (Scens/19, этап 5).
+        stats: bumpMastery(state.stats, 'manualSales'),
       };
     });
   },
@@ -4714,7 +4723,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       return { 
         resources: nextResources, 
         grid: { ...state.grid, buffers },
-        currency: nextCurrency
+        currency: nextCurrency,
+        // Ручная покупка — мастерство Снабженца (Scens/19, этап 5).
+        stats: bumpMastery(state.stats, 'manualPurchases'),
       };
     });
   },
@@ -4965,17 +4976,26 @@ export const useGameStore = create<GameState>((set, get) => ({
           technologies,
         },
         quests: updatedQuests,
+        // Исследование — мастерство Архивариуса (Scens/19, этап 5).
+        stats: bumpMastery(state.stats, 'technologiesResearched'),
       };
     });
   },
 
   toggleDemon: (id) => {
-    set((state) => ({
-      demons: {
-        ...state.demons,
-        active: { ...state.demons.active, [id]: !state.demons.active[id] },
-      },
-    }));
+    set((state) => {
+      /*
+       * Включить можно только освоенную подпрограмму (Scens/19, этап 5, demonMastery.ts);
+       * выключить — всегда: мастерство пожизненное, но сейв из другого слота его не имеет.
+       */
+      if (!state.demons.active[id] && !isDemonMastered(id, state.stats)) return state;
+      return {
+        demons: {
+          ...state.demons,
+          active: { ...state.demons.active, [id]: !state.demons.active[id] },
+        },
+      };
+    });
   },
 
   toggleBrokerAutoSell: (resource: TradeResourceType) => {
@@ -12461,6 +12481,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...s.npcTrader,
           demand: { ...s.npcTrader.demand, [resource]: left - quote.amount },
         },
+        // Продажа торговцу — тоже ручная продажа: мастерство Брокера (Scens/19, этап 5).
+        stats: bumpMastery(s.stats, 'manualSales'),
       };
     });
   },
@@ -12988,6 +13010,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           buffers: newBuffers,
           tileJobs: { ...(state.grid.tileJobs ?? {}), [tileKey]: job },
         },
+        // Улучшение руками — мастерство Разгона (Scens/19, этап 5).
+        stats: bumpMastery(state.stats, 'manualUpgrades'),
       };
     });
   },

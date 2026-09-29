@@ -1052,6 +1052,24 @@ export interface TimeBasedRewardsState {
   maxStoredContainers: number;      // Максимум контейнеров (2-3)
 }
 
+/** Ручные действия, за которые открываются подпрограммы (core/systems/demonMastery.ts). */
+export interface MasteryCounters {
+  /** Продажи на бирже и торговцу — руками. */
+  manualSales: number;
+  /** Покупки на бирже — руками. */
+  manualPurchases: number;
+  /** Снесённые клетки. */
+  manualDemolitions: number;
+  /** Запущенные улучшения клеток. */
+  manualUpgrades: number;
+  /** Поставленные добытчики на жилах. */
+  minersPlaced: number;
+  /** Исследованные технологии. */
+  technologiesResearched: number;
+  /** Поставленные здания — все. */
+  buildingsPlaced: number;
+}
+
 export interface PlayerStats {
   totalPlayTime: number;            // Секунд всего
   sessionsCount: number;            // Количество сессий
@@ -1093,6 +1111,12 @@ export interface PlayerStats {
   rareEventRewards: number;
   /** Пережито «цепных реакций». */
   chainReactionsSurvived: number;
+  /**
+   * Счётчики ручных действий (Scens/19, этап 5): подпрограммы ИКАРа открываются мастерством —
+   * «вы трижды сделали это сами, теперь есть кому». Пожизненные: переживают престиж, как и
+   * остальная статистика, — ветеран не учится заново.
+   */
+  mastery: MasteryCounters;
   /** Все политики, которые когда-либо активировались (уникальные id). */
   uniquePoliciesActivated: string[];
 }

@@ -4,6 +4,7 @@ import { formatNumber } from '../../core/math/format.ts';
 import type { DemonId, TradeResourceType } from '../../core/gameTypes';
 import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { demonMasteryProgress } from '../../core/systems/demonMastery';
 import { TRADE_LABEL } from '../../core/constants/labels';
 import { Skull, Settings } from 'lucide-react';
 import { GameIcon, IconText } from '../ui/icons';
@@ -43,6 +44,8 @@ export function DemonsPanel() {
   const toggleDemon = useGameStore((s) => s.toggleDemon);
   const toggleBrokerAutoSell = useGameStore((s) => s.toggleBrokerAutoSell);
   const rentNow = useGameStore((s) => s.energyDemonRent);
+  // Подпрограммы открываются мастерством (Scens/19, этап 5): счётчики ручных действий в stats.
+  const stats = useGameStore((s) => s.stats);
   const [showBrokerSettings, setShowBrokerSettings] = useState(false);
 
   const oracleHint = useMemo(() => {
@@ -79,6 +82,30 @@ export function DemonsPanel() {
           const active = Boolean(demons.active[id]);
           const paid = Boolean(demons.rentPaid?.[id]);
           const effective = active && paid;
+          const mastery = demonMasteryProgress(id, stats);
+
+          /*
+           * Не освоена — карточка «откроется после…» с прогрессом, а не серая кнопка без
+           * объяснения: игрок видит, что именно сделать руками, и это же — обучение системе.
+           */
+          if (!mastery.done && !active) {
+            return (
+              <div key={id} className="cyber-panel p-2 opacity-70">
+                <div className="flex items-center gap-1.5">
+                  <div className="text-sm text-cyber-gray-light font-semibold truncate">{def.name}</div>
+                  <span className="text-[9px] px-1 py-0.5 rounded bg-cyber-dark border border-cyber-gray text-cyber-text-dim shrink-0">
+                    <GameIcon icon="🔒" /> {mastery.have}/{mastery.need}
+                  </span>
+                </div>
+                <div className="text-[10px] text-cyber-text-dim mt-0.5">
+                  <IconText>{def.description}</IconText>
+                </div>
+                <div className="text-[10px] text-cyber-yellow/80 mt-0.5">
+                  Откроется после: {mastery.label}
+                </div>
+              </div>
+            );
+          }
 
           return (
             <div key={id} className={`cyber-panel p-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:border-cyber-blue transition-colors ${active ? (paid ? 'border-cyber-green' : 'border-cyber-red') : ''}`}>
