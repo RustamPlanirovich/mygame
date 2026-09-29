@@ -44,6 +44,12 @@ interface LineChartProps {
   height?: number;
   yAxisLabel?: string;
   formatValue?: (value: number) => string;
+  /**
+   * Диапазон оси Y. По умолчанию recharts начинает с нуля — для графика цены, где всё движение
+   * в пределах ±5 %, это плоская линия у верхней границы (Scens/19, этап 6); `['auto', 'auto']`
+   * растягивает ось по данным.
+   */
+  yDomain?: [number | 'auto', number | 'auto'];
 }
 
 /** Мемоизирован по той же причине, что и AreaChart. */
@@ -56,6 +62,7 @@ export const LineChart = memo(function LineChart({
   height = 300,
   yAxisLabel,
   formatValue,
+  yDomain,
 }: LineChartProps) {
   const formattedData = useMemo(() => {
     return data.map(point => ({
@@ -118,6 +125,7 @@ export const LineChart = memo(function LineChart({
             tickLine={false}
             tickFormatter={tickFormatter}
             label={yAxisLabelConfig}
+            domain={yDomain}
           />
           <Tooltip
             contentStyle={TOOLTIP_CONTENT_STYLE}
@@ -132,6 +140,9 @@ export const LineChart = memo(function LineChart({
             strokeWidth={2}
             dot={false}
             activeDot={{ r: 4, fill: color }}
+            // Без анимации: данные приходят раз в 30 с, и каждый приход заново «рисовал»
+            // линию полторы секунды через clip-path — график мигал (Scens/19, этап 6).
+            isAnimationActive={false}
           />
         </RechartsLineChart>
       </ResponsiveContainer>

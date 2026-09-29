@@ -32,6 +32,7 @@ import type {
   OfferActionResponse,
 } from '../core/gameTypes.market';
 import { getAuthHeaders } from './settingsApi';
+import type { PricePointDTO } from '../core/gameTypes.market';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -171,6 +172,21 @@ export async function getTradeHistory(
  */
 export async function getMarketPrices(): Promise<MarketPricesResponse> {
   const response = await fetch(`${API_URL}/api/market/prices`);
+  return response.json();
+}
+
+/** История цены ресурса корзинами для графика (Scens/19, этап 6). */
+export interface PriceHistoryResponse {
+  ok: boolean;
+  error?: string;
+  resource?: string;
+  hours?: number;
+  bucketMs?: number;
+  points?: PricePointDTO[];
+}
+
+export async function getPriceHistory(resource: string, hours = 24): Promise<PriceHistoryResponse> {
+  const response = await fetch(`${API_URL}/api/market/prices/${encodeURIComponent(resource)}/history?hours=${hours}`);
   return response.json();
 }
 

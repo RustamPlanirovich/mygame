@@ -2,8 +2,9 @@
  * Список рыночных цен
  */
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
+import { PriceHistoryChart } from './PriceHistoryChart';
 import { formatPrice, formatVolume, formatPriceChange, getPriceChangeColor } from '../../../utils/marketApi';
 import { RESOURCE_NAMES } from './OrderForm';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
@@ -20,6 +21,8 @@ export function PriceList({ compact = false }: PriceListProps) {
   const setSelectedResource = useMarketStore((s) => s.setSelectedResource);
   const setActiveTab = useMarketStore((s) => s.setActiveTab);
   const isLoading = useMarketStore((s) => s.isLoading);
+  // Ресурс графика (Scens/19, этап 6): по умолчанию — самый торгуемый, по клику на 📈 в строке — любой.
+  const [chartResource, setChartResource] = useState<TradeResourceType | null>(null);
 
   useEffect(() => {
     fetchPrices();
@@ -111,6 +114,11 @@ export function PriceList({ compact = false }: PriceListProps) {
         поэтому таблица прокручивается вбок целиком (`min-w`), а не ужимает колонки
         до нечитаемого состояния и не рвёт числа по разрядам.
       */}
+      {/* История цены выбранного ресурса — спред виден только на движении (Scens/19, этап 6). */}
+      {!isLoading && sortedPrices.length > 0 && (
+        <PriceHistoryChart resource={chartResource ?? (sortedPrices[0].resource as TradeResourceType)} />
+      )}
+
       {!isLoading && sortedPrices.length > 0 && (
         <div className="-mx-1 overflow-x-auto px-1">
           <table className="w-full min-w-[460px] text-xs">
@@ -132,6 +140,17 @@ export function PriceList({ compact = false }: PriceListProps) {
                   className="border-b border-gray-700/50 hover:bg-gray-700/30 cursor-pointer"
                 >
                   <td className="whitespace-nowrap py-1.5 px-1.5 font-medium">
+                    <button
+                      type="button"
+                      className="mr-1 text-gray-400 hover:text-cyan-300"
+                      title="Показать график цены"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setChartResource(price.resource as TradeResourceType);
+                      }}
+                    >
+                      <GameIcon icon="📈" />
+                    </button>
                     {RESOURCE_NAMES[price.resource as TradeResourceType] || price.resource}
                   </td>
                   <td className="whitespace-nowrap py-1.5 px-1.5 text-right text-yellow-400 font-bold">

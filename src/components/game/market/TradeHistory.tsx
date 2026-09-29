@@ -2,8 +2,10 @@
  * История сделок
  */
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
+import { tradeMargin } from '../../../core/market/tradeMargin';
+import { getUserId } from '../../../utils/settingsApi';
 import { formatPrice, formatVolume } from '../../../utils/marketApi';
 import { RESOURCE_NAMES } from './OrderForm';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
@@ -38,6 +40,22 @@ export function TradeHistory() {
     totalFees: tradeHistory.reduce((sum, t) => sum + parseFloat(t.fee), 0),
   };
 
+  /*
+   * «Моя маржа» за час и за сутки (Scens/19, этап 6): денежный поток биржи по моим сделкам.
+   * Считается по загруженной странице истории (последние 50): для часа этого хватает с
+   * запасом, для суток у активного трейдера — нижняя оценка, и подпись это говорит.
+   */
+  const myId = getUserId();
+  const margin = useMemo(
+    () => ({
+      hour: tradeMargin(tradeHistory, myId, 3_600_000),
+      day: tradeMargin(tradeHistory, myId, 24 * 3_600_000),
+    }),
+    [tradeHistory, myId],
+  );
+  const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatVolume(Math.abs(v))}`;
+  const marginTone = (v: number) => (v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-300');
+
   return (
     <div className="space-y-4">
       {/* Статистика: три плитки по ~120px — крупный шрифт и «Уплачено комиссий» туда не влезали */}
@@ -57,6 +75,22 @@ export function TradeHistory() {
             {formatVolume(stats.totalFees)}
           </div>
           <div className="truncate text-2xs text-gray-400">Комиссии <GameIcon icon="💳" /></div>
+        </div>
+      </div>
+
+      {/* Моя маржа: сколько биржа принесла или забрала (Scens/19, этап 6). */}
+      <div className="grid grid-cols-2 gap-2">
+        <div className="min-w-0 rounded-lg bg-gray-800 p-2 text-center" title={`Продано: ${formatVolume(margin.hour.sold)} · куплено: ${formatVolume(margin.hour.bought)} · комиссии: ${formatVolume(margin.hour.fees)} · сделок: ${margin.hour.count}`}>
+          <div className={`truncate text-lg font-bold tabular-nums ${marginTone(margin.hour.margin)}`}>
+            {signed(margin.hour.margin)}
+          </div>
+          <div className="truncate text-2xs text-gray-400">Моя маржа за час <GameIcon icon="💳" /></div>
+        </div>
+        <div className="min-w-0 rounded-lg bg-gray-800 p-2 text-center" title={`Продано: ${formatVolume(margin.day.sold)} · куплено: ${formatVolume(margin.day.bought)} · комиссии: ${formatVolume(margin.day.fees)} · сделок: ${margin.day.count}${tradeHistory.length >= 50 ? ' (по последним 50 сделкам)' : ''}`}>
+          <div className={`truncate text-lg font-bold tabular-nums ${marginTone(margin.day.margin)}`}>
+            {signed(margin.day.margin)}
+          </div>
+          <div className="truncate text-2xs text-gray-400">За сутки <GameIcon icon="💳" /></div>
         </div>
       </div>
 

@@ -160,7 +160,20 @@ export interface MarketTradeDTO {
   pricePerUnit: string;
   totalAmount: string;
   fee: string;
+  /** Комиссия каждой стороны отдельно (Scens/19, этап 6) — для «моей маржи». Старый ответ — без них. */
+  buyerFee?: string;
+  sellerFee?: string;
   executedAt: number;
+}
+
+/** Точка истории цены для графика (GET /api/market/prices/:resource/history). */
+export interface PricePointDTO {
+  /** Начало корзины, мс. */
+  t: number;
+  price: number;
+  volume: number;
+  /** В корзине не было ни одной реальной сделки — только котировки симулятора. */
+  synthetic: boolean;
 }
 
 // Рыночные цены

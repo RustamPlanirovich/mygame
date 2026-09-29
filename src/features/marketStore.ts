@@ -29,6 +29,7 @@ import * as api from '../utils/marketApi';
 import type { GuildChatMessage, PendingTransaction } from '../utils/marketApi';
 import { getUserId } from '../utils/settingsApi';
 import { D } from '../core/math/format';
+import type { PricePointDTO } from '../core/gameTypes.market';
 import { resourceLabel } from '../core/i18n/label';
 import { orderEscrowRequirement, formatAmount } from './marketEscrow';
 import {
@@ -154,6 +155,9 @@ interface MarketActions {
   fetchOrderBook: (resource: TradeResourceType) => Promise<void>;
   fetchTradeHistory: () => Promise<void>;
   fetchPrices: () => Promise<void>;
+  /** История цены ресурса для графика (Scens/19, этап 6); ключ — ресурс. */
+  priceHistory: Record<string, PricePointDTO[]>;
+  fetchPriceHistory: (resource: TradeResourceType, hours?: number) => Promise<void>;
   fetchLeaderboard: (sortBy?: 'volume' | 'trades') => Promise<void>;
   fetchTraderProfile: (playerId: string) => Promise<void>;
   
@@ -293,6 +297,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   tradeHistoryTotal: 0,
   
   prices: [],
+  priceHistory: {},
   
   traderProfile: null,
   leaderboard: [],
@@ -402,6 +407,18 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
   },
   
+  fetchPriceHistory: async (resource, hours = 24) => {
+    // Без isLoading: график живёт внутри списка цен, и общий спиннер прятал бы таблицу.
+    try {
+      const result = await api.getPriceHistory(resource, hours);
+      if (result.ok && result.points) {
+        set((s) => ({ priceHistory: { ...s.priceHistory, [resource]: result.points! } }));
+      }
+    } catch (e) {
+      set({ error: String(e) });
+    }
+  },
+
   fetchPrices: async () => {
     set({ isLoading: true, error: null });
     try {

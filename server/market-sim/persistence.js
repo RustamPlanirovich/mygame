@@ -239,7 +239,27 @@ export async function seedResourceQuotes(pool, state) {
        updated_at = NOW()`,
     params
   );
+
+  /*
+   * Снимок котировок в историю цен — синтетикой (Scens/19, этап 6). Колонка `synthetic`
+   * появилась, чтобы генерированные котировки не портили volume24h, но писать их в историю
+   * никто не начал: на тихом сервере market_price_history пуста, и график цены — тоже. Раз в
+   * тик (5 минут) ~37 строк; старше семи дней синтетика вычищается раз в сутки — реальные
+   * сделки не трогаем, это история игроков.
+   */
+  await pool.query(
+    `INSERT INTO market_price_history (resource, price, volume, synthetic)
+     SELECT resource, price, 0, TRUE FROM market_sim_resource_quotes WHERE price > 0`,
+  );
+  if (state.tick % SNAPSHOT_PRUNE_EVERY_TICKS === 0) {
+    await pool.query(
+      `DELETE FROM market_price_history WHERE synthetic = TRUE AND recorded_at < NOW() - INTERVAL '7 days'`,
+    );
+  }
 }
+
+/** Раз в сутки при пятиминутном тике. */
+const SNAPSHOT_PRUNE_EVERY_TICKS = 288;
 
 /** Расписание событий — чтобы после перезапуска новость продолжалась, а не исчезала. */
 export async function persistEvents(pool, state) {

@@ -108,6 +108,8 @@ const TRADEABLE_RESOURCES = RESOURCE_UNIVERSE;
 /**
  * Инициализация таблиц рынка
  */
+import { bucketPriceHistory, bucketSizeMs } from './market-price-history.js';
+
 export async function initMarketTables(pool) {
   // Таблица гильдий
   await pool.query(`
@@ -469,6 +471,41 @@ function calculateTraderBadges(totalTrades, successfulTrades, totalVolume, isGui
  * Создание роутов для биржи
  */
 export function createMarketRoutes(app, pool, authMiddleware) {
+  /**
+   * GET /api/market/prices/:resource/history?hours=24&points=96 — история цены для графика
+   * (Scens/19, этап 6). Одна выборка за окно, корзины считает bucketPriceHistory; синтетика
+   * симулятора отдаётся тоже (иначе на пустой бирже график пуст), но помечена.
+   */
+  app.get('/api/market/prices/:resource/history', async (req, res) => {
+    try {
+      const { resource } = req.params;
+      if (!TRADEABLE_RESOURCES.includes(resource)) {
+        res.status(400).json({ ok: false, error: 'Неизвестный ресурс' });
+        return;
+      }
+      const hours = Math.min(168, Math.max(1, parseInt(req.query.hours, 10) || 24));
+      const bucketMs = bucketSizeMs(hours, parseInt(req.query.points, 10) || 96);
+      const result = await pool.query(
+        `SELECT EXTRACT(EPOCH FROM recorded_at) * 1000 AS t, price, volume, synthetic
+         FROM market_price_history
+         WHERE resource = $1 AND recorded_at > NOW() - ($2::int * INTERVAL '1 hour')
+         ORDER BY recorded_at ASC
+         LIMIT 20000`,
+        [resource, hours],
+      );
+      const rows = result.rows.map((r) => ({
+        t: Number(r.t),
+        price: Number(r.price),
+        volume: Number(r.volume),
+        synthetic: r.synthetic === true,
+      }));
+      res.json({ ok: true, resource, hours, bucketMs, points: bucketPriceHistory(rows, { bucketMs }) });
+    } catch (e) {
+      console.error('Error fetching price history:', e);
+      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+    }
+  });
+
 
   /**
    * Пропускает только персонал. Роль читается из БД, а не из запроса: значение из
@@ -905,6 +942,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
           pricePerUnit: row.price_per_unit.toString(),
           totalAmount: row.total_amount.toString(),
           fee: row.fee.toString(),
+          // Кто сколько заплатил — для «моей маржи» на клиенте (Scens/19, этап 6).
+          buyerFee: row.buyer_fee != null ? row.buyer_fee.toString() : '0',
+          sellerFee: row.seller_fee != null ? row.seller_fee.toString() : '0',
           executedAt: new Date(row.executed_at).getTime()
         })),
         total: parseInt(countResult.rows[0].count)
