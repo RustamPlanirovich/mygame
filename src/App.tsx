@@ -283,8 +283,13 @@ function App() {
          * тот же слот начинал бы его заново и стирал базу.
          */
         const handoff = consumeDailyHandoff();
-        if (handoff && useGameStore.getState().daily.day !== handoff.day) {
-          useGameStore.getState().startDailyRun(handoff.day, handoff.seed);
+        if (handoff) {
+          const daily = useGameStore.getState().daily;
+          // Свежий слот — забег стартует; тот же слот с отправленным счётом — новая попытка;
+          // тот же слот посреди забега — ничего: повторный вход не стирает базу.
+          if (daily.day !== handoff.day || daily.submittedScore !== null) {
+            useGameStore.getState().startDailyRun(handoff.day, handoff.seed);
+          }
         }
         /*
          * Очередь админских выдач (bigplan.md, пункт 9) — строго ПОСЛЕ загрузки: начисление

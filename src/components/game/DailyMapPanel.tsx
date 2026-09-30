@@ -26,6 +26,7 @@ function formatLeft(ms: number): string {
 export function DailyMapPanel() {
   const daily = useGameStore((s) => s.daily);
   const peak = useGameStore((s) => s.prestige.runPeakValuePerSec);
+  const startDailyRun = useGameStore((s) => s.startDailyRun);
   const [info, setInfo] = useState<DailyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -110,9 +111,19 @@ export function DailyMapPanel() {
       <div className="cyber-panel p-2 text-xs">
         {onThisMap ? (
           daily.submittedScore !== null ? (
-            <div>
-              <div className="text-cyber-green font-semibold">Результат отправлен: {formatNumber(D(daily.submittedScore))} ₡/с</div>
-              {info?.mine && <div className="text-cyber-text-dim mt-0.5">Место {info.mine.rank} из {info.participants ?? '—'}</div>}
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-cyber-green font-semibold">Результат отправлен: {formatNumber(D(daily.submittedScore))} ₡/с</div>
+                {info?.mine && <div className="text-cyber-text-dim mt-0.5">Место {info.mine.rank} из {info.participants ?? '—'}</div>}
+              </div>
+              {/* Мы уже в слоте карты дня — новая попытка без смены слота и перезагрузки. В таблицу пойдёт лучший. */}
+              <button
+                type="button"
+                className="cyber-button text-[11px] py-1.5 px-3 shrink-0"
+                onClick={() => info?.day && info.seed !== undefined && startDailyRun(info.day, info.seed)}
+              >
+                Ещё попытка
+              </button>
             </div>
           ) : (
             <div>

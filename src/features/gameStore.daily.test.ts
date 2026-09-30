@@ -48,4 +48,16 @@ describe('карта дня', () => {
     expect(S().daily.day).toBeNull();
     expect(deserializeGame({ prestige: { prestigeCount: 1 } }).daily?.day).toBeNull();
   });
+
+  it('новая попытка в том же слоте: счёт снова не отправлен, поле чистое, раскладка та же', () => {
+    S().startDailyRun('2026-09-30', 42);
+    const deposits = { ...S().grid.deposits };
+    S().markDailySubmitted(12);
+    useGameStore.setState((s) => ({ grid: { ...s.grid, tiles: { ...s.grid.tiles, '1,1': 'generator_mk1' } } }));
+
+    S().startDailyRun('2026-09-30', 42);
+    expect(S().daily.submittedScore).toBeNull();
+    expect(Object.keys(S().grid.tiles)).toHaveLength(0);
+    expect(S().grid.deposits).toEqual(deposits);
+  });
 });
