@@ -37,6 +37,13 @@ export interface ModalProps {
   actions?: ReactNode;
   footer?: ReactNode;
   size?: keyof typeof WIDTHS;
+  /**
+   * Окно сразу во всю разрешённую высоту, а не по содержимому. У `.modal-shell` есть только
+   * max-height, а от неё проценты не считаются: `h-full` внутри тела становился `auto`, и
+   * раскладка со своими прокрутками (список тайлов в админке) растягивалась по содержимому —
+   * прокручивалось всё окно целиком. На мобильном окно и так во весь экран через inset-0.
+   */
+  fixedHeight?: boolean;
   /** Set false for destructive flows that must be dismissed explicitly. */
   dismissOnBackdrop?: boolean;
   children: ReactNode;
@@ -58,6 +65,7 @@ export function Modal({
   actions,
   footer,
   size = 'md',
+  fixedHeight = false,
   dismissOnBackdrop = true,
   children,
 }: ModalProps) {
@@ -171,7 +179,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
-        className={`modal-shell ${WIDTHS[size]}`}
+        className={`modal-shell ${WIDTHS[size]} ${fixedHeight ? 'md:h-[90vh]' : ''}`}
         style={{ zIndex: 50 + layer * LAYER_STEP }}
       >
         {(title || actions) && (

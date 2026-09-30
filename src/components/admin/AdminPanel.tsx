@@ -151,6 +151,8 @@ export function AdminPanel({
       open={open}
       onClose={onClose}
       size="full"
+      // Редактору тайлов нужна определённая высота: без неё список не прокручивается отдельно.
+      fixedHeight
       title="Админ-панель"
       subtitle="Игроки, экономика, журнал и обслуживание"
       icon={<Shield size={16} />}

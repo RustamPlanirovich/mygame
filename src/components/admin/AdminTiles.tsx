@@ -501,7 +501,7 @@ export function AdminTiles({
   const box = visual ? layoutIcon(visual, artAspect) : null;
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3" data-art-tick={artTick}>
+    <div className="flex min-h-0 flex-col gap-3 lg:h-full" data-art-tick={artTick}>
       <Alert tone="warning" title="Правка видна всем игрокам">
         Сохранение становится значением по умолчанию для всей игры: у открытых вкладок карта
         перерисуется без перезагрузки. До сохранения изменения видит только этот браузер —
@@ -534,11 +534,18 @@ export function AdminTiles({
       {/*
         * grid-rows-[minmax(0,1fr)]: без явной строки нулевой минимальной высоты ряд грида
         * растягивается под содержимое, и список из четырёхсот иконок утаскивал вниз всю
-        * админ-панель — прокручивалось окно целиком, а не список.
+        * админ-панель — прокручивалось окно целиком, а не список. Одного этого мало: высота
+        * должна быть определённой по всей цепочке, поэтому у окна админки `fixedHeight` —
+        * от одного max-height проценты не считаются, и `h-full` выше молча становился auto.
+        *
+        * Всё это только с lg, где колонки стоят рядом. В одну колонку явная строка отдала бы
+        * списку остаток после правой колонки, то есть ноль, — там список просто получает
+        * свою высоту и прокручивается сам, а вкладка — целиком. lg:min-h — чтобы на низком
+        * экране ряд не сплющивался в ноль: тогда прокручивается вкладка, но список — отдельно.
         */}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 lg:grid-cols-[280px_1fr]">
+      <div className="grid min-h-0 flex-1 gap-3 lg:min-h-[24rem] lg:grid-cols-[280px_1fr] lg:grid-rows-[minmax(0,1fr)]">
         {/* Список тайлов */}
-        <Panel title="Тайлы и иконки" className="min-h-0 overflow-hidden">
+        <Panel title="Тайлы и иконки" className="h-[60vh] min-h-0 overflow-hidden lg:h-auto">
           <div className="flex h-full min-h-0 flex-col gap-2">
             <div className="shrink-0 overflow-x-auto">
               <Tabs items={tabs} value={kindTab} onChange={setKindTab} size="sm" scroll />
@@ -591,12 +598,16 @@ export function AdminTiles({
           </div>
         </Panel>
 
-        {/* Превью, настройки и история */}
-        <div className="flex min-h-0 flex-col gap-3">
-        <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)] gap-3 xl:grid-cols-[auto_1fr]">
+        {/*
+          * Превью, настройки и история. Превью и настройки — в полную высоту, без своих
+          * прокруток: пока они делили колонку с историей (у той фиксированные max-h-72),
+          * на обычном ноутбуке от них оставалась полоса в полторы сотни пикселей, и крутить
+          * ползунок, не видя соту, было нельзя. Не влезает — прокручивается колонка целиком.
+          */}
+        <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1">
+        <div className="grid shrink-0 gap-3 xl:grid-cols-[auto_1fr]">
           <Panel
-            className="min-h-0 overflow-hidden"
-            bodyClassName="overflow-auto"
+            bodyClassName="overflow-x-auto"
             title={selected ? selected.title : 'Тайл'}
             subtitle={
               isUiIcon
@@ -664,10 +675,9 @@ export function AdminTiles({
             )}
           </Panel>
 
+          {/* Без overflow: выпадающий список картинок и значков не должен обрезаться панелью. */}
           <Panel
             title="Настройки"
-            className="min-h-0 overflow-hidden"
-            bodyClassName="overflow-y-auto"
             actions={
               <button type="button" className="btn-ghost btn-xs" onClick={resetTile}>
                 <RotateCcw size={11} aria-hidden="true" />
@@ -678,7 +688,9 @@ export function AdminTiles({
             {!visual || !selected ? (
               <EmptyState title="Выберите тайл слева" />
             ) : (
-              <div className="space-y-3">
+              // С xl панель стоит справа от превью и шире 600px: поля по одному в строку
+              // растягивали её выше колонки, и низ настроек уходил под прокрутку.
+              <div className="space-y-3 xl:grid xl:grid-cols-2 xl:gap-x-4 xl:gap-y-3 xl:space-y-0">
                 <Field label="Картинка" hint="Без картинки рисуется значок">
                   <OptionPicker
                     value={visual.art ?? ''}
@@ -700,7 +712,7 @@ export function AdminTiles({
                   />
                 </Field>
 
-                <div className="flex flex-wrap gap-2">
+                <div className="flex flex-wrap gap-2 xl:self-end">
                   <button
                     type="button"
                     className="btn-ghost btn-xs"
@@ -819,7 +831,7 @@ export function AdminTiles({
                   onChange={(opacity) => patch({ opacity })}
                 />
 
-                <p className="text-3xs leading-relaxed text-content-faint">
+                <p className="text-3xs leading-relaxed text-content-faint xl:col-span-2">
                   {isUiIcon ? (
                     <>
                       Настройка действует везде, где интерфейс показывает эту иконку: верхняя
@@ -1100,10 +1112,14 @@ function PresetList({
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
 
   return (
+    // bodyClassName flex: без него у списка ниже не работали flex-1/min-h-0, панель
+    // обрезала его по max-h, и сохранения ниже шестого были недостижимы — прокрутки не было.
+    // С lg панель забирает остаток колонки под настройками, но не меньше 12rem.
     <Panel
       title="Сохранённые конфигурации"
       subtitle="Каждое сохранение попадает сюда целиком — любое можно вернуть"
-      className="max-h-72 shrink-0 overflow-hidden"
+      className="max-h-72 overflow-hidden lg:max-h-none lg:min-h-[12rem] lg:flex-1"
+      bodyClassName="flex flex-col"
     >
       {presets.length === 0 ? (
         <EmptyState
