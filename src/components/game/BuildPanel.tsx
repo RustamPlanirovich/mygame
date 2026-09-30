@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { activeGridDistance } from '../../core/math/hexGeometry';
+import { hexDistance } from '../../core/math/hexGeometry';
 import type Decimal from 'break_eternity.js';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore, calculateCost, getBasePos } from '../../features/gameStore';
@@ -245,9 +245,9 @@ export function BuildPanel() {
       if (!b.proximityRules?.length) continue;
       const inRange = neighbors.filter((n) => {
         if (!n.coord) return false;
-        // Расстояние в шагах по геометрии текущей карты (bigplan.md, пункты 21, 31):
+        // Расстояние в шагах по сотам (bigplan.md, пункты 21, 31):
         // подсказка о бонусах должна совпадать с тем, что реально посчитает движок.
-        const distance = activeGridDistance(n.coord.x, n.coord.y, grid.selected!.x, grid.selected!.y);
+        const distance = hexDistance(n.coord.x, n.coord.y, grid.selected!.x, grid.selected!.y);
         return b.proximityRules!.some((rule) => distance <= rule.radius);
       });
       const multiplier = getTotalProximityMultiplier(

@@ -7,9 +7,6 @@ import type { ResourceType, TechnologyId } from './gameTypes';
 // Размер карты
 export type MapSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge';
 
-// Тип сетки
-export type GridType = 'square' | 'hex';
-
 // Сложность карты
 export type MapDifficulty = 'easy' | 'normal' | 'hard' | 'extreme' | 'nightmare';
 
@@ -76,7 +73,6 @@ export interface MapDefinition {
   emoji: string;
   description: string;
   size: MapSize;
-  gridType: GridType;
   difficulty: MapDifficulty;
   modifiers: MapModifier[];
   gridDimensions: { width: number; height: number };
@@ -102,7 +98,6 @@ export interface MapBonus {
 export interface GeneratedMapData {
   mapId: string;
   startedAt: number;
-  gridType: GridType;
   gridDimensions: { width: number; height: number };
   modifiers: MapModifier[];
   activeEvents: Array<{

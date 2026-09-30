@@ -13,7 +13,6 @@
 import type { DepositType } from '../core/gameTypes';
 import type { 
   MapDefinition,
-  GridType,
   MapModifier,
   MapId,
   ActiveMapState
@@ -37,7 +36,6 @@ export interface GeneratedMap {
   mapId: string;
   width: number;
   height: number;
-  gridType: GridType;
   tiles: Map<string, MapTile>;
   deposits: Record<string, DepositType>;
   islands?: number[][]; // Для asteroid_field
@@ -124,7 +122,6 @@ export function generateMap(mapDef: MapDefinition, seed?: number): GeneratedMap 
     mapId: mapDef.id,
     width,
     height,
-    gridType: mapDef.gridType,
     tiles,
     deposits,
     islands,
@@ -316,101 +313,6 @@ export function createActiveMapState(mapId: MapId): ActiveMapState {
  */
 export function canBuildOnTile(tile: MapTile): boolean {
   return tile.type === 'empty' || tile.type === 'deposit';
-}
-
-/**
- * Получение соседей клетки (для hex или square)
- */
-export function getNeighbors(
-  x: number,
-  y: number,
-  gridType: GridType,
-  width: number,
-  height: number
-): Array<{ x: number; y: number }> {
-  const neighbors: Array<{ x: number; y: number }> = [];
-
-  if (gridType === 'square') {
-    // 4 направления для квадратной сетки
-    const dirs = [
-      { dx: 0, dy: -1 },
-      { dx: 1, dy: 0 },
-      { dx: 0, dy: 1 },
-      { dx: -1, dy: 0 },
-    ];
-    for (const { dx, dy } of dirs) {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-        neighbors.push({ x: nx, y: ny });
-      }
-    }
-  } else {
-    // 6 направлений для гексагональной сетки (offset coordinates)
-    const isOddRow = y % 2 === 1;
-    const dirs = isOddRow
-      ? [
-          { dx: 1, dy: -1 },
-          { dx: 1, dy: 0 },
-          { dx: 1, dy: 1 },
-          { dx: 0, dy: 1 },
-          { dx: -1, dy: 0 },
-          { dx: 0, dy: -1 },
-        ]
-      : [
-          { dx: 0, dy: -1 },
-          { dx: 1, dy: 0 },
-          { dx: 0, dy: 1 },
-          { dx: -1, dy: 1 },
-          { dx: -1, dy: 0 },
-          { dx: -1, dy: -1 },
-        ];
-    for (const { dx, dy } of dirs) {
-      const nx = x + dx;
-      const ny = y + dy;
-      if (nx >= 0 && nx < width && ny >= 0 && ny < height) {
-        neighbors.push({ x: nx, y: ny });
-      }
-    }
-  }
-
-  return neighbors;
-}
-
-/**
- * Расчёт расстояния между клетками
- */
-export function getDistance(
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-  gridType: GridType
-): number {
-  if (gridType === 'square') {
-    return Math.abs(x1 - x2) + Math.abs(y1 - y2);
-  } else {
-    // Hex distance using cube coordinates
-    const col1 = x1;
-    const row1 = y1;
-    const col2 = x2;
-    const row2 = y2;
-
-    // Convert offset to cube
-    const x1c = col1 - Math.floor(row1 / 2);
-    const z1c = row1;
-    const y1c = -x1c - z1c;
-
-    const x2c = col2 - Math.floor(row2 / 2);
-    const z2c = row2;
-    const y2c = -x2c - z2c;
-
-    return Math.max(
-      Math.abs(x1c - x2c),
-      Math.abs(y1c - y2c),
-      Math.abs(z1c - z2c)
-    );
-  }
 }
 
 /**

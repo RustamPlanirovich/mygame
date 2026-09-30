@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import type { DepositType, GridCoord } from '../core/gameTypes';
-import type { GridType } from '../core/gameTypes.maps';
 import { BUILDING_EVOLUTIONS } from '../core/constants/buildingEvolutions';
 import { DEPOSIT_PROFILES } from '../core/systems/deposits';
 import {
@@ -25,8 +24,6 @@ interface ShowcaseState {
   /** В каком состоянии показать весь каталог зданий. */
   catalogStatus: ShowcaseStatus;
   defense: ShowcaseDefenseMode;
-  /** Геометрия витрины; null — как у текущей карты. Арт тайла должен работать на обеих. */
-  geometry: GridType | null;
   /** Клетка, которую админ ткнул: плашка показывает, что на ней. */
   selected: GridCoord | null;
 
@@ -34,7 +31,6 @@ interface ShowcaseState {
   close: () => void;
   setCatalogStatus: (status: ShowcaseStatus) => void;
   setDefense: (mode: ShowcaseDefenseMode) => void;
-  setGeometry: (geometry: GridType | null) => void;
   select: (pos: GridCoord | null) => void;
 }
 
@@ -59,7 +55,6 @@ export const useShowcaseStore = create<ShowcaseState>((set, get) => ({
   grid: null,
   catalogStatus: 'normal',
   defense: 'calm',
-  geometry: null,
   selected: null,
 
   open: () => {
@@ -74,8 +69,6 @@ export const useShowcaseStore = create<ShowcaseState>((set, get) => ({
     set((s) => ({ catalogStatus, grid: s.active ? build(catalogStatus) : s.grid })),
 
   setDefense: (defense) => set({ defense }),
-
-  setGeometry: (geometry) => set({ geometry }),
 
   select: (selected) => set({ selected }),
 }));

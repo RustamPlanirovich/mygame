@@ -4,7 +4,7 @@
  */
 
 import type { Building, GridCoord } from '../core/gameTypes';
-import { activeGridDistance } from '../core/math/hexGeometry';
+import { hexDistance } from '../core/math/hexGeometry';
 
 /**
  * Проверяет, находится ли точка (targetX, targetY) в радиусе покрытия от точки (sourceX, sourceY)
@@ -17,14 +17,13 @@ export function isInRadius(
   radius: number
 ): boolean {
   /*
-   * Расстояние по геометрии ТЕКУЩЕЙ карты (bigplan.md, пункты 21, 31).
+   * Расстояние в шагах по сотам (bigplan.md, пункты 21, 31).
    *
-   * Было манхэттенское (dx + dy). На квадратной сетке это давало радиус в форме ромба, а не
-   * квадрата; на гексагональной — вообще чужую форму, потому что не учитывался сдвиг нечётных
-   * столбцов. То есть зона покрытия энергосети на hex-картах не совпадала с тем, что рисуется
+   * Было манхэттенское (dx + dy): на гексах это чужая форма, потому что не учитывался сдвиг
+   * нечётных столбцов. То есть зона покрытия энергосети на hex-картах не совпадала с тем, что рисуется
    * и что ожидает игрок.
    */
-  return activeGridDistance(sourceX, sourceY, targetX, targetY) <= radius;
+  return hexDistance(sourceX, sourceY, targetX, targetY) <= radius;
 }
 
 /**
@@ -126,7 +125,7 @@ export function getNearestPowerSource(
   for (const { building } of powerSources) {
     if (!building.coord) continue;
 
-    const distance = activeGridDistance(building.coord.x, building.coord.y, coord.x, coord.y);
+    const distance = hexDistance(building.coord.x, building.coord.y, coord.x, coord.y);
     
     if (distance < minDistance) {
       minDistance = distance;

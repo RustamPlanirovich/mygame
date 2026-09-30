@@ -22,12 +22,14 @@
  * ЯКОРЬ — ЦЕНТР КЛЕТКИ
  * Раньше конвертер возвращал левый-верхний угол для квадратов и центр для гексов, а вызывающий
  * код каждый раз дописывал `mode === 'hex' ? px : px + CELL / 2`. Где забывали — рисовался
- * квадрат 48×48 поверх сот (подсветка энергосети, зона логистики, рамки штрафов). Теперь
- * координата клетки всегда означает ЦЕНТР, а прямоугольник смещается на половину клетки в
- * единственном месте — там, где он рисуется.
+ * квадрат 48×48 поверх сот (подсветка энергосети, зона логистики, рамки штрафов). Координата
+ * клетки всегда означает ЦЕНТР.
+ *
+ * КВАДРАТНОЙ РАСКЛАДКИ БОЛЬШЕ НЕТ (bigplan 50): все карты гексовые, поэтому функции ниже не
+ * принимают геометрию — см. шапку hexGeometry.ts.
  */
 
-import { cubeRound, cubeToOffset, type GridGeometry } from './hexGeometry';
+import { cubeRound, cubeToOffset } from './hexGeometry';
 
 /** Радиус описанной окружности гекса: половина ширины по вершинам. */
 export const HEX_SIZE = 28;
@@ -42,92 +44,47 @@ export const HEX_ROW_STEP = HEX_HEIGHT;
 /** Сдвиг нечётных столбцов вниз (раскладка odd-q). */
 export const HEX_ODD_COL_OFFSET = HEX_HEIGHT / 2;
 
-/** Сторона квадратной клетки. */
-export const CELL = 48;
-/** Зазор между квадратными клетками. */
-export const GAP = 1;
-
-/** Шаг между центрами квадратных клеток по обеим осям. */
-export const SQUARE_STEP = CELL + GAP;
-
 /** Центр клетки в мировых пикселях. */
-export function cellCenterIn(
-  geometry: GridGeometry,
-  x: number,
-  y: number,
-): { px: number; py: number } {
-  if (geometry === 'hex') {
-    return {
-      px: HEX_WIDTH / 2 + x * HEX_COL_STEP,
-      // Чётность столбца — через `& 1`, как в offsetToCube: у отрицательных столбцов
-      // `x % 2` даёт -1, и левее нулевого столбца сдвиг рядов пропадал бы.
-      py: HEX_HEIGHT / 2 + y * HEX_ROW_STEP + ((x & 1) === 1 ? HEX_ODD_COL_OFFSET : 0),
-    };
-  }
+export function hexCenter(x: number, y: number): { px: number; py: number } {
   return {
-    px: GAP + x * SQUARE_STEP + CELL / 2,
-    py: GAP + y * SQUARE_STEP + CELL / 2,
+    px: HEX_WIDTH / 2 + x * HEX_COL_STEP,
+    // Чётность столбца — через `& 1`, как в offsetToCube: у отрицательных столбцов
+    // `x % 2` даёт -1, и левее нулевого столбца сдвиг рядов пропадал бы.
+    py: HEX_HEIGHT / 2 + y * HEX_ROW_STEP + ((x & 1) === 1 ? HEX_ODD_COL_OFFSET : 0),
   };
 }
 
 /**
- * Клетка, которой принадлежит точка. Обратная к cellCenterIn.
+ * Клетка, которой принадлежит точка. Обратная к hexCenter.
  *
- * На гексах «ближайший центр» и «клетка, внутри которой точка» — это одно и то же
- * (гекс совпадает с ячейкой Вороного своего центра), поэтому округления cube-координат
- * достаточно и отдельной проверки попадания в шестиугольник не нужно.
+ * «Ближайший центр» и «клетка, внутри которой точка» — это одно и то же (гекс совпадает с
+ * ячейкой Вороного своего центра), поэтому округления cube-координат достаточно и отдельной
+ * проверки попадания в шестиугольник не нужно.
  */
-export function pixelToCellIn(
-  geometry: GridGeometry,
-  px: number,
-  py: number,
-): { x: number; y: number } {
-  if (geometry === 'hex') {
-    const localX = px - HEX_WIDTH / 2;
-    const localY = py - HEX_HEIGHT / 2;
+export function pixelToHex(px: number, py: number): { x: number; y: number } {
+  const localX = px - HEX_WIDTH / 2;
+  const localY = py - HEX_HEIGHT / 2;
 
-    // Стандартное обратное преобразование для гексов с плоским верхом.
-    const q = ((2 / 3) * localX) / HEX_SIZE;
-    const r = (-localX / 3 + (Math.sqrt(3) / 3) * localY) / HEX_SIZE;
+  // Стандартное обратное преобразование для гексов с плоским верхом.
+  const q = ((2 / 3) * localX) / HEX_SIZE;
+  const r = (-localX / 3 + (Math.sqrt(3) / 3) * localY) / HEX_SIZE;
 
-    const { col, row } = cubeToOffset(cubeRound({ x: q, y: -q - r, z: r }));
-    // `col === 0 ? 0 : col` — округление точки чуть левее нулевого столбца даёт -0, а он
-    // ведёт себя как 0 везде, кроме Object.is и ключей Map. Отдаём наружу обычный ноль.
-    return { x: col === 0 ? 0 : col, y: row === 0 ? 0 : row };
-  }
-  return {
-    x: Math.floor((px - GAP) / SQUARE_STEP),
-    y: Math.floor((py - GAP) / SQUARE_STEP),
-  };
+  const { col, row } = cubeToOffset(cubeRound({ x: q, y: -q - r, z: r }));
+  // `col === 0 ? 0 : col` — округление точки чуть левее нулевого столбца даёт -0, а он
+  // ведёт себя как 0 везде, кроме Object.is и ключей Map. Отдаём наружу обычный ноль.
+  return { x: col === 0 ? 0 : col, y: row === 0 ? 0 : row };
 }
 
 /** Размер игрового поля в пикселях — по нему считается посадка и клампы камеры. */
-export function worldSizeIn(
-  geometry: GridGeometry,
-  width: number,
-  height: number,
-): { w: number; h: number } {
-  if (geometry === 'hex') {
-    return {
-      w: HEX_WIDTH + Math.max(0, width - 1) * HEX_COL_STEP,
-      // Нечётный столбец свисает ниже чётного ровно на полстроки — если он вообще есть.
-      h:
-        HEX_HEIGHT +
-        Math.max(0, height - 1) * HEX_ROW_STEP +
-        (width > 1 ? HEX_ODD_COL_OFFSET : 0),
-    };
-  }
+export function hexWorldSize(width: number, height: number): { w: number; h: number } {
   return {
-    w: width * SQUARE_STEP + GAP,
-    h: height * SQUARE_STEP + GAP,
+    w: HEX_WIDTH + Math.max(0, width - 1) * HEX_COL_STEP,
+    // Нечётный столбец свисает ниже чётного ровно на полстроки — если он вообще есть.
+    h:
+      HEX_HEIGHT +
+      Math.max(0, height - 1) * HEX_ROW_STEP +
+      (width > 1 ? HEX_ODD_COL_OFFSET : 0),
   };
-}
-
-/** Шаг сетки по осям — нужен рендеру, чтобы отсечь невидимые клетки. */
-export function cellStepIn(geometry: GridGeometry): { colStep: number; rowStep: number } {
-  return geometry === 'hex'
-    ? { colStep: HEX_COL_STEP, rowStep: HEX_ROW_STEP }
-    : { colStep: SQUARE_STEP, rowStep: SQUARE_STEP };
 }
 
 /**

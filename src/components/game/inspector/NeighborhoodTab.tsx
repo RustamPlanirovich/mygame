@@ -15,7 +15,7 @@ import { useGameStore } from '../../../features/gameStore';
 import { formatMultiplier, formatPercent } from '../../../core/math/format';
 import { calculateProximityBonus, getAdjacentBuildings } from '../../../core/math/proximity';
 import { detectDistricts, getDistrictBonusForBuilding } from '../../../core/math/districts';
-import { getActiveGridGeometry, gridNeighbors } from '../../../core/math/hexGeometry';
+import { hexNeighbors } from '../../../core/math/hexGeometry';
 import { getBuildingsWithCoordinates } from '../../../utils/proximityHelpers';
 import { GameIcon, IconText } from '../../ui/icons';
 import type { BuildingTileContext, TilePlacement } from './model';
@@ -61,7 +61,7 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
     const byName = new Map<string, number>();
     let empty = 0;
     let touchesBase = false;
-    for (const n of gridNeighbors(getActiveGridGeometry(), coord.x, coord.y)) {
+    for (const n of hexNeighbors(coord.x, coord.y)) {
       if (n.x < 0 || n.y < 0 || n.x >= grid.width || n.y >= grid.height) continue;
       if (!platformId && n.x === basePos.x && n.y === basePos.y) {
         touchesBase = true;

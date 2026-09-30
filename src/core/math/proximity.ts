@@ -3,7 +3,7 @@
  */
 
 import type { Building, BuildingType } from '../gameTypes';
-import { activeGridDistance } from './hexGeometry';
+import { hexDistance } from './hexGeometry';
 import { buildingCategory, type BuildingPassport } from '../constants/buildCategories';
 
 export type ProximityRuleType = 'bonus' | 'penalty' | 'required' | 'incompatible';
@@ -42,21 +42,17 @@ export function getAdjacentBuildings(
   buildings: Building[]
 ): Building[] {
   /*
-   * Расстояние считается по геометрии ТЕКУЩЕЙ карты (bigplan.md, пункты 21, 31).
+   * Расстояние считается в шагах по сотам (bigplan.md, пункты 21, 31, 50).
    *
    * Здесь было `Math.sqrt(dx*dx + dy*dy)` — евклидово расстояние по (x, y). На гексагональных
-   * картах (а их в игре четыре из девяти) это давало неверное соседство: клетки хранятся в
+   * картах это давало неверное соседство: клетки хранятся в
    * offset-координатах, у нечётных столбцов есть сдвиг на полряда, поэтому одинаковая разность
    * координат означает разное фактическое расстояние. Часть соседей терялась, часть
    * учитывалась ошибочно — то есть все правила близости на hex-картах работали не так.
-   *
-   * Заодно и на квадратных сетках поведение стало предсказуемым: теперь радиус измеряется
-   * в ШАГАХ (Чебышёв), а не в длине отрезка, где диагональ стоила 1.41 и «радиус 1» не
-   * включал диагональных соседей.
    */
   return buildings.filter(building => {
     if (!building.coord) return false;
-    const distance = activeGridDistance(building.coord.x, building.coord.y, x, y);
+    const distance = hexDistance(building.coord.x, building.coord.y, x, y);
     return distance <= radius && distance > 0; // Исключаем само здание (distance > 0)
   });
 }
@@ -65,7 +61,7 @@ export function getAdjacentBuildings(
  * Здесь были getManhattanDistance и getEuclideanDistance. Оба удалены (bigplan.md, пункты 21, 31):
  * ими никто не пользовался, а на гексагональных картах любая из этих метрик по (x, y) даёт
  * неверное расстояние — оставлять их значит оставлять готовую ловушку для следующей правки.
- * Единственный правильный способ — activeGridDistance из core/math/hexGeometry.
+ * Единственный правильный способ — hexDistance из core/math/hexGeometry.
  */
 
 /** Категория соседа в правилах близости и районах. */
@@ -147,7 +143,7 @@ export function calculateProximityBonus(
      */
     const inRadius = self
       ? neighbors.filter(
-          (n) => n.coord && activeGridDistance(n.coord.x, n.coord.y, self.x, self.y) <= rule.radius,
+          (n) => n.coord && hexDistance(n.coord.x, n.coord.y, self.x, self.y) <= rule.radius,
         )
       : neighbors;
     // Найти здания, соответствующие правилу

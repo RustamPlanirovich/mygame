@@ -2,10 +2,24 @@ import { useGameStore } from '../../features/gameStore';
 import { useEffect, useMemo, useState } from 'react';
 import { Maximize2, Minimize2, Home, Map as MapIcon, X } from 'lucide-react';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
-import { worldSizeIn } from '../../core/math/hexLayout';
-import { getActiveGridGeometry } from '../../core/math/hexGeometry';
+import { HEX_SIZE, hexCenter, hexPolygonPoints, hexWorldSize } from '../../core/math/hexLayout';
 
 const MINIMAP_SIZE = 80; // фиксированный размер мини-карты в пикселях
+
+/*
+ * Контуры всех сот рисуются только на полях до этого числа клеток. Мини-карта появляется,
+ * когда поле не влезает в окно, и на творческой карте 200×200 это 40 000 многоугольников в
+ * SVG — ради сетки, которую в 160 пикселях всё равно не различить.
+ */
+const MAX_OUTLINED_CELLS = 2500;
+
+/** Строка `points` для SVG из плоского массива вершин. */
+function svgPoints(cx: number, cy: number, radius: number): string {
+  const flat = hexPolygonPoints(cx, cy, radius);
+  const pairs: string[] = [];
+  for (let i = 0; i < flat.length; i += 2) pairs.push(`${flat[i].toFixed(1)},${flat[i + 1].toFixed(1)}`);
+  return pairs.join(' ');
+}
 
 /*
  * МИНИ-КАРТА — КНОПКА, А НЕ ОКНО (Scens/17, §3.5).
@@ -78,37 +92,41 @@ export const Minimap = () => {
     return '#3dc5de'; // cyan
   };
 
-  // Генерируем клетки мини-карты
+  /*
+   * Соты мини-карты — в МИРОВЫХ координатах, те же, что у FactoryGrid: масштаб до размера
+   * мини-карты делает viewBox. Раньше клетки раскладывались квадратиками x*cellSize, и
+   * мини-карта гексового поля показывала чужую форму.
+   */
   const cells = useMemo(() => {
     const result = [];
-    const maxDimension = Math.max(gridWidth, gridHeight);
-    const cellSize = MINIMAP_SIZE / maxDimension;
-    
     for (let y = 0; y < gridHeight; y++) {
       for (let x = 0; x < gridWidth; x++) {
         const key = `${x},${y}`;
         const buildingId = tiles[key];
-        
-        if (buildingId) {
-          const color = getBuildingColor(buildingId);
-          result.push({ 
-            x: x * cellSize, 
-            y: y * cellSize, 
-            size: cellSize,
-            color, 
-            key,
-            gridX: x,
-            gridY: y
-          });
-        }
+        if (!buildingId) continue;
+        const { px, py } = hexCenter(x, y);
+        result.push({ key, points: svgPoints(px, py, HEX_SIZE), color: getBuildingColor(buildingId), gridX: x, gridY: y });
       }
     }
     return result;
   }, [tiles, gridWidth, gridHeight]);
 
+  // Контуры пустых сот — один path на всё поле, а не многоугольник на клетку.
+  const outline = useMemo(() => {
+    if (gridWidth * gridHeight > MAX_OUTLINED_CELLS) return null;
+    const parts: string[] = [];
+    for (let y = 0; y < gridHeight; y++) {
+      for (let x = 0; x < gridWidth; x++) {
+        const { px, py } = hexCenter(x, y);
+        parts.push(`M${svgPoints(px, py, HEX_SIZE).replace(/ /g, 'L')}Z`);
+      }
+    }
+    return parts.join('');
+  }, [gridWidth, gridHeight]);
+
   const mapSize = isExpanded ? MINIMAP_SIZE * 2 : MINIMAP_SIZE;
 
-  const world = worldSizeIn(getActiveGridGeometry(), gridWidth, gridHeight);
+  const world = hexWorldSize(gridWidth, gridHeight);
   const oversized = world.w > viewport.w * OVERSIZE || world.h > viewport.h * OVERSIZE;
   if (!oversized) return null;
 
@@ -175,69 +193,29 @@ export const Minimap = () => {
             height: `${mapSize}px` 
           }}
         >
-          {/* Сетка */}
-          <svg 
-            width={mapSize} 
-            height={mapSize} 
+          {/* Сетка и здания: одна SVG в мировых координатах, пропорции поля сохраняются. */}
+          <svg
+            width={mapSize}
+            height={mapSize}
+            viewBox={`0 0 ${world.w} ${world.h}`}
             className="absolute inset-0"
           >
-            {/* Вертикальные линии */}
-            {Array.from({ length: gridWidth + 1 }).map((_, i) => {
-              const maxDim = Math.max(gridWidth, gridHeight);
-              const cellSize = mapSize / maxDim;
-              return (
-                <line
-                  key={`v-${i}`}
-                  x1={i * cellSize}
-                  y1={0}
-                  x2={i * cellSize}
-                  y2={mapSize}
-                  stroke="rgba(100, 100, 100, 0.2)"
-                  strokeWidth={0.5}
-                />
-              );
-            })}
-            {/* Горизонтальные линии */}
-            {Array.from({ length: gridHeight + 1 }).map((_, i) => {
-              const maxDim = Math.max(gridWidth, gridHeight);
-              const cellSize = mapSize / maxDim;
-              return (
-                <line
-                  key={`h-${i}`}
-                  x1={0}
-                  y1={i * cellSize}
-                  x2={mapSize}
-                  y2={i * cellSize}
-                  stroke="rgba(100, 100, 100, 0.2)"
-                  strokeWidth={0.5}
-                />
-              );
-            })}
-          </svg>
-
-          {/* Здания */}
-          {cells.map(cell => {
-            const scaledSize = isExpanded ? cell.size * 2 : cell.size;
-            const scaledX = isExpanded ? cell.x * 2 : cell.x;
-            const scaledY = isExpanded ? cell.y * 2 : cell.y;
-            return (
-              <div
-                key={cell.key}
-                className="absolute transition-all duration-200 hover:scale-110"
-                style={{
-                  left: `${scaledX}px`,
-                  top: `${scaledY}px`,
-                  width: `${scaledSize}px`,
-                  height: `${scaledSize}px`,
-                  backgroundColor: cell.color,
-                  opacity: 0.8,
-                }}
-                title={`Здание на (${cell.gridX}, ${cell.gridY})`}
+            {outline && (
+              <path
+                d={outline}
+                fill="none"
+                stroke="rgba(100, 100, 100, 0.35)"
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
               />
-            );
-          })}
+            )}
+            {cells.map((cell) => (
+              <polygon key={cell.key} points={cell.points} fill={cell.color} opacity={0.8}>
+                <title>{`Здание на (${cell.gridX}, ${cell.gridY})`}</title>
+              </polygon>
+            ))}
+          </svg>
         </div>
-
         {/* Легенда */}
         {isExpanded && (
           <div className="mt-2 pt-2 border-t border-cyber-gray/50">

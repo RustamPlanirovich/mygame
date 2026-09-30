@@ -15,7 +15,6 @@ import { useShowcaseStore } from '../../features/showcaseStore';
 import { getBuildingEmoji, getDepositEmoji } from '../../core/constants/buildingEmoji';
 import { depositLabel } from '../../core/i18n/label';
 import { tileVisualKey } from '../../core/tiles/tileVisual';
-import type { GridType } from '../../core/gameTypes.maps';
 import {
   SHOWCASE_DEFENSE_LABELS,
   SHOWCASE_STATUS_LABELS,
@@ -23,15 +22,6 @@ import {
   type ShowcaseStatus,
 } from '../../core/showcase/showcaseGrid';
 import { GameIcon } from '../ui/icons';
-import { Tabs, type TabItem } from '../ui';
-
-type GeometryChoice = 'map' | GridType;
-
-const GEOMETRY_TABS: readonly TabItem<GeometryChoice>[] = [
-  { id: 'map', label: 'Как у карты' },
-  { id: 'square', label: 'Квадраты' },
-  { id: 'hex', label: 'Гексы' },
-];
 
 const STATUS_OPTIONS = Object.entries(SHOWCASE_STATUS_LABELS) as [ShowcaseStatus, string][];
 const DEFENSE_OPTIONS = Object.entries(SHOWCASE_DEFENSE_LABELS) as [ShowcaseDefenseMode, string][];
@@ -41,8 +31,7 @@ export function ShowcaseBanner() {
   const selected = useShowcaseStore((s) => s.selected);
   const catalogStatus = useShowcaseStore((s) => s.catalogStatus);
   const defense = useShowcaseStore((s) => s.defense);
-  const geometry = useShowcaseStore((s) => s.geometry);
-  const { close, setCatalogStatus, setDefense, setGeometry } = useShowcaseStore.getState();
+  const { close, setCatalogStatus, setDefense } = useShowcaseStore.getState();
 
   const info = useMemo(() => {
     if (!grid || !selected) return null;
@@ -112,14 +101,6 @@ export function ShowcaseBanner() {
               ))}
             </select>
           </label>
-          <div className="sm:col-span-2">
-            <Tabs
-              items={GEOMETRY_TABS}
-              value={geometry ?? 'map'}
-              onChange={(id) => setGeometry(id === 'map' ? null : id)}
-              size="sm"
-            />
-          </div>
         </div>
 
         <div className="border-t border-cyber-gray/30 px-4 py-2 text-xs">

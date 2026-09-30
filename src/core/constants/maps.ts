@@ -1,6 +1,8 @@
 /**
  * Определения карт (Фаза 4)
- * 8 уникальных карт с разными характеристиками
+ *
+ * Сетка у всех карт гексовая (bigplan 50): поля `gridType` больше нет, геометрия одна на игру —
+ * см. шапку core/math/hexGeometry.ts.
  */
 
 import type { MapDefinition, MapDifficulty } from '../gameTypes.maps';
@@ -27,7 +29,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🛰️',
     description: 'Планета, на которую упал корабль. Руда, лёд и углерод под ногами; редких металлов нет. Сигнатуры на орбите есть.',
     size: 'medium',
-    gridType: 'square',
     difficulty: 'normal',
     modifiers: [],
     gridDimensions: { width: 18, height: 18 },
@@ -62,7 +63,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🏕️',
     description: 'Идеальное место для обучения. Богатые ресурсы, нет врагов, подробные подсказки.',
     size: 'tiny',
-    gridType: 'square',
     difficulty: 'easy',
     modifiers: ['peaceful', 'rich_deposits'],
     gridDimensions: { width: 8, height: 8 },
@@ -103,7 +103,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🌑',
     description: 'Суровый мир с минимумом ресурсов. Эффективность - ключ к выживанию.',
     size: 'small',
-    gridType: 'square',
     difficulty: 'normal',
     modifiers: ['poor_deposits'],
     gridDimensions: { width: 12, height: 12 },
@@ -141,7 +140,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '💎',
     description: 'Подземный мир, богатый кристаллами и редкими минералами.',
     size: 'medium',
-    gridType: 'hex',
     difficulty: 'normal',
     modifiers: ['rich_deposits'],
     gridDimensions: { width: 16, height: 16 },
@@ -181,7 +179,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🌋',
     description: 'Мир расплавленной лавы. Бесплатная геотермальная энергия, но опасные извержения.',
     size: 'medium',
-    gridType: 'square',
     difficulty: 'hard',
     modifiers: ['volcanic', 'hostile'],
     gridDimensions: { width: 16, height: 16 },
@@ -237,7 +234,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🧊',
     description: 'Замёрзшая луна с бесконечными запасами льда, но повышенным энергопотреблением.',
     size: 'large',
-    gridType: 'hex',
     difficulty: 'hard',
     modifiers: ['frozen', 'rich_deposits'],
     gridDimensions: { width: 20, height: 20 },
@@ -276,7 +272,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '☠️',
     description: 'Ядовитая атмосфера разъедает здания. Постоянная борьба за выживание.',
     size: 'medium',
-    gridType: 'square',
     difficulty: 'extreme',
     modifiers: ['toxic', 'hostile'],
     gridDimensions: { width: 16, height: 16 },
@@ -326,7 +321,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🪨',
     description: 'Сеть астероидов без единого рынка. Нужны мосты между островами.',
     size: 'huge',
-    gridType: 'hex',
     difficulty: 'hard',
     modifiers: ['asteroid_field', 'isolated'],
     gridDimensions: { width: 24, height: 24 },
@@ -367,7 +361,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🏛️',
     description: 'Остатки древней цивилизации. Можно найти мощные артефакты, но опасность на каждом шагу.',
     size: 'large',
-    gridType: 'hex',
     difficulty: 'nightmare',
     modifiers: ['ancient_ruins', 'hostile'],
     gridDimensions: { width: 20, height: 20 },
@@ -421,7 +414,6 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     emoji: '🎨',
     description: 'Безграничная песочница для экспериментов. Все ресурсы, все технологии, без ограничений.',
     size: 'huge',
-    gridType: 'square',
     difficulty: 'easy',
     modifiers: ['peaceful', 'rich_deposits', 'unlimited'],
     gridDimensions: { width: 200, height: 200 },
@@ -483,8 +475,8 @@ export interface MapUnlockProgress {
  * карты, а startMap в сторе проверял ДРУГОЕ — массив maps.unlockedMaps. Массив же пополнялся
  * ровно в одном месте (completeMap), которое ниоткуда не вызывается. Поэтому «доступную» карту
  * можно было выбрать, а запустить нельзя: startMap молча возвращал состояние без изменений.
- * Все четыре гексагональные карты закрыты требованиями (технологии и вознесение) — из-за этого
- * гексагональная сетка была недостижима в игре в принципе, и поле всегда оставалось квадратным.
+ * Все четыре тогдашние гексагональные карты были закрыты требованиями (технологии и
+ * вознесение) — из-за этого гексагональная сетка была недостижима в игре в принципе.
  */
 export function isMapUnlocked(map: MapDefinition, progress: MapUnlockProgress): boolean {
   const req = map.unlockRequirement;
@@ -520,13 +512,6 @@ export function getUnlockedMaps(
  */
 export function getMapsByDifficulty(difficulty: string): MapDefinition[] {
   return MAP_DEFINITIONS.filter(m => m.difficulty === difficulty);
-}
-
-/**
- * Получить карты по типу сетки
- */
-export function getMapsByGridType(gridType: 'square' | 'hex'): MapDefinition[] {
-  return MAP_DEFINITIONS.filter(m => m.gridType === gridType);
 }
 
 // ============================================================================

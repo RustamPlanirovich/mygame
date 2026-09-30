@@ -4,7 +4,7 @@
  */
 
 import type { Building } from '../gameTypes';
-import { activeGridDistance } from './hexGeometry';
+import { hexDistance } from './hexGeometry';
 import { getBuildingCategory } from '../math/proximity';
 
 export type DistrictType = 
@@ -190,13 +190,13 @@ function dbscan(buildings: Building[], epsilon: number, minPoints: number): Buil
     
     // Найти соседей
     /*
-      * Расстояние по геометрии текущей карты (bigplan.md, пункты 21, 31). Было евклидово
+      * Расстояние в шагах по сотам (bigplan.md, пункты 21, 31). Было евклидово
       * по (x, y), что на гексах давало неверное соседство из-за сдвига нечётных столбцов —
       * районы собирались не из тех зданий.
       */
     const neighbors = buildings.filter(b => {
       if (!b.coord || cellOf(b) === cellOf(building)) return false;
-      return activeGridDistance(b.coord.x, b.coord.y, building.coord!.x, building.coord!.y) <= epsilon;
+      return hexDistance(b.coord.x, b.coord.y, building.coord!.x, building.coord!.y) <= epsilon;
     });
     
     if (neighbors.length < minPoints - 1) continue; // -1 потому что building не включено в neighbors
@@ -215,7 +215,7 @@ function dbscan(buildings: Building[], epsilon: number, minPoints: number): Buil
       // Найти соседей текущего здания
       const currentNeighbors = buildings.filter(b => {
         if (!b.coord || cellOf(b) === cellOf(current) || visited.has(cellOf(b))) return false;
-        return activeGridDistance(b.coord.x, b.coord.y, current.coord!.x, current.coord!.y) <= epsilon;
+        return hexDistance(b.coord.x, b.coord.y, current.coord!.x, current.coord!.y) <= epsilon;
       });
       
       if (currentNeighbors.length >= minPoints - 1) {
@@ -271,14 +271,14 @@ export function detectDistricts(buildingsWithCoords: Building[]): District[] {
       /*
        * Центр кластера — среднее, то есть дробные координаты, а шаговое расстояние определено
        * только между клетками. Поэтому центр округляем до ближайшей клетки и дальше считаем
-       * в шагах: район получается правильным гексагональным (или квадратным) «диском», а не
-       * окружностью, наложенной на сетку с другой геометрией.
+       * в шагах: район получается правильным гексагональным «диском», а не окружностью,
+       * наложенной на сетку с другой геометрией.
        */
       const centerCellX = Math.round(centerX);
       const centerCellY = Math.round(centerY);
       const radius = Math.max(
         ...cluster.map(b =>
-          b.coord ? activeGridDistance(b.coord.x, b.coord.y, centerCellX, centerCellY) : 0,
+          b.coord ? hexDistance(b.coord.x, b.coord.y, centerCellX, centerCellY) : 0,
         )
       );
       
@@ -315,7 +315,7 @@ export function getDistrictBonusForBuilding(
   for (const district of districts) {
     // Тот же шаговый метрик, что и при расчёте радиуса — иначе проверка и построение
     // района жили бы в разных геометриях.
-    const distance = activeGridDistance(
+    const distance = hexDistance(
       building.coord.x,
       building.coord.y,
       Math.round(district.centerX),

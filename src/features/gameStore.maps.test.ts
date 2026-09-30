@@ -8,23 +8,22 @@
  * не вызывается. Массив навсегда оставался стартовой парой КВАДРАТНЫХ карт, все четыре
  * гексагональные закрыты требованиями — и «Начать игру» на доступной карте не делало ничего.
  *
- * Здесь проверяется правило запуска и то, что вместе с картой переключается геометрия, по
- * которой считается соседство: разойтись им — значит рисовать соты, а играть по квадратам.
+ * Здесь проверяется правило запуска. Переключателя геометрии вместе с картой больше нет: все
+ * карты гексовые (bigplan 50), и разойтись рисунку и соседству негде.
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { BUILDINGS_WITH_PROXIMITY, calculateCost, getBasePos, useGameStore } from './gameStore';
 import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
 import { SCENARIO } from '../core/constants/scenario';
-import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
-/** Первая гексагональная карта в списке: она закрыта требованием технологии. */
-const HEX_MAP = MAP_DEFINITIONS.find((m) => m.gridType === 'hex')!;
-const SQUARE_MAP = MAP_DEFINITIONS.find((m) => m.gridType === 'square')!;
+/** Карта, закрытая требованием технологии. */
+const TECH_MAP = getMapDefinition('map_crystal_caves')!;
+/** Стартовая планета: открыта сразу. */
+const CRASH_MAP = getMapDefinition('map_crash_site')!;
 
 beforeEach(() => {
   useGameStore.getState().resetGame();
-  setActiveGridGeometry('square');
 });
 
 /** Выполняет требование карты — ровно то, что показывает доступность на экране выбора. */
@@ -53,48 +52,31 @@ function satisfyRequirement(mapId: string) {
 describe('startMap и разблокировка', () => {
   it('карта, требование которой выполнено, ЗАПУСКАЕТСЯ', () => {
     // Регрессия: раньше здесь ничего не происходило — карта не значилась в unlockedMaps.
-    expect(useGameStore.getState().maps.unlockedMaps).not.toContain(HEX_MAP.id);
+    expect(useGameStore.getState().maps.unlockedMaps).not.toContain(TECH_MAP.id);
 
-    satisfyRequirement(HEX_MAP.id);
-    useGameStore.getState().startMap(HEX_MAP.id as any);
+    satisfyRequirement(TECH_MAP.id);
+    useGameStore.getState().startMap(TECH_MAP.id as any);
 
     const { maps, grid } = useGameStore.getState();
-    expect(maps.currentMapId).toBe(HEX_MAP.id);
-    expect(maps.activeMapData?.mapId).toBe(HEX_MAP.id);
-    expect(grid.width).toBe(HEX_MAP.gridDimensions.width);
-    expect(grid.height).toBe(HEX_MAP.gridDimensions.height);
+    expect(maps.currentMapId).toBe(TECH_MAP.id);
+    expect(maps.activeMapData?.mapId).toBe(TECH_MAP.id);
+    expect(grid.width).toBe(TECH_MAP.gridDimensions.width);
+    expect(grid.height).toBe(TECH_MAP.gridDimensions.height);
   });
 
   it('карта с невыполненным требованием не запускается', () => {
     const before = useGameStore.getState().maps.currentMapId;
-    useGameStore.getState().startMap(HEX_MAP.id as any);
+    useGameStore.getState().startMap(TECH_MAP.id as any);
     expect(useGameStore.getState().maps.currentMapId).toBe(before);
   });
 
   it('запущенная карта попадает в unlockedMaps — две системы сходятся', () => {
-    satisfyRequirement(HEX_MAP.id);
-    useGameStore.getState().startMap(HEX_MAP.id as any);
-    expect(useGameStore.getState().maps.unlockedMaps).toContain(HEX_MAP.id);
+    satisfyRequirement(TECH_MAP.id);
+    useGameStore.getState().startMap(TECH_MAP.id as any);
+    expect(useGameStore.getState().maps.unlockedMaps).toContain(TECH_MAP.id);
   });
 });
 
-describe('геометрия следует за картой', () => {
-  it('на hex-карте соседство считается по гексам, на квадратной — по квадратам', () => {
-    satisfyRequirement(HEX_MAP.id);
-    useGameStore.getState().startMap(HEX_MAP.id as any);
-    expect(getActiveGridGeometry()).toBe('hex');
-
-    useGameStore.getState().startMap(SQUARE_MAP.id as any);
-    expect(getActiveGridGeometry()).toBe('square');
-  });
-
-  it('в игре есть и гексагональные, и квадратные карты', () => {
-    // Если однажды все карты станут квадратными, гексагональный рендер станет мёртвым кодом,
-    // и лучше узнать об этом здесь, чем спустя месяц.
-    expect(MAP_DEFINITIONS.some((m) => m.gridType === 'hex')).toBe(true);
-    expect(MAP_DEFINITIONS.some((m) => m.gridType === 'square')).toBe(true);
-  });
-});
 
 /*
  * Регрессия: переход на новую карту оставлял счётчики зданий от предыдущей.
@@ -115,7 +97,7 @@ describe('счётчики зданий на новой карте', () => {
 
   it('счётчик обнуляется вместе с полем', () => {
     pretendBuilt(BATTERY, 21);
-    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+    useGameStore.getState().startMap(CRASH_MAP.id as any);
 
     const battery = useGameStore.getState().buildings.find((b) => b.id === BATTERY)!;
     expect(battery.count).toBe(0);
@@ -128,7 +110,7 @@ describe('счётчики зданий на новой карте', () => {
     ).energy!;
 
     pretendBuilt(BATTERY, 21);
-    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+    useGameStore.getState().startMap(CRASH_MAP.id as any);
 
     const battery = useGameStore.getState().buildings.find((b) => b.id === BATTERY)!;
     const cost = calculateCost(battery, 1).energy!;
@@ -150,7 +132,7 @@ describe('счётчики зданий на новой карте', () => {
       },
     }));
 
-    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+    useGameStore.getState().startMap(CRASH_MAP.id as any);
 
     const battery = useGameStore.getState().buildings.find((b) => b.id === BATTERY)!;
     expect(battery.count).toBe(2);
@@ -166,7 +148,7 @@ describe('счётчики зданий на новой карте', () => {
       },
     }));
 
-    useGameStore.getState().startMap(SQUARE_MAP.id as any);
+    useGameStore.getState().startMap(CRASH_MAP.id as any);
     expect(useGameStore.getState().grid.tileJobs).toEqual({});
   });
 });
@@ -191,50 +173,47 @@ describe('перезапуск протокола с выбором планет
     }));
 
   it('с пятой главы забег начинается на выбранной открытой планете', () => {
-    satisfyRequirement(HEX_MAP.id);
+    satisfyRequirement(TECH_MAP.id);
     enoughForPrestige(4);
 
-    useGameStore.getState().performPrestige(HEX_MAP.id as any);
+    useGameStore.getState().performPrestige(TECH_MAP.id as any);
 
     const { maps, grid, prestige } = useGameStore.getState();
     expect(prestige.prestigeCount).toBe(5);
-    expect(maps.currentMapId).toBe(HEX_MAP.id);
-    expect(grid.width).toBe(HEX_MAP.gridDimensions.width);
-    expect(grid.height).toBe(HEX_MAP.gridDimensions.height);
-    expect(getActiveGridGeometry()).toBe('hex');
+    expect(maps.currentMapId).toBe(TECH_MAP.id);
+    expect(grid.width).toBe(TECH_MAP.gridDimensions.width);
+    expect(grid.height).toBe(TECH_MAP.gridDimensions.height);
     expect(Object.keys(grid.tiles)).toHaveLength(0);
   });
 
   it('до пятой главы выбор игнорируется: протокол перезапускается на месте крушения', () => {
-    satisfyRequirement(HEX_MAP.id);
+    satisfyRequirement(TECH_MAP.id);
     enoughForPrestige(1);
 
-    useGameStore.getState().performPrestige(HEX_MAP.id as any);
+    useGameStore.getState().performPrestige(TECH_MAP.id as any);
 
     expect(useGameStore.getState().prestige.prestigeCount).toBe(2);
     expect(useGameStore.getState().maps.currentMapId).toBe('map_crash_site');
-    expect(getActiveGridGeometry()).toBe('square');
   });
 
   it('запертую планету выбрать нельзя даже в пятой главе', () => {
     enoughForPrestige(4);
 
-    useGameStore.getState().performPrestige(HEX_MAP.id as any);
+    useGameStore.getState().performPrestige(TECH_MAP.id as any);
 
     expect(useGameStore.getState().maps.currentMapId).toBe('map_crash_site');
   });
 
-  it('престиж с гекс-карты без выбора возвращает квадратную геометрию', () => {
-    satisfyRequirement(HEX_MAP.id);
-    useGameStore.getState().startMap(HEX_MAP.id as any);
-    expect(getActiveGridGeometry()).toBe('hex');
+  it('престиж с другой карты без выбора возвращает на место крушения', () => {
+    satisfyRequirement(TECH_MAP.id);
+    useGameStore.getState().startMap(TECH_MAP.id as any);
+    expect(useGameStore.getState().maps.currentMapId).toBe(TECH_MAP.id);
     enoughForPrestige(0);
 
     useGameStore.getState().performPrestige();
 
     const { maps, grid } = useGameStore.getState();
     expect(maps.currentMapId).toBe('map_crash_site');
-    expect(getActiveGridGeometry()).toBe('square');
     expect(grid.width).toBe(getMapDefinition('map_crash_site')!.gridDimensions.width);
   });
 });
@@ -248,7 +227,7 @@ describe('перезапуск протокола с выбором планет
  * на своей клетке: поле растёт вправо и вниз, и центр уезжал бы с каждым уровнем.
  */
 describe('расширение сектора', () => {
-  const SMALL = MAP_DEFINITIONS.find((m) => m.gridType === 'square' && m.gridDimensions.width < 18)!;
+  const SMALL = MAP_DEFINITIONS.find((m) => m.gridDimensions.width < 18)!;
   const fund = () =>
     useGameStore.setState((s) => ({
       grid: {

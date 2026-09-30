@@ -1,5 +1,5 @@
 /**
- * ГЕОМЕТРИЯ СЕТКИ: КВАДРАТЫ И ГЕКСЫ (bigplan.md, пункты 21 и 31)
+ * ГЕОМЕТРИЯ СЕТКИ: ГЕКСЫ (bigplan.md, пункты 21, 31 и 50)
  *
  * ЧТО БЫЛО СЛОМАНО
  * Рендер гексов существовал и работал: карты объявляют `gridType: 'hex'`, FactoryGrid рисует
@@ -24,9 +24,15 @@
  * «odd-q». Формулы ниже — для неё. Пиксельная сторона раскладки живёт в hexLayout.ts и
  * обратна функциям offset <-> cube из этого файла; тесты hexLayout.test.ts не дадут им
  * разойтись.
+ *
+ * ПОЧЕМУ ГЕОМЕТРИЯ ОДНА (bigplan 50)
+ * Раньше геометрия была свойством карты: шесть карт квадратные, четыре гексовые, и каждое
+ * расстояние шло через модульный переключатель `activeGeometry`. Цена — две раскладки в каждом
+ * слое (рендер, клики, подложка, мини-карта, витрина, тесты) и класс ошибок «вижу одно,
+ * считается другое», если переключатель не выставили при загрузке или престиже. Теперь все
+ * карты гексовые, и геометрия не параметр, а факт. Сейвы не мигрируют: ключ `"x,y"` квадратной
+ * карты — это те же offset-координаты, просто соседей у клетки теперь шесть, а не восемь.
  */
-
-export type GridGeometry = 'square' | 'hex';
 
 export interface CubeCoord {
   x: number;
@@ -93,30 +99,6 @@ export function hexDistance(ax: number, ay: number, bx: number, by: number): num
   return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.z - b.z));
 }
 
-/**
- * Расстояние на квадратной сетке — тоже в шагах, но по Чебышёву (диагональ = один шаг).
- *
- * ВАЖНО: раньше здесь было евклидово расстояние, и радиус 2 захватывал 12 клеток вместо 24
- * (диагональ считалась за 1.41 шага). Чебышёв согласован с hexDistance: в обеих геометриях
- * «радиус N» означает «N шагов», и правила соседства читаются одинаково.
- */
-export function squareDistance(ax: number, ay: number, bx: number, by: number): number {
-  return Math.max(Math.abs(ax - bx), Math.abs(ay - by));
-}
-
-/** Расстояние в шагах для заданной геометрии. */
-export function gridDistance(
-  geometry: GridGeometry,
-  ax: number,
-  ay: number,
-  bx: number,
-  by: number,
-): number {
-  return geometry === 'hex'
-    ? hexDistance(ax, ay, bx, by)
-    : squareDistance(ax, ay, bx, by);
-}
-
 /** Направления к шести соседям в cube-координатах. */
 const CUBE_DIRECTIONS: CubeCoord[] = [
   { x: 1, y: -1, z: 0 },
@@ -136,68 +118,13 @@ export function hexNeighbors(col: number, row: number): Array<{ x: number; y: nu
   });
 }
 
-/** Восемь соседей квадратной клетки (включая диагонали — согласовано с Чебышёвым). */
-export function squareNeighbors(col: number, row: number): Array<{ x: number; y: number }> {
-  const out: Array<{ x: number; y: number }> = [];
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dy = -1; dy <= 1; dy++) {
-      if (dx === 0 && dy === 0) continue;
-      out.push({ x: col + dx, y: row + dy });
-    }
-  }
-  return out;
-}
-
-/** Непосредственные соседи для заданной геометрии. */
-export function gridNeighbors(
-  geometry: GridGeometry,
-  col: number,
-  row: number,
-): Array<{ x: number; y: number }> {
-  return geometry === 'hex' ? hexNeighbors(col, row) : squareNeighbors(col, row);
-}
-
 /**
  * Сколько клеток попадает в радиус N (не считая центральной).
- * Нужно для баланса: одно и то же правило «+5% за соседа» на гексах и квадратах затрагивает
- * разное число клеток, и это стоит видеть в тестах, а не обнаруживать по жалобам.
+ * Нужно для баланса: правило «+5% за соседа» затрагивает 6/18/36 клеток на радиусах 1/2/3,
+ * и это стоит видеть в тестах, а не обнаруживать по жалобам.
  */
-export function cellsInRadius(geometry: GridGeometry, radius: number): number {
+export function cellsInRadius(radius: number): number {
   if (radius <= 0) return 0;
-  if (geometry === 'hex') {
-    // 3 * N * (N + 1) — известная формула для гексагонального «диска» без центра.
-    return 3 * radius * (radius + 1);
-  }
-  // Квадрат со стороной (2N+1) без центра.
-  const side = 2 * radius + 1;
-  return side * side - 1;
-}
-
-// ============================================================================
-// ТЕКУЩАЯ ГЕОМЕТРИЯ
-// ============================================================================
-
-/*
- * Геометрия — свойство КАРТЫ, а не отдельного вызова, и нужна она в глубине расчётов:
- * proximity, районы, энергосеть, логистика. Протаскивать её параметром через все эти слои
- * значило бы менять десятки сигнатур ради значения, которое меняется раз за партию.
- *
- * Поэтому модульная переменная с явным сеттером — тот же приём, что уже используется в проекте
- * для множителя энергоёмкости от политик (setPolicyEnergyStorageMult). Все функции расстояния
- * принимают геометрию и параметром тоже: тесты не должны зависеть от глобального состояния.
- */
-let activeGeometry: GridGeometry = 'square';
-
-/** Установить геометрию текущей карты. Вызывается при загрузке и смене карты. */
-export function setActiveGridGeometry(geometry: GridGeometry): void {
-  activeGeometry = geometry;
-}
-
-export function getActiveGridGeometry(): GridGeometry {
-  return activeGeometry;
-}
-
-/** Расстояние в шагах по геометрии ТЕКУЩЕЙ карты. */
-export function activeGridDistance(ax: number, ay: number, bx: number, by: number): number {
-  return gridDistance(activeGeometry, ax, ay, bx, by);
+  // 3 * N * (N + 1) — известная формула для гексагонального «диска» без центра.
+  return 3 * radius * (radius + 1);
 }

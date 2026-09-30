@@ -207,7 +207,6 @@ import { computePlatformDefense, platformDefenseDps } from '../core/systems/plat
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { playSfx } from '../core/audio/sfx';
 import { SCENARIO_DONE_TITLE, availableScenarioSteps, type ScenarioStep } from '../core/constants/scenario';
-import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
 /*
  * Когда последний раз проверяли условие текущей цели сценария. Вне стора: это троттлинг,
@@ -339,7 +338,6 @@ function collectRuleReadings(state: GameState): RuleReadings {
     happiness: state.culture?.happiness?.current ?? 100,
   };
 }
-import { generateMap } from '../utils/mapGenerator';
 import { getMapDefinition, isMapUnlocked, nextMapAfter, type MapUnlockProgress } from '../core/constants/maps';
 import {
   CULTURE_BUILDINGS,
@@ -1223,19 +1221,8 @@ function mapRunPatch(
   /** `seed` — карта дня (Scens/19, этап 7): одна раскладка на всех; без него — по часам. */
   opts: { keepEconomy: boolean; seed?: number },
 ): Pick<GameState, 'maps' | 'grid' | 'resources' | 'currency' | 'combat' | 'buildings'> {
-  /*
-   * Геометрия сетки — свойство карты (bigplan.md, пункты 21, 31). Устанавливаем её ДО
-   * генерации, потому что дальше всё соседство (близость, районы, энергосеть, логистика)
-   * считается по ней. Раньше расстояния везде считались евклидово по (x, y), и на четырёх
-   * hex-картах из девяти это была чужая геометрия.
-   */
-  setActiveGridGeometry(mapDef.gridType === 'hex' ? 'hex' : 'square');
-
   // Seed карты: заданный (карта дня) или по часам.
   const newSeed = opts.seed ?? Date.now();
-  
-  // Генерируем данные карты
-  const mapData = generateMap(mapDef, newSeed);
 
   /*
    * Размер поля — карта плюс уже купленные уровни «Сектор: Расширение» (runGridSize). Перелёт
@@ -1265,7 +1252,6 @@ function mapRunPatch(
     width,
     height,
     base: getBasePos({ width, height }),
-    geometry: mapDef.gridType === 'hex' ? 'hex' : 'square',
     ratePerSecond: depositRateOf,
     types: depositOptions.types,
     coverage: depositOptions.coverage,
@@ -1334,16 +1320,15 @@ function mapRunPatch(
   };
 
   /*
-   * generateMap отдаёт «сырую» карту (GeneratedMap: тайлы, депозиты, позиция базы) — это
-   * материал для сетки, а не запись о партии. В state.maps.activeMapData лежит
-   * GeneratedMapData: чем игрок сейчас занят и с какими модификаторами. Раньше сюда клали
-   * сырую карту целиком, и всё, что читает activeMapData (модификаторы, статистика,
-   * события карты), получало undefined.
+   * В state.maps.activeMapData лежит GeneratedMapData — запись о партии: чем игрок сейчас
+   * занят и с какими модификаторами. Раньше сюда клали «сырую» карту generateMap целиком, и
+   * всё, что читает activeMapData (модификаторы, статистика, события карты), получало
+   * undefined. Сама generateMap здесь больше не вызывается (bigplan 50): из её результата
+   * брался только тип сетки, а жилы давно раскладывает generateDepositField.
    */
   const activeMapData: GeneratedMapData = {
     mapId,
     startedAt: Date.now(),
-    gridType: mapData.gridType,
     gridDimensions: { width, height },
     modifiers: mapDef.modifiers,
     activeEvents: [],
@@ -3197,7 +3182,6 @@ const generateDeposits = (
     width,
     height,
     base: getBasePos({ width, height }),
-    geometry: getActiveGridGeometry(),
     ratePerSecond: depositRateOf,
     types: options.types,
     coverage: options.coverage,
@@ -3319,7 +3303,6 @@ const scatterDepositsInto = (
     width: grid.width,
     height: grid.height,
     base: getBasePos(grid),
-    geometry: getActiveGridGeometry(),
     ratePerSecond: depositRateOf,
     types: options.types,
     coverage: options.coverage,
@@ -9938,13 +9921,6 @@ export const useGameStore = create<GameState>((set, get) => ({
         const mapDef = getMapDefinition(currentMapId);
         if (mapDef) {
           /*
-           * Геометрия сетки восстанавливается вместе с картой (bigplan.md, пункты 21, 31).
-           * Без этой строки после перезагрузки страницы hex-карта считала бы соседство
-           * по квадратной геометрии: startMap при загрузке сейва не вызывается.
-           */
-          setActiveGridGeometry(mapDef.gridType === 'hex' ? 'hex' : 'square');
-
-          /*
            * Сетку здесь можно только РАСШИРИТЬ до размеров карты — см. gridSizeForLoadedMap.
            * Обрезка до mapDimensions теряла клетки, добытые «Сектор: Расширение», и сдвигала
            * базу (она в центре), то есть перезагрузка страницы откатывала прогресс.
@@ -11020,13 +10996,6 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (currentMapId) {
         const mapDef = getMapDefinition(currentMapId);
         if (mapDef) {
-          /*
-           * Геометрия сетки восстанавливается вместе с картой (bigplan.md, пункты 21, 31).
-           * Без этой строки после перезагрузки страницы hex-карта считала бы соседство
-           * по квадратной геометрии: startMap при загрузке сейва не вызывается.
-           */
-          setActiveGridGeometry(mapDef.gridType === 'hex' ? 'hex' : 'square');
-
           /*
            * Сетку здесь можно только РАСШИРИТЬ до размеров карты — см. gridSizeForLoadedMap.
            * Обрезка до mapDimensions теряла клетки, добытые «Сектор: Расширение», и сдвигала
@@ -13392,8 +13361,6 @@ export const useGameStore = create<GameState>((set, get) => ({
      */
     resetTickSchedule();
     resetBuildingRuleCache();
-    // Новая партия — на месте крушения, а оно квадратное: геометрия прошлой гекс-карты не должна пережить сброс.
-    setActiveGridGeometry('square');
 
     /*
      * Финансы живут в отдельном сторе, и resetGame их не трогал — новая игра начиналась
@@ -14108,11 +14075,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       /*
        * Где начинается новый забег (Scens/17, §4.7). Перелёт на другую планету — часть
        * перезапуска протокола, а не отдельный второй сброс рядом с ним. Стартовая планета —
-       * то самое поле DEFAULT_GRID; но и тогда карта и геометрия ставятся явно: раньше престиж
-       * с гекс-карты оставлял гекс-геометрию и чужой currentMapId на квадратном поле.
+       * то самое поле DEFAULT_GRID; но и тогда карта ставится явно: раньше престиж с другой
+       * карты оставлял чужой currentMapId на стартовом поле.
        */
       if (runMapId === STARTER_MAP_ID) {
-        setActiveGridGeometry('square');
         return {
           ...reset,
           maps: {
@@ -15487,7 +15453,6 @@ export const useGameStore = create<GameState>((set, get) => ({
       const runRecord: GeneratedMapData = activeMapData ?? {
         mapId: currentMapId,
         startedAt: now,
-        gridType: mapDef?.gridType ?? 'square',
         gridDimensions: { width: state.grid.width, height: state.grid.height },
         modifiers: mapDef?.modifiers ?? [],
         activeEvents: [],

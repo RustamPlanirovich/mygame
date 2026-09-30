@@ -17,7 +17,7 @@ import {
   type DepositReserves,
 } from './deposits';
 import type { DepositType } from '../gameTypes';
-import { gridDistance, gridNeighbors } from '../math/hexGeometry';
+import { hexDistance, hexNeighbors } from '../math/hexGeometry';
 
 /** Детерминированный ГПСЧ: тесты про распределение не должны мигать через раз. */
 function mulberry32(seed: number): () => number {
@@ -50,7 +50,6 @@ const field = (seed: number, over: Partial<Parameters<typeof generateDepositFiel
     width: 18,
     height: 18,
     base: { x: 9, y: 9 },
-    geometry: 'hex',
     ratePerSecond: rateOf,
     rng: mulberry32(seed),
     ...over,
@@ -90,7 +89,7 @@ describe('generateDepositField: как они разложены', () => {
     const keys = Object.keys(deposits);
     const withSameNeighbour = keys.filter((key) => {
       const [x, y] = key.split(',').map(Number);
-      return gridNeighbors('hex', x, y).some((n) => deposits[`${n.x},${n.y}`] === deposits[key]);
+      return hexNeighbors(x, y).some((n) => deposits[`${n.x},${n.y}`] === deposits[key]);
     });
     // При равномерном шуме с покрытием 14% соседа того же типа имело бы меньшинство клеток.
     expect(withSameNeighbour.length / keys.length).toBeGreaterThan(0.6);
@@ -100,7 +99,7 @@ describe('generateDepositField: как они разложены', () => {
     const { deposits } = field(9);
     for (const key of Object.keys(deposits)) {
       const [x, y] = key.split(',').map(Number);
-      expect(gridDistance('hex', x, y, 9, 9)).toBeGreaterThanOrEqual(2);
+      expect(hexDistance(x, y, 9, 9)).toBeGreaterThanOrEqual(2);
     }
   });
 
@@ -111,7 +110,7 @@ describe('generateDepositField: как они разложены', () => {
         const near = Object.entries(deposits).some(([key, type]) => {
           if (type !== starter) return false;
           const [x, y] = key.split(',').map(Number);
-          return gridDistance('hex', x, y, 9, 9) <= 6;
+          return hexDistance(x, y, 9, 9) <= 6;
         });
         expect(near, `${starter} рядом с базой, seed=${seed}`).toBe(true);
       }
@@ -145,7 +144,6 @@ describe('generateDepositField: как они разложены', () => {
       width: 20,
       height: 20,
       base: { x: 9, y: 9 },
-      geometry: 'square',
       ratePerSecond: rateOf,
       rng: mulberry32(4),
       taken: (key) => taken.has(key),
@@ -163,7 +161,6 @@ describe('generateDepositField: как они разложены', () => {
       width: 6,
       height: 6,
       base: { x: 3, y: 3 },
-      geometry: 'square',
       ratePerSecond: rateOf,
       rng: mulberry32(8),
       coverage: 0.9,

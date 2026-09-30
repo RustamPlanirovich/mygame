@@ -4,7 +4,7 @@
  */
 
 import type { Building, GridCoord } from '../core/gameTypes';
-import { activeGridDistance } from '../core/math/hexGeometry';
+import { hexDistance } from '../core/math/hexGeometry';
 
 /**
  * Максимальная дистанция без штрафа (базовое значение)
@@ -114,15 +114,13 @@ export function isInLogisticsNetwork(
 }
 
 /**
- * Расстояние между двумя клетками в ШАГАХ по геометрии текущей карты
- * (bigplan.md, пункты 21, 31).
+ * Расстояние между двумя клетками в ШАГАХ по сотам (bigplan.md, пункты 21, 31).
  *
  * Было манхэттенское (dx + dy): на гексах оно игнорирует сдвиг нечётных столбцов, поэтому
- * логистическая эффективность и радиус узлов считались по чужой геометрии. На квадратной
- * сетке манхэттен ещё и делал зону покрытия ромбом вместо квадрата.
+ * логистическая эффективность и радиус узлов считались по чужой геометрии.
  */
 export function calculateDistance(from: GridCoord, to: GridCoord): number {
-  return activeGridDistance(from.x, from.y, to.x, to.y);
+  return hexDistance(from.x, from.y, to.x, to.y);
 }
 
 /**

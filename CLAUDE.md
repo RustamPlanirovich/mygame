@@ -112,7 +112,8 @@ npx vitest run -t "за 5 секунд редкие подсистемы"
 `formatExact`, `formatPercent`, `formatMultiplier`, `formatRate`, `formatTime` из
 `src/core/math/format.ts`.
 
-**Сетка гексагональная, плоский верх, раскладка odd-q.** Логика соседства — `core/math/hexGeometry.ts`,
+**Сетка гексагональная у всех карт (квадратов нет с bigplan 50), плоский верх, раскладка odd-q.**
+Логика соседства — `core/math/hexGeometry.ts`,
 пиксели — `core/math/hexLayout.ts`; координата клетки всегда означает ЦЕНТР. Рендер —
 `components/game/FactoryGrid.tsx` на pixi.js.
 

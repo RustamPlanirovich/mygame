@@ -10,8 +10,8 @@
  * разница в пять раз там, где по смыслу нужны порядки.
  *
  * ЧТО СТАЛО. Клетки раздаются ПЯТНАМИ (жилами): выбирается центр, тип по весу редкости и
- * размер пятна, дальше пятно растёт случайным блужданием по соседям ТЕКУЩЕЙ геометрии
- * (гекс/квадрат — та же, по которой считаются соседство и энергосеть). Общая доля
+ * размер пятна, дальше пятно растёт случайным блужданием по соседям в сотах (те же шесть
+ * соседей, по которым считаются соседство и энергосеть). Общая доля
  * занятых клеток задаётся одним числом `coverage`, а не суммой десяти независимых шансов,
  * которую никто не держал в уме.
  *
@@ -28,7 +28,7 @@
  */
 
 import type { DepositType } from '../gameTypes';
-import { gridDistance, gridNeighbors, type GridGeometry } from '../math/hexGeometry';
+import { hexDistance, hexNeighbors } from '../math/hexGeometry';
 
 /** Остаток и первоначальный объём клетки. Строки — как в буферах: в гриде нет живых Decimal. */
 export interface DepositReserve {
@@ -185,8 +185,6 @@ export interface GenerateDepositsInput {
   height: number;
   /** Клетка базы: на ней и вплотную к ней месторождений не бывает. */
   base: { x: number; y: number };
-  /** Геометрия карты — по ней растут жилы, чтобы пятно было связным на экране. */
-  geometry: GridGeometry;
   /** Какие типы вообще доступны на этой карте. По умолчанию — все добываемые. */
   types?: DepositType[];
   /** Доля клеток под месторождениями. */
@@ -266,7 +264,6 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
     width,
     height,
     base,
-    geometry,
     coverage = DEFAULT_DEPOSIT_COVERAGE,
     richness = 1,
     ratePerSecond,
@@ -300,8 +297,8 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
     const key = keyOf(x, y);
     if (deposits[key]) return false;
     if (taken?.(key)) return false;
-    // Расстояние — в шагах по геометрии карты, тем же правилом, что у энергосети.
-    if (gridDistance(geometry, x, y, base.x, base.y) < MIN_DIST_FROM_BASE) return false;
+    // Расстояние — в шагах по сотам, тем же правилом, что у энергосети.
+    if (hexDistance(x, y, base.x, base.y) < MIN_DIST_FROM_BASE) return false;
     return true;
   };
 
@@ -331,7 +328,7 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
       reserves[key] = { left: String(total), total: String(total) };
       grown += 1;
 
-      for (const n of gridNeighbors(geometry, cell.x, cell.y)) {
+      for (const n of hexNeighbors(cell.x, cell.y)) {
         if (isFree(n.x, n.y)) frontier.push(n);
       }
     }

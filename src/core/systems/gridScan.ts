@@ -9,13 +9,13 @@
  * буферов, и в них жила СВОЯ, третья по счёту реализация «попадает ли клетка в радиус».
  * Она считала манхэттенское расстояние (`dx + dy`), тогда как
  * [powerGridHelpers](../../utils/powerGridHelpers.ts) и рисование сетки в FactoryGrid
- * ещё в прошлой итерации переведены на ШАГОВОЕ расстояние с учётом геометрии карты.
+ * ещё в прошлой итерации переведены на ШАГОВОЕ расстояние по сотам.
  *
  * Расхождение было не теоретическим. У генератора с радиусом 3 клетка (+2,+2) по шаговому
  * расстоянию отстоит на 2 — она подсвечена зелёным и игрок считает её запитанной; по
  * манхэттену это 4, то есть тик её НЕ запитывал, и здание молча не работало. На гексах
  * расхождение больше: там манхэттен по offset-координатам вообще не соответствует
- * соседству. Теперь метрика ровно одна — `activeGridDistance`, та же, что рисует сетку.
+ * соседству. Теперь метрика ровно одна — `hexDistance`, та же, что рисует сетку.
  *
  * ЗАЧЕМ SET<number>, А НЕ SET<string>. Ключ `y << 16 | x` — одно число вместо строки
  * `"x,y"`: заполнение идёт по всей площади радиусов на каждом тике, и строковые ключи
@@ -23,7 +23,7 @@
  */
 
 import type { Building } from '../gameTypes';
-import { activeGridDistance } from '../math/hexGeometry';
+import { hexDistance } from '../math/hexGeometry';
 import { isStorageBuilding, type StorageNode } from './storageNetwork';
 
 export interface GridScanInput {
@@ -101,7 +101,7 @@ function buildPowerMap(sources: readonly PowerSource[], width: number, height: n
         const key = encode(x, y);
         if (powered.has(key)) continue;
         // Та же метрика, что рисует зону покрытия и что использует powerGridHelpers.
-        if (activeGridDistance(src.x, src.y, x, y) <= r) powered.add(key);
+        if (hexDistance(src.x, src.y, x, y) <= r) powered.add(key);
       }
     }
   }

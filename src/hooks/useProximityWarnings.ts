@@ -3,7 +3,7 @@
  */
 
 import { useState, useCallback } from 'react';
-import { activeGridDistance } from '../core/math/hexGeometry';
+import { hexDistance } from '../core/math/hexGeometry';
 import type { Building } from '../core/gameTypes';
 import { evaluatePlacementQuality, getBuildingsWithCoordinates } from '../utils/proximityHelpers';
 import { isLocationPowered, getNearestPowerSource } from '../utils/powerGridHelpers';
@@ -90,7 +90,7 @@ export function checkBuildingPlacement(
         if (!b.coord) return false;
         // Геометрия текущей карты (bigplan.md, пункты 21, 31): предупреждение о размещении
         // обязано считать соседей так же, как движок близости.
-        const distance = activeGridDistance(b.coord.x, b.coord.y, x, y);
+        const distance = hexDistance(b.coord.x, b.coord.y, x, y);
         return distance <= maxRadius && distance > 0;
       });
 
@@ -118,7 +118,7 @@ export function checkBuildingPlacement(
       const neighbors = buildingsWithCoords.filter(b => {
         if (!b.coord) return false;
         // Та же геометрия, что и в ветке выше и в движке близости.
-        const distance = activeGridDistance(b.coord.x, b.coord.y, x, y);
+        const distance = hexDistance(b.coord.x, b.coord.y, x, y);
         return distance <= maxRadius && distance > 0;
       });
 

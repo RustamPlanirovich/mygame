@@ -11,7 +11,6 @@ import {
 } from '../../core/constants/buildingEmoji';
 import type { Building, ResourceType } from '../../core/gameTypes';
 import { getMapDefinition } from '../../core/constants/maps';
-import type { GridType } from '../../core/gameTypes.maps';
 import { ProximityWarningModal } from './ProximityWarningModal';
 import { PlatformBanner } from './PlatformBanner';
 import { ShowcaseBanner } from './ShowcaseBanner';
@@ -25,17 +24,16 @@ import { calculateLogisticsEfficiency } from '../../utils/logisticsHelpers';
 import { getCurrentEvolution } from '../../core/constants/buildingEvolutions';
 import { jobProgress } from '../../core/systems/construction';
 import { playSfx } from '../../core/audio/sfx';
-import { setActiveGridGeometry, gridDistance } from '../../core/math/hexGeometry';
+import { hexDistance } from '../../core/math/hexGeometry';
 import {
-  CELL,
-  GAP,
+  HEX_COL_STEP,
   HEX_HEIGHT,
+  HEX_ROW_STEP,
   HEX_SIZE,
-  cellCenterIn,
-  cellStepIn,
+  hexCenter,
   hexPolygonPoints,
-  pixelToCellIn,
-  worldSizeIn,
+  hexWorldSize,
+  pixelToHex,
 } from '../../core/math/hexLayout';
 import { clampCamera } from '../../core/math/cameraClamp';
 import {
@@ -71,13 +69,13 @@ import {
   tileVisualKey,
 } from '../../core/tiles/tileVisual';
 
-// Grid display mode - динамический, берётся из текущей карты.
-// ВАЖНО: схема карт (core/gameTypes.maps.ts -> GridType) допускает ТОЛЬКО 'square' | 'hex',
-// и ни одна из карт в core/constants/maps.ts не объявляет ничего другого.
-// Раньше здесь был третий режим 'isometric': недостижимая ветка, которую TypeScript
-// и помечал ошибкой TS2367 на сравнении `currentGridMode === 'isometric'`.
-// Мёртвый режим удалён — тип теперь честно совпадает с тем, что реально бывает в данных.
-type GridMode = GridType;
+/*
+ * Режима сетки больше нет (bigplan 50): все карты гексовые. Раньше здесь жили `GridMode`,
+ * режим витрины поверх режима карты и ref, защищавший захваченные замыкания от смены
+ * квадрат -> гекс. Геометрия одна — устаревать нечему.
+ */
+const cellCenter = hexCenter;
+const pixelToGrid = pixelToHex;
 
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 4.0;
@@ -190,27 +188,14 @@ function clamp(n: number, min: number, max: number) {
 // обёртки, читающие АКТУАЛЬНЫЙ режим сетки в момент вызова.
 
 export function FactoryGrid() {
-  // Получаем тип сетки из текущей карты
   const currentMapId = useGameStore((s) => s.maps.currentMapId);
-  const mapGridMode: GridMode = useMemo(() => {
-    if (!currentMapId) return 'square';
-    const mapDef = getMapDefinition(currentMapId);
-    return mapDef?.gridType ?? 'square';
-  }, [currentMapId]);
   /*
    * ВИТРИНА АДМИНИСТРАТОРА (bigplan 47): вместо сетки базы рисуется сетка витрины из своего
    * стора. Она вне GameState — тик её не трогает, автосейв не видит.
-   *
-   * Геометрия витрины своя (арт тайла проверяют и на квадратах, и на гексах), поэтому режимов
-   * два: `currentGridMode` — как РИСУЕМ, `mapGridMode` — какая геометрия у карты. Логике игры
-   * (setActiveGridGeometry ниже) отдаётся только второй: иначе переключатель витрины сменил бы
-   * правила соседства в идущем под ней тике.
    */
   const showcase = useShowcaseStore((s) => (s.active ? s.grid : null));
-  const showcaseGeometry = useShowcaseStore((s) => s.geometry);
   const showcaseDefense = useShowcaseStore((s) => s.defense);
   const showcaseSelected = useShowcaseStore((s) => s.selected);
-  const currentGridMode: GridMode = showcase ? (showcaseGeometry ?? mapGridMode) : mapGridMode;
   // На мирных картах волн не бывает — боевую индикацию там рисовать не по чему (bigplan 39).
   const isPeacefulMap = useMemo(() => {
     if (!currentMapId) return false;
@@ -459,49 +444,7 @@ export function FactoryGrid() {
     curWorldY: 0,
   });
 
-  // ─── ЗАЩИТА ОТ УСТАРЕВШЕГО РЕЖИМА СЕТКИ ────────────────────────────────────
-  // Bootstrap-эффект Pixi имеет deps [] и навсегда захватывает функции ПЕРВОГО
-  // рендера (handlePrimaryClick, fitCamera, обработчик GO_TO_BASE). А <FactoryGrid/>
-  // рендерится в App.tsx без key, поэтому смена карты компонент не перемонтирует.
-  // Раньше конвертеры замыкались на `currentGridMode`, и после перехода
-  // square -> hex клики продолжали считаться по квадратной математике,
-  // то есть попадали не в ту клетку.
-  //
-  // Теперь режим живёт в ref'е, который переписывается на КАЖДОМ рендере, а сами
-  // конвертеры читают его в МОМЕНТ ВЫЗОВА. Захваченное замыкание может быть сколь
-  // угодно старым — значение оно всё равно возьмёт актуальное. Устареть больше нечему:
-  // единственный источник режима — этот ref, и в нём нет копии, живущей дольше рендера.
-  const gridModeRef = useRef<GridMode>(currentGridMode);
-  gridModeRef.current = currentGridMode;
-
-  /*
-   * Единственная гарантия, что РЕНДЕР и ЛОГИКА не разойдутся по геометрии
-   * (bigplan.md, пункты 21, 31).
-   *
-   * Стор ставит геометрию в startMap и при загрузке сейва, но разойтись они могут незаметно:
-   * игрок видит гексы, а бонусы соседства считаются по квадратам. Здесь мы синхронизируем её
-   * с тем же значением, по которому реально рисуется сетка, — рассогласование становится
-   * невозможным.
-   *
-   * Исключение — витрина администратора: она рисуется в своей геометрии, а игра под ней идёт
-   * в геометрии карты, поэтому сюда идёт mapGridMode.
-   */
-  useEffect(() => {
-    setActiveGridGeometry(mapGridMode === 'hex' ? 'hex' : 'square');
-  }, [mapGridMode]);
-
-  // ЦЕНТР клетки в мировых пикселях — в обеих геометриях. Всё, что рисуется на клетке
-  // (иконка, дуга, рамка), позиционируется от центра; прямоугольник квадратной клетки
-  // смещается на половину стороны там, где рисуется.
-  const cellCenter = (x: number, y: number) => cellCenterIn(gridModeRef.current, x, y);
-
-  // Convert pixel coordinates to grid coordinates based on the CURRENT mode
-  const pixelToGrid = (px: number, py: number) => pixelToCellIn(gridModeRef.current, px, py);
-
-  const worldSize = useMemo(
-    () => worldSizeIn(currentGridMode, grid.width, grid.height),
-    [grid.width, grid.height, currentGridMode],
-  );
+  const worldSize = useMemo(() => hexWorldSize(grid.width, grid.height), [grid.width, grid.height]);
 
   /*
    * Вход в витрину и выход из неё. Камеру базы запоминаем и возвращаем как была: иначе после
@@ -594,23 +537,20 @@ export function FactoryGrid() {
 
     /*
      * Покрытие считается ТЕМ ЖЕ правилом, что и в powerGridHelpers.isInRadius: расстояние
-     * в шагах по геометрии карты. Здесь стоял манхэттен (|dx| + |dy| <= radius), из-за чего
-     * подсветка была ромбом и не совпадала с клетками, которые реально получают энергию.
-     * Геометрия берётся из режима сетки явным аргументом, а не из модульного состояния:
-     * этот useMemo считается во время рендера, а setActiveGridGeometry отрабатывает в эффекте
-     * ПОСЛЕ него — на первом кадре после смены карты значение было бы от предыдущей карты.
+     * в шагах по сотам. Здесь стоял манхэттен (|dx| + |dy| <= radius), из-за чего подсветка
+     * была ромбом и не совпадала с клетками, которые реально получают энергию.
      */
     for (const { building, radius } of sources) {
        if (!building.coord) continue;
        const { x: cx, y: cy } = building.coord;
 
-       // Клетка в N шагах не может отличаться по столбцу или строке больше чем на N —
-       // в обеих геометриях. Поэтому квадрат (2N+1)² надёжно накрывает область поиска.
+       // Клетка в N шагах не может отличаться по столбцу или строке больше чем на N,
+       // поэтому квадрат (2N+1)² надёжно накрывает область поиска.
        for (let dy = -radius; dy <= radius; dy++) {
          const y = cy + dy;
          for (let dx = -radius; dx <= radius; dx++) {
             const x = cx + dx;
-            if (gridDistance(currentGridMode, cx, cy, x, y) <= radius) {
+            if (hexDistance(cx, cy, x, y) <= radius) {
                 poweredSet.add(`${x},${y}`);
             }
          }
@@ -624,7 +564,7 @@ export function FactoryGrid() {
         // Витрина задаёт питание по клеткам: радиусы её станций накрыли бы клетку «без питания».
         poweredTiles: showcase ? new Set(Object.keys(showcase.powered)) : poweredSet
     };
-  }, [grid.tiles, buildingsById, currentGridMode, showcase]);
+  }, [grid.tiles, buildingsById, showcase]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -1406,17 +1346,14 @@ export function FactoryGrid() {
 
     // НЕ удаляем детей - пул текстов управляется через visible
 
-    const isHex = currentGridMode === 'hex';
-
     /*
      * Фон поля и грунт под клетками переехали в отдельный статический слой (terrainTexture.ts).
-     * Здесь только проверка ключа: пересобираем слой, если сменилась карта, геометрия или
-     * доехала текстура подложки. Сам `g` фон больше не рисует — он бы закрыл грунт.
+     * Здесь только проверка ключа: пересобираем слой, если сменился размер карты или доехала
+     * текстура подложки. Сам `g` фон больше не рисует — он бы закрыл грунт.
      */
     const terrainLayer = terrainLayerRef.current;
     if (terrainLayer) {
       const terrainOpts = {
-        geometry: currentGridMode,
         width: grid.width,
         height: grid.height,
         worldW: worldSize.w,
@@ -1430,21 +1367,15 @@ export function FactoryGrid() {
     }
 
     /*
-     * Контур клетки текущей геометрии вокруг её центра. Единственное место, где форма клетки
-     * превращается в путь: раньше каждый вызывающий сам решал, гекс это или прямоугольник, и
-     * половина мест (подсветка энергосети, зона логистики, рамка штрафа) знала только про
-     * прямоугольник — на hex-картах поверх сот рисовались квадраты 48×48.
+     * Контур клетки вокруг её центра. Единственное место, где форма клетки превращается в путь:
+     * раньше каждый вызывающий сам решал, гекс это или прямоугольник, и половина мест
+     * (подсветка энергосети, зона логистики, рамка штрафа) знала только про прямоугольник —
+     * поверх сот рисовались квадраты 48×48.
      *
-     * `inset` — насколько контур ужать внутрь клетки (для рамок поверх заливки),
-     * `corner` — скругление углов квадратной клетки (у гекса углов нет).
+     * `inset` — насколько контур ужать внутрь клетки (для рамок поверх заливки).
      */
-    const traceCell = (g: PIXI.Graphics, cx: number, cy: number, inset = 0, corner = 2) => {
-      if (isHex) {
-        g.poly(hexPolygonPoints(cx, cy, HEX_SIZE - inset));
-      } else {
-        const half = CELL / 2 - inset;
-        g.roundRect(cx - half, cy - half, half * 2, half * 2, corner);
-      }
+    const traceCell = (g: PIXI.Graphics, cx: number, cy: number, inset = 0) => {
+      g.poly(hexPolygonPoints(cx, cy, HEX_SIZE - inset));
     };
 
     // Оптимизация: вычисляем видимую область (culling)
@@ -1460,9 +1391,10 @@ export function FactoryGrid() {
     const worldBottom = worldTop + viewportH / cam.zoom;
     
     // Диапазон видимых клеток с запасом +10 клеток для оптимизации.
-    // Шаг сетки зависит от геометрии: у гексов столбцы стоят плотнее строк, и по квадратному
+    // У гексов столбцы стоят плотнее строк, поэтому шаги по осям разные: по одному общему
     // шагу правый край карты обрезался бы (столбцов в тех же пикселях больше).
-    const { colStep, rowStep } = cellStepIn(currentGridMode);
+    const colStep = HEX_COL_STEP;
+    const rowStep = HEX_ROW_STEP;
     const bufferCells = 10; // Запас клеток для плавного рендеринга
     const minX = Math.max(0, Math.floor(worldLeft / colStep) - bufferCells);
     const maxX = Math.min(grid.width - 1, Math.ceil(worldRight / colStep) + bufferCells);
@@ -1578,11 +1510,11 @@ export function FactoryGrid() {
      * сама картинка приходят из общей конфигурации (core/tiles/tileVisual.ts), которую правит
      * администратор; вызывающий говорит только, ЧТО он рисует и где центр клетки.
      *
-     * Единица измерения — клетка: `scale` и сдвиги задаются в её долях, поэтому одна и та же
-     * настройка работает и на квадратной карте, и на гексовой.
+     * Единица измерения — клетка (высота соты): `scale` и сдвиги задаются в её долях, поэтому
+     * настройка не разъезжается при зуме.
      */
     const visuals = getTileVisuals();
-    const artUnit = isHex ? HEX_HEIGHT : CELL;
+    const artUnit = HEX_HEIGHT;
     /*
      * Во сколько раз холст файла шире клетки при размере 1. Ассеты нарисованы на том же
      * холсте, что и грунт, поэтому калибровка у них общая — см. terrainArtFrame().
@@ -1649,8 +1581,8 @@ export function FactoryGrid() {
     const basePos = getBasePos(grid);
 
     // OPTIMIZATION: Prepare styles outside loop to avoid repeated object access
-    // Радиус, в который вписана иконка клетки: у гекса он меньше стороны квадрата.
-    const iconSpan = isHex ? HEX_SIZE : CELL;
+    // Радиус, в который вписана иконка клетки.
+    const iconSpan = HEX_SIZE;
 
     // Low zoom optimization flags
     const isZoomVeryLow = cam.zoom < 0.5;
@@ -1660,7 +1592,7 @@ export function FactoryGrid() {
      * а поверх песка та же заливка просто гасит его в грязь. Заливки базы и зданий остаются:
      * они полупрозрачные, грунт сквозь них виден, и без них не отличить занятую клетку.
      */
-    const hasTerrain = !isHex && !!getTerrainTile();
+    const hasTerrain = !!getTerrainTile();
     const buildingAlphaBoost = isZoomVeryLow ? 0.5 : 0.35;
     const lowZoomStrokeAlpha = 0.9;
     
@@ -1847,7 +1779,7 @@ export function FactoryGrid() {
 
             if (defenseAlarm) {
               const color = baseTakingDamage ? THEME_COLORS.cyberRed : THEME_COLORS.cyberYellow;
-              traceCell(g, px, py, -2, 6);
+              traceCell(g, px, py, -2);
               g.stroke({
                 color,
                 width: baseTakingDamage ? 3.5 : 2,
@@ -1930,7 +1862,7 @@ export function FactoryGrid() {
                * `production: {}` — пустой, но truthy, поэтому кольцо загрузки им тоже рисуется.
                * Разводим их по радиусам, иначе две дуги идут по одному следу и сливаются.
                */
-              const ringRadius = isHex ? HEX_SIZE * 0.85 : CELL / 2 - 1;
+              const ringRadius = HEX_SIZE * 0.85;
 
               if (buildingId === BASE_TURRET_ID) {
                 /*
@@ -2008,7 +1940,7 @@ export function FactoryGrid() {
               // Дуга заполнения по прогрессу: считается от абсолютного времени, поэтому
               // не «замирает», если вкладка была свёрнута.
               const progress = jobProgress(job, Date.now());
-              const radius = isHex ? HEX_SIZE * 0.78 : CELL / 2 - 3;
+              const radius = HEX_SIZE * 0.78;
               const startAngle = -Math.PI / 2;
               const endAngle = startAngle + Math.PI * 2 * progress;
               const color = job.kind === 'build' ? THEME_COLORS.cyberBlue : THEME_COLORS.cyberYellow;
@@ -2057,10 +1989,10 @@ export function FactoryGrid() {
                 });
                 const color =
                   eff.tone === 'ok' ? THEME_COLORS.cyberGreen : eff.tone === 'warn' ? THEME_COLORS.cyberYellow : THEME_COLORS.cyberRed;
-                // Нижняя грань: у квадрата — край клетки, у плоского гекса — его нижнее ребро.
-                const left = centerX - (isHex ? HEX_SIZE / 2 : CELL / 2 - 4);
-                const right = centerX + (isHex ? HEX_SIZE * 0.15 : CELL / 4);
-                const barY = centerY + (isHex ? HEX_HEIGHT / 2 - 3 : CELL / 2 - 3);
+                // Нижняя грань — нижнее ребро плоского гекса.
+                const left = centerX - HEX_SIZE / 2;
+                const right = centerX + HEX_SIZE * 0.15;
+                const barY = centerY + HEX_HEIGHT / 2 - 3;
                 const full = right - left;
                 g.moveTo(left, barY).lineTo(right, barY).stroke({ color: THEME_COLORS.cyberBlack, width: 3, alpha: 0.55 });
                 // Пустой вход при хороших множителях — полная красная полоса, а не почти полная зелёная длина.
@@ -2075,14 +2007,14 @@ export function FactoryGrid() {
               drawTileIcon(
                 'special:evolution',
                 '⭐',
-                centerX + (isHex ? 12 : 18),
+                centerX + 12,
                 centerY - 8,
               );
             }
 
             // Иконка паузы когда здание отключено
             if (isDisabled && showDetailedText) {
-              drawTileIcon('special:paused', '⏸️', centerX - (isHex ? 10 : 15), centerY - 6);
+              drawTileIcon('special:paused', '⏸️', centerX - 10, centerY - 6);
             }
 
             /*
@@ -2107,8 +2039,8 @@ export function FactoryGrid() {
 
               // Правый нижний угол ВНУТРИ формы клетки: у гекса низ уже верхнего края,
               // поэтому бейдж прижимаем ближе к центру, иначе он вылезает за соту.
-              const badgeRight = centerX + (isHex ? HEX_SIZE * 0.62 : CELL / 2 - 3);
-              const badgeBottom = centerY + (isHex ? HEX_SIZE * 0.6 : CELL / 2 - 2);
+              const badgeRight = centerX + HEX_SIZE * 0.62;
+              const badgeBottom = centerY + HEX_SIZE * 0.6;
 
               // Ширина по числу цифр: уровень доходит до 500, и на трёхзначном фиксированная
               // подложка обрезала бы цифру.
@@ -2225,12 +2157,12 @@ export function FactoryGrid() {
         // Если источник не пересекает видимую область - пропускаем
         if (rangeMinX > rangeMaxX || rangeMinY > rangeMaxY) continue;
 
-        // Заполняем Set. Расстояние — в шагах по геометрии карты, тем же правилом, что и
+        // Заполняем Set. Расстояние — в шагах по сотам, тем же правилом, что и
         // в logisticsHelpers: раньше здесь стоял манхэттен, и нарисованная зона покрытия
         // не совпадала с той, по которой считается штраф.
         for (let x = rangeMinX; x <= rangeMaxX; x++) {
           for (let y = rangeMinY; y <= rangeMaxY; y++) {
-             if (gridDistance(currentGridMode, cx, cy, x, y) <= radius) {
+             if (hexDistance(cx, cy, x, y) <= radius) {
                 coveredTiles.add(`${x},${y}`);
              }
           }
@@ -2310,8 +2242,8 @@ export function FactoryGrid() {
         const t = Math.max(0, Math.min(1, e.distance));
 
         // distance: 1 -> far (left/top), 0 -> base
-        const x = GAP + (1 - t) * (worldSize.w - 2 * GAP);
-        const y = GAP + (lane + 0.5) * ((worldSize.h - 2 * GAP) / laneCount);
+        const x = (1 - t) * worldSize.w;
+        const y = (lane + 0.5) * (worldSize.h / laneCount);
 
         const color = e.type === 'brute'
           ? THEME_COLORS.cyberRed
@@ -2326,14 +2258,14 @@ export function FactoryGrid() {
       // faint line to base
       const baseLinePos = getBasePos(grid);
       const baseLineY = cellCenter(baseLinePos.x, baseLinePos.y).py;
-      g.moveTo(GAP, baseLineY).lineTo(worldSize.w - GAP, baseLineY).stroke({ color: THEME_COLORS.cyberGray, width: 1, alpha: 0.25 });
+      g.moveTo(0, baseLineY).lineTo(worldSize.w, baseLineY).stroke({ color: THEME_COLORS.cyberGray, width: 1, alpha: 0.25 });
     }
 
     if (grid.selected) {
       const selPos = cellCenter(grid.selected.x, grid.selected.y);
       // Отрицательный inset — рамка чуть ШИРЕ клетки, чтобы не сливаться с её обводкой.
-      traceCell(g, selPos.px, selPos.py, -2, 6);
-      g.stroke({ color: THEME_COLORS.cyberGreen, width: isHex ? 2.5 : 2, alpha: 0.9 });
+      traceCell(g, selPos.px, selPos.py, -2);
+      g.stroke({ color: THEME_COLORS.cyberGreen, width: 2.5, alpha: 0.9 });
     }
 
     /*
@@ -2350,7 +2282,7 @@ export function FactoryGrid() {
 
         const p = cellCenter(gx, gy);
         // Только грань, без заливки (Scens/17, §5.3): выделенные клетки должны оставаться видны.
-        traceCell(g, p.px, p.py, -1, 6);
+        traceCell(g, p.px, p.py, -1);
         g.stroke({ color: THEME_COLORS.cyberYellow, width: 2, alpha: 0.95 });
       }
     }
@@ -2390,7 +2322,6 @@ export function FactoryGrid() {
       allBuildingsWithCoords,
       activeLogisticsHubs,
       powerSources,
-      currentGridMode,
       // Правка вида тайлов (редактор карты) должна появляться сразу — и у автора правки,
       // и у остальных игроков, которым она приехала по SSE.
       tileVisualRevision

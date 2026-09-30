@@ -52,7 +52,8 @@ import {
   type TileVisualKind,
 } from '../../core/tiles/tileVisual';
 import { getTileArt, loadTileArt, tileArtDataUrl } from '../game/tileArt';
-import { TERRAIN_ART_OPTS, TERRAIN_URL, terrainArtFrame } from '../game/terrainTexture';
+import { TERRAIN_ART_OPTS, TERRAIN_URL, hexTerrainDataUrl, terrainArtFrame } from '../game/terrainTexture';
+import { hexPolygonPoints } from '../../core/math/hexLayout';
 import {
   createTilePreset,
   deleteTilePreset,
@@ -66,8 +67,33 @@ import {
 } from '../../utils/tileVisualApi';
 import type { AdminRole } from '../../utils/adminApi';
 
-/** Сторона клетки в превью. Крупнее игровой (48), иначе не видно, что именно двигаешь. */
+/**
+ * Клетка превью — высота соты (та же единица, что у карты: HEX_HEIGHT). Крупнее игровой (~48),
+ * иначе не видно, что именно двигаешь.
+ */
 const PREVIEW_CELL = 92;
+/** Радиус соты превью: высота соты — √3·R. */
+const PREVIEW_R = PREVIEW_CELL / Math.sqrt(3);
+/** Зазор между сотами превью, как и на карте: плитка чуть меньше соты. */
+const PREVIEW_TILE_K = 1 - 2 / PREVIEW_CELL;
+
+/*
+ * Центр и шесть соседей — так видно, как тайл ложится на соседей. Раньше это была сетка 3×3
+ * квадратов; квадратных карт больше нет (bigplan 50). Порядок — по возрастанию y: плитки и
+ * рисунки нижних сот ложатся поверх верхних, как на карте (см. terrainTexture.ts).
+ */
+const PREVIEW_CELLS: ReadonlyArray<{ dx: number; dy: number }> = [
+  { dx: 0, dy: -PREVIEW_CELL },
+  { dx: -1.5 * PREVIEW_R, dy: -PREVIEW_CELL / 2 },
+  { dx: 1.5 * PREVIEW_R, dy: -PREVIEW_CELL / 2 },
+  { dx: 0, dy: 0 },
+  { dx: -1.5 * PREVIEW_R, dy: PREVIEW_CELL / 2 },
+  { dx: 1.5 * PREVIEW_R, dy: PREVIEW_CELL / 2 },
+  { dx: 0, dy: PREVIEW_CELL },
+];
+/** Габарит соцветия: пять радиусов в ширину, три высоты соты в высоту. */
+const PREVIEW_W = 5 * PREVIEW_R;
+const PREVIEW_H = 3 * PREVIEW_CELL;
 
 interface TileEntry {
   key: string;
@@ -143,6 +169,7 @@ const GLYPH_NAMES: string[] = Object.keys(GLYPH_PATHS).sort();
 /**
  * Размер и положение рисунка в превью — та же формула, что и в FactoryGrid: у картинки
  * единица размера — холст художника (калиброванный по плитке грунта), у значка — клетка.
+ * `left`/`top` — от центра соты.
  */
 function layoutIcon(visual: TileVisual, aspect: number | null) {
   const width = aspect
@@ -152,9 +179,17 @@ function layoutIcon(visual: TileVisual, aspect: number | null) {
   return {
     width,
     height,
-    left: PREVIEW_CELL / 2 + visual.offsetX * PREVIEW_CELL - width / 2,
-    top: PREVIEW_CELL / 2 + visual.offsetY * PREVIEW_CELL - height / 2,
+    left: visual.offsetX * PREVIEW_CELL - width / 2,
+    top: visual.offsetY * PREVIEW_CELL - height / 2,
   };
+}
+
+/** Строка `points` для SVG. */
+function svgHex(cx: number, cy: number, radius: number): string {
+  const flat = hexPolygonPoints(cx, cy, radius);
+  const pairs: string[] = [];
+  for (let i = 0; i < flat.length; i += 2) pairs.push(`${flat[i]},${flat[i + 1]}`);
+  return pairs.join(' ');
 }
 
 export function AdminTiles({
@@ -462,8 +497,7 @@ export function AdminTiles({
   const isUiIcon = selected?.kind === 'icon';
   const artData = visual?.art ? tileArtDataUrl(visual.art) : null;
   const artAspect = visual?.art ? (getTileArt(visual.art)?.aspect ?? null) : null;
-  const terrain = tileArtDataUrl(TERRAIN_URL, TERRAIN_ART_OPTS);
-  const terrainAspect = getTileArt(TERRAIN_URL, TERRAIN_ART_OPTS)?.aspect ?? 1;
+  const terrain = hexTerrainDataUrl();
   const box = visual ? layoutIcon(visual, artAspect) : null;
 
   return (
@@ -567,56 +601,65 @@ export function AdminTiles({
             subtitle={
               isUiIcon
                 ? 'Иконка в тех размерах, в которых её показывает интерфейс'
-                : 'Девять соседних клеток: так видно, как тайл ложится на соседей'
+                : 'Сота и шесть соседей: так видно, как тайл ложится на соседей'
             }
           >
             {isUiIcon && visual && selected ? (
               <UiIconPreview iconId={selected.glyph} hidden={visual.hidden} />
             ) : (
-            <div
-              className="mx-auto grid w-max grid-cols-3 overflow-hidden rounded"
-              style={{ gap: 2 }}
-            >
-              {Array.from({ length: 9 }, (_, i) => (
-                <div
-                  key={i}
-                  className="relative"
-                  style={{
-                    width: PREVIEW_CELL,
-                    height: PREVIEW_CELL,
-                    backgroundColor: '#1b1d27',
-                    backgroundImage: terrain ? `url(${terrain})` : undefined,
-                    backgroundSize: `${PREVIEW_CELL}px ${PREVIEW_CELL * terrainAspect}px`,
-                    backgroundRepeat: 'no-repeat',
-                    // Центральная клетка — та, которую настраиваем.
-                    outline: i === 4 ? '1px solid rgba(255,255,255,0.35)' : undefined,
-                    outlineOffset: -1,
-                  }}
-                >
-                  {visual && box && !visual.hidden && (
-                    <span
-                      className="pointer-events-none absolute flex items-center justify-center"
-                      style={{
-                        left: box.left,
-                        top: box.top,
-                        width: box.width,
-                        height: box.height,
-                        opacity: visual.opacity,
-                      }}
-                    >
-                      {artData ? (
-                        <img
-                          src={artData}
-                          alt=""
-                          style={{ width: '100%', height: '100%', objectFit: 'fill' }}
-                        />
-                      ) : (
-                        <GameIcon icon={selected?.glyph ?? ''} size={Math.round(box.width)} />
-                      )}
-                    </span>
-                  )}
-                </div>
-              ))}
+            <div className="relative mx-auto" style={{ width: PREVIEW_W, height: PREVIEW_H }}>
+              <svg width={PREVIEW_W} height={PREVIEW_H} className="absolute inset-0">
+                {PREVIEW_CELLS.map(({ dx, dy }, i) => {
+                  const cx = PREVIEW_W / 2 + dx;
+                  const cy = PREVIEW_H / 2 + dy;
+                  const w = 2 * PREVIEW_R * PREVIEW_TILE_K;
+                  const h = PREVIEW_CELL * PREVIEW_TILE_K;
+                  return terrain ? (
+                    <image
+                      key={i}
+                      href={terrain.url}
+                      x={cx - w / 2}
+                      y={cy - h / 2}
+                      width={w}
+                      height={h * terrain.heightRatio}
+                      preserveAspectRatio="none"
+                    />
+                  ) : (
+                    <polygon key={i} points={svgHex(cx, cy, PREVIEW_R * PREVIEW_TILE_K)} fill="#1b1d27" />
+                  );
+                })}
+                {/* Центральная сота — та, которую настраиваем. */}
+                <polygon
+                  points={svgHex(PREVIEW_W / 2, PREVIEW_H / 2, PREVIEW_R - 0.5)}
+                  fill="none"
+                  stroke="rgba(255,255,255,0.35)"
+                  strokeWidth={1}
+                />
+              </svg>
+              {visual && box && !visual.hidden &&
+                PREVIEW_CELLS.map(({ dx, dy }, i) => (
+                  <span
+                    key={i}
+                    className="pointer-events-none absolute flex items-center justify-center"
+                    style={{
+                      left: PREVIEW_W / 2 + dx + box.left,
+                      top: PREVIEW_H / 2 + dy + box.top,
+                      width: box.width,
+                      height: box.height,
+                      opacity: visual.opacity,
+                    }}
+                  >
+                    {artData ? (
+                      <img
+                        src={artData}
+                        alt=""
+                        style={{ width: '100%', height: '100%', objectFit: 'fill' }}
+                      />
+                    ) : (
+                      <GameIcon icon={selected?.glyph ?? ''} size={Math.round(box.width)} />
+                    )}
+                  </span>
+                ))}
             </div>
             )}
           </Panel>
@@ -785,8 +828,8 @@ export function AdminTiles({
                     </>
                   ) : (
                     <>
-                      Размер и сдвиг заданы в долях клетки, поэтому одинаково работают на
-                      квадратной и гексовой карте. Значения больше единицы выводят рисунок за
+                      Размер и сдвиг заданы в долях клетки (высоты соты), поэтому не разъезжаются
+                      при зуме. Значения больше единицы выводят рисунок за
                       клетку — это разрешено: высокий арт ложится на соседний ряд, нижние ряды
                       рисуются поверх верхних. У картинки размер 1 — это «как нарисовано»:
                       холст файла вместе с прозрачными полями ложится на клетку так же, как

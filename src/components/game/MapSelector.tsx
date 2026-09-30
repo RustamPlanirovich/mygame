@@ -6,7 +6,7 @@ import { useMemo, useState } from 'react';
 import { Map, Lock, Star, Zap } from 'lucide-react';
 import { Modal, EmptyState } from '../ui';
 import { MAP_DEFINITIONS, getUnlockedMaps, getMapDefinition } from '../../core/constants/maps';
-import type { MapDefinition, MapDifficulty, MapSize, GridType } from '../../core/gameTypes.maps';
+import type { MapDefinition, MapDifficulty, MapSize } from '../../core/gameTypes.maps';
 import { DIFFICULTY_MULTIPLIERS } from '../../core/gameTypes.maps';
 import { depositLabel, resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { GameIcon, IconText } from '../ui/icons';
@@ -49,12 +49,6 @@ const SIZE_NAMES: Record<MapSize, string> = {
   medium: 'Средняя',
   large: 'Большая',
   huge: 'Огромная',
-};
-
-// Иконки типа сетки
-const GRID_TYPE_INFO: Record<GridType, { name: string; icon: string }> = {
-  square: { name: 'Квадратная', icon: '⬜' },
-  hex: { name: 'Гексагональная', icon: '⬡' },
 };
 
 export function MapSelector({
@@ -186,9 +180,6 @@ export function MapSelector({
                           <span className="text-xs text-cyber-text-dim">
                             {SIZE_NAMES[map.size]}
                           </span>
-                          <span className="text-xs text-cyber-text-dim">
-                            <GameIcon icon={GRID_TYPE_INFO[map.gridType].icon} />
-                          </span>
                         </div>
                       </div>
                     </div>
@@ -263,18 +254,12 @@ function MapPreview({
         </div>
       )}
 
-      {/* Характеристики */}
+      {/* Характеристики. Типа сетки среди них нет: все карты гексовые (bigplan 50). */}
       <div className="grid grid-cols-2 gap-3">
-        <div className="p-3 rounded bg-cyber-gray/10">
+        <div className="col-span-2 p-3 rounded bg-cyber-gray/10">
           <div className="text-xs text-cyber-text-dim mb-1">Размер</div>
           <div className="font-medium text-cyber-text">
             {SIZE_NAMES[map.size]} ({map.gridDimensions.width}×{map.gridDimensions.height})
-          </div>
-        </div>
-        <div className="p-3 rounded bg-cyber-gray/10">
-          <div className="text-xs text-cyber-text-dim mb-1">Тип сетки</div>
-          <div className="font-medium text-cyber-text">
-            <GameIcon icon={GRID_TYPE_INFO[map.gridType].icon} /> {GRID_TYPE_INFO[map.gridType].name}
           </div>
         </div>
         <div className="p-3 rounded bg-cyber-gray/10">

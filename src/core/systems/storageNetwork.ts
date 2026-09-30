@@ -24,7 +24,7 @@
 import type Decimal from 'break_eternity.js';
 import type { Building, GridCoord, ResourceType } from '../gameTypes';
 import { D } from '../math/format';
-import { activeGridDistance } from '../math/hexGeometry';
+import { hexDistance } from '../math/hexGeometry';
 import { isInLogisticsZone } from '../../utils/logisticsHelpers';
 
 type CapacityMap = Partial<Record<ResourceType, Decimal>>;
@@ -103,12 +103,12 @@ export function nearestStorage(
   nodes: readonly StorageNode[],
 ): StorageTarget {
   let best = base;
-  let bestDistance = activeGridDistance(pos.x, pos.y, base.pos.x, base.pos.y);
+  let bestDistance = hexDistance(pos.x, pos.y, base.pos.x, base.pos.y);
   let bestIsBase = true;
 
   for (const node of nodes) {
     if (!isInLogisticsZone(node.x, node.y, pos.x, pos.y, node.radius)) continue;
-    const distance = activeGridDistance(pos.x, pos.y, node.x, node.y);
+    const distance = hexDistance(pos.x, pos.y, node.x, node.y);
     if (distance > bestDistance) continue;
     if (distance === bestDistance && (bestIsBase || node.key >= best.key)) continue;
     best = { key: node.key, pos: { x: node.x, y: node.y } };

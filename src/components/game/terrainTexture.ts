@@ -1,7 +1,6 @@
 import * as PIXI from 'pixi.js';
 import { THEME_COLORS } from '../../core/constants/themeColors';
-import type { GridGeometry } from '../../core/math/hexGeometry';
-import { CELL, cellCenterIn } from '../../core/math/hexLayout';
+import { HEX_HEIGHT, HEX_SIZE, HEX_WIDTH, hexCenter } from '../../core/math/hexLayout';
 import { getTileArt, loadTileArt, type TileArt } from './tileArt';
 
 /* ==========================================================================
@@ -20,11 +19,16 @@ import { getTileArt, loadTileArt, type TileArt } from './tileArt';
 
    ПОЧЕМУ ВЫСОТА НЕ РАВНА ШИРИНЕ
    У тайла есть «торец» — тёмная полоса снизу, изображающая толщину плиты. Верхняя грань
-   квадратная и ложится ровно на клетку, а торец должен свисать НИЖЕ неё, иначе объём
-   пропадает. Поэтому спрайт крепится за верхний край клетки (anchor 0.5, 0), ширина равна
-   стороне клетки, а высота считается из пропорций обрезанного арта. Свисающий торец заходит
-   на клетку следующего ряда — значит нижние ряды должны рисоваться ПОВЕРХ верхних, и слой
-   собирается в порядке возрастания y.
+   ложится ровно на клетку, а торец должен свисать НИЖЕ неё, иначе объём пропадает. Свисающий
+   торец заходит на клетку следующего ряда — значит нижние клетки должны рисоваться ПОВЕРХ
+   верхних, и слой собирается в порядке возрастания y центра.
+
+   ПЛИТКА — ШЕСТИУГОЛЬНИК (bigplan 50)
+   Файл нарисован под квадратную клетку: верхняя грань 502×502 плюс торец. Квадратных карт
+   больше нет, поэтому из файла один раз собирается гексовая плитка (hexTerrainTile): грань
+   вписывается в шестиугольник, торец идёт вдоль трёх нижних рёбер. Дальше — обычные спрайты
+   с одной текстурой, как и раньше: маска или заливка текстурой на каждую клетку стоили бы
+   40 000 отдельных объектов на творческой карте 200×200.
    ========================================================================== */
 
 /**
@@ -73,7 +77,6 @@ export function terrainArtFrame(): number {
 }
 
 export type TerrainLayerOptions = {
-  geometry: GridGeometry;
   width: number;
   height: number;
   worldW: number;
@@ -81,19 +84,134 @@ export type TerrainLayerOptions = {
 };
 
 /**
- * Ключ состояния слоя. Пересобирать спрайты дорого, а поводов ровно три: сменилась карта
- * (размер), сменилась геометрия, доехала текстура. Наличие текстуры входит в ключ, потому что
- * первый кадр рисуется до её декодирования.
+ * Ключ состояния слоя. Пересобирать спрайты дорого, а поводов ровно два: сменилась карта
+ * (размер) или доехала текстура. Наличие текстуры входит в ключ, потому что первый кадр
+ * рисуется до её декодирования.
  */
 export function terrainLayerKey(opts: TerrainLayerOptions): string {
-  return `${opts.geometry}|${opts.width}x${opts.height}|${getTerrainTile() ? 'tex' : 'none'}`;
+  return `${opts.width}x${opts.height}|${getTerrainTile() ? 'tex' : 'none'}`;
+}
+
+/**
+ * Зазор между плитками: насколько радиус плитки меньше радиуса соты. Сквозь зазор видно фон
+ * поля (или торец плитки выше) — он и разделяет клетки, отдельной сетки линий не нужно.
+ * 0.75 px радиуса дают ~1.3 px между плоскими сторонами, почти как прежний GAP квадратов.
+ */
+const TERRAIN_INSET = 0.75;
+
+/** Насколько торец темнее грани: торец — та же текстура в тени, а не отдельный рисунок. */
+const EDGE_SHADE = 0.45;
+
+type HexTerrainTile = {
+  source: TerrainTile;
+  canvas: HTMLCanvasElement;
+  texture: PIXI.Texture;
+  /** Высота плитки с торцом, делённая на высоту грани. */
+  heightRatio: number;
+};
+
+let hexTile: HexTerrainTile | null = null;
+
+/**
+ * Гексовая плитка из квадратного арта грунта (см. шапку файла). Собирается один раз на
+ * загруженный тайл. Текстуру FactoryGrid уничтожает вместе с приложением при размонтировании,
+ * а холст переживает — поэтому уничтоженную текстуру просто пересоздаём из того же холста.
+ */
+export function getHexTerrainTile(): HexTerrainTile | null {
+  const tile = getTerrainTile();
+  if (!tile) return null;
+  if (hexTile && hexTile.source === tile) {
+    if (hexTile.texture.destroyed) hexTile.texture = makeTexture(hexTile.canvas);
+    return hexTile;
+  }
+
+  const faceSide = tile.canvas.width;
+  // Верхняя грань файла — квадрат со стороной в ширину арта, остальное ниже — торец.
+  const edgeRows = Math.max(0, tile.canvas.height - faceSide);
+  // Грань вписывается в габарит соты: по ширине — сторона квадрата, по высоте — √3/2 от неё.
+  const faceW = faceSide;
+  const faceH = faceSide * (HEX_HEIGHT / HEX_WIDTH);
+  const edgeH = edgeRows * (HEX_HEIGHT / HEX_WIDTH);
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(faceW));
+  canvas.height = Math.max(1, Math.ceil(faceH + edgeH));
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Шестиугольник с плоским верхом в габарите faceW × faceH, сдвинутый вниз на dy.
+  const hexPath = (dy: number) => {
+    ctx.beginPath();
+    ctx.moveTo(0, faceH / 2 + dy);
+    ctx.lineTo(faceW / 4, dy);
+    ctx.lineTo((faceW * 3) / 4, dy);
+    ctx.lineTo(faceW, faceH / 2 + dy);
+    ctx.lineTo((faceW * 3) / 4, faceH + dy);
+    ctx.lineTo(faceW / 4, faceH + dy);
+    ctx.closePath();
+  };
+  const drawFace = (dy: number) =>
+    ctx.drawImage(tile.canvas, 0, 0, faceSide, faceSide, 0, dy, faceW, faceH);
+
+  if (edgeH > 0) {
+    /*
+     * Торец: та же сота, опущенная на толщину плиты, плюс полоса между ней и гранью. Грань
+     * потом ляжет сверху, и от торца останется ровно тень вдоль трёх нижних рёбер.
+     */
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(0, faceH / 2);
+    ctx.lineTo(faceW / 4, faceH);
+    ctx.lineTo((faceW * 3) / 4, faceH);
+    ctx.lineTo(faceW, faceH / 2);
+    ctx.lineTo(faceW, faceH / 2 + edgeH);
+    ctx.lineTo((faceW * 3) / 4, faceH + edgeH);
+    ctx.lineTo(faceW / 4, faceH + edgeH);
+    ctx.lineTo(0, faceH / 2 + edgeH);
+    ctx.closePath();
+    ctx.clip();
+    drawFace(edgeH);
+    ctx.globalCompositeOperation = 'source-atop';
+    ctx.fillStyle = `rgba(0, 0, 0, ${EDGE_SHADE})`;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.restore();
+  }
+
+  ctx.save();
+  hexPath(0);
+  ctx.clip();
+  drawFace(0);
+  ctx.restore();
+
+  hexTile = { source: tile, canvas, texture: makeTexture(canvas), heightRatio: (faceH + edgeH) / faceH };
+  return hexTile;
+}
+
+function makeTexture(canvas: HTMLCanvasElement): PIXI.Texture {
+  const texture = PIXI.Texture.from(canvas);
+  // Как у остального тайлового арта (tileArt.ts): без мипмапов при отдалении пойдёт рябь.
+  texture.source.autoGenerateMipmaps = true;
+  texture.source.style.scaleMode = 'linear';
+  return texture;
+}
+
+/** data:URL гексовой плитки — редактору тайлов, чтобы превью было той же сотой, что и карта. */
+let hexDataUrl: { canvas: HTMLCanvasElement; url: string } | null = null;
+
+export function hexTerrainDataUrl(): { url: string; heightRatio: number } | null {
+  const tile = getHexTerrainTile();
+  if (!tile) return null;
+  if (hexDataUrl?.canvas !== tile.canvas) {
+    hexDataUrl = { canvas: tile.canvas, url: tile.canvas.toDataURL('image/png') };
+  }
+  return { url: hexDataUrl.url, heightRatio: tile.heightRatio };
 }
 
 /**
  * Собирает статический слой подложки: фон поля + по спрайту на клетку.
  *
  * Слой строится ОДИН раз на карту, а не в кадровом цикле: спрайты не двигаются и не меняют
- * текстуру, поэтому pixi схлопывает их в один batch. На квадратной карте 200×200 это 40 000
+ * текстуру, поэтому pixi схлопывает их в один batch. На творческой карте 200×200 это 40 000
  * спрайтов — много по памяти, но по кадру бесплатно, пока слой помечен render group.
  */
 export function buildTerrainLayer(layer: PIXI.Container, opts: TerrainLayerOptions): void {
@@ -108,21 +226,27 @@ export function buildTerrainLayer(layer: PIXI.Container, opts: TerrainLayerOptio
   bg.rect(0, 0, opts.worldW, opts.worldH).fill({ color: THEME_COLORS.cyberDark, alpha: 1 });
   layer.addChild(bg);
 
-  const tile = getTerrainTile();
-  // Тайл нарисован под квадратную клетку; на гексовых картах подложки просто нет.
-  if (!tile || opts.geometry !== 'square') return;
+  const tile = getHexTerrainTile();
+  if (!tile) return;
 
-  const spriteH = CELL * tile.aspect;
-  // y снаружи: нижние ряды добавляются позже и перекрывают торец верхних (см. шапку файла).
+  const k = (HEX_SIZE - TERRAIN_INSET) / HEX_SIZE;
+  const spriteW = HEX_WIDTH * k;
+  const faceH = HEX_HEIGHT * k;
+  /*
+   * Порядок — по возрастанию y центра: в строке сначала чётные столбцы, потом нечётные (odd-q
+   * сдвигает их на полстроки вниз). Так каждая плитка ложится поверх торцов тех, что выше.
+   */
   for (let y = 0; y < opts.height; y++) {
-    for (let x = 0; x < opts.width; x++) {
-      const { px, py } = cellCenterIn('square', x, y);
-      const sprite = new PIXI.Sprite(tile.texture);
-      sprite.anchor.set(0.5, 0);
-      sprite.position.set(px, py - CELL / 2);
-      sprite.width = CELL;
-      sprite.height = spriteH;
-      layer.addChild(sprite);
+    for (let parity = 0; parity < 2; parity++) {
+      for (let x = parity; x < opts.width; x += 2) {
+        const { px, py } = hexCenter(x, y);
+        const sprite = new PIXI.Sprite(tile.texture);
+        sprite.anchor.set(0.5, 0);
+        sprite.position.set(px, py - faceH / 2);
+        sprite.width = spriteW;
+        sprite.height = faceH * tile.heightRatio;
+        layer.addChild(sprite);
+      }
     }
   }
 }

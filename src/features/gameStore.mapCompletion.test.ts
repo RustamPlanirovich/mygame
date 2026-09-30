@@ -24,7 +24,6 @@ function enterMap(mapId: string) {
       activeMapData: {
         mapId,
         startedAt: Date.now() - 60_000,
-        gridType: 'square',
         gridDimensions: { width: 8, height: 8 },
         modifiers: [],
         activeEvents: [],

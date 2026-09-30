@@ -7,7 +7,7 @@
  * запаса приходится на склад — числами, а не формой.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import type Decimal from 'break_eternity.js';
 import {
   createStorageRouter,
@@ -22,7 +22,6 @@ import {
 } from './storageNetwork';
 import { scanGrid } from './gridScan';
 import { D } from '../math/format';
-import { setActiveGridGeometry } from '../math/hexGeometry';
 import type { Building, ResourceType } from '../gameTypes';
 
 function building(id: string, extra: Partial<Building> = {}): Building {
@@ -45,10 +44,6 @@ const catalog = new Map<string, Building>(
 
 const BASE: StorageTarget = { key: '10,10', pos: { x: 10, y: 10 } };
 const node = (x: number, y: number, radius = 2): StorageNode => ({ key: `${x},${y}`, x, y, radius });
-
-beforeEach(() => {
-  setActiveGridGeometry('square');
-});
 
 describe('какое здание считается складом', () => {
   it('склад с зоной и вместимостью — да', () => {

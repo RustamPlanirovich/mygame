@@ -2,14 +2,14 @@
  * Скан сетки и энергосеть (bigplan.md, пункт 22).
  *
  * Ключевое здесь — ГЕОМЕТРИЯ. Внутри тика лежала своя копия проверки радиуса, считавшая
- * манхэттенское расстояние, тогда как рисование зоны и powerGridHelpers считают шаговое.
+ * манхэттенское расстояние, тогда как рисование зоны и powerGridHelpers считают шаговое
+ * (по сотам).
  * Здание, стоящее в нарисованной зелёной зоне по диагонали от генератора, молча не
  * работало. Первый же тест ниже — ровно про это.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { scanGrid } from './gridScan';
-import { setActiveGridGeometry } from '../math/hexGeometry';
 import type { Building } from '../gameTypes';
 
 function building(id: string, extra: Partial<Building> = {}): Building {
@@ -28,10 +28,6 @@ const catalog = new Map<string, Building>([
 
 const scan = (tiles: Record<string, string>, tileDisabled: Record<string, boolean> = {}) =>
   scanGrid({ tiles, buildingsById: catalog, tileDisabled, width: 30, height: 30 });
-
-beforeEach(() => {
-  setActiveGridGeometry('square');
-});
 
 describe('индекс клеток', () => {
   it('группирует клетки по id здания', () => {
@@ -56,7 +52,7 @@ describe('энергосеть: шаговое расстояние, а не м�
   it('клетка по диагонали в радиусе — ЗАПИТАНА', () => {
     const result = scan({ '10,10': 'generator_mk1' });
     /*
-     * Шаговое расстояние (Чебышёв на квадратах) до (12,12) равно 2 — в радиусе 3.
+     * Шаговое расстояние по сотам до (12,12) равно 3 — ровно на границе радиуса.
      * Манхэттен дал бы 4, то есть старый тик эту клетку не запитывал, а сетка
      * рисовала её зелёной.
      */
@@ -69,44 +65,15 @@ describe('энергосеть: шаговое расстояние, а не м�
     expect(result.isPowered(10, 14)).toBe(false);
   });
 
-  it('зона покрытия — квадрат, а не ромб', () => {
-    const result = scan({ '10,10': 'generator_mk1' });
-    let covered = 0;
-    for (let y = 0; y < 30; y++) {
-      for (let x = 0; x < 30; x++) if (result.isPowered(x, y)) covered++;
-    }
-    // Квадрат 7×7 вокруг источника, включая его самого.
-    expect(covered).toBe(7 * 7);
-  });
 
-  it('на гексах зона ОТЛИЧАЕТСЯ от квадратной', () => {
-    setActiveGridGeometry('square');
-    const square = scan({ '10,10': 'generator_mk1' });
-    let squareCovered = 0;
-    for (let y = 0; y < 30; y++) {
-      for (let x = 0; x < 30; x++) if (square.isPowered(x, y)) squareCovered++;
-    }
 
-    setActiveGridGeometry('hex');
-    const hex = scan({ '10,10': 'generator_mk1' });
-    let hexCovered = 0;
-    for (let y = 0; y < 30; y++) {
-      for (let x = 0; x < 30; x++) if (hex.isPowered(x, y)) hexCovered++;
-    }
-
-    // Гексагональный «диск» радиуса 3 — это 37 клеток против 49 у квадрата.
-    // Если бы геометрия игнорировалась, числа совпали бы.
-    expect(hexCovered).not.toBe(squareCovered);
-    expect(hexCovered).toBe(3 * 3 * (3 + 1) + 1);
-  });
-
-  it('на гексах зона не обрезается по вертикали', () => {
+  it('зона — гексагональный диск, и по вертикали она не обрезается', () => {
     /*
-     * Ограничивающий прямоугольник берётся с запасом ±1 по строкам: на гексах сдвиг
-     * нечётных столбцов утаскивает часть соседей на полстроки вниз, и ровный ±r
-     * срезал бы край зоны. Проверяем полнотой набора — перебором по всей сетке.
+     * Ограничивающий прямоугольник берётся с запасом ±1 по строкам: сдвиг нечётных
+     * столбцов утаскивает часть соседей на полстроки вниз, и ровный ±r срезал бы край
+     * зоны. Проверяем полнотой набора — перебором по всей сетке: диск радиуса 3 — это
+     * 3·3·(3+1) + 1 = 37 клеток (квадрат 7×7 дал бы 49).
      */
-    setActiveGridGeometry('hex');
     const result = scan({ '10,10': 'generator_mk1' });
     let covered = 0;
     for (let y = 0; y < 30; y++) {
@@ -121,8 +88,8 @@ describe('энергосеть: шаговое расстояние, а не м�
     for (let y = 0; y < 30; y++) {
       for (let x = 0; x < 30; x++) if (result.isPowered(x, y)) covered++;
     }
-    // Два перекрывающихся квадрата 7×7 со сдвигом на 1: 7 столбцов + 1 новый = 8×7.
-    expect(covered).toBe(8 * 7);
+    // Два диска по 37 клеток с центрами-соседями: общая часть — 30, объединение — 44.
+    expect(covered).toBe(44);
   });
 
   it('зона обрезается границами карты', () => {

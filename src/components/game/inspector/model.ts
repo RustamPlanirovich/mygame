@@ -20,7 +20,7 @@ import type {
 import { effectiveDisabledTiles, jobRemainingMs, type TileJob } from '../../../core/systems/construction';
 import { scanGrid } from '../../../core/systems/gridScan';
 import { nearestStorage, type StorageNode, type StorageTarget } from '../../../core/systems/storageNetwork';
-import { activeGridDistance } from '../../../core/math/hexGeometry';
+import { hexDistance } from '../../../core/math/hexGeometry';
 import {
   calculateDistance,
   calculateLogisticsEfficiency,
@@ -91,7 +91,7 @@ export interface LogisticsPlacement {
   exempt: boolean;
   /** Клетка в зоне логистического узла — штрафа нет. */
   inHubZone: boolean;
-  /** Шагов до центральной базы по геометрии карты. */
+  /** Шагов до центральной базы по сотам. */
   distanceToBase: number;
   /** Множитель тика 0.4..1 — то, что реально срезается с выпуска. */
   efficiency: number;
@@ -152,7 +152,7 @@ export function useTilePlacement(ctx: BuildingTileContext): TilePlacement | null
     let nearest: PowerPlacement['nearest'] = null;
     if (!isPowered) {
       for (const src of scan.activePowerSources) {
-        const distance = activeGridDistance(src.x, src.y, coord.x, coord.y);
+        const distance = hexDistance(src.x, src.y, coord.x, coord.y);
         if (nearest && nearest.distance <= distance) continue;
         const srcId = grid.tiles[`${src.x},${src.y}`];
         nearest = { name: buildingsById.get(srcId)?.name ?? 'Источник энергии', distance, radius: src.r };

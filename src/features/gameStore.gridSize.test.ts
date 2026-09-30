@@ -21,8 +21,8 @@ import { getBasePos, gridSizeForLoadedMap, useGameStore } from './gameStore';
 import { serializeGame } from './gameSave';
 import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
 
-/** Стартовая квадратная карта: с неё начинается игра, на ней и ловился баг. */
-const SQUARE_MAP = MAP_DEFINITIONS.find((m) => m.gridType === 'square')!;
+/** Стартовая карта: с неё начинается игра, на ней и ловился баг. */
+const START_MAP = getMapDefinition('map_crash_site')!;
 
 beforeEach(() => {
   useGameStore.getState().resetGame();
@@ -78,8 +78,8 @@ describe('«Сектор: Расширение» и загрузка сейва'
   };
 
   it('исследование растит сетку ВЫШЕ размеров карты', () => {
-    useGameStore.getState().startMap(SQUARE_MAP.id as never);
-    const mapSize = getMapDefinition(SQUARE_MAP.id)!.gridDimensions;
+    useGameStore.getState().startMap(START_MAP.id as never);
+    const mapSize = getMapDefinition(START_MAP.id)!.gridDimensions;
     expect(useGameStore.getState().grid.width).toBe(mapSize.width);
 
     for (let i = 0; i < 3; i++) {
@@ -95,14 +95,14 @@ describe('«Сектор: Расширение» и загрузка сейва'
   });
 
   it('синхронизация с картой сохраняет выращенную сетку', () => {
-    useGameStore.getState().startMap(SQUARE_MAP.id as never);
+    useGameStore.getState().startMap(START_MAP.id as never);
     for (let i = 0; i < 3; i++) {
       fundBase();
       useGameStore.getState().buyUpgrade('sector_expansion');
     }
 
     const grid = useGameStore.getState().grid;
-    const mapSize = getMapDefinition(SQUARE_MAP.id)!.gridDimensions;
+    const mapSize = getMapDefinition(START_MAP.id)!.gridDimensions;
 
     // То, что делают loadGame и loadGameFromSave сразу после восстановления сейва.
     expect(gridSizeForLoadedMap(grid, mapSize)).toEqual({
@@ -121,7 +121,7 @@ describe('«Сектор: Расширение» и загрузка сейва'
  * по-своему, и чинить надо было оба.
  */
 describe('перезагрузка сохраняет поле как есть', () => {
-  const SMALL = MAP_DEFINITIONS.find((m) => m.gridType === 'square' && m.gridDimensions.width < 18)!;
+  const SMALL = MAP_DEFINITIONS.find((m) => m.gridDimensions.width < 18)!;
 
   const json = (body: unknown) =>
     new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });

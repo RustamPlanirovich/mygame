@@ -416,7 +416,7 @@ export const CheatPanel: React.FC<CheatPanelProps> = ({ onClose }) => {
                       ? 'bg-gray-700 border-gray-600 text-gray-200 hover:bg-gray-600'
                       : 'bg-gray-800 border-gray-700 text-gray-400 hover:bg-gray-700'
                   }`}
-                  title={`${map.name}\n${map.description}\nРазмер: ${map.gridDimensions.width}×${map.gridDimensions.height}\nСетка: ${map.gridType}\nСложность: ${map.difficulty}`}
+                  title={`${map.name}\n${map.description}\nРазмер: ${map.gridDimensions.width}×${map.gridDimensions.height}\nСложность: ${map.difficulty}`}
                 >
                   <div className="flex items-center gap-1">
                     <span className="text-lg"><GameIcon icon={map.emoji} /></span>

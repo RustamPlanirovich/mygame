@@ -10,16 +10,9 @@ import { describe, expect, it } from 'vitest';
 import {
   cellsInRadius,
   cubeToOffset,
-  getActiveGridGeometry,
-  gridDistance,
-  gridNeighbors,
   hexDistance,
   hexNeighbors,
   offsetToCube,
-  setActiveGridGeometry,
-  squareDistance,
-  squareNeighbors,
-  activeGridDistance,
 } from './hexGeometry';
 
 describe('offsetToCube / cubeToOffset', () => {
@@ -91,53 +84,18 @@ describe('hexDistance', () => {
   });
 });
 
-describe('squareDistance', () => {
-  it('диагональ — один шаг (Чебышёв), а не 1.41', () => {
-    /*
-     * Раньше здесь было евклидово расстояние: диагональный сосед был на 1.41, поэтому радиус 1
-     * не включал диагонали, а радиус 2 включал 12 клеток вместо 24. Правило «+X% за соседа»
-     * работало не так, как читается.
-     */
-    expect(squareDistance(0, 0, 1, 1)).toBe(1);
-    expect(squareDistance(0, 0, 2, 2)).toBe(2);
-  });
-
-  it('у квадратной клетки восемь соседей на расстоянии 1', () => {
-    const neighbors = squareNeighbors(4, 4);
-    expect(neighbors).toHaveLength(8);
-    for (const n of neighbors) {
-      expect(squareDistance(4, 4, n.x, n.y)).toBe(1);
-    }
-  });
-});
-
-describe('gridDistance / gridNeighbors', () => {
-  it('выбирают геометрию по параметру', () => {
-    expect(gridNeighbors('hex', 0, 0)).toHaveLength(6);
-    expect(gridNeighbors('square', 0, 0)).toHaveLength(8);
-    expect(gridDistance('square', 0, 0, 1, 1)).toBe(1);
-    expect(gridDistance('hex', 0, 0, 1, 1)).toBe(hexDistance(0, 0, 1, 1));
-  });
-});
 
 describe('cellsInRadius', () => {
-  it('гексы: 6, 18, 36 клеток для радиусов 1..3', () => {
-    // 3N(N+1): важно знать, что одно и то же правило соседства на гексах затрагивает
-    // МЕНЬШЕ клеток, чем на квадратах, — это влияет на баланс бонусов.
-    expect(cellsInRadius('hex', 1)).toBe(6);
-    expect(cellsInRadius('hex', 2)).toBe(18);
-    expect(cellsInRadius('hex', 3)).toBe(36);
-  });
-
-  it('квадраты: 8, 24, 48 клеток для радиусов 1..3', () => {
-    expect(cellsInRadius('square', 1)).toBe(8);
-    expect(cellsInRadius('square', 2)).toBe(24);
-    expect(cellsInRadius('square', 3)).toBe(48);
+  it('6, 18, 36 клеток для радиусов 1..3', () => {
+    // 3N(N+1): сколько клеток затрагивает правило соседства — это влияет на баланс бонусов.
+    expect(cellsInRadius(1)).toBe(6);
+    expect(cellsInRadius(2)).toBe(18);
+    expect(cellsInRadius(3)).toBe(36);
   });
 
   it('на нулевом и отрицательном радиусе — ноль', () => {
-    expect(cellsInRadius('hex', 0)).toBe(0);
-    expect(cellsInRadius('square', -1)).toBe(0);
+    expect(cellsInRadius(0)).toBe(0);
+    expect(cellsInRadius(-1)).toBe(0);
   });
 
   it('согласовано с перебором соседей', () => {
@@ -149,23 +107,6 @@ describe('cellsInRadius', () => {
         if (d > 0 && d <= 2) count++;
       }
     }
-    expect(count).toBe(cellsInRadius('hex', 2));
-  });
-});
-
-describe('активная геометрия', () => {
-  it('по умолчанию квадратная — старые карты не должны менять поведение', () => {
-    setActiveGridGeometry('square');
-    expect(getActiveGridGeometry()).toBe('square');
-    expect(activeGridDistance(0, 0, 1, 1)).toBe(1);
-  });
-
-  it('переключается на гексы и влияет на расстояние', () => {
-    setActiveGridGeometry('hex');
-    expect(getActiveGridGeometry()).toBe('hex');
-    expect(activeGridDistance(0, 0, 1, 1)).toBe(hexDistance(0, 0, 1, 1));
-
-    // Возвращаем, чтобы не влиять на другие тесты.
-    setActiveGridGeometry('square');
+    expect(count).toBe(cellsInRadius(2));
   });
 });

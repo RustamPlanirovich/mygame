@@ -12,16 +12,15 @@
 import { describe, expect, it } from 'vitest';
 import { hexNeighbors } from './hexGeometry';
 import {
-  CELL,
-  GAP,
+  HEX_COL_STEP,
   HEX_HEIGHT,
+  HEX_ROW_STEP,
   HEX_SIZE,
   HEX_WIDTH,
-  cellCenterIn,
-  cellStepIn,
+  hexCenter,
   hexPolygonPoints,
-  pixelToCellIn,
-  worldSizeIn,
+  hexWorldSize,
+  pixelToHex,
 } from './hexLayout';
 
 function distance(a: { px: number; py: number }, b: { px: number; py: number }): number {
@@ -45,10 +44,10 @@ describe('гексы смыкаются в соты', () => {
       [0, 0],
       [7, 3],
     ]) {
-      const center = cellCenterIn('hex', col, row);
+      const center = hexCenter(col, row);
 
       for (const n of hexNeighbors(col, row)) {
-        const d = distance(center, cellCenterIn('hex', n.x, n.y));
+        const d = distance(center, hexCenter(n.x, n.y));
         expect(d).toBeCloseTo(HEX_PITCH, 6);
       }
     }
@@ -83,22 +82,20 @@ describe('гексы смыкаются в соты', () => {
 });
 
 describe('пиксель -> клетка', () => {
-  it('центр клетки возвращает саму клетку (обе геометрии)', () => {
-    for (const geometry of ['hex', 'square'] as const) {
-      for (let x = 0; x < 6; x++) {
-        for (let y = 0; y < 6; y++) {
-          const { px, py } = cellCenterIn(geometry, x, y);
-          expect(pixelToCellIn(geometry, px, py)).toEqual({ x, y });
-        }
+  it('центр клетки возвращает саму клетку', () => {
+    for (let x = 0; x < 6; x++) {
+      for (let y = 0; y < 6; y++) {
+        const { px, py } = hexCenter(x, y);
+        expect(pixelToHex(px, py)).toEqual({ x, y });
       }
     }
   });
 
   it('точка внутри гекса, но далеко от центра, всё ещё принадлежит ему', () => {
-    const { px, py } = cellCenterIn('hex', 3, 2);
+    const { px, py } = hexCenter(3, 2);
     // Почти до плоской стороны сверху и почти до вершины справа.
-    expect(pixelToCellIn('hex', px, py - HEX_HEIGHT / 2 + 1)).toEqual({ x: 3, y: 2 });
-    expect(pixelToCellIn('hex', px + HEX_SIZE - 1, py)).toEqual({ x: 3, y: 2 });
+    expect(pixelToHex(px, py - HEX_HEIGHT / 2 + 1)).toEqual({ x: 3, y: 2 });
+    expect(pixelToHex(px + HEX_SIZE - 1, py)).toEqual({ x: 3, y: 2 });
   });
 
   /*
@@ -108,14 +105,14 @@ describe('пиксель -> клетка', () => {
   it('любая точка поля попадает в клетку с ближайшим центром', () => {
     const width = 6;
     const height = 6;
-    const world = worldSizeIn('hex', width, height);
+    const world = hexWorldSize(width, height);
 
     // Берём и кольцо клеток ЗА полем: у сот прямоугольная рамка поля срезает углы клеток,
     // и точка у самого края честно принадлежит клетке за границей — рендер её просто не рисует.
     const centers: Array<{ x: number; y: number; px: number; py: number }> = [];
     for (let x = -1; x <= width; x++) {
       for (let y = -1; y <= height; y++) {
-        centers.push({ x, y, ...cellCenterIn('hex', x, y) });
+        centers.push({ x, y, ...hexCenter(x, y) });
       }
     }
 
@@ -128,29 +125,23 @@ describe('пиксель -> клетка', () => {
         // Точки почти на границе двух клеток пропускаем: там любой ответ верен.
         if (sorted[1].d - sorted[0].d < 0.5) continue;
 
-        const got = pixelToCellIn('hex', px, py);
+        const got = pixelToHex(px, py);
         expect(got).toEqual({ x: sorted[0].c.x, y: sorted[0].c.y });
       }
     }
   });
 
-  it('на квадратной сетке клетка определяется по границам, а не по близости центра', () => {
-    // Левый верхний угол клетки (2,3) и точка чуть левее — разные клетки.
-    const step = CELL + GAP;
-    expect(pixelToCellIn('square', GAP + 2 * step + 1, GAP + 3 * step + 1)).toEqual({ x: 2, y: 3 });
-    expect(pixelToCellIn('square', GAP + 2 * step - 1, GAP + 3 * step + 1)).toEqual({ x: 1, y: 3 });
-  });
 });
 
 describe('размер мира', () => {
-  it('все клетки помещаются в поле целиком (гексы)', () => {
+  it('все клетки помещаются в поле целиком', () => {
     const width = 9;
     const height = 7;
-    const { w, h } = worldSizeIn('hex', width, height);
+    const { w, h } = hexWorldSize(width, height);
 
     for (let x = 0; x < width; x++) {
       for (let y = 0; y < height; y++) {
-        const { px, py } = cellCenterIn('hex', x, y);
+        const { px, py } = hexCenter(x, y);
         expect(px - HEX_WIDTH / 2).toBeGreaterThanOrEqual(-1e-9);
         expect(py - HEX_HEIGHT / 2).toBeGreaterThanOrEqual(-1e-9);
         expect(px + HEX_WIDTH / 2).toBeLessThanOrEqual(w + 1e-9);
@@ -164,13 +155,13 @@ describe('размер мира', () => {
     // Нижний край задаёт НЕЧЁТНЫЙ столбец: он сдвинут на полстроки вниз.
     const width = 9;
     const height = 7;
-    const { w, h } = worldSizeIn('hex', width, height);
+    const { w, h } = hexWorldSize(width, height);
 
     let maxRight = 0;
     let maxBottom = 0;
     for (let x = 0; x < width; x++) {
       for (let y = 0; y < height; y++) {
-        const { px, py } = cellCenterIn('hex', x, y);
+        const { px, py } = hexCenter(x, y);
         maxRight = Math.max(maxRight, px + HEX_WIDTH / 2);
         maxBottom = Math.max(maxBottom, py + HEX_HEIGHT / 2);
       }
@@ -180,13 +171,6 @@ describe('размер мира', () => {
     expect(h - maxBottom).toBeCloseTo(0, 6);
   });
 
-  it('квадратная раскладка не изменилась', () => {
-    expect(worldSizeIn('square', 10, 8)).toEqual({
-      w: 10 * (CELL + GAP) + GAP,
-      h: 8 * (CELL + GAP) + GAP,
-    });
-    expect(cellCenterIn('square', 0, 0)).toEqual({ px: GAP + CELL / 2, py: GAP + CELL / 2 });
-  });
 });
 
 describe('шаг сетки для отсечения невидимых клеток', () => {
@@ -195,11 +179,8 @@ describe('шаг сетки для отсечения невидимых кле�
    * настоящего, клеток насчитается меньше, чем видно, и край карты обрежется.
    */
   it('шаг не превышает реальное расстояние между соседними столбцами и строками', () => {
-    for (const geometry of ['hex', 'square'] as const) {
-      const { colStep, rowStep } = cellStepIn(geometry);
-      const origin = cellCenterIn(geometry, 4, 4);
-      expect(colStep).toBeLessThanOrEqual(cellCenterIn(geometry, 5, 4).px - origin.px + 1e-9);
-      expect(rowStep).toBeLessThanOrEqual(cellCenterIn(geometry, 4, 5).py - origin.py + 1e-9);
-    }
+    const origin = hexCenter(4, 4);
+    expect(HEX_COL_STEP).toBeLessThanOrEqual(hexCenter(5, 4).px - origin.px + 1e-9);
+    expect(HEX_ROW_STEP).toBeLessThanOrEqual(hexCenter(4, 5).py - origin.py + 1e-9);
   });
 });
