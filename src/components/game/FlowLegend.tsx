@@ -6,22 +6,25 @@
  * карте висит расшифровка цветов, а если перевозок сейчас нет — прямая фраза об этом, чтобы
  * пустое поле читалось как «нечего показать», а не как сломанная кнопка.
  *
- * Цвета — те же константы, которыми рисует FactoryGrid: разъедутся — легенда начнёт врать.
+ * Цвета — те же параметры палитры карты, которыми рисует FactoryGrid: разъедутся — легенда начнёт
+ * врать. Строка `var(--c-map-…)`, а не число, взятое при загрузке модуля: цвета карты правит
+ * администратор, и переменную перекрашивает features/themeTuning.ts — легенда меняется вместе с
+ * картой, без перерисовки.
  */
 
 import { X } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { THEME_COLORS, hexToCss } from '../../core/constants/themeColors';
+import { MAP_COLOR, cssColor } from '../../core/tuning/colorParams';
 
 /** Порядок — от самого частого потока к редкому. */
-const ROWS: Array<{ color: number; label: string }> = [
-  { color: THEME_COLORS.cyberYellow, label: 'энергия в накопитель базы' },
+const ROWS: Array<{ color: string; label: string }> = [
+  { color: cssColor(MAP_COLOR.yellow), label: 'энергия в накопитель базы' },
   // «Склад» — база или складской модуль, в зоне которого стоит здание (bigplan 48).
-  { color: THEME_COLORS.purple, label: 'продукция на склад' },
-  { color: THEME_COLORS.cyberBlue, label: 'со склада в здание' },
-  { color: THEME_COLORS.cyberGreen, label: 'из здания в здание' },
-  { color: THEME_COLORS.cyberRed, label: 'заводу не хватает входа' },
+  { color: cssColor(MAP_COLOR.purple), label: 'продукция на склад' },
+  { color: cssColor(MAP_COLOR.blue), label: 'со склада в здание' },
+  { color: cssColor(MAP_COLOR.green), label: 'из здания в здание' },
+  { color: cssColor(MAP_COLOR.red), label: 'заводу не хватает входа' },
 ];
 
 export function FlowLegend() {
@@ -56,7 +59,7 @@ export function FlowLegend() {
               <li key={row.label} className="flex items-center gap-1.5 text-[10px] text-cyber-text-dim">
                 <span
                   className="inline-block h-1 w-4 shrink-0 rounded-full"
-                  style={{ background: hexToCss(row.color) }}
+                  style={{ background: row.color }}
                 />
                 {row.label}
               </li>

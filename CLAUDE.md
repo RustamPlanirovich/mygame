@@ -112,6 +112,12 @@ npx vitest run -t "за 5 секунд редкие подсистемы"
 `formatExact`, `formatPercent`, `formatMultiplier`, `formatRate`, `formatTime` из
 `src/core/math/format.ts`.
 
+**Параметры игры.** Число баланса, цвет или подпись, которые может захотеть поменять
+администратор, объявляются через `defineNumber`/`defineInt`/`defineColor`/`defineText` из
+`src/core/tuning/tuning.ts` и читаются `PARAM.get()` в месте использования (не копией в
+модульную константу). Объявление само появляется в «Редакторе игры» админки; правки каталога
+зданий — `src/core/tuning/buildingTuning.ts`. Подробно — [docs/TILE_EDITOR.md](docs/TILE_EDITOR.md).
+
 **Сетка гексагональная у всех карт (квадратов нет с bigplan 50), плоский верх, раскладка odd-q.**
 Логика соседства — `core/math/hexGeometry.ts`,
 пиксели — `core/math/hexLayout.ts`; координата клетки всегда означает ЦЕНТР. Рендер —

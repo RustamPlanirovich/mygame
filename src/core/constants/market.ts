@@ -1,6 +1,7 @@
 import { D } from '../math/format';
 import type { ResourceType } from '../gameTypes';
 import Decimal from 'break_eternity.js';
+import { resourceName, tuneRecord } from '../tuning/balance';
 
 /**
  * Базовые цены ресурсов в кредитах (Credits)
@@ -54,6 +55,77 @@ export const BASE_RESOURCE_PRICES: Partial<Record<ResourceType, Decimal>> = {
   // Фаза 2.9: Специальные ресурсы
   robot: D(180),
 };
+
+/**
+ * Базовые цены ресурсов, которые правит администратор (группа «Рынок», подгруппа «Базовые
+ * цены»): одна таблица параметров на все места, где игра меряет ресурс кредитами.
+ *
+ * ПОЧЕМУ ОБЩАЯ ТАБЛИЦА. Цены жили в двух копиях: здесь (оценка забега в runPeak, торговец) и
+ * в gameStore (биржа, к базе которой тянутся колебания). Числа совпадали, но две строки в
+ * редакторе на одну цену гарантировали бы, что админ поправит одну и удивится другой. Поэтому
+ * параметр `market.price.<ресурс>` один, а обе таблицы — только ВИДЫ на него со своим набором
+ * ключей: состав каждой остался прежним, иначе оценка забега начала бы считать ресурсы,
+ * которых в ней не было.
+ *
+ * Ресурсы шестой-седьмой ступени есть только у биржи, тёмная материя и химикаты — только здесь.
+ */
+export const MARKET_BASE_PRICES_BY_RESOURCE: Partial<Record<ResourceType, Decimal>> = {
+  ...BASE_RESOURCE_PRICES,
+  // Фаза 3: торгуемые ресурсы T6-T7 — цены биржи из gameStore, до этого только там.
+  music_album: D(250),
+  movie: D(450),
+  video_game: D(350),
+  vr_headset: D(280),
+  ar_glasses: D(220),
+  gaming_console: D(200),
+  smart_tv: D(180),
+  artwork: D(400),
+  sculpture: D(350),
+  literature: D(120),
+  fashion: D(180),
+  jewelry: D(500),
+  medicine: D(150),
+  vaccine: D(280),
+  cryptocurrency: D(600),
+};
+
+tuneRecord(MARKET_BASE_PRICES_BY_RESOURCE, {
+  prefix: 'market.price',
+  group: 'Рынок',
+  section: 'Базовые цены',
+  label: (res) => resourceName(res),
+  unit: '₡',
+  // Ноль сделал бы ресурс бесплатным, а цена биржи делится на него при оценке сделок.
+  min: 0.01,
+  max: 1e12,
+  step: 1,
+});
+
+/**
+ * Вид таблицы цен с набором ключей `keys`: каждое поле — геттер общей цены. Пустой ресурс
+ * (цены нет) в вид не попадает, как не было его и в исходной таблице.
+ */
+export function marketPriceView<K extends ResourceType>(keys: readonly K[]): Record<K, Decimal> {
+  const view = {} as Record<K, Decimal>;
+  for (const key of keys) {
+    if (!(key in MARKET_BASE_PRICES_BY_RESOURCE)) continue;
+    Object.defineProperty(view, key, {
+      enumerable: true,
+      configurable: true,
+      get: () => MARKET_BASE_PRICES_BY_RESOURCE[key] as Decimal,
+    });
+  }
+  return view;
+}
+
+// Свой набор ключей остаётся прежним — см. MARKET_BASE_PRICES_BY_RESOURCE.
+for (const key of Object.keys(BASE_RESOURCE_PRICES) as ResourceType[]) {
+  Object.defineProperty(BASE_RESOURCE_PRICES, key, {
+    enumerable: true,
+    configurable: true,
+    get: () => MARKET_BASE_PRICES_BY_RESOURCE[key] as Decimal,
+  });
+}
 
 /**
  * Модификаторы цен для рыночных событий

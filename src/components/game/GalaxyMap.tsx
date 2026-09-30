@@ -10,6 +10,8 @@ import {
 import { notify } from '../../utils/notifications';
 import { dangerLabel, localizeGalaxyBonus, localizeGeneratedName, resourceLabel, specialFeatureLabel, technologyLabel } from '../../core/i18n/label';
 import { GameIcon, IconText } from '../ui/icons';
+import { HEX_ALPHA_20, UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
+import type { ColorParam } from '../../core/tuning/tuning';
 
 // Эмодзи особенностей: сама подпись берётся из specialFeatureLabel, здесь только иконка.
 const SPECIAL_FEATURE_ICON: Record<string, string> = {
@@ -18,6 +20,23 @@ const SPECIAL_FEATURE_ICON: Record<string, string> = {
   quasar: '💫',
   ruins: '🏛️',
 };
+
+/*
+ * Цвет уровня опасности — ступень палитры интерфейса, а не hex: цвета правит администратор
+ * (core/tuning/colorParams.ts), и `var(...)` перекрашивает плашку без перерисовки. Подложка
+ * раньше была `${hex}20` — та же прозрачность теперь через `cssColor(…, HEX_ALPHA_20)`.
+ */
+function dangerParam(level: string): ColorParam {
+  switch (level) {
+    case 'very_low': return UI_COLOR.mint[300];
+    case 'low': return UI_EXTRA.lime;
+    case 'medium': return UI_EXTRA.yellow;
+    case 'high': return UI_COLOR.amber[400];
+    case 'very_high': return UI_EXTRA.danger_light;
+    case 'extreme': return UI_COLOR.rose[500];
+    default: return UI_COLOR.ink[400];
+  }
+}
 
 export function GalaxyMap() {
   const currentGalaxyId = useGameStore((s) => s.galaxies.currentGalaxyId);
@@ -71,17 +90,7 @@ export function GalaxyMap() {
     }
   };
 
-  const getDangerColor = (level: string) => {
-    switch (level) {
-      case 'very_low': return '#6aeda1';
-      case 'low': return '#a1e245';
-      case 'medium': return '#f1fa8c';
-      case 'high': return '#fca62f';
-      case 'very_high': return '#ff8080';
-      case 'extreme': return '#e74c3c';
-      default: return '#7f849f';
-    }
-  };
+  const getDangerColor = (level: string, alpha?: number) => cssColor(dangerParam(level), alpha);
 
   return (
     <div className="p-4 space-y-4">
@@ -153,7 +162,7 @@ export function GalaxyMap() {
                     <span 
                       className="px-1.5 py-0.5 rounded font-semibold"
                       style={{ 
-                        backgroundColor: getDangerColor(galaxy.dangerLevel) + '20',
+                        backgroundColor: getDangerColor(galaxy.dangerLevel, HEX_ALPHA_20),
                         color: getDangerColor(galaxy.dangerLevel)
                       }}
                     >

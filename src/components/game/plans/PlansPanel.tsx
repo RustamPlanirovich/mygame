@@ -19,6 +19,7 @@ import { Alert, EmptyState, SkeletonRows } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { PlanCard } from './PlanCard';
 import { RefPicker } from './RefPicker';
+import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 export function PlansPanel() {
   const plans = usePlansStore((s) => s.plans);
@@ -130,7 +131,7 @@ export function PlansPanel() {
                 className="flex-1 rounded border px-1.5 py-1 text-3xs font-semibold transition-colors"
                 style={{
                   borderColor: goalKind === option ? 'var(--info)' : 'var(--edge)',
-                  background: goalKind === option ? 'rgb(94 216 242 / 0.14)' : 'var(--surface-3)',
+                  background: goalKind === option ? cssColor(UI_COLOR.azure[400], 0.14) : 'var(--surface-3)',
                   color: goalKind === option ? 'var(--info)' : 'var(--text-muted)',
                 }}
               >

@@ -15,28 +15,36 @@
 :root {
   color-scheme: dark;
 
-  --ink-50: #f8f8f2;
-  --ink-100: #e4e5ea;
-  --ink-200: #cbcdd8;
-  --ink-300: #a6aabd;
-  --ink-400: #7f849f;
-  --ink-500: #6272a4;
-  --ink-600: #4d5064;
-  --ink-700: #3d3f4e;
-  --ink-750: #383a48;
-  --ink-800: #33353f;
-  --ink-850: #2d2f3a;
-  --ink-900: #282a36;
-  --ink-925: #242630;
-  --ink-950: #1e1f28;
+  /*
+   * Палитра — CSS-переменные, которые правит администратор (src/core/tuning/colorParams.ts).
+   * Сами ступени `--c-ink-50: 248 248 242` и т.д. выписывает в :root плагин tailwind.config.js
+   * из src/core/tuning/palette.defaults.js — рукописной копии здесь нет нарочно, она бы
+   * разъехалась с редактором. Имена ниже — прежние hex-переменные, теперь выраженные через
+   * ступени: всё, что читает `var(--ink-50)` или `var(--accent)`, перекрашивается вместе с
+   * классами Tailwind. Тройки, а не hex, — чтобы работала прозрачность: `rgb(var(--c-ink-50) / 0.07)`.
+   */
+  --ink-50: rgb(var(--c-ink-50));
+  --ink-100: rgb(var(--c-ink-100));
+  --ink-200: rgb(var(--c-ink-200));
+  --ink-300: rgb(var(--c-ink-300));
+  --ink-400: rgb(var(--c-ink-400));
+  --ink-500: rgb(var(--c-ink-500));
+  --ink-600: rgb(var(--c-ink-600));
+  --ink-700: rgb(var(--c-ink-700));
+  --ink-750: rgb(var(--c-ink-750));
+  --ink-800: rgb(var(--c-ink-800));
+  --ink-850: rgb(var(--c-ink-850));
+  --ink-900: rgb(var(--c-ink-900));
+  --ink-925: rgb(var(--c-ink-925));
+  --ink-950: rgb(var(--c-ink-950));
 
-  --accent: #3ee07f;
-  --accent-hover: #6aeda1;
-  --accent-press: #2ecc71;
-  --info: #5ed8f2;
-  --warning: #ffb86c;
-  --danger: #ff5555;
-  --special: #bd93f9;
+  --accent: rgb(var(--c-mint-400));
+  --accent-hover: rgb(var(--c-mint-300));
+  --accent-press: rgb(var(--c-mint-500));
+  --info: rgb(var(--c-azure-400));
+  --warning: rgb(var(--c-amber-300));
+  --danger: rgb(var(--c-rose-400));
+  --special: rgb(var(--c-violet-400));
 
   --surface-base: var(--ink-950);
   --surface-1: var(--ink-925);
@@ -46,7 +54,7 @@
   /* The Pixi map sits on Dracula's own background so canvas and DOM agree. */
   --surface-map: var(--ink-900);
 
-  --edge-subtle: rgb(248 248 242 / 0.07);
+  --edge-subtle: rgb(var(--c-ink-50) / 0.07);
   --edge: var(--ink-700);
   --edge-strong: var(--ink-600);
 
@@ -204,7 +212,7 @@
   }
 
   ::selection {
-    background: rgb(62 224 127 / 0.28);
+    background: rgb(var(--c-mint-400) / 0.28);
     color: var(--text-primary);
   }
 
@@ -271,7 +279,7 @@
     @apply card cursor-pointer;
   }
   .card-interactive:hover {
-    border-color: rgb(62 224 127 / 0.4);
+    border-color: rgb(var(--c-mint-400) / 0.4);
   }
   /* The reference presses controls by scaling them down; it reads far better
      than a colour flash on a flat surface. */
@@ -313,31 +321,31 @@
     text-shadow: 0 1px rgb(0 0 0 / 0.2);
   }
   .btn-primary:hover:not(:disabled) {
-    background: linear-gradient(180deg, #8bf3b7 0%, var(--accent) 100%);
+    background: linear-gradient(180deg, rgb(var(--c-extra-accent-light)) 0%, var(--accent) 100%);
     border-color: transparent;
   }
 
   .btn-info {
     @apply btn;
-    background: linear-gradient(180deg, #8be9fd 0%, #3dc5de 100%);
+    background: linear-gradient(180deg, rgb(var(--c-azure-300)) 0%, rgb(var(--c-azure-500)) 100%);
     border-color: transparent;
     color: var(--ink-950);
     text-shadow: 0 1px rgb(0 0 0 / 0.2);
   }
   .btn-info:hover:not(:disabled) {
-    background: linear-gradient(180deg, #a7f0ff 0%, var(--info) 100%);
+    background: linear-gradient(180deg, rgb(var(--c-extra-info-light)) 0%, var(--info) 100%);
     border-color: transparent;
   }
 
   .btn-danger {
     @apply btn;
-    background: linear-gradient(180deg, #ff8080 0%, #e74c3c 100%);
+    background: linear-gradient(180deg, rgb(var(--c-extra-danger-light)) 0%, rgb(var(--c-rose-500)) 100%);
     border-color: transparent;
     color: var(--ink-950);
     text-shadow: 0 1px rgb(0 0 0 / 0.2);
   }
   .btn-danger:hover:not(:disabled) {
-    background: linear-gradient(180deg, #ffa0a0 0%, var(--danger) 100%);
+    background: linear-gradient(180deg, rgb(var(--c-extra-danger-lighter)) 0%, var(--danger) 100%);
     border-color: transparent;
   }
 
@@ -348,7 +356,7 @@
     color: var(--text-muted);
   }
   .btn-ghost:hover:not(:disabled) {
-    background-color: rgb(248 248 242 / 0.06);
+    background-color: rgb(var(--c-ink-50) / 0.06);
     border-color: transparent;
     color: var(--text-primary);
   }
@@ -360,12 +368,20 @@
     color: var(--accent);
   }
   .btn-outline-accent:hover:not(:disabled) {
-    background-color: rgb(62 224 127 / 0.12);
+    background-color: rgb(var(--c-mint-400) / 0.12);
     border-color: var(--accent);
   }
 
   .btn-xs {
     @apply px-2 py-1 text-2xs;
+    min-height: 1.5rem;
+  }
+  /*
+   * Компактное поле ввода — пара к .btn-xs. Класс уже стоял в редакторе тайлов, но нигде не
+   * был определён: поля наследовали шрифт страницы и выглядели вдвое крупнее кнопок рядом.
+   */
+  .input-xs {
+    @apply px-2 py-0.5 text-2xs;
     min-height: 1.5rem;
   }
   .btn-lg {
@@ -390,7 +406,7 @@
     transition-duration: var(--dur-fast);
   }
   .icon-btn:hover:not(:disabled) {
-    background-color: rgb(248 248 242 / 0.07);
+    background-color: rgb(var(--c-ink-50) / 0.07);
     color: var(--text-primary);
   }
 
@@ -426,23 +442,23 @@
     color: var(--text-secondary);
   }
   .badge-accent {
-    border-color: rgb(62 224 127 / 0.2);
-    background-color: rgb(62 224 127 / 0.1);
+    border-color: rgb(var(--c-mint-400) / 0.2);
+    background-color: rgb(var(--c-mint-400) / 0.1);
     color: var(--accent);
   }
   .badge-info {
-    border-color: rgb(94 216 242 / 0.2);
-    background-color: rgb(94 216 242 / 0.1);
+    border-color: rgb(var(--c-azure-400) / 0.2);
+    background-color: rgb(var(--c-azure-400) / 0.1);
     color: var(--info);
   }
   .badge-warning {
-    border-color: rgb(255 184 108 / 0.2);
-    background-color: rgb(255 184 108 / 0.1);
+    border-color: rgb(var(--c-amber-300) / 0.2);
+    background-color: rgb(var(--c-amber-300) / 0.1);
     color: var(--warning);
   }
   .badge-danger {
-    border-color: rgb(255 85 85 / 0.2);
-    background-color: rgb(255 85 85 / 0.1);
+    border-color: rgb(var(--c-rose-400) / 0.2);
+    background-color: rgb(var(--c-rose-400) / 0.1);
     color: var(--danger);
   }
 
@@ -509,7 +525,7 @@
     border-bottom: 1px solid var(--edge-subtle);
   }
   .data-table tbody tr:hover td {
-    background-color: rgb(248 248 242 / 0.04);
+    background-color: rgb(var(--c-ink-50) / 0.04);
   }
 
   /* ---- skeleton loader ---- */
@@ -521,7 +537,7 @@
     content: '';
     @apply absolute inset-0;
     transform: translateX(-100%);
-    background: linear-gradient(90deg, transparent, rgb(248 248 242 / 0.06), transparent);
+    background: linear-gradient(90deg, transparent, rgb(var(--c-ink-50) / 0.06), transparent);
     animation: shimmer 1.4s infinite;
   }
 
@@ -688,10 +704,10 @@
 @keyframes pulse-glow {
   0%,
   100% {
-    box-shadow: 0 0 0 1px rgb(62 224 127 / 0.25);
+    box-shadow: 0 0 0 1px rgb(var(--c-mint-400) / 0.25);
   }
   50% {
-    box-shadow: 0 0 0 1px rgb(62 224 127 / 0.7);
+    box-shadow: 0 0 0 1px rgb(var(--c-mint-400) / 0.7);
   }
 }
 

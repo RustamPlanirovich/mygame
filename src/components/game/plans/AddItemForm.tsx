@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { PlanItemDraft, PlanItemKind } from '../../../utils/plansApi';
 import { RefPicker } from './RefPicker';
+import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 const KINDS: Array<{ id: PlanItemKind; label: string; icon: string }> = [
   { id: 'building', label: 'Здание', icon: 'crane' },
@@ -65,7 +66,7 @@ export function AddItemForm({ onAdd }: AddItemFormProps) {
             className="flex-1 rounded border px-1.5 py-1 text-3xs font-semibold transition-colors"
             style={{
               borderColor: kind === option.id ? 'var(--info)' : 'var(--edge)',
-              background: kind === option.id ? 'rgb(94 216 242 / 0.14)' : 'var(--surface-3)',
+              background: kind === option.id ? cssColor(UI_COLOR.azure[400], 0.14) : 'var(--surface-3)',
               color: kind === option.id ? 'var(--info)' : 'var(--text-muted)',
             }}
           >

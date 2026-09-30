@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as PIXI from 'pixi.js';
-import { THEME_COLORS, hexToCss } from '../../core/constants/themeColors';
+import { THEME_COLORS } from '../../core/constants/themeColors';
+import { MAP_COLOR, cssColor } from '../../core/tuning/colorParams';
+import { getTuningVersion } from '../../core/tuning/tuning';
 import { useGameStore, getBasePos } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import {
@@ -178,6 +180,33 @@ const TEXT_STYLES = {
   }),
 };
 
+/*
+ * ЦВЕТА ПОДПИСЕЙ ПОСЛЕ ПРАВКИ ПАЛИТРЫ. TextStyle выше создан один раз при загрузке модуля и
+ * запомнил цвет, который THEME_COLORS отдал в ту секунду. Цвета карты теперь правит
+ * администратор (core/tuning/colorParams.ts), и без этой синхронизации числа на клетках так и
+ * остались бы старого цвета до перезагрузки. Зовётся в начале отрисовки; работу делает, только
+ * когда сменилась версия правок, — присваивание `fill` дёргает 'update' у всех текстов на стиле,
+ * и делать его 20 раз в секунду незачем.
+ */
+let textStyleTuningVersion = getTuningVersion();
+function syncTextStyleColors(): void {
+  const version = getTuningVersion();
+  if (version === textStyleTuningVersion) return;
+  textStyleTuningVersion = version;
+  TEXT_STYLES.base.fill = THEME_COLORS.cyberGreen;
+  TEXT_STYLES.building.fill = THEME_COLORS.cyberText;
+  TEXT_STYLES.buildingBlocked.fill = THEME_COLORS.cyberRed;
+  TEXT_STYLES.warning.fill = THEME_COLORS.cyberRed;
+  TEXT_STYLES.deposit.fill = THEME_COLORS.cyberText;
+  // `missing` штраф логистики перекрашивает сам на каждой отрисовке (см. ниже) — здесь только
+  // исходный цвет, как при создании.
+  TEXT_STYLES.missing.fill = THEME_COLORS.cyberRed;
+  TEXT_STYLES.showcaseTitle.fill = THEME_COLORS.cyberYellow;
+  TEXT_STYLES.showcaseTitle.stroke = { color: THEME_COLORS.cyberBlack, width: 4 };
+  TEXT_STYLES.level.fill = THEME_COLORS.cyberText;
+  TEXT_STYLES.levelUpgraded.fill = THEME_COLORS.cyberGreen;
+}
+
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
 }
@@ -347,6 +376,8 @@ export function FactoryGrid() {
   const appRef = useRef<PIXI.Application | null>(null);
   const worldRef = useRef<PIXI.Container | null>(null);
   const graphicsRef = useRef<PIXI.Graphics | null>(null);
+  // Слои звёзд фона — ради перекраски tint после правки палитры карты.
+  const starsRef = useRef<{ blue: PIXI.Graphics; text: PIXI.Graphics } | null>(null);
   /*
    * Слой грунта: фон поля + статические спрайты подложки, лежит под общим Graphics сетки.
    * Собирается не покадрово, а по ключу (см. terrainKeyRef) — иначе 40 000 спрайтов большой
@@ -620,17 +651,27 @@ export function FactoryGrid() {
       worldRef.current = world;
       app.stage.addChild(world);
 
-      // Космический фон со звездами
-      const stars = new PIXI.Graphics();
+      /*
+       * Космический фон со звездами. Два слоя по цвету, звёзды залиты БЕЛЫМ, а цвет даёт tint:
+       * звёзды рисуются один раз, и перекрасить уже нарисованные круги после правки палитры
+       * карты нельзя, а сменить tint слоя — одно присваивание (см. начало эффекта отрисовки).
+       * Белый, умноженный на tint, — ровно цвет tint, так что вид прежний.
+       */
+      const starsBlue = new PIXI.Graphics();
+      const starsText = new PIXI.Graphics();
       for (let i = 0; i < 200; i++) {
         const x = Math.random() * (worldSize.w * 2);
         const y = Math.random() * (worldSize.h * 2);
         const size = Math.random() * 1.5 + 0.5;
         const brightness = Math.random() * 0.6 + 0.4;
-        const color = Math.random() > 0.8 ? THEME_COLORS.cyberBlue : THEME_COLORS.cyberText;
-        stars.circle(x, y, size).fill({ color, alpha: brightness });
+        const layer = Math.random() > 0.8 ? starsBlue : starsText;
+        layer.circle(x, y, size).fill({ color: 0xffffff, alpha: brightness });
       }
-      world.addChild(stars);
+      starsBlue.tint = THEME_COLORS.cyberBlue;
+      starsText.tint = THEME_COLORS.cyberText;
+      world.addChild(starsText);
+      world.addChild(starsBlue);
+      starsRef.current = { blue: starsBlue, text: starsText };
 
       /*
        * Грунт — между звёздами и сеткой. Render group: содержимое статично, и pixi кеширует
@@ -1302,6 +1343,7 @@ export function FactoryGrid() {
       }
       appRef.current = null;
       graphicsRef.current = null;
+      starsRef.current = null;
       textLayerRef.current = null;
       badgeLayerRef.current = null;
       badgeGfxRef.current = null;
@@ -1334,6 +1376,16 @@ export function FactoryGrid() {
     const badgeGfx = badgeGfxRef.current;
     if (!app || !g) return;
 
+    // Правка палитры карты: подписи и фон канваса захватили цвет при создании (см. syncTextStyleColors).
+    syncTextStyleColors();
+    const backdrop = THEME_COLORS.cyberBlack;
+    if (app.renderer.background.color.toNumber() !== backdrop) app.renderer.background.color = backdrop;
+    // Сеттер tint сам выходит, если цвет тот же, — присваивать каждую отрисовку дёшево.
+    if (starsRef.current) {
+      starsRef.current.blue.tint = THEME_COLORS.cyberBlue;
+      starsRef.current.text.tint = THEME_COLORS.cyberText;
+    }
+
     // Apply camera transform
     const world = worldRef.current;
     if (world) {
@@ -1359,7 +1411,9 @@ export function FactoryGrid() {
         worldW: worldSize.w,
         worldH: worldSize.h,
       };
-      const key = terrainLayerKey(terrainOpts);
+      // Цвет фона поля — в ключе: слой рисуется один раз, и правка палитры карты иначе не дошла бы
+      // до него до смены размера поля.
+      const key = `${terrainLayerKey(terrainOpts)}|${THEME_COLORS.cyberDark}`;
       if (key !== terrainKeyRef.current) {
         buildTerrainLayer(terrainLayer, terrainOpts);
         terrainKeyRef.current = key;
@@ -1662,8 +1716,8 @@ export function FactoryGrid() {
 
         const isBase = x === basePos.x && y === basePos.y;
         
-        // THEME_COLORS объявлен `as const`, поэтому без аннотации fill/strokeColor
-        // сузились бы до литерала значения по умолчанию и любая перекраска ниже не типилась бы.
+        // Аннотация `number` осталась с тех пор, как THEME_COLORS был `as const` (литеральные типы
+        // не давали перекрашивать ниже); теперь это геттеры параметров, и она просто явная.
         let fill: number = COLOR_DEFAULT_FILL;
         let alpha = hasTerrain ? 0 : 0.4;
         let strokeColor: number = COLOR_DEFAULT_STROKE;
@@ -2371,7 +2425,7 @@ export function FactoryGrid() {
   }, [pendingPlacement]);
 
   return (
-    <div className="h-full w-full relative" style={{ background: hexToCss(THEME_COLORS.cyberBlack) }}>
+    <div className="h-full w-full relative" style={{ background: cssColor(MAP_COLOR.backdrop) }}>
       <div ref={containerRef} className="w-full h-full" />
       
       {/*

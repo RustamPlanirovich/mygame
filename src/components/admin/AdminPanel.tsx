@@ -48,7 +48,7 @@ const TAB_LABELS: Record<TabId, string> = {
   players: 'Игроки',
   audit: 'Аудит',
   announcements: 'Объявления',
-  tiles: 'Редактор тайлов',
+  tiles: 'Редактор игры',
   maintenance: 'Обслуживание',
 };
 

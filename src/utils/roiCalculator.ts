@@ -15,6 +15,7 @@ import type {
   ProfitabilityLevel,
 } from '../core/gameTypes.analytics';
 import { D } from '../core/math/format';
+import { UI_COLOR, UI_EXTRA } from '../core/tuning/colorParams';
 import { formatDuration } from '../core/gameTypes.analytics';
 
 // ============================================================================
@@ -422,11 +423,12 @@ export function formatROI(roi: number): string {
  * Получает цвет для ROI
  */
 export function getROIColor(roi: number): string {
-  if (roi >= 50) return '#3ee07f';  // green
-  if (roi >= 20) return '#a1e245';  // lime
-  if (roi >= 5) return '#f1fa8c';   // yellow
-  if (roi > 0) return '#f39c12';    // orange
-  return '#ff5555';                  // red
+  // Ступени палитры (core/tuning/colorParams.ts), а не hex: цвета правит администратор.
+  if (roi >= 50) return UI_COLOR.mint[400].get();
+  if (roi >= 20) return UI_EXTRA.lime.get();
+  if (roi >= 5) return UI_EXTRA.yellow.get();
+  if (roi > 0) return UI_COLOR.amber[500].get();
+  return UI_COLOR.rose[400].get();
 }
 
 /**

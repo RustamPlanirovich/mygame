@@ -7,6 +7,7 @@
  */
 
 import type { TileVisual } from '../core/tiles/tileVisual';
+import type { TuningValue } from '../core/tuning/tuning';
 import { getAuthHeaders } from './settingsApi';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -16,6 +17,8 @@ export interface TileVisualConfig {
   /** Какой сохранённый набор сейчас на карте; null — набор удалён или его не было. */
   appliedPresetId: number | null;
   entries: Record<string, TileVisual>;
+  /** Параметры игры: числа, цвета, тексты (core/tuning). Хранятся в той же конфигурации. */
+  tuning: Record<string, TuningValue>;
 }
 
 /** Строка истории: сохранённая конфигурация целиком, со своим названием. */
@@ -25,6 +28,8 @@ export interface TilePreset {
   /** true — служебный снимок «сохранение без названия»; такие чистятся по лимиту. */
   auto: boolean;
   entryCount: number;
+  /** Сколько правок параметров в наборе. У снимков до появления параметров — 0. */
+  tuningCount: number;
   createdAt: string;
   updatedAt: string;
   createdBy: number | null;
@@ -32,6 +37,7 @@ export interface TilePreset {
 
 export interface TilePresetWithEntries extends TilePreset {
   entries: Record<string, TileVisual>;
+  tuning: Record<string, TuningValue>;
 }
 
 export interface TileAsset {
@@ -97,6 +103,7 @@ type ConfigResponse = {
   version: number;
   appliedPresetId: number | null;
   entries: Record<string, TileVisual>;
+  tuning?: Record<string, TuningValue>;
 };
 
 function toConfig(body: ConfigResponse): TileVisualConfig {
@@ -104,6 +111,7 @@ function toConfig(body: ConfigResponse): TileVisualConfig {
     version: body.version ?? 0,
     appliedPresetId: body.appliedPresetId ?? null,
     entries: body.entries ?? {},
+    tuning: body.tuning ?? {},
   };
 }
 
@@ -120,11 +128,17 @@ export async function fetchTileVisuals(): Promise<TileVisualConfig> {
  */
 export async function saveTileVisuals(
   entries: Record<string, TileVisual>,
+  tuning: Record<string, TuningValue>,
   options: { label?: string; presetId?: number } = {},
 ): Promise<TileVisualConfig> {
   const body = await request<ConfigResponse>('/api/tiles/visuals', {
     method: 'PUT',
-    body: JSON.stringify({ entries, label: options.label ?? null, presetId: options.presetId ?? null }),
+    body: JSON.stringify({
+      entries,
+      tuning,
+      label: options.label ?? null,
+      presetId: options.presetId ?? null,
+    }),
   });
   return toConfig(body);
 }
@@ -141,17 +155,19 @@ export async function fetchTilePresets(): Promise<{
 
 export async function fetchTilePreset(id: number): Promise<TilePresetWithEntries> {
   const body = await request<{ preset: TilePresetWithEntries }>(`/api/tiles/presets/${id}`);
-  return body.preset;
+  // Снимок до появления параметров их не несёт: это «всё по коду», а не undefined в сторе.
+  return { ...body.preset, tuning: body.preset.tuning ?? {}, tuningCount: body.preset.tuningCount ?? 0 };
 }
 
 /** Сохранить набор под именем, НЕ применяя его игрокам. */
 export async function createTilePreset(
   name: string,
   entries: Record<string, TileVisual>,
+  tuning: Record<string, TuningValue>,
 ): Promise<TilePreset> {
   const body = await request<{ preset: TilePreset }>('/api/tiles/presets', {
     method: 'POST',
-    body: JSON.stringify({ name, entries }),
+    body: JSON.stringify({ name, entries, tuning }),
   });
   return body.preset;
 }

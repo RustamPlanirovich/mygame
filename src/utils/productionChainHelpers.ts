@@ -17,6 +17,8 @@ import type { ResourceType, Building } from '../core/gameTypes';
 import { resourceLabel } from '../core/i18n/label';
 import { formatNumber } from '../core/math/format';
 import { formatDuration } from '../core/gameTypes.analytics';
+import { UI_COLOR } from '../core/tuning/colorParams';
+import type { ColorParam } from '../core/tuning/tuning';
 import {
   applyLiveData,
   buildFieldGraph,
@@ -402,20 +404,29 @@ export function getRelatedResources(
   return { inputs, outputs };
 }
 
-/** Цвет покрытия потребности. */
+/**
+ * Цвет покрытия потребности. Ступени палитры (core/tuning/colorParams.ts), а не hex: цвета правит
+ * администратор. Отдаём #rrggbb действующей правки — потребители дописывают к нему
+ * hex-прозрачность (`${color}20`).
+ */
+function efficiencyParam(efficiency: number): ColorParam {
+  if (efficiency >= 0.9) return UI_COLOR.mint[300];
+  if (efficiency >= 0.7) return UI_COLOR.amber[300];
+  if (efficiency >= 0.5) return UI_COLOR.amber[400];
+  return UI_COLOR.rose[400];
+}
+
 export function getEfficiencyColor(efficiency: number): string {
-  if (efficiency >= 0.9) return '#6aeda1'; // green
-  if (efficiency >= 0.7) return '#ffb86c'; // amber
-  if (efficiency >= 0.5) return '#fca62f'; // orange
-  return '#ff5555'; // red
+  return efficiencyParam(efficiency).get();
 }
 
 /** Словесный статус цепочки по её среднему покрытию. */
 export function getChainStatus(chain: ChainPath): { label: string; color: string } {
-  if (chain.efficiency >= 0.9) return { label: 'Отлично', color: '#6aeda1' };
-  if (chain.efficiency >= 0.7) return { label: 'Хорошо', color: '#ffb86c' };
-  if (chain.efficiency >= 0.5) return { label: 'Удовлетворительно', color: '#fca62f' };
-  return { label: 'Плохо', color: '#ff5555' };
+  const color = getEfficiencyColor(chain.efficiency);
+  if (chain.efficiency >= 0.9) return { label: 'Отлично', color };
+  if (chain.efficiency >= 0.7) return { label: 'Хорошо', color };
+  if (chain.efficiency >= 0.5) return { label: 'Удовлетворительно', color };
+  return { label: 'Плохо', color };
 }
 
 // ============================================================================

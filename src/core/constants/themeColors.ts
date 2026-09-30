@@ -1,38 +1,86 @@
+import { MAP_COLOR } from '../tuning/colorParams';
+import { getTuningVersion } from '../tuning/tuning';
+
 /**
- * Canvas palette.
+ * Палитра канваса карты.
  *
- * The Pixi map cannot read CSS custom properties, so the values from
- * src/index.css are mirrored here as 0xRRGGBB. Keep the two in sync: the map is
- * the largest surface in the game and any drift between it and the panels reads
- * immediately as a bug.
+ * Pixi не читает CSS-переменные, поэтому у карты своя палитра — теперь это параметры редактора
+ * (группа «Цвета карты», core/tuning/colorParams.ts), а не литералы.
  *
- * Colours follow the Industry Idle dark themes — a Dracula background with the
- * map drawn in a near-white "building" colour over a muted grid, and states
- * limited to green / red / orange.
+ * ПОЧЕМУ ГЕТТЕРЫ. `THEME_COLORS.cyberRed` читают в десятках мест — в цикле отрисовки клеток,
+ * в модалках, в легенде потоков. Геттер отдаёт действующую правку в момент чтения, и ни одно из
+ * этих мест не пришлось переписывать; значение, скопированное при импорте, правку бы не
+ * увидело.
+ *
+ * ПОЧЕМУ КЭШ ПО ВЕРСИИ. Цикл отрисовки карты читает цвета по нескольку раз на клетку, 20 раз в
+ * секунду. `param.num()` при действующей правке — проверка регуляркой и разбор hex; тысячи таких
+ * вызовов на кадр — лишняя работа ради значения, которое меняется только когда администратор
+ * двигает ползунок. Поэтому числа пересчитываются один раз на версию правок.
+ *
+ * Цвета — Industry Idle dark: фон Dracula, здания почти белым поверх приглушённой сетки,
+ * состояния — зелёный / красный / оранжевый.
  */
+type MapColorName = keyof typeof MAP_COLOR;
+
+let cachedVersion = -1;
+let cached = {} as Record<MapColorName, number>;
+
+function mapColor(name: MapColorName): number {
+  const version = getTuningVersion();
+  if (version !== cachedVersion) {
+    const next = {} as Record<MapColorName, number>;
+    for (const key of Object.keys(MAP_COLOR) as MapColorName[]) next[key] = MAP_COLOR[key].num();
+    cached = next;
+    cachedVersion = version;
+  }
+  return cached[name];
+}
+
 export const THEME_COLORS = {
-  /** Page backdrop behind the map. */
-  cyberBlack: 0x1e1f28,
-  /** The map surface itself — Dracula's #282a36. */
-  cyberDark: 0x282a36,
-  /** Grid lines and inert strokes — Industry Idle's own Dracula grid colour. */
-  cyberGray: 0x4f515c,
+  /** Фон вокруг поля. */
+  get cyberBlack(): number {
+    return mapColor('backdrop');
+  },
+  /** Поверхность поля — #282a36 Dracula. */
+  get cyberDark(): number {
+    return mapColor('surface');
+  },
+  /** Линии сетки и неактивные обводки — сетка Dracula из Industry Idle. */
+  get cyberGray(): number {
+    return mapColor('grid');
+  },
 
-  cyberGreen: 0x3ee07f,
-  cyberBlue: 0x8be9fd,
-  cyberRed: 0xff5555,
-  cyberYellow: 0xffb86c,
-  /** Foreground: buildings, labels, anything that must stay readable. */
-  cyberText: 0xf8f8f2,
+  get cyberGreen(): number {
+    return mapColor('green');
+  },
+  get cyberBlue(): number {
+    return mapColor('blue');
+  },
+  get cyberRed(): number {
+    return mapColor('red');
+  },
+  get cyberYellow(): number {
+    return mapColor('yellow');
+  },
+  /** Передний план: здания, подписи — всё, что обязано читаться. */
+  get cyberText(): number {
+    return mapColor('text');
+  },
+  get purple(): number {
+    return mapColor('purple');
+  },
 
-  /** Panel surface, for popovers drawn on the canvas. */
+  /*
+   * Поля ниже сейчас не читает никто. Параметра у них нет нарочно: ручка в редакторе, которая
+   * ничего не двигает, хуже её отсутствия. Понадобятся — объявить в MAP_COLOR, как соседей.
+   */
+  /** Поверхность панели для всплывающих окон на канвасе. */
   surface: 0x2d2f3a,
-  /** Selection / focus. */
+  /** Выделение / фокус. */
   selected: 0x8be9fd,
-  purple: 0xbd93f9,
   orange: 0xf39c12,
   brown: 0xa1785a,
-} as const;
+};
 
-/** `0x282a36` → `#282a36`, for the DOM side of a canvas component. */
+/** `0x282a36` → `#282a36`, для DOM-стороны канвасного компонента. */
 export const hexToCss = (hex: number) => `#${hex.toString(16).padStart(6, '0')}`;

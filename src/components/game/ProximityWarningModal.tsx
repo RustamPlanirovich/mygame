@@ -5,9 +5,18 @@
 import type { FC } from 'react';
 import { THEME_COLORS } from '../../core/constants/themeColors';
 import { GameIcon, IconText } from '../ui/icons';
+import { HEX_ALPHA_15, HEX_ALPHA_20, UI_SET, cssColor } from '../../core/tuning/colorParams';
 
 // Конвертер hex числа в CSS строку
 const hexToCSS = (hex: number): string => `#${hex.toString(16).padStart(6, '0')}`;
+
+/*
+ * Цвета окна вне палитры карты — параметры редактора (раздел «Окно размещения здания»,
+ * core/tuning/colorParams.ts). Раньше это были литералы с hex-прозрачностью (`#00ff0020`);
+ * теперь та же прозрачность через `cssColor(…, HEX_ALPHA_20)`, и правка администратора
+ * перекрашивает открытое окно через CSS-переменную.
+ */
+const PLACEMENT = UI_SET.placement;
 
 export interface ProximityWarning {
   level: 'info' | 'warning' | 'critical';
@@ -38,7 +47,7 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
   // Определяем цвет заголовка по качеству
   const titleColor = 
     quality === 'optimal' ? hexToCSS(THEME_COLORS.cyberGreen) :
-    quality === 'good' ? '#90ee90' :
+    quality === 'good' ? cssColor(PLACEMENT.good) :
     quality === 'warning' ? hexToCSS(THEME_COLORS.cyberYellow) :
     quality === 'critical' ? hexToCSS(THEME_COLORS.cyberRed) :
     hexToCSS(THEME_COLORS.cyberText);
@@ -100,7 +109,7 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
         {Math.abs(multiplier - 1) > 0.01 && (
           <div
             style={{
-              backgroundColor: multiplier > 1 ? '#00ff0020' : '#ff000020',
+              backgroundColor: multiplier > 1 ? cssColor(PLACEMENT.bonus, HEX_ALPHA_20) : cssColor(PLACEMENT.penalty, HEX_ALPHA_20),
               border: `1px solid ${multiplier > 1 ? hexToCSS(THEME_COLORS.cyberGreen) : hexToCSS(THEME_COLORS.cyberRed)}`,
               borderRadius: '8px',
               padding: '12px',
@@ -136,9 +145,9 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
                   padding: '8px',
                   marginBottom: '8px',
                   backgroundColor:
-                    warning.level === 'critical' ? '#ff000015' :
-                    warning.level === 'warning' ? '#ffaa0015' :
-                    '#00ffff15',
+                    warning.level === 'critical' ? cssColor(PLACEMENT.penalty, HEX_ALPHA_15) :
+                    warning.level === 'warning' ? cssColor(PLACEMENT.caution, HEX_ALPHA_15) :
+                    cssColor(PLACEMENT.note, HEX_ALPHA_15),
                   borderLeft: `3px solid ${
                     warning.level === 'critical' ? hexToCSS(THEME_COLORS.cyberRed) :
                     warning.level === 'warning' ? hexToCSS(THEME_COLORS.cyberYellow) :
@@ -191,10 +200,10 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
             disabled={hasBlockers}
             style={{
               padding: '10px 20px',
-              backgroundColor: hasBlockers ? '#555' : titleColor,
+              backgroundColor: hasBlockers ? cssColor(PLACEMENT.disabled_bg) : titleColor,
               border: 'none',
               borderRadius: '6px',
-              color: hasBlockers ? '#888' : hexToCSS(THEME_COLORS.cyberDark),
+              color: hasBlockers ? cssColor(PLACEMENT.disabled_text) : hexToCSS(THEME_COLORS.cyberDark),
               cursor: hasBlockers ? 'not-allowed' : 'pointer',
               fontSize: '14px',
               fontWeight: 'bold',

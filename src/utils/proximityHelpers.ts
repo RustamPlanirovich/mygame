@@ -15,8 +15,23 @@ import { detectDistricts, getDistrictBonusForBuilding } from '../core/math/distr
 let proximityCache: {
   tilesRef: Record<string, string>;
   tilesCount: number;
+  /** Здания, из которых посчитан результат. */
+  buildingsRef: Building[];
   result: Building[];
 } | null = null;
+
+/*
+ * Здания — тоже часть ключа. Раньше кэш сбрасывался только по клеткам и отдавал копии зданий
+ * со старыми определениями: после правки каталога из редактора игры (core/tuning) тик жил бы
+ * по прежним ставкам до первой постройки, а после улучшения — со старым уровнем.
+ *
+ * Результат тоже считается «своим» входом: тик записывает его обратно в state.buildings и на
+ * следующем шаге передаёт сюда же. Сравнение только со входом промахивалось бы каждый тик.
+ */
+function buildingsChanged(buildings: Building[]): boolean {
+  if (!proximityCache) return true;
+  return proximityCache.buildingsRef !== buildings && proximityCache.result !== buildings;
+}
 
 /**
  * ОПТИМИЗАЦИЯ: Быстрая проверка изменений без JSON.stringify
@@ -88,7 +103,7 @@ export function updateAllProximityMultipliers(
   tiles: Record<string, string>
 ): Building[] {
   // ОПТИМИЗАЦИЯ: Быстрая проверка без JSON.stringify
-  if (!tilesChanged(tiles)) {
+  if (!tilesChanged(tiles) && !buildingsChanged(buildings)) {
     return proximityCache!.result;
   }
   
@@ -182,6 +197,7 @@ export function updateAllProximityMultipliers(
   proximityCache = {
     tilesRef: tiles,
     tilesCount: Object.keys(tiles).length,
+    buildingsRef: buildings,
     result: updatedBuildings,
   };
   

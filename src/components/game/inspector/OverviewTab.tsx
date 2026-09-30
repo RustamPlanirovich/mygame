@@ -20,7 +20,8 @@ import {
 } from '../../../core/constants/buildingEvolutions';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
 import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/buildingRules';
-import { jobProgress } from '../../../core/systems/construction';
+// Рост цены — параметр редактора игры: панель обязана показать ту же цену, что спишет стор.
+import { UPGRADE_COST_GROWTH, jobProgress } from '../../../core/systems/construction';
 import { outputMultiplier } from '../../../core/systems/productionOutput';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
@@ -466,7 +467,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
 
         {(() => {
           // Рассчитываем стоимость улучшения
-          const upgradeCostFactor = Math.pow(1.15, buildingLevel);
+          const upgradeCostFactor = Math.pow(UPGRADE_COST_GROWTH.get(), buildingLevel);
           const upgradeCost: Array<{resource: string, amount: Decimal, available: Decimal, canAfford: boolean}> = [];
           // Пока на клетке идёт работа, новое улучшение в очередь не ставим.
           let canAffordUpgrade = buildingLevel < 500 && !activeJob;
@@ -487,7 +488,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           }
 
           // Рассчитываем возврат за понижение
-          const downgradeCostFactor = Math.pow(1.15, buildingLevel - 1);
+          const downgradeCostFactor = Math.pow(UPGRADE_COST_GROWTH.get(), buildingLevel - 1);
           const downgradeRefund: Array<{resource: string, amount: Decimal}> = [];
 
           Object.entries(building.baseCost).forEach(([resource, baseCost]) => {

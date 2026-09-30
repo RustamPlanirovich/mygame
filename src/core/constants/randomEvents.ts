@@ -1,4 +1,6 @@
 import type { RandomEventType } from '../gameTypes';
+import { balanceNumber, tuneFields } from '../tuning/balance';
+import { subscribeTuning } from '../tuning/tuning';
 
 export interface EventConfig {
   type: RandomEventType;
@@ -10,9 +12,44 @@ export interface EventConfig {
   soundEffect?: string;
 }
 
-// Базовый интервал между событиями (5-15 минут)
-export const BASE_EVENT_INTERVAL_MIN = 5 * 60 * 1000; // 5 минут
-export const BASE_EVENT_INTERVAL_MAX = 15 * 60 * 1000; // 15 минут
+const EVENT_INTERVAL_MIN_SECONDS = balanceNumber({
+  key: 'events.interval_min_seconds',
+  group: 'События',
+  section: 'Частота',
+  label: 'Интервал между случайными событиями: от',
+  hint: 'Политики и артефакты делят его на свой множитель частоты',
+  unit: 'с',
+  default: 5 * 60,
+  // Чаще минуты события сыпались бы быстрее, чем игрок успевает их закрыть.
+  min: 60,
+  max: 7 * 24 * 3600,
+  step: 30,
+});
+const EVENT_INTERVAL_MAX_SECONDS = balanceNumber({
+  key: 'events.interval_max_seconds',
+  group: 'События',
+  section: 'Частота',
+  label: 'Интервал между случайными событиями: до',
+  unit: 'с',
+  default: 15 * 60,
+  min: 60,
+  max: 7 * 24 * 3600,
+  step: 30,
+});
+
+/*
+ * Базовый интервал между событиями (5-15 минут), в миллисекундах.
+ *
+ * `let` с подпиской на правки, а не `const`: живая привязка ESM доносит правку
+ * администратора до тика (он читает эти имена в момент назначения следующего события) без
+ * переписывания потребителей, а замороженная при импорте копия её бы не увидела.
+ */
+export let BASE_EVENT_INTERVAL_MIN = EVENT_INTERVAL_MIN_SECONDS.get() * 1000; // 5 минут
+export let BASE_EVENT_INTERVAL_MAX = EVENT_INTERVAL_MAX_SECONDS.get() * 1000; // 15 минут
+subscribeTuning(() => {
+  BASE_EVENT_INTERVAL_MIN = EVENT_INTERVAL_MIN_SECONDS.get() * 1000;
+  BASE_EVENT_INTERVAL_MAX = EVENT_INTERVAL_MAX_SECONDS.get() * 1000;
+});
 
 /**
  * Порог «редкости» по весу. Отдельного поля rarity у событий нет, а вес — единственная
@@ -124,6 +161,30 @@ export const EVENT_CONFIGS: Record<RandomEventType, EventConfig> = {
     soundEffect: 'flare',
   },
 };
+
+/*
+ * Вес и собственный интервал каждого события — параметры (группа «События», подгруппа —
+ * событие). Вес решает и «редкость» (isRareEvent): событие с весом не больше порога считается
+ * редким для достижения «Везунчик».
+ */
+for (const config of Object.values(EVENT_CONFIGS)) {
+  tuneFields(config, {
+    prefix: `events.${config.type}`,
+    group: 'События',
+    section: config.title,
+    fields: {
+      weight: { label: 'Вес при выборе события', hint: 'Относительная частота среди всех событий', min: 0, max: 1000, step: 1 },
+      minInterval: {
+        label: 'Не чаще, чем раз в',
+        hint: 'Миллисекунды: 600000 — 10 минут',
+        unit: 'мс',
+        min: 0,
+        max: 7 * 24 * 3600 * 1000,
+        step: 60000,
+      },
+    },
+  });
+}
 
 // Эффекты событий по типам
 export const EVENT_EFFECTS = {

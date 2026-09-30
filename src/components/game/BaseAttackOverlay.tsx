@@ -24,6 +24,7 @@ import {
   countBaseDefense,
 } from '../../core/systems/baseDefenseStatus';
 import { Meter } from '../ui';
+import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
 export function BaseAttackOverlay() {
   const combat = useGameStore((s) => s.combat);
@@ -85,7 +86,7 @@ export function BaseAttackOverlay() {
       {defense.takingDamage && (
         <div
           className="pointer-events-none absolute inset-0 z-20 animate-pulse"
-          style={{ boxShadow: 'inset 0 0 90px 10px rgba(255, 85, 85, 0.35)' }}
+          style={{ boxShadow: `inset 0 0 90px 10px ${cssColor(UI_COLOR.rose[400], 0.35)}` }}
         />
       )}
 

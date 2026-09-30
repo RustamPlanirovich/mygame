@@ -1,6 +1,7 @@
 import type { Policy, PolicyCategory, PolicyId } from '../gameTypes';
 import { D } from '../math/format';
 import { technologyLabel } from '../i18n/label';
+import { tuneFields } from '../tuning/balance';
 
 // All available policies in the game
 export const POLICIES: Record<PolicyId, Policy> = {
@@ -498,6 +499,40 @@ export const POLICIES: Record<PolicyId, Policy> = {
     },
   },
 };
+
+/*
+ * Цена активации, содержание и множители эффектов политик — параметры (группа «Политики»,
+ * подгруппа — политика). Поля становятся геттерами: агрегатор эффектов (policyEffects) и
+ * панель политик читают их как раньше. Описания политик — текст («+30% производства») и за
+ * правкой чисел сами не следуют. Множители по отдельным зданиям не выносятся: их подпись —
+ * id здания, а сырой id в редакторе — ровно то, от чего правило подписей защищает интерфейс.
+ */
+const MULTIPLIER = { min: 0, max: 100, step: 0.05 } as const;
+for (const policy of Object.values(POLICIES)) {
+  tuneFields(policy, {
+    prefix: `policies.${policy.id}`,
+    group: 'Политики',
+    section: policy.name,
+    fields: {
+      influenceCost: { label: 'Цена активации', unit: 'влияния', min: 0, max: 1e12, step: 10 },
+      influenceUpkeep: { label: 'Содержание', unit: 'влияния/с', min: 0, max: 1e9, step: 0.5 },
+    },
+  });
+  tuneFields(policy.effects, {
+    prefix: `policies.${policy.id}.effect`,
+    group: 'Политики',
+    section: policy.name,
+    fields: {
+      productionMultiplier: { label: 'Множитель производства', ...MULTIPLIER },
+      energyConsumptionMultiplier: { label: 'Множитель расхода энергии', ...MULTIPLIER },
+      energyProductionMultiplier: { label: 'Множитель выработки энергии', ...MULTIPLIER },
+      buildingCostMultiplier: { label: 'Множитель цены зданий', ...MULTIPLIER, min: 0.01 },
+      researchMultiplier: { label: 'Множитель исследований', ...MULTIPLIER },
+      tradePriceMultiplier: { label: 'Множитель цен биржи', ...MULTIPLIER, min: 0.01 },
+      creditsPerSecond: { label: 'Кредиты в секунду', unit: '₡/с', min: 0, max: 1e12, step: 1 },
+    },
+  });
+}
 
 // Helper function to check if policy can be activated
 export function canActivatePolicy(

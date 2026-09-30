@@ -20,22 +20,70 @@
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type { ResourceState, ResourceType } from '../gameTypes';
+import { balanceNumber } from '../tuning/balance';
+import { subscribeTuning } from '../tuning/tuning';
+
+const OFFLINE_EFFICIENCY_PARAM = balanceNumber({
+  key: 'offline.efficiency',
+  group: 'Офлайн',
+  label: 'Доля онлайн-выработки за время отсутствия',
+  hint: '0.75 — три четверти; живая игра должна оставаться выгоднее',
+  default: 0.75,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
+const OFFLINE_MAX_SECONDS_PARAM = balanceNumber({
+  key: 'offline.max_seconds',
+  group: 'Офлайн',
+  label: 'Потолок зачтённого отсутствия',
+  hint: '43200 с — 12 часов',
+  unit: 'с',
+  default: 12 * 60 * 60,
+  min: 60,
+  // Неделя: дальше склады всё равно упираются в потолок, а вклады банка растут неоправданно.
+  max: 7 * 24 * 60 * 60,
+  step: 600,
+});
+const OFFLINE_MIN_SECONDS_PARAM = balanceNumber({
+  key: 'offline.min_seconds',
+  group: 'Офлайн',
+  label: 'Минимальное отсутствие для окна «С возвращением»',
+  unit: 'с',
+  default: 60,
+  min: 1,
+  max: 3600,
+  step: 1,
+});
+
+/*
+ * Три числа ниже — `let` с подпиской на правки, а не `const`. Их читают не только эта
+ * функция, но и окно офлайн-добычи («не больше 12 часов»), и банк (потолок начисления
+ * процентов): живая привязка ESM доносит правку администратора до всех без переписывания
+ * потребителей, а замороженная копия развела бы обещание окна и реальное начисление.
+ */
 
 /** Доля от онлайн-выработки, которая начисляется за время отсутствия. */
-export const OFFLINE_EFFICIENCY = 0.75;
+export let OFFLINE_EFFICIENCY = OFFLINE_EFFICIENCY_PARAM.get();
 
 /**
  * Потолок зачтённого отсутствия. Без него возвращение через месяц забивало бы все склады
  * до предела одним нажатием и обесценивало бы всю раннюю игру.
  */
-export const OFFLINE_MAX_SECONDS = 12 * 60 * 60;
+export let OFFLINE_MAX_SECONDS = OFFLINE_MAX_SECONDS_PARAM.get();
 
 /**
  * Ниже этого порога окно не показывается. Перезагрузка страницы и переход между слотами
  * тоже проходят через загрузку сейва, и модалка «вы заработали 3 единицы руды» на каждый
  * F5 была бы шумом.
  */
-export const OFFLINE_MIN_SECONDS = 60;
+export let OFFLINE_MIN_SECONDS = OFFLINE_MIN_SECONDS_PARAM.get();
+
+subscribeTuning(() => {
+  OFFLINE_EFFICIENCY = OFFLINE_EFFICIENCY_PARAM.get();
+  OFFLINE_MAX_SECONDS = OFFLINE_MAX_SECONDS_PARAM.get();
+  OFFLINE_MIN_SECONDS = OFFLINE_MIN_SECONDS_PARAM.get();
+});
 
 /**
  * Мусор офлайн не копится. Он не «добыча», а побочный продукт, который игрок разгребает
@@ -108,9 +156,9 @@ export interface OfflineMiningInput {
  */
 export function computeOfflineMining(input: OfflineMiningInput): OfflineMiningReport | null {
   const { resources, savedAt, now } = input;
-  const baseEfficiency = input.efficiency ?? OFFLINE_EFFICIENCY;
-  const maxSeconds = input.maxSeconds ?? OFFLINE_MAX_SECONDS;
-  const minSeconds = input.minSeconds ?? OFFLINE_MIN_SECONDS;
+  const baseEfficiency = input.efficiency ?? OFFLINE_EFFICIENCY_PARAM.get();
+  const maxSeconds = input.maxSeconds ?? OFFLINE_MAX_SECONDS_PARAM.get();
+  const minSeconds = input.minSeconds ?? OFFLINE_MIN_SECONDS_PARAM.get();
 
   if (!Number.isFinite(savedAt) || !Number.isFinite(now) || savedAt <= 0) return null;
 

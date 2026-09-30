@@ -8,6 +8,7 @@ import { ArchivePanel } from './ArchivePanel';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import { GameIcon } from '../ui/icons';
+import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 import { ChevronLeft, X } from 'lucide-react';
 
 import { BuildPanel } from './BuildPanel';
@@ -405,7 +406,8 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
       <div
         className="flex h-9 shrink-0 items-center gap-1 px-1"
         style={{
-          background: 'linear-gradient(180deg, #8be9fd 0%, #3dc5de 100%)',
+          // Ступени шкалы azure: градиент перекрашивается вместе с палитрой из редактора игры.
+          background: `linear-gradient(180deg, ${cssColor(UI_COLOR.azure[300])} 0%, ${cssColor(UI_COLOR.azure[500])} 100%)`,
           color: 'var(--ink-950)',
         }}
       >

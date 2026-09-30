@@ -13,6 +13,8 @@ import { D, formatNumber } from '../../../core/math/format';
 import { resourceLabel } from '../../../core/i18n/label';
 import { PieChart } from './charts';
 import { GameIcon, IconText } from '../../ui/icons';
+import { HEX_ALPHA_10, HEX_ALPHA_20, UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
+import type { ColorParam } from '../../../core/tuning/tuning';
 
 /**
  * Иконкам ниже передаётся `style` (цвет причины потери), поэтому тип должен его
@@ -20,16 +22,22 @@ import { GameIcon, IconText } from '../../ui/icons';
  */
 type LossIcon = ComponentType<{ className?: string; style?: CSSProperties }>;
 
+/*
+ * Цвет причины — ступень шкалы интерфейса, а не hex: его правит администратор, и правка должна
+ * дойти до открытой панели без перерисовки (CSS-переменная, см. core/tuning/colorParams.ts).
+ * Подложки раньше были `${hex}20` / `${hex}10` — теперь та же прозрачность через `cssColor`.
+ */
 const LOSS_REASON_CONFIG: Record<LossReason, {
   label: string;
   icon: LossIcon;
+  param: ColorParam;
   color: string;
 }> = {
-  overflow: { label: 'Переполнение', icon: Trash2, color: '#ffb86c' },
-  decay: { label: 'Распад', icon: Flame, color: '#ff5555' },
-  combat: { label: 'Бой', icon: Swords, color: '#bd93f9' },
-  event: { label: 'Событие', icon: Sparkles, color: '#8be9fd' },
-  conversion: { label: 'Конвертация', icon: RefreshCw, color: '#3ee07f' },
+  overflow: { label: 'Переполнение', icon: Trash2, param: UI_COLOR.amber[300], color: cssColor(UI_COLOR.amber[300]) },
+  decay: { label: 'Распад', icon: Flame, param: UI_COLOR.rose[400], color: cssColor(UI_COLOR.rose[400]) },
+  combat: { label: 'Бой', icon: Swords, param: UI_COLOR.violet[400], color: cssColor(UI_COLOR.violet[400]) },
+  event: { label: 'Событие', icon: Sparkles, param: UI_COLOR.azure[300], color: cssColor(UI_COLOR.azure[300]) },
+  conversion: { label: 'Конвертация', icon: RefreshCw, param: UI_COLOR.mint[400], color: cssColor(UI_COLOR.mint[400]) },
 };
 
 interface LossItemProps {
@@ -46,7 +54,7 @@ const LossItem = memo(function LossItem({ loss }: LossItemProps) {
       <div className="flex min-w-0 items-center gap-2">
         <div
           className="flex h-8 w-8 items-center justify-center rounded-full"
-          style={{ backgroundColor: `${config.color}20` }}
+          style={{ backgroundColor: cssColor(config.param, HEX_ALPHA_20) }}
         >
           <Icon className="h-4 w-4" style={{ color: config.color }} />
         </div>
@@ -58,7 +66,7 @@ const LossItem = memo(function LossItem({ loss }: LossItemProps) {
             <span
               className="rounded px-2 py-0.5 text-xs"
               style={{
-                backgroundColor: `${config.color}20`,
+                backgroundColor: cssColor(config.param, HEX_ALPHA_20),
                 color: config.color,
               }}
             >
@@ -182,7 +190,7 @@ export const LossTracker = memo(function LossTracker() {
                     <div
                       key={reason}
                       className="flex items-center gap-2 rounded p-2"
-                      style={{ backgroundColor: `${config.color}10` }}
+                      style={{ backgroundColor: cssColor(config.param, HEX_ALPHA_10) }}
                     >
                       <Icon className="h-4 w-4" style={{ color: config.color }} />
                       <div>

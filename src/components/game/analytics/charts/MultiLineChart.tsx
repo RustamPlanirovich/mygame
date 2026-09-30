@@ -22,6 +22,7 @@ import {
   AXIS_STROKE,
   CHART_MARGIN,
   GRID_STROKE,
+  LEGEND_TEXT_COLOR,
   TOOLTIP_CONTENT_STYLE,
   TOOLTIP_LABEL_STYLE,
   Y_AXIS_WIDTH,
@@ -69,7 +70,7 @@ export const MultiLineChart = memo(function MultiLineChart({
     () => (value: string) => {
       const line = lines.find(l => l.key === value);
       return (
-        <span style={{ color: '#cbcdd8', fontSize: '12px' }}>{line?.name || value}</span>
+        <span style={{ color: LEGEND_TEXT_COLOR, fontSize: '12px' }}>{line?.name || value}</span>
       );
     },
     [lines],

@@ -32,6 +32,7 @@ import { ArrowRight, AlertTriangle, CheckCircle, TrendingUp, Activity } from 'lu
 import { resourceLabel } from '../../core/i18n/label';
 import { D, formatNumber } from '../../core/math/format';
 import { GameIcon, IconText } from '../ui/icons';
+import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
 
 // ============================================================================
 // ДАННЫЕ ИЗ СТОРА
@@ -162,19 +163,31 @@ function efficiencyHint(efficiency: number, hasConsumption: boolean): string {
   return `Потребителям достаётся только ${(efficiency * 100).toFixed(0)}% от нужного объёма`;
 }
 
+/*
+ * Тона — ссылки на палитру интерфейса (CSS-переменные), а не hex: цвета правит администратор
+ * (core/tuning/colorParams.ts), и правка перекрашивает открытую вкладку без перерисовки.
+ * Каждый прежний литерал совпадал со ступенью шкалы, поэтому своих параметров у тонов нет.
+ */
+const TONE_BAD = cssColor(UI_EXTRA.danger_light);
+const TONE_CRITICAL = cssColor(UI_COLOR.rose[400]);
+const TONE_WARN = cssColor(UI_COLOR.amber[300]);
+const TONE_GOOD = cssColor(UI_COLOR.mint[300]);
+const TONE_INFO = cssColor(UI_COLOR.azure[300]);
+const TONE_MUTED = cssColor(UI_COLOR.ink[400]);
+
 const VERDICT_COLOR: Record<VerdictTone, string> = {
-  bad: '#ff8080',
-  warn: '#ffb86c',
-  good: '#6aeda1',
-  info: '#8be9fd',
-  muted: '#7f849f',
+  bad: TONE_BAD,
+  warn: TONE_WARN,
+  good: TONE_GOOD,
+  info: TONE_INFO,
+  muted: TONE_MUTED,
 };
 
 const SUGGESTION_STYLE: Record<SuggestionTone, { icon: string; color: string }> = {
-  critical: { icon: 'warning', color: '#ff5555' },
-  warning: { icon: 'warning', color: '#ffb86c' },
-  info: { icon: 'bulb', color: '#8be9fd' },
-  ok: { icon: 'check', color: '#6aeda1' },
+  critical: { icon: 'warning', color: TONE_CRITICAL },
+  warning: { icon: 'warning', color: TONE_WARN },
+  info: { icon: 'bulb', color: TONE_INFO },
+  ok: { icon: 'check', color: TONE_GOOD },
 };
 
 /** «Авто-Майнер v1 ×4»: у служебных строк (аренда, бонусы) клеток нет — и счётчика тоже. */
@@ -431,7 +444,7 @@ const FlowList = ({ title, rows, sign, icon }: { title: string; rows: FlowSource
 
 /** Склад и фактическая динамика — рядом с расчётом, чтобы расхождение было видно глазами. */
 const StockLine = ({ stock, overflow }: { stock: StockInfo; overflow: boolean }) => {
-  const actualColor = stock.actual.gt(0) ? '#6aeda1' : stock.actual.lt(0) ? '#ff5555' : '#7f849f';
+  const actualColor = stock.actual.gt(0) ? TONE_GOOD : stock.actual.lt(0) ? TONE_CRITICAL : TONE_MUTED;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
       <span className="text-cyber-text-dim">
@@ -522,7 +535,7 @@ const ResourceNode = ({
         </div>
         <div>
           <div className="text-cyber-text-dim">Остаток</div>
-          <div className="font-medium" style={{ color: node.balance.gte(0) ? '#6aeda1' : '#ff5555' }}>
+          <div className="font-medium" style={{ color: node.balance.gte(0) ? TONE_GOOD : TONE_CRITICAL }}>
             {formatBalance(node.balance)}
           </div>
         </div>

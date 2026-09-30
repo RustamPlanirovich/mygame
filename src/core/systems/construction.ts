@@ -24,6 +24,7 @@
 
 import type { Building, ResourceType } from '../gameTypes';
 import { isComplete, progressOf, remainingMs } from './jobs';
+import { balanceNumber, tuneFields } from '../tuning/balance';
 
 // ============================================================================
 // ТИПЫ
@@ -74,7 +75,83 @@ export const CONSTRUCTION_BALANCE = {
   UPGRADE_PER_LEVEL: 0.12,
   MIN_UPGRADE_SECONDS: 4,
   MAX_UPGRADE_SECONDS: 120,
-} as const;
+};
+
+/*
+ * Все числа стройки правит администратор (редактор параметров, группа «Стройка»). Поля
+ * становятся геттерами, поэтому формулы ниже читают правку в момент расчёта, а не копию,
+ * снятую при загрузке модуля. Границы — чтобы ползунком нельзя было положить игру: нулевая
+ * постройка превратила бы очередь в мгновенную, а часовая — в ожидание, которого idle-игра
+ * не переживает.
+ */
+tuneFields(CONSTRUCTION_BALANCE, {
+  prefix: 'construction',
+  group: 'Стройка',
+  section: 'Время постройки',
+  fields: {
+    BASE_SECONDS: { label: 'Постоянная часть времени постройки', unit: 'с', min: 0, max: 600, step: 0.5 },
+    SECONDS_PER_COST_DECADE: { label: 'Секунд за каждый порядок цены', unit: 'с', min: 0, max: 120, step: 0.5 },
+    SECONDS_PER_EXTRA_RESOURCE: {
+      label: 'Секунд за каждый дополнительный ресурс в цене',
+      unit: 'с',
+      min: 0,
+      max: 120,
+      step: 0.5,
+    },
+    MIN_BUILD_SECONDS: { label: 'Минимальное время постройки', unit: 'с', min: 0.5, max: 600, step: 0.5 },
+    MAX_BUILD_SECONDS: {
+      label: 'Максимальное время постройки',
+      hint: 'Не меньше минимального: иначе все здания строятся за максимум',
+      unit: 'с',
+      min: 1,
+      max: 3600,
+      step: 1,
+    },
+    LEARNING_PER_BUILDING: {
+      label: 'Ускорение за каждое уже построенное здание этого типа',
+      hint: 'Доля: 0.015 — на 1,5% быстрее за каждое',
+      min: 0,
+      max: 0.2,
+      step: 0.001,
+    },
+    MAX_LEARNING_DISCOUNT: {
+      label: 'Предел ускорения от опыта',
+      hint: 'Доля от исходного времени: 0.5 — не быстрее чем вдвое',
+      min: 0.05,
+      max: 1,
+      step: 0.01,
+    },
+  },
+});
+tuneFields(CONSTRUCTION_BALANCE, {
+  prefix: 'construction',
+  group: 'Стройка',
+  section: 'Время улучшения',
+  fields: {
+    UPGRADE_FACTOR: { label: 'Улучшение относительно постройки', hint: '0.6 — 60% времени постройки', min: 0.05, max: 10, step: 0.05 },
+    UPGRADE_PER_LEVEL: { label: 'Рост времени улучшения за уровень', hint: 'Доля: 0.12 — +12% за уровень', min: 0, max: 2, step: 0.01 },
+    MIN_UPGRADE_SECONDS: { label: 'Минимальное время улучшения', unit: 'с', min: 0.5, max: 600, step: 0.5 },
+    MAX_UPGRADE_SECONDS: { label: 'Максимальное время улучшения', unit: 'с', min: 1, max: 7200, step: 1 },
+  },
+});
+
+/**
+ * Во сколько раз дорожает каждый следующий шаг улучшения: цена шага — `baseCost × рост^уровень`.
+ *
+ * Одно число на улучшение (gameStore), откат уровня и расчёт вложенного при сносе руины
+ * (demolition.ts): разъедься они — снос возвращал бы долю не от того, что игрок заплатил.
+ */
+export const UPGRADE_COST_GROWTH = balanceNumber({
+  key: 'construction.upgrade_cost_growth',
+  group: 'Стройка',
+  section: 'Цена улучшения',
+  label: 'Рост цены улучшения за уровень',
+  hint: 'Множитель: 1.15 — каждый шаг на 15% дороже предыдущего',
+  default: 1.15,
+  min: 1,
+  max: 3,
+  step: 0.01,
+});
 
 // ============================================================================
 // РАСЧЁТ ДЛИТЕЛЬНОСТИ

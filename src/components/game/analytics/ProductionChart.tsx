@@ -13,26 +13,36 @@ import type { ResourceType } from '../../../core/gameTypes';
 import { D, formatNumber, formatRate } from '../../../core/math/format';
 import { toRechartsData } from '../../../utils/analyticsHelpers';
 import { resourceLabel } from '../../../core/i18n/label';
+import { UI_COLOR, UI_EXTRA, cssColor } from '../../../core/tuning/colorParams';
 
 interface ProductionChartProps {
   resource: ResourceType;
   height?: number;
 }
 
+/*
+ * Цвета ресурсов — ссылки на палитру интерфейса (CSS-переменные), а не hex: цвета правит
+ * администратор (core/tuning/colorParams.ts), и правка доходит до открытого графика без
+ * перерисовки. Отдельных параметров «цвет руды» нет: каждый литерал здесь и так повторял ступень
+ * шкалы, а ручка на каждый ресурс раздула бы редактор.
+ */
 const RESOURCE_COLORS: Partial<Record<ResourceType, string>> = {
-  ore: '#ffb86c',
-  ice: '#3dc5de',
-  carbon: '#7f849f',
-  steel: '#8be9fd',
-  energy: '#f1fa8c',
-  dark_matter: '#bd93f9',
-  natural_gas: '#3ee07f',
-  oil: '#2d2f3a',
-  plastic: '#ff79c6',
-  uranium: '#3ee07f',
-  copper: '#f39c12',
-  computer: '#a370ef',
+  ore: cssColor(UI_COLOR.amber[300]),
+  ice: cssColor(UI_COLOR.azure[500]),
+  carbon: cssColor(UI_COLOR.ink[400]),
+  steel: cssColor(UI_COLOR.azure[300]),
+  energy: cssColor(UI_EXTRA.yellow),
+  dark_matter: cssColor(UI_COLOR.violet[400]),
+  natural_gas: cssColor(UI_COLOR.mint[400]),
+  oil: cssColor(UI_COLOR.ink[850]),
+  plastic: cssColor(UI_EXTRA.pink),
+  uranium: cssColor(UI_COLOR.mint[400]),
+  copper: cssColor(UI_COLOR.amber[500]),
+  computer: cssColor(UI_COLOR.violet[500]),
 };
+
+/** Ресурс без своего цвета рисуется акцентом. */
+const FALLBACK_RESOURCE_COLOR = 'var(--accent)';
 
 /**
  * Модульная константа, а не стрелка в JSX: `formatValue` — проп мемоизированного
@@ -52,7 +62,7 @@ export const ProductionChart = memo(function ProductionChart({
     return toRechartsData(filtered);
   }, [resource, getFilteredHistory, history]);
 
-  const color = RESOURCE_COLORS[resource] || '#3ee07f';
+  const color = RESOURCE_COLORS[resource] || FALLBACK_RESOURCE_COLOR;
   const label = resourceLabel(resource);
 
   if (!history || history.data.length === 0) {

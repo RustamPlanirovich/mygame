@@ -8,42 +8,58 @@ import type {
   ArtifactRarityConfig,
   ResourceType 
 } from '../core/gameTypes';
+import { UI_SET } from '../core/tuning/colorParams';
 
 // ============================================================================
 // RARITY CONFIGURATIONS
 // ============================================================================
 
+/*
+ * Цвет редкости — параметр редактора (раздел «Редкость артефактов», core/tuning/colorParams.ts).
+ * Геттер, а не строка: правку администратора видно при следующем чтении, а панель артефактов
+ * дописывает к цвету hex-прозрачность (`${color}40`), поэтому нужен именно #rrggbb.
+ */
 export const ARTIFACT_RARITY_CONFIGS: Record<ArtifactRarity, ArtifactRarityConfig> = {
   common: {
-    color: '#9CA3AF',      // Gray
+    get color() {
+      return UI_SET.rarity.common.get();
+    },
     effectRange: [5, 15],  // 5-15% effect
     slots: 1,
     dropRate: 45,          // 45% chance
     baseCost: 1_000_000,
   },
   rare: {
-    color: '#3B82F6',      // Blue
+    get color() {
+      return UI_SET.rarity.rare.get();
+    },
     effectRange: [15, 30],
     slots: 1,
     dropRate: 30,          // 30% chance
     baseCost: 5_000_000,
   },
   epic: {
-    color: '#8B5CF6',      // Purple
+    get color() {
+      return UI_SET.rarity.epic.get();
+    },
     effectRange: [30, 50],
     slots: 2,
     dropRate: 15,          // 15% chance
     baseCost: 25_000_000,
   },
   legendary: {
-    color: '#F59E0B',      // Orange
+    get color() {
+      return UI_SET.rarity.legendary.get();
+    },
     effectRange: [50, 100],
     slots: 2,
     dropRate: 8,           // 8% chance
     baseCost: 100_000_000,
   },
   mythic: {
-    color: '#EF4444',      // Red
+    get color() {
+      return UI_SET.rarity.mythic.get();
+    },
     effectRange: [100, 200],
     slots: 3,
     dropRate: 2,           // 2% chance

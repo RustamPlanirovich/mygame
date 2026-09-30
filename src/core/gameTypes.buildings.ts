@@ -8,6 +8,13 @@ import type { ResourceType } from './gameTypes';
  * импорт замкнул бы модули в рантайм-цикл. `import type` стирается компилятором.
  */
 import type { BuildingRule } from './systems/buildingRules';
+/*
+ * Цвета режимов и приоритетов — ступени палитры интерфейса (core/tuning/colorParams.ts), их правит
+ * администратор. Поле `color` стало геттером, а не строкой: потребители (настройки здания)
+ * дописывают к нему hex-прозрачность (`color + '20'`), поэтому нужен именно #rrggbb действующей
+ * правки в момент чтения, а не ссылка на CSS-переменную.
+ */
+import { UI_COLOR } from './tuning/colorParams';
 
 // ═══════════════════════════════════════════════════════════════
 // РЕЖИМЫ РАБОТЫ ЗДАНИЙ
@@ -56,7 +63,9 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     consumptionMultiplier: 1.0,
     energyMultiplier: 1.0,
     healthChangePerHour: 0,
-    color: '#8be9fd', // blue
+    get color() {
+      return UI_COLOR.azure[300].get();
+    },
   },
   overclock: {
     id: 'overclock',
@@ -67,7 +76,9 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     consumptionMultiplier: 2.0,
     energyMultiplier: 1.3,
     healthChangePerHour: -10,
-    color: '#ff5555', // red
+    get color() {
+      return UI_COLOR.rose[400].get();
+    },
   },
   economy: {
     id: 'economy',
@@ -78,7 +89,9 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     consumptionMultiplier: 0.5,
     energyMultiplier: 0.6,
     healthChangePerHour: 5,
-    color: '#3ee07f', // green
+    get color() {
+      return UI_COLOR.mint[400].get();
+    },
   },
   idle: {
     id: 'idle',
@@ -89,7 +102,9 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     consumptionMultiplier: 0.1,
     energyMultiplier: 0.1,
     healthChangePerHour: 0,
-    color: '#7f849f', // gray
+    get color() {
+      return UI_COLOR.ink[400].get();
+    },
   },
   maintenance: {
     id: 'maintenance',
@@ -100,7 +115,9 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     consumptionMultiplier: 0,
     energyMultiplier: 0,
     healthChangePerHour: -1,
-    color: '#ffb86c', // amber
+    get color() {
+      return UI_COLOR.amber[300].get();
+    },
   },
 };
 
@@ -117,11 +134,11 @@ export type ResourcePriority = 1 | 2 | 3 | 4 | 5;
  * Описание приоритетов
  */
 export const PRIORITY_LABELS: Record<ResourcePriority, { name: string; color: string }> = {
-  1: { name: 'Очень низкий', color: '#7f849f' },
-  2: { name: 'Низкий', color: '#8be9fd' },
-  3: { name: 'Средний', color: '#3ee07f' },
-  4: { name: 'Высокий', color: '#ffb86c' },
-  5: { name: 'Критический', color: '#ff5555' },
+  1: { name: 'Очень низкий', get color() { return UI_COLOR.ink[400].get(); } },
+  2: { name: 'Низкий', get color() { return UI_COLOR.azure[300].get(); } },
+  3: { name: 'Средний', get color() { return UI_COLOR.mint[400].get(); } },
+  4: { name: 'Высокий', get color() { return UI_COLOR.amber[300].get(); } },
+  5: { name: 'Критический', get color() { return UI_COLOR.rose[400].get(); } },
 };
 
 // ═══════════════════════════════════════════════════════════════

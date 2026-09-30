@@ -1,9 +1,72 @@
 import Decimal from 'break_eternity.js';
 import type { PrestigeUpgrade, PrestigeUpgradeId, PrestigeState } from '../gameTypes';
 import { quantumPointsForPeak } from '../systems/runPeak';
+import { balanceNumber, tuneFields, type BalanceSpec } from '../tuning/balance';
+import { subscribeTuning } from '../tuning/tuning';
 
-/** QP за пройденную главу (Scens/19, этап 0.3). Начисляется вне штрафа за повторные престижи. */
-export const CHAPTER_CLEAR_QP = 3;
+const CHAPTER_CLEAR_QP_PARAM = balanceNumber({
+  key: 'prestige.chapter_clear_qp',
+  group: 'Престиж',
+  section: 'Формула очков',
+  label: 'Очки за пройденную главу',
+  hint: 'Начисляются вне штрафа за повторные престижи',
+  unit: 'QP',
+  default: 3,
+  min: 0,
+  max: 1000,
+  int: true,
+});
+
+/**
+ * QP за пройденную главу (Scens/19, этап 0.3). Начисляется вне штрафа за повторные престижи.
+ * `let` с подпиской на правки: число читают и тесты, и экран перезапуска, живая привязка ESM
+ * доносит до них правку администратора.
+ */
+export let CHAPTER_CLEAR_QP = CHAPTER_CLEAR_QP_PARAM.get();
+subscribeTuning(() => {
+  CHAPTER_CLEAR_QP = CHAPTER_CLEAR_QP_PARAM.get();
+});
+
+/*
+ * Коэффициенты формулы QP — параметры группы «Престиж». Подписи слагаемых на экране
+ * перезапуска («1 за 500 k») берутся из кода, пока число не правили, иначе строятся по правке.
+ */
+const qpParam = (key: string, label: string, def: number, spec: Partial<BalanceSpec> = {}) =>
+  balanceNumber({
+    key: `prestige.qp.${key}`,
+    group: 'Престиж',
+    section: 'Формула очков',
+    label,
+    default: def,
+    min: 1,
+    max: 1e15,
+    step: 1,
+    ...spec,
+  });
+
+const QP_TECHNOLOGIES_PER_POINT = qpParam('technologies_per_point', 'Технологий на одно очко', 3, { max: 1000, int: true });
+const QP_CREDITS_PER_POINT = qpParam('credits_per_point', 'Кредитов забега на одно очко', 500000, { unit: '₡', step: 10000 });
+const QP_RESEARCH_PER_POINT = qpParam('research_per_point', 'Остатка очков исследований на одно очко', 50000, { step: 1000 });
+const QP_INFLUENCE_PER_POINT = qpParam('influence_per_point', 'Влияния на одно очко', 1000, { step: 100 });
+const QP_PER_MEGASTRUCTURE = qpParam('per_megastructure', 'Очков за каждую мегаструктуру', 100, { min: 0, max: 1e6 });
+const QP_PER_ENDING = qpParam('per_ending', 'Очков за каждую концовку', 200, { min: 0, max: 1e6 });
+const QP_PER_GALAXY = qpParam('per_galaxy', 'Очков за каждую галактику', 50, { min: 0, max: 1e6 });
+const QP_REPEAT_PENALTY = qpParam('repeat_penalty', 'Штраф за каждый повторный престиж', 0.92, {
+  hint: 'Множитель в степени числа престижей: 0.92 — каждый следующий на 8% скромнее',
+  min: 0.01,
+  max: 1,
+  step: 0.01,
+});
+
+/** «1 за 500 k» из кода, пока коэффициент не правили; иначе — по правке. */
+const perPointLabel = (base: string, param: { get(): number; default: number }, codeLabel: string): string => {
+  const value = param.get();
+  return value === param.default ? codeLabel : `${base} (1 за ${value.toLocaleString('ru-RU')})`;
+};
+const eachLabel = (base: string, param: { get(): number; default: number }, codeLabel: string): string => {
+  const value = param.get();
+  return value === param.default ? codeLabel : `${base} (${value.toLocaleString('ru-RU')} за каждую)`;
+};
 
 // Престиж-улучшения (покупаются за Quantum Points)
 export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
@@ -393,20 +456,48 @@ export interface QuantumPointBreakdown {
 export function quantumPointBreakdown(state: QuantumPointsInput): QuantumPointBreakdown {
   const raw: QuantumPointTerm[] = [
     { id: 'peak', label: 'пик производства', qp: quantumPointsForPeak(state.peakValuePerSec) },
-    { id: 'technologies', label: 'технологии (1 за 3)', qp: Math.floor((state.technologiesResearched ?? 0) / 3) },
+    {
+      id: 'technologies',
+      label: perPointLabel('технологии', QP_TECHNOLOGIES_PER_POINT, 'технологии (1 за 3)'),
+      qp: Math.floor((state.technologiesResearched ?? 0) / QP_TECHNOLOGIES_PER_POINT.get()),
+    },
     // Базовые очки от прогресса (удвоенные коэффициенты): 1 QP за 500k кредитов, 50k 🔬, 1k влияния.
-    { id: 'credits', label: 'кредиты забега (1 за 500 k)', qp: Math.floor(state.runCredits.div(500000).toNumber()) },
-    { id: 'research', label: 'остаток очков исследований (1 за 50 k)', qp: Math.floor(state.researchPoints.div(50000).toNumber()) },
-    { id: 'influence', label: 'влияние (1 за 1 k)', qp: Math.floor(state.influence.div(1000).toNumber()) },
-    { id: 'megastructures', label: 'мегаструктуры (100 за каждую)', qp: state.megastructuresBuilt * 100 },
-    { id: 'endings', label: 'концовки (200 за каждую)', qp: state.endingsAchieved * 200 },
-    { id: 'galaxies', label: 'галактики (50 за каждую)', qp: (state.galaxiesUnlocked || 0) * 50 },
+    {
+      id: 'credits',
+      label: perPointLabel('кредиты забега', QP_CREDITS_PER_POINT, 'кредиты забега (1 за 500 k)'),
+      qp: Math.floor(state.runCredits.div(QP_CREDITS_PER_POINT.get()).toNumber()),
+    },
+    {
+      id: 'research',
+      label: perPointLabel('остаток очков исследований', QP_RESEARCH_PER_POINT, 'остаток очков исследований (1 за 50 k)'),
+      qp: Math.floor(state.researchPoints.div(QP_RESEARCH_PER_POINT.get()).toNumber()),
+    },
+    {
+      id: 'influence',
+      label: perPointLabel('влияние', QP_INFLUENCE_PER_POINT, 'влияние (1 за 1 k)'),
+      qp: Math.floor(state.influence.div(QP_INFLUENCE_PER_POINT.get()).toNumber()),
+    },
+    {
+      id: 'megastructures',
+      label: eachLabel('мегаструктуры', QP_PER_MEGASTRUCTURE, 'мегаструктуры (100 за каждую)'),
+      qp: state.megastructuresBuilt * QP_PER_MEGASTRUCTURE.get(),
+    },
+    {
+      id: 'endings',
+      label: eachLabel('концовки', QP_PER_ENDING, 'концовки (200 за каждую)'),
+      qp: state.endingsAchieved * QP_PER_ENDING.get(),
+    },
+    {
+      id: 'galaxies',
+      label: eachLabel('галактики', QP_PER_GALAXY, 'галактики (50 за каждую)'),
+      qp: (state.galaxiesUnlocked || 0) * QP_PER_GALAXY.get(),
+    },
   ];
   const terms = raw.filter((t) => t.qp > 0);
   const subtotal = raw.reduce((sum, t) => sum + t.qp, 0);
 
   // Уменьшающаяся отдача от повторных престижей (улучшен с 0.9 до 0.92)
-  const penalty = Math.pow(0.92, state.prestigeCount);
+  const penalty = Math.pow(QP_REPEAT_PENALTY.get(), state.prestigeCount);
 
   /*
    * Награда за пройденную главу (Scens/19, этап 0.3) — вне штрафа за повторы: глава пройдена
@@ -414,7 +505,7 @@ export function quantumPointBreakdown(state: QuantumPointsInput): QuantumPointBr
    * с воротами уже даёт ~7 QP пиком и технологиями, и семь сверху удвоили бы экономику
    * магазина, откалиброванную в Scens/18 §6.
    */
-  const chapterBonus = state.chapterCleared ? CHAPTER_CLEAR_QP : 0;
+  const chapterBonus = state.chapterCleared ? CHAPTER_CLEAR_QP_PARAM.get() : 0;
   const total = Math.max(0, Math.floor(subtotal * penalty) + chapterBonus);
   return { terms, subtotal, penalty, chapterBonus, total };
 }
@@ -447,6 +538,43 @@ export function calculateQuantumPoints(state: QuantumPointsInput): number {
    * бесплатное очко за каждый клик сразу после сброса.
    */
   return Math.max(0, quantumPoints);
+}
+
+/*
+ * Улучшения престижа: цена в QP, рост цены, предел уровня и числа эффектов — параметры
+ * (группа «Престиж», подгруппа — улучшение). Описания улучшений — текст («+10% за уровень»)
+ * и за правкой чисел сами не следуют. Цена улучшений за концовки (0 — выдаются концовкой)
+ * не параметризуется: платить за них нечем и незачем.
+ */
+const PRESTIGE_EFFECT_SPECS: Partial<Record<keyof PrestigeUpgrade['effects'], BalanceSpec>> = {
+  productionMultiplier: { label: 'Множитель производства за уровень', min: 1, max: 100, step: 0.01 },
+  researchMultiplier: { label: 'Множитель исследований за уровень', min: 1, max: 100, step: 0.01 },
+  energyEfficiency: { label: 'Снижение расхода энергии за уровень', unit: '%', min: 0, max: 100, step: 1 },
+  startingCredits: { label: 'Стартовые кредиты за уровень', unit: '₡', min: 0, max: 1e15, step: 1000 },
+  startingInfluence: { label: 'Стартовое влияние за уровень', min: 0, max: 1e12, step: 100 },
+  buildingCostReduction: { label: 'Скидка на здания за уровень', unit: '%', min: 0, max: 95, step: 1 },
+  gameSpeedMultiplier: { label: 'Множитель скорости игры', min: 1, max: 10, step: 0.5 },
+  resourceRetention: { label: 'Сохранение ресурсов за уровень', hint: 'Всего не больше 50%', unit: '%', min: 0, max: 50, step: 1 },
+};
+
+for (const upgrade of Object.values(PRESTIGE_UPGRADES)) {
+  const section = upgrade.name;
+  tuneFields(upgrade, {
+    prefix: `prestige.${upgrade.id}`,
+    group: 'Престиж',
+    section,
+    fields: {
+      ...(upgrade.category === 'ending' ? {} : { cost: { label: 'Цена', unit: 'QP', min: 1, max: 1e6, int: true } }),
+      costGrowth: { label: 'Рост цены за уровень', hint: 'Множитель для бесконечных улучшений', min: 1, max: 10, step: 0.01 },
+      maxLevel: { label: 'Предел уровня', hint: '0 — без предела', min: 0, max: 1000, int: true },
+    },
+  });
+  tuneFields(upgrade.effects, {
+    prefix: `prestige.${upgrade.id}.effect`,
+    group: 'Престиж',
+    section,
+    fields: PRESTIGE_EFFECT_SPECS,
+  });
 }
 
 // Проверка, можно ли купить улучшение престижа

@@ -11,6 +11,11 @@
  * `revision` — счётчик, по которому перерисовывается сетка. Pixi-рендер читает конфигурацию
  * не через подписку (в кадровом цикле хуков нет), а разово через getTileVisuals(); чтобы кадр
  * пересобрался, эффект отрисовки держит revision в зависимостях.
+ *
+ * ПАРАМЕТРЫ ИГРЫ (`tuning`) едут в той же конфигурации: числа баланса, цвета, тексты
+ * (core/tuning/tuning.ts). Стор публикует действующую таблицу в ядро — оттуда её читают тик,
+ * рендер и палитра, не зная про zustand. Черновик параметров устроен так же, как черновик
+ * тайлов: виден сразу, только этому администратору и до кнопки «Сохранить для всех».
  */
 
 import { create } from 'zustand';
@@ -20,6 +25,14 @@ import {
   type TileVisual,
 } from '../core/tiles/tileVisual';
 import { setIconOverrides } from '../core/tiles/iconOverrides';
+import {
+  markTuningReady,
+  normalizeTuningTable,
+  setTuningLoader,
+  setTuningOverrides,
+  subscribeTuning,
+  type TuningValue,
+} from '../core/tuning/tuning';
 import {
   fetchTileVisuals,
   saveTileVisuals,
@@ -33,6 +46,10 @@ interface TileVisualState {
   entries: Record<string, TileVisual>;
   /** Несохранённая правка администратора; null — редактор ничего не менял. */
   draft: Record<string, TileVisual> | null;
+  /** Параметры игры, сохранённые на сервере (только отличия от кода). */
+  tuning: Record<string, TuningValue>;
+  /** Несохранённые параметры редактора; null — не менял. */
+  tuningDraft: Record<string, TuningValue> | null;
   version: number;
   /** id применённой сейчас конфигурации из истории; null — её удалили либо истории нет. */
   appliedPresetId: number | null;
@@ -45,9 +62,11 @@ interface TileVisualState {
   reload: () => Promise<void>;
   applyRemote: (config: TileVisualConfig) => void;
   setDraft: (entries: Record<string, TileVisual>) => void;
+  setTuningDraft: (tuning: Record<string, TuningValue>) => void;
   clearDraft: () => void;
   save: (
     entries: Record<string, TileVisual>,
+    tuning: Record<string, TuningValue>,
     options?: { label?: string; presetId?: number },
   ) => Promise<void>;
 }
@@ -72,9 +91,17 @@ function publishIcons(visuals: Record<string, TileVisual>): Record<string, TileV
   return visuals;
 }
 
+/** То же для параметров игры: ядро (core/tuning) раздаёт их тику, рендеру и палитре. */
+function publishTuning(tuning: Record<string, TuningValue>): Record<string, TuningValue> {
+  setTuningOverrides(tuning);
+  return tuning;
+}
+
 export const useTileVisualStore = create<TileVisualState>((set, get) => ({
   entries: {},
   draft: null,
+  tuning: {},
+  tuningDraft: null,
   version: 0,
   appliedPresetId: null,
   status: 'idle',
@@ -91,20 +118,27 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
     set({ status: 'loading', error: null });
     try {
       const config = await fetchTileVisuals();
+      const tuning = normalizeTuningTable(config.tuning);
       set((s) => ({
         entries: publishIcons(normalizeEntries(config.entries)),
+        tuning,
         version: config.version,
         appliedPresetId: config.appliedPresetId,
         status: 'ready',
         error: null,
         revision: s.revision + 1,
       }));
+      // Вне set(): публикация будит подписчиков (gameStore пересобирает каталог зданий своим set).
+      if (get().tuningDraft === null) publishTuning(tuning);
     } catch (e) {
       /*
        * Ошибка загрузки — не повод ломать игру: без конфигурации карта рисуется значениями
        * по умолчанию, ровно как до появления редактора.
        */
       set({ status: 'error', error: e instanceof Error ? e.message : String(e) });
+    } finally {
+      // Ждущий loadGame отпускаем в любом случае: нет сервера — играем по значениям из кода.
+      markTuningReady();
     }
   },
 
@@ -115,37 +149,59 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
      * Потерять при этом можно только НЕсохранённые изменения второго администратора —
      * случай редкий, а альтернатива (молча разъехаться с сервером) хуже.
      */
+    const tuning = normalizeTuningTable(config.tuning);
     set((s) => ({
       entries: publishIcons(normalizeEntries(config.entries)),
+      tuning,
       version: config.version,
       appliedPresetId: config.appliedPresetId,
       draft: null,
+      tuningDraft: null,
       status: 'ready',
       revision: s.revision + 1,
     }));
+    publishTuning(tuning);
+    markTuningReady();
   },
 
   setDraft: (entries) => {
     set((s) => ({ draft: publishIcons(entries), revision: s.revision + 1 }));
   },
 
-  clearDraft: () => {
-    if (get().draft === null) return;
-    // Возвращаем интерфейсу сохранённый вид: черновик был виден только этому админу.
-    set((s) => ({ draft: null, entries: publishIcons(s.entries), revision: s.revision + 1 }));
+  setTuningDraft: (tuning) => {
+    // revision растёт через подписку ниже (subscribeTuning): её ловят и правки не из редактора.
+    set({ tuningDraft: tuning });
+    publishTuning(tuning);
   },
 
-  save: async (entries, options) => {
-    const config = await saveTileVisuals(entries, options);
+  clearDraft: () => {
+    const { draft, tuningDraft } = get();
+    if (draft === null && tuningDraft === null) return;
+    // Возвращаем интерфейсу сохранённый вид: черновик был виден только этому админу.
+    set((s) => ({
+      draft: null,
+      tuningDraft: null,
+      entries: publishIcons(s.entries),
+      revision: s.revision + 1,
+    }));
+    publishTuning(get().tuning);
+  },
+
+  save: async (entries, tuning, options) => {
+    const config = await saveTileVisuals(entries, tuning, options);
+    const saved = normalizeTuningTable(config.tuning);
     set((s) => ({
       entries: publishIcons(normalizeEntries(config.entries)),
+      tuning: saved,
       version: config.version,
       appliedPresetId: config.appliedPresetId,
       draft: null,
+      tuningDraft: null,
       status: 'ready',
       error: null,
       revision: s.revision + 1,
     }));
+    publishTuning(saved);
   },
 }));
 
@@ -157,3 +213,21 @@ export function getTileVisuals(): Readonly<Record<string, TileVisual>> {
   const state = useTileVisualStore.getState();
   return state.draft ?? state.entries;
 }
+
+/** Действующие параметры: черновик редактора важнее сохранённого. */
+export function getActiveTuning(): Readonly<Record<string, TuningValue>> {
+  const state = useTileVisualStore.getState();
+  return state.tuningDraft ?? state.tuning;
+}
+
+/*
+ * Смена параметров перерисовывает карту: цвета канваса и подписи читаются в кадре, а кадр
+ * пересобирается только по revision. Подписка, а не bump в каждом месте публикации: так
+ * перерисовку не забудет и тот, кто опубликует таблицу мимо этого стора (тесты, консоль).
+ */
+subscribeTuning(() => {
+  useTileVisualStore.setState((s) => ({ revision: s.revision + 1 }));
+});
+
+// loadGame ждёт первую конфигурацию (whenTuningReady) и через этот загрузчик сам её запрашивает.
+setTuningLoader(() => useTileVisualStore.getState().ensureLoaded());

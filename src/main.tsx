@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
+import './features/themeTuning'; // Цветовые правки администратора → CSS-переменные на <html>
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import './utils/testCommands'; // Тестовые команды для dev режима

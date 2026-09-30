@@ -26,6 +26,7 @@ import { formatNumber } from '../../../core/math/format';
 import { isBuildingUnlocked, getTechnologyForBuilding } from '../../../core/constants/technologies';
 import { GameIcon } from '../../ui/icons';
 import { PlanItemRequirements, type SubplanState } from './PlanItemRequirements';
+import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 interface PlanItemRowProps {
   item: PlanItem;
@@ -155,7 +156,7 @@ export function PlanItemRow({
         borderColor: highlighted
           ? 'var(--info)'
           : readyButUnchecked
-            ? 'rgb(62 224 127 / 0.35)'
+            ? cssColor(UI_COLOR.mint[400], 0.35)
             : 'var(--edge)',
         boxShadow: highlighted ? '0 0 0 1px var(--info)' : undefined,
         background: item.done ? 'var(--surface-2)' : 'var(--surface-3)',

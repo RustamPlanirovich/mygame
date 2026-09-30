@@ -4,6 +4,8 @@
  */
 
 import type { DataPoint } from './gameTypes.analytics';
+import { UI_COLOR, UI_EXTRA } from './tuning/colorParams';
+import type { ColorParam } from './tuning/tuning';
 
 // ==========================================
 // БАНКОВСКИЙ СЧЁТ
@@ -480,14 +482,16 @@ export function getCreditScoreCategoryName(category: CreditScoreCategory): strin
  * Получает цвет для категории кредитного рейтинга
  */
 export function getCreditScoreColor(category: CreditScoreCategory): string {
-  const colors: Record<CreditScoreCategory, string> = {
-    excellent: '#3ee07f',
-    very_good: '#a1e245',
-    good: '#f1fa8c',
-    fair: '#f39c12',
-    poor: '#ff5555',
+  // Ступени палитры (core/tuning/colorParams.ts), а не hex: цвета правит администратор. Отдаём
+  // #rrggbb действующей правки — потребители дописывают к нему hex-прозрачность (`${color}20`).
+  const colors: Record<CreditScoreCategory, ColorParam> = {
+    excellent: UI_COLOR.mint[400],
+    very_good: UI_EXTRA.lime,
+    good: UI_EXTRA.yellow,
+    fair: UI_COLOR.amber[500],
+    poor: UI_COLOR.rose[400],
   };
-  return colors[category];
+  return colors[category].get();
 }
 
 /**
@@ -539,14 +543,16 @@ export function getRiskLevelDescription(level: RiskLevel): string {
  * Получает цвет для уровня риска
  */
 export function getRiskLevelColor(level: RiskLevel): string {
-  const colors: Record<RiskLevel, string> = {
-    1: '#3ee07f',
-    2: '#a1e245',
-    3: '#f1fa8c',
-    4: '#f39c12',
-    5: '#ff5555',
+  // Ступени палитры (core/tuning/colorParams.ts), а не hex: цвета правит администратор. Отдаём
+  // #rrggbb действующей правки — потребители дописывают к нему hex-прозрачность (`${color}20`).
+  const colors: Record<RiskLevel, ColorParam> = {
+    1: UI_COLOR.mint[400],
+    2: UI_EXTRA.lime,
+    3: UI_EXTRA.yellow,
+    4: UI_COLOR.amber[500],
+    5: UI_COLOR.rose[400],
   };
-  return colors[level];
+  return colors[level].get();
 }
 
 /**

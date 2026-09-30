@@ -11,6 +11,7 @@ import { AreaChart } from './charts';
 import { EmptyState, Panel, Stat } from '../../ui';
 import { D, formatNumber } from '../../../core/math/format';
 import { toRechartsData, filterByTimeRange } from '../../../utils/analyticsHelpers';
+import { UI_SET, cssColor } from '../../../core/tuning/colorParams';
 
 /** Стабильная ссылка: проп мемоизированного AreaChart. */
 const formatCredits = (v: number) => formatNumber(D(v));
@@ -38,7 +39,8 @@ export const ProfitLossChart = memo(function ProfitLossChart() {
   }, [profitLossHistory, timeRange]);
 
   const isProfit = netProfitLoss.gte(0);
-  const color = isProfit ? '#3ee07f' : '#ff5555';
+  // Токены интерфейса, а не hex: цвета правит администратор, и CSS-переменная перекрашивается на лету.
+  const color = isProfit ? 'var(--accent)' : 'var(--danger)';
 
   return (
     <Panel title="Прибыль и убытки" icon={<DollarSign className="h-5 w-5" />}>
@@ -67,7 +69,7 @@ export const ProfitLossChart = memo(function ProfitLossChart() {
 
         <div
           className="rounded-lg p-2"
-          style={{ backgroundColor: isProfit ? 'rgba(34, 197, 94, 0.2)' : 'rgba(239, 68, 68, 0.2)' }}
+          style={{ backgroundColor: isProfit ? cssColor(UI_SET.pnl.profit, 0.2) : cssColor(UI_SET.pnl.loss, 0.2) }}
         >
           <Stat
             align="center"

@@ -1,4 +1,5 @@
 import type { Technology, TechnologyId } from '../gameTypes';
+import { tuneFields } from '../tuning/balance';
 
 // Complete technology tree organized by era
 export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
@@ -627,6 +628,28 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     }
   }
 };
+
+/*
+ * Цена каждой технологии в очках исследований — параметр (группа «Технологии», подгруппа —
+ * эра). Поле `cost` становится геттером: дерево технологий, проверка «можно ли открыть» и
+ * формула престижа читают его как раньше.
+ *
+ * Стартовые технологии (цена 0) не параметризуются: они открыты с начала забега, их цену
+ * никто не платит, а престиж по признаку `cost > 0` отличает их от исследованных — ползунок
+ * здесь только превратил бы стартовую технологию в бесплатные очки престижа.
+ */
+for (const tech of Object.values(TECHNOLOGIES)) {
+  if (tech.cost <= 0) continue;
+  tuneFields(tech, {
+    prefix: `technologies.${tech.id}`,
+    group: 'Технологии',
+    section: `Эра ${tech.era}`,
+    fields: {
+      // Не ноль: нулевая цена — признак стартовой технологии для формулы престижа.
+      cost: { label: `${tech.name}: цена`, unit: 'очков', min: 1, max: 1e15, step: 10 },
+    },
+  });
+}
 
 // Helper function to check if a technology can be researched
 export function canResearchTechnology(

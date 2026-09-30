@@ -155,6 +155,7 @@ import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildin
 import { generateGalaxy, getDiscoveryCost } from '../utils/galaxyGenerator';
 import { localizeGeneratedName, resourceLabel } from '../core/i18n/label';
 import {
+  UPGRADE_COST_GROWTH,
   buildDurationSeconds,
   collectCompletedJobs,
   effectiveDisabledTiles,
@@ -207,6 +208,10 @@ import { computePlatformDefense, platformDefenseDps } from '../core/systems/plat
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { playSfx } from '../core/audio/sfx';
 import { SCENARIO_DONE_TITLE, availableScenarioSteps, type ScenarioStep } from '../core/constants/scenario';
+import { getTuningOverrides, getTuningVersion, subscribeTuning, whenTuningReady } from '../core/tuning/tuning';
+import { applyBuildingTuning, setBaseBuildingCatalog } from '../core/tuning/buildingTuning';
+import { balanceDecimal, balanceNumber, resourceName, tuneFields, tuneRecord } from '../core/tuning/balance';
+import { marketPriceView } from '../core/constants/market';
 
 /*
  * Когда последний раз проверяли условие текущей цели сценария. Вне стора: это троттлинг,
@@ -214,6 +219,12 @@ import { SCENARIO_DONE_TITLE, availableScenarioSteps, type ScenarioStep } from '
  */
 let lastScenarioCheckAt = 0;
 const SCENARIO_CHECK_INTERVAL_MS = 1000;
+
+/**
+ * Сколько loadGame ждёт правки баланса с сервера конфигурации (core/tuning). Дольше — игрок
+ * смотрит на пустой экран; не дождались — играем по значениям из кода, правка доедет по SSE.
+ */
+const TUNING_WAIT_MS = 4000;
 
 /*
  * Уже применённые админские выдачи (bigplan.md, пункт 9). Живёт вне стора: это защита от
@@ -371,7 +382,79 @@ import {
   type RuleTileReadings,
 } from '../core/systems/buildingRules';
 
-const MARKET_UPDATE_SECONDS = 30;
+/*
+ * ЧИСЛА БАЛАНСА — ПАРАМЕТРЫ РЕДАКТОРА (core/tuning). Константы этого файла стали объявлениями
+ * `balanceNumber`/`balanceDecimal`: значение по умолчанию прежнее, администратор меняет его из
+ * админ-панели, правка приходит по SSE. Читать — `.get()` (`.dec()` для Decimal) В МОМЕНТ
+ * ИСПОЛЬЗОВАНИЯ: копия в модульной константе правку посреди игры не увидела бы.
+ */
+const MARKET_UPDATE_SECONDS = balanceNumber({
+  key: 'market.update_seconds',
+  group: 'Рынок',
+  section: 'Колебания цен',
+  label: 'Интервал обновления цен биржи',
+  unit: 'с',
+  default: 30,
+  // Чаще секунды тик пересчитывал бы рынок на каждом шаге без всякого смысла для игрока.
+  min: 1,
+  max: 3600,
+  step: 1,
+});
+const MARKET_VOLATILITY = balanceNumber({
+  key: 'market.volatility',
+  group: 'Рынок',
+  section: 'Колебания цен',
+  label: 'Разброс цены за одно обновление',
+  hint: 'Доля: 0.05 — цена гуляет в пределах ±5%',
+  default: 0.05,
+  min: 0,
+  max: 0.9,
+  step: 0.01,
+});
+const MARKET_PULL_TO_BASE = balanceNumber({
+  key: 'market.pull_to_base',
+  group: 'Рынок',
+  section: 'Колебания цен',
+  label: 'Притяжение цены к базовой за обновление',
+  hint: 'Доля: 0.1 — цена сдвигается на 10% пути к базовой',
+  default: 0.1,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
+const MARKET_MIN_PRICE = balanceNumber({
+  key: 'market.min_price',
+  group: 'Рынок',
+  section: 'Колебания цен',
+  label: 'Нижняя граница цены',
+  unit: '₡',
+  default: 0.05,
+  min: 0.0001,
+  max: 1e6,
+  step: 0.01,
+});
+const MARKET_MAX_PRICE = balanceNumber({
+  key: 'market.max_price',
+  group: 'Рынок',
+  section: 'Колебания цен',
+  label: 'Верхняя граница цены',
+  unit: '₡',
+  default: 999999,
+  min: 1,
+  max: 1e15,
+  step: 1000,
+});
+const MARKET_NORMAL_EVENT_CHANCE = balanceNumber({
+  key: 'market.normal_event_chance',
+  group: 'Рынок',
+  section: 'События рынка',
+  label: 'Шанс обычного рынка при смене события',
+  hint: 'Доля: 0.5 — в половине случаев без особого события',
+  default: 0.5,
+  min: 0,
+  max: 1,
+  step: 0.05,
+});
 
 /*
  * Контракты — один из немногих повторяемых источников очков исследований на раннем этапе
@@ -379,9 +462,99 @@ const MARKET_UPDATE_SECONDS = 30;
  * самих контрактов: они живут 3–7 минут, так что при выдаче раз в 90 секунд у игрока
  * стабильно висит 2–4 штуки, но список не забивается мгновенно.
  */
-const CONTRACT_SPAWN_INTERVAL_SECONDS = 90;
+const CONTRACT_SPAWN_INTERVAL_SECONDS = balanceNumber({
+  key: 'contracts.spawn_interval_seconds',
+  group: 'Контракты',
+  section: 'Выдача',
+  label: 'Интервал выдачи нового контракта',
+  unit: 'с',
+  default: 90,
+  min: 5,
+  max: 86400,
+  step: 5,
+});
 /** Потолок одновременно висящих контрактов: панель на большее не рассчитана. */
-const MAX_ACTIVE_CONTRACTS = 5;
+const MAX_ACTIVE_CONTRACTS = balanceNumber({
+  key: 'contracts.max_active',
+  group: 'Контракты',
+  section: 'Выдача',
+  label: 'Сколько контрактов висит одновременно',
+  hint: 'Панель рассчитана на пять; больше — список уйдёт в прокрутку',
+  default: 5,
+  min: 0,
+  max: 20,
+  int: true,
+});
+
+type ContractTier = 'easy' | 'medium' | 'hard' | 'epic';
+
+const CONTRACT_TIER_LABEL: Record<ContractTier, string> = {
+  easy: 'Лёгкий',
+  medium: 'Средний',
+  hard: 'Сложный',
+  epic: 'Эпический',
+};
+
+/**
+ * Требования и награды контракта по сложности. Таблица, а не четыре литерала по месту: так
+ * её поля становятся параметрами редактора (группа «Контракты», подгруппа — сложность).
+ */
+const CONTRACT_TIERS: Record<
+  ContractTier,
+  {
+    requirementScale: number;
+    resourceCount: number;
+    credits: number;
+    researchPoints: number;
+    influence: number;
+    durationSeconds: number;
+  }
+> = {
+  easy: { requirementScale: 50, resourceCount: 1, credits: 100, researchPoints: 5, influence: 1, durationSeconds: 180 },
+  medium: { requirementScale: 200, resourceCount: 2, credits: 500, researchPoints: 20, influence: 5, durationSeconds: 240 },
+  hard: { requirementScale: 800, resourceCount: 3, credits: 2500, researchPoints: 100, influence: 25, durationSeconds: 300 },
+  epic: { requirementScale: 3000, resourceCount: 4, credits: 15000, researchPoints: 500, influence: 150, durationSeconds: 420 },
+};
+
+for (const tier of Object.keys(CONTRACT_TIERS) as ContractTier[]) {
+  tuneFields(CONTRACT_TIERS[tier], {
+    prefix: `contracts.${tier}`,
+    group: 'Контракты',
+    section: `Сложность: ${CONTRACT_TIER_LABEL[tier]}`,
+    fields: {
+      requirementScale: {
+        label: 'Объём поставки на ресурс',
+        hint: 'Каждое требование — от половины до полутора этого числа',
+        min: 1,
+        max: 1e9,
+        step: 10,
+      },
+      resourceCount: {
+        label: 'Сколько разных ресурсов требуется',
+        hint: 'Из руды, льда, углерода и стали — не больше четырёх',
+        min: 1,
+        max: 4,
+        int: true,
+      },
+      credits: { label: 'Награда: кредиты', unit: '₡', min: 0, max: 1e12, step: 10 },
+      researchPoints: { label: 'Награда: очки исследований', min: 0, max: 1e9, step: 1 },
+      influence: { label: 'Награда: влияние', min: 0, max: 1e9, step: 1 },
+      durationSeconds: { label: 'Срок контракта', unit: 'с', min: 10, max: 86400, step: 10 },
+    },
+  });
+}
+
+const CONTRACT_SPEED_BONUS_SHARE = balanceNumber({
+  key: 'contracts.speed_bonus_share',
+  group: 'Контракты',
+  section: 'Выдача',
+  label: 'Бонус за скорость',
+  hint: 'Доля награды сверху, если уложиться в половину срока: 0.5 — +50%',
+  default: 0.5,
+  min: 0,
+  max: 10,
+  step: 0.05,
+});
 
 /*
  * Таймер выдачи живёт в модуле, а не в MarketState, по двум причинам: в срезе нет такого
@@ -400,13 +573,14 @@ let nextContractAt = 0;
 function createContract(now: number): Contract {
   const tiers = ['easy', 'medium', 'hard', 'epic'] as const;
   const tier = tiers[Math.floor(Math.random() * tiers.length)];
+  // Таблица читается в момент выдачи: правка администратора действует на следующий контракт.
+  const spec = CONTRACT_TIERS[tier];
 
   // Требования по ресурсам зависят от сложности
-  const multipliers = { easy: 50, medium: 200, hard: 800, epic: 3000 };
-  const mult = multipliers[tier];
+  const mult = spec.requirementScale;
 
   const resources: TradeResourceType[] = ['ore', 'ice', 'carbon', 'steel'];
-  const reqCount = tier === 'easy' ? 1 : tier === 'medium' ? 2 : tier === 'hard' ? 3 : 4;
+  const reqCount = spec.resourceCount;
   // sort() перемешивает копию, а не сам массив-константу: иначе порядок утекал бы между вызовами.
   const selectedResources = [...resources].sort(() => Math.random() - 0.5).slice(0, reqCount);
 
@@ -415,31 +589,27 @@ function createContract(now: number): Contract {
     requirements[res] = D(mult * (0.5 + Math.random()));
   });
 
-  const creditRewards = { easy: 100, medium: 500, hard: 2500, epic: 15000 };
-  const rpRewards = { easy: 5, medium: 20, hard: 100, epic: 500 };
-  const influenceRewards = { easy: 1, medium: 5, hard: 25, epic: 150 };
-
-  // Срок жизни в миллисекундах: 3, 4, 5 и 7 минут
-  const durations = { easy: 180000, medium: 240000, hard: 300000, epic: 420000 };
+  const bonusShare = CONTRACT_SPEED_BONUS_SHARE.get();
 
   return {
     id: `contract_${now}_${Math.random().toString(36).slice(2, 11)}`,
-    title: `Контракт уровня ${tier === 'easy' ? 'Лёгкий' : tier === 'medium' ? 'Средний' : tier === 'hard' ? 'Сложный' : 'Эпический'}`,
+    title: `Контракт уровня ${CONTRACT_TIER_LABEL[tier]}`,
     description: `Доставьте необходимые ресурсы`,
     requirements,
     rewards: {
-      credits: D(creditRewards[tier]),
-      researchPoints: D(rpRewards[tier]),
-      influence: D(influenceRewards[tier]),
+      credits: D(spec.credits),
+      researchPoints: D(spec.researchPoints),
+      influence: D(spec.influence),
     },
     // Бонус за скорость: +50% наград, если уложиться в половину срока
     speedBonus: {
-      credits: D(creditRewards[tier] * 0.5),
-      researchPoints: D(rpRewards[tier] * 0.5),
-      influence: D(influenceRewards[tier] * 0.5),
+      credits: D(spec.credits * bonusShare),
+      researchPoints: D(spec.researchPoints * bonusShare),
+      influence: D(spec.influence * bonusShare),
     },
     acceptedAt: now, // контракт считается принятым в момент выдачи
-    expiresAt: now + durations[tier],
+    // Срок жизни в миллисекундах: 3, 4, 5 и 7 минут по умолчанию
+    expiresAt: now + spec.durationSeconds * 1000,
     tier,
   };
 }
@@ -480,7 +650,19 @@ function advanceQuests(
  * 120, а не 60 (Scens/17 §4.1, Scens/18): при волне в 18 с минутный интервал держал базу в бою
  * 30 % времени — для фабричной игры много. «Мирное сосуществование» удваивает до 240.
  */
-const WAVE_INTERVAL_SECONDS = 120;
+const WAVE_INTERVAL_SECONDS = balanceNumber({
+  key: 'combat.wave_interval_seconds',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Интервал между волнами',
+  hint: 'Политики «мирного» толка умножают его',
+  unit: 'с',
+  default: 120,
+  // Меньше секунды волна начиналась бы, не успев закончиться предыдущая.
+  min: 1,
+  max: 86400,
+  step: 5,
+});
 /*
  * Первая волна забега — не раньше десяти минут (Scens/18, §4). Раньше она шла на 60-й секунде,
  * а первую турель игрок физически мог поставить минут через 15–25 (сталь → технология →
@@ -488,19 +670,145 @@ const WAVE_INTERVAL_SECONDS = 120;
  * это время. Если оборона появилась раньше — ждать незачем, волна через обычный интервал
  * (см. тик: waveEndsAt === 0 означает «волн в этом забеге ещё не было»).
  */
-const FIRST_WAVE_DELAY_SECONDS = 600;
-const WAVE_DURATION_SECONDS = 18;
-const SPAWN_INTERVAL_SECONDS = 1.8;
-const BASE_MAX_HP = D(100);
-const ENEMY_IMPACT_DAMAGE = D(12);
+const FIRST_WAVE_DELAY_SECONDS = balanceNumber({
+  key: 'combat.first_wave_delay_seconds',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Отсрочка первой волны забега',
+  hint: 'Если оборона построена раньше — волна через обычный интервал',
+  unit: 'с',
+  default: 600,
+  min: 0,
+  max: 86400,
+  step: 30,
+});
+const WAVE_DURATION_SECONDS = balanceNumber({
+  key: 'combat.wave_duration_seconds',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Длительность волны',
+  unit: 'с',
+  default: 18,
+  min: 1,
+  max: 3600,
+  step: 1,
+});
+const SPAWN_INTERVAL_SECONDS = balanceNumber({
+  key: 'combat.spawn_interval_seconds',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Интервал появления врагов в волне',
+  hint: 'Одновременно на поле не больше 40 врагов',
+  unit: 'с',
+  default: 1.8,
+  // Ноль зациклил бы спавн в одном тике (next += 0).
+  min: 0.05,
+  max: 600,
+  step: 0.1,
+});
+const BASE_MAX_HP = balanceDecimal({
+  key: 'combat.base_max_hp',
+  group: 'Бой',
+  section: 'База',
+  label: 'Прочность базы',
+  hint: 'Для нового забега: у идущего прочность лежит в сейве и меняется со следующим сбросом',
+  unit: 'HP',
+  default: 100,
+  min: 1,
+  max: 1e12,
+  step: 10,
+});
+const ENEMY_IMPACT_DAMAGE = balanceDecimal({
+  key: 'combat.enemy_impact_damage',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Урон врага, дошедшего до базы',
+  unit: 'HP',
+  default: 12,
+  min: 0,
+  max: 1e12,
+  step: 1,
+});
 
 // Base HP mechanics
-const BASE_REGEN_PER_SECOND = D(0.5); // HP восстановление вне боя
-const BASE_REGEN_COOLDOWN_SECONDS = 5; // Задержка после атаки перед регеном
-const BASE_DAMAGE_PRODUCTION_PENALTY_MAX = 0.5; // Максимальный штраф производства (50%) при HP = 0
-const EMERGENCY_REPAIR_COST_ENERGY = D(500); // Стоимость экстренного ремонта
-const EMERGENCY_REPAIR_COST_STEEL = D(50);
-const EMERGENCY_REPAIR_HP = D(50); // Сколько HP восстанавливает экстренный ремонт
+const BASE_REGEN_PER_SECOND = balanceDecimal({
+  key: 'combat.base_regen_per_second',
+  group: 'Бой',
+  section: 'База',
+  label: 'Восстановление базы вне боя',
+  unit: 'HP/с',
+  default: 0.5,
+  min: 0,
+  max: 1e9,
+  step: 0.1,
+}); // HP восстановление вне боя
+const BASE_REGEN_COOLDOWN_SECONDS = balanceNumber({
+  key: 'combat.base_regen_cooldown_seconds',
+  group: 'Бой',
+  section: 'База',
+  label: 'Задержка восстановления после удара',
+  unit: 'с',
+  default: 5,
+  min: 0,
+  max: 3600,
+  step: 1,
+}); // Задержка после атаки перед регеном
+const BASE_DAMAGE_PRODUCTION_PENALTY_MAX = balanceNumber({
+  key: 'combat.damage_production_penalty_max',
+  group: 'Бой',
+  section: 'База',
+  label: 'Штраф производства при разрушенной базе',
+  hint: 'Доля при 0 HP: 0.5 — производство вдвое ниже; растёт линейно с уроном',
+  default: 0.5,
+  min: 0,
+  max: 1,
+  step: 0.05,
+}); // Максимальный штраф производства (50%) при HP = 0
+const EMERGENCY_REPAIR_COST_ENERGY = balanceDecimal({
+  key: 'combat.emergency_repair_cost_energy',
+  group: 'Бой',
+  section: 'Экстренный ремонт',
+  label: 'Цена ремонта: энергия',
+  unit: '⚡',
+  default: 500,
+  min: 0,
+  max: 1e12,
+  step: 10,
+}); // Стоимость экстренного ремонта
+const EMERGENCY_REPAIR_COST_STEEL = balanceDecimal({
+  key: 'combat.emergency_repair_cost_steel',
+  group: 'Бой',
+  section: 'Экстренный ремонт',
+  label: 'Цена ремонта: сталь',
+  default: 50,
+  min: 0,
+  max: 1e12,
+  step: 5,
+});
+const EMERGENCY_REPAIR_HP = balanceDecimal({
+  key: 'combat.emergency_repair_hp',
+  group: 'Бой',
+  section: 'Экстренный ремонт',
+  label: 'Сколько прочности возвращает ремонт',
+  unit: 'HP',
+  default: 50,
+  min: 0,
+  max: 1e12,
+  step: 5,
+}); // Сколько HP восстанавливает экстренный ремонт
+
+/** Доля цены последнего улучшения, которую возвращает понижение уровня здания. */
+const DOWNGRADE_REFUND_RATE = balanceNumber({
+  key: 'construction.downgrade_refund_rate',
+  group: 'Стройка',
+  section: 'Цена улучшения',
+  label: 'Возврат при понижении уровня',
+  hint: 'Доля цены последнего улучшения: 0.5 — половина',
+  default: 0.5,
+  min: 0,
+  max: 1,
+  step: 0.05,
+});
 
 // ОПТИМИЗАЦИЯ: Кэшированные Decimal константы (избегаем создания новых объектов каждый тик)
 const D_ZERO = D(0);
@@ -629,6 +937,96 @@ const ENEMY_TRAITS: Record<Enemy['type'], { dps: Decimal; contactRange: number; 
   brute: { dps: D(1.6), contactRange: 0.22, shieldPierce: 0.30 },
 };
 
+/*
+ * Враги волн базы (не путать с врагами платформ из constants/enemies): прочность, скорость,
+ * урон вблизи и доля урона сквозь щит. Параметры группы «Бой», подгруппа — тип врага.
+ */
+const WAVE_ENEMY_STATS: Record<Enemy['type'], { maxHp: Decimal; speed: number }> = {
+  scout: { maxHp: D(18), speed: 0.10 },
+  swarmer: { maxHp: D(12), speed: 0.085 },
+  brute: { maxHp: D(34), speed: 0.06 },
+};
+
+const WAVE_ENEMY_LABEL: Record<Enemy['type'], string> = {
+  scout: 'Враг волны: разведчик',
+  swarmer: 'Враг волны: роевик',
+  brute: 'Враг волны: громила',
+};
+
+for (const type of Object.keys(ENEMY_TRAITS) as Array<Enemy['type']>) {
+  const section = WAVE_ENEMY_LABEL[type];
+  tuneFields(WAVE_ENEMY_STATS[type], {
+    prefix: `combat.enemy.${type}`,
+    group: 'Бой',
+    section,
+    fields: {
+      maxHp: { label: 'Прочность', unit: 'HP', min: 0.1, max: 1e12, step: 1 },
+      speed: {
+        label: 'Скорость',
+        hint: 'Доля пути до базы в секунду: 0.1 — дойдёт за 10 с',
+        min: 0.001,
+        max: 10,
+        step: 0.005,
+      },
+    },
+  });
+  tuneFields(ENEMY_TRAITS[type], {
+    prefix: `combat.enemy.${type}`,
+    group: 'Бой',
+    section,
+    fields: {
+      dps: { label: 'Урон вблизи базы', unit: 'HP/с', min: 0, max: 1e12, step: 0.1 },
+      contactRange: {
+        label: 'Дистанция, с которой начинает бить',
+        hint: 'Доля пути: 0.2 — последние 20% пути',
+        // Ноль недопустим: на него делится расчёт близости.
+        min: 0.01,
+        max: 1,
+        step: 0.01,
+      },
+      shieldPierce: {
+        label: 'Доля урона сквозь щит',
+        min: 0,
+        max: 1,
+        step: 0.05,
+      },
+    },
+  });
+}
+
+const WAVE_ENEMY_SPEED_JITTER = balanceNumber({
+  key: 'combat.enemy_speed_jitter',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Случайная прибавка к скорости врага',
+  hint: 'Сверху к скорости типа: от нуля до этого числа',
+  default: 0.03,
+  min: 0,
+  max: 10,
+  step: 0.005,
+});
+const WAVE_SCOUT_SHARE = balanceNumber({
+  key: 'combat.wave_scout_share',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Доля разведчиков в волне',
+  default: 0.6,
+  min: 0,
+  max: 1,
+  step: 0.05,
+});
+const WAVE_SWARMER_SHARE = balanceNumber({
+  key: 'combat.wave_swarmer_share',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Доля роевиков в волне',
+  hint: 'Остаток после разведчиков и роевиков — громилы',
+  default: 0.25,
+  min: 0,
+  max: 1,
+  step: 0.05,
+});
+
 const enemyDamageFactor = (distance: number, contactRange: number) => {
   // 0 when far, ramps to 1 when very close.
   const f = (contactRange - distance) / contactRange;
@@ -639,22 +1037,25 @@ const makeEnemyId = () => `g_${Date.now().toString(36)}_${Math.random().toString
 
 const rollEnemyType = (): Enemy['type'] => {
   const r = Math.random();
-  if (r < 0.6) return 'scout';
-  if (r < 0.85) return 'swarmer';
+  const scoutShare = WAVE_SCOUT_SHARE.get();
+  if (r < scoutShare) return 'scout';
+  // 0.6 + 0.25 в double ровно 0.85 — прежний порог без правки не сдвигается.
+  if (r < scoutShare + WAVE_SWARMER_SHARE.get()) return 'swarmer';
   return 'brute';
 };
 
 const createEnemy = (): Enemy => {
   const type = rollEnemyType();
   // Keep stats modest for MVP.
-  const maxHp = type === 'brute' ? D(34) : type === 'swarmer' ? D(12) : D(18);
+  const stats = WAVE_ENEMY_STATS[type];
+  const maxHp = stats.maxHp;
   return {
     id: makeEnemyId(),
     type,
     maxHp,
     hp: maxHp,
     distance: 1,
-    speed: (type === 'scout' ? 0.10 : type === 'swarmer' ? 0.085 : 0.06) + Math.random() * 0.03,
+    speed: stats.speed + Math.random() * WAVE_ENEMY_SPEED_JITTER.get(),
   };
 };
 
@@ -768,6 +1169,69 @@ const INITIAL_CURRENCY = {
   researchPoints: D(0),
   influence: D(0),
 };
+
+/*
+ * Стартовые кредиты, очки исследований и влияние — параметры (группа «Старт игры»).
+ * INITIAL_CURRENCY остаётся значением из кода: это объект, который уезжает в состояние и
+ * служит запасным значением при разборе сейва, и геттеры в нём превратили бы каждое чтение
+ * селектора в новое значение. Сбросы берут валюту из startingCurrency().
+ */
+const START_CREDITS = balanceDecimal(
+  {
+    key: 'start.credits',
+    group: 'Старт игры',
+    section: 'Валюта',
+    label: 'Стартовые кредиты',
+    hint: 'Без бонусов престижа и вознесения; планета может поднять до своего минимума',
+    unit: '₡',
+    default: 1000,
+    min: 0,
+    max: 1e15,
+    step: 100,
+  },
+  INITIAL_CURRENCY.credits,
+);
+const START_RESEARCH_POINTS = balanceDecimal(
+  {
+    key: 'start.research_points',
+    group: 'Старт игры',
+    section: 'Валюта',
+    label: 'Стартовые очки исследований',
+    default: 0,
+    min: 0,
+    max: 1e12,
+    step: 10,
+  },
+  INITIAL_CURRENCY.researchPoints,
+);
+const START_INFLUENCE = balanceDecimal(
+  {
+    key: 'start.influence',
+    group: 'Старт игры',
+    section: 'Валюта',
+    label: 'Стартовое влияние',
+    default: 0,
+    min: 0,
+    max: 1e12,
+    step: 10,
+  },
+  INITIAL_CURRENCY.influence,
+);
+
+/** Валюта нового забега с правками. Без правок — сам INITIAL_CURRENCY, как и раньше. */
+export function startingCurrency(): typeof INITIAL_CURRENCY {
+  const credits = START_CREDITS.dec();
+  const researchPoints = START_RESEARCH_POINTS.dec();
+  const influence = START_INFLUENCE.dec();
+  if (
+    credits === INITIAL_CURRENCY.credits &&
+    researchPoints === INITIAL_CURRENCY.researchPoints &&
+    influence === INITIAL_CURRENCY.influence
+  ) {
+    return INITIAL_CURRENCY;
+  }
+  return { credits, researchPoints, influence };
+}
 
 const INITIAL_EXPEDITION: ExpeditionState = {
   active: false,
@@ -1060,11 +1524,12 @@ function getRunStartCurrency(
   ascension: import('../core/gameTypes').AscensionState,
 ): { credits: Decimal; influence: Decimal } {
   const bonuses = getTotalPrestigeBonuses(prestige);
+  const base = startingCurrency();
   return {
-    credits: INITIAL_CURRENCY.credits
+    credits: base.credits
       .add(bonuses.startingCredits)
       .add(ascension.multipliers.startingCredits),
-    influence: INITIAL_CURRENCY.influence.add(bonuses.startingInfluence),
+    influence: base.influence.add(bonuses.startingInfluence),
   };
 }
 
@@ -1316,7 +1781,7 @@ function mapRunPatch(
     enemies: [], // Убираем всех врагов
     waveEndsAt: 0,
     // Новая карта — новая база с нуля: та же отсрочка первой волны, что и у новой партии (Scens/18, §4).
-    nextWaveAt: isPeaceful ? Date.now() + 999999999 : Date.now() + FIRST_WAVE_DELAY_SECONDS * 1000,
+    nextWaveAt: isPeaceful ? Date.now() + 999999999 : Date.now() + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
   };
 
   /*
@@ -2845,6 +3310,74 @@ const initializeBuildingProximityRules = (buildings: Building[]): Building[] => 
 // Применяем правила близости к зданиям
 const BUILDINGS_WITH_PROXIMITY = initializeBuildingProximityRules(INITIAL_BUILDINGS);
 
+/*
+ * КАТАЛОГ ЗДАНИЙ С ПРАВКАМИ АДМИНИСТРАТОРА (core/tuning/buildingTuning.ts).
+ *
+ * BUILDINGS_WITH_PROXIMITY — каталог «как в коде»: из него редактор берёт значения по
+ * умолчанию, и на него же накладываются правки. Всё, что строит состояние из каталога (новая
+ * игра, престиж, вознесение, разбор сейва), берёт getTunedBuildingCatalog(): иначе новая партия
+ * начиналась бы по коду, а следующая же правка по SSE — пересобирала бы здания по-другому.
+ *
+ * Мемоизация по версии таблицы правок: без неё каждый вызов создавал бы новый массив, а по
+ * ссылке на каталог сверяются кэши (ставки жил ниже).
+ */
+setBaseBuildingCatalog(BUILDINGS_WITH_PROXIMITY);
+
+let tunedCatalogCache: { version: number; catalog: Building[] } | null = null;
+
+/** Каталог зданий с действующими правками. Здания без правок — те же объекты, что в коде. */
+export function getTunedBuildingCatalog(): Building[] {
+  const version = getTuningVersion();
+  if (!tunedCatalogCache || tunedCatalogCache.version !== version) {
+    tunedCatalogCache = { version, catalog: applyBuildingTuning(BUILDINGS_WITH_PROXIMITY, getTuningOverrides()) };
+  }
+  return tunedCatalogCache.catalog;
+}
+
+/*
+ * Поля здания, которые принадлежат СОСТОЯНИЮ, а не каталогу: при пересборке по правкам они
+ * переносятся из текущего здания как есть. Остальное (цены, выработка, радиусы, правила
+ * близости) — определение, и берётся из каталога с правками.
+ */
+const BUILDING_STATE_FIELDS = ['count', 'level', 'evolutionLevel', 'coord', 'proximityMultiplier'] as const;
+
+/**
+ * Пересобрать здания состояния по каталогу с правками, сохранив счётчики и прочие поля
+ * состояния. Здание, чьё определение не менялось, возвращается ТЕМ ЖЕ объектом; если не
+ * менялось ни одно — возвращается исходный массив (подписчики не будятся впустую).
+ *
+ * Определение сравнивается поле за полем по ссылке: здания состояния — это `{...каталог,
+ * count}`, поэтому их поля — те же объекты, что в каталоге, пока правка их не заменила. Так
+ * сравнение работает без памяти «что применяли в прошлый раз» — и после загрузки сейва тоже.
+ */
+function retuneBuildings(current: Building[], catalog: readonly Building[]): Building[] {
+  const byId = new Map(catalog.map((b) => [b.id, b]));
+  const stateFields = new Set<string>(BUILDING_STATE_FIELDS);
+  let changed = false;
+  const next = current.map((b) => {
+    const def = byId.get(b.id);
+    if (!def) return b;
+    const cur = b as unknown as Record<string, unknown>;
+    const fresh = def as unknown as Record<string, unknown>;
+    let same = true;
+    for (const key of new Set([...Object.keys(cur), ...Object.keys(fresh)])) {
+      if (stateFields.has(key)) continue;
+      if (cur[key] !== fresh[key]) {
+        same = false;
+        break;
+      }
+    }
+    if (same) return b;
+    changed = true;
+    const rebuilt: Record<string, unknown> = { ...fresh };
+    for (const field of BUILDING_STATE_FIELDS) {
+      if (field in cur) rebuilt[field] = cur[field];
+    }
+    return rebuilt as unknown as Building;
+  });
+  return changed ? next : current;
+}
+
 const INITIAL_RESOURCES = {
   energy: { amount: D(50), max: D(500), production: D(0) },
   ore: { amount: D(0), max: D(1000), production: D(0) },
@@ -3033,6 +3566,36 @@ export const BASE_RESOURCE_MAX: Record<ResourceType, Decimal> = {
   ascension_essence: INITIAL_RESOURCES.ascension_essence.max,
 };
 
+/*
+ * Базовая вместимость склада по каждому ресурсу — параметры (группа «Склады»). Поля таблицы
+ * становятся геттерами: recomputeCaps, склады-модули и справочники читают BASE_RESOURCE_MAX как
+ * раньше, а правка видна со следующего тика — лимиты пересчитываются каждым шагом.
+ * INITIAL_RESOURCES.*.max остаётся шаблоном из кода: из него лимит не читается, его всегда
+ * перезаписывает recomputeCaps.
+ */
+tuneRecord(BASE_RESOURCE_MAX, {
+  prefix: 'storage.base_max',
+  group: 'Склады',
+  section: 'Базовая вместимость',
+  label: (res) => resourceName(res),
+  // Ноль — склад, в который нельзя положить ни единицы: цепочка встала бы молча.
+  min: 1,
+  max: 1e15,
+  step: 10,
+});
+
+const PLATFORM_STORAGE_PER_LEVEL = balanceNumber({
+  key: 'platform.storage_per_level',
+  group: 'Платформы',
+  section: 'Склад',
+  label: 'Прибавка склада платформы за уровень «Хранилища»',
+  hint: 'Доля базовой вместимости: 0.5 — +50% за уровень',
+  default: 0.5,
+  min: 0,
+  max: 100,
+  step: 0.1,
+});
+
 /**
  * Лимиты склада платформы при заданном уровне апгрейда «Хранилище» (bigplan.md, пункт 45).
  *
@@ -3044,10 +3607,11 @@ export const platformStorageCaps = (
   resources: Record<ResourceType, ResourceState>,
   storageLevel: number,
 ): Record<ResourceType, ResourceState> => {
-  const mult = 1 + Math.max(0, storageLevel) * 0.5;
+  const mult = 1 + Math.max(0, storageLevel) * PLATFORM_STORAGE_PER_LEVEL.get();
   const out = { ...resources };
   for (const key of Object.keys(INITIAL_RESOURCES) as ResourceType[]) {
-    const cap = INITIAL_RESOURCES[key].max.mul(mult);
+    // Та же базовая вместимость, что у главной базы, — с правкой администратора.
+    const cap = BASE_RESOURCE_MAX[key].mul(mult);
     const cur = out[key];
     out[key] = cur
       ? { ...cur, max: cap, amount: cur.amount.min(cap) }
@@ -3153,18 +3717,28 @@ export const getBasePos = (grid: { width: number; height: number; basePos?: Grid
  * клетка живёт втрое дольше рудной без всякой причины. Таблица собирается из каталога,
  * поэтому правка ставки здания автоматически переоценивает и жилы под него.
  */
-const DEPOSIT_BASE_RATE: Partial<Record<DepositType, number>> = (() => {
+let depositRateCache: { catalog: readonly Building[]; rates: Partial<Record<DepositType, number>> } | null = null;
+
+/*
+ * Считается по каталогу С ПРАВКАМИ: админ, поднявший ставку шахты, получает и жилы, которых
+ * хватает на те же часы, — иначе «запас в часах» молча превратился бы в меньшее число часов.
+ * Действует на новые раскладки: разложенные клетки хранят запас в единицах (см. deposits.ts).
+ */
+const depositBaseRates = (): Partial<Record<DepositType, number>> => {
+  const catalog = getTunedBuildingCatalog();
+  if (depositRateCache && depositRateCache.catalog === catalog) return depositRateCache.rates;
   const out: Partial<Record<DepositType, number>> = {};
-  for (const b of INITIAL_BUILDINGS) {
+  for (const b of catalog) {
     const deposit = requiredDepositForBuilding(b.id);
     if (!deposit || out[deposit] !== undefined) continue;
     const rate = (b.production as Partial<Record<string, Decimal>>)?.[deposit];
     if (rate) out[deposit] = Number(rate.toString());
   }
+  depositRateCache = { catalog, rates: out };
   return out;
-})();
+};
 
-const depositRateOf = (deposit: DepositType): number => DEPOSIT_BASE_RATE[deposit] ?? 0.3;
+const depositRateOf = (deposit: DepositType): number => depositBaseRates()[deposit] ?? 0.3;
 
 /**
  * Разложить месторождения по свежей сетке.
@@ -3229,8 +3803,27 @@ const withDepositReserves = <T extends {
   return reserves === grid.depositReserves ? grid : { ...grid, depositReserves: reserves };
 };
 
+/*
+ * Размер стартового поля остаётся константой, а не параметром: настоящий размер карты задаёт
+ * паспорт карты (constants/maps.ts, `gridDimensions`), и стартовая «Место крушения» — тоже
+ * 18×18 там. Параметр здесь разошёлся бы с паспортом: поле росло бы сверх карты, и первые
+ * уровни «Сектор: Расширение» (они растят до карта + 2×уровень, но никогда не уменьшают) не
+ * давали бы ничего. Править размер — в паспорте карты.
+ */
 const BASE_GRID_SIZE = 18;
-const SECTOR_EXPAND_STEP = 2;
+const SECTOR_EXPAND_STEP = balanceNumber({
+  key: 'field.sector_expand_step',
+  group: 'Поле',
+  label: 'Прирост поля за уровень «Сектор: Расширение»',
+  hint: 'Рядов и столбцов за уровень; поле только растёт, купленное не отнимается',
+  unit: 'клеток',
+  default: 2,
+  min: 0,
+  // Предел уровней «Сектор: Расширение» — 12 (constants/progression.ts): 12 × 4 сверх карты
+  // даёт поле ~66×66, дальше рендер сот и скан сетки начинают заметно тяжелеть.
+  max: 4,
+  int: true,
+});
 
 /** Паспортный размер карты забега; без карты — стартовое поле. */
 const mapGridSize = (mapId: MapId | null | undefined): { width: number; height: number } => {
@@ -3252,7 +3845,7 @@ export const sectorGridSize = (
   mapSize: { width: number; height: number },
   level: number,
 ): { width: number; height: number } => {
-  const extra = Math.max(0, Math.floor(level || 0)) * SECTOR_EXPAND_STEP;
+  const extra = Math.max(0, Math.floor(level || 0)) * SECTOR_EXPAND_STEP.get();
   return { width: mapSize.width + extra, height: mapSize.height + extra };
 };
 
@@ -3455,6 +4048,41 @@ const DEFAULT_GRID = {
   tileSettings: {} as Record<string, import('../core/gameTypes.buildings').TileBuildingSettings>,
 };
 
+/*
+ * Стартовая энергия — параметр (группа «Старт игры»). Остальные ресурсы стартуют с нуля, а
+ * стартовые ресурсы планет задаёт паспорт карты (constants/maps.ts, `startingResources`).
+ * Буферы DEFAULT_GRID — значение из кода, снятое при загрузке модуля; сбросы берут
+ * startingBaseBuffers(), который без правки возвращает ровно их.
+ */
+const START_ENERGY = balanceDecimal(
+  {
+    key: 'start.energy',
+    group: 'Старт игры',
+    section: 'Ресурсы',
+    label: 'Стартовая энергия',
+    hint: 'Больше вместимости аккумулятора не ляжет: лишнее срежет лимит склада',
+    unit: '⚡',
+    default: 50,
+    min: 0,
+    max: 1e12,
+    step: 10,
+  },
+  INITIAL_RESOURCES.energy.amount,
+);
+
+/** Буферы базы нового забега с правкой стартовой энергии. Без правки — те же, что в DEFAULT_GRID. */
+function startingBaseBuffers(): typeof DEFAULT_GRID.buffers {
+  const energy = START_ENERGY.dec();
+  if (energy === INITIAL_RESOURCES.energy.amount) return DEFAULT_GRID.buffers;
+  return { ...DEFAULT_GRID.buffers, base: { ...DEFAULT_GRID.buffers.base, energy: energy.toString() } };
+}
+
+/** Стартовое поле нового забега. Без правок — сам DEFAULT_GRID, как раньше. */
+function startingGrid(): typeof DEFAULT_GRID {
+  const buffers = startingBaseBuffers();
+  return buffers === DEFAULT_GRID.buffers ? DEFAULT_GRID : { ...DEFAULT_GRID, buffers };
+}
+
 const keyOf = (pos: GridCoord) => `${pos.x},${pos.y}`;
 
 const isBasePos = (grid: { width: number; height: number }, pos: GridCoord) => {
@@ -3544,73 +4172,74 @@ const INITIAL_MARKET_EVENT: MarketEvent = {
 };
 
 // Base prices from balance.md
-const BASE_MARKET_PRICES: Record<TradeResourceType, Decimal> = {
-  ore: D(2),
-  ice: D(3),
-  carbon: D(4),
-  steel: D(15),
-  // Фаза 2: Базовые новые ресурсы
-  natural_gas: D(5),
-  oil: D(6),
-  gasoline: D(12),
-  plastic: D(10),
-  glass: D(8),
-  sand: D(1),
-  // Фаза 2.3: Металлические ресурсы
-  uranium: D(50),
-  chrome: D(25),
-  titanium: D(30),
-  // Фаза 2.4-2.5: Продвинутые ресурсы
-  copper: D(8),
-  semiconductors: D(35),
-  dynamite: D(22),
-  fiber: D(16),
-  // Фаза 2.6: Сложные производственные ресурсы
-  integrated_circuit: D(60),
-  battery: D(45),
-  engine: D(80),
-  display: D(55),
-  computer: D(120),
-  liquid_fuel: D(18),
-  chrome_alloy: D(40),
-  titanium_alloy: D(50),
-  enriched_uranium: D(150),
-  // Фаза 2.7: Военные ресурсы
-  weapon: D(70),
-  artillery: D(100),
-  radar: D(90),
-  nuclear_bomb: D(500),
-  // Фаза 2.8: Космические ресурсы
-  jet_engine: D(200),
-  satellite: D(300),
-  rocket: D(250),
-  spaceship: D(500),
-  console: D(150),
-  space_station: D(1000),
-  // Фаза 2.9: Специальные ресурсы
-  robot: D(180),
-  // Фаза 3: Торгуемые T6-T7 ресурсы
-  music_album: D(250),
-  movie: D(450),
-  video_game: D(350),
-  vr_headset: D(280),
-  ar_glasses: D(220),
-  gaming_console: D(200),
-  smart_tv: D(180),
-  artwork: D(400),
-  sculpture: D(350),
-  literature: D(120),
-  fashion: D(180),
-  jewelry: D(500),
-  medicine: D(150),
-  vaccine: D(280),
-  cryptocurrency: D(600),
-};
+/*
+ * Базовые цены биржи — вид на общую таблицу параметров `market.price.<ресурс>`
+ * (constants/market.ts): та же цена кормит оценку забега и торговца, и две строки в редакторе
+ * на одно число развели бы их. Набор ключей — прежний, ровно торгуемые ресурсы.
+ */
+const BASE_MARKET_PRICES: Record<TradeResourceType, Decimal> = marketPriceView<TradeResourceType>([
+  'ore',
+  'ice',
+  'carbon',
+  'steel',
+  'natural_gas',
+  'oil',
+  'gasoline',
+  'plastic',
+  'glass',
+  'sand',
+  'uranium',
+  'chrome',
+  'titanium',
+  'copper',
+  'semiconductors',
+  'dynamite',
+  'fiber',
+  'integrated_circuit',
+  'battery',
+  'engine',
+  'display',
+  'computer',
+  'liquid_fuel',
+  'chrome_alloy',
+  'titanium_alloy',
+  'enriched_uranium',
+  'weapon',
+  'artillery',
+  'radar',
+  'nuclear_bomb',
+  'jet_engine',
+  'satellite',
+  'rocket',
+  'spaceship',
+  'console',
+  'space_station',
+  'robot',
+  'music_album',
+  'movie',
+  'video_game',
+  'vr_headset',
+  'ar_glasses',
+  'gaming_console',
+  'smart_tv',
+  'artwork',
+  'sculpture',
+  'literature',
+  'fashion',
+  'jewelry',
+  'medicine',
+  'vaccine',
+  'cryptocurrency',
+]);
+
+/** Снимок базовых цен обычным объектом: для состояния рынка, куда геттеры класть нельзя. */
+const baseMarketPricesSnapshot = (): Record<TradeResourceType, Decimal> => ({ ...BASE_MARKET_PRICES });
 
 const INITIAL_MARKET = {
-  prices: BASE_MARKET_PRICES,
+  // Снимок, а не сама таблица-вид: объект уезжает в состояние (см. core/tuning/balance.ts).
+  prices: baseMarketPricesSnapshot(),
   event: INITIAL_MARKET_EVENT,
-  nextUpdateAt: Date.now() + MARKET_UPDATE_SECONDS * 1000,
+  nextUpdateAt: Date.now() + MARKET_UPDATE_SECONDS.get() * 1000,
   history: {
     ore: [{ t: Date.now(), price: D(2).toString() }],
     ice: [{ t: Date.now(), price: D(3).toString() }],
@@ -3684,6 +4313,35 @@ const MARKET_EVENTS: MarketEvent[] = [
   { id: 'boom', name: 'Экономический бум', multiplier: 1.2 },
   { id: 'crisis', name: 'Экономический кризис', multiplier: 0.5 },
 ];
+
+/*
+ * Множители событий рынка — параметры (группа «Рынок», подгруппа «События рынка»). Сами
+ * объекты событий не трогаем: выбранное событие уезжает в состояние и в сейв, а геттер в
+ * состоянии — это новое значение на каждое чтение селектора. Правку подмешивает rollEvent.
+ */
+const MARKET_EVENT_MULTIPLIER = Object.fromEntries(
+  MARKET_EVENTS.filter((event) => event.id !== 'normal').map((event) => [
+    event.id,
+    balanceNumber({
+      key: `market.event.${event.id}.multiplier`,
+      group: 'Рынок',
+      section: 'События рынка',
+      label: `Множитель цен: ${event.name}`,
+      default: event.multiplier,
+      min: 0.01,
+      max: 100,
+      step: 0.05,
+    }),
+  ]),
+);
+
+/** Событие с множителем из правки. Без правки — тот же объект, что и раньше. */
+const tunedMarketEvent = (event: MarketEvent): MarketEvent => {
+  const param = MARKET_EVENT_MULTIPLIER[event.id];
+  if (!param) return event;
+  const multiplier = param.get();
+  return multiplier === event.multiplier ? event : { ...event, multiplier };
+};
 
 const MARKET_HISTORY_MAX_POINTS = 180;
 
@@ -3765,14 +4423,14 @@ const pushMarketHistory = (
 };
 
 const INITIAL_COMBAT: CombatState = {
-  baseMaxHp: BASE_MAX_HP,
-  baseHp: BASE_MAX_HP,
+  baseMaxHp: BASE_MAX_HP.dec(),
+  baseHp: BASE_MAX_HP.dec(),
 
   shieldMaxHp: D(0),
   shieldHp: D(0),
 
   enemies: [],
-  nextWaveAt: Date.now() + FIRST_WAVE_DELAY_SECONDS * 1000,
+  nextWaveAt: Date.now() + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
   waveEndsAt: 0,
   nextSpawnAt: 0,
   
@@ -3811,8 +4469,8 @@ const TRADEABLE: TradeResourceType[] = [
 ];
 
 const clampPrice = (p: Decimal) => {
-  const min = D(0.05);
-  const max = D(999999);
+  const min = D(MARKET_MIN_PRICE.get());
+  const max = D(MARKET_MAX_PRICE.get());
   return p.max(min).min(max);
 };
 
@@ -3821,27 +4479,35 @@ const randomInRange = (min: number, max: number) => min + Math.random() * (max -
 const rollEvent = (): MarketEvent => {
   const roll = Math.random();
   // 50% - normal, 50% - special event
-  if (roll < 0.50) {
+  if (roll < MARKET_NORMAL_EVENT_CHANCE.get()) {
     return MARKET_EVENTS[0]; // normal
   }
 
   // Pick random special event
   const specialEvents = MARKET_EVENTS.slice(1);
   const eventIndex = Math.floor(Math.random() * specialEvents.length);
-  return specialEvents[eventIndex];
+  return tunedMarketEvent(specialEvents[eventIndex]);
 };
 
 const updateMarketPrices = (prevPrices: Record<TradeResourceType, Decimal>) => {
   const next: Record<TradeResourceType, Decimal> = { ...prevPrices };
 
+  // Параметры читаются один раз на обновление: правка посреди цикла дала бы рынку два правила.
+  const spread = MARKET_VOLATILITY.get();
+  const pull = MARKET_PULL_TO_BASE.get();
+  // Без правки это ровно прежние 0.95/1.05 и 0.9: в double 1 ∓ 0.05 и 1 − 0.1 точны.
+  const low = 1 - spread;
+  const high = 1 + spread;
+  const keep = 1 - pull;
+
   // Apply small volatility to prices (±5%)
   for (const res of TRADEABLE) {
-    const volatility = randomInRange(0.95, 1.05);
+    const volatility = randomInRange(low, high);
     const basePrice = BASE_MARKET_PRICES[res];
     // Keep prices fluctuating around base price
     const newPrice = prevPrices[res].mul(volatility);
     // Gently pull prices back toward base price
-    const pullToBase = newPrice.mul(0.9).add(basePrice.mul(0.1));
+    const pullToBase = newPrice.mul(keep).add(basePrice.mul(pull));
     next[res] = clampPrice(pullToBase);
   }
 
@@ -3850,7 +4516,8 @@ const updateMarketPrices = (prevPrices: Record<TradeResourceType, Decimal>) => {
 
 export const useGameStore = create<GameState>((set, get) => ({
   resources: syncResourcesFromBase(INITIAL_RESOURCES, DEFAULT_GRID.buffers),
-  buildings: BUILDINGS_WITH_PROXIMITY,
+  // Правок при загрузке модуля ещё нет — это каталог из кода; приедут — пересоберёт подписка.
+  buildings: getTunedBuildingCatalog(),
   currency: INITIAL_CURRENCY,
   market: INITIAL_MARKET,
   combat: INITIAL_COMBAT,
@@ -4732,7 +5399,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const current = state.market.contracts ?? [];
       // Потолок соблюдаем отказом, а не вытеснением: shift() удалял самый старый контракт,
       // над которым игрок мог уже работать, и вложенные в него ресурсы просто пропадали.
-      if (current.length >= MAX_ACTIVE_CONTRACTS) return state;
+      if (current.length >= MAX_ACTIVE_CONTRACTS.get()) return state;
 
       return {
         market: { ...state.market, contracts: [...current, createContract(Date.now())] },
@@ -5160,8 +5827,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Check if we can afford the repair
       const cost: Partial<Record<ResourceType, Decimal>> = {
-        energy: EMERGENCY_REPAIR_COST_ENERGY,
-        steel: EMERGENCY_REPAIR_COST_STEEL,
+        energy: EMERGENCY_REPAIR_COST_ENERGY.dec(),
+        steel: EMERGENCY_REPAIR_COST_STEEL.dec(),
       };
 
       if (!canAffordFromBase(state.grid.buffers, cost)) {
@@ -5172,7 +5839,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let buffers = spendCostFromBase(state.grid.buffers, cost);
 
       // Repair the base
-      const newBaseHp = state.combat.baseHp.add(EMERGENCY_REPAIR_HP).min(state.combat.baseMaxHp);
+      const newBaseHp = state.combat.baseHp.add(EMERGENCY_REPAIR_HP.dec()).min(state.combat.baseMaxHp);
 
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
@@ -5351,10 +6018,17 @@ export const useGameStore = create<GameState>((set, get) => ({
         blueprints: D(0),
       };
 
-      const nextMarket = { ...INITIAL_MARKET, nextUpdateAt: now + MARKET_UPDATE_SECONDS * 1000 };
+      const nextMarket = {
+        ...INITIAL_MARKET,
+        prices: baseMarketPricesSnapshot(),
+        nextUpdateAt: now + MARKET_UPDATE_SECONDS.get() * 1000,
+      };
       const nextCombat: CombatState = {
         ...INITIAL_COMBAT,
-        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS * 1000,
+        // Прочность базы нового забега — с правкой (INITIAL_COMBAT снят при загрузке модуля).
+        baseMaxHp: BASE_MAX_HP.dec(),
+        baseHp: BASE_MAX_HP.dec(),
+        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
         waveEndsAt: 0,
         nextSpawnAt: 0,
       };
@@ -5376,7 +6050,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         tiles: nextTiles,
         buffers: {
           base: {
-            energy: D(INITIAL_RESOURCES.energy.amount).add(D(bonus.energy)).toString(),
+            energy: D(START_ENERGY.dec()).add(D(bonus.energy)).toString(),
             ore: D(INITIAL_RESOURCES.ore.amount).add(D(bonus.ore)).toString(),
             ice: D(INITIAL_RESOURCES.ice.amount).add(D(bonus.ice)).toString(),
             carbon: D(INITIAL_RESOURCES.carbon.amount).add(D(bonus.carbon)).toString(),
@@ -5386,7 +6060,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       };
 
-      const nextBuildings = BUILDINGS_WITH_PROXIMITY.map((b) => {
+      const nextBuildings = getTunedBuildingCatalog().map((b) => {
         if (preserveId && nextTiles['0,0'] === preserveId && b.id === preserveId) return { ...b, count: 1 };
         return b;
       });
@@ -5400,7 +6074,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         resources,
         buildings: nextBuildings,
         currency: { 
-          credits: INITIAL_CURRENCY.credits, // Reset credits
+          credits: startingCurrency().credits, // Reset credits
           researchPoints: state.currency.researchPoints, // Keep research points
           influence: state.currency.influence, // Keep influence
         },
@@ -5538,7 +6212,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const baseHpRatio = state.combat.baseMaxHp.gt(0) 
         ? Math.max(0, Math.min(1, Number(state.combat.baseHp.div(state.combat.baseMaxHp).toString())))
         : 1;
-      const baseDamageMult = 1 - (1 - baseHpRatio) * BASE_DAMAGE_PRODUCTION_PENALTY_MAX;
+      const baseDamageMult = 1 - (1 - baseHpRatio) * BASE_DAMAGE_PRODUCTION_PENALTY_MAX.get();
 
       const levels = state.research.levels;
       const tradeMult = computeTradeMultiplier(levels);
@@ -5546,6 +6220,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       const combatMult = computeCombatMultiplier(levels, state.meta.qubits).mul(artifactBonuses.combatPower);
 
       // Update proximity multipliers for all buildings
+      /*
+       * Правка каталога из редактора игры подменяет state.buildings — кэш близости увидит это
+       * по ссылке на здания (см. buildingsChanged в utils/proximityHelpers) и пересчитает
+       * результат по новым определениям, а не отдаст копии со старыми ставками.
+       */
       const buildingsWithProximity = updateAllProximityMultipliers(state.buildings, state.grid.tiles);
 
       // OPTIMIZATION: Prepare data structures once (Move BEFORE caps and energy calc)
@@ -6975,7 +7654,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...state.market,
           prices,
           event,
-          nextUpdateAt: now + MARKET_UPDATE_SECONDS * 1000,
+          nextUpdateAt: now + MARKET_UPDATE_SECONDS.get() * 1000,
           history,
           orders,
         };
@@ -7007,8 +7686,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (hasExpired || spawnDue) {
         let contracts = hasExpired ? currentContracts.filter(c => c.expiresAt > now) : currentContracts;
         if (spawnDue) {
-          nextContractAt = now + CONTRACT_SPAWN_INTERVAL_SECONDS * 1000;
-          if (contracts.length < MAX_ACTIVE_CONTRACTS) {
+          nextContractAt = now + CONTRACT_SPAWN_INTERVAL_SECONDS.get() * 1000;
+          if (contracts.length < MAX_ACTIVE_CONTRACTS.get()) {
             contracts = [...contracts, createContract(now)];
           }
         }
@@ -7238,17 +7917,17 @@ export const useGameStore = create<GameState>((set, get) => ({
           if (
             state.combat.waveEndsAt === 0 &&
             turretCount + shieldCount > 0 &&
-            nextWaveAt > now + WAVE_INTERVAL_SECONDS * 1000
+            nextWaveAt > now + WAVE_INTERVAL_SECONDS.get() * 1000
           ) {
-            nextWaveAt = now + WAVE_INTERVAL_SECONDS * 1000;
+            nextWaveAt = now + WAVE_INTERVAL_SECONDS.get() * 1000;
           }
           // Start a new wave
           if (now >= nextWaveAt && enemies.length === 0) {
-            waveEndsAt = now + WAVE_DURATION_SECONDS * 1000;
+            waveEndsAt = now + WAVE_DURATION_SECONDS.get() * 1000;
             nextSpawnAt = now;
             // waveInterval > 1 — нападения реже (пацифистские политики). Длительность самой
             // волны не трогаем: политика обещает более редкие атаки, а не более короткие.
-            nextWaveAt = now + WAVE_INTERVAL_SECONDS * 1000 * specials.waveInterval;
+            nextWaveAt = now + WAVE_INTERVAL_SECONDS.get() * 1000 * specials.waveInterval;
           }
         }
 
@@ -7331,7 +8010,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (baseHp.gt(0) && waveActive) {
           while (now >= nextSpawnAt && enemies.length < 40) {
             enemies.push(createEnemy());
-            nextSpawnAt += SPAWN_INTERVAL_SECONDS * 1000;
+            nextSpawnAt += SPAWN_INTERVAL_SECONDS.get() * 1000;
             if (nextSpawnAt > waveEndsAt) break;
           }
         }
@@ -7342,7 +8021,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           for (const enemy of enemies) {
             const distance = enemy.distance - enemy.speed * dt;
             if (distance <= 0) {
-              let dmg = ENEMY_IMPACT_DAMAGE;
+              let dmg = ENEMY_IMPACT_DAMAGE.dec();
               if (shieldHp.gt(0)) {
                 const absorbed = shieldHp.min(dmg);
                 shieldHp = shieldHp.sub(absorbed).max(D(0));
@@ -7511,14 +8190,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         const timeSinceLastDamage = now - lastDamageAt;
         const canRegen = enemies.length === 0 && 
                          !waveActive && 
-                         timeSinceLastDamage >= BASE_REGEN_COOLDOWN_SECONDS * 1000 &&
+                         timeSinceLastDamage >= BASE_REGEN_COOLDOWN_SECONDS.get() * 1000 &&
                          baseHp.lt(baseMaxHp) &&
                          dt > 0;
         
         if (canRegen) {
-          const regenAmount = BASE_REGEN_PER_SECOND.mul(dt);
+          const regenAmount = BASE_REGEN_PER_SECOND.dec().mul(dt);
           baseHp = baseHp.add(regenAmount).min(baseMaxHp);
-          baseRegenPerSecond = baseRegenPerSecond.add(BASE_REGEN_PER_SECOND);
+          baseRegenPerSecond = baseRegenPerSecond.add(BASE_REGEN_PER_SECOND.dec());
         }
 
         // Clear enemies when base is destroyed
@@ -9392,7 +10071,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         console.error('❌ Пользователь не авторизован');
         return { ok: false, error: 'NO_USER' };
       }
-      
+
+      // Как в loadGame: сейв восстанавливается по каталогу и числам с правками администратора.
+      // Ждём ДО запроса, чтобы между ответом сервера и применением сейва не было паузы.
+      await whenTuningReady(TUNING_WAIT_MS);
+
       console.log('📡 Запрос к серверу...');
       const response = await fetch(`/api/saves/${saveId}`, {
         headers: getAuthHeaders(),
@@ -10027,6 +10710,13 @@ export const useGameStore = create<GameState>((set, get) => ({
   loadGame: async () => {
     let save: any;
     /*
+     * Правки баланса обязаны приехать ДО восстановления сейва и офлайн-прогресса: иначе часы
+     * отсутствия пересчитались бы по коду, а следующая секунда — по правке. Ждём параллельно
+     * с запросом сейва, не дольше TUNING_WAIT_MS; сервер конфигурации молчит — играем по коду.
+     * whenTuningReady не бросает.
+     */
+    const tuningReady = whenTuningReady(TUNING_WAIT_MS);
+    /*
      * Пока идёт загрузка, очередь выдач трогать нельзя (bigplan.md, пункт 9): начисление
      * прибавляется к состоянию в памяти, а загрузка это состояние целиком заменяет — дельта
      * исчезла бы, оставшись подтверждённой на сервере. Событие из realtime-канала приходит
@@ -10048,6 +10738,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Если нет сохранений для слота - сбрасываем к начальному состоянию
         if (res.status === 404) {
           console.log('No saves for current slot, starting fresh game');
+          // Новая партия тоже по правкам: стартовые кредиты, каталог, прочность базы.
+          await tuningReady;
           get().resetGame();
           console.log('✅ resetGame() called, grid size:', get().grid.width, 'x', get().grid.height);
           return;
@@ -10060,6 +10752,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Если нет текущего слота или нет сохранений - сбрасываем
         if (payload?.error === 'NO_CURRENT_SLOT' || payload?.error === 'NO_SAVES_FOR_SLOT') {
           console.log('No current slot or saves, starting fresh game');
+          await tuningReady;
           get().resetGame();
         }
         return;
@@ -10090,6 +10783,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       console.warn('Load failed', e);
       return;
     }
+
+    // Каталог зданий в состоянии к этому моменту уже пересобран подпиской на правки.
+    await tuningReady;
 
     try {
       // Правила автоматизации приезжают из сейва: их память о срабатываниях не про эту базу.
@@ -12907,7 +13603,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let canAfford = true;
       
       Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
-        const cost = (baseCost as import('break_eternity.js').default).mul(Math.pow(1.15, currentLevel));
+        const cost = (baseCost as import('break_eternity.js').default).mul(Math.pow(UPGRADE_COST_GROWTH.get(), currentLevel));
         upgradeCost[resource as import('../core/gameTypes').ResourceType] = cost;
         
         const available = state.resources[resource as import('../core/gameTypes').ResourceType]?.amount || D(0);
@@ -12918,7 +13614,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       // Check credits if building has creditCost
       if (building.creditCost) {
-        const creditCost = building.creditCost.mul(Math.pow(1.15, currentLevel));
+        const creditCost = building.creditCost.mul(Math.pow(UPGRADE_COST_GROWTH.get(), currentLevel));
         if (state.currency.credits.lt(creditCost)) {
           canAfford = false;
         }
@@ -12964,7 +13660,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let newCredits = state.currency.credits;
       let paidCredits: string | undefined;
       if (building.creditCost) {
-        const creditCost = building.creditCost.mul(Math.pow(1.15, currentLevel));
+        const creditCost = building.creditCost.mul(Math.pow(UPGRADE_COST_GROWTH.get(), currentLevel));
         newCredits = newCredits.minus(creditCost);
         paidCredits = creditCost.toString();
       }
@@ -13081,8 +13777,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const refund: Partial<Record<import('../core/gameTypes').ResourceType, import('break_eternity.js').default>> = {};
       
       Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
-        const cost = (baseCost as import('break_eternity.js').default).mul(Math.pow(1.15, previousLevel));
-        refund[resource as import('../core/gameTypes').ResourceType] = cost.mul(0.5); // 50% refund
+        const cost = (baseCost as import('break_eternity.js').default).mul(Math.pow(UPGRADE_COST_GROWTH.get(), previousLevel));
+        refund[resource as import('../core/gameTypes').ResourceType] = cost.mul(DOWNGRADE_REFUND_RATE.get()); // 50% refund
       });
       
       // Refund resources
@@ -13098,7 +13794,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       let newCredits = state.currency.credits;
       if (building.creditCost) {
-        const creditRefund = building.creditCost.mul(Math.pow(1.15, previousLevel)).mul(0.5);
+        const creditRefund = building.creditCost
+          .mul(Math.pow(UPGRADE_COST_GROWTH.get(), previousLevel))
+          .mul(DOWNGRADE_REFUND_RATE.get());
         newCredits = newCredits.plus(creditRefund);
       }
       
@@ -13233,7 +13931,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Пытаемся улучшать пока хватает ресурсов
       for (let i = 0; i < maxUpgrades; i++) {
         const levelForCost = currentLevel + i;
-        const costFactor = Math.pow(1.15, levelForCost);
+        const costFactor = Math.pow(UPGRADE_COST_GROWTH.get(), levelForCost);
         let canAfford = true;
 
         // Проверяем ресурсы
@@ -13368,9 +14066,11 @@ export const useGameStore = create<GameState>((set, get) => ({
      */
     resetFinanceState();
 
+    // Каталог и стартовые числа — с правками администратора: loadGame ждёт их до сброса.
+    const catalog = getTunedBuildingCatalog();
     const capsMult = computeCapsMultiplier(INITIAL_RESEARCH.levels, INITIAL_META.qubits);
-    let resources = recomputeCaps({ ...INITIAL_RESOURCES }, BUILDINGS_WITH_PROXIMITY, capsMult, {}, {});
-    const buffers = clampBaseBufferToCaps(DEFAULT_GRID.buffers, resources);
+    let resources = recomputeCaps({ ...INITIAL_RESOURCES }, catalog, capsMult, {}, {});
+    const buffers = clampBaseBufferToCaps(startingBaseBuffers(), resources);
     resources = syncResourcesFromBase(resources, buffers);
 
     // Создаём полностью новый grid с чистыми tiles
@@ -13399,16 +14099,20 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     set({
       resources,
-      buildings: BUILDINGS_WITH_PROXIMITY,
-      currency: INITIAL_CURRENCY,
-      market: { ...INITIAL_MARKET, nextUpdateAt: now + MARKET_UPDATE_SECONDS * 1000 },
+      buildings: catalog,
+      currency: startingCurrency(),
+      market: {
+        ...INITIAL_MARKET,
+        prices: baseMarketPricesSnapshot(),
+        nextUpdateAt: now + MARKET_UPDATE_SECONDS.get() * 1000,
+      },
       combat: {
         ...INITIAL_COMBAT,
-        baseHp: BASE_MAX_HP,
-        baseMaxHp: BASE_MAX_HP,
+        baseHp: BASE_MAX_HP.dec(),
+        baseMaxHp: BASE_MAX_HP.dec(),
         enemies: [],
         // Первая волна новой партии — с отсрочкой (Scens/18, §4), а не через минуту.
-        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS * 1000,
+        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
         waveEndsAt: 0,
         nextSpawnAt: 0,
       },
@@ -13989,23 +14693,26 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const reset = {
         // Сброс основных систем
-        resources: syncResourcesFromBase(freshState, DEFAULT_GRID.buffers),
-        buildings: BUILDINGS_WITH_PROXIMITY.map(b => ({ ...b, count: 0 })),
+        resources: syncResourcesFromBase(freshState, startingBaseBuffers()),
+        buildings: getTunedBuildingCatalog().map(b => ({ ...b, count: 0 })),
         currency: {
-          ...INITIAL_CURRENCY,
+          ...startingCurrency(),
           credits: startingCredits,
           influence: startingInfluence,
         },
-        market: INITIAL_MARKET,
+        market: { ...INITIAL_MARKET, prices: baseMarketPricesSnapshot() },
         combat: {
           ...INITIAL_COMBAT,
-          // INITIAL_COMBAT посчитан при загрузке модуля: без переустановки волна шла в первую секунду забега.
-          nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS * 1000,
+          // Прочность и отсрочка — с правками: INITIAL_COMBAT посчитан при загрузке модуля,
+          // и без переустановки волна шла в первую секунду забега.
+          baseMaxHp: BASE_MAX_HP.dec(),
+          baseHp: BASE_MAX_HP.dec(),
+          nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
           waveEndsAt: 0,
           nextSpawnAt: 0,
           enemies: [],
         },
-        grid: DEFAULT_GRID,
+        grid: startingGrid(),
         research: {
           ...INITIAL_RESEARCH,
           technologies: unlockedTechs,
@@ -14264,12 +14971,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       // Полный сброс к начальному состоянию, но сохраняем престиж и вознесение
       return {
-        resources: syncResourcesFromBase(INITIAL_RESOURCES, DEFAULT_GRID.buffers),
-        buildings: BUILDINGS_WITH_PROXIMITY.map(b => ({ ...b, count: 0 })),
-        currency: INITIAL_CURRENCY,
-        market: INITIAL_MARKET,
-        combat: INITIAL_COMBAT,
-        grid: DEFAULT_GRID,
+        resources: syncResourcesFromBase(INITIAL_RESOURCES, startingBaseBuffers()),
+        buildings: getTunedBuildingCatalog().map(b => ({ ...b, count: 0 })),
+        currency: startingCurrency(),
+        market: { ...INITIAL_MARKET, prices: baseMarketPricesSnapshot() },
+        combat: { ...INITIAL_COMBAT, baseMaxHp: BASE_MAX_HP.dec(), baseHp: BASE_MAX_HP.dec() },
+        grid: startingGrid(),
         research: INITIAL_RESEARCH,
         demons: INITIAL_DEMONS,
         meta: INITIAL_META,
@@ -16483,6 +17190,51 @@ export const calculateCost = (
   }
   return cost as Partial<Record<ResourceType, Decimal>>;
 };
+
+/*
+ * ПРАВКИ АДМИНИСТРАТОРА ПОСРЕДИ ИГРЫ (core/tuning).
+ *
+ * Числа баланса читаются в момент использования и новых действий не требуют. Каталог зданий —
+ * другое дело: определения лежат в state.buildings (цены, выработка, склады), поэтому при
+ * смене правок здания пересобираются по каталогу с правками, а счётчики и прочие поля
+ * состояния сохраняются (retuneBuildings). Лимиты складов пересчитываются тут же: тик сделал
+ * бы это на следующем шаге, но в свёрнутой вкладке шага нет, а панель склада видна.
+ *
+ * Платформы (`galaxies.platforms[].buildings`) не трогаем: этот массив пуст у каждой платформы
+ * — постройка на платформенной сетке в него не пишет, а производство и оборона платформ
+ * берут определения из того же state.buildings (см. computePlatformTick/computePlatformDefense).
+ *
+ * Одна запись в стор, без вложенных set: состояние читается и пишется в одном синхронном
+ * шаге, между ними ничего выполниться не может.
+ */
+subscribeTuning(() => {
+  const state = useGameStore.getState();
+  const buildings = retuneBuildings(state.buildings, getTunedBuildingCatalog());
+  /*
+   * Ставки для панели ресурсов закэшированы вместе с множителями политик и режимов — любая
+   * правка может их сдвинуть, а кэш о ней не узнает. Один пересчёт на публикацию правок.
+   */
+  productionRatesCache.rates = null;
+  // Тот же множитель, что у тика (ёмкость артефактов входит), — иначе склад мигнул бы вниз.
+  const artifactBonuses = calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped);
+  const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits).mul(artifactBonuses.energyCapacity);
+  const resources = recomputeCaps(
+    { ...state.resources },
+    buildings,
+    capsMult,
+    state.grid.tileLevels || {},
+    state.grid.tiles,
+  );
+  /*
+   * Правка цвета или текста каталог и склады не трогает — а публикуется так же, на каждое
+   * движение ползунка. Новый объект ресурсов в этом случае будил бы все панели склада впустую.
+   */
+  const capsChanged = (Object.keys(resources) as ResourceType[]).some(
+    (r) => !state.resources[r] || !resources[r].max.eq(state.resources[r].max),
+  );
+  if (buildings === state.buildings && !capsChanged) return;
+  useGameStore.setState(buildings === state.buildings ? { resources } : { buildings, resources });
+});
 
 /**
  * Initial-state constants, re-exported for `./gameSave.ts`.

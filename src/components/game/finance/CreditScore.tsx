@@ -4,6 +4,7 @@
 
 
 import { memo } from 'react';
+import { UI_COLOR, UI_EXTRA, cssColor } from '../../../core/tuning/colorParams';
 import {
   getCreditScoreCategory,
   getCreditScoreCategoryName,
@@ -65,7 +66,8 @@ function CreditScoreImpl({ score, compact = false }: CreditScoreProps) {
         <div
           className="absolute inset-0"
           style={{
-            background: 'linear-gradient(to right, #ff5555, #f39c12, #f1fa8c, #a1e245, #3ee07f)',
+            // Те же ступени палитры, что и цвета рейтинга: перекрашиваются из редактора игры.
+            background: `linear-gradient(to right, ${cssColor(UI_COLOR.rose[400])}, ${cssColor(UI_COLOR.amber[500])}, ${cssColor(UI_EXTRA.yellow)}, ${cssColor(UI_EXTRA.lime)}, ${cssColor(UI_COLOR.mint[400])})`,
             opacity: 0.3,
           }}
         />

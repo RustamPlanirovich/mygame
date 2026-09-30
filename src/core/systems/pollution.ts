@@ -19,6 +19,7 @@ import Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type { Building, PollutionState } from '../gameTypes';
 import { getEvolutionMultiplier } from '../constants/buildingEvolutions';
+import { balanceNumber } from '../tuning/balance';
 
 export interface PollutionInput {
   /** Здания с посчитанным множителем близости — то же, что использует производство. */
@@ -44,8 +45,123 @@ function parseKey(key: string): { x: number; y: number } | null {
 }
 
 const RECYCLER_ID = 'recycler_mk1';
-const RECYCLER_RADIUS = 3;
+/** Яркость зоны переработчика на карте — оформление, а не баланс, поэтому не параметр. */
 const RECYCLER_INTENSITY = 0.8;
+
+/*
+ * Числа загрязнения правит администратор (группа «Загрязнение»). Читаются в момент шага —
+ * правка доходит до открытой вкладки на следующей секунде.
+ */
+const GROUP = 'Загрязнение';
+
+const WASTE_PER_OUTPUT = balanceNumber({
+  key: 'pollution.waste_per_output',
+  group: GROUP,
+  section: 'Отходы',
+  label: 'Мусор от выпуска производственных зданий',
+  hint: 'Доля суммарного выпуска: 0.01 — единица мусора на сотню продукции',
+  default: 0.01,
+  min: 0,
+  max: 10,
+  step: 0.001,
+});
+const RADIOACTIVE_PER_SECOND = balanceNumber({
+  key: 'pollution.radioactive_per_second',
+  group: GROUP,
+  section: 'Отходы',
+  label: 'Радиоактивные отходы от ядерного здания',
+  unit: '/с',
+  default: 0.05,
+  min: 0,
+  max: 100,
+  step: 0.01,
+});
+const AUTO_RECYCLE_FACTOR = balanceNumber({
+  key: 'pollution.auto_recycle_factor',
+  group: GROUP,
+  section: 'Отходы',
+  label: 'Отходы при политике «автопереработка»',
+  hint: 'Множитель: 0.5 — вдвое меньше',
+  default: 0.5,
+  min: 0,
+  max: 1,
+  step: 0.05,
+});
+const RECYCLER_POWER = balanceNumber({
+  key: 'pollution.recycler_power',
+  group: GROUP,
+  section: 'Переработчик',
+  label: 'Сколько мусора снимает один переработчик',
+  unit: '/с',
+  default: 2,
+  min: 0,
+  max: 10000,
+  step: 0.5,
+});
+const RECYCLER_RADIUS = balanceNumber({
+  key: 'pollution.recycler_radius',
+  group: GROUP,
+  section: 'Переработчик',
+  label: 'Радиус зоны переработчика',
+  unit: 'клеток',
+  default: 3,
+  min: 0,
+  max: 20,
+  int: true,
+});
+const WASTE_PENALTY_STEP = balanceNumber({
+  key: 'pollution.waste_penalty_step',
+  group: GROUP,
+  section: 'Штраф к эффективности',
+  label: 'Мусор на одну ступень штрафа',
+  default: 1000,
+  min: 1,
+  max: 1e9,
+  step: 100,
+});
+const WASTE_PENALTY = balanceNumber({
+  key: 'pollution.waste_penalty',
+  group: GROUP,
+  section: 'Штраф к эффективности',
+  label: 'Штраф за ступень мусора',
+  hint: 'Доля: 0.05 — минус 5% эффективности',
+  default: 0.05,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
+const RADIOACTIVE_PENALTY_STEP = balanceNumber({
+  key: 'pollution.radioactive_penalty_step',
+  group: GROUP,
+  section: 'Штраф к эффективности',
+  label: 'Радиоактивные отходы на одну ступень штрафа',
+  default: 500,
+  min: 1,
+  max: 1e9,
+  step: 50,
+});
+const RADIOACTIVE_PENALTY = balanceNumber({
+  key: 'pollution.radioactive_penalty',
+  group: GROUP,
+  section: 'Штраф к эффективности',
+  label: 'Штраф за ступень радиоактивных отходов',
+  hint: 'Доля: 0.1 — минус 10% эффективности',
+  default: 0.1,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
+const MIN_EFFICIENCY = balanceNumber({
+  key: 'pollution.min_efficiency',
+  group: GROUP,
+  section: 'Штраф к эффективности',
+  label: 'Нижний предел эффективности от загрязнения',
+  hint: 'Доля: 0.1 — база не падает ниже 10%',
+  default: 0.1,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
 
 /**
  * Штраф к эффективности от накопленных отходов: −5% за каждую 1000 мусора и −10% за каждые
@@ -58,9 +174,12 @@ const RECYCLER_INTENSITY = 0.8;
  * другое.
  */
 export function pollutionEfficiencyMultiplier(waste: Decimal, radioactive: Decimal): number {
-  const wastePenalty = waste.div(1000).mul(0.05).toNumber();
-  const radioactivePenalty = radioactive.div(500).mul(0.1).toNumber();
-  return Math.max(0.1, 1.0 - wastePenalty - radioactivePenalty);
+  const wastePenalty = waste.div(WASTE_PENALTY_STEP.get()).mul(WASTE_PENALTY.get()).toNumber();
+  const radioactivePenalty = radioactive
+    .div(RADIOACTIVE_PENALTY_STEP.get())
+    .mul(RADIOACTIVE_PENALTY.get())
+    .toNumber();
+  return Math.max(MIN_EFFICIENCY.get(), 1.0 - wastePenalty - radioactivePenalty);
 }
 
 /**
@@ -95,16 +214,17 @@ export function stepPollution(state: PollutionState, input: PollutionInput): Pol
     if (b.production && !b.id.includes('generator') && !b.id.includes('solar')) {
       let productionTotal: Decimal = D(0);
       for (const amount of Object.values(b.production)) productionTotal = productionTotal.add(amount);
-      wastePerBuilding = productionTotal.mul(0.01).mul(dt);
+      wastePerBuilding = productionTotal.mul(WASTE_PER_OUTPUT.get()).mul(dt);
     }
 
     if (b.id.includes('nuclear') || b.id.includes('enriched_uranium')) {
-      radioactivePerBuilding = D(0.05).mul(dt).mul(placedCount);
+      radioactivePerBuilding = D(RADIOACTIVE_PER_SECOND.get()).mul(dt).mul(placedCount);
     }
 
     if (autoRecycleWaste) {
-      wastePerBuilding = wastePerBuilding.mul(0.5);
-      radioactivePerBuilding = radioactivePerBuilding.mul(0.5);
+      const factor = AUTO_RECYCLE_FACTOR.get();
+      wastePerBuilding = wastePerBuilding.mul(factor);
+      radioactivePerBuilding = radioactivePerBuilding.mul(factor);
     }
 
     wasteGenerated = wasteGenerated.add(wastePerBuilding.mul(placedCount));
@@ -117,14 +237,15 @@ export function stepPollution(state: PollutionState, input: PollutionInput): Pol
   // Переработчики: снимают мусор и рисуют зоны влияния.
   let zones = state.pollutionZones;
   if ((placedByBuilding[RECYCLER_ID] ?? 0) > 0) {
-    const basePower = D(2).mul(dt);
+    const basePower = D(RECYCLER_POWER.get()).mul(dt);
+    const radius = RECYCLER_RADIUS.get();
     const nextZones: PollutionState['pollutionZones'] = [];
     for (const tileKey in tiles) {
       if (tiles[tileKey] !== RECYCLER_ID) continue;
       const pos = parseKey(tileKey);
       if (!pos) continue;
 
-      nextZones.push({ x: pos.x, y: pos.y, radius: RECYCLER_RADIUS, intensity: RECYCLER_INTENSITY });
+      nextZones.push({ x: pos.x, y: pos.y, radius, intensity: RECYCLER_INTENSITY });
 
       const evolutionLevel = tileEvolutionLevels?.[tileKey] ?? 0;
       const evolutionMult = evolutionLevel > 0 ? getEvolutionMultiplier(RECYCLER_ID, evolutionLevel) : 1;

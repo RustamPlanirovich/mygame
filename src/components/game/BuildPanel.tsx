@@ -45,6 +45,7 @@ import { ChevronDown, ChevronRight, Lock, MoreHorizontal, Search } from 'lucide-
 import { buildDurationSeconds } from '../../core/systems/construction';
 import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted } from '../../core/systems/deposits';
 import { BuildOptions } from './build/BuildOptions';
+import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
 /*
  * Строительство в стиле Industry Idle: плоский список с поиском, а не колода
@@ -470,9 +471,9 @@ export function BuildPanel() {
         style={{
           borderColor: 'var(--edge-subtle)',
           background: armed
-            ? 'rgb(62 224 127 / 0.12)'
+            ? cssColor(UI_COLOR.mint[400], 0.12)
             : highlighted
-              ? 'rgb(94 216 242 / 0.07)'
+              ? cssColor(UI_COLOR.azure[400], 0.07)
               : 'transparent',
           opacity: unlocked ? 1 : 0.45,
         }}

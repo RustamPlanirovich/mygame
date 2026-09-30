@@ -1,5 +1,6 @@
 import { D } from '../math/format';
 import type Decimal from 'break_eternity.js';
+import { balanceNumber, tuneFields } from '../tuning/balance';
 
 export type EnemyType = 
   // Базовые враги (уровни 1-5)
@@ -455,6 +456,43 @@ export const ENEMY_DEFINITIONS: Record<EnemyType, EnemyDefinition> = {
   },
 };
 
+/*
+ * Характеристики врагов платформ — параметры (группа «Враги платформ», подгруппа — враг).
+ * Поля объявлений становятся геттерами: расчёт характеристик на уровне, выбор врага и боссов
+ * читают ENEMY_DEFINITIONS как раньше. Действует на НОВЫХ врагов — уже появившиеся несут свои
+ * числа в состоянии платформы.
+ */
+for (const def of Object.values(ENEMY_DEFINITIONS)) {
+  tuneFields(def, {
+    prefix: `enemies.${def.type}`,
+    group: 'Враги платформ',
+    section: def.name,
+    fields: {
+      baseHp: { label: 'Прочность на первом уровне', unit: 'HP', min: 1, max: 1e15, step: 10 },
+      baseDps: { label: 'Урон в секунду на первом уровне', min: 0, max: 1e15, step: 1 },
+      baseArmor: { label: 'Броня на первом уровне', min: 0, max: 1e15, step: 1 },
+      baseSpeed: { label: 'Скорость', min: 0.001, max: 10, step: 0.01 },
+      hpPerLevel: { label: 'Рост прочности за уровень', hint: 'Множитель', min: 1, max: 10, step: 0.01 },
+      dpsPerLevel: { label: 'Рост урона за уровень', hint: 'Множитель', min: 1, max: 10, step: 0.01 },
+      armorPerLevel: { label: 'Рост брони за уровень', hint: 'Множитель', min: 1, max: 10, step: 0.01 },
+      shieldPierce: { label: 'Доля урона сквозь щит', min: 0, max: 1, step: 0.05 },
+      armorPierce: { label: 'Доля урона сквозь броню', min: 0, max: 1, step: 0.05 },
+    },
+  });
+}
+
+const LOOT_BONUS_PER_LEVEL = balanceNumber({
+  key: 'enemies.loot_bonus_per_level',
+  group: 'Враги платформ',
+  section: 'Добыча',
+  label: 'Прибавка добычи за каждый уровень врага сверх минимального',
+  hint: 'Доля: 0.1 — +10% за уровень',
+  default: 0.1,
+  min: 0,
+  max: 10,
+  step: 0.01,
+});
+
 // Calculate enemy stats at a given level
 export function calculateEnemyStats(type: EnemyType, level: number) {
   const def = ENEMY_DEFINITIONS[type];
@@ -474,7 +512,7 @@ export function calculateEnemyStats(type: EnemyType, level: number) {
 // Calculate loot from enemy
 export function calculateEnemyLoot(type: EnemyType, level: number) {
   const def = ENEMY_DEFINITIONS[type];
-  const levelBonus = 1 + (level - def.minLevel) * 0.1; // +10% per level
+  const levelBonus = 1 + (level - def.minLevel) * LOOT_BONUS_PER_LEVEL.get(); // +10% per level
   
   const credits = Math.floor(
     (def.creditsDrop[0] + Math.random() * (def.creditsDrop[1] - def.creditsDrop[0])) * levelBonus

@@ -1,6 +1,11 @@
 import { D } from '../math/format';
 import type Decimal from 'break_eternity.js';
 import type { CultureLevel, HappinessTierInfo } from '../gameTypes.culture';
+/*
+ * Цвета уровней счастья — ступени палитры редактора игры: геттер, а не копия hex, чтобы
+ * правка палитры доезжала и сюда. Отдаётся hex: потребители дописывают к нему прозрачность.
+ */
+import { UI_COLOR, UI_EXTRA } from '../tuning/colorParams';
 
 // ==========================================
 // УРОВНИ КУЛЬТУРЫ
@@ -100,7 +105,9 @@ export const HAPPINESS_TIERS: HappinessTierInfo[] = [
     minHappiness: 0,
     maxHappiness: 20,
     productivityMultiplier: 0.7,
-    color: '#ff5555', // red-500
+    get color() {
+      return UI_COLOR.rose[400].get();
+    },
     icon: '😢',
   },
   {
@@ -109,7 +116,9 @@ export const HAPPINESS_TIERS: HappinessTierInfo[] = [
     minHappiness: 21,
     maxHappiness: 40,
     productivityMultiplier: 0.85,
-    color: '#f39c12', // orange-500
+    get color() {
+      return UI_COLOR.amber[500].get();
+    },
     icon: '😕',
   },
   {
@@ -118,7 +127,9 @@ export const HAPPINESS_TIERS: HappinessTierInfo[] = [
     minHappiness: 41,
     maxHappiness: 60,
     productivityMultiplier: 1.0,
-    color: '#f1fa8c', // yellow-500
+    get color() {
+      return UI_EXTRA.yellow.get();
+    },
     icon: '😐',
   },
   {
@@ -127,7 +138,9 @@ export const HAPPINESS_TIERS: HappinessTierInfo[] = [
     minHappiness: 61,
     maxHappiness: 80,
     productivityMultiplier: 1.15,
-    color: '#3ee07f', // green-500
+    get color() {
+      return UI_COLOR.mint[400].get();
+    },
     icon: '🙂',
   },
   {
@@ -136,7 +149,9 @@ export const HAPPINESS_TIERS: HappinessTierInfo[] = [
     minHappiness: 81,
     maxHappiness: 100,
     productivityMultiplier: 1.3,
-    color: '#8be9fd', // blue-500
+    get color() {
+      return UI_COLOR.azure[300].get();
+    },
     icon: '😄',
   },
 ];

@@ -171,6 +171,73 @@ export function normalizeEntriesPayload(body) {
   return { entries };
 }
 
+// ============================================================================
+// Параметры игры (числа, цвета, тексты)
+// ============================================================================
+
+/*
+ * ПОЧЕМУ В ТОЙ ЖЕ КОНФИГУРАЦИИ, ЧТО И ТАЙЛЫ. Редактор один, кнопка «Сохранить для всех» одна,
+ * и история должна возвращать мир целиком: «вернуть как было вчера» с отдельными историями
+ * тайлов и баланса превратилось бы в поиск двух снимков с похожим временем.
+ *
+ * ПОЧЕМУ СЕРВЕР НЕ ЗНАЕТ СПИСКА ПАРАМЕТРОВ. Их объявляет клиентский код рядом с местом
+ * использования (src/core/tuning/tuning.ts), и список растёт с каждой сборкой. Сервер проверяет
+ * форму — ключ, тип и размер значения; вид конкретного параметра (цвет ли это, в каких
+ * границах число) проверяет и прижимает клиент при применении. Опасного в неверном значении
+ * нет: оно не исполняется, а лишь подставляется вместо числа или цвета.
+ */
+
+/** Ключ параметра: `combat.wave_interval_seconds`, `color.ui.ink.50`, `building.miner_mk1.production.ore`. */
+const TUNING_KEY_RE = /^[A-Za-z0-9_.:-]{1,160}$/;
+
+/** Параметров в игре тысячи (у каждого здания десяток), правок — много меньше. */
+export const MAX_TUNING_ENTRIES = 10000;
+
+/** Потолок длины текста: описание здания — абзац. Дублирует TUNING_TEXT_MAX клиента. */
+export const MAX_TUNING_TEXT = 4000;
+
+/**
+ * Разбор таблицы параметров. `undefined` в теле — «не трогать»: так ведёт себя клиент, который
+ * о параметрах ещё не знает, и его сохранение не должно стирать чужие правки баланса.
+ * Возвращает { tuning } (null — не трогать) либо { error, message }.
+ */
+export function normalizeTuningPayload(body) {
+  const raw = body?.tuning;
+  if (raw === undefined || raw === null) return { tuning: null };
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { error: 'INVALID_TUNING', message: 'Ожидается объект tuning: { "<ключ>": число | строка }.' };
+  }
+  const keys = Object.keys(raw);
+  if (keys.length > MAX_TUNING_ENTRIES) {
+    return { error: 'TOO_MANY_TUNING', message: `Максимум ${MAX_TUNING_ENTRIES} параметров за раз.` };
+  }
+  const tuning = {};
+  for (const key of keys) {
+    const value = raw[key];
+    if (!TUNING_KEY_RE.test(key)) {
+      return { error: 'INVALID_TUNING_KEY', message: `Параметр «${String(key).slice(0, 60)}»: недопустимый ключ.` };
+    }
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) {
+        return { error: 'INVALID_TUNING_VALUE', message: `Параметр «${key}»: число должно быть конечным.` };
+      }
+      tuning[key] = value;
+      continue;
+    }
+    if (typeof value === 'string') {
+      // Управляющие символы вырезаем, как в названиях: текст печатается в интерфейсе.
+      const cleaned = value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+      if (cleaned.length > MAX_TUNING_TEXT) {
+        return { error: 'INVALID_TUNING_VALUE', message: `Параметр «${key}»: текст длиннее ${MAX_TUNING_TEXT}.` };
+      }
+      tuning[key] = cleaned;
+      continue;
+    }
+    return { error: 'INVALID_TUNING_VALUE', message: `Параметр «${key}»: ожидается число или строка.` };
+  }
+  return { tuning };
+}
+
 /**
  * Название конфигурации. Пустое — это не ошибка, а «без названия»: тогда снимок получает
  * имя по дате и помечается автоматическим. Управляющие символы вырезаем, как в чате: текст
@@ -287,6 +354,15 @@ export async function initTileVisualTables(pool) {
   await pool.query(
     `ALTER TABLE tile_visuals_meta ADD COLUMN IF NOT EXISTS applied_preset_id INTEGER;`
   );
+  /*
+   * Параметры игры — одна JSONB-таблица «ключ → значение» в той же строке meta, а не отдельная
+   * строка на ключ: сохраняется и рассылается набор целиком, по одному ключу его не читают
+   * никогда. В истории — рядом с набором тайлов, чтобы возврат снимка возвращал мир целиком.
+   */
+  await pool.query(
+    `ALTER TABLE tile_visuals_meta ADD COLUMN IF NOT EXISTS tuning JSONB NOT NULL DEFAULT '{}'::jsonb;`
+  );
+  await pool.query(`ALTER TABLE tile_visual_presets ADD COLUMN IF NOT EXISTS tuning JSONB;`);
 
   console.log('[TileVisuals] Tables initialized');
 }
@@ -344,7 +420,7 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
   async function readConfig() {
     const [rows, meta] = await Promise.all([
       pool.query('SELECT * FROM tile_visuals ORDER BY key'),
-      pool.query('SELECT version, applied_preset_id FROM tile_visuals_meta WHERE id = true'),
+      pool.query('SELECT version, applied_preset_id, tuning FROM tile_visuals_meta WHERE id = true'),
     ]);
     const entries = {};
     for (const row of rows.rows) entries[row.key] = rowToEntry(row);
@@ -352,12 +428,14 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
       version: Number(meta.rows[0]?.version ?? 0),
       appliedPresetId: meta.rows[0]?.applied_preset_id ?? null,
       entries,
+      tuning: meta.rows[0]?.tuning ?? {},
     };
   }
 
   /** Строка истории без самого набора: список показывает названия, а не содержимое. */
   const PRESET_COLUMNS = `id, name, auto, created_at, updated_at, created_by,
-    (SELECT COUNT(*)::int FROM jsonb_object_keys(entries)) AS entry_count`;
+    (SELECT COUNT(*)::int FROM jsonb_object_keys(entries)) AS entry_count,
+    (SELECT COUNT(*)::int FROM jsonb_object_keys(COALESCE(tuning, '{}'::jsonb))) AS tuning_count`;
 
   function rowToPreset(row) {
     return {
@@ -365,6 +443,7 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
       name: row.name,
       auto: row.auto === true,
       entryCount: Number(row.entry_count ?? 0),
+      tuningCount: Number(row.tuning_count ?? 0),
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       createdBy: row.created_by ?? null,
@@ -372,13 +451,13 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
   }
 
   /** Кладёт набор в историю и подчищает лишние автоснимки. Возвращает id новой строки. */
-  async function pushHistory(client, entries, name, userId) {
+  async function pushHistory(client, entries, tuning, name, userId) {
     const auto = name === null;
     const finalName = auto ? autoPresetName(new Date()) : name;
     const inserted = await client.query(
-      `INSERT INTO tile_visual_presets (name, entries, auto, created_by)
-       VALUES ($1, $2::jsonb, $3, $4) RETURNING id`,
-      [finalName, JSON.stringify(entries), auto, userId ?? null]
+      `INSERT INTO tile_visual_presets (name, entries, tuning, auto, created_by)
+       VALUES ($1, $2::jsonb, $3::jsonb, $4, $5) RETURNING id`,
+      [finalName, JSON.stringify(entries), JSON.stringify(tuning), auto, userId ?? null]
     );
     if (auto) {
       // Названное человеком не трогаем никогда: это его сохранение, а не служебный снимок.
@@ -418,6 +497,11 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
         fail(res, 400, parsed.error, parsed.message);
         return;
       }
+      const parsedTuning = normalizeTuningPayload(req.body);
+      if (parsedTuning.error) {
+        fail(res, 400, parsedTuning.error, parsedTuning.message);
+        return;
+      }
 
       /*
        * `presetId` означает «применяем ТО ЖЕ, что уже лежит в истории»: новую строку заводить
@@ -452,6 +536,13 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
           );
         }
 
+        // Клиент не прислал параметры — оставляем действующие (см. normalizeTuningPayload).
+        let tuning = parsedTuning.tuning;
+        if (tuning === null) {
+          const current = await client.query('SELECT tuning FROM tile_visuals_meta WHERE id = true');
+          tuning = current.rows[0]?.tuning ?? {};
+        }
+
         let appliedId = restoredId;
         if (restoredId === null) {
           const snapshot = {};
@@ -459,14 +550,14 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
             const { key, ...rest } = e;
             snapshot[key] = rest;
           }
-          appliedId = await pushHistory(client, snapshot, label, req.userId);
+          appliedId = await pushHistory(client, snapshot, tuning, label, req.userId);
         }
 
         const meta = await client.query(
           `UPDATE tile_visuals_meta SET version = version + 1, updated_at = NOW(),
-                  applied_preset_id = $1
+                  applied_preset_id = $1, tuning = $2::jsonb
             WHERE id = true RETURNING version`,
-          [appliedId]
+          [appliedId, JSON.stringify(tuning)]
         );
         version = Number(meta.rows[0]?.version ?? 0);
         await client.query('COMMIT');
@@ -488,7 +579,13 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
             req.userId ?? null,
             req.actor?.email ?? req.userEmail ?? null,
             'tiles.update',
-            JSON.stringify({ entries: parsed.entries.length, version, label, restoredId }),
+            JSON.stringify({
+              entries: parsed.entries.length,
+              tuning: Object.keys(config.tuning ?? {}).length,
+              version,
+              label,
+              restoredId,
+            }),
             req.ip ?? null,
           ]
         );
@@ -543,7 +640,7 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
         return;
       }
       const result = await pool.query(
-        `SELECT ${PRESET_COLUMNS}, entries FROM tile_visual_presets WHERE id = $1`,
+        `SELECT ${PRESET_COLUMNS}, entries, tuning FROM tile_visual_presets WHERE id = $1`,
         [id]
       );
       const row = result.rows[0];
@@ -551,7 +648,11 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
         fail(res, 404, 'NOT_FOUND', 'Набор не найден.');
         return;
       }
-      res.json({ ok: true, preset: { ...rowToPreset(row), entries: row.entries ?? {} } });
+      res.json({
+        ok: true,
+        // Снимок, сделанный до появления параметров, их не содержит: tuning = {} — «всё по коду».
+        preset: { ...rowToPreset(row), entries: row.entries ?? {}, tuning: row.tuning ?? {} },
+      });
     })
   );
 
@@ -574,15 +675,20 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
         fail(res, 400, parsed.error, parsed.message);
         return;
       }
+      const parsedTuning = normalizeTuningPayload(req.body);
+      if (parsedTuning.error) {
+        fail(res, 400, parsedTuning.error, parsedTuning.message);
+        return;
+      }
       const snapshot = {};
       for (const e of parsed.entries) {
         const { key, ...rest } = e;
         snapshot[key] = rest;
       }
       const inserted = await pool.query(
-        `INSERT INTO tile_visual_presets (name, entries, auto, created_by)
-         VALUES ($1, $2::jsonb, false, $3) RETURNING ${PRESET_COLUMNS}`,
-        [name, JSON.stringify(snapshot), req.userId ?? null]
+        `INSERT INTO tile_visual_presets (name, entries, tuning, auto, created_by)
+         VALUES ($1, $2::jsonb, $3::jsonb, false, $4) RETURNING ${PRESET_COLUMNS}`,
+        [name, JSON.stringify(snapshot), JSON.stringify(parsedTuning.tuning ?? {}), req.userId ?? null]
       );
       res.json({ ok: true, preset: rowToPreset(inserted.rows[0]) });
     })

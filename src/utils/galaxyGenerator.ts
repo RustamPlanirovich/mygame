@@ -1,5 +1,6 @@
 import seedrandom from 'seedrandom';
 import type { ProceduralGalaxy, SpecialGalaxyFeature, ResourceType } from '../core/gameTypes';
+import { UI_SET } from '../core/tuning/colorParams';
 
 // ============================================================================
 // Galaxy Name Generation
@@ -268,17 +269,23 @@ export function getSpecialFeatureDescription(feature: SpecialGalaxyFeature): str
  * Get color/theme for a special feature
  */
 export function getSpecialFeatureColor(feature: SpecialGalaxyFeature): string {
+  /*
+   * Свои цвета особенностей (раздел «Особенности галактик», core/tuning/colorParams.ts): их правит
+   * администратор. Отдаём #rrggbb действующей правки — карта галактик дописывает к нему
+   * hex-прозрачность (`color + '20'`).
+   */
+  const colors = UI_SET.galaxy_feature;
   switch (feature) {
     case 'black_hole':
-      return '#8b00ff'; // Purple
+      return colors.black_hole.get();
     case 'nebula':
-      return '#00ffff'; // Cyan
+      return colors.nebula.get();
     case 'quasar':
-      return '#ffff00'; // Yellow
+      return colors.quasar.get();
     case 'ruins':
-      return '#ff8c00'; // Orange
+      return colors.ruins.get();
     default:
-      return '#4a90e2'; // Blue (default)
+      return colors.none.get();
   }
 }
 

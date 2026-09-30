@@ -9,6 +9,7 @@ import { Gauge, Zap, Box, AlertTriangle, Factory } from 'lucide-react';
 import { useAnalyticsStore } from '../../../features/analyticsStore';
 import { Panel } from '../../ui';
 import { GameIcon } from '../../ui/icons';
+import { UI_COLOR, UI_EXTRA, cssColor } from '../../../core/tuning/colorParams';
 
 interface ScoreBarProps {
   label: string;
@@ -46,12 +47,28 @@ const ScoreBar = memo(function ScoreBar({ label, value, icon, color }: ScoreBarP
   );
 });
 
+/*
+ * Пять тонов оценки — ссылки на палитру интерфейса (CSS-переменные), а не hex: цвета правит
+ * администратор, и правка должна дойти до открытой панели без перерисовки. Строки собраны один
+ * раз — они не меняются, меняется значение переменной.
+ */
+const SCORE_COLORS = {
+  excellent: cssColor(UI_COLOR.mint[400]),
+  good: cssColor(UI_EXTRA.lime),
+  fair: cssColor(UI_EXTRA.yellow),
+  poor: cssColor(UI_COLOR.amber[500]),
+  critical: cssColor(UI_COLOR.rose[400]),
+} as const;
+
+/** Подложка кольца — поверхность панели. */
+const RING_TRACK_COLOR = 'var(--surface-2)';
+
 function getScoreColor(score: number) {
-  if (score >= 80) return '#3ee07f';
-  if (score >= 60) return '#a1e245';
-  if (score >= 40) return '#f1fa8c';
-  if (score >= 20) return '#f39c12';
-  return '#ff5555';
+  if (score >= 80) return SCORE_COLORS.excellent;
+  if (score >= 60) return SCORE_COLORS.good;
+  if (score >= 40) return SCORE_COLORS.fair;
+  if (score >= 20) return SCORE_COLORS.poor;
+  return SCORE_COLORS.critical;
 }
 
 function getScoreLabel(score: number) {
@@ -80,7 +97,7 @@ export const EfficiencyScore = memo(function EfficiencyScore() {
         <div className="flex flex-col items-center">
           <div className="relative h-48 w-48">
             <svg className="h-full w-full -rotate-90 transform">
-              <circle cx="96" cy="96" r="80" fill="none" stroke="#2d2f3a" strokeWidth="16" />
+              <circle cx="96" cy="96" r="80" fill="none" stroke={RING_TRACK_COLOR} strokeWidth="16" />
               <circle
                 cx="96"
                 cy="96"

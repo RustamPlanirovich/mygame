@@ -18,6 +18,7 @@ import type { PlanItemDraft } from '../../../utils/plansApi';
 import { resourceLabel } from '../../../core/i18n/label';
 import { GameIcon } from '../../ui/icons';
 import { RefPicker } from './RefPicker';
+import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 interface ChainSuggestProps {
   /** Цель списка, если она задана при создании — тогда подсказка сразу знает, что разворачивать. */
@@ -91,7 +92,7 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
   return (
     <div
       className="space-y-1.5 rounded-md border p-2"
-      style={{ borderColor: 'rgb(255 184 108 / 0.3)', background: 'var(--surface-2)' }}
+      style={{ borderColor: cssColor(UI_COLOR.amber[300], 0.3), background: 'var(--surface-2)' }}
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1 text-2xs font-semibold uppercase tracking-wider text-warning">
@@ -116,7 +117,7 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
             className="flex-1 rounded border px-1.5 py-1 text-3xs font-semibold transition-colors"
             style={{
               borderColor: kind === option ? 'var(--info)' : 'var(--edge)',
-              background: kind === option ? 'rgb(94 216 242 / 0.14)' : 'var(--surface-3)',
+              background: kind === option ? cssColor(UI_COLOR.azure[400], 0.14) : 'var(--surface-3)',
               color: kind === option ? 'var(--info)' : 'var(--text-muted)',
             }}
           >

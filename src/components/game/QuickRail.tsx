@@ -4,6 +4,7 @@ import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore'
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
 import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
+import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
 /*
  * Быстрая панель на левом краю карты. Раньше любой раздел открывался в два-три клика
@@ -90,7 +91,7 @@ export function QuickRail({
               bottom ? 'h-11 flex-1' : 'h-9 w-9'
             }`}
             style={{
-              background: active ? 'rgb(94 216 242 / 0.16)' : 'transparent',
+              background: active ? cssColor(UI_COLOR.azure[400], 0.16) : 'transparent',
               color: active ? 'var(--info)' : item.id === 'combat' ? 'var(--danger)' : 'var(--text-muted)',
             }}
           >
@@ -122,7 +123,7 @@ export function QuickRail({
           className="relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
           style={{
             borderColor: 'var(--edge)',
-            background: showFlows ? 'rgb(62 224 127 / 0.16)' : 'transparent',
+            background: showFlows ? cssColor(UI_COLOR.mint[400], 0.16) : 'transparent',
             color: showFlows ? 'var(--accent)' : 'var(--text-muted)',
           }}
         >
@@ -149,7 +150,7 @@ export function QuickRail({
           className="relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
           style={{
             borderColor: 'var(--edge)',
-            background: showcaseActive ? 'rgb(255 184 108 / 0.16)' : 'transparent',
+            background: showcaseActive ? cssColor(UI_COLOR.amber[300], 0.16) : 'transparent',
             color: showcaseActive ? 'var(--warning)' : 'var(--text-muted)',
           }}
         >

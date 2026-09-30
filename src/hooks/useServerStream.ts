@@ -14,6 +14,7 @@ import { useGameStore } from '../features/gameStore';
 import { useMarketAlertStore } from '../features/marketAlertStore';
 import { useTileVisualStore } from '../features/tileVisualStore';
 import type { TileVisual } from '../core/tiles/tileVisual';
+import type { TuningValue } from '../core/tuning/tuning';
 import { rememberSaveRevision } from '../features/saveRevision';
 import { resourceLabel } from '../core/i18n/label';
 import { TRADE_LABEL } from '../core/constants/labels';
@@ -89,6 +90,8 @@ export function useServerStream(): StreamStatus {
               version: event.payload.version,
               appliedPresetId: event.payload.appliedPresetId ?? null,
               entries: event.payload.entries as Record<string, TileVisual>,
+              // Параметры игры едут тем же событием; стор приводит их к виду параметров сам.
+              tuning: (event.payload.tuning ?? {}) as Record<string, TuningValue>,
             });
             break;
           }

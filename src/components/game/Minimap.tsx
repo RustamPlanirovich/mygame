@@ -3,8 +3,26 @@ import { useEffect, useMemo, useState } from 'react';
 import { Maximize2, Minimize2, Home, Map as MapIcon, X } from 'lucide-react';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
 import { HEX_SIZE, hexCenter, hexPolygonPoints, hexWorldSize } from '../../core/math/hexLayout';
+import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
 const MINIMAP_SIZE = 80; // фиксированный размер мини-карты в пикселях
+
+/*
+ * Цвета категорий — ссылки на палитру интерфейса (CSS-переменные), а не hex: цвета правит
+ * администратор (core/tuning/colorParams.ts). `var(...)` в fill соты и в фоне легенды
+ * перекрашивается сам, а соты мемоизированы по клеткам — hex в них застрял бы до следующей
+ * стройки. Своих ручек у категорий нет: каждый литерал и так повторял ступень шкалы.
+ */
+const MINIMAP_COLORS = {
+  energy: cssColor(UI_COLOR.amber[300]),
+  mining: cssColor(UI_COLOR.ink[400]),
+  processing: cssColor(UI_COLOR.amber[500]),
+  manufacturing: cssColor(UI_COLOR.azure[300]),
+  research: cssColor(UI_COLOR.violet[400]),
+  defense: cssColor(UI_COLOR.rose[400]),
+  storage: cssColor(UI_COLOR.mint[500]),
+  special: cssColor(UI_COLOR.azure[500]),
+} as const;
 
 /*
  * Контуры всех сот рисуются только на полях до этого числа клеток. Мини-карта появляется,
@@ -62,34 +80,34 @@ export const Minimap = () => {
   const getBuildingColor = (buildingId: string) => {
     // Energy buildings
     if (buildingId.includes('power') || buildingId.includes('solar') || buildingId.includes('energy')) {
-      return '#ffb86c'; // yellow
+      return MINIMAP_COLORS.energy;
     }
     // Mining
     if (buildingId.includes('mine') || buildingId.includes('well') || buildingId.includes('quarry')) {
-      return '#7f849f'; // stone
+      return MINIMAP_COLORS.mining;
     }
     // Processing
     if (buildingId.includes('refinery') || buildingId.includes('mill') || buildingId.includes('plant')) {
-      return '#f39c12'; // orange
+      return MINIMAP_COLORS.processing;
     }
     // Manufacturing
     if (buildingId.includes('factory') || buildingId.includes('assembly')) {
-      return '#8be9fd'; // blue
+      return MINIMAP_COLORS.manufacturing;
     }
     // Research
     if (buildingId.includes('lab') || buildingId.includes('research') || buildingId.includes('computer')) {
-      return '#bd93f9'; // purple
+      return MINIMAP_COLORS.research;
     }
     // Defense
     if (buildingId.includes('turret') || buildingId.includes('radar') || buildingId.includes('shield')) {
-      return '#ff5555'; // red
+      return MINIMAP_COLORS.defense;
     }
     // Storage
     if (buildingId.includes('warehouse') || buildingId.includes('storage')) {
-      return '#2ecc71'; // green
+      return MINIMAP_COLORS.storage;
     }
     // Special
-    return '#3dc5de'; // cyan
+    return MINIMAP_COLORS.special;
   };
 
   /*
@@ -221,27 +239,27 @@ export const Minimap = () => {
           <div className="mt-2 pt-2 border-t border-cyber-gray/50">
             <div className="grid grid-cols-2 gap-1 text-[9px]">
               <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: '#ffb86c' }} />
+                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.energy }} />
                 <span>Энергия</span>
               </div>
               <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: '#7f849f' }} />
+                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.mining }} />
                 <span>Добыча</span>
               </div>
               <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: '#f39c12' }} />
+                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.processing }} />
                 <span>Переработка</span>
               </div>
               <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: '#8be9fd' }} />
+                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.manufacturing }} />
                 <span>Производство</span>
               </div>
               <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: '#bd93f9' }} />
+                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.research }} />
                 <span>Наука</span>
               </div>
               <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: '#ff5555' }} />
+                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.defense }} />
                 <span>Оборона</span>
               </div>
             </div>

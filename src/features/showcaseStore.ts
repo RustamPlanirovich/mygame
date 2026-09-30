@@ -10,6 +10,7 @@ import {
 } from '../core/showcase/showcaseGrid';
 import { useGameStore } from './gameStore';
 import { useUiStore } from './uiStore';
+import { subscribeTuning } from '../core/tuning/tuning';
 
 /**
  * ВИТРИНА КАРТЫ ДЛЯ АДМИНИСТРАТОРА (bigplan 47).
@@ -72,3 +73,14 @@ export const useShowcaseStore = create<ShowcaseState>((set, get) => ({
 
   select: (selected) => set({ selected }),
 }));
+
+/*
+ * Правка каталога или жил в редакторе, пока витрина открыта, пересобирает её: витрина и есть
+ * место, где администратор смотрит на результат своей правки, и снимок «до» там бесполезен.
+ * Подписка gameStore зарегистрирована раньше (этот модуль его импортирует), поэтому к этому
+ * моменту здания в состоянии уже пересобраны.
+ */
+subscribeTuning(() => {
+  const s = useShowcaseStore.getState();
+  if (s.active) useShowcaseStore.setState({ grid: build(s.catalogStatus) });
+});

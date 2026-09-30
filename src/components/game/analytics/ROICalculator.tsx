@@ -40,7 +40,8 @@ const ROITableRow = memo(function ROITableRow({ roi, isExpanded, onToggle }: {
   onToggle: () => void;
 }) {
   const roiColor = getROIColor(roi.currentROI);
-  const profitColor = D(roi.netProfitPerSec).gte(0) ? '#3ee07f' : '#ff5555';
+  // Токены интерфейса, а не hex: цвета правит администратор, и CSS-переменная перекрашивается на лету.
+  const profitColor = D(roi.netProfitPerSec).gte(0) ? 'var(--accent)' : 'var(--danger)';
   const energyVal = D(roi.energyConsumption);
 
   return (

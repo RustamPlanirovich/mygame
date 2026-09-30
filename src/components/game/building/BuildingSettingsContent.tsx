@@ -13,6 +13,7 @@
 import { useState, useMemo } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import { EmptyState, Tabs, type TabItem } from '../../ui';
+import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 import { chapterPrestigeOf, isSectionUnlocked } from '../../../core/constants/chapters';
 import {
   BUILDING_MODES,
@@ -152,7 +153,7 @@ export function BuildingSettingsContent({ tileKey, initialTab = 'mode' }: Buildi
         <div className="flex items-center gap-2">
           <span
             className="h-3 w-3 rounded-full"
-            style={{ backgroundColor: disabled ? '#7f849f' : currentMode.color }}
+            style={{ backgroundColor: disabled ? cssColor(UI_COLOR.ink[400]) : currentMode.color }}
           />
           <span className="text-xs">
             {disabled ? (powerRules.length > 0 ? 'Остановлено правилом' : 'Отключено') : currentMode.name}
@@ -173,7 +174,8 @@ export function BuildingSettingsContent({ tileKey, initialTab = 'mode' }: Buildi
               className="meter-fill"
               style={{
                 width: `${settings.health}%`,
-                backgroundColor: settings.health > 70 ? '#3ee07f' : settings.health > 30 ? '#ffb86c' : '#ff5555'
+                // Токены интерфейса, а не hex: цвета правит администратор (core/tuning/colorParams.ts).
+                backgroundColor: settings.health > 70 ? 'var(--accent)' : settings.health > 30 ? 'var(--warning)' : 'var(--danger)'
               }}
             />
           </div>

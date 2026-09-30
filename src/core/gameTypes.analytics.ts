@@ -4,6 +4,7 @@
  */
 
 import type { ResourceType } from './gameTypes';
+import { UI_COLOR, UI_EXTRA } from './tuning/colorParams';
 
 // ==========================================
 // ТОЧКИ ДАННЫХ
@@ -313,10 +314,12 @@ export interface AnalyticsReport {
  */
 export function getSeverityColor(severity: BottleneckSeverity): string {
   switch (severity) {
-    case 'low': return '#3ee07f';      // green-500
-    case 'medium': return '#f1fa8c';   // yellow-500
-    case 'high': return '#f39c12';     // orange-500
-    case 'critical': return '#ff5555'; // red-500
+    // Ступени палитры (core/tuning/colorParams.ts), а не hex: цвета правит администратор. Отдаём
+    // #rrggbb действующей правки — потребители дописывают к нему hex-прозрачность (`${color}20`).
+    case 'low': return UI_COLOR.mint[400].get();
+    case 'medium': return UI_EXTRA.yellow.get();
+    case 'high': return UI_COLOR.amber[500].get();
+    case 'critical': return UI_COLOR.rose[400].get();
   }
 }
 
@@ -325,11 +328,11 @@ export function getSeverityColor(severity: BottleneckSeverity): string {
  */
 export function getProfitabilityColor(level: ProfitabilityLevel): string {
   switch (level) {
-    case 'excellent': return '#3ee07f';  // green-500
-    case 'good': return '#a1e245';       // lime-500
-    case 'average': return '#f1fa8c';    // yellow-500
-    case 'poor': return '#f39c12';       // orange-500
-    case 'negative': return '#ff5555';   // red-500
+    case 'excellent': return UI_COLOR.mint[400].get();
+    case 'good': return UI_EXTRA.lime.get();
+    case 'average': return UI_EXTRA.yellow.get();
+    case 'poor': return UI_COLOR.amber[500].get();
+    case 'negative': return UI_COLOR.rose[400].get();
   }
 }
 

@@ -17,6 +17,7 @@ import { EmptyState } from '../../../ui';
 import { D, formatNumber } from '../../../../core/math/format';
 import {
   DEFAULT_PIE_COLORS,
+  LEGEND_TEXT_COLOR,
   TOOLTIP_CONTENT_STYLE,
 } from './chartTheme';
 
@@ -44,7 +45,7 @@ interface PieChartProps {
  * а точные значения — в списке под диаграммой.
  */
 const renderLegendLabel = (value: string) => (
-  <span style={{ color: '#cbcdd8', fontSize: '10px' }}>{value}</span>
+  <span style={{ color: LEGEND_TEXT_COLOR, fontSize: '10px' }}>{value}</span>
 );
 
 /** Легенда в узкой панели обязана переноситься, иначе она уезжает за край. */

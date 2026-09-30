@@ -28,6 +28,8 @@
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type { Building } from '../gameTypes';
+import { balanceNumber } from '../tuning/balance';
+import { subscribeTuning } from '../tuning/tuning';
 
 /** Турели платформы. Обычная `turret_mk1` — здание БАЗЫ, платформу оно не защищает. */
 export const PLATFORM_TURRET_IDS = ['defense_turret_mk1', 'defense_turret_mk2'] as const;
@@ -38,16 +40,62 @@ export const PLATFORM_RADAR_IDS = ['radar_station_mk1'] as const;
  * Щит платформы восстанавливается и без генераторов — так было до вынесения правил сюда,
  * и снимать этот запас «заодно» значит менять баланс молча.
  */
-export const PLATFORM_BASE_SHIELD_REGEN = 5;
+const PLATFORM_BASE_SHIELD_REGEN_PARAM = balanceNumber({
+  key: 'platform.base_shield_regen',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Восстановление щита платформы без генераторов',
+  unit: '/с',
+  default: 5,
+  min: 0,
+  max: 1e6,
+  step: 0.5,
+});
+const PLATFORM_RADAR_RANGE_PARAM = balanceNumber({
+  key: 'platform.radar_range',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Прибавка радара к зоне турелей',
+  unit: 'клеток',
+  default: 2,
+  min: 0,
+  max: 20,
+  int: true,
+});
+const PLATFORM_ARMOR_ABSORB_PARAM = balanceNumber({
+  key: 'platform.armor_absorb',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Доля урона, которую гасит броня',
+  hint: '0.5 — половину; меньше нуля и больше единицы не бывает',
+  default: 0.5,
+  // Ноль недопустим: на него делится запас брони при оценке живучести.
+  min: 0.05,
+  max: 1,
+  step: 0.05,
+});
+
+/*
+ * Экспорт остаётся числом — им сверяются тесты, и так же его прочтёт любая панель. `let` с
+ * подпиской, а не `const`: живая привязка ESM доносит правку без переписывания читателей,
+ * а замороженная копия показывала бы значение из кода. Функции ниже читают параметры сами.
+ */
+export let PLATFORM_BASE_SHIELD_REGEN = PLATFORM_BASE_SHIELD_REGEN_PARAM.get();
 
 /** Радар расширяет зону турелей. Число историческое: до этого им же кормилась панель. */
-export const PLATFORM_RADAR_RANGE = 2;
+export let PLATFORM_RADAR_RANGE = PLATFORM_RADAR_RANGE_PARAM.get();
 
 /**
  * Броня гасит 50% урона, но списывается со своего запаса (см. боевой блок тика). Значит по
  * корпусу броня «стоит» вдвое больше очков, чем в ней написано.
  */
-export const PLATFORM_ARMOR_ABSORB = 0.5;
+export let PLATFORM_ARMOR_ABSORB = PLATFORM_ARMOR_ABSORB_PARAM.get();
+
+subscribeTuning(() => {
+  PLATFORM_BASE_SHIELD_REGEN = PLATFORM_BASE_SHIELD_REGEN_PARAM.get();
+  PLATFORM_RADAR_RANGE = PLATFORM_RADAR_RANGE_PARAM.get();
+  PLATFORM_ARMOR_ABSORB = PLATFORM_ARMOR_ABSORB_PARAM.get();
+});
 
 /** Урон врага, у которого в сейве не оказалось dps, — тот же дефолт, что и в тике. */
 const ENEMY_FALLBACK_DPS = 10;
@@ -85,7 +133,7 @@ export function emptyPlatformDefense(): PlatformDefenseLoadout {
     radarCount: 0,
     radarRange: 1,
     shieldCount: 0,
-    shieldRegenPerSecond: D(PLATFORM_BASE_SHIELD_REGEN),
+    shieldRegenPerSecond: D(PLATFORM_BASE_SHIELD_REGEN_PARAM.get()),
   };
 }
 
@@ -121,7 +169,7 @@ export function computePlatformDefense(input: PlatformDefenseInput): PlatformDef
 
     if (isRadar(id)) {
       out.radarCount++;
-      out.radarRange = PLATFORM_RADAR_RANGE;
+      out.radarRange = PLATFORM_RADAR_RANGE_PARAM.get();
     }
   }
 
@@ -220,7 +268,7 @@ export function computePlatformThreat(input: PlatformThreatInput): PlatformThrea
 
   const effectiveHp = shieldHp
     .max(ZERO)
-    .add(armor.max(ZERO).div(PLATFORM_ARMOR_ABSORB))
+    .add(armor.max(ZERO).div(PLATFORM_ARMOR_ABSORB_PARAM.get()))
     .add(hp.max(ZERO));
 
   const secondsToDestruction = toSeconds(effectiveHp, incomingDps);

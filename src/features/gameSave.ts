@@ -114,7 +114,7 @@ import type { ActiveMapState } from '../core/gameTypes.maps';
 import type { QuestState } from '../core/gameTypes.tutorial';
 import type { TileBuildingSettings } from '../core/gameTypes.buildings';
 import {
-  BUILDINGS_WITH_PROXIMITY,
+  getTunedBuildingCatalog,
   DEFAULT_GRID,
   INITIAL_AEGIS,
   INITIAL_ARTIFACTS,
@@ -429,7 +429,14 @@ interface SavedBuildingCount {
 const encBuildingCounts = (src: Building[]): SavedBuildingCount[] =>
   encArray(src, (b) => ({ id: String(b.id), count: nonNegInt(b.count, 0) }));
 
-/** Rehydrates from the CATALOG (definitions win); unknown saved ids are dropped. */
+/**
+ * Rehydrates from the CATALOG (definitions win); unknown saved ids are dropped.
+ *
+ * Каталог — С ПРАВКАМИ администратора (core/tuning/buildingTuning.ts): сейв хранит только
+ * счётчики, а цены и выработка приходят из того же каталога, что у стора, иначе загруженная
+ * база жила бы по коду до следующей правки. Обращение к биндингу gameStore — только внутри
+ * тела функции: модули связаны сознательным циклом (см. шапку импорта в gameStore).
+ */
 const decBuildings = (raw: unknown): Building[] => {
   const counts = new Map<string, number>();
   if (Array.isArray(raw)) {
@@ -438,7 +445,7 @@ const decBuildings = (raw: unknown): Building[] => {
       if (typeof e.id === 'string') counts.set(e.id, nonNegInt(e.count, 0));
     }
   }
-  return BUILDINGS_WITH_PROXIMITY.map((b) => ({ ...b, count: counts.get(b.id) ?? 0 }));
+  return getTunedBuildingCatalog().map((b) => ({ ...b, count: counts.get(b.id) ?? 0 }));
 };
 
 /**

@@ -29,6 +29,8 @@
 
 import type { DepositType } from '../gameTypes';
 import { hexDistance, hexNeighbors } from '../math/hexGeometry';
+import { balanceNumber, resourceName, tuneFields } from '../tuning/balance';
+import { subscribeTuning } from '../tuning/tuning';
 
 /** Остаток и первоначальный объём клетки. Строки — как в буферах: в гриде нет живых Decimal. */
 export interface DepositReserve {
@@ -73,6 +75,50 @@ export const DEPOSIT_PROFILES: Record<DepositType, DepositProfile> = {
   titanium: { weight: 3, patch: { min: 1, max: 3 }, hours: { min: 12, max: 24 } },
   uranium: { weight: 2, patch: { min: 1, max: 3 }, hours: { min: 10, max: 20 } },
 };
+
+/*
+ * Веса, размеры жил и часы запаса правит администратор (группа «Месторождения», подгруппа —
+ * тип жилы). Поля таблицы становятся геттерами: генератор и витрина читают
+ * `DEPOSIT_PROFILES.ore.weight` как раньше, но уже с правкой. Действует на НОВЫЕ раскладки —
+ * уже разложенная карта хранит запасы в единицах в сейве, и пересчитывать чужую базу задним
+ * числом было бы тихой потерей (или подарком) посреди партии.
+ */
+for (const [type, profile] of Object.entries(DEPOSIT_PROFILES) as Array<[DepositType, DepositProfile]>) {
+  const group = 'Месторождения';
+  const section = resourceName(type);
+  tuneFields(profile, {
+    prefix: `deposits.${type}`,
+    group,
+    section,
+    fields: {
+      weight: {
+        label: 'Вес при выборе типа жилы',
+        hint: 'Относительная частота: сравнивается с весами других типов',
+        min: 0,
+        max: 1000,
+        step: 0.5,
+      },
+    },
+  });
+  tuneFields(profile.patch, {
+    prefix: `deposits.${type}.patch`,
+    group,
+    section,
+    fields: {
+      min: { label: 'Размер жилы: от', unit: 'клеток', min: 1, max: 60, int: true },
+      max: { label: 'Размер жилы: до', unit: 'клеток', min: 1, max: 60, int: true },
+    },
+  });
+  tuneFields(profile.hours, {
+    prefix: `deposits.${type}.hours`,
+    group,
+    section,
+    fields: {
+      min: { label: 'Запас клетки: от', hint: 'Часов работы добытчика первого уровня', unit: 'ч', min: 0.1, max: 10000, step: 0.5 },
+      max: { label: 'Запас клетки: до', hint: 'Часов работы добытчика первого уровня', unit: 'ч', min: 0.1, max: 10000, step: 0.5 },
+    },
+  });
+}
 
 /** Типы, под которые в игре есть добывающее здание. Всё остальное на карту класть нельзя. */
 export const EXTRACTABLE_DEPOSITS = Object.keys(DEPOSIT_PROFILES) as DepositType[];
@@ -161,23 +207,94 @@ export function requiredDepositForBuilding(buildingId: string | undefined | null
  */
 export const STARTER_DEPOSITS: DepositType[] = ['ore', 'ice', 'carbon'];
 
-/** Доля клеток под месторождениями по умолчанию. Было ~0.51 суммой независимых бросков. */
+/**
+ * Доля клеток под месторождениями по умолчанию. Было ~0.51 суммой независимых бросков.
+ * Это значение ИЗ КОДА; действующее — `DEPOSIT_COVERAGE.get()` (его правит администратор).
+ */
 export const DEFAULT_DEPOSIT_COVERAGE = 0.14;
 
+export const DEPOSIT_COVERAGE = balanceNumber({
+  key: 'deposits.coverage',
+  group: 'Месторождения',
+  section: 'Раскладка',
+  label: 'Доля клеток под месторождениями',
+  hint: 'Для карт без своей густоты. 0.14 — 14% клеток',
+  default: DEFAULT_DEPOSIT_COVERAGE,
+  min: 0,
+  // Генератор всё равно прижимает к 0.9: сплошь занятое поле не оставляет места базе.
+  max: 0.9,
+  step: 0.01,
+});
+
 /** В каком радиусе от базы гарантируются стартовые жилы. */
-const STARTER_RADIUS = 5;
+const STARTER_RADIUS = balanceNumber({
+  key: 'deposits.starter_radius',
+  group: 'Месторождения',
+  section: 'Раскладка',
+  label: 'Радиус гарантированных стартовых жил вокруг базы',
+  unit: 'клеток',
+  default: 5,
+  min: 1,
+  max: 30,
+  int: true,
+});
 
 /** Ближе этого к базе месторождений не бывает: клетки вокруг ядра нужны под инфраструктуру. */
-const MIN_DIST_FROM_BASE = 2;
+const MIN_DIST_FROM_BASE = balanceNumber({
+  key: 'deposits.min_distance_from_base',
+  group: 'Месторождения',
+  section: 'Раскладка',
+  label: 'Ближе этого к базе жил не бывает',
+  unit: 'клеток',
+  default: 2,
+  min: 0,
+  max: 10,
+  int: true,
+});
 
-/** Возврат за снос РАЗРУШЕННОГО здания — доля от всего вложенного, включая улучшения. */
-export const RUIN_REFUND_MIN = 0.25;
-export const RUIN_REFUND_MAX = 0.5;
+const RUIN_REFUND_MIN_PARAM = balanceNumber({
+  key: 'deposits.ruin_refund_min',
+  group: 'Месторождения',
+  section: 'Выработанные жилы',
+  label: 'Возврат за снос разрушенного здания: от',
+  hint: 'Доля от всего вложенного, включая улучшения',
+  default: 0.25,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
+const RUIN_REFUND_MAX_PARAM = balanceNumber({
+  key: 'deposits.ruin_refund_max',
+  group: 'Месторождения',
+  section: 'Выработанные жилы',
+  label: 'Возврат за снос разрушенного здания: до',
+  hint: 'Доля от всего вложенного, включая улучшения',
+  default: 0.5,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
+
+/**
+ * Возврат за снос РАЗРУШЕННОГО здания — доля от всего вложенного, включая улучшения.
+ *
+ * `let`, а не `const`, и переписывается подпиской на правки: эти числа читает инспектор
+ * клетки («вернётся 25–50%»), и живая привязка ESM доносит до него правку без переписывания
+ * потребителей. Замороженная копия показывала бы игроку одно, а снос платил бы другое.
+ */
+export let RUIN_REFUND_MIN = RUIN_REFUND_MIN_PARAM.get();
+export let RUIN_REFUND_MAX = RUIN_REFUND_MAX_PARAM.get();
+subscribeTuning(() => {
+  RUIN_REFUND_MIN = RUIN_REFUND_MIN_PARAM.get();
+  RUIN_REFUND_MAX = RUIN_REFUND_MAX_PARAM.get();
+});
 
 /** Случайная доля возврата в [25%, 50%]. Бросок отдаётся снаружи, чтобы план сноса был чистым. */
 export function rollRuinRefundRate(roll: number): number {
   const clamped = Math.max(0, Math.min(1, roll));
-  return RUIN_REFUND_MIN + clamped * (RUIN_REFUND_MAX - RUIN_REFUND_MIN);
+  const min = RUIN_REFUND_MIN_PARAM.get();
+  const max = RUIN_REFUND_MAX_PARAM.get();
+  return min + clamped * (max - min);
 }
 
 export interface GenerateDepositsInput {
@@ -264,7 +381,7 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
     width,
     height,
     base,
-    coverage = DEFAULT_DEPOSIT_COVERAGE,
+    coverage = DEPOSIT_COVERAGE.get(),
     richness = 1,
     ratePerSecond,
     rng = Math.random,
@@ -289,6 +406,10 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
   const budget = Math.round(areaCells * Math.max(0, Math.min(0.9, coverage)));
   if (budget <= 0) return { deposits, reserves };
 
+  // Параметры читаются один раз на раскладку: правка посреди генерации дала бы поле из двух правил.
+  const minDistFromBase = MIN_DIST_FROM_BASE.get();
+  const starterRadius = STARTER_RADIUS.get();
+
   const inArea = (x: number, y: number) =>
     x >= area.x0 && x < area.x1 && y >= area.y0 && y < area.y1;
 
@@ -298,7 +419,7 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
     if (deposits[key]) return false;
     if (taken?.(key)) return false;
     // Расстояние — в шагах по сотам, тем же правилом, что у энергосети.
-    if (hexDistance(x, y, base.x, base.y) < MIN_DIST_FROM_BASE) return false;
+    if (hexDistance(x, y, base.x, base.y) < minDistFromBase) return false;
     return true;
   };
 
@@ -367,7 +488,7 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
   for (const type of STARTER_DEPOSITS) {
     if (placed >= budget) break;
     if (!types.includes(type)) continue;
-    const spot = findFreeNear(base.x, base.y, STARTER_RADIUS);
+    const spot = findFreeNear(base.x, base.y, starterRadius);
     if (!spot) continue;
     growPatch(spot.x, spot.y, type, budget - placed);
   }

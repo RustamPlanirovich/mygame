@@ -22,6 +22,7 @@ import type {
 // компилировался в реальный импорт и лимиты дублировались числом 288 по месту.
 import { ANALYTICS_CONFIG } from '../core/gameTypes.analytics';
 import { D, formatRate } from '../core/math/format';
+import { CHART_COLOR, UI_COLOR, cssColor } from '../core/tuning/colorParams';
 
 // ============================================================================
 // Сбор данных
@@ -409,6 +410,25 @@ export function calculateEnergyEfficiency(
 // Создание данных для pie charts
 // ============================================================================
 
+/*
+ * ПАЛИТРЫ РАСПРЕДЕЛЕНИЙ — ССЫЛКИ НА ПАРАМЕТРЫ, А НЕ HEX. Цвета правит администратор (серии
+ * графиков и шкалы интерфейса, core/tuning/colorParams.ts). Строка `var(--c-…)` перекрашивается
+ * в уже построенной диаграмме, как только themeTuning.ts сменит переменную; hex застрял бы в
+ * данных до следующего пересчёта. Порядок — прежний, по значениям он совпадает с тем, что
+ * стояло здесь литералами.
+ */
+const SERIES = CHART_COLOR.series;
+export const RESOURCE_DISTRIBUTION_COLORS: readonly string[] = [
+  SERIES[0], SERIES[1], SERIES[2], SERIES[3], SERIES[4],
+  SERIES[8], SERIES[6], SERIES[7], UI_COLOR.amber[500], SERIES[9],
+].map((param) => cssColor(param));
+
+// Энергия — от «горячего» к «холодному»: крупнейший потребитель красный.
+export const ENERGY_CONSUMPTION_COLORS: readonly string[] = [
+  SERIES[3], UI_COLOR.amber[500], SERIES[2], SERIES[5], SERIES[7],
+  SERIES[0], SERIES[8], SERIES[1], SERIES[4], SERIES[6],
+].map((param) => cssColor(param));
+
 /**
  * Создаёт данные о распределении ресурсов для pie chart
  */
@@ -425,11 +445,8 @@ export function createResourceDistributionData(
     .sort((a, b) => b.value.cmp(a.value))
     .slice(0, topN);
   
-  // Генерируем цвета
-  const colors = [
-    '#3ee07f', '#8be9fd', '#ffb86c', '#ff5555', '#bd93f9',
-    '#3dc5de', '#ff79c6', '#a1e245', '#f39c12', '#a370ef',
-  ];
+  // Цвета — ссылки на CSS-переменные параметров (см. шапку RESOURCE_DISTRIBUTION_COLORS).
+  const colors = RESOURCE_DISTRIBUTION_COLORS;
   
   return entries.map((e, i) => ({
     // label — это подпись для диаграммы, а не id: раньше сюда уходил ключ ресурса
@@ -465,10 +482,7 @@ export function createEnergyConsumptionData(
     .sort((a, b) => b[1].cmp(a[1]))
     .slice(0, 10);
   
-  const colors = [
-    '#ff5555', '#f39c12', '#ffb86c', '#f1fa8c', '#a1e245',
-    '#3ee07f', '#3dc5de', '#8be9fd', '#bd93f9', '#ff79c6',
-  ];
+  const colors = ENERGY_CONSUMPTION_COLORS;
   
   return entries.map(([name, value], i) => ({
     label: name,

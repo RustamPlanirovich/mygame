@@ -6,6 +6,8 @@
  */
 
 import Decimal from 'break_eternity.js';
+import { UI_COLOR, UI_EXTRA, UI_SET } from '../core/tuning/colorParams';
+import type { ColorParam } from '../core/tuning/tuning';
 import type { 
   SignalType, 
   ActiveSignal, 
@@ -320,17 +322,19 @@ export function getSignalIcon(type: SignalType): string {
  * Получает цвет для типа сигнала
  */
 export function getSignalColor(type: SignalType): string {
-  const colors: Record<SignalType, string> = {
-    resource_cache: '#6aeda1',      // green
-    production_boost: '#ffb86c',    // amber
-    research_burst: '#a7f0ff',      // blue
-    energy_surge: '#cdaefb',        // purple
-    lucky_find: '#ff9ed6',          // pink
-    time_warp: '#38bdf8',           // cyan
-    golden_comet: '#ffb86c',        // gold
+  // Ступени палитры и свои цвета сигналов (core/tuning/colorParams.ts), а не hex: их правит
+  // администратор. Отдаём #rrggbb действующей правки — это обычная строка цвета для style.
+  const colors: Record<SignalType, ColorParam> = {
+    resource_cache: UI_COLOR.mint[300],
+    production_boost: UI_COLOR.amber[300],
+    research_burst: UI_EXTRA.info_light,
+    energy_surge: UI_COLOR.violet[300],
+    lucky_find: UI_SET.signal.lucky_find,
+    time_warp: UI_SET.signal.time_warp,
+    golden_comet: UI_COLOR.amber[300],
   };
-  
-  return colors[type] || '#7f849f';
+
+  return (colors[type] ?? UI_COLOR.ink[400]).get();
 }
 
 /**

@@ -21,6 +21,42 @@ import type { TechnologyId } from '../gameTypes';
 import type { TradeResourceType } from '../gameTypes.market';
 import { ENEMY_LABEL, RESOURCE_LABEL, RESOURCE_SHORT, TRADE_LABEL } from '../constants/labels';
 import { TECHNOLOGIES } from '../constants/technologies';
+import { TUNING_KEY_RE, registerTuningParam, tuningText } from '../tuning/tuning';
+
+/*
+ * ПОДПИСИ ПРАВИТ АДМИНИСТРАТОР (редактор игры → «Тексты»). Все названия и так проходят через
+ * этот модуль — значит и подмена живёт здесь, одной строкой в каждой функции, а не в сотне
+ * компонентов. Словарь остаётся значением по умолчанию: правка лишь перекрывает его.
+ *
+ * Ключи: `text.resource.<id>`, `text.enemy.<тип>`, `text.technology.<id>`. Регистрируем при
+ * загрузке модуля, чтобы редактор показал весь список, а не только уже правленные подписи.
+ */
+function registerTexts(
+  prefix: string,
+  section: string,
+  dict: Readonly<Record<string, string>>,
+): void {
+  for (const [id, text] of Object.entries(dict)) {
+    // Id с необычным символом правке недоступен, но и загрузку модуля ронять не должен.
+    if (!TUNING_KEY_RE.test(`text.${prefix}.${id}`)) continue;
+    registerTuningParam({
+      key: `text.${prefix}.${id}`,
+      kind: 'text',
+      // Раздел редактора — вид подписи: полторы сотни строк одним списком не просмотреть.
+      group: section,
+      label: text,
+      default: text,
+    });
+  }
+}
+
+registerTexts('resource', 'Ресурсы', RESOURCE_LABEL);
+registerTexts('enemy', 'Противники', ENEMY_LABEL);
+registerTexts(
+  'technology',
+  'Технологии',
+  Object.fromEntries(Object.entries(TECHNOLOGIES).map(([id, tech]) => [id, tech.name])),
+);
 
 const IS_DEV = import.meta.env?.DEV ?? false;
 
@@ -45,7 +81,8 @@ export function humanize(id: string): string {
 
 /** Полное название ресурса: «Интегральная микросхема». */
 export function resourceLabel(id: ResourceType | string): string {
-  return RESOURCE_LABEL[id as ResourceType] ?? fallback(String(id), 'resource');
+  const base = RESOURCE_LABEL[id as ResourceType];
+  return base !== undefined ? tuningText(`text.resource.${id}`, base) : fallback(String(id), 'resource');
 }
 
 /**
@@ -68,12 +105,14 @@ export function tradeResourceLabel(id: TradeResourceType | string): string {
 
 /** Название типа противника. */
 export function enemyLabel(type: Enemy['type'] | string): string {
-  return ENEMY_LABEL[type as Enemy['type']] ?? fallback(String(type), 'enemy');
+  const base = ENEMY_LABEL[type as Enemy['type']];
+  return base !== undefined ? tuningText(`text.enemy.${type}`, base) : fallback(String(type), 'enemy');
 }
 
 /** Название технологии по её id: «basic_mining» → «Базовая добыча». */
 export function technologyLabel(id: TechnologyId | string): string {
-  return TECHNOLOGIES[id as TechnologyId]?.name ?? fallback(String(id), 'technology');
+  const base = TECHNOLOGIES[id as TechnologyId]?.name;
+  return base !== undefined ? tuningText(`text.technology.${id}`, base) : fallback(String(id), 'technology');
 }
 
 const DANGER_LABEL: Record<string, string> = {

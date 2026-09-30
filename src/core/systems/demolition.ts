@@ -12,14 +12,41 @@
 
 import Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
-import type { TileJobs } from './construction';
-import { RUIN_REFUND_MIN } from './deposits';
+import { UPGRADE_COST_GROWTH, type TileJobs } from './construction';
+import { rollRuinRefundRate } from './deposits';
+import { balanceNumber } from '../tuning/balance';
+import { subscribeTuning } from '../tuning/tuning';
 
-/** Доля стоимости, возвращаемая при сносе. */
-export const DEMOLITION_REFUND_RATE = 0.75;
+const DEMOLITION_REFUND_RATE_PARAM = balanceNumber({
+  key: 'demolition.refund_rate',
+  group: 'Стройка',
+  section: 'Снос',
+  label: 'Возврат при сносе исправного здания',
+  hint: 'Доля цены постройки: 0.75 — три четверти',
+  default: 0.75,
+  min: 0,
+  max: 1,
+  step: 0.01,
+});
 
-/** Ставка за руину, если вызывающий не бросил кубик, — самая скромная из объявленных. */
-const DEFAULT_RUIN_REFUND_RATE = RUIN_REFUND_MIN;
+/**
+ * Доля стоимости, возвращаемая при сносе.
+ *
+ * `let` с подпиской, а не `const`: число показывает панель массового сноса («вернётся 75%»),
+ * и живая привязка ESM доносит до неё правку администратора без переписывания потребителя.
+ * Сам план сноса читает параметр напрямую.
+ */
+export let DEMOLITION_REFUND_RATE = DEMOLITION_REFUND_RATE_PARAM.get();
+subscribeTuning(() => {
+  DEMOLITION_REFUND_RATE = DEMOLITION_REFUND_RATE_PARAM.get();
+});
+
+/*
+ * Ставка за руину, если вызывающий не бросил кубик, — самая скромная из объявленных.
+ * Функцией, а не константой модуля: копия нижней границы, снятая при импорте, не увидела бы
+ * правку «Возврат за снос разрушенного здания: от».
+ */
+const defaultRuinRefundRate = (): number => rollRuinRefundRate(0);
 
 export interface DemolitionPlan {
   /** Клетки, которые действительно будут снесены. */
@@ -49,7 +76,13 @@ export interface DemolitionPlan {
 export function investedMultiplier(level: number): number {
   const l = Math.max(1, Math.floor(level));
   if (l <= 1) return 0;
-  return (Math.pow(1.15, l) - 1.15) / 0.15;
+  // Тот же рост, что берёт улучшение (параметр «Рост цены улучшения за уровень»).
+  const g = UPGRADE_COST_GROWTH.get();
+  // Без правки — буквально прежняя формула: `1.15 − 1` в double даёт 0.1499…9, а не 0.15.
+  if (g === UPGRADE_COST_GROWTH.default) return (Math.pow(1.15, l) - 1.15) / 0.15;
+  // g = 1: каждый шаг стоит одинаково, и формула прогрессии вырождается в 0/0.
+  if (Math.abs(g - 1) < 1e-12) return l - 1;
+  return (Math.pow(g, l) - g) / (g - 1);
 }
 
 /**
@@ -137,7 +170,7 @@ export function planDemolition(
     const isRuin = !!options.isRuined?.(key);
     if (isRuin) {
       plan.ruined.keys.push(key);
-      const rate = options.ruinRefundRate ?? DEFAULT_RUIN_REFUND_RATE;
+      const rate = options.ruinRefundRate ?? defaultRuinRefundRate();
       const upgrades = investedMultiplier(options.tileLevels?.[key] ?? 1);
 
       for (const [resType, amount] of Object.entries(building.baseCost ?? {})) {
@@ -157,7 +190,7 @@ export function planDemolition(
       for (const [resType, amount] of Object.entries(cost)) {
         if (!amount) continue;
         const rType = resType as ResourceType;
-        const add = amount.mul(DEMOLITION_REFUND_RATE);
+        const add = amount.mul(DEMOLITION_REFUND_RATE_PARAM.get());
         plan.refund[rType] = (plan.refund[rType] ?? new Decimal(0)).add(add);
       }
     }

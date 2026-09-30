@@ -21,102 +21,48 @@
  *  - every `cyber-*` name that appears anywhere in src/ is defined here.
  */
 
-// Neutral ink ramp. Built around Dracula's #282a36 background and #f8f8f2
-// foreground — the palette Industry Idle's dark themes ship with. Never pure
-// black: pure black crushes detail and makes elevation impossible to read.
-const ink = {
-  50: '#f8f8f2', // foreground
-  100: '#e4e5ea',
-  200: '#cbcdd8', // secondary text
-  300: '#a6aabd', // muted text
-  400: '#7f849f', // faint text
-  500: '#6272a4', // Dracula "comment"
-  600: '#4d5064', // strong edge
-  700: '#3d3f4e', // edge / raised
-  750: '#383a48', // surface 4 (hover)
-  800: '#33353f', // surface 3 (card)
-  850: '#2d2f3a', // surface 2 (panel)
-  900: '#282a36', // Dracula background — the map surface
-  925: '#242630', // surface 1
-  950: '#1e1f28', // page backdrop
-};
+/*
+ * ЦВЕТА — ЧЕРЕЗ CSS-ПЕРЕМЕННЫЕ, А НЕ HEX.
+ *
+ * Палитру правит администратор из редактора (src/core/tuning/colorParams.ts), и правка должна
+ * перекрасить открытую вкладку без пересборки и перезагрузки. Hex, вшитый сюда, попадает в
+ * собранный CSS навсегда; переменная — нет: features/themeTuning.ts меняет `--c-ink-50` на
+ * <html>, и все классы, которые на неё ссылаются, перекрашиваются сами.
+ *
+ * Значения по умолчанию — в src/core/tuning/palette.defaults.js (оттуда же их берёт редактор),
+ * в `:root` их выписывает плагин внизу этого файла. Форма `rgb(var(--c-…) / <alpha-value>)`
+ * нужна, чтобы работали модификаторы прозрачности (`bg-ink-800/50`, `bg-opacity-*`,
+ * градиенты `from-*`): Tailwind подставляет в `<alpha-value>` нужную прозрачность сам.
+ */
+import {
+  UI_SCALES,
+  colorCssVar,
+  uiCssDefaults,
+  uiScaleKey,
+} from './src/core/tuning/palette.defaults.js';
 
-// Primary accent. Dracula green softened towards Industry Idle's own #2ecc71 so
-// it holds up as a fill colour behind dark text.
-const mint = {
-  50: '#eafdf1',
-  100: '#c9fadd',
-  200: '#9bf4c0',
-  300: '#6aeda1',
-  400: '#3ee07f',
-  500: '#2ecc71',
-  600: '#22a75c',
-  700: '#1c8449',
-  800: '#19693c',
-  900: '#165633',
-  950: '#07301a',
-};
+/** `{ 50: 'rgb(var(--c-ink-50) / <alpha-value>)', … }` для каждой ступени шкалы. */
+const cssScale = (scale) =>
+  Object.fromEntries(
+    Object.keys(UI_SCALES[scale]).map((step) => [
+      step,
+      `rgb(var(${colorCssVar(uiScaleKey(scale, step))}) / <alpha-value>)`,
+    ]),
+  );
 
-// Informational cyan — Dracula #8be9fd, plus the #3dc5de the reference game uses
-// for its own loading bar.
-const azure = {
-  50: '#effcff',
-  100: '#d6f7ff',
-  200: '#b3f0ff',
-  300: '#8be9fd',
-  400: '#5ed8f2',
-  500: '#3dc5de',
-  600: '#249fb9',
-  700: '#1e7e93',
-  800: '#1d6678',
-  900: '#1c5563',
-  950: '#0b3341',
-};
+/**
+ * Ступень шкалы с фиксированной прозрачностью — для тонких границ, «мягких» подложек,
+ * колец и градиентов, которые раньше были литералами вида `rgb(62 224 127 / 0.35)`.
+ */
+const tint = (scale, step, alpha) => `rgb(var(${colorCssVar(uiScaleKey(scale, step))}) / ${alpha})`;
 
-// Danger — Dracula #ff5555 over Industry Idle's #e74c3c.
-const rose = {
-  50: '#fff1f0',
-  100: '#ffdedb',
-  200: '#ffc0bc',
-  300: '#ff918c',
-  400: '#ff5555',
-  500: '#e74c3c',
-  600: '#c93a2c',
-  700: '#a53025',
-  800: '#872a22',
-  900: '#702622',
-  950: '#3d100c',
-};
-
-// Warning — Dracula #ffb86c over Industry Idle's #f39c12.
-const amber = {
-  50: '#fff9ee',
-  100: '#ffefd2',
-  200: '#ffdda5',
-  300: '#ffb86c',
-  400: '#fca62f',
-  500: '#f39c12',
-  600: '#d17f0b',
-  700: '#a8610c',
-  800: '#894e11',
-  900: '#714111',
-  950: '#412106',
-};
-
-// Special / prestige — Dracula purple #bd93f9.
-const violet = {
-  50: '#f7f2ff',
-  100: '#efe5ff',
-  200: '#dfcdff',
-  300: '#cdaefb',
-  400: '#bd93f9',
-  500: '#a370ef',
-  600: '#8b4fe0',
-  700: '#743cc4',
-  800: '#6033a0',
-  900: '#4f2d81',
-  950: '#301656',
-};
+// Шкалы и их роли описаны в palette.defaults.js — там же, где значения.
+const ink = cssScale('ink');
+const mint = cssScale('mint');
+const azure = cssScale('azure');
+const rose = cssScale('rose');
+const amber = cssScale('amber');
+const violet = cssScale('violet');
 
 export default {
   content: ['./index.html', './src/**/*.{js,ts,jsx,tsx}'],
@@ -211,10 +157,10 @@ export default {
         // Industry Idle draws every divider as `rgba(foreground, 0.1)`; these are
         // the opaque equivalents over the panel surfaces plus the raw alpha form.
         edge: {
-          subtle: 'rgb(248 248 242 / 0.07)',
+          subtle: tint('ink', 50, 0.07),
           DEFAULT: ink[700],
           strong: ink[600],
-          accent: 'rgb(62 224 127 / 0.35)',
+          accent: tint('mint', 400, 0.35),
         },
         content: {
           primary: ink[50],
@@ -227,12 +173,22 @@ export default {
           DEFAULT: mint[400],
           hover: mint[300],
           press: mint[500],
-          soft: 'rgb(62 224 127 / 0.12)',
+          soft: tint('mint', 400, 0.12),
         },
-        info: { DEFAULT: azure[400], soft: 'rgb(94 216 242 / 0.12)' },
-        success: { DEFAULT: mint[400], soft: 'rgb(62 224 127 / 0.12)' },
-        warning: { DEFAULT: amber[300], soft: 'rgb(255 184 108 / 0.12)' },
-        danger: { DEFAULT: rose[400], soft: 'rgb(255 85 85 / 0.12)' },
+        info: { DEFAULT: azure[400], soft: tint('azure', 400, 0.12) },
+        success: { DEFAULT: mint[400], soft: tint('mint', 400, 0.12) },
+        warning: { DEFAULT: amber[300], soft: tint('amber', 300, 0.12) },
+        danger: { DEFAULT: rose[400], soft: tint('rose', 400, 0.12) },
+      },
+
+      /*
+       * Цвет кольца по умолчанию (`ring` без цвета). Tailwind берёт его из `colors.blue.500` и
+       * домножает на прозрачность 0.5 — но разобрать строку с `<alpha-value>` он там не умеет и
+       * молча подставлял свой голубой rgb(147 197 253). Задан явно той же ступенью, что и раньше
+       * (blue = azure, 500), уже с прозрачностью.
+       */
+      ringColor: {
+        DEFAULT: tint('azure', 500, 0.5),
       },
 
       fontFamily: {
@@ -303,16 +259,16 @@ export default {
         'elev-3': '0 0 10px rgb(0 0 0 / 0.5)',
         'elev-4': '0 0 24px rgb(0 0 0 / 0.6)',
         // Kept as names so old markup still compiles, but reduced to a flat ring.
-        'glow-accent': '0 0 0 1px rgb(62 224 127 / 0.45)',
-        'glow-info': '0 0 0 1px rgb(94 216 242 / 0.45)',
-        'glow-danger': '0 0 0 1px rgb(255 85 85 / 0.45)',
+        'glow-accent': `0 0 0 1px ${tint('mint', 400, 0.45)}`,
+        'glow-info': `0 0 0 1px ${tint('azure', 400, 0.45)}`,
+        'glow-danger': `0 0 0 1px ${tint('rose', 400, 0.45)}`,
         'inner-top': 'none',
       },
 
       backgroundImage: {
-        'grid-fade': 'linear-gradient(to bottom, rgb(248 248 242 / 0.03), transparent 60%)',
-        'accent-sheen': 'linear-gradient(180deg, rgb(62 224 127 / 0.14), rgb(62 224 127 / 0.06))',
-        'danger-sheen': 'linear-gradient(180deg, rgb(255 85 85 / 0.14), rgb(255 85 85 / 0.06))',
+        'grid-fade': `linear-gradient(to bottom, ${tint('ink', 50, 0.03)}, transparent 60%)`,
+        'accent-sheen': `linear-gradient(180deg, ${tint('mint', 400, 0.14)}, ${tint('mint', 400, 0.06)})`,
+        'danger-sheen': `linear-gradient(180deg, ${tint('rose', 400, 0.14)}, ${tint('rose', 400, 0.06)})`,
       },
 
       transitionTimingFunction: {
@@ -335,8 +291,8 @@ export default {
           to: { opacity: '1', transform: 'scale(1)' },
         },
         'pulse-glow': {
-          '0%, 100%': { boxShadow: '0 0 0 1px rgb(62 224 127 / 0.25)' },
-          '50%': { boxShadow: '0 0 0 1px rgb(62 224 127 / 0.7)' },
+          '0%, 100%': { boxShadow: `0 0 0 1px ${tint('mint', 400, 0.25)}` },
+          '50%': { boxShadow: `0 0 0 1px ${tint('mint', 400, 0.7)}` },
         },
         shimmer: { '100%': { transform: 'translateX(100%)' } },
         countdown: { from: { width: '100%' }, to: { width: '0%' } },
@@ -353,5 +309,13 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    /*
+     * Значения по умолчанию для `--c-*`. Выписываются из palette.defaults.js, а не руками в
+     * index.css: вторая рукописная копия шкал разъехалась бы с редактором молча.
+     */
+    function paletteVars({ addBase }) {
+      addBase({ ':root': uiCssDefaults() });
+    },
+  ],
 };

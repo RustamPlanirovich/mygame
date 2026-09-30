@@ -25,6 +25,7 @@ import { AddItemForm } from './AddItemForm';
 import { ChainSuggest } from './ChainSuggest';
 import { PlanItemRow } from './PlanItemRow';
 import type { SubplanState } from './PlanItemRequirements';
+import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 /** Сколько горит подсветка найденного/добавленного пункта. */
 const HIGHLIGHT_MS = 1600;
@@ -165,7 +166,7 @@ export function PlanCard({
     <div
       className="rounded-md border"
       style={{
-        borderColor: complete ? 'rgb(62 224 127 / 0.35)' : 'var(--edge)',
+        borderColor: complete ? cssColor(UI_COLOR.mint[400], 0.35) : 'var(--edge)',
         background: 'var(--surface-2)',
       }}
     >

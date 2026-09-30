@@ -45,6 +45,8 @@ export interface TileVisualsPayload {
   /** Какой сохранённый набор применён — по нему редактор помечает строку в истории. */
   appliedPresetId?: number | null;
   entries: Record<string, unknown>;
+  /** Параметры игры (числа, цвета, тексты). Сервер до их появления поле не присылал. */
+  tuning?: Record<string, unknown>;
 }
 
 export interface PendingGrantPayload {

@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   LIMITS,
   MAX_PRESET_NAME,
+  MAX_TUNING_TEXT,
   MAX_UPLOAD_BYTES,
   autoPresetName,
   normalizeEntriesPayload,
   normalizeEntry,
   normalizePresetName,
+  normalizeTuningPayload,
   normalizeUpload,
 } from './tile-visuals.js';
 
@@ -146,5 +148,50 @@ describe('иконки интерфейса', () => {
 
   it('пробел в ключе иконки не проходит', () => {
     expect(normalizeEntry('icon:два слова', {})).toBeNull();
+  });
+});
+
+describe('параметры игры', () => {
+  it('числа и строки проходят как есть', () => {
+    const result = normalizeTuningPayload({
+      tuning: {
+        'combat.wave_interval_seconds': 60,
+        'color.ui.ink.50': '#ffffff',
+        'building.miner_mk1.name': 'Шахта',
+      },
+    });
+    expect(result).toEqual({
+      tuning: {
+        'combat.wave_interval_seconds': 60,
+        'color.ui.ink.50': '#ffffff',
+        'building.miner_mk1.name': 'Шахта',
+      },
+    });
+  });
+
+  // Старый клиент параметров не присылает: его сохранение не должно стирать правки баланса.
+  it('нет поля tuning — «не трогать», а не «очистить»', () => {
+    expect(normalizeTuningPayload({ entries: {} })).toEqual({ tuning: null });
+    expect(normalizeTuningPayload({ entries: {}, tuning: null })).toEqual({ tuning: null });
+    expect(normalizeTuningPayload({ tuning: {} })).toEqual({ tuning: {} });
+  });
+
+  it('не число и не строка — отказ целиком', () => {
+    expect(normalizeTuningPayload({ tuning: { a: true } }).error).toBe('INVALID_TUNING_VALUE');
+    expect(normalizeTuningPayload({ tuning: { a: { x: 1 } } }).error).toBe('INVALID_TUNING_VALUE');
+    expect(normalizeTuningPayload({ tuning: { a: Number.NaN } }).error).toBe('INVALID_TUNING_VALUE');
+    expect(normalizeTuningPayload({ tuning: [1, 2] }).error).toBe('INVALID_TUNING');
+  });
+
+  it('ключ с пробелом или слэшем не проходит', () => {
+    expect(normalizeTuningPayload({ tuning: { 'два слова': 1 } }).error).toBe('INVALID_TUNING_KEY');
+    expect(normalizeTuningPayload({ tuning: { '../etc': 1 } }).error).toBe('INVALID_TUNING_KEY');
+  });
+
+  it('длинный текст отклоняется, управляющие символы вырезаются', () => {
+    expect(normalizeTuningPayload({ tuning: { t: 'x'.repeat(MAX_TUNING_TEXT + 1) } }).error).toBe(
+      'INVALID_TUNING_VALUE',
+    );
+    expect(normalizeTuningPayload({ tuning: { t: 'a\u0007b\nc' } }).tuning).toEqual({ t: 'ab\nc' });
   });
 });

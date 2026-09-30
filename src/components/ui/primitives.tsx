@@ -364,7 +364,9 @@ export function Sparkline({
   }
 
   const resolved = tone ?? (geometry.rising ? 'accent' : 'danger');
-  const stroke = { accent: '#3ee07f', danger: '#ff5555', info: '#5ed8f2' }[resolved];
+  // Токены интерфейса, а не hex: цвета правит администратор (core/tuning/colorParams.ts), и
+  // CSS-переменная в атрибутах stroke/stopColor перекрашивает линию без перерисовки.
+  const stroke = { accent: 'var(--accent)', danger: 'var(--danger)', info: 'var(--info)' }[resolved];
 
   return (
     <svg
