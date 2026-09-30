@@ -1,7 +1,8 @@
 import { D } from '../math/format';
-import type { CultureBuilding, CultureBuildingType } from '../gameTypes.culture';
+import type { CultureBuilding, CultureBuildingType, CultureEffects } from '../gameTypes.culture';
 import type { Building } from '../gameTypes';
 import type Decimal from 'break_eternity.js';
+import { balanceNumber } from '../tuning/balance';
 
 // ==========================================
 // КУЛЬТУРНЫЕ ЗДАНИЯ
@@ -53,7 +54,7 @@ export const CULTURE_BUILDINGS: Record<CultureBuildingType, CultureBuilding> = {
   library_mk1: {
     id: 'library_mk1',
     name: 'Библиотека',
-    description: 'Хранилище знаний. Производит науку и немного культуры.',
+    description: 'Хранилище знаний. Даёт очки исследований и немного культуры.',
     emoji: '📚',
     tier: 1,
     baseCost: { steel: D(80), plastic: D(40) },
@@ -86,7 +87,7 @@ export const CULTURE_BUILDINGS: Record<CultureBuildingType, CultureBuilding> = {
   university_mk1: {
     id: 'university_mk1',
     name: 'Университет',
-    description: 'Высшее учебное заведение. Производит много науки.',
+    description: 'Высшее учебное заведение. Даёт много очков исследований и ускоряет исследования.',
     emoji: '🎓',
     tier: 1,
     baseCost: { steel: D(200), glass: D(50), plastic: D(30) },
@@ -507,27 +508,77 @@ export function calculateScienceProduction(buildingCounts: Record<string, number
   return total;
 }
 
-/**
- * Get aggregated special effects from culture buildings
+/*
+ * НАУКА КУЛЬТУРНЫХ ЗДАНИЙ — ЭТО ОЧКИ ИССЛЕДОВАНИЙ (bigplan 52).
+ *
+ * Библиотеки, университеты и обсерватории копили отдельную валюту «наука», которую не тратило
+ * ничто: ни технологии, ни улучшения, ни рынок. Теперь их выпуск идёт в очки исследований —
+ * через коэффициент, потому что паспортные числа писались для другой валюты: библиотека за
+ * 8 000 кредитов давала 5 «науки»/с, а суперкомпьютер за 15 000 — 2 очка/с. Один к одному
+ * библиотека обогнала бы все лаборатории.
  */
-export function aggregateCultureEffects(buildingCounts: Record<string, number>): {
-  globalProductivity: number;
-  buildingDurability: number;
-  researchSpeed: number;
-  buildingCost: number;
-  tradePrices: number;
-  creditsPerSale: number;
-  pollutionReduction: number;
-} {
-  const effects = {
-    globalProductivity: 1.0,
-    buildingDurability: 1.0,
-    researchSpeed: 1.0,
-    buildingCost: 1.0,
-    tradePrices: 1.0,
-    creditsPerSale: 1.0,
-    pollutionReduction: 1.0,
-  };
+const SCIENCE_TO_RESEARCH = balanceNumber({
+  key: 'culture.science_to_research',
+  group: 'Культура',
+  section: 'Исследования',
+  label: 'Очков исследований за единицу науки культурных зданий',
+  hint: '0.1 — библиотека (5 науки/с) даёт 0,5 очка/с, как исследовательский центр',
+  default: 0.1,
+  min: 0,
+  max: 100,
+  step: 0.01,
+});
+
+/** Сколько очков исследований даёт единица «науки» из паспорта культурного здания. */
+export function scienceToResearchRate(): number {
+  return SCIENCE_TO_RESEARCH.get();
+}
+
+/** Сколько каких культурных зданий стоит — по счётчикам каталога, как считает фаза культуры. */
+export function countCultureBuildings(buildings: readonly Pick<Building, 'id' | 'count'>[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const b of buildings) {
+    if (b.count > 0 && isCultureBuilding(b.id)) counts[b.id] = (counts[b.id] ?? 0) + b.count;
+  }
+  return counts;
+}
+
+/**
+ * Очки исследований в секунду от культурных зданий — до общих множителей скорости
+ * исследований и энергосети (их накладывает generateCurrencies). Счастье ускоряет их так же,
+ * как культуру.
+ */
+export function cultureResearchPerSecond(
+  buildingCounts: Record<string, number>,
+  happinessMultiplier: number,
+): Decimal {
+  const science = calculateScienceProduction(buildingCounts);
+  if (science.lte(0)) return D(0);
+  const mult = Number.isFinite(happinessMultiplier) && happinessMultiplier > 0 ? happinessMultiplier : 1;
+  return science.mul(scienceToResearchRate()).mul(mult);
+}
+
+/** Эффекты, которых нет ни у одного здания: множители, не меняющие ничего. */
+export const NEUTRAL_CULTURE_EFFECTS: Readonly<CultureEffects> = Object.freeze({
+  globalProductivity: 1,
+  researchSpeed: 1,
+  pollutionReduction: 1,
+});
+
+/**
+ * Особые эффекты культурных зданий (bigplan 52).
+ *
+ * Раньше это число считалось, сохранялось в сейв и показывалось в панели культуры — и не
+ * применялось нигде: «+10 % производительности» от музея и «−5 % загрязнения» от парка были
+ * обещанием без эффекта. Теперь каждый множитель забирает своя подсистема тика:
+ *   • globalProductivity — выпуск зданий базы, кроме энергии (productionOutput.ts);
+ *   • researchSpeed — очки исследований (currencyGeneration.ts);
+ *   • pollutionReduction — обычные отходы (pollution.ts).
+ * Типы «прочность зданий», «стоимость», «цены торговли», «кредиты за продажу» вырезаны: ни у
+ * одного здания их не было, а панель рисовала под них строки.
+ */
+export function aggregateCultureEffects(buildingCounts: Record<string, number>): CultureEffects {
+  const effects = { ...NEUTRAL_CULTURE_EFFECTS };
   
   for (const [buildingId, count] of Object.entries(buildingCounts)) {
     const building = CULTURE_BUILDINGS[buildingId as CultureBuildingType];
@@ -538,20 +589,8 @@ export function aggregateCultureEffects(buildingCounts: Record<string, number>):
         case 'global_productivity':
           effects.globalProductivity += effect.value * count;
           break;
-        case 'building_durability':
-          effects.buildingDurability += effect.value * count;
-          break;
         case 'research_speed':
           effects.researchSpeed += effect.value * count;
-          break;
-        case 'building_cost':
-          effects.buildingCost -= effect.value * count; // Negative = cheaper
-          break;
-        case 'trade_prices':
-          effects.tradePrices += effect.value * count;
-          break;
-        case 'credits_per_sale':
-          effects.creditsPerSale += effect.value * count;
           break;
         case 'pollution_reduction':
           effects.pollutionReduction -= effect.value * count; // Negative = less pollution
@@ -560,11 +599,15 @@ export function aggregateCultureEffects(buildingCounts: Record<string, number>):
     }
   }
   
-  // Ensure minimums
-  effects.buildingCost = Math.max(0.5, effects.buildingCost);
+  // Парки не делают отходы отрицательными: меньше десятой доли не бывает.
   effects.pollutionReduction = Math.max(0.1, effects.pollutionReduction);
   
   return effects;
+}
+
+/** Эффекты культуры прямо по каталогу зданий — один вход для тика, панели и инспектора. */
+export function cultureEffectsOf(buildings: readonly Pick<Building, 'id' | 'count'>[]): CultureEffects {
+  return aggregateCultureEffects(countCultureBuildings(buildings));
 }
 
 /**
@@ -590,9 +633,9 @@ export function isCultureBuilding(buildingId: string): boolean {
  * (он считает культурные здания по счётчикам каталога) всегда давал ноль, уровень культуры
  * навсегда оставался первым, и третья глава («Не только завод») не проходилась.
  *
- * Производства ресурсов у них нет — культура, наука и счастье считаются в фазе культуры тика по
- * этим же определениям; здесь только то, что нужно сетке: цена, рост цены, пассивная энергия и
- * входы, если они есть.
+ * Производства ресурсов у них нет — культура и счастье считаются в фазе культуры тика, их очки
+ * исследований — в generateCurrencies (bigplan 52), всё по этим же определениям; здесь только то,
+ * что нужно сетке: цена, рост цены, пассивная энергия и входы, если они есть.
  */
 export function cultureGridBuildings(): Building[] {
   return Object.values(CULTURE_BUILDINGS).map((c) => ({

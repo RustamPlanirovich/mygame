@@ -692,7 +692,8 @@ export interface PlatformCombatState {
   // Defense systems
   turretCount: number;
   radarCount: number;
-  radarRange: number; // Multiplier for turret range
+  // radarRange («множитель дальности турелей») убран в bigplan 52: у боя платформы нет
+  // дальности, число не читалось. Радар теперь прибавляет урон — см. platformDefense.ts.
 }
 
 export interface PlatformEnemy {

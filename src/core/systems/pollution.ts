@@ -32,6 +32,11 @@ export interface PollutionInput {
   dt: number;
   /** Политика «автопереработка»: вдвое меньше отходов. */
   autoRecycleWaste: boolean;
+  /**
+   * Парки и ботанические сады (bigplan 52): множитель ОБЫЧНЫХ отходов, меньше единицы — меньше
+   * мусора. Радиоактивные не трогает: зелёная зона не дезактивирует уран. Не задан — 1.
+   */
+  cultureWasteMultiplier?: number;
 }
 
 /** Разбор ключа клетки. Локальный, чтобы модуль не зависел от стора. */
@@ -189,6 +194,7 @@ export function pollutionEfficiencyMultiplier(waste: Decimal, radioactive: Decim
  */
 export function stepPollution(state: PollutionState, input: PollutionInput): PollutionState {
   const { buildings, tiles, tileEvolutionLevels, dt, autoRecycleWaste } = input;
+  const cultureWaste = input.cultureWasteMultiplier ?? 1;
 
   // Сколько каких зданий стоит. Один проход по сетке вместо прохода на КАЖДОЕ здание
   // каталога: раньше здесь был `Object.values(tiles).filter(...)` внутри цикла по зданиям,
@@ -229,6 +235,10 @@ export function stepPollution(state: PollutionState, input: PollutionInput): Pol
 
     wasteGenerated = wasteGenerated.add(wastePerBuilding.mul(placedCount));
     radioactiveGenerated = radioactiveGenerated.add(radioactivePerBuilding);
+  }
+
+  if (cultureWaste !== 1 && Number.isFinite(cultureWaste) && cultureWaste >= 0) {
+    wasteGenerated = wasteGenerated.mul(cultureWaste);
   }
 
   let waste = D(state.wasteAmount).add(wasteGenerated);

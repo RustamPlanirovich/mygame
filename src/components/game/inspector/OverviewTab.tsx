@@ -23,6 +23,8 @@ import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/b
 // Рост цены — параметр редактора игры: панель обязана показать ту же цену, что спишет стор.
 import { UPGRADE_COST_GROWTH, jobProgress } from '../../../core/systems/construction';
 import { outputMultiplier } from '../../../core/systems/productionOutput';
+import { defenseGridOf } from '../../../core/systems/defensePlacement';
+import { cultureEffectsOf } from '../../../core/constants/cultureBuildings';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
 import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
@@ -74,6 +76,9 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const quantumPoints = useGameStore((s) => s.prestige.availableQuantumPoints);
   const energyEfficiency = useGameStore((s) => s.energyEfficiency);
   const pollutionEfficiency = useGameStore((s) => s.pollution.efficiencyMultiplier);
+  // Бонус музеев и Вечного маяка к выпуску базы — тот же множитель, что берёт тик (bigplan 52).
+  const allBuildings = useGameStore((s) => s.buildings);
+  const cultureProductivity = useMemo(() => cultureEffectsOf(allBuildings).globalProductivity, [allBuildings]);
 
   const removeBuildingAt = useGameStore((s) => s.removeBuildingAt);
   const upgradeBuildingAt = useGameStore((s) => s.upgradeBuildingAt);
@@ -171,6 +176,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
       exoticMultiplier: 1,
       galaxyBonus: 1,
       logisticsEfficiency: logistics,
+      cultureMultiplier: cultureProductivity,
     }).toNumber();
 
     /*
@@ -184,9 +190,10 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     if (!isEnergy && matters(pollutionEfficiency)) factors.push({ label: 'загрязнение', value: pollutionEfficiency });
     if (matters(proximity)) factors.push({ label: 'соседство', value: proximity });
     if (!isEnergy && matters(logistics)) factors.push({ label: 'логистика', value: logistics });
+    if (!isEnergy && matters(cultureProductivity)) factors.push({ label: 'культура', value: cultureProductivity });
 
     return { total, factors };
-  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency]);
+  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity]);
 
   /*
    * Одно состояние вместо трёх плашек. Раньше «здание работает» (кнопка отключения),
@@ -250,6 +257,10 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           : 'Производство идёт автоматически, если хватает входных ресурсов.',
       };
 
+  // На какой сетке работает эта оборона, если стоит не на ней; null — всё на месте.
+  const onlyGrid = defenseGridOf(buildingId);
+  const wrongGrid = onlyGrid && onlyGrid !== (platformId ? 'platform' : 'base') ? onlyGrid : null;
+
   return (
     <div className="space-y-2">
       {/* Что делает здание — и главное разрушительное действие рядом, как было в шапке. */}
@@ -283,6 +294,22 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           </div>
         </div>
       ) : null}
+
+      {/*
+        Оборона не на своей сетке (bigplan 52). Поставить её так больше нельзя, но в старых
+        сейвах она осталась: без плашки такое здание выглядело бы исправным — и бесполезно
+        тянуло энергию.
+      */}
+      {wrongGrid && (
+        <div className="p-2 rounded border bg-red-900/20 border-red-500/40">
+          <div className="text-xs font-bold text-red-300">Здесь не действует</div>
+          <div className="text-[10px] text-cyber-gray-light mt-0.5">
+            {wrongGrid === 'platform'
+              ? 'Это оборона орбитальной платформы: бой базы её не учитывает. Снесите и поставьте на платформе.'
+              : 'Это оборона главной базы: бой платформы её не учитывает. Снесите и поставьте на базе.'}
+          </div>
+        </div>
+      )}
 
       {/* Почему здание на платформе стоит (bigplan.md, пункт 45) */}
       {platformTileState && <PlatformTileNotice state={platformTileState} />}

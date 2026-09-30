@@ -11,7 +11,11 @@
 import { beforeEach, describe, expect, it, vi, afterEach } from 'vitest';
 import { useGameStore } from './gameStore';
 import { D } from '../core/math/format';
-import { CULTURE_BUILDINGS } from '../core/constants/cultureBuildings';
+import {
+  CULTURE_BUILDINGS,
+  countCultureBuildings,
+  cultureResearchPerSecond,
+} from '../core/constants/cultureBuildings';
 import type { ResourceType } from '../core/gameTypes';
 
 const S = () => useGameStore.getState();
@@ -89,4 +93,47 @@ describe('культурные здания в каталоге сетки', () 
     expect(S().grid.tileJobs?.[key]).toBeUndefined();
     expect(S().culture.culture.toNumber()).toBeGreaterThan(0);
   });
+
+  it('библиотека даёт очки исследований — её «наука» больше не копится отдельно (bigplan 52)', () => {
+    const ticks = (n: number) => {
+      for (let i = 0; i < n; i++) {
+        vi.advanceTimersByTime(100);
+        S().tick(0.1);
+      }
+    };
+    /*
+     * Медиана прироста очков за тик ПОСЛЕ постройки, с библиотекой и без. Итог «с нуля»
+     * сравнивать нельзя: сценарий выдаёт за цели разовые награды очками, и в разных прогонах
+     * они приходят в разное время — тест зеленел на сломанном переводе науки. Медиана видит
+     * постоянную ставку и не видит разовых выплат.
+     */
+    const steadyGainPerTick = (withLibrary: boolean) => {
+      S().resetGame();
+      fundBase();
+      atChapter(2);
+      if (withLibrary) expect(place('library_mk1')).toBe(true);
+      ticks(600);
+      expect(S().grid.tileJobs?.[key]).toBeUndefined();
+      const deltas: number[] = [];
+      for (let i = 0; i < 200; i++) {
+        const before = S().currency.researchPoints.toNumber();
+        ticks(1);
+        deltas.push(S().currency.researchPoints.toNumber() - before);
+      }
+      deltas.sort((a, b) => a - b);
+      return deltas[deltas.length >> 1];
+    };
+
+    const control = steadyGainPerTick(false);
+    const gained = steadyGainPerTick(true);
+    const rate = cultureResearchPerSecond(
+      countCultureBuildings(S().buildings),
+      S().culture.happiness.productivityMultiplier,
+    ).toNumber();
+
+    expect(rate).toBeGreaterThan(0);
+    expect(gained - control).toBeCloseTo(rate * 0.1 * S().energyEfficiency, 4);
+    expect('science' in S().culture).toBe(false);
+  });
 });
+

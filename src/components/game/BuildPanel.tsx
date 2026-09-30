@@ -12,7 +12,7 @@ import type {
   ResourceType,
   UiPrefsState,
 } from '../../core/gameTypes';
-import type { CultureBuilding, CultureBuildingType } from '../../core/gameTypes.culture';
+import type { CultureBuilding, CultureBuildingEffect, CultureBuildingType } from '../../core/gameTypes.culture';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isBuildingUnlocked, getTechnologyForBuilding } from '../../core/constants/technologies';
 import { isBuildCategoryOpen, selectChapterPrestige } from '../../core/constants/chapters';
@@ -31,6 +31,7 @@ import {
   getCultureBuilding,
   isCultureBuilding,
   isCultureBuildingAvailable,
+  scienceToResearchRate,
 } from '../../core/constants/cultureBuildings';
 import { getBuildingEmoji, getDepositEmoji } from '../../core/constants/buildingEmoji';
 import { getBuildingsWithCoordinates } from '../../utils/proximityHelpers';
@@ -44,6 +45,7 @@ import { Tabs } from '../ui';
 import { ChevronDown, ChevronRight, Lock, MoreHorizontal, Search } from 'lucide-react';
 import { buildDurationSeconds } from '../../core/systems/construction';
 import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted } from '../../core/systems/deposits';
+import { canPlaceOnGrid } from '../../core/systems/defensePlacement';
 import { BuildOptions } from './build/BuildOptions';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
@@ -105,12 +107,30 @@ const cultureDefOf = (id: string): CultureBuilding | undefined =>
 /** Здания за квантовыми чертежами — их единицы, проверять весь каталог незачем. */
 const BLUEPRINT_BUILDING_IDS = Object.keys(BLUEPRINT_BY_BUILDING);
 
-/** Что культурное здание даёт базе — одной строкой, как вход/выход у завода. */
+/** Подпись особого эффекта культурного здания — ровно того, что применяет тик (bigplan 52). */
+function cultureEffectLabel(effect: CultureBuildingEffect): string {
+  const pct = `${Math.round(effect.value * 100)} %`;
+  switch (effect.type) {
+    case 'global_productivity':
+      return `+${pct} выпуска базы`;
+    case 'research_speed':
+      return `+${pct} к исследованиям`;
+    case 'pollution_reduction':
+      return `−${pct} отходов`;
+  }
+}
+
+/**
+ * Что культурное здание даёт базе — одной строкой, как вход/выход у завода. «Наука» теперь
+ * очки исследований, поэтому и показывается уже переведённой.
+ */
 function cultureYield(def: CultureBuilding): string {
+  const research = def.sciencePerSecond.mul(scienceToResearchRate());
   return [
     def.culturePerSecond.gt(0) ? `+${formatNumber(def.culturePerSecond)} культуры/с` : null,
-    def.sciencePerSecond.gt(0) ? `+${formatNumber(def.sciencePerSecond)} науки/с` : null,
+    research.gt(0) ? `+${formatNumber(research)} очков исследований/с` : null,
     def.happinessBonus > 0 ? `+${def.happinessBonus} счастья` : null,
+    ...(def.specialEffects ?? []).map(cultureEffectLabel),
   ]
     .filter(Boolean)
     .join(' · ');
@@ -287,9 +307,11 @@ export function BuildPanel() {
       buildings.filter(
         (b) =>
           isBuildingPanelVisible(b, prestigeCount) &&
-          isBuildCategoryOpen(buildingCategory(b), prestigeCount, scenario),
+          isBuildCategoryOpen(buildingCategory(b), prestigeCount, scenario) &&
+          // Оборона чужой сетки здесь не работает — и в списке её нет (bigplan 52).
+          canPlaceOnGrid(b.id, onPlatform ? 'platform' : 'base'),
       ),
-    [buildings, prestigeCount, scenario],
+    [buildings, prestigeCount, scenario, onPlatform],
   );
 
   const categoryOf = useMemo(() => {

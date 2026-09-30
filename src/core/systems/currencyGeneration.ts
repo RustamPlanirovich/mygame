@@ -39,13 +39,20 @@ export interface CurrencyGenerationInput {
   energyEfficiency: number;
   /** Кредиты, вырученные Smart-Broker'ом в этом тике. Уже посчитаны, множители не нужны. */
   autoSellCredits: Decimal;
-  /** Множители скорости исследований: артефакты, вознесение, повторяемые, политики. */
+  /** Множители скорости исследований: артефакты, вознесение, повторяемые, политики, культура. */
   researchMultipliers: {
     artifacts: number | Decimal;
     ascension: number | Decimal;
     repeatable: number | Decimal;
     policies: number | Decimal;
+    /** Университеты и Вечный маяк (bigplan 52). Не задан — эффекта нет. */
+    culture?: number;
   };
+  /**
+   * Очки исследований от культурных зданий в секунду — их бывшая «наука» (bigplan 52,
+   * cultureResearchPerSecond). Идут через те же множители, что и выпуск лабораторий.
+   */
+  cultureResearchPerSecond?: Decimal;
   /** Фиксированная выплата кредитов от политик, в секунду. */
   policyCreditsPerSecond: Decimal;
   /** Прибавка «идеологических» политик к притоку влияния. */
@@ -80,6 +87,7 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
     influenceMultiplier,
     activePolicies,
     proximityMultipliers,
+    cultureResearchPerSecond,
   } = input;
 
   let credits = currency.credits;
@@ -94,17 +102,21 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
    * показывала ровно то число, которое тик и производит: раньше она читала
    * несуществующее поле Building.production.researchPoints и всегда рисовала +0/с.
    */
-  const rpPerSec = baseResearchPointsPerSecond(tiles, proximityMultipliers);
+  let rpPerSec = baseResearchPointsPerSecond(tiles, proximityMultipliers);
+  if (cultureResearchPerSecond && cultureResearchPerSecond.gt(0)) {
+    rpPerSec = rpPerSec.add(cultureResearchPerSecond);
+  }
   if (rpPerSec.gt(0)) {
-    researchPoints = researchPoints.add(
-      rpPerSec
-        .mul(dt)
-        .mul(energyEfficiency)
-        .mul(D(researchMultipliers.artifacts))
-        .mul(D(researchMultipliers.ascension))
-        .mul(D(researchMultipliers.repeatable))
-        .mul(D(researchMultipliers.policies)),
-    );
+    let gained = rpPerSec
+      .mul(dt)
+      .mul(energyEfficiency)
+      .mul(D(researchMultipliers.artifacts))
+      .mul(D(researchMultipliers.ascension))
+      .mul(D(researchMultipliers.repeatable))
+      .mul(D(researchMultipliers.policies));
+    const culture = researchMultipliers.culture ?? 1;
+    if (culture !== 1 && Number.isFinite(culture) && culture > 0) gained = gained.mul(culture);
+    researchPoints = researchPoints.add(gained);
   }
 
   // Биткоин-фермы печатают кредиты (ставка — в currencyRates, там же, где у очков и влияния).

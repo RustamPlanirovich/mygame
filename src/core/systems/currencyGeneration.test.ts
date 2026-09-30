@@ -84,6 +84,32 @@ describe('очки исследований', () => {
     const r = generateCurrencies(input({ tiles: labs, energyEfficiency: 0 }));
     expect(r.currency.researchPoints.toString()).toBe('0');
   });
+
+  it('очки культурных зданий прибавляются и идут через те же множители (bigplan 52)', () => {
+    const plain = generateCurrencies(input({ cultureResearchPerSecond: D(2) })).currency.researchPoints;
+    expect(plain.toNumber()).toBeCloseTo(2);
+
+    const boosted = generateCurrencies(
+      input({
+        cultureResearchPerSecond: D(2),
+        energyEfficiency: 0.5,
+        researchMultipliers: { artifacts: 1, ascension: 1, repeatable: 1, policies: 1, culture: 1.5 },
+      }),
+    ).currency.researchPoints;
+    expect(boosted.toNumber()).toBeCloseTo(1.5);
+  });
+
+  it('бонус культуры к исследованиям умножает и выпуск лабораторий', () => {
+    const base = generateCurrencies(input({ tiles: labs })).currency.researchPoints;
+    const boosted = generateCurrencies(
+      input({
+        tiles: labs,
+        researchMultipliers: { artifacts: 1, ascension: 1, repeatable: 1, policies: 1, culture: 1.2 },
+      }),
+    ).currency.researchPoints;
+    expect(base.gt(0)).toBe(true);
+    expect(boosted.toNumber()).toBeCloseTo(base.toNumber() * 1.2);
+  });
 });
 
 describe('влияние и содержание политик', () => {

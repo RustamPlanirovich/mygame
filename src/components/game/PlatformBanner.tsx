@@ -16,7 +16,7 @@
 
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { D, formatNumber, formatTime } from '../../core/math/format';
+import { D, formatMultiplier, formatNumber, formatPercent, formatTime } from '../../core/math/format';
 import {
   computePlatformDefense,
   computePlatformThreat,
@@ -145,6 +145,7 @@ export function PlatformBanner() {
       shieldHp: platform.shieldHp,
       enemies: platform.combat.enemies,
       defenseDps: platformDefenseDps(defense, platform.status?.energyEfficiency ?? 1, shipDps),
+      damageTakenMultiplier: defense.damageTakenMultiplier,
       nextWaveAt: platform.combat.nextWaveAt,
       now: Date.now(),
     });
@@ -212,6 +213,19 @@ export function PlatformBanner() {
             Урон обороны:{' '}
             <span className="font-mono tabular-nums text-cyber-text">{formatNumber(threat.defenseDps)}</span>/с
           </span>
+          {/* Радары и пластины раньше не делали ничего; теперь видно, сколько они дают. */}
+          {defense.radarCount > 0 && (
+            <span>
+              Радары: <span className="font-mono tabular-nums text-cyber-text">{defense.radarCount}</span>{' '}
+              (урон турелей {formatMultiplier(defense.radarDpsMultiplier)})
+            </span>
+          )}
+          {defense.armorCount > 0 && (
+            <span>
+              Пластины: <span className="font-mono tabular-nums text-cyber-text">{defense.armorCount}</span>{' '}
+              (урон по платформе {formatPercent(defense.damageTakenMultiplier, 0)})
+            </span>
+          )}
           {threat.enemies > 0 && (
             <span>
               Врагов: <span className="font-mono tabular-nums text-danger">{threat.enemies}</span> ·{' '}

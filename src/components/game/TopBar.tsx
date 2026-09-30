@@ -12,6 +12,7 @@ import {
   baseResearchPointsPerSecond,
   currencyProximityMultipliers,
 } from '../../core/production/currencyRates';
+import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
 import { usePinnedResources } from '../../hooks/usePinnedResources';
 import { WarehousePopover } from './WarehousePopover';
 import { GameIcon, hasGlyph } from '../ui/icons';
@@ -133,9 +134,15 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const buildings = useGameStore((s) => s.buildings);
   // Тот же множитель соседства, что применяет тик: каталог после тика несёт proximityMultiplier.
   const proximity = useMemo(() => currencyProximityMultipliers(buildings), [buildings]);
+  // Культурные здания тоже дают очки — их бывшая «наука» (bigplan 52); без неё шапка
+  // показывала бы «+0» при целом квартале библиотек.
+  const happinessMult = useGameStore((s) => s.culture.happiness.productivityMultiplier);
   const rpRate = useMemo(
-    () => baseResearchPointsPerSecond(tiles, proximity).mul(energyEfficiency),
-    [tiles, proximity, energyEfficiency],
+    () =>
+      baseResearchPointsPerSecond(tiles, proximity)
+        .add(cultureResearchPerSecond(countCultureBuildings(buildings), happinessMult))
+        .mul(energyEfficiency),
+    [tiles, proximity, buildings, happinessMult, energyEfficiency],
   );
   const influenceRate = useMemo(
     () => baseInfluencePerSecond(tiles, proximity).mul(energyEfficiency),

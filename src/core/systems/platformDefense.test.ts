@@ -3,6 +3,7 @@ import { D } from '../math/format';
 import type { Building } from '../gameTypes';
 import {
   PLATFORM_BASE_SHIELD_REGEN,
+  applyPlatformDamage,
   computePlatformDefense,
   computePlatformThreat,
   platformDefenseDps,
@@ -22,6 +23,7 @@ const catalog = (): Map<string, Building> =>
         defense: { shieldMaxHp: D(500), shieldRegenPerSecond: D(10), energyPerSecond: D(20) },
       },
       { id: 'radar_station_mk1' },
+      { id: 'armor_plating_mk1' },
       { id: 'turret_mk1', combat: { dps: D(12), energyPerSecond: D(4) } },
       { id: 'iron_mine' },
     ].map((b) => [b.id, b as unknown as Building]),
@@ -60,12 +62,73 @@ describe('computePlatformDefense', () => {
     expect(d.turretDps.toNumber()).toBe(25);
   });
 
-  it('генератор щита прибавляет реген к базовому, радар расширяет зону', () => {
-    const d = defense({ '0,0': 'shield_generator_mk1', '1,0': 'radar_station_mk1' });
+  it('генератор щита прибавляет реген к базовому', () => {
+    const d = defense({ '0,0': 'shield_generator_mk1' });
     expect(d.shieldCount).toBe(1);
     expect(d.shieldRegenPerSecond.toNumber()).toBe(PLATFORM_BASE_SHIELD_REGEN + 10);
-    expect(d.radarCount).toBe(1);
-    expect(d.radarRange).toBe(2);
+  });
+
+  it('радар наводит турели: +25 % урона за радар, складываются только два', () => {
+    const one = defense({ '0,0': 'defense_turret_mk1', '1,0': 'radar_station_mk1' });
+    expect(one.radarCount).toBe(1);
+    expect(one.radarDpsMultiplier).toBeCloseTo(1.25);
+    expect(one.turretDps.toNumber()).toBeCloseTo(31.25);
+
+    const three = defense({
+      '0,0': 'defense_turret_mk1',
+      '1,0': 'radar_station_mk1',
+      '2,0': 'radar_station_mk1',
+      '3,0': 'radar_station_mk1',
+    });
+    expect(three.radarCount).toBe(3);
+    expect(three.turretDps.toNumber()).toBeCloseTo(37.5);
+  });
+
+  it('радар без турелей урона не создаёт', () => {
+    const d = defense({ '0,0': 'radar_station_mk1' });
+    expect(d.turretDps.toNumber()).toBe(0);
+  });
+
+  it('бронепластины складываются умножением: одна — 70 % урона, две — 49 %', () => {
+    expect(defense({}).damageTakenMultiplier).toBe(1);
+    expect(defense({ '0,0': 'armor_plating_mk1' }).damageTakenMultiplier).toBeCloseTo(0.7);
+    const two = defense({ '0,0': 'armor_plating_mk1', '1,0': 'armor_plating_mk1' });
+    expect(two.armorCount).toBe(2);
+    expect(two.damageTakenMultiplier).toBeCloseTo(0.49);
+  });
+
+  it('строящаяся бронепластина урон не режет', () => {
+    const d = defense({ '0,0': 'armor_plating_mk1' }, { tileJobs: { '0,0': { kind: 'build' } } });
+    expect(d.armorCount).toBe(0);
+    expect(d.damageTakenMultiplier).toBe(1);
+  });
+});
+
+describe('applyPlatformDamage', () => {
+  const hull = (shieldHp: number, armor: number, hp: number) => ({
+    shieldHp: D(shieldHp),
+    armor: D(armor),
+    hp: D(hp),
+  });
+  const nums = (h: ReturnType<typeof applyPlatformDamage>) => [
+    h.shieldHp.toNumber(),
+    h.armor.toNumber(),
+    h.hp.toNumber(),
+  ];
+
+  it('урон идёт щит → броня → корпус; броня списывает половину удара', () => {
+    // 100 в щит, остаток 200 в броню: списано 100 брони, до корпуса не дошло.
+    expect(nums(applyPlatformDamage(hull(100, 500, 1000), D(300)))).toEqual([0, 400, 1000]);
+    // Броня 50 гасит 100 урона, остальные 50 — корпусу.
+    expect(nums(applyPlatformDamage(hull(0, 50, 1000), D(150)))).toEqual([0, 0, 950]);
+  });
+
+  it('бронепластины режут урон до щита', () => {
+    expect(nums(applyPlatformDamage(hull(100, 0, 1000), D(100), 0.5))).toEqual([50, 0, 1000]);
+  });
+
+  it('корпус не уходит в минус', () => {
+    expect(nums(applyPlatformDamage(hull(0, 0, 10), D(1000)))).toEqual([0, 0, 0]);
   });
 });
 
@@ -155,6 +218,20 @@ describe('computePlatformThreat', () => {
     expect(t.enemies).toBe(0);
     expect(t.incomingDps.toNumber()).toBe(0);
     expect(t.level).toBe('calm');
+  });
+
+  it('бронепластины уменьшают урон по платформе и продлевают срок', () => {
+    const t = computePlatformThreat(
+      threat({
+        hp: D(100),
+        armor: D(0),
+        shieldHp: D(0),
+        enemies: [{ hp: D(50), dps: D(10) }],
+        damageTakenMultiplier: 0.5,
+      }),
+    );
+    expect(t.incomingDps.toNumber()).toBe(5);
+    expect(t.secondsToDestruction).toBeCloseTo(20);
   });
 
   it('у врага без dps в сейве урон считается дефолтным', () => {

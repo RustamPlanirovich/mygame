@@ -1,39 +1,52 @@
-import React from 'react';
-import { useCultureStore, useCultureLevelInfo, useHappinessTier, useCultureProduction } from '../../../features/cultureStore';
+import React, { useMemo } from 'react';
+import { useGameStore } from '../../../features/gameStore';
 import { formatNumber } from '../../../core/math/format';
-import type { HappinessState, HappinessFactor } from '../../../core/gameTypes.culture';
+import type { CultureEffects, HappinessState, HappinessFactor } from '../../../core/gameTypes.culture';
+import {
+  getCultureLevelByNumber,
+  getCultureProgress,
+  getHappinessTier,
+  getNextCultureLevel,
+} from '../../../core/constants/cultureLevels';
+import {
+  aggregateCultureEffects,
+  countCultureBuildings,
+  cultureResearchPerSecond,
+} from '../../../core/constants/cultureBuildings';
 import { GameIcon, IconText } from '../../ui/icons';
 
-// Aggregated effects type (inline since not exported from gameTypes.culture)
-interface AggregatedCultureEffects {
-  globalProductivity: number;
-  buildingDurability: number;
-  researchSpeed: number;
-  buildingCost: number;
-  tradePrices: number;
-  creditsPerSale: number;
-  pollutionReduction: number;
-}
-
 // ==========================================
-// CULTURE PANEL - Главная панель культуры и науки
+// CULTURE PANEL - Главная панель культуры
 // ==========================================
 
+/*
+ * Панель читает ИГРОВОЙ стор (bigplan 52). Раньше она смотрела в отдельный cultureStore,
+ * который не обновлял никто: его `tick` не вызывался ни разу, и игрок видел вечные «0
+ * культуры, уровень 1, счастье 50 %», какой бы ни была база. Культуру считает фаза тика
+ * «КУЛЬТУРА И СЧАСТЬЕ» в gameStore — значит, и показывать надо её.
+ */
 export const CulturePanel: React.FC = () => {
-  const culture = useCultureStore((state) => state.culture);
-  const science = useCultureStore((state) => state.science);
-  const happiness = useCultureStore((state) => state.happiness);
-  const aggregatedEffects = useCultureStore((state) => state.aggregatedEffects);
-  
-  const levelInfo = useCultureLevelInfo();
-  const tierInfo = useHappinessTier();
-  const production = useCultureProduction();
+  const culture = useGameStore((s) => s.culture.culture);
+  const culturePerSecond = useGameStore((s) => s.culture.culturePerSecond);
+  const currentLevel = useGameStore((s) => s.culture.currentLevel);
+  const happiness = useGameStore((s) => s.culture.happiness);
+  const buildings = useGameStore((s) => s.buildings);
+
+  const counts = useMemo(() => countCultureBuildings(buildings), [buildings]);
+  const effects = useMemo(() => aggregateCultureEffects(counts), [counts]);
+  const researchPerSecond = useMemo(
+    () => cultureResearchPerSecond(counts, happiness.productivityMultiplier),
+    [counts, happiness.productivityMultiplier],
+  );
+
+  const levelInfo = useMemo(() => cultureLevelInfo(currentLevel, culture), [currentLevel, culture]);
+  const tierInfo = getHappinessTier(happiness.current);
 
   return (
     <div className="flex flex-col gap-4 p-4 bg-gray-800/50 rounded-lg">
       {/* Header */}
       <div className="flex items-center justify-between">
-        <h2 className="text-xl font-bold text-purple-400"><GameIcon icon="🎭" /> Культура и Наука</h2>
+        <h2 className="text-xl font-bold text-purple-400"><GameIcon icon="🎭" /> Культура</h2>
         <div className="flex items-center gap-2">
           <span className="text-2xl"><GameIcon icon={tierInfo.icon} /></span>
           <span style={{ color: tierInfo.color }}>{tierInfo.name}</span>
@@ -52,21 +65,21 @@ export const CulturePanel: React.FC = () => {
             {formatNumber(culture)}
           </div>
           <div className="text-sm text-purple-400">
-            +{formatNumber(production.culturePerSecond)}/с
+            +{formatNumber(culturePerSecond)}/с
           </div>
         </div>
 
-        {/* Science */}
+        {/* Research: бывшая «наука» культурных зданий — теперь очки исследований */}
         <div className="bg-blue-900/30 rounded-lg p-3">
           <div className="flex items-center gap-2 mb-2">
             <span className="text-2xl"><GameIcon icon="🔬" /></span>
-            <span className="text-blue-300 font-semibold">Наука</span>
+            <span className="text-blue-300 font-semibold">Исследования</span>
           </div>
           <div className="text-2xl font-bold text-white">
-            {formatNumber(science)}
+            +{formatNumber(researchPerSecond)}/с
           </div>
           <div className="text-sm text-blue-400">
-            +{formatNumber(production.sciencePerSecond)}/с
+            очков от культурных зданий
           </div>
         </div>
       </div>
@@ -78,17 +91,33 @@ export const CulturePanel: React.FC = () => {
       <HappinessSection happiness={happiness} tierInfo={tierInfo} />
 
       {/* Effects Section */}
-      <EffectsSection effects={aggregatedEffects} />
+      <EffectsSection effects={effects} />
     </div>
   );
 };
+
+type CultureLevelInfo = ReturnType<typeof cultureLevelInfo>;
+
+function cultureLevelInfo(currentLevel: number, culture: Parameters<typeof getCultureProgress>[0]) {
+  const levelData = getCultureLevelByNumber(currentLevel);
+  const nextLevel = getNextCultureLevel(currentLevel);
+  return {
+    level: currentLevel,
+    name: levelData.name,
+    description: levelData.description,
+    happinessBonus: levelData.happinessBonus,
+    progress: getCultureProgress(culture, currentLevel),
+    nextLevelRequirement: nextLevel?.requiredCulture || null,
+    isMaxLevel: !nextLevel,
+  };
+}
 
 // ==========================================
 // CULTURE LEVEL SECTION
 // ==========================================
 
 interface CultureLevelSectionProps {
-  levelInfo: ReturnType<typeof useCultureLevelInfo>;
+  levelInfo: CultureLevelInfo;
 }
 
 const CultureLevelSection: React.FC<CultureLevelSectionProps> = ({ levelInfo }) => {
@@ -149,7 +178,7 @@ const CultureLevelSection: React.FC<CultureLevelSectionProps> = ({ levelInfo }) 
 
 interface HappinessSectionProps {
   happiness: HappinessState;
-  tierInfo: ReturnType<typeof useHappinessTier>;
+  tierInfo: ReturnType<typeof getHappinessTier>;
 }
 
 const HappinessSection: React.FC<HappinessSectionProps> = ({ happiness, tierInfo }) => {
@@ -187,9 +216,12 @@ const HappinessSection: React.FC<HappinessSectionProps> = ({ happiness, tierInfo
         />
       </div>
 
-      {/* Productivity effect */}
+      {/*
+        Счастье ускоряет только культурные здания — их культуру и очки исследований. Подпись
+        «Производительность» обещала бонус всей базе, которого нет.
+      */}
       <div className="flex items-center justify-center gap-2 text-sm">
-        <span className="text-gray-400">Производительность:</span>
+        <span className="text-gray-400">Выпуск культурных зданий:</span>
         <span className={happiness.productivityMultiplier >= 1 ? 'text-green-400' : 'text-red-400'}>
           {productivityBonus}
         </span>
@@ -229,7 +261,7 @@ const HappinessSection: React.FC<HappinessSectionProps> = ({ happiness, tierInfo
 // ==========================================
 
 interface EffectsSectionProps {
-  effects: AggregatedCultureEffects;
+  effects: CultureEffects;
 }
 
 const EffectsSection: React.FC<EffectsSectionProps> = ({ effects }) => {
@@ -237,16 +269,14 @@ const EffectsSection: React.FC<EffectsSectionProps> = ({ effects }) => {
     const adjusted = inverse ? (1 - value) : (value - 1);
     const percent = Math.round(adjusted * 100);
     if (percent === 0) return null;
-    return percent >= 0 ? `+${percent}%` : `${percent}%`;
+    return inverse ? `−${percent}%` : `+${percent}%`;
   };
 
+  // Ровно те эффекты, которые применяет тик (bigplan 52): выпуск базы, исследования, отходы.
   const effectsList = [
-    { label: 'Производительность', value: formatEffect(effects.globalProductivity), icon: '⚙️' },
+    { label: 'Выпуск зданий базы (кроме энергии)', value: formatEffect(effects.globalProductivity), icon: '⚙️' },
     { label: 'Скорость исследований', value: formatEffect(effects.researchSpeed), icon: '🔬' },
-    { label: 'Стоимость зданий', value: formatEffect(effects.buildingCost, true), icon: '🏗️' },
-    { label: 'Торговые цены', value: formatEffect(effects.tradePrices), icon: '💰' },
-    { label: 'Кредиты за продажу', value: formatEffect(effects.creditsPerSale), icon: '💵' },
-    { label: 'Снижение загрязнения', value: formatEffect(effects.pollutionReduction, true), icon: '🌿' },
+    { label: 'Отходы', value: formatEffect(effects.pollutionReduction, true), icon: '🌿' },
   ].filter(e => e.value !== null);
 
   if (effectsList.length === 0) {
@@ -256,7 +286,7 @@ const EffectsSection: React.FC<EffectsSectionProps> = ({ effects }) => {
   return (
     <div className="bg-gray-700/50 rounded-lg p-3">
       <div className="text-sm text-gray-400 mb-2">Бонусы от культуры:</div>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="grid grid-cols-1 gap-2">
         {effectsList.map((effect, index) => (
           <div key={index} className="flex items-center gap-2 text-sm">
             <span><GameIcon icon={effect.icon} /></span>

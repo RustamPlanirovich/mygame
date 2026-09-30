@@ -24,6 +24,7 @@ import {
   baseResearchPointsPerSecond,
   currencyProximityMultipliers,
 } from '../../core/production/currencyRates';
+import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
 
 const HALF_HOUR = 1800;
 const HOUR = 3600;
@@ -68,7 +69,14 @@ export function PrestigeRunSummary() {
     const eff = state.energyEfficiency;
     const rates = {
       credits: baseCreditsPerSecond(state.grid.tiles, proximity).mul(eff),
-      researchPoints: baseResearchPointsPerSecond(state.grid.tiles, proximity).mul(eff),
+      researchPoints: baseResearchPointsPerSecond(state.grid.tiles, proximity)
+        .add(
+          cultureResearchPerSecond(
+            countCultureBuildings(state.buildings),
+            state.culture.happiness.productivityMultiplier,
+          ),
+        )
+        .mul(eff),
       influence: baseInfluencePerSecond(state.grid.tiles, proximity).mul(eff),
     };
     const at = (seconds: number) =>

@@ -140,3 +140,17 @@ describe('граничные значения', () => {
     expect(outputMultiplier(input({ proximityMultiplier: 0 })).toString()).toBe('1');
   });
 });
+
+describe('бонус культурных зданий (bigplan 52)', () => {
+  it('умножает выпуск завода', () => {
+    expect(outputMultiplier(input({ cultureMultiplier: 1.1 })).toNumber()).toBeCloseTo(1.1);
+  });
+
+  it('не трогает энергию', () => {
+    expect(outputMultiplier(input({ resource: 'energy', cultureMultiplier: 1.5 })).toNumber()).toBe(1);
+  });
+
+  it('мусорное значение из сейва не обнуляет выпуск', () => {
+    expect(outputMultiplier(input({ cultureMultiplier: Number.NaN })).toNumber()).toBe(1);
+  });
+});

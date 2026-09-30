@@ -93,19 +93,32 @@ export interface CultureBuilding {
   specialEffects?: CultureBuildingEffect[];
 }
 
-export type CultureBuildingEffect = 
-  | { type: 'global_productivity'; value: number }     // +X% глобальная производительность
-  | { type: 'building_durability'; value: number }     // +X% прочность зданий
-  | { type: 'research_speed'; value: number }          // +X% скорость исследований
-  | { type: 'building_cost'; value: number }           // -X% стоимость зданий
-  | { type: 'trade_prices'; value: number }            // +X% цены торговли
-  | { type: 'credits_per_sale'; value: number }        // +X% кредитов за продажу
-  | { type: 'pollution_reduction'; value: number };    // -X% загрязнения
+/*
+ * Только эффекты, которые кто-то применяет (bigplan 52). «Прочность», «стоимость зданий»,
+ * «цены торговли» и «кредиты за продажу» были объявлены, но ни одно здание их не давало, и
+ * ни одна подсистема их не читала.
+ */
+export type CultureBuildingEffect =
+  | { type: 'global_productivity'; value: number }     // +X% к выпуску зданий базы (кроме энергии)
+  | { type: 'research_speed'; value: number }          // +X% к очкам исследований
+  | { type: 'pollution_reduction'; value: number };    // -X% обычных отходов
+
+/** Сводные множители культурных зданий: 1 — эффекта нет. */
+export interface CultureEffects {
+  globalProductivity: number;
+  researchSpeed: number;
+  /** Множитель обычных отходов: меньше единицы — меньше мусора. */
+  pollutionReduction: number;
+}
 
 // Состояние системы культуры
+/*
+ * Наука (`science`, `sciencePerSecond`, `totalScienceProduced`) и сводные эффекты
+ * (`aggregatedEffects`) убраны в bigplan 52: наука стала очками исследований и копиться
+ * отдельно ей незачем, а эффекты — производная от числа зданий, которую тик считает сам.
+ * Хранить её в сейве значило бы держать второе, устаревающее мнение о том же числе.
+ */
 export interface CultureState {
-  // Накопленные валюты
-  science: Decimal;             // Научные очки
   culture: Decimal;             // Культурные очки
   
   // Текущий культурный уровень
@@ -115,27 +128,14 @@ export interface CultureState {
   // Счастье населения
   happiness: HappinessState;
   
-  // Производство в секунду (кэшированные значения)
-  sciencePerSecond: Decimal;
+  // Производство в секунду (кэшированное значение)
   culturePerSecond: Decimal;
   
   // Статистика
-  totalScienceProduced: Decimal;
   totalCultureProduced: Decimal;
   
   // Unlocked culture buildings
   unlockedCultureBuildings: string[];
-  
-  // Бонусы от культурных зданий (агрегированные)
-  aggregatedEffects: {
-    globalProductivity: number;     // Множитель
-    buildingDurability: number;
-    researchSpeed: number;
-    buildingCost: number;
-    tradePrices: number;
-    creditsPerSale: number;
-    pollutionReduction: number;
-  };
 }
 
 // События влияющие на счастье
@@ -193,7 +193,7 @@ export type CultureTechnologyId =
   | 'transcendent_culture';     // Трансцендентная культура
 
 // Default initial state
-export const INITIAL_CULTURE_STATE: Omit<CultureState, 'science' | 'culture' | 'cultureProgress' | 'sciencePerSecond' | 'culturePerSecond' | 'totalScienceProduced' | 'totalCultureProduced'> = {
+export const INITIAL_CULTURE_STATE: Omit<CultureState, 'culture' | 'cultureProgress' | 'culturePerSecond' | 'totalCultureProduced'> = {
   currentLevel: 1,
   happiness: {
     current: 50,
@@ -203,13 +203,4 @@ export const INITIAL_CULTURE_STATE: Omit<CultureState, 'science' | 'culture' | '
     lastUpdated: Date.now(),
   },
   unlockedCultureBuildings: [],
-  aggregatedEffects: {
-    globalProductivity: 1.0,
-    buildingDurability: 1.0,
-    researchSpeed: 1.0,
-    buildingCost: 1.0,
-    tradePrices: 1.0,
-    creditsPerSale: 1.0,
-    pollutionReduction: 1.0,
-  },
 };

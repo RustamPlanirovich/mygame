@@ -86,8 +86,13 @@ npx vitest run -t "за 5 секунд редкие подсистемы"
 слота. Список ключей, вычищаемых из localStorage, и причины — в `src/utils/cleanupLocalStorage.ts`.
 
 **Остальные сторы** (`src/features/`): `financeStore`, `marketStore`, `uiStore` (какая панель
-открыта + массовое выделение клеток), `cultureStore`, `advisorStore`, `adminStore`,
-`analyticsStore`, `chatStore`, `plansStore`.
+открыта + массовое выделение клеток), `advisorStore`, `adminStore`, `analyticsStore`,
+`chatStore`, `plansStore`. Культура живёт в `gameStore` (`state.culture`): отдельный
+`cultureStore` никто не обновлял, и панель культуры показывала вечные нули (bigplan 52).
+
+**Оборона базы и платформы — разные здания.** Бой базы считает только `turret_mk1`/`shield_mk1`,
+бой платформы — турели, щитовые генераторы и бронепластины платформы; где что работает —
+`core/systems/defensePlacement.ts`, и ставить оборону на чужую сетку нельзя.
 
 **Списки производства** (`plansStore` + `src/components/game/plans/`, bigplan 37) — свои чек-листы
 игрока «что построить» с заметками. Живут в отдельных таблицах на сервере (`server/plans.js`),

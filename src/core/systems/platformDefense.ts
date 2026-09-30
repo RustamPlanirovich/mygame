@@ -35,6 +35,11 @@ import { subscribeTuning } from '../tuning/tuning';
 export const PLATFORM_TURRET_IDS = ['defense_turret_mk1', 'defense_turret_mk2'] as const;
 export const PLATFORM_SHIELD_IDS = ['shield_generator_mk1', 'shield_generator_mk2'] as const;
 export const PLATFORM_RADAR_IDS = ['radar_station_mk1'] as const;
+/**
+ * Бронепластины (bigplan 52). Раньше их не читала ни одна строка кода: здание ставилось,
+ * стоило 20 000 кредитов и не делало ничего. Теперь каждая пластина гасит долю урона.
+ */
+export const PLATFORM_ARMOR_IDS = ['armor_plating_mk1'] as const;
 
 /**
  * Щит платформы восстанавливается и без генераторов — так было до вынесения правил сюда,
@@ -51,16 +56,46 @@ const PLATFORM_BASE_SHIELD_REGEN_PARAM = balanceNumber({
   max: 1e6,
   step: 0.5,
 });
-const PLATFORM_RADAR_RANGE_PARAM = balanceNumber({
-  key: 'platform.radar_range',
+/*
+ * РАДАР — НАВЕДЕНИЕ, А НЕ ДАЛЬНОСТЬ (bigplan 52). Радар раньше «расширял зону турелей», но
+ * бой платформы дальности не знает: урон считается суммой DPS без координат. Число писалось в
+ * `combat.radarRange` и не читалось никем. На базе у радара уже был настоящий эффект —
+ * «наведение: +25 % урона турели за радар, до двух» (proximityRules.ts), — его и перенесли
+ * сюда. Платформа мала, поэтому радиуса нет: радар наводит все турели платформы.
+ */
+const PLATFORM_RADAR_DPS_BONUS_PARAM = balanceNumber({
+  key: 'platform.radar_dps_bonus',
   group: 'Платформы',
   section: 'Оборона',
-  label: 'Прибавка радара к зоне турелей',
-  unit: 'клеток',
+  label: 'Прибавка радара к урону турелей',
+  hint: '0.25 — +25 % за каждый радар',
+  default: 0.25,
+  min: 0,
+  max: 5,
+  step: 0.05,
+});
+const PLATFORM_RADAR_MAX_STACK_PARAM = balanceNumber({
+  key: 'platform.radar_max_stack',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Сколько радаров складываются',
+  hint: 'Остальные радары на платформе урон не прибавляют',
   default: 2,
   min: 0,
   max: 20,
   int: true,
+});
+const PLATFORM_ARMOR_PLATING_REDUCTION_PARAM = balanceNumber({
+  key: 'platform.armor_plating_reduction',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Снижение урона от бронепластины',
+  hint: '0.3 — каждая пластина гасит 30 % оставшегося урона: две — 51 %, три — 66 %',
+  default: 0.3,
+  min: 0,
+  // Единица сделала бы платформу неуязвимой одной пластиной.
+  max: 0.9,
+  step: 0.05,
 });
 const PLATFORM_ARMOR_ABSORB_PARAM = balanceNumber({
   key: 'platform.armor_absorb',
@@ -82,9 +117,6 @@ const PLATFORM_ARMOR_ABSORB_PARAM = balanceNumber({
  */
 export let PLATFORM_BASE_SHIELD_REGEN = PLATFORM_BASE_SHIELD_REGEN_PARAM.get();
 
-/** Радар расширяет зону турелей. Число историческое: до этого им же кормилась панель. */
-export let PLATFORM_RADAR_RANGE = PLATFORM_RADAR_RANGE_PARAM.get();
-
 /**
  * Броня гасит 50% урона, но списывается со своего запаса (см. боевой блок тика). Значит по
  * корпусу броня «стоит» вдвое больше очков, чем в ней написано.
@@ -93,7 +125,6 @@ export let PLATFORM_ARMOR_ABSORB = PLATFORM_ARMOR_ABSORB_PARAM.get();
 
 subscribeTuning(() => {
   PLATFORM_BASE_SHIELD_REGEN = PLATFORM_BASE_SHIELD_REGEN_PARAM.get();
-  PLATFORM_RADAR_RANGE = PLATFORM_RADAR_RANGE_PARAM.get();
   PLATFORM_ARMOR_ABSORB = PLATFORM_ARMOR_ABSORB_PARAM.get();
 });
 
@@ -114,11 +145,14 @@ export interface PlatformDefenseInput {
 export interface PlatformDefenseLoadout {
   /** Сколько турелей реально стоит на платформе (Mk.I и Mk.II — каждая по одной). */
   turretCount: number;
-  /** Суммарный DPS турелей платформы. */
+  /** Суммарный DPS турелей платформы — уже с наведением радаров. */
   turretDps: Decimal;
   radarCount: number;
-  /** Множитель дальности турелей: 1 без радара. */
-  radarRange: number;
+  /** Множитель урона турелей от радаров: 1 без радара. */
+  radarDpsMultiplier: number;
+  armorCount: number;
+  /** Какая доля урона врагов доходит до платформы: 1 без бронепластин. */
+  damageTakenMultiplier: number;
   shieldCount: number;
   /** Регенерация щита в секунду: базовые 5 + вклад генераторов. */
   shieldRegenPerSecond: Decimal;
@@ -131,7 +165,9 @@ export function emptyPlatformDefense(): PlatformDefenseLoadout {
     turretCount: 0,
     turretDps: ZERO,
     radarCount: 0,
-    radarRange: 1,
+    radarDpsMultiplier: 1,
+    armorCount: 0,
+    damageTakenMultiplier: 1,
     shieldCount: 0,
     shieldRegenPerSecond: D(PLATFORM_BASE_SHIELD_REGEN_PARAM.get()),
   };
@@ -140,6 +176,7 @@ export function emptyPlatformDefense(): PlatformDefenseLoadout {
 const isTurret = (id: string) => (PLATFORM_TURRET_IDS as readonly string[]).includes(id);
 const isShield = (id: string) => (PLATFORM_SHIELD_IDS as readonly string[]).includes(id);
 const isRadar = (id: string) => (PLATFORM_RADAR_IDS as readonly string[]).includes(id);
+const isArmor = (id: string) => (PLATFORM_ARMOR_IDS as readonly string[]).includes(id);
 
 /** Что из построенного на платформе реально участвует в бою. */
 export function computePlatformDefense(input: PlatformDefenseInput): PlatformDefenseLoadout {
@@ -169,11 +206,78 @@ export function computePlatformDefense(input: PlatformDefenseInput): PlatformDef
 
     if (isRadar(id)) {
       out.radarCount++;
-      out.radarRange = PLATFORM_RADAR_RANGE_PARAM.get();
+      continue;
+    }
+
+    if (isArmor(id)) out.armorCount++;
+  }
+
+  const guided = Math.min(out.radarCount, PLATFORM_RADAR_MAX_STACK_PARAM.get());
+  out.radarDpsMultiplier = 1 + PLATFORM_RADAR_DPS_BONUS_PARAM.get() * guided;
+  if (out.radarDpsMultiplier !== 1) out.turretDps = out.turretDps.mul(out.radarDpsMultiplier);
+
+  // Пластины складываются умножением: каждая гасит долю того, что прошло сквозь предыдущие.
+  // Сложение долей дошло бы до 100 % на четвёртой пластине.
+  out.damageTakenMultiplier = (1 - PLATFORM_ARMOR_PLATING_REDUCTION_PARAM.get()) ** out.armorCount;
+
+  return out;
+}
+
+export interface PlatformHull {
+  shieldHp: Decimal;
+  armor: Decimal;
+  hp: Decimal;
+}
+
+/**
+ * Урон по платформе: сначала щит, потом броня, потом корпус.
+ *
+ * Жило двумя копиями — в тике и в действии `processPlatformCombat`, — и обе держали долю
+ * брони константой 0.5, хотя в редакторе есть параметр `platform.armor_absorb`: правка
+ * меняла оценку живучести на плашке, а сам бой шёл по-старому.
+ *
+ * `damageTakenMultiplier` — бронепластины (computePlatformDefense): режут урон ДО щита, как
+ * корпус, который пробить труднее. Броня-запас (`armor`) — отдельная вещь: её дают улучшения
+ * платформы, и она расходуется.
+ */
+export function applyPlatformDamage(
+  hull: PlatformHull,
+  rawDamage: Decimal,
+  damageTakenMultiplier = 1,
+): PlatformHull {
+  let shieldHp = hull.shieldHp;
+  let armor = hull.armor;
+  let hp = hull.hp;
+
+  let remaining = damageTakenMultiplier === 1 ? rawDamage : rawDamage.mul(damageTakenMultiplier);
+
+  if (remaining.gt(0) && shieldHp.gt(0)) {
+    if (remaining.gte(shieldHp)) {
+      remaining = remaining.sub(shieldHp);
+      shieldHp = ZERO;
+    } else {
+      shieldHp = shieldHp.sub(remaining);
+      remaining = ZERO;
     }
   }
 
-  return out;
+  // Броня принимает удар со скидкой: списывается `absorb` от урона, поэтому по корпусу она
+  // «стоит» 1/absorb своих очков.
+  if (remaining.gt(0) && armor.gt(0)) {
+    const absorb = PLATFORM_ARMOR_ABSORB_PARAM.get();
+    const armorLoss = remaining.mul(absorb);
+    if (armorLoss.gte(armor)) {
+      remaining = remaining.sub(armor.div(absorb));
+      armor = ZERO;
+    } else {
+      armor = armor.sub(armorLoss);
+      remaining = ZERO;
+    }
+  }
+
+  if (remaining.gt(0)) hp = hp.sub(remaining).max(ZERO);
+
+  return { shieldHp, armor, hp };
 }
 
 /**
@@ -216,6 +320,8 @@ export interface PlatformThreatInput {
   enemies: readonly { hp: Decimal; dps?: Decimal }[];
   /** Суммарный DPS обороны: турели платформы + приписанные корабли. */
   defenseDps: Decimal;
+  /** Бронепластины: какая доля урона врагов доходит до платформы. 1 — пластин нет. */
+  damageTakenMultiplier?: number;
   /** Когда придёт следующая волна (timestamp). */
   nextWaveAt?: number;
   now: number;
@@ -225,7 +331,7 @@ export interface PlatformThreat {
   level: PlatformThreatLevel;
   underAttack: boolean;
   enemies: number;
-  /** Урон врагов в секунду. */
+  /** Урон врагов в секунду, дошедший до платформы (после бронепластин). */
   incomingDps: Decimal;
   defenseDps: Decimal;
   /** Сколько урона платформа выдержит: щит + броня×2 + корпус. */
@@ -255,6 +361,7 @@ const toSeconds = (amount: Decimal, perSecond: Decimal): number | null => {
 
 export function computePlatformThreat(input: PlatformThreatInput): PlatformThreat {
   const { hp, maxHp, armor, shieldHp, enemies, defenseDps, nextWaveAt, now } = input;
+  const damageTaken = input.damageTakenMultiplier ?? 1;
 
   // Мёртвых врагов тик не считает ни в уроне, ни в целях — здесь то же самое.
   const alive = enemies.filter((e) => e.hp.gt(0));
@@ -265,6 +372,7 @@ export function computePlatformThreat(input: PlatformThreatInput): PlatformThrea
     incomingDps = incomingDps.add(e.dps ?? D(ENEMY_FALLBACK_DPS));
     enemyHp = enemyHp.add(e.hp);
   }
+  if (damageTaken !== 1) incomingDps = incomingDps.mul(damageTaken);
 
   const effectiveHp = shieldHp
     .max(ZERO)

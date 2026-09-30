@@ -204,7 +204,8 @@ import {
   BASE_TURRET_ID,
   countBaseDefense,
 } from '../core/systems/baseDefenseStatus';
-import { computePlatformDefense, platformDefenseDps } from '../core/systems/platformDefense';
+import { applyPlatformDamage, computePlatformDefense, platformDefenseDps } from '../core/systems/platformDefense';
+import { canPlaceOnGrid } from '../core/systems/defensePlacement';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { playSfx } from '../core/audio/sfx';
 import { SCENARIO_DONE_TITLE, availableScenarioSteps, type ScenarioStep } from '../core/constants/scenario';
@@ -355,7 +356,9 @@ import {
   isCultureBuilding,
   isCultureBuildingAvailable,
   aggregateCultureEffects,
+  countCultureBuildings,
   cultureGridBuildings,
+  cultureResearchPerSecond,
 } from '../core/constants/cultureBuildings';
 import { getCultureLevel, getCultureProgress } from '../core/constants/cultureLevels';
 import { calculateHappiness, calculateHappinessTrend, smoothHappinessTransition } from '../utils/happinessCalculator';
@@ -1933,13 +1936,10 @@ function mapUnlockProgressOf(state: GameState): MapUnlockProgress {
 // Culture - Initial State (Phase 7)
 // ============================================================================
 const INITIAL_CULTURE: import('../core/gameTypes.culture').CultureState = {
-  science: D(0),
   culture: D(0),
   currentLevel: 1,
   cultureProgress: D(0),
-  sciencePerSecond: D(0),
   culturePerSecond: D(0),
-  totalScienceProduced: D(0),
   totalCultureProduced: D(0),
   happiness: {
     current: 50,
@@ -1949,15 +1949,6 @@ const INITIAL_CULTURE: import('../core/gameTypes.culture').CultureState = {
     lastUpdated: Date.now(),
   },
   unlockedCultureBuildings: [],
-  aggregatedEffects: {
-    globalProductivity: 1.0,
-    buildingDurability: 1.0,
-    researchSpeed: 1.0,
-    buildingCost: 1.0,
-    tradePrices: 1.0,
-    creditsPerSale: 1.0,
-    pollutionReduction: 1.0,
-  },
 };
 
 // Quests - Initial State
@@ -2768,7 +2759,7 @@ const INITIAL_BUILDINGS: Building[] = [
     production: { },
     consumption: { },
     energyConsumption: D(15.0),
-    // Особый эффект: генерирует влияние (будет реализовано отдельно)
+    // Влияние: ставка — в core/production/currencyRates.ts (INFLUENCE_PER_SECOND), тратится на политики.
     count: 0
   },
   // Фаза 7: Оборонительные здания для платформ
@@ -2801,14 +2792,15 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'radar_station_mk1',
     name: 'Радарная Станция v1',
-    description: 'Расширяет радиус действия турелей на 50%. Предупреждает о вражеских атаках заранее.',
+    description: 'Наведение турелей: на платформе +25% к урону всех её турелей за радар (до двух), на базе +25% к урону турелей в радиусе 3 клеток.',
     baseCost: { steel: D(600), radar: D(30), computer: D(60), display: D(40) },
     creditCost: D(12000),
     costFactor: 1.23,
     production: { },
     consumption: { },
     energyConsumption: D(18.0),
-    // Эффект: увеличение дальности турелей будет реализован отдельно
+    // Эффект — наведение, а не дальность (bigplan 52): платформа — core/systems/platformDefense.ts,
+    // база — правило соседства turret_mk1 в proximityRules.ts.
     count: 0
   },
   {
@@ -2840,14 +2832,14 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'armor_plating_mk1',
     name: 'Бронепластины v1',
-    description: 'Дополнительное бронирование для платформы. Снижает физический урон на 30%.',
+    description: 'Бронирование орбитальной платформы: гасит 30% урона врагов, каждая следующая пластина — ещё 30% от оставшегося.',
     baseCost: { steel: D(900), chrome_alloy: D(150), titanium_alloy: D(120) },
     creditCost: D(20000),
     costFactor: 1.30,
     production: { },
     consumption: { },
     energyConsumption: D(5.0),
-    // Эффект: увеличение брони платформы будет реализован отдельно
+    // Эффект — core/systems/platformDefense.ts (damageTakenMultiplier), bigplan 52.
     count: 0
   },
   // ============================================
@@ -4731,6 +4723,27 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   selectBuild: (buildingId) => {
+    /*
+     * Оборону чужой сетки не выбираем вовсе (bigplan 52): панель стройки её уже не показывает,
+     * но здание можно выбрать из списка производства или пипеткой. Молча отказать при клике по
+     * клетке — худший вариант: игрок не поймёт, почему ничего не строится.
+     */
+    if (buildingId) {
+      const current = get();
+      const onPlatform = Boolean(current.galaxies.activePlatformId);
+      if (!canPlaceOnGrid(buildingId, onPlatform ? 'platform' : 'base')) {
+        const name = current.buildings.find((b) => b.id === buildingId)?.name ?? 'Это здание';
+        current.addNotification({
+          type: 'warning',
+          title: 'Здесь не работает',
+          message: onPlatform
+            ? `${name} защищает только главную базу — на платформе ставьте оборону платформы.`
+            : `${name} работает только на орбитальной платформе.`,
+        });
+        return;
+      }
+    }
+
     set((state) => {
       const activePlatformId = state.galaxies.activePlatformId;
       
@@ -4783,6 +4796,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         const platform = state.galaxies.platforms[platformIndex];
         const buildId = platform.grid.selectedBuildId;
         if (!buildId) return state;
+        // Базовая турель и щит платформу не защищают — не даём поставить (bigplan 52).
+        if (!canPlaceOnGrid(buildId, 'platform')) return state;
 
         /*
          * Границы сетки платформы (bigplan.md, пункт 45). Проверка была только у главной
@@ -4893,6 +4908,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Main base logic
       const buildId = state.grid.selectedBuildId;
       if (!buildId) return state;
+      // Оборона платформы на базе не стреляет и не держит удар — не даём поставить (bigplan 52).
+      if (!canPlaceOnGrid(buildId, 'base')) return state;
 
       // base tile is reserved
       if (isBasePos(state.grid, pos)) return state;
@@ -6227,6 +6244,14 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       const buildingsWithProximity = updateAllProximityMultipliers(state.buildings, state.grid.tiles);
 
+      /*
+       * Культурные здания (bigplan 52): их особые эффекты и «наука» раньше считались и не
+       * применялись нигде. Считаем один раз на шаг — по тем же счётчикам каталога, что и фаза
+       * культуры, — и раздаём выпуску, очкам исследований и загрязнению.
+       */
+      const cultureCounts = countCultureBuildings(state.buildings);
+      const cultureEffects = aggregateCultureEffects(cultureCounts);
+
       // OPTIMIZATION: Prepare data structures once (Move BEFORE caps and energy calc)
       const buildingsMap = new Map(buildingsWithProximity.map(b => [b.id, b]));
 
@@ -7094,6 +7119,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                         b.id,
                         artifactBonuses.logisticsPenaltyReduction,
                       ),
+                cultureMultiplier: cultureEffects.globalProductivity,
               });
 
               let produced = D(perSecond).mul(dtFacilities).mul(ratio).mul(multiplier);
@@ -8315,7 +8341,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           ascension: ascensionResearchMult,
           repeatable: repeatableBonuses.researchSpeedMultiplier,
           policies: policyEffects.research,
+          culture: cultureEffects.researchSpeed,
         },
+        cultureResearchPerSecond: cultureResearchPerSecond(
+          cultureCounts,
+          state.culture.happiness.productivityMultiplier,
+        ),
         policyCreditsPerSecond: policyEffects.creditsPerSecond,
         influenceMultiplier: specials.influence,
         activePolicies: state.politics.activePolicies,
@@ -8438,7 +8469,6 @@ export const useGameStore = create<GameState>((set, get) => ({
             shieldRegenPerSecond: D(5),
             turretCount: updatedPlatform.combat?.turretCount || 0,
             radarCount: updatedPlatform.combat?.radarCount || 0,
-            radarRange: updatedPlatform.combat?.radarRange || 1,
           };
         }
         
@@ -8515,7 +8545,6 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...updatedPlatform.combat,
           turretCount: platformDefense.turretCount,
           radarCount: platformDefense.radarCount,
-          radarRange: platformDefense.radarRange,
           shieldRegenPerSecond: platformDefense.shieldRegenPerSecond,
         };
 
@@ -8664,42 +8693,15 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
           });
           
-          // Apply damage to platform
-          let newShieldHp = updatedPlatform.shieldHp;
-          let newArmor = updatedPlatform.armor;
-          let newHp = updatedPlatform.hp;
-          
-          let remainingDamage = totalEnemyDamage;
-          
-          // First, damage shields
-          if (newShieldHp.gt(0)) {
-            const effectiveDamage = remainingDamage.mul(1); // No reduction from shields
-            if (effectiveDamage.gte(newShieldHp)) {
-              remainingDamage = effectiveDamage.sub(newShieldHp);
-              newShieldHp = D(0);
-            } else {
-              newShieldHp = newShieldHp.sub(effectiveDamage);
-              remainingDamage = D(0);
-            }
-          }
-          
-          // Then, damage armor
-          if (remainingDamage.gt(0) && newArmor.gt(0)) {
-            const armorEffectiveness = 0.5; // Armor absorbs 50% of damage
-            const effectiveDamage = remainingDamage.mul(armorEffectiveness);
-            if (effectiveDamage.gte(newArmor)) {
-              remainingDamage = remainingDamage.sub(newArmor.div(armorEffectiveness));
-              newArmor = D(0);
-            } else {
-              newArmor = newArmor.sub(effectiveDamage);
-              remainingDamage = D(0);
-            }
-          }
-          
-          // Finally, damage hull
-          if (remainingDamage.gt(0)) {
-            newHp = newHp.sub(remainingDamage).max(0);
-          }
+          // Щит → броня → корпус; бронепластины режут урон до щита (core/systems/platformDefense).
+          const damaged = applyPlatformDamage(
+            { shieldHp: updatedPlatform.shieldHp, armor: updatedPlatform.armor, hp: updatedPlatform.hp },
+            totalEnemyDamage,
+            platformDefense.damageTakenMultiplier,
+          );
+          const newShieldHp = damaged.shieldHp;
+          const newArmor = damaged.armor;
+          const newHp = damaged.hp;
           
           updatedPlatform = {
             ...updatedPlatform,
@@ -8931,6 +8933,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             // Тот же множитель скорости, что у остальных производственных расчётов.
             dt: slowRuns.pollution.dt * (dtFacilities / (dt || 1)),
             autoRecycleWaste: policyEffects.specialEffects.has('auto_recycle_waste'),
+            cultureWasteMultiplier: cultureEffects.pollutionReduction,
           })
         : state.pollution;
 
@@ -9458,48 +9461,32 @@ export const useGameStore = create<GameState>((set, get) => ({
        *
        * Замедление здесь безопасно по построению: счастье и так сглажено
        * (smoothHappinessTransition ограничивает шаг по dt и не проскакивает цель), а
-       * культура и наука накапливаются по `dtCulture` — времени, прошедшему с прошлого
-       * прогона, поэтому итог за минуту тот же.
+       * культура накапливается по `dtCulture` — времени, прошедшему с прошлого прогона,
+       * поэтому итог за минуту тот же.
        */
       const runCulture = slowRuns.culture.due;
       const dtCulture = slowRuns.culture.dt;
       const nextCulture = runCulture ? { ...state.culture } : state.culture;
       if (runCulture) {
       
-      // Calculate culture production from culture buildings
+      /*
+       * Культура от культурных зданий. Их «наука» сюда больше не копится: она идёт в очки
+       * исследований через generateCurrencies (bigplan 52, cultureResearchPerSecond).
+       */
+      const happinessMult = nextCulture.happiness.productivityMultiplier;
       let cultureProducedTick = D_ZERO;
-      let scienceProducedTick = D_ZERO;
-      
-      // Count culture buildings and calculate production
-      const cultureBuildingCounts: Record<string, number> = {};
       for (const building of buildingsWithProximity) {
-        if (isCultureBuilding(building.id)) {
-          cultureBuildingCounts[building.id] = (cultureBuildingCounts[building.id] || 0) + building.count;
-          
-          const cultureDef = CULTURE_BUILDINGS[building.id as keyof typeof CULTURE_BUILDINGS];
-          if (cultureDef) {
-            // Apply happiness productivity multiplier and other bonuses
-            const happinessMult = nextCulture.happiness.productivityMultiplier;
-            
-            cultureProducedTick = cultureProducedTick.add(
-              cultureDef.culturePerSecond.mul(building.count).mul(dtCulture).mul(happinessMult)
-            );
-            scienceProducedTick = scienceProducedTick.add(
-              cultureDef.sciencePerSecond.mul(building.count).mul(dtCulture).mul(happinessMult)
-            );
-          }
-        }
+        if (building.count <= 0 || !isCultureBuilding(building.id)) continue;
+        const cultureDef = CULTURE_BUILDINGS[building.id as keyof typeof CULTURE_BUILDINGS];
+        if (!cultureDef) continue;
+        cultureProducedTick = cultureProducedTick.add(
+          cultureDef.culturePerSecond.mul(building.count).mul(dtCulture).mul(happinessMult)
+        );
       }
       
-      // Update culture and science
       nextCulture.culture = nextCulture.culture.add(cultureProducedTick);
-      nextCulture.science = nextCulture.science.add(scienceProducedTick);
       nextCulture.totalCultureProduced = nextCulture.totalCultureProduced.add(cultureProducedTick);
-      nextCulture.totalScienceProduced = nextCulture.totalScienceProduced.add(scienceProducedTick);
-      
-      // Update production rates for display
       nextCulture.culturePerSecond = dtCulture > 0 ? cultureProducedTick.div(dtCulture) : D_ZERO;
-      nextCulture.sciencePerSecond = dtCulture > 0 ? scienceProducedTick.div(dtCulture) : D_ZERO;
       
       // Check for culture level up
       const cultureLevelData = getCultureLevel(nextCulture.culture);
@@ -9508,9 +9495,6 @@ export const useGameStore = create<GameState>((set, get) => ({
         // TODO: Add notification for culture level up
       }
       nextCulture.cultureProgress = D(getCultureProgress(nextCulture.culture, nextCulture.currentLevel));
-      
-      // Calculate aggregated effects from culture buildings
-      nextCulture.aggregatedEffects = aggregateCultureEffects(cultureBuildingCounts);
       
       // Calculate happiness
       // Calculate pollution level from waste amounts (0-100 scale)
@@ -10511,17 +10495,13 @@ export const useGameStore = create<GameState>((set, get) => ({
               }
             : INITIAL_ACHIEVEMENTS,
           culture: save.culture ? {
-            science: D(save.culture.science ?? '0'),
             culture: D(save.culture.culture ?? '0'),
             currentLevel: typeof save.culture.currentLevel === 'number' ? save.culture.currentLevel : 1,
             cultureProgress: D(save.culture.cultureProgress ?? '0'),
-            sciencePerSecond: D(0),
             culturePerSecond: D(0),
-            totalScienceProduced: D(save.culture.totalScienceProduced ?? '0'),
             totalCultureProduced: D(save.culture.totalCultureProduced ?? '0'),
             happiness: save.culture.happiness ?? INITIAL_CULTURE.happiness,
             unlockedCultureBuildings: Array.isArray(save.culture.unlockedCultureBuildings) ? save.culture.unlockedCultureBuildings : [],
-            aggregatedEffects: save.culture.aggregatedEffects ?? INITIAL_CULTURE.aggregatedEffects,
           } : INITIAL_CULTURE,
           maps: save.maps ? {
             currentMapId: save.maps.currentMapId ?? INITIAL_MAPS.currentMapId,
@@ -11611,17 +11591,13 @@ export const useGameStore = create<GameState>((set, get) => ({
           achievements: loadedAchievements,
           quests: loadedQuests,
           culture: save.culture ? {
-            science: D(save.culture.science ?? '0'),
             culture: D(save.culture.culture ?? '0'),
             currentLevel: typeof save.culture.currentLevel === 'number' ? save.culture.currentLevel : 1,
             cultureProgress: D(save.culture.cultureProgress ?? '0'),
-            sciencePerSecond: D(0),
             culturePerSecond: D(0),
-            totalScienceProduced: D(save.culture.totalScienceProduced ?? '0'),
             totalCultureProduced: D(save.culture.totalCultureProduced ?? '0'),
             happiness: save.culture.happiness ?? INITIAL_CULTURE.happiness,
             unlockedCultureBuildings: Array.isArray(save.culture.unlockedCultureBuildings) ? save.culture.unlockedCultureBuildings : [],
-            aggregatedEffects: save.culture.aggregatedEffects ?? INITIAL_CULTURE.aggregatedEffects,
           } : INITIAL_CULTURE,
           maps: save.maps ? {
             currentMapId: save.maps.currentMapId ?? INITIAL_MAPS.currentMapId,
@@ -11883,7 +11859,6 @@ export const useGameStore = create<GameState>((set, get) => ({
           shieldRegenPerSecond: D(5),
           turretCount: 0,
           radarCount: 0,
-          radarRange: 1,
         },
       };
       
@@ -12519,42 +12494,15 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
       });
       
-      // Apply damage to platform
-      let newShieldHp = platform.shieldHp;
-      let newArmor = platform.armor;
-      let newHp = platform.hp;
-      
-      let remainingDamage = totalEnemyDamage;
-      
-      // First, damage shields
-      if (newShieldHp.gt(0)) {
-        const effectiveDamage = remainingDamage.mul(1); // No reduction from shields
-        if (effectiveDamage.gte(newShieldHp)) {
-          remainingDamage = effectiveDamage.sub(newShieldHp);
-          newShieldHp = D(0);
-        } else {
-          newShieldHp = newShieldHp.sub(effectiveDamage);
-          remainingDamage = D(0);
-        }
-      }
-      
-      // Then, damage armor
-      if (remainingDamage.gt(0) && newArmor.gt(0)) {
-        const armorEffectiveness = 0.5; // Armor absorbs 50% of damage
-        const effectiveDamage = remainingDamage.mul(armorEffectiveness);
-        if (effectiveDamage.gte(newArmor)) {
-          remainingDamage = remainingDamage.sub(newArmor.div(armorEffectiveness));
-          newArmor = D(0);
-        } else {
-          newArmor = newArmor.sub(effectiveDamage);
-          remainingDamage = D(0);
-        }
-      }
-      
-      // Finally, damage hull
-      if (remainingDamage.gt(0)) {
-        newHp = newHp.sub(remainingDamage).max(0);
-      }
+      // Щит → броня → корпус; бронепластины режут урон до щита (core/systems/platformDefense).
+      const damaged = applyPlatformDamage(
+        { shieldHp: platform.shieldHp, armor: platform.armor, hp: platform.hp },
+        totalEnemyDamage,
+        defense.damageTakenMultiplier,
+      );
+      const newShieldHp = damaged.shieldHp;
+      const newArmor = damaged.armor;
+      const newHp = damaged.hp;
       
       const updatedPlatforms = [...state.galaxies.platforms];
       updatedPlatforms[platformIndex] = {
@@ -12609,7 +12557,6 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...platform.combat,
           turretCount: defense.turretCount,
           radarCount: defense.radarCount,
-          radarRange: defense.radarRange,
           shieldRegenPerSecond: defense.shieldRegenPerSecond,
         },
       };

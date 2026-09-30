@@ -1,6 +1,4 @@
-// Culture & Science System Components
-// Phase 7: Culture and Science
+// Культура: панель раздела «Культура». Здания ставятся из общей панели стройки (вкладка
+// «Культура»), поэтому отдельного списка культурных зданий здесь нет (bigplan 52).
 
 export { CulturePanel } from './CulturePanel';
-export { CultureBuildingsList } from './CultureBuildingsList';
-export { HappinessDetailsPanel } from './HappinessDetailsPanel';

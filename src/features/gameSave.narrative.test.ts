@@ -129,3 +129,25 @@ describe('торговец переживает сохранение', () => {
     expect(section(restored.icarus, 'icarus').archive).toEqual([]);
   });
 });
+
+describe('культура в сейве (bigplan 52)', () => {
+  it('наука и сводные эффекты старого сейва отбрасываются, культура остаётся', () => {
+    useGameStore.getState().resetGame();
+    const payload = JSON.parse(JSON.stringify(serializeGame(useGameStore.getState())));
+    payload.culture = {
+      ...payload.culture,
+      culture: '1234',
+      currentLevel: 3,
+      science: '999',
+      sciencePerSecond: '5',
+      totalScienceProduced: '999',
+      aggregatedEffects: { globalProductivity: 7, buildingCost: 0.5 },
+    };
+    const culture = section(deserializeGame(payload).culture, 'culture');
+    expect(culture.culture.toString()).toBe('1234');
+    expect(culture.currentLevel).toBe(3);
+    expect('science' in culture).toBe(false);
+    expect('aggregatedEffects' in culture).toBe(false);
+  });
+});
+

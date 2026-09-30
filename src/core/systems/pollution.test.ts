@@ -94,6 +94,16 @@ describe('stepPollution', () => {
     expect(recycled.wasteAmount.mul(2).sub(normal.wasteAmount).abs().lt(D('1e-9'))).toBe(true);
   });
 
+  it('парки режут обычные отходы, но не радиоактивные (bigplan 52)', () => {
+    const buildings = [factory('smelter_mk1', 1, 10), factory('nuclear_plant_mk1', 1, 0)];
+    const tiles = { '0,0': 'smelter_mk1', '1,0': 'nuclear_plant_mk1' };
+    const plain = stepPollution(EMPTY, input({ buildings, tiles }));
+    const parks = stepPollution(EMPTY, input({ buildings, tiles, cultureWasteMultiplier: 0.5 }));
+    expect(plain.wasteAmount.gt(0)).toBe(true);
+    expect(parks.wasteAmount.toNumber()).toBeCloseTo(plain.wasteAmount.toNumber() * 0.5);
+    expect(parks.radioactiveWasteAmount.toString()).toBe(plain.radioactiveWasteAmount.toString());
+  });
+
   it('ядерные здания дают радиоактивные отходы', () => {
     const nuclear = { ...factory('nuclear_plant_mk1', 1, 0), production: undefined } as unknown as Building;
     const result = stepPollution(EMPTY, input({ buildings: [nuclear], tiles: { '0,0': 'nuclear_plant_mk1' } }));

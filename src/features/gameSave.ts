@@ -1466,7 +1466,6 @@ interface SavedPlatformCombat {
   shieldRegenPerSecond: DecStr;
   turretCount: number;
   radarCount: number;
-  radarRange: number;
 }
 
 const encPlatformCombat = (src: PlatformCombatState): SavedPlatformCombat => ({
@@ -1478,7 +1477,6 @@ const encPlatformCombat = (src: PlatformCombatState): SavedPlatformCombat => ({
   shieldRegenPerSecond: encD(src.shieldRegenPerSecond),
   turretCount: nonNegInt(src.turretCount, 0),
   radarCount: nonNegInt(src.radarCount, 0),
-  radarRange: num(src.radarRange, 1),
 });
 
 const decPlatformCombat = (raw: unknown): PlatformCombatState => {
@@ -1494,7 +1492,7 @@ const decPlatformCombat = (raw: unknown): PlatformCombatState => {
     shieldRegenPerSecond: decD(r.shieldRegenPerSecond, 5),
     turretCount: nonNegInt(r.turretCount, 0),
     radarCount: nonNegInt(r.radarCount, 0),
-    radarRange: num(r.radarRange, 1),
+    // radarRange из старых сейвов молча отбрасывается: поле убрано (bigplan 52).
   };
 };
 
@@ -3114,45 +3112,40 @@ const decMaps = (raw: unknown): ActiveMapState => {
 // ------------------------------------------------------------------ culture --
 
 interface SavedCulture {
-  science: DecStr;
   culture: DecStr;
   currentLevel: number;
   cultureProgress: DecStr;
-  sciencePerSecond: DecStr;
   culturePerSecond: DecStr;
-  totalScienceProduced: DecStr;
   totalCultureProduced: DecStr;
   happiness: CultureState['happiness'];
   unlockedCultureBuildings: string[];
-  aggregatedEffects: CultureState['aggregatedEffects'];
 }
 
+/*
+ * `science`, `sciencePerSecond`, `totalScienceProduced` и `aggregatedEffects` в старых сейвах
+ * есть — и молча отбрасываются (bigplan 52): наука стала очками исследований, эффекты тик
+ * считает по зданиям. Накопленная «наука» в очки не переводится: она не значила ничего, и
+ * разовая выплата за неё была бы подарком ровно тем, кто строил бесполезные здания.
+ */
 const encCulture = (src: CultureState): SavedCulture => ({
-  science: encD(src.science),
   culture: encD(src.culture),
   currentLevel: Math.max(1, int(src.currentLevel, 1)),
   cultureProgress: encD(src.cultureProgress),
-  sciencePerSecond: encD(src.sciencePerSecond),
   culturePerSecond: encD(src.culturePerSecond),
-  totalScienceProduced: encD(src.totalScienceProduced),
   totalCultureProduced: encD(src.totalCultureProduced),
   happiness: cloneJson(src.happiness, INITIAL_CULTURE.happiness),
   unlockedCultureBuildings: encArray(src.unlockedCultureBuildings, (b) => String(b)),
-  aggregatedEffects: cloneJson(src.aggregatedEffects, INITIAL_CULTURE.aggregatedEffects),
 });
 
 const decCulture = (raw: unknown): CultureState => {
   const r = rec(raw);
   return {
-    science: decD(r.science, 0),
     culture: decD(r.culture, 0),
     currentLevel: Math.max(1, int(r.currentLevel, 1)),
     cultureProgress: decD(r.cultureProgress, 0),
-    // Per-second rates are recomputed by the tick; restored so the very first paint
+    // Per-second rate is recomputed by the tick; restored so the very first paint
     // after a load is not a zero flash.
-    sciencePerSecond: decD(r.sciencePerSecond, 0),
     culturePerSecond: decD(r.culturePerSecond, 0),
-    totalScienceProduced: decD(r.totalScienceProduced, 0),
     totalCultureProduced: decD(r.totalCultureProduced, 0),
     happiness: isRec(r.happiness)
       ? cloneJson(r.happiness as CultureState['happiness'], INITIAL_CULTURE.happiness)
@@ -3160,12 +3153,6 @@ const decCulture = (raw: unknown): CultureState => {
     unlockedCultureBuildings: Array.isArray(r.unlockedCultureBuildings)
       ? r.unlockedCultureBuildings.filter((b: unknown) => typeof b === 'string')
       : [],
-    aggregatedEffects: isRec(r.aggregatedEffects)
-      ? cloneJson(
-          r.aggregatedEffects as CultureState['aggregatedEffects'],
-          INITIAL_CULTURE.aggregatedEffects,
-        )
-      : cloneJson(INITIAL_CULTURE.aggregatedEffects, INITIAL_CULTURE.aggregatedEffects),
   };
 };
 
