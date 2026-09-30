@@ -31,6 +31,12 @@ function tickWithTimeAdvance(seconds = 5) {
 
 beforeEach(() => {
   useGameStore.getState().resetGame();
+  /*
+   * Случайные события — выключить: их nextEventAt считается при загрузке модуля, а часы этого
+   * файла стартуют на 16 минут вперёд, и «метеоритный дождь» дарил сталь на первом же тике,
+   * закрывая шаг «переработка» без плавильни. Здесь проверяется цепочка, а не события.
+   */
+  useGameStore.setState((s) => ({ randomEvents: { ...s.randomEvents, eventsEnabled: false } }));
 });
 
 describe('продвижение цепочки', () => {
@@ -113,6 +119,28 @@ describe('продвижение цепочки', () => {
 
     expect(() => tickWithTimeAdvance()).not.toThrow();
     expect(useGameStore.getState().scenario.currentIndex).toBe(SCENARIO.length);
+  });
+});
+
+describe('все выполненные шаги закрываются за одну проверку (Scens/19, ревью этапа 0.3)', () => {
+  it('застрявший впереди шаг не держит за собой уже выполненные', () => {
+    // Пять генераторов: «энергия» и «цепочки» (5 зданий) выполнены, «добыча» между ними — нет.
+    useGameStore.setState((s) => ({
+      grid: {
+        ...s.grid,
+        tiles: { ...s.grid.tiles, '0,0': 'generator_mk1', '0,1': 'generator_mk1', '0,2': 'generator_mk1', '0,3': 'generator_mk1', '0,4': 'generator_mk1' },
+      },
+    }));
+    const creditsBefore = useGameStore.getState().currency.credits;
+
+    tickWithTimeAdvance();
+
+    const done = useGameStore.getState().scenario.completedIds;
+    expect(done).toContain('energy');
+    expect(done).toContain('chains');
+    expect(done).not.toContain('mining');
+    // Награды обоих шагов начислены одним тиком (300 ₡ за энергию; у цепочек — только 🔬).
+    expect(useGameStore.getState().currency.credits.sub(creditsBefore).toNumber()).toBe(300);
   });
 });
 

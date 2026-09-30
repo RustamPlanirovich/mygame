@@ -84,6 +84,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
   const mapCheckRef = useRef<number>(0);
   const icarusCheckRef = useRef<number>(0);
   const dailyCheckRef = useRef<number>(0);
+  const dailySubmitInFlightRef = useRef<boolean>(false);
   const frameCountRef = useRef<number>(0);
   const fpsRef = useRef<number>(0);
   const lastFpsUpdateRef = useRef<number>(0);
@@ -221,22 +222,6 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
        * Прохождение карты: раз в 2 секунды. Реже нельзя — игрок ждал бы отметки после
        * последнего здания; чаще незачем — критерий меняется только при постройке.
        */
-      /*
-       * КАРТА ДНЯ (Scens/19, этап 7): через 30 минут забега пик производства уходит в таблицу —
-       * один раз. Здесь, а не в tick: отправка — побочка с сетью, а tick чистый. Сначала
-       * помечаем в сторе, потом шлём: упавший запрос не должен отправлять счёт дважды при
-       * следующем проходе (попытка «ещё раз» — с панели, новым забегом).
-       */
-      dailyCheckRef.current += dt;
-      if (dailyCheckRef.current >= 5) {
-        dailyCheckRef.current = 0;
-        const s = useGameStore.getState();
-        if (s.daily.day && s.daily.submittedScore === null && Date.now() - s.daily.startedAt >= DAILY_RUN_MS) {
-          const score = s.prestige.runPeakValuePerSec.toNumber();
-          s.markDailySubmitted(score);
-          void submitDailyScore(s.daily.day, score).catch((e) => console.warn('[daily] отправка счёта не удалась:', e));
-        }
-      }
       mapCheckRef.current += dt;
       if (mapCheckRef.current >= 2) {
         mapCheckRef.current = 0;
@@ -244,6 +229,40 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
         if (isCurrentMapCompleted(mapState)) mapState.completeMap();
       }
 
+      /*
+       * КАРТА ДНЯ (Scens/19, этап 7): через 30 минут забега пик производства уходит в таблицу.
+       * Здесь, а не в tick: отправка — побочка с сетью, а tick чистый. Отметка «отправлено»
+       * ставится ТОЛЬКО по ok от сервера: упавший запрос (500, сеть) повторяется каждые пять
+       * секунд, дубли безвредны — сервер хранит максимум. Отказ по форме или дню (4xx) —
+       * забег недействителен, отмечаем, чтобы не долбить сервер; новая попытка — с панели.
+       */
+      dailyCheckRef.current += dt;
+      if (dailyCheckRef.current >= 5) {
+        dailyCheckRef.current = 0;
+        const s = useGameStore.getState();
+        if (
+          s.daily.day &&
+          s.daily.submittedScore === null &&
+          !dailySubmitInFlightRef.current &&
+          Date.now() - s.daily.startedAt >= DAILY_RUN_MS
+        ) {
+          const day = s.daily.day;
+          const score = s.prestige.runPeakValuePerSec.toNumber();
+          dailySubmitInFlightRef.current = true;
+          submitDailyScore(day, score)
+            .then((res) => {
+              if (res.ok || res.error === 'DAY_CLOSED' || res.error === 'BAD_SCORE') {
+                useGameStore.getState().markDailySubmitted(score);
+              } else {
+                console.warn('[daily] сервер отклонил счёт, повторим:', res.error);
+              }
+            })
+            .catch((e) => console.warn('[daily] отправка счёта не удалась, повторим:', e))
+            .finally(() => {
+              dailySubmitInFlightRef.current = false;
+            });
+        }
+      }
       // Finance update: раз в 5 секунд (обновление акций, процентов, кредитов)
       financeCheckRef.current += dt;
       if (financeCheckRef.current >= 5) {

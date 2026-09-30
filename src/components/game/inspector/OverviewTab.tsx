@@ -114,15 +114,17 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
    * (isInputStarved: запас меньше секундной нормы); выход — полный лимит ресурса. Энергия
    * не вход: у неё своё состояние «вне зоны покрытия» выше.
    */
+  // Вход — по БУФЕРУ КЛЕТКИ, как считают тик и полоса на карте (FactoryGrid): склад базы может
+  // быть полон, а до клетки логистика ещё не довезла — и наоборот. Инспектор обязан говорить то же.
+  const tileBuffer = useGameStore((s) => s.grid.buffers[tileKey]);
   const starvedInput = useMemo<ResourceType | null>(() => {
     if (platformId || isDisabled || activeJob || isRuined) return null;
     for (const [res, perSecond] of Object.entries(building.consumption ?? {})) {
       if (res === 'energy') continue;
-      const have = resources[res as ResourceType]?.amount ?? D(0);
-      if (isInputStarved(have.toNumber(), Number(perSecond?.toString() ?? 0))) return res as ResourceType;
+      if (isInputStarved(Number(tileBuffer?.[res as ResourceType] ?? 0), Number(perSecond?.toString() ?? 0))) return res as ResourceType;
     }
     return null;
-  }, [platformId, isDisabled, activeJob, isRuined, building.consumption, resources]);
+  }, [platformId, isDisabled, activeJob, isRuined, building.consumption, tileBuffer]);
   const outputFull = useMemo<ResourceType | null>(() => {
     if (platformId || isDisabled || activeJob || isRuined) return null;
     for (const res of Object.keys(building.production ?? {})) {

@@ -206,7 +206,7 @@ import {
 import { computePlatformDefense, platformDefenseDps } from '../core/systems/platformDefense';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { playSfx } from '../core/audio/sfx';
-import { SCENARIO_DONE_TITLE, currentScenarioStep, type ScenarioStep } from '../core/constants/scenario';
+import { SCENARIO_DONE_TITLE, availableScenarioSteps, type ScenarioStep } from '../core/constants/scenario';
 import { getActiveGridGeometry, setActiveGridGeometry } from '../core/math/hexGeometry';
 
 /*
@@ -8995,7 +8995,6 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       let nextScenario = state.scenario;
       let scenarioReward: ScenarioStep['reward'] | null = null;
-      let scenarioDoneTitle: string | null = null;
 
       /*
        * Указателем служит completedIds, а не currentIndex: шаги про биржу, контракты,
@@ -9011,36 +9010,45 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       if (now - lastScenarioCheckAt >= SCENARIO_CHECK_INTERVAL_MS) {
         lastScenarioCheckAt = now;
-        const step = currentScenarioStep(chapterPrestigeOf(state), state.scenario.completedIds);
-
-        let satisfied = false;
-        if (step) {
+        /*
+         * Проверяются ВСЕ доступные невыполненные шаги, а не только текущий (Scens/19, ревью
+         * этапа 0.3). Пока цепочка была подсказкой, «первый невыполненный» хватало. Теперь шаги
+         * открывают разделы и запирают престиж, и застрявший впереди шаг (у ветерана с закрытой
+         * цепочкой — «автоматика» без освоенных подпрограмм) держал бы за собой уже выполненные
+         * «оборону» и «масштаб», а с ними — ворота главы. Награды складываются, уведомление —
+         * на каждый закрытый шаг.
+         */
+        const done = new Set(state.scenario.completedIds);
+        const completedNow: ScenarioStep[] = [];
+        for (const step of availableScenarioSteps(chapterPrestigeOf(state))) {
+          if (done.has(step.id)) continue;
           try {
-            satisfied = step.check(state) === true;
+            if (step.check(state) === true) completedNow.push(step);
           } catch (e) {
             // Условия — авторские данные; ошибка в одном не должна ронять тик.
             console.warn(`[scenario] условие шага "${step.id}" упало:`, e);
           }
         }
 
-        if (step && satisfied) {
-          const completedIds = [...state.scenario.completedIds, step.id];
+        if (completedNow.length > 0) {
+          const completedIds = [...state.scenario.completedIds, ...completedNow.map((s) => s.id)];
           nextScenario = {
             ...state.scenario,
             currentIndex: completedIds.length,
             completedIds,
           };
-          scenarioReward = step.reward ?? null;
-          scenarioDoneTitle = step.title;
+          scenarioReward = completedNow.reduce<NonNullable<ScenarioStep['reward']>>(
+            (sum, s) => ({
+              credits: (sum.credits ?? 0) + (s.reward?.credits ?? 0),
+              researchPoints: (sum.researchPoints ?? 0) + (s.reward?.researchPoints ?? 0),
+              influence: (sum.influence ?? 0) + (s.reward?.influence ?? 0),
+            }),
+            {},
+          );
+          for (const s of completedNow) {
+            newNotifications.push({ type: 'success' as const, title: SCENARIO_DONE_TITLE, message: s.title });
+          }
         }
-      }
-
-      if (scenarioDoneTitle) {
-        newNotifications.push({
-          type: 'success' as const,
-          title: SCENARIO_DONE_TITLE,
-          message: scenarioDoneTitle,
-        });
       }
 
       /*
@@ -12520,6 +12528,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (!mapDef) return;
     set((state) => ({
       ...mapRunPatch(state, STARTER_MAP_ID, mapDef, { keepEconomy: false, seed }),
+      // Пик — прогресс ЭТОГО забега: resetGame престиж не трогает, и без сброса новая попытка
+      // стартовала бы с пиком прошлой и отправила бы его через 30 минут (ревью этапа 7).
+      prestige: { ...state.prestige, runPeakValuePerSec: D(0) },
       daily: { day, seed, startedAt: Date.now(), submittedScore: null },
     }));
   },

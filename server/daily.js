@@ -68,25 +68,27 @@ function publicName(row) {
 }
 
 async function readBoard(pool, day, userId) {
-  const top = await pool.query(
-    `SELECT r.user_id, r.score, r.submitted_at, u.email, t.player_name
-       FROM daily_runs r
-       JOIN users u ON u.id = r.user_id
-       LEFT JOIN traders t ON t.player_id = r.user_id
-      WHERE r.day = $1::date
-      ORDER BY r.score DESC, r.submitted_at ASC
-      LIMIT $2`,
-    [day, DAILY_TOP_LIMIT],
-  );
-  const mine = await pool.query(
-    `SELECT score,
-            (SELECT COUNT(*) + 1 FROM daily_runs x WHERE x.day = r.day AND x.score > r.score)::int AS rank,
-            (SELECT COUNT(*) FROM daily_runs x WHERE x.day = r.day)::int AS total
-       FROM daily_runs r
-      WHERE r.day = $1::date AND r.user_id = $2`,
-    [day, userId],
-  );
-  const total = await pool.query(`SELECT COUNT(*)::int AS n FROM daily_runs WHERE day = $1::date`, [day]);
+  // Три выборки параллельно: панель опрашивает это раз в минуту у каждого открытого клиента.
+  const [top, mine, total] = await Promise.all([
+    pool.query(
+      `SELECT r.user_id, r.score, r.submitted_at, u.email, t.player_name
+         FROM daily_runs r
+         JOIN users u ON u.id = r.user_id
+         LEFT JOIN traders t ON t.player_id = r.user_id
+        WHERE r.day = $1::date
+        ORDER BY r.score DESC, r.submitted_at ASC
+        LIMIT $2`,
+      [day, DAILY_TOP_LIMIT],
+    ),
+    pool.query(
+      `SELECT score,
+              (SELECT COUNT(*) + 1 FROM daily_runs x WHERE x.day = r.day AND x.score > r.score)::int AS rank
+         FROM daily_runs r
+        WHERE r.day = $1::date AND r.user_id = $2`,
+      [day, userId],
+    ),
+    pool.query(`SELECT COUNT(*)::int AS n FROM daily_runs WHERE day = $1::date`, [day]),
+  ]);
   return {
     top: top.rows.map((row, i) => ({
       rank: i + 1,

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { D, formatNumber } from '../../core/math/format';
+import { D, formatCountdown, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { productionValuePerSec } from '../../core/systems/runPeak';
@@ -329,10 +329,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const secondsToWave = combat.baseHp.gt(0) && !threat ? Math.ceil((combat.nextWaveAt - now) / 1000) : 0;
   const waveCountdown = secondsToWave > 0 && secondsToWave < 3600 ? secondsToWave : null;
   const combatOpen = isSectionOpen('combat', prestigeCount, scenario);
-  const waveLabel =
-    waveCountdown !== null
-      ? `${Math.floor(waveCountdown / 60)}:${String(waveCountdown % 60).padStart(2, '0')}`
-      : '';
+  const waveLabel = waveCountdown !== null ? formatCountdown(waveCountdown * 1000) : '';
 
   const alarms = (
     <>

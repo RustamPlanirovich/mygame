@@ -11,17 +11,11 @@
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { formatNumber } from '../../core/math/format';
-import { D } from '../../core/math/format';
+import { D, formatCountdown, formatNumber } from '../../core/math/format';
 import { DAILY_RUN_MS, dailySlotName } from '../../core/constants/daily';
 import { getDaily, setDailyHandoff, type DailyResponse } from '../../utils/dailyApi';
 import { createGameSlot, getGameSlots, switchGameSlot } from '../../utils/settingsApi';
 import { GameIcon } from '../ui/icons';
-
-function formatLeft(ms: number): string {
-  const s = Math.max(0, Math.ceil(ms / 1000));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-}
 
 export function DailyMapPanel() {
   const daily = useGameStore((s) => s.daily);
@@ -127,7 +121,7 @@ export function DailyMapPanel() {
             </div>
           ) : (
             <div>
-              <div className="text-cyber-blue font-semibold">Забег идёт · осталось {formatLeft(left)}</div>
+              <div className="text-cyber-blue font-semibold">Забег идёт · осталось {formatCountdown(left)}</div>
               <div className="text-cyber-text-dim mt-0.5">
                 Пик сейчас: <span className="text-cyber-text">{formatNumber(peak)} ₡/с</span> — он и уйдёт в таблицу.
               </div>

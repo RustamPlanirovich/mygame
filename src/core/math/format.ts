@@ -25,3 +25,12 @@ export {
   formatRate,       // Формат производства (/с)
   formatTime        // Формат времени (2h 15m, 45s)
 };
+
+/**
+ * Обратный отсчёт «м:сс» из миллисекунд — бейдж волны в шапке и таймер карты дня (Scens/19).
+ * Одна функция на оба места, чтобы стиль не разъезжался; отрицательное — «0:00».
+ */
+export function formatCountdown(ms: number): string {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}

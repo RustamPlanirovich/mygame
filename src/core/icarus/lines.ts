@@ -34,6 +34,7 @@ import { isSectionOpenInFirstRun } from '../constants/scenario';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { FIRST_DEAL_AMOUNT, TRADER_WANTS, pickTraderWants } from '../constants/npcTrader';
 import { RESOURCE_LABEL } from '../constants/labels';
+import { depositLabel } from '../i18n/label';
 import { countBaseDefense } from '../systems/baseDefenseStatus';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
@@ -107,8 +108,10 @@ function archiveExhausted(state: GameState): boolean {
  * осторожно: тесты реплик собирают состояние по кусочкам.
  */
 function sectionOpenedLines(): IcarusLine[] {
+  // Глава — по уликам (chapterPrestigeOf), как у самого замка isSectionOpen: ветеран на нулевом
+  // престиже с открытыми галактиками замка не видит — и реплик про «открыл раздел» слышать не должен.
   const firstRun = (state: GameState) =>
-    state.prestige?.prestigeCount === 0 && state.scenario?.unlockedAll !== true;
+    !!state.prestige && chapterPrestigeOf(state) === 0 && state.scenario?.unlockedAll !== true;
   const opened = (state: GameState, section: Parameters<typeof isSectionOpenInFirstRun>[0]) =>
     firstRun(state) && isSectionOpenInFirstRun(section, state.scenario?.completedIds ?? []);
   const veteran = (state: GameState) => !firstRun(state);
@@ -255,7 +258,8 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     dynamicText: (state) => {
       const low = lowDeposits(state);
       const type = state.grid.deposits?.[low[0]];
-      const name = type ? RESOURCE_LABEL[type as keyof typeof RESOURCE_LABEL] ?? type : 'ресурса';
+      // depositLabel, а не сырой id в запасном варианте (CLAUDE.md, «Подписи»).
+      const name = type ? depositLabel(type) : 'ресурса';
       const pct = Math.round(depositRatio(state.grid.depositReserves, low[0]) * 100);
       return `Жила ${name} под добытчиком выработана: осталось ${pct} %. Когда она кончится, здание разрушится — ставьте следующее на свежую жилу заранее.`;
     },

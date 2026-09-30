@@ -10,7 +10,7 @@
  * только валюты со ставкой, и в первой главе прогноз честно плоский. Тогда единственный
  * способ поднять QP — поднять пик, и это сказано словами.
  */
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { prestigeGainMultiplier, quantumPointsInputOf, useGameStore } from '../../features/gameStore';
 import { D, formatNumber } from '../../core/math/format';
 import {
@@ -46,6 +46,16 @@ function Column({ title, tone, items }: { title: string; tone: string; items: st
 
 export function PrestigeRunSummary() {
   const state = useGameStore();
+  /*
+   * Расчёт раз в секунду, а не на каждый тик (ревью этапа 4): ключ `state` менялся 20 раз в
+   * секунду, и четыре обхода поля с тремя разложениями формулы шли впустую — число всё равно
+   * меняется медленнее, чем тик. Тот же приём, что у чипа в шапке.
+   */
+  const [second, setSecond] = useState(0);
+  useEffect(() => {
+    const id = window.setInterval(() => setSecond((n) => n + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
 
   const summary = useMemo(() => {
     const input = quantumPointsInputOf(state);
@@ -96,7 +106,8 @@ export function PrestigeRunSummary() {
     ];
 
     return { gainNow, perHour, at30: at(HALF_HOUR), at120: at(TWO_HOURS), keep, lose, gain, flat: perHour === 0 };
-  }, [state]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
+  }, [second]);
 
   return (
     <div className="mt-2 p-2 rounded-lg border border-gray-700 bg-black/20">
