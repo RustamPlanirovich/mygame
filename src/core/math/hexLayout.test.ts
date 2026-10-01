@@ -18,6 +18,7 @@ import {
   HEX_SIZE,
   HEX_WIDTH,
   hexCenter,
+  hexFieldOutline,
   hexPolygonPoints,
   hexWorldSize,
   pixelToHex,
@@ -182,5 +183,68 @@ describe('шаг сетки для отсечения невидимых кле�
     const origin = hexCenter(4, 4);
     expect(HEX_COL_STEP).toBeLessThanOrEqual(hexCenter(5, 4).px - origin.px + 1e-9);
     expect(HEX_ROW_STEP).toBeLessThanOrEqual(hexCenter(4, 5).py - origin.py + 1e-9);
+  });
+});
+
+describe('внешний контур поля', () => {
+  /** Площадь многоугольника по формуле шнурка; знак — направление обхода. */
+  const signedArea = (pts: number[]) => {
+    let a = 0;
+    for (let i = 0; i < pts.length; i += 2) {
+      const j = (i + 2) % pts.length;
+      a += pts[i] * pts[j + 1] - pts[j] * pts[i + 1];
+    }
+    return a / 2;
+  };
+  /** Чётно-нечётное правило: лежит ли точка внутри многоугольника. */
+  const inside = (pts: number[], x: number, y: number) => {
+    let hit = false;
+    for (let i = 0, j = pts.length - 2; i < pts.length; j = i, i += 2) {
+      const [xi, yi, xj, yj] = [pts[i], pts[i + 1], pts[j], pts[j + 1]];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+    }
+    return hit;
+  };
+  const HEX_AREA = ((3 * Math.sqrt(3)) / 2) * HEX_SIZE * HEX_SIZE;
+  const SIZES: Array<[number, number]> = [[1, 1], [1, 4], [2, 1], [2, 3], [5, 4], [12, 12], [15, 7]];
+
+  // Соты замощают поле без наложений: площадь контура обязана совпасть с суммой клеток.
+  // Лишняя вершина «зубца» или пропущенная грань сразу меняют площадь.
+  it('площадь контура равна площади всех клеток', () => {
+    for (const [w, h] of SIZES) {
+      expect(Math.abs(signedArea(hexFieldOutline(w, h))), `${w}×${h}`).toBeCloseTo(w * h * HEX_AREA, 6);
+    }
+  });
+
+  it('одна клетка — ровно её шестиугольник', () => {
+    const { px, py } = hexCenter(0, 0);
+    const hex = hexPolygonPoints(px, py, HEX_SIZE);
+    // `|| 0` — у вершины из косинуса бывает -1e-15, и toFixed печатает «-0.000000».
+    const fmt = (v: number) => (Math.round(v * 1e6) / 1e6 || 0).toFixed(6);
+    const key = (pts: number[]) =>
+      Array.from({ length: pts.length / 2 }, (_, i) => `${fmt(pts[2 * i])},${fmt(pts[2 * i + 1])}`).sort();
+    expect(key(hexFieldOutline(1, 1))).toEqual(key(hex));
+  });
+
+  it('центры всех клеток внутри, зубцы прямоугольника мира — снаружи', () => {
+    const [w, h] = [6, 5];
+    const outline = hexFieldOutline(w, h);
+    for (let x = 0; x < w; x++) {
+      for (let y = 0; y < h; y++) {
+        const { px, py } = hexCenter(x, y);
+        expect(inside(outline, px, py), `${x},${y}`).toBe(true);
+      }
+    }
+    const world = hexWorldSize(w, h);
+    // Над нечётным столбцом (он ниже на полстроки) и под чётным — пусто.
+    expect(inside(outline, hexCenter(1, 0).px, 2)).toBe(false);
+    expect(inside(outline, hexCenter(0, h - 1).px, world.h - 2)).toBe(false);
+    // Угол прямоугольника мира — треугольник между крайними сотами.
+    expect(inside(outline, 1, 1)).toBe(false);
+  });
+
+  it('пустое поле — пустой контур', () => {
+    expect(hexFieldOutline(0, 5)).toEqual([]);
+    expect(hexFieldOutline(5, 0)).toEqual([]);
   });
 });

@@ -1408,12 +1408,7 @@ export function FactoryGrid() {
      */
     const terrainLayer = terrainLayerRef.current;
     if (terrainLayer) {
-      const terrainOpts = {
-        width: grid.width,
-        height: grid.height,
-        worldW: worldSize.w,
-        worldH: worldSize.h,
-      };
+      const terrainOpts = { width: grid.width, height: grid.height };
       // Цвет фона поля — в ключе: слой рисуется один раз, и правка палитры карты иначе не дошла бы
       // до него до смены размера поля.
       const key = `${terrainLayerKey(terrainOpts)}|${THEME_COLORS.cyberDark}`;

@@ -1,6 +1,6 @@
 import * as PIXI from 'pixi.js';
 import { THEME_COLORS } from '../../core/constants/themeColors';
-import { HEX_HEIGHT, HEX_SIZE, HEX_WIDTH, hexCenter } from '../../core/math/hexLayout';
+import { HEX_HEIGHT, HEX_SIZE, HEX_WIDTH, hexCenter, hexFieldOutline } from '../../core/math/hexLayout';
 import { getTileArt, loadTileArt, type TileArt } from './tileArt';
 
 /* ==========================================================================
@@ -79,8 +79,6 @@ export function terrainArtFrame(): number {
 export type TerrainLayerOptions = {
   width: number;
   height: number;
-  worldW: number;
-  worldH: number;
 };
 
 /**
@@ -221,9 +219,13 @@ export function buildTerrainLayer(layer: PIXI.Container, opts: TerrainLayerOptio
    * Фон поля. Раньше его рисовал общий Graphics сетки первым же вызовом, но подложка обязана
    * лежать НАД фоном и ПОД заливками клеток, а всё это было в одном объекте. Теперь фон —
    * первый ребёнок слоя подложки, и порядок задан структурой, а не порядком вызовов.
+   *
+   * Фон — по контуру сот, а не прямоугольником мира: прямоугольник торчал из-под крайних
+   * клеток тёмными зубцами и полосами (нечётные столбцы свисают на полстроки), и поверх фона
+   * стиля поле сидело в тёмной рамке. Внутри контура фон по-прежнему виден в зазорах плиток.
    */
   const bg = new PIXI.Graphics();
-  bg.rect(0, 0, opts.worldW, opts.worldH).fill({ color: THEME_COLORS.cyberDark, alpha: 1 });
+  bg.poly(hexFieldOutline(opts.width, opts.height)).fill({ color: THEME_COLORS.cyberDark, alpha: 1 });
   layer.addChild(bg);
 
   const tile = getHexTerrainTile();
