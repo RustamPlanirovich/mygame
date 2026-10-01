@@ -187,6 +187,9 @@ export function normalizeEntriesPayload(body) {
  * нет: оно не исполняется, а лишь подставляется вместо числа или цвета.
  */
 
+/** Фон интерфейса (src/core/tuning/interfaceParams.ts, UI_BACKGROUND_IMAGE). */
+const UI_BACKGROUND_KEY = 'ui.background.image';
+
 /** Ключ параметра: `combat.wave_interval_seconds`, `color.ui.ink.50`, `building.miner_mk1.production.ore`. */
 const TUNING_KEY_RE = /^[A-Za-z0-9_.:-]{1,160}$/;
 
@@ -227,6 +230,14 @@ export function normalizeTuningPayload(body) {
     if (typeof value === 'string') {
       // Управляющие символы вырезаем, как в названиях: текст печатается в интерфейсе.
       const cleaned = value.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '');
+      /*
+       * Единственное исключение из «сервер проверяет только форму»: фон интерфейса подставляется
+       * в `url("…")` у каждого игрока, и внешний адрес или кавычка в нём — это запрос к чужому
+       * серверу из всех вкладок игры. Принимаем только собственный файл, как у картинок тайлов.
+       */
+      if (key === UI_BACKGROUND_KEY && cleaned !== '' && !ART_RE.test(cleaned)) {
+        return { error: 'INVALID_TUNING_VALUE', message: 'Фон интерфейса должен ссылаться на загруженный файл игры.' };
+      }
       if (cleaned.length > MAX_TUNING_TEXT) {
         return { error: 'INVALID_TUNING_VALUE', message: `Параметр «${key}»: текст длиннее ${MAX_TUNING_TEXT}.` };
       }

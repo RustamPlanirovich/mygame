@@ -462,13 +462,14 @@ describe('tailwind.config.js', () => {
  * проверки ниже прошли бы на пустом тексте. Спецификатор `node:fs` собран в рантайме — в
  * tsconfig приложения нет типов Node, а тянуть их ради одного теста незачем.
  */
-async function readIndexCss(): Promise<string> {
+async function readCss(relative: string): Promise<string> {
   const fsModule = 'node:fs';
   const fs = (await import(/* @vite-ignore */ fsModule)) as {
     readFileSync(path: URL, encoding: 'utf8'): string;
   };
-  return fs.readFileSync(new URL('../../index.css', import.meta.url), 'utf8');
+  return fs.readFileSync(new URL(relative, import.meta.url), 'utf8');
 }
+const readIndexCss = () => readCss('../../index.css');
 
 describe('index.css', async () => {
   const indexCss = await readIndexCss();
@@ -499,6 +500,29 @@ describe('index.css', async () => {
   it('все --c-*, на которые ссылается index.css, существуют', () => {
     const refs = new Set([...withoutComments.matchAll(/var\((--c-[a-z0-9-]+)\)/g)].map((m) => m[1]));
     expect(refs.size).toBeGreaterThan(20);
+    for (const name of refs) expect(ROOT_DEFAULTS[name], name).toBeDefined();
+  });
+});
+
+// Стили интерфейса (hud.css) — под тем же сторожем: литерал там не перекрасился бы ни палитрой,
+// ни опорами стиля из вкладки «Интерфейс».
+describe('styles/hud.css', async () => {
+  const hudCss = (await readCss('../../styles/hud.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+
+  it('файл прочитан и задаёт оба стиля', () => {
+    expect(hudCss).toContain("[data-hud='command']");
+    expect(hudCss).toContain("[data-hud='atlas']");
+  });
+
+  it('в правилах нет цветовых литералов, кроме чёрного теней', () => {
+    expect(hudCss.match(/#[0-9a-fA-F]{3,8}\b/g) ?? []).toEqual([]);
+    const rgbLiterals = hudCss.match(/rgba?\(\s*\d[^)]*\)/g) ?? [];
+    expect(rgbLiterals.filter((s) => !/^rgba?\(\s*0[ ,]+0[ ,]+0\b/.test(s))).toEqual([]);
+  });
+
+  it('все --c-*, на которые ссылается hud.css, существуют', () => {
+    const refs = new Set([...hudCss.matchAll(/var\((--c-[a-z0-9-]+)\)/g)].map((m) => m[1]));
+    expect(refs.size).toBeGreaterThan(10);
     for (const name of refs) expect(ROOT_DEFAULTS[name], name).toBeDefined();
   });
 });

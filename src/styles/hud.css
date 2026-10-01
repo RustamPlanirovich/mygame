@@ -1,0 +1,1021 @@
+/* ==========================================================================
+   HUD — СТИЛИ ИНТЕРФЕЙСА (вкладка «Интерфейс» редактора игры, bigplan 53)
+
+   Стиль ставит App: `data-hud="command" | "atlas"` на <body> и туда же — нейтральную шкалу
+   `--c-ink-*` стиля (core/tuning/interfaceParams.ts, hooks/useHudTheme.ts). Классический стиль —
+   отсутствие атрибута: тогда работают только правила без [data-hud], и они повторяют то, что
+   раньше стояло инлайном в компонентах.
+
+   Правила без !important. Первая попытка перебивала инлайновые стили шапки, рельса и панели
+   через !important, и любое правило темы проигрывало следующему инлайну. Теперь цвета этих
+   элементов живут здесь, а компоненты отдают только классы и состояние (aria-pressed, data-tone).
+
+   Цвета — только ступени палитры: литерал здесь не перекрасился бы из редактора (это сторожит
+   colorParams.test.ts, как и для index.css). Чёрный — тени, он от палитры не зависит.
+   ========================================================================== */
+
+/* --------------------------------------------------------------------------
+   Шкала стиля. Производные переменные (--surface-*, --edge, --text-*) объявлены в :root
+   index.css через var(--c-ink-*), и значение подставлено ТАМ, на <html>. Шкала стиля стоит
+   на <body> — без повторного объявления здесь всё, что читает var(--surface-2), осталось бы
+   серым Dracula, а классы Tailwind (rgb(var(--c-ink-800))) стали бы синими. Пол-интерфейса
+   в одной гамме, пол-интерфейса в другой.
+   -------------------------------------------------------------------------- */
+body[data-hud] {
+  --ink-50: rgb(var(--c-ink-50));
+  --ink-100: rgb(var(--c-ink-100));
+  --ink-200: rgb(var(--c-ink-200));
+  --ink-300: rgb(var(--c-ink-300));
+  --ink-400: rgb(var(--c-ink-400));
+  --ink-500: rgb(var(--c-ink-500));
+  --ink-600: rgb(var(--c-ink-600));
+  --ink-700: rgb(var(--c-ink-700));
+  --ink-750: rgb(var(--c-ink-750));
+  --ink-800: rgb(var(--c-ink-800));
+  --ink-850: rgb(var(--c-ink-850));
+  --ink-900: rgb(var(--c-ink-900));
+  --ink-925: rgb(var(--c-ink-925));
+  --ink-950: rgb(var(--c-ink-950));
+
+  --surface-base: var(--ink-950);
+  --surface-1: var(--ink-925);
+  --surface-2: var(--ink-850);
+  --surface-3: var(--ink-800);
+  --surface-4: var(--ink-750);
+  --surface-map: var(--ink-900);
+
+  --edge-subtle: rgb(var(--c-ink-50) / 0.07);
+  --edge: var(--ink-700);
+  --edge-strong: var(--ink-600);
+
+  --text-primary: var(--ink-50);
+  --text-secondary: var(--ink-200);
+  --text-muted: var(--ink-300);
+  --text-faint: var(--ink-400);
+
+  --bg-color: var(--ink-950);
+  --text-color: var(--ink-50);
+
+  /* Свечение HUD — та же ступень, что «информация»: перекрашивается шкалой azure. */
+  --hud-glow: var(--c-azure-400);
+  --hud-glow-hi: var(--c-azure-300);
+  /* Exo 2: техно-гарнитура с кириллицей. Только заголовки и числа шапки — текст панелей
+     остаётся системным: мелкий русский текст в широкой гарнитуре читается хуже. */
+  --hud-font: 'Exo 2 Variable', theme('fontFamily.display');
+}
+
+/* ==========================================================================
+   ОБОЛОЧКА И ПОДЛОЖКА
+   ========================================================================== */
+.hud-shell {
+  position: relative;
+  isolation: isolate;
+}
+.hud-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.hud-backdrop-art {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background-position: center;
+  background-size: cover;
+  background-repeat: no-repeat;
+}
+
+/*
+ * Звёзды — три плитки разного размера (211/337/479 px, взаимно простые): повтор плитки при
+ * таком наложении на экране не читается. Каждая точка — отдельный слой radial-gradient.
+ */
+[data-hud] .hud-backdrop {
+  --hud-stars:
+    radial-gradient(1px 1px at 23px 41px, rgb(var(--c-ink-50) / 0.75), transparent),
+    radial-gradient(1px 1px at 151px 97px, rgb(var(--c-ink-50) / 0.5), transparent),
+    radial-gradient(1.5px 1.5px at 88px 173px, rgb(var(--c-azure-200) / 0.7), transparent),
+    radial-gradient(1px 1px at 196px 12px, rgb(var(--c-ink-50) / 0.45), transparent),
+    radial-gradient(1px 1px at 61px 289px, rgb(var(--c-ink-50) / 0.6), transparent),
+    radial-gradient(1.5px 1.5px at 271px 211px, rgb(var(--c-ink-50) / 0.55), transparent),
+    radial-gradient(1px 1px at 317px 33px, rgb(var(--c-azure-200) / 0.5), transparent),
+    radial-gradient(2px 2px at 402px 377px, rgb(var(--c-ink-50) / 0.6), transparent),
+    radial-gradient(1px 1px at 133px 419px, rgb(var(--c-ink-50) / 0.4), transparent),
+    radial-gradient(1.5px 1.5px at 450px 90px, rgb(var(--c-violet-200) / 0.45), transparent);
+  --hud-stars-size: 211px 211px, 211px 211px, 211px 211px, 211px 211px, 337px 337px, 337px 337px,
+    337px 337px, 479px 479px, 479px 479px, 479px 479px;
+}
+
+[data-hud='command'] .hud-shell {
+  background: var(--surface-base);
+}
+[data-hud='command'] .hud-backdrop {
+  background-image:
+    var(--hud-stars),
+    radial-gradient(ellipse 70% 55% at 50% 48%, rgb(var(--hud-glow) / 0.07), transparent 70%),
+    radial-gradient(ellipse 45% 40% at 88% 8%, rgb(var(--c-azure-600) / 0.12), transparent 70%);
+  background-size: var(--hud-stars-size), 100% 100%, 100% 100%;
+}
+
+[data-hud='atlas'] .hud-shell {
+  background: var(--surface-base);
+}
+[data-hud='atlas'] .hud-backdrop {
+  background-image:
+    var(--hud-stars),
+    radial-gradient(ellipse 48% 40% at 84% 10%, rgb(var(--c-azure-500) / 0.24), transparent 70%),
+    radial-gradient(ellipse 40% 46% at 6% 88%, rgb(var(--c-violet-500) / 0.16), transparent 70%),
+    radial-gradient(ellipse 60% 50% at 55% 55%, rgb(var(--c-azure-800) / 0.22), transparent 72%),
+    radial-gradient(ellipse 120% 90% at 50% 40%, rgb(var(--c-ink-900)), rgb(var(--c-ink-950)) 70%);
+  background-size: var(--hud-stars-size), 100% 100%, 100% 100%, 100% 100%, 100% 100%;
+}
+/* Планета в левом нижнем углу: освещённый край сверху справа, атмосфера — свечением. */
+[data-hud='atlas'] .hud-backdrop::before {
+  content: '';
+  position: absolute;
+  left: -26vmax;
+  bottom: -34vmax;
+  width: 58vmax;
+  height: 58vmax;
+  border-radius: 50%;
+  background:
+    repeating-linear-gradient(158deg, transparent 0 2.2vmax, rgb(var(--c-azure-900) / 0.35) 2.2vmax 3vmax),
+    radial-gradient(circle at 66% 26%, rgb(var(--c-azure-300) / 0.6), transparent 34%),
+    radial-gradient(circle at 60% 32%, rgb(var(--c-azure-700)), rgb(var(--c-azure-950)) 52%, rgb(var(--c-ink-950)) 78%);
+  box-shadow:
+    0 0 70px 8px rgb(var(--c-azure-400) / 0.3),
+    inset -14px 16px 46px rgb(var(--c-azure-200) / 0.28),
+    inset 40px -50px 90px rgb(0 0 0 / 0.65);
+}
+/* Луна за шапкой справа — второй источник цвета, чтобы верх экрана не был пустым. */
+[data-hud='atlas'] .hud-backdrop::after {
+  content: '';
+  position: absolute;
+  right: -5vmax;
+  top: 4vh;
+  width: 17vmax;
+  height: 17vmax;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 30%, rgb(var(--c-violet-300) / 0.55), transparent 40%),
+    radial-gradient(circle at 35% 35%, rgb(var(--c-violet-700)), rgb(var(--c-violet-950)) 60%, rgb(var(--c-ink-950)) 85%);
+  box-shadow:
+    0 0 40px 4px rgb(var(--c-violet-400) / 0.22),
+    inset 20px -24px 50px rgb(0 0 0 / 0.6);
+  opacity: 0.85;
+}
+
+/* ==========================================================================
+   КАРТА
+   ========================================================================== */
+.hud-map-canvas {
+  background: var(--map-backdrop);
+}
+/* Канвас pixi прозрачный (FactoryGrid): в стилях HUD за сотами виден космос подложки. */
+[data-hud] .hud-map-canvas {
+  background: transparent;
+}
+.hud-map-frame {
+  display: none;
+}
+
+/*
+ * Рамка поля «Командного центра». Канвас НЕ сжимается под рамку — он по-прежнему во весь
+ * <main> (иначе открытие панели меняло бы его размер, и камера прыгала бы, см. App.tsx), а
+ * обрезается clip-path по той же фигуре. Справа рамка отступает от открытой панели: панель
+ * стоит снаружи поля, как на референсе.
+ */
+@media (min-width: 768px) {
+  [data-hud] .hud-map {
+    --hud-gap: 12px;
+    /* Правый край рельса: отступ + кнопка + поля рельса + рамка. */
+    --hud-rail-right: calc(var(--hud-gap) + 50px + 16px + 2px);
+  }
+  [data-hud='atlas'] .hud-map {
+    --hud-rail-right: calc(14px + 52px + 16px + 2px);
+  }
+
+  [data-hud='command'] .hud-map {
+    --frame-l: calc(var(--hud-rail-right) + var(--hud-gap));
+    --frame-t: var(--hud-gap);
+    --frame-r: var(--hud-gap);
+    --frame-b: var(--hud-gap);
+    --frame-c: 22px;
+    --frame-shape: polygon(
+      calc(var(--frame-l) + var(--frame-c)) var(--frame-t),
+      calc(100% - var(--frame-r) - var(--frame-c)) var(--frame-t),
+      calc(100% - var(--frame-r)) calc(var(--frame-t) + var(--frame-c)),
+      calc(100% - var(--frame-r)) calc(100% - var(--frame-b) - var(--frame-c)),
+      calc(100% - var(--frame-r) - var(--frame-c)) calc(100% - var(--frame-b)),
+      calc(var(--frame-l) + var(--frame-c)) calc(100% - var(--frame-b)),
+      var(--frame-l) calc(100% - var(--frame-b) - var(--frame-c)),
+      var(--frame-l) calc(var(--frame-t) + var(--frame-c))
+    );
+  }
+  [data-hud='command'] .hud-map:has(> .hud-drawer) {
+    --frame-r: calc(var(--hud-drawer-w) + 2 * var(--hud-gap));
+  }
+  /* Обрезается один канвас: clip-path предка резал бы и fixed-модалку предупреждений внутри. */
+  [data-hud='command'] .hud-map-surface {
+    clip-path: var(--frame-shape);
+  }
+
+  [data-hud='command'] .hud-map-frame {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    pointer-events: none;
+    /* Свечение — фильтром на обёртке: на самой линии его съел бы её же clip-path. */
+    filter: drop-shadow(0 0 5px rgb(var(--hud-glow) / 0.5));
+  }
+  /*
+   * Линия рамки — полоса между внешней и внутренней фигурой: один polygon() с правилом evenodd
+   * и мостиком нулевой ширины между контурами. Внутренний срез меньше на (2 − √2)·толщину —
+   * так диагональ той же толщины, что и стороны.
+   */
+  [data-hud='command'] .hud-map-frame > i {
+    --s: 1.5px;
+    --ci: calc(var(--frame-c) - 0.9px);
+    position: absolute;
+    inset: 0;
+    display: block;
+    background:
+      radial-gradient(circle at var(--frame-l) var(--frame-t), rgb(var(--hud-glow-hi)), transparent 160px),
+      radial-gradient(circle at calc(100% - var(--frame-r)) var(--frame-t), rgb(var(--hud-glow-hi)), transparent 160px),
+      radial-gradient(circle at var(--frame-l) calc(100% - var(--frame-b)), rgb(var(--hud-glow-hi)), transparent 160px),
+      radial-gradient(circle at calc(100% - var(--frame-r)) calc(100% - var(--frame-b)), rgb(var(--hud-glow-hi)), transparent 160px),
+      rgb(var(--hud-glow) / 0.42);
+    clip-path: polygon(
+      evenodd,
+      calc(var(--frame-l) + var(--frame-c)) var(--frame-t),
+      calc(100% - var(--frame-r) - var(--frame-c)) var(--frame-t),
+      calc(100% - var(--frame-r)) calc(var(--frame-t) + var(--frame-c)),
+      calc(100% - var(--frame-r)) calc(100% - var(--frame-b) - var(--frame-c)),
+      calc(100% - var(--frame-r) - var(--frame-c)) calc(100% - var(--frame-b)),
+      calc(var(--frame-l) + var(--frame-c)) calc(100% - var(--frame-b)),
+      var(--frame-l) calc(100% - var(--frame-b) - var(--frame-c)),
+      var(--frame-l) calc(var(--frame-t) + var(--frame-c)),
+      calc(var(--frame-l) + var(--frame-c)) var(--frame-t),
+      calc(var(--frame-l) + var(--s) + var(--ci)) calc(var(--frame-t) + var(--s)),
+      calc(var(--frame-l) + var(--s)) calc(var(--frame-t) + var(--s) + var(--ci)),
+      calc(var(--frame-l) + var(--s)) calc(100% - var(--frame-b) - var(--s) - var(--ci)),
+      calc(var(--frame-l) + var(--s) + var(--ci)) calc(100% - var(--frame-b) - var(--s)),
+      calc(100% - var(--frame-r) - var(--s) - var(--ci)) calc(100% - var(--frame-b) - var(--s)),
+      calc(100% - var(--frame-r) - var(--s)) calc(100% - var(--frame-b) - var(--s) - var(--ci)),
+      calc(100% - var(--frame-r) - var(--s)) calc(var(--frame-t) + var(--s) + var(--ci)),
+      calc(100% - var(--frame-r) - var(--s) - var(--ci)) calc(var(--frame-t) + var(--s)),
+      calc(var(--frame-l) + var(--s) + var(--ci)) calc(var(--frame-t) + var(--s))
+    );
+  }
+
+  /* Подсказка цепочки и левый нижний угол — внутри поля, правее рельса. */
+  [data-hud] .hud-guide {
+    left: calc(var(--hud-rail-right) + var(--hud-gap) + 10px);
+    top: calc(var(--hud-gap) + 10px);
+  }
+  [data-hud] .hud-corner {
+    left: calc(var(--hud-rail-right) + var(--hud-gap) + 10px);
+    bottom: calc(var(--hud-gap) + 10px);
+  }
+}
+
+/* ==========================================================================
+   ШАПКА
+   ========================================================================== */
+.hud-topbar {
+  background: var(--surface-1);
+  border-color: var(--edge);
+}
+.hud-divider {
+  background: var(--edge);
+}
+/* Классика: обёртки чипа растворяются — ряд «значок · число · скорость», как был. */
+.hud-chip-body,
+.hud-chip-line {
+  display: contents;
+}
+.hud-chip-meter,
+.hud-wave-icon {
+  display: none;
+}
+
+@media (min-width: 768px) {
+  [data-hud] .hud-topbar {
+    height: 58px;
+    gap: 10px;
+    padding: 0 10px;
+    align-items: center;
+  }
+  [data-hud] .hud-chips {
+    height: 100%;
+    align-items: center;
+    gap: 8px;
+    /* Поля, чтобы свечение и тень чипов не срезал overflow ленты. */
+    padding: 0 4px;
+  }
+  [data-hud] .hud-chip {
+    position: relative;
+    isolation: isolate;
+    height: 44px;
+    min-width: 104px;
+    gap: 9px;
+    padding: 0 13px 0 10px;
+  }
+  [data-hud] .hud-chip-icon {
+    --hud-chip-icon: 22px;
+  }
+  [data-hud] .hud-chip-icon > svg.game-icon {
+    width: var(--hud-chip-icon);
+    height: var(--hud-chip-icon);
+    filter: drop-shadow(0 0 6px currentColor);
+  }
+  /* Картинка-значок из редактора задаёт размер инлайном — перебить можно только так. */
+  [data-hud] .hud-chip-icon > img.game-icon {
+    width: var(--hud-chip-icon) !important;
+    height: var(--hud-chip-icon) !important;
+  }
+  [data-hud] .hud-chip-body {
+    display: flex;
+    min-width: 0;
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+  }
+  [data-hud] .hud-chip-line {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    white-space: nowrap;
+  }
+  [data-hud] .hud-chip-value {
+    font-family: var(--hud-font);
+    font-size: 15px;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    line-height: 1;
+  }
+  [data-hud] .hud-chip-delta {
+    font-family: var(--hud-font);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1;
+  }
+  [data-hud] .hud-chip-meter {
+    display: block;
+    height: 3px;
+    overflow: hidden;
+    border-radius: 2px;
+    background: rgb(0 0 0 / 0.4);
+  }
+  [data-hud] .hud-chip-meter > i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    box-shadow: 0 0 6px rgb(var(--hud-glow) / 0.7);
+    transition: width var(--dur-slow) var(--ease-snap);
+  }
+
+  [data-hud] .hud-divider {
+    align-self: center;
+    height: 28px;
+    margin: 0 4px;
+    background: rgb(var(--hud-glow) / 0.3);
+  }
+  [data-hud] .hud-tools,
+  [data-hud] .hud-alarms {
+    height: 100%;
+    align-items: center;
+    gap: 8px;
+    border-left: 0;
+  }
+  [data-hud] .hud-alarm {
+    height: auto;
+    padding: 0 2px;
+  }
+  [data-hud] .hud-wave {
+    display: inline-flex;
+    height: 40px;
+    align-items: center;
+    gap: 7px;
+    padding: 0 13px;
+    font-family: var(--hud-font);
+    font-size: 13px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+  }
+  [data-hud] .hud-wave-icon {
+    display: inline-block;
+    width: 22px;
+    height: 22px;
+  }
+  [data-hud] .hud-wave.badge-warning {
+    border: 1px solid rgb(var(--c-amber-300) / 0.5);
+    background: rgb(var(--c-amber-300) / 0.08);
+    color: var(--warning);
+    box-shadow: 0 0 12px rgb(var(--c-amber-300) / 0.15);
+  }
+  [data-hud] .hud-wave.badge-danger {
+    border: 1px solid rgb(var(--c-rose-400) / 0.6);
+    background: rgb(var(--c-rose-400) / 0.1);
+    color: var(--danger);
+    box-shadow: 0 0 14px rgb(var(--c-rose-400) / 0.25);
+  }
+  [data-hud] .hud-tool {
+    height: 44px;
+    min-width: 44px;
+    justify-content: center;
+    padding: 0 13px;
+    color: var(--text-secondary);
+  }
+  [data-hud] .hud-tool .game-icon,
+  [data-hud] .hud-tool svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  /* ——— Командный центр: сегменты со срезанными углами ——— */
+  [data-hud='command'] .hud-topbar {
+    border-bottom: 1px solid rgb(var(--hud-glow) / 0.38);
+    background: linear-gradient(180deg, rgb(var(--c-ink-850) / 0.98), rgb(var(--c-ink-925) / 0.98));
+    box-shadow:
+      0 1px 0 rgb(var(--hud-glow) / 0.1),
+      0 10px 26px rgb(0 0 0 / 0.4);
+  }
+  /*
+   * Срезанные углы с рамкой: сам чип — цвет рамки под clip-path, а ::before на пиксель меньше
+   * — заливка. Обычная border по диагонали среза не рисуется, clip-path её просто отрезает.
+   */
+  [data-hud='command'] .hud-chip,
+  [data-hud='command'] .hud-tool,
+  [data-hud='command'] .hud-wave {
+    --cut: 9px;
+    position: relative;
+    isolation: isolate;
+    border: 0;
+    border-radius: 0;
+    background: rgb(var(--hud-glow) / 0.3);
+    clip-path: polygon(var(--cut) 0, 100% 0, 100% calc(100% - var(--cut)), calc(100% - var(--cut)) 100%, 0 100%, 0 var(--cut));
+    box-shadow: none;
+  }
+  [data-hud='command'] .hud-chip::before,
+  [data-hud='command'] .hud-tool::before,
+  [data-hud='command'] .hud-wave::before {
+    content: '';
+    position: absolute;
+    inset: 1px;
+    z-index: -1;
+    background: linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-ink-900)));
+    clip-path: polygon(
+      calc(var(--cut) - 0.6px) 0,
+      100% 0,
+      100% calc(100% - var(--cut) + 0.6px),
+      calc(100% - var(--cut) + 0.6px) 100%,
+      0 100%,
+      0 calc(var(--cut) - 0.6px)
+    );
+  }
+  [data-hud='command'] .hud-chip:hover,
+  [data-hud='command'] .hud-tool:hover {
+    background: rgb(var(--hud-glow) / 0.75);
+  }
+  [data-hud='command'] .hud-chip:hover::before,
+  [data-hud='command'] .hud-tool:hover::before {
+    background: linear-gradient(180deg, rgb(var(--c-ink-750)), rgb(var(--c-ink-850)));
+  }
+  [data-hud='command'] .hud-wave.badge-warning {
+    background: rgb(var(--c-amber-300) / 0.55);
+  }
+  [data-hud='command'] .hud-wave.badge-danger {
+    background: rgb(var(--c-rose-400) / 0.7);
+  }
+  [data-hud='command'] .hud-wave.badge-warning::before {
+    background: linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-amber-950) / 0.9));
+  }
+  [data-hud='command'] .hud-wave.badge-danger::before {
+    background: linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-rose-950) / 0.9));
+  }
+
+  /* ——— Атлас: стеклянные карточки над космосом ——— */
+  [data-hud='atlas'] .hud-topbar {
+    height: 70px;
+    padding: 8px 14px 0;
+    border-bottom: 0;
+    background: transparent;
+  }
+  [data-hud='atlas'] .hud-chip,
+  [data-hud='atlas'] .hud-tool,
+  [data-hud='atlas'] .hud-wave {
+    border: 1px solid rgb(var(--hud-glow) / 0.34);
+    border-radius: 13px;
+    background: linear-gradient(180deg, rgb(var(--c-ink-750) / 0.72), rgb(var(--c-ink-900) / 0.78));
+    box-shadow:
+      inset 0 1px 0 rgb(var(--c-ink-50) / 0.1),
+      0 6px 16px rgb(0 0 0 / 0.35),
+      0 0 14px rgb(var(--hud-glow) / 0.12);
+    backdrop-filter: blur(10px);
+  }
+  [data-hud='atlas'] .hud-chip {
+    height: 52px;
+    min-width: 116px;
+    padding: 0 15px 0 12px;
+  }
+  [data-hud='atlas'] .hud-chip-icon {
+    --hud-chip-icon: 26px;
+  }
+  [data-hud='atlas'] .hud-chip-value {
+    font-size: 16px;
+  }
+  [data-hud='atlas'] .hud-chip-meter {
+    height: 4px;
+    border-radius: 3px;
+  }
+  [data-hud='atlas'] .hud-tool {
+    height: 52px;
+    min-width: 52px;
+  }
+  [data-hud='atlas'] .hud-wave {
+    height: 46px;
+  }
+  [data-hud='atlas'] .hud-chip:hover,
+  [data-hud='atlas'] .hud-tool:hover {
+    border-color: rgb(var(--hud-glow) / 0.7);
+    background: linear-gradient(180deg, rgb(var(--c-ink-700) / 0.8), rgb(var(--c-ink-850) / 0.82));
+    box-shadow:
+      inset 0 1px 0 rgb(var(--c-ink-50) / 0.12),
+      0 6px 16px rgb(0 0 0 / 0.35),
+      0 0 18px rgb(var(--hud-glow) / 0.3);
+  }
+  [data-hud='atlas'] .hud-wave.badge-warning {
+    border-color: rgb(var(--c-amber-300) / 0.55);
+    background: linear-gradient(180deg, rgb(var(--c-amber-950) / 0.55), rgb(var(--c-ink-900) / 0.8));
+  }
+  [data-hud='atlas'] .hud-wave.badge-danger {
+    border-color: rgb(var(--c-rose-400) / 0.7);
+    background: linear-gradient(180deg, rgb(var(--c-rose-950) / 0.6), rgb(var(--c-ink-900) / 0.8));
+  }
+}
+
+/* ==========================================================================
+   БЫСТРЫЙ РЕЛЬС
+   ========================================================================== */
+.hud-rail {
+  background: var(--surface-2);
+  border-color: var(--edge);
+}
+.hud-rail-btn {
+  color: var(--text-muted);
+}
+.hud-rail-btn--toggle {
+  border-color: var(--edge);
+}
+.hud-rail-btn[data-tone='danger'] {
+  color: var(--danger);
+}
+.hud-rail-btn[aria-pressed='true'] {
+  background: rgb(var(--c-azure-400) / 0.16);
+  color: var(--info);
+}
+.hud-rail-btn[data-tone='flows'][aria-pressed='true'] {
+  background: rgb(var(--c-mint-400) / 0.16);
+  color: var(--accent);
+}
+.hud-rail-btn[data-tone='showcase'][aria-pressed='true'] {
+  background: rgb(var(--c-amber-300) / 0.16);
+  color: var(--warning);
+}
+
+@media (min-width: 768px) {
+  [data-hud] .hud-rail:not(.hud-rail--bottom) {
+    left: var(--hud-gap);
+    top: var(--hud-gap);
+    gap: 7px;
+    padding: 8px;
+    overflow: visible;
+  }
+  [data-hud] .hud-rail-btn {
+    width: 50px;
+    height: 50px;
+    border: 1px solid transparent;
+  }
+  [data-hud] .hud-rail-btn .game-icon {
+    width: 22px;
+    height: 22px;
+  }
+  [data-hud] .hud-rail-btn:hover {
+    color: var(--text-primary);
+  }
+
+  /* ——— Командный центр ——— */
+  [data-hud='command'] .hud-rail:not(.hud-rail--bottom) {
+    border: 1px solid rgb(var(--hud-glow) / 0.36);
+    border-radius: 3px;
+    background: linear-gradient(180deg, rgb(var(--c-ink-850) / 0.97), rgb(var(--c-ink-925) / 0.97));
+    box-shadow:
+      0 14px 32px rgb(0 0 0 / 0.45),
+      inset 0 1px 0 rgb(var(--hud-glow) / 0.14);
+  }
+  [data-hud='command'] .hud-rail-btn {
+    border-color: rgb(var(--hud-glow) / 0.16);
+    border-radius: 3px;
+    background: rgb(var(--c-ink-800) / 0.6);
+  }
+  [data-hud='command'] .hud-rail-btn:hover {
+    border-color: rgb(var(--hud-glow) / 0.55);
+    background: rgb(var(--hud-glow) / 0.08);
+  }
+  [data-hud='command'] .hud-rail-btn[aria-pressed='true'] {
+    border-color: rgb(var(--hud-glow) / 0.9);
+    background: linear-gradient(90deg, rgb(var(--hud-glow) / 0.24), rgb(var(--hud-glow) / 0.06));
+    color: rgb(var(--hud-glow-hi));
+    box-shadow:
+      0 0 14px rgb(var(--hud-glow) / 0.35),
+      inset 0 0 10px rgb(var(--hud-glow) / 0.22);
+  }
+  /* Метка активного раздела на внешнем краю рельса. */
+  [data-hud='command'] .hud-rail-btn[aria-pressed='true']::before {
+    content: '';
+    position: absolute;
+    left: -9px;
+    top: 9px;
+    bottom: 9px;
+    width: 3px;
+    border-radius: 2px;
+    background: rgb(var(--hud-glow-hi));
+    box-shadow: 0 0 8px rgb(var(--hud-glow));
+  }
+
+  /* ——— Атлас ——— */
+  [data-hud='atlas'] .hud-rail:not(.hud-rail--bottom) {
+    left: 14px;
+    gap: 8px;
+    border: 1px solid rgb(var(--hud-glow) / 0.3);
+    border-radius: 18px;
+    background: linear-gradient(180deg, rgb(var(--c-ink-800) / 0.7), rgb(var(--c-ink-900) / 0.72));
+    box-shadow:
+      inset 0 1px 0 rgb(var(--c-ink-50) / 0.08),
+      0 16px 40px rgb(0 0 0 / 0.45),
+      0 0 18px rgb(var(--hud-glow) / 0.1);
+    backdrop-filter: blur(12px);
+  }
+  [data-hud='atlas'] .hud-rail-btn {
+    width: 52px;
+    height: 52px;
+    border-color: rgb(var(--hud-glow) / 0.2);
+    border-radius: 13px;
+    background: linear-gradient(180deg, rgb(var(--c-ink-700) / 0.55), rgb(var(--c-ink-850) / 0.6));
+    box-shadow: inset 0 1px 0 rgb(var(--c-ink-50) / 0.07);
+  }
+  [data-hud='atlas'] .hud-rail-btn:hover {
+    border-color: rgb(var(--hud-glow) / 0.55);
+  }
+  [data-hud='atlas'] .hud-rail-btn[aria-pressed='true'] {
+    border-color: rgb(var(--hud-glow) / 0.95);
+    background: radial-gradient(circle at 50% 35%, rgb(var(--hud-glow) / 0.38), rgb(var(--hud-glow) / 0.08) 72%);
+    color: rgb(var(--c-azure-100));
+    box-shadow:
+      0 0 0 1px rgb(var(--hud-glow) / 0.25),
+      0 0 18px rgb(var(--hud-glow) / 0.5),
+      inset 0 0 12px rgb(var(--hud-glow) / 0.3);
+  }
+}
+
+/* Отметки «нажато» у слоёв (потоки, витрина) — своими цветами и в стилях HUD. */
+[data-hud] .hud-rail-btn[data-tone='flows'][aria-pressed='true'] {
+  border-color: rgb(var(--c-mint-400) / 0.8);
+  background: rgb(var(--c-mint-400) / 0.14);
+  color: var(--accent);
+  box-shadow: 0 0 14px rgb(var(--c-mint-400) / 0.3);
+}
+[data-hud] .hud-rail-btn[data-tone='showcase'][aria-pressed='true'] {
+  border-color: rgb(var(--c-amber-300) / 0.8);
+  background: rgb(var(--c-amber-300) / 0.14);
+  color: var(--warning);
+  box-shadow: 0 0 14px rgb(var(--c-amber-300) / 0.3);
+}
+/* Слой — не раздел: метки «открыт раздел» на краю рельса у него нет. */
+[data-hud] .hud-rail-btn[data-tone='flows']::before,
+[data-hud] .hud-rail-btn[data-tone='showcase']::before {
+  content: none;
+}
+
+/* ==========================================================================
+   БОКОВАЯ ПАНЕЛЬ
+   ========================================================================== */
+.hud-drawer {
+  background: var(--surface-1);
+  border-color: var(--edge-strong);
+}
+.hud-drawer-header {
+  background: linear-gradient(180deg, rgb(var(--c-azure-300)) 0%, rgb(var(--c-azure-500)) 100%);
+  color: var(--ink-950);
+}
+
+@media (min-width: 640px) {
+  [data-hud] .hud-map {
+    --hud-gap: 12px;
+    --hud-drawer-w: 400px;
+  }
+  [data-hud] .hud-drawer {
+    top: var(--hud-gap);
+    right: var(--hud-gap);
+    bottom: var(--hud-gap);
+    width: var(--hud-drawer-w);
+    overflow: hidden;
+  }
+}
+@media (min-width: 1280px) {
+  [data-hud] .hud-map {
+    --hud-drawer-w: 420px;
+  }
+}
+
+[data-hud] .hud-drawer-header {
+  height: 56px;
+  gap: 8px;
+  padding: 0 10px 0 12px;
+  color: var(--text-primary);
+}
+[data-hud] .hud-drawer-title {
+  justify-content: flex-start;
+  gap: 10px;
+  font-family: var(--hud-font);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+[data-hud] .hud-drawer-title .game-icon {
+  width: 24px;
+  height: 24px;
+  color: rgb(var(--hud-glow-hi));
+  filter: drop-shadow(0 0 6px rgb(var(--hud-glow) / 0.6));
+}
+[data-hud] .hud-drawer-btn {
+  width: 34px;
+  height: 34px;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+}
+[data-hud] .hud-drawer-btn:hover {
+  border-color: rgb(var(--hud-glow) / 0.45);
+  background: rgb(var(--hud-glow) / 0.12);
+  color: var(--text-primary);
+}
+
+/* ——— Командный центр ——— */
+[data-hud='command'] .hud-drawer {
+  border: 1px solid rgb(var(--hud-glow) / 0.42);
+  border-radius: 3px;
+  background: linear-gradient(180deg, rgb(var(--c-ink-850) / 0.97), rgb(var(--c-ink-925) / 0.98));
+  box-shadow:
+    0 18px 44px rgb(0 0 0 / 0.5),
+    inset 0 1px 0 rgb(var(--hud-glow) / 0.16),
+    0 0 22px rgb(var(--hud-glow) / 0.1);
+}
+[data-hud='command'] .hud-drawer-header {
+  border-bottom: 1px solid rgb(var(--hud-glow) / 0.3);
+  background: linear-gradient(90deg, rgb(var(--hud-glow) / 0.16), transparent 78%);
+}
+[data-hud='command'] .hud-drawer-btn {
+  border-radius: 3px;
+}
+
+/* ——— Атлас ——— */
+[data-hud='atlas'] .hud-drawer {
+  border: 1px solid rgb(var(--hud-glow) / 0.34);
+  border-radius: 20px;
+  /* Стекло, но плотное: при 0.8 сквозь панель читался край поля, и это выглядело как шов. */
+  background: linear-gradient(180deg, rgb(var(--c-ink-850) / 0.9), rgb(var(--c-ink-925) / 0.94));
+  box-shadow:
+    inset 0 1px 0 rgb(var(--c-ink-50) / 0.09),
+    0 24px 60px rgb(0 0 0 / 0.5),
+    0 0 28px rgb(var(--hud-glow) / 0.14);
+  backdrop-filter: blur(16px) saturate(1.15);
+}
+[data-hud='atlas'] .hud-drawer-header {
+  height: 62px;
+  padding: 0 12px 0 18px;
+  border-bottom: 1px solid rgb(var(--hud-glow) / 0.18);
+  background: transparent;
+}
+[data-hud='atlas'] .hud-drawer-btn {
+  width: 38px;
+  height: 38px;
+  border-color: rgb(var(--hud-glow) / 0.35);
+  border-radius: 11px;
+  background: rgb(var(--c-ink-800) / 0.6);
+}
+
+@media (max-width: 639px) {
+  [data-hud] .hud-drawer {
+    border-radius: 0;
+  }
+}
+
+/* ==========================================================================
+   КАРТОЧКИ ВНУТРИ ПАНЕЛЕЙ (дерево технологий и всё, что берёт .hud-card / .hud-tab)
+   ========================================================================== */
+[data-hud] .hud-heading,
+[data-hud] .hud-tab {
+  font-family: var(--hud-font);
+}
+[data-hud] .hud-tab {
+  height: 42px;
+  font-size: 13px;
+  letter-spacing: 0.08em;
+}
+[data-hud] .hud-tab[aria-pressed='true'] {
+  border-color: rgb(var(--hud-glow) / 0.85);
+  background: linear-gradient(180deg, rgb(var(--hud-glow) / 0.26), rgb(var(--hud-glow) / 0.1));
+  color: rgb(var(--c-azure-200));
+  box-shadow:
+    0 0 14px rgb(var(--hud-glow) / 0.3),
+    inset 0 0 12px rgb(var(--hud-glow) / 0.2);
+}
+[data-hud] .hud-card {
+  border-color: rgb(var(--hud-glow) / 0.24);
+  background: linear-gradient(180deg, rgb(var(--c-ink-800) / 0.7), rgb(var(--c-ink-900) / 0.7));
+}
+[data-hud] .hud-card .hud-heading {
+  font-size: 15px;
+  letter-spacing: 0.06em;
+}
+[data-hud] .hud-tech {
+  background: rgb(var(--c-ink-850) / 0.75);
+}
+[data-hud] .hud-tech[data-state='done'] {
+  border-color: rgb(var(--c-mint-400) / 0.55);
+  background: linear-gradient(90deg, rgb(var(--c-mint-400) / 0.12), rgb(var(--c-ink-850) / 0.75) 70%);
+  box-shadow: inset 0 0 14px rgb(var(--c-mint-400) / 0.08);
+}
+[data-hud] .hud-tech[data-state='ready'] {
+  border-color: rgb(var(--hud-glow) / 0.6);
+  box-shadow: 0 0 12px rgb(var(--hud-glow) / 0.15);
+}
+[data-hud] .hud-tech-icon {
+  width: 40px;
+  height: 40px;
+  border-color: rgb(var(--hud-glow) / 0.35);
+  background: radial-gradient(circle at 50% 35%, rgb(var(--hud-glow) / 0.2), rgb(var(--c-ink-900) / 0.9) 75%);
+}
+[data-hud] .hud-tech[data-state='done'] .hud-tech-icon {
+  border-color: rgb(var(--c-mint-400) / 0.5);
+  background: radial-gradient(circle at 50% 35%, rgb(var(--c-mint-400) / 0.22), rgb(var(--c-ink-900) / 0.9) 75%);
+}
+[data-hud] .hud-tech-icon .game-icon {
+  width: 20px;
+  height: 20px;
+  filter: drop-shadow(0 0 5px currentColor);
+}
+[data-hud] .hud-tech-meter > span {
+  box-shadow: 0 0 8px currentColor;
+}
+[data-hud] .hud-tech[data-state='done'] .hud-tech-meter > span {
+  color: rgb(var(--c-mint-400));
+}
+[data-hud] .hud-tech .hud-tech-meter > span {
+  color: rgb(var(--hud-glow));
+}
+
+[data-hud='command'] .hud-tab,
+[data-hud='command'] .hud-card,
+[data-hud='command'] .hud-tech,
+[data-hud='command'] .hud-tech-icon {
+  border-radius: 3px;
+}
+[data-hud='atlas'] .hud-tab {
+  border-radius: 13px;
+}
+[data-hud='atlas'] .hud-card {
+  border-radius: 16px;
+  box-shadow: inset 0 1px 0 rgb(var(--c-ink-50) / 0.06);
+}
+[data-hud='atlas'] .hud-tech {
+  border-radius: 12px;
+}
+[data-hud='atlas'] .hud-tech-icon {
+  border-radius: 11px;
+}
+
+/* ==========================================================================
+   РЕДАКТОР: превью стилей во вкладке «Интерфейс»
+   Мини-макет стиля нарисован теми же приёмами, что и сам стиль, но в своих цветах: превью
+   показывает выбор, а не текущий вид, поэтому от [data-hud] страницы оно не зависит.
+   ========================================================================== */
+.hud-style-preview {
+  position: relative;
+  height: 92px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: rgb(var(--c-ink-950));
+}
+.hud-style-preview > b,
+.hud-style-preview > i,
+.hud-style-preview > s,
+.hud-style-preview > u {
+  position: absolute;
+  display: block;
+  text-decoration: none;
+}
+/* шапка */
+.hud-style-preview > b {
+  left: 6px;
+  right: 6px;
+  top: 6px;
+  height: 12px;
+}
+/* рельс */
+.hud-style-preview > i {
+  left: 6px;
+  top: 24px;
+  width: 12px;
+  bottom: 18px;
+}
+/* поле */
+.hud-style-preview > s {
+  left: 24px;
+  top: 24px;
+  right: 60px;
+  bottom: 6px;
+}
+/* панель */
+.hud-style-preview > u {
+  right: 6px;
+  top: 24px;
+  width: 48px;
+  bottom: 6px;
+}
+.hud-style-preview[data-style='classic'] > b,
+.hud-style-preview[data-style='classic'] > i,
+.hud-style-preview[data-style='classic'] > u {
+  border: 1px solid rgb(var(--c-ink-700));
+  border-radius: 2px;
+  background: rgb(var(--c-ink-850));
+}
+.hud-style-preview[data-style='classic'] > b {
+  left: 0;
+  right: 0;
+  top: 0;
+  border-width: 0 0 1px;
+  border-radius: 0;
+}
+.hud-style-preview[data-style='classic'] > u {
+  top: 18px;
+  right: 0;
+  bottom: 0;
+  border-radius: 0;
+  border-top: 6px solid rgb(var(--c-azure-400));
+}
+.hud-style-preview[data-style='classic'] > s {
+  top: 18px;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: -1;
+  background: rgb(var(--c-ink-900));
+}
+.hud-style-preview[data-style='command'] {
+  background:
+    radial-gradient(1px 1px at 30px 70px, rgb(var(--c-ink-50) / 0.7), transparent),
+    radial-gradient(1px 1px at 120px 30px, rgb(var(--c-ink-50) / 0.5), transparent),
+    rgb(var(--c-azure-950) / 0.35);
+}
+.hud-style-preview[data-style='command'] > b,
+.hud-style-preview[data-style='command'] > i,
+.hud-style-preview[data-style='command'] > u {
+  border: 1px solid rgb(var(--c-azure-400) / 0.6);
+  background: rgb(var(--c-azure-950) / 0.8);
+  box-shadow: 0 0 6px rgb(var(--c-azure-400) / 0.3);
+}
+.hud-style-preview[data-style='command'] > s {
+  border: 1px solid rgb(var(--c-azure-300) / 0.8);
+  clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+  background: rgb(var(--c-mint-700) / 0.25);
+}
+.hud-style-preview[data-style='atlas'] {
+  background:
+    radial-gradient(circle at 0% 110%, rgb(var(--c-azure-700)) 0 26px, rgb(var(--c-azure-400) / 0.4) 27px, transparent 34px),
+    radial-gradient(ellipse at 85% 10%, rgb(var(--c-azure-500) / 0.35), transparent 60%),
+    rgb(var(--c-ink-950));
+}
+.hud-style-preview[data-style='atlas'] > b,
+.hud-style-preview[data-style='atlas'] > i,
+.hud-style-preview[data-style='atlas'] > u {
+  border: 1px solid rgb(var(--c-azure-300) / 0.55);
+  border-radius: 5px;
+  background: rgb(var(--c-azure-900) / 0.45);
+  box-shadow: 0 0 8px rgb(var(--c-azure-400) / 0.35);
+}
+.hud-style-preview[data-style='atlas'] > b {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-top: 2px dotted rgb(var(--c-azure-300) / 0.8);
+}
+.hud-style-preview[data-style='atlas'] > s {
+  background: rgb(var(--c-mint-700) / 0.25);
+  border-radius: 4px;
+}

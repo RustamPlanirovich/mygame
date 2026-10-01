@@ -90,6 +90,8 @@ import {
   type TilePreset,
 } from '../../utils/tileVisualApi';
 import type { AdminRole } from '../../utils/adminApi';
+import { UI_BACKGROUND_IMAGE, isInterfaceTuningKey } from '../../core/tuning/interfaceParams';
+import { InterfaceEditor } from './gameEditor/InterfaceEditor';
 
 /**
  * Клетка превью — высота соты (та же единица, что у карты: HEX_HEIGHT). Крупнее игровой (~48),
@@ -196,8 +198,18 @@ function useCatalog(visuals: Readonly<Record<string, TileVisual>>): TileEntry[] 
   }, [buildings, visualKeys]);
 }
 
+/** Файл → data URL для ручки загрузки ассетов. */
+function readFileAsDataUrl(file: File): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ''));
+    reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
+    reader.readAsDataURL(file);
+  });
+}
+
 /** Верхние вкладки редактора. */
-type EditorMode = 'tiles' | 'buildings' | 'colors' | 'balance' | 'texts' | 'history';
+type EditorMode = 'tiles' | 'buildings' | 'colors' | 'interface' | 'balance' | 'texts' | 'history';
 
 /** Формат файла экспорта: чтобы импорт не принял за конфигурацию случайный JSON. */
 const EXPORT_FORMAT = 'yggdrasil-game-config';
@@ -213,10 +225,15 @@ function sameTable(a: Readonly<Record<string, unknown>>, b: Readonly<Record<stri
 
 /** Сколько правок параметров приходится на вкладку. */
 function countTuning(table: Readonly<Record<string, TuningValue>>) {
-  const counts = { buildings: 0, colors: 0, balance: 0, texts: 0 };
+  const counts = { buildings: 0, colors: 0, interface: 0, balance: 0, texts: 0 };
   for (const key of Object.keys(table)) {
     if (parseBuildingTuningKey(key)) {
       counts.buildings += 1;
+      continue;
+    }
+    // Раньше считались только ui.background.*, и правка стиля попадала в счётчик «Текстов».
+    if (isInterfaceTuningKey(key)) {
+      counts.interface += 1;
       continue;
     }
     const kind = describeTuningKey(key)?.kind;
@@ -431,6 +448,9 @@ export function AdminTiles({
   // Реестр параметров наполняется при загрузке модулей; версия — чтобы увидеть поздние объявления.
   const registryVersion = getTuningRegistryVersion();
   const tuningParams = useMemo(() => listTuningParams(), [registryVersion]);
+  // Параметры вкладки «Интерфейс» в общих «Цветах», «Балансе» и «Текстах» дублировались бы
+  // голыми полями без превью — там их нет.
+  const generalParams = useMemo(() => tuningParams.filter((p) => !isInterfaceTuningKey(p.key)), [tuningParams]);
 
   /** Правка одного параметра. null или значение по умолчанию — правка удаляется. */
   const setTuning = useCallback((key: string, value: TuningValue | null) => {
@@ -513,13 +533,7 @@ export function AdminTiles({
       setBusy(true);
       setError(null);
       try {
-        const data = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.onerror = () => reject(new Error('Не удалось прочитать файл.'));
-          reader.readAsDataURL(file);
-        });
-        const asset = await uploadTileAsset(file.name, data);
+        const asset = await uploadTileAsset(file.name, await readFileAsDataUrl(file));
         setAssets((prev) => [...prev.filter((a) => a.url !== asset.url), asset]);
         changeArt(asset.url);
       } catch (e) {
@@ -529,6 +543,24 @@ export function AdminTiles({
       }
     },
     [changeArt],
+  );
+
+  const onBackgroundUpload = useCallback(
+    async (file: File) => {
+      setBusy(true);
+      setError(null);
+      try {
+        // Фон — такой же ассет, как картинка тайла: та же ручка загрузки и тот же список файлов.
+        const asset = await uploadTileAsset(file.name, await readFileAsDataUrl(file));
+        setAssets((prev) => [...prev.filter((a) => a.url !== asset.url), asset]);
+        setTuning(UI_BACKGROUND_IMAGE.key, asset.url);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [setTuning],
   );
 
   const onSave = useCallback(async () => {
@@ -695,6 +727,7 @@ export function AdminTiles({
     { id: 'tiles', label: 'Тайлы и иконки', badge: changedKeys.size || undefined },
     { id: 'buildings', label: 'Здания', badge: tuningCounts.buildings || undefined },
     { id: 'colors', label: 'Цвета', badge: tuningCounts.colors || undefined },
+    { id: 'interface', label: 'Интерфейс', badge: tuningCounts.interface || undefined },
     { id: 'balance', label: 'Баланс', badge: tuningCounts.balance || undefined },
     { id: 'texts', label: 'Тексты', badge: tuningCounts.texts || undefined },
     { id: 'history', label: 'История', badge: presets.length || undefined },
@@ -1093,7 +1126,7 @@ export function AdminTiles({
 
       {mode === 'colors' && (
         <TuningParamBrowser
-          params={tuningParams}
+          params={generalParams}
           kinds={COLOR_KINDS}
           table={workingTuning}
           onChange={setTuning}
@@ -1103,9 +1136,20 @@ export function AdminTiles({
         />
       )}
 
+      {mode === 'interface' && (
+        <InterfaceEditor
+          table={workingTuning}
+          onChange={setTuning}
+          onResetKeys={resetTuningKeys}
+          assets={assets}
+          busy={busy}
+          onUpload={(file) => void onBackgroundUpload(file)}
+        />
+      )}
+
       {mode === 'balance' && (
         <TuningParamBrowser
-          params={tuningParams}
+          params={generalParams}
           kinds={NUMBER_KINDS}
           table={workingTuning}
           onChange={setTuning}
@@ -1116,7 +1160,7 @@ export function AdminTiles({
 
       {mode === 'texts' && (
         <TuningParamBrowser
-          params={tuningParams}
+          params={generalParams}
           kinds={TEXT_KINDS}
           table={workingTuning}
           onChange={setTuning}

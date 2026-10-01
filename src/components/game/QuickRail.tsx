@@ -4,7 +4,6 @@ import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore'
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
 import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
-import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
 /*
  * Быстрая панель на левом краю карты. Раньше любой раздел открывался в два-три клика
@@ -69,13 +68,16 @@ export function QuickRail({
   const bottom = variant === 'bottom';
 
   return (
+    /*
+     * Цвета рельса и кнопок — в hud.css по `aria-pressed` и `data-tone`, а не инлайном: стиль
+     * интерфейса (командный центр, атлас) перекрашивает их, не перебивая инлайн через !important.
+     */
     <div
       className={
         bottom
-          ? 'absolute inset-x-0 bottom-0 z-20 flex border-t'
-          : 'absolute left-2 top-2 z-20 flex flex-col overflow-hidden rounded-md border'
+          ? 'hud-rail hud-rail--bottom absolute inset-x-0 bottom-0 z-20 flex border-t'
+          : 'hud-rail absolute left-2 top-2 z-20 flex flex-col overflow-hidden rounded-md border'
       }
-      style={{ background: 'var(--surface-2)', borderColor: 'var(--edge)' }}
     >
       {rail.map((item) => {
         const active = section === item.id;
@@ -87,13 +89,11 @@ export function QuickRail({
             onClick={() => toggle(item.id)}
             title={item.label}
             aria-label={item.label}
-            className={`relative flex items-center justify-center transition-colors hover:bg-white/[0.08] ${
+            aria-pressed={active}
+            data-tone={item.id === 'combat' ? 'danger' : undefined}
+            className={`hud-rail-btn relative flex items-center justify-center transition-colors hover:bg-white/[0.08] ${
               bottom ? 'h-11 flex-1' : 'h-9 w-9'
             }`}
-            style={{
-              background: active ? cssColor(UI_COLOR.azure[400], 0.16) : 'transparent',
-              color: active ? 'var(--info)' : item.id === 'combat' ? 'var(--danger)' : 'var(--text-muted)',
-            }}
           >
             <GameIcon icon={item.icon} size={bottom ? 19 : 17} mono />
             {badge > 0 && (
@@ -120,12 +120,8 @@ export function QuickRail({
           title={showFlows ? 'Скрыть потоки на карте' : 'Показать потоки: куда едут ресурсы и энергия (стрелки на карте)'}
           aria-label="Потоки на карте"
           aria-pressed={showFlows}
-          className="relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
-          style={{
-            borderColor: 'var(--edge)',
-            background: showFlows ? cssColor(UI_COLOR.mint[400], 0.16) : 'transparent',
-            color: showFlows ? 'var(--accent)' : 'var(--text-muted)',
-          }}
+          data-tone="flows"
+          className="hud-rail-btn hud-rail-btn--toggle relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
         >
           <GameIcon icon="truck" size={17} mono />
         </button>
@@ -147,12 +143,8 @@ export function QuickRail({
           title={showcaseActive ? 'Закрыть витрину и вернуться к базе' : 'Витрина карты: все здания и жилы во всех состояниях'}
           aria-label="Витрина карты"
           aria-pressed={showcaseActive}
-          className="relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
-          style={{
-            borderColor: 'var(--edge)',
-            background: showcaseActive ? cssColor(UI_COLOR.amber[300], 0.16) : 'transparent',
-            color: showcaseActive ? 'var(--warning)' : 'var(--text-muted)',
-          }}
+          data-tone="showcase"
+          className="hud-rail-btn hud-rail-btn--toggle relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
         >
           <GameIcon icon="palette" size={17} mono />
         </button>

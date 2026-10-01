@@ -8,7 +8,6 @@ import { ArchivePanel } from './ArchivePanel';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import { GameIcon } from '../ui/icons';
-import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 import { ChevronLeft, X } from 'lucide-react';
 
 import { BuildPanel } from './BuildPanel';
@@ -399,30 +398,26 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   return (
     <aside
-      className="absolute bottom-0 right-0 top-0 z-30 flex w-full flex-col border-l shadow-elev-4 sm:w-[400px] xl:w-[420px]"
-      style={{ background: 'var(--surface-1)', borderColor: 'var(--edge-strong)' }}
+      className="hud-drawer absolute bottom-0 right-0 top-0 z-30 flex w-full flex-col border-l shadow-elev-4 sm:w-[400px] xl:w-[420px]"
     >
-      {/* ——— акцентная шапка: где я, как назад, как закрыть ——— */}
-      <div
-        className="flex h-9 shrink-0 items-center gap-1 px-1"
-        style={{
-          // Ступени шкалы azure: градиент перекрашивается вместе с палитрой из редактора игры.
-          background: `linear-gradient(180deg, ${cssColor(UI_COLOR.azure[300])} 0%, ${cssColor(UI_COLOR.azure[500])} 100%)`,
-          color: 'var(--ink-950)',
-        }}
-      >
+      {/*
+        ——— акцентная шапка: где я, как назад, как закрыть ———
+        Градиент по ступеням azure и цвет текста — в hud.css (.hud-drawer-header): так их
+        перекрашивает и палитра редактора, и стиль интерфейса.
+      */}
+      <div className="hud-drawer-header flex h-9 shrink-0 items-center gap-1 px-1">
         {section !== 'menu' && (
           <button
             type="button"
             onClick={() => openSection('menu')}
             title="Все разделы"
-            className="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
+            className="hud-drawer-btn flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
           >
             <ChevronLeft size={17} />
           </button>
         )}
         {/* Единый заголовок (Scens/17, §5.4): иконка раздела + название + «назад/закрыть». */}
-        <span className="flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-sm font-bold">
+        <span className="hud-drawer-title flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-sm font-bold">
           <GameIcon icon={guardedSection === 'menu' ? 'grid_view' : (active?.icon ?? 'grid_view')} size={15} mono />
           <span className="truncate">{title}</span>
         </span>
@@ -430,7 +425,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
           type="button"
           onClick={handleClose}
           title="Закрыть панель (карта на весь экран)"
-          className="flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
+          className="hud-drawer-btn flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
         >
           <X size={17} />
         </button>
@@ -441,7 +436,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         а заглушка одинаковая. Ключ по разделу — чтобы при переключении показывалась заглушка
         нового раздела, а не подвисал предыдущий.
       */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="hud-drawer-body min-h-0 flex-1 overflow-y-auto">
         <Suspense key={section} fallback={<PanelLoading />}>
           {renderSection()}
         </Suspense>

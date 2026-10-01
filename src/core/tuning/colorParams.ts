@@ -305,7 +305,12 @@ const mapColor = (name: string, label: string, hint: string, def: string) =>
   defineColor({ key: `color.map.${name}`, group: MAP_COLOR_GROUP, label, hint, default: def });
 
 export const MAP_COLOR = {
-  backdrop: mapColor('backdrop', 'Фон вокруг поля', 'Космос за краем поля и подложка под канвасом.', '#1e1f28'),
+  backdrop: mapColor(
+    'backdrop',
+    'Фон вокруг поля',
+    'Космос за краем поля и подложка под канвасом. В стилях HUD за полем — подложка стиля (вкладка «Интерфейс»).',
+    '#1e1f28',
+  ),
   surface: mapColor(
     'surface',
     'Поверхность поля',

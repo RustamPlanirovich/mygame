@@ -4,7 +4,8 @@ import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { D, formatCountdown, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
-import { isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { isSectionOpen, isSectionUnlocked, maxEraForPrestige, selectChapterPrestige } from '../../core/constants/chapters';
+import { TECHNOLOGIES } from '../../core/constants/technologies';
 import { productionValuePerSec } from '../../core/systems/runPeak';
 import { detectBottlenecks } from '../../utils/bottleneckDetector';
 import {
@@ -58,6 +59,8 @@ function Chip({
   deltaTone,
   title,
   onClick,
+  meter,
+  meterTone = 'bg-info',
   children,
 }: {
   icon: string;
@@ -67,6 +70,13 @@ function Chip({
   deltaTone?: string;
   title: string;
   onClick?: () => void;
+  /**
+   * Доля 0…1 для полосы под числом — только там, где у числа есть предел: заполненность
+   * склада, покрытие потребления, путь до технологии. Полосы видны в стилях HUD (hud.css);
+   * у кредитов предела нет, и полоса «на 58 %» там была бы выдумкой.
+   */
+  meter?: number;
+  meterTone?: string;
   children?: ReactNode;
 }) {
   const Tag = onClick ? 'button' : 'div';
@@ -75,7 +85,7 @@ function Chip({
       type={onClick ? 'button' : undefined}
       onClick={onClick}
       title={title}
-      className={`flex h-full shrink-0 items-center gap-1.5 px-2 text-left ${
+      className={`hud-chip flex h-full shrink-0 items-center gap-1.5 px-2 text-left ${
         onClick ? 'transition-colors hover:bg-white/[0.06]' : ''
       }`}
     >
@@ -84,20 +94,32 @@ function Chip({
        * в наборе нет глифа. Без обёртки такой текст наследовал 15px из шапки и был крупнее
        * самого значения; глифам же нужен размер в em, поэтому ветки разные.
        */}
-      {hasGlyph(icon) ? (
-        <GameIcon icon={icon} size={14} className={iconTone} />
-      ) : (
-        <span className={`text-2xs font-bold uppercase tracking-wide ${iconTone}`}>{icon}</span>
-      )}
-      <span className="font-mono text-xs font-semibold tabular-nums text-content-primary">
-        {value}
+      <span className="hud-chip-icon flex shrink-0 items-center">
+        {hasGlyph(icon) ? (
+          <GameIcon icon={icon} size={14} className={iconTone} />
+        ) : (
+          <span className={`text-2xs font-bold uppercase tracking-wide ${iconTone}`}>{icon}</span>
+        )}
       </span>
-      {delta !== undefined && (
-        <span className={`font-mono text-3xs tabular-nums ${deltaTone ?? 'text-content-faint'}`}>
-          {delta}
+      {/* В классическом стиле обёртки «растворяются» (display: contents) — ряд как был. */}
+      <span className="hud-chip-body">
+        <span className="hud-chip-line">
+          <span className="hud-chip-value font-mono text-xs font-semibold tabular-nums text-content-primary">
+            {value}
+          </span>
+          {delta !== undefined && (
+            <span className={`hud-chip-delta font-mono text-3xs tabular-nums ${deltaTone ?? 'text-content-faint'}`}>
+              {delta}
+            </span>
+          )}
+          {children}
         </span>
-      )}
-      {children}
+        {meter !== undefined && (
+          <span className="hud-chip-meter" aria-hidden="true">
+            <i className={meterTone} style={{ width: `${Math.round(Math.max(0, Math.min(1, meter)) * 100)}%` }} />
+          </span>
+        )}
+      </span>
     </Tag>
   );
 }
@@ -151,6 +173,23 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
 
   const combat = useGameStore((s) => s.combat);
   const prestigeCount = useGameStore(selectChapterPrestige);
+
+  /*
+   * Ближайшая технология, которую можно изучить, как только хватит очков: её цена — предел для
+   * полосы под RP. Самая дешёвая из открытых по предпосылкам и по эре главы — та, к которой
+   * игрок и копит; дальние в шапке ничего бы не сказали.
+   */
+  const technologies = useGameStore((s) => s.research.technologies);
+  const nextTech = useMemo(() => {
+    const maxEra = maxEraForPrestige(prestigeCount);
+    let best: (typeof TECHNOLOGIES)[keyof typeof TECHNOLOGIES] | null = null;
+    for (const tech of Object.values(TECHNOLOGIES)) {
+      if (technologies[tech.id] || tech.cost <= 0 || tech.era > maxEra) continue;
+      if (!tech.prerequisites.every((id) => technologies[id])) continue;
+      if (!best || tech.cost < best.cost) best = tech;
+    }
+    return best;
+  }, [technologies, prestigeCount]);
 
   const { pins, isPinned, togglePin, isFull: pinsFull, maxPins } = usePinnedResources();
   const [warehouseOpen, setWarehouseOpen] = useState(false);
@@ -234,6 +273,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         value={`${signed(energyBalance)}/с`}
         delta={`${Math.round(energyEfficiency * 100)}%`}
         deltaTone={powerDeficit ? 'text-danger' : 'text-content-faint'}
+        meter={energyEfficiency}
+        meterTone={powerDeficit ? 'bg-danger' : 'bg-accent'}
         title={`Энергобаланс\nПроизводство: +${formatNumber(energyProduction)}/с\nПотребление зданий: −${formatNumber(
           energyConsumption,
         )}/с${
@@ -260,8 +301,13 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         value={formatNumber(currency.researchPoints)}
         delta={signed(rpRate)}
         deltaTone={tone(rpRate)}
-        title={`Очки исследований\n+${formatNumber(rpRate)}/с\nКлик: исследования`}
+        title={`Очки исследований\n+${formatNumber(rpRate)}/с${
+          nextTech
+            ? `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} / ${formatNumber(nextTech.cost)}`
+            : ''
+        }\nКлик: исследования`}
         onClick={() => openPanel('research')}
+        meter={nextTech ? currency.researchPoints.toNumber() / nextTech.cost : undefined}
       />
       {/* Число-герой: производство и что его держит (Scens/19, этап 3.1). Клик — «Цепочки», когда они открыты. */}
       <Chip
@@ -318,6 +364,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         value={formatNumber(r.amount)}
         delta={full ? 'ПОЛНО' : signed(rate)}
         deltaTone={full ? 'text-danger' : tone(rate)}
+        meter={r.max.gt(0) ? r.amount.div(r.max).toNumber() : undefined}
+        meterTone={full ? 'bg-danger' : 'bg-info'}
         title={`${RESOURCE_LABEL[key]}\n${formatNumber(r.amount)} / ${formatNumber(
           r.max,
         )}\n${signed(rate)}/с\nКлик: склад`}
@@ -343,7 +391,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
       {waveCountdown !== null && (
         <button
           type="button"
-          className="flex h-full items-center px-2"
+          className="hud-alarm flex h-full items-center px-2"
           title={
             combatOpen
               ? 'До следующей волны. Клик: раздел «Бой»'
@@ -351,7 +399,10 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           }
           onClick={combatOpen ? () => openPanel('combat') : undefined}
         >
-          <span className={waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : 'badge badge-warning'}>
+          <span
+            className={`hud-wave ${waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : 'badge badge-warning'}`}
+          >
+            <GameIcon icon="show_chart" size={14} className="hud-wave-icon" />
             ВОЛНА {waveLabel}
           </span>
         </button>
@@ -359,7 +410,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
       {threat && (
         <button
           type="button"
-          className="flex h-full items-center px-2"
+          className="hud-alarm flex h-full items-center px-2"
           title="Идёт атака — клик: раздел «Бой»"
           onClick={() => openPanel('combat')}
         >
@@ -369,7 +420,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
       {hasFullStorage && (
         <button
           type="button"
-          className="flex h-full items-center px-1"
+          className="hud-alarm flex h-full items-center px-1"
           title="Часть складов заполнена — производство простаивает. Клик: склад"
           onClick={() => setWarehouseOpen(true)}
         >
@@ -385,7 +436,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
       type="button"
       onClick={() => setWarehouseOpen((v) => !v)}
       title="Склад: все ресурсы и закрепление в этой строке"
-      className="flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
+      className="hud-tool flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
     >
       <GameIcon icon="crate" size={14} className="text-accent" />
       <span className="hidden sm:inline">Склад</span>
@@ -393,12 +444,12 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   );
 
   const menuAndProfile = (
-    <div className="flex shrink-0 items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
+    <div className="hud-tools flex shrink-0 items-stretch border-l">
       <button
         type="button"
         onClick={() => togglePanel('menu')}
         title="Все разделы игры"
-        className="flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
+        className="hud-tool flex h-full items-center gap-1.5 px-2.5 text-xs font-semibold transition-colors hover:bg-white/[0.06]"
       >
         <LayoutGrid size={14} className="text-accent" />
         <span className="hidden sm:inline">Меню</span>
@@ -407,7 +458,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         type="button"
         onClick={onOpenProfile}
         title="Профиль: статистика, сохранения, настройки"
-        className="flex h-full items-center px-2 transition-colors hover:bg-white/[0.06]"
+        className="hud-tool flex h-full items-center px-2 transition-colors hover:bg-white/[0.06]"
       >
         <UserCircle size={15} className="text-info" />
       </button>
@@ -428,14 +479,14 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     />
   );
 
-  const divider = <div className="my-1.5 w-px shrink-0" style={{ background: 'var(--edge)' }} />;
+  const divider = <div className="hud-divider my-1.5 w-px shrink-0" />;
 
   /*
    * z-40 — выше правой панели (z-30): всплывающий склад живёт внутри шапки, а значит
    * внутри её контекста наложения. При z-20 его собственный z-50 ничего не решал и
    * панель перекрывала половину склада.
    */
-  const headerStyle = { background: 'var(--surface-1)', borderColor: 'var(--edge)' };
+  // Фон и граница шапки — в hud.css (.hud-topbar): стиль интерфейса перекрашивает их без !important.
 
   if (compact) {
     /*
@@ -444,7 +495,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
      * со складом и тревогами — снизу. Каждая строка прокручивается сама по себе.
      */
     return (
-      <header className="relative z-40 shrink-0 border-b text-content-secondary" style={headerStyle}>
+      <header className="hud-topbar relative z-40 shrink-0 border-b text-content-secondary">
         <div className="flex h-[32px] items-stretch">
           <div className="no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">{currencies}</div>
           {menuAndProfile}
@@ -454,7 +505,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
             {pinnedChips}
             {alarms}
           </div>
-          <div className="flex shrink-0 items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
+          <div className="hud-tools flex shrink-0 items-stretch border-l">
             {warehouseButton}
           </div>
         </div>
@@ -464,23 +515,25 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   }
 
   return (
-    <header
-      className="relative z-40 flex h-[34px] shrink-0 items-stretch border-b text-content-secondary"
-      style={headerStyle}
-    >
+    <header className="hud-topbar relative z-40 flex h-[34px] shrink-0 items-stretch border-b text-content-secondary">
       {/*
        * Валюты и ресурсы лежат в ОДНОЙ прокручиваемой полосе. Раньше валюты были жёстко
        * прибиты слева, и на узком окне фиксированные чипы выдавливали правый блок за край
        * экрана — вместе с кнопкой «Меню».
        */}
-      <div className="no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">
+      <div className="hud-chips no-scrollbar flex min-w-0 flex-1 items-stretch overflow-x-auto">
         {currencies}
         {divider}
         {pinnedChips}
-        {alarms}
       </div>
 
-      <div className="flex shrink-0 items-stretch border-l" style={{ borderColor: 'var(--edge)' }}>
+      {/*
+        Тревоги — вне прокручиваемой ленты: на узком окне закреплённые ресурсы уводили отсчёт
+        волны за край, и игрок узнавал о ней по взрывам. Дедлайн обязан быть виден всегда.
+      */}
+      <div className="hud-alarms flex shrink-0 items-stretch">{alarms}</div>
+
+      <div className="hud-tools flex shrink-0 items-stretch border-l">
         {warehouseButton}
       </div>
       {menuAndProfile}

@@ -1,6 +1,10 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import './index.css';
+// Гарнитура стилей HUD (Exo 2 с кириллицей) — своими файлами, без запросов к чужим серверам.
+import '@fontsource-variable/exo-2';
+// После index.css: правила стилей интерфейса должны идти позже утилит Tailwind того же веса.
+import './styles/hud.css';
 import './features/themeTuning'; // Цветовые правки администратора → CSS-переменные на <html>
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';

@@ -194,4 +194,15 @@ describe('параметры игры', () => {
     );
     expect(normalizeTuningPayload({ tuning: { t: 'a\u0007b\nc' } }).tuning).toEqual({ t: 'ab\nc' });
   });
+
+  // Фон интерфейса стоит в url("…") у каждого игрока: чужой адрес — запрос к чужому серверу.
+  it('фон интерфейса — только собственный файл игры', () => {
+    const bg = (value) => normalizeTuningPayload({ tuning: { 'ui.background.image': value } });
+    expect(bg('/api/tiles/assets/space-01.webp')).toEqual({ tuning: { 'ui.background.image': '/api/tiles/assets/space-01.webp' } });
+    expect(bg('')).toEqual({ tuning: { 'ui.background.image': '' } });
+    expect(bg('https://evil.example/x.png').error).toBe('INVALID_TUNING_VALUE');
+    expect(bg('/tiles/a.png") , url("https://evil.example/t.png').error).toBe('INVALID_TUNING_VALUE');
+    // Остальные тексты сервер по-прежнему не толкует: стиль из будущей версии проходит.
+    expect(normalizeTuningPayload({ tuning: { 'ui.style': 'neon' } })).toEqual({ tuning: { 'ui.style': 'neon' } });
+  });
 });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as PIXI from 'pixi.js';
 import { THEME_COLORS } from '../../core/constants/themeColors';
 import { MAP_COLOR, cssColor } from '../../core/tuning/colorParams';
@@ -610,7 +610,11 @@ export function FactoryGrid() {
       await app.init({
         width: Math.max(1, Math.floor(rect.width)),
         height: Math.max(1, Math.floor(rect.height)),
-        backgroundColor: THEME_COLORS.cyberBlack,
+        /*
+         * Канвас прозрачный: подложку рисует обёртка (цвет «Фон вокруг поля» или космос стиля
+         * интерфейса, hud.css). Непрозрачный канвас закрывал бы фон стиля целиком.
+         */
+        backgroundAlpha: 0,
         antialias: true,
         resolution: window.devicePixelRatio || 1,
         autoDensity: true,
@@ -1376,10 +1380,9 @@ export function FactoryGrid() {
     const badgeGfx = badgeGfxRef.current;
     if (!app || !g) return;
 
-    // Правка палитры карты: подписи и фон канваса захватили цвет при создании (см. syncTextStyleColors).
+    // Правка палитры карты: подписи захватили цвет при создании (см. syncTextStyleColors).
+    // Фон канваса прозрачный — его цвет CSS обёртки, перекрашивать в pixi нечего.
     syncTextStyleColors();
-    const backdrop = THEME_COLORS.cyberBlack;
-    if (app.renderer.background.color.toNumber() !== backdrop) app.renderer.background.color = backdrop;
     // Сеттер tint сам выходит, если цвет тот же, — присваивать каждую отрисовку дёшево.
     if (starsRef.current) {
       starsRef.current.blue.tint = THEME_COLORS.cyberBlue;
@@ -2425,8 +2428,12 @@ export function FactoryGrid() {
   }, [pendingPlacement]);
 
   return (
-    <div className="h-full w-full relative" style={{ background: cssColor(MAP_COLOR.backdrop) }}>
-      <div ref={containerRef} className="w-full h-full" />
+    <div
+      className="hud-map-canvas relative h-full w-full"
+      style={{ '--map-backdrop': cssColor(MAP_COLOR.backdrop) } as CSSProperties}
+    >
+      {/* hud-map-surface — только канвас: рамку стиля обрезает он, а не плашки и модалки ниже. */}
+      <div ref={containerRef} className="hud-map-surface h-full w-full" />
       
       {/*
         Плашка платформы (имя, кнопка «На базу» и срок до разрушения) живёт отдельным

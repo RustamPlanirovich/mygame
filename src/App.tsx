@@ -35,6 +35,7 @@ import type { GameSettings } from './core/gameTypes.settings';
 import { AnnouncementBanner } from './components/admin';
 import { Modal, PanelBoundary } from './components/ui';
 import type { AdminRole } from './utils/adminApi';
+import { useHudTheme } from './hooks/useHudTheme';
 
 /*
  * ЛЕНИВАЯ ЗАГРУЗКА МОДАЛЬНЫХ ОКОН (bigplan.md, пункт 34)
@@ -73,6 +74,8 @@ function App() {
    * ProfilePanel and AuthForm already use).
    */
   const [settings, setSettings] = useState<GameSettings | null>(null);
+  // Оформление интерфейса из редактора игры: стиль HUD и фоновое изображение (interfaceParams.ts).
+  const hud = useHudTheme();
   
   // Определяем устройство
   const device = useDevice();
@@ -366,7 +369,19 @@ function App() {
   }
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-cyber-black text-cyber-text">
+    <div className="hud-shell flex h-[100dvh] flex-col overflow-hidden bg-cyber-black text-cyber-text">
+      {/*
+        Подложка стиля (космос, звёзды) и фон из редактора. Слой под всем остальным внутри
+        оболочки, а не `position: relative` у каждого ребёнка: у части детей своё `fixed`.
+      */}
+      <div className="hud-backdrop" aria-hidden="true">
+        {hud.background && (
+          <div
+            className="hud-backdrop-art"
+            style={{ backgroundImage: `url("${hud.background.url}")`, opacity: hud.background.opacity }}
+          />
+        )}
+      </div>
       {/* FPS Counter (F3 в dev режиме) */}
       {showFPS && (
         <div className="fixed bottom-2 left-1/2 z-50 -translate-x-1/2 rounded bg-black/80 px-2 py-1 font-mono text-xs text-green-400">
@@ -388,8 +403,12 @@ function App() {
         Industry Idle). Раньше панель была колонкой во флексе: открытие/закрытие
         меняло ширину канваса, Pixi пересобирал сцену и камера прыгала.
       */}
-      <main className="relative min-h-0 flex-1 overflow-hidden">
+      <main className="hud-map relative min-h-0 flex-1 overflow-hidden">
         <FactoryGrid />
+        {/* Рамка поля «Командного центра»; в остальных стилях её нет (hud.css). */}
+        <div className="hud-map-frame" aria-hidden="true">
+          <i />
+        </div>
         {/* На телефоне быстрой панели слева нет места — там она нижней полосой (Scens/17, §3.10). */}
         <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} showcaseAllowed={isAdmin} />
         {/* Ориентир «что делать дальше» (пункты 20, 29): постоянный, а не одноразовое обучение */}
@@ -401,7 +420,7 @@ function App() {
           поэтому развести их фиксированным отступом было нельзя — разводит flex.
         */}
         <div
-          className={`pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-2 ${
+          className={`hud-corner pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-2 ${
             device.isMobile ? 'bottom-14' : 'bottom-3'
           }`}
         >
