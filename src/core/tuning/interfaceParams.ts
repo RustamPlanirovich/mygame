@@ -25,13 +25,14 @@ export const INTERFACE_GROUP = 'Интерфейс';
 // Стиль
 // ============================================================================
 
-/** classic — прежний плоский вид в духе Industry Idle; остальные два — HUD по референсам. */
-export const UI_STYLES = ['command', 'atlas', 'classic'] as const;
+/** classic — прежний плоский вид в духе Industry Idle; остальные — HUD по референсам. */
+export const UI_STYLES = ['command', 'atlas', 'steel', 'classic'] as const;
 export type UiStyle = (typeof UI_STYLES)[number];
 
 export const UI_STYLE_LABEL: Record<UiStyle, { name: string; hint: string }> = {
   command: { name: 'Командный центр', hint: 'Тёмный терминал: сегменты, рамка вокруг карты' },
   atlas: { name: 'Экспедиционный атлас', hint: 'Стеклянные панели над космосом' },
+  steel: { name: 'Стальной цех', hint: 'Металл, заклёпки, янтарные огни' },
   classic: { name: 'Классический', hint: 'Плоские панели Dracula, как раньше' },
 };
 
@@ -44,7 +45,7 @@ export const UI_STYLE = defineText({
   group: INTERFACE_GROUP,
   section: 'Стиль интерфейса',
   label: 'Оформление HUD',
-  hint: 'command — командный центр, atlas — экспедиционный атлас, classic — прежний плоский вид.',
+  hint: 'command — командный центр, atlas — экспедиционный атлас, steel — стальной цех, classic — прежний плоский вид.',
   default: 'command',
 });
 
@@ -121,6 +122,8 @@ const DEFAULT_ANCHORS: Record<HudStyle, HudAnchors> = {
   command: { base: '#060c17', panel: '#0e1a2a', line: '#284462', text: '#e6eef8' },
   // Атлас: на тон светлее и холоднее — стекло над космосом второго референса.
   atlas: { base: '#050b19', panel: '#10213a', line: '#2f5678', text: '#eef6ff' },
+  // Стальной цех: нейтральный графит без синевы — цвет дают янтарные огни и голубое «активное».
+  steel: { base: '#0c0e11', panel: '#1b1f24', line: '#3d434b', text: '#e9ecef' },
 };
 
 function defineAnchors(style: HudStyle): Record<keyof HudAnchors, ColorParam> {
@@ -141,6 +144,7 @@ function defineAnchors(style: HudStyle): Record<keyof HudAnchors, ColorParam> {
 export const HUD_COLOR: Record<HudStyle, Record<keyof HudAnchors, ColorParam>> = {
   command: defineAnchors('command'),
   atlas: defineAnchors('atlas'),
+  steel: defineAnchors('steel'),
 };
 
 export function readHudAnchors(style: HudStyle): HudAnchors {

@@ -181,7 +181,7 @@ body[data-hud] {
 }
 
 /*
- * Рамка поля «Командного центра». Канвас НЕ сжимается под рамку — он по-прежнему во весь
+ * Рамка поля «Командного центра» и «Стального цеха». Канвас НЕ сжимается под рамку — он по-прежнему во весь
  * <main> (иначе открытие панели меняло бы его размер, и камера прыгала бы, см. App.tsx), а
  * обрезается clip-path по той же фигуре. Справа рамка отступает от открытой панели: панель
  * стоит снаружи поля, как на референсе.
@@ -196,12 +196,19 @@ body[data-hud] {
     --hud-rail-right: calc(14px + 52px + 16px + 2px);
   }
 
+  /* Толщина рамки: --s. От неё же — отступ подсказок внутрь поля. */
   [data-hud='command'] .hud-map {
+    --s: 1.5px;
+  }
+  [data-hud='steel'] .hud-map {
+    --s: 9px;
+    --frame-c: 26px;
+  }
+  :is([data-hud='command'], [data-hud='steel']) .hud-map {
     --frame-l: calc(var(--hud-rail-right) + var(--hud-gap));
     --frame-t: var(--hud-gap);
     --frame-r: var(--hud-gap);
     --frame-b: var(--hud-gap);
-    --frame-c: 22px;
     --frame-shape: polygon(
       calc(var(--frame-l) + var(--frame-c)) var(--frame-t),
       calc(100% - var(--frame-r) - var(--frame-c)) var(--frame-t),
@@ -213,21 +220,26 @@ body[data-hud] {
       var(--frame-l) calc(var(--frame-t) + var(--frame-c))
     );
   }
-  [data-hud='command'] .hud-map:has(> .hud-drawer) {
+  [data-hud='command'] .hud-map {
+    --frame-c: 22px;
+  }
+  :is([data-hud='command'], [data-hud='steel']) .hud-map:has(> .hud-drawer) {
     --frame-r: calc(var(--hud-drawer-w) + 2 * var(--hud-gap));
   }
   /* Обрезается один канвас: clip-path предка резал бы и fixed-модалку предупреждений внутри. */
-  [data-hud='command'] .hud-map-surface {
+  :is([data-hud='command'], [data-hud='steel']) .hud-map-surface {
     clip-path: var(--frame-shape);
   }
 
-  [data-hud='command'] .hud-map-frame {
+  :is([data-hud='command'], [data-hud='steel']) .hud-map-frame {
     display: block;
     position: absolute;
     inset: 0;
     z-index: 15;
     pointer-events: none;
-    /* Свечение — фильтром на обёртке: на самой линии его съел бы её же clip-path. */
+  }
+  /* Свечение — фильтром на обёртке: на самой линии его съел бы её же clip-path. */
+  [data-hud='command'] .hud-map-frame {
     filter: drop-shadow(0 0 5px rgb(var(--hud-glow) / 0.5));
   }
   /*
@@ -235,18 +247,21 @@ body[data-hud] {
    * и мостиком нулевой ширины между контурами. Внутренний срез меньше на (2 − √2)·толщину —
    * так диагональ той же толщины, что и стороны.
    */
-  [data-hud='command'] .hud-map-frame > i {
-    --s: 1.5px;
-    --ci: calc(var(--frame-c) - 0.9px);
+  :is([data-hud='command'], [data-hud='steel']) .hud-map-frame > i {
+    --ci: calc(var(--frame-c) - var(--s) * 0.586);
     position: absolute;
     inset: 0;
     display: block;
+  }
+  [data-hud='command'] .hud-map-frame > i {
     background:
       radial-gradient(circle at var(--frame-l) var(--frame-t), rgb(var(--hud-glow-hi)), transparent 160px),
       radial-gradient(circle at calc(100% - var(--frame-r)) var(--frame-t), rgb(var(--hud-glow-hi)), transparent 160px),
       radial-gradient(circle at var(--frame-l) calc(100% - var(--frame-b)), rgb(var(--hud-glow-hi)), transparent 160px),
       radial-gradient(circle at calc(100% - var(--frame-r)) calc(100% - var(--frame-b)), rgb(var(--hud-glow-hi)), transparent 160px),
       rgb(var(--hud-glow) / 0.42);
+  }
+  :is([data-hud='command'], [data-hud='steel']) .hud-map-frame > i {
     clip-path: polygon(
       evenodd,
       calc(var(--frame-l) + var(--frame-c)) var(--frame-t),
@@ -272,12 +287,12 @@ body[data-hud] {
 
   /* Подсказка цепочки и левый нижний угол — внутри поля, правее рельса. */
   [data-hud] .hud-guide {
-    left: calc(var(--hud-rail-right) + var(--hud-gap) + 10px);
-    top: calc(var(--hud-gap) + 10px);
+    left: calc(var(--hud-rail-right) + var(--hud-gap) + var(--s, 0px) + 10px);
+    top: calc(var(--hud-gap) + var(--s, 0px) + 10px);
   }
   [data-hud] .hud-corner {
-    left: calc(var(--hud-rail-right) + var(--hud-gap) + 10px);
-    bottom: calc(var(--hud-gap) + 10px);
+    left: calc(var(--hud-rail-right) + var(--hud-gap) + var(--s, 0px) + 10px);
+    bottom: calc(var(--hud-gap) + var(--s, 0px) + 10px);
   }
 }
 
@@ -901,6 +916,324 @@ body[data-hud] {
 }
 
 /* ==========================================================================
+   СТАЛЬНОЙ ЦЕХ: металл с фаской, заклёпки, янтарные огни (третий референс).
+   Голубое здесь — только «активное» (нажатая кнопка рельса, вкладка, полосы прогресса),
+   янтарь — огни на рамке и тревоги. Всё остальное — графит без собственного цвета.
+   ========================================================================== */
+[data-hud='steel'] {
+  /* Фаска: светлая кромка сверху, тёмная снизу — так плоский прямоугольник читается металлом. */
+  --steel-bevel:
+    inset 0 1px 0 rgb(var(--c-ink-50) / 0.13),
+    inset 0 -1px 0 rgb(0 0 0 / 0.55),
+    inset 0 0 0 1px rgb(var(--c-ink-500) / 0.16);
+  --steel-plate: linear-gradient(180deg, rgb(var(--c-ink-750)), rgb(var(--c-ink-850)));
+  /* Утопленная плашка: тень сверху внутри, блик снизу — обратная фаске. */
+  --steel-inset: linear-gradient(180deg, rgb(var(--c-ink-950)), rgb(var(--c-ink-900)));
+  --steel-inset-shadow:
+    inset 0 2px 4px rgb(0 0 0 / 0.65),
+    inset 0 -1px 0 rgb(var(--c-ink-50) / 0.06);
+  /* Шлифовка: частые вертикальные риски, на глаз не видны, но снимают «пластик». */
+  --steel-brush: repeating-linear-gradient(90deg, rgb(var(--c-ink-50) / 0.018) 0 1px, transparent 1px 4px);
+  --steel-rivet: rgb(var(--c-ink-300) / 0.75) 0 1.4px, rgb(0 0 0 / 0.55) 2.2px, transparent 2.8px;
+  --steel-rivets:
+    radial-gradient(circle at 7px 7px, var(--steel-rivet)),
+    radial-gradient(circle at calc(100% - 7px) 7px, var(--steel-rivet)),
+    radial-gradient(circle at 7px calc(100% - 7px), var(--steel-rivet)),
+    radial-gradient(circle at calc(100% - 7px) calc(100% - 7px), var(--steel-rivet));
+}
+
+/* Стена из стальных листов: швы с бликом и заклёпка у каждого стыка. */
+[data-hud='steel'] .hud-shell {
+  background: var(--surface-base);
+}
+[data-hud='steel'] .hud-backdrop {
+  background-image:
+    radial-gradient(circle at 11px 11px, rgb(var(--c-ink-300) / 0.6) 0 1.6px, rgb(0 0 0 / 0.7) 2.4px, transparent 3.2px),
+    linear-gradient(90deg, rgb(0 0 0 / 0.75) 0 2px, rgb(var(--c-ink-50) / 0.07) 2px 3px, transparent 3px),
+    linear-gradient(180deg, rgb(0 0 0 / 0.75) 0 2px, rgb(var(--c-ink-50) / 0.07) 2px 3px, transparent 3px),
+    var(--steel-brush),
+    radial-gradient(ellipse 90% 80% at 50% 40%, rgb(var(--c-ink-850)), rgb(var(--c-ink-950)) 85%);
+  background-size: 320px 200px, 320px 200px, 320px 200px, auto, 100% 100%;
+}
+/* Внутри рамки — тёмная шахта, а не стена: соты должны лежать на пустоте, как на референсе. */
+[data-hud='steel'] .hud-map-surface {
+  background: radial-gradient(ellipse 80% 70% at 50% 45%, rgb(var(--c-ink-900)), rgb(var(--c-ink-950)) 80%);
+}
+
+@media (min-width: 768px) {
+  /* ——— рамка поля: толстый металл с огнями ——— */
+  [data-hud='steel'] .hud-map-frame {
+    filter: drop-shadow(0 3px 4px rgb(0 0 0 / 0.8));
+  }
+  [data-hud='steel'] .hud-map-frame > i {
+    background:
+      var(--steel-brush),
+      linear-gradient(170deg, rgb(var(--c-ink-500)), rgb(var(--c-ink-700)) 22%, rgb(var(--c-ink-800)) 55%, rgb(var(--c-ink-700)) 85%, rgb(var(--c-ink-600)));
+  }
+  /* ::after, а не ::before: псевдоэлемент «до» рисуется под линией рамки (<i>) и огни пропадали. */
+  [data-hud='steel'] .hud-map-frame::after {
+    --led: rgb(var(--c-amber-200)) 0 1.6px, rgb(var(--c-amber-400)) 2.6px, rgb(var(--c-amber-400) / 0.3) 4px, transparent 7px;
+    --edge-l: calc(var(--frame-l) + var(--s) / 2);
+    --edge-r: calc(100% - var(--frame-r) - var(--s) / 2);
+    content: '';
+    position: absolute;
+    inset: 0;
+    background:
+      radial-gradient(circle at var(--edge-l) 24%, var(--led)),
+      radial-gradient(circle at var(--edge-l) 50%, var(--led)),
+      radial-gradient(circle at var(--edge-l) 76%, var(--led)),
+      radial-gradient(circle at var(--edge-r) 24%, var(--led)),
+      radial-gradient(circle at var(--edge-r) 50%, var(--led)),
+      radial-gradient(circle at var(--edge-r) 76%, var(--led)),
+      radial-gradient(circle at calc(var(--frame-l) + 60px) calc(var(--frame-t) + var(--s) / 2), var(--led)),
+      radial-gradient(circle at calc(var(--frame-l) + 60px) calc(100% - var(--frame-b) - var(--s) / 2), var(--led));
+  }
+
+  /* ——— шапка ——— */
+  [data-hud='steel'] .hud-topbar {
+    height: 62px;
+    border-bottom: 1px solid rgb(0 0 0 / 0.85);
+    background: var(--steel-brush), linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-ink-900)));
+    box-shadow:
+      inset 0 -1px 0 rgb(var(--c-ink-50) / 0.06),
+      0 6px 16px rgb(0 0 0 / 0.55);
+  }
+  [data-hud='steel'] .hud-chip,
+  [data-hud='steel'] .hud-tool,
+  [data-hud='steel'] .hud-wave {
+    border: 1px solid rgb(0 0 0 / 0.85);
+    border-radius: 5px;
+    background: var(--steel-plate);
+    box-shadow:
+      var(--steel-bevel),
+      0 2px 4px rgb(0 0 0 / 0.45);
+  }
+  [data-hud='steel'] .hud-chip {
+    height: 48px;
+    min-width: 120px;
+  }
+  [data-hud='steel'] .hud-tool {
+    height: 48px;
+    min-width: 48px;
+  }
+  [data-hud='steel'] .hud-chip:hover,
+  [data-hud='steel'] .hud-tool:hover {
+    background: linear-gradient(180deg, rgb(var(--c-ink-700)), rgb(var(--c-ink-800)));
+  }
+  [data-hud='steel'] .hud-chip-icon {
+    --hud-chip-icon: 26px;
+  }
+  /* Сегментная полоса: маска режет заливку на бруски — как индикатор на приборной панели. */
+  [data-hud='steel'] .hud-chip-meter {
+    height: 5px;
+    border-radius: 1px;
+    background: rgb(0 0 0 / 0.55);
+    box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.6);
+  }
+  [data-hud='steel'] .hud-chip-meter > i {
+    border-radius: 0;
+    box-shadow: none;
+    -webkit-mask-image: repeating-linear-gradient(90deg, rgb(0 0 0) 0 4px, transparent 4px 6px);
+    mask-image: repeating-linear-gradient(90deg, rgb(0 0 0) 0 4px, transparent 4px 6px);
+  }
+  [data-hud='steel'] .hud-wave {
+    height: 48px;
+  }
+  [data-hud='steel'] .hud-wave.badge-warning {
+    border-color: rgb(var(--c-amber-400) / 0.85);
+    color: rgb(var(--c-amber-300));
+    box-shadow:
+      var(--steel-bevel),
+      0 0 10px rgb(var(--c-amber-400) / 0.25),
+      inset 0 0 10px rgb(var(--c-amber-400) / 0.12);
+  }
+  [data-hud='steel'] .hud-wave.badge-danger {
+    border-color: rgb(var(--c-rose-400) / 0.9);
+    color: var(--danger);
+    box-shadow:
+      var(--steel-bevel),
+      0 0 12px rgb(var(--c-rose-400) / 0.3),
+      inset 0 0 10px rgb(var(--c-rose-400) / 0.15);
+  }
+
+  /* ——— рельс ——— */
+  [data-hud='steel'] .hud-rail:not(.hud-rail--bottom) {
+    gap: 8px;
+    padding: 15px 8px;
+    border: 1px solid rgb(0 0 0 / 0.85);
+    border-radius: 6px;
+    background:
+      var(--steel-rivets),
+      var(--steel-brush),
+      linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-ink-900)));
+    box-shadow:
+      var(--steel-bevel),
+      0 10px 24px rgb(0 0 0 / 0.55);
+  }
+  [data-hud='steel'] .hud-rail-btn {
+    border-color: rgb(0 0 0 / 0.85);
+    border-radius: 4px;
+    background: var(--steel-plate);
+    box-shadow:
+      var(--steel-bevel),
+      0 1px 2px rgb(0 0 0 / 0.5);
+  }
+  [data-hud='steel'] .hud-rail-btn:hover {
+    background: linear-gradient(180deg, rgb(var(--c-ink-700)), rgb(var(--c-ink-800)));
+  }
+  /* Нажатая кнопка утоплена, по бокам — голубые скобы. */
+  [data-hud='steel'] .hud-rail-btn[aria-pressed='true'] {
+    border-color: rgb(var(--hud-glow) / 0.55);
+    background: var(--steel-inset);
+    color: rgb(var(--c-azure-200));
+    box-shadow:
+      var(--steel-inset-shadow),
+      0 0 12px rgb(var(--hud-glow) / 0.25);
+  }
+  [data-hud='steel'] .hud-rail-btn[aria-pressed='true']::before,
+  [data-hud='steel'] .hud-rail-btn[aria-pressed='true']::after {
+    content: '';
+    position: absolute;
+    top: 7px;
+    bottom: 7px;
+    width: 3px;
+    border-radius: 2px;
+    background: rgb(var(--hud-glow-hi));
+    box-shadow: 0 0 8px rgb(var(--hud-glow));
+  }
+  [data-hud='steel'] .hud-rail-btn[aria-pressed='true']::before {
+    left: -6px;
+  }
+  [data-hud='steel'] .hud-rail-btn[aria-pressed='true']::after {
+    right: -6px;
+  }
+  [data-hud='steel'] .hud-rail-btn:is([data-tone='flows'], [data-tone='showcase'])::after {
+    content: none;
+  }
+}
+
+[data-hud='steel'] .hud-rail--bottom {
+  border-top-color: rgb(0 0 0 / 0.85);
+  background: linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-ink-900)));
+}
+
+/* ——— боковая панель ——— */
+[data-hud='steel'] .hud-drawer {
+  border: 1px solid rgb(0 0 0 / 0.85);
+  border-radius: 6px;
+  background:
+    var(--steel-rivets),
+    var(--steel-brush),
+    linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-ink-900)));
+  box-shadow:
+    var(--steel-bevel),
+    0 18px 40px rgb(0 0 0 / 0.6);
+}
+/* Заголовок — утопленная табличка, как гравировка на панели. */
+[data-hud='steel'] .hud-drawer-header {
+  height: 56px;
+  margin: 12px 12px 4px;
+  padding: 0 8px 0 12px;
+  border: 1px solid rgb(0 0 0 / 0.75);
+  border-radius: 4px;
+  background: var(--steel-inset);
+  box-shadow: var(--steel-inset-shadow);
+}
+[data-hud='steel'] .hud-drawer-btn {
+  border-color: rgb(0 0 0 / 0.8);
+  border-radius: 4px;
+  background: var(--steel-plate);
+  box-shadow: var(--steel-bevel);
+}
+[data-hud='steel'] .hud-drawer-btn:hover {
+  border-color: rgb(var(--hud-glow) / 0.5);
+  background: linear-gradient(180deg, rgb(var(--c-ink-700)), rgb(var(--c-ink-800)));
+}
+
+/* ——— вкладки, карточки, строки технологий ——— */
+[data-hud='steel'] .hud-tab {
+  border-color: rgb(0 0 0 / 0.8);
+  border-radius: 4px;
+  background: var(--steel-inset);
+  box-shadow: var(--steel-inset-shadow);
+}
+[data-hud='steel'] .hud-tab[aria-pressed='true'] {
+  border-color: rgb(var(--c-azure-300) / 0.9);
+  background: linear-gradient(180deg, rgb(var(--c-azure-500) / 0.6), rgb(var(--c-azure-800) / 0.75));
+  color: rgb(var(--c-azure-50));
+  box-shadow:
+    inset 0 1px 0 rgb(var(--c-azure-100) / 0.45),
+    0 0 14px rgb(var(--hud-glow) / 0.45),
+    inset 0 0 12px rgb(var(--c-azure-300) / 0.25);
+}
+[data-hud='steel'] .hud-card {
+  border-color: rgb(0 0 0 / 0.8);
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgb(var(--c-ink-850)), rgb(var(--c-ink-900)));
+  box-shadow: var(--steel-bevel);
+}
+[data-hud='steel'] .hud-tech {
+  border-color: rgb(0 0 0 / 0.75);
+  border-radius: 4px;
+  background: var(--steel-plate);
+  box-shadow: var(--steel-bevel);
+}
+[data-hud='steel'] .hud-tech[data-state='done'] {
+  border-color: rgb(var(--c-mint-400) / 0.45);
+  background: linear-gradient(90deg, rgb(var(--c-mint-400) / 0.1), transparent 60%), var(--steel-plate);
+  box-shadow:
+    var(--steel-bevel),
+    0 0 10px rgb(var(--c-mint-400) / 0.12);
+}
+[data-hud='steel'] .hud-tech[data-state='ready'] {
+  border-color: rgb(var(--hud-glow) / 0.55);
+  box-shadow:
+    var(--steel-bevel),
+    0 0 10px rgb(var(--hud-glow) / 0.15);
+}
+[data-hud='steel'] .hud-tech-icon,
+[data-hud='steel'] .hud-tech[data-state='done'] .hud-tech-icon {
+  border-color: rgb(0 0 0 / 0.8);
+  border-radius: 4px;
+  background: var(--steel-inset);
+  box-shadow: var(--steel-inset-shadow);
+}
+[data-hud='steel'] .hud-era-toggle {
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgb(0 0 0 / 0.8);
+  border-radius: 4px;
+  background: var(--steel-plate);
+  box-shadow: var(--steel-bevel);
+}
+
+/* Огоньки состояния (TechTreePanel): в остальных стилях их нет. */
+.hud-led {
+  display: none;
+}
+[data-hud='steel'] .hud-led {
+  display: block;
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgb(var(--c-ink-600));
+  box-shadow: inset 0 1px 1px rgb(0 0 0 / 0.6);
+}
+[data-hud='steel'] :is(.hud-tech[data-state='saving'] .hud-led, .hud-led[data-state='saving']) {
+  background: radial-gradient(circle at 35% 35%, rgb(var(--c-amber-200)), rgb(var(--c-amber-400)) 60%);
+  box-shadow: 0 0 6px rgb(var(--c-amber-400) / 0.8);
+}
+[data-hud='steel'] :is(.hud-tech[data-state='done'] .hud-led, .hud-led[data-state='done']) {
+  background: radial-gradient(circle at 35% 35%, rgb(var(--c-mint-200)), rgb(var(--c-mint-400)) 60%);
+  box-shadow: 0 0 6px rgb(var(--c-mint-400) / 0.8);
+}
+[data-hud='steel'] .hud-tech[data-state='ready'] .hud-led {
+  background: radial-gradient(circle at 35% 35%, rgb(var(--c-azure-100)), rgb(var(--c-azure-400)) 60%);
+  box-shadow: 0 0 6px rgb(var(--c-azure-400) / 0.8);
+}
+
+/* ==========================================================================
    РЕДАКТОР: превью стилей во вкладке «Интерфейс»
    Мини-макет стиля нарисован теми же приёмами, что и сам стиль, но в своих цветах: превью
    показывает выбор, а не текущий вид, поэтому от [data-hud] страницы оно не зависит.
@@ -1018,4 +1351,36 @@ body[data-hud] {
 .hud-style-preview[data-style='atlas'] > s {
   background: rgb(var(--c-mint-700) / 0.25);
   border-radius: 4px;
+}
+
+.hud-style-preview[data-style='steel'] {
+  background:
+    linear-gradient(90deg, rgb(0 0 0 / 0.5) 0 1px, transparent 1px) 0 0 / 40px 30px,
+    linear-gradient(180deg, rgb(var(--c-ink-800)), rgb(var(--c-ink-950)));
+}
+.hud-style-preview[data-style='steel'] > b,
+.hud-style-preview[data-style='steel'] > i,
+.hud-style-preview[data-style='steel'] > u {
+  border: 1px solid rgb(0 0 0 / 0.85);
+  border-radius: 2px;
+  background: linear-gradient(180deg, rgb(var(--c-ink-600)), rgb(var(--c-ink-800)));
+  box-shadow: inset 0 1px 0 rgb(var(--c-ink-50) / 0.2);
+}
+/* Огни превью: голубая нажатая кнопка на рельсе, янтарь на панели. */
+.hud-style-preview[data-style='steel'] > i {
+  background:
+    radial-gradient(circle at 50% 12px, rgb(var(--c-azure-300)) 0 2px, transparent 3px),
+    linear-gradient(180deg, rgb(var(--c-ink-600)), rgb(var(--c-ink-800)));
+}
+.hud-style-preview[data-style='steel'] > u {
+  background:
+    radial-gradient(circle at 6px 10px, rgb(var(--c-amber-300)) 0 1.6px, transparent 2.6px),
+    radial-gradient(circle at 6px 20px, rgb(var(--c-amber-300)) 0 1.6px, transparent 2.6px),
+    linear-gradient(180deg, rgb(var(--c-ink-600)), rgb(var(--c-ink-800)));
+}
+.hud-style-preview[data-style='steel'] > s {
+  border: 3px solid rgb(var(--c-ink-500));
+  clip-path: polygon(6px 0, calc(100% - 6px) 0, 100% 6px, 100% calc(100% - 6px), calc(100% - 6px) 100%, 6px 100%, 0 calc(100% - 6px), 0 6px);
+  background: linear-gradient(rgb(var(--c-mint-700) / 0.25), rgb(var(--c-mint-700) / 0.25)), rgb(var(--c-ink-950));
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 0.6);
 }

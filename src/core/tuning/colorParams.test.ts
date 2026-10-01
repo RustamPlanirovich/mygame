@@ -509,9 +509,10 @@ describe('index.css', async () => {
 describe('styles/hud.css', async () => {
   const hudCss = (await readCss('../../styles/hud.css')).replace(/\/\*[\s\S]*?\*\//g, '');
 
-  it('файл прочитан и задаёт оба стиля', () => {
+  it('файл прочитан и задаёт все стили HUD', () => {
     expect(hudCss).toContain("[data-hud='command']");
     expect(hudCss).toContain("[data-hud='atlas']");
+    expect(hudCss).toContain("[data-hud='steel']");
   });
 
   it('в правилах нет цветовых литералов, кроме чёрного теней', () => {

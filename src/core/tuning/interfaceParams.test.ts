@@ -3,6 +3,7 @@ import { setTuningOverrides } from './tuning';
 import {
   HUD_COLOR,
   UI_STYLE,
+  UI_STYLES,
   hudInkRamp,
   isInterfaceTuningKey,
   isUiBackgroundUrl,
@@ -48,6 +49,15 @@ describe('hudInkRamp', () => {
 });
 
 describe('стиль интерфейса', () => {
+  it('у каждого стиля HUD свои опоры шкалы, у классики — нет', () => {
+    for (const style of UI_STYLES) {
+      if (style === 'classic') expect(style in HUD_COLOR).toBe(false);
+      else expect(Object.keys(readHudAnchors(style)).sort()).toEqual(['base', 'line', 'panel', 'text']);
+    }
+    setTuningOverrides({ [UI_STYLE.key]: 'steel' });
+    expect(readUiStyle()).toBe('steel');
+  });
+
   it('по умолчанию — командный центр; неизвестный стиль не ломает игру', () => {
     expect(readUiStyle()).toBe('command');
     setTuningOverrides({ [UI_STYLE.key]: 'atlas' });

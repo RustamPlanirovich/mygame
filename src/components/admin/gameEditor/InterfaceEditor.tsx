@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useRef, type CSSProperties } from 'react';
 import { Trash2, Upload } from 'lucide-react';
 import { Field, Panel } from '../../ui';
 import { TuningRow } from './TuningFields';
@@ -17,6 +17,33 @@ import {
   type UiStyle,
 } from '../../../core/tuning/interfaceParams';
 import type { TileAsset } from '../../../utils/tileVisualApi';
+
+type HudStyle = Exclude<UiStyle, 'classic'>;
+
+/** Опоры стиля из черновика редактора (а не из действующей конфигурации): превью — до сохранения. */
+function draftAnchors(table: Readonly<Record<string, TuningValue>>, style: HudStyle): HudAnchors {
+  const p = HUD_COLOR[style];
+  return {
+    base: String(table[p.base.key] ?? p.base.default),
+    panel: String(table[p.panel.key] ?? p.panel.default),
+    line: String(table[p.line.key] ?? p.line.default),
+    text: String(table[p.text.key] ?? p.text.default),
+  };
+}
+
+/*
+ * Превью рисуется шкалой СВОЕГО стиля: иначе металл «Стального цеха» на странице «Командного
+ * центра» выходил бы синим. Классике — шкала с <html>, то есть Dracula вместе с правками «Цветов».
+ */
+function previewVars(table: Readonly<Record<string, TuningValue>>, style: UiStyle): CSSProperties {
+  if (style !== 'classic') return hudInkRamp(draftAnchors(table, style)) as CSSProperties;
+  const root = getComputedStyle(document.documentElement);
+  const out: Record<string, string> = {};
+  for (const name of Object.keys(hudInkRamp(draftAnchors(table, 'command')))) {
+    out[name] = root.getPropertyValue(name).trim();
+  }
+  return out as CSSProperties;
+}
 
 /**
  * Вкладка «Интерфейс» редактора игры: стиль HUD, его цвета и фоновое изображение.
@@ -48,15 +75,7 @@ export function InterfaceEditor({
   const opacity = Number(table[UI_BACKGROUND_OPACITY.key] ?? UI_BACKGROUND_OPACITY.default);
 
   const colorParams = style === 'classic' ? null : HUD_COLOR[style];
-  const anchors: HudAnchors | null = colorParams
-    ? {
-        base: String(table[colorParams.base.key] ?? colorParams.base.default),
-        panel: String(table[colorParams.panel.key] ?? colorParams.panel.default),
-        line: String(table[colorParams.line.key] ?? colorParams.line.default),
-        text: String(table[colorParams.text.key] ?? colorParams.text.default),
-      }
-    : null;
-  const ramp = anchors ? Object.entries(hudInkRamp(anchors)) : [];
+  const ramp = style === 'classic' ? [] : Object.entries(hudInkRamp(draftAnchors(table, style)));
 
   const row = (key: string) => {
     const param = describeTuningKey(key);
@@ -71,7 +90,7 @@ export function InterfaceEditor({
         subtitle="Один на всех игроков. Карта и здания не меняются — только шапка, рельс, панели и фон за полем."
         className="shrink-0"
       >
-        <div className="grid gap-2 sm:grid-cols-3">
+        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {UI_STYLES.map((id) => {
             const selected = id === style;
             return (
@@ -84,7 +103,7 @@ export function InterfaceEditor({
                   selected ? 'border-info bg-info/10' : 'border-edge bg-surface-3 hover:border-edge-strong'
                 }`}
               >
-                <span className="hud-style-preview isolate" data-style={id} aria-hidden="true">
+                <span className="hud-style-preview isolate" data-style={id} style={previewVars(table, id)} aria-hidden="true">
                   <b />
                   <i />
                   <s />

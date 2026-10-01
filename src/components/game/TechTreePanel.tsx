@@ -103,7 +103,10 @@ export function TechTreePanel() {
               <span className={`font-mono text-xs tabular-nums ${complete ? 'text-accent' : 'text-content-muted'}`}>
                 {done}/{eraTechs.length}
               </span>
-              <GameIcon icon={isCollapsed ? 'expand_more' : 'expand_less'} size={18} className="text-content-muted" />
+              <span className="hud-led" data-state={complete ? 'done' : 'saving'} aria-hidden="true" />
+              <span className="hud-era-toggle flex items-center justify-center">
+                <GameIcon icon={isCollapsed ? 'expand_more' : 'expand_less'} size={18} className="text-content-muted" />
+              </span>
             </button>
 
             {!isCollapsed && (
@@ -175,6 +178,11 @@ function TechRow({
       data-state={unlocked ? 'done' : canResearch ? 'ready' : blocked ? 'blocked' : 'saving'}
     >
       <div className="flex items-center gap-2.5 px-2 py-2">
+        {/*
+          Огонёк состояния — только в стиле «Стальной цех» (hud.css). Цвет = то же состояние, что
+          data-state строки: на референсе огни у всех строк одинаковые, а здесь они что-то значат.
+        */}
+        <span className="hud-led" aria-hidden="true" />
         <span
           className={`hud-tech-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-md border ${
             unlocked ? 'border-mint-400/40 text-accent' : 'border-edge text-info'
