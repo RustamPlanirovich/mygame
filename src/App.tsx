@@ -31,6 +31,7 @@ import { useMarketTransactions } from './hooks/useMarketTransactions';
 import { useDevice, useRecommendedSettings } from './hooks/useDevice';
 import { cleanupLegacyLocalStorage } from './utils/cleanupLocalStorage';
 import { isAuthenticated, getCurrentSession, getCurrentSlotId, loadSettingsFromServer } from './utils/settingsApi';
+import { clearResetTokenFromLocation, readResetTokenFromLocation } from './utils/authApi';
 import type { GameSettings } from './core/gameTypes.settings';
 import { AnnouncementBanner } from './components/admin';
 import { Modal, PanelBoundary } from './components/ui';
@@ -57,6 +58,24 @@ const AdminPanel = lazy(() => import('./components/admin').then((m) => ({ defaul
 function App() {
   const [user, setUser] = useState<{ id: number; email: string; role?: AdminRole } | null>(null);
   const [isAuthChecked, setIsAuthChecked] = useState(false);
+  /*
+   * Ссылка сброса пароля (`/#reset=…`, bigplan 55). Форма нового пароля показывается и
+   * поверх уже вошедшего игрока: ссылку могли открыть в браузере, где вход ещё жив (или чужой).
+   * hashchange — на случай, если ссылку вставили в адресную строку уже открытой вкладки.
+   */
+  const [resetToken, setResetToken] = useState<string | null>(readResetTokenFromLocation);
+  useEffect(() => {
+    const onHashChange = () => {
+      const token = readResetTokenFromLocation();
+      if (token) setResetToken(token);
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
+  const leaveReset = useCallback(() => {
+    clearResetTokenFromLocation();
+    setResetToken(null);
+  }, []);
 
   // Очищаем устаревшие данные из localStorage при первом запуске
   useEffect(() => {
@@ -354,6 +373,11 @@ function App() {
   useEffect(() => {
     if (!isAdmin) useShowcaseStore.getState().close();
   }, [isAdmin]);
+
+  // Ссылка сброса пароля важнее всего остального, включая ещё не законченную проверку входа.
+  if (resetToken) {
+    return <AuthForm resetToken={resetToken} onLeaveReset={leaveReset} />;
+  }
 
   // Показываем форму авторизации, если не проверили авторизацию или пользователь не залогинен
   if (!isAuthChecked) {

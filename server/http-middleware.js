@@ -397,6 +397,9 @@ export function requestTimeout(ms = 30_000) {
 export const LIMITS = {
   // Password guessing / account enumeration.
   auth: { name: 'auth', limit: 12, windowMs: 5 * 60_000 },
+  // Письма сброса пароля (bigplan 55): своё ведро, чтобы «не пришло, отправь ещё» не съедало
+  // попытки входа. Повтор на один аккаунт дополнительно ограничен в account-security.js.
+  passwordReset: { name: 'password-reset', limit: 5, windowMs: 15 * 60_000 },
   // Save writes: autosave is 1 per 30s, so 40/5min leaves a lot of slack for manual saves.
   saves: { name: 'saves', limit: 40, windowMs: 5 * 60_000 },
   // Order creation already has its own 60s cooldown in market.js; this is the abuse backstop.

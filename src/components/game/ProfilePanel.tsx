@@ -14,6 +14,7 @@ import { Save, LogOut, User, Mail, Shield, Clock, Gamepad2, Settings, HelpCircle
 import { Tabs } from '../ui';
 import { useUiStore } from '../../features/uiStore';
 import { ProfileStats } from './ProfileStats';
+import { AccountSecurity } from '../auth/AccountSecurity';
 
 /**
  * Куда сейчас пишется прогресс. Игрок видел только кнопку «Управление сохранениями»
@@ -259,6 +260,9 @@ export const ProfilePanel = ({
           </div>
         )}
       </div>
+
+      {/* Смена пароля и устройства со входом (bigplan 55) */}
+      <AccountSecurity email={sessionInfo?.email} />
 
       {/* Мои игры */}
       <div className="bg-cyber-darker border border-green-500/30 rounded-lg p-4 space-y-3">

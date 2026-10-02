@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import { Alert, Badge, EmptyState, Field, SkeletonRows, Stat } from '../ui';
 import { useAdminActions, useAdminStore } from '../../features/adminStore';
+import { PASSWORD_MIN_LENGTH } from '../../core/auth/passwordPolicy';
 import {
   getPlayerSave,
   type AdminRole,
@@ -70,6 +71,7 @@ type FormKind =
   | 'unban'
   | 'logout'
   | 'password'
+  | 'reset-link'
   | 'grant'
   | 'cancel-orders'
   | 'role'
@@ -194,6 +196,10 @@ export function AdminPlayerDetail({
   const panelRef = useRef<HTMLElement>(null);
   const [form, setForm] = useState<FormKind | null>(null);
 
+  // Ссылка сброса пароля (bigplan 55): показывается один раз, сразу после выдачи.
+  const [resetLink, setResetLink] = useState<{ link: string; expiresAt: string } | null>(null);
+  const [resetLinkCopied, setResetLinkCopied] = useState(false);
+
   // Форма бана
   const [banDays, setBanDays] = useState('7');
   const [banReason, setBanReason] = useState('');
@@ -279,6 +285,13 @@ export function AdminPlayerDetail({
     setNewPassword('');
     setNewPasswordRepeat('');
     setSelfConfirmEmail('');
+  }, [form]);
+
+  // Выданная ссылка сброса равносильна паролю: закрыли форму — забыли её.
+  useEffect(() => {
+    if (form === 'reset-link') return;
+    setResetLink(null);
+    setResetLinkCopied(false);
   }, [form]);
 
   if (playerId === null) return null;
@@ -461,6 +474,15 @@ export function AdminPlayerDetail({
                       >
                         <KeyRound size={12} aria-hidden="true" />
                         Сменить пароль
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-xs"
+                        onClick={() => openForm('reset-link')}
+                        disabled={busy}
+                      >
+                        <KeyRound size={12} aria-hidden="true" />
+                        Ссылка для сброса пароля
                       </button>
                       <button
                         type="button"
@@ -661,7 +683,7 @@ export function AdminPlayerDetail({
                       </Alert>
                     )}
 
-                    <Field label="Пароль" hint="минимум 6 символов">
+                    <Field label="Пароль" hint={`минимум ${PASSWORD_MIN_LENGTH} символов`}>
                       <input
                         type="text"
                         value={newPassword}
@@ -714,7 +736,7 @@ export function AdminPlayerDetail({
                         className="btn-danger btn-xs"
                         disabled={
                           busy ||
-                          newPassword.length < 6 ||
+                          newPassword.length < PASSWORD_MIN_LENGTH ||
                           (isSelf &&
                             (newPasswordRepeat !== newPassword || selfConfirmEmail !== player.email))
                         }
@@ -726,6 +748,78 @@ export function AdminPlayerDetail({
                         Отмена
                       </button>
                     </div>
+                  </div>
+                )}
+
+                {form === 'reset-link' && isAdmin && (
+                  <div className="card space-y-2">
+                    <p className="text-xs font-semibold text-content-primary">Ссылка для сброса пароля</p>
+                    {resetLink ? (
+                      <>
+                        <input
+                          type="text"
+                          readOnly
+                          value={resetLink.link}
+                          onFocus={(e) => e.currentTarget.select()}
+                          data-autofocus
+                          className="w-full rounded-md px-2 py-1.5 font-mono text-3xs"
+                        />
+                        <p className="text-3xs text-content-faint">
+                          Действует до {new Date(resetLink.expiresAt).toLocaleString('ru-RU')} и
+                          срабатывает один раз. Ссылка равносильна паролю — отправьте её лично игроку,
+                          а не в общий чат. Больше она нигде не показывается.
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            className="btn-primary btn-xs"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(resetLink.link).then(
+                                () => setResetLinkCopied(true),
+                                () => setResetLinkCopied(false),
+                              );
+                            }}
+                          >
+                            {resetLinkCopied ? 'Скопировано' : 'Скопировать'}
+                          </button>
+                          <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                            Готово
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-3xs text-content-faint">
+                          Для игрока, который не может войти, а письмо до него не доходит. Он откроет
+                          ссылку и сам задаст новый пароль — придумывать и пересылать пароль не нужно.
+                          Ссылка действует 24 часа, один раз; после смены пароля все его сессии
+                          завершатся.
+                        </p>
+                        <div className="flex gap-2">
+                          <button
+                            type="button"
+                            className="btn-primary btn-xs"
+                            disabled={busy}
+                            data-autofocus
+                            onClick={() => {
+                              void actions.issueResetLink().then((issued) => {
+                                if (!issued) return;
+                                // Без PUBLIC_URL на сервере адрес собираем из своего: админка на том же домене.
+                                setResetLink({
+                                  link: issued.link ?? window.location.origin + issued.path,
+                                  expiresAt: issued.expiresAt,
+                                });
+                              });
+                            }}
+                          >
+                            Выдать ссылку
+                          </button>
+                          <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                            Отмена
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
 

@@ -374,6 +374,13 @@ export interface PasswordResponse extends OkResponse {
   hashed: boolean;
 }
 
+/** Одноразовая ссылка сброса пароля (bigplan 55). link = null, если на сервере не задан PUBLIC_URL. */
+export interface ResetLinkResponse extends OkResponse {
+  path: string;
+  link: string | null;
+  expiresAt: string;
+}
+
 export interface GrantRequest {
   slotId?: number | null;
   credits?: string;
@@ -766,6 +773,10 @@ export function setPlayerPassword(id: number, newPassword: string): Promise<Pass
     method: 'POST',
     ...jsonBody({ newPassword }),
   });
+}
+
+export function issueResetLink(id: number): Promise<ResetLinkResponse> {
+  return request<ResetLinkResponse>(`/api/admin/players/${id}/reset-link`, { method: 'POST' });
 }
 
 export function grantToPlayer(id: number, payload: GrantRequest): Promise<GrantResponse> {

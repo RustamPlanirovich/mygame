@@ -100,6 +100,8 @@ interface AdminActions {
    */
   logoutAll: (isSelf?: boolean) => Promise<boolean>;
   resetPassword: (newPassword: string, isSelf?: boolean) => Promise<boolean>;
+  /** Ссылка сброса пароля для игрока; null — отказ (текст ошибки в action). */
+  issueResetLink: () => Promise<adminApi.ResetLinkResponse | null>;
   grant: (payload: GrantRequest) => Promise<boolean>;
   cancelOrders: () => Promise<boolean>;
   patchPlayer: (patch: PlayerPatch) => Promise<boolean>;
@@ -476,6 +478,22 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
           invalidate('overview', 'audit');
         },
       );
+    },
+
+    async issueResetLink() {
+      const id = get().selectedPlayerId;
+      if (id === null) return null;
+      let issued: adminApi.ResetLinkResponse | null = null;
+      const ok = await runAction(
+        'reset-link',
+        () => adminApi.issueResetLink(id),
+        () => 'Ссылка выдана. Передайте её игроку: она действует 24 часа и срабатывает один раз.',
+        (r) => {
+          issued = r;
+          invalidate('audit');
+        },
+      );
+      return ok ? issued : null;
     },
 
     async grant(payload) {

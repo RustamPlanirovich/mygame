@@ -39,6 +39,13 @@ import {
   getDummyStoredHash,
   warnIfLegacyPasswordMode,
 } from './auth-password.js';
+import { isPlausibleEmail, normalizeEmail, validateNewPassword } from './auth-policy.js';
+import {
+  createAccountSecurityRoutes,
+  findUsersByEmail,
+  initAccountSecurityTables,
+} from './account-security.js';
+import { createMailer } from './mailer.js';
 
 const PORT = Number(process.env.PORT ?? 5174);
 const HOST = process.env.HOST ?? '127.0.0.1';
@@ -63,11 +70,18 @@ const app = express();
 /*
  * Behind a reverse proxy (nginx/Caddy in the DEPLOY_DEBIAN.md setup) req.ip is the proxy's
  * address unless this is set — which would put all 100 players into a single rate-limit bucket
- * and log one IP for every session. Off by default so a direct-to-node deploy is not spoofable
- * via a forged X-Forwarded-For.
+ * and log one IP for every session.
+ *
+ * ПО УМОЛЧАНИЮ — 'loopback' (bigplan 55). Раньше без переменной доверия не было вовсе, а на
+ * проде её никто не задал: nginx ходит в node с 127.0.0.1, и ВСЕ игроки попадали в одно
+ * auth-ведро — 12 попыток входа/регистрации за 5 минут на весь сервер. Чужие входы запирали
+ * остальных с RATE_LIMITED, а форма показывала этот код сырым. 'loopback' доверяет только
+ * прокси на этой же машине: прямое подключение снаружи (HOST=0.0.0.0) подделать
+ * X-Forwarded-For не может — его адрес не loopback. TRUST_PROXY=0 выключает доверие совсем.
  */
-if (process.env.TRUST_PROXY) {
-  app.set('trust proxy', process.env.TRUST_PROXY === '1' ? 1 : process.env.TRUST_PROXY);
+const TRUST_PROXY = process.env.TRUST_PROXY ?? 'loopback';
+if (TRUST_PROXY && TRUST_PROXY !== '0') {
+  app.set('trust proxy', TRUST_PROXY === '1' ? 1 : TRUST_PROXY);
 }
 
 // Cheap and unconditional: security headers, a hard request deadline, and response compression.
@@ -278,15 +292,26 @@ app.get('/api/stream', authMiddleware, async (req, res) => {
 // Регистрация
 app.post('/api/auth/register', rateLimit(LIMITS.auth), async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { password } = req.body ?? {};
+    // Адрес — в нижнем регистре и без пробелов по краям (bigplan 55, см. auth-policy.js).
+    const email = normalizeEmail(req.body?.email);
     
     if (!email || !password) {
       res.status(400).json({ ok: false, error: 'EMAIL_AND_PASSWORD_REQUIRED' });
       return;
     }
+    if (!isPlausibleEmail(email)) {
+      res.status(400).json({ ok: false, error: 'INVALID_EMAIL' });
+      return;
+    }
+    const passwordError = validateNewPassword(password, { email });
+    if (passwordError) {
+      res.status(400).json({ ok: false, error: passwordError });
+      return;
+    }
 
-    // Проверяем, существует ли пользователь
-    const existing = await pool.query('SELECT id FROM users WHERE email = $1', [email]);
+    // Без учёта регистра: «Ivan@mail.ru» и «ivan@mail.ru» — один ящик и должны быть одним аккаунтом.
+    const existing = await pool.query('SELECT id FROM users WHERE LOWER(email) = $1', [email]);
     if (existing.rowCount > 0) {
       res.status(409).json({ ok: false, error: 'USER_EXISTS' });
       return;
@@ -302,10 +327,20 @@ app.post('/api/auth/register', rateLimit(LIMITS.auth), async (req, res) => {
       console.log(`[admin] ADMIN_EMAILS: новый аккаунт ${email} создан с ролью admin`);
     }
 
-    const result = await pool.query(
-      'INSERT INTO users (email, password, role) VALUES ($1, $2, $3) RETURNING id, email, role, settings, current_save_id, pinned_resources',
-      [email, storedPassword, initialRole]
-    );
+    let result;
+    try {
+      result = await pool.query(
+        'INSERT INTO users (email, password, role) VALUES ($1, $2, $3) RETURNING id, email, role, settings, current_save_id, pinned_resources',
+        [email, storedPassword, initialRole]
+      );
+    } catch (e) {
+      // Две одновременные регистрации одного адреса: проверка выше пропустила обе, UNIQUE — одну.
+      if (e?.code === '23505') {
+        res.status(409).json({ ok: false, error: 'USER_EXISTS' });
+        return;
+      }
+      throw e;
+    }
 
     const user = result.rows[0];
     
@@ -343,27 +378,44 @@ app.post('/api/auth/register', rateLimit(LIMITS.auth), async (req, res) => {
 // Вход
 app.post('/api/auth/login', rateLimit(LIMITS.auth), async (req, res) => {
   try {
-    const { email, password } = req.body;
+    const { email, password } = req.body ?? {};
     
-    if (!email || !password) {
+    if (!normalizeEmail(email) || !password) {
       res.status(400).json({ ok: false, error: 'EMAIL_AND_PASSWORD_REQUIRED' });
       return;
     }
 
-    // Пароли могут быть как scrypt-хешами, так и старыми открытыми значениями,
-    // поэтому выбираем по e-mail и сверяем в Node.
-    const result = await pool.query(
-      `SELECT id, email, password, role, ban_reason, settings, current_save_id, pinned_resources, current_slot_id, service_account,
-              (banned_until IS NOT NULL AND banned_until > NOW()) AS is_banned,
-              CASE WHEN banned_until = 'infinity'::timestamptz THEN NULL ELSE banned_until END AS banned_until
-       FROM users WHERE email = $1`,
-      [email]
+    /*
+     * Пароли могут быть как scrypt-хешами, так и старыми открытыми значениями,
+     * поэтому выбираем по e-mail и сверяем в Node.
+     *
+     * Поиск без учёта регистра (bigplan 55): раньше «Ivan@mail.ru» при регистрации и
+     * «ivan@mail.ru» при входе давали «неверный пароль». Кандидатов может быть больше одного —
+     * пара аккаунтов, заведённых до нормализации и отличающихся только регистром; точное
+     * совпадение проверяется первым, затем пароль решает, в какой из них входить.
+     */
+    const candidates = await findUsersByEmail(
+      pool,
+      email,
+      `id, email, password, role, ban_reason, settings, current_save_id, pinned_resources, current_slot_id, service_account,
+       (banned_until IS NOT NULL AND banned_until > NOW()) AS is_banned,
+       CASE WHEN banned_until = 'infinity'::timestamptz THEN NULL ELSE banned_until END AS banned_until`
     );
 
-    const row = result.rows[0] ?? null;
+    let row = null;
+    let stored = null;
+    let check = { ok: false, needsUpgrade: false };
+    for (const candidate of candidates) {
+      const result = await verifyPassword(password, candidate.password);
+      if (result.ok) {
+        row = candidate;
+        stored = candidate.password;
+        check = result;
+        break;
+      }
+    }
     // Для несуществующего e-mail тратим столько же времени — иначе адреса можно перебрать.
-    const stored = row ? row.password : await getDummyStoredHash();
-    const check = await verifyPassword(password, stored);
+    if (candidates.length === 0) await verifyPassword(password, await getDummyStoredHash());
 
     if (!row || !check.ok || row.service_account) {
       res.status(401).json({ ok: false, error: 'INVALID_CREDENTIALS' });
@@ -1232,6 +1284,8 @@ await initDb();
 // Роли, баны, журнал администратора, объявления + бутстрап ADMIN_EMAILS
 await initAdminTables(pool);
 warnIfLegacyPasswordMode();
+// Сброс пароля по ссылке и индекс LOWER(email) для входа без учёта регистра (bigplan 55)
+await initAccountSecurityTables(pool);
 
 // Инициализация таблиц для торговой биржи и гильдий
 await initMarketTables(pool);
@@ -1292,6 +1346,25 @@ createDailyRoutes(app, pool, authMiddleware);
 
 // Админ-панель (/api/admin/*) и публичные объявления (/api/announcements)
 createAdminRoutes(app, pool, authMiddleware);
+
+/*
+ * Восстановление доступа, смена пароля, список сессий (bigplan 55). SUPPORT_CONTACT — куда
+ * писать, если письмо не пришло или почта на сервере не настроена; форма входа показывает его
+ * до входа, поэтому это переменная окружения, а не параметр «Редактора игры».
+ */
+const mailer = createMailer();
+createAccountSecurityRoutes(app, {
+  pool,
+  authMiddleware,
+  createSession,
+  mailer,
+  supportContact: process.env.SUPPORT_CONTACT ?? null,
+});
+console.log(
+  mailer.enabled
+    ? `[auth] восстановление пароля по почте: ${mailer.mode === 'log' ? 'письма в консоль (MAIL_TRANSPORT=log)' : 'SMTP'}`
+    : '[auth] SMTP не настроен — «Забыли пароль?» отправляет игрока к администратору (SUPPORT_CONTACT)'
+);
 
 /*
  * Редактор тайлов (/api/tiles/*). Роли проверяет тот же страж, что и админка: правка меняет

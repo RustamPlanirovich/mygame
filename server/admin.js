@@ -13,6 +13,8 @@
  */
 import Decimal from 'break_eternity.js';
 import { encodePasswordForStorage } from './auth-password.js';
+import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from './auth-policy.js';
+import { ADMIN_RESET_TTL_MS, issueResetToken, resetPathFor, resolvePublicUrl } from './account-security.js';
 import { runOracleUpdateGuarded } from './ai-oracle.js';
 import { realtimeHub } from './realtime.js';
 
@@ -1145,13 +1147,14 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       return;
     }
 
+    // Те же границы, что у игрока при регистрации и смене пароля (auth-policy.js, bigplan 55).
     const { newPassword } = req.body ?? {};
-    if (typeof newPassword !== 'string' || newPassword.length < 6) {
-      bad(res, 400, 'PASSWORD_TOO_SHORT', 'Пароль должен содержать минимум 6 символов.');
+    if (typeof newPassword !== 'string' || newPassword.length < PASSWORD_MIN_LENGTH) {
+      bad(res, 400, 'PASSWORD_TOO_SHORT', `Пароль должен содержать минимум ${PASSWORD_MIN_LENGTH} символов.`);
       return;
     }
-    if (newPassword.length > 512) {
-      bad(res, 400, 'PASSWORD_TOO_LONG', 'Пароль слишком длинный (максимум 512 символов).');
+    if (newPassword.length > PASSWORD_MAX_LENGTH) {
+      bad(res, 400, 'PASSWORD_TOO_LONG', `Пароль слишком длинный (максимум ${PASSWORD_MAX_LENGTH} символов).`);
       return;
     }
 
@@ -1167,6 +1170,54 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     });
 
     res.json({ ok: true, sessionsRevoked: killed.rowCount, hashed: stored.startsWith('scrypt$') });
+  }));
+
+  // --------------------------------------------------------------------------
+  // POST /api/admin/players/:id/reset-link
+  // --------------------------------------------------------------------------
+
+  /*
+   * Одноразовая ссылка на сброс пароля (bigplan 55) — запасной путь, когда письмо не доходит:
+   * SMTP не настроен или игрок при регистрации ввёл несуществующий адрес. Лучше, чем «Сменить
+   * пароль»: администратор не придумывает и не пересылает сам пароль, а игрок задаёт свой.
+   * Сессии игрока не трогаем — погаснут, когда он задаст пароль по ссылке.
+   */
+  app.post('/api/admin/players/:id/reset-link', authMiddleware, guard('admin'), mutationLimiter, route(async (req, res) => {
+    const target = await loadTarget(req, res);
+    if (!target) return;
+
+    // Ссылка на чужой админский аккаунт — тот же захват, что и смена его пароля.
+    if (target.role === 'admin' && target.id !== req.userId) {
+      bad(res, 403, 'CANNOT_TARGET_ADMIN', 'Нельзя выдать ссылку сброса для другого администратора.');
+      return;
+    }
+    const service = await pool.query('SELECT service_account FROM users WHERE id = $1', [target.id]);
+    if (service.rows[0]?.service_account) {
+      bad(res, 400, 'SERVICE_ACCOUNT', 'У служебного аккаунта нет входа по паролю.');
+      return;
+    }
+
+    const { token, expiresAt } = await issueResetToken(pool, {
+      userId: target.id,
+      source: 'admin',
+      ttlMs: ADMIN_RESET_TTL_MS,
+      createdBy: req.userId,
+      ip: req.ip ?? null,
+    });
+    const path = resetPathFor(token);
+    // Только явный PUBLIC_URL, без dev-умолчания resolvePublicUrl: иначе ссылка вела бы на
+    // localhost:5173, даже когда админка открыта на другом адресе. Без переменной полный
+    // адрес соберёт сама админка из своего origin — она на том же домене, что и игра.
+    const base = process.env.PUBLIC_URL ? resolvePublicUrl() : null;
+
+    // В журнал — только факт и срок, сама ссылка равносильна паролю. Date в details
+    // сериализуется пустым объектом — пишем строкой.
+    await audit(req, 'player.reset_link', target.id, {
+      email: target.email,
+      expiresAt: new Date(expiresAt).toISOString(),
+    });
+
+    res.json({ ok: true, path, link: base ? base + path : null, expiresAt });
   }));
 
   // --------------------------------------------------------------------------

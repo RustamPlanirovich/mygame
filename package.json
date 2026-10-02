@@ -28,6 +28,7 @@
     "framer-motion": "^11.0.0",
     "lucide-react": "^0.344.0",
     "lz-string": "^1.5.0",
+    "nodemailer": "^10.0.13",
     "pg": "^8.16.3",
     "pixi.js": "^8.14.3",
     "react": "^18.2.0",

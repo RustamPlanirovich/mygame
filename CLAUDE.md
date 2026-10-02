@@ -18,7 +18,7 @@ npm run dev            # vite (5173) + node server/index.js (5174) через co
 npm run dev:web        # только фронт; /api проксируется на VITE_DEV_API_TARGET (по умолчанию 127.0.0.1:5174)
 npm run dev:api        # только API
 npm run typecheck      # tsc -b (strict, noUnusedLocals/Parameters)
-npm test               # vitest run — 37 файлов, ~408 тестов, проходят
+npm test               # vitest run — 131 файл, ~1400 тестов; интеграционные на PostgreSQL без TEST_GUILD_DATABASE_URL пропускаются
 npm run test:watch
 npm run lint           # lint:labels + eslint .
 npm run build          # vite build + tools/stash-sourcemaps.mjs (выносит .map из dist в sourcemaps/)
@@ -144,7 +144,10 @@ npx vitest run -t "за 5 секунд редкие подсистемы"
 preferences, слоты (`/api/slots`) и сейвы (`/api/saves`), SSE-поток `/api/stream`
 (`realtime.js`), health-check `/api/health`. Фичи подключаются фабриками маршрутов:
 `market.js` + `market-sim/`, `market-vault.js`, `guilds.js`, `chat.js`, `admin.js`,
-`p2p-lending.js`, `offline-trading.js`, `plans.js`, `ai.js` + `ai-oracle.js`.
+`p2p-lending.js`, `offline-trading.js`, `plans.js`, `ai.js` + `ai-oracle.js`,
+`account-security.js` + `mailer.js` (сброс пароля по ссылке из письма, смена пароля, список
+сессий; bigplan 55, [docs/AUTH_SYSTEM.md](docs/AUTH_SYSTEM.md)). E-mail ищется по `LOWER(email)`
+и пишется в нижнем регистре (`auth-policy.js`): сравнение с учётом регистра не пускало игроков.
 
 Лимит JSON-тела — 24 МБ: сейв развитой базы легко превышает 1 МБ, и старый дефолт express
 давал 413, а автосейв на клиенте ответ не проверял.
