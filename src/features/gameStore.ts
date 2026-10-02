@@ -206,6 +206,7 @@ import {
 } from '../core/systems/baseDefenseStatus';
 import { applyPlatformDamage, computePlatformDefense, platformDefenseDps } from '../core/systems/platformDefense';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
+import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { playSfx } from '../core/audio/sfx';
 import { SCENARIO_DONE_TITLE, availableScenarioSteps, type ScenarioStep } from '../core/constants/scenario';
@@ -7776,60 +7777,40 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Demons: tick telemetry
       let nextDemons: DemonsState = { ...state.demons, rentPaid: demonsPaid };
 
-      // Oracle: ROI hint (only if rent was paid)
+      // Аналитик: совет по окупаемости, только пока аренда оплачена. Пересчёт раз в секунду
+      // (tickSchedule) — между запусками держится прошлый совет. Первый оплаченный тик считает
+      // сразу: иначе до секунды после включения карточка показывала бы «советовать нечего».
+      // Кандидаты — только то, что можно поставить на базе прямо сейчас (oracleAdvice.ts):
+      // раньше он советовал здания за неизученной технологией и добытчик без свободной жилы.
       if (demonsPaid.oracle) {
-        let bestId: string | null = null;
-        let bestRoi = Number.POSITIVE_INFINITY;
-
-        for (const b of state.buildings) {
-          const cost = calculateCost(b);
-          let costEnergyEq = 0;
-          for (const [res, amt] of Object.entries(cost)) {
-            if (res === 'energy') {
-              costEnergyEq += Number(D(amt).toString());
-              continue;
-            }
-            // Проверяем что ресурс торгуемый
-            if (!TRADEABLE.includes(res as TradeResourceType)) continue;
-            const r = res as TradeResourceType;
-            const price = nextMarket.prices[r];
-            if (!price) continue;
-            costEnergyEq += Number(price.mul(D(amt)).toString());
-          }
-
-          let valuePerSec = 0;
-          for (const [res, perSec] of Object.entries(b.production ?? {})) {
-            const r = res as ResourceType;
-            if (r === 'energy') {
-              valuePerSec += Number(D(perSec).toString());
-            } else if (TRADEABLE.includes(r as TradeResourceType)) {
-              const price = nextMarket.prices[r as TradeResourceType];
-              if (price) valuePerSec += Number(price.mul(D(perSec)).toString());
-            }
-          }
-          for (const [res, perSec] of Object.entries(b.consumption ?? {})) {
-            const r = res as ResourceType;
-            if (r === 'energy') {
-              valuePerSec -= Number(D(perSec).toString());
-            } else if (TRADEABLE.includes(r as TradeResourceType)) {
-              const price = nextMarket.prices[r as TradeResourceType];
-              if (price) valuePerSec -= Number(price.mul(D(perSec)).toString());
-            }
-          }
-
-          if (!(valuePerSec > 0) || !(costEnergyEq > 0)) continue;
-          const roi = costEnergyEq / valuePerSec;
-          if (roi < bestRoi) {
-            bestRoi = roi;
-            bestId = b.id;
-          }
+        if (slowRuns.oracle.due || !state.demons.rentPaid?.oracle) {
+          const oracleGate: OracleGate = {
+            prestigeCount: chapterPrestigeOf(state),
+            scenario: state.scenario,
+            technologies: state.research.technologies,
+            cultureLevel: state.culture.currentLevel,
+            blueprints: state,
+            freeDeposits: freeDepositTypes(state.grid),
+          };
+          // Множитель политик один на весь каталог — не пересчитывать его в calculateCost на каждое здание.
+          const policyCostMult = aggregatePolicyEffects(state.politics.activePolicies).buildingCost;
+          const advice = pickFastestPayback(
+            state.buildings,
+            (b) => isOracleCandidate(b, oracleGate),
+            (b) => calculateCost(b, policyCostMult),
+            (res) =>
+              res === 'energy'
+                ? D(1)
+                : TRADEABLE.includes(res as TradeResourceType)
+                  ? nextMarket.prices[res as TradeResourceType] ?? null
+                  : null,
+          );
+          nextDemons = {
+            ...nextDemons,
+            oracleRecommendationId: advice?.buildingId ?? null,
+            oracleRecommendationRoiSeconds: advice?.roiSeconds ?? null,
+          };
         }
-
-        nextDemons = {
-          ...nextDemons,
-          oracleRecommendationId: bestId,
-          oracleRecommendationRoiSeconds: Number.isFinite(bestRoi) ? bestRoi : null,
-        };
       } else if (state.demons.oracleRecommendationId || state.demons.oracleRecommendationRoiSeconds) {
         nextDemons = { ...nextDemons, oracleRecommendationId: null, oracleRecommendationRoiSeconds: null };
       }

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format.ts';
+import { formatDuration } from '../../core/gameTypes.analytics';
 import type { DemonId, TradeResourceType } from '../../core/gameTypes';
 import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
@@ -48,12 +49,12 @@ export function DemonsPanel() {
   const stats = useGameStore((s) => s.stats);
   const [showBrokerSettings, setShowBrokerSettings] = useState(false);
 
+  // Здания нет в каталоге (правка админа убрала его) — совета нет, а не сырой id в подписи.
   const oracleHint = useMemo(() => {
     if (!demons.oracleRecommendationId || demons.oracleRecommendationRoiSeconds == null) return null;
     const b = buildings.find((x) => x.id === demons.oracleRecommendationId);
-    const name = b?.name ?? demons.oracleRecommendationId;
-    const roi = Math.max(0, Math.round(demons.oracleRecommendationRoiSeconds));
-    return { name, roi };
+    if (!b) return null;
+    return { name: b.name, roi: Math.max(1, Math.ceil(demons.oracleRecommendationRoiSeconds)) };
   }, [demons.oracleRecommendationId, demons.oracleRecommendationRoiSeconds, buildings]);
 
   return (
@@ -117,6 +118,25 @@ export function DemonsPanel() {
                 <div className="text-[10px] text-cyber-text-dim mt-0.5">
                   <IconText>{def.description}</IconText>
                 </div>
+                {/*
+                  Совет Аналитика — в его же карточке (bigplan 56). Раньше он печатался мелкой
+                  строкой под всем списком, и игрок, включивший подпрограмму, не находил, где она
+                  что-то показывает.
+                */}
+                {id === 'oracle' && effective && (
+                  <div className="text-[11px] mt-1 px-1.5 py-1 rounded border border-cyber-green/40 bg-cyber-green/10">
+                    {oracleHint ? (
+                      <>
+                        <GameIcon icon="🔮" /> Строить: <span className="text-cyber-text font-semibold">{oracleHint.name}</span>
+                        <span className="text-cyber-text-dim"> · окупится за {formatDuration(oracleHint.roi)}</span>
+                      </>
+                    ) : (
+                      <span className="text-cyber-text-dim">
+                        <GameIcon icon="🔮" /> Советовать нечего: ни одно доступное здание не окупается по ценам биржи
+                      </span>
+                    )}
+                  </div>
+                )}
                 {def.variableCost && (
                   <div className="text-[10px] text-cyber-yellow/80 mt-0.5">
                     <GameIcon icon="🧾" /> сдельно: <IconText>{def.variableCost}</IconText>
@@ -143,13 +163,6 @@ export function DemonsPanel() {
         })}
       </div>
 
-      {oracleHint ? (
-        <div className="text-[10px] text-cyber-text-dim mt-2">
-          <GameIcon icon="🔮" /> Аналитик: <span className="text-cyber-text">{oracleHint.name}</span>
-          <span className="text-cyber-gray-light"> · ROI ≈ {oracleHint.roi}с</span>
-        </div>
-      ) : null}
-      
       <div className="text-[10px] text-cyber-text-dim mt-2">
         <GameIcon icon="💡" /> Аренда списывается с накопителя каждую секунду, пока подпрограмма включена. При
         полном накопителе генераторы сразу доливают списанное, поэтому запас на складе может не

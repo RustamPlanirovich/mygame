@@ -4,6 +4,7 @@ import type Decimal from 'break_eternity.js';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore, calculateCost, getBasePos } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format';
+import { formatDuration } from '../../core/gameTypes.analytics';
 import type {
   Building,
   BuildPanelCategory,
@@ -171,6 +172,10 @@ export function BuildPanel() {
   const placeSelectedBuildAt = useGameStore((s) => s.placeSelectedBuildAt);
   const setHighlightedBuilding = useGameStore((s) => s.setHighlightedBuilding);
   const highlightedBuildingId = useGameStore((s) => s.grid.highlightedBuildingId);
+  // Совет Аналитика (подпрограмма «oracle»): метка на строке, а не только в «Автоматике» —
+  // строят здесь, и искать совет в другой панели никто не будет. Пустой, пока аренда не оплачена.
+  const oracleId = useGameStore((s) => s.demons.oracleRecommendationId);
+  const oracleRoi = useGameStore((s) => s.demons.oracleRecommendationRoiSeconds);
 
   // Активная сетка: платформа, если игрок на ней, иначе главная база.
   const grid = useGameStore(
@@ -556,6 +561,15 @@ export function BuildPanel() {
                 </span>
               )}
               <span className="font-mono text-3xs text-content-faint">({placed})</span>
+              {oracleId === b.id && oracleRoi != null && (
+                <span
+                  className="shrink-0 whitespace-nowrap rounded-sm border px-1 text-3xs font-bold text-accent"
+                  style={{ borderColor: 'var(--accent)' }}
+                  title={`Аналитик: из доступных зданий это окупится быстрее всех — за ${formatDuration(Math.max(1, Math.ceil(oracleRoi)))}`}
+                >
+                  <GameIcon icon="🔮" size={11} /> совет
+                </span>
+              )}
             </div>
 
             {/* вход / выход */}

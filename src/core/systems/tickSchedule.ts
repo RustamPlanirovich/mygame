@@ -20,7 +20,7 @@
  */
 
 /** Подсистемы, которым не нужна частота игрового цикла. */
-export type SlowSystem = 'pollution' | 'logistics' | 'culture';
+export type SlowSystem = 'pollution' | 'logistics' | 'culture' | 'oracle';
 
 export interface SlowSystemState {
   /** Секунды, накопленные с прошлого запуска. */
@@ -37,18 +37,22 @@ export type TickSchedule = Record<SlowSystem, SlowSystemState>;
  *  - logistics: караван едет минуты, 1 с — с большим запасом;
  *  - culture: счастье меняется со скоростью в единицы в секунду и дополнительно сглажено
  *    (smoothHappinessTransition ограничивает шаг по dt), а уровень культуры растёт минутами.
+ *  - oracle: совет Аналитика читают глазами, а цены биржи и каталог за секунду почти не
+ *    меняются; зато каждый запуск обходит весь каталог с замками технологий (oracleAdvice.ts).
  * Сдвиги фаз не кратны друг другу, чтобы запуски не собирались в один кадр.
  */
 export const SLOW_SYSTEM_PERIODS: Record<SlowSystem, number> = {
   pollution: 1,
   logistics: 1,
   culture: 2,
+  oracle: 1,
 };
 
 const PHASE_OFFSETS: Record<SlowSystem, number> = {
   pollution: 0,
   logistics: 0.37,
   culture: 0.71,
+  oracle: 0.53,
 };
 
 export function createTickSchedule(): TickSchedule {
@@ -56,6 +60,7 @@ export function createTickSchedule(): TickSchedule {
     pollution: { accumulated: PHASE_OFFSETS.pollution, period: SLOW_SYSTEM_PERIODS.pollution },
     logistics: { accumulated: PHASE_OFFSETS.logistics, period: SLOW_SYSTEM_PERIODS.logistics },
     culture: { accumulated: PHASE_OFFSETS.culture, period: SLOW_SYSTEM_PERIODS.culture },
+    oracle: { accumulated: PHASE_OFFSETS.oracle, period: SLOW_SYSTEM_PERIODS.oracle },
   };
 }
 
