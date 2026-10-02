@@ -27,7 +27,8 @@
 
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
-import type { Building } from '../gameTypes';
+import type { Building, TechnologyId } from '../gameTypes';
+import { getTechnologyForBuilding } from '../constants/technologies';
 import { balanceNumber } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
 
@@ -40,6 +41,32 @@ export const PLATFORM_RADAR_IDS = ['radar_station_mk1'] as const;
  * стоило 20 000 кредитов и не делало ничего. Теперь каждая пластина гасит долю урона.
  */
 export const PLATFORM_ARMOR_IDS = ['armor_plating_mk1'] as const;
+
+/**
+ * ПЛАТФОРМА — ТОЛЬКО КОГДА ЕЁ ЕСТЬ ЧЕМ ЗАЩИТИТЬ (bigplan 58).
+ *
+ * Глава 5 открывает платформы с первой минуты забега, а турель платформы — 4-я эра, после
+ * престижа это часы исследований. Платформа строилась за кредиты и влияние, первая волна шла
+ * через 2 минуты, и без единого ствола она гибла за 3–6 минут вместе со зданиями и складом.
+ * Отсрочка волны, как у базы (FIRST_WAVE_DELAY_SECONDS), тут не спасает: до турели не минуты,
+ * а часы. Поэтому платформу можно строить, только когда открыта хоть одна турель платформы.
+ *
+ * Технология берётся из дерева по самой турели, а не выписана строкой: переедет турель в
+ * другую технологию — замок поедет за ней. Щит и бронепластины в счёт не идут: врагов они не
+ * убивают, а без урона волна не кончается.
+ *
+ * @returns технология, которой не хватает, или null — строить можно.
+ */
+export function platformBuildLock(researched: Partial<Record<TechnologyId, boolean>>): TechnologyId | null {
+  let missing: TechnologyId | null = null;
+  for (const id of PLATFORM_TURRET_IDS) {
+    const tech = getTechnologyForBuilding(id);
+    if (!tech || researched[tech.id]) return null;
+    // Первая в списке — Mk.I: именно её технологию и стоит назвать игроку.
+    missing ??= tech.id;
+  }
+  return missing;
+}
 
 /**
  * Щит платформы восстанавливается и без генераторов — так было до вынесения правил сюда,

@@ -31,6 +31,8 @@ function baseBuffer(res: ResourceType) {
 function makePlatform() {
   useGameStore.setState((s) => ({
     currency: { ...s.currency, credits: D(1_000_000), influence: D(10_000) },
+    // Без турели платформы платформа не строится (bigplan 58).
+    research: { ...s.research, technologies: { ...s.research.technologies, defense_systems: true } },
   }));
   const galaxyId = useGameStore.getState().galaxies.currentGalaxyId;
   useGameStore.getState().createPlatform(galaxyId, 'Тестовая');
@@ -49,6 +51,31 @@ function patchPlatform(id: string, patch: (p: SpacePlatform) => Partial<SpacePla
 
 const platformGrid = (p: SpacePlatform, tiles: Record<string, string>): { grid: GridState } => ({
   grid: { ...p.grid, tiles },
+});
+
+describe('платформа: постройка', () => {
+  it('без «Защитных систем» платформа не строится и ресурсы не списываются', () => {
+    useGameStore.setState((s) => ({
+      currency: { ...s.currency, credits: D(1_000_000), influence: D(10_000) },
+    }));
+    expect(useGameStore.getState().research.technologies.defense_systems).toBeFalsy();
+    const galaxyId = useGameStore.getState().galaxies.currentGalaxyId;
+
+    useGameStore.getState().createPlatform(galaxyId, 'Беззащитная');
+
+    const s = useGameStore.getState();
+    expect(s.galaxies.platforms).toHaveLength(0);
+    expect(s.currency.credits.eq(1_000_000)).toBe(true);
+    expect(s.currency.influence.eq(10_000)).toBe(true);
+  });
+
+  it('с «Защитными системами» строится и списывает цену', () => {
+    const platform = makePlatform();
+    expect(platform).toBeDefined();
+    const s = useGameStore.getState();
+    expect(s.galaxies.platforms).toHaveLength(1);
+    expect(s.currency.credits.lt(1_000_000)).toBe(true);
+  });
 });
 
 describe('платформа: производство', () => {

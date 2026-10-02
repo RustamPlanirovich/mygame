@@ -204,7 +204,7 @@ import {
   BASE_TURRET_ID,
   countBaseDefense,
 } from '../core/systems/baseDefenseStatus';
-import { applyPlatformDamage, computePlatformDefense, platformDefenseDps } from '../core/systems/platformDefense';
+import { applyPlatformDamage, computePlatformDefense, platformBuildLock, platformDefenseDps } from '../core/systems/platformDefense';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
 import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { payTransportFuel } from '../core/systems/transportFuel';
@@ -11752,6 +11752,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         console.warn(`Cannot create platform in locked galaxy ${galaxyId}`);
         return state;
       }
+
+      // Без открытой турели платформы постройка — это 50 000 ₡ и 1 000 влияния, которые первая
+      // же волна заберёт через несколько минут (bigplan 58, platformBuildLock).
+      if (platformBuildLock(state.research.technologies) !== null) return state;
       
       // Cost requirements
       const cost = {

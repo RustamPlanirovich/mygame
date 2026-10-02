@@ -6,9 +6,11 @@ import {
   applyPlatformDamage,
   computePlatformDefense,
   computePlatformThreat,
+  platformBuildLock,
   platformDefenseDps,
   type PlatformThreatInput,
 } from './platformDefense';
+import { TECHNOLOGIES } from '../constants/technologies';
 
 const NOW = 1_000_000;
 
@@ -246,5 +248,21 @@ describe('computePlatformThreat', () => {
     expect(t.level).toBe('destroyed');
     expect(t.underAttack).toBe(false);
     expect(t.hullRatio).toBe(0);
+  });
+});
+
+describe('platformBuildLock: платформа — только когда её есть чем защитить (bigplan 58)', () => {
+  it('без турели платформы строить нельзя и называется технология турели Mk.I', () => {
+    expect(platformBuildLock({ basic_mining: true })).toBe('defense_systems');
+    // Не строкой из воздуха: это ровно та технология, что открывает турель платформы.
+    expect(TECHNOLOGIES.defense_systems.unlocks.buildings).toContain('defense_turret_mk1');
+  });
+
+  it('с «Защитными системами» строить можно', () => {
+    expect(platformBuildLock({ defense_systems: true })).toBeNull();
+  });
+
+  it('радар и оружейный завод без турели замок не снимают: стрелять по-прежнему нечем', () => {
+    expect(platformBuildLock({ advanced_weapons: true, radar_tech: true })).toBe('defense_systems');
   });
 });

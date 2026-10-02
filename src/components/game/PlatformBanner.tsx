@@ -25,11 +25,12 @@ import {
 } from '../../core/systems/platformDefense';
 import { GameIcon } from '../ui/icons';
 import { Meter } from '../ui';
+import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 
 /** Что писать в строке состояния и каким цветом. */
 function describe(
   threat: PlatformThreat,
-  ctx: { turretCount: number; powered: boolean },
+  ctx: { turretCount: number; powered: boolean; fleetOpen: boolean },
 ): {
   text: string;
   tone: 'danger' | 'warning' | 'accent' | 'dim';
@@ -51,7 +52,8 @@ function describe(
         tone: 'danger',
         hint: starved
           ? 'Обесточенная турель не стреляет. Нужна электростанция на самой платформе.'
-          : 'Врагов сбивать нечем. Постройте «Защитную Турель» или пришлите флот.',
+          : // Флот — глава 6: в пятой совет «пришлите флот» был невыполним (bigplan 58).
+            `Врагов сбивать нечем. Постройте «Защитную Турель»${ctx.fleetOpen ? ' или пришлите флот' : ' на платформе'}.`,
       };
 
     case 'losing':
@@ -115,6 +117,7 @@ export function PlatformBanner() {
   const buildings = useGameStore((s) => s.buildings);
   const ships = useGameStore((s) => s.fleet.ships);
   const setActivePlatform = useGameStore((s) => s.setActivePlatform);
+  const fleetOpen = useGameStore((s) => isSectionUnlocked('fleet', selectChapterPrestige(s)));
 
   const buildingsById = useMemo(() => new Map(buildings.map((b) => [b.id, b])), [buildings]);
 
@@ -156,9 +159,10 @@ export function PlatformBanner() {
       status: describe(threat, {
         turretCount: defense.turretCount,
         powered: (platform.status?.energyEfficiency ?? 1) > 0,
+        fleetOpen,
       }),
     };
-  }, [platform, buildingsById, ships]);
+  }, [platform, buildingsById, ships, fleetOpen]);
 
   if (!platform || !view) return null;
 

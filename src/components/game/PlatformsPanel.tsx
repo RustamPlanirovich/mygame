@@ -5,8 +5,9 @@ import type { SpacePlatform } from '../../core/gameTypes';
 import { Shield, Zap, Package, TrendingUp, Trash2, Wrench, Settings } from 'lucide-react';
 import { notify } from '../../utils/notifications';
 import { GameIcon, IconText } from '../ui/icons';
-import { resourceLabel } from '../../core/i18n/label';
+import { resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { totalTransportFuel } from '../../core/systems/transportFuel';
+import { platformBuildLock } from '../../core/systems/platformDefense';
 
 export function PlatformsPanel() {
   const currentGalaxyId = useGameStore((s) => s.galaxies.currentGalaxyId);
@@ -25,6 +26,10 @@ export function PlatformsPanel() {
   const activePlatformId = useGameStore((s) => s.galaxies.activePlatformId);
 
   const resources = useGameStore((s) => s.resources);
+  // Платформа — только когда открыта турель платформы (bigplan 58): иначе первая волна
+  // забирает её вместе с вложениями, а сбивать врагов нечем.
+  const researched = useGameStore((s) => s.research.technologies);
+  const lockTech = platformBuildLock(researched);
 
   const currentGalaxy = GALAXIES[currentGalaxyId];
   const platformsInCurrentGalaxy = platforms.filter(p => p.galaxyId === currentGalaxyId);
@@ -51,6 +56,11 @@ export function PlatformsPanel() {
   };
 
   const handleCreatePlatform = () => {
+    if (lockTech) {
+      notify.warning(`Сначала изучите «${technologyLabel(lockTech)}»: без турели платформу сбивает первая волна`);
+      return;
+    }
+
     const cost = {
       credits: 50000,
       influence: 1000,
@@ -222,12 +232,20 @@ export function PlatformsPanel() {
       {/* Create Platform Button */}
       <button
         onClick={handleCreatePlatform}
-        className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white font-bold py-3 px-6 rounded-lg transition-all flex items-center justify-center gap-2"
+        disabled={lockTech !== null}
+        className="w-full bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white font-bold py-3 px-6 rounded-lg transition-all flex items-center justify-center gap-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:from-blue-600 disabled:hover:to-purple-600"
       >
-        <span className="text-xl"><GameIcon icon="➕" /></span>
+        <span className="text-xl"><GameIcon icon={lockTech ? 'lock' : '➕'} /></span>
         <span>Построить новую платформу</span>
         <span className="text-xs opacity-75">(50,000 <GameIcon icon="💰" /> + 1,000 <GameIcon icon="🏛️" />)</span>
       </button>
+      {lockTech && (
+        <div className="-mt-2 text-xs text-amber-300 bg-amber-900/20 border border-amber-700/40 rounded p-2">
+          <GameIcon icon="🔒" /> Нужна технология «{technologyLabel(lockTech)}». Враги приходят через пару
+          минут после постройки, и без «Защитной Турели» сбивать их нечем: платформа гибнет вместе со
+          зданиями и складом.
+        </div>
+      )}
 
       {/* Platforms List */}
       {platformsInCurrentGalaxy.length === 0 ? (
@@ -235,7 +253,9 @@ export function PlatformsPanel() {
           <div className="text-4xl mb-3"><GameIcon icon="🛸" /></div>
           <div className="text-gray-400 mb-2">Платформ в этой галактике пока нет</div>
           <div className="text-sm text-gray-500">
-            Постройте первую платформу для автономной добычи ресурсов
+            {lockTech
+              ? `Платформы откроются с технологией «${technologyLabel(lockTech)}»`
+              : 'Постройте первую платформу для автономной добычи ресурсов'}
           </div>
         </div>
       ) : (
@@ -271,7 +291,11 @@ export function PlatformsPanel() {
             <li>• Улучшение "Защита" увеличивает HP (+50%), броню (+40%) и щиты (+50%, реген +30%) за уровень</li>
             <li>• Улучшение "Хранилище" увеличивает вместимость склада на 50% за уровень</li>
             <li>• При включенной авто-транспортировке ресурсы доставляются на главную станцию (10%/сек) за топливо</li>
-            <li>• Постройте турели и радары на платформах для защиты от атак</li>
+            <li>
+              • Врагов сбивает только «Защитная Турель», построенная на самой платформе; базовая турель
+              здесь не работает. Турели нужен «{resourceLabel('radar')}» — его продаёт биржа или делает
+              завод радаров (технология «{technologyLabel('radar_tech')}»)
+            </li>
             <li>• Ресурсы платформы учитывают бонусы галактики, в которой она находится</li>
           </ul>
         </div>
