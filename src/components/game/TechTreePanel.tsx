@@ -4,17 +4,15 @@ import { formatNumber } from '../../core/math/format.ts';
 import {
   TECHNOLOGIES,
   ERA_NAMES,
-  getTechnologiesByEra,
   canResearchTechnology,
 } from '../../core/constants/technologies';
 import { getBuildingEmoji } from '../../core/constants/buildingEmoji';
 import { GameIcon, IconText } from '../ui/icons';
 import { maxEraForPrestige, selectChapterPrestige } from '../../core/constants/chapters';
 import { blueprintForTechnology, isBlueprintOwned } from '../../core/constants/blueprints';
+import { techTreeEras } from '../../core/research/techTreeEras';
+import { technologyLabel } from '../../core/i18n/label';
 import type { Technology, TechnologyId } from '../../core/gameTypes';
-
-/** Все эры дерева. Восьмая и девятая раньше не рисовались вовсе — список обрывался на семи. */
-const ALL_ERAS = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
 /** Значок эры в шапке карточки — по смыслу названия (ERA_NAMES). */
 const ERA_ICON: Record<number, string> = {
@@ -60,25 +58,20 @@ export function TechTreePanel() {
   const [collapsed, setCollapsed] = useState<Record<number, boolean>>({});
   const [expanded, setExpanded] = useState<string | null>(null);
 
-  const eras = ALL_ERAS.filter((era) => era <= maxEra).filter((era) => {
-    const eraTechs = getTechnologiesByEra(era);
-    const anyUnlocked = eraTechs.some((tech) => research.technologies[tech.id]);
-    const anyAvailable = eraTechs.some(
-      (tech) => !research.technologies[tech.id] && canResearchTechnology(tech.id, research.technologies, rp),
-    );
-    // Эра видна, если в ней что-то изучено или доступно, если она первая — или если
-    // закрыта предыдущая: тогда она «следующая», а не закрытая дверь без таблички.
-    if (anyUnlocked || anyAvailable || era === 1) return true;
-    return getTechnologiesByEra(era - 1).every((tech) => research.technologies[tech.id]);
-  });
+  /*
+   * Внутри потолка главы видны все эры: каталог, карта галактик и чертежи называют технологии
+   * из ещё не наступивших эр, и подсказка должна вести туда, где эта технология есть
+   * (core/research/techTreeEras.ts). Ненаступившая эра по умолчанию свёрнута — экран не
+   * захламляется сотней замков, а шапка говорит, после чего эра откроется.
+   */
+  const eras = techTreeEras(maxEra, research.technologies);
 
   return (
     <div className="space-y-2.5">
-      {eras.map((era) => {
-        const eraTechs = getTechnologiesByEra(era);
-        const done = eraTechs.filter((t) => research.technologies[t.id]).length;
+      {eras.map(({ era, techs: eraTechs, done, open: eraOpen, opensAfter }) => {
         const complete = done === eraTechs.length;
-        const isCollapsed = collapsed[era] ?? false;
+        // Пока игрок сам не сворачивал и не раскрывал эру, она свёрнута ровно до того, как наступит.
+        const isCollapsed = collapsed[era] ?? !eraOpen;
         const { num, title } = splitEraName(era);
 
         return (
@@ -92,18 +85,35 @@ export function TechTreePanel() {
               <GameIcon
                 icon={ERA_ICON[era] ?? 'research'}
                 size={18}
-                className={complete ? 'text-accent' : 'text-info'}
+                className={complete ? 'text-accent' : eraOpen ? 'text-info' : 'text-content-muted'}
               />
               <span className="min-w-0 flex-1">
                 <span className="block text-3xs uppercase tracking-wider text-content-faint">{num}</span>
-                <span className="hud-heading block truncate text-sm font-bold uppercase tracking-wide text-content-primary">
+                <span
+                  className={`hud-heading block truncate text-sm font-bold uppercase tracking-wide ${
+                    eraOpen ? 'text-content-primary' : 'text-content-muted'
+                  }`}
+                >
                   {title}
                 </span>
+                {!eraOpen && opensAfter.length > 0 && (
+                  <span className="mt-0.5 flex items-center gap-1 text-2xs text-content-muted">
+                    <GameIcon icon="lock" size={12} className="shrink-0" />
+                    <span className="truncate">
+                      Откроется после: {opensAfter.map((id) => `«${technologyLabel(id)}»`).join(', ')}
+                    </span>
+                  </span>
+                )}
               </span>
               <span className={`font-mono text-xs tabular-nums ${complete ? 'text-accent' : 'text-content-muted'}`}>
                 {done}/{eraTechs.length}
               </span>
-              <span className="hud-led" data-state={complete ? 'done' : 'saving'} aria-hidden="true" />
+              {/* Ненаступившая эра — погасший огонёк: у 'blocked' своего цвета в hud.css нет. */}
+              <span
+                className="hud-led"
+                data-state={complete ? 'done' : eraOpen ? 'saving' : 'blocked'}
+                aria-hidden="true"
+              />
               <span className="hud-era-toggle flex items-center justify-center">
                 <GameIcon icon={isCollapsed ? 'expand_more' : 'expand_less'} size={18} className="text-content-muted" />
               </span>
