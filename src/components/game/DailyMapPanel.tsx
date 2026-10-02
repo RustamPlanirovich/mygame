@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatCountdown, formatNumber } from '../../core/math/format';
-import { DAILY_RUN_MS, dailySlotName } from '../../core/constants/daily';
+import { DAILY_RUN_MS, dailySlotName, pickMainSlot } from '../../core/constants/daily';
 import { getDaily, setDailyHandoff, type DailyResponse } from '../../utils/dailyApi';
 import { createGameSlot, getGameSlots, switchGameSlot } from '../../utils/settingsApi';
 import { GameIcon } from '../ui/icons';
@@ -21,6 +21,7 @@ export function DailyMapPanel() {
   const daily = useGameStore((s) => s.daily);
   const peak = useGameStore((s) => s.prestige.runPeakValuePerSec);
   const startDailyRun = useGameStore((s) => s.startDailyRun);
+  const saveGame = useGameStore((s) => s.saveGame);
   const [info, setInfo] = useState<DailyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,6 +86,50 @@ export function DailyMapPanel() {
     }
   };
 
+  /*
+   * Обратный путь из забега. Раньше его не было: «Ещё попытка» перезапускает забег в том же
+   * слоте, и вернуться к своей базе можно было только через Профиль → «Управление играми».
+   */
+  const backToMain = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await getGameSlots();
+      if (!res.ok || !res.slots) {
+        setError(res.error ?? 'Не удалось получить список игр');
+        return;
+      }
+      const main = pickMainSlot(res.slots, res.currentSlotId);
+      if (!main) {
+        setError('Обычной игры нет — создайте её: Профиль → «Управление играми»');
+        return;
+      }
+      // Сейв пишется в ТЕКУЩИЙ слот, поэтому строго до переключения. Без него отметка «результат
+      // отправлен» могла не дожить до автосейва, и при возврате в забег счёт ушёл бы повторно.
+      await saveGame();
+      const switched = await switchGameSlot(main.id);
+      if (!switched.ok) {
+        setError(switched.error ?? 'Не удалось переключить слот');
+        return;
+      }
+      // Как GameSlotsManager: после смены слота состояние собирается заново перезагрузкой.
+      localStorage.removeItem('gameState');
+      localStorage.removeItem('currentSaveId');
+      window.location.reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  /*
+   * Мы в слоте забега, и уходить из него уже не жалко: счёт отправлен, либо это забег прошлого
+   * дня, чьи 30 минут истекли. Пока день с сервера не пришёл, onThisMap ложно — без проверки
+   * info кнопка мелькала бы посреди идущего сегодняшнего забега.
+   */
+  const canLeave =
+    daily.day !== null &&
+    (daily.submittedScore !== null || (info?.day !== undefined && !onThisMap && now - daily.startedAt >= DAILY_RUN_MS));
+
   return (
     <div className="p-3 space-y-3">
       <div>
@@ -134,6 +179,14 @@ export function DailyMapPanel() {
             </div>
             <button type="button" className="cyber-button text-[11px] py-1.5 px-3 shrink-0" disabled={busy || !info?.ok} onClick={() => void start()}>
               {busy ? '…' : info?.mine ? 'Ещё попытка' : 'Играть'}
+            </button>
+          </div>
+        )}
+        {canLeave && (
+          <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-cyber-gray/40">
+            <div className="text-cyber-text-dim">Забег останется в «Мои игры» — к нему можно вернуться.</div>
+            <button type="button" className="cyber-button text-[11px] py-1.5 px-3 shrink-0" disabled={busy} onClick={() => void backToMain()}>
+              {busy ? '…' : 'В основную игру'}
             </button>
           </div>
         )}
