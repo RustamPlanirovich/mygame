@@ -1,4 +1,6 @@
+import type Decimal from 'break_eternity.js';
 import type { Galaxy, GalaxyId, TechnologyId } from '../gameTypes';
+import { tuneFields } from '../tuning/balance';
 
 export const GALAXIES: Record<GalaxyId, Galaxy> = {
   galaxy_1_nebula_beginning: {
@@ -31,6 +33,7 @@ export const GALAXIES: Record<GalaxyId, Galaxy> = {
     enemyLevelRange: [3, 6],
     bossChance: 0.05,
     unlockRequirement: 'gas_exploration',
+    unlockCost: { credits: 25_000, influence: 500 },
     theme: {
       backgroundColor: '#1a2332',
       tileColor: '#0f4c75',
@@ -53,6 +56,7 @@ export const GALAXIES: Record<GalaxyId, Galaxy> = {
     enemyLevelRange: [5, 9],
     bossChance: 0.1,
     unlockRequirement: 'semiconductors',
+    unlockCost: { credits: 50_000, influence: 1_000 },
     theme: {
       backgroundColor: '#1f1f3a',
       tileColor: '#3a3a5c',
@@ -74,6 +78,7 @@ export const GALAXIES: Record<GalaxyId, Galaxy> = {
     enemyLevelRange: [8, 12],
     bossChance: 0.15,
     unlockRequirement: 'nuclear_physics',
+    unlockCost: { credits: 150_000, influence: 2_500 },
     theme: {
       backgroundColor: '#1a2a1a',
       tileColor: '#2d4a2d',
@@ -96,6 +101,7 @@ export const GALAXIES: Record<GalaxyId, Galaxy> = {
     enemyLevelRange: [10, 15],
     bossChance: 0.2,
     unlockRequirement: 'interplanetary',
+    unlockCost: { credits: 500_000, influence: 5_000 },
     theme: {
       backgroundColor: '#2a2a2a',
       tileColor: '#3f3f3f',
@@ -116,6 +122,7 @@ export const GALAXIES: Record<GalaxyId, Galaxy> = {
     enemyLevelRange: [15, 18],
     bossChance: 0.25,
     unlockRequirement: 'quantum_tech',
+    unlockCost: { credits: 1_500_000, influence: 10_000 },
     theme: {
       backgroundColor: '#1a1a3e',
       tileColor: '#2e2e5e',
@@ -138,12 +145,71 @@ export const GALAXIES: Record<GalaxyId, Galaxy> = {
     enemyLevelRange: [18, 25],
     bossChance: 0.35,
     unlockRequirement: 'galactic_fleet',
+    unlockCost: { credits: 5_000_000, influence: 25_000 },
     theme: {
       backgroundColor: '#1a1a1a',
       tileColor: '#2a2a3a',
     },
   },
 };
+
+/*
+ * ЦЕНА ОТКРЫТИЯ ГАЛАКТИК (AGENT_SCENARIO_IMPLEMENTATION, P1.1; bigplan 59).
+ *
+ * Раньше галактика открывалась бесплатно: стор не проверял ни цену, ни даже технологию, а карта
+ * требовала «1000 влияния» (TODO), которое не списывала. Цена растёт с эрой технологии-ключа:
+ * вторая галактика стоит как половина платформы (50 000 ₡ + 1 000 влияния), седьмая — как сотня
+ * платформ по кредитам. Числа — параметры редактора игры: правка баланса без релиза.
+ */
+for (const galaxy of Object.values(GALAXIES)) {
+  if (!galaxy.unlockCost) continue;
+  tuneFields(galaxy.unlockCost, {
+    prefix: `galaxies.${galaxy.id}.unlock`,
+    group: 'Галактики',
+    section: galaxy.name,
+    fields: {
+      credits: { label: 'Цена открытия, кредиты', unit: '₡', min: 0, max: 1e15, step: 1000 },
+      influence: { label: 'Цена открытия, влияние', min: 0, max: 1e12, step: 100 },
+    },
+  });
+}
+
+/** Цена открытия галактики. Без цены в данных — бесплатно. */
+export function galaxyUnlockCost(galaxyId: GalaxyId): { credits: number; influence: number } {
+  const cost = GALAXIES[galaxyId]?.unlockCost;
+  return { credits: cost?.credits ?? 0, influence: cost?.influence ?? 0 };
+}
+
+/** Почему галактику нельзя открыть прямо сейчас. */
+export type GalaxyUnlockBlock =
+  | { kind: 'unlocked' }
+  | { kind: 'technology'; technology: TechnologyId | null }
+  | { kind: 'funds'; missingCredits: number; missingInfluence: number };
+
+/**
+ * Можно ли открыть галактику — ОДНА проверка на карту и на действие стора. `null` — можно:
+ * цена списывается тем же действием, что открывает галактику.
+ */
+export function galaxyUnlockBlock(
+  galaxyId: GalaxyId,
+  state: {
+    unlockedGalaxies: readonly GalaxyId[];
+    technologies: Partial<Record<TechnologyId, boolean>>;
+    credits: Decimal;
+    influence: Decimal;
+  },
+): GalaxyUnlockBlock | null {
+  if (!GALAXIES[galaxyId]) return { kind: 'technology', technology: null };
+  if (state.unlockedGalaxies.includes(galaxyId)) return { kind: 'unlocked' };
+  if (!canUnlockGalaxy(galaxyId, state.technologies as Record<TechnologyId, boolean>)) {
+    return { kind: 'technology', technology: GALAXIES[galaxyId].unlockRequirement ?? null };
+  }
+  const cost = galaxyUnlockCost(galaxyId);
+  const missingCredits = Math.max(0, cost.credits - state.credits.toNumber());
+  const missingInfluence = Math.max(0, cost.influence - state.influence.toNumber());
+  if (missingCredits > 0 || missingInfluence > 0) return { kind: 'funds', missingCredits, missingInfluence };
+  return null;
+}
 
 // Helper function to check if a galaxy can be unlocked
 export function canUnlockGalaxy(galaxyId: GalaxyId, unlockedTechnologies: Record<TechnologyId, boolean>): boolean {

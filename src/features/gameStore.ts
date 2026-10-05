@@ -115,7 +115,7 @@ import { TECHNOLOGIES, canResearchTechnology } from '../core/constants/technolog
 import { getEvolutionMultiplier } from '../core/constants/buildingEvolutions';
 import { POLICIES, canActivatePolicy } from '../core/constants/policies';
 import { aggregatePolicyEffects } from '../core/production/policyEffects';
-import { GALAXIES } from '../core/constants/galaxies';
+import { GALAXIES, galaxyUnlockBlock, galaxyUnlockCost } from '../core/constants/galaxies';
 import { SHIP_DEFINITIONS, calculateShipStats, calculateShipUpgradeCost, generateShipName } from '../core/constants/ships';
 import { type EnemyType, ENEMY_DEFINITIONS, getBossForLevel, createPlatformEnemy } from '../core/constants/enemies';
 import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
@@ -11738,11 +11738,19 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   unlockGalaxy: (galaxyId: import('../core/gameTypes').GalaxyId) => {
     set((state) => {
-      if (state.galaxies.unlockedGalaxies.includes(galaxyId)) {
-        return state; // Already unlocked
-      }
-      
-      // TODO: Add cost requirements (e.g., influence, credits)
+      /*
+       * Технология и цена — та же проверка, что у карты (galaxyUnlockBlock), списание — здесь же,
+       * одним set(): раньше стор не проверял ни то, ни другое, а карта требовала «1000 влияния»,
+       * которые не списывала (AGENT_SCENARIO_IMPLEMENTATION, P1.1).
+       */
+      const block = galaxyUnlockBlock(galaxyId, {
+        unlockedGalaxies: state.galaxies.unlockedGalaxies,
+        technologies: state.research.technologies,
+        credits: state.currency.credits,
+        influence: state.currency.influence,
+      });
+      if (block) return state;
+      const cost = galaxyUnlockCost(galaxyId);
 
       /*
        * Единственное место, где галактика действительно открывается, — значит и единственная
@@ -11751,6 +11759,11 @@ export const useGameStore = create<GameState>((set, get) => ({
        * вызов с той же галактикой сюда не дойдёт и прогресс не накрутится дважды.
        */
       return {
+        currency: {
+          ...state.currency,
+          credits: state.currency.credits.sub(cost.credits),
+          influence: state.currency.influence.sub(cost.influence),
+        },
         galaxies: {
           ...state.galaxies,
           unlockedGalaxies: [...state.galaxies.unlockedGalaxies, galaxyId],

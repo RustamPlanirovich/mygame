@@ -671,6 +671,11 @@ export interface Galaxy {
   bossChance?: number; // Chance of boss spawn (0-1)
   // Technology requirement to unlock
   unlockRequirement?: TechnologyId;
+  /**
+   * Цена открытия (AGENT_SCENARIO_IMPLEMENTATION, P1.1): маяк, транспорт и право на маршрут.
+   * Не задана — бесплатно (стартовая галактика). Параметры — в редакторе игры.
+   */
+  unlockCost?: { credits: number; influence: number };
   // Available deposit types in this galaxy
   availableDeposits: DepositType[];
   // Visual theme

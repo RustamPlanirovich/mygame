@@ -1,5 +1,5 @@
 import { useGameStore } from '../../features/gameStore';
-import { GALAXIES, canUnlockGalaxy } from '../../core/constants/galaxies';
+import { GALAXIES, canUnlockGalaxy, galaxyUnlockBlock, galaxyUnlockCost } from '../../core/constants/galaxies';
 import type { GalaxyId } from '../../core/gameTypes';
 import { formatNumber } from '../../core/math/format';
 import { 
@@ -69,21 +69,25 @@ export function GalaxyMap() {
       // Switch to this galaxy
       switchGalaxy(galaxyId);
     } else {
-      // Try to unlock
-      const canUnlock = canUnlockGalaxy(galaxyId, unlockedTechnologies);
-      if (canUnlock) {
-        // TODO: Check if player has enough influence
-        const unlockCost = 1000; // Base cost, can scale by galaxy level
-        if (influence.gte(unlockCost)) {
-          unlockGalaxy(galaxyId);
-        } else {
-          notify.warning(`Требуется ${unlockCost} влияния для открытия этой галактики`);
-        }
-      } else {
-        const galaxy = GALAXIES[galaxyId];
+      // Та же проверка, что в сторе: здесь она только объясняет, почему нельзя.
+      const block = galaxyUnlockBlock(galaxyId, {
+        unlockedGalaxies,
+        technologies: unlockedTechnologies,
+        credits,
+        influence,
+      });
+      if (!block) {
+        unlockGalaxy(galaxyId);
+      } else if (block.kind === 'funds') {
+        const parts = [
+          block.missingCredits > 0 ? `${formatNumber(block.missingCredits)} ₡` : null,
+          block.missingInfluence > 0 ? `${formatNumber(block.missingInfluence)} влияния` : null,
+        ].filter(Boolean);
+        notify.warning(`Не хватает: ${parts.join(' и ')}`);
+      } else if (block.kind === 'technology') {
         notify.info(
-          galaxy.unlockRequirement
-            ? `Требуется исследование: ${technologyLabel(galaxy.unlockRequirement)}`
+          block.technology
+            ? `Требуется исследование: ${technologyLabel(block.technology)}`
             : 'Требуется исследование: неизвестно',
         );
       }
@@ -100,6 +104,10 @@ export function GalaxyMap() {
           Открыто: {unlockedGalaxies.length}/{galaxyEntries.length}
         </div>
       </div>
+      <p className="text-[11px] text-gray-400">
+        Дальний узел не открывается приказом: нужно развернуть маяк, оплатить транспорт и получить
+        право на маршрут. Цена — на карточке галактики.
+      </p>
 
       {/* Current Galaxy Info */}
       <div className="bg-gradient-to-r from-blue-900/50 to-purple-900/50 rounded-lg p-3 border border-blue-500/30">
@@ -196,6 +204,27 @@ export function GalaxyMap() {
                         <GameIcon icon="🔬" /> {technologyLabel(galaxy.unlockRequirement)}
                       </span>
                     )}
+
+                    {/* Цена открытия — видна до клика; красным то, чего не хватает. */}
+                    {!isUnlocked && (() => {
+                      const cost = galaxyUnlockCost(galaxyId);
+                      if (cost.credits <= 0 && cost.influence <= 0) return null;
+                      return (
+                        <span className="px-1.5 py-0.5 rounded bg-gray-800/60 text-gray-300">
+                          {cost.credits > 0 && (
+                            <span className={credits.gte(cost.credits) ? '' : 'text-red-400'}>
+                              <GameIcon icon="💰" /> {formatNumber(cost.credits)}
+                            </span>
+                          )}
+                          {cost.credits > 0 && cost.influence > 0 && ' · '}
+                          {cost.influence > 0 && (
+                            <span className={influence.gte(cost.influence) ? '' : 'text-red-400'}>
+                              <GameIcon icon="👑" /> {formatNumber(cost.influence)}
+                            </span>
+                          )}
+                        </span>
+                      );
+                    })()}
                   </div>
                 </div>
 
