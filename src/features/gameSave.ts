@@ -1582,6 +1582,7 @@ const encNotification = (n: Notification) => ({
   message: str(n.message, ''),
   timestamp: num(n.timestamp, 0),
   platformId: strOrNull(n.platformId),
+  section: strOrNull(n.section),
   read: bool(n.read, false),
 });
 
@@ -1596,6 +1597,8 @@ const decNotification = (raw: AnyRec): Notification => {
   };
   const platformId = strOrNull(raw.platformId);
   if (platformId) out.platformId = platformId;
+  const section = strOrNull(raw.section);
+  if (section) out.section = section as Notification['section'];
   return out;
 };
 

@@ -362,6 +362,7 @@ import {
   cultureResearchPerSecond,
 } from '../core/constants/cultureBuildings';
 import { getCultureLevel, getCultureProgress } from '../core/constants/cultureLevels';
+import { cultureLevelUpNotice } from '../core/systems/cultureLevelSignal';
 import { calculateHappiness, calculateHappinessTrend, smoothHappinessTransition } from '../utils/happinessCalculator';
 import type { PrestigeUpgradeId } from '../core/gameTypes';
 import type { GeneratedMapData, MapId } from '../core/gameTypes.maps';
@@ -9489,8 +9490,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Check for culture level up
       const cultureLevelData = getCultureLevel(nextCulture.culture);
       if (cultureLevelData.level > nextCulture.currentLevel) {
+        // Одно уведомление на рост, даже через несколько уровней (cultureLevelUpNotice, bigplan 59).
+        const notice = cultureLevelUpNotice(nextCulture.currentLevel, cultureLevelData.level);
+        if (notice) newNotifications.push(notice);
         nextCulture.currentLevel = cultureLevelData.level;
-        // TODO: Add notification for culture level up
       }
       nextCulture.cultureProgress = D(getCultureProgress(nextCulture.culture, nextCulture.currentLevel));
       

@@ -183,6 +183,8 @@ export function Toasts() {
         priority: n.type === 'attack' ? 1 : n.type === 'warning' ? 3 : 4,
         at: n.timestamp,
         onDismiss: () => setDismissedGame((prev) => new Set(prev).add(n.id)),
+        // Уведомление со ссылкой (новый уровень культуры) ведёт в свой раздел.
+        ...(n.section ? { onClick: () => openSection(n.section!) } : {}),
       });
     }
 

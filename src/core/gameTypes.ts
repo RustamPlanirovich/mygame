@@ -1,3 +1,4 @@
+import type { PanelSectionId } from '../features/uiStore';
 import type Decimal from 'break_eternity.js';
 import type { Job } from './systems/jobs';
 import type { CultureState } from './gameTypes.culture';
@@ -858,6 +859,8 @@ export interface Notification {
   message: string;
   timestamp: number;
   platformId?: string; // For platform-related notifications
+  /** Раздел, который открывает клик по уведомлению (bigplan 59: «перейти к культуре»). */
+  section?: PanelSectionId;
   read: boolean;
 }
 
