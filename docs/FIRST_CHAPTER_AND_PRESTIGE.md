@@ -28,6 +28,20 @@
 Тесты: `runPeak.test.ts`, `prestige.test.ts`, `prestigeBreakdown.test.ts`, `gameStore.runPeak.test.ts`,
 `gameStore.chapterGate.test.ts`.
 
+## Улучшения престижа действуют в забеге (bigplan 59)
+
+| Что | Где |
+|---|---|
+| Сумма эффектов купленных улучшений | `prestige.ts` — `getTotalPrestigeBonuses` |
+| Что из этого применяет забег: производство (с переключателем ×2), исследования, расход и выработка энергии, влияние, цена здания, время мегаструктур | `prestige.ts` — `prestigeRunMultipliers` (кэш по ссылке на `upgrades`) |
+| Где применяется | тик: `dtFacilities`, `computeEnergyBalance`, `energyMult` клетки и обороны, `outputMultiplier` (энергия), `generateCurrencies`; `calculateCost` через `buildingCostMultiplierOf`; `startMegastructure` |
+| Стартовые валюты и очки исследований (не считаются в QP) | `gameStore.ts` — `getRunStartCurrency`, `quantumPointsInputOf` |
+| Награда тира 4 — своя концовка (`endingId`), концовки цикла — прошлые забеги плюс текущий | `prestige.ts` — `canBuyPrestigeUpgrade`, `endingRewardUpgrade`; `megastructures.ts` — `achievedEndingIds` |
+| Улучшение без механики закрыто (`unavailableReason`), QP за «Квантовую Оптимизацию» возвращены | `prestige.ts`; миграция сейва v4 → v5 в `gameSave.ts` |
+
+Тесты: `gameStore.prestigeBonuses.test.ts` (настоящий тик и буфер), `prestigeEndings.test.ts`,
+`gameSave.autoPoliciesRefund.test.ts`.
+
 ## Дедлайны и «почему стоит»
 
 | Что | Где |
