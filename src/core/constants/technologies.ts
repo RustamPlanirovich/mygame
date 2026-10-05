@@ -624,7 +624,12 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     unlocks: {
       buildings: ['rift_generator_mk1', 'omega_synthesizer_mk1', 'ascension_altar_mk1'],
       resources: ['dimensional_rift', 'omega_matter', 'ascension_essence'],
-      special: ['true_ascension'] // Финальная концовка
+      /*
+       * Здесь стояло `special: ['true_ascension'] // Финальная концовка`. Это обещание ничем
+       * не подкреплялось: `special` технологий никто не читает, а вознесение (performAscension)
+       * требует престижей, QP и мегаструктур, но не этой технологии. Трансцендентность —
+       * вершина 9-й эры и источник поздних ресурсов, а не концовка (AGENT_SCENARIO_IMPLEMENTATION, P0.2).
+       */
     }
   }
 };

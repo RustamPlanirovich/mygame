@@ -121,7 +121,7 @@ import { type EnemyType, ENEMY_DEFINITIONS, getBossForLevel, createPlatformEnemy
 import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
 import { EVENT_CONFIGS, EVENT_EFFECTS, BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, isRareEvent } from '../core/constants/randomEvents';
 import { getAchievementById } from '../core/constants/achievements';
-import { MEGASTRUCTURES, GAME_ENDINGS, canBuildMegastructure, getMegastructureRewards, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
+import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, canBuildMegastructure, getMegastructureRewards, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
 import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
 import { markPrologueSeen, obsoleteLines, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
@@ -138,7 +138,7 @@ import {
   freshTraderDemand,
   quoteTraderSale,
 } from '../core/constants/npcTrader';
-import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeUpgradeCost, quantumPointBreakdown, type QuantumPointsInput } from '../core/constants/prestige';
+import { canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeRunMultipliers, prestigeUpgradeCost, quantumPointBreakdown, type QuantumPointsInput } from '../core/constants/prestige';
 import { calculateArtifactBonuses, calculateMaxSlots, calculateUsedSlots, getUpgradeCost, shouldDropArtifactFromGalaxy, generateGalaxyArtifact } from '../utils/artifactHelpers';
 import {
   canClaimDailyReward,
@@ -1526,7 +1526,7 @@ const INITIAL_ASCENSION: import('../core/gameTypes').AscensionState = {
 function getRunStartCurrency(
   prestige: import('../core/gameTypes').PrestigeState,
   ascension: import('../core/gameTypes').AscensionState,
-): { credits: Decimal; influence: Decimal } {
+): { credits: Decimal; influence: Decimal; researchPoints: Decimal } {
   const bonuses = getTotalPrestigeBonuses(prestige);
   const base = startingCurrency();
   return {
@@ -1534,6 +1534,8 @@ function getRunStartCurrency(
       .add(bonuses.startingCredits)
       .add(ascension.multipliers.startingCredits),
     influence: base.influence.add(bonuses.startingInfluence),
+    // «Квантовый Стартер» обещал 1k RP за уровень с самого начала, а выдавал ноль (bigplan 59).
+    researchPoints: base.researchPoints.add(bonuses.startingResearchPoints),
   };
 }
 
@@ -1558,10 +1560,12 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
   const mapStartCredits = D(currentMapDef?.startingCredits ?? 0);
   const runCredits = state.currency.credits.sub(runStart.credits.max(mapStartCredits));
   const runInfluence = state.currency.influence.sub(runStart.influence);
+  // Стартовые очки — подарок престижа, а не прогресс забега: в QP их не пересчитываем.
+  const runResearch = state.currency.researchPoints.sub(runStart.researchPoints);
 
   return {
     runCredits: runCredits.lt(0) ? D(0) : runCredits,
-    researchPoints: state.currency.researchPoints,
+    researchPoints: runResearch.lt(0) ? D(0) : runResearch,
     /*
      * Не «сколько зданий стоит», а «сколько база производила на пике» (Scens/19, этап 0.2):
      * десять генераторов на стартовые кредиты давали 1 QP и горящую кнопку на первой минуте.
@@ -3272,7 +3276,8 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'ascension_altar_mk1',
     name: 'Алтарь Вознесения v1',
-    description: 'Последний шаг к вознесению. Создаёт эссенцию вознесения для трансцендентности.',
+    // Не «последний шаг к вознесению»: вознесению эссенция не нужна (ascension.ts), обещание было ложным.
+    description: 'Вершина девятой эры: производит эссенцию вознесения — самый редкий ресурс игры. Само вознесение её не требует.',
     baseCost: { steel: D(15000), omega_matter: D(5), time_crystal: D(20), dark_matter: D(500) },
     creditCost: D(2000000),
     costFactor: 1.70,
@@ -6380,6 +6385,13 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Apply repeatable research bonuses
       const repeatableProdMult = repeatableBonuses.productionMultiplier;
       const repeatableExoticMult = repeatableBonuses.exoticResourcesMultiplier;
+
+      /*
+       * Улучшения престижа за QP (bigplan 59). До этой строки их множители в тик не попадали
+       * никогда: работали только стартовые валюты и сохранение ресурсов. Применяются к базе —
+       * как вознесение и повторяемые исследования; платформы считают свой выпуск отдельно.
+       */
+      const prestigeMult = prestigeRunMultipliers(state.prestige);
       
       /*
        * Спецэффекты политик. Разворачиваются один раз на тик: всё, что ниже читает `specials`
@@ -6406,7 +6418,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const dtFacilities = dt * speedMult * boostMult * interferenceMult * baseDamageMult *
         artifactBonuses.globalProduction * artifactBonuses.buildingEfficiency *
         ascensionProdMult * repeatableProdMult * policyEffects.production *
-        specials.productionSpeed * robotProdMult;
+        specials.productionSpeed * robotProdMult * prestigeMult.production;
 
       /*
        * «Авто-стоп убыточных производств» (specialEffect auto_stop_unprofitable).
@@ -6671,6 +6683,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         policyEnergyConsumption: policyEffects.energyConsumption,
         policyEnergyProduction: policyEffects.energyProduction,
         specialConsumption: specials.consumption,
+        prestigeEnergyConsumption: prestigeMult.energyConsumption,
+        prestigeEnergyProduction: prestigeMult.energyProduction,
         energyDeficitRelief: specials.energyDeficitRelief,
         storedEnergy: getBuf(buffers, baseKey, 'energy'),
         dtFacilities,
@@ -6754,7 +6768,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           const modeConfig = BUILDING_MODES[buildingMode];
           const productionMult = modeConfig?.productionMultiplier ?? 1;
           const consumptionMult = (modeConfig?.consumptionMultiplier ?? 1) * specials.consumption;
-          const energyMult = (modeConfig?.energyMultiplier ?? 1) * specials.consumption;
+          // Экономия энергии из престижа — сюда же: этим множителем и проверяется, и списывается расход.
+          const energyMult = (modeConfig?.energyMultiplier ?? 1) * specials.consumption * prestigeMult.energyConsumption;
 
           // Если здание производственное, но его выходы уже заблокированы (переполнение),
           // то оно не должно тратить энергию/ресурсы «вхолостую».
@@ -7121,6 +7136,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                         artifactBonuses.logisticsPenaltyReduction,
                       ),
                 cultureMultiplier: cultureEffects.globalProductivity,
+                energyOutputMultiplier: prestigeMult.energyProduction,
               });
 
               let produced = D(perSecond).mul(dtFacilities).mul(ratio).mul(multiplier);
@@ -7793,7 +7809,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             freeDeposits: freeDepositTypes(state.grid),
           };
           // Множитель политик один на весь каталог — не пересчитывать его в calculateCost на каждое здание.
-          const policyCostMult = aggregatePolicyEffects(state.politics.activePolicies).buildingCost;
+          const policyCostMult = buildingCostMultiplierOf(state);
           const advice = pickFastestPayback(
             state.buildings,
             (b) => isOracleCandidate(b, oracleGate),
@@ -7968,7 +7984,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         // Shield regen (only during active wave to create an energy conflict)
         if (baseHp.gt(0) && waveActive && shieldCount > 0 && shieldDef && shieldMaxHp.gt(0) && shieldHp.lt(shieldMaxHp) && dt > 0) {
-          shieldEnergyNeedPerSecond = shieldDef.energyPerSecond.mul(shieldCount);
+          shieldEnergyNeedPerSecond = shieldDef.energyPerSecond.mul(shieldCount).mul(prestigeMult.energyConsumption);
           const energyNeed = shieldEnergyNeedPerSecond.mul(dt);
           let ratio = D(1);
           if (energyNeed.gt(0)) {
@@ -8049,8 +8065,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         // Turrets fire if enemies exist (energy is only consumed while firing)
         if (turretCount > 0 && turretCombat && enemies.length > 0 && baseHp.gt(0)) {
-          defenseEnergyNeedPerSecond = turretCombat.energyPerSecond.mul(turretCount);
-          const energyNeed = turretCombat.energyPerSecond.mul(turretCount).mul(dt);
+          defenseEnergyNeedPerSecond = turretCombat.energyPerSecond.mul(turretCount).mul(prestigeMult.energyConsumption);
+          const energyNeed = defenseEnergyNeedPerSecond.mul(dt);
           let ratio = D(1);
           if (energyNeed.gt(0)) {
             const available = getBuf(buffers, baseKey, 'energy');
@@ -8323,13 +8339,14 @@ export const useGameStore = create<GameState>((set, get) => ({
           repeatable: repeatableBonuses.researchSpeedMultiplier,
           policies: policyEffects.research,
           culture: cultureEffects.researchSpeed,
+          prestige: prestigeMult.research,
         },
         cultureResearchPerSecond: cultureResearchPerSecond(
           cultureCounts,
           state.culture.happiness.productivityMultiplier,
         ),
         policyCreditsPerSecond: policyEffects.creditsPerSecond,
-        influenceMultiplier: specials.influence,
+        influenceMultiplier: specials.influence * prestigeMult.influence,
         activePolicies: state.politics.activePolicies,
         // Соседство и районы для лабораторий, ферм и политцентров (у них нет `production`).
         proximityMultipliers: currencyProximityMultipliers(buildingsWithProximity),
@@ -14330,7 +14347,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         {
           megastructureId,
           startedAt: Date.now(),
-          duration: Math.max(0, megastructure.buildTime * 1000),
+          // «Квантовое Строительство Мегаструктур» (bigplan 59): ×0,5 раньше было только строкой.
+          duration: Math.max(0, megastructure.buildTime * 1000 * prestigeRunMultipliers(state.prestige).megastructureBuildTime),
         },
       ];
 
@@ -14484,6 +14502,19 @@ export const useGameStore = create<GameState>((set, get) => ({
           // Сцена концовки (Scens/16, §6): модалка читает это поле и гасит его по «Продолжить».
           pendingScene: endingId,
         },
+        /*
+         * В пожизненный список — сразу, а не при следующем престиже: награда тира 4 и счётчик
+         * «Концовок» в панели престижа читают его, и до престижа концовки там «не было».
+         */
+        prestige: state.prestige.stats.endingsAchieved.includes(endingId)
+          ? state.prestige
+          : {
+              ...state.prestige,
+              stats: {
+                ...state.prestige.stats,
+                endingsAchieved: [...state.prestige.stats.endingsAchieved, endingId],
+              },
+            },
         galaxies: {
           ...state.galaxies,
           notifications,
@@ -14599,6 +14630,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const runStart = getRunStartCurrency(newPrestige, state.ascension);
       const startingCredits = runStart.credits;
       const startingInfluence = runStart.influence;
+      const startingResearchPoints = runStart.researchPoints;
 
       // Разблокируем технологии Эры 1-3 если куплено улучшение
       const unlockedTechs = { ...INITIAL_RESEARCH.technologies };
@@ -14631,6 +14663,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...startingCurrency(),
           credits: startingCredits,
           influence: startingInfluence,
+          researchPoints: startingResearchPoints,
         },
         market: { ...INITIAL_MARKET, prices: baseMarketPricesSnapshot() },
         combat: {
@@ -14739,27 +14772,17 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Купить улучшение престижа
   buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId) => {
     set((state) => {
-      const check = canBuyPrestigeUpgrade(upgradeId, state.prestige);
-      
-      if (!check.canBuy) {
-        // Можно добавить уведомление
-        return state;
-      }
+      /*
+       * Проверка — та же, что у кнопки панели, включая награды за концовки: каждая открывается
+       * СВОЕЙ концовкой из этого цикла вознесения (achievedEndingIds). Раньше здесь стояло
+       * «достаточно любой открытой концовки в текущем забеге» — одна концовка давала все
+       * четыре награды, а после престижа не давала ни одной (bigplan 59).
+       */
+      const check = canBuyPrestigeUpgrade(upgradeId, state.prestige, achievedEndingIds(state));
+      if (!check.canBuy) return state;
 
-      const upgrade = PRESTIGE_UPGRADES[upgradeId];
       const currentLevel = state.prestige.upgrades[upgradeId] || 0;
       const cost = prestigeUpgradeCost(upgradeId, currentLevel);
-
-      // Проверка для улучшений за концовки.
-      // Соответствия «улучшение -> конкретная концовка» в данных нет, поэтому условие такое,
-      // каким было по факту: достаточно любой открытой концовки. Прежняя строка выводила из
-      // upgradeId «нужную» концовку и никуда её не передавала — проверка была декорацией.
-      if (upgrade.category === 'ending') {
-        const hasEnding = Object.values(state.endgame.endings).some(e => e.unlocked);
-        if (!hasEnding) {
-          return state;
-        }
-      }
 
       const newUpgrades = {
         ...state.prestige.upgrades,
@@ -17098,6 +17121,17 @@ function formatEventDescription(config: import('../core/constants/randomEvents')
 }
 
 /**
+ * Множитель цены постройки: политики × скидка престижа («Квантовое Строительство», bigplan 59).
+ * Одна функция на цену в панели, списание и советника — иначе показанное разойдётся со списанным.
+ */
+export function buildingCostMultiplierOf(state: Pick<GameState, 'politics' | 'prestige'>): number {
+  return (
+    aggregatePolicyEffects(state.politics.activePolicies).buildingCost *
+    prestigeRunMultipliers(state.prestige).buildingCost
+  );
+}
+
+/**
  * Cost of the next copy of a building.
  *
  * `buildingCostMultiplier` is declared on several policies but was never read anywhere, so
@@ -17112,9 +17146,7 @@ export const calculateCost = (
   building: Building,
   costMultiplier?: number,
 ): Partial<Record<ResourceType, Decimal>> => {
-  const policyMult =
-    costMultiplier ??
-    aggregatePolicyEffects(useGameStore.getState().politics.activePolicies).buildingCost;
+  const policyMult = costMultiplier ?? buildingCostMultiplierOf(useGameStore.getState());
 
   const cost: Record<string, Decimal> = {};
   for (const [res, amount] of Object.entries(building.baseCost)) {

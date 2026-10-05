@@ -1784,15 +1784,16 @@ export interface GameEnding {
   requirements: {
     galaxiesControlled?: number;
     megastructuresBuilt?: MegastructureId[];
-    civilizationsHelped?: number;
     specialCondition?: string;
   };
   unlocked: boolean;
   achievedAt?: number; // timestamp
-  rewards?: {
-    prestigePoints?: number;
-    permanentBonuses?: string[];
-  };
+  /*
+   * Здесь было `rewards: { prestigePoints, permanentBonuses }` — 100/250/150/500 QP и списки
+   * бонусов вроде «все технологии эр 1–3». Ни одно поле нигде не читалось: на деле концовка
+   * даёт +200 QP при престиже (QP_PER_ENDING) и своё улучшение тира 4 (PrestigeUpgrade.endingId).
+   * Мёртвые данные убраны, чтобы их не «подключили» по ошибке (bigplan 59).
+   */
 }
 
 export interface EndgameState {
@@ -1856,12 +1857,30 @@ export interface PrestigeUpgrade {
     buildingCostReduction?: number; // % reduction
     gameSpeedMultiplier?: number;
     resourceRetention?: number; // % of resources kept on prestige
+    /** Очки исследований, с которыми начинается забег, за уровень. */
+    startingResearchPoints?: Decimal;
+    /** Множитель выработки энергии электростанциями (не за уровень: улучшения одноразовые). */
+    energyProductionMultiplier?: number;
+    /** Множитель притока влияния. */
+    influenceMultiplier?: number;
+    /** Множитель времени постройки мегаструктур: 0.5 — вдвое быстрее. */
+    megastructureBuildTimeMultiplier?: number;
     special?: string; // Special effect description
   };
   // Tier (for UI organization)
   tier: 1 | 2 | 3 | 4;
   // Category
   category: 'economy' | 'production' | 'research' | 'special' | 'ending';
+  /**
+   * Концовка, которая открывает улучшение (только `category: 'ending'`). Раньше связи не было
+   * в данных, и любая одна концовка открывала все четыре награды (bigplan 59).
+   */
+  endingId?: EndingId;
+  /**
+   * Улучшение закрыто, потому что его механики нет: текст — причина для игрока. Платить QP
+   * за эффект, который ничего не делает, нельзя (AGENT_SCENARIO_IMPLEMENTATION, P1.3).
+   */
+  unavailableReason?: string;
 }
 
 export interface PrestigeState {

@@ -150,6 +150,7 @@ import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import type { JobKind } from '../core/systems/jobs';
 import { migrateLegacyConditions } from '../core/systems/buildingRules';
 import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
+import { prestigeUpgradeCost } from '../core/constants/prestige';
 
 /**
  * Время постройки мегаструктур из каталога, в секундах. Нужно для миграции старых сейвов,
@@ -177,7 +178,7 @@ const MEGASTRUCTURE_BUILD_SECONDS: Partial<Record<MegastructureId, number>> = Ob
  * v4 = building counts recomputed from the tiles that actually exist: startMap wiped the field
  *      without resetting the counters, so prices stayed inflated from the previous map.
  */
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 // ============================================================================
 // SECTION 1 — primitive + Decimal codecs (symmetric by construction)
@@ -2112,7 +2113,7 @@ const encGameEnding = (e: GameEnding) => ({
   requirements: cloneJson(e.requirements ?? {}, {}),
   unlocked: bool(e.unlocked, false),
   achievedAt: typeof e.achievedAt === 'number' ? e.achievedAt : null,
-  rewards: cloneJson(e.rewards ?? null, null),
+  // `rewards` больше не пишется: поле было мёртвым и убрано из GameEnding (bigplan 59).
 });
 
 const decGameEnding = (raw: AnyRec, id: EndingId): GameEnding => {
@@ -2126,9 +2127,6 @@ const decGameEnding = (raw: AnyRec, id: EndingId): GameEnding => {
     unlocked: bool(raw.unlocked, false),
   };
   if (typeof raw.achievedAt === 'number') out.achievedAt = raw.achievedAt;
-  if (isRec(raw.rewards)) {
-    out.rewards = cloneJson(raw.rewards as GameEnding['rewards'], {});
-  }
   return out;
 };
 
@@ -3473,12 +3471,41 @@ const migrateV3toV4: MigrationStep = (save) => {
   return next;
 };
 
+/**
+ * v4 -> v5: возврат QP за «Квантовую Оптимизацию» (bigplan 59).
+ *
+ * Улучшение продавалось за 30 QP и не делало ничего: автоподбора политик в игре нет. Теперь
+ * оно закрыто (`unavailableReason`), а купившим возвращается ровно то, что они заплатили, —
+ * по той же формуле цены, что списывала очки (prestigeUpgradeCost). Уже купленная
+ * «Трансценденция», которая раньше требовала Оптимизацию, остаётся: купленное не отбирается.
+ */
+const migrateV4toV5: MigrationStep = (save) => {
+  const next: AnyRec = { ...save };
+  const prestige = rec(next.prestige);
+  const upgrades = rec(prestige.upgrades);
+  const level = nonNegInt(upgrades.quantum_auto_policies, 0);
+  if (level > 0) {
+    let refund = 0;
+    for (let l = 0; l < level; l++) refund += prestigeUpgradeCost('quantum_auto_policies', l);
+    const rest: AnyRec = { ...upgrades };
+    delete rest.quantum_auto_policies;
+    next.prestige = {
+      ...prestige,
+      upgrades: rest,
+      availableQuantumPoints: Math.max(0, num(prestige.availableQuantumPoints, 0)) + (Number.isFinite(refund) ? refund : 0),
+    };
+  }
+  next.saveVersion = 5;
+  return next;
+};
+
 /** version -> step that upgrades it to version+1. */
 const MIGRATIONS: Record<number, MigrationStep> = {
   0: migrateV0toV1,
   1: migrateV1toV2,
   2: migrateV2toV3,
   3: migrateV3toV4,
+  4: migrateV4toV5,
 };
 
 /**

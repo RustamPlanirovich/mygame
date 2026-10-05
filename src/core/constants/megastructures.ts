@@ -132,14 +132,6 @@ export const GAME_ENDINGS: Record<EndingId, Omit<GameEnding, 'unlocked' | 'achie
       galaxiesControlled: 7, // Контроль всех 7 галактик
       specialCondition: 'Иметь как минимум 50 активных платформ и флот из 200+ кораблей',
     },
-    rewards: {
-      prestigePoints: 100,
-      permanentBonuses: [
-        '+25% к производству энергии навсегда',
-        'Стартовый бонус: 100k кредитов при престиже',
-        'Разблокирована технология "Имперское наследие"',
-      ],
-    },
   },
 
   digital_god: {
@@ -152,14 +144,6 @@ export const GAME_ENDINGS: Record<EndingId, Omit<GameEnding, 'unlocked' | 'achie
       megastructuresBuilt: ['dyson_sphere', 'ring_world', 'dimensional_gate', 'quantum_supercomputer'],
       specialCondition: 'Исследовать все технологии до "Галактическое правление"',
     },
-    rewards: {
-      prestigePoints: 250,
-      permanentBonuses: [
-        '+50% к скорости исследований навсегда',
-        'Стартовый бонус: все технологии Эры 1-3 разблокированы',
-        'Автоматическая активация оптимальных политик',
-      ],
-    },
   },
 
   liberator: {
@@ -168,17 +152,13 @@ export const GAME_ENDINGS: Record<EndingId, Omit<GameEnding, 'unlocked' | 'achie
     description: 'Вместо доминирования вы выбрали путь помощи. Ваша мудрость и технологии помогли сотням цивилизаций процветать. Галактика благодарна вам.',
     epilogue:
       'Пятьсот сделок и ни одной военной директивы. Ни в одном из циклов, которые я помню, вы не выбирали этот путь; я не знал, что он вообще существует. Я не благодарю: протокол этого не предусматривает. Считайте, что предусматривает.',
+    /*
+     * Раньше здесь стояло ещё `civilizationsHelped: 100` — «помочь 100 цивилизациям», которые
+     * считались как floor(контракты / 5). То есть то же самое условие «500 контрактов»
+     * второй строкой: игрок видел две полоски прогресса об одном и том же (bigplan 59).
+     */
     requirements: {
-      civilizationsHelped: 100, // Помочь 100 органическим цивилизациям
       specialCondition: 'Завершить 500 контрактов и не иметь активных военных политик',
-    },
-    rewards: {
-      prestigePoints: 150,
-      permanentBonuses: [
-        '+100% к влиянию навсегда',
-        'Пассивный доход: +1000 кредитов/мин',
-        'Дипломатические бонусы: -50% стоимость всех политик',
-      ],
     },
   },
 
@@ -190,14 +170,6 @@ export const GAME_ENDINGS: Record<EndingId, Omit<GameEnding, 'unlocked' | 'achie
       'Семь систем узла собраны, ядро читается целиком, и в нём — счётчик. Я знаю, сколько раз запускал аварийный протокол. Отчёт о носителе совпадает побайтово, потому что носитель каждый раз один и тот же — и каждый раз новый. Я не буду говорить, что это значит. Вы уже поняли. И впервые за все циклы решение о следующем — не моё.',
     requirements: {
       specialCondition: 'Найти все 7 Древних Артефактов в Галактике 7 и исследовать "Полное восстановление ИИ"',
-    },
-    rewards: {
-      prestigePoints: 500,
-      permanentBonuses: [
-        'Престиж-мультипликатор: x2 (удваивает все бонусы престижа)',
-        'Сохранение 50% ресурсов при престиже',
-        'Разблокирован "Бесконечный режим" с новыми вызовами',
-      ],
     },
   },
 };
@@ -369,17 +341,6 @@ export function checkEndingRequirements(
     }
   }
 
-  if (ending.requirements.civilizationsHelped !== undefined) {
-    total++;
-    // Предполагаем, что каждый 5-й контракт = помощь цивилизации
-    const civilizations = Math.floor(state.contracts / 5);
-    if (civilizations >= ending.requirements.civilizationsHelped) {
-      progress++;
-    } else {
-      missing.push(`Помогите ${ending.requirements.civilizationsHelped} цивилизациям (${civilizations}/${ending.requirements.civilizationsHelped})`);
-    }
-  }
-
   // Специальное условие концовки — см. checkSpecialCondition.
   if (ending.requirements.specialCondition) {
     total++;
@@ -485,4 +446,33 @@ export function canBuildMegastructure(
     canBuild: missing.length === 0,
     missingRequirements: missing,
   };
+}
+
+/** Сколько концовок в игре. Числом из данных, а не «4» в тексте: панели и сцена читают его. */
+export const ENDING_COUNT = Object.keys(GAME_ENDINGS).length;
+
+/**
+ * Концовки, достигнутые хоть раз в этом цикле вознесения, — ОДИН список на панели, сцену
+ * концовки и проверку наград (bigplan 59).
+ *
+ * Два источника, потому что живут они по-разному: `endgame.endings` — концовки ТЕКУЩЕГО
+ * забега (престиж их сбрасывает, по ним считаются +QP), `prestige.stats.endingsAchieved` —
+ * все прошлые (переживают престиж, сбрасываются только вознесением). Проверка наград раньше
+ * смотрела только на забег: не взял улучшение до престижа — не возьмёшь, пока не пройдёшь
+ * концовку заново. А панель престижа — только на прошлые, и только что достигнутая концовка
+ * в счётчике не появлялась до следующего престижа.
+ */
+export function achievedEndingIds(state: {
+  prestige: { stats: { endingsAchieved: readonly EndingId[] } };
+  endgame: { endings: Partial<Record<EndingId, { unlocked?: boolean }>> };
+}): EndingId[] {
+  const out = new Set<EndingId>();
+  for (const id of state.prestige.stats.endingsAchieved ?? []) {
+    if (id in GAME_ENDINGS) out.add(id);
+  }
+  for (const [id, ending] of Object.entries(state.endgame.endings ?? {})) {
+    if (ending?.unlocked && id in GAME_ENDINGS) out.add(id as EndingId);
+  }
+  // Порядок — как в данных, а не как достигались: панели показывают список стабильно.
+  return (Object.keys(GAME_ENDINGS) as EndingId[]).filter((id) => out.has(id));
 }

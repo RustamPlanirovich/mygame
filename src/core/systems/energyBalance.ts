@@ -55,6 +55,13 @@ export interface EnergyBalanceInput {
   policyEnergyProduction: number;
   /** Отдельный множитель расхода из спецэффектов политик. */
   specialConsumption: number;
+  /**
+   * Престиж (bigplan 59): «Квантовая Энергетика» и «Идеальность» режут расход, «Имперское
+   * Наследие» поднимает выработку. Тик применяет те же множители к самим списаниям и выпуску —
+   * баланс без них показывал бы дефицит, которого нет. Не задан — эффекта нет.
+   */
+  prestigeEnergyConsumption?: number;
+  prestigeEnergyProduction?: number;
   /** Доля прощаемой недостачи при дефиците: 0.5 — половина провала. */
   energyDeficitRelief: number;
   /** Сколько энергии уже лежит в буфере базы. */
@@ -202,6 +209,10 @@ export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
   if (input.specialConsumption !== 1) {
     consumption = consumption.mul(input.specialConsumption);
   }
+  const prestigeConsumption = input.prestigeEnergyConsumption ?? 1;
+  if (prestigeConsumption !== 1) consumption = consumption.mul(Math.max(0, prestigeConsumption));
+  const prestigeProduction = input.prestigeEnergyProduction ?? 1;
+  if (prestigeProduction !== 1) production = production.mul(Math.max(0, prestigeProduction));
 
   return {
     production,

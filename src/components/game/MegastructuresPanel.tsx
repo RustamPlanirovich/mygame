@@ -1,7 +1,8 @@
 
 import { useGameStore } from '../../features/gameStore';
 import { MEGASTRUCTURES, canBuildMegastructure } from '../../core/constants/megastructures';
-import { GAME_ENDINGS, checkEndingRequirements, endingCheckStateFrom } from '../../core/constants/megastructures';
+import { GAME_ENDINGS, achievedEndingIds, checkEndingRequirements, endingCheckStateFrom } from '../../core/constants/megastructures';
+import { endingRewardUpgrade, qpPerEnding } from '../../core/constants/prestige';
 import type { MegastructureId, EndingId } from '../../core/gameTypes';
 import { formatNumber } from '../../core/math/format';
 import Decimal from 'break_eternity.js';
@@ -201,6 +202,9 @@ export function MegastructuresPanel() {
      */
     const progress = checkEndingRequirements(id, endingCheckStateFrom(useGameStore.getState()));
     const achieved = Boolean(useGameStore.getState().endgame.endings[id]?.unlocked);
+    // Собрана в одном из прошлых забегов этого цикла: награда уже доступна в «Престиже».
+    const collectedBefore = !achieved && achievedEndingIds(useGameStore.getState()).includes(id);
+    const reward = endingRewardUpgrade(id);
 
     return (
       <div 
@@ -213,6 +217,24 @@ export function MegastructuresPanel() {
       >
         <h3 className="text-sm font-bold text-white mb-1">{ending.name}</h3>
         <p className="text-[10px] text-gray-300 mb-2"><IconText>{ending.description}</IconText></p>
+        {/*
+          Награда видна ДО достижения (AGENT_SCENARIO_IMPLEMENTATION, §7.2): раньше панель о ней
+          молчала, а в данных концовки лежали обещания, которые нигде не применялись (bigplan 59).
+        */}
+        <p className="text-[10px] text-yellow-300 mb-2">
+          <GameIcon icon="🎁" /> Награда
+          {reward && (
+            <>
+              {' '}— «{reward.name}»: <IconText>{reward.description}</IconText>.
+            </>
+          )}{' '}
+          Плюс {qpPerEnding()} QP при престиже.
+        </p>
+        {collectedBefore && (
+          <p className="text-[10px] text-green-400 mb-2">
+            <GameIcon icon="✓" /> Уже собрана в прошлом забеге: награда ждёт в «Престиже», повтор даст ещё QP
+          </p>
+        )}
         {/* Сцена концовки — голос ИКАРа, только после того, как она достигнута (Scens/16, §6). */}
         {achieved && ending.epilogue && (
           <p className="text-[10px] italic text-cyan-200 mb-2 border-l-2 border-cyan-500/50 pl-2">
@@ -279,7 +301,8 @@ export function MegastructuresPanel() {
       <div>
         <h2 className="text-lg font-bold text-white mb-1"><GameIcon icon="🎯" /> Концовки Игры</h2>
         <p className="text-[10px] text-gray-400 mb-2">
-          Достигните одной из концовок, чтобы завершить игру и получить награды для престижа.
+          Концовка не завершает игру. Каждая открывает своё улучшение в «Престиже» и даёт QP при
+          следующем престиже; разные концовки собираются в разных забегах.
         </p>
 
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">

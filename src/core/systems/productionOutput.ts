@@ -52,6 +52,11 @@ export interface TileOutputInput {
    * Не задан — эффекта нет.
    */
   cultureMultiplier?: number;
+  /**
+   * Множитель ТОЛЬКО для энергии — «Имперское Наследие» из престижа (bigplan 59). К остальным
+   * ресурсам не применяется. Не задан — эффекта нет.
+   */
+  energyOutputMultiplier?: number;
 }
 
 const ONE = D(1);
@@ -116,6 +121,11 @@ export function outputMultiplier(input: TileOutputInput): Decimal {
   const culture = input.cultureMultiplier ?? 1;
   if (!isEnergy && culture !== 1 && Number.isFinite(culture) && culture > 0) {
     multiplier = multiplier.mul(culture);
+  }
+
+  const energyBonus = input.energyOutputMultiplier ?? 1;
+  if (isEnergy && energyBonus !== 1 && Number.isFinite(energyBonus) && energyBonus > 0) {
+    multiplier = multiplier.mul(energyBonus);
   }
 
   return multiplier.max(D(0));

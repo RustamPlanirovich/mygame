@@ -47,6 +47,8 @@ export interface CurrencyGenerationInput {
     policies: number | Decimal;
     /** Университеты и Вечный маяк (bigplan 52). Не задан — эффекта нет. */
     culture?: number;
+    /** Улучшения престижа за QP (bigplan 59). Не задан — эффекта нет. */
+    prestige?: number;
   };
   /**
    * Очки исследований от культурных зданий в секунду — их бывшая «наука» (bigplan 52,
@@ -116,6 +118,8 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
       .mul(D(researchMultipliers.policies));
     const culture = researchMultipliers.culture ?? 1;
     if (culture !== 1 && Number.isFinite(culture) && culture > 0) gained = gained.mul(culture);
+    const prestige = researchMultipliers.prestige ?? 1;
+    if (prestige !== 1 && Number.isFinite(prestige) && prestige > 0) gained = gained.mul(prestige);
     researchPoints = researchPoints.add(gained);
   }
 

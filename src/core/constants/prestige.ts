@@ -1,8 +1,9 @@
 import Decimal from 'break_eternity.js';
-import type { PrestigeUpgrade, PrestigeUpgradeId, PrestigeState } from '../gameTypes';
+import type { EndingId, PrestigeUpgrade, PrestigeUpgradeId, PrestigeState } from '../gameTypes';
 import { quantumPointsForPeak } from '../systems/runPeak';
 import { balanceNumber, tuneFields, type BalanceSpec } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
+import { GAME_ENDINGS } from './megastructures';
 
 const CHAPTER_CLEAR_QP_PARAM = balanceNumber({
   key: 'prestige.chapter_clear_qp',
@@ -50,6 +51,8 @@ const QP_RESEARCH_PER_POINT = qpParam('research_per_point', 'Остатка оч
 const QP_INFLUENCE_PER_POINT = qpParam('influence_per_point', 'Влияния на одно очко', 1000, { step: 100 });
 const QP_PER_MEGASTRUCTURE = qpParam('per_megastructure', 'Очков за каждую мегаструктуру', 100, { min: 0, max: 1e6 });
 const QP_PER_ENDING = qpParam('per_ending', 'Очков за каждую концовку', 200, { min: 0, max: 1e6 });
+/** Сколько QP даёт концовка при престиже — для текстов панели и сцены, с правками админа. */
+export const qpPerEnding = (): number => QP_PER_ENDING.get();
 const QP_PER_GALAXY = qpParam('per_galaxy', 'Очков за каждую галактику', 50, { min: 0, max: 1e6 });
 const QP_REPEAT_PENALTY = qpParam('repeat_penalty', 'Штраф за каждый повторный престиж', 0.92, {
   hint: 'Множитель в степени числа престижей: 0.92 — каждый следующий на 8% скромнее',
@@ -82,7 +85,8 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
     effects: {
       startingCredits: new Decimal(10000),
       startingInfluence: new Decimal(500),
-      special: '+1000 RP при старте за каждый уровень',
+      // Обещанные описанием 1k RP раньше были только строкой special — забег начинался с нуля.
+      startingResearchPoints: new Decimal(1000),
     },
     tier: 1,
     category: 'economy',
@@ -182,14 +186,19 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_fast_mode: {
     id: 'quantum_fast_mode',
     name: 'Квантовое Ускорение',
-    description: 'Разблокирует режим 2x скорости игры для быстрого прохождения',
+    /*
+     * «Скорость игры» здесь — скорость производства, как у политики game_speed_20: волны,
+     * стройка и таймеры идут по часам и не ускоряются. Раньше переключатель «Fast Mode» в
+     * панели менял флаг, который не читал никто (bigplan 59).
+     */
+    description: 'Открывает переключатель ×2: пока он включён, производство идёт вдвое быстрее',
     icon: '⏩',
     cost: 20,
     maxLevel: 1,
     prerequisites: ['quantum_production', 'quantum_research'],
     effects: {
       gameSpeedMultiplier: 2.0,
-      special: 'Включается/выключается в настройках',
+      special: 'Переключатель — в шапке вкладки «Престиж»',
     },
     tier: 2,
     category: 'special',
@@ -229,16 +238,19 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_auto_policies: {
     id: 'quantum_auto_policies',
     name: 'Квантовая Оптимизация',
-    description: 'Автоматически активирует оптимальные политики',
+    /*
+     * Механики автоподбора политик нет и не было: улучшение продавалось за 30 QP и ничего не
+     * делало. Закрыто до реализации, купившим QP возвращены миграцией сейва v4 → v5 (bigplan 59).
+     */
+    description: 'Автоподбор политик пока не реализован — улучшение закрыто',
     icon: '🤖',
     cost: 30,
     maxLevel: 1,
     prerequisites: ['quantum_production', 'quantum_energy'],
-    effects: {
-      special: 'ИИ автоматически выбирает лучшие политики для текущей ситуации',
-    },
+    effects: {},
     tier: 3,
     category: 'special',
+    unavailableReason: 'Пока не действует',
   },
 
   quantum_mega_boost: {
@@ -250,7 +262,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
     maxLevel: 1,
     prerequisites: ['quantum_buildings'],
     effects: {
-      special: 'Время строительства мегаструктур снижено на 50%',
+      megastructureBuildTimeMultiplier: 0.5,
     },
     tier: 3,
     category: 'special',
@@ -259,14 +271,13 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_perfect_efficiency: {
     id: 'quantum_perfect_efficiency',
     name: 'Квантовая Идеальность',
-    description: 'Все здания работают с максимальной эффективностью, нет потерь энергии',
+    description: 'Здания больше не тратят энергию: расход базы −100%',
     icon: '✨',
     cost: 50,
     maxLevel: 1,
     prerequisites: ['quantum_energy'],
     effects: {
-      energyEfficiency: 100, // No energy loss at all
-      special: 'Здания всегда работают на 100% эффективности',
+      energyEfficiency: 100, // −100 % расхода: дефицита энергии больше не бывает
     },
     tier: 3,
     category: 'production',
@@ -318,78 +329,89 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_transcendence: {
     id: 'quantum_transcendence',
     name: 'Квантовая Трансценденция',
-    description: 'Превосходство над всеми ограничениями. Все бонусы престижа удвоены.',
+    description: 'Удваивает бонусы престижа к производству, исследованиям, экономии энергии, скидке на здания и стартовым валютам',
     icon: '🌟',
     cost: 100,
     maxLevel: 1,
-    prerequisites: ['quantum_tech_unlock', 'quantum_auto_policies', 'quantum_perfect_efficiency'],
-    effects: {
-      special: 'Удваивает все бонусы престижа. Требует всех улучшений Tier 3.',
-    },
+    // «Квантовая Оптимизация» закрыта (нет механики), и требовать её значило бы закрыть и это.
+    prerequisites: ['quantum_tech_unlock', 'quantum_mega_boost', 'quantum_perfect_efficiency'],
+    effects: {},
     tier: 4,
     category: 'special',
   },
 
-  // Награды за концовки
+  /*
+   * НАГРАДЫ ЗА КОНЦОВКИ (bigplan 59). Каждая — за СВОЮ концовку (`endingId`): раньше связи в
+   * данных не было, и любая одна концовка открывала все четыре. Эффекты — числами, которые
+   * читает тик (prestigeRunMultipliers): у «Имперского Наследия» и «Просветлённого» эффект
+   * был только строкой special, у «Божественной Машины» — числом, которое тик не читал.
+   * Цена 0: награду выдаёт концовка, в QP она не продаётся.
+   */
   imperial_legacy: {
     id: 'imperial_legacy',
     name: 'Имперское Наследие',
-    description: 'Награда за концовку "Император Галактики": +25% энергии навсегда',
+    description: 'Электростанции вырабатывают на 25% больше энергии',
     icon: '👑',
-    cost: 0, // Free, unlocked by ending
+    cost: 0,
     maxLevel: 1,
     prerequisites: [],
     effects: {
-      special: 'Требует достижения концовки "Император Галактики". +25% энергия.',
+      energyProductionMultiplier: 1.25,
     },
     tier: 4,
     category: 'ending',
+    endingId: 'galactic_emperor',
   },
 
   divine_machine: {
     id: 'divine_machine',
     name: 'Божественная Машина',
-    description: 'Награда за концовку "Цифровой Бог": +50% скорость исследований навсегда',
+    description: '+50% к скорости исследований',
     icon: '🧠',
     cost: 0,
     maxLevel: 1,
     prerequisites: [],
     effects: {
       researchMultiplier: 1.5,
-      special: 'Требует достижения концовки "Цифровой Бог".',
     },
     tier: 4,
     category: 'ending',
+    endingId: 'digital_god',
   },
 
   enlightened_one: {
     id: 'enlightened_one',
     name: 'Просветленный',
-    description: 'Награда за концовку "Освободитель": +100% влияния навсегда',
+    description: 'Приток влияния удвоен',
     icon: '☮️',
     cost: 0,
     maxLevel: 1,
     prerequisites: [],
     effects: {
-      special: 'Требует достижения концовки "Освободитель". Удвоенное влияние.',
+      influenceMultiplier: 2,
     },
     tier: 4,
     category: 'ending',
+    endingId: 'liberator',
   },
 
+  /*
+   * Обещала «удваивает все бонусы престижа», а удваивала (в getTotalPrestigeBonuses) только
+   * производство и исследования. Описание приведено к коду, а не наоборот: удвоение ещё и
+   * экономии энергии и скидки на здания поверх «Трансценденции» упирало бы их в потолки.
+   */
   time_loop_master: {
     id: 'time_loop_master',
     name: 'Мастер Временной Петли',
-    description: 'Награда за концовку "Цикл Возрождения": x2 множитель престижа',
+    description: 'Бонусы престижа к производству и исследованиям ×2',
     icon: '🔄',
     cost: 0,
     maxLevel: 1,
     prerequisites: [],
-    effects: {
-      special: 'Требует концовки "Цикл Возрождения". Удваивает все бонусы престижа.',
-    },
+    effects: {},
     tier: 4,
     category: 'ending',
+    endingId: 'rebirth_cycle',
   },
 };
 
@@ -555,6 +577,10 @@ const PRESTIGE_EFFECT_SPECS: Partial<Record<keyof PrestigeUpgrade['effects'], Ba
   buildingCostReduction: { label: 'Скидка на здания за уровень', unit: '%', min: 0, max: 95, step: 1 },
   gameSpeedMultiplier: { label: 'Множитель скорости игры', min: 1, max: 10, step: 0.5 },
   resourceRetention: { label: 'Сохранение ресурсов за уровень', hint: 'Всего не больше 50%', unit: '%', min: 0, max: 50, step: 1 },
+  startingResearchPoints: { label: 'Стартовые очки исследований за уровень', min: 0, max: 1e15, step: 100 },
+  energyProductionMultiplier: { label: 'Множитель выработки энергии', min: 1, max: 100, step: 0.05 },
+  influenceMultiplier: { label: 'Множитель притока влияния', min: 1, max: 100, step: 0.05 },
+  megastructureBuildTimeMultiplier: { label: 'Множитель времени постройки мегаструктур', hint: '0.5 — вдвое быстрее', min: 0.01, max: 1, step: 0.01 },
 };
 
 for (const upgrade of Object.values(PRESTIGE_UPGRADES)) {
@@ -597,13 +623,25 @@ export function isInfinitePrestigeUpgrade(upgradeId: PrestigeUpgradeId): boolean
   return (PRESTIGE_UPGRADES[upgradeId]?.maxLevel ?? 1) === 0;
 }
 
+/**
+ * Можно ли купить улучшение — ОДНА проверка на кнопку панели и на действие стора.
+ *
+ * @param achievedEndings концовки, достигнутые в этом цикле вознесения (achievedEndingIds):
+ *        награда тира 4 открывается только своей концовкой. Раньше здесь стояло «проверка
+ *        будет в gameStore», а стор пускал к любой награде, если открыта хоть одна концовка.
+ */
 export function canBuyPrestigeUpgrade(
   upgradeId: PrestigeUpgradeId,
-  state: PrestigeState
+  state: PrestigeState,
+  achievedEndings: readonly EndingId[],
 ): { canBuy: boolean; reason?: string } {
   const upgrade = PRESTIGE_UPGRADES[upgradeId];
   if (!upgrade) {
     return { canBuy: false, reason: 'Улучшение не найдено' };
+  }
+
+  if (upgrade.unavailableReason) {
+    return { canBuy: false, reason: upgrade.unavailableReason };
   }
 
   // Проверка уровня
@@ -627,86 +665,86 @@ export function canBuyPrestigeUpgrade(
     }
   }
 
-  // Проверка для улучшений за концовки
   if (upgrade.category === 'ending') {
-    // Эта проверка будет выполнена в gameStore на основе достигнутых концовок
-    return { canBuy: true };
+    if (!upgrade.endingId || !achievedEndings.includes(upgrade.endingId)) {
+      const name = upgrade.endingId ? GAME_ENDINGS[upgrade.endingId]?.name : undefined;
+      return { canBuy: false, reason: name ? `Нужна концовка «${name}»` : 'Нужна концовка' };
+    }
   }
 
   return { canBuy: true };
 }
 
-// Получить эффект улучшения с учетом уровня
-export function getUpgradeEffect(
-  upgradeId: PrestigeUpgradeId,
-  level: number
-): {
+/** Улучшение-награда за концовку. Связь живёт в данных улучшения (`endingId`). */
+export function endingRewardUpgrade(endingId: EndingId): PrestigeUpgrade | undefined {
+  return Object.values(PRESTIGE_UPGRADES).find((u) => u.category === 'ending' && u.endingId === endingId);
+}
+
+/** Сумма эффектов купленных улучшений. Поля — те, что читают тик, сброс и панель. */
+export interface PrestigeBonuses {
   productionMultiplier: number;
   researchMultiplier: number;
+  /** Снижение расхода энергии, % (0..100). */
   energyEfficiency: number;
+  /** Скидка на постройку, % (0..95). */
   buildingCostReduction: number;
   gameSpeedMultiplier: number;
   resourceRetention: number;
   startingCredits: Decimal;
   startingInfluence: Decimal;
-} {
-  const upgrade = PRESTIGE_UPGRADES[upgradeId];
-  if (!upgrade || level === 0) {
-    return {
-      productionMultiplier: 1,
-      researchMultiplier: 1,
-      energyEfficiency: 0,
-      buildingCostReduction: 0,
-      gameSpeedMultiplier: 1,
-      resourceRetention: 0,
-      startingCredits: new Decimal(0),
-      startingInfluence: new Decimal(0),
-    };
-  }
+  startingResearchPoints: Decimal;
+  energyProductionMultiplier: number;
+  influenceMultiplier: number;
+  megastructureBuildTimeMultiplier: number;
+}
 
+const neutralBonuses = (): PrestigeBonuses => ({
+  productionMultiplier: 1,
+  researchMultiplier: 1,
+  energyEfficiency: 0,
+  buildingCostReduction: 0,
+  gameSpeedMultiplier: 1,
+  resourceRetention: 0,
+  startingCredits: new Decimal(0),
+  startingInfluence: new Decimal(0),
+  startingResearchPoints: new Decimal(0),
+  energyProductionMultiplier: 1,
+  influenceMultiplier: 1,
+  megastructureBuildTimeMultiplier: 1,
+});
+
+// Получить эффект улучшения с учетом уровня
+export function getUpgradeEffect(upgradeId: PrestigeUpgradeId, level: number): PrestigeBonuses {
+  const upgrade = PRESTIGE_UPGRADES[upgradeId];
+  if (!upgrade || level === 0) return neutralBonuses();
+
+  const e = upgrade.effects;
   return {
-    productionMultiplier: upgrade.effects.productionMultiplier 
-      ? Math.pow(upgrade.effects.productionMultiplier, level) 
-      : 1,
-    researchMultiplier: upgrade.effects.researchMultiplier 
-      ? Math.pow(upgrade.effects.researchMultiplier, level) 
-      : 1,
-    energyEfficiency: (upgrade.effects.energyEfficiency || 0) * level,
-    buildingCostReduction: (upgrade.effects.buildingCostReduction || 0) * level,
-    gameSpeedMultiplier: upgrade.effects.gameSpeedMultiplier || 1,
-    resourceRetention: Math.min(50, (upgrade.effects.resourceRetention || 0) * level), // Max 50%
-    startingCredits: (upgrade.effects.startingCredits || new Decimal(0)).mul(level),
-    startingInfluence: (upgrade.effects.startingInfluence || new Decimal(0)).mul(level),
+    productionMultiplier: e.productionMultiplier ? Math.pow(e.productionMultiplier, level) : 1,
+    researchMultiplier: e.researchMultiplier ? Math.pow(e.researchMultiplier, level) : 1,
+    energyEfficiency: (e.energyEfficiency || 0) * level,
+    buildingCostReduction: (e.buildingCostReduction || 0) * level,
+    gameSpeedMultiplier: e.gameSpeedMultiplier || 1,
+    resourceRetention: Math.min(50, (e.resourceRetention || 0) * level), // Max 50%
+    startingCredits: (e.startingCredits || new Decimal(0)).mul(level),
+    startingInfluence: (e.startingInfluence || new Decimal(0)).mul(level),
+    startingResearchPoints: (e.startingResearchPoints || new Decimal(0)).mul(level),
+    // Одноразовые награды: уровень не степень, а флаг.
+    energyProductionMultiplier: e.energyProductionMultiplier || 1,
+    influenceMultiplier: e.influenceMultiplier || 1,
+    megastructureBuildTimeMultiplier: e.megastructureBuildTimeMultiplier || 1,
   };
 }
 
 // Получить все активные бонусы престижа
-export function getTotalPrestigeBonuses(state: PrestigeState): {
-  productionMultiplier: number;
-  researchMultiplier: number;
-  energyEfficiency: number;
-  buildingCostReduction: number;
-  gameSpeedMultiplier: number;
-  resourceRetention: number;
-  startingCredits: Decimal;
-  startingInfluence: Decimal;
-} {
-  const totalBonuses = {
-    productionMultiplier: 1,
-    researchMultiplier: 1,
-    energyEfficiency: 0,
-    buildingCostReduction: 0,
-    gameSpeedMultiplier: 1,
-    resourceRetention: 0,
-    startingCredits: new Decimal(0),
-    startingInfluence: new Decimal(0),
-  };
+export function getTotalPrestigeBonuses(state: PrestigeState): PrestigeBonuses {
+  const totalBonuses = neutralBonuses();
 
   // Суммируем все купленные улучшения
   for (const [upgradeId, level] of Object.entries(state.upgrades)) {
-    if (level > 0) {
+    if (level && level > 0) {
       const effect = getUpgradeEffect(upgradeId as PrestigeUpgradeId, level);
-      
+
       totalBonuses.productionMultiplier *= effect.productionMultiplier;
       totalBonuses.researchMultiplier *= effect.researchMultiplier;
       totalBonuses.energyEfficiency += effect.energyEfficiency;
@@ -715,6 +753,10 @@ export function getTotalPrestigeBonuses(state: PrestigeState): {
       totalBonuses.resourceRetention += effect.resourceRetention;
       totalBonuses.startingCredits = totalBonuses.startingCredits.add(effect.startingCredits);
       totalBonuses.startingInfluence = totalBonuses.startingInfluence.add(effect.startingInfluence);
+      totalBonuses.startingResearchPoints = totalBonuses.startingResearchPoints.add(effect.startingResearchPoints);
+      totalBonuses.energyProductionMultiplier *= effect.energyProductionMultiplier;
+      totalBonuses.influenceMultiplier *= effect.influenceMultiplier;
+      totalBonuses.megastructureBuildTimeMultiplier *= effect.megastructureBuildTimeMultiplier;
     }
   }
 
@@ -726,6 +768,7 @@ export function getTotalPrestigeBonuses(state: PrestigeState): {
     totalBonuses.buildingCostReduction = Math.min(95, totalBonuses.buildingCostReduction * 2); // Max 95%
     totalBonuses.startingCredits = totalBonuses.startingCredits.mul(2);
     totalBonuses.startingInfluence = totalBonuses.startingInfluence.mul(2);
+    totalBonuses.startingResearchPoints = totalBonuses.startingResearchPoints.mul(2);
   }
 
   // Мастер Временной Петли также удваивает бонусы
@@ -741,3 +784,63 @@ export function getTotalPrestigeBonuses(state: PrestigeState): {
 
   return totalBonuses;
 }
+
+/** Множители, которые применяет забег. Все 1 — бонусов нет. */
+export interface PrestigeRunMultipliers {
+  /** К выпуску зданий (в dtFacilities тика), вместе с переключателем ×2. */
+  production: number;
+  /** К приросту очков исследований. */
+  research: number;
+  /** К расходу энергии зданиями: 0.5 — вдвое меньше, 0 — не тратят вовсе. */
+  energyConsumption: number;
+  /** К выработке энергии электростанциями. */
+  energyProduction: number;
+  /** К притоку влияния. */
+  influence: number;
+  /** К цене постройки здания. */
+  buildingCost: number;
+  /** К времени постройки мегаструктуры. */
+  megastructureBuildTime: number;
+}
+
+let runMultipliersCache: {
+  upgrades: PrestigeState['upgrades'];
+  fastMode: boolean;
+  value: PrestigeRunMultipliers;
+} | null = null;
+
+/**
+ * ЧТО ИЗ ПРЕСТИЖА ДЕЙСТВУЕТ В ЗАБЕГЕ (bigplan 59).
+ *
+ * До этой функции getTotalPrestigeBonuses читался только при сбросе — ради стартовых валют и
+ * сохранения ресурсов. Множители производства, исследований, расхода энергии, скидка на здания
+ * и «Fast Mode» в тик не попадали ни разу за историю репозитория: игрок платил QP, панель
+ * показывала «Производство ×2,59», а выпуск не менялся. Тик, цена здания и очередь мегаструктур
+ * читают множители ЗДЕСЬ — одна точка, чтобы показанное и применённое не разъехались.
+ *
+ * Кэш — по ссылке на `upgrades` и флагу ×2: тик и цена здания зовут функцию много раз в секунду,
+ * а покупка улучшения всегда даёт новый объект `upgrades`. Правка параметров в редакторе игры
+ * кэш сбрасывает (subscribeTuning ниже).
+ */
+export function prestigeRunMultipliers(prestige: PrestigeState): PrestigeRunMultipliers {
+  const fastMode = Boolean(prestige.fastModeEnabled && prestige.upgrades['quantum_fast_mode']);
+  if (runMultipliersCache && runMultipliersCache.upgrades === prestige.upgrades && runMultipliersCache.fastMode === fastMode) {
+    return runMultipliersCache.value;
+  }
+  const b = getTotalPrestigeBonuses(prestige);
+  const value: PrestigeRunMultipliers = {
+    production: b.productionMultiplier * (fastMode ? b.gameSpeedMultiplier : 1),
+    research: b.researchMultiplier,
+    energyConsumption: Math.max(0, 1 - b.energyEfficiency / 100),
+    energyProduction: b.energyProductionMultiplier,
+    influence: b.influenceMultiplier,
+    buildingCost: Math.max(0.05, 1 - b.buildingCostReduction / 100),
+    megastructureBuildTime: Math.max(0.01, b.megastructureBuildTimeMultiplier),
+  };
+  runMultipliersCache = { upgrades: prestige.upgrades, fastMode, value };
+  return value;
+}
+
+subscribeTuning(() => {
+  runMultipliersCache = null;
+});

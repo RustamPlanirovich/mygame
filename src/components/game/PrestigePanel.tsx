@@ -1,6 +1,7 @@
 import { useGameStore } from '../../features/gameStore';
-import { D, formatNumber } from '../../core/math/format';
-import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeUpgradeCost } from '../../core/constants/prestige';
+import { D, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
+import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, getUpgradeEffect, prestigeUpgradeCost } from '../../core/constants/prestige';
+import { ENDING_COUNT, achievedEndingIds } from '../../core/constants/megastructures';
 import { BASE_ASCENSION_REQUIREMENTS } from '../../core/constants/ascension';
 import { QuantumBlueprintsSection } from './QuantumBlueprintsSection';
 import { PrestigeMapPicker } from './PrestigeMapPicker';
@@ -18,6 +19,7 @@ type TabType = 'prestige' | 'ascension';
 export function PrestigePanel() {
   const { 
     prestige,
+    endgame,
     ascension,
     calculatePrestigeGain, 
     performPrestige, 
@@ -54,6 +56,8 @@ export function PrestigePanel() {
   const stepsRemaining = chapterStepsRemaining(chapterPrestige, scenarioCompleted);
   const chapterCleared = stepsRemaining.length === 0;
   const totalBonuses = getTotalPrestigeBonuses(prestige);
+  // Тот же список, что у кнопки покупки в сторе: прошлые забеги цикла плюс текущий (bigplan 59).
+  const endingsAchieved = achievedEndingIds({ prestige, endgame });
   const canAscend = checkAscensionRequirements();
   const ascensionGain = calculateAscensionGain();
 
@@ -74,7 +78,7 @@ export function PrestigePanel() {
     const upgrade = PRESTIGE_UPGRADES[upgradeId];
     const currentLevel = prestige.upgrades[upgradeId] || 0;
     const cost = prestigeUpgradeCost(upgradeId, currentLevel);
-    const check = canBuyPrestigeUpgrade(upgradeId, prestige);
+    const check = canBuyPrestigeUpgrade(upgradeId, prestige, endingsAchieved);
     const maxed = upgrade.maxLevel > 0 && currentLevel >= upgrade.maxLevel;
 
     return (
@@ -179,7 +183,7 @@ export function PrestigePanel() {
                   }`}
                 >
                   <Zap size={12} className="inline mr-0.5" />
-                  {prestige.fastModeEnabled ? 'Fast Mode: ON' : 'Fast Mode: OFF'}
+                  {prestige.fastModeEnabled ? 'Производство ×2: вкл' : 'Производство ×2: выкл'}
                 </button>
               )}
             </div>
@@ -199,7 +203,7 @@ export function PrestigePanel() {
           </div>
           <div className="text-center">
             <p className="text-[10px] text-gray-400">Концовок</p>
-            <p className="text-base font-bold text-yellow-400">{prestige.stats.endingsAchieved.length}/4</p>
+            <p className="text-base font-bold text-yellow-400">{endingsAchieved.length}/{ENDING_COUNT}</p>
           </div>
         </div>
 
@@ -431,7 +435,9 @@ export function PrestigePanel() {
           const upgrade = PRESTIGE_UPGRADES[selectedUpgrade];
           const currentLevel = prestige.upgrades[selectedUpgrade] || 0;
           const cost = prestigeUpgradeCost(selectedUpgrade, currentLevel);
-          const check = canBuyPrestigeUpgrade(selectedUpgrade, prestige);
+          const check = canBuyPrestigeUpgrade(selectedUpgrade, prestige, endingsAchieved);
+          // До покупки показываем эффект первого уровня: «купите, чтобы увидеть» ничего не объясняло.
+          const effect = getUpgradeEffect(selectedUpgrade, Math.max(1, currentLevel));
           const maxed = upgrade.maxLevel > 0 && currentLevel >= upgrade.maxLevel;
 
           return (
@@ -448,45 +454,74 @@ export function PrestigePanel() {
 
                   {/* Эффекты */}
                   <div className="mb-4">
-                    <h4 className="text-sm font-bold text-cyan-400 mb-2">Эффекты:</h4>
+                    <h4 className="text-sm font-bold text-cyan-400 mb-2">
+                      {currentLevel > 0 ? 'Эффекты:' : 'Эффект после покупки:'}
+                    </h4>
                     <div className="space-y-1.5 text-sm">
-                      {upgrade.effects.productionMultiplier && currentLevel > 0 && (
+                      {effect.productionMultiplier !== 1 && (
                         <p className="text-green-400">
-                          <GameIcon icon="📦" /> Производство: +{((Math.pow(upgrade.effects.productionMultiplier, currentLevel) - 1) * 100).toFixed(0)}%
+                          <GameIcon icon="📦" /> Производство: +{formatPercent(effect.productionMultiplier - 1, 0)}
                         </p>
                       )}
-                      {upgrade.effects.researchMultiplier && currentLevel > 0 && (
+                      {effect.researchMultiplier !== 1 && (
                         <p className="text-purple-400">
-                          <GameIcon icon="🔬" /> Исследования: +{((Math.pow(upgrade.effects.researchMultiplier, currentLevel) - 1) * 100).toFixed(0)}%
+                          <GameIcon icon="🔬" /> Исследования: +{formatPercent(effect.researchMultiplier - 1, 0)}
                         </p>
                       )}
-                      {upgrade.effects.energyEfficiency && currentLevel > 0 && (
+                      {effect.energyEfficiency > 0 && (
                         <p className="text-yellow-400">
-                          <GameIcon icon="⚡" /> Потребление энергии: -{upgrade.effects.energyEfficiency * currentLevel}%
+                          <GameIcon icon="⚡" /> Потребление энергии: −{formatPercent(Math.min(100, effect.energyEfficiency) / 100, 0)}
                         </p>
                       )}
-                      {upgrade.effects.buildingCostReduction && currentLevel > 0 && (
+                      {effect.energyProductionMultiplier !== 1 && (
+                        <p className="text-yellow-400">
+                          <GameIcon icon="⚡" /> Выработка энергии: +{formatPercent(effect.energyProductionMultiplier - 1, 0)}
+                        </p>
+                      )}
+                      {effect.influenceMultiplier !== 1 && (
+                        <p className="text-yellow-400">
+                          <GameIcon icon="👑" /> Приток влияния: {formatMultiplier(effect.influenceMultiplier)}
+                        </p>
+                      )}
+                      {effect.buildingCostReduction > 0 && (
                         <p className="text-cyan-400">
-                          <GameIcon icon="🏗️" /> Стоимость зданий: -{upgrade.effects.buildingCostReduction * currentLevel}%
+                          <GameIcon icon="🏗️" /> Стоимость зданий: −{formatPercent(Math.min(95, effect.buildingCostReduction) / 100, 0)}
                         </p>
                       )}
-                      {upgrade.effects.startingCredits && currentLevel > 0 && (
+                      {effect.megastructureBuildTimeMultiplier !== 1 && (
+                        <p className="text-cyan-400">
+                          <GameIcon icon="🏛️" /> Время постройки мегаструктур: {formatMultiplier(effect.megastructureBuildTimeMultiplier)}
+                        </p>
+                      )}
+                      {effect.gameSpeedMultiplier !== 1 && (
                         <p className="text-green-400">
-                          <GameIcon icon="💰" /> Стартовые кредиты: +{formatNumber(upgrade.effects.startingCredits.mul(currentLevel))}
+                          <GameIcon icon="⏩" /> Производство при включённом ×2: {formatMultiplier(effect.gameSpeedMultiplier)}
                         </p>
                       )}
-                      {upgrade.effects.startingInfluence && currentLevel > 0 && (
+                      {effect.resourceRetention > 0 && (
+                        <p className="text-cyan-400">
+                          <GameIcon icon="💾" /> Сохранение ресурсов при престиже: {formatPercent(effect.resourceRetention / 100, 0)}
+                        </p>
+                      )}
+                      {effect.startingCredits.gt(0) && (
+                        <p className="text-green-400">
+                          <GameIcon icon="💰" /> Стартовые кредиты: +{formatNumber(effect.startingCredits)}
+                        </p>
+                      )}
+                      {effect.startingResearchPoints.gt(0) && (
+                        <p className="text-purple-400">
+                          <GameIcon icon="🔬" /> Стартовые очки исследований: +{formatNumber(effect.startingResearchPoints)}
+                        </p>
+                      )}
+                      {effect.startingInfluence.gt(0) && (
                         <p className="text-yellow-400">
-                          <GameIcon icon="👑" /> Стартовое влияние: +{formatNumber(upgrade.effects.startingInfluence.mul(currentLevel))}
+                          <GameIcon icon="👑" /> Стартовое влияние: +{formatNumber(effect.startingInfluence)}
                         </p>
                       )}
                       {upgrade.effects.special && (
                         <p className="text-orange-400 italic">
                           <GameIcon icon="✨" /> {upgrade.effects.special}
                         </p>
-                      )}
-                      {currentLevel === 0 && (
-                        <p className="text-gray-500 italic">Купите улучшение, чтобы увидеть эффекты</p>
                       )}
                     </div>
                   </div>

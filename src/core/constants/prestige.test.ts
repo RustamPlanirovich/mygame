@@ -50,9 +50,9 @@ describe('первый престиж достижим без биржи и вл
 describe('сток QP до вознесения (Scens/18, §6)', () => {
   it('бесконечное улучшение покупается на любом уровне, конечное — упирается в потолок', () => {
     const rich = { lifetimeQuantumPoints: 1e9, availableQuantumPoints: 1e9, prestigeCount: 3, upgrades: { quantum_production: 1, quantum_overdrive: 40 }, stats: {} } as any;
-    expect(canBuyPrestigeUpgrade('quantum_overdrive', rich).canBuy).toBe(true);
+    expect(canBuyPrestigeUpgrade('quantum_overdrive', rich, []).canBuy).toBe(true);
     const capped = { ...rich, upgrades: { quantum_production: PRESTIGE_UPGRADES.quantum_production.maxLevel } };
-    expect(canBuyPrestigeUpgrade('quantum_production', capped).canBuy).toBe(false);
+    expect(canBuyPrestigeUpgrade('quantum_production', capped, []).canBuy).toBe(false);
   });
 
   it('цена бесконечного растёт геометрически и к 80-му уровню доходит до сотен тысяч', () => {

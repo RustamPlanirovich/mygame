@@ -154,3 +154,10 @@ describe('бонус культурных зданий (bigplan 52)', () => {
     expect(outputMultiplier(input({ cultureMultiplier: Number.NaN })).toNumber()).toBe(1);
   });
 });
+
+describe('множитель только для энергии (престиж, bigplan 59)', () => {
+  it('«Имперское Наследие» поднимает энергию и не трогает остальные ресурсы', () => {
+    expect(outputMultiplier(input({ resource: 'energy', energyOutputMultiplier: 1.25 })).toNumber()).toBeCloseTo(1.25, 9);
+    expect(outputMultiplier(input({ resource: 'ore', energyOutputMultiplier: 1.25 })).toNumber()).toBe(1);
+  });
+});
