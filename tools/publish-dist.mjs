@@ -26,8 +26,10 @@
 
 import { existsSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+// fileURLToPath, а не .pathname: тот отдаёт путь закодированным, и в папке с кириллицей или пробелом скрипт её не находит.
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const STAGING = join(ROOT, 'dist.next');
 const LIVE = join(ROOT, 'dist');
 const PREVIOUS = join(ROOT, 'dist.prev');

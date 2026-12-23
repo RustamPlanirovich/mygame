@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { listTuningParams, setTuningOverrides } from './tuning';
 import {
@@ -282,9 +283,10 @@ interface TailwindConfigShape {
 }
 
 async function loadTailwindConfig(): Promise<TailwindConfigShape> {
-  // Динамический импорт по URL: у конфига нет типов, а allowJs в проекте выключен.
-  const url = new URL('../../../tailwind.config.js', import.meta.url).href;
-  const mod = (await import(/* @vite-ignore */ url)) as { default: TailwindConfigShape };
+  // Динамический импорт по вычисленному пути: у конфига нет типов, а allowJs в проекте выключен.
+  // Путь, а не URL: vite не раскодирует %D0%9C… и не находит файл в папке с кириллицей или пробелом.
+  const file = fileURLToPath(new URL('../../../tailwind.config.js', import.meta.url));
+  const mod = (await import(/* @vite-ignore */ file)) as { default: TailwindConfigShape };
   return mod.default;
 }
 

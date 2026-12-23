@@ -19,8 +19,10 @@
 
 import { existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = new URL('..', import.meta.url).pathname;
+// fileURLToPath, а не .pathname: тот отдаёт путь закодированным, и в папке с кириллицей или пробелом скрипт её не находит.
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // Папку сборки можно передать аргументом: production собирается в dist.next и подменяет dist
 // одним переименованием уже после того, как карты вынесены (tools/publish-dist.mjs).
 const DIST = join(ROOT, process.argv[2] ?? 'dist');
