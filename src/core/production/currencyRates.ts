@@ -78,6 +78,23 @@ export const baseCreditsPerSecond = (
 ): Decimal => sumPlaced(tiles, CREDITS_PER_SECOND, multipliers);
 
 /**
+ * Те же множители с учётом энергосети: какую часть своего отдаёт каждый вид зданий. `work` считает
+ * supportUpkeep.ts (аудит 12.2026, п. 55): ферма при нехватке стоит, а лаборатория ещё работает,
+ * поэтому одной доли на всех мало. Одна функция на тик, шапку и итоги забега.
+ */
+export function poweredMultipliers(
+  multipliers: ProximityMultipliers | undefined,
+  work: Readonly<Record<string, number>> | undefined,
+  efficiency: number,
+): ProximityMultipliers {
+  const out: Record<string, number> = {};
+  for (const rates of [RP_PER_SECOND, INFLUENCE_PER_SECOND, CREDITS_PER_SECOND]) {
+    for (const id in rates) out[id] = (multipliers?.[id] ?? 1) * (work?.[id] ?? efficiency);
+  }
+  return out;
+}
+
+/**
  * Множители только тех зданий, что печатают валюту: соседство из каталога и, если передан
  * `policyMultipliers`, политики по id здания (`policyEffects.buildingTypeMultipliers`).
  *

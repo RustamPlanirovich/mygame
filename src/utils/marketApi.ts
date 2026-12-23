@@ -19,8 +19,6 @@ import type {
   TradeResourceType,
   VaultResource,
   VaultResponse,
-  VaultDepositResponse,
-  VaultWithdrawResponse,
   VaultPendingResponse,
   VaultConfirmResponse,
   VaultLedgerResponse,
@@ -518,44 +516,9 @@ export async function getVault(): Promise<VaultResponse> {
   return parseJson<VaultResponse>(response, 'Не удалось загрузить сейф биржи');
 }
 
-/**
- * Пополнение сейфа.
- *
- * ВНИМАНИЕ: сервер верит этому вызову на слово. Списание из игрового состояния —
- * обязанность клиента, и оно должно произойти ДО вызова (см. marketStore.depositToVault).
- * Вызывать напрямую из компонентов нельзя.
- */
-export async function depositToVault(
-  resource: VaultResource,
-  amount: string,
-): Promise<VaultDepositResponse> {
-  const response = await fetch(`${API_URL}/api/market/vault/deposit`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ resource, amount }),
-  });
-  return parseJson<VaultDepositResponse>(response, 'Не удалось пополнить сейф');
-}
-
-/**
- * Заявка на вывод. Сервер сразу списывает из сейфа и создаёт запись
- * status='pending'; начислить себе и подтвердить — задача клиента.
- */
-export async function withdrawFromVault(
-  resource: VaultResource,
-  amount: string,
-): Promise<VaultWithdrawResponse> {
-  const response = await fetch(`${API_URL}/api/market/vault/withdraw`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ resource, amount }),
-  });
-  return parseJson<VaultWithdrawResponse>(response, 'Не удалось создать заявку на вывод');
-}
-
-/** Незавершённые выводы: точка восстановления, если клиент упал на полпути. */
-export async function getPendingWithdrawals(): Promise<VaultPendingResponse> {
-  const response = await fetch(`${API_URL}/api/market/vault/pending`, {
+/** Выводы, начатые клиентом до 12.2026 и не полученные игрой. slotId — открытая игра. */
+export async function getPendingWithdrawals(slotId: number | null): Promise<VaultPendingResponse> {
+  const response = await fetch(`${API_URL}/api/market/vault/pending${slotId === null ? '' : `?slotId=${slotId}`}`, {
     headers: getAuthHeaders(),
   });
   return parseJson<VaultPendingResponse>(response, 'Не удалось загрузить незавершённые выводы');

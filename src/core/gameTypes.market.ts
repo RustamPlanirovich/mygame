@@ -295,10 +295,9 @@ export interface TraderLeaderboardResponse {
 // ==========================================
 // СЕЙФ БИРЖИ (ESCROW VAULT)
 //
-// Сервер больше не верит клиенту на слово внутри биржи: торговать можно только
-// тем, что лежит в сейфе. Единственная точка доверия — пополнение (клиент
-// утверждает, что списал ресурс у себя), поэтому клиент ОБЯЗАН списывать
-// игровое состояние сам, до вызова /deposit, и начислять его после /withdraw.
+// Торговать можно только тем, что лежит в сейфе. Ввод и вывод — операция внутри
+// записи партии: сервер сам перекладывает ресурс между сейвом и сейфом одной
+// транзакцией (server/vault-ops.js, src/features/vaultBridge.ts).
 // ==========================================
 
 /** Псевдо-ресурс кредитов внутри сейфа. Совпадает с VAULT_CREDITS на сервере. */
@@ -328,21 +327,11 @@ export interface VaultResponse {
   message?: string;
 }
 
-export interface VaultDepositResponse {
-  ok: boolean;
-  resource?: string;
-  amount?: string;
-  balance?: { available: string; locked: string };
-  error?: string;
-  message?: string;
-}
-
 export type VaultWithdrawalStatus = 'pending' | 'applied';
 
 /**
- * Вывод из сейфа. Пока status='pending', ценность уже НЕ в сейфе, но ещё не
- * начислена в игровое состояние: клиент начисляет и подтверждает через
- * /withdraw/:id/confirm. Список pending — точка восстановления после сбоя.
+ * Вывод, начатый клиентом до 12.2026. Пока status='pending', ценность уже НЕ в сейфе, а
+ * начислена ли она в игру, видно только по отметке того клиента. Новых таких не появляется.
  */
 export interface VaultWithdrawalDTO {
   id: string;
@@ -353,20 +342,12 @@ export interface VaultWithdrawalDTO {
   appliedAt?: number | null;
 }
 
-export interface VaultWithdrawResponse {
-  ok: boolean;
-  withdrawal?: VaultWithdrawalDTO;
-  balance?: { available: string; locked: string };
-  error?: string;
-  message?: string;
-  /** Для INSUFFICIENT_VAULT_BALANCE: сколько нужно и сколько есть. */
-  required?: string;
-  available?: string;
-}
-
 export interface VaultPendingResponse {
   ok: boolean;
   withdrawals?: VaultWithdrawalDTO[];
+  /** Сколько у игрока игр и когда записана самая свежая из остальных (часы браузера). */
+  slots?: number;
+  otherSavedAt?: number | null;
   error?: string;
   message?: string;
 }

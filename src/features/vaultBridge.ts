@@ -1,37 +1,32 @@
 /**
- * МОСТ «ИГРОВОЕ СОСТОЯНИЕ <-> СЕЙФ БИРЖИ»
+ * МОСТ «ИГРОВОЕ СОСТОЯНИЕ <-> СЕЙФ БИРЖИ» (аудит 12.2026, п. 25, 35).
  *
- * Внутри биржи всё серверное и сходится по журналу (server/market-vault.js).
- * Единственная точка доверия — граница: пополнение сейфа сервер принимает НА СЛОВО,
- * поэтому списание из игрового состояния обязан выполнить клиент, и обязан
- * выполнить его РОВНО ОДИН РАЗ. Весь этот файл — про эту границу.
+ * Раньше граница держалась на порядке шагов: списать у себя, записать сейв, отдельным запросом
+ * пополнить сейф — и наоборот при выводе. Любой сбой между шагами или вторая вкладка оставляли
+ * ресурс и в сейве, и в сейфе либо нигде, а вывод приходил в ту игру, которая открыта сейчас.
  *
- * ПОРЯДОК ОПЕРАЦИЙ ВЫБРАН ПО АСИММЕТРИИ РИСКА.
- * Дубликат товара — эксплойт (им ломают экономику), потеря — досадная ошибка,
- * которую видно и можно возместить. Поэтому:
+ * Теперь перекладывает СЕРВЕР: запись партии везёт операцию с собой, и сейв с сейфом меняются одной
+ * транзакцией (server/vault-ops.js). Клиент отправляет партию ДО операции — ресурс ещё на складе —
+ * а своё состояние меняет по ответу:
  *
- *   ПОПОЛНЕНИЕ:  списать у себя -> сохранить игру -> POST /deposit
- *     Если бы сначала шёл POST, падение клиента между POST и списанием давало бы
- *     ресурс И в сейфе, И в игре. При выбранном порядке потерянный POST означает
- *     потерю ресурса, а не удвоение; на явный отказ сервера (ok:false — значит
- *     точно не применено) списание откатывается, на сетевой сбой выполняется
- *     сверка с сейфом.
+ *   ВЫВОД     начисляется, только когда сервер подтвердил.
+ *   ВЗНОС     на время операции отложен: с экрана он уходит сразу, иначе завод истратил бы его, пока
+ *             ответ в пути, и списывать стало бы нечего. Но партия всё это время считается вместе с
+ *             ним (withVaultHold): и автосейв, и снимок при закрытии вкладки. Прошло — забываем,
+ *             нет — возвращаем на склад.
  *
- *   ВЫВОД:       POST /withdraw (сервер уже списал из сейфа) -> начислить себе
- *                -> отметить локально -> сохранить -> POST /confirm
- *     Незавершённые выводы видны в GET /api/market/vault/pending, поэтому упавший
- *     клиент дочислит их при следующем запуске, а не потеряет. От повторного
- *     начисления при таком восстановлении защищает локальная отметка (ниже):
- *     сервер сам по себе различить «клиент уже начислил» и «ещё нет» не может.
+ * Когда исход известен, решает saveWriter; здесь только само состояние.
  */
 
 import { useGameStore } from './gameStore';
-import { D } from '../core/math/format';
+import { D, formatNumber } from '../core/math/format';
+import { resourceLabel } from '../core/i18n/label';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../core/gameTypes.market';
 import type { VaultResource } from '../core/gameTypes.market';
-import type { ResourceType } from '../core/gameTypes';
-import { getUserId } from '../utils/settingsApi';
+import type { GameState, ResourceType } from '../core/gameTypes';
+import type { PendingVaultOp, VaultOp } from './savePolicy';
+import { getSaveSession } from './saveRevision';
 
 type Dec = ReturnType<typeof D>;
 
@@ -139,7 +134,7 @@ export function isKnownGameResource(resource: VaultResource): boolean {
 
 /**
  * Пересчёт производного resources[r].amount из буфера — ровно как это делает
- * тик игры и src/hooks/useMarketTransactions.ts.
+ * тик игры.
  *
  * Трогается только изменённый ресурс: пересчёт всей карты обнулил бы те
  * ресурсы, которых почему-то нет в буфере.
@@ -222,85 +217,72 @@ export function creditGameState(resource: VaultResource, amount: string): boolea
   return applied;
 }
 
+/** Отложить взнос со склада. Возвращает, сколько лежало до этого; null — столько у игрока нет. */
+export function holdForVault(op: VaultOp): string | null {
+  const before = readHeld(op.resource).toString();
+  if (op.kind !== 'deposit') return isKnownGameResource(op.resource) ? before : null;
+  return debitGameState(op.resource, op.amount) ? before : null;
+}
+
+/** Исход операции известен: вывод начислить, проведённый взнос забыть, непроведённый — вернуть. */
+export function settleVaultOp(op: PendingVaultOp, applied: boolean): void {
+  if (op.kind !== 'deposit') {
+    if (applied) creditGameState(op.resource, op.amount);
+  } else if (!applied) {
+    useGameStore.setState((state) => withReturned(state, op));
+  }
+}
+
+/** Исход операции, о которой игроку уже сказали «ждём ответа сервера». */
+export function vaultOutcomeNotice(op: PendingVaultOp, applied: boolean) {
+  const what = `${op.resource === VAULT_CREDITS ? 'Кредиты' : resourceLabel(op.resource)}: ${formatNumber(D(op.amount))}`;
+  const done = op.kind === 'deposit' ? 'внесено в сейф биржи' : 'получено из сейфа биржи';
+  return applied
+    ? { type: 'success' as const, title: 'Операция с сейфом прошла', message: `${what} — ${done}.` }
+    : { type: 'warning' as const, title: 'Операция с сейфом не прошла', message: `${what} — всё осталось как было. Попробуйте ещё раз.` };
+}
+
 /**
- * Сохранить игру на сервер.
- *
- * Возвращает true только при подтверждённой записи. Ни один инвариант на этом
- * значении не держится — оно нужно, чтобы предупредить игрока, что начисление
- * пока живёт только в памяти вкладки.
+ * Партия, как она есть для сейва: отложенный взнос числится на складе, пока сервер его не провёл.
  */
-export async function persistGameState(): Promise<boolean> {
-  const saveGame = useGameStore.getState().saveGame;
-  if (typeof saveGame !== 'function') return false;
-  try {
-    // Тип объявлен как Promise<void>, но на деле gameStore возвращает {ok, error}.
-    const result = (await saveGame()) as unknown as { ok?: boolean } | void;
-    return !!result && (result as { ok?: boolean }).ok === true;
-  } catch (e) {
-    console.warn('[vault] не удалось сохранить игру после операции с сейфом', e);
-    return false;
+export function withVaultHold(state: GameState, op: PendingVaultOp | null): GameState {
+  return op?.kind === 'deposit' ? { ...state, ...withReturned(state, op) } : state;
+}
+
+/**
+ * Состояние с возвращённым на склад взносом. Пока он был отложен, завод мог наполнить место заново:
+ * потолок — то, что лежало до операции (или лимит), то есть итог тот же, как если бы её не было.
+ */
+function withReturned(state: GameState, op: PendingVaultOp): Pick<GameState, 'currency'> | Pick<GameState, 'resources' | 'grid'> {
+  if (op.resource === VAULT_CREDITS) {
+    return { currency: { ...state.currency, credits: D(state.currency.credits).add(op.amount) } };
   }
+  const key = op.resource as ResourceType;
+  const entry = state.resources[key];
+  const now = D(state.grid.buffers.base?.[key] ?? '0');
+  const amount = now.add(op.amount).min(stockCeiling(D(op.before), entry.max)).max(now);
+  return {
+    resources: { ...state.resources, [key]: { ...entry, amount } },
+    grid: { ...state.grid, buffers: { ...state.grid.buffers, base: { ...state.grid.buffers.base, [key]: amount.toString() } } },
+  };
 }
 
-// ============================================================================
-// ЛОКАЛЬНАЯ ОТМЕТКА «ВЫВОД УЖЕ НАЧИСЛЕН»
-//
-// Сервер знает только «pending / applied». Между «начислил себе» и «позвал
-// /confirm» клиент может умереть, и тогда при следующем запуске он увидит тот же
-// pending-вывод. Начислить второй раз — это ровно то удвоение, от которого весь
-// сейф и защищает, поэтому факт начисления фиксируется локально, синхронно и
-// СРАЗУ после мутации состояния (localStorage пишется без await, вклиниться
-// нечему).
-//
-// Ограничение честно названо: отметка живёт в браузере. Если игрок откроет игру
-// на другом устройстве с незавершённым выводом, тот вывод будет начислен там
-// заново. Save-слот один, побеждает последняя запись, так что дубль не
-// закрепится, — но полностью закрыть это можно только серверным игровым
-// состоянием, что вне объёма задачи.
-// ============================================================================
-
-const LEDGER_PREFIX = 'market.vaultWithdrawals.v1';
-const LEDGER_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-const LEDGER_MAX_ENTRIES = 300;
-
-function ledgerKey(): string {
-  return `${LEDGER_PREFIX}.${getUserId() ?? 'anon'}`;
-}
-
-function readLedger(): Record<string, number> {
-  try {
-    const raw = localStorage.getItem(ledgerKey());
-    if (!raw) return {};
-    const parsed = JSON.parse(raw) as Record<string, number>;
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
-}
-
-function writeLedger(ledger: Record<string, number>): void {
-  try {
-    const cutoff = Date.now() - LEDGER_TTL_MS;
-    let entries = Object.entries(ledger).filter(([, ts]) => ts >= cutoff);
-    if (entries.length > LEDGER_MAX_ENTRIES) {
-      entries = entries.sort((a, b) => b[1] - a[1]).slice(0, LEDGER_MAX_ENTRIES);
+/**
+ * Когда клиент до 12.2026 начислил себе этот вывод (отметка в localStorage), или null.
+ *
+ * Он отмечал начисление сразу, а сохранял позже, поэтому отметка сама по себе ничего не доказывает:
+ * сравнивать её надо со временем записи сейва (marketStore.settlePendingWithdrawals).
+ */
+export function legacyCreditedAt(withdrawalId: string): number | null {
+  // Номера игрока в localStorage уже давно нет, и отметки почти у всех лежат под «anon».
+  for (const owner of ['anon', getSaveSession().userId]) {
+    try {
+      const raw = localStorage.getItem(`market.vaultWithdrawals.v1.${owner}`);
+      const at = raw ? (JSON.parse(raw) as Record<string, unknown> | null)?.[withdrawalId] : null;
+      if (typeof at === 'number') return at;
+    } catch {
+      // Испорченная запись — то же, что её отсутствие.
     }
-    localStorage.setItem(ledgerKey(), JSON.stringify(Object.fromEntries(entries)));
-  } catch (e) {
-    // Переполнен localStorage или приватный режим. Хуже, чем ничего, но
-    // молча удваивать начисление нельзя — предупреждаем.
-    console.error('[vault] не удалось запомнить начисленный вывод', e);
   }
-}
-
-/** Уже начисляли этот вывод в игровое состояние? */
-export function isWithdrawalCredited(withdrawalId: string): boolean {
-  return Object.prototype.hasOwnProperty.call(readLedger(), withdrawalId);
-}
-
-/** Запомнить, что вывод начислен. Вызывается сразу после creditGameState. */
-export function markWithdrawalCredited(withdrawalId: string): void {
-  const ledger = readLedger();
-  ledger[withdrawalId] = Date.now();
-  writeLedger(ledger);
+  return null;
 }

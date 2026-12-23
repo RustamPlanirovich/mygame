@@ -52,6 +52,16 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 `deposits`, `tickBuffers`, `tickSchedule`, `randomEventSchedule`, `adminGrant`) — там же лежат
 их тесты. Новую логику тика добавлять туда, а не наращивать `gameStore`.
 
+**Энергия** считается в одном месте — `energyBalance.ts`: оттуда берут числа и шапка, и панели, и списание
+(в тике — один раз, в `settleEnergy`). При нехватке у всех зданий одна доля. Здания без выпуска (склады,
+лаборатории, фермы, культура) платят долю паспортного расхода, которая растёт с часами игры, —
+`supportUpkeep.ts`; предел доли (по умолчанию половина) стоит в редакторе, 0 выключает эту плату.
+
+**Скорость шага.** Обычные числа считаются мимо библиотеки (`core/math/fastDecimal.ts`), поэтому `Decimal`
+нельзя менять на месте: объект бывает общим. Между шагами живут вместимость складов (`storageCaps.ts`),
+разбор буферов (`tickBuffers.ts`) и маршруты (`logisticsRoutes.ts`); ключ каждого кэша — всё, из чего он
+посчитан, и сбрасывать их руками не нужно. Районы и соседство ищут через `core/math/hexCellIndex.ts`.
+
 **Месторождения** (`src/core/systems/deposits.ts`, bigplan 38) — раскладка жилами и их
 истощение. Единственное место, где живут веса редкости, размеры пятен, запасы клеток и таблица
 «какому зданию нужна какая жила». Запас клетки задаётся в ЧАСАХ работы добытчика первого
@@ -65,8 +75,14 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 2. Действия-побочки (`completeMap`, достижения, сигналы) вызываются из игрового цикла, а не
    из `tick` — см. `src/hooks/useOptimizedGameLoop.ts`.
 
+**Вход и игра — разные файлы.** `App.tsx` — только форма входа и экраны до игры, сама игра — `GameApp.tsx`,
+грузится следом (`hooks/useGameModule.ts`). Импорт в `App.tsx` чего-то, что тянет игровой стор, возвращает
+форме входа весь мегабайт игры; сторожит `App.imports.test.ts`.
+
 **Игровой цикл** — `useOptimizedGameLoop`: rAF на полной частоте для UI, `tick()` с фиксированным
-шагом не чаще 20 раз/с, максимум 2 догоняющих шага за кадр. Редкие проверки (достижения,
+шагом 10 раз/с (параметр редактора). Непосчитанное время догоняется, но не больше 3 с и не больше половины
+кадра — `core/systems/stepClock.ts`. Формула в тике не должна зависеть от длины шага: проверяет
+`gameStore.stepRate.test.ts` на 20, 10 и 5 шагах/с. Редкие проверки (достижения,
 финансы, завершение карты, автосейв) идут по своим интервалам.
 
 **Сохранения — `src/features/gameSave.ts` (единственный владелец сериализации).**
@@ -93,6 +109,10 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 нечитаемый сейв — исключение, а не новая партия. Когда можно писать, решает
 `src/features/savePolicy.ts`, порядок записи и история — [docs/MULTIPLE_SAVES_SYSTEM.md](docs/MULTIPLE_SAVES_SYSTEM.md).
 Новое поле `GameState` добавляют ещё и в `saveRoundtrip.fixture.ts`.
+
+**Сейф биржи меняется только вместе с сейвом** — `PUT /api/saves` с полем `vaultOp` (`server/vault-ops.js`,
+на клиенте `saveWriter.ts` + `vaultBridge.ts`): ресурс перекладывает сервер, одной транзакцией. Отдельного
+запроса «внести» нет намеренно: он удваивал ресурс при сбое и в двух вкладках.
 
 **Деньги и склад базы.** `resources[*].amount` — зеркало `grid.buffers.base`, и ближайший шаг его
 перетирает: списывать и возвращать только через `payFromBase`/`refundToBase`. Лимит склада не даёт
@@ -147,7 +167,9 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 **Сетка гексагональная у всех карт (квадратов нет с bigplan 50), плоский верх, раскладка odd-q.**
 Логика соседства — `core/math/hexGeometry.ts`,
 пиксели — `core/math/hexLayout.ts`; координата клетки всегда означает ЦЕНТР. Рендер —
-`components/game/FactoryGrid.tsx` на pixi.js.
+`components/game/FactoryGrid.tsx` на pixi.js. Карта рисуется, только когда изменилось видимое:
+решает `core/systems/mapRedraw.ts`, а что именно видно из буферов и запасов жил — `mapSignature.ts`.
+Новое, что рисуется на клетке, обязано попасть в подпись или в зависимости сцены, иначе не обновится.
 
 **UI.** Тёмная палитра в духе Industry Idle (Dracula), плоские панели. Готовые примитивы —
 `src/components/ui` (`Panel`, `Stat`, `Meter`, `Tabs`, `Modal`, `PanelBoundary`, `GameIcon`).

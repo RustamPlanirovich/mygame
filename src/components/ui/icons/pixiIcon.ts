@@ -1,6 +1,6 @@
 import * as PIXI from 'pixi.js';
 import { resolveGlyph } from './GameIcon';
-import { takeLiveTexture } from './textureCache';
+import { noteTextureReady, takeLiveTexture } from './textureCache';
 
 /* ==========================================================================
    The factory grid draws on a PixiJS canvas, so it cannot mount <GameIcon>.
@@ -44,13 +44,14 @@ async function rasterize(icon: string): Promise<PIXI.Texture | null> {
   }
   const texture = PIXI.Texture.from(img);
   textures.set(icon, texture);
+  noteTextureReady();
   return texture;
 }
 
 /**
  * Returns the texture for an icon, or `undefined` on the first call while the
  * raster is still decoding. Callers simply skip drawing for that frame; the
- * grid redraws continuously, so the icon appears a frame or two later.
+ * grid watches texturesReady() and redraws once the raster lands.
  */
 export function getIconTexture(icon: string | undefined | null): PIXI.Texture | undefined {
   if (!icon) return undefined;

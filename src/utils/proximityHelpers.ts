@@ -2,14 +2,18 @@
  * Вспомогательные функции для работы с близостью в игровом стейте
  */
 
-import type { Building, GridCoord } from '../core/gameTypes';
+import type { Building, GridCoord, ProximityRule } from '../core/gameTypes';
 import { 
   getAdjacentBuildings, 
   calculateProximityBonus, 
+  effectiveNeighbourCount,
   getTotalProximityMultiplier,
+  matchesProximityRule,
+  proximityRuleMultiplier,
   evaluatePlacementQuality 
 } from '../core/math/proximity';
-import { detectDistricts, getDistrictBonusForBuilding } from '../core/math/districts';
+import { createDistrictBonusLookup, detectDistricts } from '../core/math/districts';
+import { createHexCellIndex } from '../core/math/hexCellIndex';
 
 // Кэш для proximity вычислений
 let proximityCache: {
@@ -109,90 +113,63 @@ export function updateAllProximityMultipliers(
   
   // Получаем здания с координатами
   const buildingsWithCoords = getBuildingsWithCoordinates(buildings, tiles);
-  
+
   // Обнаруживаем районы
   const districts = detectDistricts(buildingsWithCoords);
-  
-  // Создаем Map для быстрого доступа
-  const buildingMap = new Map(buildings.map(b => [b.id, b]));
-  
-  // Обновляем множители для каждого размещенного здания
-  const updatedMultipliers = new Map<string, number>();
-  
-  for (const tileKey in tiles) {
-    const buildingId = tiles[tileKey];
-    const building = buildingMap.get(buildingId);
-    if (!building) continue;
-    
-    const coord = parseTileKey(tileKey);
-    if (!coord) continue;
-    
-    let totalMultiplier = 1;
-    
-    // Бонусы от близости
-    if (building.proximityRules && building.proximityRules.length > 0) {
-      // Находим максимальный радиус из всех правил
-      const maxRadius = Math.max(...building.proximityRules.map(r => r.radius));
-      
-      // Получаем соседние здания
-      const neighbors = getAdjacentBuildings(coord.x, coord.y, maxRadius, buildingsWithCoords);
-      
-      // Вычисляем бонусы
-      const bonuses = calculateProximityBonus(
-        { ...building, coord },
-        neighbors,
-        building.proximityRules
-      );
-      
-      // Получаем итоговый множитель от близости
-      const proximityMultiplier = getTotalProximityMultiplier(bonuses);
-      totalMultiplier *= proximityMultiplier;
+
+  /*
+   * СОСЕДИ — ПОИСКОМ ПО КЛЕТКАМ (аудит 12.2026, п. 80). Раньше для каждого здания перебирались все
+   * остальные, и вместе с районами это давало рывок после каждой постройки: шаг 31 → 165 мс на
+   * тысяче зданий. Множителю нужны не сами соседи, а их число, поэтому на правило заводится
+   * таблица «какие здания каталога подходят», а клетки в радиусе берутся из индекса.
+   */
+  const indexById = new Map(buildings.map((b, i) => [b.id, i]));
+  const cells = createHexCellIndex();
+  for (const { id, coord } of buildingsWithCoords) cells.set(coord!.x, coord!.y, indexById.get(id)!);
+
+  const matchesOf = new Map<ProximityRule, Uint8Array>();
+  const matchesFor = (rule: ProximityRule): Uint8Array => {
+    let matches = matchesOf.get(rule);
+    if (!matches) {
+      matches = Uint8Array.from(buildings, (b) => (matchesProximityRule(b, rule) ? 1 : 0));
+      matchesOf.set(rule, matches);
     }
-    
+    return matches;
+  };
+
+  const districtBonusOf = createDistrictBonusLookup(districts);
+
+  // Сумма и число множителей по зданию каталога: игроку и тику нужен средний по всем его клеткам.
+  const totals = new Map<string, { sum: number; count: number }>();
+
+  for (const building of buildingsWithCoords) {
+    const { x, y } = building.coord!;
+
+    // Бонусы от близости
+    let proximityMultiplier = 1;
+    for (const rule of building.proximityRules ?? []) {
+      const count = effectiveNeighbourCount(rule, cells.countAround(x, y, rule.radius, matchesFor(rule)));
+      if (count > 0) proximityMultiplier *= proximityRuleMultiplier(rule, count);
+    }
+
     // Бонусы от районов
-    const buildingWithCoord = { ...building, coord };
-    const districtBonus = getDistrictBonusForBuilding(buildingWithCoord, districts);
-    totalMultiplier *= districtBonus.bonus;
-    
-    // Сохраняем множитель для этого экземпляра здания
-    updatedMultipliers.set(tileKey, totalMultiplier);
-  }
-  
-  // ОПТИМИЗАЦИЯ: Предварительно группируем тайлы по buildingId для ускорения расчета
-  const tilesByBuildingId = new Map<string, string[]>();
-  for(const [key, id] of Object.entries(tiles)) {
-      if(!tilesByBuildingId.has(id)) tilesByBuildingId.set(id, []);
-      tilesByBuildingId.get(id)!.push(key);
+    const multiplier = proximityMultiplier * districtBonusOf(building).bonus;
+
+    const total = totals.get(building.id);
+    if (total) {
+      total.sum += multiplier;
+      total.count++;
+    } else {
+      totals.set(building.id, { sum: multiplier, count: 1 });
+    }
   }
 
   // Возвращаем обновленные здания
-  const updatedBuildings = buildings.map(b => {
-    // Находим все тайлы с этим зданием используя мапу (O(1)) вместо фильтрации (O(N))
-    const buildingTiles = tilesByBuildingId.get(b.id) || [];
-    
-    if (buildingTiles.length === 0) {
-      return { ...b, proximityMultiplier: 1 };
-    }
-    
-    // Вычисляем средний множитель
-    let totalMultiplier = 0;
-    let count = 0;
-    for (const tileKey of buildingTiles) {
-      const mult = updatedMultipliers.get(tileKey);
-      if (mult !== undefined) {
-        totalMultiplier += mult;
-        count++;
-      }
-    }
-    
-    const avgMultiplier = count > 0 ? totalMultiplier / count : 1;
-    
-    return {
-      ...b,
-      proximityMultiplier: avgMultiplier,
-    };
+  const updatedBuildings = buildings.map((b) => {
+    const total = totals.get(b.id);
+    return { ...b, proximityMultiplier: total ? total.sum / total.count : 1 };
   });
-  
+
   // Сохраняем в кэш
   proximityCache = {
     tilesRef: tiles,

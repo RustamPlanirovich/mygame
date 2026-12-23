@@ -8,25 +8,22 @@
  * ГЛАВНОЕ ПРАВИЛО PUT /api/saves: перезаписать строку может только тот, кто назвал её текущую
  * ревизию. Нет ревизии — отказ: запись «вслепую» почти всегда означала вкладку, которая сейв
  * не загрузила и пишет пустую базу поверх настоящей (пп. 10, 116, 117).
+ *
+ * Вместе с сейвом PUT принимает операцию сейфа биржи (vaultOp) и проводит обе записи одной
+ * транзакцией — правила и причины в vault-ops.js (пп. 25, 35).
  */
 
 import { sendServerError } from './http-middleware.js';
+import { isUuid } from './market-vault.js';
+import { Refusal } from './refusal.js';
 import { listSaveHistory, restoreFromHistory, snapshotSave } from './save-history.js';
+import { assertSameOp, conductVaultOp, findVaultOp, moveInSave, readVaultOp } from './vault-ops.js';
 
 const INT4_MAX = 2_147_483_647;
 const WRITER_ID_MAX = 100;
 
 const SLOT_COLUMNS = 'id, name, description, created_at, updated_at, last_played_at, play_time_seconds';
 const SAVE_RESULT_COLUMNS = 'id, name, save_type, slot_id, revision, writer_id, created_at, updated_at';
-
-/** Отказ с готовым телом ответа: бросается из транзакции, чтобы она откатилась. */
-class Refusal extends Error {
-  constructor(status, error, extra = {}) {
-    super(error);
-    this.status = status;
-    this.body = { ok: false, error, ...extra };
-  }
-}
 
 /** Положительное целое, помещающееся в INTEGER, иначе null. Принимает число и строку из адреса. */
 export function parseId(value) {
@@ -211,7 +208,22 @@ function outdated(row, input) {
    * получает 409, и она перезагружает состояние с сервера: это её же прежняя безопасная ветка.
    */
   if (!input.writerId) return new Refusal(409, 'SAVE_OUTDATED', { message });
-  return new Refusal(409, 'SAVE_OUTDATED', { message, ...describeRow(row) });
+  return new Refusal(409, 'SAVE_OUTDATED', { message, ...describeRow(row), vaultSeq: input.slotVaultSeq });
+}
+
+/**
+ * Состояние вкладки не знает о последней операции сейфа. Ревизию она при этом могла назвать верную:
+ * «Играть здесь» берёт её с сервера. Записать такое нельзя и по просьбе игрока — внесённый в сейф
+ * ресурс вернулся бы на склад, а выведенный пропал (аудит 12.2026, п. 25).
+ */
+function refuseMissedVaultOp(row, input) {
+  if (input.vaultSeq === input.slotVaultSeq) return;
+  if (input.vaultSeq !== null) throw outdated(row ?? {}, input);
+  // Вкладка прежней сборки номера не шлёт. Пока она пишет по порядку, её состояние — продолжение
+  // серверного; а «Играть здесь» поверх операции ей разрешать нельзя, и выход у неё один — обновиться.
+  if (input.takeover && input.slotVaultSeq > 0) {
+    throw new Refusal(409, 'SAVE_VERSION_OLDER', { message: 'Игра обновилась. Обновите страницу, чтобы продолжить.' });
+  }
 }
 
 function refuseOlderVersion(row, input) {
@@ -276,6 +288,7 @@ async function writeAutoSave(client, input, named) {
   if (working && ownRow) {
     if (input.baseRevision === null) throw revisionRequired();
     if (input.baseRevision !== working.revision) throw outdated(working, input);
+    refuseMissedVaultOp(working, input);
     return overwriteSave(client, working, input, {
       reason: input.takeover ? 'takeover' : 'autosave',
       force: input.takeover,
@@ -284,6 +297,7 @@ async function writeAutoSave(client, input, named) {
 
   if (input.writerId) {
     if (working) throw input.baseRevision === null ? revisionRequired() : outdated(working, input);
+    refuseMissedVaultOp(null, input);
     return insertSave(client, input);
   }
   return writeAutoSaveOfOldClient(client, input, named, working);
@@ -298,6 +312,8 @@ async function writeAutoSaveOfOldClient(client, input, named, working) {
   if (named) {
     if (input.baseRevision === null) throw revisionRequired();
     if (input.baseRevision !== named.revision) throw outdated(named, input);
+    // …но не поверх операции сейфа, которой в этой копии нет: пусть перечитает партию (п. 25).
+    if (working && input.slotVaultSeq > 0) throw outdated(working, input);
     // Игра честно продолжает ручную копию: копия остаётся точкой, пишем в рабочий сейв.
     if (working) return overwriteSave(client, working, input, { reason: 'takeover', force: true });
     return insertSave(client, input);
@@ -317,7 +333,10 @@ async function writeAutoSaveOfOldClient(client, input, named, working) {
   return insertSave(client, input);
 }
 
-/** Слот записи под блокировкой: две первые записи пустого слота встают в очередь, а не создают две строки. */
+/**
+ * Слот записи под блокировкой: две первые записи пустого слота встают в очередь, а не создают две
+ * строки. Вместе с ним — номер последней операции сейфа: пока слот заблокирован, он не изменится.
+ */
 async function lockSlot(client, userId, requestedSlotId) {
   let slotId = requestedSlotId;
   if (slotId === null) {
@@ -332,8 +351,11 @@ async function lockSlot(client, userId, requestedSlotId) {
   const locked =
     slotId === null
       ? null
-      : await client.query('SELECT id FROM game_slots WHERE id = $1 AND user_id = $2 FOR UPDATE', [slotId, userId]);
-  if (locked?.rowCount > 0) return slotId;
+      : await client.query('SELECT id, vault_seq FROM game_slots WHERE id = $1 AND user_id = $2 FOR UPDATE', [
+          slotId,
+          userId,
+        ]);
+  if (locked?.rowCount > 0) return { slotId, slotVaultSeq: locked.rows[0].vault_seq };
   if (requestedSlotId !== null) throw new Refusal(404, 'SLOT_NOT_FOUND', { message: 'Игра удалена.' });
   // Раньше сейв без слота молча писался «в никуда» и терялся после перезагрузки (п. 119).
   throw new Refusal(409, 'NO_CURRENT_SLOT', { message: 'Игра не выбрана — прогресс сохранять некуда.' });
@@ -341,6 +363,7 @@ async function lockSlot(client, userId, requestedSlotId) {
 
 function parseSaveRequest(req) {
   const { name, saveType, data, saveId, baseRevision, slotId, writerId, takeover } = req.body;
+  const vaultSeq = Number.isInteger(req.body.vaultSeq) && req.body.vaultSeq >= 0 ? req.body.vaultSeq : null;
   const type = saveType || 'manual';
   if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Refusal(400, 'INVALID_SAVE_DATA');
   if (!['manual', 'auto'].includes(type)) throw new Refusal(400, 'INVALID_SAVE_TYPE');
@@ -350,7 +373,15 @@ function parseSaveRequest(req) {
     if (id === null) throw new Refusal(400, error);
     return id;
   };
+  const vaultOp = readVaultOp(req.body.vaultOp);
+  if (vaultOp) {
+    // Операция меняет партию, а не её копию, и без номера прошлой операции её состоянию верить нельзя.
+    if (type !== 'auto' || !writerId || vaultSeq === null) throw new Refusal(400, 'INVALID_VAULT_OP');
+    moveInSave(data, vaultOp);
+  }
   return {
+    vaultOp,
+    vaultSeq,
     userId: req.userId,
     type,
     data,
@@ -366,8 +397,18 @@ function parseSaveRequest(req) {
 }
 
 async function writeSave(client, request) {
-  const slotId = await lockSlot(client, request.userId, request.slotId);
-  const input = { ...request, slotId };
+  const { slotId, slotVaultSeq } = await lockSlot(client, request.userId, request.slotId);
+  const input = { ...request, slotId, slotVaultSeq };
+  const op = input.vaultOp;
+
+  if (op) {
+    // Тот же id второй раз (повтор прокси, двойная отправка): отвечаем итогом первого, ничего не меняя.
+    const done = await findVaultOp(client, input.userId, op.id);
+    if (done) {
+      assertSameOp(done, op, slotId);
+      return { ok: true, save: { id: done.saveId, revision: done.revision }, slotId, vaultSeq: done.vaultSeq, vaultOp: done };
+    }
+  }
 
   let named = null;
   if (input.saveId !== null) {
@@ -377,11 +418,20 @@ async function writeSave(client, request) {
     );
     named = found.rows[0] ?? null;
   }
+  // Названная партия не из этой игры или удалена. Обычный сейв тогда начинает строку заново, а
+  // операцию проводить не над чем: она пришла бы в другую игру (п. 35).
+  if (op && input.saveId !== null && !named) throw outdated({}, input);
 
   const save =
     input.type === 'manual' ? await writeManualSave(client, input, named) : await writeAutoSave(client, input, named);
 
-  await client.query('UPDATE game_slots SET last_played_at = NOW(), updated_at = NOW() WHERE id = $1', [slotId]);
+  const vaultSeq = op ? slotVaultSeq + 1 : slotVaultSeq;
+  const vaultOp = op && (await conductVaultOp(client, { playerId: input.userId, slotId, save, vaultSeq, op }));
+
+  await client.query('UPDATE game_slots SET last_played_at = NOW(), updated_at = NOW(), vault_seq = $2 WHERE id = $1', [
+    slotId,
+    vaultSeq,
+  ]);
   if (input.type === 'auto') {
     // Указатель аккаунта — справка для админки и старых вкладок; вкладке чужого слота он не её.
     await client.query(
@@ -390,7 +440,7 @@ async function writeSave(client, request) {
       [save.id, input.userId, slotId]
     );
   }
-  return { ok: true, save, slotId };
+  return { ok: true, save, slotId, vaultSeq, ...(vaultOp ? { vaultOp } : {}) };
 }
 
 // ============================================================================
@@ -563,8 +613,25 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
   /** Рабочий сейв без данных: вкладка сверяет ревизию, не скачивая мегабайт. */
   app.get('/api/saves/working', authMiddleware, route(async (req, res) => {
     const slotId = await slotFromQuery(pool, req);
+    const { row, vaultSeq } = await workingWithSeq(slotId);
+    res.json({ ok: true, working: row && { ...describeRow(row), vaultSeq }, vaultSeq });
+  }));
+
+  /**
+   * Рабочая строка и номер последней операции сейфа. Номер читаем ПЕРВЫМ: операция между двумя
+   * чтениями даст прежний номер с новой ревизией — вкладка перечитает партию. Наоборот вышло бы
+   * право записать состояние, в котором операции нет.
+   */
+  async function workingWithSeq(slotId) {
+    const slot = await pool.query('SELECT vault_seq FROM game_slots WHERE id = $1', [slotId]);
     const row = await findWorkingSave(pool, slotId, { columns: 'id, revision, writer_id, updated_at' });
-    res.json({ ok: true, working: row && describeRow(row) });
+    return { row, vaultSeq: slot.rows[0]?.vault_seq ?? 0 };
+  }
+
+  /** Прошла ли операция сейфа: сюда приходит клиент, у которого потерялся ответ на запись. */
+  app.get('/api/saves/vault-op/:opId', authMiddleware, route(async (req, res) => {
+    if (!isUuid(req.params.opId)) throw new Refusal(400, 'INVALID_ID');
+    res.json({ ok: true, op: await findVaultOp(pool, req.userId, req.params.opId) });
   }));
 
   /** Последнее сохранение слота (автозагрузка) вместе с рабочим сейвом, в который писать дальше. */
@@ -572,18 +639,19 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
     const slotId = await slotFromQuery(pool, req);
     // Рабочую строку читаем ПЕРВОЙ: запись между двумя чтениями даст старую ревизию и честный
     // 409, а в обратном порядке — старые данные с новой ревизией и право их записать.
-    const working = await findWorkingSave(pool, slotId, { columns: 'id, revision, writer_id, updated_at' });
+    const { row: working, vaultSeq } = await workingWithSeq(slotId);
     const { rows } = await pool.query(
       `SELECT id, name, save_type, slot_id, data, revision, created_at, updated_at
          FROM game_save WHERE slot_id = $1 ORDER BY updated_at DESC, id DESC LIMIT 1`,
       [slotId]
     );
-    if (rows.length === 0) throw new Refusal(404, 'NO_SAVES_FOR_SLOT');
+    if (rows.length === 0) throw new Refusal(404, 'NO_SAVES_FOR_SLOT', { vaultSeq });
     res.json({
       ok: true,
       save: rows[0],
       slotId,
-      working: working && { saveId: working.id, revision: working.revision, writerId: working.writer_id },
+      working: working && { saveId: working.id, revision: working.revision, writerId: working.writer_id, vaultSeq },
+      vaultSeq,
     });
   }));
 
@@ -602,7 +670,9 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
     try {
       res.json(await inTransaction(pool, (client) => writeSave(client, request)));
     } catch (e) {
-      if (e?.code === '23505') throw new Refusal(409, 'SAVE_NAME_EXISTS');
+      if (e?.code === '23505') {
+        throw new Refusal(409, e.table === 'market_vault_ops' ? 'VAULT_OP_ID_REUSED' : 'SAVE_NAME_EXISTS');
+      }
       if (e instanceof Refusal && e.status === 409) {
         console.warn(`[saves] запись отклонена: ${e.message}, игрок ${request.userId}, сейв ${request.saveId ?? '—'}`);
       }

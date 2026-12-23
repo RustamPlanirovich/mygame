@@ -35,6 +35,11 @@ export const RETENTION_DAYS = {
   prices: 30,
   /** Журналы ИИ-оракула и офлайн-трейдера. */
   logs: 30,
+  /**
+   * Операции сейфа по их номерам. Нужны, пока клиент может переспросить об исходе, — минуты, а не
+   * сутки. Старый запрос позже не пройдёт и без этой строки: у него устарела ревизия сейва.
+   */
+  vaultOps: 30,
 };
 
 /** Сколько последних сообщений чата оставлять каждой гильдии. */
@@ -263,6 +268,11 @@ export async function purgeMarketHistory(client, options = {}) {
          SELECT id FROM ${table} WHERE created_at < NOW() - ($2::int * INTERVAL '1 day') LIMIT $1)`,
       [RETENTION_DAYS.logs]));
   }
+
+  await run('vaultOps', 'market_vault_ops', () => deleteBatch(ctx,
+    `DELETE FROM market_vault_ops WHERE (player_id, id) IN (
+       SELECT player_id, id FROM market_vault_ops WHERE created_at < NOW() - ($2::int * INTERVAL '1 day') LIMIT $1)`,
+    [RETENTION_DAYS.vaultOps]));
 
   await run('guildChat', 'guild_chat', async () => {
     const crowded = await client.query(

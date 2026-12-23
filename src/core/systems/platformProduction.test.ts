@@ -208,6 +208,25 @@ describe('производство платформы', () => {
     expect(result.resources.ore.amount.toNumber()).toBeCloseTo(5);
   });
 
+  it('при дефиците падает и расход сырья: одно наказание, а не два (аудит 12.2026, п. 57)', () => {
+    // Генератор 10 ⚡/с, двадцать заводов по 1 ⚡/с: сеть оплачивает половину.
+    const tiles: Record<string, string> = { '0,0': GENERATOR.id };
+    for (let i = 0; i < 20; i++) tiles[`1,${i}`] = FACTORY.id;
+    const ore = 500;
+    const full = computePlatformTick(input({ tiles, resources: resources({ ore, energy: 1000 }) }));
+    const half = computePlatformTick(input({ tiles, resources: resources({ ore }) }));
+
+    expect(full.status.energyEfficiency).toBe(1);
+    expect(half.status.energyEfficiency).toBeCloseTo(0.5);
+    const spent = (r: typeof full) => ore - r.resources.ore.amount.toNumber();
+    const made = (r: typeof full) => r.resources.steel.amount.toNumber();
+    expect(made(half) / made(full)).toBeCloseTo(0.5, 6);
+    expect(spent(half) / spent(full)).toBeCloseTo(0.5, 6);
+    // Запас энергии пуст и в минус не уходит: списано ровно выработанное.
+    expect(half.resources.energy.amount.toNumber()).toBeCloseTo(0, 9);
+    expect(full.resources.energy.amount.toNumber()).toBeCloseTo(1000 + 10 - 20, 6);
+  });
+
   it('исходный склад не мутируется', () => {
     const before = resources({ ore: 10 });
     computePlatformTick(

@@ -6,12 +6,10 @@
  * --------------------
  * Экономика игры client-authoritative: сервер не хранит ресурсы и кредиты игрока,
  * он получает целые save-блобы через PUT /api/saves. Переписывать всю экономику на
- * сервер — отдельный проект. Поэтому граница доверия сжата до ОДНОЙ операции:
- *
- *     POST /api/market/vault/deposit — клиент УТВЕРЖДАЕТ, что списал у себя ресурс.
- *
- * Это единственное место, где сервер верит клиенту на слово (см. комментарий у
- * маршрута). Всё, что происходит ВНУТРИ сейфа, доказуемо сохраняется:
+ * сервер — отдельный проект. Поэтому граница доверия сжата до ОДНОГО места: сервер верит
+ * самому сейву. Переход ресурса между сейвом и сейфом он проводит уже сам, одной
+ * транзакцией (vault-ops.js; до 12.2026 верил и в то, что клиент ресурс у себя списал).
+ * Всё, что происходит ВНУТРИ сейфа, доказуемо сохраняется:
  *   - ордер нельзя выставить без покрытия (эскроу списывается при постановке);
  *   - ордер нельзя исполнить дважды (row-locks + журнал);
  *   - из сейфа нельзя вынести больше, чем внесли + заработали;
@@ -47,7 +45,7 @@
  *    единицы миллисекунд, так что на 100 игроков это не узкое место.
  * 2. lockVaultRows() — строки сейфа всегда блокируются в порядке возрастания
  *    (player_id, resource). Второй рубеж защиты: пути, которые НЕ берут advisory-лок
- *    (deposit/withdraw), всё равно не могут ни потерять запись, ни закольцеваться.
+ *    (взнос и вывод вместе с сейвом), всё равно не могут ни потерять запись, ни закольцеваться.
  * 3. Строки ордеров/предложений — FOR UPDATE (SKIP LOCKED для встречных ордеров,
  *    см. market.js). Третий рубеж: админские маршруты правят market_orders напрямую.
  *
@@ -57,10 +55,9 @@
  *
  * СВЯЗЬ С КЛИЕНТОМ
  * ----------------
- * Сейф — не игровое состояние. Обратная передача идёт через market_withdrawals:
- * withdraw списывает из сейфа и создаёт строку 'pending', клиент начисляет себе
- * ресурс и подтверждает (confirm). Если клиент упал между этим — строка остаётся
- * и видна в GET /api/market/vault/pending, товар не теряется.
+ * Внести и вывести можно только вместе с сейвом: PUT /api/saves с полем vaultOp. Таблица
+ * market_withdrawals осталась от прежней схемы «списали из сейфа — клиент начислит и подтвердит»:
+ * новых строк в ней не появляется, а начатые раньше выводы дочисляются операцией claim.
  */
 
 import { RESOURCE_UNIVERSE } from './market-sim/universe.js';
@@ -118,8 +115,8 @@ const VAULT_CONSTANTS = {
   DEFAULT_OFFER_HOURS: 24,
   MAX_OFFER_HOURS: 168,
   MIN_OFFER_HOURS: 1,
-  DEPOSIT_BURST: 30,
-  DEPOSIT_REFILL_PER_SEC: 1,
+  OFFER_BURST: 30,
+  OFFER_REFILL_PER_SEC: 1,
 };
 
 // ============================================================================
@@ -818,11 +815,11 @@ export async function expireDirectOffers(pool) {
 // ============================================================================
 
 export function createVaultRoutes(app, pool, authMiddleware) {
-  const depositLimiter = createTokenBucketLimiter({
-    capacity: VAULT_CONSTANTS.DEPOSIT_BURST,
-    refillPerSecond: VAULT_CONSTANTS.DEPOSIT_REFILL_PER_SEC,
-    name: 'vault-deposit',
-    message: 'Слишком много операций с сейфом подряд. Подождите немного.',
+  const offerLimiter = createTokenBucketLimiter({
+    capacity: VAULT_CONSTANTS.OFFER_BURST,
+    refillPerSecond: VAULT_CONSTANTS.OFFER_REFILL_PER_SEC,
+    name: 'vault-offers',
+    message: 'Слишком много предложений подряд. Подождите немного.',
   });
 
   // --------------------------------------------------------------------------
@@ -869,9 +866,11 @@ export function createVaultRoutes(app, pool, authMiddleware) {
   });
 
   /**
-   * GET /api/market/vault/pending — незавершённые выводы.
-   * Клиент, упавший между withdraw и confirm, восстанавливается отсюда:
-   * ценность уже списана из сейфа, но ещё не начислена в игровое состояние.
+   * GET /api/market/vault/pending[?slotId=] — выводы, начатые до 12.2026 и не полученные игрой.
+   *
+   * Слота в них нет, поэтому новому клиенту отвечаем ещё двумя числами: slots — сколько у игрока игр
+   * (одна — вопроса «куда» не возникает) и otherSavedAt — когда по часам браузера записана самая
+   * свежая из ДРУГИХ его игр. По второму видно, не доехало ли начисление уже туда (vaultBridge.ts).
    */
   app.get('/api/market/vault/pending', authMiddleware, async (req, res) => {
     try {
@@ -882,6 +881,8 @@ export function createVaultRoutes(app, pool, authMiddleware) {
           ORDER BY created_at ASC`,
         [req.userId]
       );
+      // Сейвы читаем только при незавершённых выводах: это мегабайты, а выводов почти ни у кого нет.
+      const slots = result.rowCount > 0 ? await describeSlots(req.userId, req.query.slotId) : {};
       res.json({
         ok: true,
         withdrawals: result.rows.map((r) => ({
@@ -890,11 +891,23 @@ export function createVaultRoutes(app, pool, authMiddleware) {
           amount: r.amount,
           createdAt: new Date(r.created_at).getTime(),
         })),
+        ...slots,
       });
     } catch (e) {
       serverError(res, e, 'GET /api/market/vault/pending');
     }
   });
+
+  async function describeSlots(playerId, slotId) {
+    const { rows } = await pool.query(
+      `SELECT (SELECT COUNT(*)::int FROM game_slots WHERE user_id = $1) AS slots,
+              MAX(CASE WHEN jsonb_typeof(at) = 'number' THEN at::text::float8 END) AS other_saved_at
+         FROM (SELECT COALESCE(data->'writtenAt', data->'savedAt') AS at FROM game_save
+                WHERE user_id = $1 AND save_type = 'auto' AND slot_id::text IS DISTINCT FROM $2) s`,
+      [playerId, typeof slotId === 'string' ? slotId : null]
+    );
+    return { slots: rows[0].slots, otherSavedAt: rows[0].other_saved_at };
+  }
 
   /** GET /api/market/vault/ledger — журнал движений игрока (аудит для UI). */
   app.get('/api/market/vault/ledger', authMiddleware, async (req, res) => {
@@ -932,121 +945,18 @@ export function createVaultRoutes(app, pool, authMiddleware) {
   });
 
   /**
-   * POST /api/market/vault/deposit {resource, amount}
-   *
-   * ЕДИНСТВЕННОЕ МЕСТО, ГДЕ СЕРВЕР ВЕРИТ КЛИЕНТУ НА СЛОВО.
-   * Клиент утверждает, что уже списал этот ресурс/кредиты у себя в состоянии
-   * (экономика игры остаётся client-authoritative — переписывать её целиком вне
-   * объёма задачи). Что сделано, чтобы это не превратилось в дыру:
-   *   - операция ограничена по частоте (token bucket) и по размеру;
-   *   - каждое пополнение пишет строку в market_vault_ledger с reason='deposit',
-   *     поэтому «сколько игрок внёс» — точная величина, а не догадка;
-   *   - ВСЁ остальное внутри биржи из этой величины уже не может создать ничего
-   *     из воздуха: ордер без покрытия отклоняется, сделка не может исполниться
-   *     дважды, вывести можно только внесённое плюс заработанное.
-   * Античит на депозиты — отдельная задача (сверка с save-блобом), и она честно
-   * невозможна, пока состояние игрока живёт у клиента.
+   * ВНЕСТИ И ВЫВЕСТИ ОТДЕЛЬНЫМ ЗАПРОСОМ БОЛЬШЕ НЕЛЬЗЯ (аудит 12.2026, пп. 25, 35): сейф менялся
+   * сам по себе, а сейв — как повезёт. Сюда попадают вкладки, открытые до выкатки. Отказ они
+   * понимают: при взносе возвращают списанное на склад, при выводе не меняют ничего, а игроку
+   * показывают текст ниже.
    */
-  app.post('/api/market/vault/deposit', authMiddleware, depositLimiter, async (req, res) => {
-    const { resource, amount } = req.body ?? {};
-    if (!isVaultResource(resource)) {
-      fail(res, 400, 'INVALID_RESOURCE', 'Неизвестный ресурс для сейфа биржи.');
-      return;
-    }
-    const amountU = readPositiveAmount(amount);
-    if (amountU === null) {
-      fail(res, 400, 'INVALID_AMOUNT', 'Некорректная сумма пополнения (до 6 знаков после запятой).');
-      return;
-    }
-
-    // beginTx() внутри try: исчерпание пула не должно улетать в дефолтный
-    // обработчик Express (он отдаёт HTML со стеком и абсолютными путями).
-    let client = null;
-    try {
-      client = await beginTx(pool);
-      await lockVaultRows(client, [{ playerId: req.userId, resource }]);
-      const after = await vaultCredit(client, req.userId, resource, amountU, 'deposit', null);
-      await client.query('COMMIT');
-      res.json({
-        ok: true,
-        resource,
-        amount: fromUnits(amountU),
-        balance: { available: fromUnits(after.availableU), locked: fromUnits(after.lockedU) },
-      });
-    } catch (e) {
-      if (client) await rollback(client);
-      serverError(res, e, 'POST /api/market/vault/deposit');
-    } finally {
-      if (client) client.release();
-    }
-  });
-
-  /**
-   * POST /api/market/vault/withdraw {resource, amount}
-   *
-   * Одна транзакция: лочим строку сейфа FOR UPDATE, проверяем available,
-   * уменьшаем, создаём market_withdrawals(status='pending'). Ценность в этот
-   * момент уже НЕ в сейфе — она «в полёте» к клиенту, и её нельзя потратить
-   * дважды. Клиент начисляет себе и вызывает /confirm.
-   */
-  app.post('/api/market/vault/withdraw', authMiddleware, depositLimiter, async (req, res) => {
-    const { resource, amount } = req.body ?? {};
-    if (!isVaultResource(resource)) {
-      fail(res, 400, 'INVALID_RESOURCE', 'Неизвестный ресурс для сейфа биржи.');
-      return;
-    }
-    const amountU = readPositiveAmount(amount);
-    if (amountU === null) {
-      fail(res, 400, 'INVALID_AMOUNT', 'Некорректная сумма вывода (до 6 знаков после запятой).');
-      return;
-    }
-
-    let client = null;
-    try {
-      client = await beginTx(pool);
-      const locked = await lockVaultRows(client, [{ playerId: req.userId, resource }]);
-      const bal = vaultBalance(locked, req.userId, resource);
-      if (bal.availableU < amountU) {
-        await rollback(client);
-        fail(res, 400, 'INSUFFICIENT_VAULT_BALANCE', 'В сейфе биржи недостаточно средств для вывода.', {
-          resource,
-          required: fromUnits(amountU),
-          available: fromUnits(bal.availableU),
-        });
-        return;
-      }
-
-      const wd = await client.query(
-        `INSERT INTO market_withdrawals (player_id, resource, amount)
-         VALUES ($1, $2, $3::numeric)
-         RETURNING id, created_at`,
-        [req.userId, resource, fromUnits(amountU)]
-      );
-      const withdrawalId = wd.rows[0].id;
-      const after = await vaultDebit(client, req.userId, resource, amountU, 'withdraw', withdrawalId);
-      await client.query('COMMIT');
-
-      res.json({
-        ok: true,
-        withdrawal: {
-          id: withdrawalId,
-          resource,
-          amount: fromUnits(amountU),
-          status: 'pending',
-          createdAt: new Date(wd.rows[0].created_at).getTime(),
-        },
-        balance: { available: fromUnits(after.availableU), locked: fromUnits(after.lockedU) },
-      });
-    } catch (e) {
-      if (client) await rollback(client);
-      serverError(res, e, 'POST /api/market/vault/withdraw');
-    } finally {
-      if (client) client.release();
-    }
+  app.post(['/api/market/vault/deposit', '/api/market/vault/withdraw'], authMiddleware, (req, res) => {
+    fail(res, 409, 'CLIENT_OUTDATED', 'Игра обновилась. Обновите страницу, чтобы пользоваться сейфом: ресурсы и кредиты на месте.');
   });
 
   /**
    * POST /api/market/vault/withdraw/:id/confirm
+   * Для выводов, начатых старым клиентом: он начислял себе сам и сообщал об этом сюда.
    * Охраняемый переход pending -> applied. Идемпотентно: повторный вызов не
    * начисляет ничего второй раз и возвращает alreadyApplied=true.
    */
@@ -1173,7 +1083,7 @@ export function createVaultRoutes(app, pool, authMiddleware) {
    * предложенный ресурс уходит available -> locked, поэтому «продам то, чего нет»
    * невозможно и здесь.
    */
-  app.post('/api/market/offers', authMiddleware, depositLimiter, async (req, res) => {
+  app.post('/api/market/offers', authMiddleware, offerLimiter, async (req, res) => {
     const {
       offerResource,
       offerAmount,

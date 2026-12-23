@@ -53,15 +53,39 @@ pm2 save
 ошибкой — выкатка не удалась, даже если `pm2 status` показывает `online`. Файлы прошлых сборок лежат в
 `dist/assets` ещё неделю, чтобы открытые вкладки не ломались.
 
-Перед выкаткой, которая меняет схему базы или `SAVE_VERSION`, сделать копию:
-
-```bash
-set -a; . ./.env; set +a
-pg_dump -Fc "$DATABASE_URL" -f ~/backups/mygame/mygame-$(date +%Y%m%d-%H%M%S).dump
-```
+Перед выкаткой, которая меняет схему базы или `SAVE_VERSION`, сделать копию: `/root/bin/mygame-backup.sh`
+(раздел «Копии базы»).
 
 **Возврат к прежней сборке** возможен, только если новая не подняла `SAVE_VERSION`: иначе сервер
 откажется записывать поверх новых сейвов старым форматом, и прогресс игроков не будет сохраняться.
+
+## Копии базы
+
+Копию снимает `tools/backup-db.sh`. На сервере он стоит отдельно от репозитория, чтобы неудачная выкатка
+не оставила базу без копий; после правки скрипта его нужно поставить заново:
+
+```bash
+install -m 700 tools/backup-db.sh /root/bin/mygame-backup.sh
+crontab -e
+# 10 4 * * * /root/bin/mygame-backup.sh >> /var/log/mygame-backup.log 2>&1
+```
+
+Копии лежат в `/root/backups/mygame`, хранятся **три последние**, считая снятые руками. Старая удаляется,
+только когда новая снята и прочитана целиком; при любом сбое старые остаются, а в журнале появляется
+строка с `ОШИБКА`. Копия лежит на том же сервере: от потери самого сервера она не спасает.
+
+Проверить: `tail /var/log/mygame-backup.log; ls -la /root/backups/mygame`.
+
+**Восстановление** — в новую базу, прежнюю не трогая: если копия окажется не той, будет к чему вернуться.
+
+```bash
+pm2 stop mygame
+cd /root/mygame && set -a && . ./.env && set +a
+psql "$DATABASE_URL" -c 'CREATE DATABASE mygame_restored'        # нет прав — от имени postgres
+pg_restore --no-owner --exit-on-error -d "${DATABASE_URL%/*}/mygame_restored" /root/backups/mygame/ФАЙЛ.dump
+# в .env заменить имя базы в DATABASE_URL на mygame_restored, затем:
+pm2 restart mygame && npm run deploy:check
+```
 
 ## Проверка
 

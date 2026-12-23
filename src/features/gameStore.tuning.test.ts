@@ -69,6 +69,8 @@ describe('правка каталога посреди игры', () => {
 
   it('тик считает энергию по новым определениям, хотя клетки не менялись', () => {
     place({ '1,1': 'generator_mk1', '2,1': 'miner_mk1' });
+    // Шахта — на руде: не на своей жиле она стоит и энергии не просит (аудит 12.2026, п. 56).
+    useGameStore.setState((s) => ({ grid: { ...s.grid, deposits: { ...s.grid.deposits, '2,1': 'ore' } } }));
     S().tick(1);
     const before = S().energyConsumption.toNumber();
     expect(before).toBeGreaterThan(0);

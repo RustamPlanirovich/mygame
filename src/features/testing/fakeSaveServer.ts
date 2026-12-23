@@ -3,7 +3,8 @@
  *
  * Повторяет договорённость об API (`PUT /api/saves` с ревизией, подписью вкладки и слотом), чтобы
  * сценарии «две вкладки», «ответ потерялся», «слот удалили» проверялись целиком: клиент против
- * правил сервера, а не против списка заранее заготовленных ответов.
+ * правил сервера, а не против списка заранее заготовленных ответов. Сейф биржи — оттуда же: операция
+ * приходит вместе с сейвом и проводится вместе с ним (server/vault-ops.js).
  */
 import { gunzipSync } from 'node:zlib';
 
@@ -41,8 +42,17 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     /** Задержать запрос до вызова `release`. */
     holds: new Map<string, Promise<void>>(),
     grants: [] as any[],
+    /** Сейф биржи: свободные остатки, проведённые операции, номер последней по слотам. */
+    vault: {} as Record<string, number>,
+    vaultOps: new Map<string, any>(),
+    vaultSeq: new Map<number, number>(),
+    /** Выводы, начатые клиентом до 12.2026. */
+    withdrawals: [] as { id: string; resource: string; amount: string }[],
+    /** Сервер прежней сборки: про операции и их номера не знает. */
+    old: false,
   };
   let nextId = 100;
+  const seqOf = (slotId: number) => (state.old ? {} : { vaultSeq: state.vaultSeq.get(slotId) ?? 0 });
 
   const reply = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -51,6 +61,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     revision: row.revision,
     writerId: row.writerId,
     updatedAt: '2026-12-23T10:00:00.000Z',
+    ...seqOf(row.slotId),
   });
   const working = (slotId: number) => state.rows.filter((r) => r.slotId === slotId && r.type === 'auto').at(-1) ?? null;
 
@@ -72,11 +83,40 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     state.rows = [...state.rows.filter((r) => r !== row), row];
   };
 
+  /** Переложить ресурс между присланным сейвом и сейфом. Строка — код отказа, ничего не тронуто. */
+  const moveVault = (data: any, op: any): string | null => {
+    const credits = op.resource === '__credits__';
+    const holder = credits ? data.currency : data.grid.buffers.base;
+    const key = credits ? 'credits' : op.resource;
+    const amount = Number(op.amount);
+    const inVault = state.vault[op.resource] ?? 0;
+    if (op.kind === 'deposit' && Number(holder[key] ?? 0) < amount) return 'NOT_ENOUGH_IN_SAVE';
+    if (op.kind === 'withdraw' && inVault < amount) return 'INSUFFICIENT_VAULT_BALANCE';
+    if (op.kind === 'claim' && !state.withdrawals.some((w) => w.id === op.id)) return 'WITHDRAWAL_NOT_PENDING';
+    holder[key] = String(Number(holder[key] ?? 0) + (op.kind === 'deposit' ? -amount : amount));
+    if (!credits) data.resources[key].amount = holder[key];
+    if (op.kind !== 'claim') state.vault[op.resource] = inVault + (op.kind === 'deposit' ? amount : -amount);
+    state.withdrawals = state.withdrawals.filter((w) => w.id !== op.id);
+    return null;
+  };
+
   const put = (b: any): Response => {
     state.puts.push(b);
+    const op = state.old ? undefined : b.vaultOp;
+    const done = op && state.vaultOps.get(op.id);
+    if (done) return reply({ ok: true, save: { id: done.saveId, revision: done.revision }, slotId: done.slotId, vaultSeq: done.vaultSeq, vaultOp: done });
     const slotId = b.slotId ?? state.currentSlotId;
     if (slotId === null) return reply({ ok: false, error: 'NO_CURRENT_SLOT' }, 409);
     if (!slots.has(slotId)) return reply({ ok: false, error: 'SLOT_NOT_FOUND' }, 404);
+    const accept = (row: FakeRow) => {
+      if (op) {
+        const vaultSeq = (state.vaultSeq.get(slotId) ?? 0) + 1;
+        state.vaultSeq.set(slotId, vaultSeq);
+        state.vaultOps.set(op.id, { ...op, slotId, saveId: row.id, revision: row.revision, vaultSeq });
+      }
+      const save = { id: row.id, revision: row.revision };
+      return reply({ ok: true, save, slotId, ...seqOf(slotId), ...(op ? { vaultOp: state.vaultOps.get(op.id) } : {}) });
+    };
     const named = state.rows.find((r) => r.id === b.saveId && r.slotId === slotId) ?? null;
     const row = b.saveType === 'manual' ? named : named?.type === 'auto' ? named : working(slotId);
     if (row) {
@@ -85,13 +125,22 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
         return reply({ ok: false, error: 'SAVE_OUTDATED', ...describe(row) }, 409);
       }
       if ((b.data.saveVersion ?? 0) < (row.data.saveVersion ?? 0)) return reply({ ok: false, error: 'SAVE_VERSION_OLDER' }, 409);
+      const seq = state.vaultSeq.get(slotId) ?? 0;
+      if (!state.old && b.saveType === 'auto' && (b.vaultSeq ?? null) !== seq) {
+        if (b.vaultSeq !== undefined) return reply({ ok: false, error: 'SAVE_OUTDATED', ...describe(row) }, 409);
+        if (b.takeover && seq > 0) return reply({ ok: false, error: 'SAVE_VERSION_OLDER' }, 409);
+      }
+      const refusal = op ? moveVault(b.data, op) : null;
+      if (refusal) return reply({ ok: false, error: refusal, message: refusal }, 409);
       if (b.takeover) state.history.push({ ...row });
       Object.assign(row, { data: b.data, writerId: b.writerId ?? null, revision: row.revision + 1 });
       touch(row);
-      return reply({ ok: true, save: { id: row.id, revision: row.revision }, slotId });
+      return accept(row);
     }
+    const refusal = op ? moveVault(b.data, op) : null;
+    if (refusal) return reply({ ok: false, error: refusal, message: refusal }, 409);
     const created = addRow({ slotId, type: b.saveType, name: b.name ?? 'авто', writerId: b.writerId ?? null, data: b.data });
-    return reply({ ok: true, save: { id: created.id, revision: 1 }, slotId });
+    return accept(created);
   };
 
   const route = (method: string, path: string, query: URLSearchParams, body: any): Response => {
@@ -100,7 +149,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     if (path === '/api/saves/latest/manual') {
       if (slotId === null) return reply({ ok: false, error: 'NO_CURRENT_SLOT' }, 404);
       const last = state.rows.filter((r) => r.slotId === slotId).at(-1);
-      if (!last) return reply({ ok: false, error: 'NO_SAVES_FOR_SLOT' }, 404);
+      if (!last) return reply({ ok: false, error: 'NO_SAVES_FOR_SLOT', ...seqOf(slotId) }, 404);
       const w = working(slotId);
       return reply({
         ok: true,
@@ -112,6 +161,23 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     if (path === '/api/saves/working') {
       const w = slotId === null ? null : working(slotId);
       return reply({ ok: true, working: w && describe(w) });
+    }
+    if (path.startsWith('/api/saves/vault-op/')) {
+      if (state.old) return reply({ ok: false, error: 'INVALID_ID' }, 400);
+      return reply({ ok: true, op: state.vaultOps.get(path.split('/').at(-1)!) ?? null });
+    }
+    if (path === '/api/market/vault') {
+      const balances = Object.entries(state.vault).map(([resource, n]) => ({ resource, available: `${n}`, locked: '0', total: `${n}` }));
+      return reply({ ok: true, balances });
+    }
+    if (path === '/api/market/vault/pending') {
+      const others = state.rows.filter((r) => r.slotId !== slotId && r.type === 'auto').map((r) => Number(r.data.writtenAt) || 0);
+      return reply({ ok: true, withdrawals: state.withdrawals, slots: slots.size, otherSavedAt: Math.max(0, ...others) || null });
+    }
+    const confirmed = path.match(/^\/api\/market\/vault\/withdraw\/(.+)\/confirm$/);
+    if (confirmed) {
+      state.withdrawals = state.withdrawals.filter((w) => w.id !== confirmed[1]);
+      return reply({ ok: true });
     }
     const one = path.match(/^\/api\/saves\/(\d+)$/);
     if (one && method === 'GET') {

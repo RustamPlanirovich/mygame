@@ -1,8 +1,7 @@
 /**
  * EnergyBreakdown Component
  *
- * Показывает разбивку потребления энергии по зданиям
- * с учётом уровней зданий и эволюции
+ * Кто сейчас даёт и кто берёт энергию: вклад зданий из энергобаланса тика.
  */
 
 import { memo, useMemo } from 'react';
@@ -10,8 +9,8 @@ import { Zap, TrendingUp, TrendingDown } from 'lucide-react';
 import { useGameStore } from '../../../features/gameStore';
 import { Alert, EmptyState, Meter, Panel, Stat } from '../../ui';
 import { D, formatNumber } from '../../../core/math/format';
-import { getEvolutionMultiplier } from '../../../core/constants/buildingEvolutions';
-import Decimal from 'break_eternity.js';
+import { energyByBuilding, energyNet } from '../../../core/systems/energyBalance';
+import type Decimal from 'break_eternity.js';
 
 interface EnergyUsage {
   buildingName: string;
@@ -49,115 +48,74 @@ const UsageRow = memo(function UsageRow({
           </span>
         </div>
         <div className="mt-0.5 text-[10px] text-cyber-gray-600">
-          {usage.count}× ~{formatNumber(usage.perBuilding)}/с (в среднем)
+          {usage.count > 0 ? `${usage.count}× ~${formatNumber(usage.perBuilding)}/с (в среднем)` : 'не здания на поле'}
         </div>
       </div>
     </div>
   );
 });
 
+/** Доли в процентах и средний вклад здания; крупные первыми. */
+function toUsages(rows: Array<{ id: string; name: string; tiles: number; total: number }>, total: number): EnergyUsage[] {
+  return rows
+    .filter((r) => r.total > 1e-6)
+    .sort((a, b) => b.total - a.total)
+    .map((r) => ({
+      buildingId: r.id,
+      buildingName: r.name,
+      count: r.tiles,
+      perBuilding: D(r.tiles > 0 ? r.total / r.tiles : r.total),
+      total: D(r.total),
+      percentage: total > 0 ? (r.total / total) * 100 : 0,
+    }));
+}
+
+/*
+ * Числа — из энергобаланса тика, того же, что в шапке (аудит 12.2026, п. 56). Своя формула
+ * паспорт × уровень не знала режимов, ускорений и энергосети и выбрасывала каждое здание, у
+ * которого игрок хоть раз менял настройки.
+ */
 export const EnergyBreakdown = memo(function EnergyBreakdown() {
-  const buildings = useGameStore(state => state.buildings);
-  const tiles = useGameStore(state => state.grid.tiles);
-  const tileLevels = useGameStore(state => state.grid.tileLevels);
-  const tileEvolutionLevels = useGameStore(state => state.grid.tileEvolutionLevels);
-  const tileDisabled = useGameStore(state => state.grid.tileDisabled);
-  const tileSettings = useGameStore(state => state.grid.tileSettings);
+  const buildings = useGameStore((s) => s.buildings);
+  const tiles = useGameStore((s) => s.grid.tiles);
+  const flows = useGameStore((s) => s.energyFlow.tiles);
+  const energyProduction = useGameStore((s) => s.energyProduction);
+  const energyConsumption = useGameStore((s) => s.energyConsumption);
+  const energyDemonRent = useGameStore((s) => s.energyDemonRent);
+  const energyOther = useGameStore((s) => s.energyOther);
 
-  const { consumers, producers, totalConsumption, totalProduction } = useMemo(() => {
-    // Создаём Map для быстрого доступа к зданиям
-    const buildingsMap = new Map(buildings.map(b => [b.id, b]));
+  const { consumers, producers } = useMemo(() => {
+    const rows = energyByBuilding(tiles, flows, buildings);
+    const production = energyProduction.toNumber();
+    const consumption = energyConsumption.toNumber();
+    const byStations = rows.reduce((sum, r) => sum + r.output, 0);
+    const byBuildings = rows.reduce((sum, r) => sum + r.demand, 0);
+    const rent = energyDemonRent.toNumber();
+    const other = energyOther.toNumber();
+    return {
+      producers: toUsages(
+        [
+          ...rows.map((r) => ({ id: r.id, name: r.name, tiles: r.tiles, total: r.output })),
+          { id: '@mega', name: 'Мегаструктуры', tiles: 0, total: production - byStations },
+          { id: '@export', name: 'Выручка экспорта', tiles: 0, total: -other },
+        ],
+        production + Math.max(0, -other),
+      ),
+      consumers: toUsages(
+        [
+          ...rows.map((r) => ({ id: r.id, name: r.name, tiles: r.tiles, total: r.demand })),
+          { id: '@combat', name: 'Оборона в бою', tiles: 0, total: consumption - byBuildings },
+          { id: '@rent', name: 'Аренда подпрограмм', tiles: 0, total: rent },
+          { id: '@other', name: 'Закупки и работа подпрограмм', tiles: 0, total: other },
+        ],
+        consumption + rent + Math.max(0, other),
+      ),
+    };
+  }, [buildings, tiles, flows, energyProduction, energyConsumption, energyDemonRent, energyOther]);
 
-    const consumerMap = new Map<string, EnergyUsage>();
-    const producerMap = new Map<string, EnergyUsage>();
-    let totalCons = D(0);
-    let totalProd = D(0);
-
-    // Итерируем по всем клеткам с учётом уровней
-    for (const [tileKey, buildingId] of Object.entries(tiles)) {
-      const building = buildingsMap.get(buildingId);
-      if (!building) continue;
-
-      // Проверяем, не отключено ли здание
-      if (tileDisabled?.[tileKey]) continue;
-      const tileSett = tileSettings?.[tileKey];
-      if (tileSett && !tileSett.enabled) continue;
-
-      const buildingLevel = tileLevels?.[tileKey] || 1;
-      const evolutionLevel = tileEvolutionLevels?.[tileKey] || 0;
-      const evolutionMult = evolutionLevel > 0 ? getEvolutionMultiplier(buildingId, evolutionLevel) : 1;
-
-      // Производители энергии
-      if (building.production?.energy && D(building.production.energy).gt(0)) {
-        const baseRate = D(building.production.energy);
-        const tileProduction = baseRate.mul(buildingLevel).mul(evolutionMult);
-        totalProd = totalProd.add(tileProduction);
-
-        const existing = producerMap.get(building.id);
-        if (existing) {
-          existing.count += 1;
-          existing.total = existing.total.add(tileProduction);
-        } else {
-          producerMap.set(building.id, {
-            buildingName: building.name,
-            buildingId: building.id,
-            count: 1,
-            perBuilding: tileProduction,
-            total: tileProduction,
-            percentage: 0,
-          });
-        }
-      }
-
-      // Потребители энергии (energyConsumption или consumption.energy)
-      const energyConsumption = building.energyConsumption
-        ? D(building.energyConsumption)
-        : building.consumption?.energy
-          ? D(building.consumption.energy)
-          : D(0);
-
-      if (energyConsumption.gt(0)) {
-        const tileConsumption = energyConsumption.mul(buildingLevel);
-        totalCons = totalCons.add(tileConsumption);
-
-        const existing = consumerMap.get(building.id);
-        if (existing) {
-          existing.count += 1;
-          existing.total = existing.total.add(tileConsumption);
-        } else {
-          consumerMap.set(building.id, {
-            buildingName: building.name,
-            buildingId: building.id,
-            count: 1,
-            perBuilding: tileConsumption,
-            total: tileConsumption,
-            percentage: 0,
-          });
-        }
-      }
-    }
-
-    // Рассчитываем проценты и среднее производство на здание
-    const consumers = Array.from(consumerMap.values())
-      .map(c => ({
-        ...c,
-        perBuilding: c.count > 0 ? c.total.div(c.count) : D(0),
-        percentage: totalCons.gt(0) ? c.total.div(totalCons).mul(100).toNumber() : 0,
-      }))
-      .sort((a, b) => b.total.cmp(a.total));
-
-    const producers = Array.from(producerMap.values())
-      .map(p => ({
-        ...p,
-        perBuilding: p.count > 0 ? p.total.div(p.count) : D(0),
-        percentage: totalProd.gt(0) ? p.total.div(totalProd).mul(100).toNumber() : 0,
-      }))
-      .sort((a, b) => b.total.cmp(a.total));
-
-    return { consumers, producers, totalConsumption: totalCons, totalProduction: totalProd };
-  }, [buildings, tiles, tileLevels, tileEvolutionLevels, tileDisabled, tileSettings]);
-
-  const balance = totalProduction.sub(totalConsumption);
+  const balance = energyNet({ energyProduction, energyConsumption, energyDemonRent, energyOther });
+  const totalProduction = energyProduction.add(energyOther.lt(0) ? energyOther.neg() : 0);
+  const totalConsumption = totalProduction.sub(balance);
   const isDeficit = balance.lt(0);
 
   return (

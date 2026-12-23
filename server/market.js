@@ -34,6 +34,7 @@ import {
   isPlayerId,
   isUuid,
 } from './market-vault.js';
+import { initVaultOpsTable } from './vault-ops.js';
 import {
   GUILD_FEE,
   feePercentFor,
@@ -333,6 +334,7 @@ export async function initMarketTables(rawPool) {
   // чтобы порядок был гарантирован: сейф существует раньше, чем появятся роуты
   // и первое сведение ордеров.
   await initVaultTables(pool);
+  await initVaultOpsTable(pool);
 
   /*
    * Эскроу-поля ордера.

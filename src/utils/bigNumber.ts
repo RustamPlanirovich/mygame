@@ -1,4 +1,5 @@
-import Decimal from 'break_eternity.js';
+// Тот же класс break_eternity, но с быстрым путём для обычных чисел (аудит 12.2026, п. 76).
+import Decimal from '../core/math/fastDecimal';
 
 /**
  * Утилиты для работы с бесконечно большими числами

@@ -50,6 +50,24 @@ describe('кредиты', () => {
     expect(r.currency.credits.toString()).toBe('0');
   });
 
+  it('у каждого вида зданий своя доля работы, и общая доля её не режет второй раз (аудит 12.2026, п. 55)', () => {
+    const tiles = { '0,0': 'bitcoin_farm_mk1', '1,0': 'research_center_mk1', '2,0': 'political_center_mk1' };
+    const full = generateCurrencies(input({ tiles })).currency;
+    const r = generateCurrencies(
+      input({
+        tiles,
+        energyEfficiency: 0.5,
+        supportWork: { bitcoin_farm_mk1: 0, research_center_mk1: 0.5 },
+        cultureResearchPerSecond: D(1),
+      }),
+    ).currency;
+    expect(r.credits.toNumber()).toBe(0);
+    // Очки культуры приходят уже урезанными — вторично их не режут.
+    expect(r.researchPoints.toNumber()).toBeCloseTo(full.researchPoints.toNumber() * 0.5 + 1, 9);
+    // Вида нет в списке — действует общая доля.
+    expect(r.influence.toNumber()).toBeCloseTo(full.influence.toNumber() * 0.5, 9);
+  });
+
   it('выручка автопродавца прибавляется как есть, без множителей', () => {
     const r = generateCurrencies(input({ autoSellCredits: D(777), energyEfficiency: 0 }));
     // Это уже итоговая сумма сделки: домножать её на что-либо было бы двойным учётом.

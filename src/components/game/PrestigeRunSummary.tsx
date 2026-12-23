@@ -23,9 +23,11 @@ import {
   baseInfluencePerSecond,
   baseResearchPointsPerSecond,
   currencyProximityMultipliers,
+  poweredMultipliers,
 } from '../../core/production/currencyRates';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
+import { scaleCounts } from '../../core/systems/supportUpkeep';
 
 const HALF_HOUR = 1800;
 const HOUR = 3600;
@@ -66,22 +68,24 @@ export function PrestigeRunSummary() {
     const gainNow = Math.floor(breakdown.total * mult);
 
     // Ставки валют — как их считает тик и показывает шапка: клетки × соседство × политики × энергия.
-    const proximity = currencyProximityMultipliers(
-      state.buildings,
-      aggregatePolicyEffects(state.politics.activePolicies).buildingTypeMultipliers,
+    const work = state.energyFlow.work;
+    const multipliers = poweredMultipliers(
+      currencyProximityMultipliers(
+        state.buildings,
+        aggregatePolicyEffects(state.politics.activePolicies).buildingTypeMultipliers,
+      ),
+      work,
+      state.energyEfficiency,
     );
-    const eff = state.energyEfficiency;
     const rates = {
-      credits: baseCreditsPerSecond(state.grid.tiles, proximity).mul(eff),
-      researchPoints: baseResearchPointsPerSecond(state.grid.tiles, proximity)
-        .add(
-          cultureResearchPerSecond(
-            countCultureBuildings(state.buildings),
-            state.culture.happiness.productivityMultiplier,
-          ),
-        )
-        .mul(eff),
-      influence: baseInfluencePerSecond(state.grid.tiles, proximity).mul(eff),
+      credits: baseCreditsPerSecond(state.grid.tiles, multipliers),
+      researchPoints: baseResearchPointsPerSecond(state.grid.tiles, multipliers).add(
+        cultureResearchPerSecond(
+          scaleCounts(countCultureBuildings(state.buildings), work),
+          state.culture.happiness.productivityMultiplier,
+        ),
+      ),
+      influence: baseInfluencePerSecond(state.grid.tiles, multipliers),
     };
     const at = (seconds: number) =>
       Math.floor(quantumPointBreakdown(forecastQuantumPointsInput(input, rates, seconds)).total * mult);

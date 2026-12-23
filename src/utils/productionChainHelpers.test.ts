@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../core/math/format';
 import type { Building } from '../core/gameTypes';
+import { energyByBuilding } from '../core/systems/energyBalance';
 import type { FieldInput, GraphNode, LiveInput } from '../core/systems/productionGraph';
 import {
   analyzeProductionChains,
@@ -49,7 +50,15 @@ function field(over: Partial<FieldInput> = {}): FieldInput {
 }
 
 function live(over: Partial<LiveInput> = {}): LiveInput {
-  return { resources: {}, energyProduction: D(5), energyConsumption: D(4.5), energyDemonRent: D(0), ...over };
+  return {
+    resources: {},
+    energyProduction: D(5),
+    energyConsumption: D(4.5),
+    energyDemonRent: D(0),
+    energyOther: D(0),
+    energyRows: energyByBuilding(field().tiles, { '0,0': 5, '1,0': -1.8, '2,0': -1.5, '3,0': -1.2 }, field().buildings),
+    ...over,
+  };
 }
 
 describe('цепочки по зданиям на поле', () => {

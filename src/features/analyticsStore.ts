@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import Decimal from 'break_eternity.js';
-import type { ResourceType, Building, ResourceState } from '../core/gameTypes';
+import type { ResourceType, Building, GameState, ResourceState } from '../core/gameTypes';
 import type {
   AnalyticsState,
   ResourceLoss,
@@ -40,7 +40,9 @@ interface AnalyticsStoreState extends AnalyticsState {
   // Actions - Сбор данных
   collectData: (
     buildings: Building[],
-    resources: Record<ResourceType, ResourceState>
+    resources: Record<ResourceType, ResourceState>,
+    /** Выработка и расход энергосети — те же, что в шапке. */
+    energy: Pick<GameState, 'energyProduction' | 'energyConsumption'>
   ) => void;
   
   // Actions - Узкие места
@@ -95,7 +97,7 @@ export const useAnalyticsStore = create<AnalyticsStoreState>()(
       // Сбор данных
       // ==========================================
       
-      collectData: (buildings, resources) => {
+      collectData: (buildings, resources, energy) => {
         const state = get();
         const now = Date.now();
         
@@ -109,7 +111,7 @@ export const useAnalyticsStore = create<AnalyticsStoreState>()(
         
         for (const resourceKey of Object.keys(resources)) {
           const resource = resourceKey as ResourceType;
-          const production = calculateResourceProduction(buildings, resource);
+          const production = resource === 'energy' ? energy.energyProduction : calculateResourceProduction(buildings, resource);
           
           // Обновляем только если есть какое-то производство или уже есть история
           if (production.gt(0) || state.productionHistory[resource]) {
@@ -122,22 +124,10 @@ export const useAnalyticsStore = create<AnalyticsStoreState>()(
         }
         
         // Рассчитываем эффективность
-        const energyProd = calculateResourceProduction(buildings, 'energy');
-        // Расход энергии складывается из пассивного energyConsumption и активного
-        // consumption.energy — так же, как это считает tick в gameStore. Раньше здесь
-        // читались `upkeep`/`inputs`, которых нет ни в типе, ни в определениях зданий,
-        // поэтому расход всегда выходил нулевым и энергоэффективность вечно была 100%.
-        // Отключённые здания (grid.tileDisabled) на этом уровне не видны: сюда приходит
-        // только Building[] с суммарным count, без привязки к тайлам.
-        const energyCons = buildings.reduce((acc, b) => {
-          if (b.count === 0) return acc;
-          const passive = b.energyConsumption ? D(b.energyConsumption) : D(0);
-          const active = b.consumption?.energy ? D(b.consumption.energy) : D(0);
-          return acc.add(passive.add(active).mul(b.count));
-        }, D(0));
-        
+        // Энергия — готовой из энергобаланса: паспорт × число зданий не знал ни уровней, ни
+        // остановленных клеток, ни зданий вне сети (аудит 12.2026, п. 56).
         const productionEfficiency = 100; // Упрощённо
-        const energyEfficiency = calculateEnergyEfficiency(energyProd, energyCons);
+        const energyEfficiency = calculateEnergyEfficiency(energy.energyProduction, energy.energyConsumption);
         const storageEfficiency = calculateStorageEfficiency(resources);
         const bottleneckPenalty = calculateBottleneckPenalty(state.bottlenecks);
         

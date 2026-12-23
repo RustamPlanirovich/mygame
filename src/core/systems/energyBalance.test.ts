@@ -7,7 +7,19 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { computeEnergyBalance, withUnpoweredTiles, type EnergyBalanceInput } from './energyBalance';
+import {
+  beginEnergyStep,
+  computeEnergyBalance,
+  createEnergyMeter,
+  noteTileWork,
+  drainEnergy,
+  noteRent,
+  settleEnergy,
+  withUnpoweredTiles,
+  workOfTile,
+  type EnergyBalanceInput,
+} from './energyBalance';
+import { BUILDING_MODES } from '../gameTypes.buildings';
 import { D } from '../math/format';
 import type { Building } from '../gameTypes';
 
@@ -276,5 +288,169 @@ describe('withUnpoweredTiles', () => {
     );
     // Одна запитанная шахта из двух.
     expect(balance.consumption.toNumber()).toBe(4);
+  });
+});
+
+describe('одна формула для показа и списания (аудит 12.2026, п. 56)', () => {
+  it('ставка шапки — за настоящую секунду, вместе с ускорением базы', () => {
+    const slow = computeEnergyBalance({ ...oneOfEach(), dt: 1, dtFacilities: 1 });
+    const fast = computeEnergyBalance({ ...oneOfEach(), dt: 1, dtFacilities: 1.5 });
+    expect(slow.production.toNumber()).toBeCloseTo(10, 9);
+    expect(fast.production.toNumber()).toBeCloseTo(15, 9);
+    expect(fast.consumption.toNumber()).toBeCloseTo(6, 9);
+  });
+
+  it('режим, близость, холодный синтез и галактика входят в баланс, как в списание', () => {
+    const r = computeEnergyBalance({
+      ...oneOfEach(),
+      buildings: [{ ...GENERATOR, proximityMultiplier: 1.2 }, CONSUMER],
+      tileSettings: { '1,0': { mode: 'economy' } },
+      matrixEnergyConsumption: 0.9,
+      galaxyEnergyBonus: 1.5,
+    });
+    expect(r.production.toNumber()).toBeCloseTo(10 * 1.2 * 1.5, 9);
+    expect(r.consumption.toNumber()).toBeCloseTo(4 * BUILDING_MODES.economy.energyMultiplier * 0.9, 9);
+    expect(BUILDING_MODES.economy.energyMultiplier).not.toBe(1);
+  });
+
+  it('сумма вкладов клеток равна балансу шапки', () => {
+    const r = computeEnergyBalance({ ...oneOfEach(), dt: 0.1, dtFacilities: 0.12, supportShare: 0.4 });
+    const sum = Object.values(r.tiles).reduce((a, b) => a + b, 0);
+    expect(sum).toBeCloseTo(r.production.sub(r.consumption).toNumber(), 9);
+  });
+
+  it('простаивающее здание энергии не просит, а станция без топлива — не вырабатывает', () => {
+    const r = computeEnergyBalance({ ...oneOfEach(), workOf: (key) => (key === '1,0' ? 0.25 : 0.5) });
+    expect(r.production.toNumber()).toBeCloseTo(5, 9);
+    expect(r.consumption.toNumber()).toBeCloseTo(1, 9);
+  });
+
+  it('при полном накопителе станции дают столько, сколько тратится', () => {
+    const r = computeEnergyBalance({ ...oneOfEach(), storedEnergy: D(100), energyCap: D(100) });
+    expect(r.generation).toBeCloseTo(0.4, 9);
+    // Показ при этом честный: мощность станций и спрос, а не «+0».
+    expect(r.production.sub(r.consumption).toNumber()).toBeCloseTo(6, 9);
+  });
+
+  it('доля и ставки не зависят от длины шага', () => {
+    const at = (dt: number) =>
+      computeEnergyBalance({ ...oneOfEach(), tileLevels: { '1,0': 5 }, dt, dtFacilities: dt * 1.167 });
+    for (const key of ['efficiency', 'paidShare', 'generation'] as const) {
+      expect(at(0.05)[key]).toBeCloseTo(at(0.5)[key], 9);
+    }
+    expect(at(0.05).production.toNumber()).toBeCloseTo(at(0.5).production.toNumber(), 9);
+    expect(at(0.05).efficiency).toBeCloseTo(0.5, 9);
+  });
+});
+
+describe('кто при нехватке останавливается первым (аудит 12.2026, п. 55, 57)', () => {
+  const MINE = building('mine', { production: { ore: D(1) }, energyConsumption: D(4) });
+  const FARM = building('bitcoin_farm_mk1', { energyConsumption: D(5) });
+  const LAB = building('research_center_mk1', { energyConsumption: D(5) });
+  const base = (over: Partial<EnergyBalanceInput> = {}) =>
+    computeEnergyBalance(
+      input({
+        buildings: [GENERATOR, MINE, FARM, LAB],
+        tilesByBuildingId: new Map([
+          ['gen', ['0,0']],
+          ['mine', ['1,0']],
+          ['bitcoin_farm_mk1', ['2,0']],
+          ['research_center_mk1', ['3,0']],
+        ]),
+        supportShare: 1,
+        ...over,
+      }),
+    );
+
+  it('добыча и лаборатории получают своё, ферме достаётся остаток', () => {
+    const r = base();
+    expect(r.consumption.toNumber()).toBeCloseTo(14, 9);
+    expect(r.efficiency).toBe(1);
+    expect(r.shedEfficiency).toBeCloseTo(1 / 5, 9);
+  });
+
+  it('пока не хватает добыче, ферма стоит совсем', () => {
+    const r = base({ tileLevels: { '1,0': 3 } });
+    expect(r.efficiency).toBeCloseTo(10 / 17, 9);
+    expect(r.shedEfficiency).toBe(0);
+  });
+
+  it('при нулевой доле здания без выпуска не платят ничего, но сколько попросят — известно', () => {
+    const r = base({ supportShare: 0 });
+    expect(r.consumption.toNumber()).toBeCloseTo(4, 9);
+    expect(r.supportFull).toBeCloseTo(10, 9);
+  });
+
+  it('доля растёт — спрос растёт вместе с ней', () => {
+    expect(base({ supportShare: 0.3 }).consumption.toNumber()).toBeCloseTo(4 + 3, 9);
+  });
+
+  it('без доли (платформа) все здания платят одинаково и полностью', () => {
+    const r = base({ supportShare: undefined });
+    expect(r.consumption.toNumber()).toBeCloseTo(14, 9);
+    expect(r.efficiency).toBeCloseTo(10 / 14, 9);
+  });
+
+  it('«снижение потерь» не даёт выпуска без энергии', () => {
+    const dark = computeEnergyBalance({ ...oneOfEach(), tileDisabled: { '0,0': true }, energyDeficitRelief: 0.5 });
+    expect(dark.efficiency).toBe(0);
+  });
+});
+
+describe('память между шагами', () => {
+  it('сведение шага не создаёт энергию: недоплаченное вычитается из следующего', () => {
+    const meter = createEnergyMeter();
+    expect(settleEnergy(meter, D(1), 2, 5).toNumber()).toBe(0);
+    expect(meter.debt).toBeCloseTo(2, 9);
+    expect(settleEnergy(meter, D(0), 5, 1).toNumber()).toBeCloseTo(2, 9);
+    expect(meter.debt).toBe(0);
+    // 0,3 − 0,1 − 0,2 в double — не ноль; на складе это выглядело как «3.47e-18».
+    expect(settleEnergy(meter, D(0.3), 0, 0.1 + 0.2 - 1e-17).toNumber()).toBe(0);
+  });
+
+  it('аренда, на которую хватает через шаг, показывается средней, а оплаченная — точной', () => {
+    for (const dt of [0.05, 0.1]) {
+      const meter = createEnergyMeter();
+      expect(noteRent(meter, D(4 * dt), D(4 * dt), dt).toNumber()).toBeCloseTo(4, 9);
+      // Пустой накопитель: платится каждый второй шаг. Было «4, 0, 4, 0…» — шапка мигала.
+      const shown: number[] = [];
+      for (let i = 0; i < 20 / dt; i++) shown.push(noteRent(meter, D(i % 2 ? 4 * dt : 0), D(4 * dt), dt).toNumber());
+      const last = shown.slice(-20);
+      expect(Math.max(...last)).toBeLessThan(2.15);
+      expect(Math.min(...last)).toBeGreaterThan(1.85);
+      // Энергии снова хватает — через несколько секунд ставка опять точная; выключили — сразу ноль.
+      for (let t = 0; t < 6; t += dt) noteRent(meter, D(4 * dt), D(4 * dt), dt);
+      expect(meter.rent.toNumber()).toBeCloseTo(4, 9);
+      expect(noteRent(meter, D(0), D(0), dt).toNumber()).toBe(0);
+    }
+  });
+
+  it('щит и турели во время волны не оставляют в пустом накопителе пылинку', () => {
+    // На живой базе запас застревал на 3.47e-18, и шапка показывала его игроку.
+    expect(drainEnergy(D(0.05), D(0.05).sub(3.47e-18)).toNumber()).toBe(0);
+    expect(drainEnergy(D('3.47e-18'), D(0)).toNumber()).toBe(0);
+    expect(drainEnergy(D(5), D(2)).toNumber()).toBe(3);
+  });
+
+  it('простой усредняется по времени, а не по числу шагов', () => {
+    const run = (dt: number) => {
+      const meter = createEnergyMeter();
+      noteTileWork(meter, '0,0', 'mine', 1, dt);
+      for (let t = 0; t < 1 - 1e-9; t += dt) noteTileWork(meter, '0,0', 'mine', 0, dt);
+      return workOfTile(meter, '0,0', 'mine');
+    };
+    expect(run(0.05)).toBeCloseTo(run(0.1), 6);
+    expect(run(0.1)).toBeGreaterThan(0);
+    expect(run(0.1)).toBeLessThan(1);
+  });
+
+  it('другое здание на той же клетке и другая партия начинают с чистого листа', () => {
+    const meter = createEnergyMeter();
+    beginEnergyStep(meter, 'a');
+    noteTileWork(meter, '0,0', 'mine', 0, 0.1);
+    expect(workOfTile(meter, '0,0', 'mine')).toBe(0);
+    expect(workOfTile(meter, '0,0', 'smelter')).toBe(1);
+    beginEnergyStep(meter, 'b');
+    expect(workOfTile(meter, '0,0', 'mine')).toBe(1);
   });
 });

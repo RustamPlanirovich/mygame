@@ -137,6 +137,11 @@ export interface OfflineMiningInput {
   maxSeconds?: number;
   minSeconds?: number;
   /**
+   * Энергосеть на момент выхода. Не задана — считается, что энергии хватало бы на всё
+   * отсутствие.
+   */
+  energyGrid?: { production: number; efficiency: number };
+  /**
    * Демон «Ночная смена» был включён на момент выхода. Поднимает эффективность до
    * `boostedEfficiency`, но берёт `rentPerSecond` ⚡ за каждую секунду отсутствия.
    */
@@ -144,6 +149,22 @@ export interface OfflineMiningInput {
     rentPerSecond: number;
     boostedEfficiency: number;
   };
+}
+
+/**
+ * Какую часть отсутствия база проработала на полную (аудит 12.2026, п. 56).
+ *
+ * Ставки заморожены на момент выхода. База, которая расходует больше, чем вырабатывает, держит
+ * их, пока в накопителе есть запас, — а начислялись они за все 12 часов. Дальше работает та доля,
+ * которую оплачивает выработка. Уже просевшая база сюда не попадает: её ставки и так урезаны, и
+ * второго наказания быть не должно.
+ */
+function offlinePower(energy: ResourceState | undefined, grid: OfflineMiningInput['energyGrid'], seconds: number): number {
+  if (!grid || !energy || !(grid.production >= 0) || grid.efficiency < 1) return 1;
+  const lack = -energy.production.toNumber();
+  if (!(lack > 0)) return 1;
+  const covered = Math.min(1, energy.amount.toNumber() / lack / seconds);
+  return covered + (1 - covered) * (grid.production / (grid.production + lack));
 }
 
 /**
@@ -208,7 +229,7 @@ export function computeOfflineMining(input: OfflineMiningInput): OfflineMiningRe
     nightShift = { efficiency, energyFee: fullFee.mul(paidShare), paidShare };
   }
 
-  const factor = D(creditedSeconds).mul(efficiency);
+  const factor = D(creditedSeconds).mul(efficiency).mul(offlinePower(resources.energy, input.energyGrid, creditedSeconds));
   const gains: OfflineMiningGain[] = [];
   let anyCapped = false;
 

@@ -25,7 +25,8 @@ import { UPGRADE_COST_GROWTH, jobProgress } from '../../../core/systems/construc
 import { isUpgradeUseful } from '../../../core/systems/upgradeUse';
 import { outputMultiplier } from '../../../core/systems/productionOutput';
 import { defenseGridOf } from '../../../core/systems/defensePlacement';
-import { cultureEffectsOf } from '../../../core/constants/cultureBuildings';
+import { aggregateCultureEffects, countCultureBuildings } from '../../../core/constants/cultureBuildings';
+import { scaleCounts } from '../../../core/systems/supportUpkeep';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
 import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
@@ -80,7 +81,13 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const pollutionEfficiency = useGameStore((s) => s.pollution.efficiencyMultiplier);
   // Бонус музеев и Вечного маяка к выпуску базы — тот же множитель, что берёт тик (bigplan 52).
   const allBuildings = useGameStore((s) => s.buildings);
-  const cultureProductivity = useMemo(() => cultureEffectsOf(allBuildings).globalProductivity, [allBuildings]);
+  const cultureWork = useGameStore((s) => s.energyFlow.cultureWork);
+  const cultureProductivity = useMemo(
+    () => aggregateCultureEffects(scaleCounts(countCultureBuildings(allBuildings), cultureWork)).globalProductivity,
+    [allBuildings, cultureWork],
+  );
+  // Лаборатории, фермы и культура: какую часть своего они отдают при такой энергосети.
+  const supportWork = useGameStore((s) => s.energyFlow.work[buildingId]);
 
   const removeBuildingAt = useGameStore((s) => s.removeBuildingAt);
   /*
@@ -194,7 +201,10 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const efficiency = useMemo(() => {
     if (platformId || !placement) return null;
     const produced = Object.keys(building.production ?? {}) as ResourceType[];
-    if (produced.length === 0) return null;
+    if (produced.length === 0) {
+      if (supportWork === undefined) return null;
+      return { total: supportWork, factors: supportWork < 0.995 ? [{ label: 'энергосеть', value: supportWork }] : [] };
+    }
     // Для смешанных зданий берём не энергию: к ней половина множителей не применяется.
     const resource = produced.find((r) => r !== 'energy') ?? produced[0];
     const isEnergy = resource === 'energy';
@@ -231,7 +241,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     if (!isEnergy && matters(cultureProductivity)) factors.push({ label: 'культура', value: cultureProductivity });
 
     return { total, factors };
-  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity]);
+  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, supportWork]);
 
   /*
    * Одно состояние вместо трёх плашек. Раньше «здание работает» (кнопка отключения),

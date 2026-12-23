@@ -102,6 +102,9 @@ export const PieChart = memo(function PieChart({
             paddingAngle={2}
             dataKey="value"
             nameKey="name"
+            // Без анимации: запасы и расход меняются чаще, чем она успевает доиграть, и каждый
+            // приход данных начинал рисовать круг заново — на работающей базе его не было видно.
+            isAnimationActive={false}
           >
             {formattedData.map((entry, index) => (
               <Cell key={`cell-${index}`} fill={entry.color} />

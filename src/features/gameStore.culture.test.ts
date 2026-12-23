@@ -132,7 +132,9 @@ describe('культурные здания в каталоге сетки', () 
     ).toNumber();
 
     expect(rate).toBeGreaterThan(0);
-    expect(gained - control).toBeCloseTo(rate * 0.1 * S().energyEfficiency, 4);
+    // Знак точности меньше: без энергосети библиотека теряет по мере роста доли платы (п. 55),
+    // за эти секунды — 0,2 %.
+    expect(gained - control).toBeCloseTo(rate * 0.1 * S().energyEfficiency, 3);
     expect('science' in S().culture).toBe(false);
   });
 });

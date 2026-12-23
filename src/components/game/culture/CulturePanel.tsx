@@ -13,6 +13,7 @@ import {
   countCultureBuildings,
   cultureResearchPerSecond,
 } from '../../../core/constants/cultureBuildings';
+import { scaleCounts } from '../../../core/systems/supportUpkeep';
 import { GameIcon, IconText } from '../../ui/icons';
 
 // ==========================================
@@ -33,10 +34,13 @@ export const CulturePanel: React.FC = () => {
   const buildings = useGameStore((s) => s.buildings);
 
   const counts = useMemo(() => countCultureBuildings(buildings), [buildings]);
-  const effects = useMemo(() => aggregateCultureEffects(counts), [counts]);
+  // Недоплаченная энергия режет и эффекты, и очки — показываем то, что действует (supportUpkeep.ts).
+  const work = useGameStore((s) => s.energyFlow.work);
+  const cultureWork = useGameStore((s) => s.energyFlow.cultureWork);
+  const effects = useMemo(() => aggregateCultureEffects(scaleCounts(counts, cultureWork)), [counts, cultureWork]);
   const researchPerSecond = useMemo(
-    () => cultureResearchPerSecond(counts, happiness.productivityMultiplier),
-    [counts, happiness.productivityMultiplier],
+    () => cultureResearchPerSecond(scaleCounts(counts, work), happiness.productivityMultiplier),
+    [counts, work, happiness.productivityMultiplier],
   );
 
   const levelInfo = useMemo(() => cultureLevelInfo(currentLevel, culture), [currentLevel, culture]);

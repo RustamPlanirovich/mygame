@@ -13,6 +13,8 @@ import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import http from 'node:http';
 import pg from 'pg';
+import { randomUUID } from 'node:crypto';
+import { findLedgerMismatches } from './market-retention.js';
 
 const url = process.env.TEST_GUILD_DATABASE_URL;
 const ENTRY = process.env.TEST_SERVER_ENTRY ?? fileURLToPath(new URL('./index.js', import.meta.url));
@@ -230,13 +232,13 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
 
   it('GET working и latest/manual называют рабочий сейв', async () => {
     const p = await newPlayer();
-    expect((await call(p, 'GET', `/api/saves/working?slotId=${p.slotId}`)).body).toEqual({ ok: true, working: null });
+    expect((await call(p, 'GET', `/api/saves/working?slotId=${p.slotId}`)).body).toEqual({ ok: true, working: null, vaultSeq: 0 });
     const copy = (await manual(p, 'Старт', 1)).body.save;
     expect((await call(p, 'GET', '/api/saves/latest/manual')).body).toMatchObject({ save: { id: copy.id }, working: null });
     const working = (await auto(p, 2)).body.save;
     const latest = (await call(p, 'GET', '/api/saves/latest/manual')).body;
     expect(latest.save.id).toBe(working.id);
-    expect(latest.working).toEqual({ saveId: working.id, revision: 1, writerId: 'вкладка-1' });
+    expect(latest.working).toEqual({ saveId: working.id, revision: 1, writerId: 'вкладка-1', vaultSeq: 0 });
     expect((await call(p, 'GET', '/api/saves/working')).body.working).toMatchObject({ saveId: working.id, revision: 1 });
   });
 
@@ -409,7 +411,8 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
       )
     ).rows[0];
     // 24 последних закрывают сегодня и ~6 суток, остальные дни представлены одним снимком.
-    expect(kept.days).toBe(14);
+    // 14 суток от «сейчас» — это 14 или 15 дат: до 18:00 в срок попадает и самая ранняя из них.
+    expect([14, 15]).toContain(kept.days);
     expect(kept.total).toBeGreaterThanOrEqual(24 + 7);
     expect(kept.total).toBeLessThanOrEqual(24 + 9);
     expect(kept.fresh).toBe(true);
@@ -490,6 +493,281 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
   });
 
   // ---------- Живучесть ----------
+
+  // ---------- Сейф биржи: операция и сейв — одна транзакция (пп. 25, 35) ----------
+
+  describe('операция сейфа вместе с сейвом', () => {
+    const CREDITS = '__credits__';
+    const party = (credits, steel = '0') => ({
+      saveVersion: 5, day: 1, writtenAt: Date.now(),
+      currency: { credits }, grid: { buffers: { base: { steel } } }, resources: { steel: { amount: steel } },
+    });
+    const op = (kind, amount, extra = {}) => ({ id: randomUUID(), kind, resource: CREDITS, amount, ...extra });
+    /** Игрок с партией; возвращает вкладку, которая помнит свою строку, как настоящая. */
+    async function newTab(credits = '1000', steel = '0') {
+      const p = await newPlayer();
+      const first = (await auto(p, 0, { data: party(credits, steel), vaultSeq: 0 })).body;
+      return { p, saveId: first.save.id, baseRevision: first.save.revision, vaultSeq: first.vaultSeq, credits, steel };
+    }
+    /** Записать партию вкладки; номера из успешного ответа она запоминает, партию — нет: это делает тест. */
+    async function write(tab, extra = {}) {
+      const { saveId, baseRevision, vaultSeq } = tab;
+      const reply = await auto(tab.p, 0, { data: party(tab.credits, tab.steel), saveId, baseRevision, vaultSeq, ...extra });
+      if (reply.status === 200) Object.assign(tab, { baseRevision: reply.body.save.revision, vaultSeq: reply.body.vaultSeq });
+      return reply;
+    }
+    const savedIn = async (slotId, resource = CREDITS) => {
+      const { data } = (await rows(slotId)).find((r) => r.save_type === 'auto');
+      return resource === CREDITS ? data.currency.credits : data.grid.buffers.base[resource];
+    };
+    const inVault = async (id, resource = CREDITS) =>
+      Number((await db.query('SELECT available FROM market_vault WHERE player_id = $1 AND resource = $2', [id, resource])).rows[0]?.available ?? 0);
+    const revisionOf = async (tab) => (await rows(tab.p.slotId))[0].revision;
+    const status = async (tab, id) => (await call(tab.p, 'GET', `/api/saves/vault-op/${id}`)).body.op;
+
+    afterAll(async () => {
+      const client = await db.connect();
+      try {
+        expect(await findLedgerMismatches(client)).toEqual([]);
+      } finally {
+        client.release();
+      }
+    });
+
+    it('ввод и вывод: ресурс перекладывает сервер, клиент присылает партию как есть', async () => {
+      const tab = await newTab('1000', '70.5');
+      expect((await write(tab, { vaultOp: op('deposit', '400') })).body).toMatchObject({ ok: true, vaultSeq: 1, vaultOp: { amount: '400' } });
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['600', 400]);
+      tab.credits = '600';
+      await write(tab, { vaultOp: op('deposit', '70.5', { resource: 'steel' }) });
+      expect([await savedIn(tab.p.slotId, 'steel'), await inVault(tab.p.id, 'steel')]).toEqual(['0', 70.5]);
+      expect((await rows(tab.p.slotId))[0].data.resources.steel.amount).toBe('0');
+      tab.steel = '0';
+      expect((await write(tab, { vaultOp: op('withdraw', '150') })).body.vaultSeq).toBe(3);
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['750', 250]);
+    });
+
+    it('двойная отправка проводится один раз, вторая получает итог первой', async () => {
+      const tab = await newTab();
+      const vaultOp = op('deposit', '400');
+      const before = { ...tab };
+      const replies = await Promise.all([write({ ...before }, { vaultOp }), write({ ...before }, { vaultOp }), write({ ...before }, { vaultOp })]);
+      expect(statuses(replies)).toEqual([200, 200, 200]);
+      for (const { body } of replies) expect(body).toMatchObject({ vaultSeq: 1, save: { revision: 2 }, vaultOp: { id: vaultOp.id } });
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id), await revisionOf(tab)]).toEqual(['600', 400, 2]);
+      const other = await write({ ...before }, { vaultOp: { ...vaultOp, amount: '1' } });
+      expect([other.status, other.body.error]).toEqual([409, 'VAULT_OP_ID_REUSED']);
+    });
+
+    it('две вкладки: вторая с устаревшей ревизией получает отказ целиком', async () => {
+      const a = await newTab();
+      const b = { ...a };
+      await write(a);
+      const late = await write(b, { vaultOp: op('deposit', '1000'), writerId: 'вкладка-2' });
+      expect([late.status, late.body.error, late.body.vaultSeq]).toEqual([409, 'SAVE_OUTDATED', 0]);
+      expect([await savedIn(a.p.slotId), await inVault(a.p.id)]).toEqual(['1000', 0]);
+    });
+
+    it('«Играть здесь» поверх операции не пройдёт и со свежей ревизией', async () => {
+      const a = await newTab();
+      const b = { ...a };
+      await write(a, { vaultOp: op('deposit', '1000') });
+      const fresh = await revisionOf(a);
+      const taken = await write({ ...b, baseRevision: fresh }, { takeover: true, writerId: 'вкладка-2' });
+      expect([taken.status, taken.body.error, taken.body.vaultSeq]).toEqual([409, 'SAVE_OUTDATED', 1]);
+      expect([await savedIn(a.p.slotId), await inVault(a.p.id)]).toEqual(['0', 1000]);
+    });
+
+    it('обрыв после записи: ответ не получен, а исход виден по номеру; чужому — нет', async () => {
+      const tab = await newTab();
+      const vaultOp = op('deposit', '400');
+      const holder = await db.connect();
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM game_slots WHERE id = $1 FOR UPDATE', [tab.p.slotId]);
+      const { saveId, baseRevision, vaultSeq } = tab;
+      const body = { saveType: 'auto', slotId: tab.p.slotId, writerId: 'вкладка-1', data: party('1000'), saveId, baseRevision, vaultSeq, vaultOp };
+      const gone = new AbortController();
+      const sent = fetch(`${base}/api/saves`, {
+        method: 'PUT', signal: gone.signal, body: JSON.stringify(body),
+        headers: { Authorization: `Bearer ${tab.p.token}`, 'X-Forwarded-For': tab.p.address, 'Content-Type': 'application/json' },
+      }).catch((e) => e.name);
+      await waitFor(async () =>
+        (await db.query('SELECT 1 FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid))', [holder.processID])).rowCount);
+      gone.abort();
+      expect(await sent).toBe('AbortError');
+      expect(await status(tab, vaultOp.id)).toBeNull();
+      await holder.query('COMMIT');
+      holder.release();
+      const done = await waitFor(() => status(tab, vaultOp.id));
+      expect(done).toMatchObject({ slotId: tab.p.slotId, saveId, revision: 2, vaultSeq: 1, kind: 'deposit', amount: '400' });
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['600', 400]);
+      expect(await status({ p: await newPlayer() }, vaultOp.id)).toBeNull();
+      expect((await call(tab.p, 'GET', '/api/saves/vault-op/не-номер')).status).toBe(400);
+    });
+
+    it('«не нашлась», а потом обычная запись — опоздавшая операция уже не пройдёт', async () => {
+      const tab = await newTab();
+      const late = { ...tab };
+      const vaultOp = op('deposit', '400');
+      expect(await status(tab, vaultOp.id)).toBeNull();
+      await write(tab);
+      expect((await write(late, { vaultOp })).status).toBe(409);
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['1000', 0]);
+    });
+
+    it('чужой слот и чужая игра: операция не проводится нигде', async () => {
+      const mine = await newTab();
+      const theirs = await newTab();
+      const alien = await write({ ...mine, p: { ...mine.p, slotId: theirs.p.slotId } }, { vaultOp: op('deposit', '100') });
+      expect([alien.status, alien.body.error]).toEqual([404, 'SLOT_NOT_FOUND']);
+      const second = (await call(mine.p, 'POST', '/api/slots', { name: 'Вторая' })).body.slot.id;
+      const crossed = await write({ ...mine, p: { ...mine.p, slotId: second } }, { vaultOp: op('deposit', '100') });
+      expect(crossed.status).toBe(409);
+      expect(await rows(second)).toEqual([]);
+      expect([await inVault(mine.p.id), await inVault(theirs.p.id), await savedIn(mine.p.slotId)]).toEqual([0, 0, '1000']);
+    });
+
+    it('не хватает в сейфе или в игре — сейв тоже не записан', async () => {
+      const tab = await newTab('100');
+      const poor = await write({ ...tab, credits: '777' }, { vaultOp: op('withdraw', '5') });
+      expect([poor.status, poor.body.error, poor.body.available]).toEqual([400, 'INSUFFICIENT_VAULT_BALANCE', '0']);
+      const empty = await write({ ...tab }, { vaultOp: op('deposit', '100.000001') });
+      expect([empty.status, empty.body.error]).toEqual([400, 'NOT_ENOUGH_IN_SAVE']);
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id), await revisionOf(tab)]).toEqual(['100', 0, 1]);
+    });
+
+    it.each([
+      ['сумма', { amount: '-5' }, 'INVALID_AMOUNT'],
+      ['сумма', { amount: '1e30' }, 'INVALID_AMOUNT'],
+      ['сумма', { amount: 0 }, 'INVALID_AMOUNT'],
+      ['ресурс', { resource: 'constructor' }, 'INVALID_RESOURCE'],
+      ['вид', { kind: 'gift' }, 'INVALID_VAULT_OP'],
+      ['номер', { id: '1' }, 'INVALID_VAULT_OP'],
+      ['чужой вывод', { kind: 'claim' }, 'WITHDRAWAL_NOT_PENDING'],
+    ])('негодная операция (%s) — отказ, а не запись без неё', async (_name, wrong, error) => {
+      const tab = await newTab();
+      expect((await write({ ...tab }, { vaultOp: op('deposit', '1', wrong) })).body.error).toBe(error);
+      expect([await inVault(tab.p.id), await revisionOf(tab)]).toEqual([0, 1]);
+    });
+
+    it('одновременные ввод и вывод из двух игр: остаток не уходит в минус, сумма сходится', async () => {
+      const a = await newTab();
+      await write(a, { vaultOp: op('deposit', '1000') });
+      a.credits = '0';
+      const slotId = (await call(a.p, 'POST', '/api/slots', { name: 'Вторая' })).body.slot.id;
+      const b = { ...a, p: { ...a.p, slotId }, credits: '500', vaultSeq: 0 };
+      const first = await auto(b.p, 0, { data: party('500'), vaultSeq: 0 });
+      Object.assign(b, { saveId: first.body.save.id, baseRevision: 1 });
+      let applied = 0;
+      for (let round = 0; round < 4; round++) {
+        const [fromA, fromB] = await Promise.all([
+          write(a, { vaultOp: op('withdraw', '400') }),
+          write(b, { vaultOp: op(round % 2 ? 'withdraw' : 'deposit', '250') }),
+        ]);
+        if (fromA.status === 200) a.credits = String(Number(a.credits) + 400);
+        else expect(fromA.body.error).toBe('INSUFFICIENT_VAULT_BALANCE');
+        if (fromB.status === 200) b.credits = String(Number(b.credits) + (round % 2 ? 250 : -250));
+        else expect(fromB.body.error).toBe('INSUFFICIENT_VAULT_BALANCE');
+        applied += (fromA.status === 200) + (fromB.status === 200);
+      }
+      expect(applied).toBeGreaterThan(3);
+      const total = Number(await savedIn(a.p.slotId)) + Number(await savedIn(slotId)) + (await inVault(a.p.id));
+      expect([await savedIn(a.p.slotId), await savedIn(slotId), total]).toEqual([a.credits, b.credits, 1500]);
+      expect(await inVault(a.p.id)).toBeGreaterThanOrEqual(0);
+    });
+
+    it('сейф занят другой транзакцией дольше срока — 503, и сейв не записан', async () => {
+      const tab = await newTab();
+      await write(tab, { vaultOp: op('deposit', '10') });
+      const holder = await db.connect();
+      await holder.query('BEGIN');
+      await holder.query('SELECT 1 FROM market_vault WHERE player_id = $1 FOR UPDATE', [tab.p.id]);
+      const vaultOp = op('deposit', '10');
+      const busy = await write({ ...tab, credits: '990' }, { vaultOp });
+      await holder.query('COMMIT');
+      holder.release();
+      expect(busy.status).toBe(503);
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id), await status(tab, vaultOp.id)]).toEqual(['990', 10, null]);
+    }, 15_000);
+
+    describe('переход со старой сборки', () => {
+      /** Вывод, начатый старым клиентом: из сейфа списан, заявка ждёт. */
+      const oldWithdrawal = async (playerId, amount = '300') =>
+        (await db.query(`INSERT INTO market_withdrawals (player_id, resource, amount, status) VALUES ($1, $2, $3, 'pending') RETURNING id`, [
+          playerId, CREDITS, amount,
+        ])).rows[0].id;
+
+      it('незавершённый вывод приходит вместе с сейвом один раз, сколько бы раз его ни просили', async () => {
+        const tab = await newTab();
+        const id = await oldWithdrawal(tab.p.id);
+        const pending = (await call(tab.p, 'GET', `/api/market/vault/pending?slotId=${tab.p.slotId}`)).body;
+        expect(pending).toMatchObject({ slots: 1, otherSavedAt: null, withdrawals: [{ id }] });
+        expect((await write({ ...tab }, { vaultOp: op('claim', '999', { id }) })).body.error).toBe('WITHDRAWAL_NOT_PENDING');
+        const vaultOp = op('claim', '300', { id });
+        const before = { ...tab };
+        expect((await write(tab, { vaultOp })).status).toBe(200);
+        expect((await write({ ...before }, { vaultOp })).status).toBe(200);
+        expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['1300', 0]);
+        expect((await call(tab.p, 'GET', '/api/market/vault/pending')).body.withdrawals).toEqual([]);
+        expect((await call(tab.p, 'POST', `/api/market/vault/withdraw/${id}/confirm`, {})).body.alreadyApplied).toBe(true);
+      });
+
+      it('получить вывод и подтвердить его старым способом сразу — начислен не больше одного раза', async () => {
+        const tab = await newTab();
+        const id = await oldWithdrawal(tab.p.id);
+        const [claimed, confirmed] = await Promise.all([
+          write(tab, { vaultOp: op('claim', '300', { id }) }),
+          call(tab.p, 'POST', `/api/market/vault/withdraw/${id}/confirm`, {}),
+        ]);
+        expect(claimed.status === 200).toBe(confirmed.body.alreadyApplied === true);
+        expect(await savedIn(tab.p.slotId)).toBe(claimed.status === 200 ? '1300' : '1000');
+      });
+
+      it('время других игр видно, когда выводы есть', async () => {
+        const tab = await newTab();
+        await oldWithdrawal(tab.p.id);
+        const second = (await call(tab.p, 'POST', '/api/slots', { name: 'Вторая' })).body.slot.id;
+        const { body } = await call(tab.p, 'GET', `/api/market/vault/pending?slotId=${second}`);
+        expect(body.slots).toBe(2);
+        expect(Math.abs(body.otherSavedAt - Date.now())).toBeLessThan(60_000);
+      });
+
+      it('прежние запросы ввода и вывода отклоняются с просьбой обновить страницу и ничего не меняют', async () => {
+        const tab = await newTab();
+        await write(tab, { vaultOp: op('deposit', '100') });
+        for (const path of ['deposit', 'withdraw']) {
+          const reply = await call(tab.p, 'POST', `/api/market/vault/${path}`, { resource: CREDITS, amount: '10' });
+          expect([reply.status, reply.body.ok, reply.body.error]).toEqual([409, false, 'CLIENT_OUTDATED']);
+          expect(reply.body.message).toContain('Обновите страницу');
+        }
+        expect(await inVault(tab.p.id)).toBe(100);
+        expect((await db.query('SELECT 1 FROM market_withdrawals WHERE player_id = $1', [tab.p.id])).rowCount).toBe(0);
+      });
+
+      it('вкладка без номера операции пишет дальше, но не поверх операции по «Играть здесь»', async () => {
+        const a = await newTab();
+        const noSeq = { vaultSeq: undefined };
+        expect((await write(a, noSeq)).status).toBe(200);
+        await write(a, { vaultOp: op('deposit', '1000') });
+        const taken = await write({ ...a, credits: '1000' }, { ...noSeq, takeover: true, writerId: 'вкладка-2' });
+        expect([taken.status, taken.body.error]).toEqual([409, 'SAVE_VERSION_OLDER']);
+        expect([await savedIn(a.p.slotId), await inVault(a.p.id)]).toEqual(['0', 1000]);
+      });
+
+      it('старая вкладка, сохранившись вручную, не возвращает внесённое ближайшим автосейвом', async () => {
+        const p = await newPlayer();
+        const old = oldTab(p);
+        await old.save(100);
+        const { saveId, revision: baseRevision } = old.known;
+        const deposit = await auto(p, 0, { data: party('1000'), saveId, baseRevision, vaultSeq: 0, vaultOp: op('deposit', '1000') });
+        expect(deposit.status).toBe(200);
+        // Ручное сохранение старый клиент делал рабочим: следующий автосейв шёл уже «с него».
+        await old.saveManual('контроль', 100);
+        expect((await old.save(130)).status).toBe(409);
+        expect([await savedIn(p.slotId), await inVault(p.id)]).toEqual(['0', 1000]);
+      });
+    });
+  });
 
   it('обрыв соединения с базой посреди транзакции: 503, процесс жив', async () => {
     const p = await newPlayer();

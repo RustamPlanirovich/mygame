@@ -15,12 +15,15 @@ import {
   buildFieldGraph,
   FLOW_KEY_DEMON_RENT,
   FLOW_KEY_ENERGY_BONUS,
+  FLOW_KEY_ENERGY_COMBAT,
+  FLOW_KEY_ENERGY_OTHER,
   isOverflowing,
   stockRunwaySeconds,
   type FieldInput,
   type LiveInput,
   type LiveResource,
 } from './productionGraph';
+import { energyByBuilding } from './energyBalance';
 
 function building(id: string, name: string, extra: Partial<Building> = {}): Building {
   return { id, name, description: '', baseCost: {}, costFactor: 1.15, production: {}, count: 1, ...extra } as Building;
@@ -66,12 +69,17 @@ function res(amount: number, max: number, production: number): LiveResource {
   return { amount: D(amount), max: D(max), production: D(production) };
 }
 
+const FLOWS = { '0,0': 5, '1,0': -1.8, '2,0': -1.8, '3,0': -1.2 };
+
 function live(over: Partial<LiveInput> = {}): LiveInput {
   return {
     resources: {},
     energyProduction: D(0),
     energyConsumption: D(0),
     energyDemonRent: D(0),
+    energyOther: D(0),
+    // Вклад клеток, каким его посчитал тик: генератор, две шахты и плавильня из smallField.
+    energyRows: energyByBuilding(smallField().tiles, FLOWS, smallField().buildings),
     ...over,
   };
 }
@@ -102,24 +110,11 @@ describe('buildFieldGraph: ставки с клеток поля', () => {
     expect(carbon.efficiency).toBe(0);
   });
 
-  it('энергию потребляют здания с энергорасходом, а не те, в чьей цене есть энергия', () => {
-    const energy = buildFieldGraph(smallField()).get('energy')!;
-    expect(num(energy.production)).toBeCloseTo(5);
-    // 2 × 1.8 (пассивный расход шахт) + 1.2 (активный у плавильни).
-    expect(num(energy.consumption)).toBeCloseTo(4.8);
-    expect(energy.consumers.map((c) => [c.label, c.tiles])).toEqual([
-      ['Авто-Майнер v1', 2],
-      ['Плавильня: Сталь', 1],
-    ]);
-    // Генератор стоит 10 энергии, но ничего не потребляет.
-    expect(energy.consumers.some((c) => c.key === 'generator')).toBe(false);
-  });
-
   it('здание каталога без клеток на поле ни на что не влияет', () => {
     const g = buildFieldGraph(smallField({ tiles: { '0,0': 'generator' } }));
     expect(g.has('ore')).toBe(false);
     expect(g.has('steel')).toBe(false);
-    expect(g.get('energy')!.consumers).toHaveLength(0);
+    expect(g.has('energy')).toBe(false);
   });
 
   it('уровень клетки умножает и выпуск, и расход', () => {
@@ -127,8 +122,6 @@ describe('buildFieldGraph: ставки с клеток поля', () => {
     expect(num(g.get('ore')!.production)).toBeCloseTo(0.6 * 3 + 0.6);
     expect(num(g.get('ore')!.consumption)).toBeCloseTo(0.8 * 2);
     expect(num(g.get('steel')!.production)).toBeCloseTo(0.4 * 2);
-    // Энергия: шахта 1.8×3 + шахта 1.8 + плавильня 1.2×2.
-    expect(num(g.get('energy')!.consumption)).toBeCloseTo(1.8 * 3 + 1.8 + 1.2 * 2);
   });
 
   it('выключенная клетка не производит и не потребляет', () => {
@@ -138,7 +131,6 @@ describe('buildFieldGraph: ставки с клеток поля', () => {
     expect(ore.producers[0].tiles).toBe(1);
     expect(num(ore.consumption)).toBe(0);
     expect(g.has('steel')).toBe(false);
-    expect(num(g.get('energy')!.consumption)).toBeCloseTo(1.8);
   });
 
   it('устаревший tileSettings.enabled = false и стройка тоже останавливают клетку', () => {
@@ -164,16 +156,14 @@ describe('buildFieldGraph: ставки с клеток поля', () => {
     expect(num(g.get('ore')!.production)).toBeCloseTo(1.2 * 1.5);
   });
 
-  it('шахта на выработанной жиле — руина: не добывает и не ест энергию (withRuinedTiles в тике)', () => {
+  it('шахта на выработанной жиле — руина: не добывает (withRuinedTiles в тике)', () => {
     const g = buildFieldGraph(smallField({ exhaustedTiles: new Set(['1,0']) }));
     expect(num(g.get('ore')!.production)).toBeCloseTo(0.6);
-    expect(num(g.get('energy')!.consumption)).toBeCloseTo(1.8 + 1.2);
   });
 
-  it('шахта не на своей жиле не добывает, но спрос на энергию у неё считается, как в energyBalance', () => {
+  it('шахта не на своей жиле не добывает', () => {
     const g = buildFieldGraph(smallField({ deposits: { '1,0': 'ore', '2,0': 'ice' } }));
     expect(num(g.get('ore')!.production)).toBeCloseTo(0.6);
-    expect(num(g.get('energy')!.consumption)).toBeCloseTo(1.8 * 2 + 1.2);
   });
 
   it('здание вне энергосети в ставки не входит и показывается отдельно', () => {
@@ -194,8 +184,6 @@ describe('buildFieldGraph: ставки с клеток поля', () => {
       { key: 'miner_mk1', label: 'Авто-Майнер v1', tiles: 1 },
       { key: 'steel_smelter_mk1', label: 'Плавильня: Сталь', tiles: 1 },
     ]);
-    // Энергобаланс покрытие не проверяет — спрос обеих шахт и плавильни остаётся в энергии.
-    expect(num(g.get('energy')!.consumption)).toBeCloseTo(1.8 * 2 + 1.2);
   });
 });
 
@@ -221,15 +209,40 @@ describe('applyLiveData: сверка с тиком', () => {
     expect(g.get('energy')!.consumers.some((c) => c.key === FLOW_KEY_DEMON_RENT)).toBe(false);
   });
 
-  it('доли зданий масштабируются к расходу из стора: множители тика общие для всех', () => {
-    // Исследования срезали расход до 50%: 4.8 по паспорту → 2.4 в сторе.
-    const g = applyLiveData(buildFieldGraph(smallField()), live({ energyProduction: D(5), energyConsumption: D(2.4) }));
+  it('строки зданий — вклад их клеток из тика, а не пересчёт по паспорту', () => {
+    // Вторая шахта стоит (вклада нет), первая в режиме экономии: паспорт дал бы 3.6.
+    const rows = energyByBuilding(smallField().tiles, { '0,0': 5, '1,0': -0.9, '3,0': -1.2 }, smallField().buildings);
+    const g = applyLiveData(
+      buildFieldGraph(smallField()),
+      live({ energyProduction: D(5), energyConsumption: D(2.1), energyRows: rows }),
+    );
     const energy = g.get('energy')!;
-    const miner = energy.consumers.find((c) => c.key === 'miner_mk1')!;
-    const smelter = energy.consumers.find((c) => c.key === 'steel_smelter_mk1')!;
-    expect(num(miner.rate)).toBeCloseTo(3.6 / 2);
-    expect(num(smelter.rate)).toBeCloseTo(1.2 / 2);
-    expect(num(energy.consumption)).toBeCloseTo(2.4);
+    expect(energy.consumers.map((c) => [c.label, c.tiles, num(c.rate)])).toEqual([
+      ['Плавильня: Сталь', 1, 1.2],
+      ['Авто-Майнер v1', 1, 0.9],
+    ]);
+    expect(num(energy.consumption)).toBeCloseTo(2.1);
+    // Генератор стоит 10 энергии, но ничего не потребляет.
+    expect(energy.consumers.some((c) => c.key === 'generator')).toBe(false);
+  });
+
+  it('бой и сдельные траты подпрограмм — свои строки, итог сходится с балансом шапки', () => {
+    const g = applyLiveData(
+      buildFieldGraph(smallField()),
+      live({ energyProduction: D(5), energyConsumption: D(4.8 + 6), energyOther: D(1.5) }),
+    );
+    const energy = g.get('energy')!;
+    expect(num(energy.consumers.find((c) => c.key === FLOW_KEY_ENERGY_COMBAT)!.rate)).toBeCloseTo(6);
+    expect(num(energy.consumers.find((c) => c.key === FLOW_KEY_ENERGY_OTHER)!.rate)).toBeCloseTo(1.5);
+    expect(num(energy.balance)).toBeCloseTo(5 - 10.8 - 1.5);
+
+    // Экспорт за энергию приносит больше трат — это источник.
+    const plus = applyLiveData(
+      buildFieldGraph(smallField()),
+      live({ energyProduction: D(5), energyConsumption: D(4.8), energyOther: D(-2) }),
+    ).get('energy')!;
+    expect(num(plus.producers.find((c) => c.key === FLOW_KEY_ENERGY_OTHER)!.rate)).toBeCloseTo(2);
+    expect(num(plus.balance)).toBeCloseTo(5 - 4.8 + 2);
   });
 
   it('выработка сверх зданий поля — отдельной строкой, а не приписана генераторам', () => {

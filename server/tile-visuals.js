@@ -396,6 +396,24 @@ function rowToEntry(row) {
 }
 
 /**
+ * Прежний адрес плитки (`/tiles/имя.png`) ведёт на неё же в WebP (аудит 12.2026, п. 85).
+ *
+ * Клиент переводит адреса сам (core/tiles/tileVisual.ts), но не всё идёт через него: вкладка,
+ * открытая до выкатки, просит старые имена, а фон страницы в настройках хранится строкой. Без
+ * перевода на такой запрос отвечал бы SPA-fallback — страницей с кодом 200 вместо картинки.
+ * Перевод временный (302): положат рядом настоящий PNG — отдастся он.
+ */
+export function movedTileRedirect(dir) {
+  return async (req, res, next) => {
+    const name = /^\/([A-Za-z0-9_-]{1,120})\.png$/.exec(req.path)?.[1];
+    if (!name || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
+    const moved = await fs.access(path.join(dir, `${name}.webp`)).then(() => true, () => false);
+    if (!moved) return next();
+    res.set('Cache-Control', 'public, max-age=300').redirect(302, `${req.baseUrl}/${name}.webp`);
+  };
+}
+
+/**
  * @param {import('express').Express} app
  * @param {import('pg').Pool} pool
  * @param {Function} authMiddleware
@@ -412,6 +430,7 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
    * по-прежнему в приоритете, а это — только «чего в сборке нет».
    */
   app.use('/tiles', express.static(PUBLIC_TILES_DIR, { fallthrough: true, maxAge: '5m' }));
+  app.use('/tiles', movedTileRedirect(PUBLIC_TILES_DIR));
 
   function fail(res, status, error, message) {
     res.status(status).json({ ok: false, error, message });

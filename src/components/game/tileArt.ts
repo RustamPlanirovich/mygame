@@ -1,4 +1,5 @@
 import * as PIXI from 'pixi.js';
+import { noteTextureReady } from '../ui/icons/textureCache';
 
 /* ==========================================================================
    ЗАГРУЗКА ТАЙЛОВОГО АРТА (грунт, месторождения)
@@ -183,6 +184,7 @@ export function loadTileArt(url: string, opts: TileArtOptions = {}): Promise<Til
 
     const art: TileArt = { texture, aspect: box.h / box.w, frame: box.w / w, canvas };
     cache.set(key, art);
+    noteTextureReady();
     return art;
   })();
 

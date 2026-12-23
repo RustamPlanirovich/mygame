@@ -143,6 +143,14 @@ async function createSchema(pool) {
     );
   `);
 
+  /*
+   * vault_seq — номер последней операции сейфа биржи в этой игре (аудит 12.2026, пп. 25, 35; см.
+   * vault-ops.js). Константа по умолчанию таблицу не переписывает: блокировка — миллисекунды.
+   */
+  await pool.query(`
+    ALTER TABLE game_slots ADD COLUMN IF NOT EXISTS vault_seq INTEGER NOT NULL DEFAULT 0;
+  `);
+
   // Индексы для игровых слотов
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_game_slots_user_id ON game_slots(user_id);

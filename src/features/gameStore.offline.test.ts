@@ -34,7 +34,7 @@ const json = (body: unknown, status = 200) =>
 const HOUR = 3600;
 
 /** Сейв базы, которая на момент выхода добывала руду, сделанный `agoSeconds` назад. */
-const makeSave = (agoSeconds: number) => {
+const makeSave = (agoSeconds: number, grid: { share: number; production: number } = { share: 0, production: 0 }) => {
   useGameStore.getState().resetGame();
   useGameStore.setState((s) => ({
     resources: {
@@ -43,6 +43,8 @@ const makeSave = (agoSeconds: number) => {
       // Отрицательная ставка офлайн ничего не списывает — проверяем и это.
       energy: { ...s.resources.energy, amount: D(100), production: D(-2) },
     },
+    energyProduction: D(grid.production),
+    energySupportShare: grid.share,
   }));
   const data = { ...serializeGame(useGameStore.getState()), savedAt: Date.now() - agoSeconds * 1000 };
   useGameStore.getState().resetGame();
@@ -98,6 +100,22 @@ describe('офлайн-добыча после загрузки сейва', () 
 
     // Отсутствие не штрафует: отрицательная ставка энергии в отчёт не попадает.
     expect(report!.gains.some((g) => g.resource === 'energy')).toBe(false);
+  });
+
+  /*
+   * Аудит 12.2026, п. 56: ставки заморожены на момент выхода, и база, которая тратит больше, чем
+   * вырабатывает, получала полный выпуск за все часы отсутствия — хотя запаса хватало на минуту.
+   */
+  it('когда запаса энергии не хватает на всё отсутствие, остаток считается по выработке', async () => {
+    // Выработка 6/с, расход 8/с: пока есть запас — полная работа, дальше — три четверти.
+    stubApi(makeSave(HOUR, { share: 0.2, production: 6 }));
+    await useGameStore.getState().loadGame();
+
+    const ore = useGameStore.getState().offlineMining!.gains.find((g) => g.resource === 'ore')!;
+    const full = useGameStore.getState().resources.energy.amount.toNumber() / 2;
+    expect(full).toBeGreaterThan(0);
+    expect(full).toBeLessThan(HOUR);
+    expect(ore.amount.toNumber()).toBeCloseTo(0.1 * 0.75 * (full + (HOUR - full) * 0.75), 3);
   });
 
   it('короткая отлучка (перезагрузка страницы) окна не открывает', async () => {

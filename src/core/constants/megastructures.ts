@@ -1,5 +1,5 @@
 import Decimal from 'break_eternity.js';
-import type { Megastructure, MegastructureId, GameEnding, EndingId, TechnologyId, GameState } from '../gameTypes';
+import type { Megastructure, MegastructureId, GameEnding, EndingId, TechnologyId, GameState, MegastructuresState } from '../gameTypes';
 import { resourceLabel } from '../i18n/label';
 import { TECHNOLOGIES } from './technologies';
 import { ANCIENT_ARTIFACT_COUNT, countAncientArtifacts } from './ancientArtifacts';
@@ -395,6 +395,16 @@ export function getMegastructureRewards(megastructureId: MegastructureId): {
     default:
       return baseReward;
   }
+}
+
+/** Энергия работающих мегаструктур, /с. От ускорений и политик базы она не зависит. */
+export function megastructureEnergyPerSecond(built: MegastructuresState['built']): number {
+  let total = 0;
+  for (const id in built) {
+    if (!built[id as MegastructureId]?.active) continue;
+    total += MEGASTRUCTURES[id as MegastructureId]?.effects.energyProduction?.toNumber() ?? 0;
+  }
+  return total;
 }
 
 // Проверка, можно ли начать строительство мегаструктуры

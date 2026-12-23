@@ -42,6 +42,7 @@ import { normalizeNanoAllocation } from '../core/constants/nanoSwarm';
 import { POLICIES } from '../core/constants/policies';
 import { freshTraderDemand } from '../core/constants/npcTrader';
 import { EMPTY_MASTERY } from '../core/systems/demonMastery';
+import { compactHistory, type PriceHistory } from '../core/systems/marketHistory';
 import type {
   AegisState,
   AscensionState,
@@ -725,30 +726,21 @@ const decTradingOrder = (raw: AnyRec): TradingOrder => ({
   expiresAt: num(raw.expiresAt, 0),
 });
 
-type SavedPricePoint = { t: number; price: DecStr };
-
 interface SavedMarket {
   prices: Record<string, DecStr>;
   event: MarketEvent;
   nextUpdateAt: number;
-  history: Record<string, SavedPricePoint[]>;
+  history: PriceHistory;
   contracts: SavedContract[];
   orders: SavedTradingOrder[];
 }
 
 const encMarket = (src: MarketState): SavedMarket => {
-  const history: Record<string, SavedPricePoint[]> = {};
-  for (const [k, points] of Object.entries(rec(src.history))) {
-    if (!Array.isArray(points)) continue;
-    history[k] = points
-      .filter((p) => isRec(p) && Number.isFinite(Number(p.t)))
-      .map((p) => ({ t: Number(p.t), price: encD(p.price) }));
-  }
   return {
     prices: encRecord<TradeResourceType>(src.prices),
     event: cloneJson(src.event, INITIAL_MARKET.event),
     nextUpdateAt: num(src.nextUpdateAt, 0),
-    history,
+    history: compactHistory(src.history),
     contracts: encArray(src.contracts, encContract),
     orders: encArray(src.orders, encTradingOrder),
   };
@@ -766,26 +758,14 @@ const decMarket = (raw: unknown): MarketState => {
     }
   }
 
-  const history = {} as Record<TradeResourceType, Array<{ t: number; price: string }>>;
-  const savedHistory = rec(r.history);
-  for (const res of TRADEABLE) {
-    const points = savedHistory[res];
-    if (Array.isArray(points)) {
-      history[res] = points
-        .map((p) => ({ t: Number(rec(p).t), price: encD(rec(p).price) }))
-        .filter((p) => Number.isFinite(p.t));
-    } else {
-      history[res] = cloneJson(INITIAL_MARKET.history?.[res], []) ?? [];
-    }
-  }
-
   return {
     prices,
     event: isRec(r.event)
       ? cloneJson(r.event as MarketEvent, INITIAL_MARKET.event)
       : cloneJson(INITIAL_MARKET.event, INITIAL_MARKET.event),
     nextUpdateAt: num(r.nextUpdateAt, INITIAL_MARKET.nextUpdateAt),
-    history,
+    // Старый сейв вёз сюда до 491 КБ точек, которые никто не показывал (core/systems/marketHistory.ts).
+    history: { ...cloneJson(INITIAL_MARKET.history, {}), ...compactHistory(r.history) },
     contracts: decArray(r.contracts, decContract),
     orders: decArray(r.orders, decTradingOrder),
   };
@@ -3321,7 +3301,7 @@ export interface GameSaveV1 {
   culture: SavedCulture;
   lastTick: number;
   stats: SavedPlayerStats;
-  energy: { production: DecStr; consumption: DecStr; efficiency: number };
+  energy: { production: DecStr; consumption: DecStr; efficiency: number; supportShare?: number };
 }
 
 /**
@@ -3386,6 +3366,7 @@ export function serializeGame(state: GameState): GameSaveV1 {
       production: encD(state.energyProduction),
       consumption: encD(state.energyConsumption),
       efficiency: num(state.energyEfficiency, 1),
+      supportShare: num(state.energySupportShare, 0),
     },
   };
 }
@@ -3697,12 +3678,12 @@ export function migrateSave(raw: any): AnyRec {
  * величин, которых в сейве нет намеренно. Прежний `Partial<GameState>` позволял забыть
  * секцию молча — так терялись контракты, карта дня и запасы жил (аудит 12.2026, п. 125).
  *
- * `offlineMining` — отчёт о возвращении, он считается при загрузке; `energyDemonRent` —
- * расход последнего шага.
+ * `offlineMining` — отчёт о возвращении, он считается при загрузке; `energyDemonRent`,
+ * `energyOther` и `energyFlow` — показания последнего шага.
  */
 export type LoadedGameState = Omit<
   { [K in keyof GameState as GameState[K] extends (...args: never[]) => unknown ? never : K]: GameState[K] },
-  'offlineMining' | 'energyDemonRent' | 'uiPrefs'
+  'offlineMining' | 'energyDemonRent' | 'energyOther' | 'energyFlow' | 'uiPrefs'
 > & {
   /** `undefined` — секции в сейве не было, и пины ещё лежат в аккаунте (см. decUiPrefs). */
   uiPrefs: GameState['uiPrefs'] | undefined;
@@ -3786,6 +3767,8 @@ export function deserializeGame(raw: unknown): LoadedGameState {
     energyProduction: decD(rec(save.energy).production, 0),
     energyConsumption: decD(rec(save.energy).consumption, 0),
     energyEfficiency: num(rec(save.energy).efficiency, 1),
+    // Поля нет — база строилась под бесплатные склады и лаборатории и подключается с нуля.
+    energySupportShare: Math.min(1, Math.max(0, num(rec(save.energy).supportShare, 0))),
   };
 }
 

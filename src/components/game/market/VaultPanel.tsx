@@ -4,8 +4,7 @@
  * Единственная дверь между игровым состоянием и биржей. Всё, что внутри сейфа,
  * сервер считает сам и умеет доказать журналом; всё, что снаружи, живёт у
  * клиента. Поэтому здесь ровно две операции — «внести» и «вывести», — и обе
- * обязаны менять И сейф, И игровое состояние. Вся логика порядка и защиты от
- * двойного начисления — в src/features/vaultBridge.ts и marketStore.
+ * меняют И сейф, И партию одной транзакцией на сервере: src/features/vaultBridge.ts.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -20,6 +19,7 @@ import type { VaultResource, TradeResourceType } from '../../../core/gameTypes.m
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultResourceName } from './resourceLabels';
 import { ledgerReasonLabel } from './ledgerReasons';
 import { GameIcon, IconText } from '../../ui/icons';
+import { useSaveSession } from '../../../features/saveRevision';
 import { useStorageRoom } from '../../../hooks/useStorageRoom';
 import { checkStorageRoom, storageRoomNotice } from '../../../core/systems/storageRoom';
 import type { ResourceType } from '../../../core/gameTypes';
@@ -86,6 +86,9 @@ export function VaultPanel() {
   const depositToVault = useMarketStore((s) => s.depositToVault);
   const withdrawFromVault = useMarketStore((s) => s.withdrawFromVault);
 
+  /** Операция, на которую сервер не ответил: до ответа начинать новую нельзя. */
+  const waitingOp = useSaveSession((s) => (s.vaultOp?.lost ? s.vaultOp : null));
+
   const held = useHeldAmounts();
 
   const [depositResource, setDepositResource] = useState<VaultResource>(VAULT_CREDITS);
@@ -112,6 +115,17 @@ export function VaultPanel() {
   useEffect(() => {
     if (showLedger) fetchVaultLedger();
   }, [showLedger, fetchVaultLedger]);
+
+  // Операция без ответа решилась (или появилась) — в сейфе могли измениться остатки.
+  const waitingId = waitingOp?.id;
+  useEffect(() => {
+    if (!waitingId) return;
+    return () => {
+      setDepositNote(null);
+      setWithdrawNote(null);
+      fetchVault();
+    };
+  }, [waitingId, fetchVault]);
 
   /** Что можно внести: кредиты + только реально имеющиеся ресурсы. */
   const depositOptions = useMemo(() => {
@@ -196,7 +210,7 @@ export function VaultPanel() {
         text: result.warning ?? `Внесено в сейф: ${vaultResourceName(depositResource)}.`,
       });
     } else {
-      setDepositNote({ tone: 'danger', text: result.message ?? 'Не удалось пополнить сейф.' });
+      setDepositNote({ tone: result.pending ? 'warning' : 'danger', text: result.message ?? 'Не удалось пополнить сейф.' });
     }
   };
 
@@ -210,12 +224,12 @@ export function VaultPanel() {
         text: result.warning ?? `Начислено в игру: ${vaultResourceName(withdrawResource)}.`,
       });
     } else {
-      setWithdrawNote({ tone: 'danger', text: result.message ?? 'Не удалось вывести из сейфа.' });
+      setWithdrawNote({ tone: result.pending ? 'warning' : 'danger', text: result.message ?? 'Не удалось вывести из сейфа.' });
     }
   };
 
   const handleSettlePending = async () => {
-    const settled = await settlePendingWithdrawals();
+    const { settled } = await settlePendingWithdrawals();
     setWithdrawNote(
       settled > 0
         ? { tone: 'accent', text: `Дочислено выводов: ${settled}.` }
@@ -273,11 +287,18 @@ export function VaultPanel() {
 
         {vaultError && <Alert tone="danger" title="Сейф недоступен">{vaultError}</Alert>}
 
+        {waitingOp && (
+          <Alert tone="warning" title="Ждём ответа сервера">
+            {vaultResourceName(waitingOp.resource)}: {formatAmount(waitingOp.amount)}. Пока связи нет, неизвестно,
+            прошла ли операция. Игра узнает это сама; закрыть страницу можно.
+          </Alert>
+        )}
+
         {pendingWithdrawals.length > 0 && (
           <Alert tone="warning" title="Есть незавершённые выводы">
             <p>
-              Сервер уже списал это из сейфа, но в игру начисление ещё не закрыто. Ничего не
-              потеряно — нажмите «Забрать», и всё дочислится.
+              Это выводы, начатые до обновления игры: из сейфа они уже списаны, а в игру не пришли.
+              «Забрать» начислит их в игру, которая открыта сейчас.
             </p>
             <ul className="mt-1 space-y-0.5 font-mono text-3xs tabular-nums">
               {pendingWithdrawals.map((w) => (
@@ -290,7 +311,7 @@ export function VaultPanel() {
               type="button"
               className="btn btn-primary btn-xs mt-2"
               onClick={handleSettlePending}
-              disabled={withdrawalsLoading || vaultBusy}
+              disabled={withdrawalsLoading || vaultBusy || !!waitingOp}
             >
               Забрать
             </button>
@@ -365,6 +386,7 @@ export function VaultPanel() {
               onClick={handleDeposit}
               disabled={
                 vaultBusy ||
+                !!waitingOp ||
                 !depositAmount ||
                 !depositPreview ||
                 'error' in depositPreview ||
@@ -463,6 +485,7 @@ export function VaultPanel() {
                   onClick={handleWithdraw}
                   disabled={
                     vaultBusy ||
+                    !!waitingOp ||
                     !withdrawAmount ||
                     !withdrawPreview ||
                     'error' in withdrawPreview ||
@@ -483,8 +506,8 @@ export function VaultPanel() {
         </div>
 
         <p className="text-3xs leading-relaxed text-content-faint">
-          Пополнение сервер принимает на слово: ресурс сначала списывается у вас и только потом
-          зачисляется в сейф. За одну операцию — не больше {MARKET_CONSTANTS.VAULT_MAX_OPERATION.toExponential(0)} и
+          Партия и сейф меняются вместе: операция либо проходит целиком, либо не меняет ничего.
+          За одну операцию — не больше {MARKET_CONSTANTS.VAULT_MAX_OPERATION.toExponential(0)} и
           не больше {MARKET_CONSTANTS.VAULT_MAX_DECIMALS} знаков после запятой.
         </p>
       </Panel>

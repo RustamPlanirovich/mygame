@@ -9,16 +9,15 @@
  *
  * ДВА ШАГА, потому что у данных две скорости:
  *   1. `buildFieldGraph` — обход клеток поля теми же правилами, по которым тик считает
- *      витринные ставки (`productionRatesCache` в gameStore) и энергобаланс
- *      (energyBalance.ts). Зависит только от структуры поля, мемоизируется по ссылкам и
+ *      витринные ставки (`productionRatesCache` в gameStore). Зависит только от структуры поля, мемоизируется по ссылкам и
  *      пересчитывается при постройке/сносе/смене режима, а не 20 раз в секунду.
- *   2. `applyLiveData` — сверка с тем, что меняется каждый тик: итоги энергосети из стора
+ *   2. `applyLiveData` — сверка с тем, что меняется каждый тик: энергия из энергобаланса
  *      (ровно те числа, что игрок видит в верхней строке) и склад с фактической динамикой.
  *      Дешёвый проход по готовым узлам, его можно звать с троттлингом.
  *
  * ЧЕГО ЗДЕСЬ НАМЕРЕННО НЕТ. Политики, спецэффекты и повторяемые исследования считаются
  * внутри тика из десятка подсистем; тащить их сюда значило бы завести вторую копию тика.
- * Для энергии это закрыто сверкой с итогами стора (шаг 2), для остальных ресурсов рядом с
+ * Для энергии это закрыто числами самого тика (шаг 2), для остальных ресурсов рядом с
  * расчётом показывается ФАКТ — как реально менялся склад, — и расхождение видно глазами.
  */
 
@@ -29,6 +28,7 @@ import { BUILDING_MODES, type BuildingMode } from '../gameTypes.buildings';
 import { getEvolutionMultiplier } from '../constants/buildingEvolutions';
 import { requiredDepositForBuilding } from './deposits';
 import { effectiveDisabledTiles, type TileJobs } from './construction';
+import type { EnergyRow } from './energyBalance';
 import { scanGrid } from './gridScan';
 
 // ============================================================================
@@ -131,8 +131,6 @@ export interface FieldInput {
    */
   width?: number;
   height?: number;
-  /** Идёт ли волна: турели и щиты едят энергию только в бою (как в energyBalance). */
-  waveActive?: boolean;
 }
 
 export interface LiveResource {
@@ -146,16 +144,21 @@ export interface LiveInput {
   resources: Partial<Record<ResourceType, LiveResource>>;
   /** state.energyProduction — выработка, как в верхней строке. */
   energyProduction: Decimal;
-  /** state.energyConsumption — паспортный расход зданий со всеми множителями тика. */
+  /** state.energyConsumption — расход работающих зданий и обороны. */
   energyConsumption: Decimal;
   /** state.energyDemonRent — аренда подпрограмм «Ядра ИКАРа» за секунду. */
   energyDemonRent: Decimal;
+  /** state.energyOther — сдельные траты подпрограмм и закупок (минус — выручка экспорта). */
+  energyOther: Decimal;
+  /** Вклад зданий: energyByBuilding(grid.tiles, energyFlow.tiles, buildings). */
+  energyRows: readonly EnergyRow[];
 }
 
 /** Служебные строки узла энергии: не здания, поэтому ключ не совпадает ни с одним id. */
 export const FLOW_KEY_DEMON_RENT = '@demon_rent';
 export const FLOW_KEY_ENERGY_BONUS = '@energy_bonus';
 export const FLOW_KEY_ENERGY_OTHER = '@energy_other';
+export const FLOW_KEY_ENERGY_COMBAT = '@energy_combat';
 
 const ZERO = D(0);
 
@@ -268,16 +271,11 @@ function parseKey(key: string): { x: number; y: number } | null {
  *   - выпуск = паспорт × уровень клетки × эволюция × режим × близость (productionRatesCache);
  *   - расход = паспорт × уровень × режим (там же);
  *   - добытчик на выработанной жиле — руина: тик дописывает его в остановленные клетки
- *     (withRuinedTiles в gameStore), и он не ест даже энергию;
- *   - добытчик не на своей жиле ничего не добывает (в тике ratio = 0), но энергобаланс
- *     его спрос считает — так и здесь;
+ *     (withRuinedTiles в gameStore);
+ *   - добытчик не на своей жиле ничего не добывает (в тике ratio = 0);
  *   - здание вне энергосети (кроме самих источников) в тике пропускается целиком: в
- *     материальные ставки не входит и попадает в `unpowered`. Спрос на энергию у него
- *     energyBalance всё равно считает — и граф тоже, чтобы сойтись с верхней строкой;
- *   - ЭНЕРГИЯ — по формуле energyBalance.ts: выработка × уровень × эволюция, расход
- *     (energyConsumption + consumption.energy) × уровень, режим не учитывается, турели и
- *     щиты — только в волну. Иначе доли потребителей не сошлись бы с итогом
- *     верхней строки, в который их потом масштабирует applyLiveData.
+ *     материальные ставки не входит и попадает в `unpowered`;
+ *   - ЭНЕРГИИ здесь нет: её вклад по зданиям приносит applyLiveData из энергобаланса тика.
  */
 export function buildFieldGraph(input: FieldInput): ProductionGraph {
   const catalog = new Map<string, Building>();
@@ -311,21 +309,6 @@ export function buildFieldGraph(input: FieldInput): ProductionGraph {
     const isPowerSource = !!building.powerGridRadius && building.powerGridRadius > 0;
     const pos = power && !isPowerSource ? parseKey(key) : null;
     const powered = !power || isPowerSource || (pos !== null && power.isPowered(pos.x, pos.y));
-
-    // --- энергия: формула energyBalance ---
-    if (building.production?.energy) {
-      const rate = D(building.production.energy).mul(level).mul(evolutionMult);
-      if (rate.gt(0)) addFlow(acc, 'energy', 'producers', building, rate);
-    }
-    let energyUse = ZERO;
-    if (building.energyConsumption) energyUse = energyUse.add(D(building.energyConsumption).mul(level));
-    if (building.consumption?.energy) energyUse = energyUse.add(D(building.consumption.energy).mul(level));
-    if (input.waveActive) {
-      // В energyBalance боевой расход идёт по числу клеток, без уровня.
-      if (building.combat?.energyPerSecond) energyUse = energyUse.add(D(building.combat.energyPerSecond));
-      if (building.defense?.energyPerSecond) energyUse = energyUse.add(D(building.defense.energyPerSecond));
-    }
-    if (energyUse.gt(0)) addFlow(acc, 'energy', 'consumers', building, energyUse);
 
     // --- остальные ресурсы: формула productionRatesCache ---
     if (!powered) {
@@ -365,8 +348,8 @@ export function buildFieldGraph(input: FieldInput): ProductionGraph {
 }
 
 /**
- * Руины — в остановленные клетки, как withRuinedTiles в тике: разрушенная шахта не ест
- * энергию, и в спросе энергосети её быть не должно. Руин нет — возвращается исходный объект.
+ * Руины — в остановленные клетки, как withRuinedTiles в тике: разрушенная шахта не
+ * работает. Руин нет — возвращается исходный объект.
  */
 function withExhausted(stopped: Record<string, boolean>, input: FieldInput): Record<string, boolean> {
   const exhausted = input.exhaustedTiles;
@@ -385,76 +368,48 @@ function withExhausted(stopped: Record<string, boolean>, input: FieldInput): Rec
 // ШАГ 2: СВЕРКА С ТИКОМ
 // ============================================================================
 
-/** Разложить итог по строкам пропорционально их расчётным ставкам. */
-function scaleRows(rows: readonly FlowSource[], total: Decimal): FlowSource[] {
-  const sum = sumRates(rows);
-  if (sum.lte(0)) return rows.map((row) => ({ ...row, rate: ZERO }));
-  const k = total.div(sum);
-  return rows.map((row) => ({ ...row, rate: row.rate.mul(k) }));
-}
-
 /** Разница меньше миллионной доли — это округление Decimal, а не отдельный источник. */
 function isNoise(diff: Decimal, scale: Decimal): boolean {
   return diff.abs().lte(scale.abs().mul(1e-6).max(1e-9));
 }
 
 /**
- * Узел энергии в точности по верхней строке.
+ * Узел энергии — целиком из энергобаланса тика (аудит 12.2026, п. 56).
  *
- * ПРОИЗВОДСТВО = state.energyProduction. Сверх выработки зданий туда входят мегаструктуры и
- * множители политик — их нет на поле, поэтому остаток идёт отдельной строкой, а не
- * размазывается по генераторам. Если итог МЕНЬШЕ суммы зданий (штраф политики или стор
- * ещё не тикнул), здания масштабируются вниз: число в заголовке узла обязано совпадать
- * с верхней строкой.
- *
- * ПОТРЕБЛЕНИЕ = state.energyConsumption + state.energyDemonRent. Все множители расхода в
- * energyBalance общие (исследования, политики, спецэффекты), поэтому масштабирование долей
- * зданий к итогу стора точное, а не приблизительное. Аренда подпрограмм — отдельная строка:
- * при полном накопителе её списание незаметно, и без строки казалось, что демон бесплатен.
+ * Раньше строки считались здесь второй формулой, без режимов, ускорений и простоя, а потом
+ * растягивались до итога верхней строки: итог сходился, доли зданий — нет. Теперь вклад каждой
+ * клетки приходит готовым. Чего нет на клетках — отдельными строками: мегаструктуры, оборона в
+ * бою, аренда подпрограмм и их сдельные траты.
  */
-function reconcileEnergy(field: GraphNode | undefined, live: LiveInput, stock: StockInfo | null): GraphNode | null {
-  const producedByField = field?.producers ?? [];
-  const consumedByField = field?.consumers ?? [];
-
-  const totalProduction = live.energyProduction;
-  const buildingsConsumption = live.energyConsumption;
-  const rent = live.energyDemonRent;
-
-  const fieldProduction = sumRates(producedByField);
-  let producers: FlowSource[];
-  if (totalProduction.gte(fieldProduction)) {
-    producers = [...producedByField];
-    const extra = totalProduction.sub(fieldProduction);
-    if (extra.gt(0) && !isNoise(extra, totalProduction)) {
-      producers.push({ key: FLOW_KEY_ENERGY_BONUS, label: 'Мегаструктуры и бонусы', tiles: 0, rate: extra });
-    }
-  } else {
-    producers = scaleRows(producedByField, totalProduction);
+function energyNode(live: LiveInput, stock: StockInfo | null): GraphNode | null {
+  const producers: FlowSource[] = [];
+  const consumers: FlowSource[] = [];
+  for (const row of live.energyRows) {
+    if (row.output > 0) producers.push({ key: row.id, label: row.name, tiles: row.tiles, rate: D(row.output) });
+    if (row.demand > 0) consumers.push({ key: row.id, label: row.name, tiles: row.tiles, rate: D(row.demand) });
   }
 
-  let consumers: FlowSource[];
-  if (sumRates(consumedByField).gt(0)) {
-    consumers = scaleRows(consumedByField, buildingsConsumption);
-  } else {
-    consumers = [];
-    // Расход есть, а потребителей на поле нет — например, волна идёт, а флаг волны не передали.
-    if (buildingsConsumption.gt(0)) {
-      consumers.push({ key: FLOW_KEY_ENERGY_OTHER, label: 'Прочие потребители', tiles: 0, rate: buildingsConsumption });
-    }
+  const extra = live.energyProduction.sub(sumRates(producers));
+  if (extra.gt(0) && !isNoise(extra, live.energyProduction)) {
+    producers.push({ key: FLOW_KEY_ENERGY_BONUS, label: 'Мегаструктуры', tiles: 0, rate: extra });
   }
-  if (rent.gt(0)) {
-    consumers.push({ key: FLOW_KEY_DEMON_RENT, label: 'Подпрограммы', tiles: 0, rate: rent });
+  const combat = live.energyConsumption.sub(sumRates(consumers));
+  if (combat.gt(0) && !isNoise(combat, live.energyConsumption)) {
+    consumers.push({ key: FLOW_KEY_ENERGY_COMBAT, label: 'Оборона в бою', tiles: 0, rate: combat });
   }
-  consumers.sort((a, b) => b.rate.cmp(a.rate) || a.label.localeCompare(b.label, 'ru'));
+  if (live.energyDemonRent.gt(0)) {
+    consumers.push({ key: FLOW_KEY_DEMON_RENT, label: 'Подпрограммы', tiles: 0, rate: live.energyDemonRent });
+  }
+  // Экспорт за энергию приносит больше, чем стоят закупки, — тогда это источник, а не трата.
+  if (live.energyOther.neq(0)) {
+    const row = { key: FLOW_KEY_ENERGY_OTHER, label: 'Закупки и работа подпрограмм', tiles: 0, rate: live.energyOther.abs() };
+    if (live.energyOther.gt(0)) consumers.push(row);
+    else producers.push({ ...row, label: 'Выручка экспорта' });
+  }
+  if (producers.length === 0 && consumers.length === 0) return null;
 
-  const consumption = buildingsConsumption.add(rent);
-  if (totalProduction.lte(0) && consumption.lte(0) && producers.length === 0 && consumers.length === 0) {
-    return null;
-  }
-  return finishNode('energy', producers, consumers, stock, field?.unpowered ?? [], {
-    production: totalProduction,
-    consumption,
-  });
+  const byRate = (a: FlowSource, b: FlowSource) => b.rate.cmp(a.rate) || a.label.localeCompare(b.label, 'ru');
+  return finishNode('energy', producers.sort(byRate), consumers.sort(byRate), stock, []);
 }
 
 /**
@@ -470,11 +425,10 @@ export function applyLiveData(field: ProductionGraph, live: LiveInput): Producti
 
   const graph: ProductionGraph = new Map();
   for (const [resource, node] of field) {
-    if (resource === 'energy') continue;
     graph.set(resource, { ...node, stock: stockOf(resource) });
   }
 
-  const energy = reconcileEnergy(field.get('energy'), live, stockOf('energy'));
+  const energy = energyNode(live, stockOf('energy'));
   if (energy) graph.set('energy', energy);
   return graph;
 }

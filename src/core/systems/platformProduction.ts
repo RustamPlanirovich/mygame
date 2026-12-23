@@ -16,10 +16,10 @@
  *     с базы — за это отвечают караваны);
  *   • выпуск умножается на уровень клетки, апгрейд «Добыча» и бонус галактики.
  *
- * ПОЧЕМУ ВХОДЫ СГОРАЮТ ЦЕЛИКОМ ПРИ ДЕФИЦИТЕ ЭНЕРГИИ. Здесь сознательно повторено поведение
- * главной базы: `ratio` режет и вход, и выход, а энергоэффективность — только выход. Логики
- * в этом мало, но расхождение между базой и платформой обошлось бы игроку дороже, чем
- * знакомая несправедливость: одно правило на две сетки.
+ * НЕХВАТКА ЭНЕРГИИ РЕЖЕТ ЗДАНИЕ ЦЕЛИКОМ: и сырьё, и выпуск, одной долей (аудит 12.2026, п. 57).
+ * Раньше сырьё сгорало полностью, а выпуск урезался, — так же вела себя база. Правило у двух
+ * сеток по-прежнему одно. Доли для зданий без выпуска (supportUpkeep.ts) здесь нет: на
+ * платформе они платили всегда.
  *
  * ПОЧЕМУ ВОЗВРАЩАЮТСЯ СТАТУСЫ. Молча стоящее здание неотличимо от сломанной игры — именно
  * с этого начался разбор. Модуль считает, по какой причине встала каждая клетка, а панель
@@ -244,7 +244,9 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
         continue;
       }
 
-      // Списание входов — по ratio, как на базе (см. шапку модуля).
+      // Станцию нехватка не режет: иначе дефицит гасил бы сам себя (см. energyBalance).
+      if (!producesEnergy && balance.efficiency < 1) ratio = ratio.mul(balance.efficiency);
+
       if (def.consumption) {
         for (const [resType, perSecond] of Object.entries(def.consumption)) {
           const rType = resType as ResourceType;
@@ -260,8 +262,6 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
         const rType = resType as ResourceType;
         const isEnergy = rType === 'energy';
         let amount = D(perSecond).mul(dt).mul(level).mul(ratio).mul(miningBonus);
-        // Энергию энергоэффективность не режет — иначе дефицит гасил бы сам себя (см. energyBalance).
-        if (!isEnergy && balance.efficiency < 1) amount = amount.mul(balance.efficiency);
         const galaxyBonus = galaxyBonuses?.[rType];
         if (galaxyBonus && galaxyBonus !== 1) amount = amount.mul(galaxyBonus);
         if (amount.lte(0)) continue;
@@ -294,12 +294,12 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
   }
 
   /*
-   * Сведение энергии. Выработка идёт в запас целиком, расход — по фактической
-   * эффективности: при дефиците здания работают вполсилы и столько же и потребляют.
+   * Сведение энергии. Выработка идёт в запас целиком, расход — по той доле, какую сеть
+   * оплатила: при дефиците здания работают вполсилы и столько же и потребляют.
    */
   if (next.energy) {
     const producedEnergy = balance.production.mul(dt);
-    const consumedEnergy = balance.consumption.mul(dt).mul(balance.efficiency);
+    const consumedEnergy = balance.consumption.sub(balance.own).mul(balance.paidShare).add(balance.own).mul(dt);
     const nextEnergy = next.energy.amount
       .add(producedEnergy)
       .sub(consumedEnergy)

@@ -34,7 +34,7 @@ describe('Подписи биржи (аудит 12.2026, п. 188)', () => {
   });
 
   it('у каждой причины, которую пишет сервер, есть русская подпись', () => {
-    const files = ['server/market.js', 'server/market-vault.js', 'server/p2p-service.js', 'server/player-exchange-cleanup.js'];
+    const files = ['server/market.js', 'server/market-vault.js', 'server/vault-ops.js', 'server/p2p-service.js', 'server/player-exchange-cleanup.js'];
     const reasons = new Set<string>();
     for (const file of files) {
       const source = read(file);

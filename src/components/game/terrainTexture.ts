@@ -35,7 +35,7 @@ import { getTileArt, loadTileArt, type TileArt } from './tileArt';
  * Файл лежит в public/, поэтому путь абсолютный от корня сайта.
  * Холст 1024×1024, сам арт — 502×562 по центру: верхняя грань 502×502 плюс торец в 60 px.
  */
-export const TERRAIN_URL = '/tiles/tile_sand1.png';
+export const TERRAIN_URL = '/tiles/tile_sand1.webp';
 
 /** Поля у подложки срезаем — см. шапку файла. Экспортируется, чтобы редактор тайлов рисовал
  *  подложку превью ровно так же, как карта, а не своей копией настроек. */

@@ -4,7 +4,7 @@
  */
 
 import type { Building } from '../gameTypes';
-import { hexDistance } from './hexGeometry';
+import { hexDistance, offsetToCube } from './hexGeometry';
 import { getBuildingCategory } from '../math/proximity';
 
 export type DistrictType = 
@@ -169,63 +169,82 @@ function isBuildingInDistrict(building: Building, districtType: DistrictType): b
 
 /**
  * Использовать DBSCAN алгоритм для кластеризации зданий
+ *
+ * ЧИСЛА ВМЕСТО СТРОК (аудит 12.2026, п. 80). Сравнение «каждый с каждым» строило для каждой пары
+ * по две строки `"x,y"` и по два объекта cube-координат: на тысяче зданий районы стоили 15 мс и
+ * вместе с соседями давали рывок после каждой постройки. Координаты разложены в числовые массивы,
+ * сам обход прежний, шаг в шаг: порядок соседей решает, кому достанется здание на границе двух
+ * районов, поэтому результат совпадает со старым точно (districts.test.ts сверяет с эталоном).
  */
-function dbscan(buildings: Building[], epsilon: number, minPoints: number): Building[][] {
-  if (buildings.length === 0) return [];
+export function dbscan(buildings: Building[], epsilon: number, minPoints: number): Building[][] {
+  const placed = buildings.filter((b) => b.coord);
+  const n = placed.length;
 
   /*
-   * Посещённость — по КЛЕТКЕ, а не по id. Здесь стояло `visited.add(building.id)`, а у пяти
+   * Расстояние в шагах по сотам (bigplan.md, пункты 21, 31): max(|dx|, |dy|, |dz|) в
+   * cube-координатах. Третья координата — минус сумма двух, хранить её незачем.
+   */
+  const cubeX = new Int32Array(n);
+  const cubeZ = new Int32Array(n);
+  for (let i = 0; i < n; i++) {
+    const { x, z } = offsetToCube(placed[i].coord!.x, placed[i].coord!.y);
+    cubeX[i] = x;
+    cubeZ[i] = z;
+  }
+
+  /*
+   * Посещённость — по КЛЕТКЕ, а не по id: в списке одна запись на клетку. Здесь стояло `visited.add(building.id)`, а у пяти
    * майнеров id один на всех: первый помечал посещёнными всех остальных, и район из одинаковых
    * зданий — «добывающий сектор из шахт» — не собирался никогда. Сосед исключался тоже по id,
    * то есть одинаковые здания не считались соседями друг другу вовсе.
    */
-  const cellOf = (b: Building) => `${b.coord!.x},${b.coord!.y}`;
-  const visited = new Set<string>();
-  const clusters: Building[][] = [];
-  
-  for (const building of buildings) {
-    if (!building.coord || visited.has(cellOf(building))) continue;
-    
-    visited.add(cellOf(building));
-    
-    // Найти соседей
-    /*
-      * Расстояние в шагах по сотам (bigplan.md, пункты 21, 31). Было евклидово
-      * по (x, y), что на гексах давало неверное соседство из-за сдвига нечётных столбцов —
-      * районы собирались не из тех зданий.
-      */
-    const neighbors = buildings.filter(b => {
-      if (!b.coord || cellOf(b) === cellOf(building)) return false;
-      return hexDistance(b.coord.x, b.coord.y, building.coord!.x, building.coord!.y) <= epsilon;
-    });
-    
-    if (neighbors.length < minPoints - 1) continue; // -1 потому что building не включено в neighbors
-    
-    // Создать кластер
-    const cluster: Building[] = [building];
-    const queue = [...neighbors];
-    
-    while (queue.length > 0) {
-      const current = queue.shift()!;
-      if (visited.has(cellOf(current))) continue;
-      
-      visited.add(cellOf(current));
-      cluster.push(current);
-      
-      // Найти соседей текущего здания
-      const currentNeighbors = buildings.filter(b => {
-        if (!b.coord || cellOf(b) === cellOf(current) || visited.has(cellOf(b))) return false;
-        return hexDistance(b.coord.x, b.coord.y, current.coord!.x, current.coord!.y) <= epsilon;
-      });
-      
-      if (currentNeighbors.length >= minPoints - 1) {
-        queue.push(...currentNeighbors);
-      }
+  const visited = new Uint8Array(n);
+
+  /** Дописать в `out` соседей здания `i`; `skipVisited` — только ещё не разобранных. */
+  const collectNeighbours = (i: number, skipVisited: boolean, out: number[]): void => {
+    const x = cubeX[i];
+    const z = cubeZ[i];
+    for (let j = 0; j < n; j++) {
+      if (j === i || (skipVisited && visited[j])) continue;
+      const dx = cubeX[j] - x;
+      if (dx > epsilon || dx < -epsilon) continue;
+      const dz = cubeZ[j] - z;
+      if (dz > epsilon || dz < -epsilon) continue;
+      const dy = dx + dz;
+      if (dy > epsilon || dy < -epsilon) continue;
+      out.push(j);
     }
-    
+  };
+
+  const clusters: Building[][] = [];
+
+  for (let i = 0; i < n; i++) {
+    if (visited[i]) continue;
+    visited[i] = 1;
+
+    const queue: number[] = [];
+    collectNeighbours(i, false, queue);
+    if (queue.length < minPoints - 1) continue; // -1 потому что само здание в соседи не входит
+
+    // Создать кластер
+    const cluster: Building[] = [placed[i]];
+    // Очередь читается по индексу: `shift()` сдвигал бы весь хвост на каждом шаге.
+    for (let head = 0; head < queue.length; head++) {
+      const current = queue[head];
+      if (visited[current]) continue;
+
+      visited[current] = 1;
+      cluster.push(placed[current]);
+
+      const sizeBefore = queue.length;
+      collectNeighbours(current, true, queue);
+      // Соседей мало — здание в районе остаётся, но дальше район через него не растёт.
+      if (queue.length - sizeBefore < minPoints - 1) queue.length = sizeBefore;
+    }
+
     clusters.push(cluster);
   }
-  
+
   return clusters;
 }
 
@@ -307,25 +326,48 @@ export function getDistrictBonusForBuilding(
   building: Building,
   districts: District[]
 ): { bonus: number; districtType: DistrictType | null } {
-  if (!building.coord) {
-    return { bonus: 1, districtType: null };
-  }
-  
-  // Проверяем, находится ли здание в каком-либо районе
-  for (const district of districts) {
-    // Тот же шаговый метрик, что и при расчёте радиуса — иначе проверка и построение
-    // района жили бы в разных геометриях.
-    const distance = hexDistance(
-      building.coord.x,
-      building.coord.y,
-      Math.round(district.centerX),
-      Math.round(district.centerY),
-    );
+  return createDistrictBonusLookup(districts)(building);
+}
 
-    if (distance <= district.radius && isBuildingInDistrict(building, district.type)) {
-      return { bonus: district.bonus, districtType: district.type };
+/**
+ * То же для многих зданий подряд: центры районов округлены один раз, а «подходит ли здание
+ * району» запоминается по id — это свойство паспорта, у всех шахт оно одно (аудит 12.2026, п. 80).
+ */
+export function createDistrictBonusLookup(
+  districts: District[]
+): (building: Building) => { bonus: number; districtType: DistrictType | null } {
+  /** Подходит ли здание (по id) району этого типа. */
+  const fitsByType = new Map<DistrictType, Map<string, boolean>>();
+  const zones = districts.map((district) => {
+    let fits = fitsByType.get(district.type);
+    if (!fits) {
+      fits = new Map();
+      fitsByType.set(district.type, fits);
     }
-  }
-  
-  return { bonus: 1, districtType: null };
+    return { district, fits, x: Math.round(district.centerX), y: Math.round(district.centerY) };
+  });
+  const fitsZone = (building: Building, { fits, district }: (typeof zones)[number]): boolean => {
+    let known = fits.get(building.id);
+    if (known === undefined) {
+      known = isBuildingInDistrict(building, district.type);
+      fits.set(building.id, known);
+    }
+    return known;
+  };
+
+  return (building) => {
+    if (!building.coord) return { bonus: 1, districtType: null };
+    const { x, y } = building.coord;
+
+    // Проверяем, находится ли здание в каком-либо районе
+    for (const zone of zones) {
+      // Тот же шаговый метрик, что и при расчёте радиуса — иначе проверка и построение
+      // района жили бы в разных геометриях.
+      if (hexDistance(x, y, zone.x, zone.y) <= zone.district.radius && fitsZone(building, zone)) {
+        return { bonus: zone.district.bonus, districtType: zone.district.type };
+      }
+    }
+
+    return { bonus: 1, districtType: null };
+  };
 }

@@ -23,6 +23,7 @@ import {
   baseCreditsPerSecond,
   baseInfluencePerSecond,
   baseResearchPointsPerSecond,
+  poweredMultipliers,
   type ProximityMultipliers,
 } from '../production/currencyRates';
 
@@ -37,6 +38,11 @@ export interface CurrencyGenerationInput {
    * кредиты — это тот множитель, который легче всего забыть в новом источнике дохода.
    */
   energyEfficiency: number;
+  /**
+   * Какую часть отдаёт каждый вид зданий поддержки (supportUpkeep.ts). Не задана — всех режет
+   * `energyEfficiency`.
+   */
+  supportWork?: Readonly<Record<string, number>>;
   /** Кредиты, вырученные Smart-Broker'ом в этом тике. Уже посчитаны, множители не нужны. */
   autoSellCredits: Decimal;
   /** Множители скорости исследований: артефакты, вознесение, повторяемые, политики, культура. */
@@ -52,7 +58,8 @@ export interface CurrencyGenerationInput {
   };
   /**
    * Очки исследований от культурных зданий в секунду — их бывшая «наука» (bigplan 52,
-   * cultureResearchPerSecond). Идут через те же множители, что и выпуск лабораторий.
+   * cultureResearchPerSecond). Идут через те же множители, что и выпуск лабораторий. Вместе с
+   * `supportWork` приходят уже урезанными по энергии.
    */
   cultureResearchPerSecond?: Decimal;
   /** Фиксированная выплата кредитов от политик, в секунду. */
@@ -88,9 +95,11 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
     policyCreditsPerSecond,
     influenceMultiplier,
     activePolicies,
-    proximityMultipliers,
     cultureResearchPerSecond,
   } = input;
+
+  // Энергия — здесь, до сложения: у каждого вида зданий своя доля работы.
+  const multipliers = poweredMultipliers(input.proximityMultipliers, input.supportWork, energyEfficiency);
 
   let credits = currency.credits;
   let researchPoints = currency.researchPoints;
@@ -104,14 +113,13 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
    * показывала ровно то число, которое тик и производит: раньше она читала
    * несуществующее поле Building.production.researchPoints и всегда рисовала +0/с.
    */
-  let rpPerSec = baseResearchPointsPerSecond(tiles, proximityMultipliers);
+  let rpPerSec = baseResearchPointsPerSecond(tiles, multipliers);
   if (cultureResearchPerSecond && cultureResearchPerSecond.gt(0)) {
-    rpPerSec = rpPerSec.add(cultureResearchPerSecond);
+    rpPerSec = rpPerSec.add(input.supportWork ? cultureResearchPerSecond : cultureResearchPerSecond.mul(energyEfficiency));
   }
   if (rpPerSec.gt(0)) {
     let gained = rpPerSec
       .mul(dt)
-      .mul(energyEfficiency)
       .mul(D(researchMultipliers.artifacts))
       .mul(D(researchMultipliers.ascension))
       .mul(D(researchMultipliers.repeatable))
@@ -124,9 +132,9 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
   }
 
   // Биткоин-фермы печатают кредиты (ставка — в currencyRates, там же, где у очков и влияния).
-  const farmCreditsPerSec = baseCreditsPerSecond(tiles, proximityMultipliers);
+  const farmCreditsPerSec = baseCreditsPerSecond(tiles, multipliers);
   if (farmCreditsPerSec.gt(0)) {
-    credits = credits.add(farmCreditsPerSec.mul(dt).mul(energyEfficiency));
+    credits = credits.add(farmCreditsPerSec.mul(dt));
   }
 
   /*
@@ -138,10 +146,10 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
   }
 
   // Влияние с политических центров.
-  const influencePerSec = baseInfluencePerSecond(tiles, proximityMultipliers);
+  const influencePerSec = baseInfluencePerSecond(tiles, multipliers);
   if (influencePerSec.gt(0)) {
     influence = influence.add(
-      influencePerSec.mul(dt).mul(energyEfficiency).mul(influenceMultiplier),
+      influencePerSec.mul(dt).mul(influenceMultiplier),
     );
   }
 

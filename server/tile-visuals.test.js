@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import express from 'express';
 import { describe, expect, it } from 'vitest';
 import {
   LIMITS,
@@ -5,6 +9,7 @@ import {
   MAX_TUNING_TEXT,
   MAX_UPLOAD_BYTES,
   autoPresetName,
+  movedTileRedirect,
   normalizeEntriesPayload,
   normalizeEntry,
   normalizePresetName,
@@ -204,5 +209,33 @@ describe('параметры игры', () => {
     expect(bg('/tiles/a.png") , url("https://evil.example/t.png').error).toBe('INVALID_TUNING_VALUE');
     // Остальные тексты сервер по-прежнему не толкует: стиль из будущей версии проходит.
     expect(normalizeTuningPayload({ tuning: { 'ui.style': 'neon' } })).toEqual({ tuning: { 'ui.style': 'neon' } });
+  });
+});
+
+describe('плитки, переехавшие в WebP (аудит 12.2026, п. 85)', () => {
+  it('старый адрес ведёт на новый файл, настоящий PNG и чужие имена не задеты', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'плитки '));
+    writeFileSync(path.join(dir, 'moved.webp'), 'webp');
+    writeFileSync(path.join(dir, 'both.webp'), 'webp');
+    writeFileSync(path.join(dir, 'both.png'), 'png');
+    const app = express();
+    app.use('/tiles', express.static(dir, { fallthrough: true }));
+    app.use('/tiles', movedTileRedirect(dir));
+    app.use((_req, res) => res.status(404).send('нет'));
+    const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const get = async (name) => {
+      const r = await fetch(`http://127.0.0.1:${server.address().port}/tiles/${name}`);
+      return { status: r.status, path: new URL(r.url).pathname, text: await r.text() };
+    };
+    try {
+      expect(await get('moved.png')).toEqual({ status: 200, path: '/tiles/moved.webp', text: 'webp' });
+      expect(await get('both.png')).toEqual({ status: 200, path: '/tiles/both.png', text: 'png' });
+      expect(await get('missing.png')).toMatchObject({ status: 404, path: '/tiles/missing.png' });
+      expect(await get('..%2Fmoved.png')).toMatchObject({ status: 404 });
+    } finally {
+      server.closeAllConnections();
+      await new Promise((resolve) => server.close(resolve));
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

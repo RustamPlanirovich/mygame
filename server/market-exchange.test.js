@@ -227,21 +227,13 @@ describe.skipIf(!url)('Биржа — PostgreSQL', () => {
     await ledgerMatches();
   });
 
-  it('одновременные выводы и пополнения: из сейфа не выходит больше, чем в нём было', async () => {
+  it('вывод старого клиента, подтверждённый пятью запросами сразу, засчитывается один раз', async () => {
+    // Сами ввод и вывод — операция внутри записи сейва: saves-integration.test.js.
     const id = players[0];
-    await fund(id, 'steel', '100');
-    const answers = await Promise.all([
-      ...Array.from({ length: 5 }, () => call('/api/market/vault/withdraw', id, { resource: 'steel', amount: '40.5' })),
-      ...Array.from({ length: 2 }, () => call('/api/market/vault/deposit', id, { resource: 'steel', amount: '10.25' })),
-    ]);
-    const withdrawn = answers.slice(0, 5).filter((a) => a.body.ok);
-    const deposited = answers.slice(5).filter((a) => a.body.ok);
-    expect(deposited).toHaveLength(2);
-    expect(withdrawn).toHaveLength(2);
-    expect(dbUnits(await total('steel'))).toBe(dbUnits('100') + 2n * dbUnits('10.25') - 2n * dbUnits('40.5'));
-    // Подтверждение одного вывода пятью запросами засчитывается один раз.
+    const { rows } = await pool.query(
+      "INSERT INTO market_withdrawals (player_id, resource, amount, status) VALUES ($1, 'steel', 40.5, 'pending') RETURNING id", [id]);
     const confirms = await Promise.all(Array.from({ length: 5 }, () =>
-      call(`/api/market/vault/withdraw/${withdrawn[0].body.withdrawal.id}/confirm`, id, {})));
+      call(`/api/market/vault/withdraw/${rows[0].id}/confirm`, id, {})));
     expect(confirms.filter((a) => a.body.alreadyApplied === false)).toHaveLength(1);
     await ledgerMatches();
   });

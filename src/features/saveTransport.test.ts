@@ -60,7 +60,7 @@ it('зависший запрос заканчивается по сроку, а
 it('working не прислан и working = null — разные ответы', () => {
   expect(readWorking(undefined)).toBeUndefined();
   expect(readWorking(null)).toBeNull();
-  expect(readWorking({ saveId: 4, revision: 2, writerId: null })).toEqual({ saveId: 4, revision: 2, writerId: null, updatedAt: null });
+  expect(readWorking({ saveId: 4, revision: 2, writerId: null })).toEqual({ saveId: 4, revision: 2, writerId: null, updatedAt: null, vaultSeq: null });
 });
 
 describe('локальный снимок', () => {

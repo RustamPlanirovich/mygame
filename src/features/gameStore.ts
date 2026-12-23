@@ -48,8 +48,9 @@ import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../co
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
 import { getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession } from './saveRevision';
-import { saveProblemText, toSaveReason, unpaidSavedAt } from './savePolicy';
-import { createSaveWriter } from './saveWriter';
+import { saveProblemText, toSaveReason, unpaidSavedAt, type VaultOp } from './savePolicy';
+import { createSaveWriter, type VaultTransfer } from './saveWriter';
+import { holdForVault, settleVaultOp, vaultOutcomeNotice, withVaultHold } from './vaultBridge';
 import { dropSnapshot, putSave, writeSnapshot } from './saveTransport';
 import { fetchSlotSave, loadProblemText } from './saveLoader';
 import { isBuildingDisableable } from '../core/constants/buildingCategories';
@@ -120,7 +121,7 @@ import { type EnemyType, ENEMY_DEFINITIONS, getBossForLevel, createPlatformEnemy
 import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
 import { EVENT_CONFIGS, EVENT_EFFECTS, BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, isRareEvent } from '../core/constants/randomEvents';
 import { getAchievementById } from '../core/constants/achievements';
-import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, canBuildMegastructure, getMegastructureRewards, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
+import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, canBuildMegastructure, getMegastructureRewards, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
 import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
 import { markPrologueSeen, obsoleteLines, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
@@ -165,11 +166,39 @@ import {
 } from '../core/systems/construction';
 import { createJob, splitCompleted, type Job } from '../core/systems/jobs';
 import { scanGrid } from '../core/systems/gridScan';
-import { createStorageRouter, expandWarehouseProductionMultipliers } from '../core/systems/storageNetwork';
-import { createBufferAccess, deliveryBuffer } from '../core/systems/tickBuffers';
+import { createStorageRouter } from '../core/systems/storageNetwork';
+import { keepReference } from '../core/systems/keepReference';
+import { createStorageCaps } from '../core/systems/storageCaps';
+import { createBufferAccess, deliveryBuffer, parseStock } from '../core/systems/tickBuffers';
+import { createLogisticsRouteCache } from '../core/systems/logisticsRoutes';
 import { expeditionLootLine } from '../core/systems/expeditionLoot';
 import { SHIP_SCRAP_REFUND_RATE } from '../core/systems/confirmTexts';
-import { computeEnergyBalance, withUnpoweredTiles } from '../core/systems/energyBalance';
+import {
+  beginEnergyStep,
+  computeEnergyBalance,
+  createEnergyMeter,
+  EMPTY_ENERGY_FLOW,
+  energyNet,
+  keepDecimal,
+  keepRecord,
+  noteOtherEnergy,
+  noteRent,
+  noteTileWork,
+  drainEnergy,
+  settleEnergy,
+  withUnpoweredTiles,
+  workOfTile,
+} from '../core/systems/energyBalance';
+import {
+  advanceSupportShare,
+  computeSupportWork,
+  newRunSupportShare,
+  nextRunSupportShare,
+  scaleCounts,
+  supplySupport,
+  createSupportNoticeMemo,
+  supportNotice,
+} from '../core/systems/supportUpkeep';
 import { chapterPrestigeOf, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
@@ -185,6 +214,7 @@ import {
   tradeTermsOf,
 } from '../core/systems/marketPrice';
 import { buyOrderCollateral, settleLimitOrders } from '../core/systems/marketOrders';
+import { recordPrices } from '../core/systems/marketHistory';
 import { autoSellAmount } from '../core/systems/autoSell';
 import { autoSortVictims } from '../core/systems/autoSort';
 import { megastructureTechnologies } from '../core/systems/megastructureAccess';
@@ -325,7 +355,8 @@ export function buildSavePayload(): Record<string, unknown> {
   const state = useGameStore.getState();
   const now = Date.now();
   return {
-    ...serializeGame(state),
+    // Взнос в сейф биржи, на который сервер ещё не ответил, пока лежит на складе (п. 25).
+    ...serializeGame(withVaultHold(state, getSaveSession().vaultOp)),
     // Непринятый отчёт об отсутствии остаётся неоплаченным и в сейве — см. unpaidSavedAt.
     savedAt: unpaidSavedAt(now, state.offlineMining),
     // Когда собран payload. Отдельно от savedAt: тот — точка отсчёта офлайна и может быть сдвинут,
@@ -359,7 +390,17 @@ const workingSave = createSaveWriter({
       message: saveProblemText(error),
     }),
   onRowChanged: (saveId) => void saveCurrentSaveIdToServer(saveId),
+  vault: {
+    hold: holdForVault,
+    settle: (op, applied) => {
+      settleVaultOp(op, applied);
+      if (op.reported) useGameStore.getState().addNotification(vaultOutcomeNotice(op, applied));
+    },
+  },
 });
+
+/** Операция сейфа биржи: проводится вместе с записью партии, одной транзакцией (п. 25, 35). */
+export const runVaultOp = (op: VaultOp): Promise<VaultTransfer> => workingSave.transfer(op);
 
 /** Локальный снимок для закрытия вкладки: сеть в этот момент уже не работает (аудит 12.2026, п. 17). */
 export const snapshotWorkingSave = (): boolean => workingSave.snapshot();
@@ -500,7 +541,10 @@ function collectRuleReadings(state: GameState): RuleReadings {
     resources,
     prices,
     energyProduction: state.energyProduction?.toNumber() ?? 0,
-    energyConsumption: state.energyConsumption?.toNumber() ?? 0,
+    // Весь расход, с подпрограммами: правило «баланс энергии» обязано видеть то же, что шапка.
+    energyConsumption: state.energyProduction && state.energyConsumption
+      ? state.energyProduction.sub(energyNet(state)).toNumber()
+      : 0,
     credits: state.currency.credits.toNumber(),
     // efficiencyMultiplier — доля СОХРАНЁННОГО производства, игрок же думает про штраф.
     pollutionPenalty: Math.max(0, (1 - (state.pollution?.efficiencyMultiplier ?? 1)) * 100),
@@ -974,17 +1018,8 @@ export const DOWNGRADE_REFUND_RATE = balanceNumber({
 // ОПТИМИЗАЦИЯ: Кэшированные Decimal константы (избегаем создания новых объектов каждый тик)
 const D_ZERO = D(0);
 
-// LOGISTICS CACHE: Persists between ticks to avoid O(N^2) calculations
-// Stores pre-calculated sorted lists of sources for each consumer
-const logisticsCache: {
-  tilesCount: number; // Количество тайлов для быстрой проверки
-  tilesKeys: string; // Сериализованные ключи для точной проверки (строится редко)
-  routes: Record<string, Partial<Record<ResourceType, string[]>>>;
-} = {
-  tilesCount: 0,
-  tilesKeys: '',
-  routes: {}
-};
+/** Маршруты доставки между шагами: строятся заново, только когда сменились здания или рецепты. */
+const logisticsCache = createLogisticsRouteCache();
 
 /*
  * Множитель ёмкости энергохранилищ от политик (specials.energyStorage).
@@ -1001,16 +1036,6 @@ const setPolicyEnergyStorageMult = (mult: number) => {
   policyEnergyStorageMult = Number.isFinite(mult) && mult > 0 ? mult : 1;
 };
 
-// Вспомогательная функция для проверки изменений в tiles
-function tilesChangedForLogistics(tiles: Record<string, string>): boolean {
-  const count = Object.keys(tiles).length;
-  // Быстрая проверка по количеству
-  if (count !== logisticsCache.tilesCount) return true;
-  // Если количество совпадает, проверяем ключи (дорого, но редко)
-  const keys = Object.keys(tiles).sort().join(',');
-  return keys !== logisticsCache.tilesKeys;
-}
-
 // PRODUCTION RATES CACHE: Пересчитываем только при изменении сетки/зданий
 /*
  * Расписание медленных подсистем (bigplan.md, пункт 22). Живёт РЯДОМ со стором, а не в нём:
@@ -1021,6 +1046,12 @@ const tickSchedule = createTickSchedule();
 
 /** Измеритель пика производства — рядом со стором по той же причине (см. runPeak.ts). */
 const peakMeter = createPeakMeter();
+
+/** Память энергобаланса между шагами: простой клеток и недоплата (см. energyBalance.ts). */
+const energyMeter = createEnergyMeter();
+
+/** Когда последний раз сказали, что подключение зданий к энергосети потребует новых станций. */
+const supportNoticeAt = createSupportNoticeMemo();
 
 /**
  * Когда игрок последний раз предупреждён, что содержание политик съело всё влияние.
@@ -1042,6 +1073,8 @@ export function resetTickSchedule(): void {
     tickSchedule[key].accumulated = fresh[key].accumulated;
     tickSchedule[key].period = fresh[key].period;
   }
+  beginEnergyStep(energyMeter, undefined);
+  Object.assign(supportNoticeAt, createSupportNoticeMemo());
 }
 
 // Это экономит O(N*M) операций каждый тик где N=tiles, M=resources
@@ -2916,7 +2949,9 @@ const INITIAL_BUILDINGS: Building[] = [
     creditCost: D(50000),
     costFactor: 1.30,
     production: { },
-    consumption: { enriched_uranium: D(0.5) },
+    // Аудит 12.2026, п. 55: было 0,5 в секунду — полтора десятка АЭС урана на одну лабораторию.
+    // Пока сырьё не списывалось, этого никто не замечал; норма под стать прочим тратам урана.
+    consumption: { enriched_uranium: D('0.02') },
     energyConsumption: D(80.0),
     // Особый эффект: генерирует максимальное количество RP (будет реализовано отдельно)
     count: 0
@@ -3789,61 +3824,29 @@ export const platformStorageCaps = (
   return out;
 };
 
+/** Лимиты складов пересчитываются, только когда изменилось то, из чего они считаются (storageCaps.ts). */
+const storageCaps = createStorageCaps(BASE_RESOURCE_MAX);
+/** Одна на все вызовы: новый `{}` на каждом шаге промахивался бы мимо кэша лимитов. */
+const NO_TILE_LEVELS: Record<string, number> = {};
+
 const recomputeCaps = (
   resources: typeof INITIAL_RESOURCES, 
   buildings: Building[], 
   capsMultiplier: Decimal = D(1),
-  tileLevels: Record<string, number> = {},
-  tilesOrMap: Record<string, string> | Map<string, string[]> = {}
+  tileLevels: Record<string, number> = NO_TILE_LEVELS,
+  tiles: Record<string, string> = {},
 ) => {
   const next = { ...resources };
-
-  // Всегда начинаем с базовых значений, чтобы избежать накопительного эффекта
-  // Бонусы от зданий (складов, конденсаторов) добавляются ниже
-  const caps: Record<ResourceType, Decimal> = { ...BASE_RESOURCE_MAX };
-
-  // ФАЗА 8.5: Добавляем вместимость от зданий с учетом их уровней
-  for (const b of buildings) {
-    if (!b.productionMultipliers) continue;
-
-    const effectiveMultipliers = expandWarehouseProductionMultipliers(b.id, b.productionMultipliers, BASE_RESOURCE_MAX);
-    
-    // Helper to add caps for a tile
-    const addCap = (tileKey: string) => {
-        const level = tileLevels[tileKey] || 1;
-        // Добавляем вместимость: базовая_вместимость × уровень_здания
-        for (const [resType, amount] of Object.entries(effectiveMultipliers)) {
-          const rType = resType as ResourceType;
-          if (!caps[rType]) continue;
-          caps[rType] = caps[rType].add(D(amount).mul(level));
-        }
-    };
-
-    if (tilesOrMap instanceof Map) {
-        // FAST PATH: Use pre-computed map
-        const keys = tilesOrMap.get(b.id);
-        if (keys) {
-            for (const tileKey of keys) {
-                addCap(tileKey);
-            }
-        }
-    } else {
-        // SLOW PATH: Legacy iteration
-        for (const [tileKey, buildingId] of Object.entries(tilesOrMap)) {
-          if (buildingId === b.id) {
-             addCap(tileKey);
-          }
-        }
-    }
-  }
-
-  // Политики вида «удвоенные аккумуляторы» бьют только по энергии — остальные склады не их дело.
-  if (policyEnergyStorageMult !== 1 && caps.energy) {
-    caps.energy = caps.energy.mul(policyEnergyStorageMult);
-  }
+  const caps = storageCaps({
+    buildings,
+    tiles,
+    tileLevels,
+    capsMultiplier,
+    // Политики вида «удвоенные аккумуляторы» бьют только по энергии — остальные склады не их дело.
+    energyMultiplier: policyEnergyStorageMult,
+  });
 
   for (const rType of Object.keys(next) as ResourceType[]) {
-    caps[rType] = caps[rType].mul(capsMultiplier);
     const cur = next[rType];
     if (cur.reserve) {
       next[rType] = capWithReserve(cur, caps[rType]);
@@ -4314,7 +4317,7 @@ const parseKey = (k: string): GridCoord | null => {
 
 const getBuf = (buffers: Record<string, Partial<Record<ResourceType, string>>>, key: string, res: ResourceType) => {
   const raw = buffers[key]?.[res];
-  return raw == null ? D(0) : D(raw);
+  return raw == null ? D_ZERO : parseStock(raw);
 };
 
 const setBuf = (buffers: Record<string, Partial<Record<ResourceType, string>>>, key: string, res: ResourceType, val: Decimal) => {
@@ -4329,7 +4332,7 @@ const syncResourcesFromBase = (resources: typeof INITIAL_RESOURCES, buffers: Rec
   const base = buffers.base ?? {};
   const next = { ...resources };
   for (const r of Object.keys(next) as ResourceType[]) {
-    const amt = base[r] != null ? D(base[r]!) : D(0);
+    const amt = base[r] != null ? parseStock(base[r]!) : D_ZERO;
     // Важно: сохраняем production, max и другие поля, обновляем только amount
     next[r] = { ...next[r], amount: amt.min(stockCeiling(next[r].amount, next[r].max)).max(D(0)) };
   }
@@ -4659,68 +4662,8 @@ const INITIAL_MARKET = {
   prices: baseMarketPricesSnapshot(),
   event: INITIAL_MARKET_EVENT,
   nextUpdateAt: Date.now() + MARKET_UPDATE_SECONDS.get() * 1000,
-  history: {
-    ore: [{ t: Date.now(), price: D(2).toString() }],
-    ice: [{ t: Date.now(), price: D(3).toString() }],
-    carbon: [{ t: Date.now(), price: D(4).toString() }],
-    steel: [{ t: Date.now(), price: D(15).toString() }],
-    // Фаза 2: Базовые новые ресурсы
-    natural_gas: [{ t: Date.now(), price: D(5).toString() }],
-    oil: [{ t: Date.now(), price: D(6).toString() }],
-    gasoline: [{ t: Date.now(), price: D(12).toString() }],
-    plastic: [{ t: Date.now(), price: D(10).toString() }],
-    glass: [{ t: Date.now(), price: D(8).toString() }],
-    sand: [{ t: Date.now(), price: D(1).toString() }],
-    // Фаза 2.3: Металлические ресурсы
-    uranium: [{ t: Date.now(), price: D(50).toString() }],
-    chrome: [{ t: Date.now(), price: D(25).toString() }],
-    titanium: [{ t: Date.now(), price: D(30).toString() }],
-    // Фаза 2.4-2.5: Продвинутые ресурсы
-    copper: [{ t: Date.now(), price: D(8).toString() }],
-    semiconductors: [{ t: Date.now(), price: D(35).toString() }],
-    dynamite: [{ t: Date.now(), price: D(22).toString() }],
-    fiber: [{ t: Date.now(), price: D(16).toString() }],
-    // Фаза 2.6: Сложные производственные ресурсы
-    integrated_circuit: [{ t: Date.now(), price: D(60).toString() }],
-    battery: [{ t: Date.now(), price: D(45).toString() }],
-    engine: [{ t: Date.now(), price: D(80).toString() }],
-    display: [{ t: Date.now(), price: D(55).toString() }],
-    computer: [{ t: Date.now(), price: D(120).toString() }],
-    liquid_fuel: [{ t: Date.now(), price: D(18).toString() }],
-    chrome_alloy: [{ t: Date.now(), price: D(40).toString() }],
-    titanium_alloy: [{ t: Date.now(), price: D(50).toString() }],
-    enriched_uranium: [{ t: Date.now(), price: D(150).toString() }],
-    // Фаза 2.7: Военные ресурсы
-    weapon: [{ t: Date.now(), price: D(70).toString() }],
-    artillery: [{ t: Date.now(), price: D(100).toString() }],
-    radar: [{ t: Date.now(), price: D(90).toString() }],
-    nuclear_bomb: [{ t: Date.now(), price: D(500).toString() }],
-    // Фаза 2.8: Космические ресурсы
-    jet_engine: [{ t: Date.now(), price: D(200).toString() }],
-    satellite: [{ t: Date.now(), price: D(300).toString() }],
-    rocket: [{ t: Date.now(), price: D(250).toString() }],
-    spaceship: [{ t: Date.now(), price: D(500).toString() }],
-    console: [{ t: Date.now(), price: D(150).toString() }],
-    space_station: [{ t: Date.now(), price: D(1000).toString() }],
-    // Фаза 2.9: Специальные ресурсы
-    robot: [{ t: Date.now(), price: D(180).toString() }],
-    // Фаза 3: Торгуемые T6-T7 ресурсы
-    music_album: [{ t: Date.now(), price: D(250).toString() }],
-    movie: [{ t: Date.now(), price: D(450).toString() }],
-    video_game: [{ t: Date.now(), price: D(350).toString() }],
-    vr_headset: [{ t: Date.now(), price: D(280).toString() }],
-    ar_glasses: [{ t: Date.now(), price: D(220).toString() }],
-    gaming_console: [{ t: Date.now(), price: D(200).toString() }],
-    smart_tv: [{ t: Date.now(), price: D(180).toString() }],
-    artwork: [{ t: Date.now(), price: D(400).toString() }],
-    sculpture: [{ t: Date.now(), price: D(350).toString() }],
-    literature: [{ t: Date.now(), price: D(120).toString() }],
-    fashion: [{ t: Date.now(), price: D(180).toString() }],
-    jewelry: [{ t: Date.now(), price: D(500).toString() }],
-    medicine: [{ t: Date.now(), price: D(150).toString() }],
-    vaccine: [{ t: Date.now(), price: D(280).toString() }],
-    cryptocurrency: [{ t: Date.now(), price: D(600).toString() }],
-  } as Record<TradeResourceType, Array<{ t: number; price: string }>>,
+  // Первая точка графика — стартовые цены.
+  history: recordPrices(undefined, baseMarketPricesSnapshot(), Date.now()),
 };
 
 // Market events configuration
@@ -4760,85 +4703,6 @@ const tunedMarketEvent = (event: MarketEvent): MarketEvent => {
   if (!param) return event;
   const multiplier = param.get();
   return multiplier === event.multiplier ? event : { ...event, multiplier };
-};
-
-const MARKET_HISTORY_MAX_POINTS = 180;
-
-const pushMarketHistory = (
-  prev: Record<TradeResourceType, Array<{ t: number; price: string }>> | undefined,
-  prices: Record<TradeResourceType, Decimal>,
-  now: number,
-) => {
-  const next: Record<TradeResourceType, Array<{ t: number; price: string }>> = {
-    ore: [...(prev?.ore ?? [])],
-    ice: [...(prev?.ice ?? [])],
-    carbon: [...(prev?.carbon ?? [])],
-    steel: [...(prev?.steel ?? [])],
-    // Фаза 2: Базовые новые ресурсы
-    natural_gas: [...(prev?.natural_gas ?? [])],
-    oil: [...(prev?.oil ?? [])],
-    gasoline: [...(prev?.gasoline ?? [])],
-    plastic: [...(prev?.plastic ?? [])],
-    glass: [...(prev?.glass ?? [])],
-    sand: [...(prev?.sand ?? [])],
-    // Фаза 2.3: Металлические ресурсы
-    uranium: [...(prev?.uranium ?? [])],
-    chrome: [...(prev?.chrome ?? [])],
-    titanium: [...(prev?.titanium ?? [])],
-    // Фаза 2.4-2.5: Продвинутые ресурсы
-    copper: [...(prev?.copper ?? [])],
-    semiconductors: [...(prev?.semiconductors ?? [])],
-    dynamite: [...(prev?.dynamite ?? [])],
-    fiber: [...(prev?.fiber ?? [])],
-    // Фаза 2.6: Сложные производственные ресурсы
-    integrated_circuit: [...(prev?.integrated_circuit ?? [])],
-    battery: [...(prev?.battery ?? [])],
-    engine: [...(prev?.engine ?? [])],
-    display: [...(prev?.display ?? [])],
-    computer: [...(prev?.computer ?? [])],
-    liquid_fuel: [...(prev?.liquid_fuel ?? [])],
-    chrome_alloy: [...(prev?.chrome_alloy ?? [])],
-    titanium_alloy: [...(prev?.titanium_alloy ?? [])],
-    enriched_uranium: [...(prev?.enriched_uranium ?? [])],
-    // Фаза 2.7: Военные ресурсы
-    weapon: [...(prev?.weapon ?? [])],
-    artillery: [...(prev?.artillery ?? [])],
-    radar: [...(prev?.radar ?? [])],
-    nuclear_bomb: [...(prev?.nuclear_bomb ?? [])],
-    // Фаза 2.8: Космические ресурсы
-    jet_engine: [...(prev?.jet_engine ?? [])],
-    satellite: [...(prev?.satellite ?? [])],
-    rocket: [...(prev?.rocket ?? [])],
-    spaceship: [...(prev?.spaceship ?? [])],
-    console: [...(prev?.console ?? [])],
-    space_station: [...(prev?.space_station ?? [])],
-    // Фаза 2.9: Специальные ресурсы
-    robot: [...(prev?.robot ?? [])],
-    // Фаза 3: Торгуемые T6-T7 ресурсы
-    music_album: [...(prev?.music_album ?? [])],
-    movie: [...(prev?.movie ?? [])],
-    video_game: [...(prev?.video_game ?? [])],
-    vr_headset: [...(prev?.vr_headset ?? [])],
-    ar_glasses: [...(prev?.ar_glasses ?? [])],
-    gaming_console: [...(prev?.gaming_console ?? [])],
-    smart_tv: [...(prev?.smart_tv ?? [])],
-    artwork: [...(prev?.artwork ?? [])],
-    sculpture: [...(prev?.sculpture ?? [])],
-    literature: [...(prev?.literature ?? [])],
-    fashion: [...(prev?.fashion ?? [])],
-    jewelry: [...(prev?.jewelry ?? [])],
-    medicine: [...(prev?.medicine ?? [])],
-    vaccine: [...(prev?.vaccine ?? [])],
-    cryptocurrency: [...(prev?.cryptocurrency ?? [])],
-  };
-
-  for (const r of TRADEABLE) {
-    next[r].push({ t: now, price: prices[r].toString() });
-    if (next[r].length > MARKET_HISTORY_MAX_POINTS) {
-      next[r] = next[r].slice(next[r].length - MARKET_HISTORY_MAX_POINTS);
-    }
-  }
-  return next;
 };
 
 const INITIAL_COMBAT: CombatState = {
@@ -5010,6 +4874,9 @@ export const useGameStore = create<GameState>((set, get) => ({
   energyProduction: D(0),
   energyConsumption: D(0),
   energyDemonRent: D(0),
+  energyOther: D(0),
+  energyFlow: EMPTY_ENERGY_FLOW,
+  energySupportShare: newRunSupportShare(),
   energyEfficiency: 1.0,
 
   addResource: (type, amount) => {
@@ -6400,7 +6267,8 @@ export const useGameStore = create<GameState>((set, get) => ({
        * культуры, — и раздаём выпуску, очкам исследований и загрязнению.
        */
       const cultureCounts = countCultureBuildings(state.buildings);
-      const cultureEffects = aggregateCultureEffects(cultureCounts);
+      // Недоплаченная культура работает вполсилы — доля с прошлого шага (supportUpkeep.ts).
+      const cultureEffects = aggregateCultureEffects(scaleCounts(cultureCounts, state.energyFlow.cultureWork));
 
       // OPTIMIZATION: Prepare data structures once (Move BEFORE caps and energy calc)
       const buildingsMap = new Map(buildingsWithProximity.map(b => [b.id, b]));
@@ -6435,13 +6303,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       const activeLogisticsHubs = scan.activeLogisticsHubs;
       const isPoweredFast = scan.isPowered;
 
-      // Preparation for recomputeCaps (pass map)
       let newResources = recomputeCaps(
-        { ...state.resources }, 
+        state.resources,
         buildingsWithProximity, 
         capsMult.mul(artifactBonuses.energyCapacity),
-        state.grid.tileLevels || {},
-        tilesByBuildingId // OPTIMIZATION: Pass the map instead of raw tiles
+        state.grid.tileLevels, // без `|| {}`: новый объект на каждом шаге промахивался бы мимо кэша лимитов
+        tiles,
       );
 
       const baseKey = 'base';
@@ -6482,15 +6349,16 @@ export const useGameStore = create<GameState>((set, get) => ({
        * (генераторы тут же доливают), и казалось, что демон заплачен один раз.
        */
       let energyDrainDemonsRentTick = D_ZERO;
+      let energyRentAskedTick = D_ZERO;
       let energyDrainMarketImportTick = D_ZERO;
-      let energyDrainBuildingsLegacyTick = D_ZERO;
-      let energyDrainBuildingsConsumptionTick = D_ZERO;
+      let energyDrainBuildingsTick = D_ZERO;
+      /** Выручка экспорта с клеток: она идёт энергией и в выработку станций не входит. */
+      let energyEarnedTick = D_ZERO;
       let energyDrainCombatShieldTick = D_ZERO;
       let energyDrainCombatTurretsTick = D_ZERO;
       let autoSellCreditsEarned = D_ZERO; // Аккумулятор кредитов от autoSell
 
-      const energyLegacyByBuilding: Record<string, Decimal> = {};
-      const energyConsumptionByBuilding: Record<string, Decimal> = {};
+      const energySpentByBuilding: Record<string, number> = {};
 
       // Ensure base buffer exists
       if (!buffers[baseKey]) buffers[baseKey] = {};
@@ -6507,6 +6375,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           continue;
         }
         const need = DEMON_DEFS[id].energyPerSecond.mul(dt);
+        energyRentAskedTick = energyRentAskedTick.add(need);
         const have = getBuf(buffers, baseKey, 'energy');
         if (need.lte(0) || have.lt(need)) {
           demonsPaid[id] = false;
@@ -6742,70 +6611,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         ascension_essence: getBuf(buffers, baseKey, 'ascension_essence'),
       };
 
-      // OPTIMIZATION: Rebuild Logistics Cache if grid changed
-      // This turns O(N^2) per tick into O(N^2) only on build/destroy, and O(N) per tick
-      // ВАЖНО: Zustand создаёт новые объекты при каждом set(), поэтому проверяем по содержимому
-      if (tilesChangedForLogistics(state.grid.tiles)) {
-          const tileKeys = Object.keys(state.grid.tiles);
-          logisticsCache.tilesCount = tileKeys.length;
-          logisticsCache.tilesKeys = tileKeys.sort().join(',');
-          logisticsCache.routes = {};
-          
-          // 1. Index all producers by resource
-          const producersByRes: Record<string, Array<{key: string, x: number, y: number}>> = {};
-          const basePos = getBasePos(state.grid);
-          
-          // Always add base as potential source for all resources
-          // (Actual availability checked at runtime)
-          for (const res of Object.keys(state.resources)) {
-              if (!producersByRes[res]) producersByRes[res] = [];
-              producersByRes[res].push({ key: baseKey, x: basePos.x, y: basePos.y });
-          }
-          
-          // Add all building producers
-          for (const key in state.grid.tiles) {
-              const id = state.grid.tiles[key];
-              const b = buildingsMap.get(id);
-              if (b?.production) {
-                  const pos = parseKey(key);
-                  if (pos) {
-                      for (const res in b.production) {
-                          if (!producersByRes[res]) producersByRes[res] = [];
-                          producersByRes[res].push({ key, x: pos.x, y: pos.y });
-                      }
-                  }
-              }
-          }
-          
-          // 2. For each consumer, pre-calculate sorted list of sources
-          for (const key in state.grid.tiles) {
-              const id = state.grid.tiles[key];
-              const b = buildingsMap.get(id);
-              if (b?.consumption) {
-                  const pos = parseKey(key);
-                  if (pos) {
-                      logisticsCache.routes[key] = {};
-                      for (const res in b.consumption) {
-                           if (res === 'energy') continue; // Energy is handled via power grid
-                           
-                           const potentialSources = producersByRes[res] || [];
-                           
-                           // Calculate distances and sort
-                           const sorted = potentialSources
-                               .filter(s => s.key !== key) // Don't consume from self
-                               .map(s => ({
-                                   key: s.key,
-                                   dist: Math.abs(s.x - pos.x) + Math.abs(s.y - pos.y)
-                               }))
-                               .sort((a, b) => a.dist - b.dist)
-                               .map(s => s.key); // Keep only keys
-                           
-                           logisticsCache.routes[key][res as ResourceType] = sorted;
-                      }
-                  }
-              }
-          }
-      }
+      // Маршруты доставки — в core/systems/logisticsRoutes.ts: O(N²) только после стройки, а не каждый шаг.
+      const logisticsRoutes = logisticsCache.routesFor({
+        tiles: state.grid.tiles,
+        buildings: buildingsWithProximity,
+        resources: state.resources,
+        baseKey,
+        basePos: getBasePos(state.grid),
+      });
 
       // АВТОМАТИЧЕСКАЯ ЛОГИСТИКА: Находим ближайшие источники для каждого потребителя
       // Структура для хранения активных транспортов (для визуализации)
@@ -6831,35 +6644,46 @@ export const useGameStore = create<GameState>((set, get) => ({
       const tileLevels = state.grid.tileLevels || {};
       const tileEvolutionLevels = state.grid.tileEvolutionLevels || {};
 
+      beginEnergyStep(energyMeter, state.grid.deposits);
+      // Раньше выработка мегаструктур стояла в шапке, а в накопитель не попадала (п. 69).
+      const megastructureEnergy = megastructureEnergyPerSecond(state.megastructures.built);
+      const energySupportShare = advanceSupportShare(state.energySupportShare, dt);
+      const energyIdleTiles = withUnpoweredTiles(tileDisabled, tilesByBuildingId, buildingsMap, isPoweredFast);
       const energyBalance = computeEnergyBalance({
         buildings: buildingsWithProximity,
         tilesByBuildingId,
         // Здания вне энергосети тик ниже пропускает — их спрос в балансе был мнимым.
-        tileDisabled: withUnpoweredTiles(tileDisabled, tilesByBuildingId, buildingsMap, isPoweredFast),
+        tileDisabled: energyIdleTiles,
         tileLevels,
         tileEvolutionLevels,
+        tileSettings: state.grid.tileSettings,
         autoStoppedBuildingIds,
         buildingTypeMultipliers: policyEffects.buildingTypeMultipliers,
         waveActive: waveActiveEconomy,
+        // Бой списывает энергию сам, ниже по тику: сюда идёт его спрос за прошлый шаг.
+        combatDemand: state.combat.defenseEnergyNeedPerSecond.add(state.combat.shieldEnergyNeedPerSecond).toNumber(),
         repeatableEnergyEfficiency: repeatableBonuses.energyEfficiency,
         policyEnergyConsumption: policyEffects.energyConsumption,
         policyEnergyProduction: policyEffects.energyProduction,
         specialConsumption: specials.consumption,
         prestigeEnergyConsumption: prestigeMult.energyConsumption,
         prestigeEnergyProduction: prestigeMult.energyProduction,
+        matrixEnergyConsumption: coldFusionMult,
+        galaxyEnergyBonus: GALAXIES[state.galaxies.currentGalaxyId]?.resourceBonuses?.energy,
+        bonusOutput: megastructureEnergy,
+        supportShare: energySupportShare,
+        workOf: (key, id) => workOfTile(energyMeter, key, id),
         energyDeficitRelief: specials.energyDeficitRelief,
         storedEnergy: getBuf(buffers, baseKey, 'energy'),
+        energyCap: newResources.energy.max,
+        debt: energyMeter.debt,
         dtFacilities,
+        dt,
       });
-
-      /*
-       * `let`, а не `const`: ниже к выработке прибавляются эффекты уже ПОСТРОЕННЫХ
-       * мегаструктур. Считать их в энергобалансе нельзя — он идёт до обработки очереди
-       * строительства, а достроенная этим же тиком мегаструктура должна учитываться сразу.
-       */
-      let totalEnergyProduction = energyBalance.production;
-      const totalEnergyConsumption = energyBalance.consumption;
       const energyEfficiency = energyBalance.efficiency;
+      /** Выработано и потрачено зданиями за шаг; в накопитель попадёт одной операцией после цикла. */
+      let energyMade = 0;
+      let energySpent = 0;
 
       // Produce/consume into local tile buffers
       // ОПТИМИЗАЦИЯ: for...of вместо forEach (быстрее в V8)
@@ -6959,8 +6783,6 @@ export const useGameStore = create<GameState>((set, get) => ({
           const modeConfig = BUILDING_MODES[buildingMode];
           const productionMult = modeConfig?.productionMultiplier ?? 1;
           const consumptionMult = (modeConfig?.consumptionMultiplier ?? 1) * specials.consumption;
-          // Экономия энергии из престижа — сюда же: этим множителем и проверяется, и списывается расход.
-          const energyMult = (modeConfig?.energyMultiplier ?? 1) * specials.consumption * prestigeMult.energyConsumption;
 
           // Если здание производственное, но его выходы уже заблокированы (переполнение),
           // то оно не должно тратить энергию/ресурсы «вхолостую».
@@ -6986,7 +6808,8 @@ export const useGameStore = create<GameState>((set, get) => ({
               if (cap.gt(0)) {
                 const baseAmount = getBuf(buffers, baseKey, outType);
                 // Если база почти заполнена — этот выход блокируется
-                if (baseAmount.gte(cap)) {
+                // (энергии при полном накопителе вырабатывается столько, сколько тратится).
+                if (outType === 'energy' ? energyBalance.generation <= 0 : baseAmount.gte(cap)) {
                   continue;
                 }
 
@@ -7007,6 +6830,10 @@ export const useGameStore = create<GameState>((set, get) => ({
             if (!canProduceAny) {
               // Выпуск встал из-за полного склада — разгрузить его и есть дело автопродажи.
               autoSellFromBase(tileSettings?.autoSell);
+              // Стоящее здание энергии не просит. У станции так бывает только при полном накопителе.
+              if (!b.production.energy && energyBalance.demand.has(tileKey)) {
+                noteTileWork(energyMeter, tileKey, b.id, 0, dt);
+              }
               continue;
             }
           }
@@ -7027,7 +6854,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                   const productionRate = D(b.production[pType] || 0);
                   const maxLocalBuffer = productionRate.mul(20);
 
-                  if (localAmount.gte(maxLocalBuffer) || baseAmount.gte(baseCap)) {
+                  if (pType === 'energy' ? energyBalance.generation <= 0 : localAmount.gte(maxLocalBuffer) || baseAmount.gte(baseCap)) {
                     outputsBlocked = true;
                     break;
                   }
@@ -7117,7 +6944,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               
               if (shortfall.gt(0)) {
                 // Ищем источники используя кэшированные маршруты (O(1) access + O(K) iter)
-                const sourceKeys = logisticsCache.routes[tileKey]?.[rType];
+                const sourceKeys = logisticsRoutes[tileKey]?.[rType];
                 
                 if (sourceKeys) {
                     for (const sourceKey of sourceKeys) {
@@ -7185,15 +7012,12 @@ export const useGameStore = create<GameState>((set, get) => ({
             const buildingLevel = state.grid.tileLevels?.[tileKey] || 1; // ФАЗА 8.5: Получаем уровень из tileLevels
             for (const [resType, perSecond] of Object.entries(b.consumption)) {
               const rType = resType as ResourceType;
-              const perSecondAdj = rType === 'energy' ? D(perSecond).mul(D(coldFusionMult)) : D(perSecond);
-              // ФАЗА 5: Применяем множитель режима к потреблению
-              const modeMult = rType === 'energy' ? energyMult : consumptionMult;
-              const need = perSecondAdj.mul(dtFacilities).mul(buildingLevel).mul(modeMult); // Умножаем на уровень и режим
+              if (rType === 'energy') continue; // энергию считает энергобаланс, см. ниже
+              const need = D(perSecond).mul(dtFacilities).mul(buildingLevel).mul(consumptionMult); // Умножаем на уровень и режим
 
               if (need.lte(0)) continue;
 
-              // Energy consumption comes from base buffer
-              const available = rType === 'energy' ? getBuf(buffers, baseKey, 'energy') : getBuf(buffers, tileKey, rType);
+              const available = getBuf(buffers, tileKey, rType);
               if (available.lte(0)) {
                 ratio = D(0);
                 break;
@@ -7203,55 +7027,28 @@ export const useGameStore = create<GameState>((set, get) => ({
             ratio = ratio.max(D(0)).min(D(1));
           }
 
-          // Проверка энергии для зданий со старой системой energyConsumption (ПОСЛЕ проверки всех входов)
-          // Важно: иначе здания могли тратить энергию даже если не могут работать из-за отсутствия ресурсов.
-          if (ratio.gt(0) && b.energyConsumption && D(b.energyConsumption).gt(0)) {
-            const buildingLevel = state.grid.tileLevels?.[tileKey] || 1;
-            // ФАЗА 5: Применяем множитель режима к энергопотреблению
-            const energyNeed = D(b.energyConsumption).mul(D(coldFusionMult)).mul(dtFacilities).mul(buildingLevel).mul(energyMult);
-            const availableEnergy = getBuf(buffers, baseKey, 'energy');
-
-            if (availableEnergy.lte(0)) {
-              ratio = D(0);
-            } else if (energyNeed.gt(0)) {
-              ratio = ratio.min(availableEnergy.div(energyNeed));
-            }
-
-            ratio = ratio.max(D(0)).min(D(1));
-          }
-
-          // Вычитаем энергию для зданий со старой системой energyConsumption
-          if (ratio.gt(0) && b.energyConsumption && D(b.energyConsumption).gt(0)) {
-            const buildingLevel = state.grid.tileLevels?.[tileKey] || 1;
-            // ФАЗА 5: Применяем множитель режима к энергопотреблению
-            const energyConsume = D(b.energyConsumption).mul(D(coldFusionMult)).mul(dtFacilities).mul(ratio).mul(buildingLevel).mul(energyMult);
-            const cur = getBuf(buffers, baseKey, 'energy');
-            buffers = setBuf(buffers, baseKey, 'energy', cur.sub(energyConsume));
-            if (energyConsume.gt(0)) {
-              energyConsumedTick = energyConsumedTick.add(energyConsume);
-              energyDrainBuildingsLegacyTick = energyDrainBuildingsLegacyTick.add(energyConsume);
-              energyLegacyByBuilding[b.id] = (energyLegacyByBuilding[b.id] ?? D(0)).add(energyConsume);
-            }
+          /*
+           * ЭНЕРГИЯ (аудит 12.2026, п. 56, 57). Спрос клетки и общая доля посчитаны до цикла, в
+           * energyBalance.ts; здесь здание только применяет их. Раньше доля бралась из накопителя
+           * по очереди каталога и ещё раз множила выпуск. Станцию нехватка не режет — только
+           * полный накопитель.
+           */
+          noteTileWork(energyMeter, tileKey, b.id, ratio.toNumber(), dt);
+          const isEnergySource = energyBalance.output.has(tileKey);
+          const energyAsked = (energyBalance.demand.get(tileKey) ?? 0) * dt * ratio.toNumber();
+          ratio = ratio.mul(isEnergySource ? energyBalance.generation : energyEfficiency);
+          if (energyAsked > 0) {
+            const spent = energyAsked * (isEnergySource ? energyBalance.generation : energyBalance.paidShare);
+            energySpent += spent;
+            energySpentByBuilding[b.id] = (energySpentByBuilding[b.id] ?? 0) + spent;
           }
 
           if (b.consumption && ratio.gt(0)) {
             const buildingLevel = state.grid.tileLevels?.[tileKey] || 1; // ФАЗА 8.5: Получаем уровень из tileLevels
             for (const [resType, perSecond] of Object.entries(b.consumption)) {
               const rType = resType as ResourceType;
-              const perSecondAdj = rType === 'energy' ? D(perSecond).mul(D(coldFusionMult)) : D(perSecond);
-              // ФАЗА 5: Применяем множитель режима к потреблению
-              const modeMult = rType === 'energy' ? energyMult : consumptionMult;
-              const consume = perSecondAdj.mul(dtFacilities).mul(ratio).mul(buildingLevel).mul(modeMult); // Умножаем на уровень и режим
-
-              if (rType === 'energy') {
-                const cur = getBuf(buffers, baseKey, 'energy');
-                buffers = setBuf(buffers, baseKey, 'energy', cur.sub(consume));
-                if (consume.gt(0)) {
-                  energyConsumedTick = energyConsumedTick.add(consume);
-                  energyDrainBuildingsConsumptionTick = energyDrainBuildingsConsumptionTick.add(consume);
-                  energyConsumptionByBuilding[b.id] = (energyConsumptionByBuilding[b.id] ?? D(0)).add(consume);
-                }
-              } else {
+              if (rType !== 'energy') {
+                const consume = D(perSecond).mul(dtFacilities).mul(ratio).mul(buildingLevel).mul(consumptionMult); // Умножаем на уровень и режим
                 /*
                  * Переработка (specials.recycleRate): часть сырья возвращается в тот же буфер.
                  * Списываем сразу нетто вместо «списать и вернуть» — результат тот же, но без
@@ -7276,13 +7073,8 @@ export const useGameStore = create<GameState>((set, get) => ({
                 if (baseCap.gt(0)) {
                   const baseAmount = getBuf(buffers, baseKey, rType);
                   
-                  // Для энергии проверяем только базу (она глобальна)
-                  if (rType === 'energy') {
-                    // Если база заполнена - не производим
-                    if (baseAmount.gte(baseCap)) {
-                      continue;
-                    }
-                  } else {
+                  // Энергии сверх накопителя не бывает: её мощность уже урезана в energyBalance.generation.
+                  if (rType !== 'energy') {
                     // Для остальных ресурсов проверяем локальный буфер
                     const localAmount = getBuf(buffers, tileKey, rType);
                     
@@ -7310,35 +7102,34 @@ export const useGameStore = create<GameState>((set, get) => ({
               const evolutionLevel = state.grid.tileEvolutionLevels?.[tileKey] || 0;
               const currentGalaxy = GALAXIES[state.galaxies.currentGalaxyId];
 
-              const multiplier = outputMultiplier({
+              const multiplier = rType === 'energy' ? D_ZERO : outputMultiplier({
                 resource: rType,
                 buildingLevel: state.grid.tileLevels?.[tileKey] || 1,
                 modeMultiplier: productionMult,
                 policyBuildingMultiplier: policyBuildingMult,
                 evolutionMultiplier:
                   evolutionLevel > 0 ? getEvolutionMultiplier(b.id, evolutionLevel) : 1,
-                energyEfficiency,
+                // Доля энергии уже в ratio: второй раз выпуск она не режет (п. 57).
+                energyEfficiency: 1,
                 pollutionEfficiency: state.pollution.efficiencyMultiplier,
                 proximityMultiplier: b.proximityMultiplier ?? 1,
                 exoticMultiplier: repeatableExoticMult,
                 galaxyBonus: currentGalaxy?.resourceBonuses?.[rType] ?? 1,
                 // Добывающие здания привязаны к месторождению и штрафа за дальность не получают —
                 // это решает calculateLogisticsEfficiency по id здания.
-                logisticsEfficiency:
-                  rType === 'energy'
-                    ? 1
-                    : calculateLogisticsEfficiency(
-                        tilePos,
-                        basePosition,
-                        activeLogisticsHubs,
-                        b.id,
-                        artifactBonuses.logisticsPenaltyReduction,
-                      ),
+                logisticsEfficiency: calculateLogisticsEfficiency(
+                  tilePos,
+                  basePosition,
+                  activeLogisticsHubs,
+                  b.id,
+                  artifactBonuses.logisticsPenaltyReduction,
+                ),
                 cultureMultiplier: cultureEffects.globalProductivity,
-                energyOutputMultiplier: prestigeMult.energyProduction,
               });
 
-              let produced = D(perSecond).mul(dtFacilities).mul(ratio).mul(multiplier);
+              let produced = rType === 'energy'
+                ? ratio.mul((energyBalance.output.get(tileKey) ?? 0) * dt)
+                : D(perSecond).mul(dtFacilities).mul(ratio).mul(multiplier);
 
               if (rType !== 'energy' && produced.gt(0) && doubleChance > 0 && Math.random() < doubleChance) {
                 produced = produced.mul(2);
@@ -7416,21 +7207,14 @@ export const useGameStore = create<GameState>((set, get) => ({
               // ЭНЕРГИЯ идёт напрямую в базовый буфер (она глобальна)
               // Остальные ресурсы производятся в локальный буфер здания
               if (rType === 'energy') {
-                // Энергия сразу в базу
-                const curBase = getBuf(buffers, baseKey, 'energy');
-                buffers = setBuf(buffers, baseKey, 'energy', curBase.add(produced));
-
+                // Энергия — в базу, но одной операцией с расходом, после цикла (settleEnergy).
                 if (produced.gt(0)) {
-                  energyProducedTick = energyProducedTick.add(produced);
+                  energyMade += produced.toNumber();
                   // Для слоя «Потоки»: энергия не везётся, но идёт в накопитель базы — и игрок
                   // должен видеть, какая станция сколько даёт.
                   if (tilePos && activeTransports.length < MAX_RECORDED_TRANSPORTS) {
                     activeTransports.push({ from: tilePos, to: basePosition, resource: 'energy', amount: produced });
                   }
-                }
-                
-                if (produced.gt(0)) {
-                  lifetimeEnergyProduced = lifetimeEnergyProduced.add(produced);
                 }
               } else {
                 // Остальные ресурсы в локальный буфер здания
@@ -7510,9 +7294,11 @@ export const useGameStore = create<GameState>((set, get) => ({
                   const actualEarned = price.mul(actualSell).mul(D(tradeMult));
                   buffers = setBuf(buffers, tileKey, r, have.sub(actualSell).max(D(0)));
                   buffers = setBuf(buffers, baseKey, 'energy', curE.add(actualEarned));
+                  energyEarnedTick = energyEarnedTick.add(actualEarned);
                 } else {
                   buffers = setBuf(buffers, tileKey, r, have.sub(sellAmt).max(D(0)));
                   buffers = setBuf(buffers, baseKey, 'energy', curE.add(earned));
+                  energyEarnedTick = energyEarnedTick.add(earned);
                 }
               }
             }
@@ -7564,6 +7350,37 @@ export const useGameStore = create<GameState>((set, get) => ({
           }
         }
       }
+
+      // Охлаждение и квантовая лаборатория берут своё сырьё последними (supportUpkeep.ts, п. 55).
+      supplySupport({
+        buildings: buildingsWithProximity,
+        tilesByBuildingId,
+        tileDisabled: energyIdleTiles,
+        share: energySupportShare,
+        dtFacilities,
+        take: (resource, need) => {
+          const have = getBuf(buffers, baseKey, resource);
+          const taken = have.min(need);
+          if (taken.gt(0)) {
+            buffers = setBuf(buffers, baseKey, resource, have.sub(taken));
+            countOutput(resource, taken.neg());
+          }
+          return taken.div(need).toNumber();
+        },
+        note: (key, id, ratio) => noteTileWork(energyMeter, key, id, ratio, dt),
+      });
+
+      /*
+       * Сведение энергии шага: запас + выработка − расход, одной операцией. Бой ниже берёт из
+       * остатка свою долю — она в балансе уже отложена.
+       */
+      energyMade += megastructureEnergy * energyBalance.generation * dt;
+      energySpent += (energyBalance.supportMain * energyBalance.paidShare + energyBalance.supportShed * energyBalance.shedPaidShare) * dt;
+      energyProducedTick = D(energyMade);
+      energyDrainBuildingsTick = D(energySpent);
+      energyConsumedTick = energyConsumedTick.add(energyDrainBuildingsTick);
+      if (energyMade > 0) lifetimeEnergyProduced = lifetimeEnergyProduced.add(energyMade);
+      buffers = setBuf(buffers, baseKey, 'energy', settleEnergy(energyMeter, getBuf(buffers, baseKey, 'energy'), energyMade, energySpent));
 
       // Clamp base buffer to caps to avoid hidden overflow.
       const energyBeforeClamp = traceFlows ? getBuf(buffers, baseKey, 'energy') : null;
@@ -7792,7 +7609,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (now >= state.market.nextUpdateAt) {
         const event = rollEvent();
         const prices = updateMarketPrices(state.market.prices);
-        const history = pushMarketHistory(state.market.history, prices, now);
+        const history = recordPrices(state.market.history, prices, now);
         
         // Выдача и протухание контрактов вынесены из обновления рынка в отдельный блок ниже:
         // они живут по своему таймеру, а не по 30-секундному тику цен.
@@ -7891,6 +7708,8 @@ export const useGameStore = create<GameState>((set, get) => ({
               const earnedEnergy = price.mul(sellForEnergy).mul(D(tradeMult));
               buffers = setBuf(buffers, baseKey, t, have.sub(sellForEnergy).max(D(0)));
               buffers = setBuf(buffers, baseKey, 'energy', curE.add(earnedEnergy));
+              // Без этого шапка не видела выручки брокера: показывала убыль, пока запас рос (п. 56).
+              energyEarnedTick = energyEarnedTick.add(earnedEnergy);
               have = getBuf(buffers, baseKey, t);
               remainingSell = remainingSell.sub(sellForEnergy);
             }
@@ -7914,7 +7733,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       // Demons: tick telemetry
-      let nextDemons: DemonsState = { ...state.demons, rentPaid: demonsPaid };
+      let nextDemons: DemonsState = {
+        ...state.demons,
+        rentPaid: state.demons.rentPaid ? keepReference(state.demons.rentPaid, demonsPaid) : demonsPaid,
+      };
 
       // Аналитик: совет по окупаемости, только пока аренда оплачена. Пересчёт раз в секунду
       // (tickSchedule) — между запусками держится прошлый совет. Первый оплаченный тик считает
@@ -7953,6 +7775,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       } else if (state.demons.oracleRecommendationId || state.demons.oracleRecommendationRoiSeconds) {
         nextDemons = { ...nextDemons, oracleRecommendationId: null, oracleRecommendationRoiSeconds: null };
       }
+      nextDemons = keepReference(state.demons, nextDemons);
 
       // Combat update (Phase 3)
       let nextCombat: CombatState = state.combat;
@@ -8122,7 +7945,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           if (ratio.gt(0)) {
             const energyConsumed = energyNeed.mul(ratio);
             const cur = getBuf(buffers, baseKey, 'energy');
-            buffers = setBuf(buffers, baseKey, 'energy', cur.sub(energyConsumed));
+            buffers = setBuf(buffers, baseKey, 'energy', drainEnergy(cur, energyConsumed));
             if (energyConsumed.gt(0)) {
               energyConsumedTick = energyConsumedTick.add(energyConsumed);
               energyDrainCombatShieldTick = energyDrainCombatShieldTick.add(energyConsumed);
@@ -8206,7 +8029,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           if (ratio.gt(0)) {
             const energyConsumed = energyNeed.mul(ratio);
             const cur = getBuf(buffers, baseKey, 'energy');
-            buffers = setBuf(buffers, baseKey, 'energy', cur.sub(energyConsumed));
+            buffers = setBuf(buffers, baseKey, 'energy', drainEnergy(cur, energyConsumed));
             if (energyConsumed.gt(0)) {
               energyConsumedTick = energyConsumedTick.add(energyConsumed);
               energyDrainCombatTurretsTick = energyDrainCombatTurretsTick.add(energyConsumed);
@@ -8350,6 +8173,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (baseHp.lte(0) && enemies.length > 0) {
           enemies = [];
         }
+        // Пустой список прежний: новый массив читался бы как «в бою что-то изменилось» (п. 173).
+        if (enemies.length === 0 && state.combat.enemies.length === 0) enemies = state.combat.enemies;
 
         nextCombat = {
           ...state.combat,
@@ -8375,6 +8200,14 @@ export const useGameStore = create<GameState>((set, get) => ({
           enemyPressurePerSecond,
           enemyPressurePotentialPerSecond,
         };
+        /*
+         * В тишине бой прежний, а пока идёт волна — новый КАЖДЫЙ шаг, даже если числа те же
+         * (аудит 12.2026, п. 173). Плашка атаки и карта (BaseAttackOverlay, combatRedrawKey)
+         * ведут от смены этого объекта отсчёт до конца волны и пульсацию: замри он между
+         * спавнами врагов, замерли бы и они. waveWasActiveBefore — шаг, на котором волна
+         * кончилась: без него плашка «База под атакой» осталась бы висеть.
+         */
+        if (!waveActive && !waveWasActiveBefore) nextCombat = keepReference(state.combat, nextCombat);
       }
 
       // Expeditions completion
@@ -8451,11 +8284,22 @@ export const useGameStore = create<GameState>((set, get) => ({
        * не было видно главного: почти всё здесь умножается на energyEfficiency, и новый
        * источник дохода легко забывал этот множитель — то есть капал на обесточенной базе.
        */
+      const supportWork = computeSupportWork({
+        buildings: buildingsWithProximity,
+        tilesByBuildingId,
+        tileDisabled: energyIdleTiles,
+        tileStopped: tileDisabled,
+        share: energySupportShare,
+        efficiency: energyEfficiency,
+        shedEfficiency: energyBalance.shedEfficiency,
+        workOf: (key, id) => workOfTile(energyMeter, key, id),
+      });
       const currencyStep = generateCurrencies({
         currency: state.currency,
         tiles: state.grid.tiles,
         dt,
         energyEfficiency,
+        supportWork: supportWork.work,
         autoSellCredits: autoSellCreditsEarned.add(orderCredits),
         researchMultipliers: {
           artifacts: artifactBonuses.researchSpeed,
@@ -8466,7 +8310,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           prestige: prestigeMult.research,
         },
         cultureResearchPerSecond: cultureResearchPerSecond(
-          cultureCounts,
+          scaleCounts(cultureCounts, supportWork.work),
           state.culture.happiness.productivityMultiplier,
         ),
         policyCreditsPerSecond: policyEffects.creditsPerSecond,
@@ -8889,7 +8733,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const survivingPlatforms = updatedPlatforms.filter((p: any) => !p._destroyed);
 
       // Auto-transport resources from platforms to main station
-      let nextGalaxies = { 
+      let nextGalaxies: GameState['galaxies'] = { 
         ...state.galaxies,
         platforms: [...state.galaxies.platforms], // Create a new array copy for proper updates
         fuelReserve: D(state.galaxies.fuelReserve),
@@ -8972,11 +8816,17 @@ export const useGameStore = create<GameState>((set, get) => ({
        * Раскладываем остатки обратно: резерв — в galaxies, физическое топливо — в буфер
        * базы (он и есть источник правды по складу, см. syncResourcesFromBase).
        */
-      nextGalaxies = {
+      nextGalaxies = keepReference(state.galaxies, {
         ...nextGalaxies,
-        platforms: finalPlatforms,
+        /*
+         * Без платформ массив прежний (аудит 12.2026, п. 173). С платформами он новый каждый шаг
+         * осознанно: у них идут свой бой и отсчёт до волны, и PlatformBanner живёт от этой смены.
+         */
+        platforms: finalPlatforms.length === 0 && state.galaxies.platforms.length === 0
+          ? state.galaxies.platforms
+          : finalPlatforms,
         fuelReserve: transportFuel.reserve,
-      };
+      });
 
       if (!transportFuel.liquidFuel.eq(fuelAtTickStart.liquidFuel)) {
         buffers = setBuf(buffers, baseKey, 'liquid_fuel', transportFuel.liquidFuel);
@@ -9493,22 +9343,15 @@ export const useGameStore = create<GameState>((set, get) => ({
 
             const drainsSum = energyDrainDemonsTick
               .add(energyDrainMarketImportTick)
-              .add(energyDrainBuildingsLegacyTick)
-              .add(energyDrainBuildingsConsumptionTick)
+              .add(energyDrainBuildingsTick)
               .add(energyDrainCombatShieldTick)
               .add(energyDrainCombatTurretsTick);
             const otherDrain = energyConsumedTick.sub(drainsSum);
 
-            const topLegacy = Object.entries(energyLegacyByBuilding)
-              .sort((a, b) => Number(b[1].toString()) - Number(a[1].toString()))
+            const topConsumption = Object.entries(energySpentByBuilding)
+              .sort((a, b) => b[1] - a[1])
               .slice(0, 10)
-              .map(([id, amt]) => ({ buildingId: id, energy: amt.toString() }));
-
-            const topConsumption = Object.entries(energyConsumptionByBuilding)
-              .sort((a, b) => Number(b[1].toString()) - Number(a[1].toString()))
-              .slice(0, 10)
-              .map(([id, amt]) => ({ buildingId: id, energy: amt.toString() }));
-
+              .map(([id, amt]) => ({ buildingId: id, energy: String(amt) }));
 
             const topTo = Object.entries(toByTile)
               .sort((a, b) => {
@@ -9531,16 +9374,12 @@ export const useGameStore = create<GameState>((set, get) => ({
                 drains: {
                   demons: energyDrainDemonsTick.toString(),
                   marketImport: energyDrainMarketImportTick.toString(),
-                  buildingsLegacy: energyDrainBuildingsLegacyTick.toString(),
-                  buildingsConsumption: energyDrainBuildingsConsumptionTick.toString(),
+                  buildings: energyDrainBuildingsTick.toString(),
                   combatShield: energyDrainCombatShieldTick.toString(),
                   combatTurrets: energyDrainCombatTurretsTick.toString(),
                   other: otherDrain.toString(),
                 },
-                topBuildings: {
-                  legacy: topLegacy,
-                  consumptionEnergy: topConsumption,
-                },
+                topBuildings: topConsumption,
                 waveActive: state.combat.waveEndsAt > now,
                 enemies: state.combat.enemies.length,
                 demonsActive: Object.fromEntries(Object.entries(state.demons.active).filter(([, v]) => !!v)),
@@ -9571,12 +9410,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         const megastructure = MEGASTRUCTURES[id as MegastructureId];
         if (!megastructure) return;
         
-        // Энергия
-        if (megastructure.effects.energyProduction) {
-          totalEnergyProduction = totalEnergyProduction.add(megastructure.effects.energyProduction);
-        }
-        
-        // Влияние
+        // Влияние (энергию мегаструктур считает энергобаланс)
         if (megastructure.effects.influenceBonus) {
           nextCurrency = {
             ...nextCurrency,
@@ -9620,7 +9454,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         const cultureDef = CULTURE_BUILDINGS[building.id as keyof typeof CULTURE_BUILDINGS];
         if (!cultureDef) continue;
         cultureProducedTick = cultureProducedTick.add(
-          cultureDef.culturePerSecond.mul(building.count).mul(dtCulture).mul(happinessMult)
+          cultureDef.culturePerSecond
+            .mul(building.count * (supportWork.cultureWork[building.id] ?? 1))
+            .mul(dtCulture)
+            .mul(happinessMult)
         );
       }
       
@@ -9860,6 +9697,39 @@ export const useGameStore = create<GameState>((set, get) => ({
           }
         : state.stats;
 
+      /*
+       * Показ энергии (п. 56). Баланс складывается один раз и расходится по стору: шапка, панель
+       * энергии и закреплённый ресурс показывали три разных числа. Сдельные траты (закупка сырья,
+       * работа подпрограмм) усреднены, иначе число прыгало бы на каждом шаге.
+       */
+      const energyRent = noteRent(energyMeter, energyDrainDemonsRentTick, energyRentAskedTick, dt);
+      const energyRates = {
+        energyProduction: keepDecimal(state.energyProduction, energyBalance.production),
+        energyConsumption: keepDecimal(state.energyConsumption, energyBalance.consumption),
+        energyDemonRent: keepDecimal(state.energyDemonRent, energyRent),
+        energyOther: keepDecimal(
+          state.energyOther,
+          noteOtherEnergy(
+            energyMeter,
+            energyDrainMarketImportTick.add(energyDrainDemonsTick).sub(energyDrainDemonsRentTick).sub(energyEarnedTick),
+            dt,
+          ),
+        ),
+      };
+      newResources.energy = { ...newResources.energy, production: energyNet(energyRates) };
+      const supportWarning = supportNotice(supportNoticeAt, {
+        dt,
+        net: newResources.energy.production,
+        supportFull: energyBalance.supportFull,
+        share: energySupportShare,
+        offGrid: supportWork.offGrid,
+        buildings: buildingsWithProximity,
+        technologies: state.research.technologies,
+        outputBoost: energyBalance.outputBoost,
+        typeMultipliers: policyEffects.buildingTypeMultipliers,
+      });
+      if (supportWarning) newNotifications.push(supportWarning);
+
       if (newNotifications.length > 0) {
         const addedNotifications = newNotifications.map(notif => ({
           ...notif,
@@ -9952,12 +9822,18 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Пик производства забега — только когда вырос (см. runPeak.ts).
         ...(nextPrestige !== state.prestige ? { prestige: nextPrestige } : {}),
         lastTick: now,
-        // Use theoretical capacity so UI shows consistent values with analytics
-        // (totalEnergyProduction/Consumption already include building levels and evolution)
-        energyProduction: totalEnergyProduction,
-        energyConsumption: totalEnergyConsumption,
-        energyDemonRent: dt > 0 ? energyDrainDemonsRentTick.div(dt) : D_ZERO,
+        ...energyRates,
         energyEfficiency,
+        energySupportShare,
+        energyFlow: {
+          tiles: keepRecord(state.energyFlow.tiles, energyBalance.tiles),
+          work: keepRecord(state.energyFlow.work, supportWork.work),
+          cultureWork: keepRecord(state.energyFlow.cultureWork, supportWork.cultureWork),
+          supportFull: energyBalance.supportFull,
+          supportOffGrid: supportWork.offGrid,
+          shed: energyBalance.supportShed > 0 ? energyBalance.shedEfficiency : 1,
+          outputBoost: energyBalance.outputBoost,
+        },
         ...(traceFlows
           ? {
               debug: {
@@ -10105,7 +9981,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Новая партия тоже по правкам: стартовые кредиты, каталог, прочность базы.
       await tuningReady;
       get().resetGame();
-      noteWorkingRow({ slotId: found.slotId, saveId: null, revision: null });
+      noteWorkingRow({ slotId: found.slotId, saveId: null, revision: null, vaultSeq: found.vaultSeq });
       markSaveLoaded();
       return { ok: true };
     }
@@ -10147,7 +10023,9 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // База в памяти настоящая — только теперь вкладке можно писать.
       noteWorkingRow(found);
+      patchSaveSession({ baseWrittenAt: Number(save.writtenAt ?? save.savedAt) || 0 });
       markSaveLoaded();
+      if (found.vaultOp) workingSave.resumeOp(found.vaultOp);
       try {
         get().creditOfflineMining(savedAt);
       } catch (e) {
@@ -10165,12 +10043,15 @@ export const useGameStore = create<GameState>((set, get) => ({
        * версия строки к этому моменту была уже известна, и автосейв записывал полупустое
        * состояние без единого конфликта.
        */
-      patchSaveSession({ loaded: false, saveId: null, revision: null });
+      patchSaveSession({ loaded: false, saveId: null, revision: null, vaultOp: null });
       // Не открылся локальный снимок — выбрасываем его: «Повторить» возьмёт версию с сервера.
       if (found.fromSnapshot) dropSnapshot(before.userId, found.slotId);
       if (openBase && before.userId !== null && before.slotId !== null) {
-        const { userId, slotId, saveId, revision } = before;
-        writeSnapshot({ v: 1, userId, slotId, saveId, revision, writerId: getWriterId(), takenAt: Date.now(), data: openBase });
+        const { userId, slotId, saveId, revision, vaultSeq, vaultOp } = before;
+        writeSnapshot({
+          v: 1, userId, slotId, saveId, revision, vaultSeq, vaultOp: vaultOp ?? undefined,
+          writerId: getWriterId(), takenAt: Date.now(), data: openBase,
+        });
       }
       return { ok: false, error: 'SAVE_BROKEN' };
     }
@@ -11179,6 +11060,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       resources: state.resources,
       savedAt: since,
       now: Date.now(),
+      // Сейв, ещё не начавший подключение, получает офлайн по прежним правилам (п. 55).
+      ...(state.energySupportShare > 0
+        ? { energyGrid: { production: state.energyProduction.toNumber(), efficiency: state.energyEfficiency } }
+        : {}),
       ...(nightShiftOn
         ? {
             nightShift: {
@@ -12040,6 +11925,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       energyProduction: D(0),
       energyConsumption: D(0),
       energyDemonRent: D(0),
+      energyOther: D(0),
+      energyFlow: EMPTY_ENERGY_FLOW,
+      energySupportShare: newRunSupportShare(),
       energyEfficiency: 1.0,
       culture: INITIAL_CULTURE,
       maps: INITIAL_MAPS,
@@ -12705,6 +12593,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         energyProduction: D(0),
         energyConsumption: D(0),
         energyDemonRent: D(0),
+        energyOther: D(0),
+        energyFlow: EMPTY_ENERGY_FLOW,
+        energySupportShare: nextRunSupportShare(state.energySupportShare),
         energyEfficiency: 1.0,
       };
 
@@ -12994,6 +12885,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         energyProduction: D(0),
         energyConsumption: D(0),
         energyDemonRent: D(0),
+        energyOther: D(0),
+        energyFlow: EMPTY_ENERGY_FLOW,
+        energySupportShare: nextRunSupportShare(state.energySupportShare),
         energyEfficiency: 1.0,
       };
     });
@@ -15307,7 +15201,7 @@ export function applyLoadedSave(rawSave: unknown): void {
     ? { ...restored.icarus, said: markPrologueSeen(restored.icarus.said, now) }
     : restored.icarus;
 
-  const loaded: LoadedGameState & Pick<GameState, 'uiPrefs' | 'offlineMining' | 'energyDemonRent'> = {
+  const loaded: LoadedGameState & Pick<GameState, 'uiPrefs' | 'offlineMining' | 'energyDemonRent' | 'energyOther' | 'energyFlow'> = {
     ...restored,
     // Сейв старше этой секции: умолчания, а пины подтянет разовый перенос из аккаунта
     // (accountPinsImported, bigplan.md, пункт 30.2).
@@ -15332,18 +15226,19 @@ export function applyLoadedSave(rawSave: unknown): void {
     // Иначе первый же шаг прогнал бы всё отсутствие одним dt.
     lastTick: now,
     energyDemonRent: D(0),
+    energyOther: D(0),
+    energyFlow: EMPTY_ENERGY_FLOW,
     // Отчёт прежней базы: «Забрать» начислило бы чужие ставки в только что загруженную.
     offlineMining: null,
   };
 
   /*
    * Дальше — только применение. Память модулей рядом со стором тоже от прежней базы: фронты
-   * правил автоматизации, фаза медленных подсистем, маршруты логистики (их ключ — координаты
-   * клеток, и у другой базы на тех же клетках он совпал бы).
+   * правил автоматизации, фаза медленных подсистем, маршруты логистики.
    */
   resetBuildingRuleCache();
   resetTickSchedule();
-  logisticsCache.tilesCount = -1;
+  logisticsCache.reset();
   /*
    * Финансы живут в отдельном сторе (clearAllUserData стирает finance-storage). Берутся из
    * МИГРИРОВАННОГО сейва: v3 именно там сдувает вклад, раздутый старой ставкой.

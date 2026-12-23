@@ -24,3 +24,18 @@ export function takeLiveTexture<T extends CachedTexture>(
   inFlight.delete(key);
   return undefined;
 }
+
+/*
+ * Сколько картинок карты уже загрузилось. Значок или тайл, которого ещё нет, карта пропускает, а
+ * дорисовать его должна сама: раньше это выходило случайно, потому что сцена рисовалась 20 раз в
+ * секунду. Теперь она смотрит на этот счётчик (аудит 12.2026, п. 171).
+ */
+let ready = 0;
+
+export function noteTextureReady(): void {
+  ready += 1;
+}
+
+export function texturesReady(): number {
+  return ready;
+}

@@ -6,12 +6,15 @@ import { D, formatCountdown, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isSectionOpen, isSectionUnlocked, maxEraForPrestige, selectChapterPrestige } from '../../core/constants/chapters';
 import { TECHNOLOGIES } from '../../core/constants/technologies';
+import { energyNet } from '../../core/systems/energyBalance';
 import { productionValuePerSec } from '../../core/systems/runPeak';
+import { scaleCounts } from '../../core/systems/supportUpkeep';
 import { detectBottlenecks } from '../../utils/bottleneckDetector';
 import {
   baseInfluencePerSecond,
   baseResearchPointsPerSecond,
   currencyProximityMultipliers,
+  poweredMultipliers,
 } from '../../core/production/currencyRates';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
@@ -141,6 +144,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const energyConsumption = useGameStore((s) => s.energyConsumption);
   const energyEfficiency = useGameStore((s) => s.energyEfficiency);
   const demonRent = useGameStore((s) => s.energyDemonRent);
+  const energyOther = useGameStore((s) => s.energyOther);
   const pollution = useGameStore((s) => s.pollution);
 
   // Ресурсы активной платформы, если игрок на ней; иначе — база.
@@ -160,23 +164,29 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   // Политики («Биткоин-бум», «Квантовые вычисления») множат те же здания — без них шапка
   // показывала бы меньше, чем начисляется (аудит 12.2026, п. 164).
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
-  const proximity = useMemo(
-    () => currencyProximityMultipliers(buildings, aggregatePolicyEffects(activePolicies).buildingTypeMultipliers),
-    [buildings, activePolicies],
+  // Энергия — туда же: у лаборатории, фермы и библиотеки своя доля работы (supportUpkeep.ts).
+  const supportWork = useGameStore((s) => s.energyFlow.work);
+  const multipliers = useMemo(
+    () =>
+      poweredMultipliers(
+        currencyProximityMultipliers(buildings, aggregatePolicyEffects(activePolicies).buildingTypeMultipliers),
+        supportWork,
+        energyEfficiency,
+      ),
+    [buildings, activePolicies, supportWork, energyEfficiency],
   );
   // Культурные здания тоже дают очки — их бывшая «наука» (bigplan 52); без неё шапка
   // показывала бы «+0» при целом квартале библиотек.
   const happinessMult = useGameStore((s) => s.culture.happiness.productivityMultiplier);
   const rpRate = useMemo(
     () =>
-      baseResearchPointsPerSecond(tiles, proximity)
-        .add(cultureResearchPerSecond(countCultureBuildings(buildings), happinessMult))
-        .mul(energyEfficiency),
-    [tiles, proximity, buildings, happinessMult, energyEfficiency],
+      baseResearchPointsPerSecond(tiles, multipliers)
+        .add(cultureResearchPerSecond(scaleCounts(countCultureBuildings(buildings), supportWork), happinessMult)),
+    [tiles, multipliers, buildings, happinessMult, supportWork],
   );
   const influenceRate = useMemo(
-    () => baseInfluencePerSecond(tiles, proximity).mul(energyEfficiency),
-    [tiles, proximity, energyEfficiency],
+    () => baseInfluencePerSecond(tiles, multipliers),
+    [tiles, multipliers],
   );
 
   const combat = useGameStore((s) => s.combat);
@@ -248,8 +258,10 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
    * накопителя напрямую. Без неё здесь «+2/с» при включённом Брокере за 2/с, и при полном
    * накопителе (генераторы тут же доливают списанное) казалось, что аренда заплачена разово.
    */
-  const energyBalance = energyProduction.sub(energyConsumption).sub(demonRent);
-  const powerDeficit = energyEfficiency < 1;
+  const energyBalance = energyNet({ energyProduction, energyConsumption, energyDemonRent: demonRent, energyOther });
+  // Культуру и фермы гасят первыми: сеть «на 100 %», а они уже стоят — это тоже нехватка.
+  const shedShare = useGameStore((s) => s.energyFlow.shed);
+  const powerDeficit = energyEfficiency < 1 || shedShare < 1;
   // Мусор показываем, только когда он уже штрафует: 100 % экологии — не новость.
   const wasteMultiplier = pollution.efficiencyMultiplier;
   const wastePenalty = wasteMultiplier < 0.995;
@@ -288,7 +300,11 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           energyConsumption,
         )}/с${
           demonRent.gt(0) ? `\nАренда подпрограмм: −${formatNumber(demonRent)}/с` : ''
-        }\nЭффективность: ${(energyEfficiency * 100).toFixed(0)}%\nМусор: ${formatNumber(
+        }${
+          energyOther.eq(0) ? '' : `\nЗакупки и работа подпрограмм: ${signed(energyOther.neg())}/с`
+        }\nЭффективность: ${(energyEfficiency * 100).toFixed(0)}%${
+          shedShare < 1 ? `\nКультуре и фермам достаётся ${(shedShare * 100).toFixed(0)}% нужного` : ''
+        }\nМусор: ${formatNumber(
           pollution.wasteAmount,
         )}, экологическая эффективность ${(wasteMultiplier * 100).toFixed(1)}%\nКлик: энергия и экология`}
         onClick={() => openPanel('power')}

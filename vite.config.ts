@@ -51,9 +51,17 @@ export default defineConfig({
            * graph stays a DAG.
            */
           if (id.includes('commonjsHelpers')) return 'vendor-react';
+          /*
+           * То же с помощником `import()` самого Vite: он тоже виртуальный, а первым его зовёт
+           * pixi.js, и rollup клал его в vendor-pixi. Форма входа вызывает `import()` ради игры —
+           * и вместе с тремя строками помощника ждала 137 КБ рендерера (аудит 12.2026, п. 83).
+           */
+          if (id.includes('vite/preload-helper')) return 'vendor-react';
 
           if (!id.includes('node_modules')) return undefined;
 
+          // Шрифт — это одни стили, но их файл тянул за собой весь код `vendor`: пусть едут с входом.
+          if (id.includes('@fontsource')) return undefined;
           if (id.includes('pixi.js')) return 'vendor-pixi';
           if (id.includes('recharts') || id.includes('d3-') || id.includes('victory-vendor')) {
             return 'vendor-charts';
@@ -75,8 +83,12 @@ export default defineConfig({
            *
            * use-sync-external-store belongs here for the same reason: it destructures React
            * eagerly, so it must never be split away from React.
+           *
+           * zustand — целиком и сюда же: ему нужны только React и use-sync-external-store, оба здесь,
+           * так что обратной ссылки в `vendor` не появляется. В `vendor` он держал форму входа на
+           * 35 КБ чужих библиотек графиков и рендерера (аудит 12.2026, п. 83).
            */
-          if (/node_modules\/(react|react-dom|scheduler|use-sync-external-store)\//.test(id)) {
+          if (/node_modules\/(react|react-dom|scheduler|use-sync-external-store|zustand)\//.test(id)) {
             return 'vendor-react';
           }
           return 'vendor';

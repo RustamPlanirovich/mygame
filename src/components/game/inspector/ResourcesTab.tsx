@@ -10,6 +10,7 @@ import { useGameStore } from '../../../features/gameStore';
 import { D, formatNumber } from '../../../core/math/format';
 import type { ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
+import { supportLevel, supportRole } from '../../../core/systems/supportUpkeep';
 import { GameIcon } from '../../ui/icons';
 import type { BuildingTileContext, TilePlacement } from './model';
 
@@ -30,6 +31,12 @@ export function ResourcesTab({ ctx, placement }: { ctx: BuildingTileContext; pla
     }
     return s.resources;
   });
+
+  /*
+   * Сколько клетка даёт или берёт прямо сейчас — из энергобаланса тика (аудит 12.2026, п. 56).
+   * Паспорт стоит рядом: он не знает режима, ускорений базы и простоя. На платформе своя сеть.
+   */
+  const energyFlow = useGameStore((s) => (s.galaxies.activePlatformId ? undefined : s.energyFlow.tiles[tileKey] ?? 0));
 
   const tileBuffer = grid.buffers[tileKey] ?? {};
 
@@ -65,6 +72,10 @@ export function ResourcesTab({ ctx, placement }: { ctx: BuildingTileContext; pla
     return { inputs, outputs, hasInputs, hasOutputs, isBlocked, missingList };
   }, [building, grid.buffers, tileKey, storageLabel]);
 
+  // Лаборатория и культура платят как первый уровень: уровень им пока ничего не даёт (supportUpkeep.ts).
+  const paidLevel = supportRole(building) === 'main' ? buildingLevel : supportLevel(building, buildingLevel);
+  const passport = D(building.energyConsumption ?? 0).mul(energyFlow === undefined ? buildingLevel : paidLevel);
+
   const bufferAmount = (r: ResourceType) => (tileBuffer[r] ? D(tileBuffer[r]!) : D(0));
   const bufferShown = BUFFER_RESOURCES.filter((r) => {
     const prod = building.production?.[r] ? D(building.production[r]!) : D(0);
@@ -80,15 +91,15 @@ export function ResourcesTab({ ctx, placement }: { ctx: BuildingTileContext; pla
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-yellow-300">
               <Zap size={14} className="text-yellow-400" />
-              <span>Потребление энергии:</span>
+              <span>Потребление энергии{energyFlow === undefined ? '' : ' сейчас'}:</span>
             </div>
             <span className="font-mono text-yellow-400">
-              -{formatNumber(building.energyConsumption)}/с
+              -{formatNumber(energyFlow === undefined ? passport : D(Math.max(0, -energyFlow)))}/с
             </span>
           </div>
-          {buildingLevel > 1 && (
+          {energyFlow !== undefined && (
             <div className="text-[10px] text-yellow-200/60 mt-1">
-              На уровне {buildingLevel}: -{formatNumber(building.energyConsumption.mul(buildingLevel))}/с
+              По паспорту{paidLevel > 1 ? ` на уровне ${paidLevel}` : ''}: -{formatNumber(passport)}/с
             </div>
           )}
         </div>
@@ -100,15 +111,15 @@ export function ResourcesTab({ ctx, placement }: { ctx: BuildingTileContext; pla
           <div className="flex items-center justify-between text-xs">
             <div className="flex items-center gap-2 text-green-300">
               <Zap size={14} className="text-green-400" />
-              <span>Производство энергии:</span>
+              <span>Производство энергии{energyFlow === undefined ? '' : ' сейчас'}:</span>
             </div>
             <span className="font-mono text-green-400">
-              +{formatNumber(D(building.production.energy).mul(buildingLevel))}/с
+              +{formatNumber(energyFlow === undefined ? D(building.production.energy).mul(buildingLevel) : D(Math.max(0, energyFlow)))}/с
             </span>
           </div>
-          {buildingLevel > 1 && (
+          {(energyFlow !== undefined || buildingLevel > 1) && (
             <div className="text-[10px] text-green-200/60 mt-1">
-              Базовое: {formatNumber(D(building.production.energy))}/с × уровень {buildingLevel}
+              По паспорту: {formatNumber(D(building.production.energy))}/с × уровень {buildingLevel}
             </div>
           )}
         </div>

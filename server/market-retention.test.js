@@ -135,6 +135,13 @@ describe.skipIf(!url)('Очистка таблиц биржи — PostgreSQL', (
     } finally { await pool.query('ALTER INDEX hidden_index RENAME TO idx_trades_sell_order'); }
   });
 
+  it('номера проведённых операций сейфа хранятся месяц (аудит 12.2026, п. 25)', async () => {
+    await pool.query(`INSERT INTO market_vault_ops (player_id, id, slot_id, kind, resource, amount, save_id, revision, vault_seq, created_at)
+      SELECT $1, gen_random_uuid(), 1, 'deposit', 'steel', 1, 1, 1, n, NOW() - make_interval(days => 27 + n) FROM generate_series(1, 4) n`, [player]);
+    expect((await purge({ batchSize: 1 })).vaultOps).toBe(2);
+    expect((await pool.query('SELECT vault_seq FROM market_vault_ops ORDER BY 1')).rows.map((r) => r.vault_seq)).toEqual([1, 2]);
+  });
+
   it('цены: последняя настоящая остаётся; чат гильдии держит последнюю тысячу', async () => {
     await pool.query(`INSERT INTO market_price_history (resource, price, volume, recorded_at)
       SELECT 'steel', n, 1, NOW() - make_interval(days => 40 + n) FROM generate_series(1, 5) n`);

@@ -9,6 +9,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import type { GameState } from '../../core/gameTypes';
+import { energyByBuilding } from '../../core/systems/energyBalance';
 import { applyLiveData, buildFieldGraph, type LiveInput } from '../../core/systems/productionGraph';
 import { isDepositExhausted, requiredDepositForBuilding } from '../../core/systems/deposits';
 import {
@@ -54,7 +55,6 @@ interface LiveSnapshot {
    * значению, и граф поля пересчитывается, только когда жила действительно кончилась.
    */
   exhaustedKey: string;
-  waveActive: boolean;
 }
 
 function readLive(s: GameState): LiveSnapshot {
@@ -76,10 +76,11 @@ function readLive(s: GameState): LiveSnapshot {
       // Поле новое: состояние, собранное в обход начального (старые тесты, частичный set), его
       // не несёт, а падение вкладки из-за витринного числа хуже, чем ноль аренды на секунду.
       energyDemonRent: s.energyDemonRent ?? D(0),
+      energyOther: s.energyOther ?? D(0),
+      energyRows: energyByBuilding(s.grid.tiles, s.energyFlow?.tiles ?? {}, s.buildings),
     },
     energyEfficiency: s.energyEfficiency,
     exhaustedKey: exhausted.join(';'),
-    waveActive: s.combat.waveEndsAt > Date.now(),
   };
 }
 
@@ -110,7 +111,7 @@ function useProductionGraph(): { graph: ProductionGraph; energyEfficiency: numbe
   const buildings = useGameStore((s) => s.buildings);
 
   const snapshot = useLiveSnapshot();
-  const { exhaustedKey, waveActive } = snapshot;
+  const { exhaustedKey } = snapshot;
 
   const field = useMemo(
     () =>
@@ -124,7 +125,6 @@ function useProductionGraph(): { graph: ProductionGraph; energyEfficiency: numbe
         tileJobs,
         deposits,
         exhaustedTiles: new Set(exhaustedKey ? exhaustedKey.split(';') : []),
-        waveActive,
         width,
         height,
       }),
@@ -138,7 +138,6 @@ function useProductionGraph(): { graph: ProductionGraph; energyEfficiency: numbe
       tileJobs,
       deposits,
       exhaustedKey,
-      waveActive,
       width,
       height,
     ],

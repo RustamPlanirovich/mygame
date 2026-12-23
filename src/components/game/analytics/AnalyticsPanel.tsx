@@ -77,8 +77,8 @@ export const AnalyticsPanel = memo(function AnalyticsPanel() {
 
   // Обновляем данные при открытии панели
   useEffect(() => {
-    const { buildings, resources } = useGameStore.getState();
-    collectData(buildings, resources);
+    const { buildings, resources, energyProduction, energyConsumption } = useGameStore.getState();
+    collectData(buildings, resources, { energyProduction, energyConsumption });
     updateBottlenecks(buildings, resources);
     updateROIs(buildings, resources);
     // eslint-disable-next-line react-hooks/exhaustive-deps

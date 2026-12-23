@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import {
   collectArtUrls,
@@ -6,6 +8,7 @@ import {
   defaultTileVisual,
   isDefaultVisual,
   normalizeTileVisual,
+  normalizeTileVisuals,
   parseTileVisualKey,
   resolveTileVisual,
   tileVisualKey,
@@ -33,7 +36,7 @@ describe('значения по умолчанию', () => {
 
   it('у трёх жил есть готовый арт художника — в штатном размере, без калибровки', () => {
     for (const key of ['deposit:oil', 'deposit:chrome', 'deposit:natural_gas']) {
-      expect(defaultTileVisual(key).art).toMatch(/^\/tiles\/.+\.png$/);
+      expect(defaultTileVisual(key).art).toMatch(/^\/tiles\/.+\.webp$/);
       expect(defaultTileVisual(key).scale).toBe(1);
     }
   });
@@ -119,14 +122,14 @@ describe('что уходит на сервер', () => {
 
 describe('список картинок для предзагрузки', () => {
   it('включает арт по умолчанию, пока его не переопределили', () => {
-    expect(collectArtUrls({})).toContain('/tiles/tile_oil_lake.png');
+    expect(collectArtUrls({})).toContain('/tiles/tile_oil_lake.webp');
   });
 
   it('снятая картинка больше не грузится', () => {
     const urls = collectArtUrls({
       'deposit:oil': { ...defaultTileVisual('deposit:oil'), art: null },
     });
-    expect(urls).not.toContain('/tiles/tile_oil_lake.png');
+    expect(urls).not.toContain('/tiles/tile_oil_lake.webp');
   });
 
   it('картинка из правки попадает в список', () => {
@@ -137,6 +140,34 @@ describe('список картинок для предзагрузки', () => 
       },
     });
     expect(urls).toContain('/api/tiles/assets/my.png');
+  });
+});
+
+describe('плитки в WebP (аудит 12.2026, п. 85)', () => {
+  const onDisk = (url: string) => existsSync(fileURLToPath(new URL(`../../../public${url}`, import.meta.url)));
+
+  it('каждая штатная картинка лежит в public', () => {
+    for (const url of collectArtUrls({})) expect(onDisk(url), url).toBe(true);
+  });
+
+  it('правка с прежним адресом .png показывает ту же плитку, её настройки целы', () => {
+    const moved = normalizeTileVisuals({
+      'deposit:oil': { ...defaultTileVisual('deposit:oil'), art: '/tiles/tile_oil_lake.png', scale: 1.3 },
+      'building:miner_mk1': { ...defaultTileVisual('building:miner_mk1'), art: '/tiles/tile_sand1.png' },
+      'deposit:chrome': { ...defaultTileVisual('deposit:chrome'), art: '/tiles/tile_chrome.png' },
+      'deposit:natural_gas': { ...defaultTileVisual('deposit:natural_gas'), art: '/tiles/tile_sand_gas.png' },
+    });
+    expect(moved['deposit:oil']).toEqual({ ...defaultTileVisual('deposit:oil'), scale: 1.3 });
+    for (const visual of Object.values(moved)) {
+      expect(visual.art).toMatch(/\.webp$/);
+      expect(onDisk(visual.art ?? ''), visual.art ?? '').toBe(true);
+    }
+  });
+
+  it('загруженные и чужие PNG остаются как есть', () => {
+    for (const art of ['/api/tiles/assets/tile_chrome.png', '/tiles/my_tile.png']) {
+      expect(normalizeTileVisual({ art }, defaultTileVisual('deposit:oil')).art).toBe(art);
+    }
   });
 });
 

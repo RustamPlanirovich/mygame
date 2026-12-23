@@ -101,7 +101,7 @@ export function getBuildingCategory(building: BuildingPassport): ProximityCatego
 /**
  * Проверить, соответствует ли здание правилу близости
  */
-function matchesProximityRule(building: Building, rule: ProximityRule): boolean {
+export function matchesProximityRule(building: Building, rule: ProximityRule): boolean {
   // Проверка по типу здания — по id: имена локализованы, а правила ключены id (proximityRules.ts).
   if (rule.targetBuildingType) {
     const types = Array.isArray(rule.targetBuildingType) 
@@ -121,6 +121,25 @@ function matchesProximityRule(building: Building, rule: ProximityRule): boolean 
   }
   
   return true;
+}
+
+/** Сколько соседей правило засчитает; 0 — правило не сработало (соседей меньше minCount). */
+export function effectiveNeighbourCount(rule: ProximityRule, count: number): number {
+  if (count < (rule.minCount || 1)) return 0;
+  return Math.min(count, rule.maxCount || Infinity);
+}
+
+/** Множитель правила при `effectiveCount` засчитанных соседях. */
+export function proximityRuleMultiplier(rule: ProximityRule, effectiveCount: number): number {
+  if (rule.type === 'bonus') {
+    // Бонусы складываются аддитивно: 1.2 + 1.2 = 1.4 (не 1.44)
+    return 1 + (rule.multiplier - 1) * effectiveCount;
+  }
+  if (rule.type === 'penalty') {
+    // Штрафы также аддитивно, но не ниже 0
+    return Math.max(0, 1 - (1 - rule.multiplier) * effectiveCount);
+  }
+  return 1;
 }
 
 /**
@@ -149,30 +168,12 @@ export function calculateProximityBonus(
     // Найти здания, соответствующие правилу
     const matchingNeighbors = inRadius.filter(n => matchesProximityRule(n, rule));
     
-    // Проверить количество
-    const count = matchingNeighbors.length;
-    const minCount = rule.minCount || 1;
-    const maxCount = rule.maxCount || Infinity;
-    
-    if (count >= minCount) {
-      // Ограничить количество эффектов
-      const effectiveCount = Math.min(count, maxCount);
-      
-      // Вычислить итоговый множитель
-      let totalMultiplier = 1;
-      if (rule.type === 'bonus') {
-        // Бонусы складываются аддитивно: 1.2 + 1.2 = 1.4 (не 1.44)
-        totalMultiplier = 1 + (rule.multiplier - 1) * effectiveCount;
-      } else if (rule.type === 'penalty') {
-        // Штрафы также аддитивно
-        totalMultiplier = 1 - (1 - rule.multiplier) * effectiveCount;
-        // Не опускаем ниже 0
-        totalMultiplier = Math.max(0, totalMultiplier);
-      }
-      
+    // Сколько из них засчитать
+    const effectiveCount = effectiveNeighbourCount(rule, matchingNeighbors.length);
+    if (effectiveCount > 0) {
       bonuses.push({
         source: `proximity_rule_${rule.targetBuildingType || rule.targetCategory}`,
-        multiplier: totalMultiplier,
+        multiplier: proximityRuleMultiplier(rule, effectiveCount),
         description: rule.description.replace('{count}', effectiveCount.toString()),
       });
     }

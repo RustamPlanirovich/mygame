@@ -11,9 +11,8 @@ import { GlobalMarketPanel } from './market/GlobalMarketPanel';
 import { GameIcon } from '../ui/icons';
 import { Alert } from '../ui';
 import { checkStorageRoom, storageRoomNotice } from '../../core/systems/storageRoom';
+import { SPOT_RESOURCES } from '../../core/systems/marketHistory';
 import { buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf } from '../../core/systems/marketPrice';
-
-const TRADEABLE: TradeResourceType[] = ['ore', 'ice', 'carbon', 'steel'];
 
 function PriceChart({ points }: { points: Array<{ t: number; price: string }> }) {
   const samples = useMemo(() => {
@@ -253,7 +252,7 @@ function SpotTradingContent({
         <div className="cyber-panel">
           <div className="text-xs text-cyber-text-dim mb-2"><GameIcon icon="📦" /> Ресурсы</div>
           <div className="flex gap-2 overflow-x-auto pb-1">
-            {TRADEABLE.map((r) => {
+            {SPOT_RESOURCES.map((r) => {
               const isActive = r === selected;
               return (
                 <button

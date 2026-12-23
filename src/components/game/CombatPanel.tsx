@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
+import { useNowTicker } from '../../hooks/useNowTicker';
 import { formatNumber, D } from '../../core/math/format.ts';
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import { ShieldAlert } from 'lucide-react';
@@ -16,6 +17,8 @@ export function CombatPanel() {
   const steel = useGameStore((s) => s.resources.steel?.amount ?? D(0));
   const emergencyRepairBase = useGameStore((s) => s.emergencyRepairBase);
   const openIcarus = useUiStore((s) => s.openIcarus);
+  // Отсчёт до волны ведут часы, а не combat: в тишине шаг игры его не меняет (аудит 12.2026, п. 173).
+  const now = useNowTicker(1000);
 
   // Emergency repair costs
   const REPAIR_COST_ENERGY = D(500);
@@ -33,7 +36,6 @@ export function CombatPanel() {
   );
 
   const { basePct, secondsToNextWave, secondsToWaveEnd, waveActive, baseRegen, baseDamagePenalty, canRepair, needsRepair } = useMemo(() => {
-    const now = Date.now();
     const basePctRaw = combat.baseMaxHp.gt(0) ? combat.baseHp.div(combat.baseMaxHp) : combat.baseHp;
     const basePct = Math.max(0, Math.min(1, Number(basePctRaw.toString())));
 
@@ -53,7 +55,7 @@ export function CombatPanel() {
     const needsRepair = combat.baseHp.lt(combat.baseMaxHp);
 
     return { basePct, secondsToNextWave, secondsToWaveEnd, waveActive, baseRegen, baseDamagePenalty, canRepair, needsRepair };
-  }, [combat.baseHp, combat.baseMaxHp, combat.nextWaveAt, combat.waveEndsAt, combat.enemies.length, combat.baseRegenPerSecond, energy, steel]);
+  }, [combat.baseHp, combat.baseMaxHp, combat.nextWaveAt, combat.waveEndsAt, combat.enemies.length, combat.baseRegenPerSecond, energy, steel, now]);
 
   const status = combat.baseHp.lte(0)
     ? 'ОФФЛАЙН'

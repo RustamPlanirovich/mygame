@@ -10,6 +10,8 @@ import { submitDailyScore } from '../utils/dailyApi';
 import { getMapDefinition, mapCompletionGoal } from '../core/constants/maps';
 import type { GameState } from '../core/gameTypes';
 import { createLoopErrorGate, runGuardedFrame } from '../core/systems/loopGuard';
+import { createStepClock, runDueSteps, stepLengthMs } from '../core/systems/stepClock';
+import { OFFLINE_MIN_SECONDS } from '../core/systems/offlineProgress';
 
 /**
  * Пройдена ли текущая карта (bigplan.md, замечание к итерации 11).
@@ -92,7 +94,7 @@ function reportLoopError(where: 'tick' | 'frame', error: unknown): void {
  * СУПЕР-ОПТИМИЗИРОВАННЫЙ игровой цикл
  * 
  * Ключевые оптимизации для достижения 120 FPS:
- * 1. РАЗДЕЛЕНИЕ логики и рендеринга: tick() вызывается реже (15-30 раз/сек)
+ * 1. РАЗДЕЛЕНИЕ логики и рендеринга: tick() вызывается реже (10 раз/сек, см. stepClock.ts)
  * 2. requestAnimationFrame работает на полной скорости для плавного UI
  * 3. Тяжёлые операции (achievements, signals) вынесены в отдельные интервалы
  * 4. Батчинг обновлений состояния
@@ -105,7 +107,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
   
   const requestRef = useRef<number>();
   const previousTimeRef = useRef<number>();
-  const accumulatedTimeRef = useRef<number>(0);
+  const stepClockRef = useRef(createStepClock());
   const achievementCheckRef = useRef<number>(0);
   const signalCheckRef = useRef<number>(0);
   const rulesCheckRef = useRef<number>(0);
@@ -131,13 +133,6 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
   /** Настенные часы прошлого кадра — см. wallGapMs в animate. */
   const lastWallRef = useRef<number | null>(null);
 
-  // КЛЮЧЕВАЯ ОПТИМИЗАЦИЯ: Логика обновляется с фиксированной частотой
-  // Для idle-игры 20 тиков/сек достаточно - визуально разницы нет
-  // Это снижает нагрузку tick() в 3-6 раз при целевых 60-120 FPS
-  const LOGIC_FPS = Math.min(targetFPS, 20); // Логика max 20 раз в секунду
-  const logicFrameTime = 1000 / LOGIC_FPS;
-  const maxFrameTime = logicFrameTime * 3;
-
   // Обновляем ссылки при изменении store
   useEffect(() => {
     const unsubscribe = useGameStore.subscribe((state) => {
@@ -157,38 +152,22 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
 
     /*
      * СОН БЕЗ СКРЫТИЯ ВКЛАДКИ (аудит 12.2026, п. 126). Ноутбук засыпает с открытой игрой, и
-     * visibilitychange приходит не всегда, а накопитель ниже зажат тремя шагами: из 78 с сна
-     * считалось 3. Разрыв настенных часов между кадрами оплачиваем как офлайн.
+     * visibilitychange приходит не всегда, а запас непосчитанного времени ниже ограничен: из 78 с
+     * сна считалось 3. Разрыв настенных часов между кадрами оплачиваем как офлайн.
      */
     const wall = Date.now();
     const gap = wallGapMs(lastWallRef.current, wall, isHiddenRef.current);
     lastWallRef.current = wall;
     if (gap > 0) void resumeAfterAway(gap);
 
-    // Накапливаем время
-    accumulatedTimeRef.current += deltaTime;
+    /*
+     * Непосчитанное время копится и догоняется, а не теряется: сколько шагов и почему столько —
+     * core/systems/stepClock.ts (аудит 12.2026, п. 77). Разрыв, который уже оплачен как офлайн,
+     * в запас не идёт: иначе его конец начислялся бы дважды.
+     */
+    if (gap > 0) stepClockRef.current.backlogMs = 0;
 
-    // Ограничиваем накопление чтобы избежать "спирали смерти"
-    if (accumulatedTimeRef.current > maxFrameTime) {
-      accumulatedTimeRef.current = maxFrameTime;
-    }
-
-    // ОПТИМИЗАЦИЯ: Максимум 2 обновления за кадр (вместо 5)
-    // Это предотвращает ситуацию когда один тяжёлый кадр вызывает каскад
-    let updates = 0;
-    const maxUpdates = 2;
-
-    while (accumulatedTimeRef.current >= logicFrameTime && updates < maxUpdates) {
-      const dt = logicFrameTime / 1000; // Конвертируем в секунды
-
-      /*
-       * Время шага списываем ДО работы, а не после (аудит 12.2026, п. 5): ошибка посреди шага
-       * оставила бы его в накопителе, и каждый следующий кадр считал бы то же время снова —
-       * база пошла бы быстрее реального времени.
-       */
-      accumulatedTimeRef.current -= logicFrameTime;
-      updates++;
-
+    const step = (dt: number) => {
       // ОПТИМИЗАЦИЯ: Вызываем tick напрямую через ref
       /*
        * Звук завершения стройки/улучшения (bigplan.md, пункты 16, 18, 19). Ловим по уменьшению
@@ -328,8 +307,15 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
       }
 
       // Просчитанное в фоне игровое время вычтется из офлайна: платить дважды не за что.
-      if (isHiddenRef.current) simulatedWhileHiddenRef.current += logicFrameTime;
-    }
+      if (isHiddenRef.current) simulatedWhileHiddenRef.current += dt * 1000;
+    };
+
+    runDueSteps(stepClockRef.current, {
+      elapsedMs: gap > 0 ? 0 : deltaTime,
+      stepMs: stepLengthMs(targetFPS),
+      now: () => performance.now(),
+      step,
+    });
 
     // Подсчет FPS
     frameCountRef.current++;
@@ -344,7 +330,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
         lastLogTimeRef.current = time;
       }
     }
-  }, [logicFrameTime, maxFrameTime]);
+  }, [targetFPS]);
 
   useEffect(() => {
     // Следующий кадр планируется всегда, даже если этот упал (аудит 12.2026, п. 5).
@@ -385,8 +371,8 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
    *
    * ВОЗВРАЩЕНИЕ К СВЁРНУТОЙ ВКЛАДКЕ — ТОЖЕ ОФЛАЙН (второе назначение этого же эффекта).
    *
-   * rAF в скрытой вкладке браузер не вызывает, а накопитель времени зажат `maxFrameTime`:
-   * догоняющих тиков нет, база стоит намертво. При этом отчёт об офлайн-добыче считался
+   * rAF в скрытой вкладке браузер не вызывает, а запас непосчитанного времени ограничен
+   * секундами (stepClock.ts): база стоит намертво. При этом отчёт об офлайн-добыче считался
    * ТОЛЬКО в `loadGame`, то есть при перезагрузке страницы. Игрок, который свернул вкладку
    * (или закрыл крышку ноутбука) на четверть часа и вернулся в ту же вкладку, не получал
    * ничего: ни выработки, потому что тик не шёл, ни компенсации, потому что сейв не грузился.
@@ -425,6 +411,11 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
       simulatedWhileHiddenRef.current = 0;
       // Это время посчитано здесь: следующий кадр не должен принять его за сон.
       lastWallRef.current = now;
+      // Оплаченное офлайном в догоняющие шаги не идёт; короче порога — игра догонит, сколько может.
+      if (away >= OFFLINE_MIN_SECONDS * 1000) {
+        previousTimeRef.current = undefined;
+        stepClockRef.current.backlogMs = 0;
+      }
 
       // Сначала сверка версии: пока вкладка спала, партию могли продолжить на телефоне (п. 13).
       void resumeAfterAway(away);

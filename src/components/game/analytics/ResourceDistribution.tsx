@@ -15,6 +15,7 @@ import {
   createResourceDistributionData,
   createEnergyConsumptionData,
 } from '../../../utils/analyticsHelpers';
+import { energyByBuilding } from '../../../core/systems/energyBalance';
 import { distributionSignature } from './distributionSignature';
 
 type DistributionType = 'resources' | 'energy' | 'production';
@@ -27,7 +28,10 @@ type GameState = ReturnType<typeof useGameStore.getState>;
 
 function computeDistribution(state: GameState, type: DistributionType): LabeledDataPoint[] {
   return type === 'energy'
-    ? createEnergyConsumptionData(state.buildings)
+    ? createEnergyConsumptionData(
+        energyByBuilding(state.grid.tiles, state.energyFlow.tiles, state.buildings),
+        state.energyConsumption.add(state.energyDemonRent).add(state.energyOther.max(0)).toNumber(),
+      )
     : createResourceDistributionData(state.resources, 8);
 }
 

@@ -72,6 +72,11 @@ export async function deleteGame(slotId: number): Promise<{ ok: boolean; error?:
  * автосейва возвращал прежнюю базу), а прежняя партия — в историю на сервере.
  */
 export async function openSaveCopy(saveId: number): Promise<{ ok: boolean; error?: string }> {
+  // Операция сейфа без ответа относится к прежней партии: её исход надо узнать, пока она открыта.
+  if (getSaveSession().vaultOp) {
+    await useGameStore.getState().saveGame();
+    if (getSaveSession().vaultOp) return { ok: false, error: 'VAULT_OP_PENDING' };
+  }
   const { takeover } = getSaveSession();
   // До загрузки, а не после: автосейв, успевший между ними, записал бы копию, не сложив прежнюю
   // партию в историю.
@@ -87,7 +92,7 @@ export async function openSaveCopy(saveId: number): Promise<{ ok: boolean; error
     // Версию рабочей строки вкладка не знает — та самая, которая не прочиталась.
     if (slotId === null) return { ok: false, error: 'NOT_LOADED' };
     const working = await getWorkingSave(slotId);
-    noteWorkingRow({ slotId, saveId: working?.saveId, revision: working?.revision });
+    noteWorkingRow({ slotId, saveId: working?.saveId, revision: working?.revision, vaultSeq: working?.vaultSeq });
     markSaveLoaded();
   }
   const saved = await useGameStore.getState().saveGame('replace');

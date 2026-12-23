@@ -14,11 +14,9 @@
  *    зачистка `settleStrayClientTransactions`, зачисляя причитающееся в сейф;
  *  - маршрут apply-transactions отвечает 410 и из клиента убран.
  *
- * ЧТО ОСТАЛОСЬ. Только незавершённые ВЫВОДЫ из сейфа. Это не расчёт сделки, а
- * действие игрока над собственным товаром: сервер уже списал заявленное из сейфа, и
- * до начисления в игру товар «в пути». Если клиент упал между шагами, дочислить
- * может только он — товар живёт в его сейве. От повторного начисления защищает
- * локальная отметка в src/features/vaultBridge.ts.
+ * ЧТО ОСТАЛОСЬ. Незавершённые ВЫВОДЫ, начатые клиентом до 12.2026: сервер списал их из сейфа, а до
+ * сейва они могли не доехать. Новые выводы идут одной транзакцией с сейвом (vaultBridge.ts), поэтому
+ * список только убывает — опустел, и опрашивать больше нечего.
  */
 
 import { useEffect, useRef, useCallback } from 'react';
@@ -38,16 +36,23 @@ export function useMarketTransactions() {
 
   const settlePendingWithdrawals = useMarketStore(state => state.settlePendingWithdrawals);
 
+  const stopPolling = useCallback(() => {
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  }, []);
+
   const settleWithdrawals = useCallback(async () => {
-    // До загрузки сейва начислять некуда: загрузка заменит состояние целиком, а вывод к тому
-    // времени уже подтверждён серверу — товар пропал бы.
+    // До загрузки сейва начислять некуда: загрузка заменит состояние целиком.
     if (!isAuthenticated() || !isSaveLoaded() || isProcessingRef.current) {
       return;
     }
 
     isProcessingRef.current = true;
     try {
-      const settled = await settlePendingWithdrawals();
+      const { settled, left } = await settlePendingWithdrawals({ auto: true });
+      if (left === 0) stopPolling();
       if (settled > 0) {
         console.log(`[MarketTransactions] Дочислено выводов из сейфа: ${settled}`);
       }
@@ -56,7 +61,7 @@ export function useMarketTransactions() {
     } finally {
       isProcessingRef.current = false;
     }
-  }, [settlePendingWithdrawals]);
+  }, [settlePendingWithdrawals, stopPolling]);
 
   useEffect(() => {
     // Небольшая задержка перед первой проверкой, чтобы игра успела загрузиться
@@ -68,12 +73,9 @@ export function useMarketTransactions() {
 
     return () => {
       clearTimeout(initialTimeout);
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
+      stopPolling();
     };
-  }, [settleWithdrawals]);
+  }, [settleWithdrawals, stopPolling]);
 
   // Возвращаем функцию для ручной проверки
   return {

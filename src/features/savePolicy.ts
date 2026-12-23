@@ -6,6 +6,7 @@
  * этих решений стоит игроку базы, а проверить их прогоном интерфейса почти невозможно: нужны
  * две вкладки, обрыв сети посреди ответа и скрытая во время загрузки страница.
  */
+import type { VaultResource } from '../core/gameTypes.market';
 
 /**
  * Зачем пишем.
@@ -23,7 +24,38 @@ const REASONS: readonly SaveReason[] = ['timer', 'hide', 'action', 'leave', 'rep
 export const toSaveReason = (raw: unknown): SaveReason =>
   REASONS.includes(raw as SaveReason) ? (raw as SaveReason) : 'action';
 
-export type SaveResult = { ok: true } | { ok: false; error: string; retry?: boolean };
+export type SaveResult = { ok: true } | { ok: false; error: string; retry?: boolean; message?: string };
+
+/**
+ * Операция сейфа биржи, которую запись партии везёт с собой: сервер проводит обе одной транзакцией
+ * (server/vault-ops.js; аудит 12.2026, п. 25, 35).
+ */
+export interface VaultOp {
+  id: string;
+  /** claim — получить вывод, начатый клиентом до 12.2026. */
+  kind: 'deposit' | 'withdraw' | 'claim';
+  resource: VaultResource;
+  amount: string;
+}
+
+/** Номер операции. Не crypto.randomUUID: по http без шифрования его в браузере нет, а игра открывается и так. */
+export function newVaultOpId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+
+/** Операция, исход которой ещё не известен. */
+export interface PendingVaultOp extends VaultOp {
+  /** Сколько лежало до того, как взнос отложили со склада: возврат не должен упереться в лимит. */
+  before: string;
+  /** Ответ потерялся: до любой следующей записи надо спросить у сервера, прошла ли она. */
+  lost: boolean;
+  /** Игроку уже сказали «ждём связи» — об исходе надо сообщить отдельно. */
+  reported?: boolean;
+}
 
 export interface WriteConditions {
   loaded: boolean;
@@ -57,9 +89,9 @@ export function refuseWrite(reason: SaveReason, c: WriteConditions): string | nu
 /** Что значит отказ сервера и что с ним делать. */
 export type SaveFailure =
   /** Последним писали мы сами, но ответ потерялся: взять версию и повторить. */
-  | { kind: 'own'; saveId: number; revision: number }
+  | { kind: 'own'; saveId: number; revision: number; vaultSeq: number | null }
   /** Записал кто-то другой: вкладка больше не пишет, решает игрок. */
-  | { kind: 'foreign'; saveId: number; revision: number; updatedAt: string | null }
+  | { kind: 'foreign'; saveId: number; revision: number; vaultSeq: number | null; updatedAt: string | null }
   /** Строка есть, а версии мы не знаем: сначала спросить её у сервера. */
   | { kind: 'unknown-revision' }
   | { kind: 'slot-gone' }
@@ -74,6 +106,17 @@ const asId = (value: unknown): number | null => {
   const n = Number(value);
   return value !== null && Number.isInteger(n) && n > 0 ? n : null;
 };
+
+/** Номер операции сейфа: 0 — операций не было, null — сервер его не назвал (старая сборка). */
+export const asVaultSeq = (value: unknown): number | null =>
+  typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : null;
+
+/**
+ * Знает ли состояние вкладки обо всех операциях сейфа. Нет — писать его нельзя даже по просьбе
+ * игрока: внесённое в сейф вернулось бы на склад, а выведенное пропало (п. 25).
+ */
+export const knowsVault = (mine: number | null, server: number | null): boolean =>
+  server === null || (mine ?? 0) === server;
 
 export function classifySaveFailure(status: number, body: unknown, writerId: string): SaveFailure {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
@@ -91,8 +134,9 @@ export function classifySaveFailure(status: number, body: unknown, writerId: str
      * Пустой writerId — НЕ наш: так помечена правка сейва из админки, и запись поверх неё
      * молча отменила бы работу администратора.
      */
-    if (b.writerId === writerId) return { kind: 'own', saveId, revision };
-    return { kind: 'foreign', saveId, revision, updatedAt: typeof b.updatedAt === 'string' ? b.updatedAt : null };
+    const vaultSeq = asVaultSeq(b.vaultSeq);
+    if (b.writerId === writerId) return { kind: 'own', saveId, revision, vaultSeq };
+    return { kind: 'foreign', saveId, revision, vaultSeq, updatedAt: typeof b.updatedAt === 'string' ? b.updatedAt : null };
   }
   // 404 без кода — ответ прокси во время выкатки, а не «сейва нет».
   if (status >= 500 || status === 404 || status === 408 || status === 425 || status === 429) {
@@ -107,6 +151,8 @@ export interface WorkingInfo {
   revision: number;
   writerId: string | null;
   updatedAt?: string | null;
+  /** Последняя операция сейфа в этой игре. null — сервер старой сборки. */
+  vaultSeq?: number | null;
 }
 
 /** Сверка после возвращения во вкладку: на сервере всё ещё наша версия? */
@@ -136,6 +182,10 @@ export interface LocalSnapshot {
   revision: number | null;
   writerId: string;
   takenAt: number;
+  /** Какие операции сейфа учтены в `data`. */
+  vaultSeq?: number | null;
+  /** Операция, ушедшая на сервер без ответа. В `data` она НЕ учтена: исход узнает загрузка. */
+  vaultOp?: VaultOp;
   data: Record<string, unknown>;
 }
 
@@ -154,6 +204,9 @@ export interface ServerSave {
  * Без проверки версии он воскресил бы старую базу поверх сыгранного на телефоне, без userId —
  * попал бы в чужой аккаунт. Разошедшаяся версия допустима в одном случае: последним писал сам
  * автор снимка — запись при скрытии дошла, а ответа вкладка уже не увидела.
+ *
+ * Операция сейфа — такая же запись, но снимок без неё вернул бы внесённое на склад. Поэтому номер
+ * обязан совпасть, либо недостающая операция — та самая, что лежит в снимке.
  */
 export function snapshotContinues(snapshot: LocalSnapshot | null, server: ServerSave): boolean {
   if (!snapshot || server.userId === null || server.slotId === null) return false;
@@ -162,7 +215,9 @@ export function snapshotContinues(snapshot: LocalSnapshot | null, server: Server
   const w = server.working;
   if (!w) return snapshot.saveId === null;
   if (snapshot.saveId === w.saveId && snapshot.revision === w.revision) return true;
-  return w.writerId !== null && w.writerId === snapshot.writerId;
+  if (w.writerId === null || w.writerId !== snapshot.writerId) return false;
+  const known = snapshot.vaultSeq ?? null;
+  return knowsVault(known, w.vaultSeq ?? null) || (!!snapshot.vaultOp && knowsVault((known ?? 0) + 1, w.vaultSeq ?? null));
 }
 
 export function parseSnapshot(raw: string | null): LocalSnapshot | null {
@@ -286,6 +341,8 @@ export function saveProblemText(error: string): string {
       return 'База ещё не загружена.';
     case 'SAVE_HALTED':
       return 'Партия открыта в другом месте.';
+    case 'VAULT_OP_PENDING':
+      return 'Сервер ещё не ответил, прошла ли операция с сейфом биржи. Попробуйте, когда вернётся связь.';
     case 'ACCOUNT_BANNED':
       return 'Аккаунт заблокирован.';
     case 'SAVE_NAME_EXISTS':
@@ -338,6 +395,20 @@ export function createSerialWriter<R>(write: (reason: SaveReason) => Promise<R>)
         });
       queued = job;
       return job.promise;
+    },
+    /**
+     * Запись, которую нельзя слить с соседней: операция сейфа. Ждёт, пока очередь опустеет, а не
+     * отказывает из-за идущего автосейва (п. 25).
+     */
+    async exclusive(run: () => Promise<R>): Promise<R> {
+      while (active || queued) {
+        await (queued?.promise ?? active)!.then(() => undefined, () => undefined);
+      }
+      const job: Promise<R> = run().finally(() => {
+        if (active === job) active = null;
+      });
+      active = job;
+      return job;
     },
     /** Дождаться, пока не останется ни идущей, ни ждущей записи. */
     async idle(): Promise<void> {

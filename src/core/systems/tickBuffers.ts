@@ -8,8 +8,8 @@
  *
  * ЧТО ЗДЕСЬ РЕШЕНО И ПОЧЕМУ ЭТО НЕ ПРОСТО ОБЁРТКА
  *
- * 1. КЭШ РАЗБОРА. Одна и та же строка превращается в Decimal один раз за тик. На базе с
- *    сотней клеток это разница между тысячами вызовов конструктора и десятками.
+ * 1. КЭШ РАЗБОРА. Одна и та же строка превращается в Decimal один раз — и не за тик, а пока
+ *    она в ходу: кэш общий на все шаги, а запись кладёт в него готовое число (см. parseStock).
  *
  * 2. КОПИРОВАНИЕ ПРИ ПЕРВОЙ ЗАПИСИ. Объект буферов клетки копируется не на каждую запись,
  *    а один раз, при первом изменении. Наивный `{...bufs[key]}` на каждую запись давал бы
@@ -39,6 +39,48 @@ export type BufferMap = Record<string, Partial<Record<ResourceType, string>>>;
 
 const ZERO = D(0);
 
+/*
+ * КЭШ РАЗБОРА МЕЖДУ ШАГАМИ (аудит 12.2026, п. 81). Он жил один шаг, и каждый следующий заново
+ * разбирал из строк все склады клеток: треть шага на базе в 400 зданий.
+ *
+ * ПОЧЕМУ ОН НЕ МОЖЕТ УСТАРЕТЬ. Ключ — сама строка, а не «клетка + ресурс»: загрузка сейва, снос,
+ * payFromBase, правка администратора кладут в буфер другую строку, а значит спрашивают другой
+ * ключ. Сбрасывать кэш не нужно ниоткуда, и забыть это сделать нельзя.
+ *
+ * Память ограничена двумя поколениями: заполнилось свежее — прежнее выбрасывается целиком, а то,
+ * чем пользуются, переезжает в свежее при первом же чтении.
+ */
+const CACHE_LIMIT = 8192;
+let recent = new Map<string, Decimal>();
+let older = new Map<string, Decimal>();
+
+function remember(raw: string, value: Decimal): void {
+  if (recent.size >= CACHE_LIMIT) {
+    older = recent;
+    recent = new Map();
+  }
+  recent.set(raw, value);
+}
+
+/**
+ * Число, записанное в буфере строкой. Объект общий для всех, кто спросил ту же строку, —
+ * Decimal в проекте неизменяемы (это держит fastDecimal.test.ts).
+ */
+export function parseStock(raw: string): Decimal {
+  const hit = recent.get(raw);
+  if (hit) return hit;
+  const value = older.get(raw) ?? D(raw);
+  remember(raw, value);
+  return value;
+}
+
+/**
+ * Разберётся ли строка числа обратно в него же, до бита. У обычного double — да; у совсем малых
+ * и у чисел высших слоёв строка собрана из мантиссы и порядка и последний знак может потерять.
+ * Такие в кэш не кладём: прочитать нужно то, что записано в сейв, а не чуть более точное.
+ */
+const survivesString = (v: Decimal): boolean => v.layer === 0 && (v.mag > 1e-7 || v.mag === 0);
+
 export interface BufferAccess {
   /** Прочитать значение. Отсутствующее — ноль. */
   get: (buffers: BufferMap, key: string, resource: ResourceType) => Decimal;
@@ -58,23 +100,16 @@ export interface BufferAccess {
  * Создать доступ к буферам на время одного тика.
  *
  * Объект буферов НЕ принадлежит модулю: он остаётся у вызывающего (тик пересоздаёт и
- * заменяет его несколько раз). Модуль хранит только то, что нельзя вывести из объекта, —
- * кэш разбора и учёт того, какие клетки уже скопированы.
+ * заменяет его несколько раз). Доступ хранит только то, что нельзя вывести из объекта, —
+ * учёт того, какие клетки уже скопированы.
  */
 export function createBufferAccess(): BufferAccess {
   const owned = new Set<string>();
-  const parsed = new Map<string, Decimal>();
 
   return {
     get(buffers, key, resource) {
       const raw = buffers[key]?.[resource];
-      if (raw == null) return ZERO;
-      let cached = parsed.get(raw);
-      if (!cached) {
-        cached = D(raw);
-        parsed.set(raw, cached);
-      }
-      return cached;
+      return raw == null ? ZERO : parseStock(raw);
     },
 
     set(buffers, key, resource, value) {
@@ -82,7 +117,10 @@ export function createBufferAccess(): BufferAccess {
         buffers[key] = { ...(buffers[key] ?? {}) };
         owned.add(key);
       }
-      buffers[key]![resource] = value.max(ZERO).toString();
+      const stored = value.max(ZERO);
+      const raw = stored.toString();
+      if (survivesString(stored)) remember(raw, stored);
+      buffers[key]![resource] = raw;
       return buffers;
     },
 

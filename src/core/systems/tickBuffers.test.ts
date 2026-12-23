@@ -10,8 +10,9 @@
  *     ЧУЖОЙ объект клетки).
  */
 
-import { describe, expect, it } from 'vitest';
-import { createBufferAccess, deliveryBuffer, type BufferMap } from './tickBuffers';
+import Decimal from 'break_eternity.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createBufferAccess, deliveryBuffer, parseStock, type BufferMap } from './tickBuffers';
 import { D } from '../math/format';
 
 describe('чтение', () => {
@@ -128,6 +129,85 @@ describe('rebind', () => {
     const before = a.get(buffers, 'base', 'ore');
     a.rebind();
     expect(a.get(buffers, 'base', 'ore')).toBe(before);
+  });
+});
+
+/*
+ * Кэш переживает шаг (аудит 12.2026, п. 81). Опасность у такого кэша одна — отдать вчерашний
+ * запас: игрок заплатил со склада, а шаг считает, что деньги на месте. Поэтому проверяется и то,
+ * что лишнего разбора нет, и то, что любая запись мимо шага видна сразу.
+ */
+describe('кэш разбора между шагами (аудит 12.2026, п. 81)', () => {
+  const parse = vi.spyOn(Decimal.prototype, 'fromString');
+  beforeEach(() => {
+    parse.mockClear();
+  });
+
+  it('следующий шаг не разбирает ни прочитанное, ни записанное прошлым', () => {
+    const buffers: BufferMap = { base: { ore: '81.125' }, '1,1': { ore: '81.25' } };
+    const first = createBufferAccess();
+    first.get(buffers, 'base', 'ore');
+    first.set(buffers, '1,1', 'ore', D(81.375));
+    expect(parse).toHaveBeenCalledTimes(1); // '81.125'; записанное разбирать не пришлось
+
+    const second = createBufferAccess();
+    expect(second.get(buffers, 'base', 'ore').toNumber()).toBe(81.125);
+    expect(second.get(buffers, '1,1', 'ore').toNumber()).toBe(81.375);
+    expect(parse).toHaveBeenCalledTimes(1);
+  });
+
+  it('запись мимо шага видна сразу: оплата со склада, снос, загрузка сейва', () => {
+    let buffers: BufferMap = { base: { ore: '500', steel: '20' }, '1,1': { ore: '7' } };
+    const step = createBufferAccess();
+    step.get(buffers, 'base', 'ore');
+    step.get(buffers, '1,1', 'ore');
+
+    // payFromBase: новый объект клетки с новой строкой.
+    buffers = { ...buffers, base: { ...buffers.base, ore: '120' } };
+    expect(createBufferAccess().get(buffers, 'base', 'ore').toNumber()).toBe(120);
+
+    // Даже запись НА МЕСТЕ, которой в сторе быть не должно, не прячется за кэшем.
+    buffers.base!.steel = '3';
+    expect(createBufferAccess().get(buffers, 'base', 'steel').toNumber()).toBe(3);
+
+    // Снос: клетки в буферах больше нет.
+    delete buffers['1,1'];
+    expect(createBufferAccess().get(buffers, '1,1', 'ore').toNumber()).toBe(0);
+
+    // Загрузка другого сейва с теми же клетками.
+    const loaded: BufferMap = { base: { ore: '9e20' }, '1,1': { ore: '500' } };
+    expect(createBufferAccess().get(loaded, 'base', 'ore').eq(D('9e20'))).toBe(true);
+    expect(createBufferAccess().get(loaded, '1,1', 'ore').toNumber()).toBe(500);
+  });
+
+  it('прочитанное после записи — ровно то, что лежит в строке, до последнего бита', () => {
+    const access = createBufferAccess();
+    const buffers: BufferMap = {};
+    let seed = 81;
+    for (let i = 0; i < 3000; i++) {
+      seed = (seed * 48271) % 2147483647;
+      // От 1e-15 до 1e19: у малых и огромных чисел строка теряет последний знак, и кэш обязан это повторить.
+      const value = D(seed / 2147483647).mul(D(10).pow((i % 35) - 15));
+      access.set(buffers, 'base', 'ore', value);
+      const read = access.get(buffers, 'base', 'ore');
+      const parsed = new Decimal(buffers.base!.ore!);
+      expect([read.sign, read.layer, read.mag]).toEqual([parsed.sign, parsed.layer, parsed.mag]);
+    }
+  });
+
+  it('память не растёт: старое забывается, ходовое остаётся', () => {
+    parseStock('81.0625');
+    parseStock('81.09375');
+    for (let i = 0; i < 40_000; i++) {
+      parseStock(String(1e6 + i));
+      parseStock('81.0625'); // спрашивают каждый шаг
+    }
+    expect(parse.mock.calls.filter(([raw]) => raw === '81.0625')).toHaveLength(1);
+    parse.mockClear();
+    parseStock('81.0625');
+    expect(parse).not.toHaveBeenCalled();
+    parseStock('81.09375');
+    expect(parse).toHaveBeenCalledTimes(1);
   });
 });
 

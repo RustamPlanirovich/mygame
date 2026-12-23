@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import * as PIXI from 'pixi.js';
 import { THEME_COLORS } from '../../core/constants/themeColors';
 import { MAP_COLOR, cssColor } from '../../core/tuning/colorParams';
+import { MAP_FX_FPS, MAP_MAX_DENSITY, MAP_STATUS_MS } from '../../core/tuning/mapParams';
 import { getTuningVersion } from '../../core/tuning/tuning';
 import { useGameStore, getBasePos } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
@@ -25,13 +26,11 @@ import { checkBuildingPlacement } from '../../hooks/useProximityWarnings';
 import { getPowerSources } from '../../utils/powerGridHelpers';
 import { calculateLogisticsEfficiency } from '../../utils/logisticsHelpers';
 import { getCurrentEvolution } from '../../core/constants/buildingEvolutions';
-import { jobProgress } from '../../core/systems/construction';
+import { jobProgress, type TileJob } from '../../core/systems/construction';
 import { playSfx } from '../../core/audio/sfx';
 import { hexDistance } from '../../core/math/hexGeometry';
 import {
-  HEX_COL_STEP,
   HEX_HEIGHT,
-  HEX_ROW_STEP,
   HEX_SIZE,
   hexCenter,
   hexPolygonPoints,
@@ -39,6 +38,7 @@ import {
   pixelToHex,
 } from '../../core/math/hexLayout';
 import { clampCamera } from '../../core/math/cameraClamp';
+import { DRAW_MARGIN, mapDetail, visibleCells, type CellRange, type MapDetail } from '../../core/math/mapWindow';
 import {
   isGhostClick,
   pinchCamera,
@@ -47,12 +47,23 @@ import {
   type MapTap,
   type PinchStart,
 } from '../../core/math/mapPointer';
+import { activeGridOf } from '../../core/systems/activeGrid';
 import { isInsideField, resolveMapClick } from '../../core/systems/mapClick';
+import { createMapRedraw } from '../../core/systems/mapRedraw';
+import {
+  barView,
+  barsSignature,
+  depositView,
+  depositsSignature,
+  describeBuilding,
+  type BarCell,
+  type BuildingMapInfo,
+  type DepositCell,
+  type LiveMapState,
+} from '../../core/systems/mapSignature';
 import { isBuildingUnlocked } from '../../core/constants/technologies';
 import {
-  depositRatio,
   isDepositExhausted,
-  isTileRuined,
   requiredDepositForBuilding,
 } from '../../core/systems/deposits';
 import {
@@ -64,8 +75,8 @@ import {
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
 import { createFlowWindow, flowEdges, flowWidth, isInputStarved, recordTransports } from '../../core/systems/flowMap';
 import { isStorageBuilding } from '../../core/systems/storageNetwork';
-import { EFFICIENCY_WARN, tileEfficiency } from '../../core/systems/tileEfficiency';
 import { getIconTexture, preloadIconTextures } from '../ui/icons/pixiIcon';
+import { texturesReady } from '../ui/icons/textureCache';
 import {
   buildTerrainLayer,
   getTerrainTile,
@@ -117,11 +128,11 @@ const RUIN_ICON = 'broken_image';
 const TEXT_Z_INDEX = 1_000_000;
 
 /*
- * Стабильная «пустая карта уровней» для селектора. Литерал `|| {}` каждый раз возвращал бы НОВЫЙ
- * объект, сравнение по ссылке в компараторе ниже всегда давало бы «изменилось», и сетка
- * перерисовывалась бы на каждый тик — а у свежесозданной платформы tileLevels ещё нет.
+ * Стабильная пустая карта клеток для селектора. Литерал `|| {}` каждый раз возвращал бы НОВЫЙ
+ * объект, сравнение по ссылке ниже давало бы «изменилось», и сцена перерисовывалась бы на каждый
+ * шаг — а у свежей платформы нет ни уровней, ни эволюций.
  */
-const EMPTY_TILE_LEVELS: Record<string, number> = {};
+const EMPTY_TILE_MAP: Readonly<Record<string, never>> = {};
 
 // Кэшируем стили для текста чтобы не создавать новые объекты каждый кадр
 const TEXT_STYLES = {
@@ -201,8 +212,7 @@ const TEXT_STYLES = {
  * запомнил цвет, который THEME_COLORS отдал в ту секунду. Цвета карты теперь правит
  * администратор (core/tuning/colorParams.ts), и без этой синхронизации числа на клетках так и
  * остались бы старого цвета до перезагрузки. Зовётся в начале отрисовки; работу делает, только
- * когда сменилась версия правок, — присваивание `fill` дёргает 'update' у всех текстов на стиле,
- * и делать его 20 раз в секунду незачем.
+ * когда сменилась версия правок: присваивание `fill` дёргает 'update' у всех текстов на стиле.
  */
 let textStyleTuningVersion = getTuningVersion();
 function syncTextStyleColors(): void {
@@ -226,6 +236,174 @@ function syncTextStyleColors(): void {
 function clamp(n: number, min: number, max: number) {
   return Math.max(min, Math.min(max, n));
 }
+
+/*
+ * Контур клетки вокруг её центра. Единственное место, где форма клетки превращается в путь:
+ * раньше каждый вызывающий сам решал, гекс это или прямоугольник, и поверх сот рисовались
+ * квадраты 48×48.
+ *
+ * `inset` — насколько контур ужать внутрь клетки (для рамок поверх заливки).
+ */
+function traceCell(g: PIXI.Graphics, cx: number, cy: number, inset = 0): void {
+  g.poly(hexPolygonPoints(cx, cy, HEX_SIZE - inset));
+}
+
+/** Плотность канваса: выше предела глаз разницы не видит, а точек вдвое больше (п. 82). */
+function canvasDensity(): number {
+  return Math.min(window.devicePixelRatio || 1, MAP_MAX_DENSITY.get());
+}
+
+/** Спрайты одного слоя, которые переходят от отрисовки к отрисовке. */
+interface SpritePool {
+  layer: PIXI.Container;
+  items: PIXI.Sprite[];
+  used: number;
+}
+
+/**
+ * Спрайт из пула под уже готовую текстуру. Общая часть глифов и тайлов месторождений: пул один
+ * (спрайты взаимозаменяемы), различаются только размер, якорь и тинт.
+ */
+function takeSprite(pool: SpritePool, texture: PIXI.Texture): PIXI.Sprite {
+  let sp = pool.items[pool.used];
+  if (sp) {
+    sp.texture = texture;
+    sp.visible = true;
+  } else {
+    sp = new PIXI.Sprite(texture);
+    pool.items.push(sp);
+    pool.layer.addChild(sp);
+  }
+  sp.alpha = 1;
+  sp.rotation = 0;
+  /*
+   * z-порядок = порядок отрисовки. Клетки обходятся рядами сверху вниз, поэтому нижний
+   * ряд ложится ПОВЕРХ верхнего — так же, как грунт (terrainTexture.ts). Без этого
+   * перекрытие определялось бы номером слота в пуле, то есть менялось бы при панораме.
+   */
+  sp.zIndex = pool.used;
+  pool.used++;
+  return sp;
+}
+
+function hideUnusedSprites(pool: SpritePool): void {
+  for (let i = pool.used; i < pool.items.length; i++) {
+    if (pool.items[i].visible) pool.items[i].visible = false;
+  }
+}
+
+/**
+ * ЕДИНАЯ ТОЧКА ОТРИСОВКИ ИКОНКИ КЛЕТКИ (редактор тайлов).
+ *
+ * Раньше каждое место рисовало иконку само и знало свой магический размер
+ * (`CELL * 0.6`, `HEX_SIZE * 0.8`, «18 пикселей»). Теперь размер, сдвиг, прозрачность и
+ * сама картинка приходят из общей конфигурации (core/tiles/tileVisual.ts), которую правит
+ * администратор; вызывающий говорит только, ЧТО он рисует и где центр клетки.
+ *
+ * Единица измерения — клетка (высота соты): `scale` и сдвиги задаются в её долях, поэтому
+ * настройка не разъезжается при зуме.
+ *
+ * Возвращает спрайт или null: иконка скрыта в настройках либо текстура ещё не готова. Когда она
+ * догрузится, сцену перерисует счётчик texturesReady().
+ *
+ * `glyph` — штатный значок набора; он используется, когда картинка не назначена.
+ * `alpha` — прозрачность, которую посчитал сам рендер (стройка, пауза, остаток жилы);
+ * настройка тайла её домножает, а не отменяет.
+ */
+function drawTileIcon(
+  pool: SpritePool,
+  key: string,
+  glyph: string,
+  x: number,
+  y: number,
+  alpha = 1,
+): PIXI.Sprite | null {
+  const visual = resolveTileVisual(key, getTileVisuals());
+  if (visual.hidden) return null;
+
+  const art = visual.art ? getTileArt(visual.art) : null;
+  let sp: PIXI.Sprite;
+
+  if (art) {
+    sp = takeSprite(pool, art.texture);
+    /*
+     * Картинка цветная: тинт обязан быть белым, иначе её перекрасит.
+     *
+     * На клетку кладётся ВЕСЬ холст файла вместе с прозрачными полями, а размер задаёт,
+     * сколько клеток занимает плитка грунта на этом холсте (калибровка общая — terrainArtFrame).
+     * Поэтому рисунок садится ровно туда, куда его поставил художник относительно плитки: лужа
+     * нефти в край клетки, газовый фонтан — выше неё. Пропорции холста сохраняем.
+     */
+    const w = (HEX_HEIGHT / terrainArtFrame()) * visual.scale;
+    sp.width = w;
+    sp.height = w * art.aspect;
+    sp.tint = 0xffffff;
+  } else {
+    // Значок можно подменить другим из набора — тогда меняется ВХОД резолвера, а дальше
+    // всё как обычно: текстуры кешируются по имени значка, лишней растеризации нет.
+    const texture = getIconTexture(visual.glyph ?? glyph);
+    if (!texture) return null;
+    sp = takeSprite(pool, texture);
+    // У значка нет холста художника: его габарит и есть доля клетки.
+    const span = HEX_HEIGHT * visual.scale;
+    sp.width = span;
+    sp.height = span;
+    // Глифы растеризованы белыми, цвет им даёт только тинт.
+    sp.tint = colorToNumber(visual.color) ?? THEME_COLORS.cyberText;
+  }
+
+  sp.anchor.set(0.5, 0.5);
+  sp.x = x + visual.offsetX * HEX_HEIGHT;
+  sp.y = y + visual.offsetY * HEX_HEIGHT;
+  sp.alpha = alpha * visual.opacity;
+  return sp;
+}
+
+/**
+ * СЛОИ КАРТЫ. Каждый рисуется по своему поводу (аудит 12.2026, п. 78 и 171): сцена — когда
+ * изменилось видимое, полосы — когда изменилась эффективность, живой слой — несколько раз в
+ * секунду, пока есть что двигать. Раньше всё это был один Graphics, и враг, проползший на
+ * пиксель, перерисовывал все здания.
+ */
+interface MapLayers {
+  /** Значки клеток. */
+  icons: SpritePool;
+  /** Рамки «нет питания»: контуры стоят на месте, мигает прозрачность всего слоя. */
+  unpowered: PIXI.Graphics;
+  bars: PIXI.Graphics;
+  /** Враги, оборона, дуги стройки. */
+  live: PIXI.Graphics;
+  /** Значки живого слоя: «стрелять нечем», «щит пробит». */
+  liveIcons: SpritePool;
+  selection: PIXI.Graphics;
+}
+
+type CellPoint = { px: number; py: number };
+
+/** Клетки в кадре, которыми занимаются остальные слои. Собирает их отрисовка сцены. */
+interface SceneCells {
+  detail: MapDetail;
+  bars: Array<BarCell & CellPoint>;
+  deposits: DepositCell[];
+  turrets: CellPoint[];
+  shields: CellPoint[];
+  /** Сколько зданий без питания: мигать слою есть зачем, только если они есть. */
+  unpowered: number;
+  jobs: Array<CellPoint & { job: TileJob }>;
+  /** База в кадре; `tint` — обычный цвет домика, в него он возвращается после боя. */
+  base: (CellPoint & { icon: PIXI.Sprite | null; tint: number }) | null;
+}
+
+const emptySceneCells = (detail: MapDetail): SceneCells => ({
+  detail,
+  bars: [],
+  deposits: [],
+  turrets: [],
+  shields: [],
+  unpowered: 0,
+  jobs: [],
+  base: null,
+});
 
 // ─── Конвертеры координат ──────────────────────────────────────────────────
 // Сама математика раскладки живёт в core/math/hexLayout.ts: её проверяют тесты, и она обратна
@@ -254,34 +432,27 @@ export function FactoryGrid() {
     buildingId: string;
   } | null>(null);
   
-  // КРИТИЧНО: Подписываемся только на нужные части стейта, чтобы избежать лишних ререндеров
-  // Если активна платформа - используем её сетку, иначе главную базу
+  /*
+   * КРИТИЧНО: подписываемся только на то, что меняет картинку. Буферов и запасов жил здесь нет
+   * намеренно: их ссылки шаг игры меняет 10–20 раз в секунду, а видно на карте только то, что
+   * перечислено в подписи (core/systems/mapSignature.ts). Живые значения отрисовка берёт сама,
+   * см. readLive.
+   *
+   * Всё берётся из АКТИВНОЙ сетки: у платформы свои уровни, паузы и очередь работ, и значения
+   * главной базы на её клетках означали бы чужие числа.
+   */
   const gameGrid = useGameStore((s) => {
-    const activePlatform = s.galaxies.activePlatformId 
-      ? s.galaxies.platforms.find(p => p.id === s.galaxies.activePlatformId) 
-      : null;
-    const platformGrid = activePlatform ? activePlatform.grid : null;
-    const mainGrid = s.grid;
-    const activeGrid = platformGrid || mainGrid;
-    
+    const activeGrid = activeGridOf(s).grid;
     return {
       tiles: activeGrid.tiles,
       deposits: activeGrid.deposits,
-      // Остатки жил (bigplan 38): по ним рисуются трещины и выцветание выработанных клеток.
-      depositReserves: activeGrid.depositReserves,
-      selected: activeGrid.selected,
       selectedBuildId: activeGrid.selectedBuildId,
-      highlightedBuildingId: (mainGrid as any).highlightedBuildingId,
-      buffers: activeGrid.buffers,
-      tileEvolutionLevels: (mainGrid as any).tileEvolutionLevels || {},
-      tileDisabled: (mainGrid as any).tileDisabled || {},
-      // Незавершённые стройки/улучшения: берём из АКТИВНОЙ сетки — на платформе своя очередь.
-      tileJobs: (activeGrid as any).tileJobs || {},
-      /*
-       * Уровни зданий (Фаза 8.5) — из АКТИВНОЙ сетки: у платформы свои уровни
-       * (см. upgradeBuildingAt), и уровни главной базы на её клетках означали бы чужие числа.
-       */
-      tileLevels: (activeGrid as any).tileLevels || EMPTY_TILE_LEVELS,
+      highlightedBuildingId: s.grid.highlightedBuildingId ?? null,
+      tileEvolutionLevels: activeGrid.tileEvolutionLevels ?? EMPTY_TILE_MAP,
+      tileDisabled: activeGrid.tileDisabled ?? EMPTY_TILE_MAP,
+      // Незавершённые стройки/улучшения.
+      tileJobs: activeGrid.tileJobs ?? EMPTY_TILE_MAP,
+      tileLevels: activeGrid.tileLevels ?? EMPTY_TILE_MAP,
       width: activeGrid.width,
       height: activeGrid.height,
       /*
@@ -295,11 +466,8 @@ export function FactoryGrid() {
     // Shallow compare для оптимизации
     return a.tiles === b.tiles &&
            a.deposits === b.deposits &&
-           a.depositReserves === b.depositReserves &&
-           a.selected === b.selected &&
            a.selectedBuildId === b.selectedBuildId &&
            a.highlightedBuildingId === b.highlightedBuildingId &&
-           a.buffers === b.buffers &&
            a.tileEvolutionLevels === b.tileEvolutionLevels &&
            a.tileDisabled === b.tileDisabled &&
            a.tileJobs === b.tileJobs &&
@@ -314,12 +482,9 @@ export function FactoryGrid() {
     return {
       tiles: showcase.tiles,
       deposits: showcase.deposits,
-      depositReserves: showcase.depositReserves,
-      selected: showcaseSelected,
       selectedBuildId: null,
       // Подсветку витрина задаёт по клеткам (showcase.highlighted), а не по id здания.
       highlightedBuildingId: null,
-      buffers: showcase.buffers as typeof gameGrid.buffers,
       tileEvolutionLevels: showcase.tileEvolutionLevels,
       tileDisabled: showcase.tileDisabled,
       tileJobs: showcase.tileJobs,
@@ -328,8 +493,33 @@ export function FactoryGrid() {
       height: showcase.height,
       basePos: showcase.basePos,
     };
-  }, [showcase, showcaseSelected, gameGrid]);
-  const combat = useGameStore((s) => s.combat);
+  }, [showcase, gameGrid]);
+  // Отдельно от сетки: рамка выбранной клетки — свой слой, нажатие не перерисовывает здания.
+  const gameSelected = useGameStore((s) => activeGridOf(s).grid.selected);
+  const selected = showcase ? showcaseSelected : gameSelected;
+  /*
+   * То, что меняет каждый шаг игры. Не подписка: функция читает стор в момент отрисовки. У
+   * витрины всё своё, а общие множители ей не нужны — иначе при просевшей энергосети базы весь
+   * каталог на витрине пожелтел бы.
+   */
+  const readLive = useCallback((): LiveMapState => {
+    if (showcase) {
+      return {
+        buffers: showcase.buffers,
+        depositReserves: showcase.depositReserves,
+        energyEfficiency: 1,
+        pollutionEfficiency: 1,
+      };
+    }
+    const s = useGameStore.getState();
+    const active = activeGridOf(s).grid;
+    return {
+      buffers: active.buffers,
+      depositReserves: active.depositReserves,
+      energyEfficiency: s.energyEfficiency,
+      pollutionEfficiency: s.pollution.efficiencyMultiplier,
+    };
+  }, [showcase]);
   const buildings = useGameStore((s) => s.buildings);
   /*
    * Турели и щиты считаются по клеткам ГЛАВНОЙ сетки, а не по счётчику каталога: тот растёт
@@ -355,20 +545,8 @@ export function FactoryGrid() {
    * подсветку турелей и щитов гасим — иначе она врала бы про чужую сетку.
    */
   const activePlatformId = useGameStore((s) => s.galaxies.activePlatformId);
-  /*
-   * Ключ перерисовки на время боя.
-   *
-   * Пульсация рамок и бегущие дуги прицела живут только за счёт того, что сцена
-   * перерисовывается каждым тиком. Но подписать эффект прямо на объект `combat` нельзя: тик
-   * пересобирает его 20 раз в секунду ВСЕГДА, и спокойная база начала бы перерисовывать всю
-   * сетку без единой причины. Поэтому ключ меняется только пока идёт тревога, а в тишине это
-   * стабильный ноль — ровно одна перерисовка на завершении волны, чтобы погасить индикаторы.
-   */
-  const combatRedrawKey = useMemo(() => {
-    const now = Date.now();
-    const alarm = combat.baseHp.gt(0) && (combat.enemies.length > 0 || combat.waveEndsAt > now);
-    return alarm ? now : 0;
-  }, [combat]);
+  // Плашка и камера живут по id, бой — по тому, какая сетка на экране (см. activeGridOf).
+  const onPlatform = useGameStore((s) => activeGridOf(s).kind === 'platform');
   // Массовое выделение (bigplan.md, пункты 10 и 28) — UI-состояние, не попадает в сейв.
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const selectTile = useGameStore((s) => s.selectTile);
@@ -416,13 +594,24 @@ export function FactoryGrid() {
   const cleanupRef = useRef<(() => void) | null>(null);
   const initializedRef = useRef(false);
 
-  // Растёт, когда браузер вернул видеоконтекст: сцену надо перерисовать с новыми надписями.
-  const [contextEpoch, setContextEpoch] = useState(0);
+  const layersRef = useRef<MapLayers | null>(null);
+  const cellsRef = useRef<SceneCells>(emptySceneCells(mapDetail(1)));
+  const [redraw] = useState(() => createMapRedraw(() => MAP_STATUS_MS.get()));
+  const selectionDirtyRef = useRef(true);
+  // Нарисовано ли что-нибудь в живом слое: в тишине его не чистим каждый кадр заново.
+  const liveShownRef = useRef(false);
+  const liveDrawnAtRef = useRef(0);
+  /** Один кадр карты. Зовёт тикер pixi; сама функция — ниже, рядом с отрисовкой. */
+  const frameRef = useRef<() => void>(() => {});
+  /*
+   * Отрисовка идёт в тикере, и её исключение React не увидит: карта замерла бы молча, а не
+   * показала «Попробовать снова». Поэтому ошибку переносим в рендер, к PanelBoundary.
+   */
+  const [frameError, setFrameError] = useState<{ error: unknown } | null>(null);
+  if (frameError) throw frameError.error;
 
   // ПУЛ ТЕКСТОВЫХ ОБЪЕКТОВ - храним между кадрами
   const textPoolRef = useRef<PIXI.Text[]>([]);
-  // Иконки на канвасе — спрайты из общего набора, тоже пулятся между кадрами
-  const iconPoolRef = useRef<PIXI.Sprite[]>([]);
   // Отдельный пул для бейджей уровня: они живут в своём слое (см. badgeLayerRef).
   const badgePoolRef = useRef<PIXI.Text[]>([]);
 
@@ -546,18 +735,6 @@ export function FactoryGrid() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePlatformId]);
 
-  /*
-   * Анимации витрины. В игре сцена перерисовывается каждым тиком (меняются буферы), и на этом
-   * держатся пульс рамки «без питания», тревога и бегущие дуги турели. У витрины буферы
-   * неподвижны — перерисовку даёт этот счётчик, с той же частотой, что тик.
-   */
-  const [showcaseFrame, setShowcaseFrame] = useState(0);
-  useEffect(() => {
-    if (!showcaseActive) return;
-    const id = window.setInterval(() => setShowcaseFrame((f) => f + 1), 50);
-    return () => window.clearInterval(id);
-  }, [showcaseActive]);
-
   useEffect(() => {
     worldSizeRef.current = worldSize;
     // If the grid size changes (e.g. expansion), refit only if the user hasn't interacted.
@@ -573,9 +750,14 @@ export function FactoryGrid() {
     for (const b of buildings) map[b.id] = b;
     return map;
   }, [buildings]);
+  const buildingInfo = useMemo(() => {
+    const map: Record<string, BuildingMapInfo> = {};
+    for (const b of buildings) map[b.id] = describeBuilding(b);
+    return map;
+  }, [buildings]);
 
   // MEMOIZATION: Only recalculate when tiles change, not on every tick (buffers update)
-  const { allBuildingsWithCoords, activeLogisticsHubs, powerSources, poweredTiles } = useMemo(() => {
+  const { activeLogisticsHubs, poweredTiles } = useMemo(() => {
     const buildingsWithCoords: Building[] = [];
     const logisticsHubs: Array<{x: number, y: number, radius: number}> = [];
     
@@ -633,9 +815,7 @@ export function FactoryGrid() {
     }
 
     return {
-        allBuildingsWithCoords: buildingsWithCoords,
         activeLogisticsHubs: logisticsHubs,
-        powerSources: sources,
         // Витрина задаёт питание по клеткам: радиусы её станций накрыли бы клетку «без питания».
         poweredTiles: showcase ? new Set(Object.keys(showcase.powered)) : poweredSet
     };
@@ -660,7 +840,7 @@ export function FactoryGrid() {
          */
         backgroundAlpha: 0,
         antialias: true,
-        resolution: window.devicePixelRatio || 1,
+        resolution: canvasDensity(),
         autoDensity: true,
       });
 
@@ -737,6 +917,22 @@ export function FactoryGrid() {
       graphicsRef.current = g;
       world.addChild(g);
 
+      /*
+       * Живые слои — своей render group: правка Graphics внутри группы заставляет pixi заново
+       * собрать её список отрисовки, и без отдельной группы враг пересобирал бы его для всех
+       * зданий.
+       */
+      const liveLayer = new PIXI.Container();
+      liveLayer.isRenderGroup = true;
+      const unpowered = new PIXI.Graphics();
+      const bars = new PIXI.Graphics();
+      const live = new PIXI.Graphics();
+      liveLayer.addChild(unpowered, bars, live);
+      world.addChild(liveLayer);
+
+      const selection = new PIXI.Graphics();
+      world.addChild(selection);
+
       const textLayer = new PIXI.Container();
       /*
        * Порядок вывода задаём zIndex, а не порядком детей. Спрайты берутся из пула, слоты
@@ -748,6 +944,10 @@ export function FactoryGrid() {
       textLayerRef.current = textLayer;
       world.addChild(textLayer);
 
+      const liveIconLayer = new PIXI.Container();
+      liveIconLayer.isRenderGroup = true;
+      world.addChild(liveIconLayer);
+
       /*
        * Потоки (Scens/17, §4.6): стрелки между зданиями, толщина — объём, красная — дефицит на
        * входе. Слой над иконками и под бейджами: стрелка не должна прятать уровень здания.
@@ -756,7 +956,10 @@ export function FactoryGrid() {
        * окно всё равно трёхсекундное, чаще картина не меняется.
        */
       const flowLayer = new PIXI.Graphics();
-      world.addChild(flowLayer);
+      const flowGroup = new PIXI.Container();
+      flowGroup.isRenderGroup = true;
+      flowGroup.addChild(flowLayer);
+      world.addChild(flowGroup);
       const flowWindow = createFlowWindow();
       let lastTransports: unknown = null;
       let lastFlowDraw = 0;
@@ -866,11 +1069,18 @@ export function FactoryGrid() {
        * её в общем `g` значило бы перерисовывать вместе с ней всю карту 60 раз в секунду.
        */
       const boxLayer = new PIXI.Graphics();
-      world.addChild(boxLayer);
+      const boxGroup = new PIXI.Container();
+      boxGroup.isRenderGroup = true;
+      boxGroup.addChild(boxLayer);
+      world.addChild(boxGroup);
 
+      // Пустой clear() каждый кадр стоил 4 % процессора: pixi считает слой изменённым (п. 82).
+      let boxShown = false;
       const drawSelectionBox = () => {
-        boxLayer.clear();
         const box = boxRef.current;
+        if (!box.active && !boxShown) return;
+        boxLayer.clear();
+        boxShown = box.active;
         if (!box.active) return;
 
         const x = Math.min(box.startWorldX, box.curWorldX);
@@ -886,6 +1096,30 @@ export function FactoryGrid() {
       };
 
       app.ticker.add(drawSelectionBox);
+
+      layersRef.current = {
+        icons: { layer: textLayer, items: [], used: 0 },
+        unpowered,
+        bars,
+        live,
+        liveIcons: { layer: liveIconLayer, items: [], used: 0 },
+        selection,
+      };
+      // Слои новые и пустые: после пересоздания app (StrictMode, смена слота) рисуем всё заново.
+      redraw.invalidate();
+      selectionDirtyRef.current = true;
+      liveShownRef.current = false;
+      let frameFailed = false;
+      // До отрисовки кадра (у неё приоритет ниже), поэтому новое видно в том же кадре.
+      app.ticker.add(() => {
+        if (frameFailed) return;
+        try {
+          frameRef.current();
+        } catch (error) {
+          frameFailed = true;
+          setFrameError({ error });
+        }
+      });
 
       app.canvas.style.display = 'block';
       app.canvas.style.width = '100%';
@@ -1419,7 +1653,8 @@ export function FactoryGrid() {
       const ro = new ResizeObserver(() => {
         if (!containerRef.current) return;
         const r = containerRef.current.getBoundingClientRect();
-        app.renderer.resize(Math.max(1, Math.floor(r.width)), Math.max(1, Math.floor(r.height)));
+        // Плотность — тоже здесь: окно переносят на другой монитор, а страницу масштабируют.
+        app.renderer.resize(Math.max(1, Math.floor(r.width)), Math.max(1, Math.floor(r.height)), canvasDensity());
         if (!camRef.current.interacted) fitCamera();
         else updateCameraClamp();
       });
@@ -1442,7 +1677,7 @@ export function FactoryGrid() {
           for (const text of pool.current) text.destroy();
           pool.current = [];
         }
-        setContextEpoch((n) => n + 1);
+        redraw.invalidate();
       };
       app.canvas.addEventListener('webglcontextrestored', onContextRestored);
 
@@ -1548,13 +1783,13 @@ export function FactoryGrid() {
       badgeLayerRef.current = null;
       badgeGfxRef.current = null;
       worldRef.current = null;
+      layersRef.current = null;
       /*
        * Пулы обнуляем вместе со сценой: app.destroy(children) уже уничтожил сами объекты, и
        * попытка переиспользовать их после пересоздания канваса (StrictMode, смена карты)
        * кончилась бы addChild уничтоженного текста.
        */
       textPoolRef.current = [];
-      iconPoolRef.current = [];
       badgePoolRef.current = [];
       initializedRef.current = false;
       updateCameraClampRef.current = null;
@@ -1568,13 +1803,20 @@ export function FactoryGrid() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  useEffect(() => {
+  /**
+   * СЦЕНА: поле, здания, жилы, подписи. Всё, что не движется само по себе; движущееся и полосы
+   * эффективности рисуют функции ниже по клеткам, которые она собрала в cellsRef.
+   *
+   * Возвращает нарисованный диапазон клеток, null — карта ещё не создана.
+   */
+  const drawScene = useCallback((): CellRange | null => {
     const app = appRef.current;
     const g = graphicsRef.current;
+    const layers = layersRef.current;
     const textLayer = textLayerRef.current;
     const badgeLayer = badgeLayerRef.current;
     const badgeGfx = badgeGfxRef.current;
-    if (!app || !g) return;
+    if (!app || !g || !layers) return null;
 
     // Правка палитры карты: подписи захватили цвет при создании (см. syncTextStyleColors).
     // Фон канваса прозрачный — его цвет CSS обёртки, перекрашивать в pixi нечего.
@@ -1594,6 +1836,8 @@ export function FactoryGrid() {
 
     g.clear();
     badgeGfx?.clear();
+    layers.unpowered.clear();
+    layers.icons.used = 0;
 
     // НЕ удаляем детей - пул текстов управляется через visible
 
@@ -1614,45 +1858,25 @@ export function FactoryGrid() {
       }
     }
 
-    /*
-     * Контур клетки вокруг её центра. Единственное место, где форма клетки превращается в путь:
-     * раньше каждый вызывающий сам решал, гекс это или прямоугольник, и половина мест
-     * (подсветка энергосети, зона логистики, рамка штрафа) знала только про прямоугольник —
-     * поверх сот рисовались квадраты 48×48.
-     *
-     * `inset` — насколько контур ужать внутрь клетки (для рамок поверх заливки).
-     */
-    const traceCell = (g: PIXI.Graphics, cx: number, cy: number, inset = 0) => {
-      g.poly(hexPolygonPoints(cx, cy, HEX_SIZE - inset));
-    };
-
-    // Оптимизация: вычисляем видимую область (culling)
+    // Рисуем только клетки под экраном с запасом (culling); камера ушла за запас — рисуем снова.
     const cam = camRef.current;
-    const renderer = app.renderer;
-    const viewportW = renderer.width;
-    const viewportH = renderer.height;
-    
-    // Мировые координаты видимой области
-    const worldLeft = -cam.x / cam.zoom;
-    const worldTop = -cam.y / cam.zoom;
-    const worldRight = worldLeft + viewportW / cam.zoom;
-    const worldBottom = worldTop + viewportH / cam.zoom;
-    
-    // Диапазон видимых клеток с запасом +10 клеток для оптимизации.
-    // У гексов столбцы стоят плотнее строк, поэтому шаги по осям разные: по одному общему
-    // шагу правый край карты обрезался бы (столбцов в тех же пикселях больше).
-    const colStep = HEX_COL_STEP;
-    const rowStep = HEX_ROW_STEP;
-    const bufferCells = 10; // Запас клеток для плавного рендеринга
-    const minX = Math.max(0, Math.floor(worldLeft / colStep) - bufferCells);
-    const maxX = Math.min(grid.width - 1, Math.ceil(worldRight / colStep) + bufferCells);
-    const minY = Math.max(0, Math.floor(worldTop / rowStep) - bufferCells);
-    const maxY = Math.min(grid.height - 1, Math.ceil(worldBottom / rowStep) + bufferCells);
-    
-    // Показывать текст только при достаточном зуме
-    const showText = cam.zoom > 0.4;
-    const showDetailedText = cam.zoom > 0.7;
-    
+    const drawnCells = visibleCells(
+      cam,
+      { w: app.renderer.width, h: app.renderer.height },
+      { w: grid.width, h: grid.height },
+      DRAW_MARGIN,
+    );
+    const { minX, maxX, minY, maxY } = drawnCells;
+
+    // Что показывать на этом масштабе. Новый порог по zoom — только через mapDetail: смена
+    // ступени обязана перерисовать сцену.
+    const detail = mapDetail(cam.zoom);
+    const { text: showText, fine: showDetailedText } = detail;
+
+    const cells = emptySceneCells(detail);
+    cellsRef.current = cells;
+    const { depositReserves } = readLive();
+
     // ПУЛ ТЕКСТОВЫХ ОБЪЕКТОВ: переиспользуем существующие объекты
     const textPool = textPoolRef.current;
     let textPoolIndex = 0;
@@ -1667,7 +1891,7 @@ export function FactoryGrid() {
          * Стиль присваиваем ТОЛЬКО при смене: сеттер `style` в pixi 8 всегда вызывает
          * onViewUpdate(), то есть помечает текст грязным и заставляет пересчитать его текстуру.
          * Пока в пуле было два-три текста, это не замечалось, но бейдж уровня есть у каждого
-         * здания, а сетка перерисовывается до 20 раз в секунду.
+         * здания.
          */
         if (t.style !== style) t.style = style;
         t.visible = true;
@@ -1718,112 +1942,8 @@ export function FactoryGrid() {
       return t;
     };
 
-    // ПУЛ ИКОНОК: спрайты из набора GameIcon, растеризованные один раз.
-    const iconPool = iconPoolRef.current;
-    let iconPoolIndex = 0;
-
-    /**
-     * Спрайт из пула под уже готовую текстуру. Общая часть глифов и тайлов месторождений:
-     * пул один (спрайты взаимозаменяемы), различаются только размер, якорь и тинт.
-     */
-    function takeSpriteFromPool(texture: PIXI.Texture): PIXI.Sprite {
-      let sp: PIXI.Sprite;
-      if (iconPoolIndex < iconPool.length) {
-        sp = iconPool[iconPoolIndex];
-        sp.texture = texture;
-        sp.visible = true;
-        if (textLayer && sp.parent !== textLayer) textLayer.addChild(sp);
-      } else {
-        sp = new PIXI.Sprite(texture);
-        iconPool.push(sp);
-        if (textLayer) textLayer.addChild(sp);
-      }
-      sp.alpha = 1;
-      sp.rotation = 0;
-      /*
-       * z-порядок = порядок отрисовки. Клетки обходятся рядами сверху вниз, поэтому нижний
-       * ряд ложится ПОВЕРХ верхнего — так же, как грунт (terrainTexture.ts). Без этого
-       * перекрытие определялось бы номером слота в пуле, то есть менялось бы при панораме.
-       */
-      sp.zIndex = iconPoolIndex;
-      iconPoolIndex++;
-      return sp;
-    }
-
-    /*
-     * ЕДИНАЯ ТОЧКА ОТРИСОВКИ ИКОНКИ КЛЕТКИ (редактор тайлов).
-     *
-     * Раньше каждое место рисовало иконку само и знало свой магический размер
-     * (`CELL * 0.6`, `HEX_SIZE * 0.8`, «18 пикселей»). Теперь размер, сдвиг, прозрачность и
-     * сама картинка приходят из общей конфигурации (core/tiles/tileVisual.ts), которую правит
-     * администратор; вызывающий говорит только, ЧТО он рисует и где центр клетки.
-     *
-     * Единица измерения — клетка (высота соты): `scale` и сдвиги задаются в её долях, поэтому
-     * настройка не разъезжается при зуме.
-     */
-    const visuals = getTileVisuals();
-    const artUnit = HEX_HEIGHT;
-    /*
-     * Во сколько раз холст файла шире клетки при размере 1. Ассеты нарисованы на том же
-     * холсте, что и грунт, поэтому калибровка у них общая — см. terrainArtFrame().
-     */
-    const artCanvas = artUnit / terrainArtFrame();
-
-    /**
-     * Рисует иконку тайла и возвращает спрайт (или null: иконка скрыта в настройках либо
-     * текстура ещё не готова — кадром позже она появится).
-     *
-     * `glyph` — штатный значок набора; он используется, когда картинка не назначена.
-     * `alpha` — прозрачность, которую посчитал сам рендер (стройка, пауза, остаток жилы);
-     * настройка тайла её домножает, а не отменяет.
-     */
-    const drawTileIcon = (
-      key: string,
-      glyph: string,
-      x: number,
-      y: number,
-      alpha = 1,
-    ): PIXI.Sprite | null => {
-      const visual = resolveTileVisual(key, visuals);
-      if (visual.hidden) return null;
-
-      const art = visual.art ? getTileArt(visual.art) : null;
-      let sp: PIXI.Sprite;
-
-      if (art) {
-        sp = takeSpriteFromPool(art.texture);
-        /*
-         * Картинка цветная: тинт обязан быть белым, иначе её перекрасит.
-         *
-         * На клетку кладётся ВЕСЬ холст файла вместе с прозрачными полями, а размер задаёт,
-         * сколько клеток занимает плитка грунта на этом холсте. Поэтому рисунок садится ровно
-         * туда, куда его поставил художник относительно плитки: лужа нефти в край клетки,
-         * газовый фонтан — выше неё. Пропорции холста сохраняем.
-         */
-        const w = artCanvas * visual.scale;
-        sp.width = w;
-        sp.height = w * art.aspect;
-        sp.tint = 0xffffff;
-      } else {
-        // Значок можно подменить другим из набора — тогда меняется ВХОД резолвера, а дальше
-        // всё как обычно: текстуры кешируются по имени значка, лишней растеризации нет.
-        const texture = getIconTexture(visual.glyph ?? glyph);
-        if (!texture) return null;
-        sp = takeSpriteFromPool(texture);
-        // У значка нет холста художника: его габарит и есть доля клетки.
-        const span = artUnit * visual.scale;
-        sp.width = span;
-        sp.height = span;
-        // Глифы растеризованы белыми, цвет им даёт только тинт.
-        sp.tint = colorToNumber(visual.color) ?? THEME_COLORS.cyberText;
-      }
-
-      sp.anchor.set(0.5, 0.5);
-      sp.x = x + visual.offsetX * artUnit;
-      sp.y = y + visual.offsetY * artUnit;
-      sp.alpha = alpha * visual.opacity;
-      return sp;
-    };
+    const drawIcon = (key: string, glyph: string, x: number, y: number, alpha = 1) =>
+      drawTileIcon(layers.icons, key, glyph, x, y, alpha);
 
     // Cells - рисуем только видимые
     const basePos = getBasePos(grid);
@@ -1833,7 +1953,7 @@ export function FactoryGrid() {
     const iconSpan = HEX_SIZE;
 
     // Low zoom optimization flags
-    const isZoomVeryLow = cam.zoom < 0.5;
+    const isZoomVeryLow = detail.far;
     /*
      * Есть ли под клетками грунт. От этого зависит заливка ПУСТОЙ клетки: без подложки она
      * рисовалась `cyberDark` с альфой 0.4 (иначе пустая клетка ничем не отличалась бы от фона),
@@ -1855,37 +1975,9 @@ export function FactoryGrid() {
     const COLOR_BUILDING_STROKE = THEME_COLORS.cyberBlue;
     const COLOR_DEFAULT_STROKE = THEME_COLORS.cyberGray;
 
-    /*
-     * БОЕВАЯ ИНДИКАЦИЯ (bigplan 39).
-     *
-     * До этого волна выглядела так: где-то по краю карты ползут точки-враги, база молча теряет
-     * HP, а турели и щиты на сетке ничем не отличаются от обычных зданий. Понять, работает ли
-     * оборона вообще, можно было только открыв раздел «Оборона».
-     *
-     * Состояние считаем ОДИН раз до цикла по клеткам: источник у него общий на всю сетку
-     * (`state.combat`), а Decimal-арифметика на каждой клетке при 20 Гц — лишняя работа.
-     * Правила («что считается беззащитной базой») живут в core/systems/baseDefenseStatus.ts,
-     * чтобы карта и плашка тревоги не разошлись в трактовке.
-     */
-    const nowMs = Date.now();
-    // Глобальные множители для полосы эффективности: эффект перерисовывается каждым тиком
-    // (зависит от буферов), так что снимок стора здесь всегда свежий.
-    const storeNow = useGameStore.getState();
-    /*
-     * Витрина показывает иконки, а не состояние базы админа: общие множители ей не нужны —
-     * иначе при просевшей энергосети базы весь каталог на витрине пожелтел бы. Жёлтую и
-     * красную полосу витрина задаёт своими клетками (штраф логистики, пустой вход).
-     */
-    const energyEfficiencyNow = showcase ? 1 : storeNow.energyEfficiency;
-    const pollutionEfficiencyNow = showcase ? 1 : storeNow.pollution.efficiencyMultiplier;
     // Выбран потребитель (не источник) энергии — покрытие рисуется ярче (Scens/19, этап 3.3).
     const selectedBuildDef = grid.selectedBuildId ? buildingsById[grid.selectedBuildId] : undefined;
     const coverageEmphasis = Boolean(selectedBuildDef) && !((selectedBuildDef?.powerGridRadius ?? 0) > 0);
-    const defense = showcase
-      ? computeBaseDefenseStatus(showcaseCombat, baseDefenseCounts, nowMs, false)
-      : computeBaseDefenseStatus(combat, baseDefenseCounts, nowMs, isPeacefulMap);
-    // На платформе рисуется чужая сетка, а combat описывает только главную базу.
-    const defenseAlarm = defense.alarm && (showcase !== null || !activePlatformId);
     /*
      * Логистическая эффективность клетки. В игре — расстояние до базы и зон складов; на витрине
      * штраф стоит только там, где его показывают, иначе рамки «-N%» легли бы на весь каталог.
@@ -1894,10 +1986,6 @@ export function FactoryGrid() {
       showcase
         ? showcase.logistics[`${x},${y}`] ?? 1
         : calculateLogisticsEfficiency({ x, y }, basePos, activeLogisticsHubs, buildingId);
-    const shieldRatio = defense.shieldRatio;
-    const baseTakingDamage = defense.takingDamage;
-    // Общий пульс тревоги: одна фаза на все индикаторы, иначе рамки мигают вразнобой и рябят.
-    const alarmPulse = defenseAlarm ? 0.55 + Math.sin(nowMs / 220) * 0.35 : 0;
 
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
@@ -1970,7 +2058,7 @@ export function FactoryGrid() {
         }
 
         // --- OPTIMIZATION: Merged Power Overlay & Warnings ---
-        if (showText && cam.zoom > 0.5) {
+        if (detail.power) {
              const isPowered = poweredTiles.has(k);
              
              // 1. Green overlay for powered tiles
@@ -1991,19 +2079,20 @@ export function FactoryGrid() {
                       const isSource = bRef.powerGridRadius && bRef.powerGridRadius > 0;
 
                       // Source Icon (Lightning)
-                      if (isSource && showDetailedText && textLayer) {
-                          drawTileIcon('special:power_source', '⚡', px, py - iconSpan / 4, 0.75);
+                      if (isSource && showDetailedText) {
+                          drawIcon('special:power_source', '⚡', px, py - iconSpan / 4, 0.75);
                       }
 
                       // Warning Frame (Red) - Unpowered
                       if (!isSource && !isPowered) {
-                           const pulse = (Math.sin(Date.now() / 500) * 0.2) + 0.6;
-                           traceCell(g, px, py, 2);
-                           g.stroke({ color: THEME_COLORS.cyberRed, width: 2, alpha: pulse });
+                           // Прозрачность мигает у всего слоя сразу, см. drawLive.
+                           traceCell(layers.unpowered, px, py, 2);
+                           layers.unpowered.stroke({ color: THEME_COLORS.cyberRed, width: 2 });
+                           cells.unpowered++;
 
                            // Warning Icon — в левом верхнем углу клетки, но внутри её формы.
-                           if (showDetailedText && textLayer) {
-                               drawTileIcon('special:warning', '⚠', px - iconSpan / 4, py - iconSpan / 4);
+                           if (showDetailedText) {
+                               drawIcon('special:warning', '⚠', px - iconSpan / 4, py - iconSpan / 4);
                             }
                       }
                   }
@@ -2011,29 +2100,11 @@ export function FactoryGrid() {
         }
 
 
-        if (textLayer && showText) {
+        if (showText) {
           if (isBase) {
-            const t = drawTileIcon('special:base', '🏠', px, py);
-            if (t) {
-              /*
-               * Красный дом + пульсирующая рамка, пока по базе действительно идёт урон
-               * (bigplan 39). Раньше единственным следом попадания была просевшая полоса HP
-               * в разделе «Оборона» — на карте не менялось вообще ничего.
-               */
-              if (defenseAlarm && baseTakingDamage) {
-                t.tint = THEME_COLORS.cyberRed;
-              }
-            }
-
-            if (defenseAlarm) {
-              const color = baseTakingDamage ? THEME_COLORS.cyberRed : THEME_COLORS.cyberYellow;
-              traceCell(g, px, py, -2);
-              g.stroke({
-                color,
-                width: baseTakingDamage ? 3.5 : 2,
-                alpha: 0.4 + alarmPulse * 0.55,
-              });
-            }
+            const icon = drawIcon('special:base', '🏠', px, py);
+            // Рамка тревоги и красный домик под ударом — в drawLive.
+            cells.base = { px, py, icon, tint: icon?.tint ?? 0xffffff };
           } else if (hasBuilding) {
             const evolutionLevel = grid.tileEvolutionLevels?.[k] || 0;
             // Optimization: Only compute if needed
@@ -2057,11 +2128,9 @@ export function FactoryGrid() {
              * годится только на снос. Гасим иконку и кладём поверх трещины — иначе вставшая
              * шахта выглядит точно так же, как работающая, и игрок ищет причину в энергосети.
              */
-            const isRuined = isTileRuined(
-              requiredDepositForBuilding(buildingId),
-              grid.depositReserves,
-              k,
-            );
+            const mined = requiredDepositForBuilding(buildingId) !== null;
+            const isRuined = mined && isDepositExhausted(depositReserves, k);
+            if (mined) cells.deposits.push({ key: k, mined });
 
             const centerX = px;
             const centerY = py;
@@ -2070,7 +2139,7 @@ export function FactoryGrid() {
              * альфу после вызова значило бы затирать заданную администратором.
              */
             const stateAlpha = isRuined ? 0.35 : job ? 0.45 : isDisabled ? 0.7 : 1;
-            const t = drawTileIcon(
+            const t = drawIcon(
               tileVisualKey('building', buildingId),
               emoji,
               centerX,
@@ -2090,123 +2159,18 @@ export function FactoryGrid() {
               g.stroke({ color: THEME_COLORS.cyberRed, width: 2, alpha: 0.55 });
 
               if (showDetailedText) {
-                const crack = drawTileIcon('special:ruin', RUIN_ICON, centerX, centerY, 0.85);
+                const crack = drawIcon('special:ruin', RUIN_ICON, centerX, centerY, 0.85);
                 if (crack) crack.tint = THEME_COLORS.cyberRed;
               }
             }
 
-            /*
-             * ТУРЕЛИ И ЩИТЫ ВО ВРЕМЯ АТАКИ (bigplan 39).
-             *
-             * Рисуем только пока идёт волна и только у построенных и включённых сооружений:
-             * недостроенная турель и турель на паузе в бою не участвуют, и подсветка на них
-             * означала бы обратное. Индикатор различает ТРИ состояния, потому что игроку нужно
-             * разное действие в каждом: работает (ничего), нет энергии (чинить энергосеть),
-             * щит пробит (уходить в оборону/чинить базу).
-             */
-            if (defenseAlarm && !isDisabled && !job && !isRuined) {
-              /*
-               * Радиус больше, чем у зелёного «кольца загрузки» (0.7): у турели и щита
-               * `production: {}` — пустой, но truthy, поэтому кольцо загрузки им тоже рисуется.
-               * Разводим их по радиусам, иначе две дуги идут по одному следу и сливаются.
-               */
-              const ringRadius = HEX_SIZE * 0.85;
-
-              if (buildingId === BASE_TURRET_ID) {
-                /*
-                 * Красный цвет оставлен ровно на один случай — «энергии на залп не хватило».
-                 * Турель, у которой просто ещё нет целей (между спавнами карта пустеет),
-                 * красной быть не должна: это не авария, и лечить её нечем.
-                 */
-                const color = defense.turretsStarved ? THEME_COLORS.cyberRed : THEME_COLORS.cyberYellow;
-
-                traceCell(g, px, py);
-                g.fill({ color, alpha: 0.12 + alarmPulse * 0.12 });
-                traceCell(g, px, py, 1);
-                g.stroke({ color, width: 2.5, alpha: 0.45 + alarmPulse * 0.5 });
-
-                if (defense.firing) {
-                  /*
-                   * Прицельная рамка: две дуги, бегущие по кругу навстречу друг другу. Именно
-                   * ДВИЖЕНИЕ отличает стреляющую турель от просто подсвеченной клетки —
-                   * статичную рамку глаз принимает за очередное предупреждение.
-                   */
-                  const spin = (nowMs / 320) % (Math.PI * 2);
-                  const arc = Math.PI * 0.35;
-                  for (const dir of [0, Math.PI]) {
-                    const a0 = spin + dir;
-                    g.moveTo(px + Math.cos(a0) * ringRadius, py + Math.sin(a0) * ringRadius);
-                    g.arc(px, py, ringRadius, a0, a0 + arc)
-                      .stroke({ color: THEME_COLORS.cyberYellow, width: 3, alpha: 0.95 });
-                  }
-                } else if (defense.turretsStarved && showDetailedText) {
-                  // Молния = «цели есть, а стрелять нечем»: причина в энергосети, не в обороне.
-                  // Левый нижний угол: правый верхний уже занят звездой эволюции и
-                  // процентом логистического штрафа, левый верхний — значком «нет питания».
-                  const icon = drawTileIcon(
-                    'special:power_starved',
-                    '⚡',
-                    centerX - iconSpan / 4,
-                    centerY + iconSpan / 4,
-                    0.9,
-                  );
-                  if (icon) icon.tint = THEME_COLORS.cyberRed;
-                }
-              } else if (buildingId === BASE_SHIELD_ID) {
-                const broken = shieldRatio <= 0;
-                const color = broken ? THEME_COLORS.cyberRed : THEME_COLORS.cyberBlue;
-
-                traceCell(g, px, py);
-                g.fill({ color, alpha: 0.10 + alarmPulse * 0.10 });
-                traceCell(g, px, py, 1);
-                g.stroke({ color, width: 2, alpha: 0.4 + alarmPulse * 0.45 });
-
-                if (!broken) {
-                  /*
-                   * Дуга по кругу клетки = ЗАРЯД щита базы. Щит один на всю базу, поэтому все
-                   * модули показывают одно и то же число — так и задумано: это состояние базы,
-                   * а не отдельного здания, и увидеть его нужно с любого края карты.
-                   */
-                  const start = -Math.PI / 2;
-                  g.moveTo(px + Math.cos(start) * ringRadius, py + Math.sin(start) * ringRadius);
-                  g.arc(px, py, ringRadius, start, start + Math.PI * 2 * shieldRatio)
-                    .stroke({ color: THEME_COLORS.cyberBlue, width: 3, alpha: 0.95 });
-                } else if (showDetailedText) {
-                  const icon = drawTileIcon(
-                    'special:warning',
-                    '⚠',
-                    centerX - iconSpan / 4,
-                    centerY + iconSpan / 4,
-                    0.9,
-                  );
-                  if (icon) icon.tint = THEME_COLORS.cyberRed;
-                }
-              }
+            // Недостроенная, выключенная и разрушенная оборона в бою не участвует: подсветка на ней
+            // означала бы обратное.
+            if (!isDisabled && !job && !isRuined) {
+              if (buildingId === BASE_TURRET_ID) cells.turrets.push({ px, py });
+              else if (buildingId === BASE_SHIELD_ID) cells.shields.push({ px, py });
             }
-
-            if (job) {
-              // Дуга заполнения по прогрессу: считается от абсолютного времени, поэтому
-              // не «замирает», если вкладка была свёрнута.
-              const progress = jobProgress(job, Date.now());
-              const radius = HEX_SIZE * 0.78;
-              const startAngle = -Math.PI / 2;
-              const endAngle = startAngle + Math.PI * 2 * progress;
-              const color = job.kind === 'build' ? THEME_COLORS.cyberBlue : THEME_COLORS.cyberYellow;
-
-              // Фоновое кольцо
-              g.moveTo(centerX + radius, centerY);
-              g.arc(centerX, centerY, radius, 0, Math.PI * 2)
-                .stroke({ color, width: 1, alpha: 0.2 });
-
-              if (progress > 0) {
-                g.moveTo(
-                  centerX + Math.cos(startAngle) * radius,
-                  centerY + Math.sin(startAngle) * radius,
-                );
-                g.arc(centerX, centerY, radius, startAngle, endAngle)
-                  .stroke({ color, width: 2.5, alpha: 0.95 });
-              }
-            }
+            if (job) cells.jobs.push({ px, py, job });
 
             /*
              * ЭФФЕКТИВНОСТЬ — ПОЛОСА У НИЖНЕЙ ГРАНИ (Scens/17, §5.3).
@@ -2215,44 +2179,26 @@ export function FactoryGrid() {
              * Полоса считается из тех же множителей, что режут выпуск в тике (энергосеть,
              * загрязнение, логистика), плюс «нет питания» и «пусто на входе»
              * (core/systems/tileEfficiency). Длина — доля эффективности, цвет — зелёный,
-             * жёлтый или красный. Левее бейджа уровня: правый нижний угол занят им.
+             * жёлтый или красный. Левее бейджа уровня: правый нижний угол занят им. Рисует её
+             * drawBars: полосы меняются чаще остальной сцены.
              */
             if (!isDisabled && !job && !isRuined && showDetailedText) {
-              const bRef = buildingsById[buildingId];
-              const produced = bRef ? Object.keys(bRef.production ?? {}) : [];
-              const consumed = bRef ? Object.entries(bRef.consumption ?? {}) : [];
-              if (bRef && (produced.length > 0 || consumed.length > 0)) {
-                const tileBuf = grid.buffers[k];
-                const starved = consumed.some(([res, perSecond]) =>
-                  res !== 'energy' &&
-                  isInputStarved(Number(tileBuf?.[res as ResourceType] ?? 0), Number(perSecond?.toString() ?? 0)),
-                );
-                const eff = tileEfficiency({
-                  powered: poweredTiles.has(k) || Boolean(bRef.powerGridRadius && bRef.powerGridRadius > 0),
-                  energyOnly: produced.length > 0 && produced.every((r) => r === 'energy'),
-                  energyEfficiency: energyEfficiencyNow,
-                  pollutionEfficiency: pollutionEfficiencyNow,
-                  logisticsEfficiency: logisticsAt(x, y, buildingId),
-                  starved,
+              const info = buildingInfo[buildingId];
+              if (info?.hasBar) {
+                cells.bars.push({
+                  key: k,
+                  px,
+                  py,
+                  powered: poweredTiles.has(k),
+                  logistics: logisticsAt(x, y, buildingId),
+                  info,
                 });
-                const color =
-                  eff.tone === 'ok' ? THEME_COLORS.cyberGreen : eff.tone === 'warn' ? THEME_COLORS.cyberYellow : THEME_COLORS.cyberRed;
-                // Нижняя грань — нижнее ребро плоского гекса.
-                const left = centerX - HEX_SIZE / 2;
-                const right = centerX + HEX_SIZE * 0.15;
-                const barY = centerY + HEX_HEIGHT / 2 - 3;
-                const full = right - left;
-                g.moveTo(left, barY).lineTo(right, barY).stroke({ color: THEME_COLORS.cyberBlack, width: 3, alpha: 0.55 });
-                // Пустой вход при хороших множителях — полная красная полоса, а не почти полная зелёная длина.
-                const shown = eff.tone === 'bad' && eff.ratio >= EFFICIENCY_WARN ? 1 : eff.ratio;
-                const filled = Math.max(2, full * shown);
-                g.moveTo(left, barY).lineTo(left + filled, barY).stroke({ color, width: 2, alpha: 0.95 });
               }
             }
 
             // Добавляем звездочку для эволюционированных зданий
             if (evolutionLevel > 0 && showDetailedText) {
-              drawTileIcon(
+              drawIcon(
                 'special:evolution',
                 '⭐',
                 centerX + 12,
@@ -2262,7 +2208,7 @@ export function FactoryGrid() {
 
             // Иконка паузы когда здание отключено
             if (isDisabled && showDetailedText) {
-              drawTileIcon('special:paused', '⏸️', centerX - 10, centerY - 6);
+              drawIcon('special:paused', '⏸️', centerX - 10, centerY - 6);
             }
 
             /*
@@ -2326,10 +2272,10 @@ export function FactoryGrid() {
                * раньше, выработанная показывается трещинами: на неё нельзя ставить шахту, и
                * узнать об этом до клика игрок должен по самой карте.
                */
-              const exhausted = isDepositExhausted(grid.depositReserves, k);
-              const left = depositRatio(grid.depositReserves, k);
+              const { exhausted, left } = depositView(depositReserves, k);
+              cells.deposits.push({ key: k, mined: false });
               if (exhausted) {
-                drawTileIcon('special:deposit_exhausted', RUIN_ICON, px, py);
+                drawIcon('special:deposit_exhausted', RUIN_ICON, px, py);
               } else {
                 /*
                  * Насыщенность = остаток жилы. Диапазон зависит от того, картинка это или
@@ -2337,9 +2283,9 @@ export function FactoryGrid() {
                  * арт на альфе 0.3 выглядит грязью на песке, а не нефтяным озером.
                  */
                 const key = tileVisualKey('deposit', dep);
-                const hasArt = resolveTileVisual(key, visuals).art !== null;
+                const hasArt = resolveTileVisual(key, getTileVisuals()).art !== null;
                 const alpha = hasArt ? 0.7 + left * 0.3 : 0.25 + left * 0.35;
-                drawTileIcon(key, getDepositEmoji(dep), px, py, alpha);
+                drawIcon(key, getDepositEmoji(dep), px, py, alpha);
               }
             }
           }
@@ -2379,18 +2325,9 @@ export function FactoryGrid() {
       }
     }
 
-    // То же для пула иконок.
-    for (let i = iconPoolIndex; i < iconPool.length; i++) {
-      if (iconPool[i].visible) {
-        iconPool[i].visible = false;
-      }
-    }
-
-
-
     // ФАЗА 8.3: ВИЗУАЛИЗАЦИЯ ЛОГИСТИЧЕСКОЙ СЕТИ
     // Отображаем зоны покрытия логистики (склады и логистические центры)
-    if (showText && cam.zoom > 0.6) {
+    if (detail.logistics) {
       // Use memoized list
       const logisticsHubs = activeLogisticsHubs;
       
@@ -2421,9 +2358,9 @@ export function FactoryGrid() {
         }
 
         // Иконка логистического узла
-        if (showDetailedText && textLayer) {
+        if (showDetailedText) {
           const hubCenter = cellCenter(cx, cy);
-          drawTileIcon('special:logistics', '📦', hubCenter.px, hubCenter.py - iconSpan / 4, 0.75);
+          drawIcon('special:logistics', '📦', hubCenter.px, hubCenter.py - iconSpan / 4, 0.75);
         }
       }
       
@@ -2480,16 +2417,193 @@ export function FactoryGrid() {
     const baseMarkerCenter = cellCenter(baseMarkerPos.x, baseMarkerPos.y);
     g.circle(baseMarkerCenter.px, baseMarkerCenter.py, 8).fill({ color: THEME_COLORS.cyberGreen, alpha: 0.8 });
 
-    // Enemies (visual only) - показываем только при достаточном зуме и ограничиваем количество
-    // Враги — бой базы: на витрине они ползли бы по чужому полю.
-    if (!showcase && combat.enemies.length > 0 && showText) {
-      const laneCount = Math.min(8, combat.enemies.length);
-      // Сильно ограничиваем количество врагов при слабом зуме
-      const maxEnemies = cam.zoom > 0.8 ? 16 : cam.zoom > 0.5 ? 8 : 4;
-      const displayCount = Math.min(combat.enemies.length, maxEnemies);
-      
+    hideUnusedSprites(layers.icons);
+    return drawnCells;
+  }, [grid, showcase, readLive, buildingsById, buildingInfo, activeLogisticsHubs, poweredTiles]);
+
+  /** Полосы эффективности. Дешевле всей сцены: сменился один вход — здания и значки на месте. */
+  const drawBars = useCallback(() => {
+    const layers = layersRef.current;
+    if (!layers) return;
+    const g = layers.bars;
+    g.clear();
+    const live = readLive();
+    for (const cell of cellsRef.current.bars) {
+      const { tone, length } = barView(cell, live);
+      const color =
+        tone === 'ok' ? THEME_COLORS.cyberGreen : tone === 'warn' ? THEME_COLORS.cyberYellow : THEME_COLORS.cyberRed;
+      // Нижняя грань — нижнее ребро плоского гекса.
+      const left = cell.px - HEX_SIZE / 2;
+      const right = cell.px + HEX_SIZE * 0.15;
+      const barY = cell.py + HEX_HEIGHT / 2 - 3;
+      g.moveTo(left, barY).lineTo(right, barY).stroke({ color: THEME_COLORS.cyberBlack, width: 3, alpha: 0.55 });
+      const filled = Math.max(2, (right - left) * length);
+      g.moveTo(left, barY).lineTo(left + filled, barY).stroke({ color, width: 2, alpha: 0.95 });
+    }
+  }, [readLive]);
+
+  /**
+   * ЖИВОЙ СЛОЙ: всё, что движется само, — бой, дуги стройки, мигание зданий без питания. Клетки
+   * берёт готовыми у сцены, поэтому сами здания в бою не перерисовываются.
+   */
+  const drawLive = useCallback(() => {
+    const layers = layersRef.current;
+    if (!layers) return;
+    const g = layers.live;
+    const cells = cellsRef.current;
+    const nowMs = Date.now();
+
+    if (cells.unpowered > 0) layers.unpowered.alpha = Math.sin(nowMs / 500) * 0.2 + 0.6;
+
+    /*
+     * БОЕВАЯ ИНДИКАЦИЯ (bigplan 39).
+     *
+     * До этого волна выглядела так: где-то по краю карты ползут точки-враги, база молча теряет
+     * HP, а турели и щиты на сетке ничем не отличаются от обычных зданий. Понять, работает ли
+     * оборона вообще, можно было только открыв раздел «Оборона».
+     *
+     * Правила («что считается беззащитной базой») живут в core/systems/baseDefenseStatus.ts,
+     * чтобы карта и плашка тревоги не разошлись в трактовке.
+     */
+    const { combat } = useGameStore.getState();
+    const defense = showcase
+      ? computeBaseDefenseStatus(showcaseCombat, baseDefenseCounts, nowMs, false)
+      : computeBaseDefenseStatus(combat, baseDefenseCounts, nowMs, isPeacefulMap);
+    // state.combat описывает только главную базу, у платформ бой свой (galaxies.platforms[].combat):
+    // на чужой сетке ни подсветки обороны, ни врагов. У витрины бой выдуманный, врагов в нём нет.
+    const alarm = defense.alarm && (showcase !== null || !onPlatform);
+    const enemies = !showcase && !onPlatform && cells.detail.text ? combat.enemies : [];
+
+    if (cells.base?.icon) {
+      /*
+       * Красный дом, пока по базе действительно идёт урон (bigplan 39). Раньше единственным
+       * следом попадания была просевшая полоса HP в разделе «Оборона» — на карте не менялось
+       * вообще ничего.
+       */
+      cells.base.icon.tint = alarm && defense.takingDamage ? THEME_COLORS.cyberRed : cells.base.tint;
+    }
+
+    const shown = alarm || cells.jobs.length > 0 || enemies.length > 0;
+    if (!shown && !liveShownRef.current) return;
+    liveShownRef.current = shown;
+    g.clear();
+    layers.liveIcons.used = 0;
+
+    if (alarm) {
+      // Общий пульс тревоги: одна фаза на все индикаторы, иначе рамки мигают вразнобой и рябят.
+      const pulse = 0.55 + Math.sin(nowMs / 220) * 0.35;
+      /*
+       * Радиус больше, чем у дуги стройки (0.78): разводим их, иначе две дуги идут по одному
+       * следу и сливаются.
+       */
+      const ringRadius = HEX_SIZE * 0.85;
+      const cornerIcon = (cell: CellPoint, key: string, glyph: string) => {
+        // Левый нижний угол: правый верхний занят звездой эволюции и процентом логистического
+        // штрафа, левый верхний — значком «нет питания».
+        const icon = drawTileIcon(layers.liveIcons, key, glyph, cell.px - HEX_SIZE / 4, cell.py + HEX_SIZE / 4, 0.9);
+        if (icon) icon.tint = THEME_COLORS.cyberRed;
+      };
+
+      if (cells.base) {
+        traceCell(g, cells.base.px, cells.base.py, -2);
+        g.stroke({
+          color: defense.takingDamage ? THEME_COLORS.cyberRed : THEME_COLORS.cyberYellow,
+          width: defense.takingDamage ? 3.5 : 2,
+          alpha: 0.4 + pulse * 0.55,
+        });
+      }
+
+      /*
+       * ТУРЕЛИ И ЩИТЫ ВО ВРЕМЯ АТАКИ. Индикатор различает ТРИ состояния, потому что игроку нужно
+       * разное действие в каждом: работает (ничего), нет энергии (чинить энергосеть), щит пробит
+       * (уходить в оборону/чинить базу).
+       */
+      for (const cell of cells.turrets) {
+        const { px, py } = cell;
+        /*
+         * Красный цвет оставлен ровно на один случай — «энергии на залп не хватило».
+         * Турель, у которой просто ещё нет целей (между спавнами карта пустеет),
+         * красной быть не должна: это не авария, и лечить её нечем.
+         */
+        const color = defense.turretsStarved ? THEME_COLORS.cyberRed : THEME_COLORS.cyberYellow;
+        traceCell(g, px, py);
+        g.fill({ color, alpha: 0.12 + pulse * 0.12 });
+        traceCell(g, px, py, 1);
+        g.stroke({ color, width: 2.5, alpha: 0.45 + pulse * 0.5 });
+
+        if (defense.firing) {
+          /*
+           * Прицельная рамка: две дуги, бегущие по кругу навстречу друг другу. Именно
+           * ДВИЖЕНИЕ отличает стреляющую турель от просто подсвеченной клетки —
+           * статичную рамку глаз принимает за очередное предупреждение.
+           */
+          const spin = (nowMs / 320) % (Math.PI * 2);
+          const arc = Math.PI * 0.35;
+          for (const dir of [0, Math.PI]) {
+            const a0 = spin + dir;
+            g.moveTo(px + Math.cos(a0) * ringRadius, py + Math.sin(a0) * ringRadius);
+            g.arc(px, py, ringRadius, a0, a0 + arc)
+              .stroke({ color: THEME_COLORS.cyberYellow, width: 3, alpha: 0.95 });
+          }
+        } else if (defense.turretsStarved && cells.detail.fine) {
+          // Молния = «цели есть, а стрелять нечем»: причина в энергосети, не в обороне.
+          cornerIcon(cell, 'special:power_starved', '⚡');
+        }
+      }
+
+      const broken = defense.shieldRatio <= 0;
+      for (const cell of cells.shields) {
+        const { px, py } = cell;
+        const color = broken ? THEME_COLORS.cyberRed : THEME_COLORS.cyberBlue;
+        traceCell(g, px, py);
+        g.fill({ color, alpha: 0.1 + pulse * 0.1 });
+        traceCell(g, px, py, 1);
+        g.stroke({ color, width: 2, alpha: 0.4 + pulse * 0.45 });
+
+        if (!broken) {
+          /*
+           * Дуга по кругу клетки = ЗАРЯД щита базы. Щит один на всю базу, поэтому все
+           * модули показывают одно и то же число — так и задумано: это состояние базы,
+           * а не отдельного здания, и увидеть его нужно с любого края карты.
+           */
+          const start = -Math.PI / 2;
+          g.moveTo(px + Math.cos(start) * ringRadius, py + Math.sin(start) * ringRadius);
+          g.arc(px, py, ringRadius, start, start + Math.PI * 2 * defense.shieldRatio)
+            .stroke({ color: THEME_COLORS.cyberBlue, width: 3, alpha: 0.95 });
+        } else if (cells.detail.fine) {
+          cornerIcon(cell, 'special:warning', '⚠');
+        }
+      }
+    }
+
+    for (const { px, py, job } of cells.jobs) {
+      // Дуга заполнения по прогрессу: считается от абсолютного времени, поэтому
+      // не «замирает», если вкладка была свёрнута.
+      const progress = jobProgress(job, nowMs);
+      const radius = HEX_SIZE * 0.78;
+      const startAngle = -Math.PI / 2;
+      const endAngle = startAngle + Math.PI * 2 * progress;
+      const color = job.kind === 'build' ? THEME_COLORS.cyberBlue : THEME_COLORS.cyberYellow;
+
+      // Фоновое кольцо
+      g.moveTo(px + radius, py);
+      g.arc(px, py, radius, 0, Math.PI * 2).stroke({ color, width: 1, alpha: 0.2 });
+
+      if (progress > 0) {
+        g.moveTo(px + Math.cos(startAngle) * radius, py + Math.sin(startAngle) * radius);
+        g.arc(px, py, radius, startAngle, endAngle).stroke({ color, width: 2.5, alpha: 0.95 });
+      }
+    }
+
+    // Враги: ограничиваем количество, особенно при слабом зуме.
+    if (enemies.length > 0) {
+      const { zoom } = camRef.current;
+      const laneCount = Math.min(8, enemies.length);
+      const maxEnemies = zoom > 0.8 ? 16 : zoom > 0.5 ? 8 : 4;
+      const displayCount = Math.min(enemies.length, maxEnemies);
+
       for (let i = 0; i < displayCount; i++) {
-        const e = combat.enemies[i];
+        const e = enemies[i];
         const lane = i % laneCount;
         const t = Math.max(0, Math.min(1, e.distance));
 
@@ -2508,13 +2622,23 @@ export function FactoryGrid() {
       }
 
       // faint line to base
-      const baseLinePos = getBasePos(grid);
-      const baseLineY = cellCenter(baseLinePos.x, baseLinePos.y).py;
+      const basePos = getBasePos(grid);
+      const baseLineY = cellCenter(basePos.x, basePos.y).py;
       g.moveTo(0, baseLineY).lineTo(worldSize.w, baseLineY).stroke({ color: THEME_COLORS.cyberGray, width: 1, alpha: 0.25 });
     }
 
-    if (grid.selected) {
-      const selPos = cellCenter(grid.selected.x, grid.selected.y);
+    hideUnusedSprites(layers.liveIcons);
+  }, [showcase, showcaseCombat, baseDefenseCounts, isPeacefulMap, onPlatform, worldSize, grid]);
+
+  /** Рамки выбранной клетки и массового выделения. */
+  const drawSelection = useCallback(() => {
+    const layers = layersRef.current;
+    if (!layers) return;
+    const g = layers.selection;
+    g.clear();
+
+    if (selected) {
+      const selPos = cellCenter(selected.x, selected.y);
       // Отрицательный inset — рамка чуть ШИРЕ клетки, чтобы не сливаться с её обводкой.
       traceCell(g, selPos.px, selPos.py, -2);
       g.stroke({ color: THEME_COLORS.cyberGreen, width: 2.5, alpha: 0.9 });
@@ -2524,62 +2648,80 @@ export function FactoryGrid() {
      * Массовое выделение (bigplan.md, пункты 10 и 28). Рисуем ПОСЛЕ одиночного выделения,
      * чтобы жёлтая рамка выделенных клеток была видна поверх зелёной рамки активной клетки.
      */
-    const shownSelectedTiles = showcase ? showcase.massSelected : selectedTiles;
-    if (shownSelectedTiles.length > 0) {
-      for (const key of shownSelectedTiles) {
-        const comma = key.indexOf(',');
-        const gx = Number(key.slice(0, comma));
-        const gy = Number(key.slice(comma + 1));
-        if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue;
+    for (const key of showcase ? showcase.massSelected : selectedTiles) {
+      const comma = key.indexOf(',');
+      const gx = Number(key.slice(0, comma));
+      const gy = Number(key.slice(comma + 1));
+      if (!Number.isFinite(gx) || !Number.isFinite(gy)) continue;
 
-        const p = cellCenter(gx, gy);
-        // Только грань, без заливки (Scens/17, §5.3): выделенные клетки должны оставаться видны.
-        traceCell(g, p.px, p.py, -1);
-        g.stroke({ color: THEME_COLORS.cyberYellow, width: 2, alpha: 0.95 });
-      }
+      const p = cellCenter(gx, gy);
+      // Только грань, без заливки (Scens/17, §5.3): выделенные клетки должны оставаться видны.
+      traceCell(g, p.px, p.py, -1);
+      g.stroke({ color: THEME_COLORS.cyberYellow, width: 2, alpha: 0.95 });
     }
-  }, [
-      grid.tiles,
-      grid.deposits,
-      grid.selected,
-      grid.buffers,
-      grid.width,
-      grid.height,
-      grid.tileDisabled,
-      // Дуга прогресса стройки должна появляться и исчезать сразу, не дожидаясь смены буферов.
-      grid.tileJobs,
-      // Бейдж уровня: после улучшения число должно смениться сразу, а не со следующим тиком.
-      grid.tileLevels,
-      // Подсветка выделенных клеток должна появляться сразу после протяжки рамки.
-      selectedTiles,
-      // Витрина: своя сетка и подмены, свой бой и покадровая перерисовка ради анимаций.
-      showcase,
-      showcaseCombat,
-      showcaseFrame,
-      /*
-       * Не сам combat, а ключ тревоги (bigplan 39): он меняется каждым тиком, пока идёт бой,
-       * и замирает в тишине. Так пульсация обороны, заряд щита и краснота базы обновляются
-       * покадрово во время волны, но спокойная база сетку не перерисовывает.
-       */
-      combatRedrawKey,
-      combat.enemies.length,
-      // Индикация обороны относится только к базе: на платформе её не рисуем.
-      activePlatformId,
-      // Число турелей и щитов на сетке базы — от него зависит, что показывать.
-      baseDefenseCounts,
-      isPeacefulMap,
-      worldSize,
-      buildingsById,
-      // Added new dependencies from top-level useMemo
-      allBuildingsWithCoords,
-      activeLogisticsHubs,
-      powerSources,
-      // Правка вида тайлов (редактор карты) должна появляться сразу — и у автора правки,
-      // и у остальных игроков, которым она приехала по SSE.
-      tileVisualRevision,
-      // Видеоконтекст вернулся: пулы надписей пусты, без перерисовки цифр не будет (п. 182).
-      contextEpoch
-  ]);
+  }, [selected, selectedTiles, showcase]);
+
+  /*
+   * КОГДА РИСОВАТЬ. Данные сменились — функция отрисовки новая, и сцену пора рисовать заново;
+   * список зависимостей проверяет линтер. Правка вида тайлов и палитры (tileVisualRevision) едет
+   * мимо React, поэтому стоит отдельно. Остальные поводы решает createMapRedraw.
+   */
+  useEffect(() => {
+    redraw.invalidate();
+  }, [redraw, drawScene, tileVisualRevision]);
+  useEffect(() => {
+    selectionDirtyRef.current = true;
+  }, [drawSelection, tileVisualRevision]);
+  // Предел чёткости правит администратор: новое значение видно сразу, без перезагрузки страницы.
+  useEffect(() => {
+    const renderer = appRef.current?.renderer;
+    if (renderer && renderer.resolution !== canvasDensity()) {
+      renderer.resize(renderer.width, renderer.height, canvasDensity());
+    }
+  }, [tileVisualRevision]);
+
+  useEffect(() => {
+    frameRef.current = () => {
+      const app = appRef.current;
+      if (!app) return;
+      const frame = {
+        now: performance.now(),
+        cam: camRef.current,
+        viewport: { w: app.renderer.width, h: app.renderer.height },
+        field: { w: grid.width, h: grid.height },
+        textures: texturesReady(),
+      };
+      const readSignatures = () => {
+        const live = readLive();
+        const cells = cellsRef.current;
+        return {
+          deposits: depositsSignature(cells.deposits, live.depositReserves),
+          bars: barsSignature(cells.bars, live),
+        };
+      };
+
+      const what = redraw.next(frame, readSignatures);
+      if (what === 'scene') {
+        const drawn = drawScene();
+        if (!drawn) return;
+        drawBars();
+        redraw.sceneDrawn(frame, drawn, readSignatures());
+      } else if (what === 'bars') {
+        drawBars();
+      }
+
+      if (selectionDirtyRef.current) {
+        selectionDirtyRef.current = false;
+        drawSelection();
+      }
+
+      // Запас в 4 мс: кадры приходят не ровно, и без него 20 раз в секунду превращались бы в 15.
+      if (what === 'scene' || frame.now - liveDrawnAtRef.current >= 1000 / MAP_FX_FPS.get() - 4) {
+        liveDrawnAtRef.current = frame.now;
+        drawLive();
+      }
+    };
+  }, [redraw, readLive, drawScene, drawBars, drawLive, drawSelection, grid]);
 
   // Обработчики модального окна
   const handleConfirmPlacement = () => {

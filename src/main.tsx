@@ -8,7 +8,6 @@ import './styles/hud.css';
 import './features/themeTuning'; // Цветовые правки администратора → CSS-переменные на <html>
 import App from './App.tsx';
 import { ErrorBoundary } from './components/ErrorBoundary';
-import './utils/testCommands'; // Тестовые команды для dev режима
 
 /*
  * The global error/unhandledrejection surface lives in index.html so it is armed before
@@ -44,7 +43,26 @@ if (!rootElement) {
     </StrictMode>,
   );
 
+  /*
+   * Заставка уходит, как только под ней есть что показать. Экраны «проверяем вход» и «качаем
+   * игру» помечены `data-under-splash` (App.tsx): за ними заставка остаётся. Смотрим на саму
+   * страницу, а не ждём вызова из App: что бы ни встало на место экрана ожидания — форма входа,
+   * игра или сообщение об ошибке, — заставка его не закроет.
+   */
+  const releaseSplash = (): boolean => {
+    if (rootElement.querySelector('[data-under-splash]')) return false;
+    hideBootSplash();
+    return true;
+  };
   // Two frames after mount the first paint has landed, so removing the splash cannot
   // expose an unpainted root.
-  requestAnimationFrame(() => requestAnimationFrame(hideBootSplash));
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      if (releaseSplash()) return;
+      const waiting = new MutationObserver(() => {
+        if (releaseSplash()) waiting.disconnect();
+      });
+      waiting.observe(rootElement, { childList: true, subtree: true });
+    }),
+  );
 }

@@ -22,6 +22,7 @@ import type {
 // компилировался в реальный импорт и лимиты дублировались числом 288 по месту.
 import { ANALYTICS_CONFIG } from '../core/gameTypes.analytics';
 import { D, formatRate } from '../core/math/format';
+import type { EnergyRow } from '../core/systems/energyBalance';
 import { CHART_COLOR, UI_COLOR, cssColor } from '../core/tuning/colorParams';
 
 // ============================================================================
@@ -458,37 +459,30 @@ export function createResourceDistributionData(
   }));
 }
 
+/** Сколько потребителей показывает круг поимённо; прочие — одной долей. */
+const ENERGY_CONSUMPTION_ROWS = 9;
+
 /**
- * Создаёт данные о потреблении энергии для pie chart
+ * Кто сколько энергии берёт прямо сейчас. Числа — из энергобаланса тика, те же, что в шапке:
+ * раньше круг складывал паспорт × число зданий и при расходе 112/с писал «161» (аудит 12.2026,
+ * п. 56). `total` — весь расход: разница с перечисленным (бой, аренда подпрограмм, мелкие
+ * потребители) идёт отдельной долей, чтобы число в середине круга сходилось с шапкой.
  */
 export function createEnergyConsumptionData(
-  buildings: Building[]
+  rows: readonly Pick<EnergyRow, 'name' | 'demand'>[],
+  total: number,
 ): LabeledDataPoint[] {
-  const consumption = new Map<string, Decimal>();
-  
-  for (const building of buildings) {
-    if (building.count === 0) continue;
-    
-    const energyUse = building.consumption?.energy ?? building.energyConsumption;
-    if (energyUse) {
-      const total = energyUse.mul(building.count);
-      consumption.set(
-        building.name,
-        (consumption.get(building.name) || D(0)).add(total)
-      );
-    }
-  }
-  
-  const entries = Array.from(consumption.entries())
-    .sort((a, b) => b[1].cmp(a[1]))
-    .slice(0, 10);
-  
-  const colors = ENERGY_CONSUMPTION_COLORS;
-  
-  return entries.map(([name, value], i) => ({
-    label: name,
+  const named = rows
+    .filter((row) => row.demand > 0)
+    .sort((a, b) => b.demand - a.demand)
+    .slice(0, ENERGY_CONSUMPTION_ROWS);
+  const rest = total - named.reduce((sum, row) => sum + row.demand, 0);
+  const entries = named.map((row) => ({ label: row.name, value: row.demand }));
+  if (rest > total * 1e-3) entries.push({ label: 'Остальное', value: rest });
+  return entries.map(({ label, value }, i) => ({
+    label,
     value: value.toString(),
-    color: colors[i % colors.length],
+    color: ENERGY_CONSUMPTION_COLORS[i % ENERGY_CONSUMPTION_COLORS.length],
   }));
 }
 

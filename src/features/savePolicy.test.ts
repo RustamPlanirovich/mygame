@@ -68,7 +68,7 @@ describe('classifySaveFailure: что значит отказ', () => {
   const outdated = (writerId: string | null) => ({ error: 'SAVE_OUTDATED', saveId: 4, revision: 61, writerId });
 
   it('409 от собственной записи — потерянный ответ, от чужой — остановка', () => {
-    expect(classifySaveFailure(409, outdated(ME), ME)).toEqual({ kind: 'own', saveId: 4, revision: 61 });
+    expect(classifySaveFailure(409, outdated(ME), ME)).toEqual({ kind: 'own', saveId: 4, revision: 61, vaultSeq: null });
     expect(classifySaveFailure(409, outdated('tab-2'), ME)).toMatchObject({ kind: 'foreign', saveId: 4, revision: 61 });
   });
 
@@ -138,6 +138,19 @@ describe('локальный снимок', () => {
     expect(snapshotContinues(snapshot, later)).toBe(true);
     // …но не когда на сервере уже лежит более позднее состояние той же вкладки.
     expect(snapshotContinues(snapshot, { ...later, writtenAt: 6000 })).toBe(false);
+  });
+
+  it('запись самого автора могла нести операцию сейфа: снимок обязан о ней знать (п. 25)', () => {
+    const vaultOp = { id: 'x', kind: 'deposit', resource: '__credits__', amount: '5' } as const;
+    const after = (vaultSeq: number) => ({ ...server, working: { saveId: 4, revision: 11, writerId: ME, vaultSeq } });
+    expect(snapshotContinues({ ...snapshot, vaultSeq: 2 }, after(2))).toBe(true);
+    // Снимок сделан до операции: открыть его — вернуть внесённое на склад.
+    expect(snapshotContinues({ ...snapshot, vaultSeq: 2 }, after(3))).toBe(false);
+    expect(snapshotContinues({ ...snapshot, vaultSeq: 2, vaultOp }, after(3))).toBe(true);
+    expect(snapshotContinues({ ...snapshot, vaultSeq: 2, vaultOp }, after(4))).toBe(false);
+    // Снимок прежней сборки номера не знает: пока операций не было, он годится.
+    expect(snapshotContinues(snapshot, after(0))).toBe(true);
+    expect(snapshotContinues(snapshot, after(1))).toBe(false);
   });
 
   it('чужой аккаунт и чужой слот не получают ничего', () => {
@@ -230,6 +243,30 @@ describe('createSerialWriter: одна запись в работе, одна в
     expect(calls.map((c) => c.reason)).toEqual(['timer', 'leave']);
     calls[1].finish('вторая');
     expect(await second).toBe('вторая');
+  });
+
+  it('операция сейфа ждёт и начатую запись, и ту, что в очереди, а следующая — её', async () => {
+    const { calls, queue } = setup();
+    void queue.flush('timer');
+    void queue.flush('action');
+    const order: string[] = [];
+    const operation = queue.exclusive(async () => {
+      order.push('операция');
+      await settle();
+      order.push('готово');
+      return 'операция';
+    });
+    calls[0].finish('первая');
+    await settle();
+    expect([calls.length, order]).toEqual([2, []]);
+    calls[1].finish('вторая');
+    await settle();
+    const next = queue.flush('action');
+    expect(await operation).toBe('операция');
+    await settle();
+    expect([order, calls.length]).toEqual([['операция', 'готово'], 3]);
+    calls[2].finish('третья');
+    expect(await next).toBe('третья');
   });
 
   it('сколько ни звать — в очереди одна, и «в историю» из неё не теряется', async () => {

@@ -6,7 +6,7 @@
  * прячет недоступное.
  */
 
-import type { TileVisual } from '../core/tiles/tileVisual';
+import { normalizeTileVisuals, type TileVisual } from '../core/tiles/tileVisual';
 import type { TuningValue } from '../core/tuning/tuning';
 import { getAuthHeaders } from './settingsApi';
 
@@ -156,7 +156,14 @@ export async function fetchTilePresets(): Promise<{
 export async function fetchTilePreset(id: number): Promise<TilePresetWithEntries> {
   const body = await request<{ preset: TilePresetWithEntries }>(`/api/tiles/presets/${id}`);
   // Снимок до появления параметров их не несёт: это «всё по коду», а не undefined в сторе.
-  return { ...body.preset, tuning: body.preset.tuning ?? {}, tuningCount: body.preset.tuningCount ?? 0 };
+  // Записи — через ту же нормализацию, что и действующая карта: в старом наборе лежат прежние
+  // адреса картинок, и возврат к нему записал бы их обратно (аудит 12.2026, п. 85).
+  return {
+    ...body.preset,
+    entries: normalizeTileVisuals(body.preset.entries),
+    tuning: body.preset.tuning ?? {},
+    tuningCount: body.preset.tuningCount ?? 0,
+  };
 }
 
 /** Сохранить набор под именем, НЕ применяя его игрокам. */

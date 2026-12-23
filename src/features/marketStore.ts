@@ -16,6 +16,7 @@ import type {
   VaultResource,
   VaultBalanceDTO,
   VaultWithdrawalDTO,
+  VaultPendingResponse,
   VaultLedgerEntryDTO,
   DirectOfferDTO,
   CreateOfferRequest,
@@ -30,18 +31,12 @@ import type { GuildChatMessage, PendingTransaction } from '../utils/marketApi';
 import { getUserId } from '../utils/settingsApi';
 import { D } from '../core/math/format';
 import type { PricePointDTO } from '../core/gameTypes.market';
-import { resourceLabel } from '../core/i18n/label';
 import { orderEscrowRequirement, formatAmount } from './marketEscrow';
-import {
-  creditGameState,
-  debitGameState,
-  isKnownGameResource,
-  isWithdrawalCredited,
-  markWithdrawalCredited,
-  parseAmountInput,
-  persistGameState,
-  readHeld,
-} from './vaultBridge';
+import { isKnownGameResource, legacyCreditedAt, parseAmountInput, readHeld } from './vaultBridge';
+import { runVaultOp, useGameStore } from './gameStore';
+import { newVaultOpId, saveProblemText, type VaultOp } from './savePolicy';
+import { getSaveSession } from './saveRevision';
+import type { VaultTransfer } from './saveWriter';
 
 /** Пустой баланс: сервер не присылает нулевые строки, а UI должен что-то показать. */
 const EMPTY_BALANCE = (resource: string): VaultBalanceDTO => ({
@@ -190,13 +185,15 @@ interface MarketActions {
   // Сейф биржи
   fetchVault: () => Promise<void>;
   fetchVaultLedger: (resource?: VaultResource) => Promise<void>;
-  /** Пополнить сейф: СНАЧАЛА списывает игровое состояние (см. vaultBridge). */
+  /** Пополнить сейф. Партия и сейф меняются одной транзакцией (см. vaultBridge). */
   depositToVault: (resource: VaultResource, amount: string) => Promise<VaultOpResult>;
   /** Вывести из сейфа и сразу начислить в игровое состояние. */
   withdrawFromVault: (resource: VaultResource, amount: string) => Promise<VaultOpResult>;
-  fetchPendingWithdrawals: () => Promise<VaultWithdrawalDTO[]>;
+  /** Общая часть ввода, вывода и получения старых выводов. */
+  runVaultTransfer: (op: VaultOp) => Promise<VaultOpResult>;
+  fetchPendingWithdrawals: () => Promise<VaultPendingResponse | null>;
   /** Дочислить незавершённые выводы (восстановление после сбоя). */
-  settlePendingWithdrawals: () => Promise<number>;
+  settlePendingWithdrawals: (options?: { auto?: boolean }) => Promise<{ settled: number; left: number | null }>;
 
   // Прямые сделки
   fetchOffers: () => Promise<void>;
@@ -233,54 +230,33 @@ type MarketStore = MarketState & MarketActions;
 export interface VaultOpResult {
   ok: boolean;
   message?: string;
-  /** Предупреждение при успехе: например, «начислено, но игра не сохранилась». */
+  /** Предупреждение при успехе. */
   warning?: string;
+  /** Не отказ, а неизвестность: сервер не ответил, исход выяснится сам. */
+  pending?: boolean;
 }
 
-/**
- * Довести вывод до конца: начислить в игровое состояние РОВНО ОДИН РАЗ и
- * подтвердить заявку. Используется и обычным выводом, и восстановлением
- * незавершённых выводов, поэтому логика одна и живёт здесь.
- */
-async function settleWithdrawal(withdrawal: VaultWithdrawalDTO): Promise<VaultOpResult> {
-  const { id, amount } = withdrawal;
-  const resource = withdrawal.resource as VaultResource;
+type OpOutcome = Exclude<VaultTransfer, { state: 'applied' }>;
 
-  if (!isKnownGameResource(resource)) {
-    /*
-     * Начислять некуда. Заявку НЕ подтверждаем: она останется 'pending', и
-     * товар не исчезнет — его дочислят, когда ресурс появится в состоянии.
-     */
-    return {
-      ok: false,
-      message: `Ресурс ${resourceLabel(withdrawal.resource)} отсутствует в игровом состоянии — вывод оставлен в очереди.`,
-    };
+/** Почему операция не прошла — или что исход пока неизвестен. */
+function vaultProblemText(outcome: OpOutcome): string {
+  if (outcome.state === 'pending') {
+    return 'Сервер пока не ответил, прошла ли операция. Игра узнает это сама, когда вернётся связь. Повторять не нужно.';
   }
-
-  let warning: string | undefined;
-  if (!isWithdrawalCredited(id)) {
-    if (!creditGameState(resource, amount)) {
-      return { ok: false, message: 'Не удалось начислить вывод в игровое состояние.' };
-    }
-    /*
-     * Отметка ставится СРАЗУ, синхронно: между мутацией состояния и записью в
-     * localStorage нет ни одного await, поэтому даже мгновенная перезагрузка не
-     * приведёт к повторному начислению того же вывода.
-     */
-    markWithdrawalCredited(id);
-    if (!(await persistGameState())) {
-      warning = 'Начислено, но игру сохранить не удалось — дождитесь автосохранения, не закрывая вкладку.';
-    }
+  switch (outcome.error) {
+    case 'NOT_ENOUGH_IN_GAME':
+      return 'В игре столько уже нет.';
+    case 'VAULT_OP_LOST':
+      return 'Связь прервалась, операция не прошла. Ничего не изменилось, попробуйте ещё раз.';
+    case 'VAULT_UNSUPPORTED':
+      return 'Сервер обновляется, сейф временно недоступен. Ничего не изменилось, попробуйте через пару минут.';
+    default:
+      return outcome.message ?? saveProblemText(outcome.error);
   }
-
-  const confirmed = await api.confirmWithdrawal(id).catch(() => null);
-  if (!confirmed?.ok) {
-    // Локальная отметка уже стоит, поэтому повторное подтверждение (кнопкой или
-    // фоновым восстановлением) начислит НОЛЬ и просто закроет заявку.
-    return { ok: true, warning: warning ?? 'Начислено, подтверждение не дошло — повторим автоматически.' };
-  }
-  return warning ? { ok: true, warning } : { ok: true };
 }
+
+/** Про выводы, которые некому забрать самим, говорим один раз за вход, а не каждые 10 секунд. */
+let askedWhichGame = false;
 
 // ==========================================
 // СОЗДАНИЕ СТОРА
@@ -890,146 +866,40 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
   },
 
-  /**
-   * ПОПОЛНЕНИЕ: списать у себя -> сохранить -> сообщить серверу.
-   *
-   * Именно в этом порядке. Обратный порядок (сначала сервер) при падении между
-   * запросом и списанием оставлял бы ресурс и в сейфе, и в игре — то самое
-   * удвоение, против которого весь сейф и сделан. Подробнее — в шапке vaultBridge.ts.
-   */
   depositToVault: async (resource, amount) => {
-    if (get().vaultBusy) return { ok: false, message: 'Операция с сейфом уже выполняется.' };
-
     const parsed = parseAmountInput(amount);
     if ('error' in parsed) return { ok: false, message: parsed.error };
-    const value = parsed.amount;
-
     if (!isKnownGameResource(resource)) {
       return { ok: false, message: 'Этот ресурс не найден в вашем игровом состоянии.' };
     }
-
-    // Никогда не вносим больше, чем игрок реально держит.
     const held = readHeld(resource);
-    if (held.lt(D(value))) {
+    if (held.lt(D(parsed.amount))) {
       return {
         ok: false,
-        message: `У вас в игре только ${formatAmount(held)} — внести ${formatAmount(value)} нельзя.`,
+        message: `У вас в игре только ${formatAmount(held)} — внести ${formatAmount(parsed.amount)} нельзя.`,
       };
     }
-
-    set({ vaultBusy: true, vaultError: null });
-    try {
-      // Снимок ИТОГА до операции: нужен для сверки, если ответ потеряется.
-      // Сам снимок не критичен — если его не удалось получить, сверка просто
-      // не сможет подтвердить спорный случай и трактует его как «не дошло».
-      const before = await api.getVault().catch(() => null);
-      const beforeTotal = before?.ok
-        ? (before.balances ?? []).find((b) => b.resource === resource)?.total ?? '0'
-        : null;
-
-      if (!debitGameState(resource, value)) {
-        return { ok: false, message: 'Не удалось списать ресурс из игрового состояния.' };
-      }
-      const savedBefore = await persistGameState();
-
-      let result;
-      try {
-        result = await api.depositToVault(resource, value);
-      } catch (networkError) {
-        /*
-         * Сетевой сбой: неизвестно, дошёл ли запрос. Сверяемся с сейфом —
-         * если итог вырос на внесённую величину, значит дошёл и списание верно.
-         * Сомнение трактуем в пользу «дошло»: вернуть игроку ресурс, который
-         * уже лёг в сейф, значит выпустить его из воздуха.
-         */
-        const after = await api.getVault().catch(() => null);
-        const afterTotal = after?.ok
-          ? (after.balances ?? []).find((b) => b.resource === resource)?.total ?? '0'
-          : null;
-        const landed =
-          beforeTotal !== null &&
-          afterTotal !== null &&
-          D(afterTotal).gte(D(beforeTotal).add(D(value)));
-
-        if (!landed) {
-          creditGameState(resource, value);
-          await persistGameState();
-          return { ok: false, message: `Сеть недоступна, пополнение отменено (${String(networkError)}).` };
-        }
-        await get().fetchVault();
-        return { ok: true, warning: 'Ответ сервера потерялся, но пополнение подтверждено сверкой с сейфом.' };
-      }
-
-      if (!result.ok) {
-        // Явный отказ = сервер точно ничего не записал, списание откатываем.
-        creditGameState(resource, value);
-        await persistGameState();
-        return { ok: false, message: errorText(result, 'Не удалось пополнить сейф') };
-      }
-
-      await get().fetchVault();
-      get().fetchVaultLedger();
-      return {
-        ok: true,
-        warning: savedBefore ? undefined : 'Внесено, но игру сохранить не удалось — проверьте соединение.',
-      };
-    } catch (e) {
-      /*
-       * Непредвиденный сбой. Списание к этому моменту либо ещё не выполнялось,
-       * либо уже подтверждено сервером (сам запрос обёрнут отдельно выше), так
-       * что откатывать нечего — сообщаем и обновляем сейф из истины.
-       */
-      await get().fetchVault();
-      return { ok: false, message: `Сбой при пополнении сейфа: ${String(e)}` };
-    } finally {
-      set({ vaultBusy: false });
-    }
+    return get().runVaultTransfer({ id: newVaultOpId(), kind: 'deposit', resource, amount: parsed.amount });
   },
 
-  /**
-   * ВЫВОД: сервер списывает из сейфа и создаёт заявку 'pending', затем клиент
-   * начисляет себе, отмечает это локально и подтверждает заявку. Порядок обратен
-   * пополнению по той же причине: потерянный шаг должен приводить к «товар ещё
-   * на сервере», а не к «товар и там, и там».
-   */
   withdrawFromVault: async (resource, amount) => {
-    if (get().vaultBusy) return { ok: false, message: 'Операция с сейфом уже выполняется.' };
-
     const parsed = parseAmountInput(amount);
     if ('error' in parsed) return { ok: false, message: parsed.error };
-    const value = parsed.amount;
-
     if (!isKnownGameResource(resource)) {
       return { ok: false, message: 'Этот ресурс не найден в вашем игровом состоянии — начислять его некуда.' };
     }
+    return get().runVaultTransfer({ id: newVaultOpId(), kind: 'withdraw', resource, amount: parsed.amount });
+  },
 
+  runVaultTransfer: async (op) => {
+    if (get().vaultBusy) return { ok: false, message: 'Операция с сейфом уже выполняется.' };
     set({ vaultBusy: true, vaultError: null });
     try {
-      const result = await api.withdrawFromVault(resource, value);
-      if (!result.ok || !result.withdrawal) {
-        const detail =
-          result.required && result.available
-            ? ` Нужно ${formatAmount(result.required)}, свободно ${formatAmount(result.available)}.`
-            : '';
-        return { ok: false, message: `${errorText(result, 'Не удалось вывести из сейфа')}${detail}` };
-      }
-
-      const settled = await settleWithdrawal(result.withdrawal);
+      const outcome = await runVaultOp(op);
       await get().fetchVault();
-      get().fetchVaultLedger();
-      await get().fetchPendingWithdrawals();
-      return settled;
-    } catch (e) {
-      /*
-       * Заявка могла быть создана до обрыва: ценность уже вне сейфа и висит в
-       * pending. Не теряем её — показываем в «Незавершённые выводы», откуда её
-       * дочислит либо кнопка «Забрать», либо фоновое восстановление.
-       */
-      await get().fetchPendingWithdrawals();
-      return {
-        ok: false,
-        message: `Связь прервалась (${String(e)}). Проверьте раздел «Незавершённые выводы».`,
-      };
+      void get().fetchVaultLedger();
+      if (outcome.state === 'applied') return { ok: true };
+      return { ok: false, pending: outcome.state === 'pending', message: vaultProblemText(outcome) };
     } finally {
       set({ vaultBusy: false });
     }
@@ -1038,36 +908,64 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   fetchPendingWithdrawals: async () => {
     set({ withdrawalsLoading: true, withdrawalsError: null });
     try {
-      const result = await api.getPendingWithdrawals();
+      const result = await api.getPendingWithdrawals(getSaveSession().slotId);
       if (result.ok) {
-        const withdrawals = result.withdrawals ?? [];
-        set({ pendingWithdrawals: withdrawals });
-        return withdrawals;
+        set({ pendingWithdrawals: result.withdrawals ?? [] });
+        return result;
       }
       set({ withdrawalsError: errorText(result, 'Не удалось загрузить незавершённые выводы') });
-      return [];
+      return null;
     } catch (e) {
       set({ withdrawalsError: String(e) });
-      return [];
+      return null;
     } finally {
       set({ withdrawalsLoading: false });
     }
   },
 
-  settlePendingWithdrawals: async () => {
-    const withdrawals = await get().fetchPendingWithdrawals();
-    if (withdrawals.length === 0) return 0;
+  /**
+   * Выводы, начатые клиентом до 12.2026: из сейфа списаны, а дошло ли начисление до сейва, знал только
+   * тот клиент. Новые выводы сюда не попадают.
+   *
+   * Он ставил отметку при начислении, а сохранял позже, поэтому смотрим на оба времени. Сейв записан
+   * после отметки — ресурс в нём уже есть, осталось закрыть заявку. Отметки нет или сейв старше неё —
+   * получаем вывод обычной операцией вместе с записью партии.
+   *
+   * Слота в заявке нет. Если игр несколько, сами не выбираем: раньше вывод доставался той, что
+   * откроют первой (п. 35). `auto` — фоновая проверка, без него — игрок нажал «Забрать» в этой игре.
+   */
+  settlePendingWithdrawals: async ({ auto = false } = {}) => {
+    const pending = await get().fetchPendingWithdrawals();
+    if (!pending) return { settled: 0, left: null };
+    const withdrawals = pending.withdrawals ?? [];
+    if (withdrawals.length === 0) return { settled: 0, left: 0 };
 
+    const savedAt = Math.max(getSaveSession().baseWrittenAt, pending.otherSavedAt ?? 0);
+    const manyGames = (pending.slots ?? 1) > 1;
     let settled = 0;
-    for (const withdrawal of withdrawals) {
-      const result = await settleWithdrawal(withdrawal);
-      if (result.ok) settled += 1;
+    let unclaimed = 0;
+    for (const { id, resource, amount } of withdrawals) {
+      const creditedAt = legacyCreditedAt(id);
+      if (creditedAt !== null && creditedAt <= savedAt) {
+        const confirmed = await api.confirmWithdrawal(id).catch(() => null);
+        if (confirmed?.ok) settled += 1;
+      } else if (auto && manyGames) {
+        unclaimed += 1;
+      } else if (isKnownGameResource(resource as VaultResource)) {
+        const claim: VaultOp = { id, kind: 'claim', resource: resource as VaultResource, amount };
+        if ((await get().runVaultTransfer(claim)).ok) settled += 1;
+      }
     }
-    if (settled > 0) {
-      await get().fetchPendingWithdrawals();
-      await get().fetchVault();
+    if (unclaimed > 0 && !askedWhichGame) {
+      askedWhichGame = true;
+      useGameStore.getState().addNotification({
+        type: 'info',
+        title: 'Есть незавершённые выводы из сейфа',
+        message: 'Откройте игру, в которую их забрать, и нажмите «Забрать» в кошельке биржи.',
+      });
     }
-    return settled;
+    const left = settled > 0 ? await get().fetchPendingWithdrawals() : pending;
+    return { settled, left: left?.withdrawals?.length ?? null };
   },
 
   // ==========================================

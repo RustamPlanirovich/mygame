@@ -554,8 +554,8 @@ export interface MarketState {
   prices: Record<TradeResourceType, Decimal>;
   event: MarketEvent;
   nextUpdateAt: number;
-  // Optional telemetry for UI (chart). Stored as stringified decimals for save compatibility.
-  history?: Record<TradeResourceType, Array<{ t: number; price: string }>>;
+  // Точки графика спот-рынка: только ресурсы, которые он показывает (core/systems/marketHistory.ts).
+  history?: Partial<Record<TradeResourceType, Array<{ t: number; price: string }>>>;
   // Active contracts available for the player
   contracts?: Contract[];
   // Trading orders (buy/sell orders placed by player)
@@ -1348,16 +1348,29 @@ export interface GameState {
   offlineMining: import('./systems/offlineProgress').OfflineMiningReport | null;
 
   // Energy balance telemetry
-  energyProduction: Decimal; // Total energy produced per second
-  energyConsumption: Decimal; // Total energy consumed per second (passive + active)
+  /*
+   * Энергия (аудит 12.2026, п. 55–57). Все числа — за настоящую секунду, из
+   * core/systems/energyBalance.ts. Баланс «±N/с» складывает только `energyNet(state)`.
+   */
+  energyProduction: Decimal; // Станции и мегаструктуры, у которых есть топливо
+  energyConsumption: Decimal; // Спрос работающих зданий и боя; простаивающие не считаются
   energyEfficiency: number; // 0-1, how much of potential production is realized
   /**
    * Аренда подпрограмм, списанная за секунду (Ядро ИКАРа → Автоматика). Отдельно от
-   * `energyConsumption`: та — паспортный расход зданий, из неё считается эффективность сети,
+   * `energyConsumption`: та — расход зданий, из неё считается эффективность сети,
    * а аренда списывается с накопителя раньше и режет не выпуск, а сам демон. В сейв не
    * пишется — это витрина, её пересчитывает каждый тик.
    */
   energyDemonRent: Decimal;
+  /** Сдельные траты подпрограмм и закупок сырья минус выручка экспорта, /с. В сейв не пишется. */
+  energyOther: Decimal;
+  /** Подробности баланса: вклад клеток и работа зданий поддержки. В сейв не пишется. */
+  energyFlow: import('./systems/energyBalance').EnergyFlow;
+  /**
+   * Какую долю расхода платят здания без выпуска, 0..1 (core/systems/supportUpkeep.ts). Растёт
+   * с временем игры; у сейва старше этой правки начинается с нуля.
+   */
+  energySupportShare: number;
   
   // Actions
   addResource: (type: ResourceType, amount: Decimal | number) => void;

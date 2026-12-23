@@ -7,13 +7,23 @@
  */
 import { getCurrentServerSlotId, switchGameSlot } from '../utils/settingsApi';
 import { openSlotForPlay } from '../utils/slotRecovery';
-import { snapshotContinues, type WorkingInfo } from './savePolicy';
+import { asVaultSeq, snapshotContinues, type VaultOp, type WorkingInfo } from './savePolicy';
 import { getSaveSession } from './saveRevision';
 import { getLatestSave, readSnapshot, readWorking } from './saveTransport';
 
 export type SlotSave =
-  | { kind: 'save'; slotId: number | null; saveId: number | null; revision: number | null; data: any; fromSnapshot: boolean }
-  | { kind: 'empty'; slotId: number }
+  | {
+      kind: 'save';
+      slotId: number | null;
+      saveId: number | null;
+      revision: number | null;
+      /** Операции сейфа, учтённые в `data`; vaultOp — та, что ушла из этого снимка без ответа. */
+      vaultSeq: number | null;
+      vaultOp?: VaultOp;
+      data: any;
+      fromSnapshot: boolean;
+    }
+  | { kind: 'empty'; slotId: number; vaultSeq: number | null }
   | { kind: 'failed'; error: string };
 
 const failed = (error: string): SlotSave => ({ kind: 'failed', error });
@@ -49,13 +59,15 @@ export async function fetchSlotSave(options: {
       const slotId = Number(body.slotId) || expectSlotId || (await getCurrentServerSlotId());
       // Без номера слота первая запись ушла бы неизвестно куда — это не «новая игра», а сбой.
       if (!slotId) return failed('NO_CURRENT_SLOT');
-      if (orphan) return { kind: 'save', slotId, saveId: null, revision: null, data: orphan, fromSnapshot: false };
+      const vaultSeq = asVaultSeq(body.vaultSeq);
+      if (orphan) return { kind: 'save', slotId, saveId: null, revision: null, vaultSeq, data: orphan, fromSnapshot: false };
       // Новичок закрыл вкладку до первого автосейва: на сервере пусто, а база есть.
       const snapshot = readSnapshot(userId, slotId);
       if (snapshotContinues(snapshot, { userId, slotId, working: null, writtenAt: 0 })) {
-        return { kind: 'save', slotId, saveId: null, revision: null, data: snapshot!.data, fromSnapshot: true };
+        const { data, vaultOp } = snapshot!;
+        return { kind: 'save', slotId, saveId: null, revision: null, vaultSeq, vaultOp, data, fromSnapshot: true };
       }
-      return { kind: 'empty', slotId };
+      return { kind: 'empty', slotId, vaultSeq };
     }
 
     if (status !== 200 || !body?.ok) return failed(typeof body?.error === 'string' ? body.error : `HTTP ${status}`);
@@ -100,6 +112,8 @@ export async function fetchSlotSave(options: {
       slotId,
       saveId: working?.saveId ?? null,
       revision: working?.revision ?? null,
+      vaultSeq: useSnapshot ? (snapshot!.vaultSeq ?? null) : (working?.vaultSeq ?? asVaultSeq(body.vaultSeq)),
+      vaultOp: useSnapshot ? snapshot!.vaultOp : undefined,
       data: useSnapshot ? snapshot!.data : row.data,
       fromSnapshot: useSnapshot,
     };

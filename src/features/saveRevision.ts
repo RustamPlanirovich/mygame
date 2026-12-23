@@ -22,7 +22,7 @@
  * совпадении значений тихо разрешил бы запись поверх чужого прогресса.
  */
 import { create } from 'zustand';
-import { pickWriterId } from './savePolicy';
+import { asVaultSeq, pickWriterId, type PendingVaultOp } from './savePolicy';
 
 /** Почему вкладка перестала писать: дальше решает игрок (components/game/save/SaveGuard). */
 export interface SaveHalt {
@@ -32,6 +32,11 @@ export interface SaveHalt {
   saveId: number | null;
   revision: number | null;
   updatedAt: string | null;
+  /**
+   * Там прошла операция сейфа биржи, а здешнее состояние о ней не знает. «Играть здесь» не
+   * предлагаем: ресурс оказался бы и на складе, и в сейфе (аудит 12.2026, п. 25).
+   */
+  mustLoad?: boolean;
 }
 
 export interface SaveSession {
@@ -41,6 +46,12 @@ export interface SaveSession {
   /** Рабочая строка слота (save_type='auto'). null — слот ещё пуст, первая запись её создаст. */
   saveId: number | null;
   revision: number | null;
+  /** Последняя операция сейфа биржи, учтённая в состоянии вкладки. null — сервер номера не назвал. */
+  vaultSeq: number | null;
+  /** Операция сейфа без известного исхода. */
+  vaultOp: PendingVaultOp | null;
+  /** Когда записан сейв, с которого вкладка начала (часы браузера). */
+  baseWrittenAt: number;
   /** Состояние в памяти — действительно база этого слота. Без этого не пишется НИЧЕГО. */
   loaded: boolean;
   /** Идёт loadGame: состояние вот-вот заменят, писать прежнее уже нельзя. */
@@ -68,6 +79,9 @@ const EMPTY: SaveSession = {
   slotId: null,
   saveId: null,
   revision: null,
+  vaultSeq: null,
+  vaultOp: null,
+  baseWrittenAt: 0,
   loaded: false,
   loading: false,
   verifying: false,
@@ -130,6 +144,7 @@ export interface WorkingRow {
   slotId: number | null;
   saveId: unknown;
   revision: unknown;
+  vaultSeq?: unknown;
 }
 
 const workingPatch = (row: WorkingRow) => {
@@ -139,9 +154,12 @@ const workingPatch = (row: WorkingRow) => {
   return saveId !== null && revision !== null ? { saveId, revision } : { saveId: null, revision: null };
 };
 
-/** Запомнить, с чем работаем, ещё не разрешая писать: сейв получен, но не применён. */
+/**
+ * Запомнить, с чем работаем, ещё не разрешая писать: сейв получен, но не применён. Операция сейфа,
+ * ждавшая исхода, относилась к прежнему состоянию: в сейве с сервера она либо уже есть, либо её нет.
+ */
 export function noteWorkingRow(row: WorkingRow): void {
-  patchSaveSession({ slotId: positiveInt(row.slotId), ...workingPatch(row) });
+  patchSaveSession({ slotId: positiveInt(row.slotId), ...workingPatch(row), vaultSeq: asVaultSeq(row.vaultSeq), vaultOp: null });
 }
 
 /**

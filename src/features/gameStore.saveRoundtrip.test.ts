@@ -11,6 +11,7 @@ import { applyLoadedSave, useGameStore } from './gameStore';
 import { serializeGame } from './gameSave';
 import { fullGameState } from './saveRoundtrip.fixture';
 import { D } from '../core/math/format';
+import { EMPTY_ENERGY_FLOW } from '../core/systems/energyBalance';
 import { setTuningOverrides } from '../core/tuning/tuning';
 import { serializeFinance, useFinanceStore } from './financeStore';
 import type { GameState } from '../core/gameTypes';
@@ -27,9 +28,13 @@ const TEMPORARY: Record<string, string> = {
   'endgame.endings.liberator.epilogue': 'текст каталога: экраны читают его из GAME_ENDINGS',
   offlineMining: 'отчёт о возвращении считается при загрузке',
   energyDemonRent: 'расход последнего шага',
+  energyOther: 'расход последнего шага',
+  energyFlow: 'показания последнего шага',
 };
 /** Поля GameState, которых в сейве нет вовсе, и что загрузка ставит вместо них. */
-const NOT_SAVED: Record<string, unknown> = { offlineMining: null, energyDemonRent: D(0) };
+const NOT_SAVED: Record<string, unknown> = {
+  offlineMining: null, energyDemonRent: D(0), energyOther: D(0), energyFlow: EMPTY_ENERGY_FLOW,
+};
 
 const isTemporary = (difference: string): boolean =>
   Object.keys(TEMPORARY).some((path) => difference.startsWith(`${path}:`));

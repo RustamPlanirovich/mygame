@@ -5,12 +5,12 @@
  * держал замок записи, и автосейв молчал до перезагрузки), а большое тело сжимается.
  */
 import { getAuthHeaders } from '../utils/settingsApi';
-import { parseSnapshot, type LocalSnapshot, type WorkingInfo } from './savePolicy';
+import { asVaultSeq, parseSnapshot, type LocalSnapshot, type VaultOp, type WorkingInfo } from './savePolicy';
 
 /** Сейв без сжатия — до мегабайта: на 100 кбит/с 500 КБ едут 40 с. Сервер ждёт запись 180 с. */
 const SAVE_TIMEOUT_MS = 150_000;
 /**
- * Перед уходом из игры на экране ждёт игрок: 20 с и время на само тело при 64 кбит/с. Один общий
+ * Перед уходом из игры и при операции с сейфом на экране ждёт игрок: 20 с и время на само тело при 64 кбит/с. Один общий
  * короткий срок на медленной сети не дал бы сохраниться при выходе никогда.
  */
 const leaveTimeoutMs = (bytes: number) => Math.min(SAVE_TIMEOUT_MS, 20_000 + bytes / 8);
@@ -73,14 +73,17 @@ export interface PutSaveBody {
   baseRevision?: number;
   writerId: string;
   takeover?: boolean;
+  /** Какие операции сейфа учтены в `data` и какую провести вместе с записью. */
+  vaultSeq?: number;
+  vaultOp?: VaultOp;
 }
 
-export async function putSave(payload: PutSaveBody, leaving = false): Promise<Reply> {
+export async function putSave(payload: PutSaveBody, playerWaits = false): Promise<Reply> {
   const { body, headers } = await encodeBody(JSON.stringify(payload));
   return request(
     '/api/saves',
     { method: 'PUT', headers: { ...getAuthHeaders(), 'Content-Type': 'application/json', ...headers }, body },
-    leaving ? leaveTimeoutMs(typeof body === 'string' ? body.length : body.byteLength) : SAVE_TIMEOUT_MS,
+    playerWaits ? leaveTimeoutMs(typeof body === 'string' ? body.length : body.byteLength) : SAVE_TIMEOUT_MS,
   );
 }
 
@@ -103,6 +106,22 @@ export async function getWorkingSave(slotId: number): Promise<WorkingInfo | null
   return readWorking(reply.body.working);
 }
 
+/**
+ * Прошла ли операция сейфа, ответ на которую потерялся.
+ *
+ * «Не нашлась» ещё не значит «не пройдёт»: запрос может быть в пути. Закрывает вопрос следующая
+ * запись партии — она сменит ревизию, и опоздавшая операция получит отказ.
+ */
+export async function getVaultOp(
+  id: string,
+): Promise<{ ok: true; op: { saveId: number; revision: number; vaultSeq: number } | null } | { ok: false; error: string }> {
+  const reply = await request(`/api/saves/vault-op/${id}`, { headers: getAuthHeaders() }, LIGHT_TIMEOUT_MS);
+  if ('error' in reply) return { ok: false, error: reply.error };
+  if (reply.status === 401) return { ok: false, error: 'NOT_AUTHENTICATED' };
+  if (reply.status >= 500 || reply.status === 429) return { ok: false, error: String(reply.body?.error ?? `HTTP ${reply.status}`) };
+  return { ok: true, op: reply.body?.op ?? null };
+}
+
 /** Привести `working` из ответа к типу. undefined — сервер его не прислал. */
 export function readWorking(raw: any): WorkingInfo | null | undefined {
   if (raw === undefined) return undefined;
@@ -115,6 +134,7 @@ export function readWorking(raw: any): WorkingInfo | null | undefined {
     revision,
     writerId: typeof raw.writerId === 'string' ? raw.writerId : null,
     updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : null,
+    vaultSeq: asVaultSeq(raw.vaultSeq),
   };
 }
 

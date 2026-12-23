@@ -20,8 +20,7 @@
 
 import { create } from 'zustand';
 import {
-  normalizeTileVisual,
-  defaultTileVisual,
+  normalizeTileVisuals,
   type TileVisual,
 } from '../core/tiles/tileVisual';
 import { setIconOverrides } from '../core/tiles/iconOverrides';
@@ -71,15 +70,6 @@ interface TileVisualState {
   ) => Promise<void>;
 }
 
-/** Нормализация всего набора: сервер мог отдать запись, которую клиент этой версии не знает. */
-function normalizeEntries(raw: Record<string, TileVisual> | undefined): Record<string, TileVisual> {
-  const out: Record<string, TileVisual> = {};
-  for (const [key, value] of Object.entries(raw ?? {})) {
-    out[key] = normalizeTileVisual(value, defaultTileVisual(key));
-  }
-  return out;
-}
-
 /**
  * Публикует иконочную часть настроек в реестр, из которого её читает GameIcon.
  *
@@ -120,7 +110,7 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
       const config = await fetchTileVisuals();
       const tuning = normalizeTuningTable(config.tuning);
       set((s) => ({
-        entries: publishIcons(normalizeEntries(config.entries)),
+        entries: publishIcons(normalizeTileVisuals(config.entries)),
         tuning,
         version: config.version,
         appliedPresetId: config.appliedPresetId,
@@ -151,7 +141,7 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
      */
     const tuning = normalizeTuningTable(config.tuning);
     set((s) => ({
-      entries: publishIcons(normalizeEntries(config.entries)),
+      entries: publishIcons(normalizeTileVisuals(config.entries)),
       tuning,
       version: config.version,
       appliedPresetId: config.appliedPresetId,
@@ -191,7 +181,7 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
     const config = await saveTileVisuals(entries, tuning, options);
     const saved = normalizeTuningTable(config.tuning);
     set((s) => ({
-      entries: publishIcons(normalizeEntries(config.entries)),
+      entries: publishIcons(normalizeTileVisuals(config.entries)),
       tuning: saved,
       version: config.version,
       appliedPresetId: config.appliedPresetId,

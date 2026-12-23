@@ -151,9 +151,9 @@ const SEEDED: Record<string, Partial<TileVisual>> = {
    * на клетку так, как задумал художник». Калибровать каждый файл руками не нужно, и
    * прозрачные поля для этого обязаны сохраняться (см. шапку tileArt.ts).
    */
-  'deposit:oil': { art: '/tiles/tile_oil_lake.png', scale: 1 },
-  'deposit:chrome': { art: '/tiles/tile_chrome.png', scale: 1 },
-  'deposit:natural_gas': { art: '/tiles/tile_sand_gas.png', scale: 1 },
+  'deposit:oil': { art: '/tiles/tile_oil_lake.webp', scale: 1 },
+  'deposit:chrome': { art: '/tiles/tile_chrome.webp', scale: 1 },
+  'deposit:natural_gas': { art: '/tiles/tile_sand_gas.webp', scale: 1 },
 
   'special:base': { scale: 0.62 },
   'special:ruin': { scale: 0.55 },
@@ -165,6 +165,19 @@ const SEEDED: Record<string, Partial<TileVisual>> = {
   'special:paused': { scale: 0.27 },
   'special:logistics': { scale: 0.375 },
 };
+
+/**
+ * Наши плитки переехали из PNG в WebP: 377 → 52 КБ (аудит 12.2026, п. 85). Правки администратора
+ * хранятся ЦЕЛИКОМ, вместе с адресом картинки, — и в базе, и в истории наборов, и в выгруженных
+ * файлах, — поэтому прежний адрес переводится при чтении. Без этого у сервера, где хоть раз
+ * подвинули нефть, она осталась бы без картинки. Список закрытый: чужой PNG с похожим именем
+ * администратор мог положить сам.
+ */
+const MOVED_TO_WEBP = /^\/tiles\/(tile_sand1|tile_oil_lake|tile_chrome|tile_sand_gas)\.png$/;
+
+export function currentArtUrl(url: string): string {
+  return url.replace(MOVED_TO_WEBP, '/tiles/$1.webp');
+}
 
 /**
  * Цвет из настройки в число для pixi (`0xrrggbb`). null — цвет не задан, рендер берёт свой.
@@ -198,7 +211,7 @@ export function normalizeTileVisual(raw: Partial<TileVisual> | null | undefined,
   const glyph = typeof raw?.glyph === 'string' && GLYPH_NAME_RE.test(raw.glyph) ? raw.glyph : null;
   const color = typeof raw?.color === 'string' && COLOR_RE.test(raw.color) ? raw.color : null;
   return {
-    art: typeof raw?.art === 'string' && raw.art.trim() !== '' ? raw.art : null,
+    art: typeof raw?.art === 'string' && raw.art.trim() !== '' ? currentArtUrl(raw.art) : null,
     glyph,
     color,
     scale: num(raw?.scale, L.scaleMin, L.scaleMax, fallback.scale),
@@ -207,6 +220,17 @@ export function normalizeTileVisual(raw: Partial<TileVisual> | null | undefined,
     opacity: num(raw?.opacity, L.opacityMin, L.opacityMax, fallback.opacity),
     hidden: raw?.hidden === true,
   };
+}
+
+/** Весь набор разом: сервер мог отдать запись, которую клиент этой версии не знает. */
+export function normalizeTileVisuals(
+  raw: Readonly<Record<string, Partial<TileVisual>>> | null | undefined,
+): Record<string, TileVisual> {
+  const out: Record<string, TileVisual> = {};
+  for (const [key, value] of Object.entries(raw ?? {})) {
+    out[key] = normalizeTileVisual(value, defaultTileVisual(key));
+  }
+  return out;
 }
 
 /**
