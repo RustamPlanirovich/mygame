@@ -20,6 +20,14 @@ export const cleanupLegacyLocalStorage = () => {
      * устройстве не применялись вовсе. Теперь это секция uiPrefs в сейве слота.
      */
     'buildPanelFilters',
+    /*
+     * Номер слота и сейва (аудит 12.2026, п. 12). Ключ один на все вкладки, и вкладка, открытая
+     * на другой игре, принимала чужой номер за свой. Теперь партия вкладки живёт в её памяти
+     * (features/saveRevision.ts). `gameState` не писал никто, кроме неработавшего импорта.
+     */
+    'currentSlotId',
+    'currentSaveId',
+    'gameState',
   ];
 
   let cleaned = 0;

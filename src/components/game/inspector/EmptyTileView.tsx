@@ -24,15 +24,8 @@ interface EmptyTileViewProps {
 }
 
 export function EmptyTileView({ coord, deposit, depositInfo, selectedBuild }: EmptyTileViewProps) {
-  // Get resources from active platform or main base
-  const resources = useGameStore((s) => {
-    const platformId = s.galaxies.activePlatformId;
-    if (platformId) {
-      const platform = s.galaxies.platforms.find(p => p.id === platformId);
-      return platform?.resources || s.resources;
-    }
-    return s.resources;
-  });
+  // Стройка и на платформе оплачивается складом базы — по нему и судим (аудит 12.2026, п. 49).
+  const resources = useGameStore((s) => s.resources);
   const placeSelectedBuildAt = useGameStore((s) => s.placeSelectedBuildAt);
 
   const selectedBuildCost = useMemo(() => {
@@ -150,7 +143,7 @@ export function EmptyTileView({ coord, deposit, depositInfo, selectedBuild }: Em
         </>
       ) : (
         <div className="text-xs text-cyber-text-dim">
-          Выбери здание справа (кнопка «ВЫБРАТЬ»), затем поставь его на клетку.
+          Выберите здание справа (кнопка «ВЫБРАТЬ»), затем поставьте его на клетку.
         </div>
       )}
     </div>

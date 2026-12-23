@@ -1,0 +1,115 @@
+/**
+ * Реплики ИКАРа не расходятся с игрой (аудит 12.2026, п. 196).
+ *
+ * Каждый случай игрок видел живьём: «корпус цел» при 70 из 100, «между ними и корпусом ничего
+ * нет» при стреляющей турели, «сам он не наполнится» при +5/с, совет открыть раздел, которого в
+ * меню ещё нет, и реплика о полном складе, которая не звучала никогда.
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { GameState } from '../gameTypes';
+import { D } from '../math/format';
+import { ICARUS_LINES } from './lines';
+import { obsoleteLines } from './icarus';
+import { isBuildCategoryOpen, isSectionOpen } from '../constants/chapters';
+import { availableScenarioSteps } from '../constants/scenario';
+import { icarusLineLink } from '../../features/icarusLinks';
+import { useGameStore } from '../../features/gameStore';
+
+const line = (id: string) => ICARUS_LINES.find((l) => l.id === id)!;
+const say = (id: string, state: GameState) => line(id).dynamicText?.(state) ?? line(id).text;
+const S = () => useGameStore.getState();
+const patch = (p: Partial<GameState>) => useGameStore.setState(p);
+
+beforeEach(() => S().resetGame());
+
+const fill = (res: keyof GameState['resources']) =>
+  patch({ resources: { ...S().resources, [res]: { ...S().resources[res], amount: S().resources[res].max } } });
+
+/** Все шаги первого забега до указанного выполнены — он текущий. */
+const reach = (id: string) => {
+  const ids = availableScenarioSteps(0).map((s) => s.id);
+  patch({ scenario: { ...S().scenario, completedIds: ids.slice(0, ids.indexOf(id)) } });
+};
+
+describe('реплики боя', () => {
+  it('«корпус цел» — только при целом корпусе; числа волн не обещаются', () => {
+    patch({ combat: { ...S().combat, baseHp: D(100), baseMaxHp: D(100) } });
+    expect(say('first_wave_repelled', S())).toContain('Корпус цел');
+    patch({ combat: { ...S().combat, baseHp: D(70) } });
+    expect(say('first_wave_repelled', S())).not.toContain('Корпус цел');
+    expect(say('first_wave_repelled', S())).toContain('70 %');
+    expect(say('first_wave_repelled', S())).not.toContain('каждой волной');
+  });
+
+  it('с работающей турелью «ничего нет» не говорится', () => {
+    expect(say('base_under_fire', S())).toContain('ничего нет');
+    patch({ grid: { ...S().grid, tiles: { '1,1': 'turret_mk1' } } });
+    expect(say('base_under_fire', S())).not.toContain('ничего нет');
+  });
+
+  it('строящаяся турель уже гасит предупреждение о первой волне', () => {
+    patch({
+      grid: { ...S().grid, tiles: { '1,1': 'turret_mk1' }, tileJobs: { '1,1': { kind: 'build' } as never } },
+    });
+    const gone = obsoleteLines(S(), {}).map((l) => l.id);
+    expect(gone).toContain('first_wave_incoming');
+    expect(gone).toContain('wave_in_three_minutes');
+  });
+});
+
+describe('реплики запасов', () => {
+  it('пустой, но растущий накопитель тревоги не поднимает', () => {
+    const energy = (production: number) =>
+      patch({
+        grid: { ...S().grid, tiles: { '1,1': 'generator_mk1' } },
+        resources: { ...S().resources, energy: { ...S().resources.energy, amount: D(0), production: D(production) } },
+      });
+    energy(5);
+    expect(line('energy_starving').when(S())).toBe(false);
+    energy(0);
+    expect(line('energy_starving').when(S())).toBe(true);
+  });
+
+  it('полный склад своего ресурса — реплика звучит, чужого или пустого — нет', () => {
+    reach('storage');
+    patch({ grid: { ...S().grid, tiles: { '1,1': 'miner_mk1' } } });
+    expect(line('storage_caps').when(S())).toBe(false);
+    fill('ice');
+    expect(line('storage_caps').when(S())).toBe(false);
+    fill('ore');
+    // Прирост полного склада — ноль: на нём прежнее условие и молчало.
+    expect(S().resources.ore.production.toNumber()).toBe(0);
+    expect(line('storage_caps').when(S())).toBe(true);
+  });
+});
+
+describe('реплика не зовёт туда, чего ещё нет', () => {
+  it('на каждом шаге первого забега место, куда ведёт звучащая реплика, открыто', () => {
+    // Богатая база: условия «по запасам и зданиям» выполнены все сразу, решает только замок шага.
+    const tiles = Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`${i},0`, 'miner_mk1']));
+    patch({
+      grid: { ...S().grid, tiles },
+      currency: { credits: D(1e6), researchPoints: D(100), influence: D(1000) },
+    });
+    fill('ore');
+    fill('energy');
+    const spoken = new Set<string>();
+    for (const step of availableScenarioSteps(0)) {
+      reach(step.id);
+      for (const l of ICARUS_LINES) {
+        const target = icarusLineLink(l.id)?.target;
+        if (!target || !l.when(S())) continue;
+        spoken.add(l.id);
+        const section = target.kind === 'icarus' ? 'demons' : target.section;
+        expect(isSectionOpen(section, 0, S().scenario), `${step.id}: ${l.id} → ${section}`).toBe(true);
+        if (target.kind === 'section' && target.buildCategory) {
+          expect(isBuildCategoryOpen(target.buildCategory, 0, S().scenario), `${step.id}: ${l.id}`).toBe(true);
+        }
+      }
+    }
+    // Замок не должен глушить реплики навсегда: к концу цепочки они прозвучали.
+    for (const id of ['research_points', 'storage_caps', 'archivist_hint', 'prestige_offer']) {
+      expect(spoken.has(id), id).toBe(true);
+    }
+  });
+});

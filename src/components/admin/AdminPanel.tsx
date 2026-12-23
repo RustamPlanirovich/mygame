@@ -200,8 +200,9 @@ export function AdminPanel({
         </div>
       ) : (
         <div className="relative flex h-full min-h-0 flex-col">
-          <div className="shrink-0 px-3 pt-3">
-            <Tabs items={items} value={tab} onChange={setTab} />
+          {/* Своя прокрутка у вкладок: на телефоне шесть подписей растягивали всё окно вбок (аудит 12.2026, п. 186). */}
+          <div className="min-w-0 shrink-0 overflow-x-auto px-3 pt-3">
+            <Tabs items={items} value={tab} onChange={setTab} scroll />
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-3">

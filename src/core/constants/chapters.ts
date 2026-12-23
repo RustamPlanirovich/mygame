@@ -206,7 +206,7 @@ export function isSectionUnlocked(section: PanelSectionId, prestigeCount: number
 }
 
 /** Что от сценария нужно замкам первого забега. */
-export type ScenarioGate = Pick<ScenarioState, 'completedIds' | 'unlockedAll'>;
+export type ScenarioGate = Pick<ScenarioState, 'completedIds' | 'unlockedAll' | 'waveNear'>;
 
 /**
  * Открыт ли раздел С УЧЁТОМ первого забега (Scens/19, этап 1.1).
@@ -218,7 +218,7 @@ export type ScenarioGate = Pick<ScenarioState, 'completedIds' | 'unlockedAll'>;
 export function isSectionOpen(section: PanelSectionId, prestigeCount: number, scenario: ScenarioGate): boolean {
   if (!isSectionUnlocked(section, prestigeCount)) return false;
   if (prestigeCount > 0 || scenario.unlockedAll) return true;
-  return isSectionOpenInFirstRun(section, scenario.completedIds);
+  return isSectionOpenInFirstRun(section, scenario.completedIds, scenario.waveNear);
 }
 
 /** Открыта ли вкладка каталога с учётом первого забега. Замок главы у вкладок — «Культура» (buildCategories.ts). */
@@ -228,7 +228,7 @@ export function isBuildCategoryOpen(
   scenario: ScenarioGate,
 ): boolean {
   if (prestigeCount > 0 || scenario.unlockedAll) return true;
-  return isBuildCategoryOpenInFirstRun(category, scenario.completedIds);
+  return isBuildCategoryOpenInFirstRun(category, scenario.completedIds, scenario.waveNear);
 }
 
 /**

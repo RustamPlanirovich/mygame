@@ -12,6 +12,8 @@ import type { MapId } from '../../core/gameTypes.maps';
 import { RotateCcw, Zap, Star, Info } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Modal } from '../ui';
+import { askConfirm } from '../../features/confirmStore';
+import { ascensionMessage, prestigeMessage } from '../../core/systems/confirmTexts';
 import { GameIcon, IconText } from '../ui/icons';
 
 type TabType = 'prestige' | 'ascension';
@@ -61,6 +63,29 @@ export function PrestigePanel() {
   const canAscend = checkAscensionRequirements();
   const ascensionGain = calculateAscensionGain();
 
+  /*
+   * Престиж и вознесение стирали базу одним кликом (аудит 12.2026, п. 127). Спрашиваем всегда:
+   * настройка «Подтверждение сноса» — про здания, а здесь на кону весь забег.
+   */
+  const confirmPrestige = async () => {
+    const agreed = await askConfirm({
+      title: 'Начать новый забег?',
+      message: prestigeMessage(quantumGain),
+      confirmText: 'Престиж',
+      type: 'alert',
+    });
+    if (agreed) performPrestige(canChoosePlanet ? runMapId : undefined);
+  };
+  const confirmAscension = async () => {
+    const agreed = await askConfirm({
+      title: 'Вознестись?',
+      message: ascensionMessage(ascensionGain),
+      confirmText: 'Вознестись',
+      type: 'alert',
+    });
+    if (agreed) performAscension();
+  };
+
   // Группируем улучшения по tier
   const upgradesByTier = {
     1: [] as PrestigeUpgradeId[],
@@ -102,7 +127,7 @@ export function PrestigePanel() {
           
           {currentLevel > 0 && (
             <div className="ml-1.5 px-1.5 py-0.5 bg-blue-600 rounded text-white text-[10px] font-bold flex-shrink-0">
-              Lv {currentLevel}/{upgrade.maxLevel || '∞'}
+              ур. {currentLevel}/{upgrade.maxLevel || '∞'}
             </div>
           )}
         </div>
@@ -188,7 +213,7 @@ export function PrestigePanel() {
               )}
             </div>
 
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2">
+        <div className="grid grid-cols-2 gap-2 mb-2">
           <div className="text-center">
             <p className="text-[10px] text-gray-400">Quantum Points</p>
             <p className="text-base font-bold text-cyan-400">{prestige.availableQuantumPoints}</p>
@@ -210,7 +235,7 @@ export function PrestigePanel() {
         {/* Текущие бонусы */}
         <div className="border-t border-gray-700 pt-2">
           <h3 className="text-sm font-bold text-white mb-1">Активные Бонусы:</h3>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-1 text-[10px]">
+          <div className="grid grid-cols-2 gap-1 text-[10px]">
             <div className="text-green-400">
               <GameIcon icon="📦" /> Производство: x{totalBonuses.productionMultiplier.toFixed(2)}
             </div>
@@ -270,7 +295,7 @@ export function PrestigePanel() {
           )}
           {canChoosePlanet && <PrestigeMapPicker value={runMapId} onChange={setRunMapId} />}
           <button
-            onClick={() => performPrestige(canChoosePlanet ? runMapId : undefined)}
+            onClick={() => void confirmPrestige()}
             disabled={quantumGain <= 0 || !chapterCleared}
             className={`w-full px-4 py-2 rounded-lg font-bold text-sm transition-all ${
               quantumGain > 0 && chapterCleared
@@ -283,34 +308,35 @@ export function PrestigePanel() {
         </div>
       </div>
 
+      {/* Колонки ниже — по ширине панели, а не окна (аудит 12.2026, п. 185): см. ArtifactsPanel. */}
       {/* Tier 1: Базовые улучшения */}
       <div>
-        <h3 className="text-sm font-bold text-white mb-1.5">Tier 1: Базовые Улучшения</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+        <h3 className="text-sm font-bold text-white mb-1.5">Ступень 1: Базовые Улучшения</h3>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2">
           {upgradesByTier[1].map(renderUpgrade)}
         </div>
       </div>
 
       {/* Tier 2: Продвинутые */}
       <div>
-        <h3 className="text-sm font-bold text-white mb-1.5">Tier 2: Продвинутые Улучшения</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2">
+        <h3 className="text-sm font-bold text-white mb-1.5">Ступень 2: Продвинутые Улучшения</h3>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2">
           {upgradesByTier[2].map(renderUpgrade)}
         </div>
       </div>
 
       {/* Tier 3: Мощные */}
       <div>
-        <h3 className="text-sm font-bold text-white mb-1.5">Tier 3: Мощные Улучшения</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <h3 className="text-sm font-bold text-white mb-1.5">Ступень 3: Мощные Улучшения</h3>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2">
           {upgradesByTier[3].map(renderUpgrade)}
         </div>
       </div>
 
       {/* Tier 4: Ультимативные */}
       <div>
-        <h3 className="text-sm font-bold text-white mb-1.5">Tier 4: Ультимативные и Награды</h3>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+        <h3 className="text-sm font-bold text-white mb-1.5">Ступень 4: Ультимативные и Награды</h3>
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-2">
           {upgradesByTier[4].map(renderUpgrade)}
         </div>
       </div>
@@ -330,7 +356,7 @@ export function PrestigePanel() {
               <span>Вознесение</span>
             </h2>
 
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mb-2">
+            <div className="grid grid-cols-2 gap-2 mb-2">
               <div className="text-center">
                 <p className="text-[10px] text-gray-400">Ascension Points</p>
                 <p className="text-base font-bold text-purple-400">{ascension.ascensionPoints}</p>
@@ -352,7 +378,7 @@ export function PrestigePanel() {
             {/* Текущие множители */}
             <div className="border-t border-gray-700 pt-2">
               <h3 className="text-sm font-bold text-white mb-1">Бонусы Вознесения:</h3>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-1 text-[10px]">
+              <div className="grid grid-cols-2 gap-1 text-[10px]">
                 <div className="text-cyan-400">
                   <GameIcon icon="🌀" /> QP Gain: x{ascension.multipliers.qpGain.toFixed(2)}
                 </div>
@@ -415,7 +441,7 @@ export function PrestigePanel() {
               Вы сохраните только Ascension Points и бонусы вознесения
             </p>
             <button
-              onClick={performAscension}
+              onClick={() => void confirmAscension()}
               disabled={!canAscend}
               className={`w-full px-4 py-2 rounded-lg font-bold text-sm transition-all ${
                 canAscend

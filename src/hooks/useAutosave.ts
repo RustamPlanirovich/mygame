@@ -1,44 +1,39 @@
-import { useEffect, useRef } from 'react';
+import { useEffect } from 'react';
 import { useGameStore } from '../features/gameStore';
+import { autosaveDelayMs } from '../features/savePolicy';
 
+/**
+ * Автосейв по таймеру.
+ *
+ * Можно ли сейчас писать, решает сама запись (savePolicy.refuseWrite): в скрытой вкладке таймер
+ * молчит, до загрузки сейва — тоже. Здесь только расписание: 30 секунд, а после сбоя сети —
+ * 5, 10, 20 (аудит 12.2026, п. 19): раньше упавшая запись ждала следующего круга, и две подряд
+ * стоили минуты игры.
+ */
 export const useAutosave = (intervalSeconds: number = 30, enabled: boolean = true) => {
-  const saveGame = useGameStore(state => state.saveGame);
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const lastSaveRef = useRef<number>(Date.now());
-
   useEffect(() => {
-    if (!enabled) {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-        intervalRef.current = null;
-      }
-      return;
-    }
+    if (!enabled) return;
 
-    // Автосохранение каждые intervalSeconds секунд
-    intervalRef.current = setInterval(() => {
-      const now = Date.now();
-      const elapsed = (now - lastSaveRef.current) / 1000;
-      
-      if (elapsed >= intervalSeconds) {
-        console.log('[Autosave] Saving game...');
-        saveGame();
-        lastSaveRef.current = now;
-      }
-    }, 1000); // Проверяем каждую секунду
+    let dueAt = Date.now() + intervalSeconds * 1000;
+    let failures = 0;
+    let busy = false;
 
-    return () => {
-      if (intervalRef.current) {
-        clearInterval(intervalRef.current);
-      }
-    };
-  }, [intervalSeconds, enabled, saveGame]);
+    const id = setInterval(() => {
+      if (busy || Date.now() < dueAt) return;
+      busy = true;
+      void useGameStore
+        .getState()
+        .saveGame('timer')
+        .then((result) => {
+          failures = !result.ok && result.retry ? failures + 1 : 0;
+        })
+        .catch((e: unknown) => console.warn('[autosave] запись сорвалась', e))
+        .finally(() => {
+          busy = false;
+          dueAt = Date.now() + autosaveDelayMs(failures, intervalSeconds);
+        });
+    }, 1000);
 
-  return {
-    lastSave: lastSaveRef.current,
-    forceSave: () => {
-      saveGame();
-      lastSaveRef.current = Date.now();
-    },
-  };
+    return () => clearInterval(id);
+  }, [intervalSeconds, enabled]);
 };

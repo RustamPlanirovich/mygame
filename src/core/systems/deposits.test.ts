@@ -117,6 +117,21 @@ describe('generateDepositField: как они разложены', () => {
     }
   });
 
+  it('стартовая жила — не дальше 5 шагов по сотам на любой карте', () => {
+    // Раньше точку бросали в квадрат ±5, и на 26% карт жила ложилась в 6–8 клетках (аудит
+    // 12.2026, п. 158).
+    for (let seed = 0; seed < 300; seed++) {
+      const { deposits } = field(seed);
+      for (const starter of STARTER_DEPOSITS) {
+        const dist = Object.entries(deposits)
+          .filter(([, type]) => type === starter)
+          .map(([key]) => key.split(',').map(Number))
+          .map(([x, y]) => hexDistance(x, y, 9, 9));
+        expect(Math.min(...dist), `${starter}, seed=${seed}`).toBeLessThanOrEqual(5);
+      }
+    }
+  });
+
   it('даёт хотя бы одну жилу каждому доступному типу', () => {
     const { deposits } = field(21);
     const present = new Set(Object.values(deposits));

@@ -28,14 +28,23 @@
  *      цепочки, звучала бы в первую секунду второго забега.
  */
 
-import type { GameState } from '../gameTypes';
-import { CHAPTERS, chapterPrestigeOf, chapterStepsRemaining, currentChapter, maxEraForPrestige } from '../constants/chapters';
-import { isSectionOpenInFirstRun } from '../constants/scenario';
+import type { BuildPanelCategory, GameState } from '../gameTypes';
+import type { PanelSectionId } from '../../features/uiStore';
+import {
+  CHAPTERS,
+  chapterPrestigeOf,
+  chapterStepsRemaining,
+  currentChapter,
+  isBuildCategoryOpen,
+  isSectionOpen,
+  maxEraForPrestige,
+} from '../constants/chapters';
+import { FIRST_WAVE_WARNING_MS, isSectionOpenInFirstRun } from '../constants/scenario';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { FIRST_DEAL_AMOUNT, TRADER_WANTS, pickTraderWants } from '../constants/npcTrader';
 import { RESOURCE_LABEL } from '../constants/labels';
 import { depositLabel } from '../i18n/label';
-import { countBaseDefense } from '../systems/baseDefenseStatus';
+import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/baseDefenseStatus';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
 export type IcarusChannel = 'critical' | 'system' | 'flavor';
@@ -93,6 +102,57 @@ function energyFraction(state: GameState): number {
   return energy.amount.div(energy.max).toNumber();
 }
 
+/** Энергия на базе убывает или стоит: только тогда «сам он не наполнится» — правда. */
+function energyNotGrowing(state: GameState): boolean {
+  return state.resources.energy?.production.lte(0) ?? true;
+}
+
+/**
+ * Открыто ли место, куда зовёт реплика (аудит 12.2026, п. 196).
+ *
+ * В первом забеге разделы и вкладки каталога приходят шагами, и совет «очки тратятся в
+ * „Исследованиях“» на второй минуте вёл в закрытый раздел: клик молча открывал общее меню.
+ * Реплика, у которой условие уже выполнено, просто дождётся своего раздела. Состояние без
+ * `scenario` (тесты реплик собирают его по кусочкам) считаем открытым.
+ */
+const placeOpen = {
+  section: (state: GameState, section: PanelSectionId): boolean =>
+    !state.scenario || isSectionOpen(section, chapterPrestigeOf(state), state.scenario),
+  category: (state: GameState, category: BuildPanelCategory): boolean =>
+    !state.scenario || isBuildCategoryOpen(category, chapterPrestigeOf(state), state.scenario),
+};
+
+/** Турель или щит уже поставлены — пусть даже ещё строятся. */
+function defensePlaced(state: GameState): boolean {
+  return Object.values(state.grid.tiles).some((id) => id === BASE_TURRET_ID || id === BASE_SHIELD_ID);
+}
+
+/** Турель или щит стоят и работают. */
+function defenseWorking(state: GameState): boolean {
+  return countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs).some(
+    (entry) => entry.count > 0,
+  );
+}
+
+/**
+ * Склад полон у ресурса, который база сама производит.
+ *
+ * Прежнее условие требовало «полон И прирост больше нуля», а прирост полного склада по
+ * определению ноль, — реплика не звучала никогда. Энергия не в счёт: про неё есть «Архивариус».
+ */
+function producedStorageFull(state: GameState): boolean {
+  const placed = new Set(Object.values(state.grid.tiles));
+  return (state.buildings ?? []).some(
+    (building) =>
+      placed.has(building.id) &&
+      Object.keys(building.production ?? {}).some((res) => {
+        if (res === 'energy') return false;
+        const stock = state.resources[res as keyof GameState['resources']];
+        return !!stock && stock.max.gt(0) && stock.amount.gte(stock.max.mul(0.99));
+      }),
+  );
+}
+
 /** Все технологии, видимые в этой главе, уже исследованы. */
 function archiveExhausted(state: GameState): boolean {
   const cap = maxEraForPrestige(state.prestige.prestigeCount);
@@ -113,7 +173,7 @@ function sectionOpenedLines(): IcarusLine[] {
   const firstRun = (state: GameState) =>
     !!state.prestige && chapterPrestigeOf(state) === 0 && state.scenario?.unlockedAll !== true;
   const opened = (state: GameState, section: Parameters<typeof isSectionOpenInFirstRun>[0]) =>
-    firstRun(state) && isSectionOpenInFirstRun(section, state.scenario?.completedIds ?? []);
+    firstRun(state) && isSectionOpenInFirstRun(section, state.scenario?.completedIds ?? [], state.scenario?.waveNear);
   const veteran = (state: GameState) => !firstRun(state);
 
   const line = (
@@ -132,10 +192,10 @@ function sectionOpenedLines(): IcarusLine[] {
     line('section_chains', 'chains', 'Открыл «Цепочки». Там видно, какое звено держит станцию: чинить надо его, а не строить ещё.'),
     line('section_research', 'research', 'Открыл «Исследования» и «Поручения». Чертежи читаются за очки исследований; поручения — второй их источник.'),
     line('section_plans', 'plans', 'Открыл «Планы». Записывайте, что строить: список переживает перезапуск, в отличие от станции.'),
-    line('section_demons', 'demons', 'Открыл «Автоматику». Мои подпрограммы берут плату энергией, пока включены, — и делают за вас рутину.'),
+    line('section_demons', 'demons', 'Открыл «Ядро ИКАРа». Там вкладка «Автоматика»: мои подпрограммы берут плату энергией, пока включены, — и делают за вас рутину.'),
     line('section_combat', 'combat', 'Открыл «Бой». Там расписание волн и состояние корпуса. Обороне нужна энергия во время боя — считайте её заранее.'),
     line('section_analytics', 'analytics', 'Открыл остальное: «Аналитика», «Экспедиции», «События», «Награды», «Достижения». Станция уже большая — этим её и держат.'),
-    line('section_prestige', 'prestige', 'Открыл «Перезапуск». Читайте, что останется, а что уйдёт, прежде чем нажать: это расчёт, а не кнопка.'),
+    line('section_prestige', 'prestige', 'Открыл «Престиж». Это и есть перезапуск протокола. Читайте, что останется, а что уйдёт, прежде чем нажать: это расчёт, а не кнопка.'),
   ];
 }
 
@@ -215,13 +275,19 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // Не «всё встанет»: при нуле здания работают на долю выработки, и именно поэтому
     // накопитель сам не наполнится (Scens/18, §1). Выход — выработка, и генератор ставится при нуле.
     text: 'Накопитель пуст. Здания работают на долю выработки, и сам он не наполнится. Генератор ставится и при нуле — добавьте выработку или выключите потребителя.',
-    when: (state) => placedBuildings(state) > 0 && energyFraction(state) < 0.05,
+    // Пустой, но наполняющийся накопитель — норма после дорогой постройки, а не беда.
+    when: (state) => placedBuildings(state) > 0 && energyFraction(state) < 0.05 && energyNotGrowing(state),
   },
   {
     id: 'base_under_fire',
     channel: 'critical',
     cooldownSec: 90,
     text: 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
+    // С работающей турелью «ничего нет» — неправда, а совет другой: её одной мало.
+    dynamicText: (state) =>
+      defenseWorking(state)
+        ? 'По станции работают. Прочность падает: обороны не хватает или ей не хватает энергии. Нужна вторая турель или щит.'
+        : 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
     when: (state) =>
       state.combat.enemies.length > 0 && state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7)),
   },
@@ -238,11 +304,9 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       state.stats.attacksDefended === 0 &&
       state.combat.waveEndsAt === 0 &&
       state.combat.nextWaveAt > 0 &&
-      state.combat.nextWaveAt - Date.now() < 180_000,
-    obsolete: (state) =>
-      countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs).some(
-        (entry) => entry.count > 0,
-      ),
+      state.combat.nextWaveAt - Date.now() < FIRST_WAVE_WARNING_MS &&
+      placeOpen.category(state, 'defense'),
+    obsolete: defensePlaced,
   },
   {
     /*
@@ -274,12 +338,9 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       state.combat.nextWaveAt > 0 &&
       // За 30 секунд (Scens/17, §4.1): за 15 новичок не успевал даже найти турель в каталоге.
       state.combat.nextWaveAt - Date.now() < 30_000,
-    // Турель или щит уже стоят — предупреждать не о чем. Считаем по клеткам, а не по щиту:
-    // с одной турелью реплика «между ними и корпусом ничего» была бы неправдой.
-    obsolete: (state) =>
-      countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs).some(
-        (entry) => entry.count > 0,
-      ),
+    // Турель или щит уже поставлены — предупреждать не о чем, даже если они ещё строятся: с ними
+    // реплика «между ними и корпусом ничего» была бы неправдой.
+    obsolete: defensePlaced,
   },
   /*
    * Сцена первого престижа — ДО кнопки, а не после (Scens/15, §6). Условие — размер
@@ -290,7 +351,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     id: 'prestige_offer',
     channel: 'critical',
     text: 'Я нашёл способ. Расчёт устойчив. Уточнение: способ переносит меня — меня и ничего больше. Станция останется здесь. Всё, что вы построили, останется здесь. Решение за вами.',
-    when: (state) => placedBuildings(state) >= 30,
+    when: (state) => placedBuildings(state) >= 30 && placeOpen.section(state, 'prestige'),
   },
   {
     id: 'archive_exhausted',
@@ -339,21 +400,29 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'proximity_rules',
     channel: 'system',
-    text: 'Размещение имеет значение. Зелёная подсветка при постановке — соседство даёт бонус, красная — штраф.',
+    // Подсветки «зелёное — бонус, красное — штраф» на карте нет: зелёным отмечена энергосеть.
+    text: 'Размещение имеет значение: соседи поднимают выпуск друг друга или снижают его. Выберите клетку — в «Строительстве» рядом со зданием виден его процент именно для неё.',
     when: (state) => placedBuildings(state) >= 3,
   },
   {
     id: 'research_points',
     channel: 'system',
     text: 'Появились очки исследований. Они тратятся в панели «Исследования» и открывают то, чего у станции пока нет.',
-    when: (state) => state.currency.researchPoints.gt(0),
+    when: (state) => state.currency.researchPoints.gt(0) && placeOpen.section(state, 'research'),
     obsolete: (state) => Object.values(state.research.technologies).filter(Boolean).length > 1,
   },
   {
     id: 'first_wave_repelled',
     channel: 'system',
-    // Интервал волн — 120 с (Scens/18, §9): «через минуту» было правдой до этой правки.
-    text: 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты, и с каждой волной их больше.',
+    // Интервал волн — 120 с (Scens/18, §9): «через минуту» было правдой до этой правки. Обещание
+    // «с каждой волной их больше» убрано: волны базы не растут (аудит 12.2026, п. 196).
+    text: 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты.',
+    dynamicText: (state) => {
+      const { baseHp, baseMaxHp } = state.combat;
+      return baseHp.gte(baseMaxHp)
+        ? 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты.'
+        : `Отбились, но корпус задет: осталось ${Math.floor(baseHp.div(baseMaxHp).mul(100).toNumber())} %. Они ходят по расписанию — следующая через две минуты, и обороны нужно больше.`;
+    },
     when: (state) => state.stats.attacksDefended === 1,
   },
   {
@@ -367,10 +436,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     channel: 'system',
     text: 'Один из складов заполнен. Всё, что производится сверх ёмкости, не копится — оно просто не производится.',
     cooldownSec: 600,
-    when: (state) =>
-      Object.values(state.resources).some(
-        (resource) => resource.max.gt(0) && resource.amount.gte(resource.max) && resource.production.gt(0)
-      ),
+    when: (state) => producedStorageFull(state) && placeOpen.category(state, 'storage'),
   },
 
   /*
@@ -383,7 +449,8 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     id: 'archivist_hint',
     channel: 'system',
     text: 'Накопитель энергии полон — излишек уходит в никуда. Подпрограмма «Архивариус» перегоняет его в очки исследований: триста единиц энергии за очко. Ядро ИКАРа, вкладка «Автоматика».',
-    when: (state) => placedBuildings(state) >= 6 && energyFraction(state) >= 0.95,
+    when: (state) =>
+      placedBuildings(state) >= 6 && energyFraction(state) >= 0.95 && placeOpen.section(state, 'demons'),
     obsolete: (state) => Boolean(state.demons?.active?.archivist),
   },
 

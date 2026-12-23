@@ -30,6 +30,14 @@ export const MAX_REF_LENGTH = 64;
  * в бесконечный рост таблицы. Числа с большим запасом от любого разумного использования.
  */
 export const MAX_PLANS_PER_USER = 60;
+
+/**
+ * Сколько списков слота храним и отдаём ВМЕСТЕ с архивом. Лимит выше считает только действующие
+ * списки открытого слота (аудит 12.2026, п. 191): раньше в него шёл архив, да ещё по всем слотам,
+ * и совет «сдайте ненужные в архив» места не освобождал. Без второго потолка архив стал бы
+ * способом наполнять базу без конца.
+ */
+export const MAX_PLANS_WITH_ARCHIVE = 300;
 export const MAX_ITEMS_PER_PLAN = 300;
 /** Сколько пунктов принимаем за один POST — ровно под «добавить всю цепочку». */
 export const MAX_BULK_ITEMS = 60;
@@ -311,7 +319,7 @@ export function createPlansRoutes(app, pool, authMiddleware) {
           WHERE user_id = $1 AND slot_id IS NOT DISTINCT FROM $2
           ORDER BY pinned DESC, sort_order ASC, id ASC
           LIMIT $3`,
-        [req.userId, safeSlotId, MAX_PLANS_PER_USER]
+        [req.userId, safeSlotId, MAX_PLANS_WITH_ARCHIVE]
       );
 
       if (plans.rowCount === 0) {
@@ -380,11 +388,17 @@ export function createPlansRoutes(app, pool, authMiddleware) {
       }
 
       const count = await pool.query(
-        'SELECT COUNT(*)::int AS total FROM production_plans WHERE user_id = $1',
-        [req.userId]
+        `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE NOT archived)::int AS active
+           FROM production_plans
+          WHERE user_id = $1 AND slot_id IS NOT DISTINCT FROM $2`,
+        [req.userId, safeSlotId]
       );
-      if (count.rows[0].total >= MAX_PLANS_PER_USER) {
+      if (count.rows[0].active >= MAX_PLANS_PER_USER) {
         res.status(409).json({ ok: false, error: 'TOO_MANY_PLANS', limit: MAX_PLANS_PER_USER });
+        return;
+      }
+      if (count.rows[0].total >= MAX_PLANS_WITH_ARCHIVE) {
+        res.status(409).json({ ok: false, error: 'TOO_MANY_ARCHIVED', limit: MAX_PLANS_WITH_ARCHIVE });
         return;
       }
 

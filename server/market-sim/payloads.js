@@ -15,7 +15,7 @@
  * старые потребители их просто не замечают.
  */
 
-import { FUNDS, STOCK_BY_ID, VOL_PARAMS } from './universe.js';
+import { FUNDS, PRICE_BAND_SCALE, STOCK_BY_ID, VOL_PARAMS } from './universe.js';
 import { regimeLabelRu } from './regime.js';
 import { DIV_YIELD_CAP } from './engine.js';
 import {
@@ -152,9 +152,11 @@ function candidates(snap, profile) {
       id: s.id,
       t: s.forecast.t,
       confidence: s.forecast.confidence,
-      risk: s.targetSd ?? VOL_PARAMS[def.volatility].targetSd,
+      // Веса профилей (PROFILES) подобраны под коридор ДО масштаба и сравнивают акции с фондами:
+      // от спокойного рынка риск «экстремальной» бумаги относительно фонда не меняется.
+      risk: VOL_PARAMS[def.volatility].targetSd,
       yield: s.dividendYield,
-      mom: s.mom24h,
+      mom: s.mom24h / PRICE_BAND_SCALE,
     });
   }
 

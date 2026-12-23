@@ -17,22 +17,44 @@ export type ChatChannel = 'global' | 'guild';
 /** Сколько сообщений держим в памяти на канал. */
 const MAX_MESSAGES = 200;
 
+/** Догрузка после обрыва: видит ли игрок сейчас чат. */
+export interface CatchUp {
+  isChatOpen: boolean;
+}
+
 interface ChatState {
   channel: ChatChannel;
   global: ChatMessagePayload[];
   guild: ChatMessagePayload[];
   loading: boolean;
   error: string | null;
-  /** Сообщений, пришедших пока панель чата закрыта — для бейджа на кнопке. */
+  /** Всего непрочитанных — для бейджа на кнопке. */
   unread: number;
+  /**
+   * Непрочитанные по каналам (аудит 12.2026, п. 199). Одного счётчика не хватало: при открытом
+   * общем чате сообщение гильдии считалось прочитанным, хотя игрок его не видел.
+   */
+  unreadBy: Record<ChatChannel, number>;
+  /** Модератор или администратор: показывать кнопку удаления. Право проверяет сервер. */
+  canModerate: boolean;
 
   setChannel: (channel: ChatChannel) => void;
   /** Принять сообщение из SSE. */
   receive: (message: ChatMessagePayload, isChatOpen: boolean) => void;
+  /** Игрок видит открытый канал — непрочитанного в нём нет. */
   clearUnread: () => void;
+  /** Убрать сообщение, удалённое модератором. */
+  remove: (channel: ChatChannel, id: string) => void;
+  /** Удалить чужое сообщение (модератор). */
+  moderate: (channel: ChatChannel, id: string) => Promise<void>;
+  setCanModerate: (value: boolean) => void;
 
-  loadGlobalHistory: () => Promise<void>;
-  loadGuildHistory: (guildId: string) => Promise<void>;
+  /**
+   * История канала. `catchUp` — дочитать пропущенное за разрыв связи: без индикатора загрузки
+   * и ошибок в панели, а новые сообщения попадают в непрочитанные.
+   */
+  loadGlobalHistory: (catchUp?: CatchUp) => Promise<void>;
+  loadGuildHistory: (guildId: string, catchUp?: CatchUp) => Promise<void>;
   sendGlobal: (text: string) => Promise<{ ok: boolean; error?: string }>;
   sendGuild: (guildId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   reset: () => void;
@@ -49,6 +71,10 @@ function humanizeError(code: string | undefined): string {
       return 'Сообщение пустое или слишком длинное';
     case 'NOT_IN_GUILD':
       return 'Вы не состоите в гильдии';
+    case 'MESSAGE_NOT_FOUND':
+      return 'Сообщение уже удалено';
+    case 'MODERATOR_REQUIRED':
+      return 'Недостаточно прав, чтобы удалить сообщение';
     default:
       return code ? `Ошибка: ${code}` : 'Не удалось отправить сообщение';
   }
@@ -66,13 +92,66 @@ function append(list: ChatMessagePayload[], message: ChatMessagePayload): ChatMe
   return next.length > MAX_MESSAGES ? next.slice(next.length - MAX_MESSAGES) : next;
 }
 
-export const useChatStore = create<ChatState>((set) => ({
+/**
+ * Подставить историю с сервера, не потеряв то, что пришло по потоку, пока она ехала.
+ * Список сервера главный: чего в нём нет среди старых, то удалил модератор.
+ */
+export function mergeHistory(
+  current: ChatMessagePayload[],
+  history: ChatMessagePayload[],
+): ChatMessagePayload[] {
+  const newest = history[history.length - 1];
+  if (!newest) return [];
+  const known = new Set(history.map((m) => m.id));
+  const late = current.filter((m) => !known.has(m.id) && Number(m.id) > Number(newest.id));
+  return [...history, ...late].slice(-MAX_MESSAGES);
+}
+
+/** Прибавить непрочитанные в канал, если игрок его сейчас не видит. */
+function withUnread(
+  state: Pick<ChatState, 'channel' | 'unread' | 'unreadBy'>,
+  channel: ChatChannel,
+  count: number,
+  isChatOpen: boolean,
+): Partial<ChatState> {
+  if (count <= 0 || (isChatOpen && state.channel === channel)) return {};
+  return {
+    unread: state.unread + count,
+    unreadBy: { ...state.unreadBy, [channel]: state.unreadBy[channel] + count },
+  };
+}
+
+/** Состояние после прихода истории канала. */
+function applyHistory(
+  state: ChatState,
+  channel: ChatChannel,
+  history: ChatMessagePayload[],
+  catchUp: CatchUp | undefined,
+): Partial<ChatState> {
+  const list = state[channel];
+  const lastSeen = list[list.length - 1];
+  // Канал ни разу не открывали — сколько в нём нового, сказать нечего.
+  const missed = catchUp && lastSeen
+    ? history.filter((m) => Number(m.id) > Number(lastSeen.id)).length
+    : 0;
+  return {
+    [channel]: mergeHistory(list, history),
+    ...(catchUp ? {} : { loading: false }),
+    ...withUnread(state, channel, missed, catchUp?.isChatOpen ?? true),
+  };
+}
+
+const NO_UNREAD: Record<ChatChannel, number> = { global: 0, guild: 0 };
+
+export const useChatStore = create<ChatState>((set, get) => ({
   channel: 'global',
   global: [],
   guild: [],
   loading: false,
   error: null,
   unread: 0,
+  unreadBy: NO_UNREAD,
+  canModerate: false,
 
   setChannel: (channel) => set({ channel, error: null }),
 
@@ -84,48 +163,80 @@ export const useChatStore = create<ChatState>((set) => ({
 
       return {
         [key]: updated,
-        // Счётчик растёт только когда панель закрыта: иначе бейдж висел бы при открытом чате.
-        unread: isChatOpen ? state.unread : state.unread + 1,
+        // Счётчик растёт, только если канал не на экране: иначе бейдж висел бы при открытом чате.
+        ...withUnread(state, key, 1, isChatOpen),
       } as Partial<ChatState>;
     });
   },
 
-  clearUnread: () => set((state) => (state.unread === 0 ? state : { unread: 0 })),
+  clearUnread: () =>
+    set((state) => {
+      const seen = state.unreadBy[state.channel];
+      if (seen === 0) return state;
+      return { unread: state.unread - seen, unreadBy: { ...state.unreadBy, [state.channel]: 0 } };
+    }),
 
-  loadGlobalHistory: async () => {
-    set({ loading: true, error: null });
+  remove: (channel, id) =>
+    set((state) => ({ [channel]: state[channel].filter((m) => m.id !== id) }) as Partial<ChatState>),
+
+  moderate: async (channel, id) => {
+    try {
+      const response = await fetch(`${API_URL}/api/admin/chat/${channel}/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+      });
+      const data = await response.json();
+      if (data.ok || data.error === 'MESSAGE_NOT_FOUND') get().remove(channel, id);
+      set({ error: data.ok ? null : humanizeError(data.error) });
+    } catch {
+      set({ error: 'Нет связи с сервером' });
+    }
+  },
+
+  setCanModerate: (value) => set((state) => (state.canModerate === value ? state : { canModerate: value })),
+
+  loadGlobalHistory: async (catchUp) => {
+    if (!catchUp) set({ loading: true, error: null });
     try {
       const response = await fetch(`${API_URL}/api/chat/global`, { headers: getAuthHeaders() });
       const data = await response.json();
       if (!data.ok) {
-        set({ loading: false, error: humanizeError(data.error) });
+        if (!catchUp) set({ loading: false, error: humanizeError(data.error) });
         return;
       }
-      set({ global: (data.messages ?? []).slice(-MAX_MESSAGES), loading: false });
+      set((state) => applyHistory(state, 'global', data.messages ?? [], catchUp));
     } catch (e) {
-      set({ loading: false, error: 'Нет связи с сервером' });
+      if (!catchUp) set({ loading: false, error: 'Нет связи с сервером' });
       console.warn('[chat] история общего чата:', e);
     }
   },
 
-  loadGuildHistory: async (guildId) => {
-    set({ loading: true, error: null });
+  loadGuildHistory: async (guildId, catchUp) => {
+    if (!catchUp) set({ loading: true, error: null });
     try {
       const response = await fetch(`${API_URL}/api/guilds/${guildId}/chat`, {
         headers: getAuthHeaders(),
       });
       const data = await response.json();
       if (!data.ok) {
-        set({ loading: false, error: humanizeError(data.error) });
+        if (!catchUp) set({ loading: false, error: humanizeError(data.error) });
         return;
       }
       // Гильдейский эндпоинт существовал до этой работы и channel не проставляет.
       const messages: ChatMessagePayload[] = (data.messages ?? []).map(
-        (m: ChatMessagePayload) => ({ ...m, channel: 'guild' as const }),
+        (m: ChatMessagePayload) => ({ ...m, channel: 'guild' as const, guildId }),
       );
-      set({ guild: messages.slice(-MAX_MESSAGES), loading: false });
+      // Сообщения прежней гильдии в чат новой не переносим.
+      set((state) =>
+        applyHistory(
+          { ...state, guild: state.guild.filter((m) => (m.guildId ?? guildId) === guildId) },
+          'guild',
+          messages,
+          catchUp,
+        ),
+      );
     } catch (e) {
-      set({ loading: false, error: 'Нет связи с сервером' });
+      if (!catchUp) set({ loading: false, error: 'Нет связи с сервером' });
       console.warn('[chat] история чата гильдии:', e);
     }
   },
@@ -182,7 +293,7 @@ export const useChatStore = create<ChatState>((set) => ({
     }
   },
 
-  reset: () => set({ global: [], guild: [], unread: 0, error: null, loading: false }),
+  reset: () => set({ global: [], guild: [], unread: 0, unreadBy: NO_UNREAD, error: null, loading: false }),
 }));
 
 /** Текущий список сообщений выбранного канала. */

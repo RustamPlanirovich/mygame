@@ -10,6 +10,7 @@ import {
   investedMultiplier,
   isEmptyPlan,
   planDemolition,
+  uncountBuildings,
 } from './demolition';
 import { RUIN_REFUND_MIN } from './deposits';
 import type { TileJob } from './construction';
@@ -98,7 +99,7 @@ describe('planDemolition', () => {
     expect(plan.skipped).toEqual([{ key: '1,1', reason: 'unknown-building' }]);
   });
 
-  it('за незавершённую работу возвращается ПОЛНАЯ стоимость, а не 75%', () => {
+  it('за недостроенное здание возвращается ровно уплаченное (аудит 12.2026, п. 29)', () => {
     const job: TileJob = {
       kind: 'build',
       buildingId: 'miner_mk1',
@@ -115,8 +116,8 @@ describe('planDemolition', () => {
       { tileJobs: { '1,1': job } },
     );
 
-    // 75 за само здание + 100 полной стоимости незавершённой работы.
-    expect(plan.refund.energy?.toNumber()).toBe(100 * DEMOLITION_REFUND_RATE + 100);
+    // Тест закреплял ошибку: 75 «за здание» поверх 100 уплаченных — то есть 175% цены.
+    expect(plan.refund.energy?.toNumber()).toBe(100);
     expect(plan.refundCredits.toNumber()).toBe(250);
   });
 
@@ -130,6 +131,65 @@ describe('planDemolition', () => {
     };
     const plan = planDemolition(['1,1'], { '1,1': 'miner_mk1' }, BUILDINGS, withProgression);
     expect(plan.refund.energy?.toNumber()).toBe(200 * DEMOLITION_REFUND_RATE);
+  });
+});
+
+describe('цена снимаемых копий (аудит 12.2026, п. 128)', () => {
+  /** Цена копии растёт вдвое: 100, 200, 400, 800… — ошибка в номере копии видна сразу. */
+  const doubling = (b: Building) => ({ energy: D(100).mul(2 ** b.count) });
+  const catalog = (count: number) => [{ ...building('miner_mk1', { energy: D(100) }), count } as Building];
+  const field = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`${i},0`, 'miner_mk1']));
+  const energy = (keys: string[], count: number, options = {}) =>
+    planDemolition(keys, field(4), catalog(count), doubling, options).refund.energy!.toNumber();
+
+  it('одно здание отдаёт долю цены последней купленной копии, а не следующей', () => {
+    expect(energy(['0,0'], 4)).toBe(800 * DEMOLITION_REFUND_RATE);
+  });
+
+  it('пачка отдаёт сумму последних цен, и порядок клеток её не меняет', () => {
+    expect(energy(['0,0', '1,0', '2,0'], 4)).toBe((800 + 400 + 200) * DEMOLITION_REFUND_RATE);
+    expect(energy(['2,0', '0,0', '1,0'], 4)).toBe(energy(['0,0', '1,0', '2,0'], 4));
+  });
+
+  it('пачкой и по одному выходит одинаково', () => {
+    const one = energy(['0,0'], 4) + energy(['1,0'], 3) + energy(['2,0'], 2);
+    expect(energy(['0,0', '1,0', '2,0'], 4)).toBe(one);
+  });
+
+  it('недостроенные копии — и на других сетках — номер копии не завышают', () => {
+    const job: TileJob = { kind: 'build', buildingId: 'miner_mk1', startedAt: 0, duration: 1, paidCost: { energy: '800' } };
+    const elsewhere = [{}, { '7,7': job }];
+    expect(energy(['0,0'], 4, { allTileJobs: elsewhere })).toBe(400 * DEMOLITION_REFUND_RATE);
+  });
+
+  it('счётчик меньше числа зданий на поле — цена не уходит ниже первой', () => {
+    expect(energy(['0,0', '1,0', '2,0'], 1)).toBe(300 * DEMOLITION_REFUND_RATE);
+  });
+
+  it('ставка не выше самой большой скидки: купленное за 40% нельзя вернуть за 75%', () => {
+    const plan = planDemolition(['0,0'], field(1), catalog(1), doubling, { maxRate: 0.4 });
+    expect(plan.refund.energy!.toNumber()).toBe(40);
+    expect(plan.rate).toBe(0.4);
+  });
+
+  it('снос улучшаемого здания: доля постройки плюс вся оплата улучшения', () => {
+    const job: TileJob = { kind: 'upgrade', buildingId: 'miner_mk1', startedAt: 0, duration: 1, targetLevel: 2, paidCost: { energy: '115' } };
+    expect(energy(['0,0'], 1, { tileJobs: { '0,0': job } })).toBe(100 * DEMOLITION_REFUND_RATE + 115);
+  });
+});
+
+describe('uncountBuildings', () => {
+  const list = [{ ...building('miner_mk1', {}), count: 3 } as Building, { ...building('smelter', {}), count: 2 } as Building];
+
+  it('уменьшает только снятые, а без снятых отдаёт ту же ссылку', () => {
+    expect(uncountBuildings(list, { miner_mk1: 2 }, []).map((b) => b.count)).toEqual([1, 2]);
+    expect(uncountBuildings(list, {}, [])).toBe(list);
+  });
+
+  it('не опускает счётчик до нуля, пока здание стоит хоть на одной сетке', () => {
+    // После загрузки счётчик учитывает только базу, и снос платформы увёл бы его ниже факта.
+    expect(uncountBuildings(list, { miner_mk1: 5 }, [{}, { '1,1': 'miner_mk1' }])[0].count).toBe(1);
+    expect(uncountBuildings(list, { miner_mk1: 5 }, [{}])[0].count).toBe(0);
   });
 });
 

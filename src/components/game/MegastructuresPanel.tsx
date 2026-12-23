@@ -9,6 +9,8 @@ import Decimal from 'break_eternity.js';
 import { GameIcon, IconText } from '../ui/icons';
 import { formatRemaining, progressOf, remainingMs } from '../../core/systems/jobs';
 import { useNowTicker } from '../../hooks/useNowTicker';
+import { resourceLabel, technologyLabel } from '../../core/i18n/label';
+import { megastructureTechnologies } from '../../core/systems/megastructureAccess';
 
 export function MegastructuresPanel() {
   const { 
@@ -16,6 +18,7 @@ export function MegastructuresPanel() {
     currency, 
     resources, 
     research,
+    politics,
     startMegastructure,
     toggleMegastructure,
   } = useGameStore();
@@ -37,7 +40,7 @@ export function MegastructuresPanel() {
       researchPoints: currency.researchPoints,
       influence: currency.influence,
       resources,
-      technologies: research.technologies,
+      technologies: megastructureTechnologies(id, research.technologies, politics.activePolicies),
       megastructures,
     });
 
@@ -139,7 +142,7 @@ export function MegastructuresPanel() {
             <p className="text-[10px] font-semibold text-gray-300 uppercase mb-1">Требования:</p>
             <div className="grid grid-cols-2 gap-1 text-[10px]">
               <div className={currency.credits.gte(megastructure.buildCost.credits) ? 'text-green-400' : 'text-red-400'}>
-                <GameIcon icon="💰" /> {formatNumber(megastructure.buildCost.credits)} кредитов RP
+                <GameIcon icon="💰" /> {formatNumber(megastructure.buildCost.credits)} кредитов
               </div>
               <div className={currency.researchPoints.gte(megastructure.buildCost.researchPoints) ? 'text-green-400' : 'text-red-400'}>
                 <GameIcon icon="🔬" /> {formatNumber(megastructure.buildCost.researchPoints)} RP
@@ -152,7 +155,7 @@ export function MegastructuresPanel() {
                 const sufficient = available.gte(amount as Decimal);
                 return (
                   <div key={resType} className={sufficient ? 'text-green-400' : 'text-red-400'}>
-                    {formatNumber(amount as Decimal)} {resType}
+                    {resourceLabel(resType)}: {formatNumber(amount as Decimal)}
                   </div>
                 );
               })}
@@ -160,7 +163,7 @@ export function MegastructuresPanel() {
             
             {!research.technologies[megastructure.requiredTechnology] && (
               <p className="text-[10px] text-red-400 mt-1">
-                <GameIcon icon="🔒" /> Требуется технология: {megastructure.requiredTechnology}
+                <GameIcon icon="🔒" /> Требуется технология: «{technologyLabel(megastructure.requiredTechnology)}»
               </p>
             )}
 
@@ -290,7 +293,7 @@ export function MegastructuresPanel() {
       </div>
 
       {/* Мегаструктуры */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-2">
         {(Object.keys(MEGASTRUCTURES) as MegastructureId[]).map(renderMegastructure)}
       </div>
 
@@ -305,7 +308,7 @@ export function MegastructuresPanel() {
           следующем престиже; разные концовки собираются в разных забегах.
         </p>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-2">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-2">
           {(Object.keys(GAME_ENDINGS) as EndingId[]).map(renderEndingProgress)}
         </div>
       </div>

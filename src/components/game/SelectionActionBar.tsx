@@ -6,11 +6,13 @@
  * прогресс, и делать его «на слово» нельзя.
  */
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, Power, PowerOff, X } from 'lucide-react';
-import { calculateCost, getBasePos, useGameStore } from '../../features/gameStore';
+import { demolitionCostOf, demolitionOptionsOf, useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { planDemolition, DEMOLITION_REFUND_RATE } from '../../core/systems/demolition';
+import { planDemolition } from '../../core/systems/demolition';
+import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../core/systems/deposits';
+import { useActiveGrid } from './inspector/useActiveGrid';
 import { resourceLabel } from '../../core/i18n/label';
 import { formatNumber } from '../../core/math/format';
 import { isBuildingDisableable } from '../../core/constants/buildingCategories';
@@ -25,32 +27,33 @@ export function SelectionActionBar() {
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const clearSelectedTiles = useUiStore((s) => s.clearSelectedTiles);
 
-  const tiles = useGameStore((s) => s.grid.tiles);
-  const tileDisabled = useGameStore((s) => s.grid.tileDisabled);
-  const tileJobs = useGameStore((s) => s.grid.tileJobs);
+  // Выделяют клетки той сетки, что на экране: на платформе панель считала здания базы (п. 49).
+  const { grid: { tiles, tileDisabled, tileJobs }, platformId } = useActiveGrid();
   const buildings = useGameStore((s) => s.buildings);
-  const gridWidth = useGameStore((s) => s.grid.width);
-  const gridHeight = useGameStore((s) => s.grid.height);
-  const pinnedBase = useGameStore((s) => s.grid.basePos ?? null);
   const removeBuildingsAt = useGameStore((s) => s.removeBuildingsAt);
   const setBuildingsDisabled = useGameStore((s) => s.setBuildingsDisabled);
 
   const [confirming, setConfirming] = useState(false);
 
+  // Выделение — просто координаты: на другой сетке под ними стоят другие здания.
+  const lastPlatformId = useRef(platformId);
+  useEffect(() => {
+    if (lastPlatformId.current === platformId) return;
+    lastPlatformId.current = platformId;
+    clearSelectedTiles();
+    setConfirming(false);
+  }, [platformId, clearSelectedTiles]);
+
   /*
-   * План сноса считается тем же кодом, что применяет стор, — иначе показанная сумма возврата
-   * и фактическая расходились бы при любой правке правил.
+   * План сноса считается тем же кодом и по тем же правилам, что применяет стор, — иначе
+   * показанная сумма возврата и фактическая расходились бы при любой правке правил.
    */
-  const plan = useMemo(() => {
-    const basePos = getBasePos({ width: gridWidth, height: gridHeight, basePos: pinnedBase });
-    return planDemolition(
-      selectedTiles,
-      tiles,
-      buildings,
-      calculateCost,
-      { baseKey: `${basePos.x},${basePos.y}`, tileJobs },
-    );
-  }, [selectedTiles, tiles, buildings, tileJobs, gridWidth, gridHeight, pinnedBase]);
+  const plan = useMemo(
+    () => planDemolition(selectedTiles, tiles, buildings, demolitionCostOf, demolitionOptionsOf(useGameStore.getState())),
+    // tileJobs — не аргумент, а повод пересчитать: опции читают работы из стора сами.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [selectedTiles, tiles, buildings, tileJobs, platformId],
+  );
 
   // Сколько из выделенного реально можно выключить: склады и оборона не отключаются.
   const disableable = useMemo(
@@ -133,7 +136,7 @@ export function SelectionActionBar() {
                 </div>
                 {/* Сумма возврата до подтверждения: это и есть цена ошибки. */}
                 <div className="mt-0.5 text-[10px] text-cyber-text-dim">
-                  Вернётся ({Math.round(DEMOLITION_REFUND_RATE * 100)}% стоимости):{' '}
+                  Вернётся ({Math.round(plan.rate * 100)}% стоимости):{' '}
                   {refundEntries.length === 0 ? (
                     'ничего'
                   ) : (
@@ -143,6 +146,12 @@ export function SelectionActionBar() {
                   )}
                   {plan.refundCredits.gt(0) && `, кредиты ${formatNumber(plan.refundCredits)}`}
                 </div>
+                {plan.ruined.keys.length > 0 && (
+                  <div className="mt-0.5 text-[10px] text-cyber-text-dim">
+                    Из них руин: {plan.ruined.keys.length} — за руину от {Math.round(RUIN_REFUND_MIN * 100)}% до{' '}
+                    {Math.round(RUIN_REFUND_MAX * 100)}% вложенного, показан минимум.
+                  </div>
+                )}
                 <div className="mt-0.5 text-[10px] text-cyber-text-dim">
                   Излишек сверх вместимости склада пропадёт.
                 </div>

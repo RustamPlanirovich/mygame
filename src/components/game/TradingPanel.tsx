@@ -7,11 +7,15 @@ import { TrendingUp, TrendingDown, X, Clock } from 'lucide-react';
 import { GameIcon } from '../ui/icons';
 import { Alert } from '../ui';
 import { checkStorageRoom, storageRoomNotice } from '../../core/systems/storageRoom';
+import { tradeTermsOf } from '../../core/systems/marketPrice';
+import { buyOrderCollateral } from '../../core/systems/marketOrders';
 
 export function TradingPanel() {
   const market = useGameStore((s) => s.market);
   const currency = useGameStore((s) => s.currency);
   const resources = useGameStore((s) => s.resources);
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const researchLevels = useGameStore((s) => s.research.levels);
   const placeTradingOrder = useGameStore((s) => s.placeTradingOrder);
   const cancelTradingOrder = useGameStore((s) => s.cancelTradingOrder);
 
@@ -25,11 +29,14 @@ export function TradingPanel() {
   const eventMult = market.event?.multiplier ?? 1.0;
   const effectivePrice = currentPrice.mul(D(eventMult));
 
+  // Залог — по той же цене покупки, что спишет стор (marketPrice.ts).
+  const terms = tradeTermsOf(activePolicies, researchLevels);
+
   const targetPriceDec = targetPrice ? D(targetPrice) : D(0);
   const amountDec = amount ? D(amount) : D(0);
 
   const collateral = orderType === 'buy' 
-    ? targetPriceDec.mul(amountDec).mul(D(1.3)) // +30% markup
+    ? buyOrderCollateral(targetPriceDec, amountDec, terms)
     : amountDec;
 
   const canPlace = orderType === 'buy'

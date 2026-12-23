@@ -3,7 +3,7 @@
 import type { GameSettings } from '../core/gameTypes.settings';
 import type { ResourceType } from '../core/gameTypes';
 import { DEFAULT_SETTINGS } from '../core/gameTypes.settings';
-import { forgetSaveRevision } from '../features/saveRevision';
+import { closeSaveSession, getSaveSlotId } from '../features/saveRevision';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -39,6 +39,8 @@ export const clearAllUserData = (): void => {
   localStorage.removeItem('finance-storage');
   localStorage.removeItem('analytics-storage');
   localStorage.removeItem('sync-store');
+  // Советник прежнего игрока: доставался следующему аккаунту и сам торговал (аудит 12.2026, п. 43).
+  localStorage.removeItem('advisor-storage');
   
   // Удаляем данные игры
   localStorage.removeItem('gameState');
@@ -72,6 +74,10 @@ export const isAuthenticated = (): boolean => {
   return !!getAuthToken();
 };
 
+/** «Не узнали, вошёл ли игрок»: сервер молчит. Токен цел — показываем «Повторить», а не вход. */
+export const SESSION_UNREACHABLE = 'CONNECTION_ERROR';
+const SESSION_TIMEOUT_MS = 20_000;
+
 /**
  * Получить информацию о текущей сессии
  */
@@ -80,23 +86,30 @@ export const getCurrentSession = async (): Promise<{ ok: boolean; user?: any; er
     return { ok: false, error: 'NOT_AUTHENTICATED' };
   }
 
+  /*
+   * ВЫГОНЯЕТ ТОЛЬКО ОТКАЗ САМОГО СЕРВЕРА (аудит 12.2026, п. 116). Обрыв связи и 5xx раньше
+   * выглядели как «не вошёл»: игрок видел форму входа, хотя токен цел, а игра под ней уже тикала
+   * стартовой базой — и через полминуты автосейв записывал её поверх настоящей.
+   */
   try {
     const response = await fetch(`${API_URL}/api/auth/session`, {
       headers: getAuthHeaders(),
+      signal: AbortSignal.timeout(SESSION_TIMEOUT_MS),
     });
 
-    const data = await response.json();
-    
     if (response.status === 401) {
       // Токен недействителен, удаляем его
       removeAuthToken();
       return { ok: false, error: 'INVALID_TOKEN' };
     }
-    
-    return data;
+    if (response.status >= 500 || response.status === 429 || response.status === 408) {
+      return { ok: false, error: SESSION_UNREACHABLE };
+    }
+
+    return await response.json();
   } catch (err) {
     console.error('Ошибка получения сессии:', err);
-    return { ok: false, error: 'CONNECTION_ERROR' };
+    return { ok: false, error: SESSION_UNREACHABLE };
   }
 };
 
@@ -104,6 +117,9 @@ export const getCurrentSession = async (): Promise<{ ok: boolean; user?: any; er
  * Выход (удаление текущей сессии)
  */
 export const logout = async (): Promise<{ ok: boolean; error?: string }> => {
+  // Партия закрыта: таймер автосейва не должен стучаться с только что погашенным токеном.
+  closeSaveSession();
+
   if (!isAuthenticated()) {
     return { ok: true };
   }
@@ -144,10 +160,24 @@ export const getUserId = (): string | null => {
   }
 };
 
+/*
+ * Последние известные настройки. Они живут на сервере, и читать их запросом в момент клика нельзя:
+ * «спросить перед сносом» решается сразу. До первой загрузки — значения по умолчанию.
+ */
+let cachedSettings: GameSettings = DEFAULT_SETTINGS;
+
+/** Настройки без запроса к серверу: то, что загрузили или сохранили последним (аудит 12.2026, п. 102). */
+export const getCachedSettings = (): GameSettings => cachedSettings;
+
 /**
  * Загрузить настройки пользователя с сервера
  */
 export const loadSettingsFromServer = async (): Promise<GameSettings> => {
+  cachedSettings = await fetchSettings();
+  return cachedSettings;
+};
+
+const fetchSettings = async (): Promise<GameSettings> => {
   if (!isAuthenticated()) {
     return DEFAULT_SETTINGS;
   }
@@ -197,6 +227,8 @@ export const saveSettingsToServer = async (settings: GameSettings): Promise<{ ok
     }
 
     const data = await response.json();
+    // Здесь, а не в экранах настроек: их два (настройки и профиль), и о сохранении сообщает один.
+    if (data?.ok) cachedSettings = settings;
     return data;
   } catch (err) {
     console.error('Ошибка сохранения настроек:', err);
@@ -258,51 +290,10 @@ export const loadPinnedResourcesFromServer = async (): Promise<ResourceType[]> =
  */
 
 /**
- * Загрузить current save ID с сервера
- */
-export const loadCurrentSaveIdFromServer = async (): Promise<number | null> => {
-  if (!isAuthenticated()) {
-    // Если пользователь не авторизован, загружаем из localStorage
-    const savedId = localStorage.getItem('currentSaveId');
-    return savedId ? parseInt(savedId, 10) : null;
-  }
-
-  try {
-    const response = await fetch(`${API_URL}/api/preferences/current-save`, {
-      headers: getAuthHeaders(),
-    });
-
-    if (response.status === 401) {
-      removeAuthToken();
-      return null;
-    }
-
-    const data = await response.json();
-    
-    if (data.ok) {
-      return data.currentSaveId;
-    }
-    
-    return null;
-  } catch (err) {
-    console.error('Ошибка загрузки current save ID:', err);
-    return null;
-  }
-};
-
-/**
  * Сохранить current save ID на сервер
  */
 export const saveCurrentSaveIdToServer = async (currentSaveId: number | null): Promise<{ ok: boolean; error?: string }> => {
-  if (!isAuthenticated()) {
-    // Если пользователь не авторизован, сохраняем в localStorage
-    if (currentSaveId !== null) {
-      localStorage.setItem('currentSaveId', currentSaveId.toString());
-    } else {
-      localStorage.removeItem('currentSaveId');
-    }
-    return { ok: true };
-  }
+  if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
 
   try {
     const response = await fetch(`${API_URL}/api/preferences/current-save`, {
@@ -316,18 +307,7 @@ export const saveCurrentSaveIdToServer = async (currentSaveId: number | null): P
       return { ok: false, error: 'NOT_AUTHENTICATED' };
     }
 
-    const data = await response.json();
-    
-    // Также сохраняем в localStorage для быстрого доступа
-    if (data.ok) {
-      if (currentSaveId !== null) {
-        localStorage.setItem('currentSaveId', currentSaveId.toString());
-      } else {
-        localStorage.removeItem('currentSaveId');
-      }
-    }
-    
-    return data;
+    return await response.json();
   } catch (err) {
     console.error('Ошибка сохранения current save ID:', err);
     return { ok: false, error: 'Ошибка подключения к серверу' };
@@ -402,16 +382,7 @@ export const createGameSlot = async (name: string, description?: string): Promis
       return { ok: false, error: 'NOT_AUTHENTICATED' };
     }
 
-    const data = await response.json();
-    
-    // Сохраняем ID нового слота в localStorage
-    if (data.ok && data.slot) {
-      localStorage.setItem('currentSlotId', data.slot.id.toString());
-      // Отправляем событие для обновления UI
-      window.dispatchEvent(new CustomEvent('slotChanged', { detail: { slotId: data.slot.id } }));
-    }
-    
-    return data;
+    return await response.json();
   } catch (err) {
     console.error('Ошибка создания игрового слота:', err);
     return { ok: false, error: 'Ошибка подключения к серверу' };
@@ -446,9 +417,10 @@ export const updateGameSlot = async (slotId: number, name?: string, description?
 };
 
 /**
- * Удалить игровой слот
+ * Удалить игровой слот. `currentSlotId` в ответе — игра, на которую сервер переключил аккаунт,
+ * если удалили текущую; null — игр не осталось.
  */
-export const deleteGameSlot = async (slotId: number): Promise<{ ok: boolean; error?: string }> => {
+export const deleteGameSlot = async (slotId: number): Promise<{ ok: boolean; currentSlotId?: number | null; error?: string }> => {
   if (!isAuthenticated()) {
     return { ok: false, error: 'NOT_AUTHENTICATED' };
   }
@@ -464,15 +436,7 @@ export const deleteGameSlot = async (slotId: number): Promise<{ ok: boolean; err
       return { ok: false, error: 'NOT_AUTHENTICATED' };
     }
 
-    const data = await response.json();
-    
-    // Если удалили текущий слот, очищаем localStorage
-    const currentSlotId = localStorage.getItem('currentSlotId');
-    if (data.ok && currentSlotId === slotId.toString()) {
-      localStorage.removeItem('currentSlotId');
-    }
-    
-    return data;
+    return await response.json();
   } catch (err) {
     console.error('Ошибка удаления игрового слота:', err);
     return { ok: false, error: 'Ошибка подключения к серверу' };
@@ -480,7 +444,9 @@ export const deleteGameSlot = async (slotId: number): Promise<{ ok: boolean; err
 };
 
 /**
- * Переключиться на игровой слот
+ * Переключить АККАУНТ на игровой слот: какая игра откроется при следующей загрузке страницы.
+ * Партию этой вкладки не меняет — вызывающий сам сохраняет её, закрывает и перезагружает страницу
+ * (features/saveActions.ts).
  */
 export const switchGameSlot = async (slotId: number): Promise<{ ok: boolean; slot?: GameSlot; latestSave?: any; error?: string }> => {
   if (!isAuthenticated()) {
@@ -498,23 +464,7 @@ export const switchGameSlot = async (slotId: number): Promise<{ ok: boolean; slo
       return { ok: false, error: 'NOT_AUTHENTICATED' };
     }
 
-    const data = await response.json();
-    
-    // Сохраняем ID текущего слота в localStorage
-    if (data.ok) {
-      /*
-       * Версия сейва относится к КОНКРЕТНОЙ строке в БД (bigplan.md, пункт 30.3).
-       * После смены слота она уже не про наш сейв, и держать её опасно: при совпадении
-       * чисел запись прошла бы туда, куда не должна. Забываем — следующая загрузка
-       * поставит правильную.
-       */
-      forgetSaveRevision();
-      localStorage.setItem('currentSlotId', slotId.toString());
-      // Отправляем событие для обновления UI
-      window.dispatchEvent(new CustomEvent('slotChanged', { detail: { slotId } }));
-    }
-    
-    return data;
+    return await response.json();
   } catch (err) {
     console.error('Ошибка переключения на игровой слот:', err);
     return { ok: false, error: 'Ошибка подключения к серверу' };
@@ -539,29 +489,23 @@ export const getCurrentGameSlot = async (): Promise<{ ok: boolean; slot?: GameSl
       return { ok: false, error: 'NOT_AUTHENTICATED' };
     }
 
-    const data = await response.json();
-    
-    // Синхронизируем с localStorage
-    if (data.ok && data.slot) {
-      localStorage.setItem('currentSlotId', data.slot.id.toString());
-      // Отправляем событие для обновления UI
-      window.dispatchEvent(new CustomEvent('slotChanged', { detail: { slotId: data.slot.id } }));
-    } else if (data.ok && !data.slot) {
-      localStorage.removeItem('currentSlotId');
-      window.dispatchEvent(new CustomEvent('slotChanged', { detail: { slotId: null } }));
-    }
-    
-    return data;
+    return await response.json();
   } catch (err) {
     console.error('Ошибка получения текущего игрового слота:', err);
     return { ok: false, error: 'Ошибка подключения к серверу' };
   }
 };
 
-/**
- * Получить ID текущего слота из localStorage
- */
-export const getCurrentSlotId = (): number | null => {
-  const slotId = localStorage.getItem('currentSlotId');
-  return slotId ? parseInt(slotId, 10) : null;
+/** Какой слот считает текущим сервер. null — никакого или узнать не удалось. */
+export const getCurrentServerSlotId = async (): Promise<number | null> => {
+  const list = await getGameSlots();
+  return list.ok ? (list.currentSlotId ?? null) : null;
 };
+
+/**
+ * Слот партии, открытой в ЭТОЙ вкладке; null — ещё не загружена.
+ *
+ * Раньше читался из localStorage, общего на все вкладки браузера: соседняя вкладка переключала
+ * игру, и эта начинала относить свои выдачи и планы к чужой партии (аудит 12.2026, п. 12).
+ */
+export const getCurrentSlotId = (): number | null => getSaveSlotId();

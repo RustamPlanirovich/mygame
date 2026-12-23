@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { GALAXIES } from '../../core/constants/galaxies';
 import { formatNumber, D } from '../../core/math/format';
@@ -7,7 +8,8 @@ import { notify } from '../../utils/notifications';
 import { GameIcon, IconText } from '../ui/icons';
 import { resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { totalTransportFuel } from '../../core/systems/transportFuel';
-import { platformBuildLock } from '../../core/systems/platformDefense';
+import { computePlatformDefense, platformBuildLock } from '../../core/systems/platformDefense';
+import { platformSafety } from '../../core/systems/platformSafety';
 
 export function PlatformsPanel() {
   const currentGalaxyId = useGameStore((s) => s.galaxies.currentGalaxyId);
@@ -385,6 +387,12 @@ function PlatformStatusBlock({ platform }: { platform: SpacePlatform }) {
   );
 }
 
+const SAFETY_CLASS = {
+  danger: 'text-red-400 font-semibold animate-pulse',
+  warning: 'text-amber-300 font-semibold',
+  ok: 'text-green-400',
+} as const;
+
 interface PlatformCardProps {
   platform: SpacePlatform;
   onUpgrade: (platformId: string, upgradeType: 'defense' | 'mining' | 'storage') => void;
@@ -418,6 +426,31 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
   const miningLevel = platform.upgrades?.mining || 0;
   const storageLevel = platform.upgrades?.storage || 0;
 
+  /*
+   * Оборону считаем от построенного на платформе, как бой и плашка на карте. `combat.turretCount` и
+   * `radarCount` не заполняет никто: карточка показывала «Турели: 0» рядом с построенными, а статус
+   * «В БЕЗОПАСНОСТИ» — на платформе вовсе без обороны (аудит 12.2026, п. 190).
+   */
+  const buildings = useGameStore((s) => s.buildings);
+  const shipCount = useGameStore(
+    (s) => s.fleet.ships.filter((ship) => ship.assignedTo === platform.id && ship.status !== 'repairing').length,
+  );
+  const defense = useMemo(
+    () =>
+      computePlatformDefense({
+        tiles: platform.grid.tiles,
+        tileJobs: platform.grid.tileJobs,
+        tileDisabled: platform.grid.tileDisabled,
+        buildingsById: new Map(buildings.map((b) => [b.id, b])),
+      }),
+    [platform.grid.tiles, platform.grid.tileJobs, platform.grid.tileDisabled, buildings],
+  );
+  const safety = platformSafety({
+    underAttack: platform.combat.underAttack,
+    turretCount: defense.turretCount,
+    shipCount,
+  });
+
   return (
     <div className={`bg-gradient-to-br from-gray-800/80 to-gray-900/80 rounded-lg p-5 border transition-all ${
       isActive ? 'border-cyan-500 shadow-elev-3 shadow-cyan-500/20' : 'border-gray-700 hover:border-gray-600'
@@ -434,9 +467,6 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
               </span>
             )}
           </h3>
-          <p className="text-xs text-gray-400 mt-1">
-            ID: {platform.id.slice(0, 12)}...
-          </p>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -659,8 +689,8 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
           <div className="text-xs text-gray-400 space-y-1">
             <div className="flex items-center justify-between">
               <span>Статус:</span>
-              <span className={platform.combat.underAttack ? "text-red-400 font-semibold animate-pulse" : "text-green-400"}>
-                <IconText>{platform.combat.underAttack ? "⚠️ ПОД АТАКОЙ" : "🛡️ В БЕЗОПАСНОСТИ"}</IconText>
+              <span className={SAFETY_CLASS[safety.tone]}>
+                <IconText>{safety.text}</IconText>
               </span>
             </div>
             {platform.combat.enemies.length > 0 && (
@@ -674,13 +704,13 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
             <div className="flex items-center justify-between">
               <span>Турели:</span>
               <span className="text-cyan-400">
-                {platform.combat.turretCount}
+                {defense.turretCount}
               </span>
             </div>
             <div className="flex items-center justify-between">
               <span>Радары:</span>
               <span className="text-yellow-400">
-                {platform.combat.radarCount}
+                {defense.radarCount}
               </span>
             </div>
             {platform.shieldRegenRate && D(platform.shieldRegenRate).gt(0) && (

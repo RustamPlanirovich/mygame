@@ -1,216 +1,213 @@
 import Decimal from 'break_eternity.js';
 import type { DailyReward, DailyLoginState, TimeBasedReward, TimeBasedRewardsState } from '../core/gameTypes';
 import { resourceLabel } from '../core/i18n/label';
+import { formatNumber } from '../core/math/format';
+import { tuneFields } from '../core/tuning/balance';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Числа одного дня календаря: по ним строится сама награда (Decimal). */
+interface DailyRewardNumbers {
+  credits: number;
+  researchPoints: number;
+  influence?: number;
+  ore?: number;
+  ice?: number;
+  carbon?: number;
+  steel?: number;
+}
+
+/** Ресурсы, которые бывают в календаре и контейнерах. */
+const REWARD_RESOURCES = ['ore', 'ice', 'carbon', 'steel'] as const;
+
+/**
+ * Награды календаря по дням. Числа — параметры редактора (аудит 12.2026, п. 138): раньше
+ * поменять их можно было только правкой кода.
+ */
+const DAILY_REWARD_NUMBERS: DailyRewardNumbers[] = [
+  { credits: 5000, researchPoints: 100 },
+  { credits: 10000, researchPoints: 200, influence: 10 },
+  { credits: 20000, researchPoints: 400, ore: 5000, ice: 3000 },
+  { credits: 35000, researchPoints: 700, influence: 25 },
+  { credits: 50000, researchPoints: 1000, steel: 2000, carbon: 500 },
+  { credits: 75000, researchPoints: 1500, influence: 50, ore: 10000, ice: 5000, carbon: 3000 },
+  { credits: 100000, researchPoints: 2000, influence: 100 },
+];
+
+/** Середина разброса контейнера снабжения: сама награда — от 80 до 120% этих чисел. */
+const CONTAINER_NUMBERS: DailyRewardNumbers = { credits: 5000, researchPoints: 100, ore: 1000, ice: 500 };
+
+const REWARD_FIELDS = (title: string) => ({
+  credits: { label: `${title}: кредиты`, unit: '₡', min: 0, max: 1e12, step: 1000 },
+  researchPoints: { label: `${title}: очки исследований`, unit: 'очков', min: 0, max: 1e12, step: 100 },
+  influence: { label: `${title}: влияние`, min: 0, max: 1e9, step: 5 },
+  ore: { label: `${title}: ${resourceLabel('ore')}`, min: 0, max: 1e12, step: 100 },
+  ice: { label: `${title}: ${resourceLabel('ice')}`, min: 0, max: 1e12, step: 100 },
+  carbon: { label: `${title}: ${resourceLabel('carbon')}`, min: 0, max: 1e12, step: 100 },
+  steel: { label: `${title}: ${resourceLabel('steel')}`, min: 0, max: 1e12, step: 100 },
+});
+
+DAILY_REWARD_NUMBERS.forEach((numbers, i) =>
+  tuneFields(numbers, {
+    prefix: `rewards.daily.day${i + 1}`,
+    group: 'Награды',
+    section: 'Ежедневные награды',
+    fields: REWARD_FIELDS(`День ${i + 1}`),
+  }),
+);
+
+tuneFields(CONTAINER_NUMBERS, {
+  prefix: 'rewards.container',
+  group: 'Награды',
+  section: 'Контейнеры снабжения',
+  fields: REWARD_FIELDS('Контейнер'),
+});
+
+/** Числа → награда. Нулевые и отсутствующие строки не попадают: «+0 льда» игроку не нужны. */
+function buildReward(numbers: DailyRewardNumbers, multiplier = 1): DailyReward['rewards'] {
+  const amount = (n: number) => new Decimal(multiplier === 1 ? n : Math.floor(n * multiplier));
+  const resources: NonNullable<DailyReward['rewards']['resources']> = {};
+  for (const res of REWARD_RESOURCES) {
+    const n = numbers[res];
+    if (n) resources[res] = amount(n);
+  }
+  return {
+    credits: amount(numbers.credits),
+    researchPoints: amount(numbers.researchPoints),
+    ...(numbers.influence ? { influence: amount(numbers.influence) } : {}),
+    ...(Object.keys(resources).length > 0 ? { resources } : {}),
+  };
+}
 
 /**
  * Генерирует календарь наград на 7 дней
  */
 export function generateDailyRewardsCalendar(): DailyReward[] {
-  const D = (n: number) => new Decimal(n);
-  
-  return [
-    {
-      day: 1,
-      rewards: {
-        credits: D(5000),
-        researchPoints: D(100),
-      },
-      claimed: false,
-    },
-    {
-      day: 2,
-      rewards: {
-        credits: D(10000),
-        researchPoints: D(200),
-        influence: D(10),
-      },
-      claimed: false,
-    },
-    {
-      day: 3,
-      rewards: {
-        credits: D(20000),
-        researchPoints: D(400),
-        resources: {
-          ore: D(5000),
-          ice: D(3000),
-        },
-      },
-      claimed: false,
-    },
-    {
-      day: 4,
-      rewards: {
-        credits: D(35000),
-        researchPoints: D(700),
-        influence: D(25),
-      },
-      claimed: false,
-    },
-    {
-      day: 5,
-      rewards: {
-        credits: D(50000),
-        researchPoints: D(1000),
-        resources: {
-          steel: D(2000),
-          carbon: D(500),
-        },
-      },
-      claimed: false,
-    },
-    {
-      day: 6,
-      rewards: {
-        credits: D(75000),
-        researchPoints: D(1500),
-        influence: D(50),
-        resources: {
-          ore: D(10000),
-          ice: D(5000),
-          carbon: D(3000),
-        },
-      },
-      claimed: false,
-    },
-    {
-      day: 7,
-      rewards: {
-        credits: D(100000),
-        researchPoints: D(2000),
-        influence: D(100),
-        // Особая награда - можно будет добавить артефакт
-      },
-      claimed: false,
-    },
-  ];
+  return DAILY_REWARD_NUMBERS.map((numbers, i) => ({
+    day: i + 1,
+    rewards: buildReward(numbers),
+    claimed: false,
+  }));
 }
 
 /**
- * Получить текущую дату в формате YYYY-MM-DD
+ * Дата в формате YYYY-MM-DD, всегда по UTC: сутки меняются в один момент для всех и не
+ * зависят от часового пояса устройства.
  */
-export function getCurrentDateString(): string {
-  const now = new Date();
-  return now.toISOString().split('T')[0];
+export function getCurrentDateString(now: number = Date.now()): string {
+  return new Date(now).toISOString().split('T')[0];
 }
 
 /**
  * Проверить, прошло ли время с последнего входа (новый день?)
  */
-export function isNewDay(lastLoginDate: string): boolean {
-  const today = getCurrentDateString();
-  return today !== lastLoginDate;
+export function isNewDay(lastLoginDate: string, now: number = Date.now()): boolean {
+  return getCurrentDateString(now) !== lastLoginDate;
 }
 
 /**
  * Проверить, сохранился ли стрик (вчера был вход?)
+ *
+ * «Вчера» — ровно сутки назад по UTC, как и сама дата входа. Раньше день вычитали в МЕСТНОМ
+ * времени (`setDate`), а сравнивали с датой по UTC: в ночь перевода часов вычиталось 23 или
+ * 25 часов, «вчера» становилось сегодняшним или позавчерашним числом, и серия рвалась у
+ * игрока, который заходил каждый день (аудит 12.2026, п. 47).
  */
-export function checkStreakContinuity(lastLoginDate: string): boolean {
-  const today = new Date();
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  
-  const yesterdayStr = yesterday.toISOString().split('T')[0];
-  const todayStr = getCurrentDateString();
-  
-  // Стрик сохраняется если:
-  // 1. Сегодня первый вход
-  // 2. Или вчера был вход
-  return lastLoginDate === yesterdayStr || lastLoginDate === todayStr;
+export function checkStreakContinuity(lastLoginDate: string, now: number = Date.now()): boolean {
+  return lastLoginDate === getCurrentDateString(now - DAY_MS) || lastLoginDate === getCurrentDateString(now);
 }
 
 /**
- * Обновить состояние daily login при входе
+ * Обновить состояние daily login при наступлении нового дня. В тот же день возвращает ту же
+ * ссылку: функцию зовёт и таймер игрового цикла.
  */
-export function updateDailyLogin(state: DailyLoginState): DailyLoginState {
-  const today = getCurrentDateString();
-  
-  // Если это новый день
-  if (isNewDay(state.lastLoginDate)) {
-    const streakContinues = checkStreakContinuity(state.lastLoginDate);
-    
-    const newStreak = streakContinues ? state.currentStreak + 1 : 1;
-    let newDay = state.currentDay;
-    
-    if (streakContinues) {
-      // Продолжаем стрик
-      newDay = (state.currentDay % 7) + 1; // 1-7, цикличный
-    } else {
-      // Стрик сломан, начинаем с 1-го дня
-      newDay = 1;
-      // Обнуляем claimed флаги
-      state.rewards.forEach(r => r.claimed = false);
-    }
-    
-    // Обновляем рекорд если нужно
-    const newLongest = Math.max(state.longestStreak, newStreak);
-    
-    return {
-      ...state,
-      currentStreak: newStreak,
-      longestStreak: newLongest,
-      lastLoginDate: today,
-      totalLogins: state.totalLogins + 1,
-      currentDay: newDay,
-    };
-  }
-  
-  return state;
+export function updateDailyLogin(state: DailyLoginState, now: number = Date.now()): DailyLoginState {
+  if (!isNewDay(state.lastLoginDate, now)) return state;
+
+  const streakContinues = checkStreakContinuity(state.lastLoginDate, now);
+  const currentStreak = streakContinues ? state.currentStreak + 1 : 1;
+  // Серия продолжается — следующий день цикла 1–7; прервалась — календарь с начала.
+  const currentDay = streakContinues ? (state.currentDay % 7) + 1 : 1;
+
+  /*
+   * НАГРАДА НАСТУПИВШЕГО ДНЯ ВСЕГДА НЕ СОБРАНА (аудит 12.2026, п. 46). Отметки снимались
+   * только при обрыве серии: на восьмой день подряд календарь возвращался на первый день со
+   * всеми семью отметками, и самые верные игроки не получали больше ничего. Условие «собран
+   * и уже позади», а не «сбросить при переходе 7→1», лечит и сейвы, застрявшие посреди
+   * второго круга. На первом дне календарь строится заново — с ним приходят и правки чисел
+   * из редактора.
+   */
+  const rewards =
+    currentDay === 1
+      ? generateDailyRewardsCalendar()
+      : state.rewards.map((r) => (r.claimed && r.day >= currentDay ? { ...r, claimed: false } : r));
+
+  return {
+    ...state,
+    rewards,
+    currentStreak,
+    longestStreak: Math.max(state.longestStreak, currentStreak),
+    lastLoginDate: getCurrentDateString(now),
+    totalLogins: state.totalLogins + 1,
+    currentDay,
+  };
 }
 
 /**
  * Генерировать новый time-based reward контейнер
  */
 export function generateTimeBasedReward(id: string, availableAt: number): TimeBasedReward {
-  const D = (n: number) => new Decimal(n);
-  
   // Случайные награды
   const randomMultiplier = 0.8 + Math.random() * 0.4; // 0.8 - 1.2
-  
+
   return {
     id,
     name: 'Контейнер снабжения',
     availableAt,
-    rewards: {
-      credits: D(Math.floor(5000 * randomMultiplier)),
-      researchPoints: D(Math.floor(100 * randomMultiplier)),
-      resources: {
-        ore: D(Math.floor(1000 * randomMultiplier)),
-        ice: D(Math.floor(500 * randomMultiplier)),
-      },
-    },
+    rewards: buildReward(CONTAINER_NUMBERS, randomMultiplier),
     collected: false,
   };
 }
 
 /**
- * Обновить time-based rewards (проверить, нужно ли добавить новый контейнер)
+ * Обновить контейнеры снабжения: добавить все, чьё время подошло, и убрать собранные.
+ *
+ * СКОЛЬКО ПОДОШЛО, СТОЛЬКО И ДОБАВЛЯЕТСЯ (аудит 12.2026, п. 48). Раньше за вызов прибавлялся
+ * один контейнер, а вызов был один — при загрузке страницы: после двенадцати часов отсутствия
+ * ждал один контейнер из двух. `lastCollectionTime` — начало текущего отсчёта: остаток
+ * интервала переносится, а при полном запасе отсчёт стоит (см. collectContainer).
+ *
+ * Менять нечего — возвращается та же ссылка: функцию зовёт таймер, и новый объект раз в пять
+ * секунд перерисовывал бы панель впустую.
  */
 export function updateTimeBasedRewards(state: TimeBasedRewardsState, now: number): TimeBasedRewardsState {
-  // Удаляем собранные контейнеры
-  const containers = state.containers.filter(c => !c.collected);
-  
-  // Проверяем, прошёл ли интервал с последнего сбора
-  const timeSinceLastCollection = now - state.lastCollectionTime;
-  
-  if (timeSinceLastCollection >= state.collectionInterval && containers.length < state.maxStoredContainers) {
-    // Добавляем новый контейнер
-    const newContainer = generateTimeBasedReward(
-      `container_${now}`,
-      now
-    );
-    containers.push(newContainer);
-    
-    return {
-      ...state,
-      containers,
-      lastCollectionTime: now,
-    };
-  }
-  
+  const waiting = state.containers.filter((c) => !c.collected);
+  const free = state.maxStoredContainers - waiting.length;
+  // Часы устройства перевели назад: отсчёт из будущего не дал бы контейнера, пока время не догонит.
+  const since = Math.min(state.lastCollectionTime, now);
+  const due = state.collectionInterval > 0 ? Math.floor((now - since) / state.collectionInterval) : 0;
+  const add = Math.max(0, Math.min(free, due));
+
+  if (add === 0 && waiting.length === state.containers.length && since === state.lastCollectionTime) return state;
+
+  const fresh = Array.from({ length: add }, (_, i) => generateTimeBasedReward(`container_${now}_${i}`, now));
   return {
     ...state,
-    containers,
+    containers: [...waiting, ...fresh],
+    lastCollectionTime: add === 0 ? since : add === free ? now : since + add * state.collectionInterval,
+  };
+}
+
+/**
+ * Забрать контейнер. Если запас был полон, отсчёт до следующего начинается сейчас: полный
+ * запас время не копит, иначе после ночи со сборами контейнеры сыпались бы один за другим.
+ */
+export function collectContainer(state: TimeBasedRewardsState, id: string, now: number): TimeBasedRewardsState {
+  const wasFull = state.containers.filter((c) => !c.collected).length >= state.maxStoredContainers;
+  return {
+    ...state,
+    containers: state.containers.map((c) => (c.id === id ? { ...c, collected: true } : c)),
+    lastCollectionTime: wasFull ? now : state.lastCollectionTime,
   };
 }
 
@@ -221,17 +218,17 @@ export function formatRewardDescription(reward: DailyReward['rewards']): string 
   const parts: string[] = [];
   
   if (reward.credits) {
-    parts.push(`💰 ${reward.credits.toFixed(0)} кредитов`);
+    parts.push(`💰 ${formatNumber(reward.credits)} кредитов`);
   }
   if (reward.researchPoints) {
-    parts.push(`🔬 ${reward.researchPoints.toFixed(0)} ОИ`);
+    parts.push(`🔬 ${formatNumber(reward.researchPoints)} ОИ`);
   }
   if (reward.influence) {
-    parts.push(`👑 ${reward.influence.toFixed(0)} влияния`);
+    parts.push(`👑 ${formatNumber(reward.influence)} влияния`);
   }
   if (reward.resources) {
     for (const [resource, amount] of Object.entries(reward.resources)) {
-      parts.push(`${getResourceEmoji(resource)} ${amount.toFixed(0)} ${resourceLabel(resource)}`);
+      parts.push(`${getResourceEmoji(resource)} ${formatNumber(amount)} ${resourceLabel(resource)}`);
     }
   }
   

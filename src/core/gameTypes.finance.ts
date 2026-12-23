@@ -50,7 +50,7 @@ export type LoanStatus = 'active' | 'paid' | 'defaulted';
 /**
  * Тип залога
  */
-export type CollateralType = 'buildings' | 'resources' | 'none';
+export type CollateralType = 'buildings' | 'resources' | 'savings' | 'none';
 
 /**
  * Залог по кредиту
@@ -91,6 +91,16 @@ export interface Loan {
   collateral?: LoanCollateral;
   /** Количество просроченных платежей */
   missedPayments: number;
+  /**
+   * Сколько уже внесено в счёт ближайшего планового платежа. Платить можно частями, но дата
+   * сдвигается, только когда набрался весь платёж (аудит 12.2026, п. 132). Нет в старых сейвах.
+   */
+  periodPaid?: string;
+  /**
+   * Когда объявлен дефолт. Есть только у дефолтов с последствиями: старые, случившиеся за
+   * 15 секунд из-за ошибки (п. 37), остаются без отметки — ни долга, ни запрета по ним нет.
+   */
+  defaultedAt?: number;
   /** История платежей */
   paymentHistory: LoanPayment[];
 }
@@ -177,7 +187,7 @@ export interface Stock {
   volume: string;
   /** Рыночная капитализация */
   marketCap: string;
-  /** Годовая дивидендная доходность (0.03 = 3%) */
+  /** Дивидендная доходность ЗА НЕДЕЛЮ (0.03 = 3%): выплата раз в 7 дней, не годовая */
   dividendYield: number;
   /** История цен (30 дней) */
   priceHistory: DataPoint[];
@@ -368,6 +378,9 @@ export interface FinanceState {
   
   /** Последняя выплата дивидендов */
   lastDividendPayout: number;
+
+  /** Куплено акций за сутки `day` (номер суток по часам сервера) — для дневного лимита */
+  stockBuyDay: { day: number; bought: string };
   
   /** Статистика */
   stats: {
@@ -439,8 +452,23 @@ export const FINANCE_CONFIG = {
   /** Изменение рейтинга за дефолт */
   CREDIT_SCORE_DEFAULT: -100,
   
-  /** Изменение рейтинга за платёж вовремя */
+  /** Изменение рейтинга за платёж вовремя (один раз за плановый период) */
   CREDIT_SCORE_PAYMENT_ON_TIME: 2,
+
+  /** Дефолт после стольких пропущенных платежей */
+  MISSED_PAYMENTS_TO_DEFAULT: 3,
+
+  /** Интервал точек «чистой стоимости»: 288 точек по 5 минут — ровно сутки */
+  NET_WORTH_POINT_INTERVAL_MS: 5 * 60 * 1000,
+
+  /*
+   * Потолки списков (аудит 12.2026, п. 174): они росли без конца и в памяти, и в сейве, а
+   * показывает игра только хвост.
+   */
+  MAX_CREDIT_EVENTS: 100,
+  MAX_CLOSED_LOANS: 20,
+  MAX_LOAN_PAYMENTS: 60,
+  MAX_STOCK_TRANSACTIONS: 100,
   
   /** Максимальное количество точек истории цен */
   MAX_PRICE_HISTORY_POINTS: 288,
@@ -509,6 +537,18 @@ export function getStockSectorName(sector: StockSector): string {
     exotic: 'Экзотика',
   };
   return names[sector];
+}
+
+/** Название класса волатильности: в интерфейс сырой ключ (`very_high`) не попадает. */
+export function getVolatilityName(level: VolatilityLevel): string {
+  const names: Record<VolatilityLevel, string> = {
+    low: 'Низкая',
+    medium: 'Средняя',
+    high: 'Высокая',
+    very_high: 'Очень высокая',
+    extreme: 'Экстремальная',
+  };
+  return names[level];
 }
 
 /**
@@ -583,6 +623,7 @@ export const INITIAL_FINANCE_STATE: FinanceState = {
   netWorthHistory: [],
   lastStockUpdate: Date.now(),
   lastDividendPayout: Date.now(),
+  stockBuyDay: { day: 0, bought: '0' },
   stats: {
     totalStockProfits: '0',
     totalStockLosses: '0',

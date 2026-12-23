@@ -1,5 +1,5 @@
 /** Предложения и займы. Денежные операции выполняет общий серверный сервис. */
-import { isUuid } from './market-vault.js';
+import { isUuid, isBusyError, isUnavailableError } from './market-vault.js';
 import { initP2PSettlement, p2pTransaction, createLoanOffer, closeLoanOffer, borrowLoan,
   payLoan, maintainLoans, creditProfile, fundLoanRequest } from './p2p-service.js';
 
@@ -86,6 +86,14 @@ export function createP2PLendingRoutes(app, pool, authMiddleware) {
     next();
   });
   const failure = (res, error) => {
+    // Очередь биржи полна или лок не дождались — это «повторите», а не поломка (аудит 12.2026, п. 115).
+    if (isBusyError(error) || isUnavailableError(error)) {
+      return res.status(503).json({ ok: false, error: 'Биржа сейчас занята. Повторите через несколько секунд.' });
+    }
+    // Класс 22 у PostgreSQL — «негодные данные»: виноват запрос, а не сервер (п. 179).
+    if (/^22/.test(error.code ?? '')) {
+      return res.status(400).json({ ok: false, error: 'Некорректные данные запроса.' });
+    }
     if (!error.status) console.error('[p2p]', error.message);
     res.status(error.status ?? 500).json({ ok: false, error: error.status ? error.message : 'Не удалось выполнить кредитную операцию.' });
   };
@@ -126,7 +134,8 @@ export function createP2PLendingRoutes(app, pool, authMiddleware) {
       if (req.query[field] === undefined) continue;
       const value = Number(req.query[field]);
       if (!Number.isFinite(value)) throw Object.assign(new Error('Некорректный фильтр.'), { status: 400 });
-      params.push(value); where += ` AND o.${column} ${comparison} $${params.length}`;
+      // ::numeric — иначе тип берётся от столбца, и дробь в целочисленном фильтре роняет запрос.
+      params.push(value); where += ` AND o.${column} ${comparison} $${params.length}::numeric`;
     }
     const result = await pool.query(`SELECT o.*, split_part(u.email, '@', 1) AS lender_name
       FROM p2p_loan_offers o JOIN users u ON u.id = o.lender_id WHERE ${where}
@@ -142,7 +151,7 @@ export function createP2PLendingRoutes(app, pool, authMiddleware) {
        FROM p2p_loans l JOIN users a ON a.id = l.lender_id JOIN users b ON b.id = l.borrower_id
        WHERE l.${side}_id = $1 ORDER BY l.start_date DESC LIMIT 200`, [req.userId])).rows.map(loanDTO) })));
   }
-  app.post('/api/p2p/offers', authMiddleware, mutate(async (client, req) => ({ offer: offerDTO(await createLoanOffer(client, req.userId, req.body)) })));
+  app.post('/api/p2p/offers', authMiddleware, mutate(async (client, req) => ({ offer: offerDTO(await createLoanOffer(client, req.userId, req.body ?? {})) })));
   app.delete('/api/p2p/offers/:id', authMiddleware, mutate(async (client, req) => {
     await closeLoanOffer(client, req.params.id, req.userId); return {};
   }));

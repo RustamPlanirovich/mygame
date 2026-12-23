@@ -11,6 +11,7 @@
  * ломалась именно эта ветка: сериализация и `deserializeGame` работали всё это время верно.
  */
 
+import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from './gameStore';
 import { serializeGame } from './gameSave';
@@ -104,19 +105,36 @@ describe('загрузка сейва: продвинутые настройки
   });
 
   /*
-   * Сброс на сервер при уходе со страницы и выход из аккаунта зовут saveGame поверх таймера
-   * автосейва. Две одновременные записи в одну строку — это 409 SAVE_OUTDATED, а конфликт по
-   * правилу перезагружает состояние с сервера, то есть выбрасывает то самое изменение, ради
-   * которого сброс и делался.
+   * Сброс при уходе со страницы и выход из аккаунта зовут saveGame поверх таймера автосейва.
+   * Две записи разом — это 409 на второй, поэтому они идут по очереди. Раньше опоздавшая получала
+   * SAVE_IN_FLIGHT и пропадала вместе с настройкой, ради которой её звали (аудит 12.2026, п. 22).
    */
-  it('второй saveGame во время первого не уходит на сервер', async () => {
-    const first = useGameStore.getState().saveGame();
-    const second = await useGameStore.getState().saveGame();
-    expect(second).toEqual({ ok: false, error: 'SAVE_IN_FLIGHT' });
+  it('настройка, изменённая во время автосейва, уезжает следующей записью', async () => {
+    await useGameStore.getState().loadGame();
+    const bodies: any[] = [];
+    let active = 0;
+    let overlapped = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT' && _url === '/api/saves') {
+          overlapped ||= ++active > 1;
+          const raw = init.body;
+          bodies.push(JSON.parse(raw instanceof ArrayBuffer ? gunzipSync(Buffer.from(raw)).toString('utf8') : String(raw)));
+          await new Promise((resolve) => setTimeout(resolve, 5));
+          active--;
+        }
+        return new Response(JSON.stringify({ ok: true, save: { id: 1, revision: bodies.length + 1 } }), { status: 200 });
+      }),
+    );
 
-    await first;
-    // Замок снят: следующая запись проходит.
-    const third = await useGameStore.getState().saveGame();
-    expect(third).not.toEqual({ ok: false, error: 'SAVE_IN_FLIGHT' });
+    const auto = useGameStore.getState().saveGame('timer');
+    useGameStore.getState().setBuildingMode(TILE, 'overclock');
+    const leaving = useGameStore.getState().saveGame('leave');
+
+    expect(await auto).toEqual({ ok: true });
+    expect(await leaving).toEqual({ ok: true });
+    expect(overlapped).toBe(false);
+    expect(bodies.map((b) => b.data.grid.tileSettings[TILE].mode)).toEqual(['economy', 'overclock']);
   });
 });

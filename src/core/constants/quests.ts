@@ -207,3 +207,21 @@ export function isQuestVisible(quest: Quest, prestigeCount: number): boolean {
   const def = QUEST_DEFS[quest.id] ?? quest;
   return prestigeCount >= (def.prestigeRequired ?? 0);
 }
+
+/**
+ * Поручения для панели: «Готово» и «В процессе» (аудит 12.2026, п. 141).
+ *
+ * «Готово» — отдельным списком, а не флагом на карточке: панель отбирала только невыполненные, а
+ * кнопка «Забрать» рисовалась только у выполненных, — и награду не мог забрать никто. Глава
+ * фильтрует лишь те, что в процессе: заработанное обязано быть видно в любой главе, иначе
+ * поручение, выполненное ветераном заранее, спрятало бы свою награду.
+ */
+export function splitQuests(
+  quests: readonly Quest[],
+  prestigeCount: number,
+): { ready: Quest[]; inProgress: Quest[] } {
+  return {
+    ready: quests.filter((q) => q.isActive && q.isCompleted),
+    inProgress: quests.filter((q) => q.isActive && !q.isCompleted && isQuestVisible(q, prestigeCount)),
+  };
+}

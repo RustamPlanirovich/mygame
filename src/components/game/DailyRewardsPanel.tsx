@@ -3,6 +3,27 @@ import { formatNumber } from '../../core/math/format';
 import { Calendar, Gift, Flame, Clock, Package } from 'lucide-react';
 import { formatRewardDescription, canClaimDailyReward, getTimeUntilNextContainer, formatTimeUntilNext } from '../../utils/dailyRewardsHelpers';
 import { GameIcon } from '../ui/icons';
+import { describeOverflow, settleResourceReward } from '../../core/systems/rewardGrant';
+import { D } from '../../core/math/format';
+import type { DailyReward } from '../../core/gameTypes';
+
+/**
+ * Предупреждение ДО сбора: что не поместится на склад и сколько за это дадут (аудит 12.2026,
+ * п. 138). Подписка отдаёт готовую строку — перерисовка только когда меняется текст, а не
+ * двадцать раз в секунду вместе с запасами.
+ */
+function OverflowHint({ resources }: { resources: DailyReward['rewards']['resources'] }) {
+  const text = useGameStore((s) =>
+    describeOverflow(
+      settleResourceReward(resources, (r) => ({
+        held: D(s.grid.buffers.base?.[r] ?? 0),
+        cap: s.resources[r].max,
+      })),
+      true,
+    ),
+  );
+  return text ? <div className="mt-1 text-[10px] text-orange-400">{text}</div> : null;
+}
 
 export function DailyRewardsPanel() {
   const dailyLogin = useGameStore(s => s.retention.dailyLogin);
@@ -12,6 +33,8 @@ export function DailyRewardsPanel() {
 
   const now = Date.now();
   const timeUntilNext = getTimeUntilNextContainer(timeBasedRewards, now);
+  // Собранные карточки ещё висят до обновления — запас они не занимают.
+  const waitingContainers = timeBasedRewards.containers.filter((c) => !c.collected).length;
 
   return (
     <div className="p-2.5 space-y-2.5">
@@ -107,6 +130,9 @@ export function DailyRewardsPanel() {
               {formatRewardDescription(dailyLogin.rewards.find(r => r.day === dailyLogin.currentDay)!.rewards)}
             </div>
             {canClaimDailyReward(dailyLogin, dailyLogin.currentDay) && (
+              <OverflowHint resources={dailyLogin.rewards.find(r => r.day === dailyLogin.currentDay)!.rewards.resources} />
+            )}
+            {canClaimDailyReward(dailyLogin, dailyLogin.currentDay) && (
               <button
                 onClick={() => claimDailyReward(dailyLogin.currentDay)}
                 className="w-full mt-2 py-1.5 rounded-lg bg-cyber-green hover:bg-cyber-green/90 text-white font-semibold transition-all text-[11px]"
@@ -156,6 +182,7 @@ export function DailyRewardsPanel() {
                   <>
                     <div className="text-[10px] text-cyber-text-dim mb-1.5">
                       {formatRewardDescription(container.rewards)}
+                      <OverflowHint resources={container.rewards.resources} />
                     </div>
                     <button
                       onClick={() => collectTimeBasedReward(container.id)}
@@ -175,7 +202,7 @@ export function DailyRewardsPanel() {
         )}
 
         {/* Time until next */}
-        {timeBasedRewards.containers.length < timeBasedRewards.maxStoredContainers && (
+        {waitingContainers < timeBasedRewards.maxStoredContainers && (
           <div className="mt-2 p-1.5 bg-cyber-bg-dark rounded text-center">
             <div className="text-[10px] text-cyber-text-dim">
               Следующий контейнер через:
@@ -186,7 +213,7 @@ export function DailyRewardsPanel() {
           </div>
         )}
 
-        {timeBasedRewards.containers.length >= timeBasedRewards.maxStoredContainers && (
+        {waitingContainers >= timeBasedRewards.maxStoredContainers && (
           <div className="mt-2 text-[10px] text-orange-400 text-center">
             <GameIcon icon="⚠️" /> Максимум контейнеров! Соберите их, чтобы получать новые.
           </div>

@@ -53,7 +53,9 @@ export function WarehousePopover(props: {
       if (e.key === 'Escape') onClose();
     };
 
-    const onDown = (e: MouseEvent) => {
+    // `pointerdown`, а не `mousedown`: касание карты гасит мышиные события (FactoryGrid, аудит
+    // 12.2026, п. 114), и на телефоне окно склада осталось бы висеть поверх неё.
+    const onDown = (e: PointerEvent) => {
       const t = e.target as Node | null;
       if (!t) return;
       const panel = panelRef.current;
@@ -64,10 +66,10 @@ export function WarehousePopover(props: {
     };
 
     window.addEventListener('keydown', onKey);
-    window.addEventListener('mousedown', onDown);
+    window.addEventListener('pointerdown', onDown);
     return () => {
       window.removeEventListener('keydown', onKey);
-      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('pointerdown', onDown);
     };
   }, [open, onClose, anchorRef]);
 

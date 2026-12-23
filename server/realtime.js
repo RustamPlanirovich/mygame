@@ -38,9 +38,17 @@ export function createRealtimeHub() {
   /** @type {Set<{userId:number, guildId:string|null, res:import('express').Response}>} */
   const clients = new Set();
 
+  /*
+   * Номер игрока приходит в хаб из двух источников: из сессии — числом, из тела запроса —
+   * строкой. Сравнение `===` их не совмещало, и исключённый из гильдии (kick передаёт
+   * targetPlayerId из JSON) продолжал получать её чат (аудит 12.2026, п. 96). Приводим к
+   * числу здесь, а не в каждом вызове: следующий вызывающий об этом не вспомнит.
+   */
+  const samePlayer = (client, userId) => client.userId === Number(userId);
+
   function countFor(userId) {
     let n = 0;
-    for (const c of clients) if (c.userId === userId) n++;
+    for (const c of clients) if (samePlayer(c, userId)) n++;
     return n;
   }
 
@@ -93,7 +101,7 @@ export function createRealtimeHub() {
 
     /** Отправить конкретному игроку (все его вкладки). */
     sendToUser(userId, event, payload) {
-      this.broadcast(event, payload, (c) => c.userId === userId);
+      this.broadcast(event, payload, (c) => samePlayer(c, userId));
     },
 
     /**
@@ -113,8 +121,30 @@ export function createRealtimeHub() {
      */
     setUserGuild(userId, guildId) {
       for (const client of clients) {
-        if (client.userId === userId) client.guildId = guildId ?? null;
+        if (samePlayer(client, userId)) client.guildId = guildId ?? null;
       }
+    },
+
+    /**
+     * Закрыть потоки игрока: блокировка, выход со всех устройств, удаление аккаунта.
+     *
+     * Поток проверяет сессию один раз, при подключении. Без закрытия заблокированный игрок
+     * продолжал получать чат и заявки, пока сам не закроет вкладку (аудит 12.2026, п. 181).
+     * @returns {number} сколько соединений закрыто.
+     */
+    disconnectUser(userId) {
+      let closed = 0;
+      for (const client of [...clients]) {
+        if (!samePlayer(client, userId)) continue;
+        clients.delete(client);
+        closed++;
+        try {
+          client.res.end();
+        } catch {
+          /* соединение уже мертво */
+        }
+      }
+      return closed;
     },
 
     /** Подключить ответ Express как SSE-поток. */
@@ -132,11 +162,13 @@ export function createRealtimeHub() {
         'X-Accel-Buffering': 'no',
       });
 
-      const client = { userId, guildId: guildId ?? null, res };
+      const client = { userId: Number(userId), guildId: guildId ?? null, res };
       clients.add(client);
 
       // Сразу подтверждаем подключение: клиенту нужно знать, что канал живой, а не «висит».
-      write(client, 'stream.ready', { at: Date.now() });
+      // canModerate — показывать ли в чате кнопку удаления; само право проверяет ручка админки.
+      const canModerate = req.userRole === 'admin' || req.userRole === 'moderator';
+      write(client, 'stream.ready', { at: Date.now(), canModerate });
 
       /*
        * Heartbeat как SSE-комментарий (строка, начинающаяся с ':'). Нужен по двум причинам:

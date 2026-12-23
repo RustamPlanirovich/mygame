@@ -27,7 +27,7 @@
 
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
-import type { Building, TechnologyId } from '../gameTypes';
+import type { Building, Ship, TechnologyId } from '../gameTypes';
 import { getTechnologyForBuilding } from '../constants/technologies';
 import { balanceNumber } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
@@ -83,6 +83,58 @@ const PLATFORM_BASE_SHIELD_REGEN_PARAM = balanceNumber({
   max: 1e6,
   step: 0.5,
 });
+/*
+ * ЗАПАС ЩИТА (аудит 12.2026, п. 150). Каталог обещает генератору «+500 HP» и «+1500 HP», но
+ * складывалась только его регенерация: запас платформы оставался стартовым, сколько
+ * генераторов ни ставь. Теперь запас каждый шаг считается заново от сетки — как и остальная
+ * оборона: снесённый или выключенный генератор уносит свою долю сразу.
+ */
+const PLATFORM_BASE_SHIELD_PARAM = balanceNumber({
+  key: 'platform.base_shield',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Запас щита платформы без генераторов',
+  unit: 'HP',
+  default: 500,
+  min: 0,
+  max: 1e12,
+  step: 50,
+});
+const PLATFORM_SHIELD_PER_DEFENSE_LEVEL_PARAM = balanceNumber({
+  key: 'platform.shield_per_defense_level',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Рост собственного щита за уровень «Защиты»',
+  hint: '1.5 — каждый уровень умножает щит в полтора раза; щит генераторов не умножается',
+  default: 1.5,
+  min: 1,
+  max: 10,
+  step: 0.05,
+});
+
+/** Запас щита платформы: свой, растущий с улучшением «Защита», плюс щиты генераторов. */
+export function platformShieldMax(defenseLevel: number, generatorsShield: Decimal = D(0)): Decimal {
+  return D(PLATFORM_BASE_SHIELD_PARAM.get())
+    .mul(PLATFORM_SHIELD_PER_DEFENSE_LEVEL_PARAM.get() ** Math.max(0, defenseLevel))
+    .add(generatorsShield);
+}
+
+/**
+ * Освободить корабли, приписанные к платформе, которой больше нет (аудит 12.2026, п. 146).
+ *
+ * Такой корабль вечно числился «на защите» и не защищал ничего. Смотрим на живые платформы, а
+ * не на только что удалённую: так лечатся и сейвы, где платформа исчезла раньше.
+ * Освобождать некого — возвращается та же ссылка: иначе панель флота перерисовывал бы каждый шаг.
+ */
+export function releaseOrphanShips(ships: Ship[], platforms: ReadonlyArray<{ id: string }>): Ship[] {
+  const orphan = (s: Ship) =>
+    !!s.assignedTo && s.assignedTo !== 'main_base' && !platforms.some((p) => p.id === s.assignedTo);
+  if (!ships.some(orphan)) return ships;
+  return ships.map((s) =>
+    orphan(s) ? { ...s, assignedTo: undefined, status: s.status === 'repairing' ? s.status : 'idle' } : s,
+  );
+}
+
 /*
  * РАДАР — НАВЕДЕНИЕ, А НЕ ДАЛЬНОСТЬ (bigplan 52). Радар раньше «расширял зону турелей», но
  * бой платформы дальности не знает: урон считается суммой DPS без координат. Число писалось в
@@ -181,6 +233,8 @@ export interface PlatformDefenseLoadout {
   /** Какая доля урона врагов доходит до платформы: 1 без бронепластин. */
   damageTakenMultiplier: number;
   shieldCount: number;
+  /** Сколько HP щита добавляют генераторы — слагаемое platformShieldMax. */
+  shieldMaxHp: Decimal;
   /** Регенерация щита в секунду: базовые 5 + вклад генераторов. */
   shieldRegenPerSecond: Decimal;
 }
@@ -196,6 +250,7 @@ export function emptyPlatformDefense(): PlatformDefenseLoadout {
     armorCount: 0,
     damageTakenMultiplier: 1,
     shieldCount: 0,
+    shieldMaxHp: ZERO,
     shieldRegenPerSecond: D(PLATFORM_BASE_SHIELD_REGEN_PARAM.get()),
   };
 }
@@ -226,8 +281,11 @@ export function computePlatformDefense(input: PlatformDefenseInput): PlatformDef
 
     if (isShield(id)) {
       out.shieldCount++;
-      const regen = buildingsById.get(id)?.defense?.shieldRegenPerSecond;
-      if (regen) out.shieldRegenPerSecond = out.shieldRegenPerSecond.add(regen);
+      const shield = buildingsById.get(id)?.defense;
+      if (shield?.shieldRegenPerSecond) {
+        out.shieldRegenPerSecond = out.shieldRegenPerSecond.add(shield.shieldRegenPerSecond);
+      }
+      if (shield?.shieldMaxHp) out.shieldMaxHp = out.shieldMaxHp.add(shield.shieldMaxHp);
       continue;
     }
 

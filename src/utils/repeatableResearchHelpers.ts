@@ -40,6 +40,15 @@ export function calculateRepeatableEffect(
   return 1 + (valuePerLevel * currentLevel);
 }
 
+/** Сколько уровней набрано всего. Чужие поля и мусор из старых сейвов в сумму не попадают. */
+export function sumRepeatableLevels(researches: Record<string, unknown> | undefined): number {
+  let total = 0;
+  for (const level of Object.values(researches ?? {})) {
+    if (typeof level === 'number' && Number.isFinite(level)) total += level;
+  }
+  return total;
+}
+
 /**
  * Максимальный уровень повторяемого исследования за одно прохождение (Ascension)
  */

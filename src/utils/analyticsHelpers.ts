@@ -387,7 +387,8 @@ export function calculateStorageEfficiency(
   const usage = totalUsed.div(totalCap).toNumber();
   if (usage >= 0.5 && usage <= 0.8) return 100;
   if (usage < 0.5) return 50 + usage * 100; // 50-100 при 0-50%
-  return 100 - (usage - 0.8) * 250; // 100-50 при 80-100%
+  // Запас бывает больше лимита (лимит уменьшили) — без нуля снизу оценка уходила в минус.
+  return Math.max(0, 100 - (usage - 0.8) * 250); // 100-50 при 80-100%
 }
 
 /**

@@ -12,7 +12,13 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import express from 'express';
-import { initPlansTables, createPlansRoutes, MAX_SUBPLAN_DEPTH } from './plans.js';
+import {
+  initPlansTables,
+  createPlansRoutes,
+  MAX_PLANS_PER_USER,
+  MAX_PLANS_WITH_ARCHIVE,
+  MAX_SUBPLAN_DEPTH,
+} from './plans.js';
 
 const url = process.env.TEST_GUILD_DATABASE_URL;
 
@@ -187,5 +193,33 @@ describe.skipIf(!url)('Подпланы списков производства 
     await api('DELETE', `/items/${plastic.id}`, alice);
     const afterRoot = await pool.query('SELECT id FROM production_plan_items');
     expect(afterRoot.rows.map((r) => r.id)).toEqual([glass.id]);
+  });
+
+  /** Аудит 12.2026, п. 191: архив и чужие партии места в списке не занимают. */
+  it('лимит считает только действующие списки открытого слота', async () => {
+    const slot = async () =>
+      (await pool.query('INSERT INTO game_slots (user_id) VALUES ($1) RETURNING id', [alice])).rows[0].id;
+    const [first, second] = [await slot(), await slot()];
+    const fill = (slotId, count, archived) =>
+      pool.query(
+        `INSERT INTO production_plans (user_id, slot_id, title, archived, sort_order)
+         SELECT $1, $2, 'список ' || n, $4, n FROM generate_series(1, $3::int) n`,
+        [alice, slotId, count, archived]
+      );
+    const create = (slotId) => api('POST', '', alice, { title: 'Ещё один', slotId });
+
+    await fill(first, MAX_PLANS_PER_USER, true);
+    await fill(first, MAX_PLANS_PER_USER - 1, false);
+    expect((await create(first)).status).toBe(200);
+    expect((await create(first)).body.error).toBe('TOO_MANY_PLANS');
+    // Вторая партия той же переполненностью не страдает.
+    expect((await create(second)).status).toBe(200);
+
+    // Новый список виден и за шестьюдесятью архивными.
+    const list = await api('GET', `?slotId=${first}`, alice);
+    expect(list.body.plans.some((p) => p.title === 'Ещё один')).toBe(true);
+
+    await fill(second, MAX_PLANS_WITH_ARCHIVE, true);
+    expect((await create(second)).body.error).toBe('TOO_MANY_ARCHIVED');
   });
 });

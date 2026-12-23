@@ -243,9 +243,10 @@ describe('разбор руины', () => {
     const { key, pos } = findOreTile();
     placeAndFinish('miner_mk1', pos);
 
-    // Стоимость постройки растёт со счётчиком каталога, и возврат считается от неё же.
+    // Возврат — от цены САМОЙ этой шахты, первой по счёту. Тест закреплял цену следующей копии,
+    // и пачка зданий с крутым ростом цены возвращала больше уплаченного (аудит 12.2026, п. 128).
     const count = useGameStore.getState().buildings.find((b) => b.id === 'miner_mk1')!.count;
-    const buildCost = 100 * Math.pow(1.15, count);
+    const buildCost = 100 * Math.pow(1.15, count - 1);
 
     useGameStore.setState((s) => ({
       grid: { ...s.grid, buffers: { ...s.grid.buffers, base: {} } },

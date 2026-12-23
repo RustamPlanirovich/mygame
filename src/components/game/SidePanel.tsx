@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo } from 'react';
+import { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import Decimal from 'break_eternity.js';
 import { useGameStore, getBasePos } from '../../features/gameStore';
@@ -8,6 +8,8 @@ import { ArchivePanel } from './ArchivePanel';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import { GameIcon } from '../ui/icons';
+import { lazyWithRetry } from '../ui/lazyWithRetry';
+import { PanelBoundary } from '../ErrorBoundary';
 import { ChevronLeft, X } from 'lucide-react';
 
 import { BuildPanel } from './BuildPanel';
@@ -22,37 +24,40 @@ import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore'
  * аналитику вместе с recharts, карту галактик и админку ещё до первого кадра, даже если ни разу
  * их не откроет. Панели открываются редко и прекрасно грузятся по требованию.
  *
+ * `lazyWithRetry`, а не голый `lazy`: после выкатки новой версии файла раздела на сервере уже нет,
+ * и отказ должен закончиться предложением обновить страницу (аудит 12.2026, п. 8).
+ *
  * Строительство и инспектор оставлены статическими намеренно: их открывают постоянно, и мигание
  * заглушкой на каждом клике по клетке было бы хуже, чем экономия на их размере.
  */
-const CombatPanel = lazy(() => import('./CombatPanel').then((m) => ({ default: m.CombatPanel })));
-const MarketPanel = lazy(() => import('./MarketPanel').then((m) => ({ default: m.MarketPanel })));
-const ResearchPanel = lazy(() => import('./ResearchPanel').then((m) => ({ default: m.ResearchPanel })));
-const IcarusCorePanel = lazy(() => import('./icarus/IcarusCorePanel').then((m) => ({ default: m.IcarusCorePanel })));
-const PrestigePanel = lazy(() => import('./PrestigePanel').then((m) => ({ default: m.PrestigePanel })));
-const ArtifactsPanel = lazy(() => import('./ArtifactsPanel').then((m) => ({ default: m.ArtifactsPanel })));
-const DailyRewardsPanel = lazy(() => import('./DailyRewardsPanel').then((m) => ({ default: m.DailyRewardsPanel })));
-const DailyMapPanel = lazy(() => import('./DailyMapPanel').then((m) => ({ default: m.DailyMapPanel })));
-const ProductionChainVisualizer = lazy(() => import('./ProductionChainVisualizer').then((m) => ({ default: m.ProductionChainVisualizer })));
-const ChatPanel = lazy(() => import('./ChatPanel').then((m) => ({ default: m.ChatPanel })));
-const ExpeditionPanel = lazy(() => import('./ExpeditionPanel').then((m) => ({ default: m.ExpeditionPanel })));
-const PoliticsPanel = lazy(() => import('./PoliticsPanel').then((m) => ({ default: m.PoliticsPanel })));
-const GalaxyMap = lazy(() => import('./GalaxyMap').then((m) => ({ default: m.GalaxyMap })));
-const PlatformsPanel = lazy(() => import('./PlatformsPanel').then((m) => ({ default: m.PlatformsPanel })));
-const FleetPanel = lazy(() => import('./FleetPanel').then((m) => ({ default: m.FleetPanel })));
-const IntergalacticLogisticsPanel = lazy(() => import('./IntergalacticLogisticsPanel').then((m) => ({ default: m.IntergalacticLogisticsPanel })));
-const RandomEventsPanel = lazy(() => import('./RandomEventsPanel').then((m) => ({ default: m.RandomEventsPanel })));
-const AchievementsPanel = lazy(() => import('./AchievementsPanel'));
-const MegastructuresPanel = lazy(() => import('./MegastructuresPanel').then((m) => ({ default: m.MegastructuresPanel })));
-const QuestsPanel = lazy(() => import('./QuestsPanel').then((m) => ({ default: m.QuestsPanel })));
-const HelpPanel = lazy(() => import('./help/HelpPanel').then((m) => ({ default: m.HelpPanel })));
-const AnalyticsPanel = lazy(() => import('./analytics').then((m) => ({ default: m.AnalyticsPanel })));
-const FinancePanel = lazy(() => import('./finance').then((m) => ({ default: m.FinancePanel })));
-const CulturePanel = lazy(() => import('./culture/CulturePanel').then((m) => ({ default: m.CulturePanel })));
-const EnergyBalancePanel = lazy(() => import('./EnergyBalancePanel').then((m) => ({ default: m.EnergyBalancePanel })));
-const PollutionPanel = lazy(() => import('./PollutionPanel').then((m) => ({ default: m.PollutionPanel })));
-const SettingsPanel = lazy(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
-const PlansPanel = lazy(() => import('./plans').then((m) => ({ default: m.PlansPanel })));
+const CombatPanel = lazyWithRetry(() => import('./CombatPanel').then((m) => ({ default: m.CombatPanel })));
+const MarketPanel = lazyWithRetry(() => import('./MarketPanel').then((m) => ({ default: m.MarketPanel })));
+const ResearchPanel = lazyWithRetry(() => import('./ResearchPanel').then((m) => ({ default: m.ResearchPanel })));
+const IcarusCorePanel = lazyWithRetry(() => import('./icarus/IcarusCorePanel').then((m) => ({ default: m.IcarusCorePanel })));
+const PrestigePanel = lazyWithRetry(() => import('./PrestigePanel').then((m) => ({ default: m.PrestigePanel })));
+const ArtifactsPanel = lazyWithRetry(() => import('./ArtifactsPanel').then((m) => ({ default: m.ArtifactsPanel })));
+const DailyRewardsPanel = lazyWithRetry(() => import('./DailyRewardsPanel').then((m) => ({ default: m.DailyRewardsPanel })));
+const DailyMapPanel = lazyWithRetry(() => import('./DailyMapPanel').then((m) => ({ default: m.DailyMapPanel })));
+const ProductionChainVisualizer = lazyWithRetry(() => import('./ProductionChainVisualizer').then((m) => ({ default: m.ProductionChainVisualizer })));
+const ChatPanel = lazyWithRetry(() => import('./ChatPanel').then((m) => ({ default: m.ChatPanel })));
+const ExpeditionPanel = lazyWithRetry(() => import('./ExpeditionPanel').then((m) => ({ default: m.ExpeditionPanel })));
+const PoliticsPanel = lazyWithRetry(() => import('./PoliticsPanel').then((m) => ({ default: m.PoliticsPanel })));
+const GalaxyMap = lazyWithRetry(() => import('./GalaxyMap').then((m) => ({ default: m.GalaxyMap })));
+const PlatformsPanel = lazyWithRetry(() => import('./PlatformsPanel').then((m) => ({ default: m.PlatformsPanel })));
+const FleetPanel = lazyWithRetry(() => import('./FleetPanel').then((m) => ({ default: m.FleetPanel })));
+const IntergalacticLogisticsPanel = lazyWithRetry(() => import('./IntergalacticLogisticsPanel').then((m) => ({ default: m.IntergalacticLogisticsPanel })));
+const RandomEventsPanel = lazyWithRetry(() => import('./RandomEventsPanel').then((m) => ({ default: m.RandomEventsPanel })));
+const AchievementsPanel = lazyWithRetry(() => import('./AchievementsPanel'));
+const MegastructuresPanel = lazyWithRetry(() => import('./MegastructuresPanel').then((m) => ({ default: m.MegastructuresPanel })));
+const QuestsPanel = lazyWithRetry(() => import('./QuestsPanel').then((m) => ({ default: m.QuestsPanel })));
+const HelpPanel = lazyWithRetry(() => import('./help/HelpPanel').then((m) => ({ default: m.HelpPanel })));
+const AnalyticsPanel = lazyWithRetry(() => import('./analytics').then((m) => ({ default: m.AnalyticsPanel })));
+const FinancePanel = lazyWithRetry(() => import('./finance').then((m) => ({ default: m.FinancePanel })));
+const CulturePanel = lazyWithRetry(() => import('./culture/CulturePanel').then((m) => ({ default: m.CulturePanel })));
+const EnergyBalancePanel = lazyWithRetry(() => import('./EnergyBalancePanel').then((m) => ({ default: m.EnergyBalancePanel })));
+const PollutionPanel = lazyWithRetry(() => import('./PollutionPanel').then((m) => ({ default: m.PollutionPanel })));
+const SettingsPanel = lazyWithRetry(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
+const PlansPanel = lazyWithRetry(() => import('./plans').then((m) => ({ default: m.PlansPanel })));
 
 
 /*
@@ -150,6 +155,9 @@ const GROUPS: SectionGroup[] = [
 ];
 
 const SECTIONS: Section[] = GROUPS.flatMap((g) => g.items);
+
+/** Ширина, на которой панель занимает весь экран: ниже `sm` в её className. */
+const FULLSCREEN_PANEL = '(max-width: 639px)';
 
 /**
  * Заглушка на время загрузки чанка панели (bigplan.md, пункт 34).
@@ -324,6 +332,29 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     selectBuild(null);
   };
 
+  /*
+   * ТЕЛЕФОН: ВЫБРАЛ ЗДАНИЕ — ПОКАЖИ КАРТУ (аудит 12.2026, п. 159). Ниже `sm` панель занимает весь
+   * экран, а в каталоге после выбора написано «Клик по клетке — поставить»: клеток под ним не
+   * видно, а крестик выбор сбрасывает. Сворачиваем сами, выбор остаётся — о нём напомнит плашка
+   * на карте (MapControls).
+   *
+   * Сравниваем здание в руке ДО и ПОСЛЕ клика внутри панели, а не следим за ним эффектом: нажатие
+   * на жилу тоже берёт добытчик в руку, но там каталог с его ценой только открылся и нужен.
+   */
+  const armedBeforeClick = useRef<string | null>(null);
+  const armedBuild = (): string | null => {
+    const s = useGameStore.getState();
+    const platformId = s.galaxies.activePlatformId;
+    const active = platformId ? s.galaxies.platforms.find((p) => p.id === platformId)?.grid : s.grid;
+    return active?.selectedBuildId ?? null;
+  };
+  const collapseAfterPick = () => {
+    if (useUiStore.getState().section !== 'build') return;
+    if (!window.matchMedia(FULLSCREEN_PANEL).matches) return;
+    const armed = armedBuild();
+    if (armed && armed !== armedBeforeClick.current) close();
+  };
+
   if (section === null) return null;
 
   /*
@@ -436,10 +467,19 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         а заглушка одинаковая. Ключ по разделу — чтобы при переключении показывалась заглушка
         нового раздела, а не подвисал предыдущий.
       */}
-      <div className="hud-drawer-body min-h-0 flex-1 overflow-y-auto">
-        <Suspense key={section} fallback={<PanelLoading />}>
-          {renderSection()}
-        </Suspense>
+      <div
+        className="hud-drawer-body min-h-0 flex-1 overflow-y-auto"
+        onClickCapture={() => {
+          armedBeforeClick.current = armedBuild();
+        }}
+        onClick={collapseAfterPick}
+      >
+        {/* Сбой одного раздела не должен уносить карту и остальную игру (аудит 12.2026, п. 8). */}
+        <PanelBoundary label={title} resetKeys={[section, selectedKey]}>
+          <Suspense key={section} fallback={<PanelLoading />}>
+            {renderSection()}
+          </Suspense>
+        </PanelBoundary>
       </div>
     </aside>
   );

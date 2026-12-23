@@ -4,7 +4,6 @@ import {
   logout,
   loadSettingsFromServer,
   saveSettingsToServer,
-  loadCurrentSaveIdFromServer,
   getGameSlots,
 } from '../../utils/settingsApi';
 import { useGameStore } from '../../features/gameStore';
@@ -13,6 +12,7 @@ import type { GameSettings } from '../../core/gameTypes.settings';
 import { Save, LogOut, User, Mail, Shield, Clock, Gamepad2, Settings, HelpCircle } from 'lucide-react';
 import { Tabs } from '../ui';
 import { useUiStore } from '../../features/uiStore';
+import { getSaveSession } from '../../features/saveRevision';
 import { ProfileStats } from './ProfileStats';
 import { AccountSecurity } from '../auth/AccountSecurity';
 
@@ -97,18 +97,16 @@ export const ProfilePanel = ({
   }, []);
 
   /*
-   * Активное сохранение считаем пересечением двух источников: указатель
-   * users.current_save_id (куда пишет автосохранение) и список сейвов ТЕКУЩЕГО слота.
-   * Указатель привязан к пользователю, а не к слоту, поэтому он может указывать
-   * в никуда — тогда честнее сказать «не определено», чем показать чужую игру.
+   * Слот и рабочая строка — из памяти ЭТОЙ вкладки (аудит 12.2026, п. 12). Указатели на сервере
+   * одни на весь аккаунт: после переключения игры в соседней вкладке профиль показывал бы её.
    */
   useEffect(() => {
     let cancelled = false;
 
     const loadActiveSave = async () => {
       try {
-        const [currentSaveId, savesResult, slotsResult] = await Promise.all([
-          loadCurrentSaveIdFromServer(),
+        const { saveId, slotId } = getSaveSession();
+        const [savesResult, slotsResult] = await Promise.all([
           getSavesList(),
           getGameSlots(),
         ]);
@@ -118,12 +116,12 @@ export const ProfilePanel = ({
           ? savesResult.saves
           : [];
         const slotName = slotsResult.ok
-          ? slotsResult.slots?.find(slot => slot.id === slotsResult.currentSlotId)?.name ?? null
+          ? slotsResult.slots?.find(slot => slot.id === slotId)?.name ?? null
           : null;
 
         setActiveSave({
           slotName,
-          save: saves.find(save => save?.id === currentSaveId) ?? null,
+          save: saves.find(save => save?.id === saveId) ?? null,
           savesCount: saves.length,
         });
       } catch (error) {
@@ -153,10 +151,11 @@ export const ProfilePanel = ({
      * уже нечем. Раньше выхода-с-сохранением не было вообще, и всё сделанное после последнего
      * автосейва (таймер на 30 секунд) пропадало — «внёс изменения, вышел, вошёл, изменений
      * нет». Ошибку записи глотаем: не сохранившийся прогресс не повод запереть игрока в
-     * аккаунте, а saveGame сам показывает уведомление, если сервер отказал.
+     * аккаунте — при сбое сервера он остаётся локальным снимком и вернётся при следующем входе
+     * с этого же браузера (features/saveTransport.ts).
      */
     try {
-      await saveGame();
+      await saveGame('leave');
     } catch (error) {
       console.error('Не удалось сохранить прогресс перед выходом:', error);
     }

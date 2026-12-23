@@ -13,9 +13,11 @@ import {
   baseResearchPointsPerSecond,
   currencyProximityMultipliers,
 } from '../../core/production/currencyRates';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
 import { usePinnedResources } from '../../hooks/usePinnedResources';
 import { WarehousePopover } from './WarehousePopover';
+import { SaveIndicator } from './save/SaveIndicator';
 import { GameIcon, hasGlyph } from '../ui/icons';
 import type { ResourceType } from '../../core/gameTypes';
 import { LayoutGrid, UserCircle } from 'lucide-react';
@@ -155,7 +157,13 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const tiles = useGameStore((s) => s.grid.tiles);
   const buildings = useGameStore((s) => s.buildings);
   // Тот же множитель соседства, что применяет тик: каталог после тика несёт proximityMultiplier.
-  const proximity = useMemo(() => currencyProximityMultipliers(buildings), [buildings]);
+  // Политики («Биткоин-бум», «Квантовые вычисления») множат те же здания — без них шапка
+  // показывала бы меньше, чем начисляется (аудит 12.2026, п. 164).
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const proximity = useMemo(
+    () => currencyProximityMultipliers(buildings, aggregatePolicyEffects(activePolicies).buildingTypeMultipliers),
+    [buildings, activePolicies],
+  );
   // Культурные здания тоже дают очки — их бывшая «наука» (bigplan 52); без неё шапка
   // показывала бы «+0» при целом квартале библиотек.
   const happinessMult = useGameStore((s) => s.culture.happiness.productivityMultiplier);
@@ -218,7 +226,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const hero = useMemo(() => {
     const rates: Partial<Record<ResourceType, Decimal>> = {};
     for (const [key, r] of Object.entries(resources)) rates[key as ResourceType] = r.production;
-    const value = productionValuePerSec(rates, energyEfficiency);
+    // `production` — уже фактическая ставка: просадка энергии в ней учтена, второй раз не множим.
+    const value = productionValuePerSec(rates, 1);
     const worst = detectBottlenecks(buildings, resources)[0] ?? null;
     return { value, worst };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
@@ -454,6 +463,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         <LayoutGrid size={14} className="text-accent" />
         <span className="hidden sm:inline">Меню</span>
       </button>
+      <SaveIndicator />
       <button
         type="button"
         onClick={onOpenProfile}

@@ -15,8 +15,11 @@ export async function p2pTransaction(pool, action) {
     const result = await action(client);
     await client.query('COMMIT');
     return result;
-  } catch (error) { await client.query('ROLLBACK'); throw error; }
-  finally { client.release(); }
+  } catch (error) {
+    // Сбой самого отката (соединение оборвалось) не должен подменить настоящую причину.
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally { client.release(); }
 }
 
 export function loanTerms(amount, interestRate, termDays) {
@@ -214,15 +217,26 @@ export async function migrateLegacyLending(client) {
     WHERE settlement_version = 1`);
 }
 
+const SETTLEMENT_TABLES = ['p2p_loan_offers', 'p2p_loans', 'p2p_loan_payments'];
+
+/**
+ * Перенос на серверный расчёт уже выполнен? Ограничения ставятся последним шагом той же
+ * транзакции, что и перенос, поэтому все три на месте — значит, и колонки, и строки готовы.
+ *
+ * Зачем проверять: и LOCK TABLE, и ALTER TABLE … ADD COLUMN IF NOT EXISTS берут ACCESS EXCLUSIVE,
+ * даже когда менять нечего. Старт сервера ждал любое долгое чтение этих таблиц, например ночной
+ * дамп (аудит 12.2026, п. 178). Новую колонку добавлять ДО этой проверки — отдельным шагом и
+ * только если её нет.
+ */
+async function isSettlementReady(pool) {
+  const found = await pool.query(`SELECT COUNT(*)::int AS n FROM unnest($1::text[]) AS t(name)
+    JOIN pg_constraint c ON c.conrelid = to_regclass(t.name) AND c.conname = t.name || '_server_settlement'`,
+  [SETTLEMENT_TABLES]);
+  return found.rows[0].n === SETTLEMENT_TABLES.length;
+}
+
 export async function initP2PSettlement(pool) {
-  await pool.query(`ALTER TABLE p2p_loan_offers ADD COLUMN IF NOT EXISTS settlement_version INTEGER NOT NULL DEFAULT 1;
-    ALTER TABLE p2p_loan_offers ADD COLUMN IF NOT EXISTS escrow_credits NUMERIC NOT NULL DEFAULT 0;
-    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS settlement_version INTEGER NOT NULL DEFAULT 1;
-    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS fee_mode TEXT NOT NULL DEFAULT 'payment';
-    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS collateral_credits NUMERIC NOT NULL DEFAULT 0;
-    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS guarantee_credits NUMERIC NOT NULL DEFAULT 0;
-    ALTER TABLE p2p_loan_payments ADD COLUMN IF NOT EXISTS settlement_version INTEGER NOT NULL DEFAULT 1;
-    CREATE TABLE IF NOT EXISTS p2p_operations (player_id INTEGER REFERENCES users(id), key UUID,
+  await pool.query(`CREATE TABLE IF NOT EXISTS p2p_operations (player_id INTEGER REFERENCES users(id), key UUID,
       operation TEXT NOT NULL, payload JSONB NOT NULL, result JSONB NOT NULL, PRIMARY KEY(player_id, key));
     CREATE TABLE IF NOT EXISTS p2p_guarantee_funds (player_id INTEGER PRIMARY KEY REFERENCES users(id),
       unallocated NUMERIC NOT NULL DEFAULT 0 CHECK (unallocated >= 0));
@@ -233,11 +247,19 @@ export async function initP2PSettlement(pool) {
       expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       loan_id UUID REFERENCES p2p_loans(id));
     CREATE UNIQUE INDEX IF NOT EXISTS p2p_one_request ON p2p_loan_requests(borrower_id) WHERE status = 'open';`);
+  if (await isSettlementReady(pool)) return;
+  await pool.query(`ALTER TABLE p2p_loan_offers ADD COLUMN IF NOT EXISTS settlement_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE p2p_loan_offers ADD COLUMN IF NOT EXISTS escrow_credits NUMERIC NOT NULL DEFAULT 0;
+    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS settlement_version INTEGER NOT NULL DEFAULT 1;
+    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS fee_mode TEXT NOT NULL DEFAULT 'payment';
+    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS collateral_credits NUMERIC NOT NULL DEFAULT 0;
+    ALTER TABLE p2p_loans ADD COLUMN IF NOT EXISTS guarantee_credits NUMERIC NOT NULL DEFAULT 0;
+    ALTER TABLE p2p_loan_payments ADD COLUMN IF NOT EXISTS settlement_version INTEGER NOT NULL DEFAULT 1;`);
   await p2pTransaction(pool, async client => {
     await client.query('LOCK TABLE p2p_loan_offers, p2p_loans, p2p_loan_payments IN ACCESS EXCLUSIVE MODE');
     await migrateLegacyLending(client);
     // Старый процесс при rolling restart также не должен создавать необеспеченные записи.
-    for (const table of ['p2p_loan_offers', 'p2p_loans', 'p2p_loan_payments']) {
+    for (const table of SETTLEMENT_TABLES) {
       await client.query(`DO $$ BEGIN
         IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = '${table}_server_settlement' AND conrelid = '${table}'::regclass) THEN
           ALTER TABLE ${table} ADD CONSTRAINT ${table}_server_settlement CHECK (settlement_version = 2) NOT VALID;

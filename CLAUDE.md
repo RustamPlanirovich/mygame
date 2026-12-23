@@ -18,12 +18,12 @@ npm run dev            # vite (5173) + node server/index.js (5174) через co
 npm run dev:web        # только фронт; /api проксируется на VITE_DEV_API_TARGET (по умолчанию 127.0.0.1:5174)
 npm run dev:api        # только API
 npm run typecheck      # tsc -b (strict, noUnusedLocals/Parameters)
-npm test               # vitest run — 131 файл, ~1400 тестов; интеграционные на PostgreSQL без TEST_GUILD_DATABASE_URL пропускаются
+npm test               # vitest run — ~215 файлов, ~2200 тестов; интеграционные на PostgreSQL без TEST_GUILD_DATABASE_URL пропускаются
 npm run test:watch
 npm run lint           # lint:labels + eslint .
-npm run build          # vite build + tools/stash-sourcemaps.mjs (выносит .map из dist в sourcemaps/)
+npm run build          # vite build в dist.next → stash-sourcemaps (карты в sourcemaps/) → publish-dist (подмена dist)
 npm start              # NODE_ENV=production node server/index.js
-npm run deploy:pm2     # build + pm2 startOrReload ecosystem.config.cjs --env production
+npm run deploy:pm2     # build + pm2 startOrReload + deploy:check (падает, если сервер не ожил с новой сборкой)
 node tools/gen-glyphs.mjs   # регенерация src/components/ui/icons/glyphs.ts
 ```
 
@@ -32,6 +32,8 @@ node tools/gen-glyphs.mjs   # регенерация src/components/ui/icons/gly
 ```bash
 npx vitest run src/features/gameStore.tick.test.ts
 npx vitest run -t "за 5 секунд редкие подсистемы"
+# тесты на базе — по одному файлу: общий advisory lock биржи даёт под нагрузкой ложные таймауты
+TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism server
 ```
 
 `.env` обязателен даже локально: `server/db.js` бросает исключение без `DATABASE_URL`, а игра
@@ -78,12 +80,29 @@ npx vitest run -t "за 5 секунд редкие подсистемы"
 Снимок финансов подмешивается к payload в `gameStore` (`serializeFinance`/`hydrateFinance`),
 потому что `serializeGame` работает только с `GameState`.
 
-`src/features/saveRevision.ts` — оптимистичная блокировка записи: клиент отправляет пару
-(saveId, revision), расхождение → 409 и явная перезагрузка вместо тихой перезаписи.
+`src/features/saveRevision.ts` — что вкладка знает о своём сейве: слот, рабочая строка, ревизия и
+`loaded`. Слот и строка живут в памяти вкладки, а не в localStorage: он один на все вкладки. Без
+`loaded` не пишется ничего; расхождение ревизии → 409 и вопрос игроку, а не тихая перезапись.
 
 **Персистентность живёт на сервере, а не в localStorage.** Настройки, закреплённые ресурсы,
 текущий слот — через `src/utils/settingsApi.ts`; UI-префы и фильтры — секция `uiPrefs` в сейве
 слота. Список ключей, вычищаемых из localStorage, и причины — в `src/utils/cleanupLocalStorage.ts`.
+
+**Сейв становится состоянием в одном месте — `applyLoadedSave` (`gameStore`).** Через него идут и
+вход в игру, и открытие копии. Он сначала собирает весь патч, потом применяет его одним `setState`;
+нечитаемый сейв — исключение, а не новая партия. Когда можно писать, решает
+`src/features/savePolicy.ts`, порядок записи и история — [docs/MULTIPLE_SAVES_SYSTEM.md](docs/MULTIPLE_SAVES_SYSTEM.md).
+Новое поле `GameState` добавляют ещё и в `saveRoundtrip.fixture.ts`.
+
+**Деньги и склад базы.** `resources[*].amount` — зеркало `grid.buffers.base`, и ближайший шаг его
+перетирает: списывать и возвращать только через `payFromBase`/`refundToBase`. Лимит склада не даёт
+копить, но не отбирает лежащее (`core/systems/stockCeiling.ts`). Награды ресурсами — через
+`core/systems/rewardGrant.ts`: что не влезло, приходит кредитами. Действия над клеткой идут на
+АКТИВНУЮ сетку — базу или платформу (`core/systems/activeGrid.ts`).
+
+**Цена на рынке базы одна** — `core/systems/marketPrice.ts`: её берут ручная торговля, автопродажа,
+Брокер и ордера. Покупка всегда дороже продажи, иначе круг «купил — продал» печатает кредиты.
+Акции торгуются только по ценам сервера (`financeParams.ts` — лимиты и условия).
 
 **Остальные сторы** (`src/features/`): `financeStore`, `marketStore`, `uiStore` (какая панель
 открыта + массовое выделение клеток), `advisorStore`, `adminStore`, `analyticsStore`,
@@ -144,7 +163,9 @@ npx vitest run -t "за 5 секунд редкие подсистемы"
 `server/index.js` — точка входа: middleware (`http-middleware.js`: security headers, таймаут
 запроса, compression, rate limit), auth (сессионные токены, `auth-password.js`), settings/
 preferences, слоты (`/api/slots`) и сейвы (`/api/saves`), SSE-поток `/api/stream`
-(`realtime.js`), health-check `/api/health`. Фичи подключаются фабриками маршрутов:
+(`realtime.js`), health-check `/api/health` (503, если нет базы или файлов сборки). Слоты и сейвы —
+`saves.js` + `save-history.js`, раздача `dist/` — `static-site.js`, ожидание базы при старте и пропуск
+лишних `ALTER` — `db-startup.js`. Фичи подключаются фабриками маршрутов:
 `market.js` + `market-sim/`, `market-vault.js`, `guilds.js`, `chat.js`, `admin.js`,
 `p2p-lending.js`, `offline-trading.js`, `plans.js`, `ai.js` + `ai-oracle.js`,
 `account-security.js` + `mailer.js` (сброс пароля по ссылке из письма, смена пароля, список
@@ -161,7 +182,11 @@ ADD COLUMN IF NOT EXISTS`) при старте сервера. Файлы `serve
 
 В production express раздаёт `dist/`, отдаёт SPA-fallback на все не-`/api` пути и отвечает 404
 на любой `*.map`; сами карты кода после сборки лежат в `sourcemaps/` вне раздаваемой папки
-(`sourcemap: 'hidden'` в `vite.config.ts`).
+(`sourcemap: 'hidden'` в `vite.config.ts`). Отсутствующий `/assets/*` — тоже 404, а не index.html;
+файлы прошлых сборок лежат рядом неделю, чтобы открытые вкладки пережили выкатку.
+
+Таблицы биржи и чатов чистит `market-retention.js` (сроки — в начале файла, `MARKET_RETENTION=0`
+выключает). Удаление игрока начинается с расчёта его сделок и займов — `player-exchange-cleanup.js`.
 
 `vite.config.ts` вручную режет вендорные чанки (pixi, charts, motion, icons, math, react).
 Правила там неочевидны и защищают от циклов между чанками (react/use-sync-external-store/

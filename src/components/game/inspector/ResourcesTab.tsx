@@ -179,7 +179,7 @@ export function ResourcesTab({ ctx, placement }: { ctx: BuildingTileContext; pla
           </div>
           {ioInfo.isBlocked ? (
             <div className="text-xs text-cyber-red mt-2">
-              Недостаточно входов: проверь линии и буфер клетки.
+              Недостаточно входов: проверьте линии и буфер клетки.
             </div>
           ) : null}
         </div>

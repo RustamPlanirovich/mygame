@@ -21,6 +21,7 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose,
   const offlineProfit = useAdvisorStore((s) => s.offlineProfit);
   const clearOfflineProfit = useAdvisorStore((s) => s.clearOfflineProfit);
   const depositToBank = useFinanceStore((s) => s.depositToBank);
+  const withdrawFromBank = useFinanceStore((s) => s.withdrawFromBank);
 
   if (!offlineProfit || !offlineProfit.hasOfflineProfit) {
     return null;
@@ -29,21 +30,26 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose,
   const profit = parseFloat(offlineProfit.totalProfit || '0');
   const isPositive = profit >= 0;
 
-  const handleCollect = () => {
-    // Начисляем прибыль на банковский счёт
+  // Итог применяется и по кнопке, и при закрытии окна. Убыток раньше только показывался:
+  // минус на экране был, а счёт не менялся, и агрессивный профиль торговал без риска.
+  // Списываем не больше остатка — в долг офлайн-трейдер игрока не загоняет.
+  const applyResult = () => {
     if (profit > 0) {
       depositToBank(D(profit));
+    } else if (profit < 0) {
+      const balance = D(useFinanceStore.getState().bank.balance);
+      withdrawFromBank(D(-profit).min(balance));
     }
     clearOfflineProfit();
+  };
+
+  const handleCollect = () => {
+    applyResult();
     onCollect();
   };
 
   const handleClose = () => {
-    // Начисляем прибыль даже при закрытии
-    if (profit > 0) {
-      depositToBank(D(profit));
-    }
-    clearOfflineProfit();
+    applyResult();
     onClose();
   };
 

@@ -21,6 +21,7 @@ import {
   calculateResourceProduction, 
   calculateResourceConsumption 
 } from './analyticsHelpers';
+import { resourceLabel } from '../core/i18n/label';
 
 // ============================================================================
 // Основной детектор
@@ -198,13 +199,18 @@ export function generateRecommendation(
   consumption: Decimal,
   producers: string[]
 ): string {
-  const resourceName = getResourceDisplayName(resource);
-  
+  /*
+   * Название — из общего словаря, в именительном падеже и в кавычках (аудит 12.2026, п. 188).
+   * Здесь жил свой список в родительном («Нет производства Стали»); ресурсов в нём не хватало, и
+   * остальные печатались сырым id.
+   */
+  const resourceName = `«${resourceLabel(resource)}»`;
+
   if (severity === 'critical') {
     if (producers.length === 0) {
-      return `⚠️ Нет производства ${resourceName}! Постройте здания для добычи этого ресурса.`;
+      return `⚠️ ${resourceName} не производится! Постройте здания для добычи этого ресурса.`;
     }
-    return `🔴 Критический дефицит ${resourceName}! Срочно увеличьте производство или уменьшите потребление.`;
+    return `🔴 Критический дефицит: ${resourceName}. Срочно увеличьте производство или уменьшите потребление.`;
   }
   
   if (severity === 'high') {
@@ -213,69 +219,17 @@ export function generateRecommendation(
      * производство в NaNx раз». Увеличивать нечего — надо строить.
      */
     if (production.lte(0)) {
-      return `🟠 Сильный дефицит ${resourceName}: производства нет совсем. Постройте здания для добычи.`;
+      return `🟠 Сильный дефицит: ${resourceName}. Производства нет совсем. Постройте здания для добычи.`;
     }
     const needed = consumption.div(production).ceil();
-    return `🟠 Сильный дефицит ${resourceName}. Нужно увеличить производство в ${needed.toString()} раз.`;
+    return `🟠 Сильный дефицит: ${resourceName}. Нужно увеличить производство в ${needed.toString()} раз.`;
   }
   
   if (severity === 'medium') {
-    return `🟡 Умеренный дефицит ${resourceName}. Рекомендуется построить дополнительные производственные здания.`;
+    return `🟡 Умеренный дефицит: ${resourceName}. Рекомендуется построить дополнительные производственные здания.`;
   }
   
-  return `🔵 Небольшой дефицит ${resourceName}. Ситуация под контролем, но стоит следить.`;
-}
-
-/**
- * Возвращает локализованное имя ресурса
- */
-function getResourceDisplayName(resource: ResourceType): string {
-  const names: Partial<Record<ResourceType, string>> = {
-    energy: 'Энергии',
-    ore: 'Руды',
-    ice: 'Льда',
-    carbon: 'Углерода',
-    steel: 'Стали',
-    dark_matter: 'Тёмной материи',
-    natural_gas: 'Природного газа',
-    oil: 'Нефти',
-    gasoline: 'Бензина',
-    plastic: 'Пластика',
-    glass: 'Стекла',
-    chemicals: 'Химикатов',
-    sand: 'Песка',
-    uranium: 'Урана',
-    chrome: 'Хрома',
-    titanium: 'Титана',
-    copper: 'Меди',
-    semiconductors: 'Полупроводников',
-    dynamite: 'Динамита',
-    fiber: 'Волокна',
-    integrated_circuit: 'Микросхем',
-    battery: 'Батарей',
-    engine: 'Двигателей',
-    display: 'Дисплеев',
-    computer: 'Компьютеров',
-    liquid_fuel: 'Жидкого топлива',
-    chrome_alloy: 'Хромового сплава',
-    titanium_alloy: 'Титанового сплава',
-    enriched_uranium: 'Обогащённого урана',
-    weapon: 'Оружия',
-    artillery: 'Артиллерии',
-    radar: 'Радаров',
-    nuclear_bomb: 'Ядерных бомб',
-    jet_engine: 'Реактивных двигателей',
-    satellite: 'Спутников',
-    rocket: 'Ракет',
-    spaceship: 'Космических кораблей',
-    console: 'Консолей',
-    space_station: 'Космических станций',
-    robot: 'Роботов',
-    waste: 'Отходов',
-    radioactive_waste: 'Радиоактивных отходов',
-  };
-  
-  return names[resource] || resource;
+  return `🔵 Небольшой дефицит: ${resourceName}. Ситуация под контролем, но стоит следить.`;
 }
 
 // ============================================================================
@@ -325,7 +279,7 @@ export function predictBottlenecks(
           deficit: deficit.toString(),
           currentStock: state.amount.toString(),
           timeToDepletion,
-          recommendation: `⏰ ${getResourceDisplayName(resource)} закончится через ${formatDuration(timeToDepletion)}. Подготовьтесь заранее!`,
+          recommendation: `⏰ «${resourceLabel(resource)}»: запас закончится через ${formatDuration(timeToDepletion)}. Подготовьтесь заранее!`,
           detectedAt: now,
         });
       }

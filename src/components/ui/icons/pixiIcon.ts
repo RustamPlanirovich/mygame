@@ -1,5 +1,6 @@
 import * as PIXI from 'pixi.js';
 import { resolveGlyph } from './GameIcon';
+import { takeLiveTexture } from './textureCache';
 
 /* ==========================================================================
    The factory grid draws on a PixiJS canvas, so it cannot mount <GameIcon>.
@@ -53,7 +54,7 @@ async function rasterize(icon: string): Promise<PIXI.Texture | null> {
  */
 export function getIconTexture(icon: string | undefined | null): PIXI.Texture | undefined {
   if (!icon) return undefined;
-  const hit = textures.get(icon);
+  const hit = takeLiveTexture(textures, inFlight, icon);
   if (hit) return hit;
   if (!inFlight.has(icon)) {
     inFlight.set(
@@ -69,7 +70,7 @@ export function preloadIconTextures(icons: readonly string[]): Promise<void> {
   const unique = [...new Set(icons.filter(Boolean))];
   return Promise.all(
     unique.map((icon) => {
-      if (textures.has(icon)) return null;
+      if (takeLiveTexture(textures, inFlight, icon)) return null;
       const existing = inFlight.get(icon);
       if (existing) return existing;
       const p = rasterize(icon).catch(() => null);

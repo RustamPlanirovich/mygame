@@ -51,6 +51,10 @@
  * 3. Строки ордеров/предложений — FOR UPDATE (SKIP LOCKED для встречных ордеров,
  *    см. market.js). Третий рубеж: админские маршруты правят market_orders напрямую.
  *
+ * До соединения с базой стоит очередь (beginTx): ждать лок биржи могут не больше восьми
+ * соединений, остальные операции ждут своей очереди в памяти процесса. Без неё всплеск ордеров
+ * занимал весь пул, и вставали сейвы и вход (аудит 12.2026, п. 115).
+ *
  * СВЯЗЬ С КЛИЕНТОМ
  * ----------------
  * Сейф — не игровое состояние. Обратная передача идёт через market_withdrawals:
@@ -78,6 +82,23 @@ const MARKET_LOCK_KEY = 0x4d41524b;
 
 /** Сколько ждём лок, прежде чем сказать клиенту «биржа занята». */
 const LOCK_TIMEOUT_MS = 5000;
+
+/**
+ * Сколько соединений общего пула биржа может держать одновременно (и не больше четверти пула).
+ *
+ * Все сделки проходят через один advisory-лок, поэтому полезную работу делает ОДНО соединение, а
+ * остальные просто ждут — но ждут, занимая места в пуле, из которого живёт вся игра. При занятом
+ * локе 60 ордеров забирали все 40 соединений, и сейвы, вход и чат остальных стояли до 4,8 с
+ * (аудит 12.2026, п. 115). Восьми хватает, чтобы следующий ордер уже ждал лок «наготове»;
+ * остальные стоят в очереди процесса, где ожидание ничего не стоит.
+ */
+const TX_SLOTS = 8;
+
+/** Дальше ставить в очередь бессмысленно: за LOCK_TIMEOUT_MS столько всё равно не исполнить. */
+const TX_QUEUE_LIMIT = 500;
+
+/** Даже отстояв почти весь срок в очереди, транзакция получает на лок хотя бы столько. */
+const MIN_LOCK_TIMEOUT_MS = 500;
 
 /** Внутренняя шкала: 12 знаков после запятой. */
 const DEC_SCALE = 12;
@@ -222,21 +243,108 @@ export function isUuid(v) {
   return typeof v === 'string' && UUID_RE.test(v);
 }
 
+/** Id игрока, который влезает в INTEGER: число больше Postgres отверг бы ошибкой 500. */
+export function isPlayerId(v) {
+  return Number.isInteger(v) && v > 0 && v <= 2_147_483_647;
+}
+
 // ============================================================================
 // ТРАНЗАКЦИИ И ЛОКИ
 // ============================================================================
 
-/** Открыть транзакцию с ограничением ожидания локов. */
+/** Очередь мест на соединение. Своя у каждого пула: в тестах их несколько. */
+const txQueues = new WeakMap();
+
+function txQueueOf(pool) {
+  let queue = txQueues.get(pool);
+  if (!queue) {
+    const poolMax = Number(pool.options?.max);
+    const slots = poolMax > 0 ? Math.max(1, Math.min(TX_SLOTS, Math.floor(poolMax / 4))) : TX_SLOTS;
+    queue = { slots, busy: 0, waiting: [] };
+    txQueues.set(pool, queue);
+  }
+  return queue;
+}
+
+function queueBusyError(message) {
+  return Object.assign(new Error(message), { code: 'MARKET_QUEUE' });
+}
+
+/**
+ * Занять место, не беря соединения. Возвращает функцию освобождения (повторный вызов безвреден).
+ * Порядок — строго очередь: раньше пришёл, раньше исполнен.
+ */
+function takeTxSlot(pool) {
+  const queue = txQueueOf(pool);
+  const makeFree = () => {
+    let freed = false;
+    return () => {
+      if (freed) return;
+      freed = true;
+      const next = queue.waiting.shift();
+      // Место передаётся следующему напрямую: busy не меняется, вклиниться между ними некому.
+      if (next) next.grant();
+      else queue.busy -= 1;
+    };
+  };
+
+  if (queue.busy < queue.slots) {
+    queue.busy += 1;
+    return Promise.resolve(makeFree());
+  }
+  if (queue.waiting.length >= TX_QUEUE_LIMIT) {
+    return Promise.reject(queueBusyError('MARKET_QUEUE_FULL'));
+  }
+  return new Promise((resolve, reject) => {
+    const entry = {
+      grant: () => {
+        clearTimeout(timer);
+        resolve(makeFree());
+      },
+    };
+    const timer = setTimeout(() => {
+      queue.waiting.splice(queue.waiting.indexOf(entry), 1);
+      reject(queueBusyError('MARKET_QUEUE_TIMEOUT'));
+    }, LOCK_TIMEOUT_MS);
+    queue.waiting.push(entry);
+  });
+}
+
+/** Состояние очереди — для диагностики и тестов. */
+export function txQueueStats(pool) {
+  const queue = txQueueOf(pool);
+  return { slots: queue.slots, busy: queue.busy, waiting: queue.waiting.length };
+}
+
+/**
+ * Открыть транзакцию биржи с ограничением ожидания локов.
+ *
+ * Место в очереди освобождается вместе с соединением — через client.release(), который все
+ * вызывающие и так обязаны позвать. Срок ожидания общий на очередь и лок: игрок ждёт ответа
+ * «биржа занята» пять секунд, а не десять.
+ */
 export async function beginTx(pool) {
-  const client = await pool.connect();
+  const startedAt = Date.now();
+  const freeSlot = await takeTxSlot(pool);
+  let client = null;
   try {
+    client = await pool.connect();
+    const lockTimeout = Math.max(MIN_LOCK_TIMEOUT_MS, LOCK_TIMEOUT_MS - (Date.now() - startedAt));
     await client.query('BEGIN');
-    await client.query(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT_MS}ms'`);
-    return client;
+    await client.query(`SET LOCAL lock_timeout = '${lockTimeout}ms'`);
   } catch (e) {
-    client.release();
+    // BEGIN падает только на мёртвом соединении — в пул его возвращать нельзя.
+    if (client) client.release(e);
+    freeSlot();
     throw e;
   }
+  const release = client.release;
+  client.release = (...args) => {
+    client.release = release;
+    freeSlot();
+    return release.apply(client, args);
+  };
+  return client;
 }
 
 /**
@@ -247,9 +355,9 @@ export async function acquireMarketLock(client) {
   await client.query('SELECT pg_advisory_xact_lock($1::bigint)', [MARKET_LOCK_KEY]);
 }
 
-/** Ошибка «не дождались лока» / «запрос отменён по таймауту». */
+/** Ошибка «не дождались лока» / «запрос отменён по таймауту» / «не дождались очереди». */
 export function isBusyError(e) {
-  return e?.code === '55P03' || e?.code === '57014' || e?.code === '40P01';
+  return e?.code === '55P03' || e?.code === '57014' || e?.code === '40P01' || e?.code === 'MARKET_QUEUE';
 }
 
 /**
@@ -792,7 +900,11 @@ export function createVaultRoutes(app, pool, authMiddleware) {
   app.get('/api/market/vault/ledger', authMiddleware, async (req, res) => {
     try {
       const limit = Math.min(500, Math.max(1, parseInt(req.query.limit, 10) || 100));
-      const resource = typeof req.query.resource === 'string' ? req.query.resource : null;
+      const resource = req.query.resource || null;
+      if (resource !== null && !isVaultResource(resource)) {
+        fail(res, 400, 'INVALID_RESOURCE', 'Неизвестный ресурс для сейфа биржи.');
+        return;
+      }
       const result = await pool.query(
         `SELECT id, resource, trim_scale(delta)::text AS delta, reason, ref_id,
                 trim_scale(balance_after)::text AS balance_after, created_at
@@ -1030,7 +1142,11 @@ export function createVaultRoutes(app, pool, authMiddleware) {
   /** GET /api/market/offers — открытые публичные + адресованные мне. */
   app.get('/api/market/offers', authMiddleware, async (req, res) => {
     try {
-      const resource = typeof req.query.resource === 'string' ? req.query.resource : null;
+      const resource = req.query.resource || null;
+      if (resource !== null && !isTradeableResource(resource)) {
+        fail(res, 400, 'INVALID_RESOURCE', 'Этот ресурс не торгуется на бирже.');
+        return;
+      }
       const result = await pool.query(
         `SELECT o.id, o.seller_id, o.buyer_id, o.offer_resource, o.offer_amount::text AS offer_amount,
                 o.want_credits::text AS want_credits, o.want_resource, o.want_amount::text AS want_amount,
@@ -1113,7 +1229,7 @@ export function createVaultRoutes(app, pool, authMiddleware) {
     let targetBuyerId = null;
     if (buyerId !== undefined && buyerId !== null && buyerId !== '') {
       targetBuyerId = Number(buyerId);
-      if (!Number.isInteger(targetBuyerId) || targetBuyerId <= 0) {
+      if (!isPlayerId(targetBuyerId)) {
         fail(res, 400, 'INVALID_BUYER', 'Некорректный получатель предложения.');
         return;
       }
@@ -1129,11 +1245,17 @@ export function createVaultRoutes(app, pool, authMiddleware) {
       return;
     }
 
-    const text = typeof message === 'string' ? message.slice(0, 500) : null;
+    // Нулевой байт Postgres в тексте не хранит: без вырезания это был бы ответ 500.
+    const text = typeof message === 'string' ? message.replaceAll('\u0000', '').slice(0, 500) : null;
 
     let client = null;
     try {
       client = await beginTx(pool);
+      /*
+       * Лок биржи до подсчёта открытых предложений: без него десяток одновременных запросов
+       * видел одно и то же «49 из 50» и дружно проходил дальше (аудит 12.2026, п. 180).
+       */
+      await acquireMarketLock(client);
       if (targetBuyerId !== null) {
         const exists = await client.query('SELECT 1 FROM users WHERE id = $1', [targetBuyerId]);
         if (exists.rowCount === 0) {

@@ -211,11 +211,18 @@ export function getAvailableLoanProducts(creditScore: number): LoanProduct[] {
  * Чем выше кредитный рейтинг, тем ниже ставка
  */
 export function calculateInterestRate(baseRate: number, creditScore: number): number {
-  // Идеальный рейтинг (850) даёт скидку 30%
-  // Минимальный рейтинг (300) даёт штраф 50%
+  return baseRate * interestRateModifier(creditScore);
+}
+
+/**
+ * Множитель ставки за рейтинг: 300 → ×1.5, 850 → ×0.7, между ними прямая.
+ *
+ * Отдельной функцией, потому что панель рейтинга писала свою таблицу («700 → −15%»), а ставка
+ * считалась по этой формуле и давала −8% (аудит 12.2026, п. 194). Теперь подпись и расчёт одни.
+ */
+export function interestRateModifier(creditScore: number): number {
   const scoreNormalized = (creditScore - 300) / (850 - 300); // 0 to 1
-  const modifier = 1.5 - (scoreNormalized * 0.8); // 1.5 to 0.7
-  return baseRate * modifier;
+  return 1.5 - (scoreNormalized * 0.8); // 1.5 to 0.7
 }
 
 /**
@@ -225,12 +232,23 @@ export function calculateMaxLoanAmount(product: LoanProduct, creditScore: number
   return creditScore * product.maxAmountMultiplier;
 }
 
+/** Начальная стоимость пая: от неё, а не от вчерашней, считается любая последующая (п. 26). */
+export const INITIAL_FUND_NAV = 100;
+
+/**
+ * От какого момента пай набирает «годовую» доходность — 23.12.2026, один для всех игроков.
+ *
+ * Фиксированная дата, а не «когда фонд создан в этой вкладке»: каталог фондов в сейв не
+ * пишется, и доходность, считавшаяся от создания, обнулялась бы при каждой загрузке.
+ */
+export const FUND_EPOCH_MS = Date.UTC(2026, 11, 23);
+
 /**
  * Создать инвестиционный фонд из определения
  */
 export function createFundFromDefinition(def: FundDefinition): InvestmentFund {
   const now = Date.now();
-  const initialNav = 100; // Начальная стоимость пая
+  const initialNav = INITIAL_FUND_NAV;
   
   return {
     id: def.id,

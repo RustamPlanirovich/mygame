@@ -16,12 +16,15 @@ import { DAILY_RUN_MS, dailySlotName, pickMainSlot } from '../../core/constants/
 import { getDaily, setDailyHandoff, type DailyResponse } from '../../utils/dailyApi';
 import { createGameSlot, getGameSlots, switchGameSlot } from '../../utils/settingsApi';
 import { GameIcon } from '../ui/icons';
+import { keepProgressBeforeLeaving, leaveForAnotherGame } from '../../features/saveActions';
+import { getSaveSlotId } from '../../features/saveRevision';
+import { useConfirmDialog } from './ConfirmDialog';
 
 export function DailyMapPanel() {
   const daily = useGameStore((s) => s.daily);
   const peak = useGameStore((s) => s.prestige.runPeakValuePerSec);
   const startDailyRun = useGameStore((s) => s.startDailyRun);
-  const saveGame = useGameStore((s) => s.saveGame);
+  const { confirm: showConfirm, DialogComponent: ConfirmDialogComponent } = useConfirmDialog();
   const [info, setInfo] = useState<DailyResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -59,6 +62,8 @@ export function DailyMapPanel() {
     setBusy(true);
     setError(null);
     try {
+      // Создание слота сразу переключает аккаунт на него, поэтому основная партия — раньше (п. 22 аудита).
+      if (!(await keepProgressBeforeLeaving(showConfirm))) return;
       const name = dailySlotName(info.day);
       let slotId: number | null = null;
       const created = await createGameSlot(name, 'Общая раскладка дня, зачёт — пик производства за 30 минут');
@@ -78,9 +83,7 @@ export function DailyMapPanel() {
       }
       setDailyHandoff({ day: info.day, seed: info.seed });
       // Как GameSlotsManager: слот сменился — страница перезагружается, забег стартует после загрузки.
-      localStorage.removeItem('gameState');
-      localStorage.removeItem('currentSaveId');
-      window.location.reload();
+      leaveForAnotherGame();
     } finally {
       setBusy(false);
     }
@@ -99,23 +102,21 @@ export function DailyMapPanel() {
         setError(res.error ?? 'Не удалось получить список игр');
         return;
       }
-      const main = pickMainSlot(res.slots, res.currentSlotId);
+      const main = pickMainSlot(res.slots, getSaveSlotId() ?? res.currentSlotId);
       if (!main) {
         setError('Обычной игры нет — создайте её: Профиль → «Управление играми»');
         return;
       }
-      // Сейв пишется в ТЕКУЩИЙ слот, поэтому строго до переключения. Без него отметка «результат
-      // отправлен» могла не дожить до автосейва, и при возврате в забег счёт ушёл бы повторно.
-      await saveGame();
+      // До переключения: без записи отметка «результат отправлен» могла не дожить до автосейва,
+      // и при возврате в забег счёт ушёл бы повторно.
+      if (!(await keepProgressBeforeLeaving(showConfirm))) return;
       const switched = await switchGameSlot(main.id);
       if (!switched.ok) {
         setError(switched.error ?? 'Не удалось переключить слот');
         return;
       }
       // Как GameSlotsManager: после смены слота состояние собирается заново перезагрузкой.
-      localStorage.removeItem('gameState');
-      localStorage.removeItem('currentSaveId');
-      window.location.reload();
+      leaveForAnotherGame();
     } finally {
       setBusy(false);
     }
@@ -132,6 +133,7 @@ export function DailyMapPanel() {
 
   return (
     <div className="p-3 space-y-3">
+      <ConfirmDialogComponent />
       <div>
         <h2 className="text-lg text-cyber-green uppercase tracking-wide flex items-center gap-1.5">
           <GameIcon icon="event" size={16} />

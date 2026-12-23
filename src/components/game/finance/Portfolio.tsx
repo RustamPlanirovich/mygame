@@ -8,7 +8,7 @@ import { useFinanceStore } from '../../../features/financeStore';
 import { formatNumber, D } from '../../../core/math/format';
 import { getFundTypeName, getRiskLevelDescription, getRiskLevelColor } from '../../../core/gameTypes.finance';
 import { FUND_DEFINITIONS } from '../../../core/constants/funds';
-import { EmptyState, Panel, Stat, Tabs, type TabItem } from '../../ui';
+import { Alert, EmptyState, Panel, Stat, Tabs, type TabItem } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 
 type PortfolioTab = 'stocks' | 'funds';
@@ -29,6 +29,7 @@ function PortfolioImpl() {
   const investInFund = useFinanceStore((s) => s.investInFund);
   const withdrawFromFund = useFinanceStore((s) => s.withdrawFromFund);
   const getTotalPortfolioValue = useFinanceStore((s) => s.getTotalPortfolioValue);
+  const pricesLive = useFinanceStore((s) => s.stockPricesLive);
 
   const totalValue = getTotalPortfolioValue();
 
@@ -230,6 +231,9 @@ function PortfolioImpl() {
 
       {activeTab === 'funds' && (
         <div className="space-y-2">
+          {!pricesLive && (
+            <Alert tone="warning">Ждём цены с сервера: вложить и вывести пока нельзя</Alert>
+          )}
           {/* Доступные фонды */}
           {FUND_DEFINITIONS.map(fundDef => {
             const investment = fundInvestments.find(i => i.fundId === fundDef.id);
@@ -294,7 +298,7 @@ function PortfolioImpl() {
                     <button
                       type="button"
                       onClick={() => handleInvest(fundDef.id)}
-                      disabled={!investAmount[fundDef.id] || D(investAmount[fundDef.id]).lt(fundDef.minInvestment)}
+                      disabled={!pricesLive || !investAmount[fundDef.id] || D(investAmount[fundDef.id]).lt(fundDef.minInvestment)}
                       className="btn-primary btn-xs whitespace-nowrap"
                     >
                       Вложить
@@ -313,7 +317,7 @@ function PortfolioImpl() {
                       <button
                         type="button"
                         onClick={() => handleWithdraw(fundDef.id)}
-                        disabled={!withdrawShares[fundDef.id] || D(withdrawShares[fundDef.id]).lte(0)}
+                        disabled={!pricesLive || !withdrawShares[fundDef.id] || D(withdrawShares[fundDef.id]).lte(0)}
                         className="btn btn-xs whitespace-nowrap"
                       >
                         Вывести

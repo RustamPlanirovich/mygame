@@ -5,6 +5,7 @@
 
 import { RESOURCE_UNIVERSE, RESOURCE_REFERENCE_PRICES } from './market-sim/universe.js';
 import { describeError } from './error-detail.js';
+import { onlyMissingColumns } from './db-startup.js';
 import { realtimeHub } from './realtime.js';
 import {
   VAULT_CREDITS,
@@ -30,6 +31,7 @@ import {
   feeUnits,
   readPositiveAmount,
   isTradeableResource,
+  isPlayerId,
   isUuid,
 } from './market-vault.js';
 import {
@@ -39,6 +41,8 @@ import {
   orderPriorityRank,
 } from './guild-bonuses.js';
 import { grantTradeExperience } from './guild-progress.js';
+import { fetchMarketPrices } from './market-prices.js';
+import { startMarketRetention, stopMarketRetention } from './market-retention.js';
 
 /**
  * МОДЕЛЬ КОМИССИИ (была несогласованной, теперь сходится до последнего знака)
@@ -110,7 +114,12 @@ const TRADEABLE_RESOURCES = RESOURCE_UNIVERSE;
  */
 import { bucketPriceHistory, bucketSizeMs } from './market-price-history.js';
 
-export async function initMarketTables(pool) {
+export async function initMarketTables(rawPool) {
+  // ALTER … ADD COLUMN IF NOT EXISTS ждёт любого читателя таблицы, даже когда колонка уже есть:
+  // старт вставал до конца ночного дампа (аудит 12.2026, п. 178). Обёртка здесь, а не только
+  // в index.js, чтобы защита не зависела от того, какой пул передал вызывающий.
+  const pool = onlyMissingColumns(rawPool);
+
   // Таблица гильдий
   await pool.query(`
     CREATE TABLE IF NOT EXISTS guilds (
@@ -189,6 +198,33 @@ export async function initMarketTables(pool) {
       fee DECIMAL NOT NULL,
       executed_at TIMESTAMPTZ DEFAULT NOW()
     );
+  `);
+
+  /*
+   * Триггеры из migration_market.sql писали статистику трейдера и историю цен по каждой сделке.
+   * С тех пор то же самое делает matchOrder, и на базе, где миграцию применяли руками, каждая
+   * сделка считалась дважды: оборот рос вдвое, и скидка VIP доставалась за половину порога
+   * (аудит 12.2026, п. 137). Снимаем, только если они есть: сам DROP TRIGGER берёт
+   * ACCESS EXCLUSIVE на market_trades и при перезапуске ждал бы чужих транзакций зря.
+   */
+  await pool.query(`
+    DO $$
+    DECLARE t RECORD;
+    BEGIN
+      FOR t IN
+        SELECT tgname FROM pg_trigger
+         WHERE tgrelid = 'market_trades'::regclass AND NOT tgisinternal
+           AND tgname IN ('trigger_update_trader_stats', 'trigger_record_price_history')
+      LOOP
+        EXECUTE format('DROP TRIGGER %I ON market_trades', t.tgname);
+        RAISE NOTICE '[market] снят старый триггер %', t.tgname;
+      END LOOP;
+      -- Триггер успевал раньше кода и заводил новых трейдеров с пустым именем.
+      IF FOUND THEN
+        UPDATE traders SET player_name = u.email FROM users u
+         WHERE u.id = traders.player_id AND traders.player_name = '';
+      END IF;
+    END $$;
   `);
 
   // Таблица истории цен
@@ -329,9 +365,12 @@ export async function initMarketTables(pool) {
        ON market_orders(resource, order_type, price_per_unit, priority_rank DESC, created_at)
        WHERE status IN ('open', 'partial');`
   );
+  // conrelid обязателен: имя ограничения не уникально на всю базу, и тёзка в соседней схеме
+  // оставлял эту таблицу без защиты.
   await pool.query(`
     DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'market_orders_escrow_nonneg') THEN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                      WHERE conname = 'market_orders_escrow_nonneg' AND conrelid = 'market_orders'::regclass) THEN
         ALTER TABLE market_orders ADD CONSTRAINT market_orders_escrow_nonneg
           CHECK (escrow_resource >= 0 AND escrow_credits >= 0);
       END IF;
@@ -367,7 +406,8 @@ export async function initMarketTables(pool) {
   `);
   await pool.query(`
     DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'market_pending_settlement_kind') THEN
+      IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'market_pending_settlement_kind'
+                      AND conrelid = 'market_pending_transactions'::regclass) THEN
         ALTER TABLE market_pending_transactions ADD CONSTRAINT market_pending_settlement_kind
           CHECK (settlement IN ('client', 'vault'));
       END IF;
@@ -467,6 +507,54 @@ function calculateTraderBadges(totalTrades, successfulTrades, totalVolume, isGui
   return badges;
 }
 
+/** Сколько своих ордеров отдаём: 3000 штук — это 780 КБ JSON на каждое открытие вкладки. */
+const MY_ORDERS_LIMIT = 200;
+
+const ORDER_STATUSES = ['open', 'filled', 'partial', 'cancelled', 'expired'];
+
+/**
+ * Целое из строки запроса в границах. `?limit=abc` давал NaN, `?limit=-1` — ошибку Postgres, и
+ * оба случая отвечали 500 с английским текстом базы (аудит 12.2026, п. 179).
+ */
+function queryInt(raw, { min, max, fallback }) {
+  const value = Number.parseInt(raw, 10);
+  return Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+}
+
+/** Ответ об ошибке: подробности — в лог, игроку — код и понятный текст. */
+function marketFailure(res, e, where, message) {
+  if (res.headersSent) return;
+  if (isBusyError(e) || isUnavailableError(e)) {
+    res.status(503).json({ ok: false, error: 'MARKET_BUSY', message: 'Биржа занята, попробуйте ещё раз через секунду.' });
+    return;
+  }
+  console.error(`[market] ${where}:`, e);
+  res.status(500).json({ ok: false, error: invariantCode(e) ?? 'INTERNAL', message });
+}
+
+/** Отказ на неверный параметр. */
+function badRequest(res, error, message) {
+  res.status(400).json({ ok: false, error, message });
+}
+
+/** Ордер для клиента: общий вид для списка биржи и «моих ордеров». */
+function orderDTO(row) {
+  return {
+    id: row.id,
+    playerId: row.player_id.toString(),
+    playerName: row.player_name,
+    type: row.order_type,
+    resource: row.resource,
+    quantity: row.quantity.toString(),
+    quantityFilled: row.quantity_filled.toString(),
+    pricePerUnit: row.price_per_unit.toString(),
+    status: row.status,
+    createdAt: new Date(row.created_at).getTime(),
+    expiresAt: new Date(row.expires_at).getTime(),
+    guildId: row.guild_id,
+  };
+}
+
 /**
  * Создание роутов для биржи
  */
@@ -480,7 +568,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
     try {
       const { resource } = req.params;
       if (!TRADEABLE_RESOURCES.includes(resource)) {
-        res.status(400).json({ ok: false, error: 'Неизвестный ресурс' });
+        badRequest(res, 'INVALID_RESOURCE', 'Этот ресурс не торгуется на бирже.');
         return;
       }
       const hours = Math.min(168, Math.max(1, parseInt(req.query.hours, 10) || 24));
@@ -501,8 +589,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       }));
       res.json({ ok: true, resource, hours, bucketMs, points: bucketPriceHistory(rows, { bucketMs }) });
     } catch (e) {
-      console.error('Error fetching price history:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/market/prices/:resource/history', 'Не удалось загрузить историю цены.');
     }
   });
 
@@ -535,8 +622,22 @@ export function createMarketRoutes(app, pool, authMiddleware) {
    */
   app.get('/api/market/orders', async (req, res) => {
     try {
-      const { resource, type, status = 'open', limit = 50, offset = 0 } = req.query;
-      
+      const { resource, type, status = 'open' } = req.query;
+      const limit = queryInt(req.query.limit, { min: 1, max: 200, fallback: 50 });
+      const offset = queryInt(req.query.offset, { min: 0, max: 100_000, fallback: 0 });
+      if (resource && !isTradeableResource(resource)) {
+        badRequest(res, 'INVALID_RESOURCE', 'Этот ресурс не торгуется на бирже.');
+        return;
+      }
+      if (type && !['buy', 'sell'].includes(type)) {
+        badRequest(res, 'INVALID_ORDER_TYPE', 'Тип ордера должен быть buy или sell.');
+        return;
+      }
+      if (status && !ORDER_STATUSES.includes(status)) {
+        badRequest(res, 'INVALID_STATUS', 'Неизвестный статус ордера.');
+        return;
+      }
+
       let query = `
         SELECT 
           o.*,
@@ -568,7 +669,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       // которой не будет при исполнении.
       query += ` ORDER BY o.price_per_unit ${type === 'buy' ? 'DESC' : 'ASC'}, o.priority_rank DESC, o.created_at ASC`;
       query += ` LIMIT $${paramIndex++} OFFSET $${paramIndex++}`;
-      params.push(parseInt(limit), parseInt(offset));
+      params.push(limit, offset);
       
       const result = await pool.query(query, params);
       
@@ -594,25 +695,11 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       
       res.json({
         ok: true,
-        orders: result.rows.map(row => ({
-          id: row.id,
-          playerId: row.player_id.toString(),
-          playerName: row.player_name,
-          type: row.order_type,
-          resource: row.resource,
-          quantity: row.quantity.toString(),
-          quantityFilled: row.quantity_filled.toString(),
-          pricePerUnit: row.price_per_unit.toString(),
-          status: row.status,
-          createdAt: new Date(row.created_at).getTime(),
-          expiresAt: new Date(row.expires_at).getTime(),
-          guildId: row.guild_id
-        })),
+        orders: result.rows.map(orderDTO),
         total: parseInt(countResult.rows[0].count)
       });
     } catch (e) {
-      console.error('Error fetching orders:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/market/orders', 'Не удалось загрузить ордера.');
     }
   });
 
@@ -639,6 +726,8 @@ export function createMarketRoutes(app, pool, authMiddleware) {
     let client = null;
 
     try {
+      // Заведомо неверный ордер отклоняем до очереди: он не должен занимать место у настоящих.
+      parseOrderInput({ type, resource, quantity, pricePerUnit });
       client = await beginTx(pool);
 
       // Advisory-лок биржи берётся ПЕРВЫМ, до любых row-локов: только так
@@ -861,46 +950,30 @@ export function createMarketRoutes(app, pool, authMiddleware) {
    */
   app.get('/api/market/my-orders', authMiddleware, async (req, res) => {
     try {
-      const playerId = req.userId;
       const { status } = req.query;
-      
-      let query = `
-        SELECT o.*, split_part(u.email, '@', 1) as player_name
-        FROM market_orders o
-        JOIN users u ON o.player_id = u.id
-        WHERE o.player_id = $1
-      `;
-      const params = [playerId];
-      
-      if (status) {
-        query += ' AND o.status = $2';
-        params.push(status);
+      if (status && !ORDER_STATUSES.includes(status)) {
+        badRequest(res, 'INVALID_STATUS', 'Неизвестный статус ордера.');
+        return;
       }
-      
-      query += ' ORDER BY o.created_at DESC';
-      
-      const result = await pool.query(query, params);
-      
-      res.json({
-        ok: true,
-        orders: result.rows.map(row => ({
-          id: row.id,
-          playerId: row.player_id.toString(),
-          playerName: row.player_name,
-          type: row.order_type,
-          resource: row.resource,
-          quantity: row.quantity.toString(),
-          quantityFilled: row.quantity_filled.toString(),
-          pricePerUnit: row.price_per_unit.toString(),
-          status: row.status,
-          createdAt: new Date(row.created_at).getTime(),
-          expiresAt: new Date(row.expires_at).getTime(),
-          guildId: row.guild_id
-        }))
-      });
+
+      /*
+       * Живые ордера всегда первыми: их не больше MAX_ACTIVE_ORDERS, поэтому они влезают целиком.
+       * При обрезке просто по дате позавчерашний, но ещё стоящий ордер (срок до 48 часов) мог
+       * выпасть из списка, и отменить его было бы неоткуда (аудит 12.2026, п. 90).
+       */
+      const result = await pool.query(
+        `SELECT o.*, split_part(u.email, '@', 1) AS player_name
+           FROM market_orders o
+           JOIN users u ON o.player_id = u.id
+          WHERE o.player_id = $1 AND ($2::text IS NULL OR o.status = $2)
+          ORDER BY (o.status IN ('open', 'partial')) DESC, o.created_at DESC
+          LIMIT ${MY_ORDERS_LIMIT}`,
+        [req.userId, status || null]
+      );
+
+      res.json({ ok: true, orders: result.rows.map(orderDTO) });
     } catch (e) {
-      console.error('Error fetching my orders:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/market/my-orders', 'Не удалось загрузить ваши ордера.');
     }
   });
 
@@ -914,21 +987,32 @@ export function createMarketRoutes(app, pool, authMiddleware) {
   app.get('/api/market/history', authMiddleware, async (req, res) => {
     try {
       const playerId = req.userId;
-      const { limit = 50, offset = 0 } = req.query;
-      
+      const limit = queryInt(req.query.limit, { min: 1, max: 200, fallback: 50 });
+      const offset = queryInt(req.query.offset, { min: 0, max: 10_000, fallback: 0 });
+
+      /*
+       * Две выборки вместо `buyer_id = $1 OR seller_id = $1`: с OR планировщик не может взять ни
+       * один из индексов (игрок, время) и сортирует все сделки. Каждая ветка отдаёт ровно
+       * столько строк, сколько нужно странице (8 → 0,7 мс, аудит 12.2026, п. 90).
+       */
       const result = await pool.query(
-        `SELECT * FROM market_trades 
-         WHERE buyer_id = $1 OR seller_id = $1
-         ORDER BY executed_at DESC
+        `SELECT * FROM (
+           (SELECT * FROM market_trades WHERE buyer_id = $1 ORDER BY executed_at DESC LIMIT $2::int + $3::int)
+           UNION ALL
+           (SELECT * FROM market_trades WHERE seller_id = $1 AND buyer_id <> $1
+             ORDER BY executed_at DESC LIMIT $2::int + $3::int)
+         ) t
+         ORDER BY executed_at DESC, id
          LIMIT $2 OFFSET $3`,
-        [playerId, parseInt(limit), parseInt(offset)]
+        [playerId, limit, offset]
       );
-      
+
       const countResult = await pool.query(
-        'SELECT COUNT(*) FROM market_trades WHERE buyer_id = $1 OR seller_id = $1',
+        `SELECT (SELECT COUNT(*) FROM market_trades WHERE buyer_id = $1)
+              + (SELECT COUNT(*) FROM market_trades WHERE seller_id = $1 AND buyer_id <> $1) AS count`,
         [playerId]
       );
-      
+
       res.json({
         ok: true,
         trades: result.rows.map(row => ({
@@ -950,8 +1034,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         total: parseInt(countResult.rows[0].count)
       });
     } catch (e) {
-      console.error('Error fetching trade history:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/market/history', 'Не удалось загрузить историю сделок.');
     }
   });
 
@@ -966,8 +1049,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
    * а вызывается это каждые 30 секунд из PriceList.tsx у каждого игрока.
    * Стало: ОДИН запрос + короткий кэш в памяти.
    *
-   * lastPrice = COALESCE(реальная сделка игроков, котировка симулятора, референсная цена),
-   * поэтому на пустой базе цены НЕ нулевые, но реальные сделки всегда важнее синтетики.
+   * lastPrice = COALESCE(сделка игроков за последние сутки, котировка симулятора, референсная
+   * цена): на пустой базе цены НЕ нулевые, свежая сделка важнее синтетики, а старая — нет
+   * (правило и причина — в market-prices.js).
    * volume24h считается ТОЛЬКО по реальным сделкам (synthetic = FALSE).
    */
   const PRICES_CACHE_MS = 15_000;
@@ -984,87 +1068,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       const resources = TRADEABLE_RESOURCES;
       const references = resources.map((r) => RESOURCE_REFERENCE_PRICES[r] ?? 1);
 
-      const result = await pool.query(
-        `
-        WITH universe AS (
-          SELECT * FROM unnest($1::text[], $2::float8[]) AS u(resource, reference_price)
-        ),
-        agg AS (
-          SELECT resource,
-                 AVG(price) AS avg_price,
-                 MAX(price) AS high_price,
-                 MIN(price) AS low_price,
-                 COALESCE(SUM(volume), 0) AS total_volume
-          FROM market_price_history
-          WHERE recorded_at > NOW() - INTERVAL '24 hours' AND synthetic = FALSE
-          GROUP BY resource
-        ),
-        last_real AS (
-          SELECT DISTINCT ON (resource) resource, price
-          FROM market_price_history
-          WHERE synthetic = FALSE
-          ORDER BY resource, recorded_at DESC
-        ),
-        old_real AS (
-          SELECT DISTINCT ON (resource) resource, price
-          FROM market_price_history
-          WHERE recorded_at <= NOW() - INTERVAL '24 hours' AND synthetic = FALSE
-          ORDER BY resource, recorded_at DESC
-        )
-        SELECT u.resource,
-               u.reference_price,
-               q.price          AS sim_price,
-               q.change_pct     AS sim_change_pct,
-               l.price          AS last_real,
-               o.price          AS old_real,
-               a.avg_price,
-               a.high_price,
-               a.low_price,
-               COALESCE(a.total_volume, 0) AS total_volume
-        FROM universe u
-        LEFT JOIN market_sim_resource_quotes q ON q.resource = u.resource
-        LEFT JOIN agg a       ON a.resource = u.resource
-        LEFT JOIN last_real l ON l.resource = u.resource
-        LEFT JOIN old_real o  ON o.resource = u.resource
-        `,
-        [resources, references]
-      );
-
-      const prices = result.rows.map((row) => {
-        const reference = parseFloat(row.reference_price) || 1;
-        const simPrice = row.sim_price !== null ? parseFloat(row.sim_price) : null;
-        const fallbackPrice = simPrice && simPrice > 0 ? simPrice : reference;
-
-        const lastReal = row.last_real !== null ? parseFloat(row.last_real) : null;
-        const lastPrice = lastReal && lastReal > 0 ? lastReal : fallbackPrice;
-
-        const avg = row.avg_price !== null ? parseFloat(row.avg_price) : null;
-        const high = row.high_price !== null ? parseFloat(row.high_price) : null;
-        const low = row.low_price !== null ? parseFloat(row.low_price) : null;
-
-        // Изменение за 24ч: по реальным сделкам, если они есть, иначе по симуляции.
-        const oldReal = row.old_real !== null ? parseFloat(row.old_real) : null;
-        let priceChange24h;
-        if (lastReal && lastReal > 0 && oldReal && oldReal > 0) {
-          priceChange24h = ((lastReal - oldReal) / oldReal) * 100;
-        } else {
-          priceChange24h = row.sim_change_pct !== null ? parseFloat(row.sim_change_pct) : 0;
-        }
-
-        return {
-          resource: row.resource,
-          lastPrice: String(lastPrice),
-          avgPrice24h: String(avg && avg > 0 ? avg : fallbackPrice),
-          highPrice24h: String(high && high > 0 ? high : fallbackPrice),
-          lowPrice24h: String(low && low > 0 ? low : fallbackPrice),
-          volume24h: String(parseFloat(row.total_volume) || 0),
-          priceChange24h,
-          // Дополнительные поля (старые потребители их игнорируют)
-          referencePrice: String(reference),
-          simPrice: simPrice !== null ? String(simPrice) : null,
-          hasRealTrades: !!(lastReal && lastReal > 0),
-        };
-      });
+      const prices = await fetchMarketPrices(pool, resources, references);
 
       const payload = { ok: true, prices, cachedForMs: PRICES_CACHE_MS };
       pricesCache = { at: now, payload };
@@ -1103,7 +1107,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       const { resource } = req.params;
       
       if (!TRADEABLE_RESOURCES.includes(resource)) {
-        res.status(400).json({ ok: false, error: 'INVALID_RESOURCE' });
+        badRequest(res, 'INVALID_RESOURCE', 'Этот ресурс не торгуется на бирже.');
         return;
       }
       
@@ -1159,8 +1163,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         },
       });
     } catch (e) {
-      console.error('Error fetching order book:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/market/orderbook/:resource', 'Не удалось загрузить книгу ордеров.');
     }
   });
 
@@ -1176,7 +1179,9 @@ export function createMarketRoutes(app, pool, authMiddleware) {
    */
   app.get('/api/traders/leaderboard', async (req, res) => {
     try {
-      const { limit = 50, offset = 0, sortBy = 'volume' } = req.query;
+      const { sortBy = 'volume' } = req.query;
+      const limit = queryInt(req.query.limit, { min: 1, max: 200, fallback: 50 });
+      const offset = queryInt(req.query.offset, { min: 0, max: 100_000, fallback: 0 });
       
       const orderColumn = sortBy === 'trades' ? 'total_trades' : 'total_volume';
       
@@ -1191,7 +1196,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         JOIN users u ON u.id = t.player_id AND NOT u.service_account
         ORDER BY t.${orderColumn} DESC
         LIMIT $1 OFFSET $2
-      `, [parseInt(limit), parseInt(offset)]);
+      `, [limit, offset]);
       
       const countResult = await pool.query('SELECT COUNT(*) FROM traders t JOIN users u ON u.id = t.player_id WHERE NOT u.service_account');
       
@@ -1225,8 +1230,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         total: parseInt(countResult.rows[0].count)
       });
     } catch (e) {
-      console.error('Error fetching leaderboard:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/traders/leaderboard', 'Не удалось загрузить список трейдеров.');
     }
   });
 
@@ -1235,8 +1239,12 @@ export function createMarketRoutes(app, pool, authMiddleware) {
    */
   app.get('/api/traders/:id', async (req, res) => {
     try {
-      const { id } = req.params;
-      
+      const id = Number(req.params.id);
+      if (!isPlayerId(id)) {
+        badRequest(res, 'INVALID_ID', 'Некорректный идентификатор игрока.');
+        return;
+      }
+
       const result = await pool.query(`
         SELECT 
           t.*,
@@ -1252,7 +1260,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       }
       
       const row = result.rows[0];
-      const isGuildLeader = row.leader_id && row.leader_id === parseInt(id);
+      const isGuildLeader = row.leader_id && row.leader_id === id;
       
       const badges = calculateTraderBadges(
         row.total_trades,
@@ -1276,8 +1284,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         }
       });
     } catch (e) {
-      console.error('Error fetching trader:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/traders/:id', 'Не удалось загрузить профиль трейдера.');
     }
   });
 
@@ -1334,8 +1341,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         }))
       });
     } catch (e) {
-      console.error('Error fetching pending transactions:', e);
-      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+      marketFailure(res, e, 'GET /api/market/pending-transactions', 'Не удалось загрузить расчёты по сделкам.');
     }
   });
 
@@ -1594,6 +1600,8 @@ export function startMarketMaintenance(pool, { intervalMs = MARKET_CONSTANTS.MAI
   if (typeof maintenanceTimer.unref === 'function') maintenanceTimer.unref();
   // Первый прогон — сразу после старта: за время простоя сервера ордера истекли.
   setTimeout(tick, 2_000).unref();
+  // Индексы и очистка старых записей — отдельным расписанием, старт сервера их не ждёт.
+  startMarketRetention(pool);
   return maintenanceTimer;
 }
 
@@ -1602,6 +1610,7 @@ export function stopMarketMaintenance() {
     clearInterval(maintenanceTimer);
     maintenanceTimer = null;
   }
+  stopMarketRetention();
 }
 
 // ============================================================================
@@ -2012,11 +2021,8 @@ function orderError(status, payload) {
   return Object.assign(new Error(payload.message || payload.error), { status, payload });
 }
 
-/** Общая постановка обеспеченного ордера. Вызывающий владеет транзакцией. */
-export async function placeMarketOrder(client, { playerId, type, resource, quantity, pricePerUnit,
-  organization = false, now = Date.now() }) {
-  await acquireMarketLock(client);
-  // Проверки общие для HTTP и фонового участника.
+/** Проверка полей ордера. Общая для HTTP и фонового участника; базу не трогает. */
+function parseOrderInput({ type, resource, quantity, pricePerUnit }) {
   if (!type || !['buy', 'sell'].includes(type)) {
     throw orderError(400, { ok: false, error: 'INVALID_ORDER_TYPE', message: 'Тип ордера должен быть buy или sell.' });
   }
@@ -2036,6 +2042,14 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
   if (priceU === null) {
     throw orderError(400, { ok: false, error: 'INVALID_PRICE', message: 'Некорректная цена (до 6 знаков после запятой).' });
   }
+  return { qtyU, priceU };
+}
+
+/** Общая постановка обеспеченного ордера. Вызывающий владеет транзакцией. */
+export async function placeMarketOrder(client, { playerId, type, resource, quantity, pricePerUnit,
+  organization = false, now = Date.now() }) {
+  await acquireMarketLock(client);
+  const { qtyU, priceU } = parseOrderInput({ type, resource, quantity, pricePerUnit });
 
   // Проверка лимита активных ордеров
   const activeOrdersResult = await client.query(

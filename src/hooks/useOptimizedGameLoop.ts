@@ -1,5 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { useGameStore } from '../features/gameStore';
+import { snapshotWorkingSave, useGameStore } from '../features/gameStore';
+import { resumeAfterAway } from '../features/saveActions';
+import { wallGapMs } from '../features/savePolicy';
 import { useFinanceStore } from '../features/financeStore';
 import { checkAchievements } from '../utils/achievementsHelpers';
 import { playSfx } from '../core/audio/sfx';
@@ -7,6 +9,7 @@ import { DAILY_RUN_MS } from '../core/constants/daily';
 import { submitDailyScore } from '../utils/dailyApi';
 import { getMapDefinition, mapCompletionGoal } from '../core/constants/maps';
 import type { GameState } from '../core/gameTypes';
+import { createLoopErrorGate, runGuardedFrame } from '../core/systems/loopGuard';
 
 /**
  * Пройдена ли текущая карта (bigplan.md, замечание к итерации 11).
@@ -59,6 +62,32 @@ function countTileJobs(state: GameState): number {
   return Object.keys(jobs).length;
 }
 
+const loopErrorGate = createLoopErrorGate();
+
+/**
+ * Сбой в игровом цикле: в консоль — без повторов, игроку — один раз (аудит 12.2026, п. 5).
+ * Само уведомление тоже под защитой: ошибка в нём не должна остановить цикл вместо исходной.
+ */
+function reportLoopError(where: 'tick' | 'frame', error: unknown): void {
+  const verdict = loopErrorGate(where, error, Date.now());
+  if (verdict.log) {
+    const repeats = verdict.suppressed > 0 ? ` (повторилась ещё ${verdict.suppressed} раз)` : '';
+    console.error(`[GameLoop] ошибка в ${where === 'tick' ? 'игровом шаге' : 'кадре'}${repeats}:`, error);
+  }
+  if (!verdict.notifyPlayer) return;
+  try {
+    useGameStore.getState().addNotification({
+      type: 'warning',
+      title: 'Сбой в расчёте базы',
+      message:
+        'Часть расчётов не выполнилась, игра продолжает идти. Если ресурсы стоят на месте — ' +
+        'обновите страницу и сообщите нам, что вы делали перед этим.',
+    });
+  } catch {
+    /* стор сломан сильнее, чем мы думали — запись в консоли уже есть */
+  }
+}
+
 /**
  * СУПЕР-ОПТИМИЗИРОВАННЫЙ игровой цикл
  * 
@@ -99,6 +128,8 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
   const isHiddenRef = useRef<boolean>(false);
   const hiddenSinceRef = useRef<number | null>(null);
   const simulatedWhileHiddenRef = useRef<number>(0);
+  /** Настенные часы прошлого кадра — см. wallGapMs в animate. */
+  const lastWallRef = useRef<number | null>(null);
 
   // КЛЮЧЕВАЯ ОПТИМИЗАЦИЯ: Логика обновляется с фиксированной частотой
   // Для idle-игры 20 тиков/сек достаточно - визуально разницы нет
@@ -124,6 +155,16 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
     const deltaTime = time - previousTimeRef.current;
     previousTimeRef.current = time;
 
+    /*
+     * СОН БЕЗ СКРЫТИЯ ВКЛАДКИ (аудит 12.2026, п. 126). Ноутбук засыпает с открытой игрой, и
+     * visibilitychange приходит не всегда, а накопитель ниже зажат тремя шагами: из 78 с сна
+     * считалось 3. Разрыв настенных часов между кадрами оплачиваем как офлайн.
+     */
+    const wall = Date.now();
+    const gap = wallGapMs(lastWallRef.current, wall, isHiddenRef.current);
+    lastWallRef.current = wall;
+    if (gap > 0) void resumeAfterAway(gap);
+
     // Накапливаем время
     accumulatedTimeRef.current += deltaTime;
 
@@ -139,7 +180,15 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
 
     while (accumulatedTimeRef.current >= logicFrameTime && updates < maxUpdates) {
       const dt = logicFrameTime / 1000; // Конвертируем в секунды
-      
+
+      /*
+       * Время шага списываем ДО работы, а не после (аудит 12.2026, п. 5): ошибка посреди шага
+       * оставила бы его в накопителе, и каждый следующий кадр считал бы то же время снова —
+       * база пошла бы быстрее реального времени.
+       */
+      accumulatedTimeRef.current -= logicFrameTime;
+      updates++;
+
       // ОПТИМИЗАЦИЯ: Вызываем tick напрямую через ref
       /*
        * Звук завершения стройки/улучшения (bigplan.md, пункты 16, 18, 19). Ловим по уменьшению
@@ -148,7 +197,12 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
        */
       const jobsBefore = countTileJobs(useGameStore.getState());
 
-      tickRef.current(dt);
+      // Сломанный шаг не отменяет остального: проверки ниже и следующий кадр идут как обычно.
+      try {
+        tickRef.current(dt);
+      } catch (error) {
+        reportLoopError('tick', error);
+      }
 
       if (jobsBefore > 0 && countTileJobs(useGameStore.getState()) < jobsBefore) {
         playSfx('complete');
@@ -181,10 +235,11 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
       // Signal Interception: раз в 1 секунду (было 0.5)
       signalCheckRef.current += dt;
       if (signalCheckRef.current >= 1) {
+        // Сброс до вызовов, как у остальных проверок: иначе ошибка звала бы их каждый шаг.
+        signalCheckRef.current = 0;
         const signalState = useGameStore.getState();
         signalState.spawnNewSignal();
         signalState.updateSignals();
-        signalCheckRef.current = 0;
       }
 
       /*
@@ -268,14 +323,12 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
       if (financeCheckRef.current >= 5) {
         const financeStore = useFinanceStore.getState();
         queueMicrotask(() => financeStore.updateFinance());
+        useGameStore.getState().refreshRetention(); // новый день и контейнеры (аудит 12.2026, п. 48)
         financeCheckRef.current = 0;
       }
 
       // Просчитанное в фоне игровое время вычтется из офлайна: платить дважды не за что.
       if (isHiddenRef.current) simulatedWhileHiddenRef.current += logicFrameTime;
-
-      accumulatedTimeRef.current -= logicFrameTime;
-      updates++;
     }
 
     // Подсчет FPS
@@ -291,12 +344,19 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
         lastLogTimeRef.current = time;
       }
     }
-
-    requestRef.current = requestAnimationFrame(animate);
   }, [logicFrameTime, maxFrameTime]);
 
   useEffect(() => {
-    requestRef.current = requestAnimationFrame(animate);
+    // Следующий кадр планируется всегда, даже если этот упал (аудит 12.2026, п. 5).
+    const loop = (time: number) =>
+      runGuardedFrame(
+        () => {
+          requestRef.current = requestAnimationFrame(loop);
+        },
+        () => animate(time),
+        (error) => reportLoopError('frame', error),
+      );
+    requestRef.current = requestAnimationFrame(loop);
     return () => {
       if (requestRef.current) {
         cancelAnimationFrame(requestRef.current);
@@ -305,7 +365,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
   }, [animate]);
 
   /*
-   * СБРОС НА СЕРВЕР ПРИ УХОДЕ СО СТРАНИЦЫ.
+   * СБРОС ПРИ УХОДЕ СО СТРАНИЦЫ: на сервер и в локальный снимок.
    *
    * Автосейв — таймер на 30 секунд, и других записей не было вообще. Всё, что игрок сделал в
    * последние полминуты, до сервера не доезжало: «изменил настройку здания → перезагрузил
@@ -313,14 +373,15 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
    * добыча), а вот одиночный клик — режим работы, приоритет, правило автоматизации — терялся
    * целиком, потому что восстановить его не из чего.
    *
-   * Событие — `visibilitychange` на скрытие, а не `beforeunload`: к моменту beforeunload
-   * страница уже умирает и обычный fetch отменяется, а `keepalive` тут не спасает — у него
-   * лимит тела 64 КБ, тогда как сейв развитой базы больше мегабайта. Скрытие вкладки
-   * происходит РАНЬШЕ выгрузки (и при закрытии, и при перезагрузке, и при переключении
-   * вкладки), страница в этот момент ещё жива и запрос успевает уйти.
+   * На сервер пишем при скрытии (`visibilitychange`): при переключении вкладки и сворачивании
+   * страница ещё жива, и запрос успевает уйти. При F5 и закрытии — НЕ успевает (аудит 12.2026,
+   * п. 17): скрытие приходит уже во время выгрузки и fetch отменяется, а у `keepalive` лимит
+   * тела 64 КБ, сейв развитой базы больше. Поэтому рядом синхронный снимок в localStorage —
+   * и на скрытие (телефон убивает фоновую вкладку без всяких событий), и на `pagehide`.
+   * Загрузка применит его, только если на сервере с тех пор никто не писал (saveLoader.ts).
    *
-   * Таймер после сброса не сбрасываем намеренно: `saveGame` сам не даст двум записям идти
-   * одновременно (см. saveInFlight), а лишний автосейв через несколько секунд безвреден.
+   * Запись до загрузки сейва отсекает сама `saveGame`: спрятанная во время загрузки вкладка
+   * раньше отправляла на сервер стартовую базу (п. 117).
    *
    * ВОЗВРАЩЕНИЕ К СВЁРНУТОЙ ВКЛАДКЕ — ТОЖЕ ОФЛАЙН (второе назначение этого же эффекта).
    *
@@ -352,7 +413,8 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
          */
         const store = useGameStore.getState();
         if (store.offlineMining) store.claimOfflineMining();
-        else void saveGameRef.current();
+        else void saveGameRef.current('hide');
+        snapshotWorkingSave();
         return;
       }
 
@@ -361,13 +423,23 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
       const away = unsimulatedAwayMs(hiddenSinceRef.current, simulatedWhileHiddenRef.current, now);
       hiddenSinceRef.current = null;
       simulatedWhileHiddenRef.current = 0;
-      if (away <= 0) return;
+      // Это время посчитано здесь: следующий кадр не должен принять его за сон.
+      lastWallRef.current = now;
 
-      useGameStore.getState().creditOfflineMining(now - away);
+      // Сначала сверка версии: пока вкладка спала, партию могли продолжить на телефоне (п. 13).
+      void resumeAfterAway(away);
+    };
+
+    const onPageHide = () => {
+      snapshotWorkingSave();
     };
 
     document.addEventListener('visibilitychange', onVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
+    };
   }, []);
 
   return {

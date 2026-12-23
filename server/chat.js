@@ -28,7 +28,8 @@ const RATE_LIMIT = { minIntervalMs: 1000, maxPerWindow: 10, windowMs: 30_000 };
 /** userId -> массив таймстемпов последних сообщений. */
 const recentByUser = new Map();
 
-function checkRateLimit(userId, now) {
+/** Общий счётчик на оба канала: гильдейский чат ограничения не имел (аудит 12.2026, п. 96). */
+export function checkRateLimit(userId, now) {
   const times = (recentByUser.get(userId) ?? []).filter((t) => now - t < RATE_LIMIT.windowMs);
 
   if (times.length > 0 && now - times[times.length - 1] < RATE_LIMIT.minIntervalMs) {

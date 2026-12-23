@@ -16,7 +16,7 @@
  */
 
 import { unit, unitInt, variantIndex } from './rng.js';
-import { SECTORS, SECTOR_RU, STOCKS, STOCK_BY_ID, STOCK_PARAMS } from './universe.js';
+import { NEWS_SCALE, SECTORS, SECTOR_RU, STOCKS, STOCK_BY_ID, VOL_PARAMS } from './universe.js';
 
 /** Максимум одновременно живущих событий. */
 export const MAX_ACTIVE_EVENTS = 2;
@@ -175,8 +175,9 @@ export function maybeSpawnEvent({ tick, worldSeed, regime, activeCount }) {
   const uMag = unit(worldSeed, tick, 'evt:mag', target);
   // Волатильные бумаги двигаются сильнее на той же новости.
   const volScale =
-    scope === 'stock' ? 0.7 + 2.0 * STOCK_PARAMS[target].trend * 10 : 1.0;
-  const magnitude = Math.min(0.35, lerp(tpl.mag[0], tpl.mag[1], uMag) * volScale);
+    scope === 'stock' ? 0.7 + 2.0 * VOL_PARAMS[STOCK_BY_ID[target].volatility].trend * 10 : 1.0;
+  // NEWS_SCALE — последним: шаблоны и потолок откалиброваны до масштаба (см. universe.js).
+  const magnitude = NEWS_SCALE * Math.min(0.35, lerp(tpl.mag[0], tpl.mag[1], uMag) * volScale);
 
   const rumourLen = 12 + unitInt(worldSeed, tick, 'evt:d1', target, 25);   // 1..3 часа
   const riseLen = 24 + unitInt(worldSeed, tick, 'evt:d2', target, 73);     // 2..8 часов

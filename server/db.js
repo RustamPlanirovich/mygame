@@ -1,5 +1,6 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
+import { onlyMissingColumns } from './db-startup.js';
 dotenv.config();
 
 const { Pool } = pg;
@@ -56,6 +57,18 @@ pool.on('error', (err) => {
   console.error('[db] idle client error (connection will be discarded):', err.message);
 });
 
+/*
+ * А обработчик выше ловит только ПРОСТАИВАЮЩИЕ соединения: когда соединение выдано под
+ * транзакцию, пул снимает с него свой слушатель. Перезапуск базы, пока ордера ждали общий лок
+ * биржи, ронял весь процесс с «Connection terminated unexpectedly» (аудит 12.2026, п. 2).
+ * Слушатель на самом соединении живёт весь его срок; сам запрос при этом честно отклоняется.
+ */
+pool.on('connect', (client) => {
+  client.on('error', (err) => {
+    console.error('[db] соединение оборвано:', err.message);
+  });
+});
+
 if (process.env.PG_POOL_DEBUG === '1') {
   pool.on('connect', () => {
     console.log(`[db] connect — total=${pool.totalCount} idle=${pool.idleCount} waiting=${pool.waitingCount}`);
@@ -73,7 +86,11 @@ export function poolStats() {
   };
 }
 
-export async function initDb() {
+export function initDb() {
+  return createSchema(onlyMissingColumns(pool));
+}
+
+async function createSchema(pool) {
   // Таблица пользователей
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
@@ -97,10 +114,20 @@ export async function initDb() {
    * до Scens/17, продолжала закреплять новичкам тёмную материю — экзотику восьмой эры — рядом с
    * рудой и льдом. SET DEFAULT идемпотентен и касается только новых строк; у существующих
    * игроков закрепления уже переехали в сейв слота (uiPrefs) и здесь не меняются.
+   *
+   * Только если умолчание другое: SET DEFAULT тоже требует исключительной блокировки users.
    */
-  await pool.query(`
-    ALTER TABLE users ALTER COLUMN pinned_resources SET DEFAULT '["energy", "ore", "ice", "carbon", "steel"]';
-  `);
+  const pinnedDefault = await pool.query(
+    `SELECT pg_get_expr(d.adbin, d.adrelid) AS expr
+       FROM pg_attrdef d
+       JOIN pg_attribute a ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+      WHERE d.adrelid = 'users'::regclass AND a.attname = 'pinned_resources'`
+  );
+  if (!pinnedDefault.rows[0]?.expr?.includes('"energy", "ore", "ice", "carbon", "steel"')) {
+    await pool.query(`
+      ALTER TABLE users ALTER COLUMN pinned_resources SET DEFAULT '["energy", "ore", "ice", "carbon", "steel"]';
+    `);
+  }
 
   // Таблица игровых слотов
   await pool.query(`
@@ -157,6 +184,41 @@ export async function initDb() {
    */
   await pool.query(`
     ALTER TABLE game_save ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 1;
+  `);
+
+  /*
+   * writer_id — какая вкладка записала эту ревизию (аудит 12.2026, п. 11). По нему клиент
+   * отличает «это я сам, ответ потерялся» от «играли на другом устройстве»: в первом случае
+   * просто берёт новую ревизию, во втором обязан спросить игрока. NULL — писал старый клиент
+   * или сервер (выдача из админки).
+   */
+  await pool.query(`
+    ALTER TABLE game_save ADD COLUMN IF NOT EXISTS writer_id TEXT;
+  `);
+
+  /*
+   * ПРЕЖНИЕ ВЕРСИИ СОХРАНЕНИЙ (аудит 12.2026, п. 121). game_save перезаписывается на месте, и
+   * до этой таблицы любая потеря прогресса была необратимой. Снимки кладёт и прореживает
+   * server/save-history.js: в той же транзакции, что и перезапись, не чаще раза в час.
+   */
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS game_save_history (
+      id BIGSERIAL PRIMARY KEY,
+      save_id INTEGER NOT NULL REFERENCES game_save(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      revision INTEGER NOT NULL,
+      reason TEXT NOT NULL,
+      data JSONB NOT NULL,
+      saved_at TIMESTAMPTZ NOT NULL,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_game_save_history_save ON game_save_history(save_id, id DESC);
+  `);
+  // Удаление игрока каскадом ищет строки по user_id — без индекса это чтение всей таблицы.
+  await pool.query(`
+    CREATE INDEX IF NOT EXISTS idx_game_save_history_user ON game_save_history(user_id);
   `);
 
   // Индексы для быстрого поиска сохранений

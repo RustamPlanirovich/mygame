@@ -62,11 +62,12 @@ export const RARE_EVENT_MAX_WEIGHT = 5;
 // Конфигурация всех типов событий
 export const EVENT_CONFIGS: Record<RandomEventType, EventConfig> = {
   meteor_shower: {
+    // Повреждений зданиям событие не наносит — и не обещает (аудит 12.2026, п. 189).
     type: 'meteor_shower',
     weight: 20,
     minInterval: 10 * 60 * 1000, // 10 минут
     title: '☄️ Метеоритный дождь',
-    descriptionTemplate: 'Рой метеоритов движется в вашу сторону! {damageCount} зданий получили повреждения, но вы собрали {oreGain} руды и {carbonGain} углерода из обломков.',
+    descriptionTemplate: 'Рой метеоритов прошёл рядом с базой. Из обломков собрано {oreGain} руды и {carbonGain} углерода.',
     icon: '☄️',
     soundEffect: 'meteor_impact',
   },

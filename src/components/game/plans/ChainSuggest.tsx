@@ -37,7 +37,12 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
   const [open, setOpen] = useState(autoOpen && Boolean(goalRef));
   const [kind, setKind] = useState<'building' | 'resource'>(goalKind ?? 'resource');
   const [refId, setRefId] = useState<string | null>(goalRef);
-  const [skipped, setSkipped] = useState<string[]>([]);
+  /*
+   * Только явный выбор игрока. Раньше хранился список снятых галочек, а построенное отсекалось
+   * отдельно — и отметить второй такой же завод было нельзя: клик по нему ничего не менял
+   * (аудит 12.2026, п. 191).
+   */
+  const [choice, setChoice] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
 
   /*
@@ -53,12 +58,13 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
     });
   }, [open, kind, refId]);
 
-  // Отмечено = всё предложенное, кроме того, что игрок снял, и кроме уже построенного.
-  const isChecked = (s: ChainSuggestion) => !skipped.includes(s.refId) && s.built === 0;
+  // Пока игрок не тронул галочку, отмечено то, чего на карте ещё нет.
+  const isChecked = (s: ChainSuggestion) => choice[s.refId] ?? s.built === 0;
   const checked = suggestions.filter(isChecked);
 
-  const toggle = (id: string) => {
-    setSkipped((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const toggle = (s: ChainSuggestion) => {
+    const next = !isChecked(s);
+    setChoice((prev) => ({ ...prev, [s.refId]: next }));
   };
 
   const addChecked = async () => {
@@ -76,7 +82,7 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
     setBusy(false);
     if (ok) {
       setOpen(false);
-      setSkipped([]);
+      setChoice({});
     }
   };
 
@@ -112,7 +118,7 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
             onClick={() => {
               setKind(option);
               setRefId(null);
-              setSkipped([]);
+              setChoice({});
             }}
             className="flex-1 rounded border px-1.5 py-1 text-3xs font-semibold transition-colors"
             style={{
@@ -131,7 +137,7 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
         value={refId}
         onChange={(id) => {
           setRefId(id);
-          setSkipped([]);
+          setChoice({});
         }}
         placeholder={kind === 'resource' ? 'Что хочу получить…' : 'Что хочу построить…'}
       />
@@ -156,7 +162,7 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
                 <input
                   type="checkbox"
                   checked={isChecked(s)}
-                  onChange={() => toggle(s.refId)}
+                  onChange={() => toggle(s)}
                   className="mt-0.5 h-3.5 w-3.5 shrink-0"
                 />
                 <GameIcon icon="crane" size={12} className="shrink-0 translate-y-0.5 text-info" mono />

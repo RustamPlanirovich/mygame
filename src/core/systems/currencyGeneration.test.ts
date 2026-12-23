@@ -11,6 +11,8 @@ import { describe, expect, it } from 'vitest';
 import { generateCurrencies, type CurrencyGenerationInput } from './currencyGeneration';
 import { D } from '../math/format';
 import { POLICIES } from '../constants/policies';
+import { aggregatePolicyEffects } from '../production/policyEffects';
+import { currencyProximityMultipliers } from '../production/currencyRates';
 
 const CURRENCY = { credits: D(0), researchPoints: D(0), influence: D(0) } as never;
 
@@ -164,6 +166,37 @@ describe('влияние и содержание политик', () => {
       }),
     );
     expect(r.currency.influence.toString()).toBe('50');
+  });
+});
+
+describe('политики по зданиям доходят до валют (аудит 12.2026, п. 164)', () => {
+  const multipliers = (policy: 'bitcoin_boom' | 'quantum_computing', proximityMultiplier = 1) =>
+    currencyProximityMultipliers(
+      [
+        { id: 'bitcoin_farm_mk1', proximityMultiplier },
+        { id: 'quantum_lab_mk1', proximityMultiplier },
+        { id: 'research_center_mk1', proximityMultiplier },
+      ],
+      aggregatePolicyEffects([policy]).buildingTypeMultipliers,
+    );
+
+  it('«Биткоин-бум» удваивает фермы', () => {
+    const plain = generateCurrencies(input({ tiles: farms(2) })).currency.credits;
+    const boom = generateCurrencies(input({ tiles: farms(2), proximityMultipliers: multipliers('bitcoin_boom') }));
+    expect(boom.currency.credits.toNumber()).toBeCloseTo(plain.mul(2).toNumber(), 9);
+  });
+
+  it('«Квантовые вычисления» удваивают квантовые лаборатории, но не исследовательский центр', () => {
+    const points = (id: string, policy: boolean) =>
+      generateCurrencies(
+        input({ tiles: { '0,0': id }, proximityMultipliers: policy ? multipliers('quantum_computing') : {} }),
+      ).currency.researchPoints.toNumber();
+    expect(points('quantum_lab_mk1', true)).toBeCloseTo(points('quantum_lab_mk1', false) * 2, 9);
+    expect(points('research_center_mk1', true)).toBe(points('research_center_mk1', false));
+  });
+
+  it('политика умножается на соседство, а не заменяет его', () => {
+    expect(multipliers('bitcoin_boom', 1.5).bitcoin_farm_mk1).toBeCloseTo(3, 9);
   });
 });
 

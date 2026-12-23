@@ -1,0 +1,329 @@
+/**
+ * Финансы не печатают деньги (аудит 12.2026, п. 26, 36, 37, 40–43, 129, 131, 132, 174).
+ *
+ * Каждый тест поднимает стор заново: доверие к ценам и время сервера живут в модуле, а не в
+ * состоянии. Биржу изображает подставной fetch.
+ */
+import type Decimal from 'break_eternity.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { STOCK_DEFINITIONS } from '../core/constants/stocks';
+import { D } from '../core/math/format';
+
+const MIN = 60_000;
+const DAY = 24 * 60 * MIN;
+const START = Date.UTC(2027, 0, 10);
+
+type Module = typeof import('./financeStore');
+let fin: Module;
+let credits: Decimal;
+/** Цена на сервере как доля базовой; null — связи нет. */
+let market: number | null;
+
+const store = () => fin.useFinanceStore.getState();
+const setBank = (patch: { balance?: string; savingsBalance?: string }) =>
+  fin.useFinanceStore.setState((s) => ({ bank: { ...s.bank, ...patch } }));
+
+/** Опрос цен не чаще раза в минуту — поэтому перед каждым шагаем на минуту. */
+async function sync() {
+  vi.setSystemTime(Date.now() + MIN + 1);
+  await store().syncStockPricesFromServer();
+}
+
+beforeEach(async () => {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(START);
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  market = 1;
+  vi.stubGlobal('fetch', async () => {
+    if (market === null) throw new Error('нет связи');
+    return {
+      json: async () => ({
+        ok: true,
+        authoritative: true,
+        timeMs: Date.now(),
+        stocks: STOCK_DEFINITIONS.map((d) => ({
+          id: d.id,
+          currentPrice: d.basePrice * market!,
+          previousClose: d.basePrice,
+          dayChange: 0,
+          volume: 1,
+          dividendYield: 0.03,
+        })),
+      }),
+    };
+  });
+  vi.resetModules();
+  fin = await import('./financeStore');
+  credits = D(0);
+  fin.registerGameCreditsAdapter({
+    read: () => credits,
+    add: (a) => { credits = credits.add(a); },
+    spend: (a) => {
+      if (credits.lt(a)) return false;
+      credits = credits.sub(a);
+      return true;
+    },
+  });
+  fin.hydrateFinance({ bank: { balance: '0', savingsBalance: '0' }, fundModel: 2 });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+const STOCK = STOCK_DEFINITIONS[0];
+
+describe('торги только по ценам сервера (п. 36)', () => {
+  it('до первого ответа ни купить, ни продать нельзя, после — можно', async () => {
+    setBank({ balance: '1000000' });
+    expect(store().buyStock(STOCK.id, D(1)).success).toBe(false);
+    expect(store().investInFund('stable_index', D(5000)).success).toBe(false);
+    await sync();
+    expect(store().stockPricesLive).toBe(true);
+    expect(store().buyStock(STOCK.id, D(1)).success).toBe(true);
+    expect(store().investInFund('stable_index', D(5000)).success).toBe(true);
+  });
+
+  it('связь пропала: один сбой не закрывает биржу, 15 минут без ответа — закрывают', async () => {
+    setBank({ balance: '1000000' });
+    await sync();
+    store().buyStock(STOCK.id, D(1));
+    market = null;
+    await sync();
+    expect(store().sellStock(STOCK.id, D(0.5)).success).toBe(true);
+    vi.setSystemTime(Date.now() + 15 * MIN);
+    expect(store().sellStock(STOCK.id, D(0.5)).success).toBe(false);
+  });
+
+  it('загрузка другого слота не возвращает базовые цены', async () => {
+    market = 1.3;
+    await sync();
+    fin.hydrateFinance(undefined);
+    fin.hydrateFinance({ bank: { balance: '1000000' } });
+    expect(Number(store().stocks[0].currentPrice)).toBeCloseTo(STOCK.basePrice * 1.3, 6);
+  });
+
+  it('локальный симулятор не переоценивает портфель', async () => {
+    setBank({ balance: '1000000' });
+    await sync();
+    store().buyStock(STOCK.id, D(10));
+    const value = store().positions[0].currentValue;
+    market = null;
+    for (let i = 0; i < 20; i++) {
+      await sync();
+      vi.setSystemTime(Date.now() + 5 * MIN);
+      store().updateFinance();
+    }
+    expect(store().stocks[0].currentPrice).not.toBe(String(STOCK.basePrice));
+    expect(store().positions[0].currentValue).toBe(value);
+  });
+});
+
+describe('дневной лимит покупок (п. 129)', () => {
+  it('пятая часть чистой стоимости в сутки, продажа лимит не возвращает', async () => {
+    setBank({ balance: '1000000' });
+    await sync();
+    const price = D(STOCK.basePrice);
+    expect(store().buyStock(STOCK.id, D(150_000).div(price)).success).toBe(true);
+    expect(store().sellStock(STOCK.id, D(150_000).div(price)).success).toBe(true);
+    const second = store().buyStock(STOCK.id, D(100_000).div(price));
+    expect(second.success).toBe(false);
+    expect(second.error).toContain('Дневной лимит');
+
+    vi.setSystemTime(Date.now() + DAY);
+    await sync();
+    expect(store().buyStock(STOCK.id, D(100_000).div(price)).success).toBe(true);
+  });
+
+  it('счётчик переживает перезагрузку', async () => {
+    setBank({ balance: '1000000' });
+    await sync();
+    store().buyStock(STOCK.id, D(150_000).div(STOCK.basePrice));
+    fin.hydrateFinance(JSON.parse(JSON.stringify(fin.serializeFinance())));
+    expect(store().getStockBuyAllowance().left.lt(60_000)).toBe(true);
+  });
+});
+
+describe('фонды (п. 26)', () => {
+  it('час пересчётов раз в 5 секунд при бумагах на 5% дороже базы не умножает пай', async () => {
+    market = 1.05;
+    setBank({ balance: '1000000' });
+    await sync();
+    // Сразу после ответа сервера: пай уже пересчитан, начальные 100 ₡ купить нельзя.
+    store().investInFund('stable_index', D(100_000));
+    for (let i = 0; i < 720; i++) store().updateFundPrices();
+    expect(Number(store().fundInvestments[0].currentValue)).toBeCloseTo(100_000, 0);
+  });
+
+  it('паи из старого сейва: вложенное не теряется, накрутка не засчитывается', () => {
+    const invested = (shares: string) => [{
+      fundId: 'stable_index', shares, investedAmount: '10000', currentValue: '360000', unrealizedPnL: '350000', investmentDate: 0,
+    }];
+    // Куплено по накрученной цене 3600 — паёв мало, но внесённое на месте.
+    fin.hydrateFinance({ fundInvestments: invested('2.7') });
+    expect(Number(store().fundInvestments[0].currentValue)).toBe(10_000);
+    // Куплено по 100, накручено не было — столько и стоит.
+    fin.hydrateFinance({ fundInvestments: invested('120') });
+    expect(Number(store().fundInvestments[0].currentValue)).toBe(12_000);
+    // Повторная загрузка нового сейва ничего не пересчитывает.
+    const saved = JSON.parse(JSON.stringify(fin.serializeFinance()));
+    fin.hydrateFinance(saved);
+    expect(store().fundInvestments).toEqual(saved.fundInvestments);
+  });
+});
+
+describe('дивиденды (п. 40)', () => {
+  it('таймер переживает перезагрузку, и недельная выплата приходит', async () => {
+    setBank({ balance: '100000' });
+    await sync();
+    store().buyStock(STOCK.id, D(10_000).div(STOCK.basePrice));
+    // Заходы раз в 2 дня: прежде каждый обнулял таймер, и выплата не наступала никогда.
+    for (let i = 0; i < 4; i++) {
+      const saved = JSON.parse(JSON.stringify(fin.serializeFinance()));
+      vi.resetModules();
+      vi.setSystemTime(Date.now() + 2 * DAY);
+      fin = await import('./financeStore');
+      fin.hydrateFinance(saved);
+      await sync();
+      store().processDividends();
+    }
+    expect(Number(store().stats.totalDividends)).toBeCloseTo(300, 6);
+  });
+});
+
+describe('чистая стоимость (п. 42, 194)', () => {
+  it('перевод в банк её не меняет', () => {
+    credits = D(1000);
+    store().recalculateNetWorth(credits);
+    credits = D(400);
+    store().depositToBank(D(600));
+    store().recalculateNetWorth(credits);
+    expect(Number(store().netWorth)).toBe(1000);
+  });
+
+  it('точка истории — раз в 5 минут, поэтому 288 точек и есть сутки', () => {
+    for (let i = 0; i < 1200; i++) {
+      store().recalculateNetWorth(D(i));
+      vi.setSystemTime(Date.now() + 500);
+    }
+    expect(store().netWorthHistory).toHaveLength(2);
+  });
+
+  it('считается и при закрытой панели', () => {
+    credits = D(777);
+    store().updateFinance();
+    expect(Number(store().netWorth)).toBe(777);
+  });
+});
+
+describe('кредиты', () => {
+  it('лимит карточки действует, даже если общий больше (п. 132)', () => {
+    credits = D(40_000_000);
+    store().recalculateNetWorth(credits);
+    expect(store().takeLoan('quick_loan', D(20_000_000)).success).toBe(false);
+    expect(store().takeLoan('quick_loan', D(6000)).success).toBe(true);
+  });
+
+  it('бизнес-кредит оформляется под залог вклада, и залог нельзя снять до погашения (п. 41)', () => {
+    fin.useFinanceStore.setState({ creditScore: 800 });
+    credits = D(1e6);
+    expect(store().takeLoan('business_loan', D(100_000)).error).toContain('залог');
+
+    setBank({ savingsBalance: '60000' });
+    expect(store().takeLoan('business_loan', D(100_000)).success).toBe(true);
+    expect(store().withdrawFromSavings(D(20_000))).toBe(false);
+    expect(store().withdrawFromSavings(D(10_000))).toBe(true);
+
+    expect(store().payOffLoan(store().loans[0].id).success).toBe(true);
+    expect(store().withdrawFromSavings(D(50_000))).toBe(true);
+  });
+
+  it('досрочное погашение закрывает кредит (п. 131)', () => {
+    credits = D(100_000);
+    store().takeLoan('standard_loan', D(5000));
+    expect(store().payOffLoan(store().loans[0].id).success).toBe(true);
+    expect(store().loans[0].status).toBe('paid');
+    expect(Number(store().totalDebt)).toBe(0);
+    // Взял и сразу вернул — заработать на этом нельзя.
+    expect(credits.lte(100_000)).toBe(true);
+  });
+
+  it('переплата не пропадает: списывается только долг (п. 37)', () => {
+    credits = D(1_000_000);
+    store().takeLoan('quick_loan', D(1000));
+    const debt = D(store().loans[0].remainingBalance);
+    store().makePayment(store().loans[0].id, D(100_000));
+    expect(credits.eq(D(1_001_000).sub(debt))).toBe(true);
+  });
+
+  it('копеечные платежи и «взял — вернул» рейтинг не поднимают (п. 132)', () => {
+    credits = D(1_000_000);
+    store().takeLoan('standard_loan', D(5000));
+    const score = store().creditScore;
+    for (let i = 0; i < 130; i++) store().makePayment(store().loans[0].id, D(0.01));
+    store().payOffLoan(store().loans[0].id);
+    expect(store().creditScore).toBe(score);
+  });
+
+  it('дефолт взыскивает долг: залог, кредиты колонии, счёт; остаток закрывает новые кредиты (п. 37)', () => {
+    fin.useFinanceStore.setState({ creditScore: 800 });
+    credits = D(1e6);
+    setBank({ savingsBalance: '50000', balance: '10000' });
+    store().takeLoan('business_loan', D(100_000));
+    credits = D(20_000);
+
+    const debts: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      vi.setSystemTime(store().loans[0].nextPaymentDate + 1);
+      for (let k = 0; k < 5; k++) store().checkAllLoans();
+      debts.push(Number(store().loans[0].remainingBalance));
+    }
+    const loan = store().loans[0];
+    expect(loan.status).toBe('defaulted');
+    expect(store().stats.loansDefaulted).toBe(1);
+    expect(Number(store().bank.savingsBalance)).toBe(0);
+    expect(Number(store().bank.balance)).toBe(0);
+    expect(credits.toNumber()).toBe(0);
+    // Долг со штрафами минус взысканные 80 000.
+    expect(debts[2]).toBeCloseTo(debts[1] * 1.05 - 80_000, 4);
+
+    credits = D(1e6);
+    expect(store().takeLoan('quick_loan', D(1000)).error).toContain('дефолт');
+    expect(store().payOffLoan(loan.id).success).toBe(true);
+    expect(credits.toNumber()).toBeCloseTo(1e6 - debts[2], 4);
+    expect(store().takeLoan('quick_loan', D(1000)).error).toContain('дн.');
+    vi.setSystemTime(Date.now() + 8 * DAY);
+    expect(store().takeLoan('quick_loan', D(1000)).success).toBe(true);
+  });
+
+  it('старый дефолт, случившийся за 15 секунд, ничего не взыскивает и не запрещает', () => {
+    credits = D(100_000);
+    const old = { id: 'x', principal: '1000', interestRate: 0.1, termDays: 7, remainingBalance: '1100', monthlyPayment: '1100', startDate: 0, dueDate: 0, nextPaymentDate: 0, status: 'defaulted', missedPayments: 3, paymentHistory: [] };
+    fin.hydrateFinance({ loans: [old], creditScore: 600 });
+    store().updateFinance();
+    expect(credits.toNumber()).toBe(100_000);
+    expect(Number(store().totalDebt)).toBe(0);
+    expect(store().takeLoan('quick_loan', D(1000)).success).toBe(true);
+  });
+});
+
+describe('списки не растут без конца (п. 174)', () => {
+  it('история рейтинга и сделки обрезаются при загрузке и в игре', async () => {
+    const events = Array.from({ length: 500 }, (_, i) => ({ type: 'new_loan', change: 0, timestamp: i, description: '' }));
+    fin.hydrateFinance({ creditScoreHistory: events, stockTransactions: events, bank: { balance: '1000000' } });
+    expect(store().creditScoreHistory).toHaveLength(100);
+    await sync();
+    store().buyStock(STOCK.id, D(1));
+    expect(store().stockTransactions).toHaveLength(100);
+    expect(store().stockTransactions[99]).toMatchObject({ type: 'buy' });
+  });
+});
+
+describe('советник в снимке финансов (п. 43)', () => {
+  it('пока советник не подключён, его секция возвращается в сейв нетронутой', () => {
+    fin.hydrateFinance({ advisor: { advisor: { tier: 'premium' } } });
+    expect(fin.serializeFinance().advisor).toEqual({ advisor: { tier: 'premium' } });
+  });
+});

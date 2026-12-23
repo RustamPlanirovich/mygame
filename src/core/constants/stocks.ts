@@ -22,14 +22,18 @@ export interface StockDefinition {
 }
 
 /**
- * Множители волатильности для симуляции цен
+ * Множители волатильности для симуляции цен.
+ *
+ * Зеркало сервера: `trend` = VOL_PARAMS[class].trend × PRICE_TICK_SCALE из
+ * server/market-sim/universe.js. Рынок стал в 10 раз спокойнее (аудит 12.2026, п. 129), и
+ * запасная картинка без связи обязана быть той же живости, иначе обрыв связи выглядел бы обвалом.
  */
 export const VOLATILITY_MULTIPLIERS: Record<VolatilityLevel, { min: number; max: number; trend: number }> = {
-  low: { min: 0.98, max: 1.02, trend: 0.005 },
-  medium: { min: 0.95, max: 1.05, trend: 0.01 },
-  high: { min: 0.90, max: 1.10, trend: 0.02 },
-  very_high: { min: 0.85, max: 1.15, trend: 0.03 },
-  extreme: { min: 0.75, max: 1.25, trend: 0.05 },
+  low: { min: 0.998, max: 1.002, trend: 0.0005 },
+  medium: { min: 0.995, max: 1.005, trend: 0.001 },
+  high: { min: 0.99, max: 1.01, trend: 0.002 },
+  very_high: { min: 0.985, max: 1.015, trend: 0.003 },
+  extreme: { min: 0.975, max: 1.025, trend: 0.005 },
 };
 
 /**

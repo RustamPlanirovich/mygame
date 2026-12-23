@@ -112,7 +112,7 @@ import type {
 import type { CultureState } from '../core/gameTypes.culture';
 import type { ActiveMapState } from '../core/gameTypes.maps';
 import type { QuestState } from '../core/gameTypes.tutorial';
-import type { TileBuildingSettings } from '../core/gameTypes.buildings';
+import { DEFAULT_BUILDING_SETTINGS, type TileBuildingSettings } from '../core/gameTypes.buildings';
 import {
   getTunedBuildingCatalog,
   DEFAULT_GRID,
@@ -151,6 +151,7 @@ import type { JobKind } from '../core/systems/jobs';
 import { migrateLegacyConditions } from '../core/systems/buildingRules';
 import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 import { prestigeUpgradeCost } from '../core/constants/prestige';
+import { CHAPTERS } from '../core/constants/chapters';
 
 /**
  * Время постройки мегаструктур из каталога, в секундах. Нужно для миграции старых сейвов,
@@ -177,8 +178,11 @@ const MEGASTRUCTURE_BUILD_SECONDS: Partial<Record<MegastructureId, number>> = Ob
  *      interest are cut back to the deposited principal.
  * v4 = building counts recomputed from the tiles that actually exist: startMap wiped the field
  *      without resetting the counters, so prices stayed inflated from the previous map.
+ * v5 = refund for the "quantum_auto_policies" prestige upgrade that never did anything.
+ * v6 = policy history repaired (every load turned each id into "[object Object]");
+ *      `prestige.paidChapters` and `resources[r].reserve` appear.
  */
-export const SAVE_VERSION = 5;
+export const SAVE_VERSION = 6;
 
 // ============================================================================
 // SECTION 1 — primitive + Decimal codecs (symmetric by construction)
@@ -348,6 +352,19 @@ export const decArray = <U>(raw: unknown, f: (item: AnyRec) => U): U[] =>
   Array.isArray(raw) ? raw.map((item) => f(rec(item))) : [];
 
 /**
+ * DECODE an array of plain strings, dropping everything else and duplicates.
+ *
+ * Отдельно от decArray: тот оборачивает каждый элемент в rec(), и строка превращалась в
+ * «[object Object]». Так портился список принятых политик (аудит 12.2026, п. 161): после
+ * каждой загрузки прежние id становились мусором, повторное включение той же политики
+ * считалось новым, и достижение за десять политик выдавалось за две.
+ */
+const decUniqueStrings = (raw: unknown): string[] =>
+  Array.isArray(raw)
+    ? [...new Set(raw.filter((v): v is string => typeof v === 'string' && v !== '[object Object]'))]
+    : [];
+
+/**
  * Deep-copy data that is already JSON-safe (no Decimals anywhere), dropping anything
  * JSON cannot represent. Used for opaque blobs so that neither the payload nor the
  * decoded state ever aliases the other side.
@@ -378,6 +395,8 @@ interface SavedResource {
   amount: DecStr;
   max: DecStr;
   production: DecStr;
+  /** Запас сверх склада (аудит 12.2026, п. 60 и 63). Нет поля — обычный склад. */
+  reserve?: DecStr;
 }
 
 const encResources = (
@@ -389,6 +408,7 @@ const encResources = (
       amount: encD(v?.amount),
       max: encD(v?.max),
       production: encD(v?.production),
+      ...(v?.reserve ? { reserve: encD(v.reserve) } : {}),
     };
   }
   return out;
@@ -405,11 +425,13 @@ const decResources = (raw: unknown): Record<ResourceType, ResourceState> => {
   for (const key of Object.keys(INITIAL_RESOURCES) as ResourceType[]) {
     const base = (INITIAL_RESOURCES as Record<ResourceType, ResourceState>)[key];
     const s = saved[key];
+    const reserve = isRec(s) ? decDOpt(s.reserve) : undefined;
     out[key] = isRec(s)
       ? {
           amount: decD(s.amount, 0).max(D(0)),
           max: decD(s.max, base.max),
           production: decD(s.production, 0),
+          ...(reserve?.gt(0) ? { reserve } : {}),
         }
       : { amount: D(0), max: base.max, production: D(0) };
   }
@@ -1097,6 +1119,37 @@ const encGrid = (src: GridState): SavedGrid => ({
   cameraZoom: typeof src.cameraZoom === 'number' ? src.cameraZoom : null,
 });
 
+/** DECODE карту «клетка → строка»: `null` или число на месте здания роняли бы каждый шаг. */
+const decStrRecord = (raw: unknown): Record<string, string> => {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rec(raw))) if (typeof v === 'string' && v) out[k] = v;
+  return out;
+};
+
+/**
+ * Настройки зданий. Списки и карты внутри обязаны быть на месте: тик и панель перебирают их
+ * без проверки (аудит 12.2026, п. 125).
+ */
+const decTileSettings = (raw: unknown): Record<string, TileBuildingSettings> => {
+  const out: Record<string, TileBuildingSettings> = {};
+  for (const [key, value] of Object.entries(rec(raw))) {
+    if (!isRec(value)) continue;
+    const saved = cloneJson(value, {}) as Partial<TileBuildingSettings>;
+    out[key] = {
+      ...DEFAULT_BUILDING_SETTINGS,
+      tileKey: key,
+      buildingId: '',
+      ...saved,
+      inputPriorities: isRec(saved.inputPriorities) ? saved.inputPriorities : {},
+      storageLimits: Array.isArray(saved.storageLimits) ? saved.storageLimits.filter(isRec) : [],
+      autoSell: Array.isArray(saved.autoSell) ? saved.autoSell.filter(isRec) : [],
+      rules: Array.isArray(saved.rules) ? saved.rules.filter(isRec) : [],
+      stats: { ...DEFAULT_BUILDING_SETTINGS.stats, ...rec(saved.stats) },
+    };
+  }
+  return out;
+};
+
 const decGrid = (raw: unknown, base: GridState): GridState => {
   const r = rec(raw);
   const selected = rec(r.selected);
@@ -1117,13 +1170,13 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
       typeof selected.y === 'number'
         ? { x: selected.x, y: selected.y }
         : null,
-    tiles: isRec(r.tiles) ? cloneJson(r.tiles as Record<string, string>, {}) : { ...base.tiles },
+    tiles: isRec(r.tiles) ? decStrRecord(r.tiles) : { ...base.tiles },
     tileLevels: decNumRecord<string>(r.tileLevels) as Record<string, number>,
     tileEvolutionLevels: decNumRecord<string>(r.tileEvolutionLevels) as Record<string, number>,
     tileDisabled: decBoolRecord<string>(r.tileDisabled) as Record<string, boolean>,
     tileJobs: decTileJobs(r.tileJobs),
     deposits: isRec(r.deposits)
-      ? (cloneJson(r.deposits as Record<string, DepositType>, {}) as Record<string, DepositType>)
+      ? (decStrRecord(r.deposits) as Record<string, DepositType>)
       : { ...(base.deposits ?? {}) },
     /*
      * Запасы. Секции нет — значит «неизвестно», и это ПУСТО, а не запасы карты по
@@ -1146,9 +1199,7 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     // Phase-5 per-building configuration: modes, priorities, auto-sell rules,
     // storage limits, conditions and stats. Previously present in the payload but
     // dropped by BOTH loaders, which silently reset every building to 'normal'.
-    tileSettings: isRec(r.tileSettings)
-      ? cloneJson(r.tileSettings as Record<string, TileBuildingSettings>, {})
-      : {},
+    tileSettings: decTileSettings(r.tileSettings),
     cameraX: typeof r.cameraX === 'number' ? r.cameraX : base.cameraX,
     cameraY: typeof r.cameraY === 'number' ? r.cameraY : base.cameraY,
     cameraZoom: typeof r.cameraZoom === 'number' ? r.cameraZoom : base.cameraZoom,
@@ -1639,8 +1690,15 @@ const decGalaxies = (raw: unknown): GalaxiesState => {
   if (out.unlockedGalaxies.length === 0) {
     out.unlockedGalaxies = [...INITIAL_GALAXIES.unlockedGalaxies];
   }
+  /*
+   * Открытая платформа — только если она есть в сейве (аудит 12.2026, п. 146). Ссылка на
+   * удалённую платформу запирает базу: каждая постройка ищет платформу, не находит и молча
+   * возвращает состояние без изменений.
+   */
   const activePlatformId = strOrNull(r.activePlatformId);
-  if (activePlatformId) out.activePlatformId = activePlatformId;
+  if (activePlatformId && out.platforms.some((p) => p.id === activePlatformId)) {
+    out.activePlatformId = activePlatformId;
+  }
   return out;
 };
 
@@ -1705,7 +1763,7 @@ interface SavedFleet {
   ships: SavedShipUnit[];
   autoDefend: boolean;
   /** Очередь постройки кораблей — обычные задачи движка (bigplan.md, пункт 25). */
-  buildQueue: Array<{ id: string; kind: JobKind; target: ShipType; startedAt: number; duration: number }>;
+  buildQueue: Array<{ id: string; kind: JobKind; target: ShipType; startedAt: number; duration: number; pausedAt?: number }>;
 }
 
 const encFleet = (src: FleetState): SavedFleet => ({
@@ -1717,6 +1775,8 @@ const encFleet = (src: FleetState): SavedFleet => ({
     target: oneOf(q.target, SHIP_TYPES, 'fighter'),
     startedAt: num(q.startedAt, 0),
     duration: Math.max(0, num(q.duration, 0)),
+    // Без отметки паузы работа после загрузки пошла бы дальше сама.
+    ...(typeof q.pausedAt === 'number' ? { pausedAt: q.pausedAt } : {}),
   })),
 });
 
@@ -1737,6 +1797,7 @@ const decFleet = (raw: unknown): FleetState => {
       target: oneOf(q.target, SHIP_TYPES, 'fighter'),
       startedAt: num(q.startedAt, 0),
       duration: Math.max(0, num(q.duration, 0)),
+      ...(typeof q.pausedAt === 'number' ? { pausedAt: q.pausedAt } : {}),
     })).filter((q) => q.id.length > 0 && q.duration > 0),
   };
 };
@@ -1840,7 +1901,10 @@ const decCaravan = (raw: AnyRec): Caravan => ({
   fuelPaid: decD(raw.fuelPaid, 0),
   riskLevel: frac01(raw.riskLevel, 0),
   defense: decD(raw.defense, 10),
-  underAttackBy: decArray(raw.underAttackBy, decPlatformEnemy),
+  // Поле есть только у каравана под атакой: тик удаляет его, отбив врагов.
+  ...(Array.isArray(raw.underAttackBy) && raw.underAttackBy.length > 0
+    ? { underAttackBy: decArray(raw.underAttackBy, decPlatformEnemy) }
+    : {}),
   escortShips: Array.isArray(raw.escortShips)
     ? raw.escortShips.filter((s: unknown) => typeof s === 'string')
     : [],
@@ -2169,6 +2233,8 @@ interface SavedPrestige {
   availableQuantumPoints: number;
   prestigeCount: number;
   blueprints?: string[];
+  /** Главы, за которые награда уже выдана (аудит 12.2026, п. 45). */
+  paidChapters?: number[];
   upgrades: Record<string, number>;
   /** Пик производства забега (Scens/19, этап 0.2). Старые сейвы: нет поля → ноль. */
   runPeakValuePerSec?: DecStr;
@@ -2188,6 +2254,7 @@ const encPrestige = (src: PrestigeState): SavedPrestige => ({
   prestigeCount: nonNegInt(src.prestigeCount, 0),
   upgrades: encNumRecord<PrestigeUpgradeId>(src.upgrades),
   blueprints: encArray(src.blueprints ?? [], (id) => String(id)),
+  paidChapters: encArray(src.paidChapters ?? [], (n) => nonNegInt(n, 0)),
   runPeakValuePerSec: encD(src.runPeakValuePerSec),
   stats: {
     totalPlaytime: num(src.stats?.totalPlaytime, 0),
@@ -2199,6 +2266,15 @@ const encPrestige = (src: PrestigeState): SavedPrestige => ({
   fastModeEnabled: bool(src.fastModeEnabled, false),
 });
 
+/**
+ * Какие главы уже оплачены, если сейв этого ещё не хранил (аудит 12.2026, п. 45).
+ *
+ * Каждый престиж закрывал главу, стоявшую под его номером, и выдавал награду за неё. Без
+ * этого счёта загрузка старого сейва заплатила бы за последнюю главу ещё раз.
+ */
+const chaptersPaidBy = (prestigeCount: number): number[] =>
+  CHAPTERS.filter((c) => c.prestigeRequired < prestigeCount).map((c) => c.number);
+
 const decPrestige = (raw: unknown): PrestigeState => {
   const r = rec(raw);
   const stats = rec(r.stats);
@@ -2209,6 +2285,9 @@ const decPrestige = (raw: unknown): PrestigeState => {
     upgrades: decNumRecord<PrestigeUpgradeId>(r.upgrades),
     // Сейвы до чертежей: пустой список; то, что уже построено, считается уликой (blueprints.ts).
     blueprints: Array.isArray(r.blueprints) ? r.blueprints.filter((id): id is string => typeof id === 'string') : [],
+    paidChapters: Array.isArray(r.paidChapters)
+      ? r.paidChapters.filter((n): n is number => typeof n === 'number' && Number.isInteger(n))
+      : chaptersPaidBy(nonNegInt(r.prestigeCount, 0)),
     runPeakValuePerSec: decD(r.runPeakValuePerSec, 0).max(0),
     stats: {
       totalPlaytime: Math.max(0, num(stats.totalPlaytime, 0)),
@@ -2561,7 +2640,7 @@ const decPlayerStats = (raw: unknown): PlayerStats => {
     caravansDelivered: nonNegInt(r.caravansDelivered, 0),
     rareEventRewards: nonNegInt(r.rareEventRewards, 0),
     chainReactionsSurvived: nonNegInt(r.chainReactionsSurvived, 0),
-    uniquePoliciesActivated: decArray(r.uniquePoliciesActivated, (p) => String(p)),
+    uniquePoliciesActivated: decUniqueStrings(r.uniquePoliciesActivated),
     // Подпрограммы за мастерство (Scens/19, этап 5): старый сейв — нули, всё закрыто, как у новичка.
     mastery: { ...EMPTY_MASTERY, ...decNumRecord<keyof MasteryCounters>(r.mastery) },
   };
@@ -2580,6 +2659,10 @@ const encScenario = (src: import('../core/gameTypes.tutorial').ScenarioState) =>
   collapsed: src?.collapsed === true,
   dismissed: src?.dismissed === true,
   unlockedAll: src?.unlockedAll === true,
+  // Начало главы (аудит 12.2026, п. 144). waveNear не пишем: тик выведет его из расписания волн.
+  chapterStart: src?.chapterStart
+    ? { deals: nonNegInt(src.chapterStart.deals, 0), contracts: nonNegInt(src.chapterStart.contracts, 0) }
+    : undefined,
 });
 
 const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').ScenarioState => {
@@ -2601,6 +2684,15 @@ const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').Scenari
      * его цепочка и так на нужном шаге, разделы до него открыты.
      */
     unlockedAll: r.unlockedAll === true || r.dismissed === true,
+    // Сейв без отметки: глава началась до неё, и засчитывается всё, что игрок уже сделал.
+    ...(r.chapterStart && typeof r.chapterStart === 'object'
+      ? {
+          chapterStart: {
+            deals: nonNegInt(rec(r.chapterStart).deals, 0),
+            contracts: nonNegInt(rec(r.chapterStart).contracts, 0),
+          },
+        }
+      : {}),
   };
 };
 
@@ -3138,6 +3230,27 @@ const encCulture = (src: CultureState): SavedCulture => ({
   unlockedCultureBuildings: encArray(src.unlockedCultureBuildings, (b) => String(b)),
 });
 
+/*
+ * Счастье собирается по полям, а не копируется целиком (аудит 12.2026, п. 125): тик и панель
+ * культуры перебирают `factors` без проверки, и сейв без этого списка ронял каждый шаг.
+ */
+const decHappiness = (raw: unknown): CultureState['happiness'] => {
+  const r = rec(raw);
+  const base = INITIAL_CULTURE.happiness;
+  return {
+    current: num(r.current, base.current),
+    factors: Array.isArray(r.factors)
+      ? cloneJson(
+          r.factors.filter((f) => isRec(f) && num(f.value, NaN) === f.value) as CultureState['happiness']['factors'],
+          [],
+        )
+      : [],
+    productivityMultiplier: num(r.productivityMultiplier, base.productivityMultiplier),
+    trend: oneOf(r.trend, ['rising', 'stable', 'falling'] as const, base.trend),
+    lastUpdated: num(r.lastUpdated, base.lastUpdated),
+  };
+};
+
 const decCulture = (raw: unknown): CultureState => {
   const r = rec(raw);
   return {
@@ -3148,9 +3261,7 @@ const decCulture = (raw: unknown): CultureState => {
     // after a load is not a zero flash.
     culturePerSecond: decD(r.culturePerSecond, 0),
     totalCultureProduced: decD(r.totalCultureProduced, 0),
-    happiness: isRec(r.happiness)
-      ? cloneJson(r.happiness as CultureState['happiness'], INITIAL_CULTURE.happiness)
-      : cloneJson(INITIAL_CULTURE.happiness, INITIAL_CULTURE.happiness),
+    happiness: decHappiness(r.happiness),
     unlockedCultureBuildings: Array.isArray(r.unlockedCultureBuildings)
       ? r.unlockedCultureBuildings.filter((b: unknown) => typeof b === 'string')
       : [],
@@ -3502,6 +3613,34 @@ const migrateV4toV5: MigrationStep = (save) => {
   return next;
 };
 
+/**
+ * v5 -> v6: вернуть список принятых политик (аудит 12.2026, п. 161).
+ *
+ * Каждая загрузка превращала все прежние id в «[object Object]», и настоящие названия в самом
+ * списке не сохранились. Они есть в соседней секции: `politics.lastActivated` хранит время
+ * включения по id, а `activePolicies` — то, что включено сейчас. Мусор выбрасывается, иначе
+ * он продолжал бы считаться «разными политиками» в достижении.
+ */
+const migrateV5toV6: MigrationStep = (save) => {
+  const next: AnyRec = { ...save };
+  const stats = rec(next.stats);
+  if (Array.isArray(stats.uniquePoliciesActivated)) {
+    const politics = rec(next.politics);
+    next.stats = {
+      ...stats,
+      uniquePoliciesActivated: [
+        ...new Set([
+          ...decUniqueStrings(stats.uniquePoliciesActivated),
+          ...Object.keys(rec(politics.lastActivated)),
+          ...decUniqueStrings(politics.activePolicies),
+        ]),
+      ],
+    };
+  }
+  next.saveVersion = 6;
+  return next;
+};
+
 /** version -> step that upgrades it to version+1. */
 const MIGRATIONS: Record<number, MigrationStep> = {
   0: migrateV0toV1,
@@ -3509,6 +3648,7 @@ const MIGRATIONS: Record<number, MigrationStep> = {
   2: migrateV2toV3,
   3: migrateV3toV4,
   4: migrateV4toV5,
+  5: migrateV5toV6,
 };
 
 /**
@@ -3553,6 +3693,41 @@ export function migrateSave(raw: any): AnyRec {
 // ============================================================================
 
 /**
+ * Что обязан вернуть `deserializeGame`: КАЖДОЕ поле GameState, кроме действий и двух
+ * величин, которых в сейве нет намеренно. Прежний `Partial<GameState>` позволял забыть
+ * секцию молча — так терялись контракты, карта дня и запасы жил (аудит 12.2026, п. 125).
+ *
+ * `offlineMining` — отчёт о возвращении, он считается при загрузке; `energyDemonRent` —
+ * расход последнего шага.
+ */
+export type LoadedGameState = Omit<
+  { [K in keyof GameState as GameState[K] extends (...args: never[]) => unknown ? never : K]: GameState[K] },
+  'offlineMining' | 'energyDemonRent' | 'uiPrefs'
+> & {
+  /** `undefined` — секции в сейве не было, и пины ещё лежат в аккаунте (см. decUiPrefs). */
+  uiPrefs: GameState['uiPrefs'] | undefined;
+};
+
+/**
+ * Поле базы. Склад базы хранится в `grid.buffers.base`, а `resources[].amount` — его копия.
+ * В сейвах до появления буферов есть только копия, и без этого шага склад старого игрока
+ * подменялся бы стартовым.
+ */
+const decBaseGrid = (
+  raw: unknown,
+  rawResources: unknown,
+  resources: Record<ResourceType, ResourceState>,
+): GridState => {
+  const grid = decGrid(raw, DEFAULT_GRID as unknown as GridState);
+  if (isRec(rec(rec(raw).buffers).base) || !isRec(rawResources)) return grid;
+  const base: Partial<Record<ResourceType, string>> = {};
+  for (const key of Object.keys(resources) as ResourceType[]) {
+    if (resources[key].amount.gt(0)) base[key] = resources[key].amount.toString();
+  }
+  return { ...grid, buffers: { ...grid.buffers, base } };
+};
+
+/**
  * THE deserializer. TOTAL by construction: every slice has an INITIAL_* fallback, no
  * field can come back `undefined`, and a null / empty / truncated / hostile payload
  * yields a fully playable state instead of throwing.
@@ -3561,16 +3736,17 @@ export function migrateSave(raw: any): AnyRec {
  * this returns (recomputeCaps / counts-from-tiles / ensureGridSize) — this function's
  * job is purely to turn bytes back into correctly typed values.
  */
-export function deserializeGame(raw: unknown): Partial<GameState> {
+export function deserializeGame(raw: unknown): LoadedGameState {
   const save = rec(raw);
+  const resources = decResources(save.resources);
 
   return {
-    resources: decResources(save.resources),
+    resources,
     buildings: decBuildings(save.buildings),
     currency: decCurrency(save.currency),
     market: decMarket(save.market),
     combat: decCombat(save.combat),
-    grid: decGrid(save.grid, DEFAULT_GRID as unknown as GridState),
+    grid: decBaseGrid(save.grid, save.resources, resources),
     scenario: decScenario(save.scenario),
     daily: decDaily(save.daily),
     icarus: decIcarus(save.icarus),
@@ -3614,10 +3790,11 @@ export function deserializeGame(raw: unknown): Partial<GameState> {
 }
 
 /**
- * Convenience wrapper: migrate + deserialize in one call. This is what the store uses,
- * so the two steps can never be applied in the wrong order or one of them skipped.
+ * Convenience wrapper: migrate + deserialize in one call, falling back to a clean state.
+ * The store does NOT use it: `applyLoadedSave` must fail loudly, otherwise an unreadable save
+ * would become a new game and the next autosave would overwrite the real one.
  */
-export function loadSavePayload(raw: unknown): Partial<GameState> {
+export function loadSavePayload(raw: unknown): LoadedGameState {
   try {
     return deserializeGame(migrateSave(raw));
   } catch (e) {

@@ -15,6 +15,7 @@ import type { Building, ResourceType } from '../../core/gameTypes';
 import { getMapDefinition } from '../../core/constants/maps';
 import { ProximityWarningModal } from './ProximityWarningModal';
 import { PlatformBanner } from './PlatformBanner';
+import { MapControls } from './MapControls';
 import { ShowcaseBanner } from './ShowcaseBanner';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { showcaseCombatInput } from '../../core/showcase/showcaseGrid';
@@ -38,6 +39,16 @@ import {
   pixelToHex,
 } from '../../core/math/hexLayout';
 import { clampCamera } from '../../core/math/cameraClamp';
+import {
+  isGhostClick,
+  pinchCamera,
+  pointerToScene,
+  startPinch,
+  type MapTap,
+  type PinchStart,
+} from '../../core/math/mapPointer';
+import { isInsideField, resolveMapClick } from '../../core/systems/mapClick';
+import { isBuildingUnlocked } from '../../core/constants/technologies';
 import {
   depositRatio,
   isDepositExhausted,
@@ -86,6 +97,11 @@ const DRAG_THRESHOLD_PX = 4;
 
 // Отступ витрины от верха экрана: над ней висит её плашка (ShowcaseBanner).
 const SHOWCASE_TOP_OFFSET_PX = 200;
+
+// Место под плашку платформы (PlatformBanner): имя, корпус, строка состояния и сводка обороны.
+const PLATFORM_TOP_OFFSET_PX = 170;
+// Крупнее незачем: 10×10 на большом экране иначе раздувались бы до полукрана на клетку.
+const PLATFORM_FIT_ZOOM_MAX = 1.6;
 
 /*
  * Трещины на здании, под которым выработалась жила (bigplan 38). Имя Material-иконки, а не
@@ -363,8 +379,10 @@ export function FactoryGrid() {
   // Throttle для обновления камеры в БД - не сохраняем каждый кадр
   const lastCameraSaveRef = useRef<number>(0);
   const saveCameraThrottled = (x: number, y: number, zoom: number) => {
-    // Камера витрины — не камера базы: в сейв слота её класть нельзя.
+    // Камера витрины — не камера базы: в сейв слота её класть нельзя. Камера платформы — тоже:
+    // после визита на платформу база при следующем входе открывалась бы в чужом месте.
     if (useShowcaseStore.getState().active) return;
+    if (useGameStore.getState().galaxies.activePlatformId) return;
     const now = Date.now();
     if (now - lastCameraSaveRef.current > 500) { // Сохраняем максимум раз в 500ms
       lastCameraSaveRef.current = now;
@@ -397,6 +415,9 @@ export function FactoryGrid() {
   const badgeGfxRef = useRef<PIXI.Graphics | null>(null);
   const cleanupRef = useRef<(() => void) | null>(null);
   const initializedRef = useRef(false);
+
+  // Растёт, когда браузер вернул видеоконтекст: сцену надо перерисовать с новыми надписями.
+  const [contextEpoch, setContextEpoch] = useState(0);
 
   // ПУЛ ТЕКСТОВЫХ ОБЪЕКТОВ - храним между кадрами
   const textPoolRef = useRef<PIXI.Text[]>([]);
@@ -501,6 +522,29 @@ export function FactoryGrid() {
     // worldSize читается в момент переключения, подписка на него — у эффекта ниже.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showcaseActive]);
+
+  /*
+   * Вход на платформу и возвращение с неё (аудит 12.2026, п. 190). Камера базы оставалась как
+   * есть, а поле платформы — 10×10 и начинается с нуля: игрок видел пустоту с краем сетки, а
+   * центр платформы лежал под её же плашкой. Приём тот же, что у витрины выше, и объявлен он
+   * тоже ДО эффекта по worldSize: тот прижал бы камеру базы к размерам платформы.
+   */
+  const savedBaseCamRef = useRef<{ zoom: number; x: number; y: number; interacted: boolean } | null>(null);
+  useEffect(() => {
+    const cam = camRef.current;
+    worldSizeRef.current = worldSize;
+    if (activePlatformId) {
+      // С платформы на платформу: камера базы уже отложена, вторая запись потеряла бы её.
+      savedBaseCamRef.current ??= { ...cam };
+      cam.interacted = false;
+      fitCameraRef.current?.();
+    } else if (savedBaseCamRef.current) {
+      Object.assign(cam, savedBaseCamRef.current);
+      savedBaseCamRef.current = null;
+      updateCameraClampRef.current?.();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activePlatformId]);
 
   /*
    * Анимации витрины. В игре сцена перерисовывается каждым тиком (меняются буферы), и на этом
@@ -847,6 +891,13 @@ export function FactoryGrid() {
       app.canvas.style.width = '100%';
       app.canvas.style.height = '100%';
 
+      // Почему размер сцены, а не канваса, — см. pointerToScene (аудит 12.2026, п. 7).
+      const toScene = (e: { clientX: number; clientY: number }) =>
+        pointerToScene(e.clientX, e.clientY, app.canvas.getBoundingClientRect(), {
+          w: app.renderer.width,
+          h: app.renderer.height,
+        });
+
       const screenToWorld = (sx: number, sy: number) => {
         const cam = camRef.current;
         return {
@@ -916,36 +967,46 @@ export function FactoryGrid() {
           ? s.galaxies.platforms.find(p => p.id === s.galaxies.activePlatformId)?.grid || s.grid
           : s.grid;
 
-        const gridPos = pixelToGrid(wp.x, wp.y);
-        const x = clamp(gridPos.x, 0, currentGrid.width - 1);
-        const y = clamp(gridPos.y, 0, currentGrid.height - 1);
-
+        const { x, y } = pixelToGrid(wp.x, wp.y);
         const pos = { x, y };
+        const key = `${x},${y}`;
+        const depositType = currentGrid.deposits?.[key];
+        const base = getBasePos(currentGrid);
+
+        const action = resolveMapClick({
+          x,
+          y,
+          width: currentGrid.width,
+          height: currentGrid.height,
+          // На платформе ядра базы нет: её центральная клетка — обычная.
+          occupied:
+            Boolean(currentGrid.tiles[key]) ||
+            (!s.galaxies.activePlatformId && x === base.x && y === base.y),
+          armed: Boolean(currentGrid.selectedBuildId),
+          // На выработанной жиле подсказывать шахту незачем: поставить её туда нельзя.
+          liveDeposit: Boolean(depositType) && !isDepositExhausted(currentGrid.depositReserves, key),
+        });
+        if (action === 'ignore') return;
 
         // Звук клика по клетке (bigplan.md, пункт 16).
         playSfx('click');
 
         selectTile(pos);
-        
-        // Auto-select building when clicking on deposit (if no building selected)
-        if (!currentGrid.selectedBuildId && currentGrid.deposits) {
-          const key = `${x},${y}`;
-          const depositType = currentGrid.deposits[key];
-          // На выработанной жиле подсказывать шахту незачем: поставить её туда нельзя.
-          if (depositType && !isDepositExhausted(currentGrid.depositReserves, key)) {
-            // Find the first building that requires this deposit
-            const matchingBuilding = s.buildings.find(
-              (b) => requiredDepositForBuilding(b.id) === depositType,
-            );
 
-            if (matchingBuilding) {
-              selectBuild(matchingBuilding.id);
-              return; // Don't try to place building immediately
-            }
-          }
+        // Нажатие на свободную жилу берёт в руку её добытчик; поставит его следующее нажатие.
+        if (action === 'arm-miner') {
+          // Только открытый технологией: нажатие на жилу титана в первой главе давало в руку
+          // шахту, которой в каталоге ещё нет.
+          const matchingBuilding = s.buildings.find(
+            (b) =>
+              requiredDepositForBuilding(b.id) === depositType &&
+              isBuildingUnlocked(b.id, s.research.technologies),
+          );
+          if (matchingBuilding) selectBuild(matchingBuilding.id);
+          return;
         }
 
-        if (currentGrid.selectedBuildId) {
+        if (action === 'place') {
           // Найдем здание по ID
           const building = s.buildings.find(b => b.id === currentGrid.selectedBuildId);
           if (!building) {
@@ -966,7 +1027,7 @@ export function FactoryGrid() {
             placeSelectedBuildAt(pos);
           } else {
             // Показываем модальное окно с предупреждениями
-            setPendingPlacement({ x, y, buildingId: currentGrid.selectedBuildId });
+            setPendingPlacement({ x, y, buildingId: building.id });
           }
         }
       };
@@ -1019,6 +1080,22 @@ export function FactoryGrid() {
           return;
         }
 
+        /*
+         * Платформа целиком — в свободной части экрана: сверху её плашка, справа раздел
+         * «Платформы», из которого на неё и заходят. На телефоне раздел закрывает всё, поэтому
+         * там его ширину не вычитаем: увидеть поле можно, только закрыв его.
+         */
+        if (useGameStore.getState().galaxies.activePlatformId) {
+          const drawer = document.querySelector<HTMLElement>('.hud-drawer')?.offsetWidth ?? 0;
+          const freeW = drawer < vw * 0.6 ? vw - drawer : vw;
+          const freeH = Math.max(vh * 0.4, vh - PLATFORM_TOP_OFFSET_PX);
+          cam.zoom = clamp(Math.min(freeW / ws.w, freeH / ws.h) * 0.92, ZOOM_MIN, PLATFORM_FIT_ZOOM_MAX);
+          cam.x = (freeW - ws.w * cam.zoom) / 2;
+          cam.y = vh - freeH + (freeH - ws.h * cam.zoom) / 2;
+          updateCameraClamp();
+          return;
+        }
+
         // Получаем текущий grid из store
         const currentGrid = useGameStore.getState().grid;
         
@@ -1042,7 +1119,10 @@ export function FactoryGrid() {
 
       // Загружаем сохраненную позицию камеры из БД
       const savedCam = useGameStore.getState().grid;
-      if (typeof savedCam.cameraX === 'number' && typeof savedCam.cameraY === 'number' && typeof savedCam.cameraZoom === 'number') {
+      if (useGameStore.getState().galaxies.activePlatformId) {
+        // В сейве лежит камера базы, а на экране платформа (карта пересобрана, пока игрок на ней).
+        fitCamera();
+      } else if (typeof savedCam.cameraX === 'number' && typeof savedCam.cameraY === 'number' && typeof savedCam.cameraZoom === 'number') {
         camRef.current.zoom = clamp(savedCam.cameraZoom, ZOOM_MIN, ZOOM_MAX);
         camRef.current.x = savedCam.cameraX;
         camRef.current.y = savedCam.cameraY;
@@ -1052,10 +1132,35 @@ export function FactoryGrid() {
         fitCamera();
       }
 
+      /*
+       * КАСАНИЯ (аудит 12.2026, п. 100 и 114). Пальцы ведём теми же pointer-событиями, что и
+       * мышь, а не отдельным набором touch-обработчиков: два независимых слушателя одного жеста
+       * спорили бы, перетаскивание это или щипок.
+       */
+      const touches = new Map<number, { x: number; y: number }>();
+      let pinch: PinchStart | null = null;
+      let lastTap: MapTap | null = null;
+
+      /** Щипок по двум первым пальцам. Второй палец отменяет и касание, и перетаскивание. */
+      const beginPinch = () => {
+        const [a, b] = [...touches.values()];
+        pinch = startPinch(a, b, camRef.current);
+        camRef.current.interacted = true;
+        panRef.current.active = false;
+        panRef.current.candidate = false;
+      };
+
       const onPointerDown = (e: PointerEvent) => {
-        const rect = app.canvas.getBoundingClientRect();
-        const sx = (e.clientX - rect.left) * (app.canvas.width / rect.width);
-        const sy = (e.clientY - rect.top) * (app.canvas.height / rect.height);
+        const { x: sx, y: sy } = toScene(e);
+
+        if (e.pointerType === 'touch') {
+          touches.set(e.pointerId, { x: sx, y: sy });
+          if (touches.size >= 2) {
+            (app.canvas as any).setPointerCapture?.(e.pointerId);
+            if (touches.size === 2) beginPinch();
+            return;
+          }
+        }
 
         // Pan: Space+drag or middle mouse.
         if (spaceRef.current || (e as any).button === 1) {
@@ -1101,7 +1206,68 @@ export function FactoryGrid() {
         }
       };
 
+      /**
+       * Палец поднят (или отобран системой) во время щипка. Оставшийся палец продолжает
+       * перетаскивание с того места, где стоит, — и не превращается в нажатие на клетку, когда
+       * его тоже поднимут.
+       */
+      const endTouch = (e: PointerEvent): boolean => {
+        if (e.pointerType !== 'touch') return false;
+        touches.delete(e.pointerId);
+        if (!pinch) return false;
+        if (touches.size >= 2) {
+          beginPinch();
+          return true;
+        }
+        pinch = null;
+        const rest = [...touches.values()][0];
+        if (rest) {
+          panRef.current.active = true;
+          panRef.current.lastX = rest.x;
+          panRef.current.lastY = rest.y;
+        }
+        saveCameraThrottled(camRef.current.x, camRef.current.y, camRef.current.zoom);
+        return true;
+      };
+
+      /*
+       * Жест отобрала система: шторка уведомлений, звонок, жест «назад». Раньше отмена шла через
+       * onPointerUp и считалась нажатием — здание ставилось там, где палец прервали.
+       */
+      const onPointerCancel = (e: PointerEvent) => {
+        if (endTouch(e)) return;
+        panRef.current.active = false;
+        panRef.current.candidate = false;
+        if (boxRef.current.active) {
+          boxRef.current.active = false;
+          useUiStore.getState().setBoxSelecting(false);
+        }
+      };
+
+      /*
+       * Касание само по себе рождает ещё и мышиные события с `click` — и достаются они не карте, а
+       * тому, что под пальцем В ЭТОТ МОМЕНТ, то есть панели, которую касание только что открыло:
+       * «СНЕСТИ» срабатывало в 4 касаниях из 4 (аудит 12.2026, п. 114). Нажатие мы уже обработали
+       * на pointerup, поэтому продолжение отменяем.
+       */
+      const onTouchEnd = (e: TouchEvent) => {
+        if (e.cancelable) e.preventDefault();
+        // Вместе с мышиными событиями отменилось и снятие фокуса: клавиатура осталась бы открытой.
+        const focused = document.activeElement;
+        if (focused instanceof HTMLElement && focused !== document.body) focused.blur();
+      };
+
+      // Двойное нажатие: второе касание (или клик мыши) — настоящее, но уже по панели.
+      const onWindowClickCapture = (e: MouseEvent) => {
+        if (e.target === app.canvas) return;
+        if (!isGhostClick(lastTap, { x: e.clientX, y: e.clientY, at: e.timeStamp, detail: e.detail })) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+      };
+
       const onPointerUp = (e: PointerEvent) => {
+        if (endTouch(e)) return;
+
         // Завершение рамки выделения: считаем попавшие клетки и кладём в UI-стор.
         if (boxRef.current.active) {
           boxRef.current.active = false;
@@ -1126,9 +1292,7 @@ export function FactoryGrid() {
 
         // If it was just a click (candidate but not active drag), execute click logic now.
         if (wasCandidate && !wasActive) {
-          const rect = app.canvas.getBoundingClientRect();
-          const sx = (e.clientX - rect.left) * (app.canvas.width / rect.width);
-          const sy = (e.clientY - rect.top) * (app.canvas.height / rect.height);
+          const { x: sx, y: sy } = toScene(e);
 
           /*
            * Shift+клик — добавить/убрать одну клетку в выделении, не трогая режим постройки.
@@ -1142,9 +1306,9 @@ export function FactoryGrid() {
             const g = s.galaxies.activePlatformId
               ? s.galaxies.platforms.find((p) => p.id === s.galaxies.activePlatformId)?.grid || s.grid
               : s.grid;
-            const gx = clamp(gp.x, 0, g.width - 1);
-            const gy = clamp(gp.y, 0, g.height - 1);
-            const key = `${gx},${gy}`;
+            // Мимо поля — мимо: прижатая к краю клетка попадала под массовый снос (п. 183).
+            if (!isInsideField(gp.x, gp.y, g.width, g.height)) return;
+            const key = `${gp.x},${gp.y}`;
             // Пустую клетку выделять нечего — массовые действия работают по зданиям.
             if (g.tiles[key]) useUiStore.getState().toggleSelectedTile(key);
             return;
@@ -1154,6 +1318,7 @@ export function FactoryGrid() {
             useUiStore.getState().clearSelectedTiles();
           }
 
+          lastTap = { x: e.clientX, y: e.clientY, at: e.timeStamp };
           handlePrimaryClick(sx, sy);
         }
       };
@@ -1168,9 +1333,18 @@ export function FactoryGrid() {
       };
 
       const onPointerMove = (e: PointerEvent) => {
-        const rect = app.canvas.getBoundingClientRect();
-        const sx = (e.clientX - rect.left) * (app.canvas.width / rect.width);
-        const sy = (e.clientY - rect.top) * (app.canvas.height / rect.height);
+        const { x: sx, y: sy } = toScene(e);
+
+        if (e.pointerType === 'touch' && touches.has(e.pointerId)) {
+          touches.set(e.pointerId, { x: sx, y: sy });
+          if (pinch) {
+            const [a, b] = [...touches.values()];
+            Object.assign(camRef.current, pinchCamera(pinch, a, b, { min: ZOOM_MIN, max: ZOOM_MAX }));
+            updateCameraClamp();
+            saveCameraThrottled(camRef.current.x, camRef.current.y, camRef.current.zoom);
+            return;
+          }
+        }
 
         // Протяжка рамки: только обновляем ref, отрисовка идёт в тикере Pixi.
         if (boxRef.current.active) {
@@ -1211,9 +1385,7 @@ export function FactoryGrid() {
 
         camRef.current.interacted = true;
 
-        const rect = app.canvas.getBoundingClientRect();
-        const sx = (e.clientX - rect.left) * (app.canvas.width / rect.width);
-        const sy = (e.clientY - rect.top) * (app.canvas.height / rect.height);
+        const { x: sx, y: sy } = toScene(e);
 
         const cam = camRef.current;
         const before = screenToWorld(sx, sy);
@@ -1257,10 +1429,30 @@ export function FactoryGrid() {
         // No longer tracking link hover
       };
 
+      /*
+       * ПОТЕРЯ ВИДЕОКОНТЕКСТА (аудит 12.2026, п. 182): сон, обновление драйвера, нехватка
+       * видеопамяти, фоновая вкладка на телефоне. Pixi восстанавливает сцену сам, кроме надписей:
+       * картинку текста он рисует на временном холсте и сразу отдаёт холст в общий пул, так что
+       * перезагрузить её в видеокарту не из чего — вместо уровней зданий оставались пустые
+       * плашки. Пулы надписей собираем заново. Слушатель добавлен после pixi (его ставит
+       * app.init), поэтому к этому моменту рендерер уже жив.
+       */
+      const onContextRestored = () => {
+        for (const pool of [textPoolRef, badgePoolRef]) {
+          for (const text of pool.current) text.destroy();
+          pool.current = [];
+        }
+        setContextEpoch((n) => n + 1);
+      };
+      app.canvas.addEventListener('webglcontextrestored', onContextRestored);
+
       app.canvas.addEventListener('pointerdown', onPointerDown);
       app.canvas.addEventListener('pointermove', onPointerMove);
       app.canvas.addEventListener('pointerup', onPointerUp);
-      app.canvas.addEventListener('pointercancel', onPointerUp);
+      app.canvas.addEventListener('pointercancel', onPointerCancel);
+      // passive: false — без этого браузер не даст отменить рождение `click`.
+      app.canvas.addEventListener('touchend', onTouchEnd, { passive: false });
+      window.addEventListener('click', onWindowClickCapture, true);
       app.canvas.addEventListener('pointerleave', onPointerLeave);
       app.canvas.addEventListener('contextmenu', onContextMenu);
       app.canvas.addEventListener('wheel', onWheel, { passive: false });
@@ -1269,10 +1461,13 @@ export function FactoryGrid() {
       window.addEventListener('keyup', onKeyUpLocal);
 
       cleanupRef.current = () => {
+        app.canvas.removeEventListener('webglcontextrestored', onContextRestored);
         app.canvas.removeEventListener('pointerdown', onPointerDown);
         app.canvas.removeEventListener('pointermove', onPointerMove);
         app.canvas.removeEventListener('pointerup', onPointerUp);
-        app.canvas.removeEventListener('pointercancel', onPointerUp);
+        app.canvas.removeEventListener('pointercancel', onPointerCancel);
+        app.canvas.removeEventListener('touchend', onTouchEnd);
+        window.removeEventListener('click', onWindowClickCapture, true);
         app.canvas.removeEventListener('pointerleave', onPointerLeave);
         app.canvas.removeEventListener('contextmenu', onContextMenu);
         app.canvas.removeEventListener('wheel', onWheel as any);
@@ -1285,8 +1480,9 @@ export function FactoryGrid() {
       // Подписка на событие перехода к базе
       const unsubscribeGoToBase = gameEvents.on(GAME_EVENTS.GO_TO_BASE, () => {
         const cam = camRef.current;
-        // На витрине «к базе» значит «в начало витрины»; камеру базы не трогаем и не сохраняем.
-        if (useShowcaseStore.getState().active) {
+        // На витрине «к базе» значит «в начало витрины», на платформе — «к платформе»: ядра базы
+        // на этих полях нет. Камеру базы не трогаем и не сохраняем.
+        if (useShowcaseStore.getState().active || useGameStore.getState().galaxies.activePlatformId) {
           cam.interacted = false;
           fitCameraRef.current?.();
           return;
@@ -2118,9 +2314,13 @@ export function FactoryGrid() {
               }
             }
           } else {
-            // Показываем месторождения только при детальном зуме (>0.7) чтобы не нагружать при отдалении
+            /*
+             * Порог 0,4, а не 0,7 мелких подписей (аудит 12.2026, п. 202): на телефоне карта сразу
+             * вписывается мельче 0,7, и новичок видел пустое поле — жилы в двух клетках от базы
+             * появлялись, только если догадаться приблизить.
+             */
             const dep = grid.deposits?.[k];
-            if (dep && showDetailedText) {
+            if (dep && showText) {
               /*
                * Насыщенность иконки — это остаток жилы (bigplan 38). Полная жила видна как
                * раньше, выработанная показывается трещинами: на неё нельзя ставить шахту, и
@@ -2376,7 +2576,9 @@ export function FactoryGrid() {
       powerSources,
       // Правка вида тайлов (редактор карты) должна появляться сразу — и у автора правки,
       // и у остальных игроков, которым она приехала по SSE.
-      tileVisualRevision
+      tileVisualRevision,
+      // Видеоконтекст вернулся: пулы надписей пусты, без перерисовки цифр не будет (п. 182).
+      contextEpoch
   ]);
 
   // Обработчики модального окна
@@ -2437,6 +2639,9 @@ export function FactoryGrid() {
         На витрине администратора плашку платформы заменяет плашка витрины: под ней не платформа.
       */}
       {showcase ? <ShowcaseBanner /> : <PlatformBanner />}
+
+      {/* Телефон и планшет: «к базе» и плашка «ставим здание» (аудит 12.2026, п. 100 и 159). */}
+      {!showcase && <MapControls />}
 
       {/* Модальное окно предупреждений */}
       {pendingPlacement && modalData && (

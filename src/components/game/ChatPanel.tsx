@@ -8,11 +8,13 @@
  * открытии панели: поток ничего не хранит и пропущенное за время разрыва не досылает.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Send, Users, Globe, WifiOff } from 'lucide-react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Send, Trash2, Users, Globe, WifiOff } from 'lucide-react';
 import { selectActiveMessages, useChatStore, type ChatChannel } from '../../features/chatStore';
 import { useMarketStore } from '../../features/marketStore';
 import { EmptyState, Tabs, type TabItem } from '../ui';
+import { ConfirmDialog } from './ConfirmDialog';
+import type { ChatMessagePayload } from '../../utils/serverStream';
 
 const MAX_LENGTH = 500;
 
@@ -33,6 +35,9 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const sendGlobal = useChatStore((s) => s.sendGlobal);
   const sendGuild = useChatStore((s) => s.sendGuild);
   const clearUnread = useChatStore((s) => s.clearUnread);
+  const unreadBy = useChatStore((s) => s.unreadBy);
+  const canModerate = useChatStore((s) => s.canModerate);
+  const moderate = useChatStore((s) => s.moderate);
 
   // Гильдия игрока: без неё вкладка «Гильдия» бессмысленна.
   const myGuild = useMarketStore((s) => s.myGuild);
@@ -40,12 +45,15 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const [toDelete, setToDelete] = useState<ChatMessagePayload | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
+  /** Держаться ли низа списка: игрок стоит на последних сообщениях, а не читает старые. */
+  const stickRef = useRef(true);
 
-  // Панель открыта — значит непрочитанного нет.
+  // Открытый канал на экране — непрочитанного в нём нет (в соседнем счётчик остаётся).
   useEffect(() => {
     clearUnread();
-  }, [clearUnread, messages.length]);
+  }, [clearUnread, channel, messages.length]);
 
   useEffect(() => {
     fetchMyGuild();
@@ -60,20 +68,27 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
   /*
    * Автоскролл вниз при новом сообщении — но только если игрок уже был внизу. Иначе чтение
    * истории прерывалось бы прыжком вниз на каждое чужое сообщение.
+   *
+   * Был ли он внизу, запоминаем ДО прихода сообщений (onScroll), а не меряем после: пришедшая
+   * история сама отодвигала низ на тысячи пикселей, и чат открывался на самых старых
+   * сообщениях (аудит 12.2026, п. 99).
    */
-  useEffect(() => {
+  useLayoutEffect(() => {
     const el = listRef.current;
-    if (!el) return;
-    const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-    if (nearBottom) el.scrollTop = el.scrollHeight;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
+
+  const openChannel = (next: ChatChannel) => {
+    stickRef.current = true;
+    setChannel(next);
+  };
 
   const tabs: TabItem<ChatChannel>[] = useMemo(
     () => [
-      { id: 'global', label: 'Общий', icon: <Globe size={12} /> },
-      { id: 'guild', label: 'Гильдия', icon: <Users size={12} /> },
+      { id: 'global', label: 'Общий', icon: <Globe size={12} />, badge: unreadBy.global || undefined },
+      { id: 'guild', label: 'Гильдия', icon: <Users size={12} />, badge: unreadBy.guild || undefined },
     ],
-    [],
+    [unreadBy],
   );
 
   const canSend = channel === 'global' || Boolean(myGuild?.id);
@@ -83,6 +98,8 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
     if (!value || sending) return;
 
     setSending(true);
+    // Своё сообщение игрок хочет видеть, даже если до этого листал старые.
+    stickRef.current = true;
     const result =
       channel === 'global'
         ? await sendGlobal(value)
@@ -97,7 +114,7 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-3">
-      <Tabs items={tabs} value={channel} onChange={setChannel} size="sm" />
+      <Tabs items={tabs} value={channel} onChange={openChannel} size="sm" />
 
       {/* Состояние канала: без этого молчащий чат не отличить от отсутствия сообщений. */}
       {!streamOnline && (
@@ -115,6 +132,10 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
       <div
         ref={listRef}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+        }}
         className="min-h-0 flex-1 space-y-1.5 overflow-y-auto rounded border border-cyber-border bg-cyber-black/40 p-2"
       >
         {loading && messages.length === 0 ? (
@@ -126,7 +147,7 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
           />
         ) : (
           messages.map((m) => (
-            <div key={m.id} className="text-xs leading-snug">
+            <div key={m.id} className="group text-xs leading-snug">
               <span className="font-mono text-[10px] text-cyber-text-dim">
                 {formatTime(m.createdAt)}
               </span>{' '}
@@ -134,6 +155,17 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
               <span className="text-cyber-text-dim">: </span>
               {/* Текст всегда как текст: сообщения приходят от других игроков. */}
               <span className="text-cyber-text break-words">{m.message}</span>
+              {canModerate && (
+                <button
+                  type="button"
+                  onClick={() => setToDelete(m)}
+                  title="Удалить сообщение у всех"
+                  aria-label={`Удалить сообщение игрока ${m.playerName}`}
+                  className="ml-1 align-middle text-cyber-text-dim opacity-60 hover:text-cyber-red hover:opacity-100"
+                >
+                  <Trash2 size={11} />
+                </button>
+              )}
             </div>
           ))
         )}
@@ -171,6 +203,19 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
       <div className="text-right text-[10px] text-cyber-text-dim">
         {text.length}/{MAX_LENGTH}
       </div>
+
+      <ConfirmDialog
+        isOpen={toDelete !== null}
+        title="Удалить сообщение?"
+        message={toDelete ? `${toDelete.playerName}: ${toDelete.message}\n\nИсчезнет у всех игроков; текст останется в журнале админки.` : ''}
+        type="warning"
+        confirmText="Удалить"
+        onConfirm={() => {
+          if (toDelete) void moderate(toDelete.channel, toDelete.id);
+          setToDelete(null);
+        }}
+        onCancel={() => setToDelete(null)}
+      />
     </div>
   );
 }

@@ -4,7 +4,7 @@
 
 import { memo, useMemo } from 'react';
 import { useFinanceStore } from '../../../features/financeStore';
-import { formatNumber, D } from '../../../core/math/format';
+import { formatNumber, formatTime, D } from '../../../core/math/format';
 import { Sparkline, Stat } from '../../ui';
 import { IconText } from '../../ui/icons';
 
@@ -30,6 +30,7 @@ function NetWorthTrackerImpl() {
         high: D(netWorth),
         low: D(netWorth),
         trend: 'neutral' as 'up' | 'down' | 'neutral',
+        period: '',
       };
     }
 
@@ -46,6 +47,7 @@ function NetWorthTrackerImpl() {
         high: D(netWorth),
         low: D(netWorth),
         trend: 'neutral' as 'up' | 'down' | 'neutral',
+        period: '',
       };
     }
 
@@ -65,7 +67,12 @@ function NetWorthTrackerImpl() {
 
     const trend = change24h.gt(0) ? 'up' : change24h.lt(0) ? 'down' : 'neutral';
 
-    return { change24h, changePercent24h, high, low, trend };
+    // Пишем столько, сколько данных есть на самом деле: сразу после старта это минуты, а
+    // подпись обещала сутки (аудит 12.2026, п. 194).
+    const span = now - last24h[0].timestamp;
+    const period = span >= 23 * 60 * 60 * 1000 ? 'за 24 ч' : `за ${formatTime(Math.round(span / 60_000) * 60)}`;
+
+    return { change24h, changePercent24h, high, low, trend, period };
   }, [netWorth, netWorthHistory]);
 
   // Точки для мини-графика. Раньше здесь вручную считался SVG-path (и объявлялся
@@ -97,7 +104,7 @@ function NetWorthTrackerImpl() {
             {historyStats.change24h.gt(0) ? '+' : ''}
             {formatNumber(historyStats.change24h)} ₡
             ({historyStats.changePercent24h > 0 ? '+' : ''}{historyStats.changePercent24h.toFixed(2)}%)
-            <span className="text-slate-500 ml-1">24ч</span>
+            <span className="text-slate-500 ml-1">{historyStats.period}</span>
           </div>
         </div>
 
@@ -112,10 +119,10 @@ function NetWorthTrackerImpl() {
       {/* Статистика: две колонки — «Прибыль от акций» в четверть панели не помещалась */}
       <div className="grid grid-cols-2 gap-2">
         <div className="card">
-          <Stat label="24ч Максимум" value={formatNumber(historyStats.high)} tone="accent" align="center" />
+          <Stat label="Максимум" hint={historyStats.period} value={formatNumber(historyStats.high)} tone="accent" align="center" />
         </div>
         <div className="card">
-          <Stat label="24ч Минимум" value={formatNumber(historyStats.low)} tone="danger" align="center" />
+          <Stat label="Минимум" hint={historyStats.period} value={formatNumber(historyStats.low)} tone="danger" align="center" />
         </div>
         <div className="card">
           <Stat

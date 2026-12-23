@@ -223,7 +223,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   free_market: {
     id: 'free_market',
     name: 'Свободный рынок',
-    description: 'Торговля выгоднее на 25%: продажа дороже, закупка дешевле',
+    description: 'Продажа ресурсов на рынке базы дороже на 25%',
     category: 'economic',
     influenceCost: 150,
     influenceUpkeep: 3,
@@ -234,6 +234,9 @@ export const POLICIES: Record<PolicyId, Policy> = {
        * закупка `price / tradeMult` (~3441). То есть 0.8 делало продажу на 20% хуже И
        * закупку на 25% дороже — политика была строго вредной, хотя стоила 150 влияния
        * и 3/с содержания. Значение >1 — единственное, что соответствует названию.
+       *
+       * Удешевление закупки уступило правилу «покупка всегда дороже продажи» (marketPrice.ts):
+       * вместе они давали прибыль за круг «купил — продал» (аудит 12.2026, п. 27).
        */
       tradePriceMultiplier: 1.25,
     },
@@ -507,7 +510,9 @@ export const POLICIES: Record<PolicyId, Policy> = {
  * правкой чисел сами не следуют. Множители по отдельным зданиям не выносятся: их подпись —
  * id здания, а сырой id в редакторе — ровно то, от чего правило подписей защищает интерфейс.
  */
-const MULTIPLIER = { min: 0, max: 100, step: 0.05 } as const;
+// Снизу не ноль: нулевой множитель агрегатор считает негодным и берёт 1, то есть редактор
+// обещал «выключить производство», а не менялось ничего (аудит 12.2026, п. 199).
+const MULTIPLIER = { min: 0.01, max: 100, step: 0.05 } as const;
 for (const policy of Object.values(POLICIES)) {
   tuneFields(policy, {
     prefix: `policies.${policy.id}`,

@@ -1,7 +1,11 @@
 import { useGameStore } from '../../features/gameStore';
-import { ACHIEVEMENTS, getAchievementsByCategory, getTotalAchievementsCount } from '../../core/constants/achievements';
-import type { AchievementCategory } from '../../core/gameTypes';
-import { D } from '../../core/math/format';
+import { getAchievementsByCategory, getTotalAchievementsCount } from '../../core/constants/achievements';
+import { createAchievementMeter } from '../../utils/achievementsHelpers';
+import type { Achievement, AchievementCategory } from '../../core/gameTypes';
+import { D, formatNumber } from '../../core/math/format';
+
+/** Здания и технологии считают штуками: «3 / 10», а не «3.00 / 10.0». Крупное — как везде. */
+const formatProgress = (n: number): string => (n < 1000 ? String(Math.floor(n)) : formatNumber(D(n)));
 import { GameIcon, IconText } from '../ui/icons';
 
 const CATEGORY_NAMES: Record<AchievementCategory, string> = {
@@ -26,69 +30,24 @@ const CATEGORY_COLORS: Record<AchievementCategory, string> = {
 
 export default function AchievementsPanel() {
   const achievements = useGameStore((s) => s.achievements);
-  const currency = useGameStore((s) => s.currency);
-  const buildings = useGameStore((s) => s.buildings);
-  const resources = useGameStore((s) => s.resources);
-  const technologies = useGameStore((s) => s.research.technologies);
-  const galaxies = useGameStore((s) => s.galaxies);
-  const fleet = useGameStore((s) => s.fleet);
+  // Ресурсы меняются каждый тик — за ними панель увидит и всё остальное, что двигает прогресс.
+  useGameStore((s) => s.resources);
 
   const totalCount = getTotalAchievementsCount();
   const unlockedCount = Object.keys(achievements.unlocked).length;
   const progressPercent = Math.floor((unlockedCount / totalCount) * 100);
 
-  // Calculate progress for each achievement
-  const getAchievementProgress = (achievementId: string): { current: number; target: number; percent: number } => {
-    const achievement = ACHIEVEMENTS.find(a => a.id === achievementId);
-    if (!achievement) return { current: 0, target: 0, percent: 0 };
-
-    const { type, specificBuilding, specificResource } = achievement.requirement;
-    // target необязателен: у 'custom'-достижений вместо него собственный предикат,
-    // измеримой шкалы прогресса у них нет.
+  /*
+   * Полоса прогресса меряется тем же измерителем, что и выдача (аудит 12.2026, п. 195). Подписки
+   * выше нужны только затем, чтобы панель перерисовалась; снимок стора — свежий на каждый рендер.
+   */
+  const measure = createAchievementMeter(useGameStore.getState());
+  const getAchievementProgress = (achievement: Achievement): { current: number; target: number; percent: number } => {
     const target = achievement.requirement.target ?? 0;
-    let current = 0;
-
-    switch (type) {
-      case 'building_count':
-        if (specificBuilding) {
-          current = buildings.filter(b => b.id === specificBuilding).length;
-        } else {
-          current = buildings.length;
-        }
-        break;
-      case 'resource_amount':
-        if (specificResource) {
-          current = resources[specificResource]?.amount.toNumber() || 0;
-        }
-        break;
-      case 'technology_count':
-        current = Object.keys(technologies).filter(key => technologies[key as keyof typeof technologies]).length;
-        break;
-      case 'galaxy_count':
-        current = galaxies.unlockedGalaxies.length;
-        break;
-      case 'ship_count':
-        current = fleet.ships.length;
-        break;
-      case 'energy_production':
-        current = useGameStore.getState().energyProduction.toNumber();
-        break;
-      case 'credits_earned':
-        current = currency.credits.toNumber();
-        break;
-      // Special checks would need custom logic
-      case 'combat_wins':
-      case 'synergy_buildings':
-      case 'zero_waste':
-      case 'special':
-        // These require tracking in game state - for now show as 0
-        current = 0;
-        break;
-    }
-
-    // Без цели деление давало NaN/Infinity и полоска прогресса ломалась.
-    const percent = target > 0 ? Math.min(100, Math.floor((current / target) * 100)) : 0;
-    return { current, target, percent };
+    const current = measure(achievement);
+    // Без шкалы («custom») и без цели полосы нет: деление давало бы NaN/Infinity.
+    if (current === null || target <= 0) return { current: 0, target: 0, percent: 0 };
+    return { current, target, percent: Math.min(100, Math.floor((current / target) * 100)) };
   };
 
   // Group achievements by category
@@ -132,7 +91,6 @@ export default function AchievementsPanel() {
               {categoryAchievements.map(achievement => {
                 const isUnlocked = !!achievements.unlocked[achievement.id];
                 const isHidden = achievement.hidden && !isUnlocked;
-                const progress = getAchievementProgress(achievement.id);
 
                 if (isHidden) {
                   return (
@@ -150,6 +108,9 @@ export default function AchievementsPanel() {
                     </div>
                   );
                 }
+
+                // После скрытых и только у невзятых: районы «Перфекциониста» считать дорого.
+                const progress = isUnlocked ? { current: 0, target: 0, percent: 0 } : getAchievementProgress(achievement);
 
                 return (
                   <div 
@@ -183,7 +144,7 @@ export default function AchievementsPanel() {
                         {!isUnlocked && progress.target > 0 && (
                           <div className="mb-2">
                             <div className="flex items-center justify-between text-xs text-gray-400 mb-1">
-                              <span>Прогресс: {progress.current.toLocaleString()} / {progress.target.toLocaleString()}</span>
+                              <span>Прогресс: {formatProgress(progress.current)} / {formatProgress(progress.target)}</span>
                               <span>{progress.percent}%</span>
                             </div>
                             <div className="w-full bg-gray-700 rounded-full h-1.5 overflow-hidden">

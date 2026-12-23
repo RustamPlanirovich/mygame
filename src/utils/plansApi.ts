@@ -82,11 +82,13 @@ export function humanizePlansError(code: string | undefined): string {
       return 'Пункт нечем показать: выберите здание/ресурс или напишите текст';
     case 'TOO_MANY_PLANS':
       return 'Слишком много списков — удалите или сдайте в архив ненужные';
+    case 'TOO_MANY_ARCHIVED':
+      return 'Архив списков переполнен — удалите из него старые';
     case 'TOO_MANY_ITEMS':
       return 'В списке слишком много пунктов';
     case 'PLAN_NOT_FOUND':
     case 'ITEM_NOT_FOUND':
-      return 'Список или пункт уже удалён — обновите панель';
+      return 'Список или пункт уже удалён в другой вкладке';
     case 'PARENT_NOT_FOUND':
       return 'Пункт, под который добавляется подплан, уже удалён — обновите панель';
     case 'TOO_DEEP':

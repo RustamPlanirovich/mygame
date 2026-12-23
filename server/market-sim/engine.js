@@ -37,6 +37,9 @@ import {
   RESOURCE_PARAMS,
   PASSTHROUGH,
   PASSTHROUGH_WEIGHT,
+  PRICE_TICK_SCALE,
+  PRICE_BAND_SCALE,
+  NEWS_SCALE,
 } from './universe.js';
 import { maybeSpawnEvent, isEventAlive, totalEventDrift, eventPhase } from './events.js';
 
@@ -48,18 +51,33 @@ export const DAY_TICKS = 288;
 export const HORIZON = 12;
 /** Длина кольца истории ставки: 144 тика = 12 часов. */
 export const RATE_LAG_LEN = 144;
-/** Версия движка: меняется при изменении формул. Цены при этом НЕ сбрасываются. */
-export const ENGINE_VERSION = 1;
+/**
+ * Версия движка: меняется при изменении формул. Цены при этом НЕ сбрасываются.
+ * 2 — рынок стал спокойнее (PRICE_TICK_SCALE и соседи, аудит 12.2026, п. 129).
+ */
+export const ENGINE_VERSION = 2;
 
 /**
  * Жёсткий потолок дивидендной доходности.
  *
- * ВАЖНО: financeStore.processDividends платит positionValue * newYield КАЖДЫЕ 7 дней
- * и НЕ делит на 52 (в отличие от stockSimulator.calculateDividends). Поэтому 0.06 здесь —
- * это ~6% от позиции в неделю; расширять этот потолок нельзя, иначе дивиденды
- * превращаются в бесконечные деньги.
+ * ВАЖНО: доходность — ЗА НЕДЕЛЮ, а не годовая: core/systems/dividends.ts на клиенте платит
+ * positionValue * newYield каждые 7 дней (сверху ещё потолок суммы DIVIDEND_PRINCIPAL_CAP).
+ * Расширять этот потолок нельзя: клиент всё равно срежет выплату до 6%.
  */
 export const DIV_YIELD_CAP = 0.06;
+
+/**
+ * Затухание «наследства» прежнего рынка: половина уходит за 90 суток.
+ *
+ * В момент перехода v1 → v2 цена могла стоять в разы дальше от якоря, чем позволяет новый
+ * коридор. Оставить это обычным отклонением x — значит за сутки обвалить бумаги тем, кто купил
+ * на пике, и выдать верную прибыль тому, кто купит просевшие (замер: +25% за неделю по медиане,
+ * до ×2 за месяц). Поэтому излишек лежит отдельно и рассасывается так медленно, что ни обвала,
+ * ни подарка не видно.
+ */
+const LEGACY_DECAY = Math.pow(2, -1 / (DAY_TICKS * 90));
+/** Сколько СКО нового коридора остаётся обычным отклонением при переходе. */
+const LEGACY_KEEP_SD = 1;
 
 /** Коэффициент EWMA для 24-часового моментума (полураспад 288 тиков). */
 const MOM_ALPHA = 1 - Math.pow(2, -1 / DAY_TICKS);
@@ -139,10 +157,19 @@ export function coldStartState(worldSeed, tick = 0, epochMs = Date.now()) {
 
 /**
  * Пересобирает производные поля состояния под текущую версию движка,
- * СОХРАНЯЯ цены, x и якоря (bump ENGINE_VERSION не должен сбрасывать рынок).
+ * СОХРАНЯЯ цены и якоря (bump ENGINE_VERSION не должен сбрасывать рынок).
  */
 export function migrateState(state) {
   const cold = coldStartState(state.worldSeed ?? 1, state.tick ?? 0, state.epochMs ?? Date.now());
+  /*
+   * v1 → v2: рынок стал спокойнее. Цена остаётся ровно той же — у игроков на руках бумаги, и
+   * скачок в момент выкатки обесценил бы их или подарил прибыль; отклонение сверх нового
+   * коридора уходит в `legacy` (см. LEGACY_DECAY). Память о ВОЛАТИЛЬНОСТИ (h, uPrev) и уже
+   * идущие новости записаны в старом масштабе: без пересчёта рынок ещё часы двигался бы с
+   * прежней силой.
+   */
+  const fromV1 = Number(state.engineVersion ?? 1) < 2;
+  const rawEvents = Array.isArray(state.events) ? state.events : [];
   const out = {
     ...cold,
     ...state,
@@ -150,16 +177,27 @@ export function migrateState(state) {
     sectors: { ...cold.sectors, ...(state.sectors || {}) },
     stocks: { ...cold.stocks },
     resources: { ...cold.resources },
-    events: Array.isArray(state.events) ? state.events : [],
+    events: fromV1
+      ? rawEvents.map((ev) => ({ ...ev, magnitude: safe(ev.magnitude) * NEWS_SCALE }))
+      : rawEvents,
     rateLag: Array.isArray(state.rateLag) && state.rateLag.length ? state.rateLag : cold.rateLag,
   };
 
   for (const id of STOCK_IDS) {
     const prev = state.stocks?.[id];
     if (!prev) continue;
+    const keep = LEGACY_KEEP_SD * STOCK_PARAMS[id].targetSd;
+    const keptX = clamp(safe(prev.x), -keep, keep);
     out.stocks[id] = {
       ...cold.stocks[id],
       ...prev,
+      ...(fromV1 && {
+        x: keptX,
+        xSlow: keptX,
+        legacy: safe(prev.x) - keptX,
+        h: safe(prev.h, cold.stocks[id].h / PRICE_TICK_SCALE ** 2) * PRICE_TICK_SCALE ** 2,
+        uPrev: safe(prev.uPrev) * PRICE_TICK_SCALE,
+      }),
       attr: { ...cold.stocks[id].attr, ...(prev.attr || {}) },
     };
   }
@@ -236,7 +274,9 @@ export function stepTick(prev, tick, worldSeed) {
 
     // Бета к уровню режима: в кризисе у оборонки она отрицательная (хедж), у DARK — максимальная.
     const levelBeta = rg.regime === 'crisis' ? p.b * p.crisisBeta : p.b;
-    const level = levelBeta * rp.levelTarget + sectors[def.sector].theta;
+    // Режим и сектор двигают уровень в масштабе коридора бумаги, а не поверх него: иначе
+    // кризис (-35%) уводил бы цену на много СКО, и возврат из него был бы верной прибылью.
+    const level = PRICE_BAND_SCALE * (levelBeta * rp.levelTarget + sectors[def.sector].theta);
     const muRegime = k * level;
     const evDrift = totalEventDrift(events, def.id, t);
     const mu = muRegime + evDrift;
@@ -249,7 +289,11 @@ export function stepTick(prev, tick, worldSeed) {
     let lastJump = ps.lastJump || null;
     if (unit(seed, t, 'jmp', def.id) < rp.jumpLambda * p.jumpMult) {
       const down = unit(seed, t, 'jdir', def.id) < rp.downJumpProb;
-      const mag = clamp(sB * (3 + 5 * unit(seed, t, 'jmag', def.id)), 0.02, 0.22);
+      const mag = clamp(
+        sB * (3 + 5 * unit(seed, t, 'jmag', def.id)),
+        0.02 * PRICE_TICK_SCALE,
+        0.22 * PRICE_TICK_SCALE
+      );
       J = down ? -mag : mag;
       const phrases = EVENT_CATALOGUE[def.sector][down ? 'down' : 'up'];
       lastJump = {
@@ -270,7 +314,8 @@ export function stepTick(prev, tick, worldSeed) {
       lnBase - 0.4,
       lnBase + 0.7
     );
-    const anchor = Math.exp(lnAnchor);
+    const legacy = safe(ps.legacy) * LEGACY_DECAY;
+    const anchor = Math.exp(lnAnchor + legacy);
 
     // Тот же коридор цен, что и у клиентского stockSimulator: [10%, 1000%] от базовой.
     let price = anchor * Math.exp(x);
@@ -315,6 +360,7 @@ export function stepTick(prev, tick, worldSeed) {
       // 0.5*J подмешиваем в «прошлый шок», чтобы после новости волатильность оставалась повышенной.
       uPrev: u + 0.5 * J,
       lnAnchor,
+      legacy,
       price,
       prevClose,
       dayChange,
@@ -392,7 +438,8 @@ export function deriveStock(state, stockId) {
   const sig = Math.sqrt(clamp(safe(ss.h, sB * sB), 0.25 * sB * sB, 16 * sB * sB));
   const k = (sB * sB) / (2 * p.targetSd * p.targetSd);
   const levelBeta = state.regime === 'crisis' ? p.b * p.crisisBeta : p.b;
-  const level = levelBeta * rp.levelTarget + safe(state.sectors?.[p.sector]?.theta, 0);
+  const level =
+    PRICE_BAND_SCALE * (levelBeta * rp.levelTarget + safe(state.sectors?.[p.sector]?.theta, 0));
   return { p, sB, sig, k, muRegime: k * level, level };
 }
 
@@ -418,6 +465,7 @@ export function forecast(state, stockId, H = HORIZON) {
   const decay = Math.pow(one, H);
 
   let m = (decay - 1) * x + (muRegime / k) * (1 - decay);
+  m += safe(ss.legacy) * (Math.pow(LEGACY_DECAY, H) - 1);
   for (let j = 1; j <= H; j++) {
     m += totalEventDrift(state.events || [], stockId, state.tick + j) * Math.pow(one, H - j);
   }

@@ -24,6 +24,7 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { useMarketStore } from '../features/marketStore';
 import { isAuthenticated } from '../utils/settingsApi';
+import { isSaveLoaded } from '../features/saveRevision';
 
 // Интервал проверки незавершённых выводов (10 секунд)
 const CHECK_INTERVAL_MS = 10_000;
@@ -38,7 +39,9 @@ export function useMarketTransactions() {
   const settlePendingWithdrawals = useMarketStore(state => state.settlePendingWithdrawals);
 
   const settleWithdrawals = useCallback(async () => {
-    if (!isAuthenticated() || isProcessingRef.current) {
+    // До загрузки сейва начислять некуда: загрузка заменит состояние целиком, а вывод к тому
+    // времени уже подтверждён серверу — товар пропал бы.
+    if (!isAuthenticated() || !isSaveLoaded() || isProcessingRef.current) {
       return;
     }
 

@@ -1,6 +1,7 @@
 import Decimal from 'break_eternity.js';
 import type { Achievement, AchievementCategory } from '../gameTypes';
 import { TECHNOLOGIES } from './technologies';
+import { tuneFields } from '../tuning/balance';
 
 /**
  * Фаза 8.7: Система достижений
@@ -647,18 +648,20 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'perfectionist',
     name: 'Перфекционист',
-    description: 'Достигните 100% эффективности во всех районах',
+    description: 'Три разных района или больше, и каждый район базы — с наибольшим бонусом',
     category: 'special',
     icon: '✨',
     requirement: {
       type: 'special',
-      target: 1,
+      // Сколько разных ТИПОВ районов нужно; доведены до потолка должны быть все (аудит 12.2026, п. 140).
+      target: 3,
       customCheck: 'perfect_districts',
     },
     reward: {
-      credits: new Decimal(50000),
-      researchPoints: new Decimal(10000),
-      influence: new Decimal(5000),
+      // Было 50 000 ₡, 10 000 🔬 и 5 000 влияния — половина первых двух эр одним достижением.
+      credits: new Decimal(25000),
+      researchPoints: new Decimal(3000),
+      influence: new Decimal(500),
     },
     hidden: true,
   },
@@ -1113,6 +1116,18 @@ export const ACHIEVEMENTS: Achievement[] = [
     hidden: true,
   },
 ];
+
+// Награда «Перфекциониста» — в редакторе игры: один раз она уже оказалась больше всей ранней науки.
+tuneFields(ACHIEVEMENTS.find((a) => a.id === 'perfectionist')!.reward!, {
+  prefix: 'achievements.perfectionist',
+  group: 'Награды',
+  section: 'Достижения',
+  fields: {
+    credits: { label: '«Перфекционист»: кредиты', unit: '₡', min: 0, max: 1e12, step: 1000 },
+    researchPoints: { label: '«Перфекционист»: очки исследований', unit: 'очков', min: 0, max: 1e12, step: 100 },
+    influence: { label: '«Перфекционист»: влияние', min: 0, max: 1e9, step: 50 },
+  },
+});
 
 // Helper function to get achievement by ID
 export function getAchievementById(id: string): Achievement | undefined {

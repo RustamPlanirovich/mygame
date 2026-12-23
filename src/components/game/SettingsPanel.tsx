@@ -8,6 +8,8 @@ import { loadSettingsFromServer, saveSettingsToServer } from '../../utils/settin
 import { useConfirmDialog, useAlertDialog } from './ConfirmDialog';
 import { IconText } from '../ui/icons';
 import { applyAudioSettings } from '../../hooks/useAudio';
+import { deleteManualCopies, exportSaveText, importSaveText, openSaveCopy } from '../../features/saveActions';
+import { saveProblemText } from '../../features/savePolicy';
 
 /** Ползунок громкости 0..1 с подписью в процентах. */
 function VolumeSlider({
@@ -64,7 +66,6 @@ export const SettingsPanel: React.FC = () => {
   // переключатель переехал сюда с плашки на карте (Scens/17, §3.4): его трогают раз за игру.
   const icarusVerbosity = useGameStore(state => state.icarus.verbosity);
   const setIcarusVerbosity = useGameStore(state => state.setIcarusVerbosity);
-  const loadGame = useGameStore(state => state.loadGame);
   
   const { confirm: showConfirm, DialogComponent: ConfirmDialogComponent } = useConfirmDialog();
   const { showAlert, showSuccess, AlertComponent } = useAlertDialog();
@@ -172,10 +173,17 @@ export const SettingsPanel: React.FC = () => {
     }
   };
 
+  const handleSaveNow = async () => {
+    setSaveStatus('Сохранение...');
+    const result = await saveGame();
+    setSaveStatus(result.ok ? '✓ Игра сохранена' : `Ошибка: ${saveProblemText(result.error)}`);
+    setTimeout(() => setSaveStatus(''), 5000);
+  };
+
   const handleExportSave = () => {
-    const save = localStorage.getItem('gameState');
+    const save = exportSaveText();
     if (!save) {
-      showAlert('Нет сохранения для экспорта', 'Экспорт');
+      showAlert('База ещё не загружена.', 'Экспорт');
       return;
     }
     
@@ -183,7 +191,8 @@ export const SettingsPanel: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `save_${new Date().toISOString()}.json`;
+    // Двоеточия из ISO-даты в именах файлов Windows не принимает.
+    a.download = `yggdrasil_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -192,37 +201,52 @@ export const SettingsPanel: React.FC = () => {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json';
-    input.onchange = (e) => {
-      const file = (e.target as HTMLInputElement).files?.[0];
-      if (!file) return;
-
-      const reader = new FileReader();
-      reader.onload = (event) => {
-        try {
-          const data = event.target?.result as string;
-          localStorage.setItem('gameState', data);
-          loadGame();
-          showSuccess('Сохранение загружено успешно!', 'Импорт');
-        } catch {
-          showAlert('Ошибка загрузки сохранения', 'Ошибка');
-        }
-      };
-      reader.readAsText(file);
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (file) void importFile(file);
     };
     input.click();
+  };
+
+  const importFile = async (file: File) => {
+    const imported = await importSaveText(await file.text());
+    if (!imported.ok) {
+      showAlert(saveProblemText(imported.error), 'Импорт не удался');
+      return;
+    }
+    const open = await showConfirm({
+      title: 'Сохранение добавлено',
+      message:
+        `Оно лежит в сохранениях этой игры под именем «${imported.name}».\n\n` +
+        'Открыть его сейчас? Нынешняя партия уйдёт в историю сохранений.',
+      type: 'warning',
+      confirmText: 'Открыть',
+      cancelText: 'Позже',
+    });
+    if (!open) return;
+    const result = await openSaveCopy(imported.saveId);
+    if (result.ok) showSuccess('Открыта партия из файла.', 'Импорт');
+    else showAlert(saveProblemText(result.error ?? 'NETWORK'), 'Сохранение не открылось');
   };
 
   const handleDeleteSave = async () => {
     const confirmed = await showConfirm({
       title: 'Удаление сохранений',
-      message: 'Удалить все сохранения? Это действие нельзя отменить!',
+      message:
+        'Удалить все ручные сохранения этой игры? Это действие нельзя отменить!\n\n' +
+        'Сама партия останется. Удалить её или начать новую — «Мои игры» в профиле.',
       type: 'alert',
       confirmText: 'Удалить',
       cancelText: 'Отмена',
     });
-    if (confirmed) {
-      localStorage.removeItem('gameState');
-      showAlert('Сохранения удалены. Перезагрузите страницу для начала новой игры.', 'Удаление');
+    if (!confirmed) return;
+    const result = await deleteManualCopies();
+    if (!result.ok) {
+      showAlert(`${saveProblemText(result.error ?? 'NETWORK')} Удалено: ${result.deleted}.`, 'Удаление не закончено');
+    } else if (result.deleted === 0) {
+      showAlert('Ручных сохранений у этой игры нет.', 'Удаление');
+    } else {
+      showSuccess(`Удалено сохранений: ${result.deleted}.`, 'Удаление');
     }
   };
 
@@ -247,13 +271,16 @@ export const SettingsPanel: React.FC = () => {
         </h2>
       </div>
 
-      {/* Tabs */}
-      <div className="shrink-0 flex border-b border-cyber-gray bg-cyber-dark/50">
+      {/*
+        Tabs. Своя прокрутка у ряда вкладок (аудит 12.2026, п. 186): четыре подписи шире панели, и
+        без неё ряд растягивал вбок всё содержимое раздела.
+      */}
+      <div className="flex min-w-0 shrink-0 overflow-x-auto border-b border-cyber-gray bg-cyber-dark/50">
         {tabs.map(tab => (
           <button
             key={tab.id}
             onClick={() => setActiveTab(tab.id)}
-            className={`flex-1 px-4 py-2 text-sm font-medium transition-colors ${
+            className={`flex-1 whitespace-nowrap px-2.5 py-2 text-xs font-medium transition-colors ${
               activeTab === tab.id
                 ? 'bg-cyber-darker text-cyber-green border-b-2 border-cyber-green'
                 : 'text-cyber-text-dim hover:text-cyber-text'
@@ -265,7 +292,7 @@ export const SettingsPanel: React.FC = () => {
       </div>
 
       {/* Content */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="min-w-0 flex-1 overflow-y-auto p-4">
         {/* Gameplay Settings */}
         {activeTab === 'gameplay' && (
           <div className="space-y-4">
@@ -652,7 +679,7 @@ export const SettingsPanel: React.FC = () => {
               
               <div className="space-y-3">
                 <button
-                  onClick={saveGame}
+                  onClick={() => void handleSaveNow()}
                   className="cyber-button w-full py-2 text-sm flex items-center justify-center gap-2"
                 >
                   <Save size={16} />
@@ -680,14 +707,14 @@ export const SettingsPanel: React.FC = () => {
                   className="cyber-button w-full py-2 text-sm flex items-center justify-center gap-2 bg-transparent border-cyber-red text-cyber-red hover:bg-cyber-red"
                 >
                   <Trash2 size={16} />
-                  Удалить все сохранения
+                  Удалить ручные сохранения
                 </button>
               </div>
 
               <div className="mt-4 pt-4 border-t border-cyber-gray">
                 <p className="text-xs text-cyber-text-dim">
-                  Сохранения хранятся в localStorage браузера. Регулярно экспортируйте важные сохранения.
-                  Для управления игровыми слотами используйте раздел "Мои игры" в профиле.
+                  Партия хранится на сервере и сохраняется сама каждые 30 секунд — играть можно с любого
+                  устройства. Экспорт — копия в файл на этом компьютере. Другие игры — «Мои игры» в профиле.
                 </p>
               </div>
             </div>

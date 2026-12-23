@@ -1,11 +1,16 @@
 /**
  * Симулятор цен акций
  * Фаза 6: Реалистичная симуляция движения цен на фондовом рынке
+ *
+ * Настоящие цены считает сервер (server/market-sim). Этот симулятор рисует картинку, пока связи
+ * нет; торговать по его ценам нельзя (см. isStockPriceSourceServer в financeStore).
  */
 
 import Decimal from 'break_eternity.js';
 import type { Stock, InvestmentFund } from '../core/gameTypes.finance';
 import { VOLATILITY_MULTIPLIERS } from '../core/constants/stocks';
+import { FUND_EPOCH_MS, INITIAL_FUND_NAV } from '../core/constants/funds';
+import { FUND_STOCK_SHARE } from '../core/constants/financeParams';
 import { FINANCE_CONFIG } from '../core/gameTypes.finance';
 import { D } from '../core/math/format';
 
@@ -218,82 +223,60 @@ export function generateRandomMarketEvent(stocks: Stock[]): MarketEvent | null {
   }
 }
 
+const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
+
 /**
- * Обновляет NAV инвестиционного фонда на основе цен акций
+ * Стоимость пая — чистая функция от цен акций и времени, без оглядки на прошлую стоимость.
+ *
+ * Что было (аудит 12.2026, п. 26): новая стоимость = ПРЕДЫДУЩАЯ × (1 + отклонение акций × 0.1).
+ * Отклонение от базовой цены — это уровень, а не прирост, поэтому бумаги на 5% дороже базы
+ * поднимали пай на 0.5% при КАЖДОМ пересчёте, а пересчёт шёл раз в 5 секунд — ×36 за час. По той
+ * же причине «годовая» доходность капала в 60 раз быстрее подписи: период в формуле — 5 минут.
+ *
+ * Чистая функция закрывает обе беды сразу: сколько раз её ни вызови, ответ тот же. Доходность
+ * линейная: «18%/год» и комиссия 2% на карточке — это ровно +16% за год.
+ *
+ * @param timeMs часы СЕРВЕРА биржи: по часам игрока доходность накручивалась бы переводом времени
  */
-export function updateFundNav(fund: InvestmentFund, stocks: Stock[]): InvestmentFund {
-  // Рассчитываем взвешенное изменение на основе состава
-  let totalChange = D(0);
-  
+export function fundNavAt(
+  fund: Pick<InvestmentFund, 'composition' | 'annualReturn' | 'managementFee'>,
+  stocks: readonly Stock[],
+  timeMs: number,
+): Decimal {
+  let basketChange = 0;
   for (const component of fund.composition) {
     const stock = stocks.find(s => s.id === component.stockId);
     if (!stock) continue;
-    
-    const stockPrice = D(stock.currentPrice);
-    const basePrice = D(stock.basePrice);
-    const change = stockPrice.div(basePrice).sub(1);
-    
-    totalChange = totalChange.add(change.mul(component.weight));
+    basketChange += (Number(stock.currentPrice) / Number(stock.basePrice) - 1) * component.weight;
   }
-  
-  // Применяем ожидаемую годовую доходность (очень маленькая часть за обновление)
-  const updateInterval = FINANCE_CONFIG.STOCK_UPDATE_INTERVAL_MS;
-  const yearMs = 365 * 24 * 60 * 60 * 1000;
-  const periodsPerYear = yearMs / updateInterval;
-  const expectedReturnPerPeriod = fund.annualReturn / periodsPerYear;
-  
-  // Новый NAV = начальный NAV * (1 + изменение акций + ожидаемая доходность)
-  const currentNav = D(fund.navPerShare);
-  const changeMultiplier = D(1).add(totalChange.mul(0.1)).add(expectedReturnPerPeriod);
-  
-  // Вычитаем комиссию за управление
-  const feePerPeriod = fund.managementFee / periodsPerYear;
-  const newNav = currentNav.mul(changeMultiplier).mul(1 - feePerPeriod);
-  
-  // Минимальный NAV
-  const minNav = D(10);
-  const finalNav = newNav.lt(minNav) ? minNav : newNav;
-  
-  // Обновляем историю NAV
-  const now = Date.now();
-  const newNavHistory = [...fund.navHistory];
-  newNavHistory.push({ timestamp: now, value: finalNav.toString() });
-  
-  if (newNavHistory.length > FINANCE_CONFIG.MAX_PRICE_HISTORY_POINTS) {
-    newNavHistory.shift();
-  }
-  
-  return {
-    ...fund,
-    navPerShare: finalNav.toString(),
-    navHistory: newNavHistory,
-  };
+
+  const years = Math.max(0, timeMs - FUND_EPOCH_MS) / YEAR_MS;
+  const growth = 1 + (fund.annualReturn - fund.managementFee) * years;
+  const nav = INITIAL_FUND_NAV * (1 + basketChange * FUND_STOCK_SHARE.get()) * growth;
+
+  return D(Math.max(MIN_FUND_NAV, nav));
 }
 
-/**
- * Обновляет NAV всех фондов
- */
-export function updateAllFundNavs(funds: InvestmentFund[], stocks: Stock[]): InvestmentFund[] {
-  return funds.map(fund => updateFundNav(fund, stocks));
-}
+const MIN_FUND_NAV = 10;
 
 /**
- * Рассчитывает дивиденды для позиции
+ * Обновляет стоимость паёв всех фондов. Если ни один пай не изменился, возвращает ТОТ ЖЕ массив:
+ * цены двигаются раз в 5 минут, а пересчёт идёт раз в 5 секунд, и стор по этому признаку
+ * пропускает лишнюю запись.
  */
-export function calculateDividends(
-  position: { stockId: string; shares: string },
-  stock: Stock
-): Decimal {
-  if (stock.dividendYield <= 0) return D(0);
-  
-  const shares = D(position.shares);
-  const price = D(stock.currentPrice);
-  const positionValue = shares.mul(price);
-  
-  // Дивиденды выплачиваются раз в неделю, годовая доходность делится на 52
-  const weeklyYield = stock.dividendYield / 52;
-  
-  return positionValue.mul(weeklyYield);
+export function updateAllFundNavs(funds: InvestmentFund[], stocks: Stock[], timeMs: number): InvestmentFund[] {
+  let changed = false;
+  const next = funds.map(fund => {
+    const value = fundNavAt(fund, stocks, timeMs).toString();
+    if (value === fund.navPerShare) return fund;
+    changed = true;
+    return {
+      ...fund,
+      navPerShare: value,
+      navHistory: [...fund.navHistory, { timestamp: timeMs, value }].slice(-FINANCE_CONFIG.MAX_PRICE_HISTORY_POINTS),
+    };
+  });
+  return changed ? next : funds;
 }
 
 /**

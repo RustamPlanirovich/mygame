@@ -437,6 +437,12 @@ export interface ResourceState {
   amount: Decimal;
   max: Decimal;
   production: Decimal;
+  /**
+   * Запас сверх склада: стартовые ресурсы планеты и сохранённое «Квантовой Памятью» (аудит
+   * 12.2026, п. 60 и 63). Пока он есть, лимит склада не режет остаток; поле только тает
+   * вслед за тратами и исчезает, как только остаток помещается в склад (recomputeCaps).
+   */
+  reserve?: Decimal;
 }
 
 export type BuildingType = string;
@@ -1371,7 +1377,8 @@ export interface GameState {
   placeTradingOrder: (resource: TradeResourceType, type: 'buy' | 'sell', targetPrice: Decimal, amount: Decimal) => void;
   cancelTradingOrder: (orderId: string) => void;
   tick: (dt: number) => void;
-  loadGame: () => Promise<void>;
+  /** Открыть партию текущего слота. Пока не ответила `ok`, вкладка ничего не пишет на сервер. */
+  loadGame: () => Promise<{ ok: true } | { ok: false; error: string }>;
   /**
    * Посчитать офлайн-добычу за отрезок от `since` (мс) до сейчас и показать отчёт.
    * Непрочитанный отчёт не перетирает: то, что игрок уже увидел, не должно исчезать.
@@ -1385,19 +1392,22 @@ export interface GameState {
   /**
    * Возвращает результат: автосейв раньше игнорировал ответ сервера, поэтому 413/401/404
    * выглядели как успех. Вызывающему нужно уметь отличить записалось от не записалось.
+   *
+   * Вызов во время идущей записи ждёт своей очереди и своего результата (features/saveWriter.ts).
    */
-  saveGame: () => Promise<{ ok: boolean; error?: string } | undefined>;
+  saveGame: (reason?: import('../features/savePolicy').SaveReason) => Promise<import('../features/savePolicy').SaveResult>;
   saveGameManual: (saveName: string) => Promise<{ ok: boolean; save?: any; error?: string }>;
   getSavesList: () => Promise<{ ok: boolean; saves?: any[]; error?: string }>;
   loadGameFromSave: (saveId: number) => Promise<{ ok: boolean; error?: string }>;
   deleteSave: (saveId: number) => Promise<{ ok: boolean; error?: string }>;
   /** Записывает текущее состояние поверх существующего слота (PUT /api/saves). */
-  overwriteSave: (saveId: number, saveName: string) => Promise<{ ok: boolean; save?: unknown; error?: string }>;
+  overwriteSave: (saveId: number, saveName: string, revision?: number) => Promise<{ ok: boolean; save?: unknown; error?: string }>;
   selectTile: (pos: GridCoord | null) => void;
   setCameraPosition: (x: number, y: number, zoom: number) => void;
   selectBuild: (buildingId: string | null) => void;
   setHighlightedBuilding: (buildingId: string | null) => void;
-  placeSelectedBuildAt: (pos: GridCoord) => void;
+  /** Причина отказа словами для игрока; null — поставлено (или ничего не выбрано). */
+  placeSelectedBuildAt: (pos: GridCoord) => string | null;
   removeBuildingAt: (pos: GridCoord) => void;
   /**
    * Снести несколько зданий одним обновлением состояния (bigplan.md, пункты 10 и 28).
@@ -1564,6 +1574,8 @@ export interface GameState {
   claimDailyReward: (day: number) => void;
   collectTimeBasedReward: (rewardId: string) => void;
   checkAndUpdateDailyLogin: () => void;
+  /** Наступление нового дня и контейнеры при открытой вкладке — без счёта входа. */
+  refreshRetention: () => void;
   // Signal Interception (infinitely.md - Active Play Bonuses)
   spawnNewSignal: () => void;
   claimSignal: (signalId: string) => void;
@@ -1902,6 +1914,12 @@ export interface PrestigeState {
   upgrades: Partial<Record<PrestigeUpgradeId, number>>;
   /** Купленные квантовые чертежи (constants/blueprints.ts). Переживают престиж, как и улучшения. */
   blueprints?: string[];
+  /**
+   * Номера глав, за которые награда уже выдана (аудит 12.2026, п. 45). Без этого последняя
+   * глава, которую сменить нечем, платила за каждый пустой перезапуск. Вознесение начинает
+   * главы заново — и список вместе с ними.
+   */
+  paidChapters?: number[];
   /**
    * Пик стоимости производства (₡/с) за ТЕКУЩИЙ забег — см. core/systems/runPeak.ts.
    * Обнуляется престижем; это и есть «прогресс забега», за который платит формула QP.

@@ -13,7 +13,7 @@ import { calculateCost, quantumPointsInputOf, useGameStore } from './gameStore';
 import { D } from '../core/math/format';
 import type { EndingId, PrestigeUpgradeId } from '../core/gameTypes';
 
-// resetGame не трогает престиж (он и должен переживать сброс) — откатываем его сами.
+// Престиж начала партии: проверки ниже подменяют его целиком.
 const PRESTIGE_AT_START = useGameStore.getState().prestige;
 
 beforeEach(() => {

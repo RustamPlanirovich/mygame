@@ -5,13 +5,16 @@
  * палитра плюс hex, текст — строка или абзац. Вид поля выбирается по объявлению параметра, а не
  * по месту в редакторе: так новый параметр, объявленный в коде, сразу получает правильное поле.
  *
- * ПОЧЕМУ ЧИСЛО ВВОДИТСЯ ЧЕРЕЗ ЛОКАЛЬНУЮ СТРОКУ. Контролируемый <input type=number>, привязанный
+ * ПОЧЕМУ ВВОД ИДЁТ ЧЕРЕЗ ЛОКАЛЬНУЮ СТРОКУ. Контролируемый <input type=number>, привязанный
  * прямо к числу, не даёт набрать «0.» или стереть поле перед вводом: каждое нажатие тут же
- * прижимается к числу и возвращается в поле. Строка живёт, пока фокус в поле; в таблицу уходит
- * только то, что разбирается в число.
+ * прижимается к числу и возвращается в поле. Строка живёт, пока фокус в поле.
+ *
+ * ПОЧЕМУ ПРИМЕНЯЕТСЯ ПО ENTER ИЛИ УХОДУ ИЗ ПОЛЯ (аудит 12.2026, п. 122). Правка действует сразу,
+ * и раньше действовала на каждой цифре: набирая «50000», администратор на мгновение ставил всем
+ * складам лимит 5 — и свои запасы терял ещё до того, как дописал число.
  */
 
-import { useEffect, useState } from 'react';
+import { useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { formatExact } from '../../../core/math/format';
 import {
@@ -87,6 +90,49 @@ export function TuningInput({
   }
 }
 
+/** Набранное в поле → значение параметра; null — это не число (и не цвет), применять нечего. */
+export function parseTuningText(param: Pick<TuningParam, 'kind' | 'min' | 'max'>, text: string): TuningValue | null {
+  // «1e6» и «1,5» — тоже числа: админ копирует значения отовсюду.
+  return normalizeTuningValue(param, param.kind === 'color' ? text : text.replace(',', '.'));
+}
+
+/**
+ * Поле, которое применяет набранное по Enter или уходу фокуса, а по Escape возвращает прежнее.
+ * `pending` — набрано, но ещё не применено.
+ */
+function useCommittedText(
+  param: Pick<TuningParam, 'kind' | 'min' | 'max'>,
+  value: string,
+  onChange: (value: TuningValue | null) => void,
+) {
+  /** null — поле не редактируют, показываем действующее значение. */
+  const [text, setText] = useState<string | null>(null);
+  const commit = () => {
+    if (text === null) return;
+    const next = parseTuningText(param, text);
+    setText(null);
+    if (next !== null && String(next) !== value) onChange(next);
+  };
+  const pending = text !== null && text !== value;
+  return {
+    pending,
+    props: {
+      value: text ?? value,
+      title: pending ? 'Enter — применить, Esc — вернуть прежнее' : undefined,
+      onChange: (e: ChangeEvent<HTMLInputElement>) => setText(e.target.value),
+      onBlur: commit,
+      onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
+        if (e.key === 'Enter') commit();
+        else if (e.key === 'Escape' && text !== null) {
+          // Иначе тот же Escape закрыл бы всю админку.
+          e.stopPropagation();
+          setText(null);
+        }
+      },
+    },
+  };
+}
+
 function NumberInput({
   param,
   value,
@@ -96,14 +142,7 @@ function NumberInput({
   value: number;
   onChange: (value: TuningValue | null) => void;
 }) {
-  const [text, setText] = useState(String(value));
-  const [focused, setFocused] = useState(false);
-
-  // Значение сменили снаружи (ползунок, сброс, приход с сервера) — поле показывает его.
-  useEffect(() => {
-    if (!focused) setText(String(value));
-  }, [value, focused]);
-
+  const field = useCommittedText(param, String(value), onChange);
   const range = sliderRange(param, value);
 
   return (
@@ -122,27 +161,16 @@ function NumberInput({
       <input
         className={`input input-xs ${range ? 'w-24' : 'w-40'} shrink-0`}
         inputMode="decimal"
-        value={text}
-        onFocus={() => setFocused(true)}
-        onBlur={() => {
-          setFocused(false);
-          setText(String(value));
-        }}
-        onChange={(e) => {
-          setText(e.target.value);
-          // «1e6» и «1,5» — тоже числа: админ копирует значения отовсюду.
-          const next = normalizeTuningValue(param, e.target.value.replace(',', '.'));
-          if (next !== null) onChange(next);
-        }}
+        {...field.props}
       />
+      {field.pending && <span className="shrink-0 text-3xs text-warning">Enter ↵</span>}
       {param.unit && <span className="shrink-0 text-3xs text-content-faint">{param.unit}</span>}
     </div>
   );
 }
 
 function ColorInput({ value, onChange }: { value: string; onChange: (value: TuningValue | null) => void }) {
-  const [text, setText] = useState(value);
-  useEffect(() => setText(value), [value]);
+  const field = useCommittedText({ kind: 'color' }, value, onChange);
   return (
     <div className="flex items-center gap-2">
       <input
@@ -154,12 +182,7 @@ function ColorInput({ value, onChange }: { value: string; onChange: (value: Tuni
       <input
         className="input input-xs w-24"
         placeholder="#rrggbb"
-        value={text}
-        onChange={(e) => {
-          setText(e.target.value);
-          const next = normalizeTuningValue({ kind: 'color' }, e.target.value);
-          if (next !== null) onChange(next);
-        }}
+        {...field.props}
       />
     </div>
   );

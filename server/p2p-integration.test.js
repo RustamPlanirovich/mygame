@@ -7,7 +7,7 @@ import { initMarketTables } from './market.js';
 import { initP2PLendingTables, createP2PLendingRoutes } from './p2p-lending.js';
 import { p2pTransaction, createLoanOffer, closeLoanOffer, borrowLoan, payLoan,
   maintainLoans, initP2PSettlement, fundLoanRequest, creditProfile } from './p2p-service.js';
-import { lockVaultRows, vaultCredit, dbUnits, VAULT_CREDITS } from './market-vault.js';
+import { acquireMarketLock, lockVaultRows, vaultCredit, dbUnits, VAULT_CREDITS } from './market-vault.js';
 import { initTradingGuild, stepTradingGuild } from './trading-guild/index.js';
 import { STEP_MS } from './trading-guild/engine.js';
 import { createTradingGuildMetrics } from './trading-guild/metrics.js';
@@ -162,9 +162,9 @@ describe.skipIf(!url)('Серверное кредитование — PostgreSQ
     const guildId = await initTradingGuild(pool, now);
     await stepTradingGuild(pool, { now, lendingEnabled: true });
     const guild = (await pool.query('SELECT * FROM trading_guild_state WHERE guild_id=$1', [guildId])).rows[0];
-    const offers = (await pool.query("SELECT * FROM p2p_loan_offers WHERE lender_id=$1 AND status='open'", [guild.player_id])).rows;
-    expect(offers).toHaveLength(1);
-    await tx(c => borrowLoan(c, offers[0].id, borrower, now));
+    const secured = (await guildOffers(guild.player_id)).find(o => o.requires_collateral);
+    await fund(borrower, '5000');
+    await tx(c => borrowLoan(c, secured.id, borrower, now));
     const later = now + 4 * 3600000;
     await stepTradingGuild(pool, { now: later, lendingEnabled: true });
     const request = (await pool.query("SELECT * FROM p2p_loan_requests WHERE status='open'")).rows[0];
@@ -181,6 +181,115 @@ describe.skipIf(!url)('Серверное кредитование — PostgreSQ
     expect((await pool.query('SELECT remaining_balance::text AS amount FROM p2p_loans WHERE id=$1',[funded.id])).rows[0].amount).toBe('0');
     await ledger();
   });
+
+  async function guildOffers(playerId) {
+    return (await pool.query("SELECT * FROM p2p_loan_offers WHERE lender_id=$1 AND status='open' ORDER BY requires_collateral", [playerId])).rows;
+  }
+  async function guildPlayer() { return (await pool.query('SELECT player_id FROM trading_guild_state')).rows[0].player_id; }
+
+  it('новый аккаунт не получает деньги гильдии без залога, но может заработать рейтинг (аудит, п. 39)', async () => {
+    let now = Date.now();
+    await initTradingGuild(pool, now);
+    await stepTradingGuild(pool, { now, lendingEnabled: true });
+    const guild = await guildPlayer();
+    const [unsecured, secured] = await guildOffers(guild);
+    expect(secured.requires_collateral).toBe(true);
+    await expect(tx(c => borrowLoan(c, unsecured.id, borrower, now))).rejects.toThrow('Требуется рейтинг');
+    await expect(tx(c => borrowLoan(c, secured.id, borrower, now))).rejects.toThrow('Залог');
+    expect(await balance(borrower)).toBe(0n);
+
+    // Три погашенных займа под залог открывают заём без залога.
+    await fund(borrower, '5000');
+    for (let i = 0; i < 3; i++) {
+      const offerNow = (await guildOffers(guild)).find(o => o.requires_collateral);
+      const { loan } = await tx(c => borrowLoan(c, offerNow.id, borrower, now));
+      await tx(c => payLoan(c, loan.id, borrower, '3000'));
+      now += STEP_MS;
+      await stepTradingGuild(pool, { now, lendingEnabled: true });
+    }
+    const open = (await guildOffers(guild)).find(o => !o.requires_collateral);
+    await expect(tx(c => borrowLoan(c, open.id, borrower, now))).resolves.toBeTruthy();
+    await ledger();
+  });
+
+  it('старое предложение гильдии без порога закрывается на ближайшем шаге (аудит, п. 39)', async () => {
+    const now = Date.now();
+    await initTradingGuild(pool, now);
+    const guild = await guildPlayer();
+    const old = await tx(c => createLoanOffer(c, guild, { amount: '2000', interestRate: '0.24', termDays: 7, minCreditScore: 500 }, now));
+    await stepTradingGuild(pool, { now, lendingEnabled: true });
+    const offers = await guildOffers(guild);
+    expect(offers.map(o => o.id)).not.toContain(old.id);
+    expect(offers).toHaveLength(2);
+    // Повторный шаг не плодит и не пересоздаёт предложения.
+    await stepTradingGuild(pool, { now: now + STEP_MS, lendingEnabled: true });
+    expect((await guildOffers(guild)).map(o => o.id)).toEqual(offers.map(o => o.id));
+    await ledger();
+  });
+
+  it('шесть одновременных платежей не списывают больше долга, сумма кредитов сходится', async () => {
+    const o = await offer();
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    await fund(borrower, '5000');
+    const all = async () => {
+      const r = (await pool.query(`SELECT (SELECT SUM(available + locked) FROM market_vault WHERE resource = $1)::text AS held,
+        (SELECT COALESCE(-SUM(delta), 0) FROM market_vault_ledger WHERE reason = 'p2p_fee')::text AS fees`, [VAULT_CREDITS])).rows[0];
+      return dbUnits(r.held) + dbUnits(r.fees);
+    };
+    const before = await all();
+    const had = await balance(borrower);
+    const answers = await Promise.all(Array.from({ length: 6 }, () => api(`/loans/${loan.id}/pay`, borrower, { amount: '300.333333' })));
+    expect(answers.map(a => a.status)).toEqual(Array(6).fill(200));
+    expect(had - await balance(borrower)).toBe(dbUnits(loan.remaining_balance));
+    expect((await pool.query('SELECT status, remaining_balance::text AS left FROM p2p_loans WHERE id = $1', [loan.id])).rows[0]).toEqual({ status: 'paid', left: '0' });
+    expect(await all()).toBe(before);
+    await ledger();
+  });
+
+  it('повторный старт на готовой базе не ждёт чужого долгого чтения таблиц займов (аудит, п. 178)', async () => {
+    // Ровно то, что держит ночной pg_dump: ACCESS SHARE до конца своей транзакции.
+    const dump = new pg.Client({ connectionString: url, options: `-c search_path=${schema}` });
+    await dump.connect();
+    let start;
+    try {
+      await dump.query('BEGIN');
+      await dump.query('LOCK TABLE p2p_loan_offers, p2p_loans, p2p_loan_payments IN ACCESS SHARE MODE');
+      start = initP2PLendingTables(pool);
+      start.catch(() => {});
+      const outcome = await Promise.race([
+        start.then(() => 'запустился'),
+        new Promise(resolve => setTimeout(() => resolve('ждёт'), 1500)),
+      ]);
+      expect(outcome).toBe('запустился');
+    } finally {
+      await dump.end();
+      await start?.catch(() => {});
+    }
+  }, 20000);
+
+  it('пропавшее ограничение — признак незавершённого переноса: старт выполняет его заново (аудит, п. 178)', async () => {
+    await pool.query('ALTER TABLE p2p_loan_payments DROP CONSTRAINT p2p_loan_payments_server_settlement');
+    await initP2PSettlement(pool);
+    const names = (await pool.query(`SELECT conname FROM pg_constraint WHERE conrelid = 'p2p_loan_payments'::regclass
+      AND conname = 'p2p_loan_payments_server_settlement'`)).rows;
+    expect(names).toHaveLength(1);
+  });
+
+  it('занятая биржа отвечает 503 и по-русски, а кривой запрос — 400 (аудит, пп. 115 и 179)', async () => {
+    const holder = await pool.connect();
+    try {
+      await holder.query('BEGIN');
+      await acquireMarketLock(holder);
+      const busy = await api('/offers', lender, { amount: '1000', interestRate: '0.1', termDays: 30 });
+      expect(busy.status).toBe(503);
+      expect(busy.body.error).toMatch(/занят/i);
+    } finally { await holder.query('ROLLBACK'); holder.release(); }
+    expect((await api('/offers', lender, undefined)).status).toBe(400);
+    for (const query of ['minTerm=1.5', 'minCreditScore=1e30', 'minAmount=abc', 'maxAmount=1&maxAmount=2']) {
+      const response = await fetch(`${base}/offers?${query}`);
+      expect([query, response.status < 500]).toEqual([query, true]);
+    }
+  }, 15000);
 
   it('кредитный выключатель срабатывает сразу и сохраняет торговые ордеры', async () => {
     const now = Date.now();

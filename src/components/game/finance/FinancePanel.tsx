@@ -15,7 +15,7 @@ import { NetWorthTracker } from './NetWorthTracker';
 import { AIAdvisor } from './AIAdvisor';
 import { P2PLending } from './P2PLending';
 import { formatNumber } from '../../../core/math/format';
-import { Stat, Tabs, type TabItem } from '../../ui';
+import { PanelBoundary, Stat, Tabs, type TabItem } from '../../ui';
 import Decimal from 'break_eternity.js';
 import { GameIcon } from '../../ui/icons';
 
@@ -244,8 +244,12 @@ function FinancePanelImpl({ creditsBalance, onTransfer }: FinancePanelProps) {
           <LoanManager />
         )}
 
+        {/* Ответ модели непредсказуем: если проверка в advisorPayload.ts что-то пропустит, упадёт
+            одна вкладка, а не вся игра (аудит 12.2026, п. 113). */}
         {activeTab === 'advisor' && (
-          <AIAdvisor />
+          <PanelBoundary label="Советник">
+            <AIAdvisor />
+          </PanelBoundary>
         )}
 
         {activeTab === 'p2p' && (

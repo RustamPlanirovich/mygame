@@ -77,14 +77,23 @@ export const baseCreditsPerSecond = (
   multipliers?: ProximityMultipliers,
 ): Decimal => sumPlaced(tiles, CREDITS_PER_SECOND, multipliers);
 
-/** Множители близости только тех зданий, что печатают валюту, — из каталога с посчитанным соседством. */
+/**
+ * Множители только тех зданий, что печатают валюту: соседство из каталога и, если передан
+ * `policyMultipliers`, политики по id здания (`policyEffects.buildingTypeMultipliers`).
+ *
+ * Политики сюда не доходили вовсе: у ферм и лабораторий нет `production`, а множитель по id
+ * тик применяет только к нему. «Биткоин-бум» и «Квантовые вычисления» стоили 250–300 влияния и
+ * не давали ничего (аудит 12.2026, п. 164).
+ */
 export function currencyProximityMultipliers(
   buildings: ReadonlyArray<{ id: string; proximityMultiplier?: number }>,
+  policyMultipliers?: Readonly<Record<string, number>>,
 ): ProximityMultipliers {
   const out: Record<string, number> = {};
   for (const b of buildings) {
     if (RP_PER_SECOND[b.id] === undefined && CREDITS_PER_SECOND[b.id] === undefined && INFLUENCE_PER_SECOND[b.id] === undefined) continue;
-    if (b.proximityMultiplier !== undefined && b.proximityMultiplier !== 1) out[b.id] = b.proximityMultiplier;
+    const mult = (b.proximityMultiplier ?? 1) * (policyMultipliers?.[b.id] ?? 1);
+    if (mult !== 1) out[b.id] = mult;
   }
   return out;
 }

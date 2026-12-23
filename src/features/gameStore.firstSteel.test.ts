@@ -69,6 +69,17 @@ function freeAround(x: number, y: number, radius = 2): [number, number][] {
   return out;
 }
 
+/**
+ * Из свободных клеток — ближайшая к базе. Плавильня в семи клетках от базы работает, но сталь
+ * остаётся в ней: доставка туда не достаёт. Бот брал просто первую клетку ромба, и если жила руды
+ * лежала с края, проба краснела от раскладки карты, а не от баланса.
+ */
+const nearestToBase = (spots: [number, number][]) => {
+  const b = getBasePos(S().grid);
+  const far = ([x, y]: [number, number]) => Math.hypot(x - b.x, y - b.y);
+  return [...spots].sort((p, q) => far(p) - far(q))[0];
+};
+
 beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date('2026-09-29T12:00:00Z'));
@@ -128,7 +139,7 @@ describe('первая волна забега против честной це�
       }
       // 6. Плавильня рядом с рудой.
       if (s.research.technologies.basic_processing && count('steel_smelter_mk1') === 0) {
-        const spot = freeAround(anchor[0], anchor[1], 5)[0];
+        const spot = nearestToBase(freeAround(anchor[0], anchor[1], 5));
         if (spot && place('steel_smelter_mk1', spot[0], spot[1])) {
           smelterAt = clock;
           return true;

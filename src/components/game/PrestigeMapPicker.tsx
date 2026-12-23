@@ -10,13 +10,14 @@
  * требования по состоянию ЭТОГО забега — сброс технологий случится уже после выбора.
  */
 
-import { Suspense, lazy, useMemo, useState } from 'react';
+import { Suspense, useMemo, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { getMapDefinition } from '../../core/constants/maps';
 import type { MapId } from '../../core/gameTypes.maps';
 import { GameIcon } from '../ui/icons';
+import { WindowBoundary, lazyWithRetry } from '../ui';
 
-const MapSelector = lazy(() => import('./MapSelector').then((m) => ({ default: m.MapSelector })));
+const MapSelector = lazyWithRetry(() => import('./MapSelector').then((m) => ({ default: m.MapSelector })));
 
 export function PrestigeMapPicker({
   value,
@@ -63,21 +64,23 @@ export function PrestigeMapPicker({
       </button>
 
       {open && (
-        <Suspense fallback={null}>
-          <MapSelector
-            title="Где перезапустить протокол"
-            confirmLabel="Выбрать планету"
-            unlockedTechnologies={unlockedTechnologies}
-            ascensionLevel={ascensionCount}
-            playtimeHours={playtimeHours}
-            currentMapId={value}
-            onSelectMap={(mapId) => {
-              onChange(mapId as MapId);
-              setOpen(false);
-            }}
-            onClose={() => setOpen(false)}
-          />
-        </Suspense>
+        <WindowBoundary label="Выбор планеты" onClose={() => setOpen(false)}>
+          <Suspense fallback={null}>
+            <MapSelector
+              title="Где перезапустить протокол"
+              confirmLabel="Выбрать планету"
+              unlockedTechnologies={unlockedTechnologies}
+              ascensionLevel={ascensionCount}
+              playtimeHours={playtimeHours}
+              currentMapId={value}
+              onSelectMap={(mapId) => {
+                onChange(mapId as MapId);
+                setOpen(false);
+              }}
+              onClose={() => setOpen(false)}
+            />
+          </Suspense>
+        </WindowBoundary>
       )}
     </div>
   );

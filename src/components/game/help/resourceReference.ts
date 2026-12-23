@@ -13,7 +13,7 @@ import type Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../../../core/gameTypes';
 import { D } from '../../../core/math/format';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
-import { BASE_RESOURCE_PRICES, TRADEABLE_RESOURCES } from '../../../core/constants/market';
+import { MARKET_BASE_PRICES_BY_RESOURCE, TRADEABLE_RESOURCES } from '../../../core/constants/market';
 import { resourceIcon } from '../../../core/i18n/label';
 
 /**
@@ -202,7 +202,7 @@ export function buildResourceReference(input: ResourceReferenceInput): ResourceF
   const ensure = (resource: ResourceType): ResourceFacts => {
     const existing = byResource.get(resource);
     if (existing) return existing;
-    const price = BASE_RESOURCE_PRICES[resource];
+    const price = MARKET_BASE_PRICES_BY_RESOURCE[resource];
     const cap = baseCaps[resource];
     const fresh: ResourceFacts = {
       id: resource,

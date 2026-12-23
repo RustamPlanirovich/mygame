@@ -19,25 +19,6 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
       resources: ['ore', 'carbon', 'copper']
     }
   },
-  /*
-   * Была «Простые электростанции» за 150 🔬 с пустым списком зданий: угольной станции в
-   * каталоге нет, а Аварийный Генератор нельзя прятать за технологию — он единственный
-   * источник энергии на старте и цель первого поручения. Технология-предпосылка, которая
-   * ничего не открывает, в первом забеге читалась как обман: шаг цепочки «откройте
-   * технологию» закрывался ею, и игрок получал за свои очки ничего. Теперь она открывает
-   * Энергохранилище — здание, которое до этого лежало в каталоге без замка (Scens/16, §1.5).
-   */
-  simple_power: {
-    id: 'simple_power',
-    name: 'Энергохранилища',
-    description: 'Крупные накопители: запас энергии на волну и на ночь',
-    era: 1,
-    cost: 150,
-    prerequisites: ['basic_mining'],
-    unlocks: {
-      buildings: ['energy_storage_mk1']
-    }
-  },
   basic_processing: {
     id: 'basic_processing',
     name: 'Базовая переработка',
@@ -55,6 +36,30 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     unlocks: {
       buildings: ['steel_smelter_mk1'], // в каталоге сталелитейное здание называется «Плавильня: Сталь»
       resources: ['steel']
+    }
+  },
+  /*
+   * Была «Простые электростанции» за 150 🔬 с пустым списком зданий: угольной станции в
+   * каталоге нет, а Аварийный Генератор нельзя прятать за технологию — он единственный
+   * источник энергии на старте и цель первого поручения. Технология-предпосылка, которая
+   * ничего не открывает, в первом забеге читалась как обман: шаг цепочки «откройте
+   * технологию» закрывался ею, и игрок получал за свои очки ничего. Теперь она открывает
+   * Энергохранилище — здание, которое до этого лежало в каталоге без замка (Scens/16, §1.5).
+   *
+   * Стоит ПОСЛЕ переработки и требует её (аудит 12.2026, п. 142). К шагу «откройте технологию»
+   * у новичка ровно 160 🔬, а «Энергохранилища» стоили те же 150 и были первой строкой списка с
+   * такой же кнопкой: выбрав их, он оставался с 10 🔬 и вставшей главой. Теперь на этом шаге
+   * купить можно только то, что ведёт дальше.
+   */
+  simple_power: {
+    id: 'simple_power',
+    name: 'Энергохранилища',
+    description: 'Крупные накопители: запас энергии на волну и на ночь',
+    era: 1,
+    cost: 150,
+    prerequisites: ['basic_processing'],
+    unlocks: {
+      buildings: ['energy_storage_mk1']
     }
   },
   solar_panels: {
@@ -102,22 +107,30 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     cost: 2200,
     prerequisites: ['basic_processing'],
     unlocks: {
-      // Здания на химикатах, бензине и сплавах раньше не имели технологии и висели в каталоге с первой минуты (Scens/17, §1.1).
-      buildings: ['oil_refinery_mk1', 'gas_refinery_mk1', 'chemical_plant_mk1', 'fuel_power_plant_mk1', 'liquid_fuel_plant_mk1', 'dynamite_factory_mk1', 'battery_factory_mk1', 'chrome_alloy_smelter_mk1', 'titanium_alloy_smelter_mk1', 'chrome_mine_mk1', 'titanium_mine_mk1'],
-      resources: ['gasoline', 'chemicals']
+      /*
+       * Здания на химикатах, бензине и сплавах раньше не имели технологии и висели в каталоге с первой минуты (Scens/17, §1.1).
+       *
+       * Карьер и стекольный завод — здесь же, а не за «Полупроводниками» и «Стеклом» (аудит
+       * 12.2026, п. 51): НПЗ, единственный источник пластика, сам стоит 30 стекла, и без них он
+       * открывался зданием, которое нечем построить ещё 8 700 🔬. Весь порядок сторожит
+       * techTreeSupply.test.ts.
+       */
+      buildings: ['oil_refinery_mk1', 'gas_refinery_mk1', 'chemical_plant_mk1', 'fuel_power_plant_mk1', 'liquid_fuel_plant_mk1', 'dynamite_factory_mk1', 'battery_factory_mk1', 'chrome_alloy_smelter_mk1', 'titanium_alloy_smelter_mk1', 'chrome_mine_mk1', 'titanium_mine_mk1', 'sand_quarry_mk1', 'glass_factory_mk1'],
+      resources: ['gasoline', 'chemicals', 'sand', 'glass', 'plastic']
     }
   },
   plastics_glass: {
     id: 'plastics_glass',
-    name: 'Пластик и стекло',
-    description: 'Производство пластмасс и стекла для промышленности',
+    // Имя было «Пластик и стекло», но и то и другое теперь даёт ступень раньше; id прежний — он в сейвах.
+    name: 'Волокно и двигатели',
+    description: 'Волокно из пластика, композиты и двигатели на его основе',
     era: 2,
     cost: 3200,
     prerequisites: ['advanced_processing'],
     unlocks: {
       // Волокно — из пластика, двигатель — из волокна: без этой технологии им нечего потреблять.
-      buildings: ['glass_factory_mk1', 'fiber_factory_mk1', 'engine_factory_mk1'],
-      resources: ['plastic', 'glass']
+      buildings: ['fiber_factory_mk1', 'engine_factory_mk1'],
+      resources: ['fiber', 'engine']
     }
   },
   semiconductors: {
@@ -128,8 +141,8 @@ export const TECHNOLOGIES: Record<TechnologyId, Technology> = {
     cost: 5500,
     prerequisites: ['plastics_glass'],
     unlocks: {
-      buildings: ['semiconductor_factory_mk1', 'sand_quarry_mk1'],
-      resources: ['semiconductors', 'sand']
+      buildings: ['semiconductor_factory_mk1'],
+      resources: ['semiconductors']
     }
   },
   gas_power: {

@@ -24,6 +24,7 @@ import {
   baseResearchPointsPerSecond,
   currencyProximityMultipliers,
 } from '../../core/production/currencyRates';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
 
 const HALF_HOUR = 1800;
@@ -64,8 +65,11 @@ export function PrestigeRunSummary() {
     const mult = prestigeGainMultiplier(state);
     const gainNow = Math.floor(breakdown.total * mult);
 
-    // Ставки валют — как их считает тик и показывает шапка: клетки × соседство × энергия.
-    const proximity = currencyProximityMultipliers(state.buildings);
+    // Ставки валют — как их считает тик и показывает шапка: клетки × соседство × политики × энергия.
+    const proximity = currencyProximityMultipliers(
+      state.buildings,
+      aggregatePolicyEffects(state.politics.activePolicies).buildingTypeMultipliers,
+    );
     const eff = state.energyEfficiency;
     const rates = {
       credits: baseCreditsPerSecond(state.grid.tiles, proximity).mul(eff),
@@ -122,7 +126,7 @@ export function PrestigeRunSummary() {
       <div className="grid grid-cols-3 gap-2">
         <Column title="Останется" tone="text-green-400" items={summary.keep} />
         <Column title="Уйдёт" tone="text-red-400" items={summary.lose} />
-        <Column title="Получишь" tone="text-cyan-400" items={summary.gain} />
+        <Column title="Получите" tone="text-cyan-400" items={summary.gain} />
       </div>
       {/* Прогноз: когда сбрасывать выгоднее. Плоский прогноз — тоже ответ: растите пик. */}
       <div className="mt-2 pt-2 border-t border-gray-700 text-[10px] text-gray-300">

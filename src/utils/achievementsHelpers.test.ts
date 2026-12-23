@@ -7,7 +7,8 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { checkAchievements } from './achievementsHelpers';
+import { checkAchievements, createAchievementMeter } from './achievementsHelpers';
+import { getAchievementById } from '../core/constants/achievements';
 import { useGameStore } from '../features/gameStore';
 import type { GameState } from '../core/gameTypes';
 
@@ -179,5 +180,76 @@ describe('unlockAchievements в сторе', () => {
     const before = useGameStore.getState().achievements;
     useGameStore.getState().unlockAchievements([]);
     expect(useGameStore.getState().achievements).toBe(before);
+  });
+});
+
+/**
+ * «Перфекционист» (аудит 12.2026, п. 140): описание говорило «во всех районах», а хватало одного —
+ * двенадцать бесплатных генераторов рядом стоили половины ранней науки на пятой минуте.
+ */
+describe('«Перфекционист» требует всех районов и трёх разных типов', () => {
+  /** Плотная кучка из n зданий; кучки разных типов разнесены, чтобы не сливаться. */
+  const cluster = (id: string, n: number, at: number): Record<string, string> =>
+    Object.fromEntries(Array.from({ length: n }, (_, i) => [`${at + (i % 4)},${Math.floor(i / 4)}`, id]));
+
+  const unlockedWith = (tiles: Record<string, string>): boolean => {
+    const state = stateWith({});
+    return captureUnlocks({ ...state, grid: { ...state.grid, tiles } }).includes('perfectionist');
+  };
+
+  const energy = cluster('generator_mk1', 12, 0);
+  const mining = cluster('miner_mk1', 12, 10);
+  const production = cluster('steel_smelter_mk1', 12, 20);
+
+  it('одного доведённого района мало', () => {
+    expect(unlockedWith(energy)).toBe(false);
+    expect(unlockedWith({ ...energy, ...mining })).toBe(false);
+  });
+
+  it('два района одного типа — это всё ещё один тип', () => {
+    expect(unlockedWith({ ...energy, ...cluster('generator_mk1', 12, 10), ...cluster('generator_mk1', 12, 20) })).toBe(false);
+  });
+
+  it('три разных района, все с наибольшим бонусом, — выдаётся', () => {
+    expect(unlockedWith({ ...energy, ...mining, ...production })).toBe(true);
+  });
+
+  it('четвёртый, недоведённый район держит награду', () => {
+    const weak = cluster('research_center_mk1', 4, 30);
+    expect(unlockedWith({ ...energy, ...mining, ...production, ...weak })).toBe(false);
+  });
+
+  it('уже полученное не отбирается, хотя условие стало строже', () => {
+    const state = stateWith({});
+    useGameStore.setState({ achievements: { ...state.achievements, unlocked: { perfectionist: 1 } } });
+    checkAchievements(useGameStore.getState());
+    expect(useGameStore.getState().achievements.unlocked.perfectionist).toBe(1);
+  });
+});
+
+describe('полоса прогресса меряет то же, что выдача (аудит 12.2026, п. 195)', () => {
+  it('двенадцать зданий — это 12 из 100, а не длина каталога', () => {
+    const state = stateWith({ enemiesKilled: 7 });
+    const tiles = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i},0`, 'miner_mk1']));
+    const measure = createAchievementMeter({ ...state, grid: { ...state.grid, tiles } });
+    expect(measure(getAchievementById('metropolis')!)).toBe(12);
+    // Боевые достижения показывали ноль всегда: «Убийца демонов» 0/100 после семи убитых.
+    expect(measure(getAchievementById('demon_slayer')!)).toBe(7);
+  });
+});
+
+describe('уведомления о достижениях (аудит 12.2026, п. 193)', () => {
+  it('новое — первым, а вытесняются самые старые', () => {
+    stateWith({});
+    const old = Array.from({ length: 50 }, (_, i) => ({
+      id: `n${i}`, type: 'info' as const, title: `n${i}`, message: '', timestamp: 1000 - i, read: false,
+    }));
+    useGameStore.setState((s) => ({ galaxies: { ...s.galaxies, notifications: old } }));
+    useGameStore.getState().unlockAchievements(['first_steps']);
+    const list = useGameStore.getState().galaxies.notifications;
+    expect(list).toHaveLength(50);
+    expect(list[0].id).toContain('achievement_first_steps');
+    expect(list[1].id).toBe('n0');
+    expect(list.some((n) => n.id === 'n49')).toBe(false);
   });
 });

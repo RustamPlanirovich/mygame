@@ -15,6 +15,7 @@
  */
 
 import { getAuthHeaders } from './settingsApi';
+import type { GrantOutcome } from '../core/systems/adminGrant';
 
 export interface PendingGrant {
   grantId: string;
@@ -25,10 +26,13 @@ export interface PendingGrant {
   createdAt: number;
 }
 
-/** Что именно применилось: уходит в ack и остаётся в журнале рядом с выдачей. */
+/**
+ * Что именно применилось: уходит в ack и остаётся в журнале рядом с выдачей. `grants` — итог по
+ * каждой выдаче: без него администратор видел «выдано» там, где всё упёрлось в полный склад.
+ */
 export interface GrantApplyReport {
   applied: string[];
-  skipped?: string[];
+  grants?: Record<string, GrantOutcome>;
 }
 
 export async function fetchPendingGrants(): Promise<PendingGrant[]> {

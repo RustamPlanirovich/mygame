@@ -5,6 +5,25 @@ import { lockVaultRows, vaultBalance, vaultLock, vaultUnlock, dbUnits, fromUnits
 const U = dbUnits;
 const DAY = 86400000;
 
+/**
+ * Что гильдия предлагает одновременно (аудит 12.2026, п. 39).
+ *
+ * Раньше предложение было одно: без залога и с порогом 500, а 500 — это рейтинг только что
+ * созданного аккаунта. Порога фактически не было: новый аккаунт брал 2000 и пропадал, и казна
+ * раздавалась всем, кто готов завести ещё одну почту.
+ *
+ * Заём без залога теперь требует 530 — это три возвращённых займа, по +10 за каждый. Чтобы их
+ * было где вернуть, рядом стоит заём под залог: он доступен всем и гильдии ничем не грозит.
+ */
+const GUILD_LOANS = [
+  { amount: '2000', interestRate: '0.24', termDays: 7, minCreditScore: 300, requiresCollateral: true },
+  { amount: '2000', interestRate: '0.24', termDays: 7, minCreditScore: 530, requiresCollateral: false },
+];
+/** Сколько свободных кредитов гильдия оставляет себе после каждого нового предложения. */
+const OWN_RESERVE = U('20000');
+const sameLoan = (offer, loan) => offer.requires_collateral === loan.requiresCollateral
+  && offer.min_credit_score === loan.minCreditScore;
+
 export async function stepGuildLending(client, row, state, now, enabled) {
   const playerId = row.player_id;
   const offers = await client.query("SELECT * FROM p2p_loan_offers WHERE lender_id = $1 AND status = 'open'", [playerId]);
@@ -68,11 +87,22 @@ export async function stepGuildLending(client, row, state, now, enabled) {
     }
     return;
   }
-  // Свободный резерв после торговли, гарантий и проектов: один небольшой оффер, максимум 20 займов.
+  // Предложения на прежних условиях (без залога, порог 500) закрываются сразу, а не ждут срока:
+  // иначе ещё неделю после обновления деньги гильдии раздавались бы по-старому.
+  const current = [];
+  for (const offer of offers.rows) {
+    if (GUILD_LOANS.some(loan => sameLoan(offer, loan))) current.push(offer);
+    else await closeLoanOffer(client, offer.id, playerId);
+  }
+  // Свободный резерв после торговли, гарантий и проектов: небольшие офферы, максимум 20 займов.
   locked = await lockVaultRows(client, [{ playerId, resource: VAULT_CREDITS }]);
   available = vaultBalance(locked, playerId, VAULT_CREDITS).availableU;
   const active = (await client.query("SELECT COUNT(*)::int AS n FROM p2p_loans WHERE lender_id = $1 AND status = 'active'", [playerId])).rows[0].n;
-  if (!offers.rowCount && available >= U('22000') && active < 20) {
-    await createLoanOffer(client, playerId, { amount: '2000', interestRate: '0.24', termDays: 7, minCreditScore: 500 }, now);
+  if (active >= 20) return;
+  for (const loan of GUILD_LOANS) {
+    if (current.some(offer => sameLoan(offer, loan))) continue;
+    if (available < OWN_RESERVE + U(loan.amount)) break;
+    await createLoanOffer(client, playerId, loan, now);
+    available -= U(loan.amount);
   }
 }

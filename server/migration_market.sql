@@ -151,50 +151,13 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
--- Функция для обновления статистики трейдера после сделки
-CREATE OR REPLACE FUNCTION update_trader_stats()
-RETURNS TRIGGER AS $$
-BEGIN
-  -- Обновляем статистику покупателя
-  INSERT INTO traders (player_id, player_name, total_trades, successful_trades, total_volume, member_since)
-  VALUES (NEW.buyer_id, '', 1, 1, NEW.total_amount, NOW())
-  ON CONFLICT (player_id) DO UPDATE SET
-    total_trades = traders.total_trades + 1,
-    successful_trades = traders.successful_trades + 1,
-    total_volume = traders.total_volume + EXCLUDED.total_volume;
-  
-  -- Обновляем статистику продавца
-  INSERT INTO traders (player_id, player_name, total_trades, successful_trades, total_volume, member_since)
-  VALUES (NEW.seller_id, '', 1, 1, NEW.total_amount, NOW())
-  ON CONFLICT (player_id) DO UPDATE SET
-    total_trades = traders.total_trades + 1,
-    successful_trades = traders.successful_trades + 1,
-    total_volume = traders.total_volume + EXCLUDED.total_volume;
-  
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE OR REPLACE TRIGGER trigger_update_trader_stats
-AFTER INSERT ON market_trades
-FOR EACH ROW
-EXECUTE FUNCTION update_trader_stats();
-
--- Функция для записи истории цен
-CREATE OR REPLACE FUNCTION record_price_history()
-RETURNS TRIGGER AS $$
-BEGIN
-  INSERT INTO market_price_history (resource, price, volume, recorded_at)
-  VALUES (NEW.resource, NEW.price_per_unit, NEW.quantity, NOW());
-  
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
-CREATE OR REPLACE TRIGGER trigger_record_price_history
-AFTER INSERT ON market_trades
-FOR EACH ROW
-EXECUTE FUNCTION record_price_history();
+-- Статистику трейдера и историю цен по сделке пишет код (server/market.js, matchOrder).
+-- Раньше здесь стояли триггеры с тем же самым, и каждая сделка считалась дважды
+-- (аудит 12.2026, п. 137). Снимаем их, если миграцию уже применяли.
+DROP TRIGGER IF EXISTS trigger_update_trader_stats ON market_trades;
+DROP TRIGGER IF EXISTS trigger_record_price_history ON market_trades;
+DROP FUNCTION IF EXISTS update_trader_stats();
+DROP FUNCTION IF EXISTS record_price_history();
 
 -- Функция для очистки старой истории цен (хранить последние 30 дней)
 CREATE OR REPLACE FUNCTION cleanup_price_history()

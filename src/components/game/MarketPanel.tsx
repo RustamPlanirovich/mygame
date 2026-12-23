@@ -11,6 +11,7 @@ import { GlobalMarketPanel } from './market/GlobalMarketPanel';
 import { GameIcon } from '../ui/icons';
 import { Alert } from '../ui';
 import { checkStorageRoom, storageRoomNotice } from '../../core/systems/storageRoom';
+import { buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf } from '../../core/systems/marketPrice';
 
 const TRADEABLE: TradeResourceType[] = ['ore', 'ice', 'carbon', 'steel'];
 
@@ -60,6 +61,8 @@ export function MarketPanel() {
   const currency = useGameStore((s) => s.currency);
   const sellResource = useGameStore((s) => s.sellResource);
   const buyResource = useGameStore((s) => s.buyResource);
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const researchLevels = useGameStore((s) => s.research.levels);
 
   /*
    * Активная вкладка живёт в uiStore, а не в useState: на биржу должен уметь переводить
@@ -83,8 +86,12 @@ export function MarketPanel() {
 
   const basePrice = market.prices[selected];
   const eventMult = market.event?.multiplier ?? 1.0;
-  const sellUnit = basePrice.mul(D(eventMult)); // Sell at market price with event modifier
-  const buyUnit = basePrice.mul(D(eventMult)).mul(D(1.3)); // Buy at +30% markup
+  // Та же функция цены, что у стора: панель не знала про политики и «Маржу» и обещала 31,6 ₡
+  // там, где начислялось 39,55 (аудит 12.2026, п. 103).
+  const terms = tradeTermsOf(activePolicies, researchLevels);
+  const quote = marketQuote(basePrice, eventMult);
+  const sellUnit = sellUnitPrice(quote, terms);
+  const buyUnit = buyUnitPrice(quote, terms);
 
   const points = market.history?.[selected] ?? [];
   const chartStats = useMemo(() => {

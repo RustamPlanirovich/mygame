@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
-import { applyGrantToSaveData, buildGrantDeltas } from './admin.js';
+import { applyGrantToSaveData, buildGrantDeltas, queuedGrantMessage, readGrantReport } from './admin.js';
 
 const D = (v) => new Decimal(v);
 
@@ -60,6 +60,17 @@ describe('applyGrantToSaveData: ресурсы', () => {
     const r = applyGrantToSaveData(makeSave(), { resourceDeltas: { steel: D(999999) } });
     expect(r.data.grid.buffers.base.steel).toBe('1000');
     expect(r.clamped).toContain('steel');
+  });
+
+  it('излишек над уменьшенным лимитом выдача не срезает (аудит 12.2026, п. 122)', () => {
+    const save = makeSave();
+    save.grid.buffers.base.steel = '7000';
+    const more = applyGrantToSaveData(save, { resourceDeltas: { steel: D(50) } });
+    expect(more.data.grid.buffers.base.steel).toBe('7000');
+    expect(more.clamped).toContain('steel');
+    const less = applyGrantToSaveData(save, { resourceDeltas: { steel: D(-500) } });
+    expect(less.data.grid.buffers.base.steel).toBe('6500');
+    expect(less.clamped).toEqual([]);
   });
 
   it('честно отказывается, если в сейве нет grid.buffers.base', () => {
@@ -117,5 +128,45 @@ describe('buildGrantDeltas', () => {
     const out = buildGrantDeltas({ credits: D('1e100') }, {});
     expect(typeof out['currency.credits']).toBe('string');
     expect(out['currency.credits']).toBe(D('1e100').toString());
+  });
+});
+
+/** Аудит 12.2026, п. 138: в журнал попадает то, что начислилось, а не то, что просили. */
+describe('readGrantReport', () => {
+  const deltas = { 'currency.credits': '500', 'resources.ore': '10000' };
+  const read = (outcome) => readGrantReport({ applied: ['7'], grants: { 7: outcome } }, '7', deltas);
+
+  it('берёт фактические прибавки по полям самой выдачи', () => {
+    expect(read({ applied: { 'currency.credits': '500', 'resources.ore': '200' }, clamped: ['ore'] })).toEqual({
+      applied: { 'currency.credits': '500', 'resources.ore': '200' },
+      clamped: ['ore'],
+    });
+  });
+
+  it('посторонние поля и не числа в журнал не пускает', () => {
+    const report = read({
+      applied: { 'resources.ore': '<b>много</b>', 'currency.influence': '1e9', 'currency.credits': 5 },
+      clamped: ['ore', 'ore', 'steel', { x: 1 }],
+    });
+    expect(report).toEqual({ applied: { 'currency.credits': null, 'resources.ore': null }, clamped: ['ore'] });
+  });
+
+  it('старая вкладка без отчёта — «неизвестно», а не «ноль»', () => {
+    for (const report of [undefined, null, 'x', { applied: ['7'] }, { grants: { 8: { applied: {} } } }]) {
+      expect(readGrantReport(report, '7', deltas)).toEqual({ applied: null, clamped: [] });
+    }
+  });
+});
+
+describe('queuedGrantMessage', () => {
+  it('другая партия: «несколько секунд» не обещаем, даже если игрок в сети', () => {
+    const text = queuedGrantMessage({ otherSlot: true, streamConnected: true });
+    expect(text).toContain('другой партии');
+    expect(text).not.toContain('секунд');
+  });
+
+  it('та же партия: в сети — сразу, не в сети — при входе', () => {
+    expect(queuedGrantMessage({ otherSlot: false, streamConnected: true })).toContain('секунд');
+    expect(queuedGrantMessage({ otherSlot: false, streamConnected: false })).toContain('откроет игру');
   });
 });

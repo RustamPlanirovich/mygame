@@ -1,6 +1,6 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useOptimizedGameLoop } from './hooks/useOptimizedGameLoop';
-import { useGameStore } from './features/gameStore';
+import { snapshotWorkingSave, useGameStore } from './features/gameStore';
 import { useUiStore } from './features/uiStore';
 import { consumeDailyHandoff } from './utils/dailyApi';
 import { TopBar } from './components/game/TopBar';
@@ -20,6 +20,7 @@ import { SignalOverlay } from './components/game/SignalOverlay';
 import { ProductionChainOverlay } from './components/game/ProductionChainOverlay';
 import { Minimap } from './components/game/Minimap';
 import { FlowLegend } from './components/game/FlowLegend';
+import { ConfirmHost } from './components/game/ConfirmHost';
 import { AuthForm } from './components/auth/AuthForm';
 import { useOfflineTrading } from './components/game/finance/OfflineProfitModal';
 import { useAdvisorStore } from './features/advisorStore';
@@ -30,11 +31,16 @@ import { useGameHotkeys } from './hooks/useHotkeys';
 import { useMarketTransactions } from './hooks/useMarketTransactions';
 import { useDevice, useRecommendedSettings } from './hooks/useDevice';
 import { cleanupLegacyLocalStorage } from './utils/cleanupLocalStorage';
-import { isAuthenticated, getCurrentSession, getCurrentSlotId, loadSettingsFromServer } from './utils/settingsApi';
+import { isAuthenticated, getCurrentSession, loadSettingsFromServer, SESSION_UNREACHABLE } from './utils/settingsApi';
+import { closeSaveSession, setSaveUser, useSaveSession } from './features/saveRevision';
+import { isTemporaryLoadError, loadProblemText } from './features/saveLoader';
+import { BootScreen } from './components/game/save/BootScreen';
+import { SaveGuard } from './components/game/save/SaveGuard';
 import { clearResetTokenFromLocation, readResetTokenFromLocation } from './utils/authApi';
 import type { GameSettings } from './core/gameTypes.settings';
 import { AnnouncementBanner } from './components/admin';
-import { Modal, PanelBoundary } from './components/ui';
+import { Modal, PanelBoundary, QuietBoundary, WindowBoundary, lazyWithRetry } from './components/ui';
+import { setReloadSave } from './utils/reloadPage';
 import type { AdminRole } from './utils/adminApi';
 import { useHudTheme } from './hooks/useHudTheme';
 
@@ -44,20 +50,30 @@ import { useHudTheme } from './hooks/useHudTheme';
  * Все они открываются редко (некоторые — никогда: админку видит только персонал, чит-панель
  * живёт лишь в dev), а грузились в главном чанке до первого кадра. Каждое окно теперь
  * монтируется ТОЛЬКО когда открыто: без этого lazy-чанк подтянулся бы сразу и смысла не было.
+ *
+ * `lazyWithRetry` и границы вокруг каждого окна — аудит 12.2026, п. 8: после выкатки новой версии
+ * файла окна на сервере уже нет, и без границы отказ загрузки уносил всю игру на экран сбоя.
  */
-const HelpModal = lazy(() => import('./components/game/help/HelpPanel').then((m) => ({ default: m.HelpModal })));
-const SaveManager = lazy(() => import('./components/game/SaveManager').then((m) => ({ default: m.SaveManager })));
-const GameSlotsManager = lazy(() => import('./components/game/GameSlotsManager').then((m) => ({ default: m.GameSlotsManager })));
-const ProfilePanel = lazy(() => import('./components/game/ProfilePanel').then((m) => ({ default: m.ProfilePanel })));
-const CheatPanel = lazy(() => import('./components/game/CheatPanel').then((m) => ({ default: m.CheatPanel })));
-const OfflineProfitModal = lazy(() => import('./components/game/finance/OfflineProfitModal').then((m) => ({ default: m.OfflineProfitModal })));
-const OfflineMiningModal = lazy(() => import('./components/game/OfflineMiningModal').then((m) => ({ default: m.OfflineMiningModal })));
-const AdminPanel = lazy(() => import('./components/admin').then((m) => ({ default: m.AdminPanel })));
+const HelpModal = lazyWithRetry(() => import('./components/game/help/HelpPanel').then((m) => ({ default: m.HelpModal })));
+const SaveManager = lazyWithRetry(() => import('./components/game/SaveManager').then((m) => ({ default: m.SaveManager })));
+const GameSlotsManager = lazyWithRetry(() => import('./components/game/GameSlotsManager').then((m) => ({ default: m.GameSlotsManager })));
+const ProfilePanel = lazyWithRetry(() => import('./components/game/ProfilePanel').then((m) => ({ default: m.ProfilePanel })));
+const CheatPanel = lazyWithRetry(() => import('./components/game/CheatPanel').then((m) => ({ default: m.CheatPanel })));
+const OfflineProfitModal = lazyWithRetry(() => import('./components/game/finance/OfflineProfitModal').then((m) => ({ default: m.OfflineProfitModal })));
+const OfflineMiningModal = lazyWithRetry(() => import('./components/game/OfflineMiningModal').then((m) => ({ default: m.OfflineMiningModal })));
+const AdminPanel = lazyWithRetry(() => import('./components/admin').then((m) => ({ default: m.AdminPanel })));
 
+// «Обновить страницу» на экране незагрузившегося раздела сначала записывает игру (п. 8).
+setReloadSave(() => useGameStore.getState().saveGame());
 
 function App() {
   const [user, setUser] = useState<{ id: number; email: string; role?: AdminRole } | null>(null);
-  const [isAuthChecked, setIsAuthChecked] = useState(false);
+  /*
+   * offline — «не узнали»: сервер молчит, а токен цел. Это не «не вошёл» (аудит 12.2026, п. 116):
+   * форма входа на обрыве связи подменяла собой игру, у которой всё в порядке.
+   */
+  const [authStatus, setAuthStatus] = useState<'checking' | 'offline' | 'done'>('checking');
+  const [authBusy, setAuthBusy] = useState(false);
   /*
    * Ссылка сброса пароля (`/#reset=…`, bigplan 55). Форма нового пароля показывается и
    * поверх уже вошедшего игрока: ссылку могли открыть в браузере, где вход ещё жив (или чужой).
@@ -158,33 +174,16 @@ function App() {
    */
   const offlineMining = useGameStore(state => state.offlineMining);
   
-  // Отслеживаем slotId с реактивным обновлением
-  const [currentSlotId, setCurrentSlotId] = useState<number | null>(getCurrentSlotId());
-  
-  // Обновляем slotId при изменении localStorage
-  useEffect(() => {
-    const updateSlotId = () => {
-      const newSlotId = getCurrentSlotId();
-      console.log('[App] SlotId updated:', newSlotId);
-      setCurrentSlotId(newSlotId);
-    };
-    
-    // Проверяем slotId сразу и через секунду (после загрузки)
-    updateSlotId();
-    const timeout = setTimeout(updateSlotId, 1000);
-    
-    // Слушаем изменения localStorage
-    window.addEventListener('storage', updateSlotId);
-    
-    // Слушаем кастомное событие при смене слота
-    window.addEventListener('slotChanged', updateSlotId);
-    
-    return () => {
-      clearTimeout(timeout);
-      window.removeEventListener('storage', updateSlotId);
-      window.removeEventListener('slotChanged', updateSlotId);
-    };
-  }, [user]); // Обновляем при смене пользователя
+  /*
+   * Слот — из памяти этой вкладки и только у загруженной партии (аудит 12.2026, п. 12). Раньше он
+   * читался из localStorage, общего на все вкладки: планы и офлайн-торговля одной игры
+   * подключались к другой, открытой рядом.
+   */
+  const gameLoaded = useSaveSession(state => state.loaded);
+  const loadError = useSaveSession(state => state.loadError);
+  const gameLoading = useSaveSession(state => state.loading);
+  const sessionSlotId = useSaveSession(state => state.slotId);
+  const currentSlotId = gameLoaded ? sessionSlotId : null;
   
   // Offline trading hook - автоматически сохраняет состояние и считает прибыль
   useOfflineTrading(currentSlotId);
@@ -266,37 +265,44 @@ function App() {
   useGameHotkeys(device.isDesktop);
 
   // Проверяем авторизацию при загрузке
-  useEffect(() => {
-    const checkAuth = async () => {
-      if (isAuthenticated()) {
-        try {
-          const session = await getCurrentSession();
-          if (session.ok && session.user) {
-            // role приходит из /api/auth/session и решает, показывать ли вход в админку.
-            setUser({
-              id: session.user.id,
-              email: session.user.email,
-              role: session.user.role as AdminRole | undefined,
-            });
-          } else {
-            // Токен недействителен, он уже был удален в getCurrentSession
-            setUser(null);
-          }
-        } catch (e) {
-          console.error('Ошибка проверки авторизации:', e);
-          setUser(null);
-        }
+  const checkAuth = useCallback(async () => {
+    if (isAuthenticated()) {
+      setAuthBusy(true);
+      const session = await getCurrentSession();
+      setAuthBusy(false);
+      if (session.error === SESSION_UNREACHABLE) {
+        setAuthStatus('offline');
+        return;
       }
-      setIsAuthChecked(true);
-    };
-    
-    checkAuth();
+      if (session.ok && session.user) {
+        // Чья это вкладка — до загрузки сейва: по нему отбираются локальные снимки.
+        setSaveUser(session.user.id);
+        // role приходит из /api/auth/session и решает, показывать ли вход в админку.
+        setUser({
+          id: session.user.id,
+          email: session.user.email,
+          role: session.user.role as AdminRole | undefined,
+        });
+      } else {
+        // Токен недействителен, он уже был удален в getCurrentSession
+        setUser(null);
+      }
+    }
+    setAuthStatus('done');
   }, []);
 
-  // Load save on mount (только после успешной авторизации)
   useEffect(() => {
-    if (user) {
-      loadGame().then(() => {
+    void checkAuth();
+  }, [checkAuth]);
+
+  /** Открыть партию. Всё, что идёт после, — только над настоящей базой, а не над заглушкой. */
+  const openGame = useCallback(
+    () =>
+      loadGame().then((result) => {
+        if (!result.ok) {
+          if (result.error === 'NOT_AUTHENTICATED') setUser(null);
+          return;
+        }
         // Проверяем и обновляем daily login после загрузки
         checkAndUpdateDailyLogin();
         /*
@@ -329,9 +335,14 @@ function App() {
           useGameStore.getState().selectTile(null);
           useUiStore.getState().close();
         }
-      });
-    }
-  }, [user, loadGame, checkAndUpdateDailyLogin]);
+      }),
+    [loadGame, checkAndUpdateDailyLogin],
+  );
+
+  // Load save on mount (только после успешной авторизации)
+  useEffect(() => {
+    if (user) void openGame();
+  }, [user, openGame]);
   
   // Настройки графики/геймплея приходят с сервера; без этого targetFPS из SettingsPanel
   // никогда не доходил до игрового цикла.
@@ -380,16 +391,55 @@ function App() {
   }
 
   // Показываем форму авторизации, если не проверили авторизацию или пользователь не залогинен
-  if (!isAuthChecked) {
+  if (!user && authStatus !== 'done') {
+    const offline = authStatus === 'offline';
     return (
-      <div className="h-[100dvh] flex items-center justify-center bg-cyber-black">
-        <div className="text-cyan-400">Загрузка...</div>
-      </div>
+      <BootScreen
+        title={offline ? 'Нет связи с сервером' : 'Загрузка...'}
+        message={offline ? 'Вы не вышли из аккаунта, база цела. Проверяем снова каждые несколько секунд.' : undefined}
+        onRetry={offline ? () => void checkAuth() : undefined}
+        autoRetry={offline}
+        busy={authBusy}
+      />
     );
   }
 
   if (!user) {
     return <AuthForm />;
+  }
+
+  /*
+   * Без загруженной базы игру не показываем (аудит 12.2026, п. 10). На экране была бы стартовая
+   * заглушка: игрок принимал её за потерянную партию и строил заново — в то, что не сохранится.
+   */
+  if (!gameLoaded) {
+    if (!loadError) return <BootScreen title="Загрузка базы..." />;
+    const outdated = loadError === 'CLIENT_OUTDATED';
+    return (
+      <>
+        <BootScreen
+          title={outdated ? 'Игра обновилась' : 'База не открылась'}
+          message={loadProblemText(loadError)}
+          retryText={outdated ? 'Обновить страницу' : 'Повторить'}
+          onRetry={outdated ? () => window.location.reload() : () => void openGame()}
+          autoRetry={isTemporaryLoadError(loadError)}
+          busy={gameLoading}
+        >
+          {sessionSlotId !== null && (
+            <button type="button" className="btn" onClick={() => setShowSaveManager(true)}>
+              Сохранения
+            </button>
+          )}
+          <button type="button" className="btn" onClick={() => setShowGameSlots(true)}>
+            Мои игры
+          </button>
+        </BootScreen>
+        <Suspense fallback={null}>
+          {showSaveManager && <SaveManager isOpen onClose={closeSaveManager} />}
+          {showGameSlots && <GameSlotsManager isOpen onClose={closeGameSlots} />}
+        </Suspense>
+      </>
+    );
   }
 
   return (
@@ -420,7 +470,9 @@ function App() {
       <AnnouncementBanner />
 
       {/* Одна строка ресурсов вместо четырёх ярусов панелей (на телефоне — две) */}
-      <TopBar onOpenProfile={openProfile} compact={device.isMobile} />
+      <QuietBoundary label="Верхняя строка">
+        <TopBar onOpenProfile={openProfile} compact={device.isMobile} />
+      </QuietBoundary>
 
       {/*
         Карта занимает всё остальное место, а правая панель лежит НАД ней (как в
@@ -428,15 +480,21 @@ function App() {
         меняло ширину канваса, Pixi пересобирал сцену и камера прыгала.
       */}
       <main className="hud-map relative min-h-0 flex-1 overflow-hidden">
-        <FactoryGrid />
+        <PanelBoundary label="Карта">
+          <FactoryGrid />
+        </PanelBoundary>
         {/* Рамка поля «Командного центра»; в остальных стилях её нет (hud.css). */}
         <div className="hud-map-frame" aria-hidden="true">
           <i />
         </div>
         {/* На телефоне быстрой панели слева нет места — там она нижней полосой (Scens/17, §3.10). */}
-        <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} showcaseAllowed={isAdmin} />
+        <QuietBoundary label="Быстрая панель">
+          <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} showcaseAllowed={isAdmin} />
+        </QuietBoundary>
         {/* Ориентир «что делать дальше» (пункты 20, 29): постоянный, а не одноразовое обучение */}
-        <ScenarioGuide />
+        <QuietBoundary label="Ориентир">
+          <ScenarioGuide />
+        </QuietBoundary>
         {/*
           Левый нижний угол — одна КОЛОНКА, а не два элемента по одному адресу.
           Голос ИКАРа (Scens/15, §2) и мини-карта оба стояли на `absolute bottom-3 left-3`
@@ -449,73 +507,99 @@ function App() {
           }`}
         >
           {/* Легенда слоя «Потоки»: кнопки слоя на телефоне нет, значит и легенды. */}
-          {!device.isMobile && <FlowLegend />}
-          {!device.isMobile && <Minimap />}
-          <IcarusLog />
+          {!device.isMobile && (
+            <QuietBoundary label="Мини-карта">
+              <FlowLegend />
+              <Minimap />
+            </QuietBoundary>
+          )}
+          <QuietBoundary label="Журнал ИКАРа">
+            <IcarusLog />
+          </QuietBoundary>
         </div>
         {/* Панель массовых действий: появляется только при непустом выделении (пункты 10, 28) */}
-        <SelectionActionBar />
+        <QuietBoundary label="Массовые действия">
+          <SelectionActionBar />
+        </QuietBoundary>
         {/* Тревога «на базу напали» (пункт 39): живёт только во время волны */}
-        <BaseAttackOverlay />
-        <SidePanel streamOnline={streamStatus === 'open'} />
+        <QuietBoundary label="Тревога">
+          <BaseAttackOverlay />
+        </QuietBoundary>
+        <QuietBoundary label="Правая панель">
+          <SidePanel streamOnline={streamStatus === 'open'} />
+        </QuietBoundary>
       </main>
 
+      {/* Чужая вкладка, истёкший вход, старая сборка: вопросы о сохранении */}
+      <SaveGuard email={user.email} />
+
       {/* Одна очередь сообщений: уведомления, события, сигнал перехвата, бусты (Scens/17, §3.6) */}
-      <Toasts />
+      <QuietBoundary label="Сообщения">
+        <Toasts />
+      </QuietBoundary>
 
       {/* Предложения продать по чужой заявке на бирже (пункт 17): клик ведёт в раздел биржи */}
-      <MarketOfferToast />
+      <QuietBoundary label="Предложения биржи">
+        <MarketOfferToast />
+      </QuietBoundary>
 
       {/* Сцена концовки (Scens/16, §6): одна из шести модалок за игру */}
-      <EndingSceneModal />
+      <QuietBoundary label="Сцена концовки">
+        <EndingSceneModal />
+      </QuietBoundary>
       
       {/* Signal Interception Overlay */}
-      <SignalOverlay />
+      <QuietBoundary label="Перехват сигнала">
+        <SignalOverlay />
+      </QuietBoundary>
       
       {/* Production Chain Overlay (HelMod-style) */}
-      <ProductionChainOverlay buildings={buildings} />
+      <QuietBoundary label="Производственная цепочка">
+        <ProductionChainOverlay buildings={buildings} />
+      </QuietBoundary>
       
       {/* Help Modal - открывается по F1 */}
       {showHelpModal && (
-        <Suspense fallback={null}>
-          <HelpModal isOpen onClose={closeHelpModal} />
-        </Suspense>
+        <WindowBoundary label="Справка" onClose={closeHelpModal}>
+          <Suspense fallback={null}>
+            <HelpModal isOpen onClose={closeHelpModal} />
+          </Suspense>
+        </WindowBoundary>
       )}
 
       {/* Save Manager */}
       {showSaveManager && (
-        <Suspense fallback={null}>
-          <SaveManager isOpen onClose={closeSaveManager} />
-        </Suspense>
+        <WindowBoundary label="Сохранения" onClose={closeSaveManager}>
+          <Suspense fallback={null}>
+            <SaveManager isOpen onClose={closeSaveManager} />
+          </Suspense>
+        </WindowBoundary>
       )}
 
       {/* Profile Modal */}
       {showProfile && (
         <Modal open onClose={closeProfile} title="Профиль" size="lg">
-          <Suspense fallback={<div className="p-4 text-xs text-content-faint">Загрузка…</div>}>
-            <ProfilePanel
-              onShowSaveManager={openSaveManagerFromProfile}
-              onShowGameSlots={openGameSlotsFromProfile}
-              onClose={closeProfile}
-              onShowHelp={openHelpModal}
-              onOpenAdmin={staffRole ? openAdmin : undefined}
-            />
-          </Suspense>
+          <PanelBoundary label="Профиль">
+            <Suspense fallback={<div className="p-4 text-xs text-content-faint">Загрузка…</div>}>
+              <ProfilePanel
+                onShowSaveManager={openSaveManagerFromProfile}
+                onShowGameSlots={openGameSlotsFromProfile}
+                onClose={closeProfile}
+                onShowHelp={openHelpModal}
+                onOpenAdmin={staffRole ? openAdmin : undefined}
+              />
+            </Suspense>
+          </PanelBoundary>
         </Modal>
       )}
 
       {/* Game Slots Manager */}
       {showGameSlots && (
-        <Suspense fallback={null}>
-          <GameSlotsManager
-            isOpen
-            onClose={closeGameSlots}
-            onSlotSwitch={() => {
-              // При переключении слота можно перезагрузить страницу для чистого состояния
-              window.location.reload();
-            }}
-          />
-        </Suspense>
+        <WindowBoundary label="Мои игры" onClose={closeGameSlots}>
+          <Suspense fallback={null}>
+            <GameSlotsManager isOpen onClose={closeGameSlots} />
+          </Suspense>
+        </WindowBoundary>
       )}
       
       {/* Cheat Panel - только в dev режиме */}
@@ -533,7 +617,7 @@ function App() {
       {/* Админ-панель — только для admin и moderator */}
       {/* Монтируем только когда открыта: иначе lazy-чанк админки подтянется у персонала сразу. */}
       {staffRole && showAdmin && (
-        <PanelBoundary label="Админка">
+        <WindowBoundary label="Админка" onClose={closeAdmin}>
           <Suspense fallback={null}>
           <AdminPanel
             open
@@ -546,29 +630,44 @@ function App() {
             // стёрт из localStorage, показываем форму входа.
             onAuthLost={() => {
               setShowAdmin(false);
+              // Партия закрыта вместе со входом: форма входа поверх живой сессии сохранения
+              // отправила бы старую базу уже с новым токеном.
+              snapshotWorkingSave();
+              closeSaveSession();
               setUser(null);
             }}
           />
           </Suspense>
-        </PanelBoundary>
+        </WindowBoundary>
       )}
 
       {/* Офлайн-добыча: что наработала база, пока игрока не было (core/systems/offlineProgress.ts).
           Отчёт появляется в сторе после загрузки сейва и исчезает, когда игрок забрал добычу. */}
       {offlineMining && (
-        <Suspense fallback={null}>
-          <OfflineMiningModal />
-        </Suspense>
+        // Закрыть сломанное окно = забрать добычу: крестик в целом окне делает то же самое.
+        <WindowBoundary
+          label="Офлайн-добыча"
+          onClose={() => useGameStore.getState().claimOfflineMining()}
+        >
+          <Suspense fallback={null}>
+            <OfflineMiningModal />
+          </Suspense>
+        </WindowBoundary>
       )}
+
+      {/* «Точно?» перед сносом, престижем, загрузкой (features/confirmStore.ts) */}
+      <ConfirmHost />
 
       {/* Offline Profit Modal */}
       {showOfflineProfit && offlineProfit?.hasOfflineProfit && (
-        <Suspense fallback={null}>
-          <OfflineProfitModal
-            onClose={() => setShowOfflineProfit(false)}
-            onCollect={() => setShowOfflineProfit(false)}
-          />
-        </Suspense>
+        <WindowBoundary label="Прибыль за отсутствие" onClose={() => setShowOfflineProfit(false)}>
+          <Suspense fallback={null}>
+            <OfflineProfitModal
+              onClose={() => setShowOfflineProfit(false)}
+              onCollect={() => setShowOfflineProfit(false)}
+            />
+          </Suspense>
+        </WindowBoundary>
       )}
     </div>
   );

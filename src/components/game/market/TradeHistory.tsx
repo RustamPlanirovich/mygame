@@ -7,8 +7,8 @@ import { useMarketStore } from '../../../features/marketStore';
 import { tradeMargin } from '../../../core/market/tradeMargin';
 import { getUserId } from '../../../utils/settingsApi';
 import { formatPrice, formatVolume } from '../../../utils/marketApi';
-import { RESOURCE_NAMES } from './OrderForm';
-import type { TradeResourceType } from '../../../core/gameTypes.market';
+import { vaultResourceName } from './resourceLabels';
+import { myTradeFee } from './tradeFee';
 import { GameIcon } from '../../ui/icons';
 
 export function TradeHistory() {
@@ -33,11 +33,12 @@ export function TradeHistory() {
     });
   };
 
-  // Подсчёт статистики
+  const myId = getUserId();
+  // Подсчёт статистики. Комиссия — только своя: в trade.fee лежит сумма обеих сторон.
   const stats = {
     totalTrades: tradeHistory.length,
     totalVolume: tradeHistory.reduce((sum, t) => sum + parseFloat(t.totalAmount), 0),
-    totalFees: tradeHistory.reduce((sum, t) => sum + parseFloat(t.fee), 0),
+    totalFees: tradeHistory.reduce((sum, t) => sum + myTradeFee(t, myId), 0),
   };
 
   /*
@@ -45,7 +46,6 @@ export function TradeHistory() {
    * Считается по загруженной странице истории (последние 50): для часа этого хватает с
    * запасом, для суток у активного трейдера — нижняя оценка, и подпись это говорит.
    */
-  const myId = getUserId();
   const margin = useMemo(
     () => ({
       hour: tradeMargin(tradeHistory, myId, 3_600_000),
@@ -74,7 +74,7 @@ export function TradeHistory() {
           <div className="truncate text-lg font-bold tabular-nums text-red-400">
             {formatVolume(stats.totalFees)}
           </div>
-          <div className="truncate text-2xs text-gray-400">Комиссии <GameIcon icon="💳" /></div>
+          <div className="truncate text-2xs text-gray-400">Мои комиссии <GameIcon icon="💳" /></div>
         </div>
       </div>
 
@@ -116,15 +116,16 @@ export function TradeHistory() {
 
         {!isLoading && tradeHistory.length > 0 && (
           <div className="-mx-1 overflow-x-auto px-1">
-            <table className="w-full min-w-[520px] text-xs">
+            <table className="w-full min-w-[580px] text-xs">
               <thead>
                 <tr className="text-gray-400 border-b border-gray-700">
                   <th className="whitespace-nowrap py-1.5 px-1.5 text-left">Дата</th>
+                  <th className="whitespace-nowrap py-1.5 px-1.5 text-left">Сделка</th>
                   <th className="whitespace-nowrap py-1.5 px-1.5 text-left">Ресурс</th>
                   <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Кол-во</th>
                   <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Цена</th>
                   <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Сумма</th>
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Комиссия</th>
+                  <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Моя комиссия</th>
                 </tr>
               </thead>
               <tbody className="tabular-nums">
@@ -136,8 +137,11 @@ export function TradeHistory() {
                     <td className="whitespace-nowrap py-1.5 px-1.5 text-gray-400">
                       {formatTime(trade.executedAt)}
                     </td>
+                    <td className={`whitespace-nowrap py-1.5 px-1.5 ${trade.sellerId === myId ? 'text-green-400' : 'text-blue-400'}`}>
+                      {trade.sellerId === myId ? 'Продажа' : 'Покупка'}
+                    </td>
                     <td className="whitespace-nowrap py-1.5 px-1.5 font-medium">
-                      {RESOURCE_NAMES[trade.resource as TradeResourceType] || trade.resource}
+                      {vaultResourceName(trade.resource)}
                     </td>
                     <td className="whitespace-nowrap py-1.5 px-1.5 text-right">
                       {formatVolume(trade.quantity)}
@@ -149,7 +153,7 @@ export function TradeHistory() {
                       {formatPrice(trade.totalAmount)} <GameIcon icon="💳" />
                     </td>
                     <td className="whitespace-nowrap py-1.5 px-1.5 text-right text-red-400">
-                      -{formatPrice(trade.fee)}
+                      −{formatPrice(myTradeFee(trade, myId))}
                     </td>
                   </tr>
                 ))}

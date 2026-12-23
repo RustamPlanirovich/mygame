@@ -2,7 +2,6 @@ import { useState, useEffect } from 'react';
 import { 
   getGameSlots, 
   createGameSlot, 
-  deleteGameSlot, 
   switchGameSlot,
   updateGameSlot,
   type GameSlot 
@@ -21,14 +20,15 @@ import {
 import { Alert, EmptyState, Modal, SkeletonRows } from '../ui';
 import { useConfirmDialog } from './ConfirmDialog';
 import { IconText } from '../ui/icons';
+import { deleteGame, keepProgressBeforeLeaving, leaveForAnotherGame } from '../../features/saveActions';
+import { getSaveSlotId } from '../../features/saveRevision';
 
 interface GameSlotsManagerProps {
   isOpen: boolean;
   onClose: () => void;
-  onSlotSwitch?: () => void;
 }
 
-export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsManagerProps) => {
+export const GameSlotsManager = ({ isOpen, onClose }: GameSlotsManagerProps) => {
   const [slots, setSlots] = useState<GameSlot[]>([]);
   const [currentSlotId, setCurrentSlotId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -39,9 +39,6 @@ export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsMan
   const [editingSlotId, setEditingSlotId] = useState<number | null>(null);
   const [editingName, setEditingName] = useState('');
 
-  // Подавляем предупреждение о неиспользуемых пропсах
-  void onSlotSwitch;
-  
   const {
     confirm: showConfirm,
     DialogComponent: ConfirmDialogComponent,
@@ -85,7 +82,8 @@ export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsMan
     const result = await getGameSlots();
     if (result.ok && result.slots) {
       setSlots(result.slots);
-      setCurrentSlotId(result.currentSlotId ?? null);
+      // «Текущая» — игра этой вкладки. Сервер помнит последнюю открытую, а её могли открыть рядом.
+      setCurrentSlotId(getSaveSlotId() ?? result.currentSlotId ?? null);
     } else {
       setError(result.error || 'Ошибка загрузки');
     }
@@ -100,16 +98,19 @@ export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsMan
 
     setLoading(true);
     setError('');
-    
+
+    // Новая игра сразу становится текущей — нынешнюю записываем до этого, а не теряем (п. 22 аудита).
+    if (!(await keepProgressBeforeLeaving(showConfirm))) {
+      setLoading(false);
+      return;
+    }
+
     const result = await createGameSlot(newSlotName.trim(), newSlotDescription.trim() || undefined);
     
     if (result.ok && result.slot) {
-      // Очищаем localStorage чтобы не загружалось старое сохранение
-      localStorage.removeItem('gameState');
-      localStorage.removeItem('currentSaveId');
-      
       // Перезагружаем страницу для полной инициализации нового состояния
-      window.location.reload();
+      leaveForAnotherGame();
+      return;
     } else {
       if (result.error === 'SLOT_NAME_EXISTS') {
         setError('Игра с таким названием уже существует');
@@ -123,7 +124,9 @@ export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsMan
   const handleDeleteSlot = async (slotId: number, slotName: string) => {
     const confirmed = await showConfirm({
       title: 'Удаление игры',
-      message: `Вы уверены, что хотите удалить игру "${slotName}"?\n\nВсе сохранения этой игры будут безвозвратно удалены!`,
+      message:
+        `Вы уверены, что хотите удалить игру "${slotName}"?\n\nВсе сохранения этой игры будут безвозвратно удалены!` +
+        (slotId === currentSlotId ? '\n\nВы сейчас играете в неё — откроется другая ваша игра, а если других нет, начнётся новая.' : ''),
       type: 'alert',
       confirmText: 'Удалить',
       cancelText: 'Отмена',
@@ -134,15 +137,11 @@ export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsMan
     setLoading(true);
     setError('');
     
-    const result = await deleteGameSlot(slotId);
+    // Удалили игру этой вкладки — страница перезагрузится в ту, на которую переключил сервер.
+    const result = await deleteGame(slotId);
     
     if (result.ok) {
       await loadSlots();
-      
-      // Если удалили текущий слот, нужно выбрать другой или показать выбор
-      if (slotId === currentSlotId) {
-        setCurrentSlotId(null);
-      }
     } else {
       setError(result.error || 'Ошибка удаления игры');
     }
@@ -155,7 +154,7 @@ export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsMan
     const slot = slots.find(s => s.id === slotId);
     const confirmed = await showConfirm({
       title: 'Переключение игры',
-      message: `Переключиться на игру "${slot?.name}"?\n\nТекущий несохранённый прогресс будет потерян.`,
+      message: `Переключиться на игру "${slot?.name}"?\n\nНынешняя партия сохранится — к ней можно вернуться.`,
       type: 'warning',
       confirmText: 'Переключиться',
       cancelText: 'Отмена',
@@ -165,14 +164,16 @@ export const GameSlotsManager = ({ isOpen, onClose, onSlotSwitch }: GameSlotsMan
 
     setLoading(true);
     setError('');
-    
+
+    if (!(await keepProgressBeforeLeaving(showConfirm))) {
+      setLoading(false);
+      return;
+    }
+
     const result = await switchGameSlot(slotId);
     
     if (result.ok) {
-      // Очищаем localStorage и перезагружаем для полной инициализации
-      localStorage.removeItem('gameState');
-      localStorage.removeItem('currentSaveId');
-      window.location.reload();
+      leaveForAnotherGame();
     } else {
       setError(result.error || 'Ошибка переключения игры');
       setLoading(false);

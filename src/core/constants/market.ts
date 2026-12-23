@@ -1,5 +1,6 @@
 import { D } from '../math/format';
 import type { ResourceType } from '../gameTypes';
+import type { TradeResourceType } from '../gameTypes.market';
 import Decimal from 'break_eternity.js';
 import { resourceName, tuneRecord } from '../tuning/balance';
 
@@ -142,45 +143,32 @@ export const MARKET_EVENT_MODIFIERS = {
 export type MarketEventType = keyof typeof MARKET_EVENT_MODIFIERS;
 
 /**
- * Список ресурсов доступных для торговли
+ * Ресурсы, которыми торгует биржа, — единственный список на весь клиент.
+ *
+ * Было два: этот из 30 и свой у панелей биржи из 52. Справочник смотрел сюда и писал «вне рынка»
+ * про ракеты, роботов и всё T6–T7, хотя на бирже они лежали рядом (аудит 12.2026, п. 108).
+ *
+ * Обязан совпадать с RESOURCE_UNIVERSE в server/market-sim/universe.js: чего там нет, сервер
+ * отвергнет. Сверяет marketLabels.test.ts.
  */
-export const TRADEABLE_RESOURCES: ResourceType[] = [
-  'ore', 
-  'ice', 
-  'carbon', 
-  'steel',
-  // Фаза 2: Новые торгуемые ресурсы
-  'natural_gas',
-  'oil',
-  'gasoline',
-  'plastic',
-  'glass',
-  'sand',
-  // Фаза 2.3: Металлы
-  'uranium',
-  'chrome',
-  'titanium',
-  // Фаза 2.4-2.5: Продвинутые ресурсы
-  'copper',
-  'semiconductors',
-  'dynamite',
-  'fiber',
-  // Фаза 2.6: Сложные производственные ресурсы
-  'integrated_circuit',
-  'battery',
-  'engine',
-  'display',
-  'computer',
-  'liquid_fuel',
-  'chrome_alloy',
-  'titanium_alloy',
-  'enriched_uranium',
-  // Фаза 2.7: Военные ресурсы
-  'weapon',
-  'artillery',
-  'radar',
-  'nuclear_bomb',
+export const MARKET_RESOURCES: TradeResourceType[] = [
+  'ore', 'ice', 'carbon', 'steel',
+  'natural_gas', 'oil', 'gasoline', 'plastic', 'glass', 'sand',
+  'uranium', 'chrome', 'titanium',
+  'copper', 'semiconductors', 'dynamite', 'fiber',
+  'integrated_circuit', 'battery', 'engine', 'display', 'computer',
+  'liquid_fuel', 'chrome_alloy', 'titanium_alloy', 'enriched_uranium',
+  'weapon', 'artillery', 'radar', 'nuclear_bomb',
+  'jet_engine', 'satellite', 'rocket', 'spaceship', 'console', 'space_station',
+  'robot',
+  // T6–T7
+  'music_album', 'movie', 'video_game', 'vr_headset', 'ar_glasses',
+  'gaming_console', 'smart_tv', 'artwork', 'sculpture', 'literature',
+  'fashion', 'jewelry', 'medicine', 'vaccine', 'cryptocurrency',
 ];
+
+/** Тот же список для мест, где под рукой любой ResourceType: `includes` не примет более узкий тип. */
+export const TRADEABLE_RESOURCES: ResourceType[] = MARKET_RESOURCES;
 
 /**
  * Вычисление цены продажи с учетом события

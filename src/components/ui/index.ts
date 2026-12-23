@@ -14,5 +14,7 @@ export {
   Tabs,
   type TabItem,
 } from './primitives';
-export { ErrorBoundary, PanelBoundary } from '../ErrorBoundary';
+export { ErrorBoundary, PanelBoundary, QuietBoundary, WindowBoundary } from '../ErrorBoundary';
+export { NumberField } from './NumberField';
+export { lazyWithRetry } from './lazyWithRetry';
 export { GameIcon, IconText, hasGlyph, type GameIconProps } from './icons';

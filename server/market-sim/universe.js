@@ -7,7 +7,7 @@
  *   - STOCKS            <- src/core/constants/stocks.ts (STOCK_DEFINITIONS, 12 акций, включая dark/DARK)
  *   - SECTORS           <- src/core/gameTypes.finance.ts (StockSector, 8 секторов)
  *   - FUNDS             <- src/core/constants/funds.ts (FUND_DEFINITIONS, 5 фондов)
- *   - VOL_PARAMS.trend  <- src/core/constants/stocks.ts (VOLATILITY_MULTIPLIERS[*].trend)
+ *   - VOL_PARAMS.trend * PRICE_TICK_SCALE <- src/core/constants/stocks.ts (VOLATILITY_MULTIPLIERS[*].trend)
  *   - RESOURCE_UNIVERSE <- src/components/game/market/OrderForm.tsx (52 id, все проверены
  *                          по ResourceType/TradeResourceType в src/core/gameTypes.ts)
  *   - RESOURCE_BASE_PRICES <- src/features/gameStore.ts (BASE_MARKET_PRICES, balance.md)
@@ -60,10 +60,34 @@ export const SECTOR_RU = {
 };
 
 /**
- * Квант-параметры по классу волатильности.
+ * МАСШТАБ ДВИЖЕНИЯ ЦЕН (аудит 12.2026, п. 129).
  *
- * trend    — ровно VOLATILITY_MULTIPLIERS[class].trend из stocks.ts: это калибровка самой игры,
- *            поэтому мгновенная волатильность за тик остаётся такой же, как у клиентского симулятора.
+ * Что ломалось: цена всегда возвращается к «якорю», а гуляла она на ±12–55% с полураспадом
+ * 14–70 часов. Правило «купить ниже 80% базы, продать выше 110%» давало игроку ×3–5 капитала
+ * в НЕДЕЛЮ без риска: биржа печатала кредиты быстрее любой фабрики.
+ *
+ * Почему масштаб отдельным числом, а не новые числа в таблицах: классы бумаг, режимы и новости
+ * откалиброваны друг относительно друга, и это соотношение трогать незачем. Меняется только
+ * размах: шаг за тик, ширина коридора и сила новостей. Вместе с дневным лимитом покупок на
+ * клиенте (STOCK_DAILY_BUY_PERCENT в src/core/constants/financeParams.ts) то же правило даёт
+ * около 1% в неделю, а торговля точно по прогнозу сервера — 3–5% (engine.test.js).
+ *
+ * ПОЧЕМУ КОНСТАНТЫ, А НЕ defineNumber: «Редактор игры» живёт на клиенте, серверный движок его
+ * правок не читает, и ползунок без действия был бы обманом. Менять здесь — вместе с
+ * ENGINE_VERSION и переходом в migrateState (engine.js).
+ */
+export const PRICE_TICK_SCALE = 0.1;
+/** Во сколько раз уже коридор вокруг якоря: ±2.4% у спокойных бумаг, ±11% у экстремальных. */
+export const PRICE_BAND_SCALE = 0.2;
+/** Во сколько раз слабее новостные события: 1–7% вместо 6–35%. */
+export const NEWS_SCALE = 0.2;
+
+/**
+ * Квант-параметры по классу волатильности — ДО масштаба (см. выше), то есть соотношение классов.
+ *
+ * trend    — шаг за тик. После умножения на PRICE_TICK_SCALE это ровно
+ *            VOLATILITY_MULTIPLIERS[class].trend из stocks.ts: офлайн-симулятор клиента
+ *            показывает рынок той же живости.
  * targetSd — целевое стационарное СКО логарифма отклонения цены от «якоря» (0.12 = ±12%).
  *            Из trend и targetSd выводится сила возврата к среднему k, поэтому цена
  *            гуляет в заранее заданном коридоре и не может уйти в бесконечность.
@@ -120,8 +144,8 @@ export function stockParams(stockId) {
     basePrice: def.basePrice,
     marketCap: def.marketCap,
     dividendYield: def.dividendYield,
-    trend: base.trend,
-    targetSd: base.targetSd,
+    trend: base.trend * PRICE_TICK_SCALE,
+    targetSd: base.targetSd * PRICE_BAND_SCALE,
     jumpMult: ov.jumpMult !== undefined ? ov.jumpMult : base.jumpMult,
     crisisBeta: ov.crisisBeta !== undefined ? ov.crisisBeta : 1,
     b,

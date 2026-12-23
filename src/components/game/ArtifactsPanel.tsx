@@ -240,7 +240,12 @@ export function ArtifactsPanel() {
             <Lock size={18} />
             Экипированные ({equippedArtifacts.length})
           </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          {/*
+            Колонки — по ширине ПАНЕЛИ, а не окна (аудит 12.2026, п. 185). `md:`/`lg:` смотрят на
+            экран, и в панели на 400 px карточки сжимались до ста: кнопка «Улучшить» налезала на
+            «Экипировать».
+          */}
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
             {equippedArtifacts.map(artifact => renderArtifactCard(artifact, true))}
           </div>
         </div>
@@ -296,7 +301,7 @@ export function ArtifactsPanel() {
             }
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
             {unequippedArtifacts.map(artifact => renderArtifactCard(artifact, false))}
           </div>
         )}

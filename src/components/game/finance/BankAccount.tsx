@@ -8,6 +8,7 @@ import Decimal from 'break_eternity.js';
 import { useFinanceStore } from '../../../features/financeStore';
 import { formatNumber, D } from '../../../core/math/format';
 import { FINANCE_CONFIG } from '../../../core/gameTypes.finance';
+import { pledgedSavings } from '../../../utils/loanCalculator';
 import { OFFLINE_MAX_SECONDS } from '../../../core/systems/offlineProgress';
 import { Panel, Stat } from '../../ui';
 
@@ -46,6 +47,11 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
   const bank = useFinanceStore(s => s.bank);
   const depositToSavings = useFinanceStore(s => s.depositToSavings);
   const withdrawFromSavings = useFinanceStore(s => s.withdrawFromSavings);
+  const loans = useFinanceStore(s => s.loans);
+
+  // Залог по кредитам лежит на этом же вкладе, но снять его до погашения нельзя.
+  const pledged = pledgedSavings(loans);
+  const freeSavings = D(bank.savingsBalance).sub(pledged).max(0);
 
   const handleDeposit = () => {
     const amount = D(depositAmount || '0');
@@ -59,9 +65,7 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
 
   const handleWithdraw = () => {
     const amount = D(withdrawAmount || '0');
-    const savingsBalance = D(bank.savingsBalance);
-    if (amount.gt(0) && amount.lte(savingsBalance)) {
-      withdrawFromSavings(amount);
+    if (withdrawFromSavings(amount)) {
       onTransfer(amount, 'fromBank');
       setWithdrawAmount('');
     }
@@ -76,10 +80,8 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
   };
 
   const handleQuickWithdraw = (percent: number) => {
-    const savingsBalance = D(bank.savingsBalance);
-    const amount = savingsBalance.mul(percent / 100);
-    if (amount.gt(0)) {
-      withdrawFromSavings(amount);
+    const amount = freeSavings.mul(percent / 100);
+    if (withdrawFromSavings(amount)) {
       onTransfer(amount, 'fromBank');
     }
   };
@@ -272,6 +274,12 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
 
       {/* Снятие */}
       <Panel title="📤 Снять со сберегательного">
+        {pledged.gt(0) && (
+          <p className="mb-3 text-sm text-slate-400">
+            В залоге по кредитам <span className="font-mono tabular-nums">{formatNumber(pledged)}</span> ₡,
+            свободно <span className="font-mono tabular-nums">{formatNumber(freeSavings)}</span> ₡
+          </p>
+        )}
         <div className="flex gap-2 mb-3">
           <input
             type="number"
@@ -283,7 +291,7 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
           <button
             type="button"
             onClick={handleWithdraw}
-            disabled={!withdrawAmount || D(withdrawAmount).lte(0) || D(withdrawAmount).gt(D(bank.savingsBalance))}
+            disabled={!withdrawAmount || D(withdrawAmount).lte(0) || D(withdrawAmount).gt(freeSavings)}
             className="btn-info"
           >
             Снять
@@ -296,7 +304,7 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
               key={percent}
               type="button"
               onClick={() => handleQuickWithdraw(percent)}
-              disabled={D(bank.savingsBalance).lte(0)}
+              disabled={freeSavings.lte(0)}
               className="btn flex-1 font-mono tabular-nums"
             >
               {percent}%
@@ -325,7 +333,7 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
             <span className="font-mono tabular-nums">{offlineHours}</span> ч — как и у офлайн-добычи
           </li>
           <li>Сбережения защищены и не используются для покупок</li>
-          <li>Вы можете снять средства в любой момент без штрафов</li>
+          <li>Снять можно в любой момент без штрафов — всё, кроме залога по кредитам</li>
         </ul>
       </Panel>
     </div>

@@ -10,6 +10,7 @@ import {
   getCreditScoreCategoryName,
   getCreditScoreColor,
 } from '../../../core/gameTypes.finance';
+import { getAvailableLoanProducts, interestRateModifier, LOAN_PRODUCTS } from '../../../core/constants/funds';
 
 interface CreditScoreProps {
   score: number;
@@ -24,6 +25,9 @@ function CreditScoreImpl({ score, compact = false }: CreditScoreProps) {
   const category = getCreditScoreCategory(score);
   const categoryName = getCreditScoreCategoryName(category);
   const color = getCreditScoreColor(category);
+
+  // Та же формула, по которой банк считает ставку: своя таблица здесь врала (аудит 12.2026, п. 194).
+  const ratePercent = Math.round((interestRateModifier(score) - 1) * 100);
 
   const normalizedScore = ((score - 300) / (850 - 300)) * 100;
 
@@ -103,13 +107,13 @@ function CreditScoreImpl({ score, compact = false }: CreditScoreProps) {
         <div className="flex justify-between">
           <span>Доступные кредиты:</span>
           <span className="font-mono tabular-nums text-white">
-            {score >= 750 ? '4 из 4' : score >= 650 ? '3 из 4' : score >= 500 ? '2 из 4' : '1 из 4'}
+            {getAvailableLoanProducts(score).length} из {LOAN_PRODUCTS.length}
           </span>
         </div>
         <div className="flex justify-between mt-1">
           <span>Модификатор ставки:</span>
-          <span className={`font-mono tabular-nums ${score >= 700 ? 'text-green-400' : score < 500 ? 'text-red-400' : 'text-white'}`}>
-            {score >= 800 ? '-30%' : score >= 700 ? '-15%' : score >= 600 ? '±0%' : score >= 500 ? '+15%' : '+50%'}
+          <span className={`font-mono tabular-nums ${ratePercent < 0 ? 'text-green-400' : ratePercent > 0 ? 'text-red-400' : 'text-white'}`}>
+            {ratePercent > 0 ? '+' : ''}{ratePercent}%
           </span>
         </div>
       </div>

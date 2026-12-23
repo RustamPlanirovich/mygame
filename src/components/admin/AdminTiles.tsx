@@ -297,6 +297,9 @@ function layoutIcon(visual: TileVisual, aspect: number | null) {
   };
 }
 
+/** Почему кнопки сохранения выключены. */
+const NOT_READY_HINT = 'Сначала должна загрузиться действующая конфигурация: сохранение заменяет её целиком';
+
 /** Строка `points` для SVG. */
 function svgHex(cx: number, cy: number, radius: number): string {
   const flat = hexPolygonPoints(cx, cy, radius);
@@ -563,7 +566,13 @@ export function AdminTiles({
     [setTuning],
   );
 
+  /*
+   * Сохранять можно только поверх загруженной конфигурации (аудит 12.2026, п. 123): запись
+   * заменяет её целиком, и с пустым набором в руках одна правка стирала все остальные.
+   */
+  const ready = status === 'ready';
   const onSave = useCallback(async () => {
+    if (!ready) return;
     setBusy(true);
     setError(null);
     try {
@@ -575,7 +584,7 @@ export function AdminTiles({
     } finally {
       setBusy(false);
     }
-  }, [save, working, tuningOverrides, saveName]);
+  }, [ready, save, working, tuningOverrides, saveName]);
 
   /** Взять набор из истории в редактор: применение — отдельным действием. */
   const onLoadPreset = useCallback(async (id: number) => {
@@ -1194,7 +1203,20 @@ export function AdminTiles({
             сохранений всего: {version}
           </span>
           {dirty && <Badge tone="warning">есть несохранённое</Badge>}
-          {status === 'error' && <Badge tone="danger">конфигурация не загрузилась</Badge>}
+          {status === 'error' && (
+            <>
+              <Badge tone="danger">конфигурация не загрузилась — сохранение выключено</Badge>
+              <button
+                type="button"
+                className="btn-ghost btn-xs"
+                onClick={() => void reload()}
+                title="Несохранённые правки заменятся загруженной конфигурацией"
+              >
+                Загрузить ещё раз
+              </button>
+            </>
+          )}
+          {(status === 'loading' || status === 'idle') && <Badge tone="neutral">конфигурация загружается…</Badge>}
         </span>
         <div className="flex flex-wrap gap-2">
           <button
@@ -1252,14 +1274,20 @@ export function AdminTiles({
           <button
             type="button"
             className="btn-ghost btn-xs"
-            disabled={busy || saveName.trim() === ''}
+            disabled={busy || !ready || saveName.trim() === ''}
             onClick={() => void onSaveAsPreset()}
-            title="Сохранить набор в список, не показывая его игрокам"
+            title={ready ? 'Сохранить набор в список, не показывая его игрокам' : NOT_READY_HINT}
           >
             <FolderOpen size={11} aria-hidden="true" />
             Отложить под названием
           </button>
-          <button type="button" className="btn-primary btn-xs" disabled={busy || !dirty} onClick={onSave}>
+          <button
+            type="button"
+            className="btn-primary btn-xs"
+            disabled={busy || !dirty || !ready}
+            onClick={onSave}
+            title={ready ? undefined : NOT_READY_HINT}
+          >
             <Save size={11} aria-hidden="true" />
             Сохранить для всех
           </button>

@@ -4,21 +4,27 @@
  */
 
 import { create } from 'zustand';
-import { persist } from 'zustand/middleware';
 import Decimal from 'break_eternity.js';
 import type {
   FinancialAdvisorConfig,
   FinancialAdvisorTier,
   AdvisorRecommendation,
   AIMarketAnalysis,
-  AIMarketPrediction,
   P2PLoanOffer,
   P2PLoan,
   AIDividendPrediction,
 } from '../core/gameTypes.ai';
 import { ADVISOR_PRICES } from '../core/gameTypes.ai';
-import { D } from '../core/math/format';
-import { useFinanceStore } from './financeStore';
+import { D, formatNumber } from '../core/math/format';
+import { planUnfreeze, recordClosedTrade, type TraderCapital } from '../core/systems/autoTraderCapital';
+import { FINANCE_CONFIG } from '../core/gameTypes.finance';
+import {
+  RISK_PROFILE,
+  normalizeDividends,
+  normalizeMarketAnalysis,
+  normalizeRecommendations,
+} from '../utils/advisorPayload';
+import { isStockPriceSourceServer, registerAdvisorBridge, useFinanceStore } from './financeStore';
 
 // ==========================================
 // API ФУНКЦИИ
@@ -86,6 +92,23 @@ interface OfflineProfitResult {
   efficiencyPercent?: number;
 }
 
+interface AutoTraderStats extends TraderCapital {
+  tradesThisHour: number;
+  lastHourReset: number;
+  isPaused: boolean;
+  pauseReason: string;
+  /** Показывать ли блок «Защита капитала». */
+  capitalProtectionActive: boolean;
+}
+
+/** Чем кончилась попытка выполнить совет: причину отказа показываем игроку. */
+export interface ExecuteResult {
+  success: boolean;
+  error?: string;
+  /** Что именно сделано: сумма могла оказаться меньше предложенной. */
+  message?: string;
+}
+
 interface AdvisorStore {
   // Конфигурация помощника
   advisor: FinancialAdvisorConfig;
@@ -120,21 +143,7 @@ interface AdvisorStore {
   autoTraderInterval: ReturnType<typeof setInterval> | null;
 
   // Статистика автотрейдера
-  autoTraderStats: {
-    startingBalance: string;
-    tradesThisHour: number;
-    lastHourReset: number;
-    totalProfitLoss: string;
-    isPaused: boolean;
-    pauseReason: string;
-    // Система защиты капитала
-    tradingCapital: string;      // Базовый торговый капитал
-    frozenProfit: string;        // Замороженная прибыль (90% от заработка)
-    accumulatedLoss: string;     // Накопленные убытки
-    capitalProtectionActive: boolean; // Флаг активности защиты
-    lastTradeBalance: string;    // Баланс после последней сделки для отслеживания P/L
-    totalSavedToSavings: string; // Сколько всего переведено на сберегательный
-  };
+  autoTraderStats: AutoTraderStats;
 
   // Действия
   purchaseAdvisor: (tier: FinancialAdvisorTier, payCredits: (amount: Decimal) => boolean) => boolean;
@@ -147,7 +156,7 @@ interface AdvisorStore {
   checkAIStatus: () => Promise<void>;
   fetchMarketAnalysis: (prices: Record<string, string>) => Promise<void>;
   fetchRecommendations: () => Promise<void>;
-  executeRecommendation: (id: string) => Promise<boolean>;
+  executeRecommendation: (id: string) => Promise<ExecuteResult>;
   fetchAIDividends: (stocks: Array<{ id: string; symbol: string; sector: string; dividendYield: number; currentPrice: string }>) => Promise<AIDividendPrediction | null>;
   getAIDividendYield: (stockId: string) => number | null;
 
@@ -192,7 +201,9 @@ const INITIAL_ADVISOR_STATE: FinancialAdvisorConfig = {
   autoTrading: {
     enabled: false,
     maxInvestmentPercent: 10,
-    minConfidence: 0.7,
+    // Уверенность советов биржи держится около 0.53: при прежних 0.7 проходил один из семи,
+    // а почти все советы одного профиля не проходили никогда (аудит 12.2026, п. 52).
+    minConfidence: 0.55,
     riskTolerance: 'medium',
     allowLoans: false,
     allowLending: false,
@@ -201,12 +212,108 @@ const INITIAL_ADVISOR_STATE: FinancialAdvisorConfig = {
   },
 };
 
+const INITIAL_TRADER_STATS: AutoTraderStats = {
+  tradesThisHour: 0,
+  lastHourReset: 0,
+  totalProfitLoss: '0',
+  isPaused: false,
+  pauseReason: '',
+  tradingCapital: '0',
+  frozenProfit: '0',
+  accumulatedLoss: '0',
+  capitalProtectionActive: true,
+  totalSavedToSavings: '0',
+};
+
+// ==========================================
+// ИСПОЛНЕНИЕ СОВЕТОВ
+// ==========================================
+
+type TradeResult = ExecuteResult & { profit?: Decimal };
+
+/** Модель пишет в совете то id бумаги, то её тикер. */
+function findStock(targetId: string) {
+  const symbol = targetId.toLowerCase();
+  return useFinanceStore.getState().stocks.find((s) => s.id === targetId || s.symbol.toLowerCase() === symbol);
+}
+
+/**
+ * Одна дорога от совета к сделке — для кнопки «Выполнить» и для автотрейдера.
+ *
+ * Аудит 12.2026, п. 134: кнопка передавала сумму в ₡ туда, где ждут ЧИСЛО АКЦИЙ («купить на
+ * 5000 ₡» становилось «купить 5000 штук»), сделка отклонялась, а совет всё равно помечался
+ * «Выполнено». У автотрейдера была своя, исправная копия — теперь она одна.
+ *
+ * @param maxAmount потолок одной покупки, ₡
+ */
+function executeTrade(rec: AdvisorRecommendation, maxAmount?: Decimal): TradeResult {
+  const finance = useFinanceStore.getState();
+  const stock = findStock(rec.targetId);
+  const balance = D(finance.bank.balance);
+  let amount = D(rec.amount ?? '0');
+  if (maxAmount) amount = amount.min(maxAmount);
+
+  switch (rec.type) {
+    case 'buy_stock': {
+      if (!stock) return { success: false, error: 'Акция не найдена' };
+      if (amount.lte(0)) return { success: false, error: 'На расчётном счёте банка нет денег' };
+      // Комиссия входит в сумму; хвост 1e-9 — запас на округление, чтобы не попросить больше баланса.
+      const spend = amount
+        .min(balance)
+        .div(1 + FINANCE_CONFIG.STOCK_TRADING_FEE)
+        .min(finance.getStockBuyAllowance().left)
+        .mul(1 - 1e-9);
+      if (spend.lte(0)) {
+        return { success: false, error: balance.lte(0) ? 'На расчётном счёте банка нет денег' : 'Дневной лимит покупки акций исчерпан' };
+      }
+      const result = finance.buyStock(stock.id, spend.div(D(stock.currentPrice)));
+      return { ...result, message: `Куплены акции ${stock.symbol} на ${formatNumber(spend)} ₡` };
+    }
+    case 'sell_stock': {
+      const position = stock && finance.positions.find((p) => p.stockId === stock.id);
+      if (!stock || !position) return { success: false, error: 'Этих акций в портфеле нет' };
+      const result = finance.sellStock(stock.id, D(position.shares));
+      return { ...result, message: `Проданы все акции ${stock.symbol}` };
+    }
+    case 'buy_fund': {
+      const spend = amount.min(balance);
+      const result = finance.investInFund(rec.targetId, spend);
+      return { ...result, message: `Вложено в фонд ${formatNumber(spend)} ₡` };
+    }
+    case 'sell_fund': {
+      const investment = finance.fundInvestments.find((i) => i.fundId === rec.targetId);
+      if (!investment) return { success: false, error: 'Паёв этого фонда в портфеле нет' };
+      const result = finance.withdrawFromFund(rec.targetId, D(investment.shares));
+      return { ...result, message: 'Паи фонда проданы' };
+    }
+    case 'take_loan':
+      if (amount.lte(0)) return { success: false, error: 'Советник не назвал сумму: оформите кредит на вкладке «Кредиты»' };
+      return { ...finance.takeLoan(rec.targetId, amount), message: `Взят кредит на ${formatNumber(amount)} ₡` };
+    case 'pay_loan':
+      if (amount.lte(0)) return { success: false, error: 'Советник не назвал сумму: погасите кредит на вкладке «Кредиты»' };
+      return { ...finance.makePayment(rec.targetId, amount), message: 'Платёж по кредиту внесён' };
+    default:
+      return { success: false, error: 'Этот совет выполняется вручную на вкладке «P2P»' };
+  }
+}
+
+/**
+ * Номер загруженной партии. Автотрейдер ждёт ответа сервера, а за это время игрок может открыть
+ * другой слот: без сверки сделки и статистика старого слота попадали бы в новый.
+ */
+let slotEpoch = 0;
+
 // ==========================================
 // СОЗДАНИЕ STORE
 // ==========================================
 
+/*
+ * Здесь был `persist` с ключом 'advisor-storage' — один на БРАУЗЕР. Советник за 500 000 ₡
+ * доставался следующему вошедшему аккаунту и сразу торговал на его деньги, а на другом устройстве
+ * пропадал (аудит 12.2026, п. 43). Теперь он лежит в сейве слота, рядом с финансами: см.
+ * registerAdvisorBridge внизу файла.
+ */
 export const useAdvisorStore = create<AdvisorStore>()(
-  persist(
     (set, get) => ({
       advisor: INITIAL_ADVISOR_STATE,
       marketAnalysis: null,
@@ -224,21 +331,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
       lastDividendUpdate: 0,
       aiEnabled: false,
       autoTraderInterval: null,
-      autoTraderStats: {
-        startingBalance: '0',
-        tradesThisHour: 0,
-        lastHourReset: 0,
-        totalProfitLoss: '0',
-        isPaused: false,
-        pauseReason: '',
-        // Система защиты капитала
-        tradingCapital: '0',
-        frozenProfit: '0',
-        accumulatedLoss: '0',
-        capitalProtectionActive: true,
-        lastTradeBalance: '0',
-        totalSavedToSavings: '0',
-      },
+      autoTraderStats: INITIAL_TRADER_STATS,
       
       // Офлайн-прибыль
       offlineProfit: null,
@@ -392,34 +485,15 @@ export const useAdvisorStore = create<AdvisorStore>()(
           const response = await fetchWithAuth(`/ai/market-prediction?prices=${pricesParam}`);
 
           if (response.ok) {
-            const prediction = response.prediction;
-
-            const analysis: AIMarketAnalysis = {
-              overallSentiment: prediction.overallSentiment || 'neutral',
-              topBuyRecommendations:
-                prediction.stockPredictions
-                  ?.filter((p: AIMarketPrediction) => p.predictedDirection === 'up')
-                  .sort((a: AIMarketPrediction, b: AIMarketPrediction) => b.confidence - a.confidence)
-                  .slice(0, 3) || [],
-              topSellRecommendations:
-                prediction.stockPredictions
-                  ?.filter((p: AIMarketPrediction) => p.predictedDirection === 'down')
-                  .sort((a: AIMarketPrediction, b: AIMarketPrediction) => b.confidence - a.confidence)
-                  .slice(0, 3) || [],
-              creditRatePrediction: prediction.creditRatePrediction || {
-                predictedBaseRate: 0.1,
-                rateDirection: 'stable',
-                reasoning: 'Стабильные условия',
-              },
-              marketNarrative: prediction.marketNarrative || 'Анализ рынка недоступен',
-              generatedAt: Date.now(),
-            };
+            const analysis = normalizeMarketAnalysis(response.prediction);
 
             set({
               marketAnalysis: analysis,
               lastAnalysisUpdate: Date.now(),
               isLoadingAnalysis: false,
             });
+          } else {
+            set({ isLoadingAnalysis: false });
           }
         } catch (error) {
           console.error('Error fetching market analysis:', error);
@@ -438,33 +512,20 @@ export const useAdvisorStore = create<AdvisorStore>()(
           const financeStore = useFinanceStore.getState();
           
           // Определяем профиль риска на основе настроек автотрейдера
-          const riskTolerance = state.advisor.autoTrading.riskTolerance || 'balanced';
+          const riskTolerance = RISK_PROFILE[state.advisor.autoTrading.riskTolerance] ?? RISK_PROFILE.medium;
 
           const response = await fetchWithAuth('/ai/advisor-recommendations', {
             method: 'POST',
             body: JSON.stringify({
-              portfolio: financeStore.positions,
+              // Паи тоже: без них сервер не советует продавать фонды, которые у игрока есть.
+              portfolio: [...financeStore.positions, ...financeStore.fundInvestments],
               balance: financeStore.bank.balance,
               riskTolerance, // Передаём профиль риска для персонализации
             }),
           });
 
           if (response.ok && response.recommendations) {
-            const recommendations: AdvisorRecommendation[] = response.recommendations.map(
-              (r: Partial<AdvisorRecommendation>, i: number) => ({
-                id: `rec_${Date.now()}_${i}`,
-                type: r.type || 'buy_stock',
-                targetId: r.targetId || '',
-                amount: r.amount,
-                reasoning: r.reasoning || '',
-                expectedProfit: r.expectedProfit,
-                confidence: r.confidence || 0.5,
-                timestamp: Date.now(),
-                executed: false,
-              })
-            );
-
-            set({ recommendations });
+            set({ recommendations: normalizeRecommendations(response.recommendations) });
           }
         } catch (error) {
           console.error('Error fetching recommendations:', error);
@@ -472,69 +533,22 @@ export const useAdvisorStore = create<AdvisorStore>()(
       },
 
       executeRecommendation: async (id) => {
-        const state = get();
-        const rec = state.recommendations.find((r) => r.id === id);
+        const rec = get().recommendations.find((r) => r.id === id);
 
         if (!rec || rec.executed) {
-          return false;
+          return { success: false, error: 'Совет уже выполнен или устарел' };
         }
 
-        const financeStore = useFinanceStore.getState();
-        let success = false;
+        const { success, error, message } = executeTrade(rec);
+        // «Выполнено» — только если сделка прошла: раньше отметка ставилась и на отказ (п. 134).
+        if (!success) return { success, error };
 
-        try {
-          switch (rec.type) {
-            case 'buy_stock': {
-              const buyResult = financeStore.buyStock(rec.targetId, D(rec.amount || '1'));
-              success = buyResult.success;
-              break;
-            }
-
-            case 'sell_stock': {
-              const sellResult = financeStore.sellStock(rec.targetId, D(rec.amount || '1'));
-              success = sellResult.success;
-              break;
-            }
-
-            case 'buy_fund': {
-              const fundResult = financeStore.investInFund(rec.targetId, D(rec.amount || '1000'));
-              success = fundResult.success;
-              break;
-            }
-
-            case 'sell_fund': {
-              const withdrawResult = financeStore.withdrawFromFund(rec.targetId, D(rec.amount || '1'));
-              success = withdrawResult.success;
-              break;
-            }
-
-            case 'take_loan': {
-              const loanResult = financeStore.takeLoan(rec.targetId, D(rec.amount || '1000'));
-              success = loanResult.success;
-              break;
-            }
-
-            case 'pay_loan': {
-              const payResult = financeStore.makePayment(rec.targetId, D(rec.amount || '100'));
-              success = payResult.success;
-              break;
-            }
-
-            default:
-              break;
-          }
-
-          set({
-            recommendations: state.recommendations.map((r) =>
-              r.id === id ? { ...r, executed: true, executedAt: Date.now(), result: success ? 'success' : 'failed' } : r
-            ),
-          });
-
-          return success;
-        } catch (error) {
-          console.error('Error executing recommendation:', error);
-          return false;
-        }
+        set({
+          recommendations: get().recommendations.map((r) =>
+            r.id === id ? { ...r, executed: true, executedAt: Date.now(), result: 'success' } : r
+          ),
+        });
+        return { success, message };
       },
 
       // ========================================
@@ -560,10 +574,11 @@ export const useAdvisorStore = create<AdvisorStore>()(
 
           if (response.ok) {
             const prediction: AIDividendPrediction = {
-              dividendUpdates: response.dividendUpdates || [],
-              marketConditions: response.marketConditions || 'Стабильные условия',
+              dividendUpdates: normalizeDividends(response.dividendUpdates),
+              marketConditions:
+                typeof response.marketConditions === 'string' ? response.marketConditions : 'Стабильные условия',
               generatedAt: Date.now(),
-              source: response.source || 'fallback',
+              source: response.source === 'ai' ? 'ai' : 'fallback',
             };
 
             set({
@@ -752,6 +767,10 @@ export const useAdvisorStore = create<AdvisorStore>()(
           return;
         }
 
+        // Пока цены не с сервера, торги закрыты: решать по базовым или выдуманным ценам нечего.
+        if (!isStockPriceSourceServer()) return;
+
+        const epoch = slotEpoch;
         const { autoTrading } = state.advisor;
         const financeStore = useFinanceStore.getState();
         const balance = D(financeStore.bank.balance);
@@ -759,9 +778,6 @@ export const useAdvisorStore = create<AdvisorStore>()(
         // === КОНСТАНТЫ ЗАЩИТЫ КАПИТАЛА ===
         const ABSOLUTE_MAX_TRADE = D(20000);     // Макс. сумма одной сделки
         const MAX_TRADES_PER_HOUR = 10;          // Лимит сделок в час
-        const CAPITAL_MULTIPLIER = 3;            // Разморозка при 3x прибыли
-        const PROFIT_TO_CAPITAL_PERCENT = 0.10;  // 10% прибыли → в торговый капитал
-        const PROFIT_TO_FROZEN_PERCENT = 0.90;   // 90% прибыли → замораживается
         
         // Сбрасываем счётчик сделок каждый час
         const now = Date.now();
@@ -775,11 +791,6 @@ export const useAdvisorStore = create<AdvisorStore>()(
         }
         
         // === ИНИЦИАЛИЗАЦИЯ СИСТЕМЫ ЗАЩИТЫ КАПИТАЛА ===
-        if (stats.startingBalance === '0' || D(stats.startingBalance).lte(0)) {
-          stats.startingBalance = balance.toString();
-          console.log('[AutoTrader] Set starting balance:', stats.startingBalance);
-        }
-        
         // Инициализируем торговый капитал если нужно
         if (stats.tradingCapital === '0' || D(stats.tradingCapital).lte(0)) {
           // Торговый капитал = min(% от баланса, ABSOLUTE_MAX_TRADE)
@@ -788,83 +799,16 @@ export const useAdvisorStore = create<AdvisorStore>()(
             ABSOLUTE_MAX_TRADE
           );
           stats.tradingCapital = initialCapital.toString();
-          stats.lastTradeBalance = balance.toString();
           console.log('[AutoTrader] Initialized trading capital:', stats.tradingCapital);
         }
         
-        // === ОТСЛЕЖИВАНИЕ ПРИБЫЛИ/УБЫТКА МЕЖДУ ЦИКЛАМИ ===
-        const lastBalance = D(stats.lastTradeBalance);
-        const tradingCapital = D(stats.tradingCapital);
-        let frozenProfit = D(stats.frozenProfit);
-        let accumulatedLoss = D(stats.accumulatedLoss);
-        
-        if (lastBalance.gt(0)) {
-          const balanceChange = balance.sub(lastBalance);
-          
-          if (balanceChange.gt(0)) {
-            // ПРИБЫЛЬ: 10% в торговый капитал, 90% замораживаем
-            const toCapital = balanceChange.mul(PROFIT_TO_CAPITAL_PERCENT);
-            const toFrozen = balanceChange.mul(PROFIT_TO_FROZEN_PERCENT);
-            
-            stats.tradingCapital = tradingCapital.add(toCapital).toString();
-            frozenProfit = frozenProfit.add(toFrozen);
-            stats.frozenProfit = frozenProfit.toString();
-            
-            console.log('[AutoTrader] PROFIT detected:', {
-              change: balanceChange.toString(),
-              toCapital: toCapital.toString(),
-              toFrozen: toFrozen.toString(),
-              newTradingCapital: stats.tradingCapital,
-              totalFrozen: stats.frozenProfit,
-            });
-          } else if (balanceChange.lt(0)) {
-            // УБЫТОК: накапливаем
-            const loss = balanceChange.abs();
-            accumulatedLoss = accumulatedLoss.add(loss);
-            stats.accumulatedLoss = accumulatedLoss.toString();
-            
-            console.log('[AutoTrader] LOSS detected:', {
-              loss: loss.toString(),
-              totalAccumulatedLoss: stats.accumulatedLoss,
-            });
-          }
+        // === ЗАРАБОТАННОЕ — НА ВКЛАД ===
+        const unfreeze = planUnfreeze(stats);
+        // Деньги могут быть вложены в новые бумаги — тогда перевод ждёт следующего цикла.
+        if (unfreeze && (unfreeze.toSavings.lte(0) || financeStore.depositToSavings(unfreeze.toSavings))) {
+          stats = unfreeze.next;
+          console.log('[AutoTrader] Transferred to savings:', unfreeze.toSavings.toString());
         }
-        
-        // === ПРОВЕРКА РАЗМОРОЗКИ (frozenProfit >= tradingCapital * 3) ===
-        const originalTradingCapital = D(stats.tradingCapital);
-        const unfreezeThreshold = originalTradingCapital.mul(CAPITAL_MULTIPLIER);
-        
-        if (frozenProfit.gte(unfreezeThreshold) && frozenProfit.gt(0)) {
-          console.log('[AutoTrader] UNFREEZE TRIGGERED!', {
-            frozenProfit: frozenProfit.toString(),
-            threshold: unfreezeThreshold.toString(),
-            accumulatedLoss: accumulatedLoss.toString(),
-          });
-          
-          // Восстанавливаем потерянную сумму в торговый капитал
-          const restoredCapital = originalTradingCapital.add(accumulatedLoss);
-          
-          // Остаток переводим на сберегательный счёт
-          const toSavings = frozenProfit.sub(accumulatedLoss);
-          
-          if (toSavings.gt(0)) {
-            // Переводим на сберегательный счёт
-            financeStore.depositToSavings(toSavings);
-            stats.totalSavedToSavings = D(stats.totalSavedToSavings).add(toSavings).toString();
-            
-            console.log('[AutoTrader] Transferred to savings:', toSavings.toString());
-          }
-          
-          // Сбрасываем систему защиты для нового цикла
-          stats.tradingCapital = restoredCapital.toString();
-          stats.frozenProfit = '0';
-          stats.accumulatedLoss = '0';
-          
-          console.log('[AutoTrader] New cycle started with capital:', stats.tradingCapital);
-        }
-        
-        // Обновляем баланс для следующего цикла
-        stats.lastTradeBalance = balance.toString();
         
         // Проверяем лимит сделок
         if (stats.tradesThisHour >= MAX_TRADES_PER_HOUR) {
@@ -892,7 +836,6 @@ export const useAdvisorStore = create<AdvisorStore>()(
           // НО сохраняем замороженную прибыль и общую статистику!
           stats.tradingCapital = newTradingCapital.toString();
           stats.accumulatedLoss = '0';
-          stats.lastTradeBalance = balance.toString();
           
           effectiveTradingCapital = newTradingCapital;
           
@@ -962,6 +905,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
             const result = currentFinanceState.sellStock(stock.id, shares);
             if (result.success) {
               executedCount++;
+              stats = recordClosedTrade(stats, result.profit);
               stats.tradesThisHour++;
               console.log(`[AutoTrader] Sold ${stock.symbol}, profit: ${result.profit?.toString()}`);
             }
@@ -974,6 +918,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
             const result = currentFinanceState.sellStock(stock.id, shares);
             if (result.success) {
               executedCount++;
+              stats = recordClosedTrade(stats, result.profit);
               stats.tradesThisHour++;
               console.log(`[AutoTrader] Sold ${stock.symbol} at loss: ${result.profit?.toString()}`);
             }
@@ -1002,6 +947,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
             const result = currentFinanceState.withdrawFromFund(fund.id, shares);
             if (result.success) {
               executedCount++;
+              stats = recordClosedTrade(stats, result.profit);
               stats.tradesThisHour++;
               console.log(`[AutoTrader] Withdrew from ${fund.name}, profit: ${result.profit?.toString()}`);
             }
@@ -1014,6 +960,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
             const result = currentFinanceState.withdrawFromFund(fund.id, shares);
             if (result.success) {
               executedCount++;
+              stats = recordClosedTrade(stats, result.profit);
               stats.tradesThisHour++;
             }
             continue;
@@ -1025,6 +972,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
 
         // Получаем свежие рекомендации
         await get().fetchRecommendations();
+        if (epoch !== slotEpoch) return;
 
         const allRecs = get().recommendations;
         console.log('[AutoTrader] All recommendations:', allRecs.length);
@@ -1050,16 +998,6 @@ export const useAdvisorStore = create<AdvisorStore>()(
           }
           if (rec.type === 'lend_credits' && !autoTrading.allowLending) {
             console.log('[AutoTrader] Skipped - lending not allowed');
-            continue;
-          }
-
-          // Фильтр по риску
-          if (autoTrading.riskTolerance === 'low' && rec.confidence < 0.8) {
-            console.log('[AutoTrader] Skipped - confidence too low for low risk');
-            continue;
-          }
-          if (autoTrading.riskTolerance === 'medium' && rec.confidence < 0.6) {
-            console.log('[AutoTrader] Skipped - confidence too low for medium risk');
             continue;
           }
 
@@ -1102,71 +1040,24 @@ export const useAdvisorStore = create<AdvisorStore>()(
             continue;
           }
 
-          // Для покупок используем адаптивную сумму в рамках лимита
-          let investAmount = D(rec.amount || '0');
-          
-          // Если сумма превышает лимит, уменьшаем до лимита
-          if (investAmount.gt(maxInvestment)) {
-            investAmount = maxInvestment;
-            console.log('[AutoTrader] Adjusted amount to max investment:', investAmount.toString());
-          }
-          
-          // Минимальная сумма для инвестиции
-          if (investAmount.lt(100)) {
-            console.log('[AutoTrader] Skipped - amount too small');
-            continue;
+          // Советы повторяются каждые 30 секунд: без вычета уже купленного бот докупал бы одну и
+          // ту же бумагу снова и снова, пока не вложит в неё весь счёт.
+          let room = maxInvestment;
+          if (rec.type === 'buy_stock' || rec.type === 'buy_fund') {
+            const current = useFinanceStore.getState();
+            const held = rec.type === 'buy_stock'
+              ? current.positions.find((p) => p.stockId === findStock(rec.targetId)?.id)
+              : current.fundInvestments.find((i) => i.fundId === rec.targetId);
+            if (held) room = room.sub(D(held.currentValue));
+            if (D(rec.amount || '0').min(room).lt(100)) {
+              console.log('[AutoTrader] Skipped - amount too small');
+              continue;
+            }
           }
 
-          // Выполняем рекомендацию с адаптированной суммой
-          console.log('[AutoTrader] Executing:', rec.type, rec.targetId, 'amount:', investAmount.toString());
-          
-          let success = false;
-          const currentFinance = useFinanceStore.getState();
-          
-          switch (rec.type) {
-            case 'buy_stock': {
-              // Находим акцию по id или символу
-              const stock = currentFinance.stocks.find(
-                s => s.id === rec.targetId || s.symbol.toLowerCase() === rec.targetId.toLowerCase()
-              );
-              if (stock) {
-                const shares = investAmount.div(D(stock.currentPrice));
-                console.log('[AutoTrader] Buying', shares.toString(), 'shares of', stock.symbol);
-                const result = currentFinance.buyStock(stock.id, shares);
-                success = result.success;
-                if (!success) console.log('[AutoTrader] Buy failed:', result.error);
-              } else {
-                console.log('[AutoTrader] Stock not found:', rec.targetId);
-              }
-              break;
-            }
-            case 'sell_stock': {
-              const stock = currentFinance.stocks.find(
-                s => s.id === rec.targetId || s.symbol.toLowerCase() === rec.targetId.toLowerCase()
-              );
-              if (stock) {
-                const position = currentFinance.positions.find(p => p.stockId === stock.id);
-                if (position) {
-                  const shares = D(position.shares);
-                  const sellShares = Decimal.min(shares, D(rec.amount || shares.toString()));
-                  const result = currentFinance.sellStock(stock.id, sellShares);
-                  success = result.success;
-                }
-              }
-              break;
-            }
-            case 'buy_fund': {
-              const result = currentFinance.investInFund(rec.targetId, investAmount);
-              success = result.success;
-              if (!success) console.log('[AutoTrader] Fund buy failed:', result.error);
-              break;
-            }
-            case 'sell_fund': {
-              const result = currentFinance.withdrawFromFund(rec.targetId, D(rec.amount || '1'));
-              success = result.success;
-              break;
-            }
-          }
+          const { success, error, profit } = executeTrade(rec, room);
+          if (!success) console.log('[AutoTrader] Failed:', rec.type, rec.targetId, error);
+          else if (profit) stats = recordClosedTrade(stats, profit);
           
           console.log('[AutoTrader] Execution result:', success);
           
@@ -1189,12 +1080,9 @@ export const useAdvisorStore = create<AdvisorStore>()(
         }
 
         // Обновляем статистику
-        const finalBalance = D(useFinanceStore.getState().bank.balance);
-        const profitLoss = finalBalance.sub(D(stats.startingBalance));
-        stats.totalProfitLoss = profitLoss.toString();
         set({ autoTraderStats: stats });
 
-        console.log('[AutoTrader] Finished. Executed:', executedCount, 'P/L:', profitLoss.toString());
+        console.log('[AutoTrader] Finished. Executed:', executedCount, 'P/L:', stats.totalProfitLoss);
       },
 
       // ========================================
@@ -1279,6 +1167,8 @@ export const useAdvisorStore = create<AdvisorStore>()(
       // ========================================
 
       resetAdvisor: () => {
+        slotEpoch++;
+        get().stopAutoTrader();
         set({
           advisor: INITIAL_ADVISOR_STATE,
           marketAnalysis: null,
@@ -1292,44 +1182,86 @@ export const useAdvisorStore = create<AdvisorStore>()(
           p2pCreditScore: 500,
           p2pRequests: [],
           offlineProfit: null,
-          autoTraderStats: {
-            startingBalance: '0',
-            tradesThisHour: 0,
-            lastHourReset: 0,
-            totalProfitLoss: '0',
-            isPaused: false,
-            pauseReason: '',
-            tradingCapital: '0',
-            frozenProfit: '0',
-            accumulatedLoss: '0',
-            capitalProtectionActive: true,
-            lastTradeBalance: '0',
-            totalSavedToSavings: '0',
-          },
+          autoTraderStats: INITIAL_TRADER_STATS,
         });
       },
-    }),
-    {
-      name: 'advisor-storage',
-      partialize: (state) => ({
-        advisor: state.advisor,
-        recommendations: state.recommendations.slice(0, 50), // Храним только последние 50
-        autoTraderStats: state.autoTraderStats, // Сохраняем систему защиты капитала
-      }),
-      onRehydrateStorage: () => (state) => {
-        // Автоматически запускаем автотрейдер при загрузке приложения если есть премиум
-        if (state && state.advisor.tier === 'premium' && state.advisor.autoTrading.enabled) {
-          console.log('[AdvisorStore] Rehydrated with premium tier, starting autotrader...');
-          // Небольшая задержка чтобы store полностью инициализировался
-          setTimeout(() => {
-            state.startAutoTrader();
-          }, 1000);
-        }
-      },
-    }
-  )
+    })
 );
 
-// Регистрируем store в глобальном объекте для доступа из financeStore
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-(window as any).__advisorStore = useAdvisorStore;
+// ==========================================
+// СОВЕТНИК В СЕЙВЕ СЛОТА
+// ==========================================
+
+/**
+ * Советник из старого ключа браузера — чтобы купленный раньше не пропал. Чужим он уже не будет:
+ * ключ стирается при каждом входе и выходе (clearAllUserData), то есть дожил до загрузки, только
+ * если игрок всё тот же. Сами его не удаляем: советник действовал на всех картах игрока, и
+ * каждая из них должна успеть забрать его в свой сейв.
+ *
+ * Статистику автотрейдера не берём: в ней покупки записаны убытком (п. 133). Порог уверенности
+ * 0.7 был значением по умолчанию, при котором трейдер не торговал, — меняем на новое.
+ */
+function readLegacyAdvisor(): unknown {
+  try {
+    const advisor = JSON.parse(localStorage.getItem('advisor-storage') ?? 'null')?.state?.advisor;
+    if (!advisor || advisor.tier === 'none') return undefined;
+    if (advisor.autoTrading?.minConfidence === 0.7) delete advisor.autoTrading.minConfidence;
+    return { advisor };
+  } catch {
+    return undefined;
+  }
+}
+
+/** Берём из `raw` только поля, совпавшие по типу с образцом: битый сейв даёт значения по умолчанию. */
+function pickValid<T extends object>(sample: T, raw: unknown): T {
+  const src = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const valid = Object.entries(sample).map(([key, fallback]) => {
+    const v = src[key];
+    const ok = typeof v === typeof fallback && (typeof v !== 'number' || Number.isFinite(v));
+    return [key, ok ? v : fallback];
+  });
+  return Object.fromEntries(valid) as T;
+}
+
+/**
+ * Полная замена состояния советника при загрузке слота. Нет секции — сейв записан до переноса:
+ * берём советника из старого ключа браузера, а если и там пусто, он не куплен.
+ */
+function hydrateAdvisor(raw: unknown): void {
+  slotEpoch++;
+  useAdvisorStore.getState().stopAutoTrader();
+
+  const section = (raw ?? readLegacyAdvisor()) as { advisor?: Partial<FinancialAdvisorConfig>; autoTraderStats?: unknown } | undefined;
+  const saved = section?.advisor;
+  const tier = saved?.tier === 'basic' || saved?.tier === 'premium' ? saved.tier : 'none';
+  const autoTrading = pickValid(INITIAL_ADVISOR_STATE.autoTrading, saved?.autoTrading);
+  if (!(autoTrading.riskTolerance in RISK_PROFILE)) autoTrading.riskTolerance = 'medium';
+
+  useAdvisorStore.setState({
+    advisor: {
+      tier,
+      ...(typeof saved?.purchasedAt === 'number' && { purchasedAt: saved.purchasedAt }),
+      autoTrading,
+    },
+    recommendations: [],
+    autoTraderStats: pickValid(INITIAL_TRADER_STATS, section?.autoTraderStats),
+  });
+
+  if (tier === 'premium' && autoTrading.enabled) {
+    // Гидрация идёт внутри загрузки сейва: торговать начинаем, когда партия уже собрана.
+    const epoch = slotEpoch;
+    setTimeout(() => {
+      if (epoch === slotEpoch) useAdvisorStore.getState().startAutoTrader();
+    }, 1000);
+  }
+}
+
+registerAdvisorBridge({
+  serialize: () => {
+    const { advisor, autoTraderStats } = useAdvisorStore.getState();
+    return { advisor, autoTraderStats };
+  },
+  hydrate: hydrateAdvisor,
+  reset: () => useAdvisorStore.getState().resetAdvisor(),
+  dividendYield: (stockId) => useAdvisorStore.getState().getAIDividendYield(stockId),
+});

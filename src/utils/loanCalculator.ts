@@ -12,7 +12,38 @@ import type {
   CreditScoreEvent
 } from '../core/gameTypes.finance';
 import { FINANCE_CONFIG } from '../core/gameTypes.finance';
+import { calculateMaxLoanAmount } from '../core/constants/funds';
+import {
+  LOAN_COLLATERAL_PERCENT,
+  LOAN_DEFAULT_LOCK_DAYS,
+  LOAN_GRACE_DAYS,
+  LOAN_HISTORY_MIN_DAYS,
+  LOAN_MISSED_PENALTY_PERCENT,
+} from '../core/constants/financeParams';
 import { D } from '../core/math/format';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** Плановый платёж раз в 30 дней; у коротких кредитов — один, в день окончания срока. */
+export const PAYMENT_PERIOD_MS = 30 * DAY_MS;
+
+/**
+ * Дата платежа, следующего за `date`: через месяц, но не позже конца срока; после конца срока —
+ * каждые LOAN_GRACE_DAYS.
+ *
+ * Раньше первый платёж всегда стоял через 30 дней, даже у недельного кредита, а каждый взнос
+ * отодвигал дату ещё на 30 от СЕГОДНЯ: кредит «на 7 дней» прожил 348 (аудит 12.2026, п. 132).
+ */
+function nextInstallmentDate(date: number, dueDate: number): number {
+  if (date >= dueDate) return date + LOAN_GRACE_DAYS.get() * DAY_MS;
+  return Math.min(date + PAYMENT_PERIOD_MS, dueDate);
+}
+
+/** Доля процентов в долге: остаток с самого начала включает все проценты за срок. */
+function interestShare(loan: Loan): number {
+  const total = calculateTotalPayment(D(loan.principal), loan.interestRate, loan.termDays);
+  if (total.lte(0)) return 0;
+  return Math.max(0, 1 - D(loan.principal).div(total).toNumber());
+}
 
 /**
  * Генерирует уникальный ID для кредита
@@ -92,7 +123,6 @@ export function createLoan(
 ): Loan {
   const now = Date.now();
   const termMs = product.termDays * 24 * 60 * 60 * 1000;
-  const monthMs = 30 * 24 * 60 * 60 * 1000;
   
   const monthlyPayment = calculateMonthlyPayment(amount, effectiveRate, product.termDays);
   const totalPayment = calculateTotalPayment(amount, effectiveRate, product.termDays);
@@ -106,7 +136,7 @@ export function createLoan(
     monthlyPayment: monthlyPayment.toString(),
     startDate: now,
     dueDate: now + termMs,
-    nextPaymentDate: now + monthMs,
+    nextPaymentDate: nextInstallmentDate(now, now + termMs),
     status: 'active',
     collateral,
     missedPayments: 0,
@@ -115,113 +145,192 @@ export function createLoan(
 }
 
 /**
- * Обрабатывает платёж по кредиту
+ * Обрабатывает платёж по кредиту.
+ *
+ * `paid` — сколько РЕАЛЬНО нужно списать: больше остатка банк не берёт. Раньше списывалось всё,
+ * что игрок ввёл, — переплата в 100 000 ₡ просто исчезала (аудит 12.2026, п. 37).
+ *
+ * `onTime` — платёж закрыл очередной плановый взнос текущего периода. Платить можно любыми
+ * частями, но дату и рейтинг двигает только набранный взнос, иначе 130 платежей по 0.01 ₡
+ * поднимали рейтинг с 595 до 850 и отодвигали срок навсегда (п. 132).
+ *
+ * @param closeLoan досрочное погашение: `paymentAmount` со скидкой закрывает долг целиком (п. 131)
  */
-export function processLoanPayment(loan: Loan, paymentAmount: Decimal): {
+export function processLoanPayment(
+  loan: Loan,
+  paymentAmount: Decimal,
+  { closeLoan = false, now = Date.now() }: { closeLoan?: boolean; now?: number } = {},
+): {
   updatedLoan: Loan;
   payment: LoanPayment;
+  paid: Decimal;
   isFullyPaid: boolean;
+  onTime: boolean;
 } {
-  // Считаем от фактически внесённой суммы (paymentAmount), а не от планового
-  // ежемесячного платежа — частичные и повышенные взносы тоже допустимы.
   const remainingBalance = D(loan.remainingBalance);
+  const paid = paymentAmount.gt(remainingBalance) ? remainingBalance : paymentAmount;
+  const newRemainingBalance = closeLoan ? D(0) : remainingBalance.sub(paid);
+  const isFullyPaid = newRemainingBalance.lte(0);
 
-  // Рассчитываем, сколько идёт на проценты и основной долг
-  // Для упрощения: проценты = остаток * месячная ставка
-  const monthlyRate = loan.interestRate / 12;
-  const interestPart = remainingBalance.mul(monthlyRate);
-  const principalPart = paymentAmount.sub(interestPart);
-  
-  // Новый остаток
-  let newRemainingBalance = remainingBalance.sub(paymentAmount);
-  if (newRemainingBalance.lt(0)) {
-    newRemainingBalance = D(0);
-  }
-  
-  const now = Date.now();
-  const monthMs = 30 * 24 * 60 * 60 * 1000;
-  
+  const interestPart = paid.mul(interestShare(loan));
   const payment: LoanPayment = {
     date: now,
-    amount: paymentAmount.toString(),
-    principalPart: principalPart.gt(0) ? principalPart.toString() : '0',
+    amount: paid.toString(),
+    principalPart: paid.sub(interestPart).toString(),
     interestPart: interestPart.toString(),
     remainingAfter: newRemainingBalance.toString(),
   };
-  
-  const isFullyPaid = newRemainingBalance.lte(0);
-  
+
+  // Просроченный долг после дефолта гасится без графика: статус и даты не меняются.
+  const active = loan.status === 'active';
+  const installment = D(loan.monthlyPayment);
+  let credited = D(loan.periodPaid ?? '0').add(paid);
+  let nextPaymentDate = loan.nextPaymentDate;
+  if (active && !isFullyPaid && installment.gt(0)) {
+    while (credited.gte(installment)) {
+      credited = credited.sub(installment);
+      nextPaymentDate = nextInstallmentDate(nextPaymentDate, loan.dueDate);
+    }
+  }
+  const onTime =
+    active &&
+    nextPaymentDate > loan.nextPaymentDate &&
+    now <= loan.nextPaymentDate &&
+    // Взносы впрок гасят долг, но рейтинг за один период растёт один раз.
+    loan.nextPaymentDate - now <= PAYMENT_PERIOD_MS;
+
   const updatedLoan: Loan = {
     ...loan,
     remainingBalance: newRemainingBalance.toString(),
-    nextPaymentDate: isFullyPaid ? loan.nextPaymentDate : now + monthMs,
-    status: isFullyPaid ? 'paid' : 'active',
-    paymentHistory: [...loan.paymentHistory, payment],
+    nextPaymentDate,
+    periodPaid: isFullyPaid ? '0' : credited.toString(),
+    status: active && isFullyPaid ? 'paid' : loan.status,
+    paymentHistory: [...loan.paymentHistory, payment].slice(-FINANCE_CONFIG.MAX_LOAN_PAYMENTS),
   };
-  
-  return { updatedLoan, payment, isFullyPaid };
+
+  return { updatedLoan, payment, paid, isFullyPaid, onTime };
 }
 
 /**
- * Проверяет просроченные платежи
+ * Проверяет просроченный платёж.
+ *
+ * Один пропущенный срок — одна просрочка: дата сразу переезжает на следующий платёж. Раньше она
+ * стояла на месте, а проверка идёт раз в 5 секунд, и три «просрочки» с дефолтом набегали за
+ * 15 секунд (аудит 12.2026, п. 37).
+ *
+ * За отсутствие засчитывается тоже одна: если и следующая дата уже позади, вернувшийся игрок
+ * получает LOAN_GRACE_DAYS на то, чтобы расплатиться, а не готовый дефолт на входе.
  */
-export function checkMissedPayments(loan: Loan): {
+export function checkMissedPayments(loan: Loan, now: number = Date.now()): {
   isMissed: boolean;
   isDefaulted: boolean;
   updatedLoan: Loan;
 } {
-  if (loan.status !== 'active') {
+  if (loan.status !== 'active' || now <= loan.nextPaymentDate) {
     return { isMissed: false, isDefaulted: false, updatedLoan: loan };
   }
-  
-  const now = Date.now();
-  const isMissed = now > loan.nextPaymentDate;
-  
-  if (!isMissed) {
-    return { isMissed: false, isDefaulted: false, updatedLoan: loan };
-  }
-  
-  const newMissedPayments = loan.missedPayments + 1;
-  const isDefaulted = newMissedPayments >= 3; // Дефолт после 3 просрочек
-  
+
+  const missedPayments = loan.missedPayments + 1;
+  const isDefaulted = missedPayments >= FINANCE_CONFIG.MISSED_PAYMENTS_TO_DEFAULT;
+  const scheduled = nextInstallmentDate(loan.nextPaymentDate, loan.dueDate);
+
   const updatedLoan: Loan = {
     ...loan,
-    missedPayments: newMissedPayments,
-    status: isDefaulted ? 'defaulted' : 'active',
-    // Штрафные проценты за просрочку
-    remainingBalance: D(loan.remainingBalance).mul(1.05).toString(), // +5% штраф
+    missedPayments,
+    nextPaymentDate: scheduled > now ? scheduled : now + LOAN_GRACE_DAYS.get() * DAY_MS,
+    remainingBalance: D(loan.remainingBalance)
+      .mul(1 + LOAN_MISSED_PENALTY_PERCENT.get() / 100)
+      .toString(),
+    ...(isDefaulted && { status: 'defaulted' as const, defaultedAt: now }),
   };
-  
-  return { isMissed, isDefaulted, updatedLoan };
+
+  return { isMissed: true, isDefaulted, updatedLoan };
 }
 
 /**
- * Рассчитывает досрочное погашение
+ * Рассчитывает досрочное погашение: остаток минус половина ещё не набежавших процентов.
+ *
+ * Скидка — от 0 до всех оставшихся процентов. Без нижней границы «досрочно» после срока стоило
+ * дороже самого остатка: 5436 ₡ против 5066 (аудит 12.2026, п. 131).
  */
-export function calculateEarlyPayoff(loan: Loan): {
+export function calculateEarlyPayoff(loan: Loan, now: number = Date.now()): {
   currentBalance: Decimal;
   earlyPayoffAmount: Decimal;
   savings: Decimal;
 } {
   const remainingBalance = D(loan.remainingBalance);
+  const monthsRemaining = Math.max(0, Math.ceil((loan.dueDate - now) / PAYMENT_PERIOD_MS));
+  const futureInterest = remainingBalance.mul((loan.interestRate / 12) * monthsRemaining);
+  // Долг после дефолта гасится целиком: скидка — за то, что платят раньше срока.
+  const savings = loan.status === 'active'
+    ? futureInterest.mul(0.5).min(remainingBalance.mul(interestShare(loan)))
+    : D(0);
 
-  // Досрочное погашение = текущий остаток минус скидка за досрочное погашение
-  // Обычно скидка = непогашенные будущие проценты
-  const monthsRemaining = Math.ceil(
-    (loan.dueDate - Date.now()) / (30 * 24 * 60 * 60 * 1000)
-  );
-  
-  // Приблизительная экономия = 50% от оставшихся процентов
-  const estimatedRemainingInterest = remainingBalance.mul(loan.interestRate / 12 * monthsRemaining);
-  const earlyPayoffDiscount = estimatedRemainingInterest.mul(0.5);
-  
-  const earlyPayoffAmount = remainingBalance.sub(earlyPayoffDiscount);
-  
   return {
     currentBalance: remainingBalance,
-    earlyPayoffAmount,
-    savings: earlyPayoffDiscount,
+    earlyPayoffAmount: remainingBalance.sub(savings),
+    savings,
   };
+}
+
+/** Поднимает ли закрытие этого кредита рейтинг (см. LOAN_HISTORY_MIN_DAYS). */
+export function buildsCreditHistory(loan: Loan, now: number = Date.now()): boolean {
+  return now - loan.startDate >= LOAN_HISTORY_MIN_DAYS.get() * DAY_MS;
+}
+
+/** Долг, который ещё нужно отдать: активные кредиты и непогашенный остаток после дефолта. */
+export function outstandingDebt(loans: readonly Loan[]): Decimal {
+  return loans.reduce(
+    (sum, l) => (l.status === 'active' || isOwedDefault(l) ? sum.add(D(l.remainingBalance)) : sum),
+    D(0),
+  );
+}
+
+/** Дефолт, по которому деньги ещё не возвращены. Старые дефолты без отметки сюда не входят. */
+export function isOwedDefault(loan: Loan): boolean {
+  return loan.status === 'defaulted' && loan.defaultedAt !== undefined && D(loan.remainingBalance).gt(0);
+}
+
+/** Почему банк сейчас не даёт кредит из-за прошлого дефолта; null — препятствий нет. */
+export function defaultLockReason(loans: readonly Loan[], now: number = Date.now()): string | null {
+  if (loans.some(isOwedDefault)) return 'Сначала погасите долг по кредиту, ушедшему в дефолт';
+  const last = Math.max(0, ...loans.map(l => l.defaultedAt ?? 0));
+  const left = last + LOAN_DEFAULT_LOCK_DAYS.get() * DAY_MS - now;
+  return last > 0 && left > 0
+    ? `После дефолта банк не выдаёт кредиты: ещё ${Math.ceil(left / DAY_MS)} дн.`
+    : null;
+}
+
+/** Сколько нужно заморозить на вкладе под кредит такой суммы. */
+export function requiredCollateral(product: LoanProduct, amount: Decimal): Decimal {
+  return product.requiresCollateral ? amount.mul(LOAN_COLLATERAL_PERCENT.get() / 100) : D(0);
+}
+
+/** Сколько вклада уже заморожено под действующие кредиты: снять это нельзя. */
+export function pledgedSavings(loans: readonly Loan[]): Decimal {
+  return loans.reduce(
+    (sum, l) => (l.status === 'active' && l.collateral?.type === 'savings' ? sum.add(D(l.collateral.value)) : sum),
+    D(0),
+  );
+}
+
+/**
+ * Сколько выдадут по этому продукту: меньшее из лимита карточки и общего кредитного лимита.
+ * Раньше проверялся только общий, и по карточке «до 6 000» выдавали 20 млн (п. 132).
+ */
+export function maxLoanForProduct(product: LoanProduct, creditScore: number, capacity: Decimal): Decimal {
+  return capacity.min(calculateMaxLoanAmount(product, creditScore));
+}
+
+/**
+ * Список кредитов без лишнего хвоста: действующие и неоплаченные остаются все, закрытых — только
+ * последние MAX_CLOSED_LOANS (аудит 12.2026, п. 174).
+ */
+export function trimLoans(loans: Loan[]): Loan[] {
+  const closed = loans.filter(l => l.status !== 'active' && !isOwedDefault(l));
+  if (closed.length <= FINANCE_CONFIG.MAX_CLOSED_LOANS) return loans;
+  const drop = new Set(closed.slice(0, closed.length - FINANCE_CONFIG.MAX_CLOSED_LOANS));
+  return loans.filter(l => !drop.has(l));
 }
 
 /**
@@ -331,8 +440,7 @@ export function generatePaymentSchedule(loan: Loan): LoanPayment[] {
   const schedule: LoanPayment[] = [];
   const monthlyPayment = D(loan.monthlyPayment);
   let remainingBalance = D(loan.remainingBalance);
-  let currentDate = loan.startDate;
-  const monthMs = 30 * 24 * 60 * 60 * 1000;
+  let currentDate = loan.nextPaymentDate;
   const monthlyRate = loan.interestRate / 12;
   
   while (remainingBalance.gt(0) && schedule.length < 100) {
@@ -351,8 +459,6 @@ export function generatePaymentSchedule(loan: Loan): LoanPayment[] {
       remainingBalance = D(0);
     }
     
-    currentDate += monthMs;
-    
     schedule.push({
       date: currentDate,
       amount: payment.toString(),
@@ -360,6 +466,8 @@ export function generatePaymentSchedule(loan: Loan): LoanPayment[] {
       interestPart: interestPart.toString(),
       remainingAfter: remainingBalance.toString(),
     });
+    // Те же даты, по которым банк засчитывает просрочку, а не «начало + 30 дней × номер».
+    currentDate = nextInstallmentDate(currentDate, loan.dueDate);
   }
   
   return schedule;

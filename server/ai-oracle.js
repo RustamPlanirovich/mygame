@@ -28,6 +28,11 @@ const AI_CONFIG = {
   model: 'deepseek-chat',
   maxTokens: 2000,
   temperature: 0.7,
+  /*
+   * Предел на один ответ (аудит 12.2026, п. 93). Без него зависшее соединение держало весь цикл, а
+   * вместе с ним соединение с базой под advisory-локом: оракул молчал до перезапуска сервера.
+   */
+  timeoutMs: Number(process.env.DEEPSEEK_TIMEOUT_MS) || 60_000,
 };
 
 // Интервал обновления: 1 час
@@ -154,6 +159,8 @@ async function callDeepSeek(apiKey, prompt, systemPrompt = null) {
       max_tokens: AI_CONFIG.maxTokens,
       temperature: AI_CONFIG.temperature,
     }),
+    // Второй сигнал — остановка сервера: иначе pool.end() ждал бы ответа провайдера.
+    signal: AbortSignal.any([AbortSignal.timeout(AI_CONFIG.timeoutMs), stopRequests.signal]),
   });
 
   const duration = Date.now() - startTime;
@@ -182,6 +189,113 @@ function parseAIResponse(response) {
     return JSON.parse(jsonMatch[0]);
   }
   return JSON.parse(response);
+}
+
+// ==========================================
+// ПРОВЕРКА ОТВЕТА МОДЕЛИ
+// Промпт просит форму, но не гарантирует её: один прогноз без predictedChange доезжал до
+// AIAdvisor.tsx, падал там на toFixed и ронял всю игру (аудит 12.2026, п. 113). Поэтому в
+// ai_oracle_data попадает только документ, собранный отсюда: известные бумаги, числа в пределах,
+// значения из перечислений. Непригодный ответ бросает исключение — и цикл берёт локальный прогноз.
+// ==========================================
+
+const STOCK_BY_ID = new Map(STOCKS.map((s) => [s.id, s]));
+const FUND_IDS = new Set(FUNDS.map((f) => f.id));
+/** Прогноз, в котором нет и половины бумаг, хуже локального: игрок увидел бы пустые списки. */
+const MIN_STOCKS_SHARE = 0.5;
+/** Движение за час в процентах; больше — модель ошиблась в единицах. */
+const MAX_PREDICTED_CHANGE = 25;
+const MAX_TEXT = 600;
+
+const asList = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
+const asText = (v, fallback) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, MAX_TEXT) : fallback);
+const oneOf = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
+/** Число или null. Строку «2.5» модель присылает регулярно, а null и '' Number() превратил бы в 0. */
+const asNumber = (v) => {
+  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
+  return typeof n === 'number' && Number.isFinite(n) ? n : null;
+};
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
+
+/** Оставляет по одной записи на каждую известную акцию; parse возвращает null для негодной. */
+function pickStocks(list, parse, what) {
+  const byId = new Map();
+  for (const raw of asList(list)) {
+    const stock = STOCK_BY_ID.get(raw.stockId);
+    const parsed = stock && !byId.has(stock.id) ? parse(raw, stock) : null;
+    if (parsed) byId.set(stock.id, parsed);
+  }
+  if (byId.size < STOCKS.length * MIN_STOCKS_SHARE) {
+    throw new Error(`Ответ модели не разобран: ${what} — годных записей ${byId.size} из ${STOCKS.length}`);
+  }
+  return [...byId.values()];
+}
+
+export function normalizeMarketPrediction(raw, fallback = getFallbackMarketPrediction()) {
+  const rate = raw?.creditRatePrediction;
+  const baseRate = asNumber(rate?.predictedBaseRate);
+  return {
+    overallSentiment: oneOf(raw?.overallSentiment, ['bullish', 'bearish', 'neutral'], 'neutral'),
+    stockPredictions: pickStocks(raw?.stockPredictions, (p, stock) => {
+      const change = asNumber(p.predictedChange);
+      const confidence = asNumber(p.confidence);
+      if (change === null || confidence === null) return null;
+      return {
+        stockId: stock.id,
+        symbol: stock.symbol,
+        predictedDirection: oneOf(p.predictedDirection, ['up', 'down', 'stable'], change > 0 ? 'up' : change < 0 ? 'down' : 'stable'),
+        confidence: clamp(confidence, 0, 1),
+        predictedChange: clamp(change, -MAX_PREDICTED_CHANGE, MAX_PREDICTED_CHANGE),
+        reasoning: asText(p.reasoning, ''),
+      };
+    }, 'прогноз рынка'),
+    creditRatePrediction:
+      baseRate !== null && baseRate > 0 && baseRate < 1
+        ? {
+            predictedBaseRate: baseRate,
+            rateDirection: oneOf(rate.rateDirection, ['rising', 'falling', 'stable'], 'stable'),
+            reasoning: asText(rate.reasoning, ''),
+          }
+        : fallback.creditRatePrediction,
+    marketNarrative: asText(raw?.marketNarrative, fallback.marketNarrative),
+  };
+}
+
+export function normalizeDividends(raw, fallback = getFallbackDividends()) {
+  return {
+    dividendUpdates: pickStocks(raw?.dividendUpdates, (d, stock) => {
+      const newYield = asNumber(d.newYield);
+      if (newYield === null) return null;
+      return {
+        stockId: stock.id,
+        // Потолок 0.06 обязателен и для AI: processDividends платит newYield от
+        // стоимости позиции раз в 7 дней без деления на 52.
+        newYield: clamp(newYield, 0, 0.06),
+        change: oneOf(d.change, ['increased', 'decreased', 'unchanged'], 'unchanged'),
+        reason: asText(d.reason, ''),
+      };
+    }, 'дивиденды'),
+    marketConditions: asText(raw?.marketConditions, fallback.marketConditions),
+  };
+}
+
+export function normalizeRecommendations(raw, fallback = getFallbackRecommendations()) {
+  const profile = (name) => {
+    const list = asList(raw?.[name]).flatMap((r) => {
+      const confidence = asNumber(r.confidence);
+      const isFund = r.type === 'buy_fund' || r.type === 'sell_fund';
+      const isStock = r.type === 'buy_stock' || r.type === 'sell_stock';
+      const known = (isFund && FUND_IDS.has(r.targetId)) || (isStock && STOCK_BY_ID.has(r.targetId));
+      if (!known || confidence === null) return [];
+      return [{ type: r.type, targetId: r.targetId, reasoning: asText(r.reasoning, ''), confidence: clamp(confidence, 0, 1) }];
+    });
+    return list.length > 0 ? list.slice(0, 5).map((r, i) => ({ ...r, priority: i + 1 })) : fallback[name];
+  };
+  return {
+    conservative: profile('conservative'),
+    balanced: profile('balanced'),
+    aggressive: profile('aggressive'),
+  };
 }
 
 /**
@@ -233,7 +347,7 @@ async function generateMarketPrediction(apiKey) {
 
   const result = await callDeepSeek(apiKey, prompt, FINANCE_SYSTEM_PROMPT);
   return {
-    data: parseAIResponse(result.content),
+    data: normalizeMarketPrediction(parseAIResponse(result.content)),
     tokensUsed: result.tokensUsed,
     duration: result.duration,
   };
@@ -274,7 +388,7 @@ async function generateDividendYields(apiKey) {
 
   const result = await callDeepSeek(apiKey, prompt, FINANCE_SYSTEM_PROMPT);
   return {
-    data: parseAIResponse(result.content),
+    data: normalizeDividends(parseAIResponse(result.content)),
     tokensUsed: result.tokensUsed,
     duration: result.duration,
   };
@@ -324,7 +438,7 @@ async function generateRecommendationTemplates(apiKey, marketPrediction) {
 
   const result = await callDeepSeek(apiKey, prompt, FINANCE_SYSTEM_PROMPT);
   return {
-    data: parseAIResponse(result.content),
+    data: normalizeRecommendations(parseAIResponse(result.content)),
     tokensUsed: result.tokensUsed,
     duration: result.duration,
   };
@@ -464,9 +578,11 @@ function hasApiKey() {
   return typeof k === 'string' && k.trim().length > 0;
 }
 
-/** Защита от наложения циклов (сеть DeepSeek может тормозить дольше часа). */
+/** Защита от наложения циклов. */
 let oracleRunning = false;
 let oracleTimer = null;
+/** Обрывает запросы к DeepSeek при остановке сервера (stopAIOracle). */
+let stopRequests = new AbortController();
 
 /**
  * Основная функция обновления AI Oracle.
@@ -521,14 +637,6 @@ async function runOracleUpdate(pool) {
       console.log('[AI Oracle] Generating dividend yields via DeepSeek...');
       const result = await generateDividendYields(apiKey);
       dividends = { ...result.data, source: 'ai', generatedAt: Date.now() };
-      // Потолок 0.06 обязателен и для AI: processDividends платит newYield от
-      // стоимости позиции раз в 7 дней без деления на 52.
-      if (Array.isArray(dividends.dividendUpdates)) {
-        dividends.dividendUpdates = dividends.dividendUpdates.map((u) => ({
-          ...u,
-          newYield: Math.min(Math.max(Number(u.newYield) || 0, 0), 0.06),
-        }));
-      }
       requestCount++;
       totalTokens += result.tokensUsed;
       await logRequest(pool, 'dividends', true, null, result.tokensUsed, result.duration);
@@ -701,20 +809,32 @@ async function initAIOracleTables(pool) {
  * Запуск AI Oracle с периодическим обновлением
  */
 async function startAIOracle(pool) {
-  await initAIOracleTables(pool);
-
-  console.log('[AI Oracle] Running initial update...');
-  await runOracleUpdateGuarded(pool);
-
   stopAIOracle();
+  stopRequests = new AbortController();
+
+  let tablesReady = false;
+  const cycle = async () => {
+    if (!tablesReady) {
+      await initAIOracleTables(pool);
+      tablesReady = true;
+    }
+    return runOracleUpdateGuarded(pool);
+  };
+
+  /*
+   * Таймер — ДО первого цикла (аудит 12.2026, п. 3): раньше ошибка на старте обрывала функцию
+   * раньше setInterval, и оракул молчал до следующего перезапуска сервера.
+   */
   oracleTimer = setInterval(() => {
-    runOracleUpdateGuarded(pool).catch((error) => {
+    cycle().catch((error) => {
       console.error('[AI Oracle] Scheduled update failed:', error);
     });
   }, UPDATE_INTERVAL_MS);
   // unref, чтобы таймер не держал процесс при завершении
   if (typeof oracleTimer.unref === 'function') oracleTimer.unref();
 
+  console.log('[AI Oracle] Running initial update...');
+  await cycle();
   console.log(`[AI Oracle] Started with ${UPDATE_INTERVAL_MS / 1000 / 60} minute update interval`);
 }
 
@@ -724,6 +844,7 @@ function stopAIOracle() {
     clearInterval(oracleTimer);
     oracleTimer = null;
   }
+  stopRequests.abort();
 }
 
 /** Какой источник реально активен сейчас (для /api/ai/status). */

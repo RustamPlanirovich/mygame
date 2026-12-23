@@ -9,6 +9,18 @@ import { realtimeHub } from './realtime.js';
 // гильдии и биржа расходятся (Scens/15, §7).
 import { depositExperience, getGuildBonuses, guildLevelExperience } from './guild-bonuses.js';
 import { grantGuildExperience } from './guild-progress.js';
+import { checkRateLimit, displayNameFromEmail, normalizeMessage } from './chat.js';
+import {
+  VAULT_CREDITS,
+  beginTx,
+  fromUnits,
+  isBusyError,
+  isUuid,
+  lockVaultRows,
+  readPositiveAmount,
+  vaultBalance,
+  vaultDebit,
+} from './market-vault.js';
 
 // Константы гильдий
 const GUILD_CONSTANTS = {
@@ -38,10 +50,155 @@ function getGuildLevelExperience(level) {
 }
 
 /**
+ * Название гильдии: строка с хотя бы одной буквой или цифрой. null — непригодно.
+ *
+ * Раньше проверялась только длина, и создавались гильдии с именем из одних пробелов и из
+ * числа (у числа нет length, сравнение с undefined пропускало его) — аудит 12.2026, п. 104.
+ * Невидимые символы (\p{C}: управляющие, нулевой ширины, смена направления) отклоняем
+ * целиком: ими подделывают чужое название, а вырезать молча — создать не то, что ввели.
+ */
+export function normalizeGuildName(raw) {
+  if (typeof raw !== 'string') return null;
+  if (/\p{C}/u.test(raw)) return null;
+  const name = raw.trim().replace(/\s+/g, ' ');
+  if (name.length < GUILD_CONSTANTS.MIN_NAME_LENGTH || name.length > GUILD_CONSTANTS.MAX_NAME_LENGTH) return null;
+  return /[\p{L}\p{N}]/u.test(name) ? name : null;
+}
+
+/** Номер игрока из тела запроса; null — не номер. Без этого строка из JSON роняла запрос в 500. */
+function readPlayerId(raw) {
+  const id = Number(raw);
+  return Number.isInteger(id) && id > 0 && id <= 2147483647 ? id : null;
+}
+
+/** Класс advisory-лока состава гильдии ('GILD' в hex); у биржи ключ из другого пространства. */
+const GUILD_LOCK_CLASS = 0x47494c44;
+
+/** Индекс «игрок состоит не больше чем в одной гильдии». */
+const ONE_GUILD_INDEX = 'uq_guild_members_player';
+
+/** Нарушено ли именно это ограничение (а не уникальность имени или тега). */
+function isAlreadyInGuild(e) {
+  return e?.code === '23505' && (e?.constraint === ONE_GUILD_INDEX || e?.table === 'guild_members');
+}
+
+/**
+ * Одно членство на игрока: убрать дубли и закрепить правило индексом (аудит 12.2026, п. 94).
+ *
+ * Проверка «уже в гильдии?» шла отдельным SELECT перед INSERT, и одновременные запросы
+ * проходили её оба: 28 вступлений из 30 давали членство в двух гильдиях сразу. В рабочей базе
+ * такие пары могли накопиться, а уникальный индекс поверх них не создаётся — поэтому сначала
+ * чистка. Остаётся членство с большей ролью, затем с большим вкладом, затем более раннее.
+ *
+ * Гильдия, потерявшая так лидера, достаётся наследнику по тем же правилам, что при удалении
+ * игрока админом; если в ней никого не осталось — удаляется.
+ *
+ * Старт сервера от этой функции не зависит: при любой ошибке всё откатывается, в лог идёт
+ * причина, а игра работает по прежним (более слабым) проверкам.
+ */
+export async function initGuildTables(pool) {
+  let client;
+  try {
+    client = await pool.connect();
+  } catch (e) {
+    console.error('[guilds] индекс членства не создан, нет соединения:', e?.message ?? e);
+    return { ok: false, removed: 0 };
+  }
+  try {
+    await client.query('BEGIN');
+    const ready = await client.query('SELECT to_regclass($1) AS idx', [ONE_GUILD_INDEX]);
+    if (ready.rows[0].idx) {
+      await client.query('COMMIT');
+      return { ok: true, removed: 0 };
+    }
+    // Старый процесс при перезапуске ещё может принимать вступления — ждём и не пускаем новые.
+    await client.query('LOCK TABLE guilds, guild_members IN SHARE ROW EXCLUSIVE MODE');
+    const removed = await client.query(
+      `DELETE FROM guild_members WHERE id IN (
+         SELECT id FROM (
+           SELECT id, ROW_NUMBER() OVER (
+             PARTITION BY player_id
+             ORDER BY (role = 'leader') DESC, (role = 'officer') DESC, contribution DESC, joined_at ASC, id ASC
+           ) AS n FROM guild_members
+         ) ranked WHERE n > 1)
+       RETURNING guild_id, player_id, role`
+    );
+    for (const row of removed.rows) {
+      console.warn(`[guilds] двойное членство: игрок #${row.player_id} убран из гильдии ${row.guild_id} (${row.role})`);
+      if (row.role === 'leader') await replaceLeader(client, row.guild_id, row.player_id);
+    }
+    if (removed.rowCount > 0) {
+      // Биржа берёт гильдию игрока из traders: она должна совпасть с оставшимся членством.
+      await client.query(
+        `UPDATE traders t SET guild_id = gm.guild_id
+           FROM guild_members gm
+          WHERE gm.player_id = t.player_id AND t.player_id = ANY($1::int[])
+            AND t.guild_id IS DISTINCT FROM gm.guild_id`,
+        [removed.rows.map((row) => row.player_id)]
+      );
+    }
+    await client.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${ONE_GUILD_INDEX} ON guild_members(player_id)`);
+    await client.query('COMMIT');
+    if (removed.rowCount > 0) console.warn(`[guilds] убрано лишних членств: ${removed.rowCount}`);
+    return { ok: true, removed: removed.rowCount };
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => {});
+    console.error('[guilds] индекс «одна гильдия на игрока» не создан:', e?.message ?? e);
+    return { ok: false, removed: 0 };
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Лидер ушёл из гильдии помимо обычного выхода (аккаунт удалён, снято двойное членство):
+ * передать её офицеру, затем самому вложившемуся; никого нет — удалить.
+ */
+export async function replaceLeader(client, guildId, formerLeaderId) {
+  const heir = await client.query(
+    `SELECT player_id FROM guild_members
+      WHERE guild_id = $1 AND player_id <> $2
+      ORDER BY (role = 'leader') DESC, (role = 'officer') DESC, contribution DESC, joined_at ASC
+      LIMIT 1`,
+    [guildId, formerLeaderId]
+  );
+  if (heir.rowCount === 0) {
+    await client.query('DELETE FROM guilds WHERE id = $1', [guildId]);
+    return null;
+  }
+  const heirId = heir.rows[0].player_id;
+  await client.query('UPDATE guilds SET leader_id = $1 WHERE id = $2', [heirId, guildId]);
+  await client.query(
+    `UPDATE guild_members SET role = 'leader' WHERE guild_id = $1 AND player_id = $2`,
+    [guildId, heirId]
+  );
+  return heirId;
+}
+
+/**
  * Создание роутов для гильдий
  */
 export function createGuildRoutes(app, pool, authMiddleware) {
+  /*
+   * Состав одной гильдии меняется строго по очереди (вступление, выход, роли, исключение,
+   * роспуск): без этого «мест ещё хватает» и «он ещё офицер» проверялись по снимку, который
+   * параллельный запрос уже менял. Возвращает строку гильдии или null.
+   *
+   * Именно advisory-лок, а не FOR UPDATE на строке guilds: её же обновляет сделка на бирже
+   * (опыт гильдии), причём уже держа строку traders, а здесь порядок обратный — вступление в
+   * момент сделки могло бы закольцеваться и сорвать чужой ордер.
+   */
+  async function lockGuild(client, guildId) {
+    await client.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [GUILD_LOCK_CLASS, String(guildId)]);
+    const result = await client.query('SELECT * FROM guilds WHERE id = $1', [guildId]);
+    return result.rows[0] ?? null;
+  }
+
   app.use('/api/guilds/:id', async (req, res, next) => {
+    // Не-uuid уронил бы запрос в 500 с текстом ошибки Postgres вместо «не найдено».
+    if (!isUuid(req.params.id) && !(req.method === 'GET' && req.params.id === 'my')) {
+      return res.status(404).json({ ok: false, error: 'GUILD_NOT_FOUND', message: 'Гильдия не найдена.' });
+    }
     if (req.method === 'GET') return next();
     try {
       const guild = await pool.query('SELECT organization_key FROM guilds WHERE id = $1', [req.params.id]);
@@ -62,7 +219,12 @@ export function createGuildRoutes(app, pool, authMiddleware) {
    */
   app.get('/api/guilds', async (req, res) => {
     try {
-      const { limit = 50, offset = 0, search } = req.query;
+      // Массив и нечисло из строки запроса доходили до SQL и давали 500.
+      const limit = Math.min(100, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+      const offset = Math.min(1_000_000, Math.max(0, Number.parseInt(req.query.offset, 10) || 0));
+      const search = typeof req.query.search === 'string'
+        ? req.query.search.trim().slice(0, 100).replace(/([\\%_])/g, '\\$1')
+        : '';
       
       let query = `
         SELECT 
@@ -86,7 +248,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       query += ` GROUP BY g.id, u.email`;
       query += ` ORDER BY g.level DESC, member_count DESC`;
       query += ` LIMIT $${paramIndex++} OFFSET $${paramIndex++}`;
-      params.push(parseInt(limit), parseInt(offset));
+      params.push(limit, offset);
       
       const result = await pool.query(query, params);
       
@@ -235,7 +397,8 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           createdAt: new Date(guild.created_at).getTime(),
           members: membersResult.rows.map(m => ({
             playerId: m.player_id.toString(),
-            playerName: m.player_name,
+            // Имя, а не адрес почты: ручка открыта без входа (аудит 12.2026, п. 95).
+            playerName: displayNameFromEmail(m.player_name),
             role: m.role,
             contribution: m.contribution.toString(),
             joinedAt: new Date(m.joined_at).getTime(),
@@ -257,24 +420,32 @@ export function createGuildRoutes(app, pool, authMiddleware) {
     const client = await pool.connect();
     
     try {
-      const { name, tag } = req.body;
+      const name = normalizeGuildName(req.body?.name);
+      const tag = typeof req.body?.tag === 'string' ? req.body.tag.trim() : '';
       const playerId = req.userId;
       
-      // Валидация имени
-      if (!name || name.length < GUILD_CONSTANTS.MIN_NAME_LENGTH || name.length > GUILD_CONSTANTS.MAX_NAME_LENGTH) {
-        res.status(400).json({ ok: false, error: 'INVALID_GUILD_NAME' });
+      if (!name) {
+        res.status(400).json({
+          ok: false,
+          error: 'INVALID_GUILD_NAME',
+          message: 'Название: от 3 до 24 символов, хотя бы одна буква или цифра.',
+        });
         return;
       }
       
       // Валидация тега
-      if (!tag || tag.length < GUILD_CONSTANTS.MIN_TAG_LENGTH || tag.length > GUILD_CONSTANTS.MAX_TAG_LENGTH) {
-        res.status(400).json({ ok: false, error: 'INVALID_GUILD_TAG' });
+      if (tag.length < GUILD_CONSTANTS.MIN_TAG_LENGTH || tag.length > GUILD_CONSTANTS.MAX_TAG_LENGTH) {
+        res.status(400).json({ ok: false, error: 'INVALID_GUILD_TAG', message: 'Тег: от 2 до 4 символов.' });
         return;
       }
       
       // Проверка, что тег содержит только буквы и цифры
       if (!/^[A-Za-z0-9]+$/.test(tag)) {
-        res.status(400).json({ ok: false, error: 'INVALID_GUILD_TAG_CHARS' });
+        res.status(400).json({
+          ok: false,
+          error: 'INVALID_GUILD_TAG_CHARS',
+          message: 'Тег: только латинские буквы и цифры.',
+        });
         return;
       }
       
@@ -322,11 +493,14 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       // Обновляем трейдера
       await client.query(`
         INSERT INTO traders (player_id, player_name, guild_id)
-        VALUES ($1, (SELECT email FROM users WHERE id = $1), $2)
+        VALUES ($1, $3, $2)
         ON CONFLICT (player_id) DO UPDATE SET guild_id = $2
-      `, [playerId, guild.id]);
+      `, [playerId, guild.id, displayNameFromEmail(req.userEmail)]);
       
       await client.query('COMMIT');
+
+      // Основатель — тоже участник: без этого он не видел чат своей гильдии до переподключения.
+      realtimeHub.setUserGuild(playerId, guild.id);
       
       res.json({
         ok: true,
@@ -344,7 +518,16 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         }
       });
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
+      if (isAlreadyInGuild(e)) {
+        res.status(400).json({ ok: false, error: 'ALREADY_IN_GUILD', message: 'Вы уже состоите в гильдии.' });
+        return;
+      }
+      // Два одновременных создания с одним названием: проверка выше пропустила оба.
+      if (e?.code === '23505') {
+        res.status(400).json({ ok: false, error: 'GUILD_NAME_OR_TAG_EXISTS', message: 'Название или тег уже заняты.' });
+        return;
+      }
       console.error('Error creating guild:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
     } finally {
@@ -376,19 +559,14 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         return;
       }
       
-      // Получаем информацию о гильдии
-      const guildResult = await client.query(
-        'SELECT * FROM guilds WHERE id = $1',
-        [id]
-      );
+      // Блокировка строки: иначе лимит мест считался по снимку, и на 10 мест входило 16.
+      const guild = await lockGuild(client, id);
       
-      if (guildResult.rowCount === 0) {
+      if (!guild) {
         await client.query('ROLLBACK');
         res.status(404).json({ ok: false, error: 'GUILD_NOT_FOUND' });
         return;
       }
-      
-      const guild = guildResult.rows[0];
       
       // Проверяем количество членов
       const memberCountResult = await client.query(
@@ -411,9 +589,9 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       // Обновляем трейдера
       await client.query(`
         INSERT INTO traders (player_id, player_name, guild_id)
-        VALUES ($1, (SELECT email FROM users WHERE id = $1), $2)
+        VALUES ($1, $3, $2)
         ON CONFLICT (player_id) DO UPDATE SET guild_id = $2
-      `, [playerId, id]);
+      `, [playerId, id, displayNameFromEmail(req.userEmail)]);
       
       await client.query('COMMIT');
 
@@ -424,7 +602,11 @@ export function createGuildRoutes(app, pool, authMiddleware) {
 
       res.json({ ok: true, message: 'JOINED_GUILD' });
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
+      if (isAlreadyInGuild(e)) {
+        res.status(400).json({ ok: false, error: 'ALREADY_IN_GUILD', message: 'Вы уже состоите в гильдии.' });
+        return;
+      }
       console.error('Error joining guild:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
     } finally {
@@ -443,6 +625,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       const playerId = req.userId;
       
       await client.query('BEGIN');
+      await lockGuild(client, id);
       
       // Проверяем членство
       const memberResult = await client.query(
@@ -494,7 +677,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
 
       res.json({ ok: true, message: 'LEFT_GUILD' });
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       console.error('Error leaving guild:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
     } finally {
@@ -510,10 +693,16 @@ export function createGuildRoutes(app, pool, authMiddleware) {
     
     try {
       const { id } = req.params;
-      const { targetPlayerId } = req.body;
+      const targetPlayerId = readPlayerId(req.body?.targetPlayerId);
       const playerId = req.userId;
       
+      if (targetPlayerId === null) {
+        res.status(400).json({ ok: false, error: 'INVALID_PLAYER_ID', message: 'Не указан участник.' });
+        return;
+      }
+      
       await client.query('BEGIN');
+      await lockGuild(client, id);
       
       // Проверяем, что запрашивающий - лидер или офицер
       const requesterResult = await client.query(
@@ -541,6 +730,17 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       
       const currentRole = targetResult.rows[0].role;
       let newRole;
+      
+      /*
+       * Одна ручка делает и офицера, и нового лидера — смотря по текущей роли. Двойной клик по
+       * «Повысить» отдавал бы гильдию, поэтому экран присылает роль, которую видел игрок.
+       */
+      const expectedRole = req.body?.expectedRole;
+      if (expectedRole !== undefined && expectedRole !== currentRole) {
+        await client.query('ROLLBACK');
+        res.status(409).json({ ok: false, error: 'ROLE_CHANGED', message: 'Роль участника уже изменилась.' });
+        return;
+      }
       
       if (currentRole === 'member') {
         newRole = 'officer';
@@ -570,7 +770,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       
       res.json({ ok: true, newRole });
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       console.error('Error promoting member:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
     } finally {
@@ -586,10 +786,16 @@ export function createGuildRoutes(app, pool, authMiddleware) {
     
     try {
       const { id } = req.params;
-      const { targetPlayerId } = req.body;
+      const targetPlayerId = readPlayerId(req.body?.targetPlayerId);
       const playerId = req.userId;
       
+      if (targetPlayerId === null) {
+        res.status(400).json({ ok: false, error: 'INVALID_PLAYER_ID', message: 'Не указан участник.' });
+        return;
+      }
+      
       await client.query('BEGIN');
+      await lockGuild(client, id);
       
       // Проверяем, что запрашивающий - лидер
       const requesterResult = await client.query(
@@ -630,7 +836,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       
       res.json({ ok: true, newRole: 'member' });
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       console.error('Error demoting member:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
     } finally {
@@ -646,10 +852,16 @@ export function createGuildRoutes(app, pool, authMiddleware) {
     
     try {
       const { id } = req.params;
-      const { targetPlayerId } = req.body;
+      const targetPlayerId = readPlayerId(req.body?.targetPlayerId);
       const playerId = req.userId;
       
+      if (targetPlayerId === null) {
+        res.status(400).json({ ok: false, error: 'INVALID_PLAYER_ID', message: 'Не указан участник.' });
+        return;
+      }
+      
       await client.query('BEGIN');
+      await lockGuild(client, id);
       
       // Проверяем, что запрашивающий - лидер или офицер
       const requesterResult = await client.query(
@@ -708,7 +920,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
 
       res.json({ ok: true, message: 'MEMBER_KICKED' });
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client.query('ROLLBACK').catch(() => {});
       console.error('Error kicking member:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
     } finally {
@@ -717,46 +929,117 @@ export function createGuildRoutes(app, pool, authMiddleware) {
   });
 
   /**
-   * POST /api/guilds/:id/treasury/deposit - Внести в казну
+   * DELETE /api/guilds/:id - Распустить гильдию (только лидер)
+   *
+   * Раньше гильдию мог закрыть только лидер, оставшийся в ней один: остальных приходилось
+   * исключать по одному (аудит 12.2026, п. 53). Состав, чат и заявки уходят каскадом, у
+   * трейдеров гильдию обнуляет внешний ключ. Казна не возвращается: до этой же даты взносы
+   * ничего не стоили, и возврат раздал бы кредиты, которых никто не вносил.
    */
-  app.post('/api/guilds/:id/treasury/deposit', authMiddleware, async (req, res) => {
+  app.delete('/api/guilds/:id', authMiddleware, async (req, res) => {
     const client = await pool.connect();
     
     try {
       const { id } = req.params;
-      const { amount } = req.body;
-      const playerId = req.userId;
       
-      const depositAmount = parseFloat(amount);
-      if (isNaN(depositAmount) || depositAmount <= 0) {
-        res.status(400).json({ ok: false, error: 'INVALID_AMOUNT' });
+      await client.query('BEGIN');
+      const guild = await lockGuild(client, id);
+      if (!guild) {
+        await client.query('ROLLBACK');
+        res.status(404).json({ ok: false, error: 'GUILD_NOT_FOUND', message: 'Гильдия не найдена.' });
         return;
       }
       
-      await client.query('BEGIN');
+      const members = await client.query('SELECT player_id, role FROM guild_members WHERE guild_id = $1', [id]);
+      const mine = members.rows.find((row) => row.player_id === req.userId);
+      if (mine?.role !== 'leader') {
+        await client.query('ROLLBACK');
+        res.status(403).json({
+          ok: false,
+          error: 'INSUFFICIENT_PERMISSIONS',
+          message: 'Распустить гильдию может только лидер.',
+        });
+        return;
+      }
       
-      // Проверяем членство
+      // traders — до guilds: сделка на бирже берёт эти строки в том же порядке.
+      await client.query('UPDATE traders SET guild_id = NULL WHERE guild_id = $1', [id]);
+      await client.query('DELETE FROM guilds WHERE id = $1', [id]);
+      await client.query('COMMIT');
+      
+      for (const row of members.rows) realtimeHub.setUserGuild(row.player_id, null);
+      
+      res.json({ ok: true, message: 'GUILD_DISBANDED', members: members.rowCount });
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('Error disbanding guild:', e);
+      res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+    } finally {
+      client.release();
+    }
+  });
+
+  /**
+   * POST /api/guilds/:id/treasury/deposit - Внести в казну
+   *
+   * Взнос списывается из биржевого сейфа игрока в той же транзакции (аудит 12.2026, п. 30).
+   * Раньше сумма бралась из запроса на веру: 135 запросов без единого кредита поднимали гильдию
+   * до 10-го уровня, а `1e400` записывал в казну Infinity. Проверка суммы — та же, что у
+   * остальных операций сейфа: больше нуля, конечная, до 6 знаков после запятой.
+   *
+   * Порядок блокировок: сейф, затем гильдия. Так же идёт сделка на бирже (сейфы сторон, потом
+   * опыт гильдии) — обратный порядок дал бы взаимную блокировку.
+   */
+  app.post('/api/guilds/:id/treasury/deposit', authMiddleware, async (req, res) => {
+    const { id } = req.params;
+    const playerId = req.userId;
+    const amount = readPositiveAmount(req.body?.amount);
+    if (amount === null) {
+      res.status(400).json({
+        ok: false,
+        error: 'INVALID_AMOUNT',
+        message: 'Сумма взноса — положительное число, не больше 6 знаков после запятой.',
+      });
+      return;
+    }
+    
+    let client;
+    try {
+      client = await beginTx(pool);
+      
+      const vault = await lockVaultRows(client, [{ playerId, resource: VAULT_CREDITS }]);
+      const depositAmount = fromUnits(amount);
+      
+      await client.query(
+        'UPDATE guilds SET treasury = treasury + $1::numeric WHERE id = $2',
+        [depositAmount, id]
+      );
+      
+      // Членство проверяет сама запись вклада: исключённый в эту же секунду не должен заплатить.
       const memberResult = await client.query(
-        'SELECT * FROM guild_members WHERE guild_id = $1 AND player_id = $2',
-        [id, playerId]
+        'UPDATE guild_members SET contribution = contribution + $1::numeric WHERE guild_id = $2 AND player_id = $3',
+        [depositAmount, id, playerId]
       );
       
       if (memberResult.rowCount === 0) {
         await client.query('ROLLBACK');
-        res.status(400).json({ ok: false, error: 'NOT_IN_GUILD' });
+        res.status(400).json({ ok: false, error: 'NOT_IN_GUILD', message: 'Вы не состоите в этой гильдии.' });
         return;
       }
       
-      // Обновляем казну и вклад
-      await client.query(
-        'UPDATE guilds SET treasury = treasury + $1 WHERE id = $2',
-        [depositAmount, id]
-      );
+      const { availableU } = vaultBalance(vault, playerId, VAULT_CREDITS);
+      if (availableU < amount) {
+        await client.query('ROLLBACK');
+        res.status(400).json({
+          ok: false,
+          error: 'INSUFFICIENT_VAULT_BALANCE',
+          message: 'В сейфе биржи не хватает кредитов для взноса.',
+          available: fromUnits(availableU),
+        });
+        return;
+      }
       
-      await client.query(
-        'UPDATE guild_members SET contribution = contribution + $1 WHERE guild_id = $2 AND player_id = $3',
-        [depositAmount, id, playerId]
-      );
+      const after = await vaultDebit(client, playerId, VAULT_CREDITS, amount, 'guild_treasury_deposit', id);
       
       /*
        * Опыт за взнос — ЛОГАРИФМ суммы, а не «кредит/100» (Scens/15, §7).
@@ -767,17 +1050,26 @@ export function createGuildRoutes(app, pool, authMiddleware) {
        * опыта теперь — действия (закрытые сделки), а взнос остаётся как ускоритель,
        * который нельзя превратить в кнопку «победить».
        */
-      await grantGuildExperience(client, id, depositExperience(String(depositAmount)));
+      await grantGuildExperience(client, id, depositExperience(depositAmount));
       
       await client.query('COMMIT');
       
-      res.json({ ok: true, message: 'DEPOSIT_SUCCESS' });
+      res.json({
+        ok: true,
+        message: 'DEPOSIT_SUCCESS',
+        amount: depositAmount,
+        vaultBalance: fromUnits(after.availableU),
+      });
     } catch (e) {
-      await client.query('ROLLBACK');
+      await client?.query('ROLLBACK').catch(() => {});
+      if (isBusyError(e)) {
+        res.status(503).json({ ok: false, error: 'MARKET_BUSY', message: 'Сейф занят, повторите через несколько секунд.' });
+        return;
+      }
       console.error('Error depositing to treasury:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
     } finally {
-      client.release();
+      client?.release();
     }
   });
 
@@ -817,7 +1109,8 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           id: row.id.toString(),
           guildId: row.guild_id,
           playerId: row.player_id.toString(),
-          playerName: row.player_name,
+          // В старых строках лежит адрес почты целиком — обрезаем при чтении (аудит 12.2026, п. 95).
+          playerName: displayNameFromEmail(row.player_name),
           message: row.message,
           createdAt: new Date(row.created_at).getTime()
         }))
@@ -834,10 +1127,11 @@ export function createGuildRoutes(app, pool, authMiddleware) {
   app.post('/api/guilds/:id/chat', authMiddleware, async (req, res) => {
     try {
       const { id } = req.params;
-      const { message } = req.body;
       const playerId = req.userId;
       
-      if (!message || message.trim().length === 0 || message.length > 500) {
+      // Те же правила, что у общего чата: число вместо текста давало 500, перевод строки рвал SSE.
+      const message = normalizeMessage(req.body?.message);
+      if (!message) {
         res.status(400).json({ ok: false, error: 'INVALID_MESSAGE' });
         return;
       }
@@ -855,13 +1149,19 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         return;
       }
       
-      const playerName = memberResult.rows[0].player_name;
+      const limit = checkRateLimit(playerId, Date.now());
+      if (!limit.ok) {
+        res.status(429).json({ ok: false, error: limit.error });
+        return;
+      }
+      
+      const playerName = displayNameFromEmail(memberResult.rows[0].player_name);
       
       const result = await pool.query(`
         INSERT INTO guild_chat (guild_id, player_id, player_name, message)
         VALUES ($1, $2, $3, $4)
         RETURNING *
-      `, [id, playerId, playerName, message.trim()]);
+      `, [id, playerId, playerName, message]);
       
       const saved = {
         id: result.rows[0].id.toString(),

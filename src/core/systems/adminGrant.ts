@@ -14,7 +14,9 @@
  * (см. applyGrantToSaveData в server/admin.js).
  */
 
+import type Decimal from 'break_eternity.js';
 import type { ResourceType } from '../gameTypes';
+import { D, formatNumber } from '../math/format';
 
 export type GrantDeltas = Record<string, string>;
 
@@ -112,29 +114,91 @@ export function isEmptyGrant(parsed: ParsedGrant): boolean {
   );
 }
 
+/** Что выдача изменила НА САМОМ ДЕЛЕ: поле -> прибавка (со знаком) строкой. */
+export interface GrantOutcome {
+  applied: Record<string, string>;
+  /** Ресурсы, часть которых не поместилась на склад. */
+  clamped: string[];
+}
+
+/** Запасы игрока, по которым считается результат: валюты и базовый буфер. */
+export interface GrantStock {
+  currency: Record<'credits' | 'researchPoints' | 'influence', Decimal>;
+  base: Partial<Record<ResourceType, string>>;
+}
+
 /**
- * Человекочитаемое описание выдачи для уведомления.
- * Игрок должен понимать, что именно ему начислили, а не видеть «состояние обновлено».
+ * Сравнить запас до и после применения (аудит 12.2026, п. 138).
+ *
+ * Выдача упирается в склад, а списание — в ноль: «+10 000 руды» на полном складе не давали
+ * ничего, но и игрок, и администратор читали «начислено 10 000». Поэтому результат берём не из
+ * запроса, а из самого состояния.
+ */
+export function measureGrant(parsed: ParsedGrant, before: GrantStock, after: GrantStock): GrantOutcome {
+  const outcome: GrantOutcome = { applied: {}, clamped: [] };
+  const record = (field: string, want: Decimal, was: Decimal, now: Decimal) => {
+    const diff = now.sub(was);
+    // Округление Decimal: 1234,5 + 500 − 1234,5 бывает 499,9999999 — игроку такое не показывают.
+    const exact = diff.sub(want).abs().lte(want.abs().mul(1e-9));
+    outcome.applied[field] = (exact ? want : diff).toString();
+    return exact;
+  };
+
+  for (const [key, value] of Object.entries(parsed.currency)) {
+    const field = key as keyof GrantStock['currency'];
+    record(`currency.${key}`, D(value), before.currency[field], after.currency[field]);
+  }
+  for (const [key, value] of Object.entries(parsed.resources)) {
+    const type = key as ResourceType;
+    const want = D(value);
+    const exact = record(`resources.${key}`, want, D(before.base[type] ?? 0), D(after.base[type] ?? 0));
+    // Незнакомый ресурс не «не поместился» — складом его не увеличить.
+    if (!exact && want.gt(0) && after.base[type] !== undefined) outcome.clamped.push(key);
+  }
+  return outcome;
+}
+
+const CURRENCY_LABELS: Record<string, string> = {
+  credits: 'кредиты',
+  researchPoints: 'очки исследований',
+  influence: 'влияние',
+};
+
+/**
+ * Человекочитаемое описание выдачи для уведомления: что прибавилось, что списалось и что не
+ * влезло. Игрок должен понимать, что изменилось, а не видеть «состояние обновлено», —
+ * и отрицательная выдача не должна называться «начислено: −500».
  */
 export function describeGrant(
   parsed: ParsedGrant,
+  outcome: GrantOutcome,
   resourceName: (id: string) => string,
 ): string {
-  const parts: string[] = [];
+  const added: string[] = [];
+  const taken: string[] = [];
+  const lost: string[] = [];
 
-  const currencyLabels: Record<string, string> = {
-    credits: 'кредиты',
-    researchPoints: 'очки исследований',
-    influence: 'влияние',
+  const put = (field: string, label: string, wanted: string) => {
+    const got = D(outcome.applied[field] ?? 0);
+    if (got.gt(0)) added.push(`${label}: ${formatNumber(got)}`);
+    else if (got.lt(0)) taken.push(`${label}: ${formatNumber(got.abs())}`);
+    const missing = D(wanted).sub(got);
+    if (field.startsWith('resources.') && missing.gt(0) && got.gte(0)) {
+      if (outcome.clamped.includes(field.slice('resources.'.length))) {
+        lost.push(`${label}: ${formatNumber(missing)}`);
+      }
+    }
   };
   for (const [key, value] of Object.entries(parsed.currency)) {
-    if (!value) continue;
-    parts.push(`${currencyLabels[key] ?? key}: ${value}`);
+    if (value) put(`currency.${key}`, CURRENCY_LABELS[key] ?? key, value);
   }
   for (const [key, value] of Object.entries(parsed.resources)) {
-    if (!value) continue;
-    parts.push(`${resourceName(key)}: ${value}`);
+    if (value) put(`resources.${key}`, resourceName(key), value);
   }
 
-  return parts.join(', ');
+  return [
+    added.length > 0 && `Начислено: ${added.join(', ')}.`,
+    taken.length > 0 && `Списано: ${taken.join(', ')}.`,
+    lost.length > 0 && `Не поместилось на склад: ${lost.join(', ')}.`,
+  ].filter(Boolean).join(' ');
 }

@@ -7,7 +7,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type Decimal from 'break_eternity.js';
 import { ArrowUp, ArrowDown, Sparkles, Power, PowerOff } from 'lucide-react';
-import { useGameStore, BASE_RESOURCE_MAX } from '../../../features/gameStore';
+import { useGameStore, demolitionCostOf, demolitionOptionsOf, BASE_RESOURCE_MAX, DOWNGRADE_REFUND_RATE } from '../../../features/gameStore';
 import { D, formatNumber, formatPercent } from '../../../core/math/format';
 import type { BuildPanelCategory, ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
@@ -22,13 +22,18 @@ import { isBuildingDisableable } from '../../../core/constants/buildingCategorie
 import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/buildingRules';
 // Рост цены — параметр редактора игры: панель обязана показать ту же цену, что спишет стор.
 import { UPGRADE_COST_GROWTH, jobProgress } from '../../../core/systems/construction';
+import { isUpgradeUseful } from '../../../core/systems/upgradeUse';
 import { outputMultiplier } from '../../../core/systems/productionOutput';
 import { defenseGridOf } from '../../../core/systems/defensePlacement';
 import { cultureEffectsOf } from '../../../core/constants/cultureBuildings';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
 import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
-import { isInputStarved } from '../../../core/systems/flowMap';
+import { isInputMissing } from '../../../core/systems/inputShortage';
+import { planDemolition } from '../../../core/systems/demolition';
+import { activeGridOf } from '../../../core/systems/activeGrid';
+import { demolishMessage } from '../../../core/systems/confirmTexts';
+import { askDestruction } from '../../../features/confirmStore';
 import { useUiStore } from '../../../features/uiStore';
 import { expandWarehouseProductionMultipliers, isStorageBuilding } from '../../../core/systems/storageNetwork';
 import { GameIcon, IconText } from '../../ui/icons';
@@ -60,14 +65,11 @@ const TONE_TITLE: Record<Tone, string> = {
 export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const { coord, tileKey, buildingId, building, level: buildingLevel, evolutionLevel, isDisabled, activeJob, isRuined, deposit, depositInfo, platformId, platformTileState } = ctx;
 
-  const resources = useGameStore((s) => {
-    const id = s.galaxies.activePlatformId;
-    if (id) {
-      const platform = s.galaxies.platforms.find(p => p.id === id);
-      return platform?.resources || s.resources;
-    }
-    return s.resources;
-  });
+  /*
+   * Склад БАЗЫ и на платформе тоже: улучшение оплачивается с него. Панель сверяла цену со
+   * складом платформы, и кнопка гасла при полной базе (аудит 12.2026, п. 49).
+   */
+  const resources = useGameStore((s) => s.resources);
   const currency = useGameStore((s) => s.currency);
   const ascension = useGameStore((s) => s.ascension);
   // Quantum Points live in prestige.availableQuantumPoints (a number). `s.quantumPoints`
@@ -81,6 +83,38 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const cultureProductivity = useMemo(() => cultureEffectsOf(allBuildings).globalProductivity, [allBuildings]);
 
   const removeBuildingAt = useGameStore((s) => s.removeBuildingAt);
+  /*
+   * Снос спрашивает (аудит 12.2026, п. 102): кнопка стоит в шапке инспектора, и промах стоил
+   * здания со всеми улучшениями. Руину разбираем без вопроса — работать она уже не может.
+   * Возврат считаем тем же планом и с теми же условиями, что применит стор (demolitionOptionsOf):
+   * обещать одну сумму, а вернуть другую хуже, чем не показать никакой.
+   */
+  const demolish = async () => {
+    if (!isRuined) {
+      const state = useGameStore.getState();
+      const plan = planDemolition(
+        [tileKey],
+        activeGridOf(state).grid.tiles,
+        state.buildings,
+        demolitionCostOf,
+        demolitionOptionsOf(state),
+      );
+      const agreed = await askDestruction({
+        title: `Снести «${building.name}»?`,
+        message: demolishMessage({
+          name: building.name,
+          level: buildingLevel,
+          evolution: evolutionLevel,
+          refund: plan.refund,
+          refundCredits: plan.refundCredits,
+        }),
+        confirmText: 'Снести',
+        type: 'alert',
+      });
+      if (!agreed) return;
+    }
+    removeBuildingAt(coord);
+  };
   const upgradeBuildingAt = useGameStore((s) => s.upgradeBuildingAt);
   const downgradeBuildingAt = useGameStore((s) => s.downgradeBuildingAt);
   const evolveBuildingAt = useGameStore((s) => s.evolveBuildingAt);
@@ -95,10 +129,14 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
    * ближайшей проверке, и без пометки это читается как сломанная кнопка.
    */
   const tileSettingsForKey = useGameStore((s) => s.grid.tileSettings?.[tileKey]);
+  // Настройки клеток есть только у базы: на платформе тот же ключ указывал бы на чужое здание.
   const powerRules = useMemo(
-    () => rulesControlling(rulesOf(tileSettingsForKey), 'power'),
-    [tileSettingsForKey],
+    () => (platformId ? [] : rulesControlling(rulesOf(tileSettingsForKey), 'power')),
+    [platformId, tileSettingsForKey],
   );
+  // Обороне, броне и инфраструктуре уровень ничего не даёт — цену за него не предлагаем (п. 151).
+  const upgradeUseful = isUpgradeUseful(building);
+  const downgradeRate = DOWNGRADE_REFUND_RATE.get();
 
   /*
    * Часы для прогресс-бара. Тикают ТОЛЬКО когда на выбранной клетке идёт работа: панель и без
@@ -116,21 +154,21 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const powered = placement ? placement.power.isPowered : true;
 
   /*
-   * Чего не хватает зданию (Scens/19, этап 3.2). Вход — по складу базы, как считает тик
-   * (isInputStarved: запас меньше секундной нормы); выход — полный лимит ресурса. Энергия
-   * не вход: у неё своё состояние «вне зоны покрытия» выше.
+   * Чего не хватает зданию (Scens/19, этап 3.2). Вход — пусто и в буфере клетки, и на складе, из
+   * которого тик его пополняет (isInputMissing, аудит 12.2026, п. 184); выход — полный лимит
+   * ресурса. Энергия не вход: у неё своё состояние «вне зоны покрытия» выше.
    */
-  // Вход — по БУФЕРУ КЛЕТКИ, как считают тик и полоса на карте (FactoryGrid): склад базы может
-  // быть полон, а до клетки логистика ещё не довезла — и наоборот. Инспектор обязан говорить то же.
   const tileBuffer = useGameStore((s) => s.grid.buffers[tileKey]);
   const starvedInput = useMemo<ResourceType | null>(() => {
     if (platformId || isDisabled || activeJob || isRuined) return null;
     for (const [res, perSecond] of Object.entries(building.consumption ?? {})) {
       if (res === 'energy') continue;
-      if (isInputStarved(Number(tileBuffer?.[res as ResourceType] ?? 0), Number(perSecond?.toString() ?? 0))) return res as ResourceType;
+      const buffered = Number(tileBuffer?.[res as ResourceType] ?? 0);
+      const stock = Number(resources[res as ResourceType]?.amount ?? 0);
+      if (isInputMissing(buffered, stock, Number(perSecond?.toString() ?? 0))) return res as ResourceType;
     }
     return null;
-  }, [platformId, isDisabled, activeJob, isRuined, building.consumption, tileBuffer]);
+  }, [platformId, isDisabled, activeJob, isRuined, building.consumption, tileBuffer, resources]);
   const outputFull = useMemo<ResourceType | null>(() => {
     if (platformId || isDisabled || activeJob || isRuined) return null;
     for (const res of Object.keys(building.production ?? {})) {
@@ -234,8 +272,8 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
          * Раньше запитанное здание без сырья писало «работает» — и игрок искал поломку в энергосети.
          */
         tone: 'bad',
-        title: `⏸️ Стоит: нет ресурса «${RESOURCE_LABEL[starvedInput]}»`,
-        hint: 'На складе пусто, здание ждёт вход. Нужен добытчик или переработчик этого ресурса рядом — или подвоз со склада.',
+        title: `⏸️ Не хватает ресурса «${RESOURCE_LABEL[starvedInput]}»`,
+        hint: 'На складе пусто: здание стоит или работает урывками. Нужен добытчик или переработчик этого ресурса рядом — или подвоз со склада.',
         action: {
           label: 'Где взять',
           // Сырьё добывают на жиле, остальное — переработка: открываем нужную вкладку каталога.
@@ -270,7 +308,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
         </div>
         <button
           className="cyber-button shrink-0 text-xs py-2 px-3"
-          onClick={() => removeBuildingAt(coord)}
+          onClick={() => void demolish()}
         >
           {isRuined ? 'РАЗОБРАТЬ' : 'СНЕСТИ'}
         </button>
@@ -519,18 +557,24 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           const downgradeRefund: Array<{resource: string, amount: Decimal}> = [];
 
           Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
-            const refund = D(baseCost).mul(downgradeCostFactor).mul(0.5);
+            const refund = D(baseCost).mul(downgradeCostFactor).mul(downgradeRate);
             downgradeRefund.push({ resource, amount: refund });
           });
 
           if (building.creditCost) {
-            const creditRefund = building.creditCost.mul(downgradeCostFactor).mul(0.5);
+            const creditRefund = building.creditCost.mul(downgradeCostFactor).mul(downgradeRate);
             downgradeRefund.push({ resource: 'credits', amount: creditRefund });
           }
 
           return (
             <>
+              {!upgradeUseful && (
+                <div className="text-[11px] text-cyber-text-dim mb-2">
+                  Уровень этому зданию ничего не даёт: оно работает по паспортным числам.
+                </div>
+              )}
               <div className="flex items-center gap-2">
+                {upgradeUseful && <>
                 <button
                   className="flex-1 bg-green-600/80 hover:bg-green-600 text-white text-xs py-2 px-3 rounded flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   onClick={() => upgradeBuildingAt(coord)}
@@ -547,18 +591,19 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                 >
                   <span className="font-bold">МАКС</span>
                 </button>
-                <button
+                </>}
+                {(upgradeUseful || buildingLevel > 1) && <button
                   className="flex-1 bg-orange-600/80 hover:bg-orange-600 text-white text-xs py-2 px-3 rounded flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   onClick={() => downgradeBuildingAt(coord)}
                   disabled={buildingLevel <= 1 || !!activeJob}
                 >
                   <ArrowDown size={14} />
                   <span>Понизить (Ур. {buildingLevel - 1})</span>
-                </button>
+                </button>}
               </div>
 
               {/* Стоимость улучшения */}
-              {buildingLevel < 500 && upgradeCost.length > 0 && (
+              {upgradeUseful && buildingLevel < 500 && upgradeCost.length > 0 && (
                 <div className="text-[10px] mt-2 p-1.5 bg-green-900/20 rounded border border-green-500/30">
                   <div className="text-green-400 font-semibold mb-1"><GameIcon icon="📈" /> Стоимость улучшения:</div>
                   <div className="flex flex-wrap gap-2">
@@ -574,7 +619,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               {/* Возврат за понижение */}
               {buildingLevel > 1 && downgradeRefund.length > 0 && (
                 <div className="text-[10px] mt-2 p-1.5 bg-orange-900/20 rounded border border-orange-500/30">
-                  <div className="text-orange-400 font-semibold mb-1"><GameIcon icon="📉" /> Возврат за понижение (50%):</div>
+                  <div className="text-orange-400 font-semibold mb-1"><GameIcon icon="📉" /> Возврат за понижение ({Math.round(downgradeRate * 100)}%):</div>
                   <div className="flex flex-wrap gap-2">
                     {downgradeRefund.map(({ resource, amount }) => (
                       <span key={resource} className="text-orange-300">
@@ -586,7 +631,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               )}
 
               <div className="text-[10px] text-cyber-gray-light mt-2 space-y-0.5">
-                <div><GameIcon icon="💡" /> Каждый уровень умножает производство и потребление</div>
+                {upgradeUseful && <div><GameIcon icon="💡" /> Каждый уровень умножает производство и потребление</div>}
 
                 {/* Производство */}
                 {building.production && Object.keys(building.production).length > 0 && (
@@ -641,7 +686,8 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
       {/* PHASE 4: ЭВОЛЮЦИЯ ЗДАНИЙ */}
       {(() => {
         // Проверяем, разблокирована ли эволюция
-        if (!ascension.unlocks.buildingEvolution) return null;
+        // На платформе её нет: эволюция меняет здание базы на клетке с теми же координатами.
+        if (!ascension.unlocks.buildingEvolution || platformId) return null;
 
         const evolutionConfig = BUILDING_EVOLUTIONS[buildingId];
         if (!evolutionConfig || !evolutionConfig.tiers || evolutionConfig.tiers.length === 0) return null;

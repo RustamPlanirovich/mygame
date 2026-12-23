@@ -4,15 +4,22 @@
  */
 
 import { memo, useState, useMemo } from 'react';
-import { useFinanceStore } from '../../../features/financeStore';
+import { getEffectiveDividendYield, useFinanceStore } from '../../../features/financeStore';
+import { DIVIDEND_PRINCIPAL_CAP } from '../../../core/constants/financeParams';
 import { formatNumber, D } from '../../../core/math/format';
-import { getStockSectorName, FINANCE_CONFIG } from '../../../core/gameTypes.finance';
-import type { Stock, StockSector } from '../../../core/gameTypes.finance';
+import { getStockSectorName, getVolatilityName, FINANCE_CONFIG } from '../../../core/gameTypes.finance';
+import type { StockSector } from '../../../core/gameTypes.finance';
 import { Alert, EmptyState, Panel, Stat } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 
 type SortBy = 'symbol' | 'price' | 'change' | 'volume' | 'dividend';
 type SortOrder = 'asc' | 'desc';
+
+/** Та же ставка, по которой придёт выплата: у владельца советника она отличается от биржевой. */
+const dividendPercent = (stock: Parameters<typeof getEffectiveDividendYield>[0]) => {
+  const weekly = getEffectiveDividendYield(stock);
+  return weekly > 0 ? `${(weekly * 100).toFixed(1)}%` : '-';
+};
 
 /*
  * memo обязателен: FinancePanel перерисовывается на каждый тик (recalculateNetWorth
@@ -23,7 +30,7 @@ type SortOrder = 'asc' | 'desc';
 export const StockMarket = memo(StockMarketImpl);
 
 function StockMarketImpl() {
-  const [selectedStock, setSelectedStock] = useState<Stock | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [buyAmount, setBuyAmount] = useState('');
   const [sellAmount, setSellAmount] = useState('');
   const [filterSector, setFilterSector] = useState<StockSector | 'all'>('all');
@@ -37,6 +44,13 @@ function StockMarketImpl() {
   const marketEvents = useFinanceStore((s) => s.marketEvents);
   const buyStock = useFinanceStore((s) => s.buyStock);
   const sellStock = useFinanceStore((s) => s.sellStock);
+  const pricesLive = useFinanceStore((s) => s.stockPricesLive);
+  // Считается от чистой стоимости и покупок за день — их и слушаем; строкой, чтобы не будить зря.
+  const buyLeft = useFinanceStore((s) => s.getStockBuyAllowance().left.floor().toString());
+
+  // Бумагу берём из каталога по id. Раньше здесь лежал её снимок на момент клика, и окно часами
+  // показывало старую цену, а сделка шла по новой (аудит 12.2026, п. 194).
+  const selectedStock = stocks.find((s) => s.id === selectedId) ?? null;
 
   // Фильтрация и сортировка
   const filteredStocks = useMemo(() => {
@@ -62,7 +76,7 @@ function StockMarketImpl() {
           comparison = D(a.volume).sub(D(b.volume)).toNumber();
           break;
         case 'dividend':
-          comparison = a.dividendYield - b.dividendYield;
+          comparison = getEffectiveDividendYield(a) - getEffectiveDividendYield(b);
           break;
       }
       return sortOrder === 'asc' ? comparison : -comparison;
@@ -112,6 +126,10 @@ function StockMarketImpl() {
 
   return (
     <div className="space-y-4">
+      {!pricesLive && (
+        <Alert tone="warning">Ждём цены с сервера: цены приблизительные, торги закрыты</Alert>
+      )}
+
       {/* Новости рынка */}
       {marketEvents.length > 0 && (
         <Panel title="📰 Последние новости">
@@ -181,7 +199,7 @@ function StockMarketImpl() {
                   className="text-right cursor-pointer whitespace-nowrap"
                   onClick={() => handleSort('dividend')}
                 >
-                  Див. {sortBy === 'dividend' && (sortOrder === 'asc' ? '↑' : '↓')}
+                  Див./нед. {sortBy === 'dividend' && (sortOrder === 'asc' ? '↑' : '↓')}
                 </th>
                 <th className="text-right whitespace-nowrap">Ваши</th>
               </tr>
@@ -195,7 +213,7 @@ function StockMarketImpl() {
                   <tr
                     key={stock.id}
                     className={`cursor-pointer ${isSelected ? 'bg-blue-900/30' : ''}`}
-                    onClick={() => setSelectedStock(stock)}
+                    onClick={() => setSelectedId(stock.id)}
                   >
                     <td>
                       <div className="flex items-center gap-1.5">
@@ -215,7 +233,7 @@ function StockMarketImpl() {
                       {stock.dayChange > 0 ? '+' : ''}{stock.dayChange.toFixed(1)}%
                     </td>
                     <td className="text-right font-mono tabular-nums text-emerald-400 whitespace-nowrap">
-                      {stock.dividendYield > 0 ? `${(stock.dividendYield * 100).toFixed(1)}%` : '-'}
+                      {dividendPercent(stock)}
                     </td>
                     <td className="text-right whitespace-nowrap">
                       {position ? (
@@ -253,7 +271,7 @@ function StockMarketImpl() {
           actions={
             <button
               type="button"
-              onClick={() => setSelectedStock(null)}
+              onClick={() => setSelectedId(null)}
               aria-label="Закрыть"
               className="icon-btn"
             >
@@ -280,7 +298,7 @@ function StockMarketImpl() {
             <div className="card">
               <Stat
                 label="Волатильность"
-                value={selectedStock.volatility}
+                value={getVolatilityName(selectedStock.volatility)}
                 tone={
                   selectedStock.volatility === 'extreme'
                     ? 'danger'
@@ -292,8 +310,9 @@ function StockMarketImpl() {
             </div>
             <div className="card">
               <Stat
-                label="Дивиденды"
-                value={selectedStock.dividendYield > 0 ? `${(selectedStock.dividendYield * 100).toFixed(1)}%` : '-'}
+                label="Дивиденды в неделю"
+                value={dividendPercent(selectedStock)}
+                hint={`с первых ${formatNumber(D(DIVIDEND_PRINCIPAL_CAP.get()))} ₡ портфеля`}
                 tone="accent"
               />
             </div>
@@ -355,11 +374,15 @@ function StockMarketImpl() {
               <button
                 type="button"
                 onClick={handleBuy}
-                disabled={!buyAmount || parseFloat(buyAmount) <= 0}
+                disabled={!pricesLive || !buyAmount || parseFloat(buyAmount) <= 0}
                 className="btn-primary btn-block"
               >
                 Купить
               </button>
+              <div className="mt-1 text-2xs text-slate-500">
+                Сегодня можно купить ещё на{' '}
+                <span className="font-mono tabular-nums">{formatNumber(D(buyLeft))}</span> ₡
+              </div>
             </div>
 
             {/* Продажа */}
@@ -392,7 +415,7 @@ function StockMarketImpl() {
               <button
                 type="button"
                 onClick={handleSell}
-                disabled={!sellAmount || parseFloat(sellAmount) <= 0 || !getPosition(selectedStock.id)}
+                disabled={!pricesLive || !sellAmount || parseFloat(sellAmount) <= 0 || !getPosition(selectedStock.id)}
                 className="btn-danger btn-block"
               >
                 Продать

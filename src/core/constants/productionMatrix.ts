@@ -16,7 +16,7 @@ export const PRODUCTION_MATRIX_UPGRADE_DEFS: Record<
   },
   auto_sort: {
     name: 'Auto-Sort',
-    description: 'Автоматически удаляет дешёвые ресурсы при переполнении базы.',
+    description: 'Если полный склад одного продукта глушит завод с несколькими продуктами, списывает его излишек.',
     maxLevel: 10,
   },
 };

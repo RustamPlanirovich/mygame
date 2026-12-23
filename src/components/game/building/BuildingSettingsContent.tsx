@@ -12,7 +12,7 @@
 
 import { useState, useMemo } from 'react';
 import { useGameStore } from '../../../features/gameStore';
-import { EmptyState, Tabs, type TabItem } from '../../ui';
+import { EmptyState, NumberField, Tabs, type TabItem } from '../../ui';
 import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 import { chapterPrestigeOf, isSectionUnlocked } from '../../../core/constants/chapters';
 import {
@@ -858,12 +858,11 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
         {actionMeta?.needsThreshold && (
           <label className="flex items-center gap-1 text-xs text-cyber-muted">
             при
-            <input
-              type="number"
+            <NumberField
               min={0}
               max={100}
               value={rule.action.threshold ?? 80}
-              onChange={(e) => patchAction({ threshold: Number(e.target.value) })}
+              onCommit={(threshold) => patchAction({ threshold })}
               className="w-16 rounded px-2 py-1 text-xs"
             />
             % склада
@@ -962,11 +961,11 @@ function TriggerRow({ trigger, ownResources, onChange, onRemove }: TriggerRowPro
         ))}
       </select>
 
-      <input
-        type="number"
-        value={Number.isFinite(trigger.value) ? trigger.value : ''}
-        onChange={(e) => onChange({ value: Number(e.target.value) })}
+      <NumberField
+        value={trigger.value}
+        onCommit={(value) => onChange({ value })}
         className="w-24 rounded px-2 py-1 text-xs"
+        aria-label="Значение условия"
       />
       <span className="text-xs text-cyber-muted">{meta?.unit}</span>
 

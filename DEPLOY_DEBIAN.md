@@ -48,15 +48,33 @@ npm run deploy:pm2
 pm2 save
 ```
 
+`npm run deploy:pm2` собирает игру в `dist.next`, подменяет `dist` и в конце сам проверяет, что сервер
+исправен и запущен именно с новой сборкой (`tools/check-deploy.mjs`, ждёт до 90 с). Завершился с
+ошибкой — выкатка не удалась, даже если `pm2 status` показывает `online`. Файлы прошлых сборок лежат в
+`dist/assets` ещё неделю, чтобы открытые вкладки не ломались.
+
+Перед выкаткой, которая меняет схему базы или `SAVE_VERSION`, сделать копию:
+
+```bash
+set -a; . ./.env; set +a
+pg_dump -Fc "$DATABASE_URL" -f ~/backups/mygame/mygame-$(date +%Y%m%d-%H%M%S).dump
+```
+
+**Возврат к прежней сборке** возможен, только если новая не подняла `SAVE_VERSION`: иначе сервер
+откажется записывать поверх новых сейвов старым форматом, и прогресс игроков не будет сохраняться.
+
 ## Проверка
 
 ```bash
 curl -f http://127.0.0.1:8080/api/health
+npm run deploy:check
 pm2 status
 pm2 logs mygame --lines 100
 ```
 
-Health-check должен вернуть `{"ok":true}`. Если нет, первым делом проверить `pm2 logs mygame` и строку `DATABASE_URL`.
+Health-check отвечает 200 и `"ok":true`, когда база доступна и файлы сборки на месте; иначе — 503, и в
+теле видно, что не так: `database`, `build.missing`, `market.stale`. Нет базы — первым делом
+`pm2 logs mygame` и строка `DATABASE_URL`: сервер ждёт базу сам и перезапускать его не нужно.
 
 ## Firewall
 

@@ -58,4 +58,15 @@ export default defineConfig([
       'react-refresh/only-export-components': 'warn',
     },
   },
+  /*
+   * Сервер — обычный JS, и ни typecheck, ни правила выше его не касались. Необъявленная
+   * переменная падала только при запросе: выдача из админки начисляла ресурсы, а потом
+   * отвечала 500 «force is not defined», и повторные попытки начисляли ещё раз
+   * (аудит 12.2026, п. 31). Правило одно — то, которое ловит ровно это.
+   */
+  {
+    files: ['server/**/*.js'],
+    languageOptions: { ecmaVersion: 2023, sourceType: 'module', globals: globals.node },
+    rules: { 'no-undef': 'error' },
+  },
 ])

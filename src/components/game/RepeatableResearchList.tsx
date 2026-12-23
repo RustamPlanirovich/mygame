@@ -5,6 +5,7 @@ import { RepeatableResearchItem } from './RepeatableResearchItem';
 import {
   getMaxLevelPerAscension,
   checkCanAffordRepeatable,
+  sumRepeatableLevels,
 } from '../../utils/repeatableResearchHelpers';
 import { GameIcon } from '../ui/icons';
 
@@ -13,10 +14,9 @@ export const RepeatableResearchList: React.FC = () => {
   const maxLevel = getMaxLevelPerAscension(game.ascension.ascensionCount);
   
   // Расчет общей статистики
-  const totalLevels = Object.values(game.repeatableResearch || {}).reduce(
-    (sum, level) => sum + level,
-    0
-  );
+  // Уровни лежат в `researches`; сам `repeatableResearch` хранит рядом и другие поля, и сумма по
+  // нему печатала «0[object Object]» (аудит 12.2026, п. 187).
+  const totalLevels = sumRepeatableLevels(game.repeatableResearch?.researches);
   
   return (
     <div className="repeatable-research-list space-y-6 p-6">
@@ -39,8 +39,8 @@ export const RepeatableResearchList: React.FC = () => {
         </p>
       </div>
       
-      {/* Сетка исследований */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {/* Сетка исследований: колонки по ширине панели, а не окна (аудит 12.2026, п. 185) */}
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
         {Object.values(REPEATABLE_RESEARCHES).map((research) => {
           const currentLevel = game.repeatableResearch?.researches?.[research.id] || 0;
           const canAfford = checkCanAffordRepeatable(game, research.id, currentLevel);
@@ -77,7 +77,7 @@ export const RepeatableResearchList: React.FC = () => {
       
       {/* Статистика (если есть хоть один уровень) */}
       {totalLevels > 0 && (
-        <div className="mt-6 grid grid-cols-2 md:grid-cols-3 gap-4">
+        <div className="mt-6 grid grid-cols-2 gap-4">
           {Object.values(REPEATABLE_RESEARCHES).map((research) => {
             const level = game.repeatableResearch?.researches?.[research.id] || 0;
             if (level === 0) return null;

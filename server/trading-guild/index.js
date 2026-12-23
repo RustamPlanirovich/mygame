@@ -45,7 +45,7 @@ export async function initTradingGuild(pool, now = Date.now()) {
     await client.query('COMMIT');
     return guildId;
   } catch (error) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally { client.release(); }
 }
@@ -141,7 +141,7 @@ export async function stepTradingGuild(pool, { now = Date.now(), enabled = true,
     }
     return true;
   } catch (error) {
-    await client.query('ROLLBACK');
+    await client.query('ROLLBACK').catch(() => {});
     throw error;
   } finally { client.release(); }
 }

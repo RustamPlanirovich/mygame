@@ -38,6 +38,7 @@ import type {
 } from '../gameTypes';
 import { computeEnergyBalance } from './energyBalance';
 import { requiredDepositForBuilding } from './deposits';
+import { stockCeiling } from './stockCeiling';
 
 // `PlatformStatus` и `PlatformTileState` объявлены в gameTypes рядом с SpacePlatform: их
 // носит платформа, а не этот модуль, и импорт оттуда сюда не создаёт цикла.
@@ -303,7 +304,7 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
       .add(producedEnergy)
       .sub(consumedEnergy)
       .max(ZERO)
-      .min(next.energy.max);
+      .min(stockCeiling(next.energy.amount, next.energy.max));
     next.energy = {
       ...next.energy,
       amount: nextEnergy,

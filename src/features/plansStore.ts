@@ -11,7 +11,7 @@
  * заметкам там не место (см. комментарий в server/plans.js).
  */
 
-import { create } from 'zustand';
+import { create, type StoreApi } from 'zustand';
 import {
   addPlanItems,
   createPlan,
@@ -86,11 +86,55 @@ function replacePlan(
   return plans.map((plan) => (plan.id === planId ? update(plan) : plan));
 }
 
+/**
+ * Отмена ОДНОЙ неудавшейся правки. Возвращать весь снимок списков, снятый до неё, нельзя
+ * (аудит 12.2026, п. 191): пока сервер отвечал, игрок успевал отметить соседний пункт, и отказ
+ * первой правки стирал вторую — на экране, но не на сервере. Возвращаем только те поля, что
+ * меняла эта правка, и только если их не поменяли ещё раз.
+ */
+function undoFields<T extends object>(current: T, before: T, applied: Partial<T>): T {
+  const next = { ...current };
+  for (const key of Object.keys(applied) as (keyof T)[]) {
+    if (Object.is(current[key], applied[key])) next[key] = before[key];
+  }
+  return next;
+}
+
+/** Правок с начала сессии: ответ на загрузку, начатую до правки, старше неё. */
+let editCount = 0;
+
 /*
  * Запрос в полёте: панель монтируется при открытии, а App грузит планы при входе — без дедупа
  * получались два одинаковых GET на каждое открытие игры.
  */
 let inflight: Promise<void> | null = null;
+
+type PlanFields = { title?: string; pinned?: boolean; archived?: boolean };
+
+/** Правка полей списка: сразу на экран, при отказе назад — только её собственные поля. */
+async function patchPlan(
+  set: StoreApi<PlansState>['setState'],
+  get: StoreApi<PlansState>['getState'],
+  planId: number,
+  patch: PlanFields,
+): Promise<void> {
+  const before = get().plans.find((plan) => plan.id === planId);
+  if (!before) return;
+  editCount += 1;
+  set((state) => ({
+    plans: sortPlans(replacePlan(state.plans, planId, (plan) => ({ ...plan, ...patch }))),
+    error: null,
+  }));
+
+  const result = await updatePlan(planId, patch);
+  if (result.ok) return;
+  set((state) => ({
+    plans: result.error === 'PLAN_NOT_FOUND'
+      ? state.plans.filter((plan) => plan.id !== planId)
+      : sortPlans(replacePlan(state.plans, planId, (plan) => undoFields(plan, before, patch))),
+    error: humanizePlansError(result.error),
+  }));
+}
 
 export const usePlansStore = create<PlansState>((set, get) => ({
   plans: [],
@@ -104,10 +148,19 @@ export const usePlansStore = create<PlansState>((set, get) => ({
     if (inflight && state.slotId === slotId) return inflight;
     if (!force && state.loaded && state.slotId === slotId) return;
 
-    set({ loading: true, error: null, slotId });
+    // Другой слот — другие списки: до ответа сервера показывать прежние нельзя.
+    const sameSlot = state.slotId === slotId;
+    set({ loading: true, error: null, slotId, ...(sameSlot ? {} : { plans: [], loaded: false }) });
+    const refreshing = sameSlot && state.loaded;
+    const editsBefore = editCount;
     const promise = fetchPlans(slotId).then((result) => {
       // Пока шёл запрос, слот могли переключить — тогда ответ уже неактуален.
       if (get().slotId !== slotId) return;
+      // Обновление начато до правки игрока: в ответе её ещё нет, и галочка погасла бы.
+      if (result.ok && refreshing && editCount !== editsBefore) {
+        set({ loading: false });
+        return;
+      }
       if (!result.ok) {
         set({ loading: false, error: humanizePlansError(result.error) });
         return;
@@ -119,10 +172,12 @@ export const usePlansStore = create<PlansState>((set, get) => ({
       });
     });
 
-    inflight = promise.finally(() => {
-      inflight = null;
+    const tracked: Promise<void> = promise.finally(() => {
+      // Запрос прежнего слота не должен снимать отметку с запроса нового.
+      if (inflight === tracked) inflight = null;
     });
-    return inflight;
+    inflight = tracked;
+    return tracked;
   },
 
   create: async ({ title, goalKind = null, goalRef = null }) => {
@@ -131,6 +186,7 @@ export const usePlansStore = create<PlansState>((set, get) => ({
       set({ error: humanizePlansError(result.error) });
       return null;
     }
+    editCount += 1;
     // Ответ сервера, а не локальная сборка: id и sort_order знает только он.
     set((state) => ({
       plans: sortPlans([...state.plans, { ...result.data!, items: [] }]),
@@ -140,41 +196,24 @@ export const usePlansStore = create<PlansState>((set, get) => ({
     return result.data.id;
   },
 
-  rename: async (planId, title) => {
-    const previous = get().plans;
-    set({ plans: replacePlan(previous, planId, (plan) => ({ ...plan, title })), error: null });
-
-    const result = await updatePlan(planId, { title });
-    if (!result.ok) set({ plans: previous, error: humanizePlansError(result.error) });
-  },
-
-  setPlanPinned: async (planId, pinned) => {
-    const previous = get().plans;
-    set({
-      plans: sortPlans(replacePlan(previous, planId, (plan) => ({ ...plan, pinned }))),
-      error: null,
-    });
-
-    const result = await updatePlan(planId, { pinned });
-    if (!result.ok) set({ plans: previous, error: humanizePlansError(result.error) });
-  },
-
-  setPlanArchived: async (planId, archived) => {
-    const previous = get().plans;
-    set({ plans: replacePlan(previous, planId, (plan) => ({ ...plan, archived })), error: null });
-
-    const result = await updatePlan(planId, { archived });
-    if (!result.ok) set({ plans: previous, error: humanizePlansError(result.error) });
-  },
+  rename: (planId, title) => patchPlan(set, get, planId, { title }),
+  setPlanPinned: (planId, pinned) => patchPlan(set, get, planId, { pinned }),
+  setPlanArchived: (planId, archived) => patchPlan(set, get, planId, { archived }),
 
   remove: async (planId) => {
-    const previous = get().plans;
-    set({ plans: previous.filter((plan) => plan.id !== planId), error: null });
+    const before = get().plans.find((plan) => plan.id === planId);
+    editCount += 1;
+    set({ plans: get().plans.filter((plan) => plan.id !== planId), error: null });
 
     const result = await deletePlan(planId);
     // 404 значит «уже удалён» — откатывать нечего, список и так верен.
     if (!result.ok && result.error !== 'PLAN_NOT_FOUND') {
-      set({ plans: previous, error: humanizePlansError(result.error) });
+      set((state) => ({
+        plans: before && !state.plans.some((plan) => plan.id === planId)
+          ? sortPlans([...state.plans, before])
+          : state.plans,
+        error: humanizePlansError(result.error),
+      }));
     }
   },
 
@@ -193,6 +232,7 @@ export const usePlansStore = create<PlansState>((set, get) => ({
     }
 
     const created = result.data;
+    editCount += 1;
     set((state) => ({
       plans: replacePlan(state.plans, planId, (plan) => ({
         ...plan,
@@ -204,29 +244,36 @@ export const usePlansStore = create<PlansState>((set, get) => ({
   },
 
   patchItem: async (planId, itemId, patch) => {
-    const previous = get().plans;
-    set({
-      plans: replacePlan(previous, planId, (plan) => ({
-        ...plan,
-        items: sortItems(
-          plan.items.map((item) =>
-            item.id === itemId
-              ? {
-                  ...item,
-                  ...patch,
-                  // doneAt ставит сервер; локально показываем «сейчас», чтобы подпись не пустовала.
-                  doneAt: patch.done === undefined ? item.doneAt : patch.done ? new Date().toISOString() : null,
-                }
-              : item,
-          ),
-        ),
-      })),
-      error: null,
-    });
+    const before = get().plans.find((plan) => plan.id === planId)?.items.find((item) => item.id === itemId);
+    if (!before) return;
+    // doneAt ставит сервер; локально показываем «сейчас», чтобы подпись не пустовала.
+    const applied: Partial<PlanItem> = patch.done === undefined
+      ? patch
+      : { ...patch, doneAt: patch.done ? new Date().toISOString() : null };
+    const updateItems = (update: (items: PlanItem[]) => PlanItem[], error: string | null) =>
+      set((state) => ({
+        plans: replacePlan(state.plans, planId, (plan) => ({ ...plan, items: sortItems(update(plan.items)) })),
+        error,
+      }));
+
+    editCount += 1;
+    updateItems((items) => items.map((item) => (item.id === itemId ? { ...item, ...applied } : item)), null);
 
     const result = await updatePlanItem(itemId, patch);
     if (!result.ok) {
-      set({ plans: previous, error: humanizePlansError(result.error) });
+      const error = humanizePlansError(result.error);
+      // Удалён в другой вкладке: вернуть галочку некуда — убираем пункт вместе с подпланами.
+      if (result.error === 'ITEM_NOT_FOUND') {
+        updateItems((items) => {
+          const gone = collectSubtreeIds(items, itemId);
+          return items.filter((item) => !gone.has(item.id));
+        }, error);
+      } else {
+        updateItems(
+          (items) => items.map((item) => (item.id === itemId ? undoFields(item, before, applied) : item)),
+          error,
+        );
+      }
       return;
     }
     // Ответ сервера — источник правды по done_at и обрезке текста.
@@ -241,15 +288,17 @@ export const usePlansStore = create<PlansState>((set, get) => ({
   },
 
   removeItem: async (planId, itemId) => {
-    const previous = get().plans;
+    let removedItems: PlanItem[] = [];
+    editCount += 1;
     set({
-      plans: replacePlan(previous, planId, (plan) => {
+      plans: replacePlan(get().plans, planId, (plan) => {
         /*
          * Вместе с подпланами: сервер удалит их каскадом (ON DELETE CASCADE по parent_item_id),
          * и если убрать локально только сам пункт, его дети до перезагрузки висели бы в корне
          * списка — а отметка или удаление любого из них отвечали бы «пункт уже удалён».
          */
         const removed = collectSubtreeIds(plan.items, itemId);
+        removedItems = plan.items.filter((item) => removed.has(item.id));
         return { ...plan, items: plan.items.filter((item) => !removed.has(item.id)) };
       }),
       error: null,
@@ -257,7 +306,13 @@ export const usePlansStore = create<PlansState>((set, get) => ({
 
     const result = await deletePlanItem(itemId);
     if (!result.ok && result.error !== 'ITEM_NOT_FOUND') {
-      set({ plans: previous, error: humanizePlansError(result.error) });
+      set((state) => ({
+        plans: replacePlan(state.plans, planId, (plan) => {
+          const present = new Set(plan.items.map((item) => item.id));
+          return { ...plan, items: sortItems([...plan.items, ...removedItems.filter((item) => !present.has(item.id))]) };
+        }),
+        error: humanizePlansError(result.error),
+      }));
     }
   },
 

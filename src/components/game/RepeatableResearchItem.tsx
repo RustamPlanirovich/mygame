@@ -6,7 +6,8 @@ import {
   formatEffectValue,
 } from '../../utils/repeatableResearchHelpers';
 import { formatBigNumber } from '../../utils/bigNumber';
-import { GameIcon, IconText } from '../ui/icons';
+import { GameIcon, IconText, hasGlyph } from '../ui/icons';
+import { costIcon, costLabel } from '../../core/i18n/costLabel';
 
 interface RepeatableResearchItemProps {
   research: RepeatableResearch;
@@ -81,7 +82,8 @@ export const RepeatableResearchItem: React.FC<RepeatableResearchItemProps> = ({
           <div className="flex justify-between items-center text-sm">
             <span className="text-gray-400">Следующий уровень:</span>
             <span className="text-cyan-400">
-              +{formatEffectValue(effectDelta, effectType)}
+              {/* formatEffectValue ждёт множитель (1.02), а не прибавку: из-за 0.02 здесь стояло «++-98.0%». */}
+              {formatEffectValue(1 + effectDelta, effectType)}
               {' '}
               <span className="text-gray-500">
                 (всего {formatEffectValue(nextEffect, effectType)})
@@ -97,16 +99,15 @@ export const RepeatableResearchItem: React.FC<RepeatableResearchItemProps> = ({
           <div className="text-gray-400 text-sm mb-2">Стоимость:</div>
           <div className="grid grid-cols-1 gap-1">
             {Object.entries(nextCost).map(([resourceId, amount]) => {
-              const resourceName = getResourceName(resourceId);
-              const resourceIcon = getResourceIcon(resourceId);
-              
+              const icon = costIcon(resourceId);
+
               return (
                 <div
                   key={resourceId}
                   className="flex justify-between items-center text-sm"
                 >
                   <span className="text-gray-300">
-                    {resourceIcon} {resourceName}
+                    {hasGlyph(icon) && <GameIcon icon={icon} />} {costLabel(resourceId)}
                   </span>
                   <span className={canAfford ? 'text-white' : 'text-red-400'}>
                     {formatBigNumber(amount)}
@@ -145,38 +146,3 @@ export const RepeatableResearchItem: React.FC<RepeatableResearchItemProps> = ({
     </div>
   );
 };
-
-// Хелперы для отображения имен и иконок ресурсов
-function getResourceName(resourceId: string): string {
-  const names: Record<string, string> = {
-    credits: 'Кредиты',
-    iron: 'Железо',
-    copper: 'Медь',
-    silicon: 'Кремний',
-    titanium: 'Титан',
-    crystal: 'Кристаллы',
-    energy: 'Энергия',
-    data: 'Данные',
-    darkMatter: 'Темная Материя',
-    antimatter: 'Антиматерия',
-    quantumPoints: 'Quantum Points',
-  };
-  return names[resourceId] || resourceId;
-}
-
-function getResourceIcon(resourceId: string): string {
-  const icons: Record<string, string> = {
-    credits: '💰',
-    iron: '⛏️',
-    copper: '🔶',
-    silicon: '🔷',
-    titanium: '⚙️',
-    crystal: '💎',
-    energy: '⚡',
-    data: '📊',
-    darkMatter: '🌌',
-    antimatter: '⚛️',
-    quantumPoints: '✨',
-  };
-  return icons[resourceId] || '📦';
-}

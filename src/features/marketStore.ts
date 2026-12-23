@@ -215,6 +215,11 @@ interface MarketActions {
   setOrderFormResource: (resource: TradeResourceType | null) => void;
   setOrderFormQuantity: (quantity: string) => void;
   setOrderFormPrice: (price: string) => void;
+  /**
+   * Подставить в форму строку книги ордеров — вместе с ресурсом. Раньше переносилась только
+   * цена: выбрав в книге титан, игрок выставлял по его цене ордер на сталь (аудит 12.2026, п. 194).
+   */
+  fillOrderFormFromBook: (type: OrderType, price: string) => void;
   resetOrderForm: () => void;
   clearError: () => void;
 }
@@ -350,7 +355,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ orders: result.orders, ordersTotal: result.total });
       } else {
-        set({ error: result.error || 'Ошибка загрузки ордеров' });
+        set({ error: errorText(result, 'Ошибка загрузки ордеров') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -366,7 +371,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ myOrders: result.orders });
       } else {
-        set({ error: result.error || 'Ошибка загрузки ваших ордеров' });
+        set({ error: errorText(result, 'Ошибка загрузки ваших ордеров') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -382,7 +387,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ orderBook: result.orderBook });
       } else {
-        set({ error: result.error || 'Ошибка загрузки книги ордеров' });
+        set({ error: errorText(result, 'Ошибка загрузки книги ордеров') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -398,7 +403,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ tradeHistory: result.trades, tradeHistoryTotal: result.total });
       } else {
-        set({ error: result.error || 'Ошибка загрузки истории' });
+        set({ error: errorText(result, 'Ошибка загрузки истории') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -426,7 +431,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ prices: result.prices });
       } else {
-        set({ error: result.error || 'Ошибка загрузки цен' });
+        set({ error: errorText(result, 'Ошибка загрузки цен') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -442,7 +447,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ leaderboard: result.traders, leaderboardTotal: result.total });
       } else {
-        set({ error: result.error || 'Ошибка загрузки лидерборда' });
+        set({ error: errorText(result, 'Ошибка загрузки лидерборда') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -458,7 +463,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ traderProfile: result.trader });
       } else {
-        set({ error: result.error || 'Ошибка загрузки профиля' });
+        set({ error: errorText(result, 'Ошибка загрузки профиля') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -598,7 +603,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ myGuild: result.guild || null });
       } else {
-        set({ error: result.error || 'Ошибка загрузки гильдии' });
+        set({ error: errorText(result, 'Ошибка загрузки гильдии') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -614,7 +619,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ guilds: result.guilds, guildsTotal: result.total });
       } else {
-        set({ error: result.error || 'Ошибка загрузки гильдий' });
+        set({ error: errorText(result, 'Ошибка загрузки гильдий') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -630,7 +635,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok && result.guild) {
         set({ selectedGuild: result.guild });
       } else {
-        set({ error: result.error || 'Ошибка загрузки гильдии' });
+        set({ error: errorText(result, 'Ошибка загрузки гильдии') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -647,7 +652,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchMyGuild();
         return true;
       } else {
-        set({ error: result.error || 'Ошибка создания гильдии' });
+        set({ error: errorText(result, 'Ошибка создания гильдии') });
         return false;
       }
     } catch (e) {
@@ -666,7 +671,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchMyGuild();
         return true;
       } else {
-        set({ error: result.error || 'Ошибка вступления в гильдию' });
+        set({ error: errorText(result, 'Ошибка вступления в гильдию') });
         return false;
       }
     } catch (e) {
@@ -688,7 +693,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         set({ myGuild: null, guildChat: [] });
         return true;
       } else {
-        set({ error: result.error || 'Ошибка выхода из гильдии' });
+        set({ error: errorText(result, 'Ошибка выхода из гильдии') });
         return false;
       }
     } catch (e) {
@@ -710,7 +715,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchGuild(myGuild.id);
         return true;
       } else {
-        set({ error: result.error || 'Ошибка повышения' });
+        set({ error: errorText(result, 'Ошибка повышения') });
         return false;
       }
     } catch (e) {
@@ -732,7 +737,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchGuild(myGuild.id);
         return true;
       } else {
-        set({ error: result.error || 'Ошибка понижения' });
+        set({ error: errorText(result, 'Ошибка понижения') });
         return false;
       }
     } catch (e) {
@@ -754,7 +759,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchGuild(myGuild.id);
         return true;
       } else {
-        set({ error: result.error || 'Ошибка исключения' });
+        set({ error: errorText(result, 'Ошибка исключения') });
         return false;
       }
     } catch (e) {
@@ -776,7 +781,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchMyGuild();
         return true;
       } else {
-        set({ error: result.error || 'Ошибка взноса' });
+        set({ error: errorText(result, 'Ошибка взноса') });
         return false;
       }
     } catch (e) {
@@ -1228,6 +1233,11 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   setOrderFormResource: (resource) => set({ orderFormResource: resource }),
   setOrderFormQuantity: (quantity) => set({ orderFormQuantity: quantity }),
   setOrderFormPrice: (price) => set({ orderFormPrice: price }),
+  fillOrderFormFromBook: (type, price) => set((state) => {
+    // Ресурс берём у самой книги: пока грузится новая, на экране ещё цены прежнего.
+    const resource = state.orderBook?.resource ?? state.selectedResource;
+    return { orderFormType: type, orderFormPrice: price, ...(resource ? { orderFormResource: resource } : {}) };
+  }),
   
   resetOrderForm: () => set({
     orderFormType: 'buy',

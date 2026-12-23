@@ -18,6 +18,7 @@ import { D } from '../../../core/math/format';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../../../core/gameTypes.market';
 import type { VaultResource, TradeResourceType } from '../../../core/gameTypes.market';
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultResourceName } from './resourceLabels';
+import { ledgerReasonLabel } from './ledgerReasons';
 import { GameIcon, IconText } from '../../ui/icons';
 import { useStorageRoom } from '../../../hooks/useStorageRoom';
 import { checkStorageRoom, storageRoomNotice } from '../../../core/systems/storageRoom';
@@ -28,29 +29,6 @@ const HELD_REFRESH_MS = 2000;
 
 /** Как часто перечитывать сейф, пока вкладка открыта. */
 const VAULT_POLL_MS = 20_000;
-
-/** Русские подписи причин из market_vault_ledger. */
-const LEDGER_REASONS: Record<string, string> = {
-  deposit: 'Пополнение сейфа',
-  withdraw: 'Вывод из сейфа',
-  escrow_lock: 'Эскроу под ордер',
-  escrow_release: 'Возврат эскроу',
-  escrow_price_improvement: 'Возврат за лучшую цену',
-  trade_buy_resource: 'Покупка: получен ресурс',
-  trade_buy_credits: 'Покупка: списаны кредиты',
-  trade_sell_resource: 'Продажа: отдан ресурс',
-  trade_sell_credits: 'Продажа: получены кредиты',
-  trade_fee: 'Комиссия биржи',
-  offer_escrow_lock: 'Эскроу под предложение',
-  offer_escrow_release: 'Возврат эскроу предложения',
-  offer_give_resource: 'Сделка: отдан ресурс',
-  offer_take_resource: 'Сделка: получен ресурс',
-  offer_pay_credits: 'Сделка: оплачено кредитами',
-  offer_recv_credits: 'Сделка: получены кредиты',
-  offer_pay_resource: 'Обмен: отдан ресурс',
-  offer_recv_resource: 'Обмен: получен ресурс',
-  offer_fee: 'Комиссия по сделке',
-};
 
 /**
  * Сколько игрок держит В ИГРЕ. Читается императивно и по таймеру: подписка на
@@ -605,7 +583,7 @@ export function VaultPanel() {
                         })}
                       </td>
                       <td className="text-content-secondary">
-                        {LEDGER_REASONS[entry.reason] ?? entry.reason}
+                        {ledgerReasonLabel(entry.reason)}
                       </td>
                       <td className="text-content-muted">{vaultResourceName(entry.resource)}</td>
                       <td

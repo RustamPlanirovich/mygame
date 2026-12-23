@@ -1,14 +1,23 @@
 /**
  * Building Evolution Definitions
  * Phase 4 из infinitely.md
- * 
+ *
  * Эволюция зданий разблокируется после 2-го Ascension
- * При достижении уровня 100/250/500 здание можно эволюционировать
+ * При достижении уровня 20/40/60 здание можно эволюционировать
  * Каждая эволюция требует Quantum Points и Credits
+ *
+ * КЛЮЧ ТАБЛИЦЫ — ID ЗДАНИЯ ИЗ КАТАЛОГА (аудит 12.2026, п. 50). Раньше ключами были `solar_panel`,
+ * `reactor`, `factory` — таких зданий нет, и эволюция не предлагалась ни одному: тест
+ * buildingEvolutions.test.ts сверяет ключи с каталогом.
+ *
+ * ЗДЕСЬ ТОЛЬКО ТЕ, У КОГО МНОЖИТЕЛЬ РАБОТАЕТ. Его читают производство и энергобаланс, а
+ * лаборатория, склад, турель и щит — нет: игрок отдал бы QP и миллионы кредитов ни за что.
+ * Вернуть их можно, когда множитель научатся читать наука, вместимость и бой.
  */
 
 import Decimal from 'break_eternity.js';
 import type { BuildingType, BuildingEvolutionTier } from '../gameTypes';
+import { balanceNumber } from '../tuning/balance';
 
 /**
  * Определение эволюции для конкретного здания
@@ -23,11 +32,11 @@ export interface BuildingEvolutionConfig {
  */
 export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
   // ==================== ENERGY BUILDINGS ====================
-  solar_panel: {
+  solar_panel_mk1: {
     buildingType: 'solar_panel_mk1',
     tiers: [
       {
-        level: 100,
+        level: 20,
         name: 'Orbital Solar Array',
         nameRu: 'Орбитальная Солнечная Батарея',
         multiplier: 2,
@@ -36,7 +45,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(5e5), quantum_points: new Decimal(50) },
       },
       {
-        level: 250,
+        level: 40,
         name: 'Dyson Swarm Element',
         nameRu: 'Элемент Роя Дайсона',
         multiplier: 5,
@@ -45,7 +54,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(5e7), quantum_points: new Decimal(500) },
       },
       {
-        level: 500,
+        level: 60,
         name: 'Star Lifter',
         nameRu: 'Звездный Подъёмник',
         multiplier: 10,
@@ -56,11 +65,11 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
     ],
   },
 
-  reactor: {
-    buildingType: 'reactor_mk1',
+  nuclear_power_plant: {
+    buildingType: 'nuclear_power_plant',
     tiers: [
       {
-        level: 100,
+        level: 20,
         name: 'Fusion Reactor',
         nameRu: 'Термоядерный Реактор',
         multiplier: 2,
@@ -69,7 +78,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(8e5), quantum_points: new Decimal(80) },
       },
       {
-        level: 250,
+        level: 40,
         name: 'Antimatter Reactor',
         nameRu: 'Антиматериальный Реактор',
         multiplier: 5,
@@ -78,7 +87,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(8e7), quantum_points: new Decimal(800) },
       },
       {
-        level: 500,
+        level: 60,
         name: 'Zero Point Reactor',
         nameRu: 'Реактор Нулевой Точки',
         multiplier: 10,
@@ -90,11 +99,11 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
   },
 
   // ==================== MINING BUILDINGS ====================
-  iron_mine: {
-    buildingType: 'iron_mine_mk1',
+  miner_mk1: {
+    buildingType: 'miner_mk1',
     tiers: [
       {
-        level: 100,
+        level: 20,
         name: 'Deep Core Excavator',
         nameRu: 'Глубинный Экскаватор',
         multiplier: 2,
@@ -103,7 +112,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(6e5), quantum_points: new Decimal(60) },
       },
       {
-        level: 250,
+        level: 40,
         name: 'Planetary Extractor',
         nameRu: 'Планетарный Экстрактор',
         multiplier: 5,
@@ -112,7 +121,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(6e7), quantum_points: new Decimal(600) },
       },
       {
-        level: 500,
+        level: 60,
         name: 'Star Mining Station',
         nameRu: 'Звездная Добывающая Станция',
         multiplier: 10,
@@ -123,11 +132,11 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
     ],
   },
 
-  copper_mine: {
+  copper_mine_mk1: {
     buildingType: 'copper_mine_mk1',
     tiers: [
       {
-        level: 100,
+        level: 20,
         name: 'Automated Mining Complex',
         nameRu: 'Автоматизированный Комплекс',
         multiplier: 2,
@@ -136,7 +145,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(5e5), quantum_points: new Decimal(50) },
       },
       {
-        level: 250,
+        level: 40,
         name: 'Molecular Separator',
         nameRu: 'Молекулярный Сепаратор',
         multiplier: 5,
@@ -145,7 +154,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(5e7), quantum_points: new Decimal(500) },
       },
       {
-        level: 500,
+        level: 60,
         name: 'Transmutation Chamber',
         nameRu: 'Камера Трансмутации',
         multiplier: 10,
@@ -157,180 +166,78 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
   },
 
   // ==================== PRODUCTION BUILDINGS ====================
-  factory: {
-    buildingType: 'factory_mk1',
+  steel_smelter_mk1: {
+    buildingType: 'steel_smelter_mk1',
     tiers: [
       {
-        level: 100,
-        name: 'Mega Factory',
-        nameRu: 'Мега-Фабрика',
+        level: 20,
+        name: 'Mega Smelter',
+        nameRu: 'Мега-Плавильня',
         multiplier: 2,
-        description: 'Расширенная фабрика с дополнительными линиями',
+        description: 'Плавильня с дополнительными линиями',
         visualUpgrade: '🏭+',
         cost: { credits: new Decimal(7e5), quantum_points: new Decimal(70) },
       },
       {
-        level: 250,
-        name: 'Automated Complex',
-        nameRu: 'Автоматический Комплекс',
+        level: 40,
+        name: 'Automated Foundry',
+        nameRu: 'Автоматический Литейный Цех',
         multiplier: 5,
-        description: 'Полностью автоматизированное производство',
+        description: 'Плавит сталь без участия людей',
         visualUpgrade: '🤖',
         cost: { credits: new Decimal(7e7), quantum_points: new Decimal(700) },
       },
       {
-        level: 500,
+        level: 60,
         name: 'Molecular Assembler',
         nameRu: 'Молекулярный Ассемблер',
         multiplier: 10,
-        description: 'Создаёт продукты на молекулярном уровне',
+        description: 'Собирает сталь на молекулярном уровне',
         visualUpgrade: '⚙️',
         cost: { credits: new Decimal(7e10), quantum_points: new Decimal(7000) },
       },
     ],
   },
 
-  // ==================== RESEARCH BUILDINGS ====================
-  lab: {
-    buildingType: 'research_lab_mk1',
-    tiers: [
-      {
-        level: 100,
-        name: 'Advanced Research Facility',
-        nameRu: 'Продвинутый Исследовательский Центр',
-        multiplier: 2,
-        description: 'Современное оборудование для исследований',
-        visualUpgrade: '🔬+',
-        cost: { credits: new Decimal(1e6), quantum_points: new Decimal(100) },
-      },
-      {
-        level: 250,
-        name: 'Quantum Lab',
-        nameRu: 'Квантовая Лаборатория',
-        multiplier: 5,
-        description: 'Использует квантовые эффекты для исследований',
-        visualUpgrade: '⚛️',
-        cost: { credits: new Decimal(1e8), quantum_points: new Decimal(1000) },
-      },
-      {
-        level: 500,
-        name: 'Dimensional Research Station',
-        nameRu: 'Межпространственная Станция',
-        multiplier: 10,
-        description: 'Исследует другие измерения',
-        visualUpgrade: '🌀',
-        cost: { credits: new Decimal(1e11), quantum_points: new Decimal(10000) },
-      },
-    ],
-  },
-
-  // ==================== STORAGE BUILDINGS ====================
-  warehouse: {
-    buildingType: 'warehouse_mk1',
-    tiers: [
-      {
-        level: 100,
-        name: 'Mega Warehouse',
-        nameRu: 'Мега-Склад',
-        multiplier: 2,
-        description: 'Увеличенные хранилища',
-        visualUpgrade: '📦+',
-        cost: { credits: new Decimal(4e5), quantum_points: new Decimal(40) },
-      },
-      {
-        level: 250,
-        name: 'Dimensional Storage',
-        nameRu: 'Пространственное Хранилище',
-        multiplier: 5,
-        description: 'Использует искривление пространства для хранения',
-        visualUpgrade: '🗄️',
-        cost: { credits: new Decimal(4e7), quantum_points: new Decimal(400) },
-      },
-      {
-        level: 500,
-        name: 'Quantum Vault',
-        nameRu: 'Квантовое Хранилище',
-        multiplier: 10,
-        description: 'Хранит ресурсы в квантовом состоянии',
-        visualUpgrade: '🔐',
-        cost: { credits: new Decimal(4e10), quantum_points: new Decimal(4000) },
-      },
-    ],
-  },
-
-  // ==================== MILITARY BUILDINGS ====================
-  turret: {
-    buildingType: 'turret_mk1',
-    tiers: [
-      {
-        level: 100,
-        name: 'Plasma Turret',
-        nameRu: 'Плазменная Турель',
-        multiplier: 2,
-        description: 'Стреляет плазменными зарядами',
-        visualUpgrade: '🔫+',
-        cost: { credits: new Decimal(9e5), quantum_points: new Decimal(90) },
-      },
-      {
-        level: 250,
-        name: 'Antimatter Cannon',
-        nameRu: 'Антиматериальная Пушка',
-        multiplier: 5,
-        description: 'Разрушительная мощь антиматерии',
-        visualUpgrade: '💣',
-        cost: { credits: new Decimal(9e7), quantum_points: new Decimal(900) },
-      },
-      {
-        level: 500,
-        name: 'Singularity Weapon',
-        nameRu: 'Сингулярное Оружие',
-        multiplier: 10,
-        description: 'Создаёт микро-чёрные дыры',
-        visualUpgrade: '⚫',
-        cost: { credits: new Decimal(9e10), quantum_points: new Decimal(9000) },
-      },
-    ],
-  },
-
   // ==================== ADDITIONAL MINES ====================
-  silicon_mine: {
-    buildingType: 'silicon_mine_mk1',
+  sand_quarry_mk1: {
+    buildingType: 'sand_quarry_mk1',
     tiers: [
       {
-        level: 100,
-        name: 'Crystal Refinery',
-        nameRu: 'Кристаллический Завод',
+        level: 20,
+        name: 'Washing Plant',
+        nameRu: 'Обогатительная Фабрика',
         multiplier: 2,
-        description: 'Выращивает идеальные кристаллы кремния',
+        description: 'Моет и сортирует песок без потерь',
         visualUpgrade: '💎+',
         cost: { credits: new Decimal(5.5e5), quantum_points: new Decimal(55) },
       },
       {
-        level: 250,
-        name: 'Quantum Silicon Farm',
-        nameRu: 'Квантовая Кремниевая Ферма',
+        level: 40,
+        name: 'Crushing Complex',
+        nameRu: 'Дробильный Комплекс',
         multiplier: 5,
-        description: 'Использует квантовые эффекты для роста',
+        description: 'Перемалывает скалу в чистый песок',
         visualUpgrade: '🔷',
         cost: { credits: new Decimal(5.5e7), quantum_points: new Decimal(550) },
       },
       {
-        level: 500,
-        name: 'Dimensional Silicon Extractor',
+        level: 60,
+        name: 'Dimensional Extractor',
         nameRu: 'Межпространственный Экстрактор',
         multiplier: 10,
-        description: 'Извлекает кремний из параллельных измерений',
+        description: 'Извлекает песок из параллельных измерений',
         visualUpgrade: '✨',
         cost: { credits: new Decimal(5.5e10), quantum_points: new Decimal(5500) },
       },
     ],
   },
 
-  titanium_mine: {
+  titanium_mine_mk1: {
     buildingType: 'titanium_mine_mk1',
     tiers: [
       {
-        level: 100,
+        level: 20,
         name: 'Asteroid Mining Rig',
         nameRu: 'Астероидная Платформа',
         multiplier: 2,
@@ -339,7 +246,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(7.5e5), quantum_points: new Decimal(75) },
       },
       {
-        level: 250,
+        level: 40,
         name: 'Stellar Forge',
         nameRu: 'Звёздная Кузница',
         multiplier: 5,
@@ -348,7 +255,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(7.5e7), quantum_points: new Decimal(750) },
       },
       {
-        level: 500,
+        level: 60,
         name: 'Neutron Star Harvester',
         nameRu: 'Сборщик Нейтронных Звёзд',
         multiplier: 10,
@@ -360,11 +267,11 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
   },
 
   // ==================== ADVANCED PRODUCTION ====================
-  refinery: {
-    buildingType: 'refinery_mk1',
+  oil_refinery_mk1: {
+    buildingType: 'oil_refinery_mk1',
     tiers: [
       {
-        level: 100,
+        level: 20,
         name: 'Advanced Refinery',
         nameRu: 'Продвинутый Завод',
         multiplier: 2,
@@ -373,7 +280,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(6.5e5), quantum_points: new Decimal(65) },
       },
       {
-        level: 250,
+        level: 40,
         name: 'Molecular Converter',
         nameRu: 'Молекулярный Конвертор',
         multiplier: 5,
@@ -382,7 +289,7 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
         cost: { credits: new Decimal(6.5e7), quantum_points: new Decimal(650) },
       },
       {
-        level: 500,
+        level: 60,
         name: 'Matter Replicator',
         nameRu: 'Репликатор Материи',
         multiplier: 10,
@@ -392,74 +299,33 @@ export const BUILDING_EVOLUTIONS: Record<string, BuildingEvolutionConfig> = {
       },
     ],
   },
-
-  // ==================== SPECIAL BUILDINGS ====================
-  shield_generator: {
-    buildingType: 'shield_generator_mk1',
-    tiers: [
-      {
-        level: 100,
-        name: 'Advanced Shield Grid',
-        nameRu: 'Продвинутая Щитовая Сеть',
-        multiplier: 2,
-        description: 'Распределённые щиты для лучшей защиты',
-        visualUpgrade: '🛡️+',
-        cost: { credits: new Decimal(8.5e5), quantum_points: new Decimal(85) },
-      },
-      {
-        level: 250,
-        name: 'Quantum Barrier',
-        nameRu: 'Квантовый Барьер',
-        multiplier: 5,
-        description: 'Использует квантовую запутанность',
-        visualUpgrade: '🌐',
-        cost: { credits: new Decimal(8.5e7), quantum_points: new Decimal(850) },
-      },
-      {
-        level: 500,
-        name: 'Reality Anchor',
-        nameRu: 'Якорь Реальности',
-        multiplier: 10,
-        description: 'Защищает от любых угроз',
-        visualUpgrade: '⚡',
-        cost: { credits: new Decimal(8.5e10), quantum_points: new Decimal(8500) },
-      },
-    ],
-  },
-
-  trading_post: {
-    buildingType: 'trading_post_mk1',
-    tiers: [
-      {
-        level: 100,
-        name: 'Trade Hub',
-        nameRu: 'Торговый Узел',
-        multiplier: 2,
-        description: 'Центр межпланетной торговли',
-        visualUpgrade: '💰+',
-        cost: { credits: new Decimal(1.2e6), quantum_points: new Decimal(120) },
-      },
-      {
-        level: 250,
-        name: 'Galactic Exchange',
-        nameRu: 'Галактическая Биржа',
-        multiplier: 5,
-        description: 'Торговля в масштабе галактики',
-        visualUpgrade: '🌌',
-        cost: { credits: new Decimal(1.2e8), quantum_points: new Decimal(1200) },
-      },
-      {
-        level: 500,
-        name: 'Universal Market',
-        nameRu: 'Универсальный Рынок',
-        multiplier: 10,
-        description: 'Торговля между вселенными',
-        visualUpgrade: '🔮',
-        cost: { credits: new Decimal(1.2e11), quantum_points: new Decimal(12000) },
-      },
-    ],
-  },
 };
+
+/*
+ * Пороги уровней — общие для всех зданий и в редакторе игры. Было 100/250/500: даже с полем
+ * складов потолок уровня — 66 у плавильни, 76 у майнера, 99 у солнечной панели, то есть до
+ * второй ступени не доживал никто (аудит 12.2026, п. 50).
+ */
+const EVOLUTION_LEVELS = [20, 40, 60].map((level, i) =>
+  balanceNumber({
+    key: `evolution.level_${i + 1}`,
+    group: 'Престиж',
+    section: 'Эволюция зданий',
+    label: `Уровень здания для ступени ${i + 1}`,
+    default: level,
+    int: true,
+    min: 2,
+    max: 1000,
+    step: 1,
+  }),
+);
+
+for (const { tiers } of Object.values(BUILDING_EVOLUTIONS)) {
+  tiers.forEach((tier, i) => {
+    const param = EVOLUTION_LEVELS[i];
+    if (param) Object.defineProperty(tier, 'level', { enumerable: true, configurable: true, get: param.get });
+  });
+}
 
 /**
  * Получить следующую доступную эволюцию для здания

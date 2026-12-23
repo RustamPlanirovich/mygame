@@ -16,8 +16,7 @@ export function OrderBook() {
   const setSelectedResource = useMarketStore((s) => s.setSelectedResource);
   const fetchOrderBook = useMarketStore((s) => s.fetchOrderBook);
   const isLoading = useMarketStore((s) => s.isLoading);
-  const setOrderFormPrice = useMarketStore((s) => s.setOrderFormPrice);
-  const setOrderFormType = useMarketStore((s) => s.setOrderFormType);
+  const fillOrderFormFromBook = useMarketStore((s) => s.fillOrderFormFromBook);
 
   useEffect(() => {
     if (selectedResource) {
@@ -32,16 +31,9 @@ export function OrderBook() {
   const maxAskQuantity = orderBook?.asks.reduce((max, a) => 
     Math.max(max, parseFloat(a.quantity)), 0) || 1;
 
-  // Клик на ордер — автозаполнение формы
-  const handleBidClick = (price: string) => {
-    setOrderFormPrice(price);
-    setOrderFormType('sell'); // Продаём по цене покупателя
-  };
-
-  const handleAskClick = (price: string) => {
-    setOrderFormPrice(price);
-    setOrderFormType('buy'); // Покупаем по цене продавца
-  };
+  // Клик на ордер — автозаполнение формы: продаём по цене покупателя, покупаем по цене продавца.
+  const handleBidClick = (price: string) => fillOrderFormFromBook('sell', price);
+  const handleAskClick = (price: string) => fillOrderFormFromBook('buy', price);
 
   return (
     <div className="bg-gray-800 rounded-lg p-3">

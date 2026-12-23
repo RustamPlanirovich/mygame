@@ -13,6 +13,7 @@
  */
 
 import zlib from 'node:zlib';
+import { describeError } from './error-detail.js';
 
 /* ==========================================================================
    Response compression
@@ -367,16 +368,21 @@ function silenceLateResponse(req, res) {
 /**
  * Caps how long a single request may occupy a socket. Paired with the pool's
  * statement_timeout this bounds the worst case for a stuck handler.
+ *
+ * `msFor(req)` — свой предел для отдельных запросов (undefined — общий). Нужен записи сейва:
+ * отсчёт начинается с заголовков, то есть включает саму передачу тела, и на 100 кбит/с сейв в
+ * 517 КБ не укладывался в 30 с НИКОГДА — прогресс не сохранялся вовсе (аудит 12.2026, п. 18).
  */
-export function requestTimeout(ms = 30_000) {
+export function requestTimeout(ms = 30_000, { msFor } = {}) {
   return function requestTimeoutMiddleware(req, res, next) {
+    const limitMs = msFor?.(req) ?? ms;
     const timer = setTimeout(() => {
       if (res.headersSent || res.writableEnded) return;
-      console.warn(`[http] request timeout after ${ms}ms: ${req.method} ${req.originalUrl}`);
+      console.warn(`[http] request timeout after ${limitMs}ms: ${req.method} ${req.originalUrl}`);
       res.status(503).json({ ok: false, error: 'REQUEST_TIMEOUT' });
       // Строго ПОСЛЕ отправки 503: глушим только то, что придёт следом за ним.
       silenceLateResponse(req, res);
-    }, ms);
+    }, limitMs);
     timer.unref();
 
     const clear = () => clearTimeout(timer);
@@ -384,6 +390,120 @@ export function requestTimeout(ms = 30_000) {
     res.on('close', clear);
     next();
   };
+}
+
+/* ==========================================================================
+   Разбор JSON
+   ========================================================================== */
+
+/**
+ * ТЕЛО РАЗБИРАЕТСЯ В ДВА ПРИЁМА: маленькое — сразу, большое — только после входа.
+ *
+ * Раньше express.json с пределом 24 МБ стоял первым: любой незнакомец заставлял процесс
+ * распаковать и разобрать 24 МБ ещё до проверки лимитов и токена (аудит 12.2026, п. 87).
+ *
+ * `early` ставится на все /api-маршруты и берёт только тела с объявленной длиной до smallLimit.
+ * Сжатое тело к маленьким не относится: по длине на проводе не видно, во что оно распакуется.
+ * `late` ставится после проверки сессии и разбирает то, что early пропустил.
+ *
+ * Заодно req.body всегда объект: в Express 5 у запроса без тела он undefined, и десятки
+ * обработчиков вида `const { x } = req.body` отвечали 500 вместо своего 400 (п. 179).
+ *
+ * @param {(options: {limit: number}) => import('express').RequestHandler} json express.json
+ */
+export function createBodyParsers(json, { smallLimit = 256 * 1024, largeLimit }) {
+  const run = (limit) => {
+    const parse = json({ limit });
+    return (req, res, next) => {
+      req.jsonParsed = true;
+      parse(req, res, (err) => {
+        req.body ??= {};
+        if (err) sendBodyError(err, res, limit);
+        else next();
+      });
+    };
+  };
+  const small = run(smallLimit);
+  const large = run(largeLimit);
+
+  const isSmall = (req) => {
+    if (req.headers['content-encoding']) return false;
+    const length = req.headers['content-length'];
+    // Длина не объявлена (chunked): без токена читаем с малым пределом, с токеном — после входа.
+    if (length === undefined) return !req.headers.authorization;
+    return Number(length) <= smallLimit;
+  };
+
+  return {
+    early(req, res, next) {
+      req.body ??= {};
+      if (isSmall(req)) small(req, res, next);
+      else next();
+    },
+    late(req, res, next) {
+      if (req.jsonParsed) next();
+      else large(req, res, next);
+    },
+  };
+}
+
+/** Ошибка разбора тела — всегда вина запроса, поэтому 4xx с кодом, который клиент умеет читать. */
+function sendBodyError(err, res, limit) {
+  if (res.headersSent) return;
+  const status = Number(err?.status);
+  if (err?.type === 'entity.too.large') {
+    res.status(413).json({ ok: false, error: 'PAYLOAD_TOO_LARGE', limit });
+  } else if (status === 415) {
+    res.status(415).json({ ok: false, error: 'UNSUPPORTED_ENCODING' });
+  } else {
+    res.status(400).json({ ok: false, error: 'INVALID_JSON' });
+  }
+}
+
+/* ==========================================================================
+   Ответ на ошибку сервера
+   ========================================================================== */
+
+/** База перегружена, перезапускается или таблица занята: повтор через секунду поможет. */
+const BUSY_CODES = new Set([
+  '53300', '55P03', '57014', '57P01', '57P02', '57P03', '40P01',
+  'ECONNREFUSED', 'ECONNRESET', 'ETIMEDOUT',
+]);
+/** Значение не лезет в тип колонки: «id» из букв, число больше int4. Это плохой запрос. */
+const BAD_VALUE_CODES = new Set(['22P02', '22003', '22007', '22008', '22021', '22P05']);
+
+/**
+ * Единый ответ на исключение в обработчике. Наружу — только код и русская фраза: раньше уходил
+ * английский текст Postgres, а обрыв базы выглядел как 500 и не отличался от поломки
+ * (аудит 12.2026, пп. 2 и 179). Подробности — в лог.
+ */
+export function sendServerError(req, res, err) {
+  const message = String(err?.message ?? '');
+  const busy =
+    BUSY_CODES.has(err?.code) || /timeout exceeded when trying to connect|Connection terminated/i.test(message);
+  if (!BAD_VALUE_CODES.has(err?.code)) {
+    console.error(`[server] ${req.method} ${req.originalUrl}: ${describeError(err, { stack: !busy })}`);
+  }
+
+  if (res.headersSent) {
+    // Часть ответа уже улетела — дописывать JSON нельзя, просто рвём соединение.
+    res.destroy();
+    return;
+  }
+  if (busy) {
+    res.status(503).json({ ok: false, error: 'SERVICE_BUSY', message: 'Сервер перегружен, повторите запрос через секунду.' });
+    return;
+  }
+  if (BAD_VALUE_CODES.has(err?.code)) {
+    res.status(400).json({ ok: false, error: 'INVALID_PARAMETER', message: 'Неверное значение в запросе.' });
+    return;
+  }
+  const status = Number(err?.status ?? err?.statusCode);
+  res.status(Number.isInteger(status) && status >= 400 && status < 600 ? status : 500).json({
+    ok: false,
+    error: 'INTERNAL',
+    message: 'Внутренняя ошибка сервера.',
+  });
 }
 
 /* ==========================================================================
@@ -408,6 +528,13 @@ export const LIMITS = {
   vaultDeposit: { name: 'vault-deposit', limit: 30, windowMs: 5 * 60_000 },
   // Admin mutations.
   admin: { name: 'admin', limit: 120, windowMs: 60_000 },
-  // Everything else.
+  // Everything else. Без токена — на адрес, после входа — на игрока (см. clientKey).
   general: { name: 'general', limit: 600, windowMs: 60_000 },
+  /*
+   * Запросы С токеном до его проверки: общий предел на адрес. Раньше здесь стоял general, и
+   * игроки за одним NAT (семья, общежитие) делили 600 запросов в минуту на всех: четверо
+   * получали 100 отказов на 700 запросов (аудит 12.2026, п. 93). Совсем без предела нельзя:
+   * поиск сессии — запрос в базу, а подставить случайный токен может кто угодно.
+   */
+  perAddress: { name: 'address', limit: 3000, windowMs: 60_000 },
 };

@@ -1,0 +1,99 @@
+/**
+ * Что сказать перед необратимым действием (аудит 12.2026, пп. 102, 127).
+ *
+ * Вопрос «вы уверены?» без цены ошибки ничему не помогает: игрок привыкает жать «да». Поэтому
+ * каждый текст называет, что пропадёт и что вернётся. Отдельным чистым модулем — чтобы тест держал
+ * суммы: показать одну, а вернуть другую хуже, чем не показать.
+ */
+
+import Decimal from 'break_eternity.js';
+import type { ResourceType } from '../gameTypes';
+import { resourceLabel } from '../i18n/label';
+import { formatNumber } from '../math/format';
+
+/** «Сталь 750, Медь 30» — пустые и нулевые позиции пропускаются. */
+export function formatRefund(
+  refund: Partial<Record<ResourceType, Decimal>>,
+  credits: Decimal = new Decimal(0),
+): string {
+  const parts = Object.entries(refund)
+    .filter(([, amount]) => amount && amount.gt(0))
+    .map(([res, amount]) => `${resourceLabel(res)} ${formatNumber(amount!)}`);
+  if (credits.gt(0)) parts.push(`кредиты ${formatNumber(credits)}`);
+  return parts.join(', ');
+}
+
+export interface DemolishFacts {
+  name: string;
+  /** Уровень клетки, от 1. */
+  level: number;
+  /** Ступень эволюции, 0 — не развивалось. */
+  evolution: number;
+  /** Возврат по плану сноса; null — на этой сетке его не посчитать, и число не показываем. */
+  refund: Partial<Record<ResourceType, Decimal>> | null;
+  refundCredits?: Decimal;
+}
+
+export function demolishMessage(facts: DemolishFacts): string {
+  const lines: string[] = [];
+  const lost: string[] = [];
+  if (facts.level > 1) lost.push(`улучшения до ${facts.level} уровня`);
+  if (facts.evolution > 0) lost.push('эволюция');
+  if (lost.length > 0) lines.push(`Пропадут без возврата: ${lost.join(' и ')}.`);
+  if (facts.refund) {
+    const text = formatRefund(facts.refund, facts.refundCredits);
+    lines.push(
+      text
+        ? `Вернётся: ${text}. Излишек сверх вместимости склада пропадёт.`
+        : 'Ресурсы за постройку не вернутся.',
+    );
+  }
+  if (lines.length === 0) lines.push('Вернуть здание можно будет только новой постройкой.');
+  return lines.join('\n');
+}
+
+/**
+ * Очки целиком, как в самой панели: `formatExact` с миллиона переходит на «5.87e+6», и сверить окно
+ * с панелью становится нельзя. За пределами точных целых цифры уже ничего не значат.
+ */
+function formatPoints(points: number): string {
+  return Number.isSafeInteger(points) ? points.toLocaleString('ru-RU') : formatNumber(points);
+}
+
+/** Перед престижем: забег закончится. Что переживает сброс — по `performPrestige`. */
+export function prestigeMessage(quantumGain: number): string {
+  return [
+    `Вы получите ${formatPoints(quantumGain)} Quantum Points.`,
+    'Забег закончится: здания, склад, кредиты, технологии, платформы и флот начнутся с нуля — кроме того, что сохраняют улучшения престижа.',
+    'Останутся Quantum Points, улучшения престижа и достижения.',
+    'Отменить нельзя.',
+  ].join('\n');
+}
+
+/** Перед вознесением: сбрасывается ещё и сам престиж. Что остаётся — по `performAscension`. */
+export function ascensionMessage(ascensionGain: number): string {
+  return [
+    `Вы получите ${formatPoints(ascensionGain)} Ascension Points.`,
+    'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points и все улучшения престижа.',
+    'Останутся Ascension Points, бонусы вознесения и достижения.',
+    'Отменить нельзя.',
+  ].join('\n');
+}
+
+/** Доля стоимости постройки, которую возвращает утилизация корабля (gameStore, scrapShip). */
+export const SHIP_SCRAP_REFUND_RATE = 0.3;
+
+export function scrapShipMessage(
+  buildCost: Partial<Record<string, Decimal>>,
+  level: number,
+): string {
+  const refund: Partial<Record<ResourceType, Decimal>> = {};
+  for (const [res, amount] of Object.entries(buildCost)) {
+    // Кредиты утилизация не возвращает — так считает стор.
+    if (res === 'credits' || !amount) continue;
+    refund[res as ResourceType] = amount.mul(SHIP_SCRAP_REFUND_RATE);
+  }
+  const lost = level > 1 ? 'Корабль и все его улучшения пропадут.' : 'Корабль пропадёт.';
+  const text = formatRefund(refund);
+  return text ? `${lost}\nВернётся: ${text}. Кредиты не возвращаются.` : `${lost}\nНичего не вернётся.`;
+}

@@ -6,6 +6,7 @@ import type {
   ResourceType,
   GameState,
 } from '../core/gameTypes';
+import { resourceLabel } from '../core/i18n/label';
 
 /**
  * Вычисляет детальный анализ контракта
@@ -130,7 +131,7 @@ function generateSuggestion(
       return '⚠️ Впритык, но успеете. Не останавливайте производство!';
     }
 
-    return `⚠️ Узкое место: ${getResourceName(critical.resource)}. Нужно увеличить производство на ${deficit.toFixed(1)}/сек.`;
+    return `⚠️ Узкое место: ${resourceLabel(critical.resource)}. Нужно увеличить производство на ${deficit.toFixed(1)}/сек.`;
   }
 
   // will_fail
@@ -142,40 +143,10 @@ function generateSuggestion(
   const deficitPercent = productionNeeded.div(currentProduction.gt(0) ? currentProduction : new Decimal(1)).minus(1).times(100);
 
   if (currentProduction.lte(0)) {
-    return `❌ ${getResourceName(critical.resource)} не производится! Постройте производящие здания.`;
+    return `❌ ${resourceLabel(critical.resource)} не производится! Постройте производящие здания.`;
   }
 
-  return `❌ Не успеете! ${getResourceName(critical.resource)}: нужно увеличить производство на ${deficitPercent.toFixed(0)}%.`;
-}
-
-/**
- * Получить читаемое имя ресурса
- */
-function getResourceName(resource: ResourceType): string {
-  const names: Record<string, string> = {
-    iron: 'Железо',
-    copper: 'Медь',
-    silicon: 'Кремний',
-    titanium: 'Титан',
-    platinum: 'Платина',
-    uranium: 'Уран',
-    antimatter: 'Антиматерия',
-    dark_matter: 'Тёмная материя',
-    exotic_matter: 'Экзоматерия',
-    energy: 'Энергия',
-    water: 'Вода',
-    food: 'Еда',
-    oxygen: 'Кислород',
-    circuits: 'Микросхемы',
-    alloys: 'Сплавы',
-    fuel: 'Топливо',
-    nanobots: 'Наноботы',
-    quantum_cores: 'Квантовые ядра',
-    neural_networks: 'Нейросети',
-    gravitons: 'Гравитоны',
-  };
-
-  return names[resource] || resource;
+  return `❌ Не успеете! ${resourceLabel(critical.resource)}: нужно увеличить производство на ${deficitPercent.toFixed(0)}%.`;
 }
 
 /**

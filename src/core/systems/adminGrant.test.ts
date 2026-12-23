@@ -6,9 +6,11 @@
  */
 
 import { describe, expect, it } from 'vitest';
+import { D } from '../math/format';
 import {
   describeGrant,
   isEmptyGrant,
+  measureGrant,
   parseGrantDeltas,
   selectAckableGrants,
   selectGrantsForSlot,
@@ -73,16 +75,67 @@ describe('isEmptyGrant', () => {
   });
 });
 
+/** Запас «до» и «после» — как его видит стор: валюты и базовый буфер. */
+const stock = (credits: number, base: Record<string, number>) => ({
+  currency: { credits: D(credits), researchPoints: D(0), influence: D(0) },
+  base: Object.fromEntries(Object.entries(base).map(([k, v]) => [k, String(v)])),
+});
+const name = (id: string) => ({ ore: 'Руда', ice: 'Лёд' })[id] ?? id;
+
+/** Аудит 12.2026, п. 138: игроку и администратору показываем то, что случилось, а не запрос. */
+describe('measureGrant', () => {
+  it('на полном складе начислено ноль, и ресурс помечен', () => {
+    const parsed = parseGrantDeltas({ 'resources.ore': '10000' });
+    expect(measureGrant(parsed, stock(0, { ore: 1000 }), stock(0, { ore: 1000 }))).toEqual({
+      applied: { 'resources.ore': '0' },
+      clamped: ['ore'],
+    });
+  });
+
+  it('влезшую целиком выдачу не помечает и не искажает округлением', () => {
+    const parsed = parseGrantDeltas({ 'currency.credits': '0.1', 'resources.ore': '100' });
+    const outcome = measureGrant(parsed, stock(0.2, { ore: 5 }), stock(0.1 + 0.2, { ore: 105 }));
+    expect(outcome).toEqual({ applied: { 'currency.credits': '0.1', 'resources.ore': '100' }, clamped: [] });
+  });
+
+  it('списание упирается в ноль — это не «не поместилось»', () => {
+    const parsed = parseGrantDeltas({ 'currency.credits': '-500', 'resources.ore': '-100' });
+    const outcome = measureGrant(parsed, stock(30, { ore: 40 }), stock(0, { ore: 0 }));
+    expect(outcome).toEqual({ applied: { 'currency.credits': '-30', 'resources.ore': '-40' }, clamped: [] });
+  });
+
+  it('незнакомый ресурс: ноль, но без совета расширить склад', () => {
+    const parsed = parseGrantDeltas({ 'resources.нет_такого': '5' });
+    expect(measureGrant(parsed, stock(0, {}), stock(0, {}))).toEqual({
+      applied: { 'resources.нет_такого': '0' },
+      clamped: [],
+    });
+  });
+});
+
 describe('describeGrant', () => {
+  const describeFor = (deltas: Record<string, string>, applied: Record<string, string>, clamped: string[] = []) =>
+    describeGrant(parseGrantDeltas(deltas), { applied, clamped }, name);
+
   it('перечисляет, что именно начислено — игрок должен это видеть', () => {
-    const parsed = parseGrantDeltas({ 'currency.credits': '500', 'resources.ore': '100' });
-    const text = describeGrant(parsed, (id) => (id === 'ore' ? 'Руда' : id));
-    expect(text).toContain('кредиты: 500');
-    expect(text).toContain('Руда: 100');
+    const deltas = { 'currency.credits': '500', 'resources.ore': '100' };
+    expect(describeFor(deltas, deltas)).toBe('Начислено: кредиты: 500, Руда: 100.');
+  });
+
+  it('списание не называет начислением', () => {
+    const deltas = { 'currency.credits': '-500' };
+    expect(describeFor(deltas, deltas)).toBe('Списано: кредиты: 500.');
+  });
+
+  it('говорит, сколько не поместилось', () => {
+    expect(describeFor({ 'resources.ore': '900' }, { 'resources.ore': '200' }, ['ore']))
+      .toBe('Начислено: Руда: 200. Не поместилось на склад: Руда: 700.');
+    expect(describeFor({ 'resources.ore': '900' }, { 'resources.ore': '0' }, ['ore']))
+      .toBe('Не поместилось на склад: Руда: 900.');
   });
 
   it('на пустой выдаче даёт пустую строку', () => {
-    expect(describeGrant(parseGrantDeltas({}), (id) => id)).toBe('');
+    expect(describeFor({}, {})).toBe('');
   });
 });
 

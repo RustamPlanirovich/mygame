@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { useGameStore } from '../features/gameStore';
 import { useUiStore } from '../features/uiStore';
+import { askConfirm, useConfirmStore } from '../features/confirmStore';
 
 interface HotkeyConfig {
   key: string;
@@ -57,8 +58,20 @@ export const useGameHotkeys = (enabled = true) => {
     {
       key: 'F9',
       handler: () => {
-        loadGame();
-        console.log('Quick load!');
+        /*
+         * F9 стоит рядом с F8 и F10, а загрузка выбрасывает всё, что сделано после последнего
+         * сохранения (аудит 12.2026, п. 102). Спрашиваем всегда. Удержание клавиши шлёт её
+         * повторно — вопрос уже на экране, второй не нужен.
+         */
+        if (useConfirmStore.getState().request) return;
+        void askConfirm({
+          title: 'Загрузить последнее сохранение?',
+          message: 'Всё, что вы сделали после него, пропадёт. Обычно это не больше 30 секунд игры.',
+          confirmText: 'Загрузить',
+          type: 'warning',
+        }).then((agreed) => {
+          if (agreed) void loadGame();
+        });
       },
       description: 'Быстрая загрузка',
     },

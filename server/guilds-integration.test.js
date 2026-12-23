@@ -1,0 +1,247 @@
+/**
+ * Гильдии на настоящей PostgreSQL (аудит 12.2026, пп. 30, 53, 94, 95, 104).
+ *
+ * Запускается только с явно заданной TEST_GUILD_DATABASE_URL, таблицы — в отдельной схеме.
+ * Гонки проверяются настоящими параллельными запросами: оба правила («игрок в одной гильдии» и
+ * «не больше N участников») раньше держались на «прочитал — проверил — записал», и чистой
+ * функцией эту ошибку не поймать.
+ */
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import pg from 'pg';
+import express from 'express';
+import { initMarketTables } from './market.js';
+import { createGuildRoutes, initGuildTables } from './guilds.js';
+import { initTradingGuild } from './trading-guild/index.js';
+import { beginTx, dbUnits, lockVaultRows, vaultCredit, VAULT_CREDITS } from './market-vault.js';
+
+const url = process.env.TEST_GUILD_DATABASE_URL;
+
+describe.skipIf(!url)('Гильдии — PostgreSQL', () => {
+  let admin, pool, server, base;
+  const schema = `guilds_test_${process.pid}_${Date.now()}`;
+
+  beforeAll(async () => {
+    admin = new pg.Pool({ connectionString: url });
+    await admin.query(`CREATE SCHEMA ${schema}`);
+    pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 20 });
+    await pool.query('CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT)');
+    await initMarketTables(pool);
+    // Список гильдий читает и состояние торговой гильдии — её таблицы должны быть.
+    await pool.query('CREATE TABLE market_sim_resource_quotes (resource TEXT PRIMARY KEY, price NUMERIC)');
+    await initTradingGuild(pool);
+    await initGuildTables(pool);
+    const app = express();
+    app.use(express.json());
+    createGuildRoutes(app, pool, async (req, _res, next) => {
+      req.userId = Number(req.get('Test-User'));
+      req.userEmail = (await pool.query('SELECT email FROM users WHERE id = $1', [req.userId])).rows[0]?.email;
+      next();
+    });
+    server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    base = `http://127.0.0.1:${server.address().port}/api/guilds`;
+    // Соединения открываем заранее: на холодном пуле запросы идут по одному, и гонки нет.
+    await Promise.all(Array.from({ length: 20 }, () => pool.query('SELECT pg_sleep(0.1)')));
+  }, 30000);
+
+  afterAll(async () => {
+    if (server) await new Promise((resolve) => server.close(resolve));
+    await pool?.end();
+    if (admin) {
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`);
+      await admin.end();
+    }
+  });
+
+  // Номера игроков не сбрасываем: лимит частоты чата помнит их между тестами.
+  beforeEach(() => pool.query('TRUNCATE users, guilds, market_vault_ledger CASCADE'));
+
+  let seq = 0;
+  const player = async (credits = 0) => {
+    seq += 1;
+    const { rows } = await pool.query('INSERT INTO users (email) VALUES ($1) RETURNING id', [`игрок${seq}@секрет.test`]);
+    const id = rows[0].id;
+    if (credits > 0) {
+      const client = await beginTx(pool);
+      await lockVaultRows(client, [{ playerId: id, resource: VAULT_CREDITS }]);
+      await vaultCredit(client, id, VAULT_CREDITS, dbUnits(String(credits)), 'test');
+      await client.query('COMMIT');
+      client.release();
+    }
+    return id;
+  };
+  const api = async (method, path, user, body) => {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'Test-User': String(user) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, ...(await response.json()) };
+  };
+  const guild = async (leader) => {
+    seq += 1;
+    const created = await api('POST', '', leader, { name: `Гильдия ${seq}`, tag: `T${seq.toString(36)}`.toUpperCase().slice(0, 4) });
+    expect(created.ok, JSON.stringify(created)).toBe(true);
+    return created.guild?.id ?? (await api('GET', '/my', leader)).guild.id;
+  };
+  const members = async (id) =>
+    (await pool.query('SELECT player_id, role FROM guild_members WHERE guild_id = $1 ORDER BY player_id', [id])).rows;
+  const vault = async (id) =>
+    Number((await pool.query('SELECT available FROM market_vault WHERE player_id = $1 AND resource = $2', [id, VAULT_CREDITS])).rows[0]?.available ?? 0);
+
+  describe('гонки', () => {
+    it('параллельные вступления в разные гильдии оставляют игрока в одной', async () => {
+      const guilds = [];
+      for (let i = 0; i < 8; i += 1) guilds.push(await guild(await player()));
+      for (let round = 0; round < 5; round += 1) {
+        const joiner = await player();
+        const results = await Promise.all(guilds.map((id) => api('POST', `/${id}/join`, joiner)));
+        expect(results.filter((r) => r.ok)).toHaveLength(1);
+        expect(results.filter((r) => !r.ok).every((r) => r.error === 'ALREADY_IN_GUILD')).toBe(true);
+        const rows = await pool.query('SELECT guild_id FROM guild_members WHERE player_id = $1', [joiner]);
+        expect(rows.rowCount).toBe(1);
+      }
+    });
+
+    it('параллельные вступления не превышают лимит участников', async () => {
+      const id = await guild(await player());
+      await pool.query('UPDATE guilds SET max_members = 4 WHERE id = $1', [id]);
+      const joiners = await Promise.all(Array.from({ length: 12 }, () => player()));
+      const results = await Promise.all(joiners.map((j) => api('POST', `/${id}/join`, j)));
+      expect(results.filter((r) => r.ok)).toHaveLength(3);
+      expect(await members(id)).toHaveLength(4);
+      expect(new Set(results.filter((r) => !r.ok).map((r) => r.error))).toEqual(new Set(['GUILD_FULL']));
+    });
+
+    it('параллельные взносы не тратят больше, чем есть в сейфе', async () => {
+      const leader = await player(500);
+      const id = await guild(leader);
+      const before = await vault(leader);
+      const results = await Promise.all(Array.from({ length: 10 }, () => api('POST', `/${id}/treasury/deposit`, leader, { amount: '100' })));
+      expect(before).toBe(500);
+      expect(results.filter((r) => r.ok)).toHaveLength(5);
+      expect(await vault(leader)).toBe(0);
+      const treasury = await pool.query('SELECT treasury FROM guilds WHERE id = $1', [id]);
+      expect(Number(treasury.rows[0].treasury)).toBe(500);
+    });
+
+    it('роспуск во время вступления не оставляет участника без гильдии', async () => {
+      for (let i = 0; i < 5; i += 1) {
+        const leader = await player();
+        const id = await guild(leader);
+        const joiner = await player();
+        await Promise.all([api('DELETE', `/${id}`, leader), api('POST', `/${id}/join`, joiner)]);
+        const trader = await pool.query('SELECT guild_id FROM traders WHERE player_id = $1', [joiner]);
+        expect(trader.rows[0]?.guild_id ?? null).toBeNull();
+        expect(await members(id)).toHaveLength(0);
+      }
+    });
+  });
+
+  describe('взнос в казну', () => {
+    it('непригодная сумма не меняет ничего', async () => {
+      const leader = await player(500);
+      const id = await guild(leader);
+      for (const amount of ['1e400', 'Infinity', 'NaN', -5, 0, '0.0000001', null, {}, 'сто']) {
+        const result = await api('POST', `/${id}/treasury/deposit`, leader, { amount });
+        expect([amount, result.status, result.error]).toEqual([amount, 400, 'INVALID_AMOUNT']);
+      }
+      expect(await vault(leader)).toBe(500);
+      const row = await pool.query('SELECT treasury, experience FROM guilds WHERE id = $1', [id]);
+      expect([Number(row.rows[0].treasury), Number(row.rows[0].experience)]).toEqual([0, 0]);
+    });
+
+    it('чужая гильдия: сейф не тронут', async () => {
+      const id = await guild(await player());
+      const stranger = await player(500);
+      const result = await api('POST', `/${id}/treasury/deposit`, stranger, { amount: 100 });
+      expect(result.error).toBe('NOT_IN_GUILD');
+      expect(await vault(stranger)).toBe(500);
+    });
+  });
+
+  describe('управление', () => {
+    it('роспуск: только лидер, у всех гильдии больше нет', async () => {
+      const [leader, member] = [await player(), await player()];
+      const id = await guild(leader);
+      await api('POST', `/${id}/join`, member);
+      expect((await api('DELETE', `/${id}`, member)).status).toBe(403);
+      expect(await members(id)).toHaveLength(2);
+      expect((await api('DELETE', `/${id}`, leader)).ok).toBe(true);
+      expect((await api('GET', '/my', member)).guild ?? null).toBeNull();
+      const traders = await pool.query('SELECT COUNT(*)::int AS n FROM traders WHERE guild_id IS NOT NULL');
+      expect(traders.rows[0].n).toBe(0);
+    });
+
+    it('двойное «Сделать офицером» не отдаёт гильдию', async () => {
+      const [leader, member] = [await player(), await player()];
+      const id = await guild(leader);
+      await api('POST', `/${id}/join`, member);
+      const body = { targetPlayerId: String(member), expectedRole: 'member' };
+      const results = await Promise.all([api('POST', `/${id}/promote`, leader, body), api('POST', `/${id}/promote`, leader, body)]);
+      expect(results.map((r) => r.error ?? r.newRole).sort()).toEqual(['ROLE_CHANGED', 'officer']);
+      expect((await members(id)).find((m) => m.player_id === leader).role).toBe('leader');
+    });
+
+    it('передача лидерства меняет и роли, и лидера гильдии', async () => {
+      const [leader, member] = [await player(), await player()];
+      const id = await guild(leader);
+      await api('POST', `/${id}/join`, member);
+      await api('POST', `/${id}/promote`, leader, { targetPlayerId: member, expectedRole: 'member' });
+      await api('POST', `/${id}/promote`, leader, { targetPlayerId: member, expectedRole: 'officer' });
+      expect(await members(id)).toEqual([{ player_id: leader, role: 'officer' }, { player_id: member, role: 'leader' }]);
+      expect((await pool.query('SELECT leader_id FROM guilds WHERE id = $1', [id])).rows[0].leader_id).toBe(member);
+    });
+  });
+
+  describe('ввод и приватность', () => {
+    it('имя из пробелов, не тот тип и чужой id — отказ, а не 500', async () => {
+      const user = await player();
+      const bad = [
+        ['POST', '', { name: '     ', tag: 'AAA' }], ['POST', '', { name: 12345, tag: 'AAA' }],
+        ['POST', '', { name: 'Имя', tag: ['A'] }], ['POST', '', {}],
+        ['GET', '/не-uuid'], ['POST', '/не-uuid/join', {}],
+      ];
+      for (const [method, path, body] of bad) {
+        const result = await api(method, encodeURI(path), user, body);
+        expect([path, body, result.status < 500, result.ok]).toEqual([path, body, true, false]);
+      }
+      const id = await guild(user);
+      for (const message of [42, '   ', null, ['а']]) {
+        expect((await api('POST', `/${id}/chat`, user, { message })).status).toBe(400);
+      }
+      expect((await api('POST', `/${id}/kick`, user, { targetPlayerId: 'x' })).status).toBe(400);
+    });
+
+    it('почта участников не видна ни в составе, ни в списке, ни в чате', async () => {
+      const user = await player();
+      const id = await guild(user);
+      await api('POST', `/${id}/chat`, user, { message: 'привет' });
+      const answers = [await api('GET', `/${id}`, 0), await api('GET', '', 0), await api('GET', `/${id}/chat`, user)];
+      expect(answers.every((a) => a.ok)).toBe(true);
+      expect(JSON.stringify(answers)).not.toContain('секрет');
+    });
+  });
+
+  it('дубли членства убираются до индекса, старт на грязной базе не срывается', async () => {
+    const [a, b, double] = [await player(), await player(), await player()];
+    const [first, second] = [await guild(a), await guild(b)];
+    await pool.query('DROP INDEX uq_guild_members_player');
+    // Рядовой в первой, офицер во второй: остаётся там, где роль выше.
+    await pool.query(
+      `INSERT INTO guild_members (guild_id, player_id, role, contribution) VALUES ($1, $3, 'member', 900), ($2, $3, 'officer', 0)`,
+      [first, second, double]
+    );
+    // Лидер первой гильдии числится и во второй — руководить обязан по-прежнему своей.
+    await pool.query(`INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'member')`, [second, a]);
+
+    expect(await initGuildTables(pool)).toMatchObject({ ok: true, removed: 2 });
+    expect(await members(first)).toEqual([{ player_id: a, role: 'leader' }]);
+    expect(await members(second)).toEqual([{ player_id: b, role: 'leader' }, { player_id: double, role: 'officer' }]);
+    await expect(
+      pool.query(`INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'member')`, [first, double])
+    ).rejects.toMatchObject({ code: '23505' });
+    expect(await initGuildTables(pool)).toMatchObject({ ok: true, removed: 0 });
+  });
+});

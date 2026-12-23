@@ -39,8 +39,10 @@
  * в chapters.test.ts, и если кто-то поднимет цену переработки, тест покраснеет.
  */
 
-import type { BuildPanelCategory, GameState } from '../gameTypes';
+import type { BuildPanelCategory, CombatState, GameState } from '../gameTypes';
+import type { ChapterCounters } from '../gameTypes.tutorial';
 import type { PanelSectionId } from '../../features/uiStore';
+import { balanceNumber } from '../tuning/balance';
 
 export interface ScenarioStep {
   id: string;
@@ -104,6 +106,51 @@ function have(state: GameState, resource: string): number {
   return res ? res.amount.toNumber() : 0;
 }
 
+/*
+ * СДЕЛАНО В ГЛАВЕ, А НЕ ПОДАРЕНО ЕЮ (аудит 12.2026, п. 144).
+ *
+ * Шаги второй–пятой глав спрашивали остаток на счёте и пожизненные счётчики. Награда за первый
+ * престиж (50 000 ₡) сама закрывала «двадцать тысяч в запасе», влияние «Квантового Стартера»
+ * покупало первую политику, а груз контракта брали на бирже за 1 900 ₡, — и глава проходилась за
+ * 102 секунды без единого здания. Поэтому шаг смотрит на то, что случилось ПОСЛЕ её начала.
+ */
+const OWN_PRODUCTION_MIN = balanceNumber({
+  key: 'scenario.own_production_min',
+  group: 'Старт игры',
+  section: 'Главы',
+  label: 'Производство, с которого база считается работающей',
+  hint: 'Пик забега в ₡/с. Без него шаги глав 2, 4 и 5 не засчитываются: их нельзя закрыть подаренным и купленным',
+  unit: '₡/с',
+  // Три-четыре добытчика и плавильня: меньше половины честной первой главы (14 ₡/с в runPeak.ts).
+  default: 5,
+  min: 0,
+  max: 1e6,
+  step: 1,
+});
+
+/** Пожизненные счётчики сейчас — их же performPrestige запоминает как начало главы. */
+export function chapterCountersNow(state: Pick<GameState, 'stats'>): ChapterCounters {
+  const mastery = state.stats.mastery;
+  return {
+    deals: (mastery?.manualSales ?? 0) + (mastery?.manualPurchases ?? 0),
+    contracts: state.stats.contractsCompleted,
+  };
+}
+
+/** Сколько сделано с начала главы. Глава, начатая до появления отметки, считает всё накопленное. */
+function doneInChapter(state: GameState, what: keyof ChapterCounters): number {
+  return chapterCountersNow(state)[what] - (state.scenario.chapterStart?.[what] ?? 0);
+}
+
+/** База этого забега сама что-то производит: пик обнуляется престижем (runPeak.ts). */
+function hasOwnProduction(state: GameState): boolean {
+  return state.prestige.runPeakValuePerSec.gte(OWN_PRODUCTION_MIN.get());
+}
+
+/** Контракт, сданный в этой главе работающей базой. */
+const deliveredContract = (state: GameState): boolean =>
+  doneInChapter(state, 'contracts') >= 1 && hasOwnProduction(state);
+
 /**
  * Цепочка целей.
  *
@@ -166,7 +213,8 @@ export const SCENARIO: ScenarioStep[] = [
     why: 'Ни одна конструкция не собирается из руды напрямую. Ценность появляется в переработке: руда + углерод → сталь, а из стали уже всё остальное. Плавильне нужен свой сборщик углерода рядом.',
     where: 'Панель «Строительство», поиск по слову «сталь»',
     section: 'build',
-    check: (s) => have(s, 'steel') >= 1,
+    // Сталь бывает и подарком (метеоритный дождь, сигнал) — без плавильни она шага не закрывает.
+    check: (s) => placedCount(s, 'steel_smelter_mk1') > 0 && have(s, 'steel') >= 1,
     reward: { credits: 500, researchPoints: 40 },
   },
   {
@@ -190,7 +238,7 @@ export const SCENARIO: ScenarioStep[] = [
     opens: { sections: ['demons'] },
     title: 'Часть работы я могу делать сам',
     why: 'У меня есть подпрограммы: Аналитик подсказывает, что строить, Геолог бережёт жилу, Архивариус превращает лишнюю энергию в науку. Каждая открывается, когда вы уже делали это сами, — Аналитик после десяти зданий, — и берёт плату энергией, пока включена.',
-    where: 'Панель «Автоматика»',
+    where: 'Панель «Ядро ИКАРа», вкладка «Автоматика»',
     section: 'demons',
     check: (s) => Object.values(s.demons.active).some(Boolean),
     reward: { credits: 1000 },
@@ -234,20 +282,20 @@ export const SCENARIO: ScenarioStep[] = [
     id: 'market',
     prestigeRequired: 1,
     title: 'Того, что нужно дальше, на этой планете нет',
-    why: 'Часть ресурсов здесь не встречается вовсе — их придётся покупать. Биржа общая для всех, кто выжил: излишки уходят в кредиты, кредиты — в то, чего у нас нет. Двадцать тысяч в запасе — и можно торговать всерьёз.',
-    where: 'Панель «Рынок»',
+    why: 'Часть ресурсов здесь не встречается вовсе — их придётся покупать. Биржа общая для всех, кто выжил: излишки уходят в кредиты, кредиты — в то, чего у нас нет. Проверьте на первой сделке: продайте лишнее или купите недостающее.',
+    where: 'Панель «Рынок», вкладка «Спот»',
     section: 'market',
-    check: (s) => s.currency.credits.toNumber() >= 20_000,
+    check: (s) => doneInChapter(s, 'deals') >= 1,
     reward: { credits: 2000, influence: 50 },
   },
   {
     id: 'contracts',
     prestigeRequired: 1,
     title: 'Нам предлагают сделку',
-    why: 'Контракт — партия ресурсов в обмен на крупную разовую награду. Это единственный способ заработать влияние, пока блок управления не восстановлен; я считаю его при перезапуске, так что оно не пропадёт.',
+    why: 'Контракт — партия ресурсов в обмен на крупную разовую награду. Это единственный способ заработать влияние, пока блок управления не восстановлен; я считаю его при перезапуске, так что оно не пропадёт. Засчитаю партию, за которой стоит работающая станция: добытчики и плавильня, а не купленный груз.',
     where: 'Панель «Рынок», раздел контрактов',
     section: 'market',
-    check: (s) => s.stats.contractsCompleted >= 1,
+    check: deliveredContract,
     reward: { credits: 3000, influence: 100 },
   },
 
@@ -270,10 +318,12 @@ export const SCENARIO: ScenarioStep[] = [
     id: 'politics',
     prestigeRequired: 3,
     title: 'Влияние копится и ничего не делает',
-    why: 'Влияние тратится на политики: постоянные множители за содержание. Больше производства, реже атаки, дешевле улучшения — но у каждой есть цена в другой валюте. Слотов три, менять можно.',
+    why: 'Влияние тратится на политики: постоянные множители за содержание. Больше производства, реже атаки, дешевле улучшения — но у каждой есть цена в другой валюте. Слотов три, менять можно. Стартового запаса влияния мало: решения держатся на том, что добыто здесь, — контрактом или Политическим центром.',
     where: 'Панель «Политика»',
     section: 'politics',
-    check: (s) => s.politics.activePolicies.length >= 1,
+    check: (s) =>
+      s.politics.activePolicies.length >= 1 &&
+      (deliveredContract(s) || placedCount(s, 'political_center_mk1') > 0),
     reward: { credits: 3000, researchPoints: 300 },
   },
 
@@ -282,10 +332,11 @@ export const SCENARIO: ScenarioStep[] = [
     id: 'expansion',
     prestigeRequired: 4,
     title: 'Эта планета исчерпаема',
-    why: 'Жилы под нами конечны, и когда они кончатся, станция встанет. Галактики дают свои бонусы к добыче, платформы работают автономно, пока вы заняты базой, — но их атакуют, поэтому строятся они после «Защитных систем». Вторую галактику открывает газовая разведка.',
+    why: 'Жилы под нами конечны, и когда они кончатся, станция встанет. Галактики дают свои бонусы к добыче, платформы работают автономно, пока вы заняты базой, — но их атакуют, поэтому строятся они после «Защитных систем». Вторую галактику открывает газовая разведка. Сначала — работающая станция здесь: форпосту нужно, чтобы его снабжали.',
     where: 'Панели «Галактики» и «Платформы»',
     section: 'galaxies',
-    check: (s) => s.galaxies.unlockedGalaxies.length >= 2 || s.galaxies.platforms.length >= 1,
+    check: (s) =>
+      hasOwnProduction(s) && (s.galaxies.unlockedGalaxies.length >= 2 || s.galaxies.platforms.length >= 1),
     reward: { credits: 10_000, influence: 200 },
   },
 
@@ -380,30 +431,53 @@ export const FIRST_RUN_CATEGORY_STEP: Partial<Record<BuildPanelCategory, string>
   SCENARIO.flatMap((step) => (step.opens?.buildCategories ?? []).map((category) => [category, step.id])),
 );
 
+/** За сколько до первой волны ИКАР предупреждает — и открывается «Оборона». */
+export const FIRST_WAVE_WARNING_MS = 180_000;
+
+/** Шаг, который открывает «Оборону»: с близкой волной он считается достигнутым вне очереди. */
+const DEFENSE_STEP_ID = 'defense';
+
+/**
+ * До первой волны забега меньше трёх минут, или волны уже идут (аудит 12.2026, п. 143).
+ *
+ * Девятый шаг цепочки медленный игрок к десятой минуте не достаёт, а волна приходит по часам:
+ * ИКАР говорил «турели нужны 12 стали, успеваете», и кнопка вела в каталог, где турели нет.
+ * На мирной карте волна отложена на годы, и условие не срабатывает.
+ */
+export function isFirstWaveNear(combat: Pick<CombatState, 'nextWaveAt' | 'waveEndsAt'>, now: number): boolean {
+  return combat.waveEndsAt > 0 || (combat.nextWaveAt > 0 && combat.nextWaveAt - now < FIRST_WAVE_WARNING_MS);
+}
+
 /**
  * Шаги первого забега, до которых игрок дошёл: выполненные плюс текущий.
  *
  * Текущий — тоже: панель нужна, чтобы шаг закрыть. Считается по совокупности выполненных, а не
- * по индексу, — тем же правилом, что и currentScenarioStep.
+ * по индексу, — тем же правилом, что и currentScenarioStep. `waveNear` — см. isFirstWaveNear.
  */
-export function firstRunReachedSteps(completedIds: readonly string[]): Set<string> {
+export function firstRunReachedSteps(completedIds: readonly string[], waveNear = false): Set<string> {
   const reached = new Set(completedIds);
   const current = currentScenarioStep(0, completedIds);
   if (current) reached.add(current.id);
+  if (waveNear) reached.add(DEFENSE_STEP_ID);
   return reached;
 }
 
 /** Открыт ли раздел в первом забеге при таком прогрессе цепочки. */
-export function isSectionOpenInFirstRun(section: PanelSectionId, completedIds: readonly string[]): boolean {
+export function isSectionOpenInFirstRun(
+  section: PanelSectionId,
+  completedIds: readonly string[],
+  waveNear = false,
+): boolean {
   const step = FIRST_RUN_SECTION_STEP[section];
-  return step === undefined || firstRunReachedSteps(completedIds).has(step);
+  return step === undefined || firstRunReachedSteps(completedIds, waveNear).has(step);
 }
 
 /** Открыта ли вкладка каталога в первом забеге. «Все» — всегда. */
 export function isBuildCategoryOpenInFirstRun(
   category: BuildPanelCategory,
   completedIds: readonly string[],
+  waveNear = false,
 ): boolean {
   const step = FIRST_RUN_CATEGORY_STEP[category];
-  return step === undefined || firstRunReachedSteps(completedIds).has(step);
+  return step === undefined || firstRunReachedSteps(completedIds, waveNear).has(step);
 }

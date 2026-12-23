@@ -15,10 +15,12 @@ import { useMarketAlertStore } from '../features/marketAlertStore';
 import { useTileVisualStore } from '../features/tileVisualStore';
 import type { TileVisual } from '../core/tiles/tileVisual';
 import type { TuningValue } from '../core/tuning/tuning';
+import { useServerNoticeStore } from '../features/serverNoticeStore';
+import { useMarketStore } from '../features/marketStore';
 import { rememberSaveRevision } from '../features/saveRevision';
 import { resourceLabel } from '../core/i18n/label';
 import { TRADE_LABEL } from '../core/constants/labels';
-import { describeGrant, parseGrantDeltas } from '../core/systems/adminGrant';
+import { describeGrant, measureGrant, parseGrantDeltas } from '../core/systems/adminGrant';
 import { notify } from '../utils/notifications';
 import type { ResourceType, TradeResourceType } from '../core/gameTypes';
 
@@ -60,22 +62,82 @@ export function shouldNotifyAboutOrder(
   return order.type === 'buy';
 }
 
+/** Видит ли игрок чат прямо сейчас. */
+const isChatOpen = () => useUiStore.getState().section === 'chat';
+
+/**
+ * Догнать пропущенное за разрыв связи (аудит 12.2026, п. 97).
+ *
+ * Поток ничего не хранит и не досылает: всё, что случилось, пока связи не было, до этой вкладки
+ * не доходило до перезагрузки страницы — сообщения чата, выдачи, правки баланса, объявления.
+ * У каждого из них есть обычный запрос, его и повторяем.
+ */
+export function catchUpAfterReconnect(): void {
+  const chat = useChatStore.getState();
+  const catchUp = { isChatOpen: isChatOpen() };
+  // Канал, который ещё не открывали, загрузится сам при открытии панели.
+  if (chat.global.length > 0) void chat.loadGlobalHistory(catchUp);
+  const guildId = useMarketStore.getState().myGuild?.id;
+  if (guildId && chat.guild.length > 0) void chat.loadGuildHistory(guildId, catchUp);
+
+  void useGameStore.getState().drainPendingGrants();
+  useServerNoticeStore.getState().refreshAnnouncements();
+
+  // Несохранённую правку администратора не трогаем: он смотрит на свой черновик, а не на сервер.
+  const visuals = useTileVisualStore.getState();
+  const untouched =
+    (visuals.draft === null || visuals.draft === visuals.entries) &&
+    (visuals.tuningDraft === null || visuals.tuningDraft === visuals.tuning);
+  if (untouched) void visuals.reload();
+}
+
+/** За столько поток обычно подключается; дольше — между загрузкой данных и подпиской есть щель. */
+const SLOW_FIRST_CONNECT_MS = 2_000;
+
+/**
+ * Нужно ли догонять при очередном «поток готов».
+ *
+ * Повторное подключение — всегда. Первое — только затянувшееся: чат, объявления и настройки
+ * загружены при старте страницы, и всё, что случилось после этого, но до подписки, потеряно
+ * точно так же, как при обрыве (аудит 12.2026, пп. 97, 98).
+ */
+export function shouldCatchUp(isReconnect: boolean, connectTookMs: number): boolean {
+  return isReconnect || connectTookMs > SLOW_FIRST_CONNECT_MS;
+}
+
 export function useServerStream(): StreamStatus {
   const [status, setStatus] = useState<StreamStatus>('connecting');
   const lastOrderToastAtRef = useRef(0);
+  const wasConnectedRef = useRef(false);
 
   useEffect(() => {
+    const startedAt = Date.now();
     const connection = connectServerStream(
       (event) => {
         switch (event.type) {
           case 'stream.ready':
-            // Ничего делать не нужно: сервер лишь подтвердил, что канал живой.
+            useChatStore.getState().setCanModerate(event.payload.canModerate === true);
+            // Поток снова пускает — значит блокировку сняли.
+            useServerNoticeStore.getState().setBan(null);
+            if (shouldCatchUp(wasConnectedRef.current, Date.now() - startedAt)) catchUpAfterReconnect();
+            wasConnectedRef.current = true;
+            break;
+
+          case 'account.banned':
+            useServerNoticeStore.getState().setBan(event.payload);
+            break;
+
+          case 'announcement.changed':
+            useServerNoticeStore.getState().refreshAnnouncements();
+            break;
+
+          case 'chat.deleted':
+            useChatStore.getState().remove(event.payload.channel, event.payload.id);
             break;
 
           case 'chat.message': {
             // Панель чата открыта? Тогда не растим счётчик непрочитанных.
-            const isChatOpen = useUiStore.getState().section === 'chat';
-            useChatStore.getState().receive(event.payload, isChatOpen);
+            useChatStore.getState().receive(event.payload, isChatOpen());
             break;
           }
 
@@ -114,6 +176,11 @@ export function useServerStream(): StreamStatus {
              * перезапишет патч — ровно это и означало «при выдаче ресурсы не сохраняются».
              */
             const parsed = parseGrantDeltas(event.payload.deltas);
+            const stock = () => {
+              const { currency, grid } = useGameStore.getState();
+              return { currency, base: grid.buffers.base ?? {} };
+            };
+            const before = stock();
             const applied = useGameStore
               .getState()
               .applyAdminGrant(event.payload.grantId, event.payload.deltas);
@@ -126,19 +193,12 @@ export function useServerStream(): StreamStatus {
              */
             rememberSaveRevision(event.payload.saveId, event.payload.revision);
 
-            const summary = describeGrant(parsed, resourceLabel);
-            notify.success(
-              summary ? `Администратор начислил: ${summary}` : 'Администратор изменил ваши ресурсы',
-              8000,
-            );
-            if (event.payload.clamped?.length > 0) {
-              notify.warning(
-                `Часть не поместилась на склад: ${event.payload.clamped
-                  .map((r) => resourceLabel(r))
-                  .join(', ')}`,
-                8000,
-              );
-            }
+            // Говорим о том, что изменилось на самом деле, а не о том, что просил администратор.
+            const outcome = measureGrant(parsed, before, stock());
+            const summary = describeGrant(parsed, outcome, resourceLabel);
+            const message = `Администратор: ${summary || 'ваши ресурсы проверены'}`;
+            if (outcome.clamped.length > 0) notify.warning(message, 8000);
+            else notify.success(message, 8000);
             break;
           }
 

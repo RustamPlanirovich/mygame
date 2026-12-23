@@ -3,11 +3,15 @@ import { useGameStore } from '../../features/gameStore';
 import { Save, Trash2, Download, Plus, RefreshCw } from 'lucide-react';
 import { Alert, EmptyState, Modal, SkeletonRows } from '../ui';
 import { useConfirmDialog } from './ConfirmDialog';
+import { SaveHistory } from './save/SaveHistory';
+import { openSaveCopy } from '../../features/saveActions';
+import { saveProblemText } from '../../features/savePolicy';
 
 interface SaveInfo {
   id: number;
   name: string;
   save_type: 'manual' | 'auto';
+  revision?: number;
   created_at: string;
   updated_at: string;
 }
@@ -31,7 +35,6 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
   } = useConfirmDialog();
 
   const getSavesList = useGameStore(state => state.getSavesList);
-  const loadGameFromSave = useGameStore(state => state.loadGameFromSave);
   const saveGameManual = useGameStore(state => state.saveGameManual);
   const deleteSave = useGameStore(state => state.deleteSave);
   const overwriteSave = useGameStore(state => state.overwriteSave);
@@ -74,14 +77,14 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     console.log('🎮 Пользователь выбрал сохранение:', saveId);
     setLoading(true);
     try {
-      const result = await loadGameFromSave(saveId);
+      const result = await openSaveCopy(saveId);
       if (result.ok) {
         console.log('✅ Сохранение успешно загружено');
         onClose();
         // Не перезагружаем страницу - состояние уже применено через set()
       } else {
         console.error('❌ Ошибка при загрузке:', result.error);
-        setError(`Ошибка загрузки сохранения: ${result.error}`);
+        setError(`Сохранение не открылось. ${saveProblemText(result.error ?? 'NETWORK')}`);
       }
     } catch (e) {
       console.error('💥 Исключение при загрузке:', e);
@@ -107,7 +110,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
       if (result.error === 'SAVE_NAME_EXISTS') {
         setError('Сохранение с таким именем уже существует');
       } else {
-        setError('Ошибка создания сохранения');
+        setError(`Сохранение не создано. ${saveProblemText(result.error ?? 'NETWORK')}`);
       }
     }
     setLoading(false);
@@ -135,7 +138,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     setLoading(false);
   };
 
-  const handleOverwriteSave = async (saveId: number, saveName: string) => {
+  const handleOverwriteSave = async (saveId: number, saveName: string, revision?: number) => {
     const confirmed = await showConfirm({
       title: 'Перезапись сохранения',
       message: `Вы уверены, что хотите перезаписать сохранение "${saveName}"? Текущий прогресс будет сохранён в этот слот.`,
@@ -149,12 +152,17 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
 
     setLoading(true);
     setError('');
-    const result = await overwriteSave(saveId, saveName);
+    const result = await overwriteSave(saveId, saveName, revision);
     if (result.ok) {
       await loadSaves();
       setError('');
     } else {
-      setError('Ошибка перезаписи сохранения');
+      setError(
+        result.error === 'SAVE_OUTDATED'
+          ? 'Это сохранение изменили в другом месте. Список обновлён — проверьте дату и повторите.'
+          : `Сохранение не перезаписано. ${saveProblemText(result.error ?? 'NETWORK')}`,
+      );
+      if (result.error === 'SAVE_OUTDATED') await loadSaves();
     }
     setLoading(false);
   };
@@ -249,6 +257,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                         <> • Изменено: {formatDate(save.updated_at)}</>
                       )}
                     </div>
+                    <SaveHistory saveId={save.id} onRestored={() => void loadSaves()} />
                   </div>
                   <div className="flex gap-2">
                     <button
@@ -261,7 +270,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                       <Download className="w-4 h-4" />
                     </button>
                     <button
-                      onClick={() => handleOverwriteSave(save.id, save.name)}
+                      onClick={() => handleOverwriteSave(save.id, save.name, save.revision)}
                       disabled={loading}
                       className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 text-white p-2 rounded transition-colors"
                       title="Перезаписать текущим прогрессом"
@@ -297,7 +306,9 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                     <div className="font-bold text-gray-300">{save.name}</div>
                     <div className="text-sm text-gray-500">
                       {formatDate(save.created_at)}
+                      {save.created_at !== save.updated_at && <> • Изменено: {formatDate(save.updated_at)}</>}
                     </div>
+                    <SaveHistory saveId={save.id} onRestored={() => void loadSaves()} />
                   </div>
                   <div className="flex gap-2">
                     <button

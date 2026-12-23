@@ -17,6 +17,9 @@ import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from './auth-policy.js';
 import { ADMIN_RESET_TTL_MS, issueResetToken, resetPathFor, resolvePublicUrl } from './account-security.js';
 import { runOracleUpdateGuarded } from './ai-oracle.js';
 import { realtimeHub } from './realtime.js';
+import { replaceLeader } from './guilds.js';
+import { beginTx, isBusyError } from './market-vault.js';
+import { closePlayerExchange } from './player-exchange-cleanup.js';
 
 // ============================================================================
 // Константы
@@ -247,11 +250,18 @@ export async function initAdminTables(pool) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS notes TEXT;
   `);
 
-  // CHECK-констрейнты не поддерживают IF NOT EXISTS.
+  // CHECK-констрейнты не поддерживают IF NOT EXISTS. Наличие проверяем ДО ALTER: он берёт
+  // исключительную блокировку users раньше, чем узнаёт о дубликате, и старт сервера каждый раз
+  // ждал любой долгий дамп (аудит 12.2026, п. 178).
   try {
     await pool.query(`
       DO $$ BEGIN
-        ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('player', 'moderator', 'admin'));
+        IF NOT EXISTS (
+          SELECT 1 FROM pg_constraint
+          WHERE conname = 'users_role_check' AND conrelid = 'users'::regclass
+        ) THEN
+          ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('player', 'moderator', 'admin'));
+        END IF;
       EXCEPTION WHEN duplicate_object THEN NULL;
       END $$;
     `);
@@ -344,6 +354,11 @@ export async function initAdminTables(pool) {
       ON player_grants(user_id) WHERE applied_at IS NULL;
   `);
 
+  // До какого сейва досчитано «время в игре» слота — см. syncPlayTime.
+  await pool.query(`
+    ALTER TABLE game_slots ADD COLUMN IF NOT EXISTS play_time_synced_at TIMESTAMPTZ;
+  `);
+
   // Бутстрап администраторов из ADMIN_EMAILS — единственный способ создать первого админа.
   const emails = bootstrapAdminEmails();
   if (emails.length === 0) {
@@ -375,6 +390,54 @@ export async function initAdminTables(pool) {
   }
   if (missing.length > 0) {
     console.log(`[admin] ADMIN_EMAILS: ещё не зарегистрированы (получат admin при регистрации) — ${missing.join(', ')}`);
+  }
+}
+
+/** Чаще раза в минуту время в игре не пересчитываем: список игроков открывают подряд. */
+const PLAY_TIME_SYNC_MS = 60_000;
+let playTimeSyncedAt = 0;
+
+/**
+ * «Время в игре» из сейва в колонку слота (аудит 12.2026, п. 192).
+ *
+ * game_slots.play_time_seconds не писал никто, и админка у всех показывала ноль, хотя
+ * настоящее число лежит в сейве (stats.totalPlayTime). Читать его в самом списке нельзя: на
+ * каждого игрока это распаковка сейва в сотни килобайт. Поэтому перед показом переносим число
+ * только из тех сейвов, что записаны после прошлого переноса, не больше 200 за раз.
+ *
+ * Ошибка здесь не должна прятать список игроков: пишем в лог и показываем прежние числа.
+ */
+export async function syncPlayTime(pool, now = Date.now()) {
+  if (now - playTimeSyncedAt < PLAY_TIME_SYNC_MS) return 0;
+  playTimeSyncedAt = now;
+  try {
+    const result = await pool.query(
+      `WITH latest AS (
+         SELECT s.id AS slot_id, sv.id AS save_id
+           FROM game_slots s
+           JOIN LATERAL (
+             SELECT id, updated_at FROM game_save WHERE slot_id = s.id ORDER BY updated_at DESC, id DESC LIMIT 1
+           ) sv ON TRUE
+          WHERE s.play_time_synced_at IS NULL OR sv.updated_at > s.play_time_synced_at
+          LIMIT 200
+       ), played AS MATERIALIZED (
+         SELECT l.slot_id, sv.updated_at, sv.data #> '{stats,totalPlayTime}' AS seconds
+           FROM latest l JOIN game_save sv ON sv.id = l.save_id
+       )
+       UPDATE game_slots s
+          SET play_time_synced_at = p.updated_at,
+              play_time_seconds = CASE WHEN jsonb_typeof(p.seconds) = 'number'
+                THEN LEAST(GREATEST(FLOOR((p.seconds #>> '{}')::numeric), 0), 2147483647)::int
+                ELSE s.play_time_seconds END
+         FROM played p
+        WHERE s.id = p.slot_id`
+    );
+    // Ещё остались непросчитанные — следующий показ продолжит, не дожидаясь минуты.
+    if (result.rowCount >= 200) playTimeSyncedAt = 0;
+    return result.rowCount;
+  } catch (e) {
+    console.warn('[admin] время в игре не обновлено:', e?.message ?? e);
+    return 0;
   }
 }
 
@@ -478,6 +541,17 @@ export function createRoleGuard(pool) {
   };
 }
 
+/** Что ответить администратору про выдачу, поставленную в очередь. */
+export function queuedGrantMessage({ otherSlot, streamConnected }) {
+  // Клиент начисляет только в ту партию, для которой выдача: обещать «несколько секунд» нельзя.
+  if (otherSlot) {
+    return 'Начисление ждёт в очереди: игрок сейчас в другой партии, оно применится, когда он откроет эту.';
+  }
+  return streamConnected
+    ? 'Начисление отправлено игроку — применится в течение нескольких секунд.'
+    : 'Начисление поставлено в очередь: применится, как только игрок откроет игру.';
+}
+
 export function createAdminRoutes(app, pool, authMiddleware) {
   const mutationLimiter = createTokenBucketLimiter({
     capacity: clampInt(process.env.ADMIN_RATE_LIMIT_BURST, 5, 10_000, 120),
@@ -555,6 +629,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
   // --------------------------------------------------------------------------
 
   app.get('/api/admin/overview', authMiddleware, guard('moderator'), route(async (_req, res) => {
+    await syncPlayTime(pool);
     const [players, market, topTraders, p2p, oracle, dbSize, tables] = await Promise.all([
       pool.query(`
         SELECT
@@ -734,6 +809,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     }
 
     params.push(limit, offset);
+    await syncPlayTime(pool);
 
     // COUNT(*) OVER () считается после WHERE и до LIMIT — это полное число совпадений.
     const sql = `
@@ -807,6 +883,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       return;
     }
 
+    await syncPlayTime(pool);
     const baseResult = await pool.query(
       `${PLAYER_BASE_CTE} SELECT * FROM base WHERE id = $1`,
       [id]
@@ -1084,6 +1161,18 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       [target.id]
     );
 
+    /*
+     * Игрок в игре узнаёт сразу (аудит 12.2026, п. 181): до этого он играл дальше, видел чат,
+     * а автосейв молча получал 403. Сначала событие с причиной и сроком, потом закрытие
+     * потока — переподключиться он уже не сможет.
+     */
+    realtimeHub.sendToUser(target.id, 'account.banned', {
+      reason: cleanReason,
+      until: permanent ? null : bannedUntilParam,
+      permanent,
+    });
+    realtimeHub.disconnectUser(target.id);
+
     await audit(req, 'player.ban', target.id, {
       email: target.email,
       permanent,
@@ -1126,6 +1215,8 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     if (!target) return;
 
     const killed = await pool.query('DELETE FROM sessions WHERE user_id = $1', [target.id]);
+    // Поток проверяет сессию только при подключении: без закрытия он пережил бы выход.
+    realtimeHub.disconnectUser(target.id);
     await audit(req, 'player.logout_all', target.id, {
       email: target.email,
       sessionsRevoked: killed.rowCount,
@@ -1161,6 +1252,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     const stored = await encodePasswordForStorage(newPassword);
     await pool.query('UPDATE users SET password = $1 WHERE id = $2', [stored, target.id]);
     const killed = await pool.query('DELETE FROM sessions WHERE user_id = $1', [target.id]);
+    realtimeHub.disconnectUser(target.id);
 
     // В журнал попадает только факт смены — ни пароля, ни хеша.
     await audit(req, 'player.password_reset', target.id, {
@@ -1363,9 +1455,10 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         activeSessions,
         onlineNow,
         streamConnected,
-        message: streamConnected
-          ? 'Начисление отправлено игроку — применится в течение нескольких секунд.'
-          : 'Начисление поставлено в очередь: применится, как только игрок откроет игру.',
+        message: queuedGrantMessage({
+          otherSlot: effectiveSlotId !== null && effectiveSlotId !== target.current_slot_id,
+          streamConnected,
+        }),
       });
       return;
     }
@@ -1376,15 +1469,19 @@ export function createAdminRoutes(app, pool, authMiddleware) {
 
       const saveResult = effectiveSlotId
         ? await client.query(
+            /*
+             * Рабочий сейв слота — строка 'auto': её игрок увидит при входе. Ручные копии
+             * лежат отдельно, и выдача в более свежую из них не дошла бы до игры.
+             */
             `SELECT id, name, save_type, slot_id, data FROM game_save
              WHERE user_id = $1 AND slot_id = $2
-             ORDER BY updated_at DESC LIMIT 1 FOR UPDATE`,
+             ORDER BY (save_type = 'auto') DESC, updated_at DESC LIMIT 1 FOR UPDATE`,
             [target.id, effectiveSlotId]
           )
         : await client.query(
             `SELECT id, name, save_type, slot_id, data FROM game_save
              WHERE user_id = $1
-             ORDER BY updated_at DESC LIMIT 1 FOR UPDATE`,
+             ORDER BY (save_type = 'auto') DESC, updated_at DESC LIMIT 1 FOR UPDATE`,
             [target.id]
           );
 
@@ -1418,9 +1515,13 @@ export function createAdminRoutes(app, pool, authMiddleware) {
        * автосохранение, и клиент, который писал поверх старой версии, должен получить
        * 409, а не затереть выдачу. Подключённому игроку новая версия уходит вместе с
        * дельтой ниже — он применяет её у себя и продолжает писать без конфликта.
+       *
+       * writer_id = NULL: сейв записала не вкладка игрока. Иначе она узнала бы в строке себя
+       * и молча повторила бы свою запись поверх выдачи.
        */
       const patched = await client.query(
-        'UPDATE game_save SET data = $1::jsonb, updated_at = NOW(), revision = revision + 1 WHERE id = $2 RETURNING revision',
+        `UPDATE game_save SET data = $1::jsonb, updated_at = NOW(), revision = revision + 1, writer_id = NULL
+          WHERE id = $2 RETURNING revision`,
         [JSON.stringify(patch.data), saveRow.id]
       );
       const newRevision = patched.rows[0]?.revision ?? null;
@@ -1470,7 +1571,6 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         saveId: saveRow.id,
         saveName: saveRow.name,
         slotId: saveRow.slot_id,
-        forced: force === true,
         activeSessions,
         streamConnected,
         pushedToClient,
@@ -1546,9 +1646,12 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         'Для удаления передайте confirmEmail, точно совпадающий с e-mail игрока.');
       return;
     }
-    const client = await pool.connect();
+    const client = await beginTx(pool);
     try {
-      await client.query('BEGIN');
+      // Биржа и P2P — первыми: внутри берётся лок биржи, а он обязан идти раньше любых строк.
+      // Там же второй стороне возвращаются залоги и убираются строки, на внешних ключах которых
+      // DELETE FROM users падал (аудит 12.2026, п. 175).
+      const exchange = await closePlayerExchange(client, target.id);
 
       // Проверка «последнего админа» под блокировкой строк: иначе два одновременных
       // удаления могли бы вместе снести всех администраторов.
@@ -1558,57 +1661,15 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         return;
       }
 
-      // Часть внешних ключей на users создана как NO ACTION, поэтому зависимые
-      // строки убираем явно — иначе DELETE упадёт с 23503.
-      const removed = {};
-
       // Гильдии, которыми игрок руководит: передаём лидерство или удаляем гильдию.
       const ledGuilds = await client.query('SELECT id, name FROM guilds WHERE leader_id = $1', [target.id]);
       const guildActions = [];
       for (const guild of ledGuilds.rows) {
-        const heir = await client.query(
-          `SELECT player_id FROM guild_members
-           WHERE guild_id = $1 AND player_id <> $2
-           ORDER BY (role = 'officer') DESC, contribution DESC, joined_at ASC
-           LIMIT 1`,
-          [guild.id, target.id]
-        );
-        if (heir.rowCount > 0) {
-          const heirId = heir.rows[0].player_id;
-          await client.query('UPDATE guilds SET leader_id = $1 WHERE id = $2', [heirId, guild.id]);
-          await client.query(
-            `UPDATE guild_members SET role = 'leader' WHERE guild_id = $1 AND player_id = $2`,
-            [guild.id, heirId]
-          );
-          guildActions.push({ guildId: guild.id, name: guild.name, action: 'leadership_transferred', to: heirId });
-        } else {
-          await client.query('DELETE FROM guilds WHERE id = $1', [guild.id]);
-          guildActions.push({ guildId: guild.id, name: guild.name, action: 'guild_deleted' });
-        }
+        const heirId = await replaceLeader(client, guild.id, target.id);
+        guildActions.push(heirId === null
+          ? { guildId: guild.id, name: guild.name, action: 'guild_deleted' }
+          : { guildId: guild.id, name: guild.name, action: 'leadership_transferred', to: heirId });
       }
-      removed.guilds = guildActions;
-
-      const payments = await client.query(
-        `DELETE FROM p2p_loan_payments WHERE loan_id IN (
-           SELECT id FROM p2p_loans WHERE lender_id = $1 OR borrower_id = $1)`,
-        [target.id]
-      );
-      removed.p2pPayments = payments.rowCount;
-
-      const loans = await client.query(
-        'DELETE FROM p2p_loans WHERE lender_id = $1 OR borrower_id = $1',
-        [target.id]
-      );
-      removed.p2pLoans = loans.rowCount;
-
-      const trades = await client.query(
-        'DELETE FROM market_trades WHERE buyer_id = $1 OR seller_id = $1',
-        [target.id]
-      );
-      removed.marketTrades = trades.rowCount;
-
-      const orders = await client.query('DELETE FROM market_orders WHERE player_id = $1', [target.id]);
-      removed.marketOrders = orders.rowCount;
 
       const deleted = await client.query('DELETE FROM users WHERE id = $1 RETURNING id, email', [target.id]);
       if (deleted.rowCount === 0) {
@@ -1618,17 +1679,31 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       }
 
       await client.query('COMMIT');
+      realtimeHub.disconnectUser(target.id);
+
+      // Счётчики удалённых строк остаются на верхнем уровне сводки: так их читает журнал.
+      const { removed, ...settled } = exchange;
+      const cascade = { ...removed, exchange: settled, guilds: guildActions };
 
       // target_user_id намеренно без внешнего ключа — запись о удалении должна пережить игрока.
       await audit(req, 'player.delete', target.id, {
         email: target.email,
         role: target.role,
-        cascade: removed,
+        cascade,
       });
 
-      res.json({ ok: true, deleted: deleted.rows[0], cascade: removed });
+      res.json({ ok: true, deleted: deleted.rows[0], cascade });
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
+      if (isBusyError(e)) {
+        bad(res, 503, 'MARKET_BUSY', 'Биржа занята расчётом. Повторите удаление через несколько секунд.');
+        return;
+      }
+      // Отказ по правилам биржи (служебный счёт) — понятный ответ, а не «ошибка сервера».
+      if (Number.isInteger(e?.status) && typeof e?.code === 'string') {
+        bad(res, e.status, e.code, e.message);
+        return;
+      }
       throw e;
     } finally {
       client.release();
@@ -1747,7 +1822,12 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       expiresAt: expires,
     });
 
-    res.json({ ok: true, announcement: result.rows[0] });
+    // Кто в игре — видит сразу: баннер читал список один раз, при запуске (аудит 12.2026, п. 98).
+    const delivered = result.rows[0].active
+      ? realtimeHub.broadcast('announcement.changed', { id: result.rows[0].id })
+      : 0;
+
+    res.json({ ok: true, announcement: result.rows[0], delivered });
   }));
 
   app.delete('/api/admin/announcements/:id', authMiddleware, guard('admin'), mutationLimiter, route(async (req, res) => {
@@ -1768,7 +1848,42 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       announcementId: result.rows[0].id,
       title: result.rows[0].title,
     });
+    // Снятое объявление убираем и с открытых экранов.
+    realtimeHub.broadcast('announcement.changed', { id: result.rows[0].id });
     res.json({ ok: true, deleted: result.rows[0] });
+  }));
+
+  // --------------------------------------------------------------------------
+  // Модерация чата (аудит 12.2026, п. 104)
+  // --------------------------------------------------------------------------
+
+  /*
+   * Удаление одного сообщения: до этого убрать оскорбление или спам можно было только запросом
+   * в базу. Текст остаётся в журнале — иначе спор «за что удалили» решать не по чему.
+   */
+  const CHAT_TABLES = { global: 'global_chat', guild: 'guild_chat' };
+  app.delete('/api/admin/chat/:channel/:id', authMiddleware, guard('moderator'), mutationLimiter, route(async (req, res) => {
+    const channel = String(req.params.channel);
+    const id = parseId(req.params.id);
+    if (!hasOwn(CHAT_TABLES, channel) || id === null) {
+      bad(res, 400, 'INVALID_ID', 'Некорректный канал или номер сообщения.');
+      return;
+    }
+    const removed = await pool.query(
+      `DELETE FROM ${CHAT_TABLES[channel]} WHERE id = $1 RETURNING *`,
+      [id]
+    );
+    if (removed.rowCount === 0) {
+      bad(res, 404, 'MESSAGE_NOT_FOUND', 'Сообщение уже удалено.');
+      return;
+    }
+    const row = removed.rows[0];
+    await audit(req, 'chat.delete', row.player_id, { channel, messageId: id, guildId: row.guild_id ?? null, message: row.message });
+
+    const event = { channel, id: String(id) };
+    if (channel === 'guild') realtimeHub.broadcastToGuild(row.guild_id, 'chat.deleted', event);
+    else realtimeHub.broadcast('chat.deleted', event);
+    res.json({ ok: true });
   }));
 
   // --------------------------------------------------------------------------
@@ -1908,11 +2023,39 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     const parsedSaveId = saveId === undefined || saveId === null ? null : parseId(saveId);
     const result = await pool.query(
       `UPDATE player_grants
-          SET applied_at = NOW(), applied_save_id = $3, applied_report = $4::jsonb
+          SET applied_at = NOW(), applied_save_id = $3
         WHERE user_id = $1 AND id = ANY($2::bigint[]) AND applied_at IS NULL
-        RETURNING id`,
-      [req.userId, ids, parsedSaveId, JSON.stringify(isPlainObject(report) ? redact(report) : {})]
+        RETURNING id, slot_id, deltas, admin_id, admin_email`,
+      [req.userId, ids, parsedSaveId]
     );
+
+    /*
+     * Что начислилось НА САМОМ ДЕЛЕ (аудит 12.2026, п. 138). Склад игрока знает только его
+     * клиент: на полном складе от миллиона руды не остаётся ничего, а админ видел «выдано».
+     * Отчёт кладём к строке очереди и в журнал — там его и смотрят.
+     */
+    for (const grant of result.rows) {
+      const applied = readGrantReport(report, String(grant.id), grant.deltas);
+      try {
+        await pool.query('UPDATE player_grants SET applied_report = $2::jsonb WHERE id = $1', [
+          grant.id,
+          JSON.stringify(applied),
+        ]);
+        await pool.query(
+          `INSERT INTO admin_audit_log (admin_id, admin_email, action, target_user_id, details)
+           VALUES ($1, $2, 'player.grant_applied', $3, $4::jsonb)`,
+          [
+            grant.admin_id,
+            grant.admin_email,
+            req.userId,
+            JSON.stringify({ grantId: String(grant.id), slotId: grant.slot_id, saveId: parsedSaveId, requested: grant.deltas, ...applied }),
+          ]
+        );
+      } catch (e) {
+        // Начисление уже закрыто и лежит в сейве: отчёт не повод отвечать игроку ошибкой.
+        console.error('[admin] отчёт о выдаче не записан:', e?.message ?? e);
+      }
+    }
 
     res.json({ ok: true, acked: result.rows.map((r) => String(r.id)) });
   }));
@@ -1935,6 +2078,27 @@ export function buildGrantDeltas(deltas = {}, resourceDeltas = {}) {
   for (const [key, value] of Object.entries(deltas)) out[`currency.${key}`] = value.toString();
   for (const [key, value] of Object.entries(resourceDeltas)) out[`resources.${key}`] = value.toString();
   return out;
+}
+
+/**
+ * Отчёт клиента о применённой выдаче → `{ applied, clamped }` для журнала.
+ *
+ * Клиенту на слово верим только в пределах самой выдачи: берём лишь те поля, которые в ней
+ * были, и лишь записи, похожие на число, — иначе в журнал админа можно было бы дописать что
+ * угодно. `applied: null` — клиент отчёт не прислал (старая вкладка).
+ */
+export function readGrantReport(report, grantId, deltas) {
+  const raw = isPlainObject(report?.grants) ? report.grants[grantId] : null;
+  if (!isPlainObject(raw) || !isPlainObject(raw.applied)) return { applied: null, clamped: [] };
+  const applied = {};
+  for (const field of Object.keys(deltas ?? {})) {
+    const value = hasOwn(raw.applied, field) ? raw.applied[field] : '0';
+    applied[field] = typeof value === 'string' && value.length <= 64 && decFromSave(value) ? value : null;
+  }
+  const clamped = Array.isArray(raw.clamped)
+    ? raw.clamped.filter((key) => typeof key === 'string' && hasOwn(applied, `resources.${key}`))
+    : [];
+  return { applied, clamped: [...new Set(clamped)] };
 }
 
 /**
@@ -2029,10 +2193,15 @@ export function applyGrantToSaveData(rawData, { deltas = {}, resourceDeltas = {}
 
         let after = before.add(delta).max(new Decimal(0));
 
-        // Клиент обрезает буфер по вместимости склада; предупреждаем вместо тихой потери.
+        /*
+         * Клиент обрезает буфер по вместимости склада; предупреждаем вместо тихой потери.
+         * Потолок — не ниже того, что уже лежит: после уменьшения лимита в редакторе запас
+         * бывает больше склада, и выдача не должна его срезать (аудит 12.2026, п. 122).
+         */
         const cap = entry && entry.max !== undefined ? decFromSave(entry.max) : null;
-        if (cap && after.gt(cap)) {
-          after = cap;
+        const ceiling = cap ? cap.max(before) : null;
+        if (ceiling && after.gt(ceiling)) {
+          after = ceiling;
           clamped.push(key);
         }
 

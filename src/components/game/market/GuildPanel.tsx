@@ -8,6 +8,10 @@ import { useMarketStore } from '../../../features/marketStore';
 import { formatVolume } from '../../../utils/marketApi';
 import type { GuildBonus } from '../../../core/gameTypes.market';
 import { GameIcon, IconText } from '../../ui/icons';
+import { Alert } from '../../ui';
+import { ConfirmDialog } from '../ConfirmDialog';
+import { GuildMembers, GuildRoleLabel } from './GuildMembers';
+import * as guildApi from '../../../utils/guildApi';
 
 const BONUS_INFO: Record<GuildBonus, { emoji: string; title: string; description: string }> = {
   trade_fee_reduction: {
@@ -32,6 +36,14 @@ const BONUS_INFO: Record<GuildBonus, { emoji: string; title: string; description
   },
 };
 
+/** Почему тег не годится; null — годится или ещё не введён. */
+function guildTagProblem(tag: string): string | null {
+  if (!tag || /^[A-Za-z0-9]+$/.test(tag)) return null;
+  return /[а-яё]/i.test(tag)
+    ? 'В теге только латиница: переключите раскладку клавиатуры.'
+    : 'В теге только латинские буквы и цифры, без пробелов и знаков.';
+}
+
 export function GuildPanel() {
   // Узкие селекторы вместо подписки на весь стор: панель гильдии не должна
   // перерисовываться от каждой загрузки книги ордеров или сейфа.
@@ -41,10 +53,7 @@ export function GuildPanel() {
   const fetchMyGuild = useMarketStore((s) => s.fetchMyGuild);
   const fetchGuilds = useMarketStore((s) => s.fetchGuilds);
   const fetchGuildChat = useMarketStore((s) => s.fetchGuildChat);
-  const createGuild = useMarketStore((s) => s.createGuild);
-  const joinGuild = useMarketStore((s) => s.joinGuild);
-  const leaveGuild = useMarketStore((s) => s.leaveGuild);
-  const depositToTreasury = useMarketStore((s) => s.depositToTreasury);
+  const fetchVault = useMarketStore((s) => s.fetchVault);
   const sendGuildMessage = useMarketStore((s) => s.sendGuildMessage);
   const isLoading = useMarketStore((s) => s.isLoading);
 
@@ -54,6 +63,9 @@ export function GuildPanel() {
   const [newGuildTag, setNewGuildTag] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
   const [chatMessage, setChatMessage] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [confirmLeave, setConfirmLeave] = useState(false);
 
   useEffect(() => {
     fetchMyGuild();
@@ -82,37 +94,57 @@ export function GuildPanel() {
     fetchGuilds(searchQuery);
   };
 
+  /** Одно действие за раз; отказ показываем словами, а не кодом сервера. */
+  const act = async (action: Promise<guildApi.GuildActionResult>): Promise<boolean> => {
+    setBusy(true);
+    setError(null);
+    const result = await action;
+    setBusy(false);
+    if (!result.ok) setError(result.error ?? null);
+    return result.ok;
+  };
+
+  const forgetGuild = () => {
+    useMarketStore.setState({ myGuild: null, guildChat: [] });
+    setView('search');
+    void fetchGuilds(searchQuery);
+  };
+
+  const tagProblem = guildTagProblem(newGuildTag);
+
   const handleCreateGuild = async () => {
-    if (!newGuildName || !newGuildTag) return;
-    const success = await createGuild(newGuildName, newGuildTag);
-    if (success) {
+    if (await act(guildApi.createGuild(newGuildName.trim(), newGuildTag))) {
       setNewGuildName('');
       setNewGuildTag('');
       setView('my');
+      void fetchMyGuild();
     }
   };
 
   const handleJoinGuild = async (guildId: string) => {
-    const success = await joinGuild(guildId);
-    if (success) {
+    if (await act(guildApi.joinGuild(guildId))) {
       setView('my');
+      void fetchMyGuild();
     }
   };
 
   const handleLeaveGuild = async () => {
-    if (confirm('Вы уверены, что хотите покинуть гильдию?')) {
-      await leaveGuild();
-    }
+    if (myGuild && (await act(guildApi.leaveGuild(myGuild.id)))) forgetGuild();
   };
 
   const handleDeposit = async () => {
-    const amount = parseFloat(depositAmount);
-    if (isNaN(amount) || amount <= 0) return;
-    const success = await depositToTreasury(amount);
-    if (success) {
+    if (!myGuild) return;
+    if (await act(guildApi.depositToTreasury(myGuild.id, depositAmount.trim().replace(',', '.')))) {
       setDepositAmount('');
+      void fetchMyGuild();
+      // Взнос списан из сейфа — его остаток на соседней вкладке устарел.
+      void fetchVault();
     }
   };
+
+  const errorAlert = error && (
+    <Alert tone="danger" onDismiss={() => setError(null)}>{error}</Alert>
+  );
 
   const handleSendMessage = async () => {
     if (!chatMessage.trim()) return;
@@ -126,6 +158,7 @@ export function GuildPanel() {
   if (myGuild) {
     return (
       <div className="space-y-4">
+        {errorAlert}
         {partners}
         {/* Информация о гильдии */}
         <div className="bg-gray-800 rounded-lg p-4">
@@ -137,15 +170,19 @@ export function GuildPanel() {
                 <span className="text-purple-400">[{myGuild.tag}]</span>
               </h3>
               <p className="text-sm text-gray-400">
-                Уровень {myGuild.level} • Ваша роль: {myGuild.myRole === 'leader' ? '👑 Лидер' : myGuild.myRole === 'officer' ? '⚔️ Офицер' : '👤 Участник'}
+                Уровень {myGuild.level} • Ваша роль: <GuildRoleLabel role={myGuild.myRole ?? 'member'} />
               </p>
             </div>
-            <button
-              onClick={handleLeaveGuild}
-              className="text-red-400 hover:text-red-300 text-sm px-3 py-1 bg-red-900/30 rounded"
-            >
-              Покинуть
-            </button>
+            {/* Лидер уходит через передачу лидерства или роспуск — кнопки внизу списка участников. */}
+            {myGuild.myRole !== 'leader' && !myGuild.membershipClosed && (
+              <button
+                onClick={() => setConfirmLeave(true)}
+                disabled={busy}
+                className="text-red-400 hover:text-red-300 text-sm px-3 py-1 bg-red-900/30 rounded"
+              >
+                Покинуть
+              </button>
+            )}
           </div>
 
           {/* Статистика */}
@@ -190,22 +227,27 @@ export function GuildPanel() {
           {/* Взнос в казну */}
           <div className="flex gap-2">
             <input
-              type="number"
-              min="1"
+              inputMode="decimal"
               value={depositAmount}
               onChange={(e) => setDepositAmount(e.target.value)}
-              placeholder="Сумма взноса"
+              placeholder="Сумма взноса, ₡"
+              aria-label="Сумма взноса в казну"
               className="flex-1 bg-gray-700 border border-gray-600 rounded-lg px-3 py-2 text-white"
             />
             <button
               onClick={handleDeposit}
-              disabled={!depositAmount || isLoading}
+              disabled={!depositAmount.trim() || busy}
               className="px-4 py-2 bg-yellow-600 hover:bg-yellow-500 disabled:bg-gray-600 rounded-lg font-medium"
             >
               <GameIcon icon="💰" /> Внести
             </button>
           </div>
+          <p className="mt-1 text-xs text-gray-400">
+            Взнос списывается из вашего сейфа биржи и не возвращается. Он даёт гильдии опыт; тратить казну пока не на что.
+          </p>
         </div>
+
+        <GuildMembers guild={myGuild} onChanged={() => void fetchMyGuild()} onLeft={forgetGuild} />
 
         {/* Чат гильдии */}
         <div className="bg-gray-800 rounded-lg p-4">
@@ -249,6 +291,16 @@ export function GuildPanel() {
             </button>
           </div>
         </div>
+
+        <ConfirmDialog
+          isOpen={confirmLeave}
+          title="Покинуть гильдию?"
+          message="Вы потеряете бонусы гильдии и доступ к её чату. Внесённое в казну не возвращается."
+          type="warning"
+          confirmText="Покинуть"
+          onConfirm={() => void handleLeaveGuild()}
+          onCancel={() => setConfirmLeave(false)}
+        />
       </div>
     );
   }
@@ -256,6 +308,7 @@ export function GuildPanel() {
   // Если не состоит в гильдии
   return (
     <div className="space-y-4">
+      {errorAlert}
       {partners}
       {/* Переключатель */}
       <div className="flex gap-2">
@@ -327,7 +380,7 @@ export function GuildPanel() {
                 </div>
                 <button
                   onClick={() => handleJoinGuild(guild.id)}
-                  disabled={(guild.memberCount ?? 0) >= guild.maxMembers}
+                  disabled={busy || (guild.memberCount ?? 0) >= guild.maxMembers}
                   className="px-3 py-1 bg-green-600 hover:bg-green-500 disabled:bg-gray-600 rounded text-sm font-medium"
                 >
                   Вступить
@@ -360,7 +413,7 @@ export function GuildPanel() {
 
             <div>
               <label className="block text-sm text-gray-400 mb-1">
-                Тег (2-4 символа, только буквы и цифры)
+                Тег (2-4 символа, латинские буквы и цифры)
               </label>
               <input
                 type="text"
@@ -370,6 +423,8 @@ export function GuildPanel() {
                 placeholder="TAG"
                 className="w-full bg-gray-700 border border-gray-600 rounded-lg px-3 py-2 text-white uppercase"
               />
+              {/* Кириллица делала кнопку серой без единого слова (аудит 12.2026, п. 199). */}
+              {tagProblem && <p className="mt-1 text-xs text-red-400">{tagProblem}</p>}
             </div>
 
             <div className="bg-gray-700 rounded-lg p-3 text-sm text-gray-400">
@@ -380,10 +435,10 @@ export function GuildPanel() {
             <button
               onClick={handleCreateGuild}
               disabled={
-                isLoading || 
-                newGuildName.length < 3 || 
+                busy ||
+                newGuildName.trim().length < 3 ||
                 newGuildTag.length < 2 ||
-                !/^[A-Za-z0-9]+$/.test(newGuildTag)
+                tagProblem !== null
               }
               className="w-full py-3 px-4 bg-purple-600 hover:bg-purple-500 disabled:bg-gray-600 rounded-lg font-bold"
             >

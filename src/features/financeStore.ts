@@ -14,7 +14,6 @@ import type {
   FundInvestment,
   Loan,
   LoanProduct,
-  LoanCollateral,
   CreditScoreEvent,
 } from '../core/gameTypes.finance';
 import {
@@ -22,12 +21,21 @@ import {
   INITIAL_FINANCE_STATE,
 } from '../core/gameTypes.finance';
 import { computeSavingsInterest } from '../core/systems/savingsInterest';
+import { clampDividendYield, computeDividends, dividendTimer } from '../core/systems/dividends';
+import { stockBuyAllowance, type StockBuyAllowance } from '../core/systems/stockBuyLimit';
 import { OFFLINE_MAX_SECONDS } from '../core/systems/offlineProgress';
 import { createAllStocks } from '../core/constants/stocks';
-import { createAllFunds, LOAN_PRODUCTS, calculateInterestRate } from '../core/constants/funds';
+import { createAllFunds, LOAN_PRODUCTS, calculateInterestRate, INITIAL_FUND_NAV } from '../core/constants/funds';
+import {
+  DIVIDEND_PRINCIPAL_CAP,
+  LOAN_MISSED_PENALTY_PERCENT,
+  STOCK_DAILY_BUY_FLOOR,
+  STOCK_DAILY_BUY_PERCENT,
+} from '../core/constants/financeParams';
 import {
   updateAllStockPrices,
   updateAllFundNavs,
+  fundNavAt,
   generateRandomMarketEvent,
   applyMarketEvent,
   type MarketEvent,
@@ -40,9 +48,18 @@ import {
   calculateMaxLoanCapacity,
   isLoanProductAvailable,
   calculateEarlyPayoff,
+  buildsCreditHistory,
+  defaultLockReason,
+  isOwedDefault,
+  maxLoanForProduct,
+  outstandingDebt,
+  pledgedSavings,
+  requiredCollateral,
+  trimLoans,
 } from '../utils/loanCalculator';
-import { D } from '../core/math/format';
+import { D, formatNumber } from '../core/math/format';
 import { getServerStockPrices } from '../utils/marketApi';
+import { notify } from '../utils/notifications';
 
 // ==========================================
 // ТИПЫ STORE
@@ -53,6 +70,8 @@ interface FinanceStore extends FinanceState {
   stocks: Stock[];
   funds: InvestmentFund[];
   marketEvents: MarketEvent[];
+  /** Цены пришли с сервера и ещё свежи: только тогда открыты торги (см. isStockPriceSourceServer). */
+  stockPricesLive: boolean;
   
   // Инициализация
   initializeFinance: () => void;
@@ -65,13 +84,19 @@ interface FinanceStore extends FinanceState {
   processInterest: () => void;
   
   // Кредиты
-  takeLoan: (productId: string, amount: Decimal, collateral?: LoanCollateral) => { success: boolean; loan?: Loan; error?: string };
-  makePayment: (loanId: string, amount: Decimal) => { success: boolean; isFullyPaid: boolean; error?: string };
+  takeLoan: (productId: string, amount: Decimal) => { success: boolean; loan?: Loan; error?: string };
+  makePayment: (
+    loanId: string,
+    amount: Decimal,
+    options?: { closeLoan?: boolean },
+  ) => { success: boolean; isFullyPaid: boolean; error?: string };
   payOffLoan: (loanId: string) => { success: boolean; error?: string };
   checkAllLoans: () => void;
   
   // Акции
   buyStock: (stockId: string, shares: Decimal) => { success: boolean; error?: string };
+  /** Дневной лимит покупок: сколько всего и сколько осталось. */
+  getStockBuyAllowance: () => StockBuyAllowance;
   sellStock: (stockId: string, shares: Decimal) => { success: boolean; profit: Decimal; error?: string };
   updateStockPrices: () => void;
   /** Забрать авторитетные цены акций с сервера (единые для всех игроков) */
@@ -115,14 +140,35 @@ interface FinanceStore extends FinanceState {
 let lastServerSyncAt = 0;
 let lastServerSyncAttemptAt = 0;
 let serverAuthoritative = false;
+/** Завершилась ли хоть одна попытка связи: до неё локальный симулятор молчит. */
+let serverSyncSettled = false;
+/** Время биржи по часам сервера — им, а не часами игрока, меряются паи, дивиденды и дневной лимит. */
+let serverTimeMs = 0;
 
 /** Как долго доверяем последнему ответу сервера, прежде чем считать себя офлайн. */
 const SERVER_TRUST_MS = 3 * FINANCE_CONFIG.STOCK_UPDATE_INTERVAL_MS;
 /** Не чаще одной попытки в минуту (сервер всё равно двигает цены раз в 5 минут). */
 const SERVER_SYNC_THROTTLE_MS = 60 * 1000;
 
+/**
+ * Можно ли верить ценам на экране. Пока нет — акции и паи не продаются и не покупаются.
+ *
+ * Аудит 12.2026, п. 36: после загрузки бумаги пару секунд стояли по БАЗОВЫМ ценам из констант,
+ * а без связи цены рисовал локальный генератор. Купить по базовой и продать по настоящей (или
+ * поймать удачный случайный шаг, отключив сеть) можно было сколько угодно раз.
+ */
 export function isStockPriceSourceServer(): boolean {
-  return serverAuthoritative && Date.now() - lastServerSyncAt < SERVER_TRUST_MS;
+  const age = Date.now() - lastServerSyncAt;
+  return serverAuthoritative && age >= 0 && age < SERVER_TRUST_MS;
+}
+
+const TRADING_CLOSED = 'Биржа закрыта: ждём цены с сервера';
+
+/** Каталог только что пересоздан с базовыми ценами — прежний ответ сервера к нему не относится. */
+function distrustPrices(): void {
+  serverAuthoritative = false;
+  serverSyncSettled = false;
+  lastServerSyncAttemptAt = 0;
 }
 
 // ==========================================
@@ -169,6 +215,62 @@ function creditsWallet(): GameCreditsAdapter | null {
 }
 
 // ==========================================
+// МОСТ К ИИ-СОВЕТНИКУ
+// ==========================================
+
+/**
+ * Советник хранится в снимке финансов слота, но живёт в advisorStore, а тот импортирует этот
+ * файл — поэтому снова мост, а не импорт (аудит 12.2026, п. 43).
+ */
+export interface AdvisorBridge {
+  serialize: () => unknown;
+  hydrate: (raw: unknown) => void;
+  reset: () => void;
+  /** Прогноз ставки дивидендов; null — прогноза нет. */
+  dividendYield: (stockId: string) => number | null;
+}
+
+let advisorBridge: AdvisorBridge | null = null;
+/** Секция советника из сейва, если мост ещё не поднят: возвращаем её в следующий сейв как есть. */
+let pendingAdvisor: unknown;
+
+export function registerAdvisorBridge(bridge: AdvisorBridge): void {
+  advisorBridge = bridge;
+  if (pendingAdvisor !== undefined) bridge.hydrate(pendingAdvisor);
+  pendingAdvisor = undefined;
+}
+
+/** Недельная ставка, по которой бумага заплатит: прогноз советника, иначе ставка биржи. */
+export function getEffectiveDividendYield(stock: Pick<Stock, 'id' | 'dividendYield'>): number {
+  return clampDividendYield(advisorBridge?.dividendYield(stock.id) ?? stock.dividendYield);
+}
+
+// ==========================================
+// ЧИСТАЯ СТОИМОСТЬ
+// ==========================================
+
+/**
+ * Активы и долги на сейчас. Расчётный счёт здесь обязателен: без него перевод денег в банк
+ * «обеднял» игрока на всю сумму перевода (аудит 12.2026, п. 42).
+ */
+function valuate(state: FinanceState, creditsBalance: Decimal) {
+  const portfolio = [...state.positions, ...state.fundInvestments].reduce(
+    (sum, item) => sum.add(D(item.currentValue)),
+    D(0),
+  );
+  const liquidAssets = creditsBalance
+    .add(D(state.bank.balance))
+    .add(D(state.bank.savingsBalance))
+    .add(portfolio);
+  const totalDebt = outstandingDebt(state.loans);
+  return { liquidAssets, totalDebt, netWorth: liquidAssets.sub(totalDebt) };
+}
+
+/** Последние события рейтинга и сделки: списки росли без конца (аудит 12.2026, п. 174). */
+const lastEvents = (list: CreditScoreEvent[]) => list.slice(-FINANCE_CONFIG.MAX_CREDIT_EVENTS);
+const lastTransactions = (list: StockTransaction[]) => list.slice(-FINANCE_CONFIG.MAX_STOCK_TRANSACTIONS);
+
+// ==========================================
 // СОЗДАНИЕ STORE
 // ==========================================
 
@@ -189,6 +291,7 @@ export const useFinanceStore = create<FinanceStore>()(
       stocks: [],
       funds: [],
       marketEvents: [],
+      stockPricesLive: false,
       
       // ========================================
       // ИНИЦИАЛИЗАЦИЯ
@@ -198,11 +301,14 @@ export const useFinanceStore = create<FinanceStore>()(
         const stocks = createAllStocks();
         const funds = createAllFunds();
         
+        distrustPrices();
+        // lastDividendPayout не трогаем: это вызывается при каждой загрузке, и обнулённый
+        // здесь таймер не давал недельным дивидендам наступить никогда (аудит 12.2026, п. 40).
         set({
           stocks,
           funds,
+          stockPricesLive: false,
           lastStockUpdate: Date.now(),
-          lastDividendPayout: Date.now(),
         });
       },
       
@@ -214,7 +320,7 @@ export const useFinanceStore = create<FinanceStore>()(
         const state = get();
         const currentBalance = D(state.bank.balance);
         
-        if (amount.gt(currentBalance)) {
+        if (amount.lte(0) || amount.gt(currentBalance)) {
           return false;
         }
         
@@ -241,7 +347,8 @@ export const useFinanceStore = create<FinanceStore>()(
         const state = get();
         const currentSavings = D(state.bank.savingsBalance);
         
-        if (amount.gt(currentSavings)) {
+        // Залог по кредиту снять нельзя, пока кредит не закрыт.
+        if (amount.lte(0) || amount.gt(currentSavings.sub(pledgedSavings(state.loans)))) {
           return false;
         }
         
@@ -282,7 +389,7 @@ export const useFinanceStore = create<FinanceStore>()(
         const state = get();
         const currentBalance = D(state.bank.balance);
         
-        if (amount.gt(currentBalance)) {
+        if (amount.lte(0) || amount.gt(currentBalance)) {
           return false;
         }
         
@@ -344,7 +451,11 @@ export const useFinanceStore = create<FinanceStore>()(
       // КРЕДИТЫ
       // ========================================
       
-      takeLoan: (productId: string, amount: Decimal, collateral?: LoanCollateral) => {
+      takeLoan: (productId: string, amount: Decimal) => {
+        // Лимит — от денег на сейчас. Раньше он пересчитывался только при открытой панели, и
+        // банк выдавал под активы, которых уже нет (аудит 12.2026, п. 132).
+        const wallet = creditsWallet();
+        get().recalculateNetWorth(wallet ? wallet.read() : D(0));
         const state = get();
         const product = LOAN_PRODUCTS.find(p => p.id === productId);
         
@@ -362,20 +473,38 @@ export const useFinanceStore = create<FinanceStore>()(
           return { success: false, error: availability.reason };
         }
         
+        const locked = defaultLockReason(state.loans);
+        if (locked) {
+          return { success: false, error: locked };
+        }
+        
         const minAmount = D(product.minAmount);
-        const maxAmount = D(state.maxLoanCapacity);
+        const maxAmount = maxLoanForProduct(product, state.creditScore, D(state.maxLoanCapacity));
         
         if (amount.lt(minAmount)) {
-          return { success: false, error: `Минимальная сумма: ${minAmount.toString()}` };
+          return { success: false, error: `Минимальная сумма: ${formatNumber(minAmount)} ₡` };
         }
         
         if (amount.gt(maxAmount)) {
-          return { success: false, error: `Максимальная сумма: ${maxAmount.toString()}` };
+          return { success: false, error: `Максимальная сумма: ${formatNumber(maxAmount)} ₡` };
         }
         
-        if (product.requiresCollateral && !collateral) {
-          return { success: false, error: 'Требуется залог' };
+        /*
+         * Залог банк берёт сам — замораживает часть вклада. Раньше его должна была передать
+         * панель, но не передавала, и бизнес- и мегакредит не оформлялись никогда
+         * (аудит 12.2026, п. 41).
+         */
+        const pledge = requiredCollateral(product, amount);
+        const freeSavings = D(state.bank.savingsBalance).sub(pledgedSavings(state.loans));
+        if (pledge.gt(freeSavings)) {
+          return {
+            success: false,
+            error: `Нужен залог ${formatNumber(pledge)} ₡ на сберегательном счёте (свободно ${formatNumber(freeSavings.max(0))} ₡)`,
+          };
         }
+        const collateral = pledge.gt(0)
+          ? { type: 'savings' as const, value: pledge.toString(), description: 'Заморожено на сберегательном счёте' }
+          : undefined;
         
         // Рассчитываем эффективную ставку
         const effectiveRate = calculateInterestRate(product.baseInterestRate, state.creditScore);
@@ -391,19 +520,20 @@ export const useFinanceStore = create<FinanceStore>()(
         });
 
         const newTotalDebt = D(state.totalDebt).add(D(loan.remainingBalance));
+        const loans = trimLoans([...state.loans, loan]);
+        const creditScoreHistory = lastEvents([...state.creditScoreHistory, event]);
 
         /*
          * Тело кредита зачисляем в ИГРОВЫЕ кредиты — это тот баланс, который игрок видит
          * в TopBar и которым строит. Раньше сумма уходила на bank.balance, и кредит выглядел
          * не зачисленным. Расчётный счёт — только запасной путь, если мост не поднят.
          */
-        const wallet = creditsWallet();
         if (wallet) {
           wallet.add(amount);
           set({
-            loans: [...state.loans, loan],
+            loans,
             creditScore: newScore,
-            creditScoreHistory: [...state.creditScoreHistory, event],
+            creditScoreHistory,
             totalDebt: newTotalDebt.toString(),
           });
         } else {
@@ -412,9 +542,9 @@ export const useFinanceStore = create<FinanceStore>()(
               ...state.bank,
               balance: D(state.bank.balance).add(amount).toString(),
             },
-            loans: [...state.loans, loan],
+            loans,
             creditScore: newScore,
-            creditScoreHistory: [...state.creditScoreHistory, event],
+            creditScoreHistory,
             totalDebt: newTotalDebt.toString(),
           });
         }
@@ -422,7 +552,7 @@ export const useFinanceStore = create<FinanceStore>()(
         return { success: true, loan };
       },
       
-      makePayment: (loanId: string, amount: Decimal) => {
+      makePayment: (loanId: string, amount: Decimal, { closeLoan = false } = {}) => {
         const state = get();
         const loanIndex = state.loans.findIndex(l => l.id === loanId);
         
@@ -432,9 +562,16 @@ export const useFinanceStore = create<FinanceStore>()(
         
         const loan = state.loans[loanIndex];
         
-        if (loan.status !== 'active') {
+        // Долг после дефолта никуда не делся — его принимаем так же, как обычный платёж.
+        if (loan.status !== 'active' && !isOwedDefault(loan)) {
           return { success: false, isFullyPaid: false, error: 'Кредит уже закрыт' };
         }
+        if (amount.lte(0)) {
+          return { success: false, isFullyPaid: false, error: 'Сумма должна быть положительной' };
+        }
+        
+        // Обрабатываем платёж. `paid` — сколько спишет банк: не больше остатка долга.
+        const { updatedLoan, payment, paid, isFullyPaid, onTime } = processLoanPayment(loan, amount, { closeLoan });
         
         /*
          * Платёж списывается из того же кошелька, куда пришло тело кредита — из игровых
@@ -443,33 +580,36 @@ export const useFinanceStore = create<FinanceStore>()(
          */
         const wallet = creditsWallet();
         const balance = wallet ? wallet.read() : D(state.bank.balance);
-        if (amount.gt(balance)) {
+        if (paid.gt(balance)) {
           return { success: false, isFullyPaid: false, error: 'Недостаточно кредитов' };
         }
 
-        // Обрабатываем платёж
-        const { updatedLoan, isFullyPaid } = processLoanPayment(loan, amount);
-        
-        // Обновляем кредитный рейтинг
-        const creditEvent: Omit<CreditScoreEvent, 'timestamp'> = isFullyPaid
-          ? { type: 'loan_paid', change: FINANCE_CONFIG.CREDIT_SCORE_LOAN_PAID, description: 'Кредит полностью выплачен' }
-          : { type: 'payment_on_time', change: FINANCE_CONFIG.CREDIT_SCORE_PAYMENT_ON_TIME, description: 'Платёж вовремя' };
-        
-        const { newScore, event } = updateCreditScore(state.creditScore, creditEvent);
+        /*
+         * Рейтинг поднимает закрытие кредита и плановый взнос, а не любой платёж: 130 платежей
+         * по копейке доводили его с 595 до 850 (аудит 12.2026, п. 132).
+         */
+        let creditEvent: Omit<CreditScoreEvent, 'timestamp'> | null = null;
+        if (loan.status === 'defaulted') {
+          if (isFullyPaid) creditEvent = { type: 'loan_paid', change: 0, description: 'Долг после дефолта погашен' };
+        } else if (isFullyPaid) {
+          creditEvent = buildsCreditHistory(loan)
+            ? { type: 'loan_paid', change: FINANCE_CONFIG.CREDIT_SCORE_LOAN_PAID, description: 'Кредит полностью выплачен' }
+            : { type: 'loan_paid', change: 0, description: 'Кредит выплачен слишком быстро, рейтинг не изменился' };
+        } else if (onTime) {
+          creditEvent = { type: 'payment_on_time', change: FINANCE_CONFIG.CREDIT_SCORE_PAYMENT_ON_TIME, description: 'Платёж вовремя' };
+        }
+        const rated = creditEvent && updateCreditScore(state.creditScore, creditEvent);
         
         // Обновляем статистику
         const newLoans = [...state.loans];
         newLoans[loanIndex] = updatedLoan;
         
-        const newTotalDebt = D(state.totalDebt).sub(amount);
-        const newLoanInterestPaid = D(state.stats.totalLoanInterestPaid).add(
-          D(updatedLoan.paymentHistory[updatedLoan.paymentHistory.length - 1]?.interestPart || '0')
-        );
+        const newLoanInterestPaid = D(state.stats.totalLoanInterestPaid).add(D(payment.interestPart));
 
         // Сначала списываем деньги: если списание не прошло (баланс изменился между проверкой
         // и списанием), кредит не должен считаться оплаченным.
         if (wallet) {
-          if (!wallet.spend(amount)) {
+          if (!wallet.spend(paid)) {
             return { success: false, isFullyPaid: false, error: 'Недостаточно кредитов' };
           }
         }
@@ -480,17 +620,19 @@ export const useFinanceStore = create<FinanceStore>()(
             : {
                 bank: {
                   ...state.bank,
-                  balance: balance.sub(amount).toString(),
+                  balance: balance.sub(paid).toString(),
                 },
               }),
-          loans: newLoans,
-          creditScore: newScore,
-          creditScoreHistory: [...state.creditScoreHistory, event],
-          totalDebt: newTotalDebt.lt(0) ? '0' : newTotalDebt.toString(),
+          loans: trimLoans(newLoans),
+          ...(rated && {
+            creditScore: rated.newScore,
+            creditScoreHistory: lastEvents([...state.creditScoreHistory, rated.event]),
+          }),
+          totalDebt: outstandingDebt(newLoans).toString(),
           stats: {
             ...state.stats,
             totalLoanInterestPaid: newLoanInterestPaid.toString(),
-            loansFullyPaid: isFullyPaid ? state.stats.loansFullyPaid + 1 : state.stats.loansFullyPaid,
+            loansFullyPaid: isFullyPaid && loan.status === 'active' ? state.stats.loansFullyPaid + 1 : state.stats.loansFullyPaid,
           },
         });
 
@@ -506,56 +648,87 @@ export const useFinanceStore = create<FinanceStore>()(
         }
         
         const { earlyPayoffAmount } = calculateEarlyPayoff(loan);
-        return get().makePayment(loanId, earlyPayoffAmount);
+        // closeLoan: сумма со скидкой закрывает долг целиком. Раньше она проходила как обычный
+        // платёж, и скидка так и оставалась висеть непогашенным остатком (аудит 12.2026, п. 131).
+        return get().makePayment(loanId, earlyPayoffAmount, { closeLoan: true });
       },
       
       checkAllLoans: () => {
         const state = get();
-        const updatedLoans: Loan[] = [];
-        let creditScoreChange = 0;
+        const now = Date.now();
+        const checks = state.loans.map(loan => checkMissedPayments(loan, now));
+        const missed = checks.filter(c => c.isMissed);
+        if (missed.length === 0) return;
+
+        const wallet = creditsWallet();
+        let balance = D(state.bank.balance);
+        let savings = D(state.bank.savingsBalance);
+        let creditScore = state.creditScore;
         const newEvents: CreditScoreEvent[] = [];
-        let defaultCount = 0;
-        
-        for (const loan of state.loans) {
-          const { isMissed, isDefaulted, updatedLoan } = checkMissedPayments(loan);
-          updatedLoans.push(updatedLoan);
-          
-          if (isMissed && !isDefaulted) {
-            creditScoreChange += FINANCE_CONFIG.CREDIT_SCORE_PAYMENT_MISSED;
-            newEvents.push({
-              type: 'payment_missed',
-              change: FINANCE_CONFIG.CREDIT_SCORE_PAYMENT_MISSED,
-              timestamp: Date.now(),
-              description: `Просрочен платёж по кредиту`,
-            });
-          } else if (isDefaulted) {
-            creditScoreChange += FINANCE_CONFIG.CREDIT_SCORE_DEFAULT;
-            defaultCount++;
-            newEvents.push({
-              type: 'loan_defaulted',
-              change: FINANCE_CONFIG.CREDIT_SCORE_DEFAULT,
-              timestamp: Date.now(),
-              description: `Дефолт по кредиту`,
-            });
+
+        const loans = checks.map(({ isMissed, isDefaulted, updatedLoan }) => {
+          if (!isMissed) return updatedLoan;
+
+          const title = `Кредит на ${formatNumber(D(updatedLoan.principal))} ₡`;
+          const { newScore, event } = updateCreditScore(creditScore, isDefaulted
+            ? { type: 'loan_defaulted', change: FINANCE_CONFIG.CREDIT_SCORE_DEFAULT, description: 'Дефолт по кредиту' }
+            : { type: 'payment_missed', change: FINANCE_CONFIG.CREDIT_SCORE_PAYMENT_MISSED, description: 'Просрочен платёж по кредиту' });
+          creditScore = newScore;
+          newEvents.push(event);
+
+          if (!isDefaulted) {
+            notify.warning(
+              `${title}: платёж просрочен, штраф ${LOAN_MISSED_PENALTY_PERCENT.get()}% от остатка. ` +
+              `Следующий срок — ${new Date(updatedLoan.nextPaymentDate).toLocaleDateString('ru-RU')}`,
+              10_000,
+            );
+            return updatedLoan;
           }
-        }
-        
-        if (creditScoreChange !== 0 || defaultCount > 0) {
-          const newScore = Math.max(
-            FINANCE_CONFIG.MIN_CREDIT_SCORE,
-            Math.min(FINANCE_CONFIG.MAX_CREDIT_SCORE, state.creditScore + creditScoreChange)
+
+          /*
+           * Дефолт — это взыскание, а не прощение долга. Раньше кредит просто получал отметку
+           * «дефолт», деньги оставались у игрока, и не платить было выгоднее, чем платить
+           * (аудит 12.2026, п. 37). Банк забирает залог, затем кредиты колонии, расчётный счёт и
+           * остаток вклада; чего не хватило — остаётся долгом и закрывает новые кредиты.
+           */
+          let debt = D(updatedLoan.remainingBalance);
+          const take = (available: Decimal) => {
+            const taken = debt.min(available).max(0);
+            debt = debt.sub(taken);
+            return taken;
+          };
+
+          const pledge = updatedLoan.collateral?.type === 'savings' ? D(updatedLoan.collateral.value) : D(0);
+          savings = savings.sub(take(savings.min(pledge)));
+          if (wallet) {
+            const fromCredits = take(wallet.read());
+            if (fromCredits.gt(0) && !wallet.spend(fromCredits)) debt = debt.add(fromCredits);
+          }
+          balance = balance.sub(take(balance));
+          // Залог под другие кредиты не трогаем: он обеспечивает их, а не этот долг.
+          const pledgedElsewhere = pledgedSavings(state.loans.filter(l => l.id !== updatedLoan.id));
+          savings = savings.sub(take(savings.sub(pledgedElsewhere)));
+
+          notify.error(
+            debt.gt(0)
+              ? `${title}: дефолт. Банк списал всё, что нашёл, остался долг ${formatNumber(debt)} ₡`
+              : `${title}: дефолт. Долг ${formatNumber(D(updatedLoan.remainingBalance))} ₡ взыскан полностью`,
+            10_000,
           );
-          
-          set({
-            loans: updatedLoans,
-            creditScore: newScore,
-            creditScoreHistory: [...state.creditScoreHistory, ...newEvents],
-            stats: {
-              ...state.stats,
-              loansDefaulted: state.stats.loansDefaulted + defaultCount,
-            },
-          });
-        }
+          return { ...updatedLoan, remainingBalance: debt.toString() };
+        });
+
+        set({
+          bank: { ...state.bank, balance: balance.toString(), savingsBalance: savings.toString() },
+          loans: trimLoans(loans),
+          creditScore,
+          creditScoreHistory: lastEvents([...state.creditScoreHistory, ...newEvents]),
+          totalDebt: outstandingDebt(loans).toString(),
+          stats: {
+            ...state.stats,
+            loansDefaulted: state.stats.loansDefaulted + missed.filter(c => c.isDefaulted).length,
+          },
+        });
       },
       
       // ========================================
@@ -574,8 +747,21 @@ export const useFinanceStore = create<FinanceStore>()(
           return { success: false, error: 'Количество должно быть положительным' };
         }
         
+        if (!isStockPriceSourceServer()) {
+          return { success: false, error: TRADING_CLOSED };
+        }
+        
         const price = D(stock.currentPrice);
         const totalCost = price.mul(shares);
+        
+        const allowance = state.getStockBuyAllowance();
+        if (totalCost.gt(allowance.left)) {
+          return {
+            success: false,
+            error: `Дневной лимит покупки акций: осталось ${formatNumber(allowance.left)} ₡ из ${formatNumber(allowance.limit)} ₡`,
+          };
+        }
+        
         const fee = totalCost.mul(FINANCE_CONFIG.STOCK_TRADING_FEE);
         const totalWithFee = totalCost.add(fee);
         
@@ -643,10 +829,23 @@ export const useFinanceStore = create<FinanceStore>()(
             balance: newBalance.toString(),
           },
           positions: newPositions,
-          stockTransactions: [...state.stockTransactions, transaction],
+          stockTransactions: lastTransactions([...state.stockTransactions, transaction]),
+          stockBuyDay: { day: allowance.state.day, bought: D(allowance.state.bought).add(totalCost).toString() },
         });
         
         return { success: true };
+      },
+      
+      getStockBuyAllowance: () => {
+        const state = get();
+        const wallet = creditsWallet();
+        return stockBuyAllowance({
+          netWorth: valuate(state, wallet ? wallet.read() : D(0)).netWorth,
+          percent: STOCK_DAILY_BUY_PERCENT.get(),
+          floor: STOCK_DAILY_BUY_FLOOR.get(),
+          timeMs: serverTimeMs || Date.now(),
+          state: state.stockBuyDay,
+        });
       },
       
       sellStock: (stockId: string, shares: Decimal) => {
@@ -660,6 +859,14 @@ export const useFinanceStore = create<FinanceStore>()(
         
         if (!position) {
           return { success: false, profit: D(0), error: 'Нет позиции в этой акции' };
+        }
+        
+        if (shares.lte(0)) {
+          return { success: false, profit: D(0), error: 'Количество должно быть положительным' };
+        }
+        
+        if (!isStockPriceSourceServer()) {
+          return { success: false, profit: D(0), error: TRADING_CLOSED };
         }
         
         const positionShares = D(position.shares);
@@ -730,7 +937,7 @@ export const useFinanceStore = create<FinanceStore>()(
             balance: newBalance.toString(),
           },
           positions: newPositions,
-          stockTransactions: [...state.stockTransactions, transaction],
+          stockTransactions: lastTransactions([...state.stockTransactions, transaction]),
           stats: newStats,
         });
         
@@ -747,7 +954,8 @@ export const useFinanceStore = create<FinanceStore>()(
         
         // Пока сервер отвечает, его цены — истина: локальный случайный шаг НЕ делаем,
         // иначе цены снова разъедутся между игроками.
-        if (isStockPriceSourceServer()) {
+        // До первого ответа — тоже ждём: на экране ещё базовые цены, а не «последние известные».
+        if (isStockPriceSourceServer() || !serverSyncSettled) {
           return;
         }
         
@@ -762,28 +970,9 @@ export const useFinanceStore = create<FinanceStore>()(
           newEvents = [...state.marketEvents.slice(-9), event]; // Храним последние 10 событий
         }
         
-        // Обновляем стоимость позиций
-        const updatedPositions = state.positions.map(position => {
-          const stock = stocks.find(s => s.id === position.stockId);
-          if (!stock) return position;
-          
-          const shares = D(position.shares);
-          const currentPrice = D(stock.currentPrice);
-          const currentValue = shares.mul(currentPrice);
-          const invested = D(position.totalInvested);
-          const unrealizedPnL = currentValue.sub(invested);
-          
-          return {
-            ...position,
-            currentValue: currentValue.toString(),
-            unrealizedPnL: unrealizedPnL.toString(),
-            unrealizedPnLPercent: invested.gt(0) ? unrealizedPnL.div(invested).mul(100).toNumber() : 0,
-          };
-        });
-        
+        // Позиции НЕ переоцениваем: по выдуманной цене считались бы чистая стоимость и лимит кредита.
         set({
           stocks,
-          positions: updatedPositions,
           lastStockUpdate: now,
           marketEvents: newEvents,
         });
@@ -791,8 +980,10 @@ export const useFinanceStore = create<FinanceStore>()(
       
       syncStockPricesFromServer: async () => {
         const now = Date.now();
-        if (now - lastServerSyncAttemptAt < SERVER_SYNC_THROTTLE_MS) {
-          return serverAuthoritative;
+        const sinceAttempt = now - lastServerSyncAttemptAt;
+        // Отрицательное — часы игрока ушли назад; ждать, пока догонят, незачем.
+        if (sinceAttempt >= 0 && sinceAttempt < SERVER_SYNC_THROTTLE_MS) {
+          return isStockPriceSourceServer();
         }
         lastServerSyncAttemptAt = now;
         
@@ -851,73 +1042,63 @@ export const useFinanceStore = create<FinanceStore>()(
           });
           
           lastServerSyncAt = now;
+          serverTimeMs = response.timeMs ?? now;
           serverAuthoritative = true;
-          set({ stocks, positions, lastStockUpdate: now });
+          set({ stocks, positions, lastStockUpdate: now, stockPricesLive: true });
+          // Торги открылись — пай обязан быть уже по этим ценам. Иначе до следующего пересчёта он
+          // стоит начальные 100 ₡, и после каждой загрузки его можно взять дешевле настоящей цены.
+          get().updateFundPrices();
           return true;
         } catch (error) {
-          // Сервер недоступен -> остаёмся на локальной симуляции (офлайн-режим)
-          console.warn('[finance] не удалось получить цены с сервера, работаем офлайн:', error);
-          serverAuthoritative = false;
-          return false;
+          // Последним ценам верим ещё SERVER_TRUST_MS: из-за одного потерянного запроса биржу
+          // не закрываем. Дальше — локальная картинка без торгов.
+          console.warn('[finance] не удалось получить цены с сервера:', error);
+          return isStockPriceSourceServer();
+        } finally {
+          serverSyncSettled = true;
         }
       },
       
       processDividends: () => {
+        // По ценам и часам сервера: иначе недельная выплата добывалась бы переводом часов.
+        if (!isStockPriceSourceServer()) return;
+
         const state = get();
-        const now = Date.now();
-        
-        if (now - state.lastDividendPayout < FINANCE_CONFIG.DIVIDEND_INTERVAL_MS) {
+        const { due, nextLastPayout } = dividendTimer(
+          state.lastDividendPayout,
+          serverTimeMs,
+          FINANCE_CONFIG.DIVIDEND_INTERVAL_MS,
+        );
+        if (nextLastPayout === null) return;
+        if (!due) {
+          set({ lastDividendPayout: nextLastPayout });
           return;
         }
-        
-        // Получаем AI дивиденды через глобальный объект (избегаем циклических зависимостей)
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const advisorState = (window as any).__advisorStore?.getState?.();
-        
-        let totalDividends = D(0);
-        const updatedPositions = state.positions.map(position => {
-          const stock = state.stocks.find(s => s.id === position.stockId);
-          if (!stock) return position;
-          
-          // Используем AI дивиденды если доступны, иначе базовые
-          const aiYield = advisorState?.getAIDividendYield?.(position.stockId);
-          const effectiveYield = aiYield !== null && aiYield !== undefined ? aiYield : stock.dividendYield;
-          
-          if (effectiveYield <= 0) return position;
-          
-          // Рассчитываем дивиденды с новой ставкой
-          const shares = D(position.shares);
-          const price = D(stock.currentPrice);
-          const positionValue = shares.mul(price);
-          const dividends = positionValue.mul(effectiveYield);
-          
-          totalDividends = totalDividends.add(dividends);
-          
-          return {
-            ...position,
-            dividendsReceived: D(position.dividendsReceived).add(dividends).toString(),
-          };
+
+        const { total, byStock } = computeDividends(
+          state.positions.flatMap(position => {
+            const stock = state.stocks.find(s => s.id === position.stockId);
+            if (!stock) return [];
+            return [{
+              stockId: stock.id,
+              value: D(position.shares).mul(D(stock.currentPrice)),
+              weeklyYield: getEffectiveDividendYield(stock),
+            }];
+          }),
+          D(DIVIDEND_PRINCIPAL_CAP.get()),
+        );
+
+        set({
+          bank: { ...state.bank, balance: D(state.bank.balance).add(total).toString() },
+          positions: state.positions.map(position => {
+            const paid = byStock.get(position.stockId);
+            return paid
+              ? { ...position, dividendsReceived: D(position.dividendsReceived).add(paid).toString() }
+              : position;
+          }),
+          lastDividendPayout: nextLastPayout,
+          stats: { ...state.stats, totalDividends: D(state.stats.totalDividends).add(total).toString() },
         });
-        
-        if (totalDividends.gt(0)) {
-          const newBalance = D(state.bank.balance).add(totalDividends);
-          const newTotalDividends = D(state.stats.totalDividends).add(totalDividends);
-          
-          set({
-            bank: {
-              ...state.bank,
-              balance: newBalance.toString(),
-            },
-            positions: updatedPositions,
-            lastDividendPayout: now,
-            stats: {
-              ...state.stats,
-              totalDividends: newTotalDividends.toString(),
-            },
-          });
-        } else {
-          set({ lastDividendPayout: now });
-        }
       },
       
       // ========================================
@@ -932,9 +1113,13 @@ export const useFinanceStore = create<FinanceStore>()(
           return { success: false, error: 'Фонд не найден' };
         }
         
+        if (!isStockPriceSourceServer()) {
+          return { success: false, error: TRADING_CLOSED };
+        }
+        
         const minInvestment = D(fund.minInvestment);
         if (amount.lt(minInvestment)) {
-          return { success: false, error: `Минимальная инвестиция: ${minInvestment.toString()}` };
+          return { success: false, error: `Минимальная инвестиция: ${formatNumber(minInvestment)} ₡` };
         }
         
         const balance = D(state.bank.balance);
@@ -1005,6 +1190,14 @@ export const useFinanceStore = create<FinanceStore>()(
           return { success: false, profit: D(0), error: 'Нет инвестиции в этот фонд' };
         }
         
+        if (shares.lte(0)) {
+          return { success: false, profit: D(0), error: 'Количество должно быть положительным' };
+        }
+        
+        if (!isStockPriceSourceServer()) {
+          return { success: false, profit: D(0), error: TRADING_CLOSED };
+        }
+        
         const investmentShares = D(investment.shares);
         if (shares.gt(investmentShares)) {
           return { success: false, profit: D(0), error: 'Недостаточно паёв' };
@@ -1055,8 +1248,11 @@ export const useFinanceStore = create<FinanceStore>()(
       },
       
       updateFundPrices: () => {
+        // Пай считается от цен бумаг: пока они не с сервера, стоит последняя известная стоимость.
+        if (!isStockPriceSourceServer()) return;
+        
         const state = get();
-        const funds = updateAllFundNavs(state.funds, state.stocks);
+        const funds = updateAllFundNavs(state.funds, state.stocks, serverTimeMs);
         
         // Обновляем стоимость инвестиций
         const updatedInvestments = state.fundInvestments.map(investment => {
@@ -1067,6 +1263,7 @@ export const useFinanceStore = create<FinanceStore>()(
           const navPerShare = D(fund.navPerShare);
           const currentValue = shares.mul(navPerShare);
           const invested = D(investment.investedAmount);
+          if (currentValue.toString() === investment.currentValue) return investment;
           
           return {
             ...investment,
@@ -1074,6 +1271,9 @@ export const useFinanceStore = create<FinanceStore>()(
             unrealizedPnL: currentValue.sub(invested).toString(),
           };
         });
+        
+        // Цены двигаются раз в 5 минут, а сюда заходим раз в 5 секунд.
+        if (funds === state.funds && updatedInvestments.every((inv, i) => inv === state.fundInvestments[i])) return;
         
         set({
           funds,
@@ -1093,6 +1293,8 @@ export const useFinanceStore = create<FinanceStore>()(
         
         // Авторитетные цены с сервера (сама себя троттлит, не блокирует тик)
         void state.syncStockPricesFromServer();
+        const stockPricesLive = isStockPriceSourceServer();
+        if (stockPricesLive !== state.stockPricesLive) set({ stockPricesLive });
         
         // Обновление цен акций (локальная симуляция — только когда сервер недоступен)
         state.updateStockPrices();
@@ -1105,6 +1307,11 @@ export const useFinanceStore = create<FinanceStore>()(
         
         // Дивиденды
         state.processDividends();
+        
+        // Чистая стоимость. Раньше её считала только открытая панель, и график «за 24 ч» состоял
+        // из минут, когда панель держали открытой (аудит 12.2026, п. 42 и 194).
+        const wallet = creditsWallet();
+        if (wallet) state.recalculateNetWorth(wallet.read());
       },
       
       // ========================================
@@ -1113,32 +1320,7 @@ export const useFinanceStore = create<FinanceStore>()(
       
       recalculateNetWorth: (creditsBalance: Decimal) => {
         const state = get();
-        
-        // Наличные
-        const cash = creditsBalance.add(D(state.bank.savingsBalance));
-        
-        // Стоимость акций
-        const stocksValue = state.positions.reduce(
-          (sum, p) => sum.add(D(p.currentValue)),
-          D(0)
-        );
-        
-        // Стоимость фондов
-        const fundsValue = state.fundInvestments.reduce(
-          (sum, i) => sum.add(D(i.currentValue)),
-          D(0)
-        );
-        
-        // Ликвидные активы
-        const liquidAssets = cash.add(stocksValue).add(fundsValue);
-        
-        // Долги
-        const totalDebt = state.loans
-          .filter(l => l.status === 'active')
-          .reduce((sum, l) => sum.add(D(l.remainingBalance)), D(0));
-        
-        // Чистая стоимость
-        const netWorth = liquidAssets.sub(totalDebt);
+        const { liquidAssets, totalDebt, netWorth } = valuate(state, creditsBalance);
         
         // Максимальная сумма кредита
         const maxLoanCapacity = calculateMaxLoanCapacity(
@@ -1149,11 +1331,14 @@ export const useFinanceStore = create<FinanceStore>()(
         
         // История чистой стоимости
         const now = Date.now();
-        const newHistory = [...state.netWorthHistory];
-        newHistory.push({ timestamp: now, value: netWorth.toString() });
-        if (newHistory.length > FINANCE_CONFIG.MAX_PRICE_HISTORY_POINTS) {
-          newHistory.shift();
-        }
+        // Точка раз в 5 минут, а не на каждый вызов: при открытой панели их 20 в секунду, и 288
+        // точек «за сутки» покрывали 15 секунд (аудит 12.2026, п. 194).
+        const lastPoint = state.netWorthHistory[state.netWorthHistory.length - 1];
+        const sinceLast = lastPoint ? now - lastPoint.timestamp : Infinity;
+        const newHistory = sinceLast >= 0 && sinceLast < FINANCE_CONFIG.NET_WORTH_POINT_INTERVAL_MS
+          ? state.netWorthHistory
+          : [...state.netWorthHistory, { timestamp: now, value: netWorth.toString() }]
+              .slice(-FINANCE_CONFIG.MAX_PRICE_HISTORY_POINTS);
         
         set({
           liquidAssets: liquidAssets.toString(),
@@ -1192,12 +1377,24 @@ export const useFinanceStore = create<FinanceStore>()(
       // ========================================
       
       resetFinance: () => {
+        const { stocks, funds } = get();
+        const now = Date.now();
+        // Цены общие для всех игроков, к партии они не относятся: каталог с ценами сервера
+        // оставляем, иначе новая игра начиналась бы с базовых цен (аудит 12.2026, п. 36).
+        const keepPrices = stocks.length > 0;
+        if (!keepPrices) distrustPrices();
         set({
           ...INITIAL_FINANCE_STATE,
-          stocks: createAllStocks(),
-          funds: createAllFunds(),
+          // В константе — время загрузки страницы, а не начала партии.
+          bank: { ...INITIAL_FINANCE_STATE.bank, lastInterestPaid: now },
+          lastStockUpdate: now,
+          lastDividendPayout: now,
+          stocks: keepPrices ? stocks : createAllStocks(),
+          funds: keepPrices ? funds : createAllFunds(),
           marketEvents: [],
         });
+        pendingAdvisor = undefined;
+        advisorBridge?.reset();
       },
     })
 );
@@ -1240,7 +1437,7 @@ export function serializeFinance(): Record<string, unknown> {
     creditScore: s.creditScore,
     creditScoreHistory: s.creditScoreHistory,
     positions: s.positions,
-    stockTransactions: s.stockTransactions.slice(-100),
+    stockTransactions: s.stockTransactions,
     fundInvestments: s.fundInvestments,
     netWorth: s.netWorth,
     liquidAssets: s.liquidAssets,
@@ -1248,8 +1445,40 @@ export function serializeFinance(): Record<string, unknown> {
     netWorthHistory: s.netWorthHistory,
     lastStockUpdate: s.lastStockUpdate,
     lastDividendPayout: s.lastDividendPayout,
+    stockBuyDay: s.stockBuyDay,
+    fundModel: FUND_MODEL,
     stats: s.stats,
+    advisor: advisorBridge ? advisorBridge.serialize() : pendingAdvisor,
   };
+}
+
+/** Как посчитаны паи в снимке: 2 — чистая функция fundNavAt, нет поля — старая накрутка (п. 26). */
+const FUND_MODEL = 2;
+
+/** Старый пай мог законно вырасти, но не в 36 раз за час: сверх ×1.5 от вложенного — накрутка. */
+const LEGACY_FUND_MAX_GAIN = 1.5;
+
+/**
+ * Паи из сейва до починки фондов.
+ *
+ * Стоимость пая в сейв не попадала и после загрузки снова начиналась со 100 — столько паи и
+ * стоят на самом деле. Записанная рядом `currentValue` — накрученная, ей не верим. Пересчитываем
+ * КОЛИЧЕСТВО паёв под новую цену так, чтобы вложения стоили не меньше внесённого: игрок не
+ * виноват, что купил пай на случайном гребне накрутки.
+ */
+function convertLegacyFunds(investments: FundInvestment[], funds: InvestmentFund[], stocks: Stock[]): FundInvestment[] {
+  return investments.map(inv => {
+    const fund = funds.find(f => f.id === inv.fundId);
+    if (!fund) return inv;
+    const invested = D(inv.investedAmount);
+    const value = D(inv.shares).mul(INITIAL_FUND_NAV).max(invested).min(invested.mul(LEGACY_FUND_MAX_GAIN));
+    return {
+      ...inv,
+      shares: value.div(fundNavAt(fund, stocks, serverTimeMs || Date.now())).toString(),
+      currentValue: value.toString(),
+      unrealizedPnL: value.sub(invested).toString(),
+    };
+  });
 }
 
 /**
@@ -1270,8 +1499,13 @@ export function hydrateFinance(raw: unknown): void {
    */
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
     store.resetFinance();
+    advisorBridge?.hydrate(undefined);
     return;
   }
+
+  // Каталоги акций/фондов не сохраняются — если их ещё нет, поднимаем из констант.
+  if (store.stocks.length === 0) store.initializeFinance();
+  const { funds, stocks } = useFinanceStore.getState();
 
   const r = raw as Record<string, unknown>;
   const isObj = (v: unknown) => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -1293,24 +1527,32 @@ export function hydrateFinance(raw: unknown): void {
           interestRate: FINANCE_CONFIG.SAVINGS_INTEREST_RATE,
         }
       : INITIAL_FINANCE_STATE.bank,
-    loans: arr(r.loans, INITIAL_FINANCE_STATE.loans),
+    loans: trimLoans(arr(r.loans, INITIAL_FINANCE_STATE.loans)),
     maxLoanCapacity: str(r.maxLoanCapacity, INITIAL_FINANCE_STATE.maxLoanCapacity),
     creditScore: num(r.creditScore, INITIAL_FINANCE_STATE.creditScore),
-    creditScoreHistory: arr(r.creditScoreHistory, INITIAL_FINANCE_STATE.creditScoreHistory),
+    creditScoreHistory: lastEvents(arr(r.creditScoreHistory, INITIAL_FINANCE_STATE.creditScoreHistory)),
     positions: arr(r.positions, INITIAL_FINANCE_STATE.positions),
-    stockTransactions: arr(r.stockTransactions, INITIAL_FINANCE_STATE.stockTransactions),
-    fundInvestments: arr(r.fundInvestments, INITIAL_FINANCE_STATE.fundInvestments),
+    stockTransactions: lastTransactions(arr(r.stockTransactions, INITIAL_FINANCE_STATE.stockTransactions)),
+    fundInvestments: r.fundModel === FUND_MODEL
+      ? arr(r.fundInvestments, INITIAL_FINANCE_STATE.fundInvestments)
+      : convertLegacyFunds(arr(r.fundInvestments, INITIAL_FINANCE_STATE.fundInvestments), funds, stocks),
     netWorth: str(r.netWorth, INITIAL_FINANCE_STATE.netWorth),
     liquidAssets: str(r.liquidAssets, INITIAL_FINANCE_STATE.liquidAssets),
     totalDebt: str(r.totalDebt, INITIAL_FINANCE_STATE.totalDebt),
     netWorthHistory: arr(r.netWorthHistory, INITIAL_FINANCE_STATE.netWorthHistory),
     lastStockUpdate: num(r.lastStockUpdate, INITIAL_FINANCE_STATE.lastStockUpdate),
-    lastDividendPayout: num(r.lastDividendPayout, INITIAL_FINANCE_STATE.lastDividendPayout),
+    lastDividendPayout: num(r.lastDividendPayout, Date.now()),
+    stockBuyDay: isStockBuyDay(r.stockBuyDay) ? r.stockBuyDay : INITIAL_FINANCE_STATE.stockBuyDay,
     stats: isObj(r.stats)
       ? { ...INITIAL_FINANCE_STATE.stats, ...(r.stats as object) }
       : INITIAL_FINANCE_STATE.stats,
   } as never);
 
-  // Каталоги акций/фондов не сохраняются — если их ещё нет, поднимаем из констант.
-  if (store.stocks.length === 0) store.initializeFinance();
+  if (advisorBridge) advisorBridge.hydrate(r.advisor);
+  else pendingAdvisor = r.advisor;
+}
+
+function isStockBuyDay(v: unknown): v is FinanceState['stockBuyDay'] {
+  const d = v as Partial<FinanceState['stockBuyDay']> | null | undefined;
+  return typeof d?.day === 'number' && typeof d.bought === 'string';
 }

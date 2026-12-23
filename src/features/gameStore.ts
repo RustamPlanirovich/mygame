@@ -5,22 +5,17 @@ import type {
   Building,
   CombatState,
   Contract,
-  CurrencyState,
   DemonId,
   DemonsState,
   DepositType,
   Enemy,
   ExpeditionState,
-  GalaxiesState,
   GameState,
   GridCoord,
-  IntergalacticLogisticsState,
+  GridState,
   MarketEvent,
-  MarketState,
   MetaState,
   NanoSwarmChannel,
-  NanoSwarmState,
-  PoliticsState,
   ProductionMatrixState,
   ProductionMatrixUpgradeId,
   QuantumNetState,
@@ -42,17 +37,21 @@ import { D, formatNumber } from '../core/math/format.ts';
 import { RESOURCE_LABEL } from '../core/constants/labels';
 // NOTE: ./gameSave imports the INITIAL_* constants back from this module, so these two form
 // an import cycle. It is safe because every cross-module reference happens inside a function
-// body (serializeGame/loadSavePayload are called from actions; the INITIAL_* are read inside
+// body (serializeGame/deserializeGame are called from actions; the INITIAL_* are read inside
 // decoders), never at module-evaluation time — ESM live bindings are already initialised by
 // the time either side runs.
-import { serializeGame, loadSavePayload, migrateSave } from './gameSave';
+import { SAVE_VERSION, serializeGame, deserializeGame, migrateSave, type LoadedGameState } from './gameSave';
 // Финансы — отдельный store, поэтому их снимок добавляется к payload здесь, а не внутри
 // serializeGame (который работает только с GameState).
 import { serializeFinance, hydrateFinance, registerGameCreditsAdapter, resetFinanceState } from './financeStore';
 import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../core/production/currencyRates';
-import { loadCurrentSaveIdFromServer, saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
+import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
-import { rememberSaveRevision, getSaveRevisionFor } from './saveRevision';
+import { getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession } from './saveRevision';
+import { saveProblemText, toSaveReason, unpaidSavedAt } from './savePolicy';
+import { createSaveWriter } from './saveWriter';
+import { dropSnapshot, putSave, writeSnapshot } from './saveTransport';
+import { fetchSlotSave, loadProblemText } from './saveLoader';
 import { isBuildingDisableable } from '../core/constants/buildingCategories';
 import {
   DEMON_BALANCE,
@@ -143,10 +142,12 @@ import { calculateArtifactBonuses, calculateMaxSlots, calculateUsedSlots, getUpg
 import {
   canClaimDailyReward,
   claimDailyReward as applyDailyRewardClaim,
+  collectContainer,
   generateDailyRewardsCalendar,
   updateDailyLogin,
   updateTimeBasedRewards,
 } from '../utils/dailyRewardsHelpers';
+import { describeGrantedReward, describeOverflow, settleResourceReward, type SettledReward } from '../core/systems/rewardGrant';
 import { STARTER_QUESTS, questReward } from '../core/constants/quests';
 import { getTotalRepeatableBonuses, getMaxLevelPerAscension, calculateRepeatableCost } from '../utils/repeatableResearchHelpers';
 import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredBoosts, isSignalExpired, getSignalRewardDescription, createBoostFromReward } from '../utils/signalHelpers';
@@ -160,23 +161,42 @@ import {
   collectCompletedJobs,
   effectiveDisabledTiles,
   upgradeDurationSeconds,
+  type TileJob,
 } from '../core/systems/construction';
 import { createJob, splitCompleted, type Job } from '../core/systems/jobs';
 import { scanGrid } from '../core/systems/gridScan';
 import { createStorageRouter, expandWarehouseProductionMultipliers } from '../core/systems/storageNetwork';
-import { createBufferAccess } from '../core/systems/tickBuffers';
+import { createBufferAccess, deliveryBuffer } from '../core/systems/tickBuffers';
+import { expeditionLootLine } from '../core/systems/expeditionLoot';
+import { SHIP_SCRAP_REFUND_RATE } from '../core/systems/confirmTexts';
 import { computeEnergyBalance, withUnpoweredTiles } from '../core/systems/energyBalance';
-import { chapterPrestigeOf, chapterStepsRemaining, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
+import { chapterPrestigeOf, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { outputMultiplier } from '../core/systems/productionOutput';
-import { productionValuePerSec } from '../core/systems/runPeak';
+import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
+import { netRatePerSecond } from '../core/systems/netRate';
+import {
+  buyUnitPrice,
+  marketQuote,
+  sellUnitPrice,
+  tradeLinePerSecond,
+  tradeTermsFrom,
+  tradeTermsOf,
+} from '../core/systems/marketPrice';
+import { buyOrderCollateral, settleLimitOrders } from '../core/systems/marketOrders';
+import { autoSellAmount } from '../core/systems/autoSell';
+import { autoSortVictims } from '../core/systems/autoSort';
+import { megastructureTechnologies } from '../core/systems/megastructureAccess';
 import { EMPTY_MASTERY, bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { seededRng } from '../core/math/seededRng';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
-import { isEmptyPlan, planDemolition } from '../core/systems/demolition';
+import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
+import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
+import { placementRefusal } from '../core/systems/placement';
+import { isUpgradeUseful } from '../core/systems/upgradeUse';
 import {
   EXTRACTABLE_DEPOSITS,
   STARTER_MAP_DEPOSITS,
@@ -192,6 +212,8 @@ import {
 } from '../core/systems/deposits';
 import {
   describeGrant,
+  measureGrant,
+  type GrantOutcome,
   isEmptyGrant,
   parseGrantDeltas,
   selectAckableGrants,
@@ -204,12 +226,20 @@ import {
   BASE_TURRET_ID,
   countBaseDefense,
 } from '../core/systems/baseDefenseStatus';
-import { applyPlatformDamage, computePlatformDefense, platformBuildLock, platformDefenseDps } from '../core/systems/platformDefense';
+import {
+  applyPlatformDamage,
+  computePlatformDefense,
+  platformBuildLock,
+  platformDefenseDps,
+  platformShieldMax,
+  releaseOrphanShips,
+} from '../core/systems/platformDefense';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
 import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { payTransportFuel } from '../core/systems/transportFuel';
+import { stockCeiling } from '../core/systems/stockCeiling';
 import { playSfx } from '../core/audio/sfx';
-import { SCENARIO_DONE_TITLE, availableScenarioSteps, type ScenarioStep } from '../core/constants/scenario';
+import { SCENARIO_DONE_TITLE, availableScenarioSteps, chapterCountersNow, isFirstWaveNear, type ScenarioStep } from '../core/constants/scenario';
 import { getTuningOverrides, getTuningVersion, subscribeTuning, whenTuningReady } from '../core/tuning/tuning';
 import { applyBuildingTuning, setBaseBuildingCatalog } from '../core/tuning/buildingTuning';
 import { balanceDecimal, balanceNumber, resourceName, tuneFields, tuneRecord } from '../core/tuning/balance';
@@ -264,6 +294,14 @@ function hydrateAppliedGrants(raw: unknown): void {
 /** Параллельный забор очереди (загрузка + событие из канала) начислил бы дважды. */
 let grantDrainInFlight = false;
 
+/**
+ * Итог применённых, но ещё не подтверждённых выдач. Отдельно от прохода drainPendingGrants:
+ * запись сейва могла не удаться, и подтверждать выдачу будет уже следующий проход.
+ */
+const grantOutcomes = new Map<string, GrantOutcome>();
+
+const grantStock = (state: GameState) => ({ currency: state.currency, base: state.grid.buffers.base ?? {} });
+
 /** Идёт loadGame: очередь выдач в этот момент забирать нельзя — см. drainPendingGrants. */
 let gameLoadInFlight = false;
 
@@ -275,15 +313,133 @@ let gameLoadInFlight = false;
  */
 const buildingRuleFiredCache = new Map<string, Record<string, boolean>>();
 
-/*
- * Идёт ли прямо сейчас автосохранение.
+/**
+ * Всё, что уходит в сейв. GameState сериализует ./gameSave.ts, а здесь к нему добавляется то, что
+ * живёт вне его: финансы (отдельный стор) и список применённых выдач (bigplan.md, пункт 9) — по
+ * нему после перезагрузки видно, что начисление уже учтено, даже если подтвердить его не удалось.
  *
- * Автосейв по таймеру (раз в 30 с) больше не единственный: сброс на сервер зовут ещё выход из
- * аккаунта и уход со страницы. Две записи в одну строку разошлись бы по `baseRevision` —
- * вторая получила бы 409 SAVE_OUTDATED и по правилу конфликта перезагрузила состояние с
- * сервера, то есть выбросила бы ровно то изменение, ради которого сброс и делался.
+ * Один сборщик на автосейв, ручную копию, перезапись, экспорт и локальный снимок: три почти
+ * одинаковых литерала уже однажды стоили десяти секций, забытых в двух из них.
  */
-let saveInFlight = false;
+export function buildSavePayload(): Record<string, unknown> {
+  const state = useGameStore.getState();
+  const now = Date.now();
+  return {
+    ...serializeGame(state),
+    // Непринятый отчёт об отсутствии остаётся неоплаченным и в сейве — см. unpaidSavedAt.
+    savedAt: unpaidSavedAt(now, state.offlineMining),
+    // Когда собран payload. Отдельно от savedAt: тот — точка отсчёта офлайна и может быть сдвинут,
+    // а по этому полю локальный снимок решает, новее ли он серверной версии.
+    writtenAt: now,
+    finance: serializeFinance(),
+    appliedGrants: serializeAppliedGrants(),
+  };
+}
+
+/** Рабочий сейв этой вкладки: одна запись в работе, одна в очереди (saveWriter.ts). */
+const workingSave = createSaveWriter({
+  collect: () => {
+    const data = buildSavePayload();
+    /*
+     * Список берём из САМОГО payload: выдача, применённая, пока идёт запрос, в него не попала, и
+     * пометить её сохранённой значило бы потерять её при следующей загрузке.
+     */
+    const grants = data.appliedGrants as string[];
+    return {
+      data,
+      onPersisted: () => {
+        for (const id of grants) persistedGrantIds.add(id);
+      },
+    };
+  },
+  onRejected: (error) =>
+    useGameStore.getState().addNotification({
+      type: 'warning',
+      title: 'Прогресс не сохраняется',
+      message: saveProblemText(error),
+    }),
+  onRowChanged: (saveId) => void saveCurrentSaveIdToServer(saveId),
+});
+
+/** Локальный снимок для закрытия вкладки: сеть в этот момент уже не работает (аудит 12.2026, п. 17). */
+export const snapshotWorkingSave = (): boolean => workingSave.snapshot();
+
+/**
+ * Отдельная копия партии: новая строка или явная перезапись прежней копии. Рабочую строку и её
+ * версию не трогает. `data` — чужой payload (импорт из файла); без него пишется текущая база.
+ */
+export async function writeSaveCopy(copy: {
+  name: string;
+  saveId?: number;
+  baseRevision?: number;
+  data?: Record<string, unknown>;
+}): Promise<{ ok: boolean; save?: any; error?: string }> {
+  if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
+  const { loaded, slotId } = getSaveSession();
+  // Копия стартовой заглушки базу не сотрёт, но игрок примет её за свою контрольную точку.
+  if (!loaded && !copy.data) return { ok: false, error: 'NOT_LOADED' };
+
+  const reply = await putSave({
+    saveType: 'manual',
+    ...copy,
+    data: copy.data ?? buildSavePayload(),
+    writerId: getWriterId(),
+    ...(slotId !== null ? { slotId } : {}),
+  });
+  if ('error' in reply) return { ok: false, error: reply.error };
+  if (reply.body?.ok !== true) {
+    if (reply.status === 401) patchSaveSession({ authLost: true });
+    return { ok: false, error: String(reply.body?.error ?? `HTTP ${reply.status}`) };
+  }
+  return { ok: true, save: reply.body.save };
+}
+
+type LoadResult = { ok: true; flush?: boolean } | { ok: false; error: string };
+
+let activeLoad: Promise<LoadResult> | null = null;
+
+/**
+ * ОБОЛОЧКА ЗАГРУЗКИ (аудит 12.2026, п. 10, 24, 117).
+ *
+ * Что было сломано. Признак «идёт загрузка» снимался в finally одного из двух try, и все ранние
+ * выходы его не снимали: новый игрок не получал выдачи админа до перезагрузки. А признака
+ * «загружено» не было вовсе: любой сбой — 500, обрыв, исключение внутри set — оставлял в памяти
+ * стартовую базу, и автосейв через полминуты писал её поверх настоящей.
+ *
+ * Загрузка идёт одна (в dev StrictMode зовёт её дважды), ждёт конца начатой записи и отвечает
+ * результатом: `loaded` ставит само тело и только после успешного set.
+ */
+function runLoad(body: () => Promise<LoadResult>): Promise<LoadResult> {
+  if (activeLoad) return activeLoad;
+  gameLoadInFlight = true;
+  patchSaveSession({ loading: true });
+  activeLoad = (async (): Promise<LoadResult> => {
+    let result: LoadResult;
+    try {
+      await workingSave.idle();
+      result = await body();
+    } catch (e) {
+      console.error('[load] загрузка не удалась', e);
+      result = { ok: false, error: 'LOAD_FAILED' };
+    }
+    gameLoadInFlight = false;
+    activeLoad = null;
+    // Открытой партии отказ сервера ничего не портит: в памяти её же база. Если же сломалось само
+    // применение, `loaded` уже снят — и вместо игры будет экран «Повторить».
+    const opened = getSaveSession().loaded;
+    patchSaveSession({ loading: false, loadError: result.ok || opened ? null : result.error });
+    if (!result.ok && opened) {
+      useGameStore.getState().addNotification({
+        type: 'warning',
+        title: 'Загрузка не удалась',
+        message: loadProblemText(result.error),
+      });
+    }
+    if (result.ok && result.flush) void workingSave.flush('action');
+    return result;
+  })();
+  return activeLoad;
+}
 
 /**
  * Забыть, какие правила срабатывали. Зовётся при смене базы (загрузка сейва, новая игра):
@@ -803,7 +959,7 @@ const EMERGENCY_REPAIR_HP = balanceDecimal({
 }); // Сколько HP восстанавливает экстренный ремонт
 
 /** Доля цены последнего улучшения, которую возвращает понижение уровня здания. */
-const DOWNGRADE_REFUND_RATE = balanceNumber({
+export const DOWNGRADE_REFUND_RATE = balanceNumber({
   key: 'construction.downgrade_refund_rate',
   group: 'Стройка',
   section: 'Цена улучшения',
@@ -834,9 +990,9 @@ const logisticsCache: {
  * Множитель ёмкости энергохранилищ от политик (specials.energyStorage).
  *
  * Живёт модульной переменной, а не параметром recomputeCaps, потому что вызовов у неё 19
- * (постройка, продажа, апгрейд, загрузка сейва, тик...), и любой пропущенный вызов не просто
- * потерял бы бонус, а СРЕЗАЛ бы накопленную энергию: recomputeCaps в конце зажимает
- * amount по свежему max. Единое значение исключает такое расхождение между вызовами.
+ * (постройка, продажа, апгрейд, загрузка сейва, тик...), и любой пропущенный вызов молча
+ * потерял бы бонус: лимит энергии прыгал бы вниз и обратно. Единое значение исключает такое
+ * расхождение между вызовами.
  */
 let policyEnergyStorageMult = 1;
 
@@ -862,6 +1018,9 @@ function tilesChangedForLogistics(tiles: Record<string, string>): boolean {
  * узнавать о нём 20 раз в секунду.
  */
 const tickSchedule = createTickSchedule();
+
+/** Измеритель пика производства — рядом со стором по той же причине (см. runPeak.ts). */
+const peakMeter = createPeakMeter();
 
 /**
  * Когда игрок последний раз предупреждён, что содержание политик съело всё влияние.
@@ -1474,6 +1633,7 @@ const INITIAL_PRESTIGE: import('../core/gameTypes').PrestigeState = {
   prestigeCount: 0,
   upgrades: {},
   blueprints: [],
+  paidChapters: [],
   runPeakValuePerSec: D(0),
   stats: {
     totalPlaytime: 0,
@@ -1563,6 +1723,7 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
   const runInfluence = state.currency.influence.sub(runStart.influence);
   // Стартовые очки — подарок престижа, а не прогресс забега: в QP их не пересчитываем.
   const runResearch = state.currency.researchPoints.sub(runStart.researchPoints);
+  const chapterPrestige = chapterPrestigeOf(state);
 
   return {
     runCredits: runCredits.lt(0) ? D(0) : runCredits,
@@ -1587,8 +1748,19 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
     influence: runInfluence.lt(0) ? D(0) : runInfluence,
     megastructuresBuilt: Object.keys(state.megastructures.built).length,
     endingsAchieved: Object.values(state.endgame.endings).filter((e) => e.unlocked).length,
-    // Награда за главу — когда её шаги пройдены (те же ворота, что и у performPrestige).
-    chapterCleared: chapterStepsRemaining(chapterPrestigeOf(state), state.scenario.completedIds).length === 0,
+    /*
+     * Галактики формула учитывала, а сюда их никто не передавал: обещанные «50 за каждую» не
+     * платились (аудит 12.2026, п. 155). Стартовая открыта всегда — она не прогресс забега.
+     */
+    galaxiesUnlocked: Math.max(0, state.galaxies.unlockedGalaxies.length - INITIAL_GALAXIES.unlockedGalaxies.length),
+    /*
+     * Награда за главу — когда её шаги пройдены (те же ворота, что и у performPrestige) и пока
+     * она не выдана. Глава с последним номером не сменяется следующей, и без второй проверки
+     * каждый пустой перезапуск платил за неё снова (аудит 12.2026, п. 45).
+     */
+    chapterCleared:
+      chapterStepsRemaining(chapterPrestige, state.scenario.completedIds).length === 0 &&
+      !(state.prestige.paidChapters ?? []).includes(currentChapter(chapterPrestige).number),
     prestigeCount: state.prestige.prestigeCount,
   };
 }
@@ -1746,7 +1918,8 @@ function mapRunPatch(
   for (const resType of Object.keys(newResources) as ResourceType[]) {
     if (!newResources[resType]) continue;
     const kept = opts.keepEconomy ? newResources[resType].amount : D(0);
-    newResources[resType] = { ...newResources[resType], amount: kept };
+    // Запас сверх склада прошлой планеты на новую не переезжает: он кладётся здесь заново.
+    newResources[resType] = stockWithReserve(newResources[resType], kept, BASE_RESOURCE_MAX[resType]);
     if (kept.gt(0)) newBuffers.base![resType] = kept.toString();
   }
 
@@ -1755,16 +1928,8 @@ function mapRunPatch(
       const type = resType as ResourceType;
       if (newResources[type]) {
         const startAmount = newResources[type].amount.add(D(amount));
-        // Если стартовое значение больше max, увеличиваем max
-        const newMax = startAmount.gt(newResources[type].max)
-          ? startAmount
-          : newResources[type].max;
-
-        newResources[type] = {
-          ...newResources[type],
-          amount: startAmount,
-          max: newMax,
-        };
+        // Больше склада — остаётся запасом сверх него, иначе первый же шаг срезал бы выданное.
+        newResources[type] = stockWithReserve(newResources[type], startAmount, BASE_RESOURCE_MAX[type]);
 
         newBuffers.base![type] = startAmount.toString();
       }
@@ -2175,7 +2340,8 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'energy_storage_mk1',
     name: 'Энергохранилище v1',
     description: 'Продвинутое хранилище энергии. Значительно увеличивает лимит.',
-    baseCost: { steel: D(80), plastic: D(40) },
+    // Медь, а не пластик: здание первой эры, а пластик появляется во второй (аудит 12.2026, п. 51).
+    baseCost: { steel: D(80), copper: D(50) },
     creditCost: D(1500),
     costFactor: 1.15,
     production: {},
@@ -2565,7 +2731,8 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'space_colony_mk1',
     name: 'Космическая Колония v1',
     description: 'Самодостаточная колония в космосе. Производит множество ресурсов автономно.',
-    baseCost: { steel: D(800), space_station: D(10), computer: D(150), battery: D(200) },
+    // Корабли той же цены вместо станций: станции открываются двумя технологиями позже (аудит 12.2026, п. 51).
+    baseCost: { steel: D(800), spaceship: D(20), computer: D(150), battery: D(200) },
     creditCost: D(50000),
     costFactor: 1.40,
     production: { 
@@ -2595,14 +2762,14 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'resource_accelerator_mk1',
     name: 'Ускоритель Ресурсов v1',
-    description: 'Ускоряет добычу всех ресурсов в радиусе 2 клеток на 15%.',
+    description: 'Ускоряет добычу: +50% каждому добытчику в радиусе 3 клеток. Второй ускоритель рядом ничего не добавляет.',
     baseCost: { steel: D(500), computer: D(150), battery: D(120), robot: D(20) },
     creditCost: D(20000),
     costFactor: 1.30,
     production: { },
     consumption: { },
     energyConsumption: D(25.0),
-    // Эффект близости будет реализован в Фазе 3
+    // Соседство — правила core/constants/proximityRules.ts; числа в описании сверяет buildingDescriptions.test.ts
     count: 0
   },
   {
@@ -2670,7 +2837,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'logistics_hub_mk1',
     name: 'Логистический Центр v1',
-    description: 'Увеличивает эффективность транспортировки ресурсов в радиусе 10 клеток на 20%. Убирает штрафы дальности.',
+    description: 'Заводы и добытчики в радиусе 4 клеток работают на 15% быстрее. В радиусе 10 клеток убирает штраф дальности.',
     baseCost: { steel: D(450), computer: D(100), robot: D(30) },
     creditCost: D(15000),
     costFactor: 1.28,
@@ -2678,13 +2845,13 @@ const INITIAL_BUILDINGS: Building[] = [
     consumption: { },
     energyConsumption: D(25.0),
     logisticsRadius: 10,
-    // Эффект близости будет реализован в Фазе 3
+    // Соседство — правила core/constants/proximityRules.ts; числа в описании сверяет buildingDescriptions.test.ts
     count: 0
   },
   {
     id: 'power_substation_mk1',
     name: 'Подстанция v1',
-    description: 'Расширяет энергосеть на 3 клетки. Снижает энергопотребление всех зданий в радиусе 2 клеток на 10%.',
+    description: 'Расширяет энергосеть: питает здания в радиусе 3 клеток.',
     baseCost: { steel: D(350), copper: D(150), battery: D(100) },
     creditCost: D(16000),
     costFactor: 1.25,
@@ -2692,20 +2859,20 @@ const INITIAL_BUILDINGS: Building[] = [
     consumption: { },
     energyConsumption: D(5.0),
     powerGridRadius: 3,
-    // Эффект близости будет реализован в Фазе 3
+    // Соседство — правила core/constants/proximityRules.ts; числа в описании сверяет buildingDescriptions.test.ts
     count: 0
   },
   {
     id: 'cooling_system_mk1',
     name: 'Система Охлаждения v1',
-    description: 'Повышает производительность энергетических зданий в радиусе 2 клеток на 15%.',
+    description: 'Охлаждает соседей в радиусе 2 клеток: плавильня стали +25%, завод полупроводников +30%, ферма биткоинов +40%.',
     baseCost: { steel: D(300), plastic: D(100), liquid_fuel: D(80) },
     creditCost: D(14000),
     costFactor: 1.24,
     production: { },
     consumption: { liquid_fuel: D(0.5) },
     energyConsumption: D(12.0),
-    // Эффект близости будет реализован в Фазе 3
+    // Соседство — правила core/constants/proximityRules.ts; числа в описании сверяет buildingDescriptions.test.ts
     count: 0
   },
   // Фаза 4: Исследовательские здания
@@ -2813,7 +2980,9 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'shield_generator_mk1',
     name: 'Щитовой Генератор v1',
     description: 'Создаёт энергетический щит для платформы. Блокирует энергетический урон и регенерирует.',
-    baseCost: { steel: D(700), battery: D(100), integrated_circuit: D(80), enriched_uranium: D(20) },
+    // Сплав той же цены вместо обогащённого урана: уран открывает следующая технология, и щит
+    // платформы нельзя было построить до неё (аудит 12.2026, п. 51).
+    baseCost: { steel: D(700), battery: D(100), integrated_circuit: D(80), titanium_alloy: D(60) },
     creditCost: D(15000),
     costFactor: 1.28,
     production: { },
@@ -2953,7 +3122,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'art_gallery_mk1',
     name: 'Художественная Галерея v1',
-    description: 'Создаёт произведения искусства. Бонус +5% к производству глобально.',
+    description: 'Создаёт произведения искусства из пластика и стекла — товар на продажу.',
     baseCost: { steel: D(300), plastic: D(100), glass: D(80) },
     creditCost: D(6000),
     costFactor: 1.20,
@@ -2965,7 +3134,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'sculptor_workshop_mk1',
     name: 'Мастерская Скульптора v1',
-    description: 'Создаёт скульптуры из металлических сплавов. Бонус +10% к прочности зданий.',
+    description: 'Создаёт скульптуры из стали и хромового сплава — товар на продажу.',
     baseCost: { steel: D(400), chrome_alloy: D(80) },
     creditCost: D(7500),
     costFactor: 1.22,
@@ -2977,7 +3146,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'publishing_house_mk1',
     name: 'Издательство v1',
-    description: 'Публикует литературу для образования колонистов. Бонус +3% к скорости исследований.',
+    description: 'Печатает литературу из волокна и пластика — товар на продажу.',
     baseCost: { steel: D(250), fiber: D(60), plastic: D(50) },
     creditCost: D(5000),
     costFactor: 1.18,
@@ -2989,7 +3158,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'architecture_bureau_mk1',
     name: 'Архитектурное Бюро v1',
-    description: 'Проектирует здания будущего. Бонус -5% к стоимости строительства.',
+    description: 'Проектирует здания будущего: расходует компьютеры, сталь и стекло, выпускает архитектурные проекты.',
     baseCost: { steel: D(350), computer: D(100), glass: D(60) },
     creditCost: D(8000),
     costFactor: 1.23,
@@ -3001,7 +3170,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'fashion_house_mk1',
     name: 'Дом Моды v1',
-    description: 'Создаёт галактическую моду. Бонус +2% к торговым ценам.',
+    description: 'Шьёт галактическую моду из волокна, пластика и химикатов — товар на продажу.',
     baseCost: { steel: D(280), fiber: D(80), plastic: D(50), chemicals: D(40) },
     creditCost: D(6500),
     costFactor: 1.20,
@@ -3013,7 +3182,7 @@ const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'jewelry_workshop_mk1',
     name: 'Ювелирная Мастерская v1',
-    description: 'Создаёт изысканные украшения из редких металлов. Бонус +1% к кредитам с продаж.',
+    description: 'Создаёт украшения из хрома, титана и стекла — товар на продажу.',
     baseCost: { steel: D(320), chrome: D(60), titanium: D(50), glass: D(40) },
     creditCost: D(7000),
     costFactor: 1.21,
@@ -3377,7 +3546,7 @@ function retuneBuildings(current: Building[], catalog: readonly Building[]): Bui
   return changed ? next : current;
 }
 
-const INITIAL_RESOURCES = {
+const INITIAL_RESOURCES: Record<ResourceType, ResourceState> = {
   energy: { amount: D(50), max: D(500), production: D(0) },
   ore: { amount: D(0), max: D(1000), production: D(0) },
   ice: { amount: D(0), max: D(800), production: D(0) },
@@ -3613,7 +3782,8 @@ export const platformStorageCaps = (
     const cap = BASE_RESOURCE_MAX[key].mul(mult);
     const cur = out[key];
     out[key] = cur
-      ? { ...cur, max: cap, amount: cur.amount.min(cap) }
+      // Излишек остаётся: опустить лимит — не значит отобрать лежащее (аудит 12.2026, п. 122).
+      ? { ...cur, max: cap }
       : { amount: D(0), max: cap, production: D(0) };
   }
   return out;
@@ -3674,15 +3844,65 @@ const recomputeCaps = (
 
   for (const rType of Object.keys(next) as ResourceType[]) {
     caps[rType] = caps[rType].mul(capsMultiplier);
+    const cur = next[rType];
+    if (cur.reserve) {
+      next[rType] = capWithReserve(cur, caps[rType]);
+      continue;
+    }
     next[rType] = {
-      ...next[rType],
+      ...cur,
       max: caps[rType],
-      amount: next[rType].amount.min(caps[rType]).max(D(0)),
+      /*
+       * Запас по новому лимиту НЕ срезаем (аудит 12.2026, п. 122): администратор, набиравший
+       * «5000» поверх «50000», на первой же цифре сжигал склады всем, кто в игре. Расти сверх
+       * лимита излишку не даёт stockCeiling, а потратить или продать его можно.
+       */
+      amount: cur.amount.max(D(0)),
     };
   }
 
   return next;
 };
+
+/**
+ * Лимит склада для ресурса с запасом сверх него (`ResourceState.reserve`).
+ *
+ * Стартовые ресурсы планеты и остаток от «Квантовой Памяти» выдаются, когда складов ещё нет:
+ * у вулканического мира тысяча энергии при аккумуляторе на пятьсот, у творческой карты —
+ * миллион. Обычный лимит срезал их на первом же шаге, и обещанное сгорало (аудит 12.2026,
+ * п. 60 и 63).
+ *
+ * Поэтому лимит на время равен самому остатку и опускается вместе с ним: потраченное сверх
+ * склада обратно не накопить. Просто поднять лимит до стартовой суммы было бы подарком —
+ * склад на миллион без единого склада до конца забега.
+ */
+function capWithReserve(cur: ResourceState, cap: Decimal): ResourceState {
+  const { reserve, ...rest } = cur;
+  const amount = cur.amount.max(D(0));
+  const held = reserve ? reserve.min(amount) : D(0);
+  // Лежащее сверх лимита не срезаем и здесь — правило одно для всех складов (stockCeiling).
+  if (held.lte(cap)) return { ...rest, max: cap, amount };
+  return { ...rest, max: held, amount: held, reserve: held };
+}
+
+/** Положить на пустой склад стартовую сумму: что не помещается, остаётся запасом сверх него. */
+function stockWithReserve(cur: ResourceState, amount: Decimal, cap: Decimal): ResourceState {
+  const { reserve: _old, ...rest } = cur;
+  return amount.gt(cap)
+    ? { ...rest, amount, max: amount, reserve: amount }
+    : { ...rest, amount, max: cap };
+}
+
+/**
+ * Множитель складов базы — тот же, что применяет тик: исследования, кубиты и артефакты.
+ *
+ * Покупки, которые сами пересчитывают склад и срезают буфер по вместимости, артефакт забывали:
+ * «Логистика» за 10 стали срезала руду 1624 → 1000 при бонусе +62% (аудит 12.2026, п. 62).
+ */
+const baseCapsMultiplier = (state: GameState, levels = state.research.levels): Decimal =>
+  computeCapsMultiplier(levels, state.meta.qubits).mul(
+    calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).energyCapacity,
+  );
 
 /**
  * Клетка базы. На свежем поле — центр карты; после расширения сектора — там, где база стояла.
@@ -4084,11 +4304,6 @@ function startingGrid(): typeof DEFAULT_GRID {
 
 const keyOf = (pos: GridCoord) => `${pos.x},${pos.y}`;
 
-const isBasePos = (grid: { width: number; height: number }, pos: GridCoord) => {
-  const base = getBasePos(grid);
-  return pos.x === base.x && pos.y === base.y;
-};
-
 const parseKey = (k: string): GridCoord | null => {
   const [xs, ys] = k.split(',');
   const x = Number(xs);
@@ -4116,11 +4331,15 @@ const syncResourcesFromBase = (resources: typeof INITIAL_RESOURCES, buffers: Rec
   for (const r of Object.keys(next) as ResourceType[]) {
     const amt = base[r] != null ? D(base[r]!) : D(0);
     // Важно: сохраняем production, max и другие поля, обновляем только amount
-    next[r] = { ...next[r], amount: amt.min(next[r].max).max(D(0)) };
+    next[r] = { ...next[r], amount: amt.min(stockCeiling(next[r].amount, next[r].max)).max(D(0)) };
   }
   return next;
 };
 
+/**
+ * Срезать с буфера базы всё, что ВЫРОСЛО сверх вместимости. `resources` — запас на начало
+ * изменения: если уже тогда лежало больше лимита, потолком служит он (см. stockCeiling).
+ */
 const clampBaseBufferToCaps = (
   buffers: Record<string, Partial<Record<ResourceType, string>>>,
   resources: typeof INITIAL_RESOURCES,
@@ -4130,7 +4349,7 @@ const clampBaseBufferToCaps = (
   if (!next[baseKey]) next[baseKey] = {};
 
   for (const r of Object.keys(resources) as ResourceType[]) {
-    const cap = resources[r].max;
+    const cap = stockCeiling(resources[r].amount, resources[r].max);
     const cur = getBuf(next, baseKey, r);
     if (cur.gt(cap)) {
       next = setBuf(next, baseKey, r, cap);
@@ -4138,6 +4357,25 @@ const clampBaseBufferToCaps = (
   }
 
   return next;
+};
+
+/**
+ * Положить награду ресурсами на склад базы; остаток сверх вместимости возвращается кредитами
+ * (settled.overflowCredits), а не сгорает на ближайшем тике (аудит 12.2026, п. 138).
+ */
+const grantResourceReward = (
+  state: Pick<GameState, 'grid' | 'resources'>,
+  reward: Partial<Record<ResourceType, Decimal>> | undefined,
+): { grid: GameState['grid']; settled: SettledReward } => {
+  const settled = settleResourceReward(reward, (r) => ({
+    held: getBuf(state.grid.buffers, 'base', r),
+    cap: state.resources[r]?.max ?? D(0),
+  }));
+  let buffers = state.grid.buffers;
+  for (const { resource, granted } of settled.lines) {
+    if (granted.gt(0)) buffers = setBuf(buffers, 'base', resource, getBuf(buffers, 'base', resource).add(granted));
+  }
+  return { grid: buffers === state.grid.buffers ? state.grid : { ...state.grid, buffers }, settled };
 };
 
 const canAffordFromBase = (
@@ -4163,6 +4401,188 @@ const spendCostFromBase = (
   }
   return next;
 };
+
+/*
+ * КАССА БАЗЫ — единственный способ заплатить или получить возврат за действие (аудит 12.2026,
+ * п. 28 и 38).
+ *
+ * `resources[*].amount` — зеркало буфера базы, и ближайший шаг игры его перетирает. Постройка
+ * корабля, его улучшение и ремонт списывали только зеркало: ресурсы возвращались через
+ * мгновение, то есть корабли были бесплатными, а «отмена» печатала их цену. Возврат за
+ * понижение и разбор корабля, наоборот, пропадал. Проверка «хватает ли» тоже идёт по буферу.
+ */
+type Price = Partial<Record<ResourceType | 'credits', Decimal>>;
+interface Purse {
+  resources: typeof INITIAL_RESOURCES;
+  buffers: Record<string, Partial<Record<ResourceType, string>>>;
+  credits: Decimal;
+}
+
+const purseOf = (state: GameState): Purse => ({
+  resources: state.resources,
+  buffers: state.grid.buffers,
+  credits: state.currency.credits,
+});
+
+const splitPrice = (price: Price) => {
+  const { credits = D(0), ...cost } = price;
+  return { credits, cost: cost as Partial<Record<ResourceType, Decimal>> };
+};
+
+/** Заплатить со склада базы; null — не хватает, и ничего не списано. */
+const payFromBase = (purse: Purse, price: Price): Purse | null => {
+  const { credits, cost } = splitPrice(price);
+  if (purse.credits.lt(credits) || !canAffordFromBase(purse.buffers, cost)) return null;
+  const buffers = spendCostFromBase(purse.buffers, cost);
+  return {
+    buffers,
+    resources: syncResourcesFromBase(purse.resources, buffers),
+    credits: purse.credits.sub(credits),
+  };
+};
+
+/** Вернуть на склад базы. Сверх вместимости не кладём, но и уже лежащий излишек не срезаем. */
+const refundToBase = (purse: Purse, refund: Price): Purse => {
+  const { credits, cost } = splitPrice(refund);
+  let buffers = purse.buffers;
+  for (const [res, amount] of Object.entries(cost)) {
+    const r = res as ResourceType;
+    if (!amount || !purse.resources[r]) continue;
+    const cur = getBuf(buffers, 'base', r);
+    buffers = setBuf(buffers, 'base', r, cur.add(D(amount)).min(purse.resources[r].max).max(cur));
+  }
+  return {
+    buffers,
+    resources: syncResourcesFromBase(purse.resources, buffers),
+    credits: purse.credits.add(credits),
+  };
+};
+
+/** Касса обратно в состояние. */
+const pursePatch = (state: GameState, purse: Purse): Pick<GameState, 'resources' | 'grid' | 'currency'> => ({
+  resources: purse.resources,
+  grid: { ...state.grid, buffers: purse.buffers },
+  currency: { ...state.currency, credits: purse.credits },
+});
+
+/** Цена, умноженная на долю: ремонт — часть цены постройки, разбор — тоже. */
+const scalePrice = (price: Price, share: number): Price =>
+  Object.fromEntries(Object.entries(price).map(([res, amount]) => [res, D(amount).mul(share)])) as Price;
+
+/** Цена улучшения с уровня `level` на следующий. */
+const upgradePrice = (building: Building, level: number): Price => {
+  const price: Price = { ...building.baseCost };
+  if (building.creditCost) price.credits = building.creditCost;
+  return scalePrice(price, Math.pow(UPGRADE_COST_GROWTH.get(), level));
+};
+
+/** Уплаченное за работу — в виде, в котором оно лежит в сейве. */
+const paidOf = (price: Price): Pick<TileJob, 'paidCost' | 'paidCredits'> => {
+  const { credits, cost } = splitPrice(price);
+  return {
+    paidCost: Object.fromEntries(Object.entries(cost).map(([res, amount]) => [res, D(amount!).toString()])),
+    ...(credits.gt(0) ? { paidCredits: credits.toString() } : {}),
+  };
+};
+
+/**
+ * Клетки освобождены: накопленное в них уезжает на склад базы, а запись клетки исчезает.
+ *
+ * Раньше содержимое оставалось под снесённым зданием и доставалось следующему, что встанет на
+ * это место (п. 67). Только для базы: у клеток платформы своих буферов нет.
+ */
+const releaseTileBuffers = (purse: Purse, keys: readonly string[]): Purse => {
+  let next = purse;
+  for (const key of keys) {
+    const row = next.buffers[key];
+    if (!row || key === 'base') continue;
+    next = refundToBase(next, Object.fromEntries(Object.entries(row).map(([r, v]) => [r, D(v ?? 0)])) as Price);
+    const { [key]: _gone, ...rest } = next.buffers;
+    next = { ...next, buffers: rest };
+  }
+  return next;
+};
+
+/** Работы всех сеток: счётчик каталога у базы и платформ общий, и снос считает по нему цену. */
+const allTileJobsOf = (state: GameState) => [
+  state.grid.tileJobs,
+  ...state.galaxies.platforms.map((p) => p.grid.tileJobs),
+];
+
+const MAX_BUILDING_LEVEL = 500;
+/** Потолок времени «МАКС»: на 400 уровней работа встала бы на часы. */
+const MAX_TOTAL_UPGRADE_SECONDS = 300;
+
+/**
+ * Поставить улучшение клетки активной сетки: не больше `maxSteps` уровней и пока хватает склада.
+ *
+ * Одна функция на «Улучшить» и «МАКС»: это были две копии на 200 строк с разной проверкой
+ * запаса (зеркало против буфера). «МАКС» — одна работа до финального уровня, а не очередь из N:
+ * промежуточные уровни не влияют на производство, пока работа идёт.
+ *
+ * Улучшение занимает время (bigplan.md, пункт 19): уровень поднимет тик по targetLevel.
+ */
+function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): GameState | Partial<GameState> {
+  const target = activeGridOf(state);
+  const { grid } = target;
+  const k = keyOf(coord);
+  const building = state.buildings.find((b) => b.id === grid.tiles[k]);
+  // Второе улучшение на клетку с работой не ставим; где уровень ничего не даёт — деньги не берём (п. 151).
+  if (!building || grid.tileJobs?.[k] || !isUpgradeUseful(building)) return state;
+
+  const from = grid.tileLevels?.[k] || 1;
+  const start = purseOf(state);
+  let purse = start;
+  let level = from;
+  let seconds = 0;
+  const total: Price = {};
+
+  while (level < MAX_BUILDING_LEVEL && level - from < maxSteps) {
+    const price = upgradePrice(building, level);
+    const paid = payFromBase(purse, price);
+    if (!paid) break;
+    purse = paid;
+    for (const [res, amount] of Object.entries(price) as Array<[ResourceType | 'credits', Decimal]>) {
+      total[res] = (total[res] ?? D(0)).add(amount);
+    }
+    // Время каждого уровня складывается: «МАКС» — длинная работа, а не мгновенный прыжок.
+    seconds += upgradeDurationSeconds(building, level);
+    level++;
+  }
+  if (level === from) return state;
+
+  const job: TileJob = {
+    kind: 'upgrade',
+    buildingId: building.id,
+    startedAt: Date.now(),
+    duration: Math.round((maxSteps === 1 ? seconds : Math.min(seconds, MAX_TOTAL_UPGRADE_SECONDS)) * 1000),
+    targetLevel: level,
+    ...paidOf(total),
+  };
+  return {
+    resources: purse.resources,
+    currency: { ...state.currency, credits: purse.credits },
+    ...patchActiveGrid(state, target, { tileJobs: { ...(grid.tileJobs ?? {}), [k]: job } }, purse.buffers),
+    // Улучшение руками — мастерство Разгона (Scens/19, этап 5). «МАКС» и платформа, как и раньше, не в счёт.
+    ...(maxSteps === 1 && target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
+  };
+}
+
+/** Клетки всех сеток — чтобы понять, осталось ли где-нибудь здание этого типа. */
+const allTilesOf = (state: Pick<GameState, 'grid' | 'galaxies'>) => [
+  state.grid.tiles,
+  ...state.galaxies.platforms.map((p) => p.grid.tiles),
+];
+
+/** Клетки платформы без выключенных вручную; выключенных нет — та же ссылка. */
+const withoutDisabledTiles = ({ tiles, tileDisabled }: GridState): Record<string, string> => {
+  if (!tileDisabled || !Object.values(tileDisabled).some(Boolean)) return tiles;
+  return Object.fromEntries(Object.entries(tiles).filter(([key]) => !tileDisabled[key]));
+};
+
+/** Причина последнего отказа в постройке: повторные клики не должны засыпать экран уведомлениями. */
+let lastPlacementRefusal = { message: '', at: 0 };
+const PLACEMENT_REFUSAL_REPEAT_MS = 3_000;
 
 const INITIAL_MARKET_EVENT: MarketEvent = {
   id: 'normal',
@@ -4597,7 +5017,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const res = state.resources[type];
       const delta = D(amount);
       const cur = getBuf(state.grid.buffers, 'base', type);
-      const cappedNext = cur.add(delta).min(res.max);
+      const cappedNext = cur.add(delta).min(stockCeiling(cur, res.max));
       const nextBuffers = setBuf(state.grid.buffers, 'base', type, cappedNext);
       const newAmount = cappedNext;
       return {
@@ -4686,41 +5106,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         count: building.count + 1
       };
 
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       const capped = recomputeCaps(newResources, newBuildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
       return { resources: capped, buildings: newBuildings, currency: newCurrency };
     });
   },
 
   selectTile: (pos) => {
-    set((state) => {
-      const activePlatformId = state.galaxies.activePlatformId;
-      
-      if (activePlatformId) {
-        // Update platform grid
-        const platformIndex = state.galaxies.platforms.findIndex(p => p.id === activePlatformId);
-        if (platformIndex === -1) return state;
-        
-        const updatedPlatforms = [...state.galaxies.platforms];
-        updatedPlatforms[platformIndex] = {
-          ...updatedPlatforms[platformIndex],
-          grid: {
-            ...updatedPlatforms[platformIndex].grid,
-            selected: pos,
-          },
-        };
-        
-        return {
-          galaxies: {
-            ...state.galaxies,
-            platforms: updatedPlatforms,
-          },
-        };
-      }
-      
-      // Main base - Link system removed - now just select tile
-      return { grid: { ...state.grid, selected: pos } };
-    });
+    set((state) => patchActiveGrid(state, activeGridOf(state), { selected: pos }));
   },
 
   setCameraPosition: (x, y, zoom) => {
@@ -4737,7 +5130,7 @@ export const useGameStore = create<GameState>((set, get) => ({
      */
     if (buildingId) {
       const current = get();
-      const onPlatform = Boolean(current.galaxies.activePlatformId);
+      const onPlatform = activeGridOf(current).kind === 'platform';
       if (!canPlaceOnGrid(buildingId, onPlatform ? 'platform' : 'base')) {
         const name = current.buildings.find((b) => b.id === buildingId)?.name ?? 'Это здание';
         current.addNotification({
@@ -4752,32 +5145,11 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
 
     set((state) => {
-      const activePlatformId = state.galaxies.activePlatformId;
-      
-      if (activePlatformId) {
-        // Update platform grid
-        const platformIndex = state.galaxies.platforms.findIndex(p => p.id === activePlatformId);
-        if (platformIndex === -1) return state;
-        
-        const updatedPlatforms = [...state.galaxies.platforms];
-        updatedPlatforms[platformIndex] = {
-          ...updatedPlatforms[platformIndex],
-          grid: {
-            ...updatedPlatforms[platformIndex].grid,
-            selectedBuildId: buildingId,
-          },
-        };
-        
-        return {
-          galaxies: {
-            ...state.galaxies,
-            platforms: updatedPlatforms,
-          },
-        };
-      }
-      
-      // Main base
-      return { grid: { ...state.grid, selectedBuildId: buildingId, focusedLink: null } };
+      const target = activeGridOf(state);
+      return patchActiveGrid(state, target, {
+        selectedBuildId: buildingId,
+        ...(target.kind === 'base' ? { focusedLink: null } : {}),
+      });
     });
   },
 
@@ -4787,204 +5159,41 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   placeSelectedBuildAt: (pos) => {
     /*
-     * Флаг вместо звука прямо в апдейтере: сайд-эффект внутри `set` — тот же антипаттерн,
-     * из-за которого раньше терялись начисления (bigplan.md, пункт 36).
+     * Флаг и причина вместо звука и уведомления прямо в апдейтере: сайд-эффект внутри `set` —
+     * тот же антипаттерн, из-за которого раньше терялись начисления (bigplan.md, пункт 36).
      */
     let placedOk = false;
+    let refusal: string | null = null;
 
     set((state) => {
-      const activePlatformId = state.galaxies.activePlatformId;
-      
-      // If on platform, build on platform grid
-      if (activePlatformId) {
-        const platformIndex = state.galaxies.platforms.findIndex(p => p.id === activePlatformId);
-        if (platformIndex === -1) return state;
-        
-        const platform = state.galaxies.platforms[platformIndex];
-        const buildId = platform.grid.selectedBuildId;
-        if (!buildId) return state;
-        // Базовая турель и щит платформу не защищают — не даём поставить (bigplan 52).
-        if (!canPlaceOnGrid(buildId, 'platform')) return state;
-
-        /*
-         * Границы сетки платформы (bigplan.md, пункт 45). Проверка была только у главной
-         * базы: на платформе здание можно было поставить за пределами 10×10 — на карте оно
-         * не рисуется, снести его нечем, а ресурсы за него списываются и цикл производства
-         * его считает.
-         */
-        if (pos.x < 0 || pos.y < 0 || pos.x >= platform.grid.width || pos.y >= platform.grid.height) {
-          return state;
-        }
-
-        const k = keyOf(pos);
-        if (platform.grid.tiles[k]) return state;
-
-        const requiredDeposit = requiredDepositForBuilding(buildId);
-        if (requiredDeposit) {
-          const deposits = platform.grid.deposits ?? {};
-          if (deposits[k] !== requiredDeposit) return state;
-        }
-
-        const buildingIndex = state.buildings.findIndex((b) => b.id === buildId);
-        if (buildingIndex === -1) return state;
-
-        const building = state.buildings[buildingIndex];
-        // Здание за квантовым чертежом не ставится без него (Scens/18, §6) — проверка та же, что в панели.
-        if (!isBuildingBlueprintOwned(building.id, state)) return state;
-        if (!isCultureBuildingPlaceable(state, building.id)) return state;
-        const cost = calculateCost(building);
-
-        for (const [resType, amount] of Object.entries(cost)) {
-          const rType = resType as ResourceType;
-          const needed = D(amount);
-          if (!state.resources[rType] || state.resources[rType].amount.lt(needed)) return state;
-        }
-
-        const newResources = { ...state.resources };
-        let buffers = state.grid.buffers;
-        for (const [resType, amount] of Object.entries(cost)) {
-          const rType = resType as ResourceType;
-          if (!newResources[rType]) continue;
-          // Spend from base buffer
-          const cur = getBuf(buffers, 'base', rType);
-          const next = cur.sub(amount).max(D(0));
-          buffers = setBuf(buffers, 'base', rType, next);
-          newResources[rType] = { ...newResources[rType], amount: next };
-        }
-
-        const newBuildings = [...state.buildings];
-        newBuildings[buildingIndex] = { ...building, count: building.count + 1 };
-
-        // Создаём обновлённые tiles с новым зданием для платформы
-        const nextPlatformTiles = {
-          ...platform.grid.tiles,
-          [k]: buildId,
-        };
-
-        /*
-         * Лимиты складов БАЗЫ считаются по клеткам БАЗЫ. Здесь передавались клетки платформы:
-         * на кадр между постройкой и следующим тиком база теряла все складские бонусы, а
-         * `recomputeCaps` тем же вызовом обрезает `amount` по этому заниженному потолку.
-         */
-        const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
-        const capped = recomputeCaps(newResources, newBuildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
-
-        // Стройка на платформе идёт по тем же правилам, что и на базе (см. пункт 18).
-        const platformPaidCost: Partial<Record<ResourceType, string>> = {};
-        for (const [resType, amount] of Object.entries(cost)) {
-          platformPaidCost[resType as ResourceType] = D(amount).toString();
-        }
-
-        // Place building on platform
-        const updatedPlatforms = [...state.galaxies.platforms];
-        updatedPlatforms[platformIndex] = {
-          ...platform,
-          grid: {
-            ...platform.grid,
-            tiles: nextPlatformTiles,
-            tileJobs: {
-              ...(platform.grid.tileJobs ?? {}),
-              [k]: {
-                kind: 'build' as const,
-                buildingId: buildId,
-                startedAt: Date.now(),
-                duration: Math.round(buildDurationSeconds(building, building.count) * 1000),
-                paidCost: platformPaidCost,
-              },
-            },
-            selected: null,
-            selectedBuildId: null,
-          },
-        };
-        placedOk = true;
-        
-        return {
-          resources: capped,
-          buildings: newBuildings,
-          grid: {
-            ...state.grid,
-            buffers,
-          },
-          galaxies: {
-            ...state.galaxies,
-            platforms: updatedPlatforms,
-          },
-        };
-      }
-      
-      // Main base logic
-      const buildId = state.grid.selectedBuildId;
-      if (!buildId) return state;
-      // Оборона платформы на базе не стреляет и не держит удар — не даём поставить (bigplan 52).
-      if (!canPlaceOnGrid(buildId, 'base')) return state;
-
-      // base tile is reserved
-      if (isBasePos(state.grid, pos)) return state;
-
-      if (pos.x < 0 || pos.y < 0 || pos.x >= state.grid.width || pos.y >= state.grid.height) return state;
+      const target = activeGridOf(state);
+      const { kind, grid } = target;
+      const building = state.buildings.find((b) => b.id === grid.selectedBuildId);
+      if (!building) return state;
 
       const k = keyOf(pos);
-      if (state.grid.tiles[k]) return state;
-
-      const requiredDeposit = requiredDepositForBuilding(buildId);
-      if (requiredDeposit) {
-        const deposits = state.grid.deposits ?? {};
-        if (deposits[k] !== requiredDeposit) return state;
-        /*
-         * На выработанной жиле новую шахту не поставить (bigplan.md, пункт 38): иначе снос
-         * руины и постройка на том же месте были бы бесконечным источником возврата, а сама
-         * шахта не добывала бы ничего.
-         */
-        if (isDepositExhausted(state.grid.depositReserves, k)) return state;
-      }
-
-      const buildingIndex = state.buildings.findIndex((b) => b.id === buildId);
-      if (buildingIndex === -1) return state;
-
-      const building = state.buildings[buildingIndex];
-      // Здание за квантовым чертежом не ставится без него (Scens/18, §6) — проверка та же, что в панели.
-      if (!isBuildingBlueprintOwned(building.id, state)) return state;
-      if (!isCultureBuildingPlaceable(state, building.id)) return state;
       const cost = calculateCost(building);
+      const paid = payFromBase(purseOf(state), cost);
+      refusal = placementRefusal({
+        kind,
+        grid,
+        pos,
+        basePos: getBasePos(grid),
+        building,
+        missing: paid
+          ? {}
+          : Object.fromEntries(
+              Object.entries(cost)
+                .map(([res, need]) => [res, need.sub(getBuf(state.grid.buffers, 'base', res as ResourceType))] as const)
+                .filter(([, lack]) => lack.gt(0)),
+            ),
+        // Те же два замка, что в панели строительства (Scens/18, §6).
+        blueprintOwned: isBuildingBlueprintOwned(building.id, state),
+        cultureOpen: isCultureBuildingPlaceable(state, building.id),
+      });
+      if (refusal || !paid) return state;
 
-      for (const [resType, amount] of Object.entries(cost)) {
-        const rType = resType as ResourceType;
-        const needed = D(amount);
-        if (!state.resources[rType] || state.resources[rType].amount.lt(needed)) return state;
-      }
-
-      const newResources = { ...state.resources };
-      let buffers = state.grid.buffers;
-      for (const [resType, amount] of Object.entries(cost)) {
-        const rType = resType as ResourceType;
-        if (!newResources[rType]) continue;
-        // Spend from base buffer
-        const cur = getBuf(buffers, 'base', rType);
-        const next = cur.sub(amount).max(D(0));
-        buffers = setBuf(buffers, 'base', rType, next);
-        newResources[rType] = { ...newResources[rType], amount: next };
-      }
-
-      const newBuildings = [...state.buildings];
-      newBuildings[buildingIndex] = { ...building, count: building.count + 1 };
-
-      // ФАЗА 8.5: Инициализируем уровень здания при постройке
-      const tileLevels = state.grid.tileLevels || {};
-      const nextTileLevels = { ...tileLevels, [k]: 1 };
-
-      // Создаём обновлённые tiles с новым зданием
-      const nextTiles = { ...state.grid.tiles, [k]: buildId };
-
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
-      const capped = recomputeCaps(newResources, newBuildings, capsMult, nextTileLevels, nextTiles);
-
-      // init tile buffer
-      let nextBuffers = buffers;
-      if (!nextBuffers[k]) nextBuffers = { ...nextBuffers, [k]: {} };
-
-      // Phase 4: Инициализируем эволюцию здания при постройке
-      const tileEvolutionLevels = state.grid.tileEvolutionLevels || {};
-      const nextTileEvolutionLevels = { ...tileEvolutionLevels, [k]: 0 };
+      const newBuildings = state.buildings.map((b) => (b === building ? { ...b, count: b.count + 1 } : b));
 
       /*
        * Стройка занимает время (bigplan.md, пункт 18). Клетка занимается и стоимость
@@ -4993,49 +5202,71 @@ export const useGameStore = create<GameState>((set, get) => ({
        *
        * Кривая обучения считается по УЖЕ построенным зданиям этого типа (building.count до
        * инкремента): десятый майнер ставится заметно быстрее первого.
-       */
-      const buildSeconds = buildDurationSeconds(building, building.count);
-      const paidCost: Partial<Record<ResourceType, string>> = {};
-      for (const [resType, amount] of Object.entries(cost)) {
-        paidCost[resType as ResourceType] = D(amount).toString();
-      }
-      const nextTileJobs = {
-        ...(state.grid.tileJobs ?? {}),
-        [k]: {
-          kind: 'build' as const,
-          buildingId: buildId,
-          startedAt: Date.now(),
-          duration: Math.round(buildSeconds * 1000),
-          paidCost,
-        },
-      };
-
-      /*
+       *
        * Квест на постройку продвигается по ЗАВЕРШЕНИИ, а не по старту — см. обработку
        * завершённых работ в tick. Иначе задание закрывалось бы недостроенным зданием.
        */
-      placedOk = true;
+      const patch: Partial<GridState> = {
+        tiles: { ...grid.tiles, [k]: building.id },
+        tileLevels: { ...(grid.tileLevels ?? {}), [k]: 1 },
+        tileEvolutionLevels: { ...(grid.tileEvolutionLevels ?? {}), [k]: 0 },
+        tileJobs: {
+          ...(grid.tileJobs ?? {}),
+          [k]: {
+            kind: 'build',
+            buildingId: building.id,
+            startedAt: Date.now(),
+            duration: Math.round(buildDurationSeconds(building, building.count) * 1000),
+            ...paidOf(cost),
+          },
+        },
+        selected: pos,
+        selectedBuildId: null, // Сбрасываем режим строительства после установки
+      };
 
+      // Лимиты складов считаются по клеткам БАЗЫ, где бы ни шла стройка.
+      const onBase = kind === 'base';
+      const capsMult = baseCapsMultiplier(state);
+      const capped = recomputeCaps(
+        paid.resources,
+        newBuildings,
+        capsMult,
+        (onBase ? patch.tileLevels : state.grid.tileLevels) ?? {},
+        (onBase ? patch.tiles : state.grid.tiles) ?? {},
+      );
+      const buffers = onBase && !paid.buffers[k] ? { ...paid.buffers, [k]: {} } : paid.buffers;
+
+      placedOk = true;
       return {
         // Поставленное здание и добытчик на жиле — мастерство Аналитика и Геолога (Scens/19, этап 5).
-        stats: bumpMastery(bumpMastery(state.stats, 'buildingsPlaced'), 'minersPlaced', requiredDeposit ? 1 : 0),
+        ...(onBase
+          ? {
+              stats: bumpMastery(
+                bumpMastery(state.stats, 'buildingsPlaced'),
+                'minersPlaced',
+                requiredDepositForBuilding(building.id) ? 1 : 0,
+              ),
+            }
+          : {}),
         resources: capped,
         buildings: newBuildings,
-        grid: {
-          ...state.grid,
-          buffers: nextBuffers,
-          tiles: nextTiles,
-          tileLevels: nextTileLevels,
-          tileEvolutionLevels: nextTileEvolutionLevels,
-          tileJobs: nextTileJobs,
-          selected: pos,
-          selectedBuildId: null, // Сбрасываем режим строительства после установки
-        },
+        ...patchActiveGrid(state, target, patch, buffers),
       };
     });
 
     // Звук постройки (bigplan.md, пункт 16) — после set, не внутри апдейтера.
     if (placedOk) playSfx('place');
+
+    // Молчаливый отказ выглядел поломкой: клик есть, здания нет (аудит 12.2026, п. 145).
+    if (refusal) {
+      const now = Date.now();
+      if (refusal !== lastPlacementRefusal.message || now - lastPlacementRefusal.at > PLACEMENT_REFUSAL_REPEAT_MS) {
+        lastPlacementRefusal = { message: refusal, at: now };
+        playSfx('error');
+        get().addNotification({ type: 'warning', title: 'Построить нельзя', message: refusal });
+      }
+    }
+    return refusal;
   },
 
   /**
@@ -5046,71 +5277,41 @@ export const useGameStore = create<GameState>((set, get) => ({
    */
   cancelTileJob: (pos) => {
     set((state) => {
+      const target = activeGridOf(state);
+      const { kind, grid } = target;
       const k = keyOf(pos);
-      const jobs = state.grid.tileJobs;
-      const job = jobs?.[k];
-      if (!jobs || !job) return state;
+      const job = grid.tileJobs?.[k];
+      if (!job) return state;
 
-      const nextJobs = { ...jobs };
-      delete nextJobs[k];
-
-      // Возвращаем ресурсы в базовый буфер.
-      let buffers = state.grid.buffers;
-      const newResources = { ...state.resources };
-      if (job.paidCost) {
-        for (const [resType, amount] of Object.entries(job.paidCost)) {
-          const rType = resType as ResourceType;
-          if (!newResources[rType]) continue;
-          const cur = getBuf(buffers, 'base', rType);
-          const next = cur.add(D(amount)).min(newResources[rType].max);
-          buffers = setBuf(buffers, 'base', rType, next);
-          newResources[rType] = { ...newResources[rType], amount: next };
-        }
-      }
-
-      const currency = job.paidCredits
-        ? { ...state.currency, credits: state.currency.credits.add(D(job.paidCredits)) }
-        : state.currency;
+      const refund = { ...job.paidCost, credits: job.paidCredits ?? 0 };
+      let purse = refundToBase(
+        purseOf(state),
+        Object.fromEntries(Object.entries(refund).map(([res, amount]) => [res, D(amount)])) as Price,
+      );
+      const currency = { ...state.currency, credits: purse.credits };
 
       if (job.kind === 'upgrade') {
         // Улучшение: здание остаётся на месте на прежнем уровне, снимаем только работу.
+        const { [k]: _done, ...tileJobs } = grid.tileJobs!;
         return {
-          resources: newResources,
+          resources: purse.resources,
           currency,
-          grid: { ...state.grid, buffers, tileJobs: nextJobs },
+          ...patchActiveGrid(state, target, { tileJobs }, purse.buffers),
         };
       }
 
       // Постройка: убираем недостроенное здание с клетки и откатываем счётчик каталога.
-      const nextTiles = { ...state.grid.tiles };
-      delete nextTiles[k];
-      const nextTileLevels = { ...(state.grid.tileLevels ?? {}) };
-      delete nextTileLevels[k];
-      const nextTileEvolutionLevels = { ...(state.grid.tileEvolutionLevels ?? {}) };
-      delete nextTileEvolutionLevels[k];
+      if (kind === 'base') purse = releaseTileBuffers(purse, [k]);
+      const patched = patchActiveGrid(state, target, clearTiles(grid, [k]), purse.buffers);
+      const next = { ...state, ...patched };
+      const newBuildings = uncountBuildings(state.buildings, { [job.buildingId]: 1 }, allTilesOf(next));
 
-      const buildingIndex = state.buildings.findIndex((b) => b.id === job.buildingId);
-      const newBuildings = [...state.buildings];
-      if (buildingIndex !== -1) {
-        const b = newBuildings[buildingIndex];
-        newBuildings[buildingIndex] = { ...b, count: Math.max(0, b.count - 1) };
-      }
-
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
-      const capped = recomputeCaps(newResources, newBuildings, capsMult, nextTileLevels, nextTiles);
-
+      const capsMult = baseCapsMultiplier(state);
       return {
-        resources: capped,
+        ...patched,
+        resources: recomputeCaps(purse.resources, newBuildings, capsMult, next.grid.tileLevels ?? {}, next.grid.tiles),
         currency,
         buildings: newBuildings,
-        grid: {
-          ...state.grid,
-          buffers,
-          tiles: nextTiles,
-          tileLevels: nextTileLevels,
-          tileEvolutionLevels: nextTileEvolutionLevels,
-          tileJobs: nextJobs,
-        },
       };
     });
   },
@@ -5137,105 +5338,55 @@ export const useGameStore = create<GameState>((set, get) => ({
     let ruinRate = 0;
 
     set((state) => {
-      const baseKey = keyOf(getBasePos(state.grid));
+      const target = activeGridOf(state);
+      const { kind, grid } = target;
       /*
        * Разбор руин (bigplan.md, пункт 38): здание на выработанной жиле возвращает 25–50%
        * всего вложенного вместе с улучшениями. Бросок делается ЗДЕСЬ и один на действие —
        * планировщик обязан остаться чистой функцией, а разная ставка на каждую клетку в
        * одном сносе выглядела бы как случайный обсчёт.
        */
-      const reserves = state.grid.depositReserves;
       const ruinRefundRate = rollRuinRefundRate(Math.random());
-      const plan = planDemolition(
-        positions.map(keyOf),
-        state.grid.tiles,
-        state.buildings,
-        calculateCost,
-        {
-          baseKey,
-          tileJobs: state.grid.tileJobs,
-          tileLevels: state.grid.tileLevels,
-          ruinRefundRate,
-          isRuined: (key) =>
-            requiredDepositForBuilding(state.grid.tiles[key]) !== null &&
-            isDepositExhausted(reserves, key),
-        },
-      );
+      const plan = planDemolition(positions.map(keyOf), grid.tiles, state.buildings, demolitionCostOf, {
+        ...demolitionOptionsOf(state),
+        ruinRefundRate,
+      });
 
       skippedBase = plan.skipped.some((s) => s.reason === 'base');
       if (isEmptyPlan(plan)) return state;
 
       ruinedCount = plan.ruined.keys.length;
-      ruinRate = ruinRefundRate;
-
-      const nextTiles = { ...state.grid.tiles };
-      const nextTileLevels = { ...(state.grid.tileLevels ?? {}) };
-      const nextTileEvolutionLevels = { ...(state.grid.tileEvolutionLevels ?? {}) };
-      const nextTileDisabled = { ...(state.grid.tileDisabled ?? {}) };
-      const nextTileJobs = { ...(state.grid.tileJobs ?? {}) };
-
-      for (const key of plan.keys) {
-        delete nextTiles[key];
-        delete nextTileLevels[key];
-        delete nextTileEvolutionLevels[key];
-        // Снятый флаг «выключено» и незавершённая работа: без этого на новом здании,
-        // построенном на той же клетке, оставались бы настройки прежнего.
-        delete nextTileDisabled[key];
-        delete nextTileJobs[key];
-      }
-
-      // Счётчики каталога — одним проходом по затронутым типам.
-      const newBuildings = state.buildings.map((b) => {
-        const removed = plan.countByBuilding[b.id];
-        return removed ? { ...b, count: Math.max(0, b.count - removed) } : b;
-      });
-
-      // Возврат в базовый буфер.
-      const newResources = { ...state.resources };
-      let buffers = state.grid.buffers;
-      for (const [resType, amount] of Object.entries(plan.refund)) {
-        const rType = resType as ResourceType;
-        if (!newResources[rType] || !amount) continue;
-        const cur = getBuf(buffers, 'base', rType);
-        // Обрезаем по вместимости: как и любой другой доход, возврат не может превысить склад.
-        const next = cur.add(amount).min(newResources[rType].max);
-        buffers = setBuf(buffers, 'base', rType, next);
-        newResources[rType] = { ...newResources[rType], amount: next };
-      }
-
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
-      const capped = recomputeCaps(newResources, newBuildings, capsMult, nextTileLevels, nextTiles);
-
+      ruinRate = plan.ruined.rate;
       removedCount = plan.keys.length;
 
-      /*
-       * Кредиты к возврату план считал давно (незавершённые работы), но стор их не начислял:
-       * снос клетки с оплаченным улучшением молча съедал кредиты. С разбором руин это стало
-       * заметно — там кредиты за улучшения и есть основная часть возврата.
-       */
-      const nextCurrency = plan.refundCredits.gt(0)
-        ? { ...state.currency, credits: state.currency.credits.add(plan.refundCredits) }
-        : state.currency;
+      let purse = refundToBase(purseOf(state), { ...plan.refund, credits: plan.refundCredits });
+      if (kind === 'base') {
+        purse = releaseTileBuffers(purse, plan.keys);
+        // Кэш «правило уже срабатывало» привязан к клетке: новое здание начинает с чистого.
+        for (const key of plan.keys) buildingRuleFiredCache.delete(key);
+      }
+
+      const patched = patchActiveGrid(
+        state,
+        target,
+        {
+          ...clearTiles(grid, plan.keys),
+          // Выбранная клетка могла быть только что снесена — иначе инспектор покажет призрак.
+          selected: grid.selected && plan.keys.includes(keyOf(grid.selected)) ? null : grid.selected,
+        },
+        purse.buffers,
+      );
+      const next = { ...state, ...patched };
+      const newBuildings = uncountBuildings(state.buildings, plan.countByBuilding, allTilesOf(next));
+      const capsMult = baseCapsMultiplier(state);
 
       return {
+        ...patched,
         // Снос руками — мастерство Санитара (Scens/19, этап 5); считаем клетки, а не клики.
         stats: bumpMastery(state.stats, 'manualDemolitions', plan.keys.length),
-        grid: {
-          ...state.grid,
-          tiles: nextTiles,
-          tileLevels: nextTileLevels,
-          tileEvolutionLevels: nextTileEvolutionLevels,
-          tileDisabled: nextTileDisabled,
-          tileJobs: nextTileJobs,
-          buffers,
-          // Выбранная клетка могла быть только что снесена — иначе инспектор покажет призрак.
-          selected: state.grid.selected && plan.keys.includes(keyOf(state.grid.selected))
-            ? null
-            : state.grid.selected,
-        },
         buildings: newBuildings,
-        resources: capped,
-        currency: nextCurrency,
+        resources: recomputeCaps(purse.resources, newBuildings, capsMult, next.grid.tileLevels ?? {}, next.grid.tiles),
+        currency: { ...state.currency, credits: purse.credits },
       };
     });
 
@@ -5276,12 +5427,13 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (positions.length === 0) return;
 
     set((state) => {
-      const next = { ...(state.grid.tileDisabled ?? {}) };
+      const target = activeGridOf(state);
+      const next = { ...(target.grid.tileDisabled ?? {}) };
       let changed = false;
 
       for (const pos of positions) {
         const key = keyOf(pos);
-        const buildingId = state.grid.tiles[key];
+        const buildingId = target.grid.tiles[key];
         // Пустые клетки и здания, которые нельзя отключать, молча пропускаем.
         if (!buildingId || !isBuildingDisableable(buildingId)) continue;
 
@@ -5294,7 +5446,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       if (!changed) return state;
-      return { grid: { ...state.grid, tileDisabled: next } };
+      return patchActiveGrid(state, target, { tileDisabled: next });
     });
   },
 
@@ -5317,18 +5469,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       const actual = res.amount.min(sellAmount);
       if (actual.lte(0)) return state;
 
-      // Calculate sell price using market event and active policies.
-      // tradePriceMultiplier was declared on trade policies but never read anywhere.
-      const price = state.market.prices[type];
-      const eventMult = state.market.event?.multiplier ?? 1.0;
-      const policyEffects = aggregatePolicyEffects(state.politics.activePolicies);
-      const tradeMult = policyEffects.tradePrice;
-      // sellCredits — отдельная ручка «экспортных» политик поверх цены рынка.
-      const earned = price
-        .mul(actual)
-        .mul(D(eventMult))
-        .mul(D(tradeMult))
-        .mul(policyEffects.specials.sellCredits);
+      // Цена — общая для всех сделок (core/systems/marketPrice.ts): ручная продажа не знала
+      // «Маржи», хотя улучшение обещает её именно на продаже (аудит 12.2026, п. 130).
+      const terms = tradeTermsOf(state.politics.activePolicies, state.research.levels);
+      const quote = marketQuote(state.market.prices[type], state.market.event?.multiplier);
+      const earned = sellUnitPrice(quote, terms).mul(actual);
 
       const nextResources = { ...state.resources };
       // Remove from base buffer
@@ -5368,14 +5513,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       const res = state.resources[type];
       if (!res) return state;
 
-      // Calculate buy price (30% markup).
-      // The policy trade multiplier is applied as a DIVISOR here: a policy that improves trade
-      // terms must make buying cheaper, not more expensive, or "better prices" would be a
-      // downside on the purchase side.
-      const price = state.market.prices[type];
-      const eventMult = state.market.event?.multiplier ?? 1.0;
-      const tradeMult = aggregatePolicyEffects(state.politics.activePolicies).tradePrice;
-      const unitCost = price.mul(D(eventMult)).mul(D(1.3)).div(D(tradeMult)); // +30% markup for buying
+      // Наценка и торговые политики — в marketPrice.ts: покупка всегда дороже продажи. Раньше
+      // под «Свободным рынком» она стоила 1,04 котировки при продаже по 1,25 (аудит 12.2026, п. 27).
+      const terms = tradeTermsOf(state.politics.activePolicies, state.research.levels);
+      const quote = marketQuote(state.market.prices[type], state.market.event?.multiplier);
+      const unitCost = buyUnitPrice(quote, terms);
 
       const currentCredits = state.currency.credits;
       if (currentCredits.lte(0)) return state;
@@ -5528,7 +5670,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       if (type === 'buy') {
         // Lock credits as collateral
-        collateral = targetPriceDec.mul(amountDec).mul(D(1.3)); // +30% markup
+        const terms = tradeTermsOf(state.politics.activePolicies, state.research.levels);
+        collateral = buyOrderCollateral(targetPriceDec, amountDec, terms);
         if (nextCurrency.credits.lt(collateral)) return state;
         nextCurrency.credits = nextCurrency.credits.sub(collateral);
       } else {
@@ -5611,7 +5754,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         const desired = runGridSize(mapId, levels);
         grid = ensureGridSize(grid as any, desired.width, desired.height, mapId) as any;
       }
-      const capsMult = computeCapsMultiplier(levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state, levels);
 
       let resources = syncResourcesFromBase({ ...state.resources }, grid.buffers);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
@@ -5762,7 +5905,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       let buffers = spendCostFromBase(state.grid.buffers, cost);
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
@@ -5793,7 +5936,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let buffers = spendCostFromBase(state.grid.buffers, cost);
 
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
@@ -5823,7 +5966,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let buffers = spendCostFromBase(state.grid.buffers, cost);
 
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
@@ -5866,7 +6009,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const newBaseHp = state.combat.baseHp.add(EMERGENCY_REPAIR_HP.dec()).min(state.combat.baseMaxHp);
 
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
@@ -5960,7 +6103,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Лимит энергии зависит от политик, поэтому его надо пересчитать сразу: иначе бонус
       // «удвоенных аккумуляторов» проявился бы только после следующей постройки/продажи.
       setPolicyEnergyStorageMult(aggregatePolicyEffects(nextActive).specials.energyStorage);
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       const resources = recomputeCaps(
         { ...state.resources },
         state.buildings,
@@ -6007,10 +6150,10 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const nextActive = state.politics.activePolicies.filter(id => id !== policyId);
 
-      // Симметрично активации: снятие политики может УМЕНЬШИТЬ лимит энергии, и излишек
-      // должен быть срезан здесь же, а не «висеть» над кэпом до ближайшей перестройки.
+      // Симметрично активации: снятие политики может УМЕНЬШИТЬ лимит энергии. Накопленное
+      // сверх него остаётся и тратится, но больше не растёт (см. stockCeiling).
       setPolicyEnergyStorageMult(aggregatePolicyEffects(nextActive).specials.energyStorage);
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       const resources = recomputeCaps(
         { ...state.resources },
         state.buildings,
@@ -6089,7 +6232,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         return b;
       });
 
-      const capsMult = computeCapsMultiplier(state.research.levels, nextMeta.qubits);
+      const capsMult = baseCapsMultiplier({ ...state, meta: nextMeta });
       let resources = recomputeCaps({ ...INITIAL_RESOURCES }, nextBuildings, capsMult, {}, nextTiles);
       const buffers = clampBaseBufferToCaps(nextGrid.buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
@@ -6130,7 +6273,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       let buffers = spendCostFromBase(state.grid.buffers, cost);
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
+      const capsMult = baseCapsMultiplier(state);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
@@ -6401,6 +6544,24 @@ export const useGameStore = create<GameState>((set, get) => ({
       const specials = policyEffects.specials;
       // Булевы флаги снимаем здесь же — внутри цикла по тайлам Set.has() был бы лишним.
       const gasPlantGasoline = policyEffects.specialEffects.has('gas_power_produces_gasoline');
+
+      // Условия сделок за кредиты и предел автоматической торговли за шаг (marketPrice.ts).
+      const terms = tradeTermsFrom(policyEffects, levels);
+      const tradeLineUnits = tradeLinePerSecond(levels).mul(dt);
+
+      /*
+       * Фактический выпуск минус фактический расход за шаг — по нему считается пик производства
+       * (runPeak.ts). Энергия сюда не попадает: цены у неё нет.
+       */
+      const netOutputTick: Partial<Record<ResourceType, Decimal>> = {};
+      const countOutput = (r: ResourceType, amount: Decimal) => {
+        netOutputTick[r] = (netOutputTick[r] ?? D_ZERO).add(amount);
+      };
+      /** Разовые поступления на склад за шаг: в показанную ставку «±N/с» они не входят (netRate.ts). */
+      const oneOffGoods: Partial<Record<ResourceType, Decimal>> = {};
+      const countOneOff = (r: ResourceType, amount: Decimal) => {
+        oneOffGoods[r] = (oneOffGoods[r] ?? D_ZERO).add(amount);
+      };
 
       /*
        * «Роботы ускоряют производство»: каждый произведённый робот даёт +robotBonusPerUnit
@@ -6713,7 +6874,36 @@ export const useGameStore = create<GameState>((set, get) => ({
         { key: `${basePosition.x},${basePosition.y}`, pos: basePosition },
         scan.activeStorageNodes,
       );
-      
+
+      /*
+       * Авто-продажа из настроек здания: со склада БАЗЫ за кредиты. Функцией, потому что звать её
+       * надо из двух мест: здание с полным складом выходит из обработки клетки раньше конца, и
+       * продажа молчала именно тогда, когда нужна (аудит 12.2026, п. 58).
+       */
+      const autoSellFromBase = (rules: import('../core/gameTypes.buildings').AutoSellConfig[] | undefined) => {
+        if (!rules || rules.length === 0) return;
+        for (const rule of rules) {
+          const r = rule.resource;
+          if (!(TRADEABLE as string[]).includes(r)) continue;
+          const have = getBuf(buffers, baseKey, r);
+          const unitPrice = sellUnitPrice(
+            marketQuote(state.market.prices[r as TradeResourceType], state.market.event?.multiplier),
+            terms,
+          );
+          const amount = autoSellAmount({
+            rule,
+            have,
+            cap: newResources[r]?.max ?? D_ZERO,
+            unitPrice,
+            maxUnits: tradeLineUnits,
+          });
+          if (amount.lte(0)) continue;
+          buffers = setBuf(buffers, baseKey, r, have.sub(amount));
+          // Кредиты начислит генерация валют ниже: её владелец один.
+          autoSellCreditsEarned = autoSellCreditsEarned.add(unitPrice.mul(amount));
+        }
+      };
+
       for (const b of buildingsWithProximity) {
         if (b.count <= 0) continue;
 
@@ -6815,6 +7005,8 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
 
             if (!canProduceAny) {
+              // Выпуск встал из-за полного склада — разгрузить его и есть дело автопродажи.
+              autoSellFromBase(tileSettings?.autoSell);
               continue;
             }
           }
@@ -6859,11 +7051,16 @@ export const useGameStore = create<GameState>((set, get) => ({
               if (rType === 'energy') continue;
               if (!(TRADEABLE as string[]).includes(rType)) continue;
 
-              const p = (tilePolicy as any)[rType] as { import?: boolean; export?: boolean } | undefined;
+              // `?.`: Снабженец работает и на клетке без своей политики. Без него первое же такое
+              // здание роняло шаг целиком, и игра вставала до выключения демона — а он в сейве
+              // (аудит 12.2026, п. 4).
+              const p = tilePolicy?.[rType as TradeResourceType];
               const byPolicy = Boolean(p?.import);
               if (!byPolicy && !supplierPaid) continue;
 
-              const need = D(perSecond).mul(dtFacilities);
+              // Нужда с уровнем и режимом — та же, что спишется ниже: иначе здание 10-го уровня
+              // докупало бы десятую часть сырья (аудит 12.2026, п. 59).
+              const need = D(perSecond).mul(dtFacilities).mul(state.grid.tileLevels?.[tileKey] || 1).mul(consumptionMult);
               if (need.lte(0)) continue;
 
               const available = getBuf(buffers, tileKey, rType);
@@ -6889,7 +7086,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               const curE = getBuf(buffers, baseKey, 'energy');
               if (curE.lte(0)) continue;
 
-              const desired = missing.min(D(12).mul(dt));
+              const desired = missing.min(tradeLineUnits);
               const affordable = curE.div(unitCost).max(D(0));
               const actual = desired.min(affordable);
               if (actual.lte(0)) continue;
@@ -6910,12 +7107,12 @@ export const useGameStore = create<GameState>((set, get) => ({
               const rType = resType as ResourceType;
               if (rType === 'energy') continue; // Энергия всегда доступна с базы
               
-              const need = D(perSecond).mul(dtFacilities);
+              const need = D(perSecond).mul(dtFacilities).mul(state.grid.tileLevels?.[tileKey] || 1).mul(consumptionMult);
               if (need.lte(0)) continue;
 
               const currentAvailable = getBuf(buffers, tileKey, rType);
               // Держим буфер на 5 секунд работы вместо одного тика
-              const targetBuffer = D(perSecond).mul(5);
+              const targetBuffer = deliveryBuffer(D(perSecond), need);
               let shortfall = targetBuffer.sub(currentAvailable).max(D(0));
               
               if (shortfall.gt(0)) {
@@ -7064,6 +7261,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 const net = specials.recycleRate > 0 ? consume.mul(1 - specials.recycleRate) : consume;
                 const localCur = getBuf(buffers, tileKey, rType);
                 buffers = setBuf(buffers, tileKey, rType, localCur.sub(net));
+                countOutput(rType, net.neg());
               }
             }
           }
@@ -7239,6 +7437,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 // Автоматическая логистика доставит их туда, где они нужны
                 const cur = getBuf(buffers, tileKey, rType);
                 buffers = setBuf(buffers, tileKey, rType, cur.add(produced));
+                countOutput(rType, produced);
               }
             }
 
@@ -7262,6 +7461,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 const cap = newResources.gasoline?.max;
                 if (!cap || cap.lte(0) || cur.lt(cap)) {
                   buffers = setBuf(buffers, baseKey, 'gasoline', cur.add(byproduct));
+                  countOutput('gasoline', byproduct);
                 }
               }
             }
@@ -7290,7 +7490,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 const sellable = have.sub(keep).max(D(0));
                 if (sellable.lte(0)) continue;
 
-                const sellAmt = sellable.min(D(12).mul(dt));
+                const sellAmt = sellable.min(tradeLineUnits);
                 if (sellAmt.lte(0)) continue;
 
                 const price = state.market.prices[r];
@@ -7318,50 +7518,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
           }
 
-          // ФАЗА 5: Обработка авто-продажи из настроек здания (tileSettings.autoSell)
-          // Продаём ресурсы с БАЗЫ (baseKey) за кредиты
-          if (tileSettings?.autoSell && tileSettings.autoSell.length > 0) {
-            for (const autoSellConfig of tileSettings.autoSell) {
-              if (!autoSellConfig.enabled) continue;
-              
-              const r = autoSellConfig.resource;
-              // Проверяем что ресурс торгуемый
-              if (!(TRADEABLE as string[]).includes(r)) continue;
-              
-              // Проверяем ресурсы на БАЗЕ, а не в буфере здания
-              const have = getBuf(buffers, baseKey, r);
-              if (have.lte(0)) continue;
-              
-              // Получаем cap для этого ресурса
-              const resourceCap = newResources[r]?.max ?? D(0);
-              if (resourceCap.lte(0)) continue;
-              
-              // Продаём только если заполнение > порога
-              const fillPercent = have.div(resourceCap).mul(100);
-              if (fillPercent.lt(autoSellConfig.threshold)) continue;
-              
-              // Оставляем keepAmount
-              const keepAmount = D(autoSellConfig.keepAmount || '0');
-              const sellable = have.sub(keepAmount).max(D(0));
-              if (sellable.lte(0)) continue;
-              
-              // Проверяем минимальную цену если задана
-              const price = state.market.prices[r as TradeResourceType];
-              if (autoSellConfig.minPrice && price.lt(D(autoSellConfig.minPrice))) continue;
-              
-              const sellAmt = sellable.min(D(12).mul(dt));
-              if (sellAmt.lte(0)) continue;
-              
-              // Продажа за КРЕДИТЫ (экспортные политики повышают выручку)
-              const earned = price.mul(sellAmt).mul(D(tradeMult)).mul(specials.sellCredits);
-
-              // Вычитаем ресурсы с базы
-              buffers = setBuf(buffers, baseKey, r, have.sub(sellAmt).max(D(0)));
-              
-              // Накапливаем заработанные кредиты (добавим к nextCurrency позже)
-              autoSellCreditsEarned = autoSellCreditsEarned.add(earned);
-            }
-          }
+          autoSellFromBase(tileSettings?.autoSell);
         }
       }
 
@@ -7489,10 +7646,13 @@ export const useGameStore = create<GameState>((set, get) => ({
           const building = buildingsMap.get(buildingId);
           if (!building?.production) continue;
 
-          // ФАЗА 5: Проверяем disabled и enabled
+          /*
+           * Остановка живёт только в tileDisabled. Поле `enabled` из настроек удалено (bigplan
+           * 42), а проверка `!enabled` здесь осталась — и любая настройка здания (режим,
+           * приоритет, автопродажа) выбрасывала его из ставок (аудит 12.2026, п. 153).
+           */
           if (tileDisabled[tileKey]) continue;
           const tileSett = state.grid.tileSettings?.[tileKey];
-          if (tileSett && !tileSett.enabled) continue;
 
           /*
            * Разрушенная шахта (жила выработана) в ставках не участвует: иначе панель
@@ -7540,10 +7700,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           const building = buildingsMap.get(buildingId);
           if (!building?.consumption) continue;
           
-          // ФАЗА 5: Проверяем disabled и enabled
           if (tileDisabled[tileKey]) continue;
           const tileSett = state.grid.tileSettings?.[tileKey];
-          if (tileSett && !tileSett.enabled) continue;
           
           const buildingLevel = state.grid.tileLevels?.[tileKey] || 1;
           
@@ -7596,33 +7754,32 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       /*
        * ПИК ПРОИЗВОДСТВА ЗАБЕГА (Scens/19, этап 0.2) — в core/systems/runPeak.ts.
-       * Те же нетто-ставки, что видит панель ресурсов, × энергоэффективность этого тика.
+       * Считается по тому, что здания выпустили и израсходовали на этом шаге, а не по паспортным
+       * ставкам: завод без сырья и вне сети давал полный пик (аудит 12.2026, п. 154).
        * Новый объект prestige — только когда пик вырос: иначе панель престижа
        * перерисовывалась бы 20 раз в секунду впустую.
        */
       let nextPrestige = state.prestige;
       {
-        const value = productionValuePerSec(productionRates, energyEfficiency);
-        if (value.gt(state.prestige.runPeakValuePerSec ?? D(0))) {
+        const peak = state.prestige.runPeakValuePerSec ?? D_ZERO;
+        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt });
+        if (value.gt(peak)) {
           nextPrestige = { ...state.prestige, runPeakValuePerSec: value };
         }
       }
 
-      // Production Matrix: Auto-Sort (delete cheap resources to prevent clogging)
+      // Production Matrix: Auto-Sort — списывает только продукт, который глушит соседний
+      // (core/systems/autoSort.ts), а не любое сырьё с полного склада, как раньше.
       if (autoSortEnabled) {
-        for (const r of ['ore', 'ice', 'carbon'] as const) {
-          const cap = newResources[r].max;
-          if (cap.lte(0)) continue;
-          const cur = getBuf(buffers, baseKey, r);
-          if (cur.lte(0)) continue;
-          const ratio = cur.div(cap).toNumber();
-          if (!Number.isFinite(ratio)) continue;
-          if (ratio >= autoSortStartRatio) {
-            const target = cap.mul(D(autoSortTargetRatio));
-            if (cur.gt(target)) {
-              buffers = setBuf(buffers, baseKey, r, target);
-            }
-          }
+        const working = buildingsWithProximity.filter((b) =>
+          tilesByBuildingId.get(b.id)?.some((key) => !tileDisabled[key]),
+        );
+        const fillOf = (r: ResourceType) => {
+          const cap = newResources[r]?.max;
+          return cap?.gt(0) ? getBuf(buffers, baseKey, r).div(cap).toNumber() : NaN;
+        };
+        for (const r of autoSortVictims(working, fillOf, autoSortStartRatio)) {
+          buffers = setBuf(buffers, baseKey, r, newResources[r].max.mul(autoSortTargetRatio));
         }
 
         // Re-sync after deletion.
@@ -7631,6 +7788,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Market update
       let nextMarket = state.market;
+      let orderCredits = D_ZERO;
       if (now >= state.market.nextUpdateAt) {
         const event = rollEvent();
         const prices = updateMarketPrices(state.market.prices);
@@ -7639,68 +7797,31 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Выдача и протухание контрактов вынесены из обновления рынка в отдельный блок ниже:
         // они живут по своему таймеру, а не по 30-секундному тику цен.
 
-        // Process trading orders
-        let orders = state.market.orders ?? [];
-        const executedOrders: string[] = [];
-        let nextCurrency = state.currency;
-        
-        // Добавляем кредиты от autoSell зданий
-        if (autoSellCreditsEarned.gt(0)) {
-          nextCurrency = {
-            ...nextCurrency,
-            credits: nextCurrency.credits.add(autoSellCreditsEarned)
-          };
+        /*
+         * Лимитные ордера — в core/systems/marketOrders.ts. Кредиты копим и отдаём в генерацию
+         * валют ниже: здешняя локальная `nextCurrency` терялась, и вместе с ней пропадали
+         * выручка ордеров и залог (аудит 12.2026, п. 32). Автопродажа сюда НЕ входит — её
+         * начисляет та же генерация валют, второе начисление удвоило бы выручку.
+         */
+        const settled = settleLimitOrders({
+          orders: state.market.orders ?? [],
+          now,
+          quoteOf: (r) => marketQuote(prices[r], event?.multiplier),
+          terms,
+        });
+        orderCredits = settled.credits;
+        for (const [res, amount] of Object.entries(settled.goods) as Array<[TradeResourceType, Decimal]>) {
+          buffers = setBuf(buffers, baseKey, res, getBuf(buffers, baseKey, res).add(amount));
+          countOneOff(res, amount);
         }
-        
-        for (const order of orders) {
-          // Check if order expired
-          if (order.expiresAt <= now) {
-            executedOrders.push(order.id);
-            // Return collateral
-            if (order.type === 'buy') {
-              nextCurrency = {
-                ...nextCurrency,
-                credits: nextCurrency.credits.add(order.collateral)
-              };
-            } else {
-              const cur = getBuf(buffers, baseKey, order.resource);
-              buffers = setBuf(buffers, baseKey, order.resource, cur.add(order.collateral));
-            }
-            continue;
-          }
-          
-          // Check if target price reached
-          const currentPrice = prices[order.resource];
-          const eventMult = event?.multiplier ?? 1.0;
-          const effectivePrice = currentPrice.mul(D(eventMult));
-          
-          if (order.type === 'buy' && effectivePrice.lte(order.targetPrice)) {
-            // Execute buy order
-            executedOrders.push(order.id);
-            const cur = getBuf(buffers, baseKey, order.resource);
-            buffers = setBuf(buffers, baseKey, order.resource, cur.add(order.amount));
-            // Collateral was already locked, no need to return
-          } else if (order.type === 'sell' && effectivePrice.gte(order.targetPrice)) {
-            // Execute sell order
-            executedOrders.push(order.id);
-            const earned = order.targetPrice.mul(order.amount);
-            nextCurrency = {
-              ...nextCurrency,
-              credits: nextCurrency.credits.add(earned)
-            };
-            // Resources were already locked, no need to return
-          }
-        }
-        
-        orders = orders.filter(o => !executedOrders.includes(o.id));
-        
+
         nextMarket = {
           ...state.market,
           prices,
           event,
           nextUpdateAt: now + MARKET_UPDATE_SECONDS.get() * 1000,
           history,
-          orders,
+          orders: settled.orders,
         };
       }
 
@@ -7756,7 +7877,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           if (have.lte(limit)) continue;
 
           const excess = have.sub(limit);
-          let remainingSell = excess.min(D(12).mul(dt));
+          let remainingSell = excess.min(tradeLineUnits);
           if (remainingSell.lte(0)) continue;
 
           const price = nextMarket.prices[t];
@@ -7778,7 +7899,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           // Фаза 2: Если энергия полная и остались излишки - продаём за кредиты.
           // Фаза 1 выше меняет ресурс на энергию, а не на кредиты, поэтому там sellCredits не к месту.
           if (remainingSell.gt(0)) {
-            const earnedCredits = price.mul(remainingSell).mul(D(tradeMult)).mul(specials.sellCredits);
+            const unitPrice = sellUnitPrice(marketQuote(price, nextMarket.event?.multiplier), terms);
+            const earnedCredits = unitPrice.mul(remainingSell);
             buffers = setBuf(buffers, baseKey, t, have.sub(remainingSell).max(D(0)));
             // Накапливаем кредиты, добавим к nextCurrency позже
             autoSellCreditsEarned = autoSellCreditsEarned.add(earnedCredits);
@@ -8005,7 +8127,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               energyConsumedTick = energyConsumedTick.add(energyConsumed);
               energyDrainCombatShieldTick = energyDrainCombatShieldTick.add(energyConsumed);
             }
-            newResources.energy.amount = getBuf(buffers, baseKey, 'energy').min(newResources.energy.max);
+            newResources.energy.amount = getBuf(buffers, baseKey, 'energy').min(stockCeiling(newResources.energy.amount, newResources.energy.max));
 
             // Apply Shield Boost multiplier to regen
             const regen = shieldDef.shieldRegenPerSecond.mul(combatMult).mul(aegisShieldBoostMult).mul(shieldCount).mul(dt).mul(ratio);
@@ -8089,7 +8211,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               energyConsumedTick = energyConsumedTick.add(energyConsumed);
               energyDrainCombatTurretsTick = energyDrainCombatTurretsTick.add(energyConsumed);
             }
-            newResources.energy.amount = getBuf(buffers, baseKey, 'energy').min(newResources.energy.max);
+            newResources.energy.amount = getBuf(buffers, baseKey, 'energy').min(stockCeiling(newResources.energy.amount, newResources.energy.max));
 
             // Apply Turret Overdrive multiplier to damage.
             // Турели получают обе политические ручки: damage — как любое оружие игрока,
@@ -8266,7 +8388,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           if (amt.lte(0)) continue;
           const cur = getBuf(buffers, baseKey, r);
           buffers = setBuf(buffers, baseKey, r, cur.add(amt));
-          parts.push(`${r}: +${amt.toString()}`);
+          countOneOff(r, amt);
+          parts.push(expeditionLootLine(r, amt, cur, newResources[r].max));
         }
 
         const bp = 1
@@ -8333,7 +8456,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         tiles: state.grid.tiles,
         dt,
         energyEfficiency,
-        autoSellCredits: autoSellCreditsEarned,
+        autoSellCredits: autoSellCreditsEarned.add(orderCredits),
         researchMultipliers: {
           artifacts: artifactBonuses.researchSpeed,
           ascension: ascensionResearchMult,
@@ -8349,8 +8472,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         policyCreditsPerSecond: policyEffects.creditsPerSecond,
         influenceMultiplier: specials.influence * prestigeMult.influence,
         activePolicies: state.politics.activePolicies,
-        // Соседство и районы для лабораторий, ферм и политцентров (у них нет `production`).
-        proximityMultipliers: currencyProximityMultipliers(buildingsWithProximity),
+        // Соседство, районы и политики по зданию для лабораторий, ферм и политцентров (у них нет `production`).
+        proximityMultipliers: currencyProximityMultipliers(buildingsWithProximity, policyEffects.buildingTypeMultipliers),
       });
       let nextCurrency = currencyStep.currency;
 
@@ -8388,13 +8511,19 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
       }
 
-      // Production display = change in base buffer per second (approx, includes combat drain)
+      // Ставка «±N/с»: изменение склада базы за секунду, без разовых поступлений (netRate.ts).
       if (dt > 0) {
         for (const r of Object.keys(newResources) as ResourceType[]) {
-          const after = getBuf(buffers, baseKey, r);
-          const delta = after.sub(baseBefore[r]);
+          const production = netRatePerSecond({
+            prev: state.resources[r]?.production ?? D_ZERO,
+            before: baseBefore[r],
+            after: getBuf(buffers, baseKey, r),
+            max: newResources[r].max,
+            oneOff: oneOffGoods[r],
+            dt,
+          });
           // Важно: создаем новый объект чтобы Zustand заметил изменение
-          newResources[r] = { ...newResources[r], production: delta.div(dt) };
+          newResources[r] = { ...newResources[r], production };
         }
       }
 
@@ -8508,7 +8637,8 @@ export const useGameStore = create<GameState>((set, get) => ({
          * набором правил, что и база, — в чистом модуле `platformProduction`.
          */
         const platformTick = computePlatformTick({
-          tiles: updatedPlatform.grid.tiles,
+          // Выключенное на платформе здание не ест и не производит — как на базе (аудит 12.2026, п. 49).
+          tiles: withoutDisabledTiles(updatedPlatform.grid),
           tileJobs: updatedPlatform.grid.tileJobs,
           tileLevels: updatedPlatform.grid.tileLevels,
           deposits: updatedPlatform.grid.deposits,
@@ -8546,6 +8676,11 @@ export const useGameStore = create<GameState>((set, get) => ({
           radarCount: platformDefense.radarCount,
           shieldRegenPerSecond: platformDefense.shieldRegenPerSecond,
         };
+        updatedPlatform.shieldMaxHp = platformShieldMax(
+          updatedPlatform.upgrades?.defense ?? 0,
+          platformDefense.shieldMaxHp,
+        );
+        updatedPlatform.shieldHp = D(updatedPlatform.shieldHp).min(updatedPlatform.shieldMaxHp);
 
         /*
          * Молча вставшая платформа выглядит как баг: ресурсы не растут, а почему — не
@@ -8758,10 +8893,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         ...state.galaxies,
         platforms: [...state.galaxies.platforms], // Create a new array copy for proper updates
         fuelReserve: D(state.galaxies.fuelReserve),
-        // Clear active platform if it was destroyed
-        activePlatformId: destroyedPlatformIds.includes(state.galaxies.activePlatformId || '') 
-          ? undefined 
-          : state.galaxies.activePlatformId,
+        // Уничтоженной — и пропавшей из старого сейва — платформы на экране быть не может (п. 146).
+        activePlatformId: survivingPlatforms.some((p) => p.id === state.galaxies.activePlatformId)
+          ? state.galaxies.activePlatformId
+          : undefined,
       };
       
       /*
@@ -9015,73 +9150,76 @@ export const useGameStore = create<GameState>((set, get) => ({
           if (now >= caravan.arrivalTime) {
             caravan.status = 'delivered';
             
-            // Deliver cargo to destination
-            if (caravan.toId === 'main_base') {
+            /*
+             * Платформу могли удалить или уничтожить, пока караван был в пути (аудит 12.2026,
+             * п. 152). Груз тогда пропадал целиком, а игра рапортовала об успешной доставке.
+             * Теперь он возвращается на базу, а о потерях на полном складе говорится прямо.
+             */
+            const platformIndex = nextGalaxies.platforms.findIndex((p) => p.id === caravan.toId);
+            const returned = caravan.toId !== 'main_base' && platformIndex === -1;
+            const shortId = caravan.id.slice(0, 8);
+            let overflow = D(0);
+            /** Сколько станет на складе после разгрузки; что не влезло — копится в overflow. */
+            const unload = (have: Decimal, amount: Decimal, max: Decimal): Decimal => {
+              const wanted = have.add(amount);
+              // Старый излишек сверх лимита разгрузка не срезает.
+              const stored = max.gt(0) ? wanted.min(max.max(have)) : wanted;
+              overflow = overflow.add(wanted.sub(stored));
+              return stored;
+            };
+            const cargo = (Object.entries(caravan.cargo) as Array<[ResourceType, Decimal | undefined]>)
+              .filter((entry): entry is [ResourceType, Decimal] => !!entry[1]);
+
+            if (platformIndex === -1) {
               /*
                * Приход кладётся В БУФЕР БАЗЫ (bigplan.md, пункт 45). Раньше здесь стояло
                * `resource.amount = resource.amount.add(amount)`: во-первых, это мутация
                * объекта ресурса из ПРЕДЫДУЩЕГО состояния, во-вторых, буфер — источник
                * правды, и после перезагрузки доставленный груз исчезал.
                */
-              let overflow = D(0);
-              Object.entries(caravan.cargo).forEach(([resType, amount]) => {
-                if (!amount) return;
-                const rType = resType as ResourceType;
-                const resource = newResources[rType];
-                if (!resource) return;
-                const cur = getBuf(buffers, baseKey, rType);
-                const wanted = cur.add(amount);
-                const capped = resource.max.gt(0) ? wanted.min(resource.max) : wanted;
-                overflow = overflow.add(wanted.sub(capped));
-                buffers = setBuf(buffers, baseKey, rType, capped);
-              });
-              newResources = syncResourcesFromBase(newResources, buffers);
-
-              // Склад полон — часть груза не влезла. Молча терять её нельзя.
-              if (overflow.gt(0)) {
-                newNotifications.push({
-                  type: 'warning',
-                  title: 'Груз не влез на склад',
-                  message: `Потеряно при разгрузке: ${formatNumber(overflow)} ед. Расширьте хранилища или разгружайте склад до прибытия каравана.`,
-                });
+              for (const [res, amount] of cargo) {
+                if (!newResources[res]) continue;
+                buffers = setBuf(buffers, baseKey, res, unload(getBuf(buffers, baseKey, res), amount, newResources[res].max));
               }
+              newResources = syncResourcesFromBase(newResources, buffers);
             } else {
-              // Add to platform resources
-              const platformIndex = nextGalaxies.platforms.findIndex(p => p.id === caravan.toId);
-              if (platformIndex >= 0) {
-                const platform = { ...nextGalaxies.platforms[platformIndex] };
-                const updatedResources = { ...platform.resources };
-                
-                // Склад платформы тоже не резиновый: без клампа доставка обходила лимит,
-                // который для собственной добычи платформы соблюдается.
-                Object.entries(caravan.cargo).forEach(([resType, amount]) => {
-                  if (amount) {
-                    const resource = updatedResources[resType as import('../core/gameTypes').ResourceType];
-                    if (resource) {
-                      const wanted = resource.amount.add(amount);
-                      updatedResources[resType as import('../core/gameTypes').ResourceType] = {
-                        ...resource,
-                        amount: resource.max.gt(0) ? wanted.min(resource.max) : wanted,
-                      };
-                    }
-                  }
+              const platform = nextGalaxies.platforms[platformIndex];
+              const stock = { ...platform.resources };
+              for (const [res, amount] of cargo) {
+                if (stock[res]) stock[res] = { ...stock[res], amount: unload(stock[res].amount, amount, stock[res].max) };
+              }
+              nextGalaxies.platforms[platformIndex] = { ...platform, resources: stock };
+            }
+
+            // Склад полон — часть груза не влезла. Молча терять её нельзя.
+            if (overflow.gt(0)) {
+              newNotifications.push({
+                type: 'warning',
+                title: 'Груз не влез на склад',
+                message: `Потеряно при разгрузке: ${formatNumber(overflow)} ед. Расширьте ${
+                  platformIndex === -1 ? 'хранилища' : `хранилище платформы «${nextGalaxies.platforms[platformIndex].name}»`
+                } или разгружайте склад до прибытия каравана.`,
+              });
+            }
+
+            if (returned) {
+              newNotifications.push({
+                type: 'warning',
+                title: 'Караван вернулся на базу',
+                message: `Платформы, куда шёл караван ${shortId}, больше нет — груз выгружен на базе.`,
+              });
+            } else {
+              // Успешная доставка: без этого счётчика достижение «Мастер караванов»
+              // (100 доставок) было недостижимо — игра нигде их не считала.
+              caravansDeliveredThisTick += 1;
+              if (overflow.lte(0)) {
+                newNotifications.push({
+                  type: 'success',
+                  title: '✅ Караван доставлен',
+                  message: `Караван ${shortId} успешно прибыл в пункт назначения!`,
                 });
-                
-                platform.resources = updatedResources;
-                nextGalaxies.platforms[platformIndex] = platform;
               }
             }
-            
-            // Успешная доставка: без этого счётчика достижение «Мастер караванов»
-            // (100 доставок) было недостижимо — игра нигде их не считала.
-            caravansDeliveredThisTick += 1;
-
-            // Add success notification
-            newNotifications.push({
-              type: 'success',
-              title: '✅ Караван доставлен',
-              message: `Караван ${caravan.id.slice(0, 8)} успешно прибыл в пункт назначения!`,
-            });
             
             // Mark for removal
             caravansToRemove.push(caravan.id);
@@ -9330,6 +9468,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         };
         shipsBuiltThisTick = builtShips.length;
       }
+      // Платформа погибла — её корабли свободны (аудит 12.2026, п. 146).
+      const freeShips = releaseOrphanShips(nextFleet.ships, survivingPlatforms);
+      if (freeShips !== nextFleet.ships) nextFleet = { ...nextFleet, ships: freeShips };
 
       const debugLastFlow = traceFlows
         ? (() => {
@@ -9657,6 +9798,10 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       if (now - lastScenarioCheckAt >= SCENARIO_CHECK_INTERVAL_MS) {
         lastScenarioCheckAt = now;
+        // «Оборона» открывается вместе с предупреждением о волне, а не девятым шагом (аудит 12.2026, п. 143).
+        if (!state.scenario.waveNear && state.prestige.prestigeCount === 0 && isFirstWaveNear(state.combat, now)) {
+          nextScenario = { ...state.scenario, waveNear: true };
+        }
         /*
          * Проверяются ВСЕ доступные невыполненные шаги, а не только текущий (Scens/19, ревью
          * этапа 0.3). Пока цепочка была подсказкой, «первый невыполненный» хватало. Теперь шаги
@@ -9680,7 +9825,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (completedNow.length > 0) {
           const completedIds = [...state.scenario.completedIds, ...completedNow.map((s) => s.id)];
           nextScenario = {
-            ...state.scenario,
+            ...nextScenario,
             currentIndex: completedIds.length,
             completedIds,
           };
@@ -9741,7 +9886,14 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       return {
         resources: newResources,
-        buildings: buildingsWithProximity,
+        // Здания погибшей платформы больше не удорожают следующую копию (п. 146).
+        buildings: uncountBuildings(
+          buildingsWithProximity,
+          countBuildings(
+            state.galaxies.platforms.filter((p) => destroyedPlatformIds.includes(p.id)).map((p) => p.grid.tiles),
+          ),
+          [state.grid.tiles, ...survivingPlatforms.map((p) => p.grid.tiles)],
+        ),
         currency: currencyWithScenario,
         market: nextMarket,
         combat: nextCombat,
@@ -9819,216 +9971,20 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  saveGame: async () => {
-    // Запись уже идёт — вторая гарантированно получила бы 409, см. saveInFlight.
-    if (saveInFlight) return { ok: false as const, error: 'SAVE_IN_FLIGHT' };
-
-    const state = get();
-    // Serialization lives in ./gameSave.ts. It used to be three byte-identical 155-line
-    // object literals (saveGame / saveGameManual / overwriteSave), which is why ten
-    // GameState slices — prestige, ascension, artifacts, repeatableResearch,
-    // proceduralGalaxies, retention, signalInterception, megastructures, endgame, fleet —
-    // were never persisted: adding a feature meant editing four places and nobody did.
-    /*
-     * Список применённых выдач едет в сейве (bigplan.md, пункт 9): по нему после перезагрузки
-     * видно, что начисление уже учтено, даже если подтвердить его серверу не удалось.
-     * Снимок берём здесь же, до запроса: выдача, применённая ПОКА идёт запись, в этот payload
-     * не попала — пометить её сохранённой значило бы потерять её при следующей загрузке.
-     */
-    const grantsInPayload = serializeAppliedGrants();
-    const save = { ...serializeGame(state), finance: serializeFinance(), appliedGrants: grantsInPayload };
-
-    saveInFlight = true;
-    try {
-      if (!isAuthenticated()) {
-        console.warn('No authenticated user found, skipping save');
-        return;
-      }
-
-      const currentSaveId = await loadCurrentSaveIdFromServer();
-
-      const put = (baseRevision: number | null) =>
-        fetch('/api/saves', {
-          method: 'PUT',
-          headers: {
-            ...getAuthHeaders(),
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            saveType: 'auto',
-            data: save,
-            saveId: currentSaveId,
-            // Версия, поверх которой мы пишем (bigplan.md, пункт 30.3).
-            baseRevision,
-          }),
-        });
-
-      let response = await put(getSaveRevisionFor(currentSaveId));
-
-      /*
-       * The response used to be discarded entirely. That made autosave failure completely
-       * invisible: a 413 (payload over the old 1mb express limit), a 401 (expired session),
-       * or a 404 (save row deleted from another device) all looked exactly like success, and
-       * the player kept playing for hours against a server that had stored nothing.
-       */
-      if (!response.ok) {
-        let detail = `HTTP ${response.status}`;
-        let body: any = null;
-        try {
-          body = await response.json();
-          if (body?.error) detail = String(body.error);
-        } catch {
-          /* non-JSON error body — the status code is all we have */
-        }
-
-        /*
-         * КОНФЛИКТ ВЕРСИЙ (bigplan.md, пункт 30.3). Сохранение изменено не нами: вторая
-         * вкладка или админская выдача.
-         *
-         * РАНЬШЕ здесь сразу шла перезагрузка состояния из БД. Защита от затирания чужой
-         * записи работала, но ценой гарантированной потери СВОЕЙ: всё, что игрок сделал с
-         * последнего автосохранения, молча исчезало, а сообщение говорило лишь «загружаю
-         * актуальное состояние». Именно так пропадали продвинутые настройки здания —
-         * игрок менял режим, автосейв ловил 409, и настройка стиралась из памяти.
-         *
-         * Теперь сначала ОДНА повторная запись поверх версии, которую сервер назвал в
-         * ответе. Смысл: в этой игре слот принадлежит одному игроку, и «чужая» запись —
-         * это почти всегда его же вторая вкладка или фоновый сброс сейва, где состояние
-         * СТАРЕЕ того, что игрок видит перед собой. Активная вкладка должна выигрывать.
-         *
-         * Если и повтор упёрся в конфликт — значит рядом кто-то пишет по-настоящему часто,
-         * и вот тогда перезагружаемся, как раньше, но говорим игроку прямо, что
-         * несохранённые изменения потеряны и почему.
-         */
-        if (response.status === 409 && detail === 'SAVE_OUTDATED') {
-          console.warn('[save] версия сохранения устарела, повторяем запись', body);
-          rememberSaveRevision(body?.saveId, body?.revision);
-
-          const retryRevision = getSaveRevisionFor(currentSaveId);
-          response = await put(retryRevision);
-
-          if (response.ok) {
-            const retryBody = await response.json().catch(() => null);
-            rememberSaveRevision(retryBody?.save?.id, retryBody?.save?.revision);
-            for (const id of grantsInPayload) persistedGrantIds.add(id);
-            return { ok: true as const };
-          }
-
-          console.error('[save] повторная запись тоже конфликтует, перезагружаем состояние');
-          get().addNotification({
-            type: 'warning',
-            title: 'Состояние изменено',
-            message:
-              'Игра открыта где-то ещё и переписала сохранение. Загружаю актуальное состояние — ' +
-              'изменения за последние секунды в этой вкладке потеряны. Закройте лишние вкладки игры.',
-          });
-          try {
-            await get().loadGame();
-          } catch (e) {
-            console.error('[save] не удалось перезагрузить состояние после конфликта', e);
-          }
-          return { ok: false as const, error: detail };
-        }
-
-        console.error('[save] autosave rejected by server:', detail);
-
-        const message =
-          detail === 'PAYLOAD_TOO_LARGE'
-            ? 'Сохранение слишком большое — прогресс не записан. Сообщите администратору.'
-            : response.status === 401 || detail === 'INVALID_TOKEN'
-              ? 'Сессия истекла — прогресс не сохраняется. Войдите заново.'
-              : `Не удалось сохранить прогресс (${detail}).`;
-
-        get().addNotification({ type: 'warning', title: 'Ошибка сохранения', message });
-        return { ok: false as const, error: detail };
-      }
-
-      try {
-        const body = await response.json();
-        rememberSaveRevision(body?.save?.id, body?.save?.revision);
-
-        /*
-         * Сервер мог не перезаписать сейв, а СОЗДАТЬ новый: указатель users.current_save_id
-         * привязан к пользователю, а не к слоту (см. PUT /api/saves), поэтому в слоте без
-         * сохранений он null, а после переключения слотов может указывать на чужой сейв.
-         * Раньше указатель после такой записи не двигался: каждое следующее автосохранение
-         * снова создавало новую строку (лишние сейвы вытесняли друг друга), а профиль не мог
-         * ответить, в каком сохранении игрок сейчас находится.
-         */
-        const writtenSaveId = body?.save?.id;
-        if (typeof writtenSaveId === 'number' && writtenSaveId !== currentSaveId) {
-          await saveCurrentSaveIdToServer(writtenSaveId);
-        }
-      } catch {
-        /* тело успешного ответа не разобралось — версия останется прежней, следующая
-           запись просто получит 409 и перезагрузится */
-      }
-
-      // Запись прошла — теперь эти выдачи можно подтверждать серверу (см. drainPendingGrants).
-      for (const id of grantsInPayload) persistedGrantIds.add(id);
-      return { ok: true as const };
-    } catch (e) {
-      // Network-level failure (offline, server restarting). Worth surfacing too, but quietly:
-      // a transient blip should not spam the player on every 30s tick.
-      console.warn('[save] autosave failed', e);
-      return { ok: false as const, error: String(e) };
-    } finally {
-      saveInFlight = false;
-    }
-  },
+  /*
+   * Записать партию. Правила (когда нельзя, что делать с 409, очередь) — в savePolicy/saveWriter;
+   * вызывающий получает результат СВОЕЙ записи, а не «уже пишем».
+   */
+  saveGame: (reason) => workingSave.flush(toSaveReason(reason)),
 
   // Создать ручное сохранение с именем
   saveGameManual: async (saveName: string) => {
-    const state = get();
-    // Serialization lives in ./gameSave.ts. It used to be three byte-identical 155-line
-    // object literals (saveGame / saveGameManual / overwriteSave), which is why ten
-    // GameState slices — prestige, ascension, artifacts, repeatableResearch,
-    // proceduralGalaxies, retention, signalInterception, megastructures, endgame, fleet —
-    // were never persisted: adding a feature meant editing four places and nobody did.
-    // appliedGrants едет в любом сейве: иначе загрузка ручного сохранения потеряла бы отметку
-    // «эта выдача уже начислена» и очередь начислила бы её второй раз.
-    const save = { ...serializeGame(state), finance: serializeFinance(), appliedGrants: serializeAppliedGrants() };
-
-    // Логируем что сохраняем
-    console.log('💾 Saving game manually:', {
-      saveName,
-      hasMaps: !!save.maps,
-      currentMapId: save.maps?.currentMapId,
-      unlockedMaps: save.maps?.unlockedMaps,
-    });
-
-    try {
-      if (!isAuthenticated()) {
-        throw new Error('NO_USER');
-      }
-      
-      const response = await fetch('/api/saves', {
-        method: 'PUT',
-        headers: { 
-          ...getAuthHeaders(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: saveName,
-          saveType: 'manual',
-          data: save,
-        }),
-      });
-
-      const result = await response.json();
-      console.log('💾 Save result:', result);
-      if (!result.ok) {
-        throw new Error(result.error);
-      }
-
-      // Обновляем текущее активное сохранение
-      await saveCurrentSaveIdToServer(result.save.id);
-      rememberSaveRevision(result.save.id, result.save.revision);
-      return { ok: true, save: result.save };
-    } catch (e) {
-      console.error('Manual save failed', e);
-      return { ok: false, error: String(e) };
-    }
+    /*
+     * КОНТРОЛЬНАЯ ТОЧКА, а не смена рабочего сейва (аудит 12.2026, п. 21). Раньше указатель
+     * текущего сейва переезжал на новую строку, и следующий автосейв писал поверх неё: «контроль»
+     * через полминуты содержал уже другую базу. Рабочая строка остаётся прежней.
+     */
+    return writeSaveCopy({ name: saveName });
   },
 
   // Получить список всех сохранений
@@ -10036,7 +9992,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     try {
       if (!isAuthenticated()) return { ok: false, error: 'NO_USER' };
       
-      const response = await fetch('/api/saves', {
+      // Слот — свой: текущий на сервере мог сменить соседняя вкладка, а по этому списку удаляют.
+      const { slotId } = getSaveSession();
+      const response = await fetch(`/api/saves${slotId === null ? '' : `?slotId=${slotId}`}`, {
         headers: getAuthHeaders(),
       });
 
@@ -10075,539 +10033,18 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       console.log('✅ Данные получены, начинаем применение...');
       const save = result.save.data;
-      // С этого момента пишем поверх известной версии (bigplan.md, пункт 30.3).
-      rememberSaveRevision(result.save.id, result.save.revision);
-      
-      // Применяем загруженное состояние (используем ту же логику что в loadGame)
-      // Правила автоматизации приезжают чужие: их память о срабатываниях не про эту базу.
-      resetBuildingRuleCache();
-      console.log('🔧 Начинаем set() для применения состояния...');
-      set((state) => {
-        /*
-         * The ten slices below were never written by the old serializers and are
-         * therefore also absent from the hand-written rehydration above: prestige
-         * (Quantum Points + 18 upgrades), ascension, artifacts, repeatableResearch,
-         * proceduralGalaxies, retention (daily rewards), signalInterception,
-         * megastructures, endgame and fleet — i.e. the whole "infinite game" layer.
-         *
-         * They are restored through ./gameSave.ts, which is total: every slice falls
-         * back to its INITIAL_* value, so an old save that predates them still loads.
-         * The 26 slices above keep their existing, battle-tested code path untouched —
-         * this merge is deliberately additive so restoring the lost progression cannot
-         * regress what already worked.
-         */
-        /*
-         * Один миграционный проход на весь payload, и его результат идёт И в GameState,
-         * И в финансы. Раньше `hydrateFinance` получал СЫРОЙ save, и правки миграций для
-         * секции finance терялись — а v3 именно там сдувает вклад, раздутый старой
-         * ставкой 2% за пятиминутку. migrateSave идемпотентна, повторный вызов внутри
-         * loadSavePayload ничего не меняет.
-         */
-        const migrated = migrateSave(save);
-        const restored = loadSavePayload(migrated);
-        // Финансы живут в отдельном store; без этого портфель, вклады и кредиты
-        // терялись при каждом входе (clearAllUserData стирает finance-storage).
-        hydrateFinance(migrated.finance);
-        // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
-        hydrateAppliedGrants((save as { appliedGrants?: unknown }).appliedGrants);
-
-        console.log('📝 Внутри set(), обрабатываем состояние...');
-        const loadedResearch: ResearchState = save.research && save.research.levels
-          ? {
-              levels: {
-                ...INITIAL_RESEARCH.levels,
-                ...save.research.levels,
-              },
-              technologies: save.research.technologies
-                ? {
-                    ...INITIAL_RESEARCH.technologies,
-                    ...save.research.technologies,
-                  }
-                : INITIAL_RESEARCH.technologies,
-            }
-          : state.research;
-
-        const loadedDemons: DemonsState = save.demons && save.demons.active
-          ? {
-              ...state.demons,
-              active: {
-                ...state.demons.active,
-                ...save.demons.active,
-              },
-              // Аренда — состояние ОДНОГО тика, из сейва её не восстанавливают: первый же
-              // тик после загрузки посчитает, кто оплачен, а кто нет. Полный набор ключей
-              // берём из INITIAL_DEMONS, иначе новый демон молча остался бы без поля.
-              rentPaid: { ...INITIAL_DEMONS.rentPaid },
-              brokerExcludeFromAutoSell: save.demons.brokerExcludeFromAutoSell ?? ({} as Record<TradeResourceType, boolean>),
-            }
-          : state.demons;
-
-        const loadedGalaxies: GalaxiesState = save.galaxies
-          ? {
-              ...state.galaxies,
-              ...save.galaxies,
-              platforms: Array.isArray(save.galaxies.platforms)
-                ? save.galaxies.platforms.map((p: any) => ({
-                    ...p,
-                    hp: D(p.hp ?? 100),
-                    maxHp: D(p.maxHp ?? 100),
-                    shieldHp: D(p.shieldHp ?? 0),
-                    maxShieldHp: D(p.maxShieldHp ?? 0),
-                    armor: D(p.armor ?? 0),
-                    maxArmor: D(p.maxArmor ?? 0),
-                    resources: p.resources
-                      ? Object.fromEntries(
-                          Object.entries(p.resources).map(([k, v]: [string, any]) => [
-                            k,
-                            { amount: D(v?.amount ?? 0), max: D(v?.max ?? 0) }
-                          ])
-                        )
-                      : {},
-                    combat: p.combat
-                      ? {
-                          ...p.combat,
-                          enemies: Array.isArray(p.combat.enemies)
-                            ? p.combat.enemies.map((e: any) => ({
-                                ...e,
-                                hp: D(e.hp ?? 0),
-                                maxHp: D(e.maxHp ?? 0),
-                                dps: D(e.dps ?? 0),
-                                armor: D(e.armor ?? 0),
-                                loot: e.loot
-                                  ? {
-                                      ...e.loot,
-                                      credits: D(e.loot.credits ?? 0),
-                                      resources: e.loot.resources
-                                        ? Object.fromEntries(
-                                            Object.entries(e.loot.resources).map(([k, v]) => [k, D(v as any)])
-                                          )
-                                        : undefined,
-                                    }
-                                  : undefined,
-                              }))
-                            : [],
-                        }
-                      : p.combat,
-                  }))
-                : state.galaxies.platforms,
-            }
-          : state.galaxies;
-
-        const loadedMeta: MetaState = save.meta
-          ? { 
-              qubits: D(save.meta.qubits ?? '0'),
-              blueprints: D(save.meta.blueprints ?? '0'),
-              lifetimeEnergyProduced: D(save.meta.lifetimeEnergyProduced ?? '0'),
-            }
-          : state.meta;
-
-        const loadedMarket: MarketState = save.market
-          ? {
-              ...state.market,
-              prices: save.market.prices 
-                ? Object.fromEntries(
-                    Object.entries(save.market.prices).map(([k, v]) => [k, D(v as any)])
-                  ) as Record<TradeResourceType, Decimal>
-                : state.market.prices,
-              event: save.market.event ?? state.market.event,
-              nextUpdateAt: save.market.nextUpdateAt ?? state.market.nextUpdateAt,
-              history: save.market.history ?? state.market.history,
-            }
-          : state.market;
-
-        const loadedShip: ShipState = save.ship
-          ? { ...state.ship, ...save.ship }
-          : state.ship;
-
-        const loadedCombat: CombatState = save.combat && typeof save.combat === 'object'
-          ? {
-              baseMaxHp: D(save.combat.baseMaxHp ?? state.combat.baseMaxHp),
-              baseHp: D(save.combat.baseHp ?? state.combat.baseHp),
-              shieldMaxHp: D(save.combat.shieldMaxHp ?? state.combat.shieldMaxHp),
-              shieldHp: D(save.combat.shieldHp ?? state.combat.shieldHp),
-              enemies: Array.isArray(save.combat.enemies) 
-                ? save.combat.enemies.map((e: any) => ({
-                    ...e,
-                    hp: D(e.hp ?? 0),
-                    maxHp: D(e.maxHp ?? 0),
-                  }))
-                : state.combat.enemies,
-              nextWaveAt: typeof save.combat.nextWaveAt === 'number' ? save.combat.nextWaveAt : state.combat.nextWaveAt,
-              waveEndsAt: typeof save.combat.waveEndsAt === 'number' ? save.combat.waveEndsAt : state.combat.waveEndsAt,
-              nextSpawnAt: typeof save.combat.nextSpawnAt === 'number' ? save.combat.nextSpawnAt : state.combat.nextSpawnAt,
-              lastDamageAt: typeof save.combat.lastDamageAt === 'number' ? save.combat.lastDamageAt : 0,
-              baseRegenPerSecond: D(save.combat.baseRegenPerSecond ?? 0),
-              defenseEnergyNeedPerSecond: D(save.combat.defenseEnergyNeedPerSecond ?? 0),
-              defenseEnergyUsedPerSecond: D(save.combat.defenseEnergyUsedPerSecond ?? 0),
-              defenseFireRatio: D(save.combat.defenseFireRatio ?? 0),
-              baseDamageTakenPerSecond: D(save.combat.baseDamageTakenPerSecond ?? 0),
-              shieldEnergyNeedPerSecond: D(save.combat.shieldEnergyNeedPerSecond ?? 0),
-              shieldEnergyUsedPerSecond: D(save.combat.shieldEnergyUsedPerSecond ?? 0),
-              shieldRegenPerSecond: D(save.combat.shieldRegenPerSecond ?? 0),
-              shieldAbsorbedPerSecond: D(save.combat.shieldAbsorbedPerSecond ?? 0),
-              enemyPressurePerSecond: D(save.combat.enemyPressurePerSecond ?? 0),
-              enemyPressurePotentialPerSecond: D(save.combat.enemyPressurePotentialPerSecond ?? 0),
-            }
-          : state.combat;
-
-        const loadedAegis: AegisState = save.aegis && typeof save.aegis === 'object'
-          ? {
-              levels: {
-                smart_targeting: typeof save.aegis.levels?.smart_targeting === 'number'
-                  ? Math.max(0, save.aegis.levels.smart_targeting)
-                  : state.aegis.levels.smart_targeting,
-                encryption: typeof save.aegis.levels?.encryption === 'number'
-                  ? Math.max(0, save.aegis.levels.encryption)
-                  : state.aegis.levels.encryption,
-                shield_boost: typeof save.aegis.levels?.shield_boost === 'number'
-                  ? Math.max(0, save.aegis.levels.shield_boost)
-                  : state.aegis.levels.shield_boost,
-                turret_overdrive: typeof save.aegis.levels?.turret_overdrive === 'number'
-                  ? Math.max(0, save.aegis.levels.turret_overdrive)
-                  : state.aegis.levels.turret_overdrive,
-                auto_repair: typeof save.aegis.levels?.auto_repair === 'number'
-                  ? Math.max(0, save.aegis.levels.auto_repair)
-                  : state.aegis.levels.auto_repair,
-              },
-            }
-          : state.aegis;
-
-        const loadedStarChart: StarChartState = save.starChart && typeof save.starChart === 'object'
-          ? {
-              levels: {
-                subspace: typeof save.starChart.levels?.subspace === 'number'
-                  ? Math.max(0, save.starChart.levels.subspace)
-                  : state.starChart.levels.subspace,
-                anomaly: typeof save.starChart.levels?.anomaly === 'number'
-                  ? Math.max(0, save.starChart.levels.anomaly)
-                  : state.starChart.levels.anomaly,
-              },
-            }
-          : state.starChart;
-
-        const loadedPolitics: PoliticsState = save.politics && typeof save.politics === 'object'
-          ? { ...state.politics, ...save.politics }
-          : state.politics;
-
-        const loadedQuantumNet: QuantumNetState = save.quantumNet
-          ? { ...state.quantumNet, ...save.quantumNet }
-          : state.quantumNet;
-
-        const loadedExpedition: ExpeditionState = save.expedition
-          ? { ...state.expedition, ...save.expedition }
-          : state.expedition;
-
-        const loadedRandomEvents: RandomEventsState = save.randomEvents
-          ? { ...state.randomEvents, ...save.randomEvents }
-          : state.randomEvents;
-
-        const loadedProductionMatrix: ProductionMatrixState = save.productionMatrix
-          ? { ...state.productionMatrix, ...save.productionMatrix }
-          : state.productionMatrix;
-
-        const loadedIntergalacticLogistics: IntergalacticLogisticsState = save.intergalacticLogistics
-          ? { ...state.intergalacticLogistics, ...save.intergalacticLogistics }
-          : state.intergalacticLogistics;
-
-        // Ставку выработки восстанавливаем так же, как в loadGame (см. пояснение там), и
-        // не правим объекты прежнего состояния на месте: это живой стор, а не черновик.
-        let newResources = { ...state.resources };
-        if (save.resources) {
-          for (const key of Object.keys(save.resources) as ResourceType[]) {
-            const val = save.resources[key];
-            if (val && typeof val === 'object' && 'amount' in val && 'max' in val && newResources[key]) {
-              newResources[key] = {
-                ...newResources[key],
-                amount: D(val.amount),
-                max: D(val.max),
-                production: val.production != null ? D(val.production) : D(0),
-              };
-            }
-          }
-        }
-
-        let newBuildings = state.buildings.map((b) => ({ ...b }));
-        if (save.buildings && Array.isArray(save.buildings)) {
-          newBuildings = save.buildings.map((sb: any) => {
-            const existing = state.buildings.find((b2) => b2.id === sb.id);
-            if (!existing) return sb;
-            return { ...existing, count: sb.count ?? 0 };
-          });
-        }
-
-        const newCurrency = { ...state.currency };
-        if (save.currency) {
-          newCurrency.credits = D(save.currency.credits ?? '0');
-          newCurrency.influence = D(save.currency.influence ?? '0');
-          newCurrency.researchPoints = D(save.currency.researchPoints ?? '0');
-        }
-
-        const grid = save.grid
-          ? {
-              ...state.grid,
-              tiles: save.grid.tiles ?? {},
-              tileLevels: save.grid.tileLevels ?? {},
-              tileEvolutionLevels: save.grid.tileEvolutionLevels ?? {},
-              /*
-               * Продвинутые настройки клеток: режим работы, приоритеты, авто-продажа, правила,
-               * здоровье. Строки здесь не было вовсе, и `...state.grid` подставлял пустой
-               * INITIAL — любая настройка здания жила до первой перезагрузки: игрок менял
-               * режим, автосейв его честно писал (`serializeGame` их сериализует), а загрузка
-               * молча выбрасывала. Читается как «настройки не сохраняются».
-               *
-               * Источник — `restored`, а не сырой `save.grid`: там настройки уже прогнаны через
-               * миграции (`conditions` → `rules`, `enabled` → `tileDisabled`). По той же причине
-               * и `tileDisabled` берётся оттуда: у сейва до bigplan 42 остановка лежала внутри
-               * tileSettings, и без миграции выключенное здание ожило бы.
-               */
-              tileSettings: restored.grid?.tileSettings ?? state.grid.tileSettings ?? {},
-              tileDisabled: restored.grid?.tileDisabled ?? save.grid.tileDisabled ?? {},
-              /*
-               * Незавершённые стройки/улучшения. Без этой строки перезагрузка съедала бы уже
-               * оплаченную стройку: клетка занята, ресурсы списаны, работы нет — здание
-               * навсегда осталось бы неработающим. Время абсолютное, поэтому всё, что успело
-               * завершиться пока игра была закрыта, закроется первым же тиком.
-               */
-              tileJobs: save.grid.tileJobs ?? {},
-              buffers: save.grid.buffers ?? state.grid.buffers,
-              deposits: save.grid.deposits ?? state.grid.deposits,
-              width: save.grid.width ?? state.grid.width,
-              height: save.grid.height ?? state.grid.height,
-              // Явно, а не из `...state.grid`: иначе база из текущей сессии уехала бы в чужой сейв.
-              basePos: restored.grid?.basePos ?? null,
-              selected: save.grid.selected ?? null,
-              selectedBuildId: save.grid.selectedBuildId ?? null,
-              activeTransports: save.grid.activeTransports ?? [],
-              focusedLink: save.grid.focusedLink ?? null,
-              marketPolicy: save.grid.marketPolicy ?? {},
-              lastDtSeconds: save.grid.lastDtSeconds ?? 0,
-              cameraX: typeof save.grid.cameraX === 'number' ? save.grid.cameraX : state.grid.cameraX,
-              cameraY: typeof save.grid.cameraY === 'number' ? save.grid.cameraY : state.grid.cameraY,
-              cameraZoom: typeof save.grid.cameraZoom === 'number' ? save.grid.cameraZoom : state.grid.cameraZoom,
-            }
-          : state.grid;
-
-        const tileCounts = new Map<string, number>();
-        for (const v of Object.values(grid.tiles ?? {})) {
-          if (typeof v === 'string') {
-            tileCounts.set(v, (tileCounts.get(v) ?? 0) + 1);
-          }
-        }
-        if (tileCounts.size > 0) {
-          newBuildings = newBuildings.map((b) => ({ ...b, count: tileCounts.get(b.id) ?? 0 }));
-        }
-
-        // МИГРАЦИЯ: Добавляем отсутствующие tileLevels для зданий на карте
-        if (grid.tiles && Object.keys(grid.tiles).length > 0) {
-          if (!grid.tileLevels) {
-            grid.tileLevels = {};
-          }
-          
-          let migratedCount = 0;
-          for (const tileKey of Object.keys(grid.tiles)) {
-            if (!(tileKey in grid.tileLevels)) {
-              grid.tileLevels[tileKey] = 1;
-              migratedCount++;
-            }
-          }
-          
-          if (migratedCount > 0) {
-            console.log('🔧 Миграция: инициализированы уровни для', migratedCount, 'зданий');
-          }
-          
-          if (!grid.tileEvolutionLevels) {
-            grid.tileEvolutionLevels = {};
-          }
-          for (const tileKey of Object.keys(grid.tiles)) {
-            if (!(tileKey in grid.tileEvolutionLevels)) {
-              grid.tileEvolutionLevels[tileKey] = 0;
-            }
-          }
-        }
-
-        console.log('📊 Загрузка: зданий на карте =', Object.keys(grid.tiles || {}).length, ', tileLevels =', Object.keys(grid.tileLevels || {}).length);
-
-        const capsMult = computeCapsMultiplier(loadedResearch.levels, loadedMeta.qubits);
-        newResources = recomputeCaps(newResources, newBuildings, capsMult, grid.tileLevels || {}, grid.tiles);
-        let nextBuffers = grid.buffers ?? state.grid.buffers;
-        nextBuffers = clampBaseBufferToCaps(nextBuffers, newResources);
-        newResources = syncResourcesFromBase(newResources, nextBuffers);
-
-        // Сейв без месторождений (старый или битый) получает свежую раскладку вместе с запасами.
-        const depositField = grid.deposits && typeof grid.deposits === 'object'
-          ? {
-              deposits: grid.deposits as Record<string, DepositType>,
-              reserves: (grid.depositReserves ?? {}) as DepositReserves,
-            }
-          : generateDeposits(grid.width, grid.height, { types: STARTER_MAP_DEPOSITS });
-
-        /*
-         * Размер поля — ровно тот, что в сейве. Дорастить его можно только до «карта +
-         * купленные уровни расширения» (runGridSize): у нормального сейва он уже такой, и
-         * сетка не меняется. Раньше здесь стояло `18 + 2×уровень` без оглядки на карту, и
-         * маленькая карта росла при каждой перезагрузке страницы.
-         *
-         * `deposits` обязан попасть в возвращаемый grid. Второй путь загрузки (loadSavePayload
-         * ниже) так и делает, а здесь результат generateDeposits просто выбрасывался: сейв без
-         * поля deposits — старый или созданный до его появления — грузился с пустой картой
-         * месторождений, и добывающие здания было некуда ставить.
-         */
-        const loadedMapId = save.maps?.currentMapId ?? INITIAL_MAPS.currentMapId;
-        const desired = runGridSize(loadedMapId, loadedResearch.levels);
-        const expandedGrid = withDepositReserves(
-          ensureGridSize(
-            { ...grid, deposits: depositField.deposits, depositReserves: depositField.reserves } as any,
-            desired.width,
-            desired.height,
-            loadedMapId,
-          ) as any,
-        );
-
-        console.log('✅ Состояние подготовлено, возвращаем новое состояние');
-        return {
-          ...state,
-          research: loadedResearch,
-          demons: loadedDemons,
-          galaxies: loadedGalaxies,
-          meta: loadedMeta,
-          market: loadedMarket,
-          ship: loadedShip,
-          combat: loadedCombat,
-          aegis: loadedAegis,
-          starChart: loadedStarChart,
-          politics: loadedPolitics,
-          quantumNet: loadedQuantumNet,
-          expedition: loadedExpedition,
-          randomEvents: loadedRandomEvents,
-          productionMatrix: loadedProductionMatrix,
-          intergalacticLogistics: loadedIntergalacticLogistics,
-          resources: newResources,
-          buildings: newBuildings,
-          currency: newCurrency,
-          grid: expandedGrid,
-          pollution: save.pollution ?? state.pollution,
-          nanoSwarm: save.nanoSwarm ?? state.nanoSwarm,
-          achievements: save.achievements && typeof save.achievements === 'object'
-            ? {
-                unlocked: typeof save.achievements.unlocked === 'object' ? save.achievements.unlocked : {},
-                recentlyUnlocked: Array.isArray(save.achievements.recentlyUnlocked)
-                  ? save.achievements.recentlyUnlocked
-                  : [],
-              }
-            : INITIAL_ACHIEVEMENTS,
-          culture: save.culture ? {
-            culture: D(save.culture.culture ?? '0'),
-            currentLevel: typeof save.culture.currentLevel === 'number' ? save.culture.currentLevel : 1,
-            cultureProgress: D(save.culture.cultureProgress ?? '0'),
-            culturePerSecond: D(0),
-            totalCultureProduced: D(save.culture.totalCultureProduced ?? '0'),
-            happiness: save.culture.happiness ?? INITIAL_CULTURE.happiness,
-            unlockedCultureBuildings: Array.isArray(save.culture.unlockedCultureBuildings) ? save.culture.unlockedCultureBuildings : [],
-          } : INITIAL_CULTURE,
-          maps: save.maps ? {
-            currentMapId: save.maps.currentMapId ?? INITIAL_MAPS.currentMapId,
-            unlockedMaps: Array.isArray(save.maps.unlockedMaps) ? save.maps.unlockedMaps : INITIAL_MAPS.unlockedMaps,
-            mapProgress: save.maps.mapProgress ?? {},
-            activeMapData: save.maps.activeMapData ?? null,
-            mapSeed: typeof save.maps.mapSeed === 'number' ? save.maps.mapSeed : Date.now(),
-            currentEvent: save.maps.currentEvent ?? null,
-            eventHistory: Array.isArray(save.maps.eventHistory) ? save.maps.eventHistory : [],
-          } : INITIAL_MAPS,
-          /*
-           * Через spread от INITIAL_PLAYER_STATS: у старых сейвов нет счётчиков событий
-           * (enemiesKilled, bossKills, …), и без базового объекта они приезжали бы undefined,
-           * а первый же `+ 1` давал NaN. Новые счётчики так же не требуют правки этого места.
-           */
-          /*
-           * Прогресс сценария из сейва (bigplan.md, пункты 20, 29). Без этого «текущая цель»
-           * сбрасывалась бы на первый шаг при каждой загрузке, и ориентир стал бы шумом.
-           */
-          scenario: restored.scenario ?? { ...INITIAL_SCENARIO },
-          /*
-           * Голос ИКАРа (Scens/15, §2). Сейв старее этой правки секции не содержит, и
-           * `said` приходит пустым — а это признак нового забега, по которому играется
-           * пролог. Для уже застроенной базы он был бы ложью («энергии на четыре минуты»
-           * при трёх десятках зданий), поэтому пролог помечается прозвучавшим молча.
-           */
-          // Торговец из сейва: встреча — событие забега (Scens/15, §4).
-          npcTrader: restored.npcTrader ?? { ...INITIAL_NPC_TRADER },
-          icarus: (() => {
-            const loaded = restored.icarus ?? { ...INITIAL_ICARUS };
-            const midGame = Object.keys(restored.grid?.tiles ?? {}).length > 0;
-            return midGame && Object.keys(loaded.said).length === 0
-              ? { ...loaded, said: markPrologueSeen(loaded.said, Date.now()) }
-              : loaded;
-          })(),
-          /*
-           * Настройки интерфейса (bigplan.md, пункт 30.2). Сейв старее этой правки
-           * секции не содержит — тогда берём умолчания, а реальные пины подтянет
-           * разовый перенос из аккаунта (accountPinsImported).
-           */
-          uiPrefs: restored.uiPrefs ?? {
-            ...INITIAL_UI_PREFS,
-            buildPanel: { ...INITIAL_UI_PREFS.buildPanel },
-            layout: { ...INITIAL_UI_PREFS.layout },
-          },
-          stats: {
-            ...INITIAL_PLAYER_STATS,
-            ...(restored.stats ?? {}),
-            sessionsCount: (restored.stats?.sessionsCount ?? 0) + 1,
-            currentSessionStart: Date.now(),
-          },
-
-          // --- slices recovered via ./gameSave.ts (see note above) ---
-          fleet: restored.fleet ?? state.fleet,
-          megastructures: restored.megastructures ?? state.megastructures,
-          endgame: restored.endgame ?? state.endgame,
-          prestige: restored.prestige ?? state.prestige,
-          ascension: restored.ascension ?? state.ascension,
-          repeatableResearch: restored.repeatableResearch ?? state.repeatableResearch,
-          proceduralGalaxies: restored.proceduralGalaxies ?? state.proceduralGalaxies,
-          artifacts: restored.artifacts ?? state.artifacts,
-          retention: restored.retention ?? state.retention,
-          signalInterception: restored.signalInterception ?? state.signalInterception,
-        };
-      });
-      
-      console.log('✅ set() успешно выполнен');
-
       /*
-       * Ручная загрузка сейва офлайн-добычу не начисляет (иначе за одно и то же отсутствие
-       * платили бы столько раз, сколько раз открыли сейв), но и висящий отчёт от ПРЕЖНЕЙ базы
-       * пережить её не должен: «Забрать» начислило бы чужие ставки в только что загруженную.
+       * Та же функция, что и в loadGame (аудит 12.2026, п. 6, 124, 125). Своя копия разбора
+       * держалась здесь отдельно и отстала: загрязнение ложилось в состояние строками, и первый
+       * же шаг падал — игра замирала. А чего копия не знала (задания, контракты, карта дня),
+       * то оставалось от партии, открытой до загрузки.
+       *
+       * Офлайн-добычу ручная загрузка не начисляет: иначе за одно и то же отсутствие платили бы
+       * столько раз, сколько раз открыли сейв.
        */
-      if (get().offlineMining) set({ offlineMining: null });
-
-      // После загрузки синхронизируем размеры grid с текущей картой
-      const state = get();
-      const currentMapId = state.maps.currentMapId;
-      if (currentMapId) {
-        const mapDef = getMapDefinition(currentMapId);
-        if (mapDef) {
-          /*
-           * Сетку здесь можно только РАСШИРИТЬ до размеров карты — см. gridSizeForLoadedMap.
-           * Обрезка до mapDimensions теряла клетки, добытые «Сектор: Расширение», и сдвигала
-           * базу (она в центре), то есть перезагрузка страницы откатывала прогресс.
-           */
-          const currentGrid = state.grid;
-          const target = gridSizeForLoadedMap(currentGrid, mapDef.gridDimensions);
-
-          if (currentGrid.width !== target.width || currentGrid.height !== target.height) {
-            console.log(`🔧 Синхронизация grid с картой: ${currentGrid.width}x${currentGrid.height} -> ${target.width}x${target.height}`);
-            set((s) => ({
-              grid: {
-                ...s.grid,
-                width: target.width,
-                height: target.height,
-              },
-            }));
-          }
-        }
-      }
-      
-      // Сохраняем ID текущего активного сохранения
-      console.log('💾 Сохраняем ID активного сохранения...');
-      await saveCurrentSaveIdToServer(saveId);
+      applyLoadedSave(save);
+      // Строку сейва не меняем: копия остаётся нетронутой, пишем по-прежнему в рабочую строку
+      // слота — её ведёт openSaveCopy (features/saveActions).
 
       console.log('🎉 Загрузка полностью завершена!');
       return { ok: true };
@@ -10636,60 +10073,16 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   // Перезаписать существующее сохранение
-  overwriteSave: async (saveId: number, saveName: string) => {
-    const state = get();
-    // Serialization lives in ./gameSave.ts. It used to be three byte-identical 155-line
-    // object literals (saveGame / saveGameManual / overwriteSave), which is why ten
-    // GameState slices — prestige, ascension, artifacts, repeatableResearch,
-    // proceduralGalaxies, retention, signalInterception, megastructures, endgame, fleet —
-    // were never persisted: adding a feature meant editing four places and nobody did.
-    const save = { ...serializeGame(state), finance: serializeFinance(), appliedGrants: serializeAppliedGrants() };
-
-    // Логируем перезапись сохранения
-    console.log('💾 Overwriting save:', {
+  overwriteSave: async (saveId: number, saveName: string, revision?: number) => {
+    return writeSaveCopy({
+      name: saveName,
       saveId,
-      saveName,
-      hasMaps: !!save.maps,
-      currentMapId: save.maps?.currentMapId,
+      // Версия из списка: копию могли переписать с другого устройства, пока список был открыт.
+      ...(typeof revision === 'number' ? { baseRevision: revision } : {}),
     });
-
-    try {
-      if (!isAuthenticated()) {
-        throw new Error('NO_USER');
-      }
-      
-      const response = await fetch('/api/saves', {
-        method: 'PUT',
-        headers: { 
-          ...getAuthHeaders(),
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          name: saveName,
-          saveType: 'manual',
-          data: save,
-          saveId: saveId, // Передаем ID для перезаписи
-          // Версия — только если перезаписываем ИМЕННО тот сейв, который загружали
-          // (bigplan.md, пункт 30.3). Для любого другого она неизвестна и не шлётся.
-          baseRevision: getSaveRevisionFor(saveId),
-        }),
-      });
-
-      const result = await response.json();
-      if (!result.ok) {
-        throw new Error(result.error);
-      }
-
-      rememberSaveRevision(result.save?.id, result.save?.revision);
-      return { ok: true, save: result.save };
-    } catch (e) {
-      console.error('Overwrite save failed', e);
-      return { ok: false, error: String(e) };
-    }
   },
 
-  loadGame: async () => {
-    let save: any;
+  loadGame: () => runLoad(async () => {
     /*
      * Правки баланса обязаны приехать ДО восстановления сейва и офлайн-прогресса: иначе часы
      * отсутствия пересчитались бы по коду, а следующая секунда — по правке. Ждём параллельно
@@ -10697,1001 +10090,39 @@ export const useGameStore = create<GameState>((set, get) => ({
      * whenTuningReady не бросает.
      */
     const tuningReady = whenTuningReady(TUNING_WAIT_MS);
-    /*
-     * Пока идёт загрузка, очередь выдач трогать нельзя (bigplan.md, пункт 9): начисление
-     * прибавляется к состоянию в памяти, а загрузка это состояние целиком заменяет — дельта
-     * исчезла бы, оставшись подтверждённой на сервере. Событие из realtime-канала приходит
-     * когда угодно, в том числе ровно в этот момент.
-     */
-    gameLoadInFlight = true;
-    try {
-      if (!isAuthenticated()) {
-        console.warn('No user found, skipping load');
-        return;
-      }
-      
-      // Пытаемся загрузить последнее ручное сохранение
-      const res = await fetch('/api/saves/latest/manual', {
-        headers: getAuthHeaders(),
-      });
-      
-      if (!res.ok) {
-        // Если нет сохранений для слота - сбрасываем к начальному состоянию
-        if (res.status === 404) {
-          console.log('No saves for current slot, starting fresh game');
-          // Новая партия тоже по правкам: стартовые кредиты, каталог, прочность базы.
-          await tuningReady;
-          get().resetGame();
-          console.log('✅ resetGame() called, grid size:', get().grid.width, 'x', get().grid.height);
-          return;
-        }
-        return;
-      }
-      
-      const payload = await res.json();
-      if (!payload?.ok) {
-        // Если нет текущего слота или нет сохранений - сбрасываем
-        if (payload?.error === 'NO_CURRENT_SLOT' || payload?.error === 'NO_SAVES_FOR_SLOT') {
-          console.log('No current slot or saves, starting fresh game');
-          await tuningReady;
-          get().resetGame();
-        }
-        return;
-      }
-      
-      // Сохраняем slotId в localStorage для офлайн-трейдинга
-      if (payload.slotId) {
-        localStorage.setItem('currentSlotId', payload.slotId.toString());
-        window.dispatchEvent(new CustomEvent('slotChanged', { detail: { slotId: payload.slotId } }));
-        console.log('[loadGame] SlotId set:', payload.slotId);
-      }
-      
-      save = payload.save.data;
-      // С этого момента пишем поверх известной версии (bigplan.md, пункт 30.3).
-      rememberSaveRevision(payload.save.id, payload.save.revision);
-      // Логируем загруженные maps данные для отладки
-      console.log('📂 Loaded save info:', {
-        saveId: payload.save.id,
-        saveName: payload.save.name,
-        saveType: payload.save.save_type,
-        hasMaps: !!save.maps,
-        currentMapId: save.maps?.currentMapId,
-        unlockedMaps: save.maps?.unlockedMaps,
-      });
-      // Сохраняем ID текущего активного сохранения
-      await saveCurrentSaveIdToServer(payload.save.id);
-    } catch (e) {
-      console.warn('Load failed', e);
-      return;
+    if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
+
+    const before = getSaveSession();
+    const found = await fetchSlotSave({
+      expectSlotId: before.loaded ? before.slotId : null,
+      clientVersion: SAVE_VERSION,
+    });
+    if (found.kind === 'failed') return { ok: false, error: found.error };
+
+    if (found.kind === 'empty') {
+      // Быстрая загрузка (F9) в партии, которую ещё не записали: раньше она начинала игру заново.
+      if (before.loaded) return { ok: false, error: 'NO_SAVES_FOR_SLOT' };
+      // Новая партия тоже по правкам: стартовые кредиты, каталог, прочность базы.
+      await tuningReady;
+      get().resetGame();
+      noteWorkingRow({ slotId: found.slotId, saveId: null, revision: null });
+      markSaveLoaded();
+      return { ok: true };
     }
+
+    const save: any = found.data;
+    // Слот экран неудачной загрузки должен знать и тогда, когда сейв не применится: из него
+    // открывают ручные копии. Строку и версию запоминаем только ПОСЛЕ применения, см. ниже.
+    if (!before.loaded) noteWorkingRow({ slotId: found.slotId, saveId: null, revision: null });
+    // Перечитываем уже открытую партию (F9): не прочтётся — живая база останется в снимке.
+    const openBase = before.loaded && !before.halt ? buildSavePayload() : null;
 
     // Каталог зданий в состоянии к этому моменту уже пересобран подпиской на правки.
     await tuningReady;
 
     try {
-      // Правила автоматизации приезжают из сейва: их память о срабатываниях не про эту базу.
-      resetBuildingRuleCache();
-      set((state) => {
-        /*
-         * The ten slices below were never written by the old serializers and are
-         * therefore also absent from the hand-written rehydration above: prestige
-         * (Quantum Points + 18 upgrades), ascension, artifacts, repeatableResearch,
-         * proceduralGalaxies, retention (daily rewards), signalInterception,
-         * megastructures, endgame and fleet — i.e. the whole "infinite game" layer.
-         *
-         * They are restored through ./gameSave.ts, which is total: every slice falls
-         * back to its INITIAL_* value, so an old save that predates them still loads.
-         * The 26 slices above keep their existing, battle-tested code path untouched —
-         * this merge is deliberately additive so restoring the lost progression cannot
-         * regress what already worked.
-         */
-        /*
-         * Один миграционный проход на весь payload, и его результат идёт И в GameState,
-         * И в финансы. Раньше `hydrateFinance` получал СЫРОЙ save, и правки миграций для
-         * секции finance терялись — а v3 именно там сдувает вклад, раздутый старой
-         * ставкой 2% за пятиминутку. migrateSave идемпотентна, повторный вызов внутри
-         * loadSavePayload ничего не меняет.
-         */
-        const migrated = migrateSave(save);
-        const restored = loadSavePayload(migrated);
-        // Финансы живут в отдельном store; без этого портфель, вклады и кредиты
-        // терялись при каждом входе (clearAllUserData стирает finance-storage).
-        hydrateFinance(migrated.finance);
-        // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
-        hydrateAppliedGrants((save as { appliedGrants?: unknown }).appliedGrants);
-
-        const loadedResearch: ResearchState = save.research && save.research.levels
-          ? {
-              levels: {
-                ...INITIAL_RESEARCH.levels,
-                ...save.research.levels,
-              },
-              technologies: save.research.technologies
-                ? {
-                    ...INITIAL_RESEARCH.technologies,
-                    ...save.research.technologies,
-                  }
-                : INITIAL_RESEARCH.technologies,
-            }
-          : state.research;
-
-        const loadedDemons: DemonsState = save.demons && save.demons.active
-          ? {
-              ...state.demons,
-              active: {
-                ...state.demons.active,
-                ...save.demons.active,
-              },
-              // Аренда — состояние ОДНОГО тика, из сейва её не восстанавливают: первый же
-              // тик после загрузки посчитает, кто оплачен, а кто нет. Полный набор ключей
-              // берём из INITIAL_DEMONS, иначе новый демон молча остался бы без поля.
-              rentPaid: { ...INITIAL_DEMONS.rentPaid },
-              oracleRecommendationId: null,
-              oracleRecommendationRoiSeconds: null,
-              brokerExcludeFromAutoSell: save.demons.brokerExcludeFromAutoSell ?? ({} as Record<TradeResourceType, boolean>),
-            }
-          : state.demons;
-
-        const loadedMeta: MetaState = save.meta
-          ? {
-              qubits: D(save.meta.qubits ?? 0).max(D(0)),
-              lifetimeEnergyProduced: D(save.meta.lifetimeEnergyProduced ?? 0).max(D(0)),
-              blueprints: D(save.meta.blueprints ?? 0).max(D(0)),
-            }
-          : state.meta;
-
-        const loadedCurrency: CurrencyState = save.currency
-          ? {
-              credits: D(save.currency.credits ?? 1000).max(D(0)),
-              researchPoints: D(save.currency.researchPoints ?? 0).max(D(0)),
-              influence: D(save.currency.influence ?? 0).max(D(0)),
-            }
-          : state.currency;
-
-        const loadedProductionMatrix: ProductionMatrixState = save.productionMatrix && typeof save.productionMatrix === 'object'
-          ? {
-              levels: {
-                cold_fusion: typeof save.productionMatrix.levels?.cold_fusion === 'number'
-                  ? Math.max(0, save.productionMatrix.levels.cold_fusion)
-                  : state.productionMatrix.levels.cold_fusion,
-                molecular_stability: typeof save.productionMatrix.levels?.molecular_stability === 'number'
-                  ? Math.max(0, save.productionMatrix.levels.molecular_stability)
-                  : state.productionMatrix.levels.molecular_stability,
-                auto_sort: typeof save.productionMatrix.levels?.auto_sort === 'number'
-                  ? Math.max(0, save.productionMatrix.levels.auto_sort)
-                  : state.productionMatrix.levels.auto_sort,
-              },
-            }
-          : state.productionMatrix;
-
-        const loadedQuantumNet: QuantumNetState = save.quantumNet && typeof save.quantumNet === 'object'
-          ? {
-              levels: {
-                chrono_shift: typeof save.quantumNet.levels?.chrono_shift === 'number'
-                  ? Math.max(0, save.quantumNet.levels.chrono_shift)
-                  : state.quantumNet.levels.chrono_shift,
-                memory_preservation: typeof save.quantumNet.levels?.memory_preservation === 'number'
-                  ? Math.max(0, save.quantumNet.levels.memory_preservation)
-                  : state.quantumNet.levels.memory_preservation,
-              },
-              preservedBuildingId: typeof save.quantumNet.preservedBuildingId === 'string' ? save.quantumNet.preservedBuildingId : null,
-            }
-          : state.quantumNet;
-
-        const loadedPolitics: import('../core/gameTypes').PoliticsState = save.politics && typeof save.politics === 'object'
-          ? {
-              activePolicies: Array.isArray(save.politics.activePolicies) ? save.politics.activePolicies : [],
-              maxActivePolicies: typeof save.politics.maxActivePolicies === 'number' ? save.politics.maxActivePolicies : 3,
-              lastActivated: save.politics.lastActivated && typeof save.politics.lastActivated === 'object' ? save.politics.lastActivated : {},
-            }
-          : state.politics;
-
-        const loadedGalaxies: import('../core/gameTypes').GalaxiesState = save.galaxies && typeof save.galaxies === 'object'
-          ? {
-              currentGalaxyId: (save.galaxies.currentGalaxyId as import('../core/gameTypes').GalaxyId) ?? state.galaxies.currentGalaxyId,
-              unlockedGalaxies: Array.isArray(save.galaxies.unlockedGalaxies) ? save.galaxies.unlockedGalaxies : state.galaxies.unlockedGalaxies,
-              platforms: Array.isArray(save.galaxies.platforms) 
-                ? save.galaxies.platforms.map((p: any) => ({
-                    ...p,
-                    hp: D(p.hp ?? 100),
-                    maxHp: D(p.maxHp ?? 100),
-                    shieldHp: D(p.shieldHp ?? 0),
-                    maxShieldHp: D(p.maxShieldHp ?? 0),
-                    armor: D(p.armor ?? 0),
-                    maxArmor: D(p.maxArmor ?? 0),
-                    resources: p.resources 
-                      ? Object.fromEntries(
-                          Object.entries(p.resources).map(([k, v]: [string, any]) => [
-                            k,
-                            { amount: D(v?.amount ?? 0), max: D(v?.max ?? 0) }
-                          ])
-                        )
-                      : {},
-                    combat: p.combat 
-                      ? {
-                          ...p.combat,
-                          enemies: Array.isArray(p.combat.enemies)
-                            ? p.combat.enemies.map((e: any) => ({
-                                ...e,
-                                hp: D(e.hp ?? 0),
-                                maxHp: D(e.maxHp ?? 0),
-                                dps: D(e.dps ?? 0),
-                                armor: D(e.armor ?? 0),
-                                loot: e.loot 
-                                  ? {
-                                      ...e.loot,
-                                      credits: D(e.loot.credits ?? 0),
-                                      resources: e.loot.resources
-                                        ? Object.fromEntries(
-                                            Object.entries(e.loot.resources).map(([k, v]) => [k, D(v as any)])
-                                          )
-                                        : undefined,
-                                    }
-                                  : undefined,
-                              }))
-                            : [],
-                        }
-                      : p.combat,
-                  }))
-                : state.galaxies.platforms,
-              autoTransportEnabled: typeof save.galaxies.autoTransportEnabled === 'boolean' ? save.galaxies.autoTransportEnabled : state.galaxies.autoTransportEnabled,
-              fuelReserve: D(save.galaxies.fuelReserve ?? state.galaxies.fuelReserve.toString()),
-              notifications: Array.isArray(save.galaxies.notifications) ? save.galaxies.notifications : [],
-            }
-          : state.galaxies;
-
-        const loadedPollution: import('../core/gameTypes').PollutionState = save.pollution && typeof save.pollution === 'object'
-          ? {
-              wasteAmount: D(save.pollution.wasteAmount ?? '0'),
-              radioactiveWasteAmount: D(save.pollution.radioactiveWasteAmount ?? '0'),
-              efficiencyMultiplier: typeof save.pollution.efficiencyMultiplier === 'number' ? save.pollution.efficiencyMultiplier : 1.0,
-              pollutionZones: Array.isArray(save.pollution.pollutionZones) ? save.pollution.pollutionZones : [],
-            }
-          : INITIAL_POLLUTION;
-
-        const loadedIntergalacticLogistics: import('../core/gameTypes').IntergalacticLogisticsState = save.intergalacticLogistics && typeof save.intergalacticLogistics === 'object'
-          ? {
-              caravans: Array.isArray(save.intergalacticLogistics.caravans)
-                ? save.intergalacticLogistics.caravans.map((c: any) => ({
-                    ...c,
-                    cargo: Object.fromEntries(
-                      Object.entries(c.cargo || {}).map(([k, v]) => [k, D(v as any)])
-                    ),
-                    fuelCost: D(c.fuelCost ?? '0'),
-                    fuelPaid: D(c.fuelPaid ?? '0'),
-                    defense: D(c.defense ?? '10'),
-                    underAttackBy: Array.isArray(c.underAttackBy)
-                      ? c.underAttackBy.map((e: any) => ({
-                          ...e,
-                          maxHp: D(e.maxHp ?? '100'),
-                          hp: D(e.hp ?? '100'),
-                          dps: D(e.dps ?? '10'),
-                          armor: D(e.armor ?? '0'),
-                        }))
-                      : undefined,
-                  }))
-                : [],
-              upgrades: save.intergalacticLogistics.upgrades && typeof save.intergalacticLogistics.upgrades === 'object'
-                ? {
-                    speed: typeof save.intergalacticLogistics.upgrades.speed === 'number' ? save.intergalacticLogistics.upgrades.speed : 0,
-                    capacity: typeof save.intergalacticLogistics.upgrades.capacity === 'number' ? save.intergalacticLogistics.upgrades.capacity : 0,
-                    defense: typeof save.intergalacticLogistics.upgrades.defense === 'number' ? save.intergalacticLogistics.upgrades.defense : 0,
-                  }
-                : INITIAL_INTERGALACTIC_LOGISTICS.upgrades,
-              autoSendToMainBase: typeof save.intergalacticLogistics.autoSendToMainBase === 'boolean' ? save.intergalacticLogistics.autoSendToMainBase : false,
-              autoRoutes: Array.isArray(save.intergalacticLogistics.autoRoutes)
-                ? save.intergalacticLogistics.autoRoutes.map((r: any) => ({
-                    ...r,
-                    triggerAmount: D(r.triggerAmount ?? '0'),
-                    sendAmount: D(r.sendAmount ?? '0'),
-                  }))
-                : [],
-            }
-          : INITIAL_INTERGALACTIC_LOGISTICS;
-
-        const loadedRandomEvents: RandomEventsState = save.randomEvents && typeof save.randomEvents === 'object'
-          ? {
-              activeEvents: Array.isArray(save.randomEvents.activeEvents)
-                ? save.randomEvents.activeEvents.map((e: any) => ({
-                    ...e,
-                    effects: e.effects && typeof e.effects === 'object'
-                      ? {
-                          ...e.effects,
-                          resourceGain: e.effects.resourceGain && typeof e.effects.resourceGain === 'object'
-                            ? Object.fromEntries(
-                                Object.entries(e.effects.resourceGain).map(([k, v]) => [k, D(v as any)])
-                              )
-                            : undefined,
-                          resourceLoss: e.effects.resourceLoss && typeof e.effects.resourceLoss === 'object'
-                            ? Object.fromEntries(
-                                Object.entries(e.effects.resourceLoss).map(([k, v]) => [k, D(v as any)])
-                              )
-                            : undefined,
-                          researchPointsGain: e.effects.researchPointsGain ? D(e.effects.researchPointsGain) : undefined,
-                          energyLoss: e.effects.energyLoss ? D(e.effects.energyLoss) : undefined,
-                        }
-                      : undefined,
-                  }))
-                : [],
-              eventHistory: Array.isArray(save.randomEvents.eventHistory) ? save.randomEvents.eventHistory : [],
-              nextEventAt: typeof save.randomEvents.nextEventAt === 'number' ? save.randomEvents.nextEventAt : Date.now() + BASE_EVENT_INTERVAL_MIN,
-              eventsEnabled: typeof save.randomEvents.eventsEnabled === 'boolean' ? save.randomEvents.eventsEnabled : true,
-              eventFrequencyMultiplier: typeof save.randomEvents.eventFrequencyMultiplier === 'number' ? save.randomEvents.eventFrequencyMultiplier : 1.0,
-            }
-          : INITIAL_RANDOM_EVENTS;
-
-        const loadedAchievements: import('../core/gameTypes').AchievementsState = save.achievements && typeof save.achievements === 'object'
-          ? {
-              unlocked: typeof save.achievements.unlocked === 'object' ? save.achievements.unlocked : {},
-              recentlyUnlocked: Array.isArray(save.achievements.recentlyUnlocked)
-                ? save.achievements.recentlyUnlocked
-                : [],
-            }
-          : INITIAL_ACHIEVEMENTS;
-
-        const loadedQuests: import('../core/gameTypes.tutorial').QuestState = save.quests && typeof save.quests === 'object'
-          ? {
-              activeQuests: Array.isArray(save.quests.activeQuests) ? save.quests.activeQuests : [],
-              completedQuests: Array.isArray(save.quests.completedQuests) ? save.quests.completedQuests : [],
-            }
-          : {
-              // Если нет сохраненных квестов, инициализируем стартовые квесты
-              activeQuests: [...STARTER_QUESTS],
-              completedQuests: [],
-            };
-
-        const loadedExpedition: ExpeditionState = save.expedition && typeof save.expedition === 'object'
-          ? {
-              active: Boolean(save.expedition.active),
-              kind: 'recon',
-              endsAt: typeof save.expedition.endsAt === 'number' ? save.expedition.endsAt : 0,
-              reward: save.expedition.reward && typeof save.expedition.reward === 'object' ? save.expedition.reward : null,
-              lastReport: typeof save.expedition.lastReport === 'string' ? save.expedition.lastReport : null,
-              anomaly: Boolean(save.expedition.anomaly),
-            }
-          : state.expedition;
-
-        const loadedNanoSwarm: NanoSwarmState = save.nanoSwarm && typeof save.nanoSwarm === 'object'
-          ? {
-              total: typeof save.nanoSwarm.total === 'number' ? Math.max(0, save.nanoSwarm.total) : state.nanoSwarm.total,
-              allocation: normalizeNanoAllocation({
-                attack: typeof save.nanoSwarm.allocation?.attack === 'number' ? save.nanoSwarm.allocation.attack : state.nanoSwarm.allocation.attack,
-                repair: typeof save.nanoSwarm.allocation?.repair === 'number' ? save.nanoSwarm.allocation.repair : state.nanoSwarm.allocation.repair,
-                boost: typeof save.nanoSwarm.allocation?.boost === 'number' ? save.nanoSwarm.allocation.boost : state.nanoSwarm.allocation.boost,
-              }),
-            }
-          : state.nanoSwarm;
-
-        const loadedShip: ShipState = save.ship && typeof save.ship === 'object'
-          ? {
-              installed: {
-                hull: (save.ship.installed?.hull as ShipModuleId) ?? state.ship.installed.hull,
-                engine: (save.ship.installed?.engine as ShipModuleId) ?? state.ship.installed.engine,
-                cargo: (save.ship.installed?.cargo as ShipModuleId) ?? state.ship.installed.cargo,
-              },
-              unlocked: {
-                ...state.ship.unlocked,
-                ...(save.ship.unlocked ?? {}),
-              },
-            }
-          : state.ship;
-
-        const loadedStarChart: StarChartState = save.starChart && typeof save.starChart === 'object'
-          ? {
-              levels: {
-                subspace: typeof save.starChart.levels?.subspace === 'number' ? Math.max(0, save.starChart.levels.subspace) : state.starChart.levels.subspace,
-                anomaly: typeof save.starChart.levels?.anomaly === 'number' ? Math.max(0, save.starChart.levels.anomaly) : state.starChart.levels.anomaly,
-              },
-            }
-          : state.starChart;
-
-        const loadedAegis: AegisState = save.aegis && typeof save.aegis === 'object'
-          ? {
-              levels: {
-                smart_targeting: typeof save.aegis.levels?.smart_targeting === 'number' ? Math.max(0, save.aegis.levels.smart_targeting) : state.aegis.levels.smart_targeting,
-                encryption: typeof save.aegis.levels?.encryption === 'number' ? Math.max(0, save.aegis.levels.encryption) : state.aegis.levels.encryption,
-                shield_boost: typeof save.aegis.levels?.shield_boost === 'number' ? Math.max(0, save.aegis.levels.shield_boost) : state.aegis.levels.shield_boost,
-                turret_overdrive: typeof save.aegis.levels?.turret_overdrive === 'number' ? Math.max(0, save.aegis.levels.turret_overdrive) : state.aegis.levels.turret_overdrive,
-                auto_repair: typeof save.aegis.levels?.auto_repair === 'number' ? Math.max(0, save.aegis.levels.auto_repair) : state.aegis.levels.auto_repair,
-              },
-            }
-          : state.aegis;
-
-        /*
-         * `production` восстанавливается наравне с amount/max, и это не косметика:
-         * ставка выработки — ЕДИНСТВЕННЫЙ вход офлайн-добычи (core/systems/offlineProgress.ts),
-         * которая считается ниже по этой же функции из уже загруженного состояния. Пока поле
-         * терялось, каждая загрузка выглядела как «0/с по всем ресурсам», computeOfflineMining
-         * возвращала null, и окно «С возвращением!» не открывалось НИКОГДА.
-         *
-         * Первый же тик пересчитает ставку заново; до тех пор в панели ресурсов стоит та
-         * цифра, которую игрок видел перед выходом, а не ноль.
-         */
-        let newResources = { ...state.resources };
-        for (const [k, v] of Object.entries(save.resources as Record<string, any>)) {
-          const key = k as ResourceType;
-          const cur = newResources[key];
-          if (!cur) continue;
-          newResources[key] = {
-            ...cur,
-            amount: D(v.amount),
-            max: D(v.max),
-            // Сейвы, записанные до появления поля, не должны превращаться в NaN.
-            production: v.production != null ? D(v.production) : D(0),
-          };
-        }
-
-        let newBuildings = state.buildings.map(b => {
-          const savedB = (save.buildings as any[]).find((sb: any) => sb.id === b.id);
-          return savedB ? { ...b, count: savedB.count } : b;
-        });
-
-        let market = state.market;
-        if (save.market && save.market.prices) {
-          const loadedPrices: Record<TradeResourceType, Decimal> = { ...market.prices };
-          for (const [k, v] of Object.entries(save.market.prices as Record<string, string>)) {
-            if ((TRADEABLE as string[]).includes(k)) {
-              loadedPrices[k as TradeResourceType] = D(v);
-            }
-          }
-
-          const rawHistory = save.market.history as any;
-          const loadedHistory: Record<TradeResourceType, Array<{ t: number; price: string }>> | undefined = rawHistory
-            ? {
-                ore: Array.isArray(rawHistory.ore)
-                  ? rawHistory.ore
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.ore ?? []),
-                ice: Array.isArray(rawHistory.ice)
-                  ? rawHistory.ice
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.ice ?? []),
-                carbon: Array.isArray(rawHistory.carbon)
-                  ? rawHistory.carbon
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.carbon ?? []),
-                steel: Array.isArray(rawHistory.steel)
-                  ? rawHistory.steel
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.steel ?? []),
-                // Фаза 2: Базовые новые ресурсы
-                natural_gas: Array.isArray(rawHistory.natural_gas)
-                  ? rawHistory.natural_gas
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.natural_gas ?? []),
-                oil: Array.isArray(rawHistory.oil)
-                  ? rawHistory.oil
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.oil ?? []),
-                gasoline: Array.isArray(rawHistory.gasoline)
-                  ? rawHistory.gasoline
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.gasoline ?? []),
-                plastic: Array.isArray(rawHistory.plastic)
-                  ? rawHistory.plastic
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.plastic ?? []),
-                glass: Array.isArray(rawHistory.glass)
-                  ? rawHistory.glass
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.glass ?? []),
-                sand: Array.isArray(rawHistory.sand)
-                  ? rawHistory.sand
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.sand ?? []),
-                // Фаза 2.3: Металлические ресурсы
-                uranium: Array.isArray(rawHistory.uranium)
-                  ? rawHistory.uranium
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.uranium ?? []),
-                chrome: Array.isArray(rawHistory.chrome)
-                  ? rawHistory.chrome
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.chrome ?? []),
-                titanium: Array.isArray(rawHistory.titanium)
-                  ? rawHistory.titanium
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.titanium ?? []),
-                // Фаза 2.4-2.5: Продвинутые ресурсы
-                copper: Array.isArray(rawHistory.copper)
-                  ? rawHistory.copper
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.copper ?? []),
-                semiconductors: Array.isArray(rawHistory.semiconductors)
-                  ? rawHistory.semiconductors
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.semiconductors ?? []),
-                dynamite: Array.isArray(rawHistory.dynamite)
-                  ? rawHistory.dynamite
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.dynamite ?? []),
-                fiber: Array.isArray(rawHistory.fiber)
-                  ? rawHistory.fiber
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.fiber ?? []),
-                // Фаза 2.6: Сложные производственные ресурсы
-                integrated_circuit: Array.isArray(rawHistory.integrated_circuit)
-                  ? rawHistory.integrated_circuit
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.integrated_circuit ?? []),
-                battery: Array.isArray(rawHistory.battery)
-                  ? rawHistory.battery
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.battery ?? []),
-                engine: Array.isArray(rawHistory.engine)
-                  ? rawHistory.engine
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.engine ?? []),
-                display: Array.isArray(rawHistory.display)
-                  ? rawHistory.display
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.display ?? []),
-                computer: Array.isArray(rawHistory.computer)
-                  ? rawHistory.computer
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.computer ?? []),
-                liquid_fuel: Array.isArray(rawHistory.liquid_fuel)
-                  ? rawHistory.liquid_fuel
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.liquid_fuel ?? []),
-                chrome_alloy: Array.isArray(rawHistory.chrome_alloy)
-                  ? rawHistory.chrome_alloy
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.chrome_alloy ?? []),
-                titanium_alloy: Array.isArray(rawHistory.titanium_alloy)
-                  ? rawHistory.titanium_alloy
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.titanium_alloy ?? []),
-                enriched_uranium: Array.isArray(rawHistory.enriched_uranium)
-                  ? rawHistory.enriched_uranium
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.enriched_uranium ?? []),
-                // Фаза 2.7: Военные ресурсы
-                weapon: Array.isArray(rawHistory.weapon)
-                  ? rawHistory.weapon
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.weapon ?? []),
-                artillery: Array.isArray(rawHistory.artillery)
-                  ? rawHistory.artillery
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.artillery ?? []),
-                radar: Array.isArray(rawHistory.radar)
-                  ? rawHistory.radar
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.radar ?? []),
-                nuclear_bomb: Array.isArray(rawHistory.nuclear_bomb)
-                  ? rawHistory.nuclear_bomb
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.nuclear_bomb ?? []),
-                // Фаза 2.8: Космические ресурсы
-                jet_engine: Array.isArray(rawHistory.jet_engine)
-                  ? rawHistory.jet_engine
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.jet_engine ?? []),
-                satellite: Array.isArray(rawHistory.satellite)
-                  ? rawHistory.satellite
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.satellite ?? []),
-                rocket: Array.isArray(rawHistory.rocket)
-                  ? rawHistory.rocket
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.rocket ?? []),
-                spaceship: Array.isArray(rawHistory.spaceship)
-                  ? rawHistory.spaceship
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.spaceship ?? []),
-                console: Array.isArray(rawHistory.console)
-                  ? rawHistory.console
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.console ?? []),
-                space_station: Array.isArray(rawHistory.space_station)
-                  ? rawHistory.space_station
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.space_station ?? []),
-                // Фаза 2.9: Специальные ресурсы
-                robot: Array.isArray(rawHistory.robot)
-                  ? rawHistory.robot
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.robot ?? []),
-                // Фаза 3: T6 Entertainment (торговые)
-                music_album: Array.isArray(rawHistory.music_album)
-                  ? rawHistory.music_album
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.music_album ?? []),
-                movie: Array.isArray(rawHistory.movie)
-                  ? rawHistory.movie
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.movie ?? []),
-                video_game: Array.isArray(rawHistory.video_game)
-                  ? rawHistory.video_game
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.video_game ?? []),
-                vr_headset: Array.isArray(rawHistory.vr_headset)
-                  ? rawHistory.vr_headset
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.vr_headset ?? []),
-                ar_glasses: Array.isArray(rawHistory.ar_glasses)
-                  ? rawHistory.ar_glasses
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.ar_glasses ?? []),
-                gaming_console: Array.isArray(rawHistory.gaming_console)
-                  ? rawHistory.gaming_console
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.gaming_console ?? []),
-                smart_tv: Array.isArray(rawHistory.smart_tv)
-                  ? rawHistory.smart_tv
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.smart_tv ?? []),
-                // Фаза 3: T6 Culture (торговые)
-                artwork: Array.isArray(rawHistory.artwork)
-                  ? rawHistory.artwork
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.artwork ?? []),
-                sculpture: Array.isArray(rawHistory.sculpture)
-                  ? rawHistory.sculpture
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.sculpture ?? []),
-                literature: Array.isArray(rawHistory.literature)
-                  ? rawHistory.literature
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.literature ?? []),
-                fashion: Array.isArray(rawHistory.fashion)
-                  ? rawHistory.fashion
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.fashion ?? []),
-                jewelry: Array.isArray(rawHistory.jewelry)
-                  ? rawHistory.jewelry
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.jewelry ?? []),
-                // Фаза 3: T7 Medical (торговые)
-                medicine: Array.isArray(rawHistory.medicine)
-                  ? rawHistory.medicine
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.medicine ?? []),
-                vaccine: Array.isArray(rawHistory.vaccine)
-                  ? rawHistory.vaccine
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.vaccine ?? []),
-                // Фаза 3: T7 Social (торговый)
-                cryptocurrency: Array.isArray(rawHistory.cryptocurrency)
-                  ? rawHistory.cryptocurrency
-                      .map((p: any) => ({ t: Number(p?.t), price: String(p?.price) }))
-                      .filter((p: any) => Number.isFinite(p.t) && typeof p.price === 'string')
-                  : (market.history?.cryptocurrency ?? []),
-              }
-            : undefined;
-
-          market = {
-            prices: loadedPrices,
-            event: (save.market.event as MarketEvent) ?? market.event,
-            nextUpdateAt: typeof save.market.nextUpdateAt === 'number' ? save.market.nextUpdateAt : market.nextUpdateAt,
-            history: loadedHistory ?? market.history,
-          };
-        }
-
-        let combat = state.combat;
-        if (save.combat) {
-          const loadedEnemies: Enemy[] = Array.isArray(save.combat.enemies)
-            ? (save.combat.enemies as any[]).map((e: any) => ({
-                id: typeof e.id === 'string' ? e.id : makeEnemyId(),
-                type: (e.type === 'scout' || e.type === 'brute' || e.type === 'swarmer') ? e.type : 'scout',
-                hp: D(e.hp ?? 1),
-                maxHp: D(e.maxHp ?? e.hp ?? 1),
-                distance: typeof e.distance === 'number' ? e.distance : 1,
-                speed: typeof e.speed === 'number' ? e.speed : 0.08,
-              }))
-            : [];
-
-          combat = {
-            ...combat,
-            baseHp: D(save.combat.baseHp ?? combat.baseHp.toString()).max(D(0)),
-            baseMaxHp: D(save.combat.baseMaxHp ?? combat.baseMaxHp.toString()).max(D(1)),
-            shieldHp: D(save.combat.shieldHp ?? combat.shieldHp.toString()).max(D(0)),
-            shieldMaxHp: D(save.combat.shieldMaxHp ?? combat.shieldMaxHp.toString()).max(D(0)),
-            nextWaveAt: typeof save.combat.nextWaveAt === 'number' ? save.combat.nextWaveAt : combat.nextWaveAt,
-            waveEndsAt: typeof save.combat.waveEndsAt === 'number' ? save.combat.waveEndsAt : combat.waveEndsAt,
-            nextSpawnAt: typeof save.combat.nextSpawnAt === 'number' ? save.combat.nextSpawnAt : combat.nextSpawnAt,
-            enemies: loadedEnemies,
-          };
-        }
-
-        const grid = save.grid && typeof save.grid === 'object'
-          ? {
-              ...state.grid,
-              width: typeof save.grid.width === 'number' ? save.grid.width : state.grid.width,
-              height: typeof save.grid.height === 'number' ? save.grid.height : state.grid.height,
-              // Явно, а не из `...state.grid`: см. то же место в loadGameFromSave.
-              basePos: restored.grid?.basePos ?? null,
-              selected: save.grid.selected && typeof save.grid.selected.x === 'number' && typeof save.grid.selected.y === 'number'
-                ? { x: save.grid.selected.x, y: save.grid.selected.y }
-                : null,
-              tiles: save.grid.tiles && typeof save.grid.tiles === 'object' ? save.grid.tiles : state.grid.tiles,
-              tileLevels: save.grid.tileLevels && typeof save.grid.tileLevels === 'object' ? save.grid.tileLevels : (state.grid.tileLevels ?? {}),
-              tileEvolutionLevels: save.grid.tileEvolutionLevels && typeof save.grid.tileEvolutionLevels === 'object' ? save.grid.tileEvolutionLevels : (state.grid.tileEvolutionLevels ?? {}),
-              // Продвинутые настройки клеток и остановка — из `restored`, см. пояснение
-              // в loadGameFromSave выше: без tileSettings настройки здания терялись при
-              // каждой загрузке, а tileDisabled без миграции оживлял выключённые клетки.
-              tileSettings: restored.grid?.tileSettings ?? state.grid.tileSettings ?? {},
-              tileDisabled: restored.grid?.tileDisabled
-                ?? (save.grid.tileDisabled && typeof save.grid.tileDisabled === 'object' ? save.grid.tileDisabled : (state.grid.tileDisabled ?? {})),
-              // Незавершённые стройки/улучшения — см. пояснение в loadGame выше.
-              tileJobs: save.grid.tileJobs && typeof save.grid.tileJobs === 'object' ? save.grid.tileJobs : {},
-              deposits: save.grid.deposits && typeof save.grid.deposits === 'object' ? save.grid.deposits : state.grid.deposits,
-              buffers: save.grid.buffers && typeof save.grid.buffers === 'object' ? save.grid.buffers : state.grid.buffers,
-              activeTransports: [], // Reset transports on load
-              lastDtSeconds: typeof save.grid.lastDtSeconds === 'number' ? save.grid.lastDtSeconds : 0,
-              marketPolicy: save.grid.marketPolicy && typeof save.grid.marketPolicy === 'object'
-                ? Object.fromEntries(
-                    Object.entries(save.grid.marketPolicy as Record<string, any>)
-                      .map(([tileKey, tileVal]) => {
-                        if (!tileVal || typeof tileVal !== 'object') return [tileKey, null];
-                        const next: Partial<Record<TradeResourceType, { import?: boolean; export?: boolean }>> = {};
-                        for (const r of TRADEABLE) {
-                          const v = (tileVal as any)[r];
-                          if (!v || typeof v !== 'object') continue;
-                          const imp = v.import === true;
-                          const exp = v.export === true;
-                          if (imp || exp) next[r] = { ...(imp ? { import: true } : {}), ...(exp ? { export: true } : {}) };
-                        }
-                        return [tileKey, Object.keys(next).length > 0 ? next : null];
-                      })
-                      .filter(([, v]) => Boolean(v)) as Array<[string, any]>
-                  )
-                : (state.grid.marketPolicy ?? {}),
-              selectedBuildId: typeof save.grid.selectedBuildId === 'string' ? save.grid.selectedBuildId : null,
-              cameraX: typeof save.grid.cameraX === 'number' ? save.grid.cameraX : state.grid.cameraX,
-              cameraY: typeof save.grid.cameraY === 'number' ? save.grid.cameraY : state.grid.cameraY,
-              cameraZoom: typeof save.grid.cameraZoom === 'number' ? save.grid.cameraZoom : state.grid.cameraZoom,
-            }
-          : state.grid;
-
-        // Если есть размещение на сетке — считаем count от нее (источник истины)
-        const tileCounts = new Map<string, number>();
-        for (const v of Object.values(grid.tiles ?? {})) {
-          if (typeof v === 'string') {
-            tileCounts.set(v, (tileCounts.get(v) ?? 0) + 1);
-          }
-        }
-        if (tileCounts.size > 0) {
-          newBuildings = newBuildings.map((b) => ({ ...b, count: tileCounts.get(b.id) ?? 0 }));
-        }
-
-        // МИГРАЦИЯ: Добавляем отсутствующие tileLevels для зданий на карте
-        if (grid.tiles && Object.keys(grid.tiles).length > 0) {
-          if (!grid.tileLevels) {
-            grid.tileLevels = {};
-          }
-          
-          let migratedCount = 0;
-          for (const tileKey of Object.keys(grid.tiles)) {
-            if (!(tileKey in grid.tileLevels)) {
-              grid.tileLevels[tileKey] = 1;
-              migratedCount++;
-            }
-          }
-          
-          if (migratedCount > 0) {
-            console.log('🔧 Миграция: инициализированы уровни для', migratedCount, 'зданий');
-          }
-          
-          // Также добавляем tileEvolutionLevels если их нет
-          if (!grid.tileEvolutionLevels) {
-            grid.tileEvolutionLevels = {};
-          }
-          for (const tileKey of Object.keys(grid.tiles)) {
-            if (!(tileKey in grid.tileEvolutionLevels)) {
-              grid.tileEvolutionLevels[tileKey] = 0;
-            }
-          }
-        }
-
-        console.log('📊 Загрузка: зданий на карте =', Object.keys(grid.tiles || {}).length, ', tileLevels =', Object.keys(grid.tileLevels || {}).length);
-
-        const capsMult = computeCapsMultiplier(loadedResearch.levels, loadedMeta.qubits);
-        newResources = recomputeCaps(newResources, newBuildings, capsMult, grid.tileLevels || {}, grid.tiles);
-        let nextBuffers = grid.buffers ?? state.grid.buffers;
-        nextBuffers = clampBaseBufferToCaps(nextBuffers, newResources);
-        newResources = syncResourcesFromBase(newResources, nextBuffers);
-
-        const depositField = grid.deposits && typeof grid.deposits === 'object'
-          ? {
-              deposits: grid.deposits as Record<string, DepositType>,
-              reserves: (grid.depositReserves ?? {}) as DepositReserves,
-            }
-          : generateDeposits(grid.width, grid.height, { types: STARTER_MAP_DEPOSITS });
-
-        // Размер поля — из сейва; дорастить можно только до «карта + уровни» (см. runGridSize).
-        const loadedMapId = save.maps?.currentMapId ?? INITIAL_MAPS.currentMapId;
-        const desired = runGridSize(loadedMapId, loadedResearch.levels);
-        const expanded = ensureGridSize(
-          withDepositReserves({
-            ...grid,
-            deposits: depositField.deposits,
-            depositReserves: depositField.reserves,
-            buffers: nextBuffers,
-          }) as any,
-          desired.width,
-          desired.height,
-          loadedMapId,
-        ) as any;
-        const nextGrid = { ...expanded, buffers: nextBuffers };
-
-        return {
-          resources: newResources,
-          buildings: newBuildings,
-          currency: loadedCurrency,
-          market,
-          combat,
-          grid: nextGrid,
-          research: loadedResearch,
-          demons: loadedDemons,
-          meta: loadedMeta,
-          expedition: loadedExpedition,
-          nanoSwarm: loadedNanoSwarm,
-          ship: loadedShip,
-          starChart: loadedStarChart,
-          aegis: loadedAegis,
-          productionMatrix: loadedProductionMatrix,
-          quantumNet: loadedQuantumNet,
-          politics: loadedPolitics,
-          galaxies: loadedGalaxies,
-          pollution: loadedPollution,
-          intergalacticLogistics: loadedIntergalacticLogistics,
-          randomEvents: loadedRandomEvents,
-          achievements: loadedAchievements,
-          quests: loadedQuests,
-          culture: save.culture ? {
-            culture: D(save.culture.culture ?? '0'),
-            currentLevel: typeof save.culture.currentLevel === 'number' ? save.culture.currentLevel : 1,
-            cultureProgress: D(save.culture.cultureProgress ?? '0'),
-            culturePerSecond: D(0),
-            totalCultureProduced: D(save.culture.totalCultureProduced ?? '0'),
-            happiness: save.culture.happiness ?? INITIAL_CULTURE.happiness,
-            unlockedCultureBuildings: Array.isArray(save.culture.unlockedCultureBuildings) ? save.culture.unlockedCultureBuildings : [],
-          } : INITIAL_CULTURE,
-          maps: save.maps ? {
-            currentMapId: save.maps.currentMapId ?? INITIAL_MAPS.currentMapId,
-            unlockedMaps: Array.isArray(save.maps.unlockedMaps) ? save.maps.unlockedMaps : INITIAL_MAPS.unlockedMaps,
-            mapProgress: save.maps.mapProgress ?? {},
-            activeMapData: save.maps.activeMapData ?? null,
-            mapSeed: typeof save.maps.mapSeed === 'number' ? save.maps.mapSeed : Date.now(),
-            currentEvent: save.maps.currentEvent ?? null,
-            eventHistory: Array.isArray(save.maps.eventHistory) ? save.maps.eventHistory : [],
-          } : INITIAL_MAPS,
-          // См. пояснение к тому же месту в loadGameFromSave: базой всегда идёт
-          // INITIAL_PLAYER_STATS, иначе счётчики из старых сейвов приезжают undefined.
-          /*
-           * Прогресс сценария из сейва (bigplan.md, пункты 20, 29). Без этого «текущая цель»
-           * сбрасывалась бы на первый шаг при каждой загрузке, и ориентир стал бы шумом.
-           */
-          scenario: restored.scenario ?? { ...INITIAL_SCENARIO },
-          /*
-           * Голос ИКАРа (Scens/15, §2). Сейв старее этой правки секции не содержит, и
-           * `said` приходит пустым — а это признак нового забега, по которому играется
-           * пролог. Для уже застроенной базы он был бы ложью («энергии на четыре минуты»
-           * при трёх десятках зданий), поэтому пролог помечается прозвучавшим молча.
-           */
-          // Торговец из сейва: встреча — событие забега (Scens/15, §4).
-          npcTrader: restored.npcTrader ?? { ...INITIAL_NPC_TRADER },
-          icarus: (() => {
-            const loaded = restored.icarus ?? { ...INITIAL_ICARUS };
-            const midGame = Object.keys(restored.grid?.tiles ?? {}).length > 0;
-            return midGame && Object.keys(loaded.said).length === 0
-              ? { ...loaded, said: markPrologueSeen(loaded.said, Date.now()) }
-              : loaded;
-          })(),
-          /*
-           * Настройки интерфейса (bigplan.md, пункт 30.2). Сейв старее этой правки
-           * секции не содержит — тогда берём умолчания, а реальные пины подтянет
-           * разовый перенос из аккаунта (accountPinsImported).
-           */
-          uiPrefs: restored.uiPrefs ?? {
-            ...INITIAL_UI_PREFS,
-            buildPanel: { ...INITIAL_UI_PREFS.buildPanel },
-            layout: { ...INITIAL_UI_PREFS.layout },
-          },
-          stats: {
-            ...INITIAL_PLAYER_STATS,
-            ...(restored.stats ?? {}),
-            sessionsCount: (restored.stats?.sessionsCount ?? 0) + 1,
-            currentSessionStart: Date.now(), // Новая сессия начинается при загрузке
-          },
-          lastTick: Date.now(),
-
-          // --- slices recovered via ./gameSave.ts (see note above) ---
-          fleet: restored.fleet ?? state.fleet,
-          megastructures: restored.megastructures ?? state.megastructures,
-          endgame: restored.endgame ?? state.endgame,
-          prestige: restored.prestige ?? state.prestige,
-          ascension: restored.ascension ?? state.ascension,
-          repeatableResearch: restored.repeatableResearch ?? state.repeatableResearch,
-          proceduralGalaxies: restored.proceduralGalaxies ?? state.proceduralGalaxies,
-          artifacts: restored.artifacts ?? state.artifacts,
-          retention: restored.retention ?? state.retention,
-          signalInterception: restored.signalInterception ?? state.signalInterception,
-        };
-      });
-      
-      // После загрузки синхронизируем размеры grid с текущей картой
-      const state = get();
-      const currentMapId = state.maps.currentMapId;
-      if (currentMapId) {
-        const mapDef = getMapDefinition(currentMapId);
-        if (mapDef) {
-          /*
-           * Сетку здесь можно только РАСШИРИТЬ до размеров карты — см. gridSizeForLoadedMap.
-           * Обрезка до mapDimensions теряла клетки, добытые «Сектор: Расширение», и сдвигала
-           * базу (она в центре), то есть перезагрузка страницы откатывала прогресс.
-           */
-          const currentGrid = state.grid;
-          const target = gridSizeForLoadedMap(currentGrid, mapDef.gridDimensions);
-
-          if (currentGrid.width !== target.width || currentGrid.height !== target.height) {
-            console.log(`🔧 Синхронизация grid с картой: ${currentGrid.width}x${currentGrid.height} -> ${target.width}x${target.height}`);
-            set((s) => ({
-              grid: {
-                ...s.grid,
-                width: target.width,
-                height: target.height,
-              },
-            }));
-          }
-        }
-      }
-      
-      // Логируем загруженную карту
-      console.log('🗺️ Loaded maps:', get().maps.currentMapId, 'Grid:', get().grid.width, 'x', get().grid.height);
+      // Одна функция на оба пути загрузки; сейв, который не разобрать, она не применяет вовсе.
+      applyLoadedSave(save);
 
       /*
        * ОФЛАЙН-ДОБЫЧА (см. core/systems/offlineProgress.ts).
@@ -11713,13 +10144,37 @@ export const useGameStore = create<GameState>((set, get) => ({
        * «Забрать» после смены слота начислило бы его в новую базу.
        */
       if (get().offlineMining) set({ offlineMining: null });
-      get().creditOfflineMining(savedAt);
+
+      // База в памяти настоящая — только теперь вкладке можно писать.
+      noteWorkingRow(found);
+      markSaveLoaded();
+      try {
+        get().creditOfflineMining(savedAt);
+      } catch (e) {
+        // База уже открыта и цела: сбой в расчёте отсутствия — не повод её не показывать.
+        console.error('[offline] доход за отсутствие не посчитан', e);
+      }
+      if (found.saveId !== null) void saveCurrentSaveIdToServer(found.saveId);
+      // Снимок новее сервера или рабочей строки ещё нет — отправляем сразу, а не через полминуты:
+      // до первой записи эта база живёт только в браузере.
+      return { ok: true, flush: found.fromSnapshot || found.saveId === null };
     } catch (e) {
       console.error("Failed to load save", e);
-    } finally {
-      gameLoadInFlight = false;
+      /*
+       * Что именно успело примениться, неизвестно — пишем только после удачной загрузки. Раньше
+       * версия строки к этому моменту была уже известна, и автосейв записывал полупустое
+       * состояние без единого конфликта.
+       */
+      patchSaveSession({ loaded: false, saveId: null, revision: null });
+      // Не открылся локальный снимок — выбрасываем его: «Повторить» возьмёт версию с сервера.
+      if (found.fromSnapshot) dropSnapshot(before.userId, found.slotId);
+      if (openBase && before.userId !== null && before.slotId !== null) {
+        const { userId, slotId, saveId, revision } = before;
+        writeSnapshot({ v: 1, userId, slotId, saveId, revision, writerId: getWriterId(), takenAt: Date.now(), data: openBase });
+      }
+      return { ok: false, error: 'SAVE_BROKEN' };
     }
-  },
+  }),
 
   // Galaxy system methods
   switchGalaxy: (galaxyId: import('../core/gameTypes').GalaxyId) => {
@@ -11860,8 +10315,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         hp: D(1000),
         armor: D(200),
         maxArmor: D(200),
-        shieldMaxHp: D(500),
-        shieldHp: D(500),
+        shieldMaxHp: platformShieldMax(0),
+        shieldHp: platformShieldMax(0),
         shieldRegenRate: D(5),
         upgrades: {
           defense: 0,
@@ -11943,8 +10398,13 @@ export const useGameStore = create<GameState>((set, get) => ({
         updatedPlatform.hp = D(platform.hp).mul(1.5);
         updatedPlatform.maxArmor = D(platform.maxArmor).mul(1.4);
         updatedPlatform.armor = D(platform.armor).mul(1.4);
-        updatedPlatform.shieldMaxHp = D(platform.shieldMaxHp).mul(1.5);
-        updatedPlatform.shieldHp = D(platform.shieldHp).mul(1.5);
+        // «Защита» растит собственный щит платформы; доля генераторов остаётся прежней (п. 150).
+        const ownShield = platformShieldMax(currentLevel);
+        const grown = platformShieldMax(currentLevel + 1).sub(ownShield);
+        updatedPlatform.shieldMaxHp = D(platform.shieldMaxHp).add(grown);
+        updatedPlatform.shieldHp = platform.shieldMaxHp.gt(0)
+          ? D(platform.shieldHp).mul(updatedPlatform.shieldMaxHp).div(platform.shieldMaxHp)
+          : D(platform.shieldHp);
         updatedPlatform.shieldRegenRate = D(platform.shieldRegenRate || 0).mul(1.3);
       }
 
@@ -11980,17 +10440,31 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   removePlatform: (platformId: string) => {
     set((state) => {
-      const platformExists = state.galaxies.platforms.some(p => p.id === platformId);
-      if (!platformExists) {
+      const removed = state.galaxies.platforms.find((p) => p.id === platformId);
+      if (!removed) {
         console.warn(`Platform ${platformId} not found`);
         return state;
       }
-      
+
+      /*
+       * С платформой уходит всё, что на неё ссылалось (аудит 12.2026, п. 146). Раньше открытая
+       * платформа оставалась «активной» после удаления, и на базе нельзя было ни строить, ни
+       * выбирать клетки; корабли числились на защите пустоты, а её здания удорожали новые.
+       */
+      const platforms = state.galaxies.platforms.filter((p) => p.id !== platformId);
+      const ships = releaseOrphanShips(state.fleet.ships, platforms);
       return {
         galaxies: {
           ...state.galaxies,
-          platforms: state.galaxies.platforms.filter(p => p.id !== platformId),
+          platforms,
+          activePlatformId:
+            state.galaxies.activePlatformId === platformId ? undefined : state.galaxies.activePlatformId,
         },
+        buildings: uncountBuildings(state.buildings, countBuildings([removed.grid.tiles]), [
+          state.grid.tiles,
+          ...platforms.map((p) => p.grid.tiles),
+        ]),
+        ...(ships !== state.fleet.ships ? { fleet: { ...state.fleet, ships } } : {}),
       };
     });
   },
@@ -12055,36 +10529,9 @@ export const useGameStore = create<GameState>((set, get) => ({
   buildShip: (shipType: import('../core/gameTypes').ShipType) => {
     set((state) => {
       const def = SHIP_DEFINITIONS[shipType];
-      
-      // Check if we can afford it
-      const canAfford = Object.entries(def.buildCost).every(([resource, cost]) => {
-        if (resource === 'credits') {
-          return state.currency.credits.gte(cost as any);
-        }
-        return state.resources[resource as import('../core/gameTypes').ResourceType]?.amount.gte(cost as any) ?? false;
-      });
-      
-      if (!canAfford) {
-        console.warn(`Cannot afford to build ${shipType}`);
-        return state;
-      }
-      
-      // Deduct costs
-      const newResources = { ...state.resources };
-      let newCredits = state.currency.credits;
-      
-      for (const [resource, cost] of Object.entries(def.buildCost)) {
-        if (resource === 'credits') {
-          newCredits = newCredits.sub(cost as any);
-        } else {
-          const resType = resource as import('../core/gameTypes').ResourceType;
-          newResources[resType] = {
-            ...newResources[resType],
-            amount: newResources[resType].amount.sub(cost as any),
-          };
-        }
-      }
-      
+      const purse = payFromBase(purseOf(state), def.buildCost);
+      if (!purse) return state;
+
       /*
        * Корабль встаёт В ОЧЕРЕДЬ, а не появляется мгновенно (bigplan.md, пункт 25).
        * `buildTime` лежал в каталоге кораблей с самого начала и не читался никем —
@@ -12098,11 +10545,7 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       const now = Date.now();
       return {
-        resources: newResources,
-        currency: {
-          ...state.currency,
-          credits: newCredits,
-        },
+        ...pursePatch(state, purse),
         fleet: {
           ...state.fleet,
           buildQueue: [
@@ -12143,28 +10586,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         };
       }
 
-      const newResources = { ...state.resources };
-      const buffers = { ...state.grid.buffers, base: { ...(state.grid.buffers.base ?? {}) } };
-      let newCredits = state.currency.credits;
-
-      for (const [resource, cost] of Object.entries(def.buildCost)) {
-        if (resource === 'credits') {
-          newCredits = newCredits.add(cost as never);
-          continue;
-        }
-        const resType = resource as ResourceType;
-        const entry = newResources[resType];
-        if (!entry) continue;
-        const current = D(buffers.base[resType] ?? '0');
-        const restored = current.add(cost as never).min(entry.max).max(D(0));
-        buffers.base[resType] = restored.toString();
-        newResources[resType] = { ...entry, amount: restored };
-      }
-
       return {
-        resources: newResources,
-        currency: { ...state.currency, credits: newCredits },
-        grid: { ...state.grid, buffers },
+        ...pursePatch(state, refundToBase(purseOf(state), def.buildCost)),
         fleet: { ...state.fleet, buildQueue: state.fleet.buildQueue.filter((j) => j.id !== jobId) },
       };
     });
@@ -12176,37 +10599,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (shipIndex === -1) return state;
       
       const ship = state.fleet.ships[shipIndex];
-      const cost = calculateShipUpgradeCost(ship.type, ship.upgradeLevel);
-      
-      // Check if we can afford it
-      const canAfford = Object.entries(cost).every(([resource, costAmount]) => {
-        if (resource === 'credits') {
-          return state.currency.credits.gte(costAmount as any);
-        }
-        return state.resources[resource as import('../core/gameTypes').ResourceType]?.amount.gte(costAmount as any) ?? false;
-      });
-      
-      if (!canAfford) {
-        console.warn(`Cannot afford to upgrade ship ${shipId}`);
-        return state;
-      }
-      
-      // Deduct costs
-      const newResources = { ...state.resources };
-      let newCredits = state.currency.credits;
-      
-      for (const [resource, costAmount] of Object.entries(cost)) {
-        if (resource === 'credits') {
-          newCredits = newCredits.sub(costAmount as any);
-        } else {
-          const resType = resource as import('../core/gameTypes').ResourceType;
-          newResources[resType] = {
-            ...newResources[resType],
-            amount: newResources[resType].amount.sub(costAmount as any),
-          };
-        }
-      }
-      
+      const purse = payFromBase(purseOf(state), calculateShipUpgradeCost(ship.type, ship.upgradeLevel));
+      if (!purse) return state;
+
       // Upgrade ship
       const newUpgradeLevel = ship.upgradeLevel + 1;
       const newStats = calculateShipStats(ship.type, ship.level, newUpgradeLevel);
@@ -12224,11 +10619,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       newShips[shipIndex] = updatedShip;
       
       return {
-        resources: newResources,
-        currency: {
-          ...state.currency,
-          credits: newCredits,
-        },
+        ...pursePatch(state, purse),
         fleet: {
           ...state.fleet,
           ships: newShips,
@@ -12267,41 +10658,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       const ship = state.fleet.ships[shipIndex];
       
-      // Repair cost: 20% of build cost
-      const def = SHIP_DEFINITIONS[ship.type];
-      const repairCost = Object.fromEntries(
-        Object.entries(def.buildCost).map(([res, cost]) => [res, (cost as any).mul(0.2)])
-      );
-      
-      // Check if we can afford it
-      const canAfford = Object.entries(repairCost).every(([resource, cost]) => {
-        if (resource === 'credits') {
-          return state.currency.credits.gte(cost as any);
-        }
-        return state.resources[resource as import('../core/gameTypes').ResourceType]?.amount.gte(cost as any) ?? false;
-      });
-      
-      if (!canAfford) {
-        console.warn(`Cannot afford to repair ship ${shipId}`);
-        return state;
-      }
-      
-      // Deduct costs
-      const newResources = { ...state.resources };
-      let newCredits = state.currency.credits;
-      
-      for (const [resource, cost] of Object.entries(repairCost)) {
-        if (resource === 'credits') {
-          newCredits = newCredits.sub(cost as any);
-        } else {
-          const resType = resource as import('../core/gameTypes').ResourceType;
-          newResources[resType] = {
-            ...newResources[resType],
-            amount: newResources[resType].amount.sub(cost as any),
-          };
-        }
-      }
-      
+      // Ремонт стоит 20% постройки.
+      const purse = payFromBase(purseOf(state), scalePrice(SHIP_DEFINITIONS[ship.type].buildCost, 0.2));
+      if (!purse) return state;
+
       // Repair ship to full HP
       const updatedShip = {
         ...ship,
@@ -12313,11 +10673,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       newShips[shipIndex] = updatedShip;
       
       return {
-        resources: newResources,
-        currency: {
-          ...state.currency,
-          credits: newCredits,
-        },
+        ...pursePatch(state, purse),
         fleet: {
           ...state.fleet,
           ships: newShips,
@@ -12333,25 +10689,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       const ship = state.fleet.ships[shipIndex];
       
-      // Get 30% of resources back
-      const def = SHIP_DEFINITIONS[ship.type];
-      const scrapReturn = Object.fromEntries(
-        Object.entries(def.buildCost)
-          .filter(([res]) => res !== 'credits')
-          .map(([res, cost]) => [res, (cost as any).mul(0.3)])
-      );
-      
-      const newResources = { ...state.resources };
-      for (const [resource, amount] of Object.entries(scrapReturn)) {
-        const resType = resource as import('../core/gameTypes').ResourceType;
-        newResources[resType] = {
-          ...newResources[resType],
-          amount: newResources[resType].amount.add(amount as any),
-        };
-      }
-      
+      // Разбор отдаёт долю ресурсов постройки (её же называет окно подтверждения); кредиты — нет.
+      const { credits: _credits, ...parts } = SHIP_DEFINITIONS[ship.type].buildCost;
       return {
-        resources: newResources,
+        ...pursePatch(state, refundToBase(purseOf(state), scalePrice(parts, SHIP_SCRAP_REFUND_RATE))),
         fleet: {
           ...state.fleet,
           ships: state.fleet.ships.filter(s => s.id !== shipId),
@@ -12700,7 +11041,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         const res = nextResources[rType];
         if (!res) continue;
         const cur = getBuf(buffers, 'base', rType);
-        const next = cur.add(D(value)).max(D(0)).min(res.max);
+        const next = cur.add(D(value)).max(D(0)).min(stockCeiling(cur, res.max));
         buffers = setBuf(buffers, 'base', rType, next);
         nextResources[rType] = { ...res, amount: next };
       }
@@ -12735,6 +11076,14 @@ export const useGameStore = create<GameState>((set, get) => ({
   drainPendingGrants: async () => {
     // Загрузка заменит состояние целиком: применённая сейчас дельта пропала бы вместе с ним.
     if (grantDrainInFlight || gameLoadInFlight) return;
+    /*
+     * Начисление идёт только в базу, которую можно записать: незагруженную заменит загрузка, а
+     * вкладку с вопросом «партия открыта в другом месте» — тоже. Скрытая вкладка ждёт возвращения:
+     * запись из неё сделала бы чужой версию той вкладки, где игрок сейчас играет.
+     */
+    const session = getSaveSession();
+    if (!session.loaded || session.halt) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     grantDrainInFlight = true;
     try {
       const pending = await fetchPendingGrants();
@@ -12750,7 +11099,11 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const freshlyApplied: PendingGrant[] = [];
       for (const grant of mine) {
-        if (get().applyAdminGrant(grant.grantId, grant.deltas)) freshlyApplied.push(grant);
+        const before = grantStock(get());
+        if (!get().applyAdminGrant(grant.grantId, grant.deltas)) continue;
+        freshlyApplied.push(grant);
+        // Замер тут же: между применением и чтением ни один тик пройти не может.
+        grantOutcomes.set(grant.grantId, measureGrant(parseGrantDeltas(grant.deltas), before, grantStock(get())));
       }
 
       if (freshlyApplied.length > 0) {
@@ -12761,13 +11114,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
 
         const summary = freshlyApplied
-          .map((g) => describeGrant(parseGrantDeltas(g.deltas), resourceLabel))
+          .map((g) => describeGrant(parseGrantDeltas(g.deltas), grantOutcomes.get(g.grantId)!, resourceLabel))
           .filter(Boolean)
-          .join('; ');
+          .join(' ');
+        const lossy = freshlyApplied.some((g) => grantOutcomes.get(g.grantId)!.clamped.length > 0);
         get().addNotification({
-          type: 'success',
-          title: 'Начисление от администратора',
-          message: summary ? `Начислено: ${summary}` : 'Ваши ресурсы изменены администратором.',
+          type: lossy ? 'warning' : 'success',
+          title: 'Изменение от администратора',
+          message: summary || 'Администратор проверил ваши запасы: менять было нечего.',
         });
       }
 
@@ -12775,7 +11129,16 @@ export const useGameStore = create<GameState>((set, get) => ({
       // когда запись не удалась, — оно уже в сохранении и подтверждения ещё ждёт).
       const ackable = selectAckableGrants(mine, persistedGrantIds);
       if (ackable.length > 0) {
-        await ackGrants(ackable, await loadCurrentSaveIdFromServer(), { applied: ackable });
+        await ackGrants(ackable, getSaveSession().saveId, {
+          applied: ackable,
+          grants: Object.fromEntries(
+            ackable.flatMap((id) => {
+              const outcome = grantOutcomes.get(id);
+              return outcome ? [[id, outcome]] : [];
+            }),
+          ),
+        });
+        ackable.forEach((id) => grantOutcomes.delete(id));
       }
     } catch (e) {
       // Очередь переживёт: не подтверждённое начисление заберётся при следующем заходе.
@@ -12859,10 +11222,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         /*
          * Ограничение по вместимости повторяется здесь, хотя отчёт уже обрезан: между
          * загрузкой и нажатием «Забрать» идёт обычная игра, и склад мог успеть заполниться.
-         * Без .min(res.max) начисление ушло бы за потолок и было бы срезано clamp-ом позже —
+         * Без потолка начисление ушло бы за потолок и было бы срезано clamp-ом позже —
          * то есть тихо, уже после того как игрок увидел сумму.
          */
-        const next = cur.add(gain.amount).max(D(0)).min(res.max);
+        const next = cur.add(gain.amount).max(D(0)).min(stockCeiling(cur, res.max));
         buffers = setBuf(buffers, 'base', gain.resource, next);
         nextResources[gain.resource] = { ...res, amount: next };
       }
@@ -13153,16 +11516,19 @@ export const useGameStore = create<GameState>((set, get) => ({
      * mapRunPatch с seed заменяет случайные жилы общими. Вызывается в отдельном слоте — основной
      * сейв не трогается (см. DailyMapPanel).
      */
-    get().resetGame();
     const mapDef = getMapDefinition(STARTER_MAP_ID);
     if (!mapDef) return;
+    // Настройки интерфейса — не преимущество в забеге: вторая попытка их не отбирает.
+    const { uiPrefs } = get();
+    get().resetGame();
     set((state) => ({
       ...mapRunPatch(state, STARTER_MAP_ID, mapDef, { keepEconomy: false, seed }),
-      // Пик — прогресс ЭТОГО забега: resetGame престиж не трогает, и без сброса новая попытка
-      // стартовала бы с пиком прошлой и отправила бы его через 30 минут (ревью этапа 7).
-      prestige: { ...state.prestige, runPeakValuePerSec: D(0) },
+      uiPrefs,
       daily: { day, seed, startedAt: Date.now(), submittedScore: null },
     }));
+    // Календарь входа resetGame обнулил вместе с остальным, а заводит его только загрузка
+    // страницы (App.tsx): без этого во второй попытке панель наград была бы пустой.
+    get().checkAndUpdateDailyLogin();
   },
 
   markDailySubmitted: (score) => {
@@ -13515,301 +11881,37 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Building level system (Фаза 8.5)
   upgradeBuildingAt: (coord) => {
-    set((state) => {
-      const tileKey = `${coord.x},${coord.y}`;
-      const activePlatformId = state.galaxies.activePlatformId;
-      
-      
-      // Get building from active platform or main grid
-      let buildingId: string | undefined;
-      let tileLevels: Record<string, number>;
-      let isOnPlatform = false;
-      let platformIndex = -1;
-      
-      if (activePlatformId) {
-        platformIndex = state.galaxies.platforms.findIndex(p => p.id === activePlatformId);
-        if (platformIndex !== -1) {
-          const platform = state.galaxies.platforms[platformIndex];
-          buildingId = platform.grid.tiles[tileKey];
-          tileLevels = (platform.grid as any).tileLevels || {};
-          isOnPlatform = true;
-        } else {
-          buildingId = state.grid.tiles[tileKey];
-          tileLevels = state.grid.tileLevels || {};
-        }
-      } else {
-        buildingId = state.grid.tiles[tileKey];
-        tileLevels = state.grid.tileLevels || {};
-      }
-      
-      if (!buildingId) {
-        console.warn('No building at this location');
-        return state;
-      }
-      
-      // Get current level from tileLevels
-      const currentLevel = tileLevels[tileKey] || 1;
-      
-      
-      if (currentLevel >= 500) {
-        console.warn('Building is already at max level (500)');
-        return state;
-      }
-      
-      // Find the building definition
-      const building = state.buildings.find(b => b.id === buildingId);
-      if (!building) {
-        console.warn('Building definition not found');
-        return state;
-      }
-      
-      // Calculate upgrade cost (exponential growth: cost * 1.15^level)
-      const upgradeCost: Partial<Record<import('../core/gameTypes').ResourceType, import('break_eternity.js').default>> = {};
-      let canAfford = true;
-      
-      Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
-        const cost = (baseCost as import('break_eternity.js').default).mul(Math.pow(UPGRADE_COST_GROWTH.get(), currentLevel));
-        upgradeCost[resource as import('../core/gameTypes').ResourceType] = cost;
-        
-        const available = state.resources[resource as import('../core/gameTypes').ResourceType]?.amount || D(0);
-        if (available.lt(cost)) {
-          canAfford = false;
-        }
-      });
-      
-      // Check credits if building has creditCost
-      if (building.creditCost) {
-        const creditCost = building.creditCost.mul(Math.pow(UPGRADE_COST_GROWTH.get(), currentLevel));
-        if (state.currency.credits.lt(creditCost)) {
-          canAfford = false;
-        }
-      }
-      
-      if (!canAfford) {
-        console.warn('Cannot afford building upgrade');
-        return state;
-      }
-      
-      // Уже идёт работа на этой клетке — второе улучшение в очередь не ставим.
-      const existingJobs = isOnPlatform && platformIndex !== -1
-        ? state.galaxies.platforms[platformIndex].grid.tileJobs
-        : state.grid.tileJobs;
-      if (existingJobs?.[tileKey]) {
-        console.warn('[upgradeBuildingAt] на клетке уже идёт работа');
-        return state;
-      }
-
-      /*
-       * Списание стоимости.
-       *
-       * Тут был баг, независимый от таймеров: стоимость вычиталась только из
-       * `resources[*].amount`, но НЕ из `grid.buffers.base`, а при загрузке игры
-       * syncResourcesFromBase перетирает amount значением из буфера. То есть стоимость
-       * улучшения возвращалась игроку при каждой перезагрузке. Теперь списываем из буфера —
-       * он и есть источник правды.
-       */
-      const newResources = { ...state.resources };
-      let newBuffers = state.grid.buffers;
-      const paidCost: Partial<Record<ResourceType, string>> = {};
-
-      Object.entries(upgradeCost).forEach(([resource, cost]) => {
-        const rType = resource as ResourceType;
-        if (!cost || !newResources[rType]) return;
-        const cur = getBuf(newBuffers, 'base', rType);
-        const next = cur.sub(cost).max(D(0));
-        newBuffers = setBuf(newBuffers, 'base', rType, next);
-        newResources[rType] = { ...newResources[rType]!, amount: next };
-        paidCost[rType] = D(cost).toString();
-      });
-
-      let newCredits = state.currency.credits;
-      let paidCredits: string | undefined;
-      if (building.creditCost) {
-        const creditCost = building.creditCost.mul(Math.pow(UPGRADE_COST_GROWTH.get(), currentLevel));
-        newCredits = newCredits.minus(creditCost);
-        paidCredits = creditCost.toString();
-      }
-
-      /*
-       * Улучшение занимает время (bigplan.md, пункт 19). Уровень поднимается не сейчас,
-       * а по завершении работы: до этого в tileJobs лежит запись с targetLevel, и здание
-       * на время работы не производит.
-       */
-      const upgradeSeconds = upgradeDurationSeconds(building, currentLevel);
-      const job = {
-        kind: 'upgrade' as const,
-        buildingId,
-        startedAt: Date.now(),
-        duration: Math.round(upgradeSeconds * 1000),
-        targetLevel: currentLevel + 1,
-        paidCost,
-        paidCredits,
-      };
-
-      if (isOnPlatform && platformIndex !== -1) {
-        const updatedPlatforms = [...state.galaxies.platforms];
-        const platformGrid = updatedPlatforms[platformIndex].grid;
-        updatedPlatforms[platformIndex] = {
-          ...updatedPlatforms[platformIndex],
-          grid: {
-            ...platformGrid,
-            tileJobs: { ...(platformGrid.tileJobs ?? {}), [tileKey]: job },
-          } as typeof platformGrid,
-        };
-
-        return {
-          ...state,
-          resources: newResources,
-          currency: {
-            ...state.currency,
-            credits: newCredits,
-          },
-          grid: { ...state.grid, buffers: newBuffers },
-          galaxies: {
-            ...state.galaxies,
-            platforms: updatedPlatforms,
-          },
-        };
-      }
-
-      return {
-        ...state,
-        resources: newResources,
-        currency: {
-          ...state.currency,
-          credits: newCredits,
-        },
-        grid: {
-          ...state.grid,
-          buffers: newBuffers,
-          tileJobs: { ...(state.grid.tileJobs ?? {}), [tileKey]: job },
-        },
-        // Улучшение руками — мастерство Разгона (Scens/19, этап 5).
-        stats: bumpMastery(state.stats, 'manualUpgrades'),
-      };
-    });
+    set((state) => queueUpgrade(state, coord, 1));
   },
 
   downgradeBuildingAt: (coord) => {
     set((state) => {
-      const tileKey = `${coord.x},${coord.y}`;
-      const activePlatformId = state.galaxies.activePlatformId;
-      
-      // Get building from active platform or main grid
-      let buildingId: string | undefined;
-      let tileLevels: Record<string, number>;
-      let isOnPlatform = false;
-      let platformIndex = -1;
-      
-      if (activePlatformId) {
-        platformIndex = state.galaxies.platforms.findIndex(p => p.id === activePlatformId);
-        if (platformIndex !== -1) {
-          const platform = state.galaxies.platforms[platformIndex];
-          buildingId = platform.grid.tiles[tileKey];
-          tileLevels = (platform.grid as any).tileLevels || {};
-          isOnPlatform = true;
-        } else {
-          buildingId = state.grid.tiles[tileKey];
-          tileLevels = state.grid.tileLevels || {};
-        }
-      } else {
-        buildingId = state.grid.tiles[tileKey];
-        tileLevels = state.grid.tileLevels || {};
-      }
-      
-      if (!buildingId) {
-        console.warn('No building at this location');
-        return state;
-      }
-      
-      // Get current level from tileLevels
-      const currentLevel = tileLevels[tileKey] || 1;
-      
-      if (currentLevel <= 1) {
-        console.warn('Building is already at level 1');
-        return state;
-      }
-      
-      // Find the building definition
-      const building = state.buildings.find(b => b.id === buildingId);
-      if (!building) {
-        console.warn('Building definition not found');
-        return state;
-      }
-      
-      // Calculate refund (50% of previous upgrade cost)
-      const previousLevel = currentLevel - 1;
-      const refund: Partial<Record<import('../core/gameTypes').ResourceType, import('break_eternity.js').default>> = {};
-      
-      Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
-        const cost = (baseCost as import('break_eternity.js').default).mul(Math.pow(UPGRADE_COST_GROWTH.get(), previousLevel));
-        refund[resource as import('../core/gameTypes').ResourceType] = cost.mul(DOWNGRADE_REFUND_RATE.get()); // 50% refund
-      });
-      
-      // Refund resources
-      const newResources = { ...state.resources };
-      Object.entries(refund).forEach(([resource, amount]) => {
-        if (amount && newResources[resource as import('../core/gameTypes').ResourceType]) {
-          newResources[resource as import('../core/gameTypes').ResourceType] = {
-            ...newResources[resource as import('../core/gameTypes').ResourceType]!,
-            amount: newResources[resource as import('../core/gameTypes').ResourceType]!.amount.plus(amount),
-          };
-        }
-      });
-      
-      let newCredits = state.currency.credits;
-      if (building.creditCost) {
-        const creditRefund = building.creditCost
-          .mul(Math.pow(UPGRADE_COST_GROWTH.get(), previousLevel))
-          .mul(DOWNGRADE_REFUND_RATE.get());
-        newCredits = newCredits.plus(creditRefund);
-      }
-      
-      // Downgrade the building level
-      const newTileLevels = { ...tileLevels, [tileKey]: currentLevel - 1 };
-      
-      if (isOnPlatform && platformIndex !== -1) {
-        // Update platform grid
-        const updatedPlatforms = [...state.galaxies.platforms];
-        updatedPlatforms[platformIndex] = {
-          ...updatedPlatforms[platformIndex],
-          grid: {
-            ...updatedPlatforms[platformIndex].grid,
-            tileLevels: newTileLevels,
-          } as any,
-        };
-        
-        return {
-          ...state,
-          resources: newResources,
-          currency: {
-            ...state.currency,
-            credits: newCredits,
-          },
-          galaxies: {
-            ...state.galaxies,
-            platforms: updatedPlatforms,
-          },
-        };
-      }
-      
-      // ФАЗА 8.5: Обновляем grid и пересчитываем вместимость
-      const updatedGrid = {
-        ...state.grid,
-        tileLevels: newTileLevels,
-      };
-      
-      const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits);
-      const updatedResources = recomputeCaps(newResources, state.buildings, capsMult, newTileLevels, state.grid.tiles);
-      
+      const target = activeGridOf(state);
+      const { kind, grid } = target;
+      const k = keyOf(coord);
+      const building = state.buildings.find((b) => b.id === grid.tiles[k]);
+      const level = grid.tileLevels?.[k] ?? 1;
+      if (!building || level <= 1) return state;
+      /*
+       * Пока на клетке идёт работа, понижать нельзя: улучшение поднимет уровень до своего
+       * targetLevel в любом случае, и возврат за понижение был бы чистой прибылью (п. 38).
+       */
+      if (grid.tileJobs?.[k]) return state;
+
+      // Возвращается доля цены последнего улучшения — с предыдущего уровня на нынешний.
+      const purse = refundToBase(
+        purseOf(state),
+        scalePrice(upgradePrice(building, level - 1), DOWNGRADE_REFUND_RATE.get()),
+      );
+      const tileLevels = { ...(grid.tileLevels ?? {}), [k]: level - 1 };
+      const baseLevels = kind === 'base' ? tileLevels : (state.grid.tileLevels ?? {});
+      const capsMult = baseCapsMultiplier(state);
+
       return {
-        ...state,
-        resources: updatedResources,
-        currency: {
-          ...state.currency,
-          credits: newCredits,
-        },
-        grid: updatedGrid,
+        // ФАЗА 8.5: пониженный склад держит меньше — вместимость пересчитываем сразу.
+        resources: recomputeCaps(purse.resources, state.buildings, capsMult, baseLevels, state.grid.tiles),
+        currency: { ...state.currency, credits: purse.credits },
+        ...patchActiveGrid(state, target, { tileLevels }, purse.buffers),
       };
     });
   },
@@ -13826,192 +11928,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Максимальное улучшение здания
   maxUpgradeBuildingAt: (coord: import('../core/gameTypes').GridCoord) => {
-    set((state) => {
-      const tileKey = `${coord.x},${coord.y}`;
-      const activePlatformId = state.galaxies.activePlatformId;
-      
-      // Get building from active platform or main grid
-      let buildingId: string | undefined;
-      let tileLevels: Record<string, number>;
-      let isOnPlatform = false;
-      let platformIndex = -1;
-      
-      if (activePlatformId) {
-        platformIndex = state.galaxies.platforms.findIndex(p => p.id === activePlatformId);
-        if (platformIndex !== -1) {
-          const platform = state.galaxies.platforms[platformIndex];
-          buildingId = platform.grid.tiles[tileKey];
-          tileLevels = (platform.grid as any).tileLevels || {};
-          isOnPlatform = true;
-        } else {
-          buildingId = state.grid.tiles[tileKey];
-          tileLevels = state.grid.tileLevels || {};
-        }
-      } else {
-        buildingId = state.grid.tiles[tileKey];
-        tileLevels = state.grid.tileLevels || {};
-      }
-      
-      if (!buildingId) {
-        console.warn('No building at this location');
-        return state;
-      }
-      
-      const currentLevel = tileLevels[tileKey] || 1;
-      
-      if (currentLevel >= 500) {
-        console.warn('Building is already at max level (500)');
-        return state;
-      }
-      
-      const building = state.buildings.find(b => b.id === buildingId);
-      if (!building) {
-        console.warn('Building definition not found');
-        return state;
-      }
-      
-      // Уже идёт работа на клетке — в очередь второй раз не встаём.
-      const existingJobs = isOnPlatform && platformIndex !== -1
-        ? state.galaxies.platforms[platformIndex].grid.tileJobs
-        : state.grid.tileJobs;
-      if (existingJobs?.[tileKey]) {
-        console.warn('[maxUpgradeBuildingAt] на клетке уже идёт работа');
-        return state;
-      }
-
-      /*
-       * Списываем из grid.buffers.base, а не только из resources[*].amount: буфер — источник
-       * правды при загрузке (syncResourcesFromBase перетирает amount), поэтому старое
-       * списание «только в resources» возвращало игроку всю стоимость при перезагрузке.
-       */
-      const availableResources = { ...state.resources };
-      let buffers = state.grid.buffers;
-      let availableCredits = state.currency.credits;
-      let upgradesPerformed = 0;
-      let totalSeconds = 0;
-      const paidCost: Partial<Record<ResourceType, string>> = {};
-      let paidCreditsTotal = D(0);
-      const maxUpgrades = 500 - currentLevel; // Максимально до уровня 500
-
-      // Пытаемся улучшать пока хватает ресурсов
-      for (let i = 0; i < maxUpgrades; i++) {
-        const levelForCost = currentLevel + i;
-        const costFactor = Math.pow(UPGRADE_COST_GROWTH.get(), levelForCost);
-        let canAfford = true;
-
-        // Проверяем ресурсы
-        for (const [resource, baseCost] of Object.entries(building.baseCost)) {
-          const cost = (baseCost as Decimal).mul(costFactor);
-          const available = getBuf(buffers, 'base', resource as ResourceType);
-
-          if (available.lt(cost)) {
-            canAfford = false;
-            break;
-          }
-        }
-
-        // Проверяем кредиты
-        if (canAfford && building.creditCost) {
-          const creditCost = building.creditCost.mul(costFactor);
-          if (availableCredits.lt(creditCost)) {
-            canAfford = false;
-          }
-        }
-
-        // Если не можем позволить, останавливаемся
-        if (!canAfford) break;
-
-        // Вычитаем ресурсы
-        for (const [resource, baseCost] of Object.entries(building.baseCost)) {
-          const cost = (baseCost as Decimal).mul(costFactor);
-          const resType = resource as ResourceType;
-          const next = getBuf(buffers, 'base', resType).sub(cost).max(D(0));
-          buffers = setBuf(buffers, 'base', resType, next);
-          if (availableResources[resType]) {
-            availableResources[resType] = { ...availableResources[resType]!, amount: next };
-          }
-          paidCost[resType] = D(paidCost[resType] ?? '0').add(cost).toString();
-        }
-
-        if (building.creditCost) {
-          const creditCost = building.creditCost.mul(costFactor);
-          availableCredits = availableCredits.minus(creditCost);
-          paidCreditsTotal = paidCreditsTotal.add(creditCost);
-        }
-
-        // Время каждого уровня складывается: «МАКС» — это одна длинная работа, а не
-        // мгновенный прыжок на 40 уровней.
-        totalSeconds += upgradeDurationSeconds(building, levelForCost);
-        upgradesPerformed++;
-      }
-
-      // Если не было улучшений, ничего не делаем
-      if (upgradesPerformed === 0) {
-        console.log('Cannot afford any upgrades');
-        return state;
-      }
-
-      const newLevel = currentLevel + upgradesPerformed;
-
-      /*
-       * Одна работа до финального уровня вместо очереди из N: игроку важен итог и общее время,
-       * а промежуточные уровни всё равно не влияют на производство, пока работа идёт.
-       * Потолок общего времени держим разумным — иначе «МАКС» на 400 уровней встал бы на часы.
-       */
-      const MAX_TOTAL_UPGRADE_SECONDS = 300;
-      const job = {
-        kind: 'upgrade' as const,
-        buildingId,
-        startedAt: Date.now(),
-        duration: Math.round(Math.min(totalSeconds, MAX_TOTAL_UPGRADE_SECONDS) * 1000),
-        targetLevel: newLevel,
-        paidCost,
-        ...(paidCreditsTotal.gt(0) ? { paidCredits: paidCreditsTotal.toString() } : {}),
-      };
-
-      console.log(`Queued upgrade from level ${currentLevel} to ${newLevel} (${upgradesPerformed} levels, ${job.duration}ms)`);
-
-      if (isOnPlatform && platformIndex !== -1) {
-        // Update platform grid
-        const updatedPlatforms = [...state.galaxies.platforms];
-        const platformGrid = updatedPlatforms[platformIndex].grid;
-        updatedPlatforms[platformIndex] = {
-          ...updatedPlatforms[platformIndex],
-          grid: {
-            ...platformGrid,
-            tileJobs: { ...(platformGrid.tileJobs ?? {}), [tileKey]: job },
-          } as typeof platformGrid,
-        };
-
-        return {
-          ...state,
-          resources: availableResources,
-          currency: {
-            ...state.currency,
-            credits: availableCredits,
-          },
-          grid: { ...state.grid, buffers },
-          galaxies: {
-            ...state.galaxies,
-            platforms: updatedPlatforms,
-          },
-        };
-      }
-
-      return {
-        ...state,
-        resources: availableResources,
-        currency: {
-          ...state.currency,
-          credits: availableCredits,
-        },
-        grid: {
-          ...state.grid,
-          buffers,
-          tileJobs: { ...(state.grid.tileJobs ?? {}), [tileKey]: job },
-        },
-      };
-    });
+    set((state) => queueUpgrade(state, coord, MAX_BUILDING_LEVEL));
   },
 
   resetGame: () => {
@@ -14024,6 +11941,8 @@ export const useGameStore = create<GameState>((set, get) => ({
      */
     resetTickSchedule();
     resetBuildingRuleCache();
+    // Политик в новой партии нет, а множитель аккумуляторов живёт рядом со стором.
+    setPolicyEnergyStorageMult(1);
 
     /*
      * Финансы живут в отдельном сторе, и resetGame их не трогал — новая игра начиналась
@@ -14099,6 +12018,29 @@ export const useGameStore = create<GameState>((set, get) => ({
       intergalacticLogistics: INITIAL_INTERGALACTIC_LOGISTICS,
       randomEvents: INITIAL_RANDOM_EVENTS,
       achievements: INITIAL_ACHIEVEMENTS,
+      /*
+       * Надстройка над забегами — тоже часть партии. Раньше resetGame её не трогал, и новая
+       * партия в той же вкладке начиналась со стартовых бонусов, скидок и открытой биржи
+       * прежней (аудит 12.2026, п. 66): «Ещё попытка» на карте дня шла не на равных.
+       */
+      megastructures: INITIAL_MEGASTRUCTURES,
+      endgame: INITIAL_ENDGAME,
+      prestige: INITIAL_PRESTIGE,
+      ascension: INITIAL_ASCENSION,
+      repeatableResearch: INITIAL_REPEATABLE_RESEARCH,
+      proceduralGalaxies: INITIAL_PROCEDURAL_GALAXIES,
+      artifacts: INITIAL_ARTIFACTS,
+      // Сроки — от начала партии, а не от загрузки страницы: INITIAL_* посчитаны вместе с модулем.
+      retention: {
+        ...INITIAL_RETENTION,
+        timeBasedRewards: { ...INITIAL_RETENTION.timeBasedRewards, lastCollectionTime: now },
+      },
+      signalInterception: { ...INITIAL_SIGNAL_INTERCEPTION, nextSignalAt: now + 3 * 60 * 1000 },
+      uiPrefs: structuredClone(INITIAL_UI_PREFS),
+      energyProduction: D(0),
+      energyConsumption: D(0),
+      energyDemonRent: D(0),
+      energyEfficiency: 1.0,
       culture: INITIAL_CULTURE,
       maps: INITIAL_MAPS,
       quests: {
@@ -14274,7 +12216,9 @@ export const useGameStore = create<GameState>((set, get) => ({
           }
         }
 
-        notifications.push({
+        // Уведомления лежат от новых к старым, как в тике: приписанное в конец считалось самым
+        // старым, а обрезка с конца выбрасывала при этом самые свежие (аудит 12.2026, п. 193).
+        notifications.unshift({
           id: `achievement_${achievementId}_${now}`,
           type: 'success' as const,
           title: `🎉 ${achievement?.name || achievementId}`,
@@ -14295,7 +12239,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...state.galaxies,
           // Список уведомлений ограничен, как и в тике: иначе пачка достижений после
           // оффлайна вытеснит всё остальное и будет расти без предела.
-          notifications: notifications.slice(-50),
+          notifications: notifications.slice(0, 50),
         },
       };
     });
@@ -14309,17 +12253,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       const megastructure = MEGASTRUCTURES[megastructureId];
       if (!megastructure) return state;
 
-      /*
-       * Политика с флагом unlock_megastructures заменяет собой ТОЛЬКО техгейт: подсовываем
-       * canBuildMegastructure карту технологий с закрытым требованием, а кредиты, RP, влияние
-       * и ресурсы он по-прежнему проверяет по-настоящему. Сам state.research не трогаем —
-       * технология остаётся неисследованной, доступ пропадает вместе с политикой.
-       */
-      const megaUnlockedByPolicy = aggregatePolicyEffects(state.politics.activePolicies)
-        .specialEffects.has('unlock_megastructures');
-      const technologies = megaUnlockedByPolicy
-        ? { ...state.research.technologies, [megastructure.requiredTechnology]: true }
-        : state.research.technologies;
+      // «Мегапроекты» открывают мегаструктуру без технологии — тем же правилом, что в панели.
+      const technologies = megastructureTechnologies(
+        megastructureId,
+        state.research.technologies,
+        state.politics.activePolicies,
+      );
 
       // Проверка возможности строительства
       const check = canBuildMegastructure(megastructureId, {
@@ -14606,6 +12545,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         lifetimeQuantumPoints: state.prestige.lifetimeQuantumPoints + quantumGain,
         availableQuantumPoints: state.prestige.availableQuantumPoints + quantumGain,
         prestigeCount: state.prestige.prestigeCount + 1,
+        // Ворота выше пройдены — значит, глава закрыта и награда за неё уже в quantumGain.
+        paidChapters: [
+          ...new Set([...(state.prestige.paidChapters ?? []), currentChapter(chapterPrestigeOf(state)).number]),
+        ],
         // Пик — прогресс ЭТОГО забега; следующий начинает с нуля (runPeak.ts).
         runPeakValuePerSec: D(0),
         stats: {
@@ -14623,23 +12566,26 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Получаем бонусы престижа
       const bonuses = getTotalPrestigeBonuses(newPrestige);
       
-      // Сохраняем ресурсы согласно resourceRetention
-      const retainedResources: any = {};
+      /*
+       * «Квантовая Память»: доля склада переходит в новый забег. Кладётся в БУФЕР базы — он и
+       * есть склад, а `resources[].amount` его копия. Раньше доля писалась только в копию, и
+       * строкой ниже её затирал стартовый буфер: улучшение не сохраняло ничего (аудит 12.2026,
+       * п. 60). Складов у новой базы ещё нет, поэтому лишнее лежит запасом сверх лимита.
+       */
+      const startBuffers = startingBaseBuffers();
+      const freshBase = { ...startBuffers.base };
+      const freshResources = { ...INITIAL_RESOURCES };
       if (bonuses.resourceRetention > 0) {
         const retentionRate = bonuses.resourceRetention / 100;
-        for (const [resType, resState] of Object.entries(state.resources)) {
-          retainedResources[resType] = {
-            ...resState,
-            amount: resState.amount.mul(retentionRate),
-          };
+        for (const res of Object.keys(freshResources) as ResourceType[]) {
+          const kept = state.resources[res].amount.mul(retentionRate);
+          if (kept.lte(0)) continue;
+          const total = D(freshBase[res] ?? 0).add(kept);
+          freshBase[res] = total.toString();
+          freshResources[res] = stockWithReserve(INITIAL_RESOURCES[res], total, BASE_RESOURCE_MAX[res]);
         }
       }
-
-      // Сбрасываем игру к начальному состоянию, но сохраняем престиж
-      const freshState = {
-        ...INITIAL_RESOURCES,
-        ...retainedResources, // Применяем сохраненные ресурсы
-      };
+      const freshBuffers = { ...startBuffers, base: freshBase };
 
       // Применяем стартовые бонусы (prestige + ascension). Те же значения вычитает
       // calculatePrestigeGain, считая прогресс забега, — расчёт обязан быть один.
@@ -14673,7 +12619,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const reset = {
         // Сброс основных систем
-        resources: syncResourcesFromBase(freshState, startingBaseBuffers()),
+        resources: syncResourcesFromBase(freshResources, freshBuffers),
         buildings: getTunedBuildingCatalog().map(b => ({ ...b, count: 0 })),
         currency: {
           ...startingCurrency(),
@@ -14693,7 +12639,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           nextSpawnAt: 0,
           enemies: [],
         },
-        grid: startingGrid(),
+        grid: { ...startingGrid(), buffers: freshBuffers },
         research: {
           ...INITIAL_RESEARCH,
           technologies: unlockedTechs,
@@ -14750,6 +12696,8 @@ export const useGameStore = create<GameState>((set, get) => ({
          * уходит весь §2. Предложения обнуляются: их выдаст updateNpcTrader заново.
          */
         npcTrader: { ...state.npcTrader, deals: [], refreshAt: 0 },
+        // Шаги новой главы считают сделанное в ней: счётчики сделок и контрактов пожизненные (аудит 12.2026, п. 144).
+        scenario: { ...state.scenario, chapterStart: chapterCountersNow(state) },
 
         // Сохраняем престиж
         prestige: newPrestige,
@@ -14940,14 +12888,36 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       ];
       
-      // Полный сброс к начальному состоянию, но сохраняем престиж и вознесение
+      /*
+       * Полный сброс к начальному состоянию. Правила те же, что у performPrestige: вознесение
+       * — тоже новый забег, а правки престижа до него не доходили (аудит 12.2026, п. 65).
+       */
       return {
         resources: syncResourcesFromBase(INITIAL_RESOURCES, startingBaseBuffers()),
         buildings: getTunedBuildingCatalog().map(b => ({ ...b, count: 0 })),
-        currency: startingCurrency(),
+        // Стартовые кредиты вознесения: множитель обещан панелью и вычитается из QP как
+        // подарок (quantumPointsInputOf), а сам сброс их не выдавал.
+        currency: getRunStartCurrency(INITIAL_PRESTIGE, newAscension),
         market: { ...INITIAL_MARKET, prices: baseMarketPricesSnapshot() },
-        combat: { ...INITIAL_COMBAT, baseMaxHp: BASE_MAX_HP.dec(), baseHp: BASE_MAX_HP.dec() },
+        combat: {
+          ...INITIAL_COMBAT,
+          baseMaxHp: BASE_MAX_HP.dec(),
+          baseHp: BASE_MAX_HP.dec(),
+          // Отсрочка первой волны — от вознесения, а не от загрузки страницы (см. performPrestige).
+          nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
+          waveEndsAt: 0,
+          nextSpawnAt: 0,
+          enemies: [],
+        },
         grid: startingGrid(),
+        // Поле — стартовое, значит и карта стартовая: чужой currentMapId оставлял на нём
+        // модификаторы и бонусы прежней планеты.
+        maps: {
+          ...state.maps,
+          currentMapId: STARTER_MAP_ID,
+          activeMapData: null,
+          currentEvent: null,
+        },
         research: INITIAL_RESEARCH,
         demons: INITIAL_DEMONS,
         meta: INITIAL_META,
@@ -14972,7 +12942,17 @@ export const useGameStore = create<GameState>((set, get) => ({
         megastructures: INITIAL_MEGASTRUCTURES,
         endgame: INITIAL_ENDGAME,
         
-        // Сбрасываем престиж (но не Ascension!)
+        // Пролог звучит заново, память и плотность речи ИКАРа остаются — как при престиже.
+        icarus: {
+          ...INITIAL_ICARUS,
+          archive: state.icarus.archive,
+          verbosity: state.icarus.verbosity,
+        },
+        // Торговец остаётся знакомым, предложения прошлого забега — нет.
+        npcTrader: { ...state.npcTrader, deals: [], refreshAt: 0 },
+
+        // Сбрасываем престиж (но не Ascension!). Вместе с ним — и список оплаченных глав:
+        // новый цикл платит за них снова (аудит 12.2026, п. 45).
         prestige: INITIAL_PRESTIGE,
         
         // Сохраняем Ascension
@@ -15274,37 +13254,9 @@ export const useGameStore = create<GameState>((set, get) => ({
   // ============================================================================
 
   toggleBuildingDisabled: (coord: GridCoord) => {
-    set((state) => {
-      const k = keyOf(coord);
-      const buildingId = state.grid.tiles[k];
-      
-      if (!buildingId) {
-        console.warn('No building at this coordinate');
-        return state;
-      }
-      
-      // Проверяем, можно ли отключить это здание
-      if (!isBuildingDisableable(buildingId)) {
-        console.warn(`Building ${buildingId} cannot be disabled`);
-        return state;
-      }
-      
-      // Инициализируем tileDisabled если его нет
-      const tileDisabled = { ...(state.grid.tileDisabled || {}) };
-      
-      // Переключаем состояние
-      const currentState = tileDisabled[k] || false;
-      tileDisabled[k] = !currentState;
-      
-      // Возвращаем обновленное состояние
-      return {
-        ...state,
-        grid: {
-          ...state.grid,
-          tileDisabled,
-        },
-      };
-    });
+    // Одно место на поштучное и массовое выключение: оба касаются той сетки, что на экране.
+    const disabled = activeGridOf(get()).grid.tileDisabled?.[keyOf(coord)] === true;
+    get().setBuildingsDisabled([coord], !disabled);
   },
 
   // ============================================================================
@@ -15609,6 +13561,25 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
+  /*
+   * Новый день и новые контейнеры, пока вкладка открыта (аудит 12.2026, п. 48): раньше и то и
+   * другое наступало только при загрузке страницы. Отдельно от checkAndUpdateDailyLogin —
+   * та считает вход и начинает сессию заново. Зовётся по таймеру игрового цикла, поэтому без
+   * изменений возвращает тот же state и никого не перерисовывает.
+   */
+  refreshRetention: () => {
+    set((s) => {
+      const { dailyLogin, timeBasedRewards } = s.retention;
+      // Календаря ещё нет — сейв не загружен, первый вход оформит checkAndUpdateDailyLogin.
+      if (dailyLogin.rewards.length === 0) return s;
+      const now = Date.now();
+      const nextLogin = updateDailyLogin(dailyLogin, now);
+      const nextContainers = updateTimeBasedRewards(timeBasedRewards, now);
+      if (nextLogin === dailyLogin && nextContainers === timeBasedRewards) return s;
+      return { retention: { ...s.retention, dailyLogin: nextLogin, timeBasedRewards: nextContainers } };
+    });
+  },
+
   // Собрать награду за день
   claimDailyReward: (day: number) => {
     const state = get();
@@ -15625,6 +13596,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (!state.retention.dailyLogin.rewards.some(r => r.day === day)) return;
 
     let claimedStreak: number | null = null;
+    let message = '';
 
     set((s) => {
       // Свежая проверка: между get() и set мог пройти второй клик по той же награде.
@@ -15634,7 +13606,6 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Начисляем награды
       const newCurrency = { ...s.currency };
-      let newGrid = s.grid;
 
       if (reward.rewards.credits) {
         newCurrency.credits = newCurrency.credits.add(reward.rewards.credits);
@@ -15646,25 +13617,18 @@ export const useGameStore = create<GameState>((set, get) => ({
         newCurrency.influence = newCurrency.influence.add(reward.rewards.influence);
       }
 
-      // Ресурсы
-      if (reward.rewards.resources) {
-        for (const [resType, amount] of Object.entries(reward.rewards.resources)) {
-          const type = resType as ResourceType;
-          const cur = getBuf(newGrid.buffers, 'base', type);
-          newGrid = {
-            ...newGrid,
-            buffers: setBuf(newGrid.buffers, 'base', type, cur.add(amount)),
-          };
-        }
-      }
+      // Ресурсы: сколько поместится, остаток — кредитами
+      const { grid, settled } = grantResourceReward(s, reward.rewards.resources);
+      newCurrency.credits = newCurrency.credits.add(settled.overflowCredits);
 
       // Обновляем статус награды
       const updatedDailyLogin = applyDailyRewardClaim(s.retention.dailyLogin, day);
       claimedStreak = updatedDailyLogin.currentStreak;
+      message = describeGrantedReward(reward.rewards, settled);
 
       return {
         currency: newCurrency,
-        grid: newGrid,
+        grid,
         retention: {
           ...s.retention,
           dailyLogin: updatedDailyLogin,
@@ -15676,7 +13640,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       get().addNotification({
         type: 'success',
         title: `Награда за день ${day} получена!`,
-        message: `🎁 Стрик: ${claimedStreak} дней`,
+        message: `${message} Дней подряд: ${claimedStreak}.`,
       });
     }
   },
@@ -15684,6 +13648,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Собрать time-based reward
   collectTimeBasedReward: (rewardId: string) => {
     let collected = false;
+    let message = '';
 
     set((s) => {
       const reward = s.retention.timeBasedRewards.containers.find(r => r.id === rewardId);
@@ -15691,7 +13656,6 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Начисляем награды
       const newCurrency = { ...s.currency };
-      let newGrid = s.grid;
 
       if (reward.rewards.credits) {
         newCurrency.credits = newCurrency.credits.add(reward.rewards.credits);
@@ -15700,32 +13664,19 @@ export const useGameStore = create<GameState>((set, get) => ({
         newCurrency.researchPoints = newCurrency.researchPoints.add(reward.rewards.researchPoints);
       }
 
-      // Ресурсы
-      if (reward.rewards.resources) {
-        for (const [resType, amount] of Object.entries(reward.rewards.resources)) {
-          const type = resType as ResourceType;
-          const cur = getBuf(newGrid.buffers, 'base', type);
-          newGrid = {
-            ...newGrid,
-            buffers: setBuf(newGrid.buffers, 'base', type, cur.add(amount)),
-          };
-        }
-      }
+      // Ресурсы: сколько поместится, остаток — кредитами
+      const { grid, settled } = grantResourceReward(s, reward.rewards.resources);
+      newCurrency.credits = newCurrency.credits.add(settled.overflowCredits);
+      message = describeGrantedReward(reward.rewards, settled);
 
       collected = true;
 
       return {
         currency: newCurrency,
-        grid: newGrid,
+        grid,
         retention: {
           ...s.retention,
-          timeBasedRewards: {
-            ...s.retention.timeBasedRewards,
-            // Отмечаем как собранное
-            containers: s.retention.timeBasedRewards.containers.map(r =>
-              r.id === rewardId ? { ...r, collected: true } : r
-            ),
-          },
+          timeBasedRewards: collectContainer(s.retention.timeBasedRewards, rewardId, Date.now()),
         },
       };
     });
@@ -15734,7 +13685,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       get().addNotification({
         type: 'success',
         title: 'Контейнер получен!',
-        message: '📦 Ресурсы добавлены',
+        message,
       });
     }
   },
@@ -15802,6 +13753,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     const { reward } = signal;
     let claimed = false;
+    let message = getSignalRewardDescription(reward);
 
     set((s) => {
       // Свежая проверка: защита от двойного клика по одному сигналу.
@@ -15821,26 +13773,18 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (reward.researchPoints) {
           newCurrency.researchPoints = newCurrency.researchPoints.add(reward.researchPoints);
         }
-        if (reward.darkMatter) {
-          // Тёмная материя — ресурс (dark_matter в буфере базы), а не валюта: в CurrencyState
-          // есть только credits/researchPoints/influence. Прежняя строка читала undefined и
-          // роняла выдачу награды на .add() ещё до того, как сигнал закрывался.
-          const cur = getBuf(newGrid.buffers, 'base', 'dark_matter');
-          newGrid = {
-            ...newGrid,
-            buffers: setBuf(newGrid.buffers, 'base', 'dark_matter', cur.add(reward.darkMatter)),
-          };
-        }
-        if (reward.resources) {
-          for (const [resType, amount] of Object.entries(reward.resources)) {
-            const type = resType as ResourceType;
-            const cur = getBuf(newGrid.buffers, 'base', type);
-            newGrid = {
-              ...newGrid,
-              buffers: setBuf(newGrid.buffers, 'base', type, cur.add(amount)),
-            };
-          }
-        }
+        /*
+         * Тёмная материя — ресурс (dark_matter в буфере базы), а не валюта: в CurrencyState
+         * есть только credits/researchPoints/influence. Прежняя строка читала undefined и
+         * роняла выдачу награды на .add() ещё до того, как сигнал закрывался.
+         */
+        const { grid, settled } = grantResourceReward(s, {
+          ...reward.resources,
+          ...(reward.darkMatter ? { dark_matter: reward.darkMatter.add(reward.resources?.dark_matter ?? 0) } : {}),
+        });
+        newGrid = grid;
+        newCurrency.credits = newCurrency.credits.add(settled.overflowCredits);
+        message = describeGrantedReward(reward, settled) || message;
       }
 
       // Бусты
@@ -15885,7 +13829,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     get().addNotification({
       type: 'success',
       title: 'Сигнал перехвачен! 🎯',
-      message: getSignalRewardDescription(reward),
+      message,
     });
   },
   
@@ -15966,6 +13910,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   claimQuestReward: (questId: string) => {
+    let overflowNote = '';
     set((state) => {
       const quest = state.quests.activeQuests.find(q => q.id === questId);
       if (!quest || !quest.isCompleted) return state;
@@ -15997,22 +13942,18 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
       
       if (reward.resources) {
-        for (const [resType, amount] of Object.entries(reward.resources)) {
-          const type = resType as ResourceType;
-          const res = newState.resources[type];
-          const cur = getBuf(newState.grid.buffers, 'base', type);
-          const cappedNext = cur.add(D(amount)).min(res.max);
-          const nextBuffers = setBuf(newState.grid.buffers, 'base', type, cappedNext);
-          
-          newState = {
-            ...newState,
-            grid: { ...newState.grid, buffers: nextBuffers },
-            resources: {
-              ...newState.resources,
-              [type]: { ...res, amount: cappedNext },
-            },
-          };
-        }
+        // Остаток сверх склада приходит кредитами, как у остальных наград (аудит 12.2026, п. 138).
+        const { grid, settled } = grantResourceReward(newState, reward.resources);
+        overflowNote = describeOverflow(settled);
+        newState = {
+          ...newState,
+          grid,
+          resources: syncResourcesFromBase(newState.resources, grid.buffers),
+          currency: {
+            ...newState.currency,
+            credits: newState.currency.credits.add(settled.overflowCredits),
+          },
+        };
       }
       
       // Убираем квест из активных и добавляем в завершенные
@@ -16024,6 +13965,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       };
     });
+    if (overflowNote) {
+      get().addNotification({ type: 'info', title: 'Склад полон', message: overflowNote });
+    }
   },
 
   activateQuest: (questId: string) => {
@@ -16747,7 +14691,7 @@ function applyEventEffects(state: GameState, event: RandomEvent): GameState {
       const type = resType as ResourceType;
       const res = newState.resources[type];
       const cur = getBuf(newState.grid.buffers, 'base', type);
-      const cappedNext = cur.add(amount).min(res.max);
+      const cappedNext = cur.add(amount).min(stockCeiling(cur, res.max));
       const nextBuffers = setBuf(newState.grid.buffers, 'base', type, cappedNext);
       
       newState = {
@@ -17171,6 +15115,40 @@ export const calculateCost = (
   return cost as Partial<Record<ResourceType, Decimal>>;
 };
 
+/**
+ * Цена копии для СНОСА (аудит 12.2026, п. 128): без политик, но со скидкой престижа.
+ *
+ * Политику включают и выключают на минуту: «Приоритет энергии» удваивал возврат за здания,
+ * купленные по обычной цене. Скидка престижа другая — она постоянная, и здание куплено уже по
+ * ней: без неё снос при скидке глубже 25% приносил бы больше уплаченного.
+ */
+export const demolitionCostOf = (building: Building): Partial<Record<ResourceType, Decimal>> =>
+  calculateCost(building, prestigeRunMultipliers(useGameStore.getState().prestige).buildingCost);
+
+/**
+ * Всё, что план сноса должен знать об активной сетке. Одно место на стор и панель выделения:
+ * иначе показанный возврат разошёлся бы с начисленным.
+ */
+export function demolitionOptionsOf(
+  state: GameState,
+): NonNullable<Parameters<typeof planDemolition>[4]> {
+  const { kind, grid } = activeGridOf(state);
+  return {
+    // Ядро есть только у базы; на платформе центр — обычная клетка, и старое здание там можно снести.
+    baseKey: kind === 'base' ? keyOf(getBasePos(grid)) : undefined,
+    tileJobs: grid.tileJobs,
+    allTileJobs: allTileJobsOf(state),
+    tileLevels: grid.tileLevels,
+    isRuined: (key) =>
+      requiredDepositForBuilding(grid.tiles[key]) !== null && isDepositExhausted(grid.depositReserves, key),
+    maxRate: cheapestPolicyBuildingCost(),
+  };
+}
+
+/** Самая большая скидка, которую вообще можно собрать политиками: ниже неё ничего не куплено. */
+const cheapestPolicyBuildingCost = (): number =>
+  Object.values(POLICIES).reduce((min, p) => min * Math.min(1, p.effects?.buildingCostMultiplier ?? 1), 1);
+
 /*
  * ПРАВКИ АДМИНИСТРАТОРА ПОСРЕДИ ИГРЫ (core/tuning).
  *
@@ -17215,6 +15193,166 @@ subscribeTuning(() => {
   if (buildings === state.buildings && !capsChanged) return;
   useGameStore.setState(buildings === state.buildings ? { resources } : { buildings, resources });
 });
+
+/** Сколько каких зданий стоит на этих полях. */
+function countPlacedBuildings(grids: ReadonlyArray<{ tiles: Record<string, string> }>): Map<string, number> {
+  const placed = new Map<string, number>();
+  for (const grid of grids) {
+    for (const id of Object.values(grid.tiles)) placed.set(id, (placed.get(id) ?? 0) + 1);
+  }
+  return placed;
+}
+
+/** Уровни клеток: у здания из старого сейва уровня нет вовсе, а тик и панель ждут число. */
+function withTileDefaults(
+  tiles: Record<string, string>,
+  values: Record<string, number> | undefined,
+  fallback: number,
+): Record<string, number> {
+  const out = { ...(values ?? {}) };
+  for (const key of Object.keys(tiles)) if (!(key in out)) out[key] = fallback;
+  return out;
+}
+
+/**
+ * ПРИМЕНИТЬ СЕЙВ — единственное место, где загруженные данные становятся состоянием игры.
+ *
+ * ПОЧЕМУ ОДНА ФУНКЦИЯ
+ * Обычная загрузка и кнопка «Загрузить» в списке разбирали сейв каждая своей копией по 500
+ * строк, и обе читали СЫРОЙ payload мимо проверенного `deserializeGame`. Копии разошлись:
+ * перезагрузка страницы удаляла контракты и ордера вместе с залогом, меняла запасы жил и
+ * забывала карту дня, а «Загрузить» замораживала игру и оставляла задания прежней партии
+ * (аудит 12.2026, п. 6, 14, 15, 16, 124, 125).
+ *
+ * ПРАВИЛА
+ * 1. Берётся только результат `deserializeGame`; сырой сейв спрашивают лишь о том, БЫЛА ли в
+ *    нём секция. Тип `LoadedGameState` перечисляет каждое поле GameState, поэтому новое поле
+ *    без восстановления — ошибка компиляции, а не молчаливая потеря.
+ * 2. Из текущего состояния не берётся ничего: иначе две партии снова смешаются.
+ * 3. Сначала собирается весь патч, потом он применяется одним `setState`. Сейв, который не
+ *    разобрать, — исключение, а состояние остаётся прежним.
+ */
+export function applyLoadedSave(rawSave: unknown): void {
+  const migrated = migrateSave(rawSave);
+  // Пустой ответ, строка, чужой JSON: deserializeGame честно сделал бы из них новую партию,
+  // и автосейв записал бы её поверх настоящей.
+  if (!migrated.grid && !migrated.resources && !migrated.buildings) throw new Error('SAVE_UNREADABLE');
+
+  const restored = deserializeGame(migrated);
+  const now = Date.now();
+  const { tiles } = restored.grid;
+
+  /*
+   * Счётчики зданий — по клеткам, а не по списку в сейве: от них зависит цена следующей копии.
+   * Платформы строятся тем же каталогом и тем же счётчиком (см. mapRunPatch), их клетки
+   * считаются наравне с базой.
+   */
+  const placed = countPlacedBuildings([restored.grid, ...restored.galaxies.platforms.map((p) => p.grid)]);
+  const buildings = placed.size > 0
+    ? restored.buildings.map((b) => ({ ...b, count: placed.get(b.id) ?? 0 }))
+    : restored.buildings;
+
+  /*
+   * Лимиты складов — тем же множителем, что и в тике: с ёмкостью артефактов и с политикой
+   * аккумуляторов. Без них загрузка считала склад меньше настоящего и срезала накопленное.
+   */
+  const tileLevels = withTileDefaults(tiles, restored.grid.tileLevels, 1);
+  setPolicyEnergyStorageMult(aggregatePolicyEffects(restored.politics.activePolicies).specials.energyStorage);
+  const capsMult = computeCapsMultiplier(restored.research.levels, restored.meta.qubits).mul(
+    calculateArtifactBonuses(restored.artifacts.discovered, restored.artifacts.equipped).energyCapacity,
+  );
+  const capped = recomputeCaps(restored.resources, buildings, capsMult, tileLevels, tiles);
+  const buffers = clampBaseBufferToCaps(restored.grid.buffers, capped);
+
+  /*
+   * Поле. Размер — из сейва; дорастить можно только до «карта + купленные уровни» (runGridSize).
+   * Запасы жил досыпаются лишь клеткам, у которых их не было (сейвы до истощения), а сейв без
+   * месторождений получает свежую раскладку своей карты. Порядок важен: сначала запасы, потом
+   * расширение — новая полоса приносит свои жилы вместе с запасами.
+   */
+  const mapId = restored.maps.currentMapId;
+  let grid: GameState['grid'] = {
+    ...restored.grid,
+    tileLevels,
+    tileEvolutionLevels: withTileDefaults(tiles, restored.grid.tileEvolutionLevels, 0),
+    buffers,
+    // Живут один шаг и одну наводку мыши: из сейва они приехали бы чужими.
+    activeTransports: [],
+    highlightedBuildingId: null,
+  };
+  if (!migrated.grid?.deposits) {
+    const field = generateDeposits(grid.width, grid.height, mapDepositOptions(mapId));
+    grid = { ...grid, deposits: field.deposits, depositReserves: field.reserves };
+  }
+  const size = gridSizeForLoadedMap(grid, runGridSize(mapId, restored.research.levels));
+  grid = ensureGridSize(withDepositReserves(grid) as typeof DEFAULT_GRID, size.width, size.height, mapId);
+
+  /*
+   * Корабли, приписанные к платформе, которой больше нет, никого не защищают и заняты
+   * (аудит 12.2026, п. 146) — возвращаем их на базу.
+   */
+  const posts = new Set(['main_base', ...restored.galaxies.platforms.map((p) => p.id)]);
+  const ships = restored.fleet.ships.map((ship) => {
+    if (!ship.assignedTo || posts.has(ship.assignedTo)) return ship;
+    const { assignedTo: _gone, ...free } = ship;
+    return { ...free, status: ship.status === 'defending' ? ('idle' as const) : ship.status };
+  });
+
+  /*
+   * Голос ИКАРа (Scens/15, §2). Сейв старее этой секции приходит с пустым `said`, а это признак
+   * нового забега, по которому играется пролог. Для застроенной базы он был бы ложью («энергии
+   * на четыре минуты» при трёх десятках зданий), поэтому помечаем его прозвучавшим молча.
+   */
+  const icarus = Object.keys(tiles).length > 0 && Object.keys(restored.icarus.said).length === 0
+    ? { ...restored.icarus, said: markPrologueSeen(restored.icarus.said, now) }
+    : restored.icarus;
+
+  const loaded: LoadedGameState & Pick<GameState, 'uiPrefs' | 'offlineMining' | 'energyDemonRent'> = {
+    ...restored,
+    // Сейв старше этой секции: умолчания, а пины подтянет разовый перенос из аккаунта
+    // (accountPinsImported, bigplan.md, пункт 30.2).
+    uiPrefs: restored.uiPrefs ?? structuredClone(INITIAL_UI_PREFS),
+    resources: syncResourcesFromBase(capped, buffers),
+    buildings,
+    grid,
+    fleet: { ...restored.fleet, ships },
+    icarus,
+    demons: {
+      ...restored.demons,
+      // Аренда за шаг и совет Оракула: их пересчитывает первый же шаг.
+      rentPaid: INITIAL_DEMONS.rentPaid,
+      oracleRecommendationId: null,
+      oracleRecommendationRoiSeconds: null,
+    },
+    stats: {
+      ...restored.stats,
+      sessionsCount: restored.stats.sessionsCount + 1,
+      currentSessionStart: now, // Новая сессия начинается при загрузке
+    },
+    // Иначе первый же шаг прогнал бы всё отсутствие одним dt.
+    lastTick: now,
+    energyDemonRent: D(0),
+    // Отчёт прежней базы: «Забрать» начислило бы чужие ставки в только что загруженную.
+    offlineMining: null,
+  };
+
+  /*
+   * Дальше — только применение. Память модулей рядом со стором тоже от прежней базы: фронты
+   * правил автоматизации, фаза медленных подсистем, маршруты логистики (их ключ — координаты
+   * клеток, и у другой базы на тех же клетках он совпал бы).
+   */
+  resetBuildingRuleCache();
+  resetTickSchedule();
+  logisticsCache.tilesCount = -1;
+  /*
+   * Финансы живут в отдельном сторе (clearAllUserData стирает finance-storage). Берутся из
+   * МИГРИРОВАННОГО сейва: v3 именно там сдувает вклад, раздутый старой ставкой.
+   */
+  hydrateFinance(migrated.finance);
+  // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
+  hydrateAppliedGrants(migrated.appliedGrants);
+  useGameStore.setState(loaded);
+}
 
 /**
  * Initial-state constants, re-exported for `./gameSave.ts`.

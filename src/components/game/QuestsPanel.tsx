@@ -4,9 +4,11 @@ import type { Quest } from '../../core/gameTypes.tutorial';
 import { formatNumber, D } from '../../core/math/format';
 import { useGameStore } from '../../features/gameStore';
 import { RESOURCE_LABEL } from '../../core/constants/labels';
-import type { ResourceType, TechnologyId } from '../../core/gameTypes';
+import type { GalaxyId, ResourceType, TechnologyId } from '../../core/gameTypes';
 import { GameIcon, IconText } from '../ui/icons';
-import { QUEST_DEFS, isQuestVisible, questReward } from '../../core/constants/quests';
+import { QUEST_DEFS, questReward, splitQuests } from '../../core/constants/quests';
+import { technologyLabel } from '../../core/i18n/label';
+import { GALAXIES } from '../../core/constants/galaxies';
 import { selectChapterPrestige } from '../../core/constants/chapters';
 
 interface QuestsPanelProps {
@@ -25,7 +27,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
   
   const prestigeCount = useGameStore(selectChapterPrestige);
   // Поручение из будущей главы не показывается: невыполнимый пункт — это вопрос «а где это?».
-  const inProgressQuests = quests.filter(q => q.isActive && !q.isCompleted && isQuestVisible(q, prestigeCount));
+  const { ready: readyQuests, inProgress: inProgressQuests } = splitQuests(quests, prestigeCount);
 
   const getQuestIcon = (type: Quest['type']) => {
     switch (type) {
@@ -115,7 +117,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
       // Поиск технологии
       const hasTech = research.technologies[quest.target as TechnologyId];
       requirements.push({
-        label: `Исследование: ${quest.target}`,
+        label: quest.target === 'any' ? 'Любая технология' : `Исследование: ${technologyLabel(quest.target)}`,
         current: hasTech ? 'Завершено' : 'Не завершено',
         needed: 'Завершено',
         met: hasTech || false,
@@ -142,7 +144,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
     } else if (quest.type === 'explore') {
       // Исследование галактик
       requirements.push({
-        label: `Исследовать: ${quest.target}`,
+        label: `Открыть галактику: ${GALAXIES[quest.target as GalaxyId]?.name ?? 'любую'}`,
         current: String(quest.currentAmount || 0),
         needed: String(quest.targetAmount || 1),
         met: (quest.currentAmount || 0) >= (quest.targetAmount || 1),
@@ -150,7 +152,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
     } else if (quest.type === 'combat') {
       // Битва
       requirements.push({
-        label: `Победить: ${quest.target}`,
+        label: 'Уничтожено врагов',
         current: String(quest.currentAmount || 0),
         needed: String(quest.targetAmount || 1),
         met: (quest.currentAmount || 0) >= (quest.targetAmount || 1),
@@ -164,7 +166,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
     const requirements = getQuestRequirements(quest);
     const isExpanded = expandedQuest === quest.id;
     
-    if (!isExpanded || requirements.length === 0) return null;
+    if (!isExpanded || quest.isCompleted || requirements.length === 0) return null;
 
     return (
       <div className="mt-3 p-2 bg-cyber-black/50 rounded border border-cyber-gray/30">
@@ -193,19 +195,126 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
     );
   };
 
+  /** Карточка поручения — одна на оба списка: у выполненной вместо кружка кнопка «Забрать». */
+  const renderQuestCard = (quest: Quest) => (
+    <div
+      key={quest.id}
+      className={`rounded-lg p-3 transition-colors animate-slide-up ${
+        quest.isCompleted
+          ? 'bg-cyber-dark border border-cyber-green hover:border-cyber-green/80'
+          : 'bg-cyber-dark border border-cyber-gray hover:border-cyber-green'
+      }`}
+    >
+      <div className="flex items-start gap-3">
+        <div className="text-2xl"><GameIcon icon={getQuestIcon(quest.type)} /></div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex-1">
+              <h4 className={`font-bold text-sm ${quest.isCompleted ? 'text-cyber-green' : 'text-cyber-text'}`}>
+                <IconText>{QUEST_DEFS[quest.id]?.title ?? quest.title}</IconText>
+              </h4>
+              <p className="text-xs text-cyber-text-dim mt-1">
+                <IconText>{QUEST_DEFS[quest.id]?.description ?? quest.description}</IconText>
+              </p>
+            </div>
+            {/* У готового поручения требования уже выполнены — показывать нечего. */}
+            {!quest.isCompleted && (
+              <button
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setExpandedQuest(expandedQuest === quest.id ? null : quest.id);
+                }}
+                className="shrink-0 p-1 hover:bg-cyber-gray/20 rounded transition-colors"
+                title="Показать детали"
+              >
+                {expandedQuest === quest.id ? (
+                  <ChevronUp size={14} className="text-cyber-text-dim" />
+                ) : (
+                  <ChevronDown size={14} className="text-cyber-text-dim" />
+                )}
+              </button>
+            )}
+          </div>
+
+          {/* Progress */}
+          {quest.targetAmount && quest.targetAmount > 1 && (
+            <div className="mt-2">
+              <div className="flex items-center justify-between text-[10px] mb-1">
+                <span className="text-cyber-text-dim">Прогресс</span>
+                <span className={`font-mono ${quest.isCompleted ? 'text-cyber-green' : 'text-cyber-text'}`}>
+                  <IconText>{quest.isCompleted 
+                    ? `${quest.targetAmount} / ${quest.targetAmount} ✓`
+                    : `${quest.currentAmount || 0} / ${quest.targetAmount}`
+                  }</IconText>
+                </span>
+              </div>
+              <div className="h-1.5 bg-cyber-black rounded-full overflow-hidden">
+                <div
+                  className="h-full bg-cyber-green transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      ((quest.currentAmount || 0) / quest.targetAmount) * 100
+                    )}%`,
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Rewards */}
+          <div className="mt-2 flex items-center gap-2">
+            <Gift size={12} className="text-cyber-yellow" />
+            <span className={`text-[10px] text-cyber-yellow ${quest.isCompleted ? 'font-bold' : ''}`}>
+              {renderQuestRewards(questReward(quest))}
+            </span>
+          </div>
+
+          {/* Quest Details */}
+          {renderQuestDetails(quest)}
+        </div>
+
+        <div className="shrink-0">
+          {quest.isCompleted && onClaimReward ? (
+            <button
+              onClick={() => onClaimReward(quest.id)}
+              className="px-4 py-2 bg-cyber-green text-cyber-darker font-bold text-sm rounded hover:bg-cyber-green/80 transition-colors animate-pulse"
+            >
+              Забрать
+            </button>
+          ) : (
+            <Circle size={20} className="text-cyber-gray" />
+          )}
+        </div>
+      </div>
+    </div>
+  );
+
   return (
     <div className="h-full flex flex-col bg-cyber-darker">
       <div className="shrink-0 p-4 border-b border-cyber-gray bg-cyber-dark">
         <h2 className="text-lg font-bold text-cyber-green flex items-center gap-2">
           <span><GameIcon icon="📋" /></span>
-          <span>Квесты</span>
+          <span>Поручения</span>
         </h2>
         <p className="text-xs text-cyber-text-dim mt-1">
-          Выполняйте задания для получения наград
+          Выполненные поручения ждут в разделе «Готово» — награду забирают кнопкой
         </p>
       </div>
 
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
+        {/* Готовые — первыми: за ними пришли, и это единственное место, где награду можно забрать. */}
+        {readyQuests.length > 0 && (
+          <div>
+            <h3 className="text-sm font-bold text-cyber-green mb-2">
+              Готово ({readyQuests.length})
+            </h3>
+            <div className="space-y-2">
+              {readyQuests.map(renderQuestCard)}
+            </div>
+          </div>
+        )}
+
         {/* Active Quests */}
         {inProgressQuests.length > 0 && (
           <div>
@@ -213,106 +322,17 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
               В процессе ({inProgressQuests.length})
             </h3>
             <div className="space-y-2">
-              {inProgressQuests.map((quest) => (
-                <div
-                  key={quest.id}
-                  className={`rounded-lg p-3 transition-colors animate-slide-up ${
-                    quest.isCompleted
-                      ? 'bg-cyber-dark border border-cyber-green hover:border-cyber-green/80'
-                      : 'bg-cyber-dark border border-cyber-gray hover:border-cyber-green'
-                  }`}
-                >
-                  <div className="flex items-start gap-3">
-                    <div className="text-2xl"><GameIcon icon={getQuestIcon(quest.type)} /></div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex-1">
-                          <h4 className={`font-bold text-sm ${quest.isCompleted ? 'text-cyber-green' : 'text-cyber-text'}`}>
-                            <IconText>{QUEST_DEFS[quest.id]?.title ?? quest.title}</IconText>
-                          </h4>
-                          <p className="text-xs text-cyber-text-dim mt-1">
-                            <IconText>{QUEST_DEFS[quest.id]?.description ?? quest.description}</IconText>
-                          </p>
-                        </div>
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setExpandedQuest(expandedQuest === quest.id ? null : quest.id);
-                          }}
-                          className="shrink-0 p-1 hover:bg-cyber-gray/20 rounded transition-colors"
-                          title="Показать детали"
-                        >
-                          {expandedQuest === quest.id ? (
-                            <ChevronUp size={14} className="text-cyber-text-dim" />
-                          ) : (
-                            <ChevronDown size={14} className="text-cyber-text-dim" />
-                          )}
-                        </button>
-                      </div>
-                      
-                      {/* Progress */}
-                      {quest.targetAmount && quest.targetAmount > 1 && (
-                        <div className="mt-2">
-                          <div className="flex items-center justify-between text-[10px] mb-1">
-                            <span className="text-cyber-text-dim">Прогресс</span>
-                            <span className={`font-mono ${quest.isCompleted ? 'text-cyber-green' : 'text-cyber-text'}`}>
-                              <IconText>{quest.isCompleted 
-                                ? `${quest.targetAmount} / ${quest.targetAmount} ✓`
-                                : `${quest.currentAmount || 0} / ${quest.targetAmount}`
-                              }</IconText>
-                            </span>
-                          </div>
-                          <div className="h-1.5 bg-cyber-black rounded-full overflow-hidden">
-                            <div
-                              className="h-full bg-cyber-green transition-all duration-300"
-                              style={{
-                                width: `${Math.min(
-                                  100,
-                                  ((quest.currentAmount || 0) / quest.targetAmount) * 100
-                                )}%`,
-                              }}
-                            />
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Rewards */}
-                      <div className="mt-2 flex items-center gap-2">
-                        <Gift size={12} className="text-cyber-yellow" />
-                        <span className={`text-[10px] text-cyber-yellow ${quest.isCompleted ? 'font-bold' : ''}`}>
-                          {renderQuestRewards(questReward(quest))}
-                        </span>
-                      </div>
-                      
-                      {/* Quest Details */}
-                      {renderQuestDetails(quest)}
-                    </div>
-
-                    <div className="shrink-0">
-                      {quest.isCompleted && onClaimReward ? (
-                        <button
-                          onClick={() => onClaimReward(quest.id)}
-                          className="px-4 py-2 bg-cyber-green text-cyber-darker font-bold text-sm rounded hover:bg-cyber-green/80 transition-colors animate-pulse"
-                        >
-                          Забрать
-                        </button>
-                      ) : (
-                        <Circle size={20} className="text-cyber-gray" />
-                      )}
-                    </div>
-                  </div>
-                </div>
-              ))}
+              {inProgressQuests.map(renderQuestCard)}
             </div>
           </div>
         )}
 
         {/* Empty State */}
-        {inProgressQuests.length === 0 && (
+        {readyQuests.length === 0 && inProgressQuests.length === 0 && (
           <div className="flex flex-col items-center justify-center h-full text-center py-12">
             <div className="text-6xl mb-4"><GameIcon icon="📋" /></div>
             <p className="text-cyber-text-dim">
-              Нет доступных квестов
+              Новых поручений пока нет
             </p>
           </div>
         )}

@@ -13,6 +13,8 @@ import { getPublicAnnouncements, type PublicAnnouncement } from '../../utils/adm
 import { isAuthenticated } from '../../utils/settingsApi';
 import { formatFull, formatWhen } from '../../utils/adminFormat';
 import { IconText } from '../ui/icons';
+import { useServerNoticeStore } from '../../features/serverNoticeStore';
+import { AccountBannedScreen } from './AccountBannedScreen';
 
 const STORAGE_KEY = 'mygame.announcements.dismissed';
 
@@ -45,6 +47,9 @@ function toneFor(severity: PublicAnnouncement['severity']): 'info' | 'warning' |
 export function AnnouncementBanner() {
   const [announcements, setAnnouncements] = useState<PublicAnnouncement[]>([]);
   const [dismissed, setDismissed] = useState<number[]>(() => readDismissed());
+  // Растёт по событию потока и после обрыва связи: иначе объявление видели только те, кто
+  // вошёл в игру после него (аудит 12.2026, п. 98).
+  const revision = useServerNoticeStore((s) => s.announcementsRevision);
 
   useEffect(() => {
     if (!isAuthenticated()) return;
@@ -70,7 +75,7 @@ export function AnnouncementBanner() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [revision]);
 
   const dismiss = useCallback((id: number) => {
     setDismissed((current) => {
@@ -82,7 +87,7 @@ export function AnnouncementBanner() {
   }, []);
 
   const visible = announcements.filter((item) => !dismissed.includes(item.id));
-  if (visible.length === 0) return null;
+  if (visible.length === 0) return <AccountBannedScreen />;
 
   /*
    * Баннер стоит в потоке страницы над шапкой (Scens/17, §3.6), а не висит поверх карты:
@@ -90,6 +95,7 @@ export function AnnouncementBanner() {
    */
   return (
     <div className="relative z-40 shrink-0 space-y-1 px-2 pt-1">
+      <AccountBannedScreen />
       {visible.map((item) => (
         <div key={item.id} className="animate-slide-up">
           <Alert

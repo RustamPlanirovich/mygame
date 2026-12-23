@@ -32,9 +32,9 @@ const DEMOLITION_REFUND_RATE_PARAM = balanceNumber({
 /**
  * Доля стоимости, возвращаемая при сносе.
  *
- * `let` с подпиской, а не `const`: число показывает панель массового сноса («вернётся 75%»),
- * и живая привязка ESM доносит до неё правку администратора без переписывания потребителя.
- * Сам план сноса читает параметр напрямую.
+ * `let` с подпиской, а не `const`: живая привязка ESM доносит правку администратора до
+ * читателей. Сам план сноса читает параметр напрямую, а панель массового сноса — `plan.rate`:
+ * при глубоких скидках фактическая ставка ниже объявленной.
  */
 export let DEMOLITION_REFUND_RATE = DEMOLITION_REFUND_RATE_PARAM.get();
 subscribeTuning(() => {
@@ -61,6 +61,8 @@ export interface DemolitionPlan {
   skipped: Array<{ key: string; reason: 'empty' | 'unknown-building' | 'base' }>;
   /** Разобранные руины: сколько клеток и по какой ставке — для текста уведомления. */
   ruined: { keys: string[]; rate: number };
+  /** Доля цены, по которой посчитан обычный снос: её и называет панель. */
+  rate: number;
 }
 
 /**
@@ -85,14 +87,32 @@ export function investedMultiplier(level: number): number {
   return (Math.pow(g, l) - g) / (g - 1);
 }
 
+/** Сколько копий каждого здания ещё строится — на всех сетках сразу: счётчик каталога у них общий. */
+function countUnfinished(allTileJobs: ReadonlyArray<TileJobs | undefined>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const jobs of allTileJobs) {
+    for (const job of Object.values(jobs ?? {})) {
+      if (job.kind === 'build') out[job.buildingId] = (out[job.buildingId] ?? 0) + 1;
+    }
+  }
+  return out;
+}
+
 /**
  * Что именно произойдёт при сносе набора клеток.
  *
  * Функция ничего не мутирует и не знает про стор — только считает.
  *
- * @param calculateCost стоимость постройки здания на его ТЕКУЩЕМ счётчике. Передаётся
- *        снаружи, потому что живёт в gameStore вместе с прогрессией цены.
- * @param baseKey ключ клетки базы: её снести нельзя, и молчать об этом нельзя.
+ * ПРАВИЛО ВОЗВРАТА (аудит 12.2026, п. 128 и 29). Цена копии растёт со счётчиком, а возврат
+ * брался от цены СЛЕДУЮЩЕЙ копии, причём одинаково за каждую в пачке: у зданий с крутым
+ * ростом цены и под политикой «×2 к стоимости» снос возвращал больше, чем стройка взяла.
+ * Теперь снимаются верхние копии — N последних цен по убывающему счётчику, — и их сумма
+ * делится поровну между одинаковыми зданиями, поэтому порядок клеток на итог не влияет.
+ * Недостроенные копии в этот счёт не входят: за них возвращается ровно уплаченное.
+ *
+ * @param calculateCost цена копии при заданном `building.count`. Передаётся снаружи, потому что
+ *        живёт в gameStore вместе с прогрессией. Политики сюда входить не должны: включённая
+ *        в момент сноса политика не меняет того, что уже заплачено.
  */
 export function planDemolition(
   keys: string[],
@@ -100,8 +120,14 @@ export function planDemolition(
   buildings: Building[],
   calculateCost: (building: Building) => Partial<Record<ResourceType, Decimal>>,
   options: {
+    /** Ключ клетки базы: её снести нельзя, и молчать об этом нельзя. */
     baseKey?: string;
     tileJobs?: TileJobs;
+    /**
+     * Работы ВСЕХ сеток. Счётчик здания общий на базу и платформы, поэтому недостроенная копия
+     * на платформе тоже занимает в нём место. Не передали — считается, что сетка одна.
+     */
+    allTileJobs?: ReadonlyArray<TileJobs | undefined>;
     /**
      * Клетка с РАЗРУШЕННЫМ зданием: месторождение под ним выработано.
      * Такие сносятся по другой ставке — см. `ruinRefundRate`.
@@ -114,19 +140,35 @@ export function planDemolition(
      * план обязан оставаться чистой функцией, иначе его нельзя проверить тестом.
      */
     ruinRefundRate?: number;
+    /**
+     * Наименьшая доля обычной цены, за которую здание вообще можно было купить (самая большая
+     * скидка политик). Ставка выше неё означала бы «купил со скидкой, снёс — заработал».
+     */
+    maxRate?: number;
   } = {},
 ): DemolitionPlan {
+  const maxRate = options.maxRate ?? 1;
+  const rate = Math.min(DEMOLITION_REFUND_RATE_PARAM.get(), maxRate);
+  const ruinRate = Math.min(options.ruinRefundRate ?? defaultRuinRefundRate(), maxRate);
+
   const plan: DemolitionPlan = {
     keys: [],
     countByBuilding: {},
     refund: {},
     refundCredits: new Decimal(0),
     skipped: [],
-    ruined: { keys: [], rate: options.ruinRefundRate ?? 0 },
+    ruined: { keys: [], rate: options.ruinRefundRate === undefined ? 0 : ruinRate },
+    rate,
+  };
+  const addRefund = (res: string, amount: Decimal) => {
+    const rType = res as ResourceType;
+    plan.refund[rType] = (plan.refund[rType] ?? new Decimal(0)).add(amount);
   };
 
   const byId = new Map(buildings.map((b) => [b.id, b]));
   const seen = new Set<string>();
+  /** Достроенные копии одного здания в пачке: сколько целых и сколько руин. */
+  const finished = new Map<string, { building: Building; intact: number; ruins: number }>();
 
   for (const key of keys) {
     // Один и тот же ключ мог прийти дважды (рамка + Shift-клик) — считать его двумя
@@ -155,11 +197,19 @@ export function planDemolition(
     plan.countByBuilding[buildingId] = (plan.countByBuilding[buildingId] ?? 0) + 1;
 
     /*
-     * Возврат считается от стоимости на ТЕКУЩЕМ счётчике здания, а не пересчитывается по
-     * убывающему счётчику внутри пачки. Так снос десяти майнеров возвращает одинаково за
-     * каждый — иначе порядок обхода клеток влиял бы на итог, что игрок воспринял бы как баг.
+     * Незавершённая работа на клетке: возвращаем ПОЛНУЮ стоимость, как при отмене
+     * (cancelTileJob), — игрок ничего не успел получить. Для недостроенного здания это и есть
+     * весь возврат: раньше сверху добавлялись ещё 75% цены постройки (п. 29).
      */
-    const cost = calculateCost(building);
+    const job = options.tileJobs?.[key];
+    if (job) {
+      for (const [res, amount] of Object.entries(job.paidCost ?? {})) addRefund(res, new Decimal(amount));
+      if (job.paidCredits) plan.refundCredits = plan.refundCredits.add(new Decimal(job.paidCredits));
+      if (job.kind === 'build') continue;
+    }
+
+    const group = finished.get(buildingId) ?? { building, intact: 0, ruins: 0 };
+    finished.set(buildingId, group);
 
     /*
      * Разбор руины (bigplan.md, пункт 38) считается иначе, чем обычный снос: доля меньше
@@ -167,51 +217,68 @@ export function planDemolition(
      * Обычный снос по-прежнему отдаёт только долю постройки: менять его экономику
      * задним числом значило бы переписать баланс там, где об этом никто не просил.
      */
-    const isRuin = !!options.isRuined?.(key);
-    if (isRuin) {
-      plan.ruined.keys.push(key);
-      const rate = options.ruinRefundRate ?? defaultRuinRefundRate();
-      const upgrades = investedMultiplier(options.tileLevels?.[key] ?? 1);
-
-      for (const [resType, amount] of Object.entries(building.baseCost ?? {})) {
-        if (!amount) continue;
-        const rType = resType as ResourceType;
-        const invested = (cost[rType] ?? new Decimal(0)).add(amount.mul(upgrades));
-        plan.refund[rType] = (plan.refund[rType] ?? new Decimal(0)).add(invested.mul(rate));
-      }
-
-      // Кредиты за улучшения тоже вложены в клетку: на высоком уровне это основная трата.
-      if (building.creditCost && upgrades > 0) {
-        plan.refundCredits = plan.refundCredits.add(
-          building.creditCost.mul(upgrades).mul(rate),
-        );
-      }
-    } else {
-      for (const [resType, amount] of Object.entries(cost)) {
-        if (!amount) continue;
-        const rType = resType as ResourceType;
-        const add = amount.mul(DEMOLITION_REFUND_RATE_PARAM.get());
-        plan.refund[rType] = (plan.refund[rType] ?? new Decimal(0)).add(add);
-      }
+    if (!options.isRuined?.(key)) {
+      group.intact++;
+      continue;
     }
+    group.ruins++;
+    plan.ruined.keys.push(key);
+    const upgrades = investedMultiplier(options.tileLevels?.[key] ?? 1);
+    if (upgrades <= 0) continue;
+    for (const [res, amount] of Object.entries(building.baseCost ?? {})) {
+      if (amount) addRefund(res, amount.mul(upgrades).mul(ruinRate));
+    }
+    // Кредиты за улучшения тоже вложены в клетку: на высоком уровне это основная трата.
+    if (building.creditCost) {
+      plan.refundCredits = plan.refundCredits.add(building.creditCost.mul(upgrades).mul(ruinRate));
+    }
+  }
 
-    /*
-     * Незавершённая работа на клетке: возвращаем ПОЛНУЮ стоимость, как при отмене
-     * (cancelTileJob), а не 75% — игрок ничего не успел получить.
-     */
-    const job = options.tileJobs?.[key];
-    if (job) {
-      for (const [resType, amount] of Object.entries(job.paidCost ?? {})) {
-        const rType = resType as ResourceType;
-        plan.refund[rType] = (plan.refund[rType] ?? new Decimal(0)).add(new Decimal(amount));
-      }
-      if (job.paidCredits) {
-        plan.refundCredits = plan.refundCredits.add(new Decimal(job.paidCredits));
+  const unfinished = countUnfinished(options.allTileJobs ?? [options.tileJobs]);
+  for (const [id, { building, intact, ruins }] of finished) {
+    const copies = intact + ruins;
+    const top = building.count - (unfinished[id] ?? 0);
+    // Доля на копию: сумма делится поровну, целым — обычная ставка, руинам — своя.
+    const share = (intact * rate + ruins * ruinRate) / copies;
+    for (let i = 1; i <= copies; i++) {
+      // Счётчик меньше числа зданий на поле бывает у старых сейвов — ниже первой цены не идём.
+      const cost = calculateCost({ ...building, count: Math.max(0, top - i) });
+      for (const [res, amount] of Object.entries(cost)) {
+        if (amount) addRefund(res, amount.mul(share));
       }
     }
   }
 
   return plan;
+}
+
+/**
+ * Вычесть снятые здания из счётчиков каталога.
+ *
+ * Пока хоть одна копия стоит на какой-нибудь сетке, счётчик не опускается до нуля: тик здания с
+ * нулевым счётчиком пропускает, и оставшиеся встали бы. Вверх счётчик не пересчитывается
+ * намеренно — он же задаёт цену сноса, и подъём вернул бы больше, чем уплачено.
+ */
+export function uncountBuildings(
+  buildings: Building[],
+  removed: Record<string, number>,
+  remainingGrids: ReadonlyArray<Record<string, string>>,
+): Building[] {
+  if (Object.keys(removed).length === 0) return buildings;
+  const left = new Set(remainingGrids.flatMap((tiles) => Object.values(tiles)));
+  return buildings.map((b) => {
+    const gone = removed[b.id];
+    return gone ? { ...b, count: Math.max(b.count - gone, left.has(b.id) ? 1 : 0) } : b;
+  });
+}
+
+/** Сколько зданий каждого типа стоит на сетках: столько снимает гибель или удаление платформы. */
+export function countBuildings(grids: ReadonlyArray<Record<string, string>>): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const tiles of grids) {
+    for (const id of Object.values(tiles)) out[id] = (out[id] ?? 0) + 1;
+  }
+  return out;
 }
 
 /** Пустой ли план — стору незачем создавать новое состояние. */

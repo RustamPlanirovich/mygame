@@ -27,6 +27,7 @@
 
 import { useGameStore } from './gameStore';
 import { D } from '../core/math/format';
+import { stockCeiling } from '../core/systems/stockCeiling';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../core/gameTypes.market';
 import type { VaultResource } from '../core/gameTypes.market';
 import type { ResourceType } from '../core/gameTypes';
@@ -150,7 +151,9 @@ function syncDerivedAmount(
 ) {
   const entry = state.resources[resource];
   if (!entry) return state.resources;
-  const amount = D(base[resource] ?? '0').min(entry.max).max(D(0));
+  // Потолок — stockCeiling, а не entry.max: иначе вывод единицы ресурса со склада, где лежит
+  // больше уменьшенного лимита, сжигал бы весь излишек на ближайшем тике (аудит 12.2026, п. 122).
+  const amount = D(base[resource] ?? '0').min(stockCeiling(entry.amount, entry.max)).max(D(0));
   return { ...state.resources, [resource]: { ...entry, amount } };
 }
 

@@ -6,13 +6,24 @@
 import { memo, useState, useEffect } from 'react';
 import { useFinanceStore } from '../../../features/financeStore';
 import { useAdvisorStore } from '../../../features/advisorStore';
-import { useGameStore } from '../../../features/gameStore';
+import { useMarketStore } from '../../../features/marketStore';
 import { formatNumber, D } from '../../../core/math/format';
-import { LOAN_PRODUCTS, calculateInterestRate, calculateMaxLoanAmount } from '../../../core/constants/funds';
-import { formatLoanSummary, generatePaymentSchedule } from '../../../utils/loanCalculator';
+import { LOAN_PRODUCTS, calculateInterestRate } from '../../../core/constants/funds';
+import {
+  calculateEarlyPayoff,
+  defaultLockReason,
+  formatLoanSummary,
+  generatePaymentSchedule,
+  isOwedDefault,
+  maxLoanForProduct,
+  pledgedSavings,
+  requiredCollateral,
+} from '../../../utils/loanCalculator';
+import { LOAN_COLLATERAL_PERCENT, LOAN_MISSED_PENALTY_PERCENT } from '../../../core/constants/financeParams';
 import { getCreditScoreCategory, getCreditScoreCategoryName, getCreditScoreColor } from '../../../core/gameTypes.finance';
 import { Alert, Badge, Meter, Panel, Stat } from '../../ui';
 import { GameIcon } from '../../ui/icons';
+import { payP2PLoanFromVault } from './p2pPayment';
 
 // memo: родительская FinancePanel рендерится на каждый тик, пропсов у компонента нет.
 export const LoanManager = memo(LoanManagerImpl);
@@ -28,6 +39,7 @@ function LoanManagerImpl() {
   const loans = useFinanceStore((s) => s.loans);
   const creditScore = useFinanceStore((s) => s.creditScore);
   const maxLoanCapacity = useFinanceStore((s) => s.maxLoanCapacity);
+  const savingsBalance = useFinanceStore((s) => s.bank.savingsBalance);
   const takeLoan = useFinanceStore((s) => s.takeLoan);
   const makePayment = useFinanceStore((s) => s.makePayment);
   const payOffLoan = useFinanceStore((s) => s.payOffLoan);
@@ -37,20 +49,34 @@ function LoanManagerImpl() {
   const payP2PLoan = useAdvisorStore((s) => s.payP2PLoan);
 
   /*
-   * Кредиты — банковские и P2P — работают с игровыми кредитами (см. registerGameCreditsAdapter
-   * в gameStore). Раньше платежи списывались с расчётного счёта биржи, куда игрок деньги
-   * не кладёт.
+   * Банковские кредиты работают с кредитами колонии (см. registerGameCreditsAdapter в gameStore),
+   * а займы у игроков — с сейфом биржи: их считает сервер (аудит 12.2026, п. 33).
    */
-  const gameCredits = useGameStore((s) => s.currency.credits);
+  const vaultAvailable = useMarketStore((s) => s.vaultCredits.available);
+  const fetchVault = useMarketStore((s) => s.fetchVault);
+  const [payingP2P, setPayingP2P] = useState(false);
 
   // Загружаем P2P данные при монтировании
   useEffect(() => {
     fetchMyP2PData();
-  }, [fetchMyP2PData]);
+    fetchVault();
+  }, [fetchMyP2PData, fetchVault]);
 
   const activeLoans = loans.filter(l => l.status === 'active');
   const paidLoans = loans.filter(l => l.status === 'paid');
   const defaultedLoans = loans.filter(l => l.status === 'defaulted');
+  const owedLoans = loans.filter(isOwedDefault);
+  const lockReason = defaultLockReason(loans);
+
+  // Сумма, которую банк выдаст на самом деле: лимит карточки И общий лимит. Раньше под
+  // карточками «до 300K» стояло «максимум 2.50T» (аудит 12.2026, п. 194).
+  const maxFor = (product: (typeof LOAN_PRODUCTS)[number]) =>
+    maxLoanForProduct(product, creditScore, D(maxLoanCapacity));
+  const maxAmount = LOAN_PRODUCTS
+    .filter(p => p.minCreditScore <= creditScore)
+    .reduce((max, p) => max.max(maxFor(p)), D(0));
+  const freeSavings = D(savingsBalance).sub(pledgedSavings(loans)).max(0);
+  const chosenProduct = LOAN_PRODUCTS.find(p => p.id === selectedProduct);
 
   // P2P кредиты (где я заёмщик)
   const activeP2PLoans = myLoansAsBorrower.filter(l => l.status === 'active');
@@ -87,7 +113,11 @@ function LoanManagerImpl() {
   };
 
   const handlePayOff = (loanId: string) => {
-    if (confirm('Погасить кредит досрочно?')) {
+    const loan = loans.find(l => l.id === loanId);
+    if (!loan) return;
+    const { earlyPayoffAmount, savings } = calculateEarlyPayoff(loan);
+    const discount = savings.gt(0) ? ` (скидка ${formatNumber(savings)} ₡)` : '';
+    if (confirm(`Погасить кредит полностью за ${formatNumber(earlyPayoffAmount)} ₡${discount}?`)) {
       const result = payOffLoan(loanId);
       if (!result.success) {
         alert(result.error);
@@ -95,38 +125,28 @@ function LoanManagerImpl() {
     }
   };
 
-  // P2P платёж
-  const handleP2PPayment = async (loanId: string) => {
-    const amount = D(paymentAmount[loanId] || '0');
-    if (amount.lte(0)) return;
-
-    if (amount.gt(gameCredits)) {
-      alert('❌ Недостаточно кредитов колонии');
-      return;
-    }
-
-    // Списываем кредиты колонии одним set: тик тоже меняет баланс.
-    let debited = false;
-    useGameStore.setState((s) => {
-      if (s.currency.credits.lt(amount)) return s;
-      debited = true;
-      return { currency: { ...s.currency, credits: s.currency.credits.sub(amount) } };
-    });
-    if (!debited) {
-      alert('❌ Не удалось списать средства');
-      return;
-    }
-
-    const result = await payP2PLoan(loanId, paymentAmount[loanId]);
-    if (result.success) {
-      setPaymentAmount(prev => ({ ...prev, [loanId]: '' }));
-      alert(`✅ Платёж ${formatNumber(amount)} ₡ проведён успешно!`);
-    } else {
-      // Возвращаем деньги
-      useGameStore.setState((s) => ({
-        currency: { ...s.currency, credits: s.currency.credits.add(amount) },
-      }));
-      alert(`❌ Ошибка: ${result.error}`);
+  // P2P платёж: деньги берёт сервер из сейфа биржи, кредиты колонии не участвуют.
+  const handleP2PPayment = async (loan: { id: string; remainingBalance: string }) => {
+    if (payingP2P) return;
+    // Второй клик до ответа — это второй платёж с новым ключом запроса.
+    setPayingP2P(true);
+    try {
+      const result = await payP2PLoanFromVault(loan, paymentAmount[loan.id] ?? '', {
+        refreshVault: fetchVault,
+        vaultAvailable: () => {
+          const { vaultError, vaultCredits } = useMarketStore.getState();
+          return vaultError ? null : vaultCredits.available;
+        },
+        pay: payP2PLoan,
+      });
+      if (result.ok) {
+        setPaymentAmount(prev => ({ ...prev, [loan.id]: '' }));
+        alert(`✅ Платёж ${formatNumber(result.paid)} ₡ проведён успешно!`);
+      } else {
+        alert(`❌ ${result.error}`);
+      }
+    } finally {
+      setPayingP2P(false);
     }
   };
 
@@ -164,14 +184,16 @@ function LoanManagerImpl() {
         </div>
         <div className="mt-2 text-sm text-slate-400">
           Максимальная сумма кредита: <span className="text-white font-mono font-medium tabular-nums">
-            {formatNumber(D(maxLoanCapacity))} ₡
+            {formatNumber(maxAmount)} ₡
           </span>
         </div>
       </Panel>
 
       {/* Новый кредит */}
       <Panel title="💳 Оформить кредит">
-        {activeLoans.length >= 3 ? (
+        {lockReason ? (
+          <Alert tone="danger">{lockReason}</Alert>
+        ) : activeLoans.length >= 3 ? (
           <Alert tone="warning">Достигнут лимит активных кредитов (3)</Alert>
         ) : (
           <>
@@ -179,7 +201,6 @@ function LoanManagerImpl() {
               {LOAN_PRODUCTS.map(product => {
                 const isAvailable = product.minCreditScore <= creditScore;
                 const effectiveRate = calculateInterestRate(product.baseInterestRate, creditScore);
-                const maxAmount = calculateMaxLoanAmount(product, creditScore);
 
                 return (
                   <button
@@ -201,11 +222,11 @@ function LoanManagerImpl() {
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
                       <span className="font-mono tabular-nums">{product.termDays}</span> дней • до{' '}
-                      <span className="font-mono tabular-nums">{formatNumber(D(maxAmount))}</span> ₡
+                      <span className="font-mono tabular-nums">{formatNumber(maxFor(product))}</span> ₡
                     </div>
                     {product.requiresCollateral && (
                       <div className="text-xs text-orange-400 mt-1">
-                        Требуется залог
+                        Залог <span className="font-mono tabular-nums">{LOAN_COLLATERAL_PERCENT.get()}</span>% суммы на вкладе
                       </div>
                     )}
                     {!isAvailable && (
@@ -237,6 +258,17 @@ function LoanManagerImpl() {
                     Оформить
                   </button>
                 </div>
+                {chosenProduct?.requiresCollateral && (
+                  <div className="text-xs text-orange-400">
+                    На сберегательном счёте заморозится{' '}
+                    <span className="font-mono tabular-nums">
+                      {formatNumber(requiredCollateral(chosenProduct, D(loanAmount || '0')))}
+                    </span>{' '}
+                    ₡ до погашения (свободно{' '}
+                    <span className="font-mono tabular-nums">{formatNumber(freeSavings)}</span> ₡). При
+                    дефолте банк заберёт залог.
+                  </div>
+                )}
                 {/* Явно говорим, куда придут деньги: раньше сумма молча уходила на
                     расчётный счёт, и это читалось как «кредит не зачислился». */}
                 <div className="text-xs text-slate-400">
@@ -248,6 +280,24 @@ function LoanManagerImpl() {
           </>
         )}
       </Panel>
+
+      {/* Долг после дефолта: пока не погашен, новых кредитов нет */}
+      {owedLoans.length > 0 && (
+        <Panel title="⚠️ Долг после дефолта">
+          <div className="space-y-2">
+            {owedLoans.map(loan => (
+              <div key={loan.id} className="card flex items-center justify-between gap-2 py-2">
+                <span className="text-sm">
+                  Кредит #<span className="font-mono">{loan.id.slice(-6)}</span>
+                </span>
+                <button type="button" onClick={() => handlePayOff(loan.id)} className="btn-primary">
+                  Погасить {formatNumber(D(loan.remainingBalance))} ₡
+                </button>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      )}
 
       {/* Активные кредиты */}
       {activeLoans.length > 0 && (
@@ -300,6 +350,16 @@ function LoanManagerImpl() {
                       tone={loan.missedPayments > 0 ? 'danger' : 'neutral'}
                       align="center"
                     />
+                  </div>
+
+                  <div className="mb-3 text-xs text-slate-400">
+                    Платёж до{' '}
+                    <span className="font-mono tabular-nums">
+                      {new Date(loan.nextPaymentDate).toLocaleDateString('ru-RU')}
+                    </span>
+                    . Пропуск — штраф{' '}
+                    <span className="font-mono tabular-nums">{LOAN_MISSED_PENALTY_PERCENT.get()}</span>% от
+                    остатка, третий пропуск — дефолт и взыскание.
                   </div>
 
                   {/* Действия */}
@@ -391,7 +451,7 @@ function LoanManagerImpl() {
       {activeP2PLoans.length > 0 && (
         <Panel
           title={`💱 P2P Кредиты (${activeP2PLoans.length})`}
-          subtitle="где вы заёмщик"
+          subtitle={`где вы заёмщик; платежи идут из сейфа биржи, в нём ${formatNumber(D(vaultAvailable))} ₡`}
         >
           <div className="space-y-4">
             {activeP2PLoans.map(loan => {
@@ -473,8 +533,8 @@ function LoanManagerImpl() {
                     />
                     <button
                       type="button"
-                      onClick={() => handleP2PPayment(loan.id)}
-                      disabled={!paymentAmount[loan.id]}
+                      onClick={() => handleP2PPayment(loan)}
+                      disabled={payingP2P || !paymentAmount[loan.id]}
                       className="btn"
                     >
                       Оплатить

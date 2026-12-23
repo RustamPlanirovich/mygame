@@ -459,19 +459,22 @@ export function generateDepositField(input: GenerateDepositsInput): GeneratedDep
     return grown;
   };
 
-  /** Случайная свободная клетка в заданном радиусе от точки. null, если таких нет. */
-  const findFreeNear = (
-    ox: number,
-    oy: number,
-    radius: number,
-    attempts = 40,
-  ): { x: number; y: number } | null => {
-    for (let i = 0; i < attempts; i++) {
-      const x = ox + randInt(rng, -radius, radius);
-      const y = oy + randInt(rng, -radius, radius);
-      if (isFree(x, y)) return { x, y };
+  /**
+   * Случайная свободная клетка не дальше `radius` ШАГОВ ПО СОТАМ от точки. null, если таких нет.
+   *
+   * Раньше бросали точку в квадрат ±radius, а угол квадрата по сотам дальше радиуса: на 26% карт
+   * «гарантированная» стартовая жила ложилась в 6–8 клетках от базы (аудит 12.2026, п. 158).
+   * Перебор вместо попыток наугад — чтобы гарантия не зависела от везения: в тесном круге 40
+   * бросков могли не попасть ни разу.
+   */
+  const findFreeNear = (ox: number, oy: number, radius: number): { x: number; y: number } | null => {
+    const cells: Array<{ x: number; y: number }> = [];
+    for (let x = ox - radius; x <= ox + radius; x++) {
+      for (let y = oy - radius; y <= oy + radius; y++) {
+        if (hexDistance(x, y, ox, oy) <= radius && isFree(x, y)) cells.push({ x, y });
+      }
     }
-    return null;
+    return cells.length > 0 ? cells[randInt(rng, 0, cells.length - 1)] : null;
   };
 
   /** Случайная свободная клетка где угодно в разрешённой области. */

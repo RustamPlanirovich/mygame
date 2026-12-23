@@ -23,8 +23,14 @@ const API_URL = import.meta.env.VITE_API_URL || '';
 
 /** Типы событий, которые присылает сервер. */
 export type ServerStreamEvent =
-  | { type: 'stream.ready'; payload: { at: number } }
+  | { type: 'stream.ready'; payload: { at: number; canModerate?: boolean } }
   | { type: 'chat.message'; payload: ChatMessagePayload }
+  /** Модератор удалил сообщение: убираем его и с открытых экранов. */
+  | { type: 'chat.deleted'; payload: { channel: 'global' | 'guild'; id: string } }
+  /** Объявление создали или сняли — баннер перечитывает список. */
+  | { type: 'announcement.changed'; payload: { id: number } }
+  /** Аккаунт заблокировали во время игры. То же событие шлёт сам поток на ответ 403. */
+  | { type: 'account.banned'; payload: AccountBannedPayload }
   | { type: 'market.order.created'; payload: MarketOrderPayload }
   | { type: 'admin.grant.applied'; payload: AdminGrantPayload }
   /**
@@ -39,6 +45,13 @@ export type ServerStreamEvent =
    * разъехался бы с сервером до перезагрузки страницы.
    */
   | { type: 'tiles.updated'; payload: TileVisualsPayload };
+
+export interface AccountBannedPayload {
+  reason: string | null;
+  /** До какого времени (ISO); null — бессрочно. */
+  until: string | null;
+  permanent: boolean;
+}
 
 export interface TileVisualsPayload {
   version: number;
@@ -164,6 +177,17 @@ export function connectServerStream(
         signal: controller.signal,
       });
 
+      if (response.status === 403) {
+        // Блокировку могли поставить, пока связи не было: событие о ней уже не придёт.
+        const refusal = await response.json().catch(() => null);
+        if (refusal?.error === 'ACCOUNT_BANNED') {
+          dispatch('account.banned', JSON.stringify({
+            reason: refusal.reason ?? null,
+            until: refusal.until ?? null,
+            permanent: refusal.permanent === true,
+          }));
+        }
+      }
       if (!response.ok || !response.body) {
         // 401 — истёкшая сессия, 429 — слишком много вкладок. И то и то лечится ожиданием.
         throw new Error(`stream HTTP ${response.status}`);

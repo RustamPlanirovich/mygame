@@ -13,6 +13,12 @@ interface ConfirmDialogProps {
   cancelText?: string;
   onConfirm?: () => void;
   onCancel: () => void;
+  /**
+   * Закрыли крестиком, фоном или Escape. Нужен там, где «отмена» — не отказ, а второй ответ
+   * («Играть здесь» в components/game/save/SaveGuard): случайный Escape не должен его выбирать.
+   * Без него всё это значит onCancel, как раньше.
+   */
+  onDismiss?: () => void;
   showCancel?: boolean;
 }
 
@@ -25,8 +31,10 @@ export const ConfirmDialog = ({
   cancelText = 'Отмена',
   onConfirm,
   onCancel,
+  onDismiss,
   showCancel = true,
 }: ConfirmDialogProps) => {
+  const dismiss = onDismiss ?? onCancel;
   // Это окно почти всегда всплывает поверх другого модального окна (менеджер
   // сохранений, список игр). Modal слушает Escape на document, поэтому одно
   // нажатие закрыло бы и подтверждение, и окно под ним. Здесь Escape
@@ -39,11 +47,11 @@ export const ConfirmDialog = ({
       if (event.key !== 'Escape') return;
       event.stopImmediatePropagation();
       event.preventDefault();
-      onCancel();
+      dismiss();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, onCancel]);
+  }, [isOpen, dismiss]);
 
   if (!isOpen) return null;
 
@@ -82,7 +90,7 @@ export const ConfirmDialog = ({
   return (
     <Modal
       open
-      onClose={onCancel}
+      onClose={dismiss}
       title={title}
       size="sm"
       icon={<Icon className={`w-5 h-5 ${styles.iconColor}`} />}
@@ -100,7 +108,9 @@ export const ConfirmDialog = ({
           <button
             onClick={() => {
               onConfirm?.();
-              onCancel();
+              // Обычному подтверждению onCancel заодно закрывает окно; там, где это отдельный
+              // ответ, вызвать его вслед за подтверждением нельзя.
+              if (!onDismiss) onCancel();
             }}
             data-autofocus={showCancel ? undefined : true}
             className={`px-4 py-2 ${styles.buttonColor} text-white rounded transition-colors`}

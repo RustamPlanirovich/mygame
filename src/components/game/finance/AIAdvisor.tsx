@@ -43,25 +43,19 @@ function AIAdvisorImpl() {
   const stocks = useFinanceStore((s) => s.stocks);
   const withdrawFromBank = useFinanceStore((s) => s.withdrawFromBank);
 
-  // Функция сброса stop-loss
+  // Функция сброса stop-loss: результат сделок и отложенное на вклад остаются
   const resetStopLoss = () => {
-    useAdvisorStore.setState({
+    useAdvisorStore.setState((s) => ({
       autoTraderStats: {
-        startingBalance: bankBalance, // Новый стартовый баланс
+        ...s.autoTraderStats,
         tradesThisHour: 0,
         lastHourReset: Date.now(),
-        totalProfitLoss: '0',
         isPaused: false,
         pauseReason: '',
-        // Система защиты капитала - сброс
         tradingCapital: '0', // Будет переинициализирован
-        frozenProfit: '0',
         accumulatedLoss: '0',
-        capitalProtectionActive: true,
-        lastTradeBalance: '0',
-        totalSavedToSavings: '0',
       },
-    });
+    }));
     alert('✅ Stop-loss сброшен. Автотрейдер возобновит работу.');
   };
 
@@ -70,7 +64,7 @@ function AIAdvisorImpl() {
     checkAIStatus();
   }, [checkAIStatus]);
 
-  // Автотрейдер теперь запускается глобально в advisorStore при rehydrate
+  // Автотрейдер запускается в advisorStore при загрузке слота
   // Здесь только проверяем что он работает и перезапускаем если нужно
   useEffect(() => {
     if (advisor.tier === 'premium' && advisor.autoTrading.enabled) {
@@ -137,12 +131,8 @@ function AIAdvisorImpl() {
   };
 
   const handleExecute = async (rec: AdvisorRecommendation) => {
-    const success = await executeRecommendation(rec.id);
-    if (success) {
-      alert(`✅ Рекомендация выполнена: ${rec.reasoning}`);
-    } else {
-      alert('❌ Не удалось выполнить рекомендацию');
-    }
+    const { success, message, error } = await executeRecommendation(rec.id);
+    alert(success ? `✅ ${message}` : `❌ Совет не выполнен. ${error}`);
   };
 
   const getSentimentEmoji = (sentiment: string) => {
@@ -656,7 +646,7 @@ function AIAdvisorImpl() {
         <Panel
           title={
             <span className="flex items-center gap-2">
-              <GameIcon icon="💰" /> AI Дивиденды
+              <GameIcon icon="💰" /> AI Дивиденды, % в неделю
               <Badge tone={dividendPrediction.source === 'ai' ? 'accent' : 'neutral'}>
                 {dividendPrediction.source === 'ai' ? 'AI' : 'Базовые'}
               </Badge>

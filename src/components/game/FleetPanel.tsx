@@ -6,29 +6,11 @@ import type { Ship, ShipType } from '../../core/gameTypes';
 import { Anchor, Award, Heart, Shield, Sword, Settings, Trash2, Wrench } from 'lucide-react';
 import { notify } from '../../utils/notifications';
 import { GameIcon, IconText, hasGlyph } from '../ui/icons';
-import { resourceIcon, resourceLabel } from '../../core/i18n/label';
+import { costIcon, costLabel } from '../../core/i18n/costLabel';
 import { formatRemaining, progressOf, remainingMs } from '../../core/systems/jobs';
 import { useNowTicker } from '../../hooks/useNowTicker';
-
-/*
- * Стоимость постройки печаталась сырым id («jet_engine», «titanium_alloy»): вкладка «Флот»
- * оказалась единственным местом, куда не дошёл разбор из label.ts, а гард `npm run lint:labels`
- * её пропустил — он ищет `{res}` как текст, а тут id был спрятан в тернарник.
- *
- * Кредиты — валюта, а не ресурс, в RESOURCE_LABEL их нет, поэтому подпись и значок для них
- * заданы здесь.
- */
-function costLabel(res: string): string {
-  return res === 'credits' ? 'Кредиты' : resourceLabel(res);
-}
-
-/*
- * У части ресурсов RESOURCE_SHORT — не эмодзи, а текстовое сокращение («СТ» у стали).
- * Рисуем значок только когда для него есть глиф, иначе получилось бы «СТ Сталь».
- */
-function costIcon(res: string): string {
-  return res === 'credits' ? '💰' : resourceIcon(res);
-}
+import { askDestruction } from '../../features/confirmStore';
+import { scrapShipMessage } from '../../core/systems/confirmTexts';
 
 export function FleetPanel() {
   const ships = useGameStore((s) => s.fleet.ships);
@@ -52,6 +34,17 @@ export function FleetPanel() {
   const repairShip = useGameStore((s) => s.repairShip);
   const scrapShip = useGameStore((s) => s.scrapShip);
   const toggleAutoDefend = useGameStore((s) => s.toggleAutoDefend);
+
+  // Утилизация стоит рядом с ремонтом и возвращает 30%: промах стоил корабля (аудит 12.2026, п. 102).
+  const confirmScrap = async (ship: Ship) => {
+    const agreed = await askDestruction({
+      title: `Утилизировать «${ship.name}»?`,
+      message: scrapShipMessage(SHIP_DEFINITIONS[ship.type].buildCost, ship.level + ship.upgradeLevel),
+      confirmText: 'Утилизировать',
+      type: 'alert',
+    });
+    if (agreed) scrapShip(ship.id);
+  };
 
   const canAffordShip = (type: ShipType): boolean => {
     const def = SHIP_DEFINITIONS[type];
@@ -272,7 +265,7 @@ export function FleetPanel() {
               onUpgrade={() => handleUpgradeShip(ship.id)}
               onAssign={(targetId) => assignShip(ship.id, targetId)}
               onRepair={() => repairShip(ship.id)}
-              onScrap={() => scrapShip(ship.id)}
+              onScrap={() => void confirmScrap(ship)}
               platforms={platforms}
             />
           ))}

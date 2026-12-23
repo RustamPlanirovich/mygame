@@ -2,7 +2,8 @@ import { useMemo, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format.ts';
 import { formatDuration } from '../../core/gameTypes.analytics';
-import type { DemonId, TradeResourceType } from '../../core/gameTypes';
+import type { DemonId } from '../../core/gameTypes';
+import { MARKET_RESOURCES } from '../../core/constants/market';
 import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { demonMasteryProgress } from '../../core/systems/demonMastery';
@@ -24,18 +25,6 @@ const ORDER: DemonId[] = [
   'geologist',
   'archivist',
   'night_shift',
-];
-
-const TRADEABLE_RESOURCES: TradeResourceType[] = [
-  'ore', 'ice', 'carbon', 'steel',
-  'natural_gas', 'oil', 'gasoline', 'plastic', 'glass', 'sand',
-  'uranium', 'chrome', 'titanium',
-  'copper', 'semiconductors', 'dynamite', 'fiber',
-  'integrated_circuit', 'battery', 'engine', 'display', 'computer',
-  'liquid_fuel', 'chrome_alloy', 'titanium_alloy', 'enriched_uranium',
-  'weapon', 'artillery', 'radar', 'nuclear_bomb',
-  'jet_engine', 'satellite', 'rocket', 'spaceship', 'console', 'space_station',
-  'robot'
 ];
 
 export function DemonsPanel() {
@@ -188,7 +177,7 @@ export function DemonsPanel() {
                 <GameIcon icon="💡" /> Отключите автопродажу для ресурсов, которые нужно копить
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {TRADEABLE_RESOURCES.map((res) => {
+                {MARKET_RESOURCES.map((res) => {
                   const excluded = Boolean(demons.brokerExcludeFromAutoSell[res]);
                   return (
                     <button

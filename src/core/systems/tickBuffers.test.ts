@@ -11,7 +11,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { createBufferAccess, type BufferMap } from './tickBuffers';
+import { createBufferAccess, deliveryBuffer, type BufferMap } from './tickBuffers';
 import { D } from '../math/format';
 
 describe('чтение', () => {
@@ -128,5 +128,23 @@ describe('rebind', () => {
     const before = a.get(buffers, 'base', 'ore');
     a.rebind();
     expect(a.get(buffers, 'base', 'ore')).toBe(before);
+  });
+});
+
+describe('запас сырья в клетке (аудит 12.2026, п. 59)', () => {
+  const need = (level: number, dt: number) => D(0.6 * level * dt);
+
+  it('на обычных уровнях — прежние пять секунд паспортного расхода', () => {
+    for (const level of [1, 10, 50]) {
+      expect(deliveryBuffer(D(0.6), need(level, 0.05)).toNumber()).toBeCloseTo(3, 9);
+    }
+  });
+
+  it('на высоких — не меньше двух шагов настоящего расхода, при любом шаге', () => {
+    for (const level of [100, 200, 1000]) {
+      for (const dt of [0.05, 0.1]) {
+        expect(deliveryBuffer(D(0.6), need(level, dt)).gte(need(level, dt).mul(2))).toBe(true);
+      }
+    }
   });
 });

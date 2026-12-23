@@ -22,7 +22,7 @@ export const UPGRADE_DEFS: Record<
   },
   logistics_bandwidth: {
     name: 'Логистика: Пропускная',
-    description: 'Увеличивает пропускную способность всех линий.',
+    description: 'Автопродажа, закупка и отгрузка зданий и Брокер проводят больше единиц в секунду.',
     maxLevel: 10,
     baseCost: { energy: D(220), steel: D(10) },
     costFactor: 1.55,
@@ -36,7 +36,7 @@ export const UPGRADE_DEFS: Record<
   },
   trade_margin: {
     name: 'Биржа: Маржа',
-    description: 'Продажа на бирже приносит больше ⚡.',
+    description: 'Любая продажа ресурсов на рынке базы приносит больше.',
     maxLevel: 10,
     baseCost: { energy: D(180), steel: D(6) },
     costFactor: 1.55,

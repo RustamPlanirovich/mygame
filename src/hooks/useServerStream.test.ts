@@ -10,7 +10,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { shouldNotifyAboutOrder } from './useServerStream';
+import { shouldCatchUp, shouldNotifyAboutOrder } from './useServerStream';
 import type { MarketOrderPayload } from '../utils/serverStream';
 import type { ResourceType } from '../core/gameTypes';
 
@@ -59,5 +59,19 @@ describe('shouldNotifyAboutOrder', () => {
     expect(shouldNotifyAboutOrder(order({ resource: 'нет_такого' }), stockOf({}))).toBe(false);
     expect(shouldNotifyAboutOrder(order(), () => Number.NaN)).toBe(false);
     expect(shouldNotifyAboutOrder(order(), () => Number.POSITIVE_INFINITY)).toBe(false);
+  });
+});
+
+describe('shouldCatchUp: когда догонять пропущенное (аудит 12.2026, п. 97)', () => {
+  it('после обрыва — всегда, даже если связь вернулась мгновенно', () => {
+    expect(shouldCatchUp(true, 0)).toBe(true);
+  });
+
+  it('при обычном входе — нет: данные только что загружены', () => {
+    expect(shouldCatchUp(false, 300)).toBe(false);
+  });
+
+  it('первое подключение затянулось — да: события до подписки иначе потеряны', () => {
+    expect(shouldCatchUp(false, 9_000)).toBe(true);
   });
 });

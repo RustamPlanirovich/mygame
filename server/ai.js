@@ -18,6 +18,18 @@ const AI_CONFIG = {
   model: 'deepseek-chat',
 };
 
+const RISK_PROFILES = { low: 'conservative', medium: 'balanced', high: 'aggressive' };
+
+/**
+ * Профиль риска из запроса. Клиенты до аудита 12.2026 (п. 52) присылали `low/medium/high`, такого
+ * профиля в советах нет, и список приходил пустым. Незнакомое значение — сбалансированный профиль,
+ * а не пустой ответ.
+ */
+export function normalizeRiskProfile(raw) {
+  if (Object.values(RISK_PROFILES).includes(raw)) return raw;
+  return Object.hasOwn(RISK_PROFILES, raw) ? RISK_PROFILES[raw] : 'balanced';
+}
+
 /**
  * Создание роутов AI - читает из Oracle (кэш БД)
  */
@@ -62,7 +74,7 @@ export function createAIRoutes(app, pool, authMiddleware) {
           oracleData.data,
           portfolio,
           balance,
-          riskTolerance || 'balanced'
+          normalizeRiskProfile(riskTolerance)
         );
         
         return res.json({
@@ -81,7 +93,7 @@ export function createAIRoutes(app, pool, authMiddleware) {
         fallback,
         portfolio,
         balance,
-        riskTolerance || 'balanced'
+        normalizeRiskProfile(riskTolerance)
       );
       
       res.json({

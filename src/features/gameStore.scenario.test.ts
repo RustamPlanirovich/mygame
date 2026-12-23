@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from './gameStore';
 import { SCENARIO } from '../core/constants/scenario';
 import { serializeGame, deserializeGame } from './gameSave';
+import { isBuildCategoryOpen, isSectionOpen } from '../core/constants/chapters';
+import { D } from '../core/math/format';
 
 /*
  * Проверка сценария в тике троттлится (раз в секунду), и троттлинг — МОДУЛЬНАЯ переменная,
@@ -82,6 +84,9 @@ describe('продвижение цепочки', () => {
 
   it('ссылка на scenario не меняется, когда прогресса нет', () => {
     // Иначе подписчик (панель подсказки) перерисовывался бы каждую секунду впустую.
+    // Первый тик — вхолостую: часы файла стоят у самой волны, и отметка «волна близко» ставится
+    // один раз за партию (аудит 12.2026, п. 143). Дальше ссылка обязана держаться.
+    tickWithTimeAdvance();
     const before = useGameStore.getState().scenario;
     tickWithTimeAdvance();
     expect(useGameStore.getState().scenario).toBe(before);
@@ -203,5 +208,162 @@ describe('сохранение прогресса', () => {
     useGameStore.setState((s) => ({ scenario: { ...s.scenario, currentIndex: 5 } }));
     useGameStore.getState().resetGame();
     expect(useGameStore.getState().scenario.currentIndex).toBe(0);
+  });
+});
+
+/**
+ * «Оборона» открывается вместе с предупреждением о волне (аудит 12.2026, п. 143). ИКАР говорил
+ * «турели нужны 12 стали, успеваете», а турели в каталоге не было до девятого шага.
+ */
+describe('оборона открывается за три минуты до первой волны', () => {
+  const defenseOpen = () => {
+    const s = useGameStore.getState();
+    return isBuildCategoryOpen('defense', s.prestige.prestigeCount, s.scenario) &&
+      isSectionOpen('combat', s.prestige.prestigeCount, s.scenario);
+  };
+  const waveIn = (seconds: number) =>
+    // Тик сам двигает часы на 5 секунд — отсчёт от времени, которое увидит он.
+    useGameStore.setState((s) => ({
+      combat: { ...s.combat, waveEndsAt: 0, nextWaveAt: fakeNow + 5000 + seconds * 1000 },
+    }));
+
+  it('за четыре минуты закрыта, за три — открыта, хотя цепочка стоит на первом шаге', () => {
+    waveIn(240);
+    tickWithTimeAdvance();
+    expect(defenseOpen()).toBe(false);
+
+    waveIn(170);
+    tickWithTimeAdvance();
+    expect(useGameStore.getState().scenario.completedIds).toEqual([]);
+    expect(defenseOpen()).toBe(true);
+  });
+
+  it('мирная карта обороны раньше шага не открывает: волны не будет', () => {
+    waveIn(999_999);
+    tickWithTimeAdvance();
+    expect(defenseOpen()).toBe(false);
+  });
+
+  it('после загрузки сейва отметка возвращается первым же тиком', () => {
+    waveIn(100);
+    tickWithTimeAdvance();
+    const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(useGameStore.getState()))));
+    useGameStore.setState({ scenario: restored.scenario });
+    expect(defenseOpen()).toBe(false);
+    waveIn(90);
+    tickWithTimeAdvance();
+    expect(defenseOpen()).toBe(true);
+  });
+});
+
+/**
+ * Шаги главы считают сделанное в ней (аудит 12.2026, п. 144). Вторая глава проходилась за 102
+ * секунды без единого здания: её шаги спрашивали баланс, а 50 000 ₡ приходили с престижем.
+ */
+describe('шаги глав считают сделанное внутри главы', () => {
+  const step = (id: string) => SCENARIO.find((s) => s.id === id)!;
+  const check = (id: string) => step(id).check(useGameStore.getState());
+
+  /** Игрок только что начал главу: счётчики прошлых забегов, подаренные деньги, пустая карта. */
+  const startChapter = (prestigeCount: number) => {
+    useGameStore.setState((s) => ({
+      prestige: { ...s.prestige, prestigeCount, runPeakValuePerSec: D(0) },
+      currency: { credits: D(1_000_000), researchPoints: D(100_000), influence: D(50_000) },
+      stats: {
+        ...s.stats,
+        contractsCompleted: 7,
+        mastery: { ...s.stats.mastery, manualSales: 4, manualPurchases: 3 },
+      },
+      scenario: { ...s.scenario, chapterStart: { deals: 7, contracts: 7 } },
+    }));
+  };
+  const workingBase = () =>
+    useGameStore.setState((s) => ({ prestige: { ...s.prestige, runPeakValuePerSec: D(50) } }));
+  const deliverContract = () =>
+    useGameStore.setState((s) => ({ stats: { ...s.stats, contractsCompleted: s.stats.contractsCompleted + 1 } }));
+
+  it('подаренный миллион «Рынок» не закрывает, сделка — закрывает', () => {
+    startChapter(1);
+    expect(check('market')).toBe(false);
+    useGameStore.setState((s) => ({
+      resources: { ...s.resources, ore: { ...s.resources.ore, amount: D(50) } },
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, ore: '50' } } },
+    }));
+    useGameStore.getState().sellResource('ore', 10);
+    expect(check('market')).toBe(true);
+  });
+
+  it('контракт прошлых забегов и контракт на купленном грузе без базы не считаются', () => {
+    startChapter(1);
+    workingBase();
+    expect(check('contracts')).toBe(false);
+
+    startChapter(1);
+    deliverContract();
+    expect(check('contracts')).toBe(false);
+    workingBase();
+    expect(check('contracts')).toBe(true);
+  });
+
+  it('политика за подаренное влияние главу не закрывает, за добытое — закрывает', () => {
+    startChapter(3);
+    useGameStore.setState((s) => ({
+      politics: { ...s.politics, activePolicies: ['любая'] as never },
+    }));
+    workingBase();
+    expect(check('politics')).toBe(false);
+    deliverContract();
+    expect(check('politics')).toBe(true);
+  });
+
+  it('политический центр — тоже своё влияние', () => {
+    startChapter(3);
+    useGameStore.setState((s) => ({
+      politics: { ...s.politics, activePolicies: ['любая'] as never },
+      grid: { ...s.grid, tiles: { '1,1': 'political_center_mk1' } },
+    }));
+    expect(check('politics')).toBe(true);
+  });
+
+  it('вторая галактика за стартовые кредиты без работающей базы не считается', () => {
+    startChapter(4);
+    useGameStore.setState((s) => ({
+      galaxies: { ...s.galaxies, unlockedGalaxies: ['galaxy_1_nebula_beginning', 'galaxy_2_gas_giants'] },
+    }));
+    expect(check('expansion')).toBe(false);
+    workingBase();
+    expect(check('expansion')).toBe(true);
+  });
+
+  it('подаренная сталь шаг переработки не закрывает: нужна плавильня', () => {
+    useGameStore.setState((s) => ({ resources: { ...s.resources, steel: { ...s.resources.steel, amount: D(100) } } }));
+    expect(check('processing')).toBe(false);
+    useGameStore.setState((s) => ({ grid: { ...s.grid, tiles: { '1,1': 'steel_smelter_mk1' } } }));
+    expect(check('processing')).toBe(true);
+  });
+
+  it('престиж ставит отметку начала главы, и она переживает сохранение', () => {
+    startChapter(0);
+    workingBase();
+    useGameStore.setState((s) => ({
+      scenario: { ...s.scenario, chapterStart: undefined, completedIds: SCENARIO.map((x) => x.id) },
+    }));
+    useGameStore.getState().performPrestige();
+    expect(useGameStore.getState().prestige.prestigeCount).toBe(1);
+    expect(useGameStore.getState().scenario.chapterStart).toEqual({ deals: 7, contracts: 7 });
+    const restored = deserializeGame(JSON.parse(JSON.stringify(serializeGame(useGameStore.getState()))));
+    expect(restored.scenario!.chapterStart).toEqual({ deals: 7, contracts: 7 });
+  });
+
+  it('старый сейв посреди главы: засчитанное остаётся, накопленное до отметки — в счёт', () => {
+    startChapter(1);
+    workingBase();
+    useGameStore.setState((s) => ({ scenario: { ...s.scenario, chapterStart: undefined, completedIds: ['market'] } }));
+    const raw = JSON.parse(JSON.stringify(serializeGame(useGameStore.getState())));
+    const restored = deserializeGame(raw);
+    expect(restored.scenario!.completedIds).toEqual(['market']);
+    expect(restored.scenario!.chapterStart).toBeUndefined();
+    useGameStore.setState({ scenario: restored.scenario });
+    expect(check('contracts')).toBe(true);
   });
 });
