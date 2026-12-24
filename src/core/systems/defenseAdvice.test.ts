@@ -6,7 +6,8 @@ import { getTunedBuildingCatalog } from '../constants/buildings';
 import { INITIAL_POLITICS, INITIAL_PRESTIGE, INITIAL_RESOURCES } from '../constants/initialState';
 import { D } from '../math/format';
 import { BASE_TURRET_ID } from './baseDefenseStatus';
-import { defenseStorageHint, type DefenseAdviceInput } from './defenseAdvice';
+import { defenseStorageHint, lastWaveLine, threatReason, waveVerdict, type DefenseAdviceInput } from './defenseAdvice';
+import type { NextWave } from './waveForecast';
 
 function state(turrets: number, capacity: number): DefenseAdviceInput {
   return {
@@ -33,5 +34,43 @@ describe('совет про оборону и накопитель', () => {
 
   it('накопитель вырос — подсказки нет', () => {
     expect(defenseStorageHint(state(1, 650))).toBeNull();
+  });
+});
+
+describe('совет про следующую волну (bigplan 72)', () => {
+  const next = (over: Partial<NextWave>): NextWave => ({
+    chapter: 4, threat: 38, power: 2.6, share: 1, armed: true,
+    outcome: { leaked: 0, total: 10, hullLost: 0 }, verdict: 'holds', ...over,
+  });
+
+  it('«хватает» говорит только о той обороне, которая отобьётся', () => {
+    expect(waveVerdict(next({}))).toContain('Обороны хватает');
+    for (const verdict of ['leaks', 'breaks'] as const) {
+      const text = waveVerdict(next({ verdict, outcome: { leaked: 4, total: 10, hullLost: 61.2 } }));
+      expect(text).not.toContain('хватает');
+      expect(text).toContain('примерно 4 из 10');
+      expect(text).toContain('около 62');
+    }
+  });
+
+  it('пустая база: «обороны нет», а не «впритык»', () => {
+    const bare = waveVerdict(next({ armed: false, verdict: 'leaks', outcome: { leaked: 2, total: 3, hullLost: 26 } }));
+    expect(bare).toContain('Обороны нет');
+    expect(bare).not.toContain('впритык');
+  });
+
+  it('причина названа: глава и угроза, послабление, учебная волна', () => {
+    expect(threatReason(next({}))).toContain('Глава 4, угроза 38');
+    expect(threatReason(next({ threat: -5 }))).toContain('слабее обычных');
+    expect(threatReason(next({ threat: 0 }))).toContain('следующая будет сильнее');
+    expect(threatReason(next({ share: 0.5 }))).toContain('50');
+  });
+
+  it('прошлая волна: исход, награда и что стало с угрозой', () => {
+    const report = { power: 2.4, lostShare: 0, threatBefore: 37, threatAfter: 38, credits: D(709) };
+    expect(lastWaveLine(report)).toMatch(/без потерь · \+709.* ₡ · угроза 37 → 38$/);
+    const broken = lastWaveLine({ ...report, lostShare: 1, threatAfter: 16, credits: D(0) });
+    expect(broken).toContain('корпус разбит · угроза 37 → 16');
+    expect(broken).not.toContain('₡');
   });
 });

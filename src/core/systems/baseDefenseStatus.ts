@@ -24,6 +24,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
+import { isCleanWave, type WaveRun } from './waveThreat';
 
 export const BASE_TURRET_ID = 'turret_mk1';
 export const BASE_SHIELD_ID = 'shield_mk1';
@@ -35,7 +36,7 @@ export type BaseDefenseLevel =
   | 'calm'
   /** Идёт волна, но нет ни турелей, ни щитов, ни кораблей. */
   | 'undefended'
-  /** Оборона есть, но не справится: турели без энергии, щит пробит или у базы одни корабли. */
+  /** Оборона есть, но не справляется: корпус уже задет, турели без энергии, щит пробит или у базы одни корабли. */
   | 'strained'
   /** Оборона на месте и работает. */
   | 'defended';
@@ -74,6 +75,8 @@ export interface BaseDefenseCombatInput {
   waveEndsAt: number;
   defenseFireRatio: Decimal;
   baseDamageTakenPerSecond: Decimal;
+  /** Нет — у боя витрины: там волну рисуют, а не считают. */
+  wave?: WaveRun | null;
 }
 
 /** Только то, что нужно этой функции от каталога зданий. */
@@ -145,13 +148,15 @@ export function computeBaseDefenseStatus(
 
   const shieldRatio = ratio(combat.shieldHp, combat.shieldMaxHp);
   const shieldDown = alarm && shieldCount > 0 && shieldRatio <= 0;
+  // Растущая волна пробивает и исправную оборону: «держит» при падающем корпусе — неправда (bigplan 72).
+  const breached = alarm && !!combat.wave && combat.baseMaxHp.gt(0) && !isCleanWave(combat.wave.hullLost / combat.baseMaxHp.toNumber());
 
   let level: BaseDefenseLevel;
   if (!baseAlive) level = 'offline';
   else if (!alarm) level = 'calm';
   else if (turretCount === 0 && shieldCount === 0 && guards === 0) level = 'undefended';
   // Одни корабли — оборона неполная: часть волны они не берут никогда, и встретить её нечем.
-  else if (turretsStarved || shieldDown || (turretCount === 0 && shieldCount === 0)) level = 'strained';
+  else if (breached || turretsStarved || shieldDown || (turretCount === 0 && shieldCount === 0)) level = 'strained';
   else level = 'defended';
 
   return {

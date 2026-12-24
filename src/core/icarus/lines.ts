@@ -49,7 +49,9 @@ import { plural } from '../i18n/plural';
 import { readyQuestRewards } from '../constants/quests';
 import { formatPoints } from '../systems/confirmTexts';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/baseDefenseStatus';
-import { defenseStorageHint } from '../systems/defenseAdvice';
+import { defenseStorageHint, waveVerdict } from '../systems/defenseAdvice';
+import { nextWave } from '../systems/waveForecast';
+import { formatMultiplier } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
 export type IcarusChannel = 'critical' | 'system' | 'flavor';
@@ -320,7 +322,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // С работающей турелью «ничего нет» — неправда, а совет другой: её одной мало.
     dynamicText: (state) =>
       defenseWorking(state)
-        ? withStorageHint(state, 'По станции работают. Прочность падает: обороны не хватает или ей не хватает энергии. Нужна вторая турель или щит.')
+        ? withStorageHint(state, 'По станции работают. Прочность падает: обороны не хватает или ей не хватает энергии. Нужна ещё турель или щит.')
         : 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
     when: (state) =>
       state.combat.enemies.length > 0 && state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7)),
@@ -377,6 +379,32 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // реплика «между ними и корпусом ничего» была бы неправдой.
     obsolete: defensePlaced,
     settled: defensePlaced,
+  },
+  {
+    /*
+     * Волны растут, пока их отбивают чисто (waveThreat.ts, bigplan 72), и исправная оборона однажды
+     * становится мала. Говорим до волны, а не после пробоины, и только когда корпус уйдёт наполовину:
+     * рядом с пределом обороны одного прорвавшегося ждут всегда, и напоминать о нём — шум.
+     */
+    id: 'wave_outmatched',
+    channel: 'critical',
+    cooldownSec: 1800,
+    text: 'Следующая волна сильнее нашей обороны.',
+    dynamicText: (state) => {
+      const next = nextWave(state);
+      return next
+        ? withStorageHint(state, `Следующая волна — ${formatMultiplier(next.power)}. ${waveVerdict(next)}`)
+        : 'Следующая волна сильнее нашей обороны.';
+    },
+    when: (state) => {
+      const left = state.combat.nextWaveAt - Date.now();
+      return (
+        left > 0 && left < 90_000 && state.combat.baseHp.gt(0) && defenseWorking(state) &&
+        placeOpen.section(state, 'combat') && nextWave(state)?.verdict === 'breaks'
+      );
+    },
+    rearm: (state) => nextWave(state)?.verdict === 'holds',
+    settled: (state) => nextWave(state)?.verdict !== 'breaks',
   },
   /*
    * Сцена первого престижа — ДО кнопки, а не после (Scens/15, §6). Условие — размер
@@ -467,9 +495,9 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'first_wave_repelled',
     channel: 'system',
-    // Интервал волн — 120 с (Scens/18, §9): «через минуту» было правдой до этой правки. Обещание
-    // «с каждой волной их больше» убрано: волны базы не растут (аудит 12.2026, п. 196).
-    text: 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты.',
+    // Интервал волн — 120 с (Scens/18, §9): «через минуту» было правдой до этой правки. «Сильнее» — тоже
+    // правда: первые волны забега неполные, а дальше каждая чистая победа поднимает угрозу (bigplan 72).
+    text: 'Отбились. Корпус цел. Следующая через две минуты, и она будет сильнее.',
     dynamicText: (state) => {
       const { baseHp, baseMaxHp } = state.combat;
       // «Осталось 0 %» — это не «задет»: база на нуле работает вполсилы и чинится сама (bigplan 71).
@@ -477,13 +505,20 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
         return 'Они ушли. Корпус разбит: прочность на нуле, выпуск упал. Он чинится сам, но следующая волна через две минуты, и обороны нужно больше.';
       }
       return baseHp.gte(baseMaxHp)
-        ? 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты.'
+        ? 'Отбились. Корпус цел. Следующая через две минуты, и она будет сильнее.'
         : withStorageHint(
             state,
             `Отбились, но корпус задет: осталось ${Math.floor(baseHp.div(baseMaxHp).mul(100).toNumber())} %. Они ходят по расписанию — следующая через две минуты, и обороны нужно больше.`,
           );
     },
     when: (state) => state.stats.attacksDefended === 1,
+  },
+  {
+    // Десять чистых побед: рост уже виден на глаз, а у обороны ещё есть запас.
+    id: 'threat_grows',
+    channel: 'system',
+    text: 'Они считают потери. После каждой чистой победы следующая волна сильнее, после пробоины — слабее. Какую волну база выдержит, видно в разделе «Бой».',
+    when: (state) => state.combat.threat >= 10 && placeOpen.section(state, 'combat'),
   },
   {
     id: 'deposit_finite',

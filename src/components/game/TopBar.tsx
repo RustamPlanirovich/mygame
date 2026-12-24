@@ -2,13 +2,15 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { D, formatCountdown, formatNumber } from '../../core/math/format';
+import { D, formatCountdown, formatMultiplier, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { dailyRunPhase } from '../../core/constants/daily';
 import { energyNet } from '../../core/systems/energyBalance';
 import { nextTechnology } from '../../core/systems/freeTechnology';
 import { fullStorages } from '../../core/systems/storageAlarm';
+import { waveVerdict } from '../../core/systems/defenseAdvice';
+import { nextWave } from '../../core/systems/waveForecast';
 import { productionValuePerSec } from '../../core/systems/runPeak';
 import { detectBottlenecks, noBottleneckText } from '../../utils/bottleneckDetector';
 import { liveProductionGraph } from '../../core/systems/liveProduction';
@@ -389,6 +391,12 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const waveCountdown = secondsToWave > 0 && secondsToWave < 3600 ? secondsToWave : null;
   const combatOpen = isSectionOpen('combat', prestigeCount, scenario);
   const waveLabel = waveCountdown !== null ? formatCountdown(waveCountdown * 1000) : '';
+  // Чем кончится следующая волна (bigplan 72): раз в секунду, вместе с отсчётом. До «Боя» — просто часы.
+  const upcoming = useMemo(
+    () => (waveCountdown !== null && combatOpen ? nextWave(useGameStore.getState()) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, как и число-герой
+    [now, combatOpen],
+  );
 
   // Забег карты дня: полчаса на счёт, и часы обязаны быть на виду, а не только в разделе (bigplan 71).
   const daily = useGameStore((s) => s.daily);
@@ -412,13 +420,15 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           className="hud-alarm flex h-full items-center px-2"
           title={
             combatOpen
-              ? 'До следующей волны. Клик: раздел «Бой»'
+              ? `До следующей волны${upcoming ? `, сила ${formatMultiplier(upcoming.power)}. ${waveVerdict(upcoming)}` : '.'} Клик: раздел «Бой»`
               : 'До следующей волны. Турель или щит — в «Строительстве», когда дойдёте до обороны'
           }
           onClick={combatOpen ? () => openPanel('combat') : undefined}
         >
           <span
-            className={`hud-wave whitespace-nowrap ${waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : 'badge badge-warning'}`}
+            className={`hud-wave whitespace-nowrap ${
+              waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : upcoming?.verdict === 'breaks' ? 'badge badge-danger' : 'badge badge-warning'
+            }`}
           >
             <GameIcon icon="show_chart" size={14} className="hud-wave-icon" />
             ВОЛНА {waveLabel}

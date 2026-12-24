@@ -84,6 +84,19 @@ describe('computeBaseDefenseStatus', () => {
     expect(s.level).toBe('strained');
   });
 
+  it('волна пробила исправную оборону — она уже не «держит» (bigplan 72)', () => {
+    const at = (hullLost: number) =>
+      computeBaseDefenseStatus(
+        combat({ ...wave, wave: { power: 4, hullLost, soft: false } }),
+        [{ id: BASE_TURRET_ID, count: 5 }],
+        NOW,
+      ).level;
+    expect(at(0)).toBe('defended');
+    // Царапина в счёт не идёт — как и у самой угрозы.
+    expect(at(1)).toBe('defended');
+    expect(at(24)).toBe('strained');
+  });
+
   it('заряженный щит считается долей от максимума', () => {
     const s = computeBaseDefenseStatus(
       combat({ ...wave, shieldHp: D(35), shieldMaxHp: D(70) }),

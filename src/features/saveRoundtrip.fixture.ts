@@ -215,8 +215,10 @@ export function fullGameState(now: number): LoadedGameState {
     },
     combat: {
       baseMaxHp: D(1200), baseHp: D(1100), shieldMaxHp: D(300), shieldHp: D(200),
-      enemies: [full<Enemy>({ id: 'e1', type: 'brute', maxHp: D(60), hp: D(50), distance: 44, speed: 3, order: 7 })],
+      enemies: [full<Enemy>({ id: 'e1', type: 'brute', maxHp: D(60), hp: D(50), distance: 44, speed: 3, order: 7, power: 2.5 })],
       nextWaveAt: soon, waveEndsAt: soon + 1, nextSpawnAt: soon + 2, lastDamageAt: now - 7,
+      threat: 37, wave: { power: 2.5, hullLost: 14, soft: true },
+      lastWave: { power: 2.4, lostShare: 0.2, threatBefore: 40, threatAfter: 37, credits: D(120) },
       baseRegenPerSecond: D(1.5), defenseEnergyNeedPerSecond: D(2), defenseEnergyUsedPerSecond: D(3),
       defenseFireRatio: D(0.4), baseDamageTakenPerSecond: D(5), shieldEnergyNeedPerSecond: D(6),
       shieldEnergyUsedPerSecond: D(7), shieldRegenPerSecond: D(8), shieldAbsorbedPerSecond: D(9),

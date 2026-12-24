@@ -122,15 +122,19 @@ export const SPAWN_INTERVAL_SECONDS = balanceNumber({
   step: 0.1,
 });
 
+/** Какая часть врагов придёт: первые волны самого первого забега неполные, дальше — все. */
+export function softWaveShare(firstRun: boolean, wavesDefended: number): number {
+  const soft = firstRun ? FIRST_RUN_SOFT_WAVES.get() : 0;
+  return wavesDefended < soft ? (wavesDefended + 1) / (soft + 1) : 1;
+}
+
 /**
  * Пауза между врагами волны. Волна слабее — враги реже: длительность и сами враги прежние.
  *
  * Считаем отбитые волны, а не пришедшие: кто волну не пережил, следующую такую же и получит.
  */
 export function spawnIntervalSeconds(firstRun: boolean, wavesDefended: number): number {
-  const soft = firstRun ? FIRST_RUN_SOFT_WAVES.get() : 0;
-  const share = wavesDefended < soft ? (wavesDefended + 1) / (soft + 1) : 1;
-  return SPAWN_INTERVAL_SECONDS.get() / share;
+  return SPAWN_INTERVAL_SECONDS.get() / softWaveShare(firstRun, wavesDefended);
 }
 
 export const BASE_MAX_HP = balanceDecimal({
@@ -151,6 +155,7 @@ export const ENEMY_IMPACT_DAMAGE = balanceDecimal({
   group: 'Бой',
   section: 'Волны',
   label: 'Урон врага, дошедшего до базы',
+  hint: 'При силе волны 1; дальше растёт вместе с ней — раздел «Рост волн»',
   unit: 'HP',
   default: 12,
   min: 0,

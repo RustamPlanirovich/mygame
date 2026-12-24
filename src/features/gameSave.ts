@@ -793,6 +793,7 @@ const encEnemy = (e: Enemy): SavedEnemy => ({
   distance: num(e.distance, 1),
   speed: num(e.speed, 0.08),
   ...(typeof e.order === 'number' ? { order: nonNegInt(e.order, 0) } : {}),
+  ...(typeof e.power === 'number' ? { power: num(e.power, 1) } : {}),
 });
 
 const decEnemy = (raw: AnyRec): Enemy => ({
@@ -804,7 +805,38 @@ const decEnemy = (raw: AnyRec): Enemy => ({
   speed: num(raw.speed, 0.08),
   // Нет номера — волна из старого сейва: таких врагов флот не перехватывает, их бьют турели.
   ...(typeof raw.order === 'number' ? { order: nonNegInt(raw.order, 0) } : {}),
+  // Нет силы — паспортный враг: и по прочности, и по урону (bigplan 72).
+  ...(typeof raw.power === 'number' ? { power: num(raw.power, 1) } : {}),
 });
+
+/*
+ * Угрозы в старом сейве нет — забег начинает с нуля: развитая база получает ту же волну, что и
+ * вчера, а не расплату за тысячу отбитых атак (bigplan 72).
+ */
+const encWaveReport = (src: CombatState['lastWave']) =>
+  src && {
+    power: num(src.power, 1),
+    lostShare: num(src.lostShare, 0),
+    threatBefore: num(src.threatBefore, 0),
+    threatAfter: num(src.threatAfter, 0),
+    credits: encD(src.credits),
+  };
+
+const decWave = (raw: unknown): CombatState['wave'] => {
+  if (!isRec(raw)) return null;
+  return { power: Math.max(0, num(raw.power, 1)), hullLost: Math.max(0, num(raw.hullLost, 0)), soft: raw.soft === true };
+};
+
+const decWaveReport = (raw: unknown): CombatState['lastWave'] => {
+  if (!isRec(raw)) return null;
+  return {
+    power: num(raw.power, 1),
+    lostShare: num(raw.lostShare, 0),
+    threatBefore: num(raw.threatBefore, 0),
+    threatAfter: num(raw.threatAfter, 0),
+    credits: decD(raw.credits, 0),
+  };
+};
 
 interface SavedCombat {
   baseMaxHp: DecStr;
@@ -815,6 +847,9 @@ interface SavedCombat {
   nextWaveAt: number;
   waveEndsAt: number;
   nextSpawnAt: number;
+  threat: number;
+  wave: CombatState['wave'];
+  lastWave: ReturnType<typeof encWaveReport>;
   lastDamageAt: number;
   baseRegenPerSecond: DecStr;
   defenseEnergyNeedPerSecond: DecStr;
@@ -838,6 +873,9 @@ const encCombat = (src: CombatState): SavedCombat => ({
   nextWaveAt: num(src.nextWaveAt, 0),
   waveEndsAt: num(src.waveEndsAt, 0),
   nextSpawnAt: num(src.nextSpawnAt, 0),
+  threat: num(src.threat, 0),
+  wave: src.wave && { ...src.wave },
+  lastWave: encWaveReport(src.lastWave),
   lastDamageAt: num(src.lastDamageAt, 0),
   baseRegenPerSecond: encD(src.baseRegenPerSecond),
   defenseEnergyNeedPerSecond: encD(src.defenseEnergyNeedPerSecond),
@@ -863,6 +901,9 @@ const decCombat = (raw: unknown): CombatState => {
     nextWaveAt: num(r.nextWaveAt, INITIAL_COMBAT.nextWaveAt),
     waveEndsAt: num(r.waveEndsAt, 0),
     nextSpawnAt: num(r.nextSpawnAt, 0),
+    threat: Math.round(num(r.threat, 0)),
+    wave: decWave(r.wave),
+    lastWave: decWaveReport(r.lastWave),
     lastDamageAt: num(r.lastDamageAt, 0),
     baseRegenPerSecond: decD(r.baseRegenPerSecond, 0),
     defenseEnergyNeedPerSecond: decD(r.defenseEnergyNeedPerSecond, 0),

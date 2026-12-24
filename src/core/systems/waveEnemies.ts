@@ -118,8 +118,8 @@ export const enemyDamageFactor = (distance: number, contactRange: number) => {
 
 const makeEnemyId = () => `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
 
-const rollEnemyType = (): Enemy['type'] => {
-  const r = Math.random();
+/** Кто выпал при жребии `r` от нуля до единицы. */
+const enemyTypeAt = (r: number): Enemy['type'] => {
   const scoutShare = WAVE_SCOUT_SHARE.get();
   if (r < scoutShare) return 'scout';
   // 0.6 + 0.25 в double ровно 0.85 — прежний порог без правки не сдвигается.
@@ -127,11 +127,11 @@ const rollEnemyType = (): Enemy['type'] => {
   return 'brute';
 };
 
-export const createEnemy = (order: number): Enemy => {
-  const type = rollEnemyType();
-  // Keep stats modest for MVP.
+/** Враг волны. `power` — сила волны (waveThreat.ts): множит прочность, а урон берётся из неё же в бою. */
+export const createEnemy = (order: number, power = 1): Enemy => {
+  const type = enemyTypeAt(Math.random());
   const stats = WAVE_ENEMY_STATS[type];
-  const maxHp = stats.maxHp;
+  const maxHp = power === 1 ? stats.maxHp : stats.maxHp.mul(power);
   return {
     id: makeEnemyId(),
     type,
@@ -140,8 +140,19 @@ export const createEnemy = (order: number): Enemy => {
     distance: 1,
     speed: stats.speed + Math.random() * WAVE_ENEMY_SPEED_JITTER.get(),
     order,
+    ...(power === 1 ? {} : { power }),
   };
 };
+
+/** Шаг золотого сечения: раскладывает номера по жребию ровно, и доли типов выходят и на десятке врагов. */
+const EVEN_STEP = 0.618034;
+
+/** Средний враг с таким номером — для расчёта наперёд (waveForecast.ts): без случайности. */
+export function typicalEnemy(order: number): { type: Enemy['type']; hp: number; speed: number } {
+  const type = enemyTypeAt(((order + 1) * EVEN_STEP) % 1);
+  const stats = WAVE_ENEMY_STATS[type];
+  return { type, hp: stats.maxHp.toNumber(), speed: stats.speed + WAVE_ENEMY_SPEED_JITTER.get() / 2 };
+}
 
 export const pickMaxHpEnemyIndex = (enemies: Enemy[]) => {
   if (enemies.length === 0) return -1;
