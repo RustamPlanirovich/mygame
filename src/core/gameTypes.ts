@@ -1575,6 +1575,7 @@ export interface GameState {
   checkEndingRequirements: (endingId: EndingId) => void;
   achieveEnding: (endingId: EndingId) => void;
   dismissEndingScene: () => void;
+  dismissChapterIntro: () => void;
   // Prestige system (Фаза 9.3)
   calculatePrestigeGain: () => number;
   /**

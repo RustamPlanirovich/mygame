@@ -173,7 +173,7 @@ import {
   supportNotice,
 } from '../core/systems/supportUpkeep';
 import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked, storyPrestigeOf } from '../core/constants/chapters';
-import { scenarioAfterAscension } from '../core/systems/scenarioCycle';
+import { scenarioAfterAscension, scenarioAfterPrestige } from '../core/systems/scenarioCycle';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
@@ -278,7 +278,7 @@ import { payTransportFuel } from '../core/systems/transportFuel';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
 import { playSfx } from '../core/audio/sfx';
-import { SCENARIO_DONE_TITLE, availableScenarioSteps, chapterCountersNow, isFirstWaveNear, type ScenarioStep } from '../core/constants/scenario';
+import { SCENARIO_DONE_TITLE, availableScenarioSteps, isFirstWaveNear, type ScenarioStep } from '../core/constants/scenario';
 import { subscribeTuning, whenTuningReady } from '../core/tuning/tuning';
 import { balanceNumber } from '../core/tuning/balance';
 
@@ -8496,6 +8496,13 @@ export const useGameStore = create<GameState>((set, get) => ({
     );
   },
 
+  /** Игрок закрыл окно новой главы. */
+  dismissChapterIntro: () => {
+    set((state) =>
+      state.scenario.introChapter ? { scenario: { ...state.scenario, introChapter: undefined } } : state,
+    );
+  },
+
   // === ФАЗА 9.3: ПРЕСТИЖ-СИСТЕМА ===
 
   // Рассчитать сколько Quantum Points игрок получит при престиже
@@ -8693,8 +8700,8 @@ export const useGameStore = create<GameState>((set, get) => ({
          * уходит весь §2. Предложения обнуляются: их выдаст updateNpcTrader заново.
          */
         npcTrader: { ...state.npcTrader, deals: [], refreshAt: 0 },
-        // Шаги новой главы считают сделанное в ней: счётчики сделок и контрактов пожизненные (аудит 12.2026, п. 144).
-        scenario: { ...state.scenario, chapterStart: chapterCountersNow(state) },
+        // Шаги новой главы считают сделанное в ней, а сама глава представляется окном.
+        scenario: scenarioAfterPrestige(state, newPrestige),
 
         // Сохраняем престиж
         prestige: newPrestige,

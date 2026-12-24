@@ -7,9 +7,30 @@
  * раз за круг, а круг стоит шести перезапусков, порога Quantum Points и всех мегаструктур.
  */
 
-import type { GameState } from '../gameTypes';
+import type { GameState, PrestigeState } from '../gameTypes';
 import type { ScenarioState } from '../gameTypes.tutorial';
+import { currentChapter, storyPrestigeOf } from '../constants/chapters';
 import { CHAPTER_FINAL_STEP_ID, SCENARIO, chapterCountersNow } from '../constants/scenario';
+
+type CycleState = Pick<GameState, 'scenario' | 'stats' | 'culture' | 'ascension'>;
+
+/**
+ * Сценарий сразу после престижа: шаги остаются, новая глава считает сделанное в ней, а игроку
+ * показывают окно «Глава N» — если она и правда новая. Раньше новый забег начинался молча: пустое
+ * поле и лишние пункты в меню (bigplan 71).
+ */
+export function scenarioAfterPrestige(state: CycleState & Pick<GameState, 'prestige'>, prestige: PrestigeState): ScenarioState {
+  const { stats, culture, ascension } = state;
+  const before = currentChapter(storyPrestigeOf(state)).number;
+  // Что переживает сброс, то и остаётся уликой: контракты и культура.
+  const after = currentChapter(storyPrestigeOf({ prestige, ascension, stats, culture })).number;
+  return {
+    ...state.scenario,
+    // Счётчики сделок и контрактов пожизненные (аудит 12.2026, п. 144).
+    chapterStart: chapterCountersNow(state),
+    introChapter: after > before ? after : undefined,
+  };
+}
 
 /**
  * Сценарий сразу после вознесения. Разделы первого забега не запираются: вернувшийся всё знает —
@@ -23,6 +44,7 @@ export function scenarioAfterAscension(state: Pick<GameState, 'scenario' | 'stat
     unlockedAll: true,
     // Счётчики сделок и контрактов пожизненные: шаг нового круга считает сделанное в нём.
     chapterStart: chapterCountersNow(state),
+    introChapter: 1,
   };
 }
 

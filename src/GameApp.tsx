@@ -10,6 +10,7 @@ import { ScenarioGuide } from './components/game/ScenarioGuide';
 import { IcarusLog } from './components/game/IcarusLog';
 import { BaseAttackOverlay } from './components/game/BaseAttackOverlay';
 import { EndingSceneModal } from './components/game/EndingSceneModal';
+import { ChapterIntroModal } from './components/game/ChapterIntroModal';
 import { useServerStream } from './hooks/useServerStream';
 import { useAudio } from './hooks/useAudio';
 import { SidePanel } from './components/game/SidePanel';
@@ -443,6 +444,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       {/* Сцена концовки (Scens/16, §6): одна из шести модалок за игру */}
       <QuietBoundary label="Сцена концовки">
         <EndingSceneModal />
+        <ChapterIntroModal />
       </QuietBoundary>
       
       {/* Signal Interception Overlay */}

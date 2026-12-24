@@ -327,8 +327,9 @@ export const INITIAL_ACHIEVEMENTS: import('../gameTypes').AchievementsState = {
 export const INITIAL_SCENARIO: import('../gameTypes.tutorial').ScenarioState = {
   currentIndex: 0,
   completedIds: [],
-  // Одна строка по умолчанию (Scens/17, §3.3): подсказка — навигация, а не текст для чтения.
-  collapsed: true,
+  // Первая глава — развёрнутой: одной строкой игрок не узнавал, что делать и где (bigplan 71).
+  // Со второй карточка сворачивается сама после выполненного шага (Scens/17, §3.3).
+  collapsed: false,
   dismissed: false,
   unlockedAll: false,
 };
