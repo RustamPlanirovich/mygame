@@ -162,7 +162,9 @@ function ThreadRow({ thread, onOpen }: { thread: ContactThread; onOpen: () => vo
       }`}
     >
       <div className="flex items-center gap-1.5 text-xs">
-        <span className="truncate font-medium text-cyber-blue">{thread.playerName}</span>
+        <span className="truncate font-medium text-cyber-blue">
+          {thread.playerName} <span className="font-normal text-cyber-text-dim">{thread.email}</span>
+        </span>
         {thread.online && <span className="shrink-0 text-[10px] text-cyber-green">в игре</span>}
         <span className="ml-auto shrink-0 text-[10px] text-cyber-text-dim">
           {thread.waitingSince ? `вопрос: ${formatWhen(thread.waitingSince)}` : formatWhen(thread.last.createdAt)}
@@ -254,7 +256,9 @@ function StaffContact() {
         <button type="button" className="btn btn-xs flex items-center gap-1" onClick={() => void openThread(null)}>
           <ArrowLeft size={11} /> Все вопросы
         </button>
-        <span className="min-w-0 flex-1 truncate text-xs text-cyber-blue">{thread?.playerName ?? 'Игрок'}</span>
+        <span className="min-w-0 flex-1 truncate text-xs text-cyber-blue">
+          {thread?.playerName ?? 'Игрок'} <span className="text-cyber-text-dim">{thread?.email}</span>
+        </span>
         {(waiting || (thread?.withStaff && character)) && (
           <button
             type="button"

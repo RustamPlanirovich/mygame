@@ -10,6 +10,7 @@
  * хранит и пропущенное во время разрыва не досылает (см. realtime.js).
  */
 
+import { playerNameSql } from './player-names.js';
 import { realtimeHub } from './realtime.js';
 
 /** Максимальная длина сообщения. Совпадает с ограничением гильдейского чата. */
@@ -42,16 +43,6 @@ export function checkRateLimit(userId, now) {
   times.push(now);
   recentByUser.set(userId, times);
   return { ok: true };
-}
-
-/**
- * Имя игрока в чате. Email целиком показывать нельзя — это персональные данные, которые
- * игрок не выбирал раскрывать. Берём часть до '@'.
- */
-export function displayNameFromEmail(email) {
-  const raw = String(email ?? '').split('@')[0];
-  const trimmed = raw.trim();
-  return trimmed.length > 0 ? trimmed.slice(0, 32) : 'Игрок';
 }
 
 /**
@@ -96,12 +87,12 @@ export async function initChatTables(pool) {
  * Записать сообщение и разослать всем. Рассылка — ПОСЛЕ записи: если INSERT упал, никто не должен
  * увидеть сообщение, которого нет в истории, — оно исчезло бы при следующем открытии панели.
  */
-export async function postGlobalMessage(pool, { playerId, playerName, message, chapter = null }) {
+export async function postGlobalMessage(pool, { playerId, message, chapter = null }) {
   const { rows } = await pool.query(
     `INSERT INTO global_chat (player_id, player_name, message, chapter)
-     VALUES ($1, $2, $3, $4)
+     SELECT u.id, ${playerNameSql('u')}, $2, $3::int FROM users u WHERE u.id = $1
      RETURNING id, player_id, player_name, message, created_at`,
-    [playerId, playerName, message, chapter]
+    [playerId, message, chapter]
   );
   const saved = rowToMessage(rows[0]);
   realtimeHub.broadcast('chat.message', saved);
@@ -126,9 +117,10 @@ export function createChatRoutes(app, pool, authMiddleware) {
   app.get('/api/chat/global', authMiddleware, async (_req, res) => {
     try {
       const result = await pool.query(
-        `SELECT id, player_id, player_name, message, created_at
-         FROM global_chat
-         ORDER BY created_at DESC
+        // Имя — нынешнее, а не то, что было при отправке: сменивший его не должен оставаться под прежним.
+        `SELECT g.id, g.player_id, ${playerNameSql('u')} AS player_name, g.message, g.created_at
+         FROM global_chat g JOIN users u ON u.id = g.player_id
+         ORDER BY g.created_at DESC
          LIMIT $1`,
         [HISTORY_LIMIT]
       );
@@ -158,8 +150,7 @@ export function createChatRoutes(app, pool, authMiddleware) {
       }
 
       const saved = await postGlobalMessage(pool, {
-        playerId: req.userId, playerName: displayNameFromEmail(req.userEmail), message,
-        chapter: readChapter(req.body.chapter),
+        playerId: req.userId, message, chapter: readChapter(req.body.chapter),
       });
       res.json({ ok: true, message: saved });
     } catch (e) {

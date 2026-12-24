@@ -18,6 +18,7 @@ import { createGameSlot, getGameSlots, switchGameSlot } from '../../utils/settin
 import { GameIcon } from '../ui/icons';
 import { keepProgressBeforeLeaving, leaveForAnotherGame } from '../../features/saveActions';
 import { getSaveSlotId } from '../../features/saveRevision';
+import { SLOT_ERROR_TEXT, serverErrorText } from '../../core/i18n/serverError';
 import { useConfirmDialog } from './ConfirmDialog';
 
 export function DailyMapPanel() {
@@ -34,9 +35,9 @@ export function DailyMapPanel() {
     try {
       const res = await getDaily();
       if (res.ok) setInfo(res);
-      else setError(res.error ?? 'Не удалось загрузить карту дня');
-    } catch (e) {
-      setError(String(e));
+      else setError(serverErrorText(res, 'Не удалось загрузить карту дня'));
+    } catch {
+      setError('Нет связи с сервером.');
     }
   }, []);
 
@@ -75,12 +76,12 @@ export function DailyMapPanel() {
         const slots = await getGameSlots();
         slotId = slots.slots?.find((s) => s.name === name)?.id ?? null;
       } else {
-        setError(created.error ?? 'Не удалось создать слот');
+        setError(serverErrorText(created, 'Не удалось создать игру', SLOT_ERROR_TEXT));
       }
       if (slotId === null) return;
       const switched = await switchGameSlot(slotId);
       if (!switched.ok) {
-        setError(switched.error ?? 'Не удалось переключить слот');
+        setError(serverErrorText(switched, 'Не удалось открыть игру', SLOT_ERROR_TEXT));
         return;
       }
       setDailyHandoff({ day: info.day, seed: info.seed });
@@ -101,7 +102,7 @@ export function DailyMapPanel() {
     try {
       const res = await getGameSlots();
       if (!res.ok || !res.slots) {
-        setError(res.error ?? 'Не удалось получить список игр');
+        setError(serverErrorText(res, 'Не удалось получить список игр', SLOT_ERROR_TEXT));
         return;
       }
       const main = pickMainSlot(res.slots, getSaveSlotId() ?? res.currentSlotId);
@@ -114,7 +115,7 @@ export function DailyMapPanel() {
       if (!(await keepProgressBeforeLeaving(showConfirm))) return;
       const switched = await switchGameSlot(main.id);
       if (!switched.ok) {
-        setError(switched.error ?? 'Не удалось переключить слот');
+        setError(serverErrorText(switched, 'Не удалось открыть игру', SLOT_ERROR_TEXT));
         return;
       }
       // Как GameSlotsManager: после смены слота состояние собирается заново перезагрузкой.

@@ -11,6 +11,8 @@
  * начатый за полчаса до полуночи, досчитывается после неё).
  */
 
+import { playerNameSql } from './player-names.js';
+
 export const DAILY_MAP_ID = 'map_crash_site';
 export const DAILY_RUN_MINUTES = 30;
 export const DAILY_TOP_LIMIT = 10;
@@ -59,22 +61,13 @@ export async function initDailyTables(pool) {
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_daily_runs_day_score ON daily_runs(day, score DESC);`);
 }
 
-/** Имя для таблицы: как на бирже — часть e-mail до @; без профиля трейдера — «Игрок #id». */
-function publicName(row) {
-  const name = typeof row.player_name === 'string' && row.player_name ? row.player_name : row.email;
-  if (typeof name !== 'string' || !name) return `Игрок #${row.user_id}`;
-  const at = name.indexOf('@');
-  return at > 0 ? name.slice(0, at) : name;
-}
-
 async function readBoard(pool, day, userId) {
   // Три выборки параллельно: панель опрашивает это раз в минуту у каждого открытого клиента.
   const [top, mine, total] = await Promise.all([
     pool.query(
-      `SELECT r.user_id, r.score, r.submitted_at, u.email, t.player_name
+      `SELECT r.user_id, r.score, r.submitted_at, ${playerNameSql('u')} AS player_name
          FROM daily_runs r
          JOIN users u ON u.id = r.user_id
-         LEFT JOIN traders t ON t.player_id = r.user_id
         WHERE r.day = $1::date
         ORDER BY r.score DESC, r.submitted_at ASC
         LIMIT $2`,
@@ -93,7 +86,7 @@ async function readBoard(pool, day, userId) {
     top: top.rows.map((row, i) => ({
       rank: i + 1,
       playerId: String(row.user_id),
-      playerName: publicName(row),
+      playerName: row.player_name,
       score: Number(row.score),
       mine: row.user_id === userId,
     })),

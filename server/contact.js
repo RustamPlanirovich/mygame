@@ -12,7 +12,8 @@
  * попадает, пока он не передаст его сам (`with_staff`) или не выйдет срок `ai_until`.
  */
 
-import { checkRateLimit, displayNameFromEmail, normalizeMessage } from './chat.js';
+import { checkRateLimit, normalizeMessage } from './chat.js';
+import { playerNameSql } from './player-names.js';
 import { realtimeHub } from './realtime.js';
 
 /** Длиннее, чем в чате: рассказ о поломке в 500 символов не помещается. */
@@ -171,14 +172,14 @@ export function createContactRoutes(app, pool, authMiddleware, guard, character)
        ON CONFLICT (player_id) DO UPDATE SET context = EXCLUDED.context, updated_at = NOW()`,
       [req.userId, JSON.stringify(readContext(req.body?.context))]
     );
-    const { saved, who } = await withThread(pool, req.userId, async (client, thread) => {
+    const { saved, playerName, who } = await withThread(pool, req.userId, async (client, thread) => {
       const { rows } = await client.query(
-        `INSERT INTO contact_messages AS m (player_id, author, message) VALUES ($1, 'player', $2) RETURNING ${MESSAGE_FIELDS}`,
+        `INSERT INTO contact_messages AS m (player_id, author, message) VALUES ($1, 'player', $2)
+         RETURNING ${MESSAGE_FIELDS}, (SELECT ${playerNameSql('u')} FROM users u WHERE u.id = m.player_id) AS player_name`,
         [req.userId, message]
       );
-      return { saved: rowToMessage(rows[0]), who: await character.claim(client, thread, rows[0].id, name) };
+      return { saved: rowToMessage(rows[0]), playerName: rows[0].player_name, who: await character.claim(client, thread, rows[0].id, name) };
     });
-    const playerName = displayNameFromEmail(req.userEmail);
     // Соседние вкладки игрока и весь персонал. Пока отвечает персонаж, персонал не отвлекаем.
     realtimeHub.sendToUser(req.userId, 'contact.message', saved);
     await tellStaff({ playerId: String(req.userId), playerName, message: who === 'staff' ? saved : null });
@@ -203,7 +204,7 @@ export function createContactRoutes(app, pool, authMiddleware, guard, character)
   /** Сначала те, кто ждёт, и среди них — кто ждёт дольше; потом недавние. */
   app.get('/api/admin/contact', authMiddleware, guard('moderator'), handle(async (_req, res) => {
     const { rows } = await pool.query(
-      `SELECT t.player_id, u.email, t.context, t.player_read_id, t.with_staff, t.handoff_reason, t.handoff_draft,
+      `SELECT t.player_id, u.email, ${playerNameSql('u')} AS player_name, t.context, t.player_read_id, t.with_staff, t.handoff_reason, t.handoff_draft,
               w.since, w.n::int AS waiting, l.*
          FROM contact_threads t
          JOIN users u ON u.id = t.player_id
@@ -222,7 +223,9 @@ export function createContactRoutes(app, pool, authMiddleware, guard, character)
       character: await character.active(),
       threads: rows.map((r) => ({
         playerId: String(r.player_id),
-        playerName: displayNameFromEmail(r.email),
+        playerName: r.player_name,
+        // Персоналу имени мало: человек мог его сменить, а искать его счёт надо по почте.
+        email: r.email,
         online: realtimeHub.hasUser(r.player_id),
         context: r.context,
         waiting: r.waiting,

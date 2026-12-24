@@ -138,6 +138,8 @@ export interface PlayerGuild {
 export interface PlayerListItem {
   id: number;
   email: string;
+  /** «Имя в игре»: под ним игрока видят остальные, и под ним на него пожалуются. */
+  name: string;
   role: AdminRole;
   createdAt: IsoDate;
   lastSeenAt: IsoDate | null;

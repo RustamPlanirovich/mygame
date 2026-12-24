@@ -73,8 +73,8 @@ describe.skipIf(!url)('Гильдия персонажей — PostgreSQL', () =
   const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
   const all = async (sql, args) => (await pool.query(sql, args)).rows;
   /** Живой игрок; `seen` — сколько назад заходил, null — ни разу. */
-  const user = async (name, seen = 0) => (await one('INSERT INTO users (email, last_seen_at) VALUES ($1, $2) RETURNING id',
-    [`${name}@test.invalid`, seen === null ? null : new Date(Date.now() - seen)])).id;
+  const user = async (name, seen = 0) => (await one('INSERT INTO users (email, game_name, last_seen_at) VALUES ($1, $2, $3) RETURNING id',
+    [`${name}-mail@test.invalid`, name, seen === null ? null : new Date(Date.now() - seen)])).id;
   const enable = (...ids) => pool.query('UPDATE ai_characters SET enabled = TRUE WHERE id = ANY($1)', [ids]);
   const disable = async (id) => { await pool.query('UPDATE ai_characters SET enabled = FALSE WHERE id = $1', [id]); await stations.pause(id); };
   const accountOf = async (id) => (await one('SELECT player_id FROM ai_characters WHERE id = $1', [id])).player_id;
@@ -100,7 +100,7 @@ describe.skipIf(!url)('Гильдия персонажей — PostgreSQL', () =
   const guild = () => one(`SELECT g.id, g.name, g.tag, g.treasury::float8 AS treasury, g.treasury_total::float8 AS total,
     g.experience::float8 AS experience, g.leader_id FROM guilds g JOIN ai_characters c ON c.player_id = g.leader_id WHERE c.id = $1`, [FOREMAN]);
   const members = async (id) => (await all(
-    `SELECT COALESCE(u.ai_character, split_part(u.email, '@', 1)) AS who FROM guild_members m JOIN users u ON u.id = m.player_id
+    `SELECT COALESCE(u.ai_character, u.game_name) AS who FROM guild_members m JOIN users u ON u.id = m.player_id
       WHERE m.guild_id = $1 ORDER BY 1`, [id])).map((r) => r.who);
   const boosts = () => all('SELECT kind, strength::float8 AS strength, price::float8 AS price FROM guild_boosts ORDER BY id');
   const said = async (table = 'guild_chat') => (await all(`SELECT player_name, message FROM ${table} ORDER BY id`)).map((r) => [r.player_name, r.message.replaceAll('\u00a0', ' ')]);

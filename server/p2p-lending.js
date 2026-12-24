@@ -1,5 +1,6 @@
 /** Предложения и займы. Денежные операции выполняет общий серверный сервис. */
 import { isUuid, isBusyError, isUnavailableError } from './market-vault.js';
+import { playerNameSql } from './player-names.js';
 import { initP2PSettlement, p2pTransaction, createLoanOffer, closeLoanOffer, borrowLoan,
   payLoan, maintainLoans, creditProfile, fundLoanRequest } from './p2p-service.js';
 
@@ -137,7 +138,7 @@ export function createP2PLendingRoutes(app, pool, authMiddleware) {
       // ::numeric — иначе тип берётся от столбца, и дробь в целочисленном фильтре роняет запрос.
       params.push(value); where += ` AND o.${column} ${comparison} $${params.length}::numeric`;
     }
-    const result = await pool.query(`SELECT o.*, split_part(u.email, '@', 1) AS lender_name
+    const result = await pool.query(`SELECT o.*, ${playerNameSql('u')} AS lender_name
       FROM p2p_loan_offers o JOIN users u ON u.id = o.lender_id WHERE ${where}
       ORDER BY o.interest_rate, o.created_at LIMIT 100`, params);
     return { offers: result.rows.map(offerDTO) };
@@ -147,7 +148,7 @@ export function createP2PLendingRoutes(app, pool, authMiddleware) {
     'SELECT * FROM p2p_loan_offers WHERE lender_id = $1 ORDER BY created_at DESC LIMIT 200', [req.userId])).rows.map(offerDTO) })));
   for (const side of ['lender', 'borrower']) {
     app.get(`/api/p2p/my/loans-as-${side}`, authMiddleware, read(async req => ({ loans: (await pool.query(
-      `SELECT l.*, split_part(a.email, '@', 1) AS lender_name, split_part(b.email, '@', 1) AS borrower_name
+      `SELECT l.*, ${playerNameSql('a')} AS lender_name, ${playerNameSql('b')} AS borrower_name
        FROM p2p_loans l JOIN users a ON a.id = l.lender_id JOIN users b ON b.id = l.borrower_id
        WHERE l.${side}_id = $1 ORDER BY l.start_date DESC LIMIT 200`, [req.userId])).rows.map(loanDTO) })));
   }
@@ -162,7 +163,7 @@ export function createP2PLendingRoutes(app, pool, authMiddleware) {
   app.post('/api/p2p/loans/:id/pay', authMiddleware, mutate(async (client, req) => ({ payment: await payLoan(client, req.params.id, req.userId, req.body?.amount) })));
 
   app.get('/api/p2p/requests', read(async () => {
-    const rows = await pool.query(`SELECT r.*, split_part(u.email, '@', 1) AS borrower_name
+    const rows = await pool.query(`SELECT r.*, ${playerNameSql('u')} AS borrower_name
       FROM p2p_loan_requests r JOIN users u ON u.id = r.borrower_id
       WHERE r.status = 'open' AND r.expires_at > NOW() ORDER BY r.created_at LIMIT 100`);
     return { requests: rows.rows.map(r => ({ id: r.id, borrowerName: r.borrower_name, amount: String(r.amount),

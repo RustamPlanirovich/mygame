@@ -1,5 +1,5 @@
 /**
- * Чат: нормализация сообщений и имя игрока (bigplan.md, пункты 12, 24).
+ * Чат: нормализация сообщений (bigplan.md, пункты 12, 24). Имя игрока — player-names.test.js.
  *
  * Ключевое здесь — управляющие символы. Перевод строки в сообщении ломает не только вёрстку,
  * но и САМ ФОРМАТ SSE: там пустая строка означает конец события, и одно такое сообщение
@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { MAX_MESSAGE_LENGTH, displayNameFromEmail, normalizeMessage } from './chat.js';
+import { MAX_MESSAGE_LENGTH, normalizeMessage } from './chat.js';
 
 describe('normalizeMessage', () => {
   it('оставляет обычный текст, обрезая пробелы по краям', () => {
@@ -42,23 +42,5 @@ describe('normalizeMessage', () => {
     expect(normalizeMessage(undefined)).toBeNull();
     expect(normalizeMessage(42)).toBeNull();
     expect(normalizeMessage({})).toBeNull();
-  });
-});
-
-describe('displayNameFromEmail', () => {
-  it('показывает часть до @, а не весь email', () => {
-    // Email целиком — персональные данные, которые игрок не выбирал раскрывать в чате.
-    expect(displayNameFromEmail('player@example.com')).toBe('player');
-  });
-
-  it('обрезает слишком длинное имя', () => {
-    expect(displayNameFromEmail(`${'x'.repeat(100)}@mail.ru`)).toHaveLength(32);
-  });
-
-  it('на пустом или странном значении даёт запасное имя', () => {
-    expect(displayNameFromEmail('')).toBe('Игрок');
-    expect(displayNameFromEmail('@example.com')).toBe('Игрок');
-    expect(displayNameFromEmail(null)).toBe('Игрок');
-    expect(displayNameFromEmail(undefined)).toBe('Игрок');
   });
 });

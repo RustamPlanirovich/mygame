@@ -57,6 +57,16 @@ import {
   initAccountSecurityTables,
 } from './account-security.js';
 import { createMailer } from './mailer.js';
+import {
+  checkGameName,
+  createPlayerNameRoutes,
+  describeOwnName,
+  giveDefaultName,
+  nameStatus,
+  normalizeGameName,
+  settlePlayerNames,
+  withFreeName,
+} from './player-names.js';
 
 const PORT = Number(process.env.PORT ?? 5174);
 const HOST = process.env.HOST ?? '127.0.0.1';
@@ -229,7 +239,7 @@ const authenticate = async (req, res, next) => {
            AND (u.last_seen_at IS NULL OR u.last_seen_at < NOW() - INTERVAL '1 minute')
          RETURNING u.id
        )
-       SELECT u.id AS user_id, u.email, u.role, u.ban_reason, u.service_account,
+       SELECT u.id AS user_id, u.email, u.role, u.ban_reason, u.service_account, u.game_name IS NULL AS nameless,
               (fs.expires_at > NOW()) AS session_alive,
               (u.banned_until IS NOT NULL AND u.banned_until > NOW()) AS is_banned,
               CASE WHEN u.banned_until = 'infinity'::timestamptz THEN NULL ELSE u.banned_until END AS banned_until
@@ -262,6 +272,9 @@ const authenticate = async (req, res, next) => {
       res.status(401).json({ ok: false, error: 'INVALID_TOKEN' });
       return;
     }
+
+    // Строку завели мимо регистрации: без имени другие видели бы просто «Игрок», и таких было бы несколько.
+    if (account.nameless) await giveDefaultName(pool, account.user_id);
 
     req.userId = account.user_id;
     req.userEmail = account.email;
@@ -365,6 +378,17 @@ app.post('/api/auth/register', rateLimit(LIMITS.auth), async (req, res) => {
       return;
     }
 
+    /*
+     * «Имя в игре» (bigplan 73) — по желанию: пустое поле даёт «Игрок-4821». Ключа нет вовсе — это форма из вкладки,
+     * открытой до выкатки: про имя она не спрашивала, поэтому такому игроку его предложат в игре.
+     */
+    const gameName = normalizeGameName(req.body?.gameName) || null;
+    const nameError = gameName && await checkGameName(pool, gameName);
+    if (nameError) {
+      res.status(nameStatus(nameError)).json({ ok: false, error: nameError });
+      return;
+    }
+
     // Без учёта регистра: «Ivan@mail.ru» и «ivan@mail.ru» — один ящик и должны быть одним аккаунтом.
     const existing = await pool.query('SELECT id FROM users WHERE LOWER(email) = $1', [email]);
     if (existing.rowCount > 0) {
@@ -384,10 +408,12 @@ app.post('/api/auth/register', rateLimit(LIMITS.auth), async (req, res) => {
 
     let result;
     try {
-      result = await pool.query(
-        'INSERT INTO users (email, password, role) VALUES ($1, $2, $3) RETURNING id, email, role, settings, current_save_id, pinned_resources',
-        [email, storedPassword, initialRole]
-      );
+      result = await withFreeName(gameName, (name, key) => pool.query(
+        `INSERT INTO users (email, password, role, game_name, game_name_key, game_name_set_at, game_name_offer)
+         VALUES ($1, $2, $3, $4, $5, CASE WHEN $6 THEN NOW() END, $7)
+         RETURNING id, email, role, settings, current_save_id, pinned_resources, game_name`,
+        [email, storedPassword, initialRole, name, key, gameName !== null, req.body?.gameName === undefined]
+      ));
     } catch (e) {
       // Две одновременные регистрации одного адреса: проверка выше пропустила обе, UNIQUE — одну.
       if (e?.code === '23505') {
@@ -395,6 +421,11 @@ app.post('/api/auth/register', rateLimit(LIMITS.auth), async (req, res) => {
         return;
       }
       throw e;
+    }
+
+    if (result === null) {
+      res.status(nameStatus('NAME_TAKEN')).json({ ok: false, error: 'NAME_TAKEN' });
+      return;
     }
 
     const user = result.rows[0];
@@ -551,6 +582,7 @@ app.get('/api/auth/session', authMiddleware, async (req, res) => {
     // потому что Infinity не сериализуется в JSON.
     const result = await pool.query(
       `SELECT u.id, u.email, u.settings, u.current_save_id, u.pinned_resources, u.role, u.ban_reason,
+              u.game_name, u.game_name_set_at, u.game_name_offer,
               CASE WHEN u.banned_until = 'infinity'::timestamptz THEN NULL ELSE u.banned_until END AS banned_until,
               COALESCE(u.banned_until = 'infinity'::timestamptz, false) AS ban_permanent,
               u.last_seen_at,
@@ -564,7 +596,8 @@ app.get('/api/auth/session', authMiddleware, async (req, res) => {
       return;
     }
     
-    res.json({ ok: true, user: result.rows[0] });
+    const { game_name, game_name_set_at, game_name_offer, ...user } = result.rows[0];
+    res.json({ ok: true, user: { ...user, gameName: describeOwnName({ game_name, game_name_set_at, game_name_offer }) } });
   } catch (e) {
     sendServerError(req, res, e);
   }
@@ -801,6 +834,9 @@ await startStep('таблицы тайлов', () => initTileVisualTables(schema
 // Инициализация офлайн-трейдинга
 await startStep('таблицы офлайн-трейдинга', () => initOfflineTradingTables(schemaPool));
 
+// Имена тем, кто играл до их появления, и почта прочь из уже записанного — после всех таблиц, до приёма запросов (bigplan 73).
+await startStep('имена игроков', () => settlePlayerNames(pool));
+
 // Слоты и сохранения. Запись сейва разбирает тело сама, ПОСЛЕ входа и лимита записей.
 createSaveRoutes(app, {
   pool,
@@ -846,6 +882,7 @@ startCharacters(pool, stations, createCharacterChat(pool, stations, contactChara
 
 // Списки производства (/api/plans) — bigplan.md, пункт 37
 createPlansRoutes(app, pool, authMiddleware);
+createPlayerNameRoutes(app, pool, authMiddleware);
 createDailyRoutes(app, pool, authMiddleware);
 
 // Админ-панель (/api/admin/*) и публичные объявления (/api/announcements)

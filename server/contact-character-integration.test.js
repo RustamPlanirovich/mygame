@@ -89,7 +89,7 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     await initCharacterTables(pool);
     await pool.query("INSERT INTO ai_connection (id, base_url, model, api_key) VALUES (1, 'https://ai.test.invalid/v1', 'm', $1)", [encryptKey('k')]);
     await pool.query("UPDATE ai_characters SET enabled = TRUE WHERE id = 'signalman'");
-    const id = async (email, role) => (await pool.query('INSERT INTO users (email, role) VALUES ($1, $2) RETURNING id', [email, role])).rows[0].id;
+    const id = async (email, role) => (await pool.query('INSERT INTO users (email, role, game_name) VALUES ($1, $2, $3) RETURNING id', [email, role, `Имя ${email[0]}`])).rows[0].id;
     boss = await id('boss@test.invalid', 'admin');
     helper = await id('helper@test.invalid', 'moderator');
     ann = await id('ann@test.invalid', 'player');
@@ -141,7 +141,8 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     expect(sent.filter((s) => s.event === 'contact.message' && s.userId === ann).at(-1).payload).toMatchObject({ author: 'character', answering: false });
     // Персоналу — только тихое обновление списка.
     expect(sent.filter((s) => s.event === 'contact.staff').every((s) => s.payload.message === null)).toBe(true);
-    expect(JSON.stringify(asked)).not.toContain('ann');
+    // Ни почты, ни имени игрока провайдер не видит.
+    expect(JSON.stringify(asked)).not.toMatch(/ann|Имя a/);
   });
 
   it('чего не знает — передаёт: вопрос в очереди с причиной и черновиком, персонал оповещён', async () => {
@@ -152,7 +153,7 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     expect(await thread()).toMatchObject({
       waiting: 1, withStaff: true, handoff: { reason: 'нет в знаниях', draft: 'возможно, так' }, last: { author: 'player', message: 'как снести здание' },
     });
-    expect(sent.find((s) => s.event === 'contact.staff' && s.payload.message)).toMatchObject({ payload: { playerName: 'ann', message: { message: 'как снести здание' } } });
+    expect(sent.find((s) => s.event === 'contact.staff' && s.payload.message)).toMatchObject({ payload: { playerName: 'Имя a', message: { message: 'как снести здание' } } });
 
     // Дальше отвечает человек, и персонаж не вмешивается ни до ответа, ни после.
     asked = [];

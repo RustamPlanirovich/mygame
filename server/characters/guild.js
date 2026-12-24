@@ -13,10 +13,10 @@
  * исключением. Сделка на бирже обновляет ту же строку guilds, но замок биржи не пускает её, пока идёт шаг.
  */
 
-import { displayNameFromEmail } from '../chat.js';
 import { serverNumber } from '../game-params.js';
 import { BOOST_KINDS, BOOST_PARAMS, boostPrice, boostSlots, boostStrength, buyGuildBoost, currentStep } from '../guild-boosts.js';
 import { lockGuild, replaceLeader } from '../guilds.js';
+import { playerNameSql } from '../player-names.js';
 import { STEP_MS } from './economy.js';
 import { BOOSTS, FOREMAN, ROSTER, say } from './roster.js';
 
@@ -110,13 +110,13 @@ export function planShift(previous, input) {
 /** Всё, от чего зависит решение; `guild` — строка guilds. */
 async function readShift(db, guild, now) {
   const members = await db.query(
-    `SELECT m.player_id, m.joined_at, m.contribution, u.email, u.last_seen_at, u.ai_character
+    `SELECT m.player_id, m.joined_at, m.contribution, ${playerNameSql('u')} AS name, u.last_seen_at, u.ai_character
        FROM guild_members m JOIN users u ON u.id = m.player_id WHERE m.guild_id = $1 ORDER BY m.joined_at, m.id`, [guild.id]);
   const boosts = await db.query(
     `SELECT DISTINCT ON (kind) kind, strength::float8 AS strength, created_at, ends_at
        FROM guild_boosts WHERE guild_id = $1 ORDER BY kind, ends_at DESC`, [guild.id]);
   const players = members.rows.filter((m) => !m.ai_character).map((m) => ({
-    id: m.player_id, name: displayNameFromEmail(m.email), joinedAt: m.joined_at.getTime(), seenAt: m.last_seen_at?.getTime() ?? null,
+    id: m.player_id, name: m.name, joinedAt: m.joined_at.getTime(), seenAt: m.last_seen_at?.getTime() ?? null,
     gave: Number(m.contribution),
   }));
   const step = currentStep(guild.boost_step, guild.boost_bought_at, now);
@@ -189,7 +189,7 @@ export async function leadGuild(client, row, { now, want }) {
   let bought = null;
   if (buy) {
     const result = await buyGuildBoost(client, {
-      guild, playerId: row.player_id, playerName: row.name, kind: buy.kind, expectedPrice: buy.price,
+      guild, playerId: row.player_id, kind: buy.kind, expectedPrice: buy.price,
     });
     // Отказ ничего не записал: цель остаётся, следующий шаг попробует снова.
     if (result.ok) {

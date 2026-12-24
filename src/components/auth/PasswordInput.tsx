@@ -28,7 +28,7 @@ export const PasswordInput = ({ value, onChange, autoComplete, autoFocus, id }: 
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
-        className="w-full py-1.5 pl-2.5 pr-9 text-sm"
+        className="min-h-11 w-full py-1.5 pl-2.5 pr-9 text-sm sm:min-h-0"
         required
       />
       <button

@@ -6,7 +6,7 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { SaveHistory } from './save/SaveHistory';
 import { openSaveCopy } from '../../features/saveActions';
 import { saveProblemText } from '../../features/savePolicy';
-import { getSaveSession } from '../../features/saveRevision';
+import { getSaveSession, isPartyOnScreen, useSaveSession } from '../../features/saveRevision';
 import { notify } from '../../utils/notifications';
 
 interface SaveInfo {
@@ -40,6 +40,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
   const saveGameManual = useGameStore(state => state.saveGameManual);
   const deleteSave = useGameStore(state => state.deleteSave);
   const overwriteSave = useGameStore(state => state.overwriteSave);
+  const session = useSaveSession();
 
   useEffect(() => {
     if (isOpen) {
@@ -107,7 +108,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
       }
     } catch (e) {
       console.error('💥 Исключение при загрузке:', e);
-      setError(`Ошибка: ${String(e)}`);
+      setError('Сохранение не открылось. Обновите страницу и попробуйте ещё раз.');
     }
     setLoading(false);
   };
@@ -202,8 +203,13 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
 
   if (!isOpen) return null;
 
-  const manualSaves = saves.filter(s => s.save_type === 'manual');
-  const autoSaves = saves.filter(s => s.save_type === 'auto');
+  const manualSaves = saves.filter(s => s.save_type === 'manual' && !isPartyOnScreen(session, s.id));
+  /*
+   * Партия на экране — отдельно и без «Загрузить» (bigplan 73): перед открытием игра дописывает в эту же строку последние
+   * секунды, и кнопка возвращала ровно то, что уже перед глазами. Откат — «Прежние версии» под ней.
+   */
+  const current = saves.find(s => isPartyOnScreen(session, s.id));
+  const autoSaves = saves.filter(s => s.save_type === 'auto' && s !== current);
 
   return (
     <>
@@ -258,6 +264,24 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                 >
                   Отмена
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* Партия на экране */}
+          {current && (
+            <div className="space-y-2">
+              <h3 className="text-lg font-bold text-cyan-400">Партия на экране</h3>
+              <div className="bg-gray-800 border border-cyan-500/50 rounded p-3">
+                <div className="text-sm text-gray-300">
+                  Записывается сама. Последняя запись:{' '}
+                  {formatDate(session.lastSavedAt === null ? current.updated_at : new Date(session.lastSavedAt).toISOString())}
+                </div>
+                <p className="mt-1 text-sm text-gray-400">
+                  Вернуться назад: выберите версию в «Прежних версиях» — она появится копией в «Ваших сохранениях», и её
+                  можно загрузить.
+                </p>
+                <SaveHistory saveId={current.id} onRestored={() => void loadSaves()} />
               </div>
             </div>
           )}
@@ -318,7 +342,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
           {/* Auto Saves */}
           {autoSaves.length > 0 && (
             <div className="space-y-2">
-              <h3 className="text-lg font-bold text-cyan-400">Автосохранения</h3>
+              <h3 className="text-lg font-bold text-cyan-400">Прежние автосохранения</h3>
               {autoSaves.map(save => (
                 <div
                   key={save.id}
@@ -348,7 +372,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
             </div>
           )}
 
-          {!loading && saves.length === 0 && (
+          {!loading && manualSaves.length === 0 && (
             <EmptyState title="Ручных копий ещё нет" hint="Партия записывается сама. Копия нужна, чтобы вернуться к этому моменту." icon={<Save className="w-6 h-6" />} />
           )}
 

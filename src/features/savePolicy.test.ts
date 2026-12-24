@@ -2,6 +2,7 @@
  * Правила записи сейва (аудит 12.2026, п. 10–24, 116–120). Каждое правило проверено с двух сторон:
  * сторож, который отказывает всегда, бережёт базу не лучше отсутствующего.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { serializeGame, SAVE_VERSION } from './gameSave';
 import { useGameStore } from './gameStore';
@@ -15,6 +16,7 @@ import {
   parseSnapshot,
   pickWriterId,
   refuseWrite,
+  saveProblemText,
   snapshotContinues,
   toSaveReason,
   unpaidSavedAt,
@@ -197,6 +199,22 @@ describe('файл сохранения', () => {
     };
     expect(file({ slotId: 7, seq: 3 })).toBe(3);
     for (const mark of [{ slotId: 8, seq: 3 }, { slotId: 7, seq: -1 }, 'x', undefined]) expect(file(mark)).toBe(0);
+  });
+});
+
+describe('текст отказа (bigplan 73)', () => {
+  it('код сервера игроку не показываем — ни знакомый, ни новый', () => {
+    const server = readFileSync(new URL('../../server/saves.js', import.meta.url), 'utf8');
+    const codes = [...server.matchAll(/new Refusal\(\d+, '([A-Z_]+)'/g)].map((m) => m[1]);
+    expect(codes.length).toBeGreaterThan(20);
+    for (const code of [...codes, 'RATE_LIMITED', 'INTERNAL_ERROR', 'HTTP 502', 'SAVE_ON_SCREEN', 'SOMETHING_NEW']) {
+      expect(saveProblemText(code), code).not.toMatch(/[A-Z]{3,}|_|\d{3}/);
+    }
+  });
+
+  it('то, что пройдёт само, отличается от того, что повтором не лечится', () => {
+    for (const code of ['RATE_LIMITED', 'HTTP 502', 'HTTP 429']) expect(saveProblemText(code)).toContain('через минуту');
+    expect(saveProblemText('INVALID_SAVE_DATA')).toContain('напишите в «Связь»');
   });
 });
 

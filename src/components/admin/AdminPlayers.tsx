@@ -28,7 +28,7 @@ const COLUMNS: ReadonlyArray<{
   align?: 'right';
 }> = [
   { key: 'online', label: 'Сеть' },
-  { key: 'email', label: 'E-mail', sort: 'email' },
+  { key: 'email', label: 'E-mail и имя', sort: 'email' },
   { key: 'role', label: 'Роль' },
   { key: 'state', label: 'Состояние' },
   { key: 'created', label: 'Регистрация', sort: 'created_at' },
@@ -77,7 +77,7 @@ export function AdminPlayers({ viewerId = null }: { viewerId?: number | null }) 
             type="search"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="Поиск по e-mail"
+            placeholder="Поиск по e-mail или имени"
             aria-label="Поиск игрока по e-mail"
             data-autofocus
             className="w-full rounded-md py-1.5 pl-8 pr-2 text-xs"
@@ -218,8 +218,9 @@ export function AdminPlayers({ viewerId = null }: { viewerId?: number | null }) 
                   </td>
                   <td className="max-w-[16rem]">
                     <span className="flex items-center gap-1.5">
-                      <span className="truncate text-content-primary" title={player.email}>
+                      <span className="truncate text-content-primary" title={`${player.email} · ${player.name}`}>
                         {player.email}
+                        {!player.isCharacter && <span className="text-content-muted"> · {player.name}</span>}
                       </span>
                       {/* Свой аккаунт: часть действий над ним ударит по самому оператору. */}
                       {viewerId !== null && player.id === viewerId && (

@@ -1,7 +1,7 @@
 /** Чат: непрочитанные по каналам, догрузка после обрыва, удаление (аудит 12.2026, пп. 97, 104, 199). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessagePayload } from '../utils/serverStream';
-import { mergeHistory, useChatStore } from './chatStore';
+import { humanizeError, mergeHistory, useChatStore } from './chatStore';
 
 const msg = (id: number, channel: 'global' | 'guild' = 'global', patch: Partial<ChatMessagePayload> = {}): ChatMessagePayload => ({
   id: String(id), channel, playerId: '1', playerName: 'Сосед', message: `м${id}`, createdAt: id * 1000, ...patch,
@@ -37,6 +37,31 @@ describe('непрочитанные', () => {
     chat().setChannel('guild');
     chat().clearUnread();
     expect(chat().unread).toBe(0);
+  });
+});
+
+describe('черновик (bigplan 73)', () => {
+  it('у каждого канала свой и переживает смену вкладки; выход из игры его стирает', () => {
+    chat().setDraft('global', 'куплю ста');
+    chat().setChannel('guild');
+    chat().setDraft('guild', 'это для своих');
+    chat().setChannel('global');
+    expect(chat().drafts).toEqual({ global: 'куплю ста', guild: 'это для своих' });
+    chat().reset();
+    expect(chat().drafts).toEqual({ global: '', guild: '' });
+  });
+});
+
+describe('отказ сервера', () => {
+  it('лимит запросов — с пояснением сервера, а код на экран не попадает', async () => {
+    const refuse = (body: object) => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({ ok: false, ...body }) })));
+    refuse({ error: 'RATE_LIMITED', message: 'Слишком много запросов. Повторите через 12 с.' });
+    expect(await chat().sendGlobal('привет')).toEqual({ ok: false, error: 'Слишком много запросов. Повторите через 12 с.' });
+    refuse({ error: 'SOMETHING_NEW' });
+    await chat().sendGuild('7', 'привет');
+    expect(chat().error).toBe('Не удалось отправить сообщение');
+    expect(humanizeError('RATE_LIMITED')).toContain('Подождите');
+    expect(humanizeError('TOO_FAST')).toBe('Слишком часто — подождите секунду');
   });
 });
 

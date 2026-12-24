@@ -15,6 +15,7 @@
 
 import { composeReply, handoffByRule } from '../ai-character.js';
 import { serverNumber } from '../game-params.js';
+import { playerNameSql } from '../player-names.js';
 import { stationFacts } from './index.js';
 import { boostIn, BOOSTS, FOREMAN, GOODS, goodsIn, mentions, phrase, ROSTER, say, SIGNALMAN } from './roster.js';
 
@@ -179,7 +180,7 @@ export function createCharacterChat(pool, stations, character) {
   async function read({ channel, guildId = null }, now) {
     const guild = channel === 'guild';
     const { rows } = await pool.query(
-      `SELECT g.id, g.player_id, g.player_name, g.message, g.created_at, g.chapter, u.ai_character AS character,
+      `SELECT g.id, g.player_id, ${playerNameSql('u')} AS player_name, g.message, g.created_at, g.chapter, u.ai_character AS character,
               EXISTS (SELECT 1 FROM ai_chat_replies r WHERE r.channel = $2 AND r.message_id = g.id)
                 ${guild ? 'OR NOT EXISTS (SELECT 1 FROM guild_members m WHERE m.guild_id = g.guild_id AND m.player_id = g.player_id)' : ''} AS handled,
               reply.player_id AS reply_to, reply.outcome = 'greeting' AS greeting,
@@ -227,7 +228,7 @@ export function createCharacterChat(pool, stations, character) {
         ask: await character.createAsk(),
         name: speaker.name,
         question: due.text.slice(-2000),
-        // Имена игроков провайдеру не нужны: в них часть почты.
+        // Имена игроков провайдеру не нужны: он чужая служба, а ответу они ничего не дают.
         history: messages.filter((m) => m.id < Math.min(...due.ids)).map((m) => ({
           author: m.character ? 'character' : 'player', message: m.text,
           label: m.character ? m.name : m.playerId === due.playerId ? 'Этот игрок' : 'Другой игрок',

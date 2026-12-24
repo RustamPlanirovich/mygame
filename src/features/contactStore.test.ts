@@ -8,7 +8,7 @@ vi.mock('../utils/settingsApi', () => ({ getAuthHeaders: () => ({}) }));
 
 const msg = (id: number, author: ContactMessagePayload['author']): ContactMessagePayload => ({ id: String(id), author, message: `#${id}`, createdAt: id });
 const thread = (playerId: string, waiting: number): ContactThread => ({
-  playerId, playerName: playerId, online: false, context: {}, waiting, waitingSince: waiting ? 1 : null, readId: '0',
+  playerId, playerName: playerId, email: `${playerId}@test.invalid`, online: false, context: {}, waiting, waitingSince: waiting ? 1 : null, readId: '0',
   withStaff: false, handoff: null, last: msg(1, 'player'),
 });
 const initial = useContactStore.getState();

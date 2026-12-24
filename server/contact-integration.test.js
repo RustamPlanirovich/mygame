@@ -11,6 +11,7 @@ import { createRoleGuard } from './admin.js';
 import { initAiConnectionTable } from './ai-connection.js';
 import { DAILY_LIMIT, MAX_CONTACT_LENGTH, createContactRoutes, initContactTables } from './contact.js';
 import { createContactCharacter, initCharacterTables } from './contact-character.js';
+import { addPlayerNameColumns } from './player-names.js';
 import { realtimeHub } from './realtime.js';
 
 const url = process.env.TEST_GUILD_DATABASE_URL;
@@ -23,7 +24,8 @@ describe.skipIf(!url)('Связь с разработчиком — PostgreSQL',
     admin = new pg.Pool({ connectionString: url });
     await admin.query(`CREATE SCHEMA ${schema}`);
     pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 6 });
-    await pool.query("CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, role TEXT NOT NULL DEFAULT 'player')");
+    await pool.query("CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, role TEXT NOT NULL DEFAULT 'player', service_account BOOLEAN NOT NULL DEFAULT FALSE)");
+    await addPlayerNameColumns(pool);
     // Второй старт сервера ничего не ломает.
     for (const init of [initContactTables, initAiConnectionTable, initCharacterTables]) { await init(pool); await init(pool); }
     const app = express();
@@ -50,7 +52,7 @@ describe.skipIf(!url)('Связь с разработчиком — PostgreSQL',
   beforeEach(async () => {
     // Номера игроков не сбрасываем: ограничитель частоты помнит их между тестами.
     await pool.query('TRUNCATE users CASCADE');
-    const id = async (email, role) => (await pool.query('INSERT INTO users (email, role) VALUES ($1, $2) RETURNING id', [email, role])).rows[0].id;
+    const id = async (email, role) => (await pool.query('INSERT INTO users (email, role, game_name) VALUES ($1, $2, $3) RETURNING id', [email, role, `Имя ${email[0]}`])).rows[0].id;
     boss = await id('boss@test.invalid', 'admin');
     helper = await id('helper@test.invalid', 'moderator');
     ann = await id('ann@test.invalid', 'player');
@@ -86,7 +88,7 @@ describe.skipIf(!url)('Связь с разработчиком — PostgreSQL',
     expect(JSON.stringify(sent)).not.toContain('@test.invalid');
 
     const [thread] = await queue();
-    expect(thread).toMatchObject({ playerId: String(ann), playerName: 'ann', waiting: 1, context: { chapter: 1, step: 'first_mine' } });
+    expect(thread).toMatchObject({ playerId: String(ann), playerName: 'Имя a', email: 'ann@test.invalid', waiting: 1, context: { chapter: 1, step: 'first_mine' } });
     expect(thread.context).toEqual({ chapter: 1, step: 'first_mine' });
 
     sent = [];

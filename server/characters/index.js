@@ -2,7 +2,8 @@
  * СТАНЦИИ ПЕРСОНАЖЕЙ (docs/CHARACTERS_PLAN.md, раздел 6): счета, шаг хозяйства, реплики о заявках.
  *
  * Счёт — служебный (`users.service_account`): войти под ним нельзя, в рейтинги и «сейчас в игре» он не
- * попадает, опыта гильдиям его сделки не дают. Имя в игре — часть адреса до «@», как у всех игроков.
+ * попадает, опыта гильдиям его сделки не дают. Имя в игре — часть адреса до «@»: выдуманный адрес заводится
+ * из имени (у игроков имя своё, см. player-names.js).
  *
  * Шаг — одна транзакция под локом биржи, как у гильдии торговцев: заявка, оплата и состояние либо
  * записаны вместе, либо не записаны вовсе. Что и почём делать, решает economy.js. У Старшей вместо
@@ -256,7 +257,7 @@ export function createStations(pool) {
       });
       if (!row) return null;
     }
-    const said = { playerId: row.player_id, playerName: row.name, message };
+    const said = { playerId: row.player_id, message };
     return guildId ? postGuildMessage(pool, { guildId, ...said }) : postGlobalMessage(pool, said);
   }
 

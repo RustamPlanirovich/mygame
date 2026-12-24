@@ -1111,6 +1111,9 @@ export function AdminPlayerDetail({
                   <KeyValue label="E-mail" title={player.email}>
                     {player.email}
                   </KeyValue>
+                  <KeyValue label="Имя в игре" title={player.name}>
+                    {player.name}
+                  </KeyValue>
                   <KeyValue label="Роль">{roleLabel(player.role)}</KeyValue>
                   <KeyValue label="Регистрация" title={formatFull(player.createdAt)}>
                     <When value={player.createdAt} />
