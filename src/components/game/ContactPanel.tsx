@@ -9,6 +9,7 @@ import { ArrowLeft, Check, Send } from 'lucide-react';
 import { useChatStore } from '../../features/chatStore';
 import { MAX_CONTACT_LENGTH, useContactStore, type ContactThread } from '../../features/contactStore';
 import { useGameStore } from '../../features/gameStore';
+import { useUiStore } from '../../features/uiStore';
 import { currentChapter, selectChapterPrestige } from '../../core/constants/chapters';
 import { currentScenarioStep, getScenarioStep } from '../../core/constants/scenario';
 import type { ContactMessagePayload } from '../../utils/serverStream';
@@ -30,7 +31,9 @@ function contextText({ chapter, step }: ContactThread['context']): string {
   return [chapter && `глава ${chapter}`, title && `шаг «${title}»`].filter(Boolean).join(', ');
 }
 
-function Dialog({ messages, side, playerName, above, status, onSend, placeholder, empty }: {
+function Dialog({ draftKey, messages, side, playerName, above, status, onSend, placeholder, empty }: {
+  /** Чей это черновик: свой диалог или диалог конкретного игрока. */
+  draftKey: string;
   messages: ContactMessagePayload[];
   side: 'player' | 'staff';
   playerName: string;
@@ -41,7 +44,10 @@ function Dialog({ messages, side, playerName, above, status, onSend, placeholder
   placeholder: string;
   empty: string;
 }) {
-  const [text, setText] = useState('');
+  // Черновик живёт дольше панели: её закрывают, чтобы посмотреть на карту и дописать (bigplan 71).
+  const text = useUiStore((s) => s.contactDrafts[draftKey] ?? '');
+  const setDraft = useUiStore((s) => s.setContactDraft);
+  const setText = (next: string) => setDraft(draftKey, next);
   const [sending, setSending] = useState(false);
   const isMine = (m: ContactMessagePayload) => (m.author === 'player') === (side === 'player');
   // Метка «ИИ» — только персоналу: игроку о нейросети говорит справка.
@@ -134,6 +140,7 @@ function PlayerContact() {
         {character && ' Подробнее — в справке, статья «„Связь“: кто отвечает на вопросы».'}
       </p>
       <Dialog
+        draftKey="own"
         messages={messages}
         side="player"
         playerName="Вы"
@@ -264,6 +271,7 @@ function StaffContact() {
       <Dialog
         // Черновик ответа принадлежит диалогу: в чужом он ушёл бы не тому игроку.
         key={openedId}
+        draftKey={String(openedId)}
         messages={opened}
         side="staff"
         playerName={thread?.playerName ?? 'Игрок'}
