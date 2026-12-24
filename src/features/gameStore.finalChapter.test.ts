@@ -10,7 +10,7 @@ import { bankFacts, resetRunFinance, useFinanceStore } from './financeStore';
 import { useAdvisorStore } from './advisorStore';
 import { D } from '../core/math/format';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
-import { BASE_ASCENSION_REQUIREMENTS, ascensionRunMultipliers } from '../core/constants/ascension';
+import { BASE_ASCENSION_REQUIREMENTS, ascensionRunMultipliers, ascensionStatus } from '../core/constants/ascension';
 import { SCENARIO, currentScenarioStep } from '../core/constants/scenario';
 import { chapterStepsRemaining, storyPrestigeOf } from '../core/constants/chapters';
 import { deserializeGame, serializeGame } from './gameSave';
@@ -141,6 +141,73 @@ describe('от шестого престижа до вознесения', () =>
     expect(S().ascension.ascensionPoints).toBeGreaterThan(0);
     expect(S().prestige.prestigeCount).toBe(0);
     expect(S().megastructures.built).toEqual({});
+  });
+});
+
+describe('QP этого забега в требовании вознесения (bigplan 72)', () => {
+  const pending = () => S().calculatePrestigeGain();
+  const buildAll = () => {
+    openTech();
+    seventhChapter();
+    for (const id of IDS) build(id);
+  };
+  const influence = (amount: number) =>
+    useGameStore.setState((s) => ({ currency: { ...s.currency, influence: D(amount) } }));
+
+  it('четыре мегаструктуры строятся один раз: престиж ради очков не нужен', () => {
+    buildAll();
+    useGameStore.setState((s) => ({ prestige: { ...s.prestige, lifetimeQuantumPoints: 84, availableQuantumPoints: 20 } }));
+    influence(1e8);
+    expect(pending()).toBeGreaterThan(0);
+    expect(S().checkAscensionRequirements()).toBe(false); // ещё не набралось
+    S().performAscension();
+    expect(S().ascension.ascensionCount).toBe(0);
+
+    influence(1e9);
+    const total = 84 + pending();
+    expect(total).toBeGreaterThanOrEqual(BASE_ASCENSION_REQUIREMENTS.minQuantumPoints);
+    expect(S().checkAscensionRequirements()).toBe(true);
+    // Очки вознесения — от той же суммы, а не от 84.
+    expect(S().calculateAscensionGain()).toBe(Math.floor(Math.log10(total)));
+
+    S().performAscension();
+    expect(S().ascension.ascensionCount).toBe(1);
+    expect(S().ascension.stats.totalQuantumPointsEarned).toBe(total);
+    // На счёт они не приходят и второй раз не считаются.
+    expect(S().prestige).toMatchObject({ lifetimeQuantumPoints: 0, availableQuantumPoints: 0, prestigeCount: 0 });
+    expect(pending()).toBe(0);
+    expect(S().ascension.ascensionPoints).toBe(5);
+    S().performAscension();
+    expect(S().ascension.ascensionCount).toBe(1);
+  });
+
+  it('концовка текущего забега входит в сумму один раз, а престиж зачисляет ровно обещанное', () => {
+    buildAll();
+    influence(1e7);
+    const before = pending();
+    useGameStore.setState((s) => ({
+      endgame: { ...s.endgame, endings: { digital_god: { id: 'digital_god', unlocked: true } } as never },
+    }));
+    expect(pending() - before).toBe(Math.floor(200 * 0.92 ** 6));
+
+    const promised = pending();
+    for (let i = 0; i < 50; i++) pass(1_000); // закрыть шаг главы
+    influence(1e7);
+    const { quantumPoints } = ascensionStatus(S());
+    S().performPrestige();
+    expect(S().prestige.prestigeCount).toBe(7);
+    expect(S().prestige.lifetimeQuantumPoints).toBe(quantumPoints.have);
+    expect(quantumPoints.have).toBeGreaterThanOrEqual(promised);
+    expect(ascensionStatus(S()).quantumPoints).toMatchObject({ earned: quantumPoints.have, pending: 0 });
+  });
+
+  it('песочница не добавляет к сумме ничего', () => {
+    buildAll();
+    influence(1e12);
+    useGameStore.setState((s) => ({ maps: { ...s.maps, currentMapId: 'map_creative' } }));
+    expect(ascensionStatus(S()).quantumPoints).toMatchObject({ have: 0, pending: 0, met: false });
+    S().performAscension();
+    expect(S().ascension.ascensionCount).toBe(0);
   });
 });
 

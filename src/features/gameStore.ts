@@ -8795,7 +8795,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   // В песочнице мегаструктуры строятся при выпуске ×10: вознесение за них — тот же бесплатный прогресс,
   // что и QP (аудит 12.2026, п. 68).
   checkAscensionRequirements: () =>
-    !isSandboxMap(get().maps.currentMapId) && ascensionStatus(get().prestige, get().megastructures).met,
+    !isSandboxMap(get().maps.currentMapId) && ascensionStatus(get()).met,
 
   // Купить уровень улучшения за Ascension Points (аудит 12.2026, п. 74).
   buyAscensionUpgrade: (upgradeId) => {
@@ -8815,7 +8815,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Рассчитать получаемые Ascension Points
   calculateAscensionGain: () => {
     const state = get();
-    const totalQP = state.prestige.lifetimeQuantumPoints;
+    // Та же сумма, что в требовании: заработанное плюс то, что дал бы престиж сейчас (bigplan 72).
+    const totalQP = ascensionStatus(state).quantumPoints.have;
     
     // Get artifact bonuses
     const artifactBonuses = calculateArtifactBonuses(
@@ -8872,7 +8873,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           fastestAscension: state.ascension.stats.fastestAscension === 0 
             ? state.prestige.stats.totalPlaytime
             : Math.min(state.ascension.stats.fastestAscension, state.prestige.stats.totalPlaytime),
-          totalQuantumPointsEarned: state.ascension.stats.totalQuantumPointsEarned + state.prestige.lifetimeQuantumPoints,
+          // Вместе с QP этого забега: вознесение засчитало их, хотя на счёт они не приходили.
+          totalQuantumPointsEarned: state.ascension.stats.totalQuantumPointsEarned + ascensionStatus(get()).quantumPoints.have,
         },
       };
       

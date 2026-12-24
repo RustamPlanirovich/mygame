@@ -26,11 +26,11 @@ import { GameIcon, IconText } from '../ui/icons';
 type TabType = 'prestige' | 'ascension';
 
 export function PrestigePanel() {
+  const store = useGameStore();
   const { 
     prestige,
     endgame,
     ascension,
-    megastructures,
     calculatePrestigeGain, 
     performPrestige, 
     buyPrestigeUpgrade,
@@ -38,7 +38,7 @@ export function PrestigePanel() {
     calculateAscensionGain,
     buyAscensionUpgrade,
     performAscension,
-  } = useGameStore();
+  } = store;
 
   const [activeTab, setActiveTab] = useState<TabType>('prestige');
   const [selectedUpgrade, setSelectedUpgrade] = useState<PrestigeUpgradeId | null>(null);
@@ -80,7 +80,7 @@ export function PrestigePanel() {
   // Тот же список, что у кнопки покупки в сторе: прошлые забеги цикла плюс текущий (bigplan 59).
   const endingsAchieved = achievedEndingIds({ prestige, endgame });
   // Те же требования проверяет стор (checkAscensionRequirements).
-  const ascensionNeeds = ascensionStatus(prestige, megastructures);
+  const ascensionNeeds = ascensionStatus(store);
   const canAscend = ascensionNeeds.met && !inSandbox;
   const ascensionMultipliers = ascensionRunMultipliers(ascension);
   // Главу уже проходили в прошлом цикле: за пустой перезапуск она не платит (аудит 12.2026, п. 45).
@@ -466,13 +466,14 @@ export function PrestigePanel() {
                   <IconText>{met ? '✓' : '✗'}</IconText> {label}: {formatPoints(have)} из {formatPoints(need)}
                 </div>
               ))}
-              {/* QP зачисляет только престиж, а он сносит мегаструктуры: порядок действий неочевиден. */}
-              {!ascensionNeeds.quantumPoints.met && (
-                <p className="text-gray-400 pt-1">
-                  QP зачисляются при престиже, а он сносит мегаструктуры. Поэтому сначала наберите очки, а
-                  мегаструктуры для вознесения постройте в забеге после этого.
-                </p>
-              )}
+              {/* Из чего сложилась сумма: QP этого забега ещё не на счёте, но в требование уже идут (bigplan 72). */}
+              <p className="text-gray-400 pt-1">
+                Quantum Points: {formatPoints(ascensionNeeds.quantumPoints.earned)} зачислено престижами +{' '}
+                {formatPoints(ascensionNeeds.quantumPoints.pending)} дал бы престиж сейчас.
+                {ascensionNeeds.megastructures.have > 0 &&
+                  ' Перезапускаться ради них не нужно: престиж снёс бы мегаструктуры.'}{' '}
+                При вознесении QP этого забега на счёт не придут.
+              </p>
             </div>
           </div>
 

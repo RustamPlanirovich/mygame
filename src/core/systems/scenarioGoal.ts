@@ -207,9 +207,9 @@ function restartGoal(state: GameState, chapter: Chapter, next: Chapter): Pick<Sc
 }
 
 function ascensionGoal(state: GameState): Pick<ScenarioGoal, 'task' | 'title' | 'why'> {
-  const { prestiges, quantumPoints, megastructures, met } = ascensionStatus(state.prestige, state.megastructures);
+  const { prestiges, quantumPoints, megastructures, met } = ascensionStatus(state);
   const left = [
-    !quantumPoints.met && `Quantum Points ${formatPoints(quantumPoints.have)} из ${formatPoints(quantumPoints.need)} — их приносит каждый престиж`,
+    !quantumPoints.met && `Quantum Points ${formatPoints(quantumPoints.have)} из ${formatPoints(quantumPoints.need)} — вместе с теми, что дал бы престиж сейчас`,
     !prestiges.met && `престижей ${prestiges.have} из ${prestiges.need}`,
     !megastructures.met && `мегаструктур ${megastructures.have} из ${megastructures.need}, все в одном забеге`,
   ].filter(Boolean);

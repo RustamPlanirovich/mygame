@@ -121,7 +121,8 @@ describe('карточка цели', () => {
     done(SCENARIO_IDS, 6, { lifetimeQuantumPoints: 12_345 });
     const goal = scenarioGoal(S());
     expect(goal.kind).toBe('ascension');
-    expect(plainSpaces(goal.task)).toBe('Вознесение: 12 345 из 100 000 QP');
+    // Зачисленные 12 345 и 3 за пройденную главу, которые дал бы престиж сейчас (bigplan 72).
+    expect(plainSpaces(goal.task)).toBe('Вознесение: 12 348 из 100 000 QP');
     expect(goal.why).toContain('мегаструктур 0 из 4');
     expect(restartOpens(S())).toBeNull();
 

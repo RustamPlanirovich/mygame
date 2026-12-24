@@ -10,9 +10,8 @@ import type {
   AscensionRequirements,
   AscensionState,
   AscensionUpgradeId,
+  GameState,
   MegastructureId,
-  MegastructuresState,
-  PrestigeState,
 } from '../gameTypes';
 import { tuneFields } from '../tuning/balance';
 import { MEGASTRUCTURES } from './megastructures';
@@ -39,7 +38,7 @@ export const BASE_ASCENSION_REQUIREMENTS: AscensionRequirements = {
    * вознесения. За миллионом его почти никто не увидел бы. Каждый следующий круг копит очки заново.
    */
   minPrestigeCount: 6,
-  minQuantumPoints: 100_000,      // Quantum Points, заработанные с прошлого вознесения
+  minQuantumPoints: 100_000,      // Quantum Points круга вместе с теми, что дал бы престиж сейчас
   allMegastructures: true,        // Все 4 мегаструктуры должны быть построены
 };
 
@@ -50,32 +49,39 @@ tuneFields(BASE_ASCENSION_REQUIREMENTS, {
   section: 'Требования',
   fields: {
     minPrestigeCount: { label: 'Престижей до вознесения', min: 0, max: 1000, int: true },
-    minQuantumPoints: { label: 'Quantum Points с прошлого вознесения', unit: 'QP', min: 0, max: 1e12, step: 1000 },
+    minQuantumPoints: { label: 'Quantum Points с прошлого вознесения', hint: 'Вместе с теми, что дал бы престиж сейчас', unit: 'QP', min: 0, max: 1e12, step: 1000 },
   },
 });
 
 export interface AscensionStatus {
   prestiges: { have: number; need: number; met: boolean };
-  quantumPoints: { have: number; need: number; met: boolean };
+  /** `have` = `earned` (зачислено престижами круга) + `pending` (дал бы престиж сейчас). */
+  quantumPoints: { have: number; need: number; met: boolean; earned: number; pending: number };
   /** Мегаструктуры ТЕКУЩЕГО забега: престиж их сносит, прошлые не в счёт. */
   megastructures: { have: number; need: number; met: boolean };
   met: boolean;
 }
 
 /**
- * Требования и сколько уже есть — одно правило на кнопку и на панель. Панель держала свою копию:
- * порог QP стоял в ней числом, а про мегаструктуры она писала «проверка в игре» и галочку.
+ * Требования и сколько уже есть — одно правило на кнопку, на панель, на карточку цели и на Ascension Points.
+ * Панель держала свою копию: порог QP стоял в ней числом, а про мегаструктуры она писала «проверка в игре»
+ * и галочку.
+ *
+ * В счёт идут и QP, которые дал бы престиж СЕЙЧАС (bigplan 72). Зачисляет их только престиж, а он сносит
+ * мегаструктуры: четыре постройки приходилось оплачивать дважды — ради очков и ради самого вознесения.
+ * На счёт эти QP не приходят: вознесение обнуляет и забег, за который они посчитаны, и сам счёт.
  */
 export function ascensionStatus(
-  prestige: Pick<PrestigeState, 'prestigeCount' | 'lifetimeQuantumPoints'>,
-  megastructures: Pick<MegastructuresState, 'built'>,
+  state: Pick<GameState, 'prestige' | 'megastructures' | 'calculatePrestigeGain'>,
 ): AscensionStatus {
   const { minPrestigeCount, minQuantumPoints, allMegastructures } = BASE_ASCENSION_REQUIREMENTS;
   const line = (have: number, need: number) => ({ have, need, met: have >= need });
   const ids = Object.keys(MEGASTRUCTURES) as MegastructureId[];
-  const prestiges = line(prestige.prestigeCount, minPrestigeCount);
-  const quantumPoints = line(prestige.lifetimeQuantumPoints, minQuantumPoints);
-  const built = line(ids.filter((id) => megastructures.built[id]).length, allMegastructures ? ids.length : 0);
+  const earned = state.prestige.lifetimeQuantumPoints;
+  const pending = state.calculatePrestigeGain();
+  const prestiges = line(state.prestige.prestigeCount, minPrestigeCount);
+  const quantumPoints = { ...line(earned + pending, minQuantumPoints), earned, pending };
+  const built = line(ids.filter((id) => state.megastructures.built[id]).length, allMegastructures ? ids.length : 0);
   return { prestiges, quantumPoints, megastructures: built, met: prestiges.met && quantumPoints.met && built.met };
 }
 
