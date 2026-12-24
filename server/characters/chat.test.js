@@ -1,8 +1,8 @@
-/** Кому и когда отвечают персонажи в общем чате (docs/CHARACTERS_PLAN.md, этап 3). Чистая часть, без базы. */
+/** Кому и когда отвечают персонажи в общем чате и в чате гильдии (docs/CHARACTERS_PLAN.md, этапы 3 и 4). Чистая часть, без базы. */
 import { describe, expect, it } from 'vitest';
 import { checkReply, composeReply, MAX_CHAT_LENGTH } from '../ai-character.js';
 import { vocabulary } from '../ai-knowledge.js';
-import { offerLine, pickDue, traderFor } from './chat.js';
+import { boostLine, boostRequest, offerLine, pickDue, traderFor } from './chat.js';
 import { stationFacts } from './index.js';
 import { GOODS, goodsIn, mentions, phrase, ROSTER, say } from './roster.js';
 
@@ -80,6 +80,90 @@ describe('кому пора ответить', () => {
   });
 
   it('никто не включён — тишина', () => expect(due([[1, 125, 'Литейщик, есть сталь?']], [])).toEqual([]));
+});
+
+describe('в чате гильдии', () => {
+  const members = only('foreman', 'supplier', 'smelter', 'lender');
+  const guild = (lines, speakers = members, waitMs = 120 * SEC) =>
+    pickDue(chat(...lines), speakers, { now: NOW, waitMs, guild: true }).map((d) => [d.playerId, d.speaker, d.direct]);
+
+  it('без имени отвечает Старшая, по имени и о товаре — торговец; живые важнее', () => {
+    expect(guild([[1, 125, 'как поднять счастье?']])).toEqual([[1, 'foreman', false]]);
+    expect(guild([[1, 60, 'как поднять счастье?']])).toEqual([]);
+    expect(guild([[1, 125, 'как поднять счастье?'], [2, 60, 'построй парк']])).toEqual([]);
+    expect(guild([[1, 5, 'Старшая, привет']])).toEqual([[1, 'foreman', true]]);
+    expect(guild([[1, 5, 'Литейщик, как дела?']])).toEqual([[1, 'smelter', true]]);
+    expect(guild([[1, 125, 'куплю 500 стали']])).toEqual([[1, 'smelter', false]]);
+    // Старшей нет — вопрос достаётся первому из тех, кто есть.
+    expect(guild([[1, 125, 'как поднять счастье?']], only('smelter', 'supplier'))).toEqual([[1, 'supplier', false]]);
+  });
+
+  it('просьба об усилении — всегда к Старшей: по имени сразу, без имени — если молчат живые', () => {
+    expect(guild([[1, 5, 'Старшая, включи архив']])).toEqual([[1, 'foreman', true]]);
+    expect(guild([[1, 5, 'Литейщик, включи архив']])).toEqual([[1, 'foreman', true]]);
+    expect(guild([[1, 60, 'давайте общую смену']])).toEqual([]);
+    expect(guild([[1, 125, 'давайте общую смену']])).toEqual([[1, 'foreman', false]]);
+    expect(guild([[1, 125, 'давайте общую смену'], [2, 60, 'лучше подождём']])).toEqual([]);
+    // Её собственные слова об усилении — приглашение ответить.
+    expect(guild([['foreman', 60, 'Включила «Общую смену»'], [1, 5, 'а теперь давайте архив']])).toEqual([[1, 'foreman', true]]);
+    expect(guild([[1, 125, 'давайте общую смену']], only('smelter'))).toEqual([]);
+    // В общем чате это просто слова.
+    expect(who([[1, 125, 'давайте общую смену']])).toEqual([]);
+  });
+
+  it('приветствий здесь нет: новичка встречает шаг Старшей', () => {
+    expect(guild([[1, 20, 'всем привет', { first: false }]])).toEqual([]);
+  });
+});
+
+describe('о гильдии в общем чате', () => {
+  it('говорит Старшая, а выключена — кто и раньше', () => {
+    for (const text of ['как вступить в гильдию', 'есть гильдия?', 'возьмите к себе', 'ищу клан']) {
+      expect(who([[1, 125, text]]), text).toEqual([[1, 'foreman', false]]);
+    }
+    const others = only('signalman', 'supplier');
+    expect(who([[1, 125, 'есть гильдия?']], others)).toEqual([[1, 'signalman', false]]);
+    expect(who([[1, 125, 'возьмите к себе']], others)).toEqual([]);
+    // Спросили другого по имени — отвечает он; спросили вслед за чужой репликой — всё равно Старшая.
+    expect(who([[1, 5, 'Связист, как вступить в гильдию?']])).toEqual([[1, 'signalman', true]]);
+    expect(who([['supplier', 60, 'Беру 200 льда'], [1, 5, 'а гильдия у вас есть?']])).toEqual([[1, 'foreman', true]]);
+  });
+
+  it('чужой набор в гильдию и разговор о своей — не к ней', () => {
+    for (const text of ['набираю в гильдию, пишите', 'наша гильдия лучшая', 'примите сталь на склад']) expect(who([[1, 125, text]]), text).toEqual([]);
+  });
+});
+
+describe('просьба об усилении', () => {
+  it.each([
+    ['research', ['Старшая, включи архив', 'давайте архив', 'включите, пожалуйста, общий архив', 'можно общий архив?', 'а можно включить архив?', 'включишь архив?',
+      'не могли бы вы включить архив?', 'архив, пожалуйста', 'архив давайте', 'нам нужен архив', 'запустите исследования', 'включи усиление на науку',
+      'Старшая\nархив включи плиз', 'хватит копить, включай архив', 'давайте включим архив?', 'Старшая, есть казна? Включи архив!']],
+    ['production', ['давайте общую смену', 'нужна общая смена', 'купите общую смену']],
+    ['fee', ['включите торговую сеть', 'включи скидку на комиссию']],
+    // Отказ от одного — не просьба о нём; из двух просьб действует последняя.
+    ['research', ['давайте не общую смену, а архив', 'общую смену не включай, архив включи', 'включи общую смену. Нет, лучше включи архив']],
+    ['production', ['Архив не нужен, давайте общую смену', 'давайте не архив, а общую смену']],
+  ])('%s', (kind, texts) => { for (const text of texts) expect(boostRequest(text), text).toBe(kind); });
+
+  it('вопрос, отказ и разговор — не просьба: казну они не тратят', () => {
+    for (const text of ['что даёт общий архив?', 'когда включите архив?', 'сколько стоит включить архив?', 'кто может включить архив?', 'как включить архив?', 'а включили архив?',
+      'архив включён?', 'можно ли включить архив?', 'можно самому включить архив?', 'нужен архив?', 'надо включить архив?', 'архив или смена?', 'почему не включаешь архив',
+      'не включай архив', 'архив не нужен', 'не включай общую смену, архив', 'выключи архив', 'рано включать архив', 'давайте обсудим архив', 'давайте подождём с архивом',
+      'спасибо за архив', 'вчера просили включить архив, включили смену', 'хочу поднять производство', 'мне нужна наука для технологии', 'купите у меня руду, комиссия маленькая',
+      'давай обмен без комиссии', 'включи усиление', 'включи свет']) expect(boostRequest(text), text).toBeNull();
+  });
+
+  it('без нейросети отвечает сама казна', () => {
+    const guild = { treasury: 62_000.4, next: { kind: 'research', price: 100_000 }, boosts: [{ kind: 'production', strength: 10, endsAt: NOW + 5 * 3600 * SEC }] };
+    const line = (kind, over = {}) => boostLine({ ...guild, ...over }, kind, NOW).replaceAll('\u00a0', ' ');
+    expect(line('production')).toBe('Включила усиление «Общая смена», действует ещё 5 ч.');
+    expect(line('research')).toBe('Коплю на усиление «Общий архив»: в казне 62 000 ₡, не хватает 38 000 ₡.');
+    expect(line('research', { treasury: 100_000 })).toBe('На усиление «Общий архив» казны хватает, оно следующее. Пока действует «Общая смена», ещё 5 ч.');
+    expect(line('fee')).toBe('Сейчас коплю на усиление «Общий архив».');
+    expect(line('production', { next: null, boosts: [{ kind: 'production', strength: 10, endsAt: NOW - 1 }] })).toBe('Усиления гильдии сейчас выключены.');
+    expect(boostLine(null, 'fee', NOW)).toBe('Усиления гильдии сейчас выключены.');
+  });
 });
 
 describe('речь', () => {
@@ -182,6 +266,24 @@ describe('ответ нейросети в общем чате', () => {
     expect(prompt).toContain('Другой игрок: мой адрес [почта]');
     expect(prompt).toContain('Снабженец: Беру руду');
     expect(prompt).not.toContain('vasya');
+  });
+
+  it('у чата гильдии и у той, кто её ведёт, свои правила; у торговца в общем чате — прежние', async () => {
+    const rules = async (over) => (await ask('почём сталь?', [{ action: 'skip' }], { chat: { ...chat, ...over } })).asked[0][0].content;
+    expect(await rules({})).toMatch(/ОБЩИЙ чат[^]*не торгуешься/);
+    expect(await rules({ guild: true })).toMatch(/чат ТВОЕЙ ГИЛЬДИИ[^]*не торгуешься[^]*ведёт лидер гильдии/);
+    const leads = await rules({ guild: true, boosts: [] });
+    expect(leads).toMatch(/Должностей не даёшь/);
+    expect(leads).not.toMatch(/не торгуешься/);
+    expect(await rules({ boosts: [] })).toMatch(/только в чате гильдии/);
+  });
+
+  it('обещание Старшей исправляет, а включённое усиление называет', async () => {
+    const lead = { chat: { temper: ROSTER.foreman.temper, facts: 'Действует «Общая смена». В казне 62 000 ₡. Копишь на «Общий архив», не хватает 38 000 ₡.', direct: true, guild: true, boosts: ['production'] } };
+    const reply = await ask('включи архив', [answer('Включила!'), answer('Коплю на «Общий архив»: не хватает 38 000 ₡.')], lead);
+    expect(reply).toMatchObject({ action: 'answer', text: 'Коплю на «Общий архив»: не хватает 38 000 ₡.' });
+    expect(reply.asked).toHaveLength(2);
+    expect(await ask('включи архив', [answer('Включила!')], { chat: { ...lead.chat, boosts: ['research'] } })).toMatchObject({ action: 'answer' });
   });
 
   it('длинный ответ в общий чат не пройдёт', () => {
