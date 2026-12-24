@@ -15,6 +15,7 @@ import {
   getChainStatus,
   getEfficiencyColor,
   getRelatedResources,
+  heldText,
   isOverflowing,
   nodeVerdict,
   type ChainPath,
@@ -221,6 +222,7 @@ export const ProductionChainVisualizer = () => {
 
 // Карточка цепочки производства
 const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { label: string; color: string } }) => {
+  const held = chain.nodes.map(heldText).find(Boolean);
   return (
     <div className="p-3 rounded bg-cyber-bg-dark border border-cyber-border">
       {/* Header */}
@@ -274,8 +276,12 @@ const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { la
         <div className="mt-2 p-2 rounded bg-red-900/20 border border-red-500/30 flex items-center gap-2">
           <AlertTriangle className="w-3 h-3 text-red-400 shrink-0" />
           <span className="text-xs text-red-300">
-            Узкое место: <span className="font-medium">{resourceLabel(chain.bottleneck)}</span>
-            {' '}— он ограничивает всю цепочку
+            {held ?? (
+              <>
+                Узкое место: <span className="font-medium">{resourceLabel(chain.bottleneck)}</span>
+                {' '}— он ограничивает всю цепочку
+              </>
+            )}
           </span>
         </div>
       )}
@@ -286,7 +292,7 @@ const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { la
 // Список ресурсов с балансом
 const ResourceGraph = ({ graph, energyEfficiency }: { graph: ProductionGraph; energyEfficiency: number }) => {
   const sortedNodes = useMemo(
-    () => sortNodes(Array.from(graph.values()).filter((node) => node.production.gt(0) || node.consumption.gt(0))),
+    () => sortNodes(Array.from(graph.values()).filter((node) => node.production.gt(0) || node.consumption.gt(0) || node.held)),
     [graph],
   );
 
@@ -329,7 +335,7 @@ const FlowList = ({ title, rows, sign, icon }: { title: string; rows: FlowSource
 };
 
 /** Склад и фактическая динамика — рядом с расчётом, чтобы расхождение было видно глазами. */
-const StockLine = ({ stock, overflow }: { stock: StockInfo; overflow: boolean }) => {
+const StockLine = ({ stock, overflow }: { stock: StockInfo; overflow: string | null }) => {
   const actualColor = stock.actual.gt(0) ? TONE_GOOD : stock.actual.lt(0) ? TONE_CRITICAL : TONE_MUTED;
   return (
     <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
@@ -348,7 +354,7 @@ const StockLine = ({ stock, overflow }: { stock: StockInfo; overflow: boolean })
       </span>
       {overflow && (
         <span className="px-1.5 py-0.5 rounded bg-amber-900/30 border border-amber-500/40 text-amber-300">
-          склад полон — излишек теряется
+          {overflow}
         </span>
       )}
     </div>
@@ -427,7 +433,12 @@ const ResourceNode = ({
         </div>
       </div>
 
-      {node.stock && <StockLine stock={node.stock} overflow={isOverflowing(node)} />}
+      {node.stock && (
+        <StockLine
+          stock={node.stock}
+          overflow={!isOverflowing(node) ? null : isEnergy ? 'накопитель полон — излишек теряется' : 'склад полон — производители простаивают'}
+        />
+      )}
 
       {/* Здания: «Авто-Майнер v1 ×4 +2.40/с» вместо «производят: 1» без названий. */}
       <div className="mt-2 pt-2 border-t border-cyber-border/50 space-y-1">

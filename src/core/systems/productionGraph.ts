@@ -28,6 +28,7 @@ import { getEvolutionMultiplier } from '../constants/buildingEvolutions';
 import { requiredDepositForBuilding } from './deposits';
 import { effectiveDisabledTiles, type TileJobs } from './construction';
 import type { EnergyRow } from './energyBalance';
+import { resourceLabel } from '../i18n/label';
 import { scanGrid } from './gridScan';
 import { outputGain, type OutputMeter } from './outputMeter';
 
@@ -89,10 +90,22 @@ export interface GraphNode {
    * генератора» самая частая причина, по которой расчёт есть, а склад пуст.
    */
   unpowered: IdleSource[];
+  /**
+   * Производители, которых держит полный склад ДРУГОГО их продукта: тик останавливает здание
+   * целиком, когда некуда девать хотя бы один выход. Их ставка в узле уже урезана (bigplan 71).
+   */
+  held?: HeldSource[];
+  /** Ресурс тратят, но на базе не делают: чем это закрыть прямо сейчас (supplyAdvice.ts). */
+  supply?: string;
 }
 
 /** Здание без ставки: сколько его клеток стоит и почему — решает поле узла. */
 export type IdleSource = Omit<FlowSource, 'rate'>;
+
+/** Здание, вставшее из-за полного склада ресурса `by`. */
+export interface HeldSource extends IdleSource {
+  by: ResourceType;
+}
 
 export type ProductionGraph = Map<ResourceType, GraphNode>;
 
@@ -434,9 +447,45 @@ export function applyLiveData(field: ProductionGraph, live: LiveInput): Producti
     graph.set(resource, { ...node, stock: stockOf(resource) });
   }
 
+  holdByFullOutputs(graph);
+
   const energy = energyNode(live, stockOf('energy'));
   if (energy) graph.set('energy', energy);
   return graph;
+}
+
+/**
+ * Полный склад одного продукта держит и остальные продукты того же здания (`outputsBlocked` в тике).
+ *
+ * «Цепочки» обещали пластик по паспорту, пока нефтезавод стоял из-за полного бензина (bigplan 71).
+ * Здание работает ровно ту долю времени, за какую полный продукт успевают потратить.
+ */
+function holdByFullOutputs(graph: ProductionGraph): void {
+  const holders = new Map<string, { by: ResourceType; share: number }>();
+  for (const node of graph.values()) {
+    if (!isOverflowing(node)) continue;
+    const share = Number(node.consumption.div(node.production).toString());
+    for (const maker of node.producers) {
+      const known = holders.get(maker.key);
+      if (!known || share < known.share) holders.set(maker.key, { by: node.resource, share });
+    }
+  }
+  if (holders.size === 0) return;
+
+  for (const [resource, node] of graph) {
+    // Свой склад тоже полон — причина простоя уже видна на самом ресурсе.
+    if (isOverflowing(node)) continue;
+    const held: HeldSource[] = [];
+    const producers = node.producers.map((maker) => {
+      const holder = holders.get(maker.key);
+      if (!holder) return maker;
+      held.push({ key: maker.key, label: maker.label, tiles: maker.tiles, by: holder.by });
+      return { ...maker, rate: maker.rate.mul(holder.share) };
+    });
+    if (held.length > 0) {
+      graph.set(resource, { ...finishNode(resource, producers, node.consumers, node.stock, node.unpowered), held });
+    }
+  }
 }
 
 // ============================================================================
@@ -446,11 +495,17 @@ export function applyLiveData(field: ProductionGraph, live: LiveInput): Producti
 /** С этой заполненности склад считается полным: тик режет выпуск уже на потолке. */
 export const STOCK_FULL_RATIO = 0.99;
 
-/** Склад полон, а расчёт даёт плюс: всё сверх потолка тик срезает — излишек теряется. */
+/** Склад полон, а расчёт даёт плюс: производители ждут, пока освободится место. */
 export function isOverflowing(node: GraphNode): boolean {
   const s = node.stock;
   if (!s || s.max.lte(0)) return false;
   return s.amount.gte(s.max.mul(STOCK_FULL_RATIO)) && node.balance.gt(0);
+}
+
+/** Кто простаивает и из-за какого склада, без точки в конце; null — никого не держат. */
+export function heldText(node: GraphNode): string | null {
+  if (!node.held?.length) return null;
+  return node.held.map((row) => `«${row.label}» простаивает: полон склад «${resourceLabel(row.by)}»`).join('; ');
 }
 
 /**

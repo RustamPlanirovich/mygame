@@ -1,0 +1,57 @@
+import { describe, expect, it } from 'vitest';
+import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
+import { QUANTUM_BLUEPRINTS, blueprintForTechnology } from '../constants/blueprints';
+import { TECHNOLOGIES } from '../constants/technologies';
+import type { DepositType, TechnologyId } from '../gameTypes';
+import { supplyHint, type SupplyState } from './supplyAdvice';
+
+// До эры главы и без закрытых чертежом: технология из будущей эры сама открыла бы главу (chapterEvidencePrestige).
+const known = (maxEra: number) =>
+  Object.fromEntries(
+    Object.values(TECHNOLOGIES).map((t) => [t.id, t.era <= maxEra && !blueprintForTechnology(t.id as TechnologyId)]),
+  );
+
+function state(over: {
+  deposits?: DepositType[]; busy?: boolean; tech?: Record<string, boolean>; prestige?: number; met?: boolean; blueprints?: string[];
+} = {}): SupplyState {
+  const deposits = Object.fromEntries((over.deposits ?? ['ore', 'ice']).map((d, i) => [`${i},0`, d]));
+  return {
+    grid: { tiles: over.busy ? Object.fromEntries(Object.keys(deposits).map((k) => [k, 'storage_mk1'])) : {}, deposits, basePos: { x: 9, y: 9 } },
+    buildings: BUILDINGS_WITH_PROXIMITY,
+    research: { technologies: over.tech ?? known(over.prestige === 0 ? 3 : 6) },
+    prestige: { prestigeCount: over.prestige ?? 4, blueprints: over.blueprints ?? QUANTUM_BLUEPRINTS.map((b) => b.id) },
+    scenario: { completedIds: [], unlockedAll: true, waveNear: false },
+    culture: { currentLevel: 1 },
+    npcTrader: { met: over.met ?? true },
+    galaxies: { platforms: [], unlockedGalaxies: [] },
+  } as unknown as SupplyState;
+}
+
+describe('где взять ресурс, который база не делает (bigplan 71)', () => {
+  it('титана на планете нет — шахту не советуют, называют настоящие источники', () => {
+    const hint = supplyHint('titanium', state());
+    expect(hint).toContain('на этой планете нет');
+    expect(hint).toContain('Торговца');
+    expect(hint).toContain('платформе');
+    expect(hint).not.toContain('Постройте');
+    expect(hint).not.toContain('рынке базы');
+  });
+
+  it('жила свободна — строить можно, жила занята — так и сказано', () => {
+    expect(supplyHint('titanium', state({ deposits: ['titanium'] }))).toMatch(/^Постройте «Титановая Шахта/);
+    expect(supplyHint('titanium', state({ deposits: ['titanium'], busy: true }))).toContain('Свободных жил');
+  });
+
+  it('не хватает технологии — назвать её, а чертёж отправить искать в «Престиже»', () => {
+    expect(supplyHint('titanium_alloy', state({ tech: {} }))).toMatch(/^Изучите «/);
+    const radar = supplyHint('radar', state({ blueprints: [] }));
+    expect(radar).toContain('чертежом');
+    expect(radar).not.toContain('Изучите');
+  });
+
+  it('первая глава без торговца: не обещает ни биржи, ни платформ', () => {
+    const hint = supplyHint('titanium', state({ prestige: 0, met: false }));
+    expect(hint).toContain('Пока его взять негде');
+    expect(hint).not.toMatch(/бирж|платформ|Торговц/);
+  });
+});
