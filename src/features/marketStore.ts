@@ -249,8 +249,6 @@ export interface VaultOpResult {
   message?: string;
   /** Предупреждение при успехе. */
   warning?: string;
-  /** Сколько ушло на сервер: с этим числом экран и говорит об успехе. */
-  amount?: string;
   /** Не отказ, а неизвестность: сервер не ответил, исход выяснится сам. */
   pending?: boolean;
 }
@@ -918,8 +916,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
     const borrowed = resource === VAULT_CREDITS && borrowedDepositRefusal(held, bankFacts().debt, D(parsed.amount));
     if (borrowed) return { ok: false, message: borrowed };
-    const result = await get().runVaultTransfer({ id: newVaultOpId(), kind: 'deposit', resource, amount: parsed.amount });
-    return { ...result, amount: parsed.amount };
+    return get().runVaultTransfer({ id: newVaultOpId(), kind: 'deposit', resource, amount: parsed.amount });
   },
 
   withdrawFromVault: async (resource, amount) => {
@@ -939,7 +936,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       return { ok: false, message: `Склад «${name}» заполнен. Ресурс остался в сейфе — освободите место и повторите.` };
     }
     const result = await get().runVaultTransfer({ id: newVaultOpId(), kind: 'withdraw', resource, amount: fits });
-    if (!result.ok || fits === parsed.amount) return { ...result, amount: fits };
+    if (!result.ok || fits === parsed.amount) return result;
     const left = D(parsed.amount).sub(fits);
     return {
       ok: true,

@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MARKET_BASE_PRICES_BY_RESOURCE, TRADEABLE_RESOURCES as CORE_TRADEABLE } from '../../../core/constants/market';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
-import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultResourceName } from './resourceLabels';
+import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultAmountText, vaultResourceName } from './resourceLabels';
 import { ledgerReasonLabel } from './ledgerReasons';
 import { myTradeFee } from './tradeFee';
 
@@ -31,6 +31,11 @@ describe('Подписи биржи (аудит 12.2026, п. 188)', () => {
       expect(vaultResourceName(id)).toBe(RESOURCE_LABEL[id]);
     }
     expect(vaultResourceName('__credits__')).toBe('Кредиты');
+  });
+
+  it('сообщение о переводе называет сумму так, как её принял сейф (bigplan 73)', () => {
+    expect(vaultAmountText('__credits__', '100')).toBe('Кредиты, 100 ₡');
+    expect(vaultAmountText('steel', ' 40,0 ')).toBe(`${RESOURCE_LABEL.steel}, 40`);
   });
 
   it('у каждой причины, которую пишет сервер, есть русская подпись', () => {

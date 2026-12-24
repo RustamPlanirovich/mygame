@@ -215,7 +215,7 @@ export function VaultPanel() {
       setDepositAmount('');
       setDepositNote({
         tone: result.warning ? 'warning' : 'accent',
-        text: result.warning ?? `Внесено в сейф: ${vaultAmountText(depositResource, result.amount ?? depositAmount)}.`,
+        text: result.warning ?? `Внесено в сейф: ${vaultAmountText(depositResource, depositAmount)}.`,
       });
     } else {
       setDepositNote({ tone: result.pending ? 'warning' : 'danger', text: result.message ?? 'Не удалось пополнить сейф.' });
@@ -229,7 +229,7 @@ export function VaultPanel() {
       setWithdrawAmount('');
       setWithdrawNote({
         tone: result.warning ? 'warning' : 'accent',
-        text: result.warning ?? `Начислено в игру: ${vaultAmountText(withdrawResource, result.amount ?? withdrawAmount)}.`,
+        text: result.warning ?? `Начислено в игру: ${vaultAmountText(withdrawResource, withdrawAmount)}.`,
       });
     } else {
       setWithdrawNote({ tone: result.pending ? 'warning' : 'danger', text: result.message ?? 'Не удалось вывести из сейфа.' });
