@@ -20,6 +20,9 @@ let askedRisk: unknown;
 let offlineState: Record<string, unknown> | undefined;
 let offlineTrades: number;
 let storage: Map<string, string>;
+/** Займы игрока у других игроков: ответ сервера целиком. */
+let borrowed: object;
+let askedLoans: number;
 
 const finance = () => fin.useFinanceStore.getState();
 const advisor = () => adv.useAdvisorStore.getState();
@@ -42,6 +45,8 @@ beforeEach(async () => {
   askedRisk = undefined;
   offlineState = undefined;
   offlineTrades = 0;
+  borrowed = { ok: true, loans: [] };
+  askedLoans = 0;
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => storage.get(k) ?? null,
     setItem: (k: string, v: string) => void storage.set(k, v),
@@ -52,6 +57,10 @@ beforeEach(async () => {
       if (url.includes('advisor-recommendations')) {
         askedRisk = JSON.parse(init!.body!).riskTolerance;
         return { ok: true, recommendations: advice };
+      }
+      if (url.includes('/p2p/my/loans-as-borrower')) {
+        askedLoans++;
+        return borrowed;
       }
       if (url.includes('offline-trading/save-state')) {
         offlineState = JSON.parse(init!.body!);
@@ -290,5 +299,40 @@ describe('советник принадлежит слоту (п. 43)', () => {
       expect(advisor().advisor.autoTrading).toMatchObject({ minConfidence: 0.55, riskTolerance: 'medium' });
       expect(advisor().autoTraderStats.tradingCapital).toBe('0');
     }
+  });
+});
+
+describe('долг другим игрокам и доход вложений (bigplan 72)', () => {
+  const HOURLY = 100_000 * 0.006;
+  const income = () => fin.incomeSummary().vaultPerHour.toNumber();
+  const deposit = () => fin.useFinanceStore.setState((s) => ({ bank: { ...s.bank, savingsBalance: '100000' } }));
+  const settle = () => vi.advanceTimersByTimeAsync(0);
+
+  it('без вложений сервер о займах не спрашивают, с ними — не чаще раза в пять минут', async () => {
+    for (let i = 0; i < 20; i++) finance().updateFinance();
+    expect(askedLoans).toBe(0);
+    deposit();
+    for (let i = 0; i < 20; i++) {
+      income();
+      await settle();
+    }
+    expect(askedLoans).toBe(1);
+    vi.setSystemTime(Date.now() + 5 * 60_000 + 1);
+    income();
+    await settle();
+    expect(askedLoans).toBe(2);
+  });
+
+  it('незакрытый заём вычитается из вложенного, а сбой ответа не превращает его в «долгов нет»', async () => {
+    deposit();
+    borrowed = { ok: true, loans: [{ remainingBalance: '60000', collateralCredits: '10000', status: 'defaulted' }] };
+    income();
+    await settle();
+    expect(income()).toBeCloseTo(HOURLY / 2, 6);
+
+    borrowed = { ok: false, error: 'Биржа занята' };
+    await advisor().fetchMyP2PData();
+    expect(advisor().myLoansAsBorrower).toEqual([]);
+    expect(income()).toBeCloseTo(HOURLY / 2, 6);
   });
 });

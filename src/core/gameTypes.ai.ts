@@ -173,6 +173,8 @@ export interface P2PLoan {
   interestPaid: string;
   /** Количество просроченных дней */
   daysOverdue: number;
+  /** Кредиты заёмщика, запертые в сейфе под этот заём */
+  collateralCredits?: string;
 }
 
 /**

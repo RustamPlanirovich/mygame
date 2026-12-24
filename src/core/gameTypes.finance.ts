@@ -4,6 +4,7 @@
  */
 
 import type { DataPoint } from './gameTypes.analytics';
+import type { PendingIncome } from './systems/investmentIncome';
 import { UI_COLOR, UI_EXTRA } from './tuning/colorParams';
 import type { ColorParam } from './tuning/tuning';
 
@@ -27,6 +28,12 @@ export interface BankAccount {
   interestRate: number;
   /** Timestamp последнего начисления процентов */
   lastInterestPaid: number;
+  /**
+   * Сколько лежало на вкладе в тот момент. Проценты за период идут с меньшего из «было» и
+   * «есть»: иначе вернувшийся игрок вносил бы деньги до того, как придёт время сервера, и
+   * получал на них проценты за все часы отсутствия (bigplan 72).
+   */
+  interestBase?: string;
   /** Статистика */
   stats: {
     /** Всего заработано процентов */
@@ -187,7 +194,7 @@ export interface Stock {
   volume: string;
   /** Рыночная капитализация */
   marketCap: string;
-  /** Дивидендная доходность ЗА НЕДЕЛЮ (0.03 = 3%): выплата раз в 7 дней, не годовая */
+  /** Дивидендная ставка за DIVIDEND_YIELD_HOURS часов (0.03 = 3%); за час — dividendHourlyRate */
   dividendYield: number;
   /** История цен (30 дней) */
   priceHistory: DataPoint[];
@@ -272,10 +279,6 @@ export interface InvestmentFund {
   name: string;
   type: FundType;
   riskLevel: RiskLevel;
-  /** Ожидаемая годовая доходность */
-  annualReturn: number;
-  /** Комиссия за управление (годовая) */
-  managementFee: number;
   /** Состав фонда */
   composition: FundComposition[];
   /** Текущая стоимость пая */
@@ -303,6 +306,8 @@ export interface FundInvestment {
   unrealizedPnL: string;
   /** Дата инвестирования */
   investmentDate: number;
+  /** Сколько этот фонд уже выплатил. Нет в сейвах до bigplan 72: фонд дохода не платил. */
+  incomeReceived?: string;
 }
 
 // ==========================================
@@ -376,8 +381,11 @@ export interface FinanceState {
   /** Последнее обновление цен акций */
   lastStockUpdate: number;
   
-  /** Последняя выплата дивидендов */
+  /** Последняя выплата дохода с вложений — дивидендов и фондов, по часам биржи */
   lastDividendPayout: number;
+
+  /** Доход с вложений, начисленный после неё: `at` — до какого момента, по часам биржи */
+  incomeAccrual: { at: number; stocks: PendingIncome; funds: PendingIncome };
 
   /** Куплено акций за сутки `day` (номер суток по часам сервера) — для дневного лимита */
   stockBuyDay: { day: number; bought: string };
@@ -390,6 +398,8 @@ export interface FinanceState {
     totalStockLosses: string;
     /** Всего получено дивидендов */
     totalDividends: string;
+    /** Всего получено выплат от фондов */
+    totalFundIncome: string;
     /** Всего выплачено процентов по кредитам */
     totalLoanInterestPaid: string;
     /** Количество успешно закрытых кредитов */
@@ -427,9 +437,6 @@ export const FINANCE_CONFIG = {
   
   /** Интервал обновления цен акций (каждые 5 минут) */
   STOCK_UPDATE_INTERVAL_MS: 5 * 60 * 1000,
-  
-  /** Интервал выплаты дивидендов (каждые 7 дней игрового времени) */
-  DIVIDEND_INTERVAL_MS: 7 * 24 * 60 * 60 * 1000,
   
   /** Комиссия за покупку/продажу акций */
   STOCK_TRADING_FEE: 0.001, // 0.1%
@@ -604,6 +611,7 @@ export const INITIAL_FINANCE_STATE: FinanceState = {
     savingsBalance: '0',
     interestRate: FINANCE_CONFIG.SAVINGS_INTEREST_RATE,
     lastInterestPaid: Date.now(),
+    interestBase: '0',
     stats: {
       totalInterestEarned: '0',
       totalDeposited: '0',
@@ -623,11 +631,13 @@ export const INITIAL_FINANCE_STATE: FinanceState = {
   netWorthHistory: [],
   lastStockUpdate: Date.now(),
   lastDividendPayout: Date.now(),
+  incomeAccrual: { at: Date.now(), stocks: {}, funds: {} },
   stockBuyDay: { day: 0, bought: '0' },
   stats: {
     totalStockProfits: '0',
     totalStockLosses: '0',
     totalDividends: '0',
+    totalFundIncome: '0',
     totalLoanInterestPaid: '0',
     loansFullyPaid: 0,
     loansDefaulted: 0,

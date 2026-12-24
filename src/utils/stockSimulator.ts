@@ -9,7 +9,7 @@
 import Decimal from 'break_eternity.js';
 import type { Stock, InvestmentFund } from '../core/gameTypes.finance';
 import { VOLATILITY_MULTIPLIERS } from '../core/constants/stocks';
-import { FUND_EPOCH_MS, INITIAL_FUND_NAV } from '../core/constants/funds';
+import { INITIAL_FUND_NAV } from '../core/constants/funds';
 import { FUND_STOCK_SHARE } from '../core/constants/financeParams';
 import { FINANCE_CONFIG } from '../core/gameTypes.finance';
 import { D } from '../core/math/format';
@@ -223,26 +223,18 @@ export function generateRandomMarketEvent(stocks: Stock[]): MarketEvent | null {
   }
 }
 
-const YEAR_MS = 365 * 24 * 60 * 60 * 1000;
-
 /**
- * Стоимость пая — чистая функция от цен акций и времени, без оглядки на прошлую стоимость.
+ * Стоимость пая — чистая функция от цен акций, без оглядки на прошлую стоимость.
  *
  * Что было (аудит 12.2026, п. 26): новая стоимость = ПРЕДЫДУЩАЯ × (1 + отклонение акций × 0.1).
  * Отклонение от базовой цены — это уровень, а не прирост, поэтому бумаги на 5% дороже базы
- * поднимали пай на 0.5% при КАЖДОМ пересчёте, а пересчёт шёл раз в 5 секунд — ×36 за час. По той
- * же причине «годовая» доходность капала в 60 раз быстрее подписи: период в формуле — 5 минут.
+ * поднимали пай на 0.5% при КАЖДОМ пересчёте, а пересчёт шёл раз в 5 секунд — ×36 за час. Чистая
+ * функция это закрывает: сколько раз её ни вызови, ответ тот же.
  *
- * Чистая функция закрывает обе беды сразу: сколько раз её ни вызови, ответ тот же. Доходность
- * линейная: «18%/год» и комиссия 2% на карточке — это ровно +16% за год.
- *
- * @param timeMs часы СЕРВЕРА биржи: по часам игрока доходность накручивалась бы переводом времени
+ * Роста по времени в пае больше нет (bigplan 72): «18% годовых» за забег в несколько часов — это
+ * ноль. Доход фонд платит на счёт раз в полчаса — core/systems/investmentIncome.ts.
  */
-export function fundNavAt(
-  fund: Pick<InvestmentFund, 'composition' | 'annualReturn' | 'managementFee'>,
-  stocks: readonly Stock[],
-  timeMs: number,
-): Decimal {
+export function fundNavAt(fund: Pick<InvestmentFund, 'composition'>, stocks: readonly Stock[]): Decimal {
   let basketChange = 0;
   for (const component of fund.composition) {
     const stock = stocks.find(s => s.id === component.stockId);
@@ -250,11 +242,7 @@ export function fundNavAt(
     basketChange += (Number(stock.currentPrice) / Number(stock.basePrice) - 1) * component.weight;
   }
 
-  const years = Math.max(0, timeMs - FUND_EPOCH_MS) / YEAR_MS;
-  const growth = 1 + (fund.annualReturn - fund.managementFee) * years;
-  const nav = INITIAL_FUND_NAV * (1 + basketChange * FUND_STOCK_SHARE.get()) * growth;
-
-  return D(Math.max(MIN_FUND_NAV, nav));
+  return D(Math.max(MIN_FUND_NAV, INITIAL_FUND_NAV * (1 + basketChange * FUND_STOCK_SHARE.get())));
 }
 
 const MIN_FUND_NAV = 10;
@@ -267,7 +255,7 @@ const MIN_FUND_NAV = 10;
 export function updateAllFundNavs(funds: InvestmentFund[], stocks: Stock[], timeMs: number): InvestmentFund[] {
   let changed = false;
   const next = funds.map(fund => {
-    const value = fundNavAt(fund, stocks, timeMs).toString();
+    const value = fundNavAt(fund, stocks).toString();
     if (value === fund.navPerShare) return fund;
     changed = true;
     return {

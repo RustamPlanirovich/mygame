@@ -130,20 +130,6 @@ for (const key of Object.keys(BASE_RESOURCE_PRICES) as ResourceType[]) {
 }
 
 /**
- * Модификаторы цен для рыночных событий
- */
-export const MARKET_EVENT_MODIFIERS = {
-  normal: { name: 'Обычный рынок', multiplier: 1.0 },
-  war: { name: 'Военное время', multiplier: 1.5 }, // +50% к ценам
-  deficit: { name: 'Дефицит', multiplier: 1.8 }, // +80% к ценам
-  surplus: { name: 'Перепроизводство', multiplier: 0.7 }, // -30% к ценам
-  boom: { name: 'Экономический бум', multiplier: 1.2 }, // +20% к ценам
-  crisis: { name: 'Кризис', multiplier: 0.5 }, // -50% к ценам
-} as const;
-
-export type MarketEventType = keyof typeof MARKET_EVENT_MODIFIERS;
-
-/**
  * Ресурсы, которыми торгует биржа, — единственный список на весь клиент.
  *
  * Было два: этот из 30 и свой у панелей биржи из 52. Справочник смотрел сюда и писал «вне рынка»
@@ -170,27 +156,3 @@ export const MARKET_RESOURCES: TradeResourceType[] = [
 
 /** Тот же список для мест, где под рукой любой ResourceType: `includes` не примет более узкий тип. */
 export const TRADEABLE_RESOURCES: ResourceType[] = MARKET_RESOURCES;
-
-/**
- * Вычисление цены продажи с учетом события
- */
-export function calculateSellPrice(
-  resource: ResourceType,
-  event: MarketEventType = 'normal'
-): Decimal {
-  const basePrice = BASE_RESOURCE_PRICES[resource] ?? D(1);
-  const modifier = MARKET_EVENT_MODIFIERS[event]?.multiplier ?? 1.0;
-  return basePrice.mul(D(modifier));
-}
-
-/**
- * Вычисление цены покупки (обычно выше цены продажи)
- * Наценка 30% для баланса
- */
-export function calculateBuyPrice(
-  resource: ResourceType,
-  event: MarketEventType = 'normal'
-): Decimal {
-  const sellPrice = calculateSellPrice(resource, event);
-  return sellPrice.mul(D(1.3)); // +30% наценка для покупки
-}

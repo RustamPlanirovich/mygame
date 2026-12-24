@@ -5,12 +5,12 @@
 
 import { memo, useState } from 'react';
 import Decimal from 'break_eternity.js';
-import { useFinanceStore } from '../../../features/financeStore';
+import { incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { formatNumber, D } from '../../../core/math/format';
 import { FINANCE_CONFIG } from '../../../core/gameTypes.finance';
 import { pledgedSavings } from '../../../utils/loanCalculator';
 import { OFFLINE_MAX_SECONDS } from '../../../core/systems/offlineProgress';
-import { Panel, Stat } from '../../ui';
+import { Alert, Panel, Stat } from '../../ui';
 
 interface BankAccountProps {
   creditsBalance: Decimal;
@@ -86,20 +86,15 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
     }
   };
 
-  /*
-   * Ставка за пятиминутку — доли процента, `toFixed(1)` показывал бы «0.1%» вместо «0.05%».
-   * Годовую ставку тут больше не считаем: при сложном проценте `Math.pow(1.02, 105120)` не
-   * влезал в double, и панель честно печатала «≈Infinity% годовых».
-   */
-  const periodRatePercent = trimZeros(bank.interestRate * 100, 3);
-  const periodsPerDay = (24 * 60) / 5;
-  const dailyRatePercent = trimZeros(bank.interestRate * periodsPerDay * 100, 1);
+  // Ставка за час — та же мера, что у фондов и дивидендов: иначе их не сравнить (bigplan 72).
+  const periodsPerHour = (60 * 60 * 1000) / FINANCE_CONFIG.INTEREST_INTERVAL_MS;
+  const hourlyRatePercent = trimZeros(bank.interestRate * periodsPerHour * 100, 2);
 
-  // Проценты капают только на тело вклада: сверх потолка деньги просто лежат.
+  // Проценты капают только на тело вклада и за вычетом долгов — ровно то, что начислит стор.
   const principalCap = D(FINANCE_CONFIG.SAVINGS_INTEREST_PRINCIPAL_CAP);
   const savings = D(bank.savingsBalance);
-  const earningPrincipal = savings.gt(principalCap) ? principalCap : savings;
-  const perPeriodIncome = earningPrincipal.mul(bank.interestRate);
+  const { vaultPerHour, debtCostPerHour } = incomeSummary();
+  const perPeriodIncome = vaultPerHour.div(periodsPerHour);
   const capReached = savings.gt(principalCap);
   const offlineHours = Math.floor(OFFLINE_MAX_SECONDS / 3600);
 
@@ -153,12 +148,20 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
             </div>
             <div className="text-right">
               <div className="font-mono text-2xl font-bold tabular-nums text-emerald-400">
-                {periodRatePercent}%
+                {hourlyRatePercent}%
               </div>
-              <div className="text-sm text-slate-400">за период</div>
+              <div className="text-sm text-slate-400">в час</div>
             </div>
           </div>
         </div>
+
+        {debtCostPerHour.gt(0) && (
+          <Alert tone="warning">
+            Долги вычитаются из вложенного — сначала из самого доходного. Сейчас это{' '}
+            <span className="font-mono tabular-nums">−{formatNumber(debtCostPerHour)}</span> ₡ в час:
+            верните долг банку или игрокам, и доход вернётся.
+          </Alert>
+        )}
 
         {/* Статистика */}
         {/* Подписи укорочены: «Всего заработано» в треть панели не помещалось */}
@@ -317,10 +320,7 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
       <Panel title="ℹ️ Информация">
         <ul className="space-y-1 list-disc list-inside text-sm text-slate-400">
           <li>Проценты начисляются автоматически каждые 5 минут</li>
-          <li>
-            Ставка: <span className="font-mono tabular-nums">{periodRatePercent}</span>% за период
-            (≈<span className="font-mono tabular-nums">{dailyRatePercent}</span>% в сутки)
-          </li>
+          <li>Новый взнос начинает приносить доход со следующего начисления</li>
           <li>
             Доход идёт с первых{' '}
             <span className="font-mono tabular-nums">{formatNumber(principalCap)}</span> ₡ вклада —
@@ -332,6 +332,7 @@ function BankAccountImpl({ creditsBalance, onTransfer }: BankAccountProps) {
             За время отсутствия начисляется не больше, чем за{' '}
             <span className="font-mono tabular-nums">{offlineHours}</span> ч — как и у офлайн-добычи
           </li>
+          <li>Взятое в долг доход не приносит: долги банку и игрокам вычитаются из вклада, акций и фондов</li>
           <li>Сбережения защищены и не используются для покупок</li>
           <li>Снять можно в любой момент без штрафов — всё, кроме залога по кредитам</li>
         </ul>

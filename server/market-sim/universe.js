@@ -162,7 +162,6 @@ export const FUNDS = [
     id: 'stable_index',
     name: 'Stable Index Fund',
     riskLevel: 1,
-    annualReturn: 0.05,
     composition: [
       { stockId: 'ores', weight: 0.25 },
       { stockId: 'enrg', weight: 0.25 },
@@ -174,7 +173,6 @@ export const FUNDS = [
     id: 'growth_leaders',
     name: 'Growth Leaders Fund',
     riskLevel: 3,
-    annualReturn: 0.12,
     composition: [
       { stockId: 'chip', weight: 0.3 },
       { stockId: 'slrs', weight: 0.25 },
@@ -186,7 +184,6 @@ export const FUNDS = [
     id: 'tech_innovation',
     name: 'Tech Innovation Fund',
     riskLevel: 4,
-    annualReturn: 0.18,
     composition: [
       { stockId: 'chip', weight: 0.25 },
       { stockId: 'qntm', weight: 0.3 },
@@ -198,7 +195,6 @@ export const FUNDS = [
     id: 'high_dividend',
     name: 'High Dividend Income Fund',
     riskLevel: 2,
-    annualReturn: 0.08,
     composition: [
       { stockId: 'arms', weight: 0.3 },
       { stockId: 'enrg', weight: 0.3 },
@@ -210,7 +206,6 @@ export const FUNDS = [
     id: 'balanced_portfolio',
     name: 'Balanced Portfolio Fund',
     riskLevel: 2,
-    annualReturn: 0.07,
     composition: [
       { stockId: 'ores', weight: 0.15 },
       { stockId: 'enrg', weight: 0.15 },

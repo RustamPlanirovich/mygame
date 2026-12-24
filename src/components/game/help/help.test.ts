@@ -25,6 +25,12 @@ import { POLICIES } from '../../../core/constants/policies';
 import { tradeTerms } from '../../../core/systems/marketPrice';
 import { INFLUENCE_PER_SECOND } from '../../../core/production/currencyRates';
 import { REPEATABLE_RESEARCHES } from '../../../core/constants/repeatableResearch';
+import { MARKET_EVENTS } from '../../../core/systems/baseMarket';
+import { DIVIDEND_YIELD_CAP, dividendHourlyRate } from '../../../core/systems/investmentIncome';
+import { FINANCE_CONFIG } from '../../../core/gameTypes.finance';
+import { FUND_DEFINITIONS, LOAN_PRODUCTS, calculateInterestRate } from '../../../core/constants/funds';
+import { DIVIDEND_PRINCIPAL_CAP, FUND_PRINCIPAL_CAP, INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
+import { loanOverpaymentPercent } from '../../../utils/loanCalculator';
 
 // ─────────────────────────────────────────────────────────── оглавление
 
@@ -250,6 +256,39 @@ describe('числа в статьях сходятся с игрой', () => {
       const amounts = (price.match(/\d[\d ]*/g) ?? []).map((n) => Number(n.replace(/ /g, '')));
       expect(amounts.sort((x, y) => x - y), research.name).toEqual(Object.values(research.baseCost).sort((x, y) => x - y));
     }
+  });
+
+  it('события рынка и наценка — те же, что в игре (bigplan 72)', () => {
+    const rows = [...body('market').matchAll(/^\| ([^|]+) \| ×([\d.]+) \|$/gm)].map((m) => [m[1], Number(m[2])]);
+    expect(new Map(rows as [string, number][])).toEqual(new Map(MARKET_EVENTS.map((e) => [e.name, e.multiplier])));
+    const { sell, buy } = tradeTerms({ policyTradePrice: 1.25, sellCredits: 1.3, tradeMargin: 1.5 });
+    expect(buy / sell).toBeCloseTo(1.3, 9);
+    expect(body('market')).toContain('цена продажи × 1.3');
+  });
+
+  it('доход фондов, дивидендов и вклада — те же числа, что в расчёте; «годовых» и «в неделю» нет (bigplan 72)', () => {
+    const text = body('finance');
+    const rows = [...text.matchAll(/^\| ([^|]+) \| ([\d.]+)% \| (\d) \| ([\d ]+) \|$/gm)]
+      .map((m) => [m[1], Number(m[2]), Number(m[3]), Number(m[4].replace(/ /g, ''))]);
+    const real = FUND_DEFINITIONS.map((f) => [f.name, Math.round(f.hourlyIncome * 1000) / 10, f.riskLevel, f.minInvestment]);
+    expect(new Set(rows.map(String))).toEqual(new Set(real.map(String)));
+
+    const perHour = (percent: number) => `${Math.round(percent * 1000) / 10}%`;
+    expect(text).toContain(`до ${perHour(dividendHourlyRate(DIVIDEND_YIELD_CAP))} стоимости бумаг в час`);
+    expect(text).toContain(`${perHour((FINANCE_CONFIG.SAVINGS_INTEREST_RATE * 3_600_000) / FINANCE_CONFIG.INTEREST_INTERVAL_MS)} в час`);
+    expect(INCOME_PAYOUT_MINUTES.get()).toBe(30);
+    expect(text.match(/раз в 30 минут/g)).toHaveLength(2);
+    expect(DIVIDEND_PRINCIPAL_CAP.get()).toBe(200_000);
+    expect(FUND_PRINCIPAL_CAP.get()).toBe(200_000);
+    expect(text.match(/первых 200 000 ₡/g)).toHaveLength(2);
+    expect(text).not.toMatch(/годовых|в неделю/);
+  });
+
+  it('переплата по кредитам в таблице — от лучшего рейтинга до худшего допустимого (bigplan 72)', () => {
+    const rows = [...body('finance').matchAll(/ \| ([\d.]+)–([\d.]+)% \| (\d+) дней/g)].map((m) => [Number(m[1]), Number(m[2]), Number(m[3])]);
+    const cost = (p: (typeof LOAN_PRODUCTS)[number], score: number) =>
+      Math.round(loanOverpaymentPercent(calculateInterestRate(p.baseInterestRate, score), p.termDays) * 10) / 10;
+    expect(rows).toEqual(LOAN_PRODUCTS.map((p) => [cost(p, 850), cost(p, p.minCreditScore), p.termDays]));
   });
 
   it('частота шага названа одинаково во всех статьях', () => {

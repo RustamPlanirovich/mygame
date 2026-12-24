@@ -30,13 +30,14 @@ export const MARKET_UPDATE_SECONDS = balanceNumber({
   step: 1,
 });
 
+// ±5% набирали на складе ±13% от базовой: один этот шум окупал круг «купил — продал» (bigplan 72).
 const MARKET_VOLATILITY = balanceNumber({
   key: 'market.volatility',
   group: 'Рынок',
   section: 'Колебания цен',
   label: 'Разброс цены за одно обновление',
-  hint: 'Доля: 0.05 — цена гуляет в пределах ±5%',
-  default: 0.05,
+  hint: 'Доля: 0.03 — цена гуляет в пределах ±3%',
+  default: 0.03,
   min: 0,
   max: 0.9,
   step: 0.01,
@@ -169,14 +170,24 @@ export const INITIAL_MARKET = {
   history: recordPrices(undefined, baseMarketPricesSnapshot(), Date.now()),
 };
 
-// Market events configuration
-const MARKET_EVENTS: MarketEvent[] = [
+/*
+ * СОБЫТИЯ РЫНКА — единственная таблица (второй список лежал в constants/market.ts).
+ *
+ * Разброс был ×0,5 … ×1,8 при наценке покупки 30%: закупиться в кризис и продать в дефицит
+ * приносило 85% за круг, круг — пять минут, и рынок кормил втрое лучше базы (bigplan 72).
+ *
+ * ПРАВИЛО ДЛЯ НОВЫХ ЧИСЕЛ: самый дорогой множитель, делённый на самый дешёвый, меньше
+ * 1 + `market.min_spread` (сейчас 1,20 / 0,95 = 1,26 против 1,30). Тогда одни события круг не
+ * окупают ни при каких бонусах — сторожит baseMarket.test.ts. Вверх рынок ходит сильнее, чем вниз:
+ * подорожание радует того, кто продаёт своё, а дешевизна нужна только скупщику.
+ */
+export const MARKET_EVENTS: readonly MarketEvent[] = [
   { id: 'normal', name: 'Обычный рынок', multiplier: 1.0 },
-  { id: 'war', name: 'Военное время', multiplier: 1.5 },
-  { id: 'deficit', name: 'Дефицит ресурсов', multiplier: 1.8 },
-  { id: 'surplus', name: 'Перепроизводство', multiplier: 0.7 },
-  { id: 'boom', name: 'Экономический бум', multiplier: 1.2 },
-  { id: 'crisis', name: 'Экономический кризис', multiplier: 0.5 },
+  { id: 'war', name: 'Военное время', multiplier: 1.12 },
+  { id: 'deficit', name: 'Дефицит ресурсов', multiplier: 1.2 },
+  { id: 'surplus', name: 'Перепроизводство', multiplier: 0.97 },
+  { id: 'boom', name: 'Экономический бум', multiplier: 1.07 },
+  { id: 'crisis', name: 'Экономический кризис', multiplier: 0.95 },
 ];
 
 /*
@@ -192,10 +203,11 @@ const MARKET_EVENT_MULTIPLIER = Object.fromEntries(
       group: 'Рынок',
       section: 'События рынка',
       label: `Множитель цен: ${event.name}`,
+      hint: 'Самый дорогой, делённый на самый дешёвый, держите ниже 1,3 — иначе перепродажа выгоднее базы',
       default: event.multiplier,
       min: 0.01,
       max: 100,
-      step: 0.05,
+      step: 0.01,
     }),
   ]),
 );
@@ -251,12 +263,10 @@ export const updateMarketPrices = (prevPrices: Record<TradeResourceType, Decimal
   // Параметры читаются один раз на обновление: правка посреди цикла дала бы рынку два правила.
   const spread = MARKET_VOLATILITY.get();
   const pull = MARKET_PULL_TO_BASE.get();
-  // Без правки это ровно прежние 0.95/1.05 и 0.9: в double 1 ∓ 0.05 и 1 − 0.1 точны.
   const low = 1 - spread;
   const high = 1 + spread;
   const keep = 1 - pull;
 
-  // Apply small volatility to prices (±5%)
   for (const res of TRADEABLE) {
     const volatility = randomInRange(low, high);
     const basePrice = BASE_MARKET_PRICES[res];

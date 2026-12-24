@@ -18,6 +18,7 @@ import { ADVISOR_PRICES } from '../core/gameTypes.ai';
 import { D, formatNumber } from '../core/math/format';
 import { planUnfreeze, recordClosedTrade, type TraderCapital } from '../core/systems/autoTraderCapital';
 import { FINANCE_CONFIG } from '../core/gameTypes.finance';
+import { unsecuredDebt } from '../core/systems/investmentIncome';
 import {
   RISK_PROFILE,
   normalizeDividends,
@@ -295,6 +296,35 @@ function executeTrade(rec: AdvisorRecommendation, maxAmount?: Decimal): TradeRes
     default:
       return { success: false, error: 'Этот совет выполняется вручную на вкладке «P2P»' };
   }
+}
+
+/*
+ * ДОЛГ ДРУГИМ ИГРОКАМ — для дохода вклада и вложений (bigplan 72): заёмное его не приносит, а о
+ * займах знает только сервер. Держим отдельно от `myLoansAsBorrower`: тот при ошибке ответа
+ * становится пустым списком, и сбой связи выглядел бы как «долгов нет».
+ */
+let playerDebt: Decimal | null = null;
+let playerDebtAskedAt = 0;
+/** Займы меняются редко, а после своих действий список перечитывается сразу. */
+const PLAYER_DEBT_REFRESH_MS = 5 * 60_000;
+const PLAYER_DEBT_RETRY_MS = 60_000;
+
+function rememberPlayerDebt(loans: P2PLoan[]): void {
+  playerDebt = unsecuredDebt(loans);
+}
+
+/** null — сервер ещё не отвечал. Сам спрашивает, когда ответ устарел; зовётся, только если есть что начислять. */
+function currentPlayerDebt(): Decimal | null {
+  const age = Date.now() - playerDebtAskedAt;
+  if (age < 0 || age >= (playerDebt === null ? PLAYER_DEBT_RETRY_MS : PLAYER_DEBT_REFRESH_MS)) {
+    playerDebtAskedAt = Date.now();
+    fetchWithAuth('/p2p/my/loans-as-borrower')
+      .then((res) => {
+        if (res.ok) rememberPlayerDebt(res.loans);
+      })
+      .catch(() => {}); // нет связи — спросим снова, прежний ответ остаётся в силе
+  }
+  return playerDebt;
 }
 
 /**
@@ -650,6 +680,7 @@ export const useAdvisorStore = create<AdvisorStore>()(
             fetchWithAuth('/p2p/my/profile'),
           ]);
 
+          if (borrowerRes.ok) rememberPlayerDebt(borrowerRes.loans);
           set({
             p2pCreditScore: profileRes.ok ? profileRes.profile.score : get().p2pCreditScore,
             myP2POffers: offersRes.ok ? offersRes.offers : [],
@@ -1268,4 +1299,5 @@ registerAdvisorBridge({
   hydrate: hydrateAdvisor,
   reset: () => useAdvisorStore.getState().resetAdvisor(),
   dividendYield: (stockId) => useAdvisorStore.getState().getAIDividendYield(stockId),
+  playerDebt: currentPlayerDebt,
 });

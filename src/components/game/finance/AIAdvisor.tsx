@@ -8,6 +8,7 @@ import { useAdvisorStore } from '../../../features/advisorStore';
 import { useFinanceStore } from '../../../features/financeStore';
 import { formatNumber, D } from '../../../core/math/format';
 import { ADVISOR_PRICES } from '../../../core/gameTypes.ai';
+import { dividendHourlyRate } from '../../../core/systems/investmentIncome';
 import type { FinancialAdvisorTier, AdvisorRecommendation } from '../../../core/gameTypes.ai';
 import { Badge, EmptyState, Field, Panel, Stat } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
@@ -643,7 +644,7 @@ function AIAdvisorImpl() {
         <Panel
           title={
             <span className="flex items-center gap-2">
-              <GameIcon icon="💰" /> AI Дивиденды, % в неделю
+              <GameIcon icon="💰" /> AI Дивиденды, % в час
               <Badge tone={dividendPrediction.source === 'ai' ? 'accent' : 'neutral'}>
                 {dividendPrediction.source === 'ai' ? 'AI' : 'Базовые'}
               </Badge>
@@ -678,7 +679,7 @@ function AIAdvisorImpl() {
                               : 'text-slate-400'
                         }`}
                       >
-                        {(dividend.newYield * 100).toFixed(1)}%
+                        {(dividendHourlyRate(dividend.newYield) * 100).toFixed(2)}%
                       </span>
                       <span className="text-xs text-slate-500 max-w-32 truncate" title={dividend.reason}>
                         <IconText>{dividend.reason}</IconText>

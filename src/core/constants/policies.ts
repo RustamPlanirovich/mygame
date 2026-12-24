@@ -258,7 +258,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   free_market: {
     id: 'free_market',
     name: 'Свободный рынок',
-    description: 'Продажа ресурсов на рынке базы дороже на 25%',
+    description: 'Продажа ресурсов на рынке базы дороже на 25%, покупка дорожает вслед за ней',
     category: 'economic',
     influenceCost: 150,
     influenceUpkeep: 0.35,
@@ -280,7 +280,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   export_economy: {
     id: 'export_economy',
     name: 'Экспортная экономика',
-    description: 'Продажа ресурсов приносит +30% кредитов',
+    description: 'Продажа ресурсов приносит +30% кредитов, покупка дорожает вслед за ней',
     category: 'economic',
     influenceCost: 180,
     influenceUpkeep: 0.5,

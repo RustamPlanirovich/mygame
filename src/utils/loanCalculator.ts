@@ -113,6 +113,14 @@ export function calculateTotalInterest(
 }
 
 /**
+ * Переплата за весь срок, % от взятого: сколько кредит стоит на самом деле. «15% годовых» у
+ * недельного кредита — это 1,3% за неделю, а забег короче года в сотни раз (bigplan 72).
+ */
+export function loanOverpaymentPercent(annualRate: number, termDays: number): number {
+  return calculateTotalInterest(D(100), annualRate, termDays).toNumber();
+}
+
+/**
  * Создаёт новый кредит
  */
 export function createLoan(

@@ -63,7 +63,8 @@ describe('купил груз на рынке базы — сдал', () => {
       const contract = createContract(input({ random: rnd }));
       const now = contract.acceptedAt + rnd() * (contract.expiresAt - contract.acceptedAt);
       const m = market({
-        prices: prices(0.5 + rnd()),
+        // Обвал до трети цены: с наценкой покупки в 30 % (bigplan 72) потолок выплаты достаётся только при таком.
+        prices: prices(0.3 + rnd() * 1.2),
         eventMultiplier: pick([0.5, 0.7, 1, 1.2, 1.5, 1.8]),
         terms: tradeTerms({ policyTradePrice: pick([1, 1.1, 1.25]), sellCredits: pick([1, 1.2, 1.5]), tradeMargin: 1 + rnd() * 2 }),
       });

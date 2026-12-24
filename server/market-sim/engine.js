@@ -58,11 +58,11 @@ export const RATE_LAG_LEN = 144;
 export const ENGINE_VERSION = 2;
 
 /**
- * Жёсткий потолок дивидендной доходности.
+ * Жёсткий потолок дивидендной ставки.
  *
- * ВАЖНО: доходность — ЗА НЕДЕЛЮ, а не годовая: core/systems/dividends.ts на клиенте платит
- * positionValue * newYield каждые 7 дней (сверху ещё потолок суммы DIVIDEND_PRINCIPAL_CAP).
- * Расширять этот потолок нельзя: клиент всё равно срежет выплату до 6%.
+ * ВАЖНО: ставка — не годовая и не недельная: бумага отдаёт её за DIVIDEND_YIELD_HOURS часов
+ * (на клиенте, по умолчанию 4) — core/systems/investmentIncome.ts; сверху ещё потолок суммы
+ * DIVIDEND_PRINCIPAL_CAP. Расширять этот потолок нельзя: клиент всё равно срежет ставку до 6%.
  */
 export const DIV_YIELD_CAP = 0.06;
 

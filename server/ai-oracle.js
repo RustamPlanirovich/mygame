@@ -300,8 +300,10 @@ ${JSON.stringify({ overallSentiment: local.overallSentiment, stocks: facts, cred
 
 /** Пояснения к дивидендам */
 function explainDividendsByAI(apiKey, local) {
+  // Самих ставок не шлём: у них своя мера (за сколько часов — решает клиент), и модель писала бы «3% годовых».
+  const facts = local.dividendUpdates.map(({ stockId, change, reason }) => ({ stockId, change, facts: reason }));
   return askForTexts(apiKey, `Дивиденды, назначенные игрой на следующий час:
-${JSON.stringify(local.dividendUpdates)}
+${JSON.stringify(facts)}
 
 Объясни решение каждой компании (change: increased - повысила, decreased - снизила, unchanged - оставила).
 
