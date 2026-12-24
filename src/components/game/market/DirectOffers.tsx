@@ -295,7 +295,7 @@ export function DirectOffers() {
                 </p>
                 <p className="text-3xs text-content-faint">
                   Списание и зачисление происходят внутри сейфа биржи. Чтобы пользоваться товаром в
-                  игре, выведите его во вкладке «Кошелёк биржи».
+                  игре, выведите его во вкладке «Кошелёк».
                 </p>
                 {confirmingShort && (
                   <Alert tone="danger" title="В сейфе не хватает средств">
@@ -525,7 +525,7 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
         hint="Предложение сразу отправляет товар в эскроу, поэтому сначала внесите ресурс в сейф биржи."
         action={
           <button type="button" className="btn btn-primary btn-xs" onClick={() => setActiveTab('vault')}>
-            Открыть «Кошелёк биржи»
+            Открыть «Кошелёк»
           </button>
         }
       />

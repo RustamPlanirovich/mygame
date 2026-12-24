@@ -56,6 +56,32 @@ function generatorOutput(upgrades: Partial<Record<PrestigeUpgradeId, number>>, f
   return energy() - before;
 }
 
+describe('стартовые улучшения (bigplan 71)', () => {
+  const rich = () => useGameStore.setState((s) => ({ prestige: { ...s.prestige, availableQuantumPoints: 100, prestigeCount: 1 } }));
+  const currency = () => {
+    const { credits, researchPoints, influence: inf } = useGameStore.getState().currency;
+    return [credits, researchPoints, inf].map(Number);
+  };
+
+  it('до первого здания «Квантовый Стартер» приходит сразу и в QP не считается', () => {
+    rich();
+    const [credits, points, inf] = currency();
+    useGameStore.getState().buyPrestigeUpgrade('quantum_starter');
+    expect(currency()).toEqual([credits + 10_000, points + 1000, inf + 500]);
+    const input = quantumPointsInputOf(useGameStore.getState());
+    expect([input.runCredits, input.researchPoints, input.influence].map(Number)).toEqual([0, 0, 0]);
+  });
+
+  it('на начатом забеге бонус ждёт следующего', () => {
+    rich();
+    place({ '5,5': 'generator_mk1' });
+    const before = currency();
+    useGameStore.getState().buyPrestigeUpgrade('quantum_starter');
+    expect(useGameStore.getState().prestige.upgrades.quantum_starter).toBe(1);
+    expect(currency()).toEqual(before);
+  });
+});
+
 describe('производство', () => {
   it('«Квантовое Производство» 5 ур. поднимает выпуск в 1,1^5 раза', () => {
     const base = generatorOutput({});

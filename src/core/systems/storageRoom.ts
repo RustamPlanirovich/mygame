@@ -108,6 +108,9 @@ export function storageRoomNotice(
   const fits = formatNumber(check.fits);
   const overflow = formatNumber(check.overflow);
 
+  // Разница меньше точности показа: «купится только 1.30K из 1.30K» ни о чём не говорит (bigplan 71).
+  if (outcome === 'clamp' && !check.isFull && fits === want) return null;
+
   if (check.isFull) {
     const title = `Склад «${label}» заполнен`;
     switch (outcome) {
@@ -142,4 +145,29 @@ export function storageRoomNotice(
     case 'stay':
       return { title, text: `Свободно ${room} — выведется только столько, ещё ${overflow} останется в сейфе.` };
   }
+}
+
+/** Что на самом деле сделает кнопка «Купить» спот-рынка: она берёт, сколько влезет и на сколько хватит денег. */
+export function buyPreview(input: { want: Decimal; room: Decimal; credits: Decimal; unitPrice: Decimal }): {
+  buys: Decimal;
+  cost: Decimal;
+  /** Чего не хватило: места, денег или всего хватает. */
+  limit: 'room' | 'credits' | null;
+} {
+  const { want, room, credits, unitPrice } = input;
+  const affordable = unitPrice.gt(0) ? credits.max(0).div(unitPrice) : D(0);
+  const buys = want.min(room).min(affordable).max(0);
+  // Купить нельзя ничего — показываем цену всего запроса, иначе «0 ₡» скрыл бы, сколько не хватает.
+  const cost = unitPrice.mul(buys.gt(0) ? buys : want);
+  const limit = buys.gte(want) ? null : room.lt(affordable) ? 'room' : 'credits';
+  return { buys, cost, limit };
+}
+
+/**
+ * Число для поля ввода: до сотых, с округлением вниз. Кнопки «МАКС» и «ВСЁ» и подсказка цены писали
+ * туда «3.3828133783926924» (bigplan 71). Доли меньше сотой и очень большие числа остаются как есть.
+ */
+export function inputAmount(value: Decimal): string {
+  if (value.lt(0.01) || value.gte(1e13)) return value.toString();
+  return String(Math.floor(value.toNumber() * 100) / 100);
 }

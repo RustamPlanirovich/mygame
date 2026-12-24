@@ -16,8 +16,9 @@ import { RotateCcw, Zap, Star, Info } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Modal } from '../ui';
 import { askConfirm } from '../../features/confirmStore';
-import { ascensionMessage, prestigeMessage } from '../../core/systems/confirmTexts';
+import { ascensionMessage, formatPoints, prestigeMessage } from '../../core/systems/confirmTexts';
 import { runLossLines } from '../../core/systems/runLoss';
+import { givesStartBonus, isRunEmpty } from '../../core/systems/runStart';
 import { bankFacts } from '../../features/financeStore';
 import { GameIcon, IconText } from '../ui/icons';
 
@@ -48,6 +49,15 @@ export function PrestigePanel() {
   const currentMapId = useGameStore((s) => (s.maps?.currentMapId ?? 'map_crash_site') as MapId);
   const [runMapId, setRunMapId] = useState<MapId>(currentMapId);
   const inSandbox = isSandboxMap(currentMapId);
+  // Стартовый бонус на пустом забеге приходит сразу, на начатом ждёт следующего — и карточка об этом
+  // говорит до покупки (bigplan 71).
+  const runEmpty = useGameStore(isRunEmpty);
+  const startBonusNote = (id: PrestigeUpgradeId) =>
+    !givesStartBonus(id)
+      ? null
+      : runEmpty
+        ? 'Забег ещё пуст: стартовый бонус придёт сразу.'
+        : 'Стартовый бонус придёт в следующем забеге: этот уже начат.';
 
   /*
    * Панель подписана на весь стор (`useGameStore()` без селектора), поэтому
@@ -80,7 +90,7 @@ export function PrestigePanel() {
    * настройка «Подтверждение сноса» — про здания, а здесь на кону весь забег.
    */
   // Банк и взносы — с суммами на момент нажатия, а не на момент отрисовки.
-  const lossesNow = () => runLossLines({ bank: bankFacts(), megastructures: useGameStore.getState().megastructures });
+  const lossesNow = () => runLossLines({ bank: bankFacts(), run: useGameStore.getState() });
   const confirmPrestige = async () => {
     const agreed = await askConfirm({
       title: 'Начать новый забег?',
@@ -147,6 +157,9 @@ export function PrestigePanel() {
         </div>
 
         <p className="text-[11px] text-gray-400 mb-2 line-clamp-2"><IconText>{upgrade.description}</IconText></p>
+        {!maxed && startBonusNote(upgradeId) && (
+          <p className="text-[10px] text-yellow-300 mb-2">{startBonusNote(upgradeId)}</p>
+        )}
 
         {/* Кнопки действий */}
         {!maxed ? (
@@ -162,7 +175,7 @@ export function PrestigePanel() {
                 : 'bg-gray-700 text-gray-500 cursor-not-allowed'
             }`}
           >
-            {check.canBuy ? `Купить за ${cost} QP` : (check.reason || 'Недоступно')}
+            {check.canBuy ? `Купить за ${formatPoints(cost)} QP` : (check.reason || 'Недоступно')}
           </button>
         ) : (
           <div className="text-center py-1.5">
@@ -230,11 +243,11 @@ export function PrestigePanel() {
         <div className="grid grid-cols-2 gap-2 mb-2">
           <div className="text-center">
             <p className="text-[10px] text-gray-400">Quantum Points</p>
-            <p className="text-base font-bold text-cyan-400">{prestige.availableQuantumPoints}</p>
+            <p className="text-base font-bold text-cyan-400">{formatPoints(prestige.availableQuantumPoints)}</p>
           </div>
           <div className="text-center">
             <p className="text-[10px] text-gray-400">Всего QP</p>
-            <p className="text-base font-bold text-purple-400">{prestige.lifetimeQuantumPoints}</p>
+            <p className="text-base font-bold text-purple-400">{formatPoints(prestige.lifetimeQuantumPoints)}</p>
           </div>
           <div className="text-center">
             <p className="text-[10px] text-gray-400">Престижей</p>
@@ -283,7 +296,7 @@ export function PrestigePanel() {
         {!inSandbox && (
         <div className="mt-2 p-2 rounded-lg border border-purple-500/30 bg-purple-900/20">
           <p className="text-white text-center mb-1 text-[11px]">
-            При престиже вы получите: <span className="font-bold text-cyan-400">{quantumGain} Quantum Points</span>
+            При престиже вы получите: <span className="font-bold text-cyan-400">{formatPoints(quantumGain)} Quantum Points</span>
           </p>
           {/* За что платят: пик производства забега, а не число зданий (Scens/19, этап 0.2). */}
           <p className="text-[10px] text-gray-400 text-center mb-1">
@@ -381,11 +394,11 @@ export function PrestigePanel() {
             <div className="grid grid-cols-2 gap-2 mb-2">
               <div className="text-center">
                 <p className="text-[10px] text-gray-400">Ascension Points</p>
-                <p className="text-base font-bold text-purple-400">{ascension.ascensionPoints}</p>
+                <p className="text-base font-bold text-purple-400">{formatPoints(ascension.ascensionPoints)}</p>
               </div>
               <div className="text-center">
                 <p className="text-[10px] text-gray-400">Всего AP</p>
-                <p className="text-base font-bold text-pink-400">{ascension.lifetimeAscensionPoints}</p>
+                <p className="text-base font-bold text-pink-400">{formatPoints(ascension.lifetimeAscensionPoints)}</p>
               </div>
               <div className="text-center">
                 <p className="text-[10px] text-gray-400">Вознесений</p>
@@ -445,7 +458,7 @@ export function PrestigePanel() {
                 ] as const
               ).map(([label, { have, need, met }]) => (
                 <div key={label} className={met ? 'text-green-400' : 'text-red-400'}>
-                  <IconText>{met ? '✓' : '✗'}</IconText> {label}: {have.toLocaleString('ru-RU')} из {need.toLocaleString('ru-RU')}
+                  <IconText>{met ? '✓' : '✗'}</IconText> {label}: {formatPoints(have)} из {formatPoints(need)}
                 </div>
               ))}
               {/* QP зачисляет только престиж, а он сносит мегаструктуры: порядок действий неочевиден. */}
@@ -482,7 +495,7 @@ export function PrestigePanel() {
                         affordable ? 'bg-purple-600 hover:bg-purple-700 text-white' : 'bg-gray-700 text-gray-500 cursor-not-allowed'
                       }`}
                     >
-                      Купить за {upgrade.cost} AP
+                      Купить за {formatPoints(upgrade.cost)} AP
                     </button>
                   </div>
                 );
@@ -493,7 +506,7 @@ export function PrestigePanel() {
           {/* Кнопка Вознесения */}
           <div className="cyber-panel p-2">
             <p className="text-white text-center mb-1 text-[11px]">
-              При вознесении вы получите: <span className="font-bold text-purple-400">{ascensionGain} Ascension Points</span>
+              При вознесении вы получите: <span className="font-bold text-purple-400">{formatPoints(ascensionGain)} Ascension Points</span>
             </p>
             <p className="text-[10px] text-red-400 text-center mb-1 font-bold">
               <GameIcon icon="⚠️" /> ПОЛНЫЙ СБРОС! Все престиж-улучшения и прогресс будут потеряны!
@@ -618,6 +631,10 @@ export function PrestigePanel() {
                     </div>
                   </div>
 
+                  {!maxed && startBonusNote(selectedUpgrade) && (
+                    <p className="mb-4 text-sm text-yellow-300">{startBonusNote(selectedUpgrade)}</p>
+                  )}
+
                   {/* Требования */}
                   {upgrade.prerequisites.length > 0 && (
                     <div className="mb-4">
@@ -648,7 +665,7 @@ export function PrestigePanel() {
                           : 'bg-gray-700 text-gray-500 cursor-not-allowed'
                       }`}
                     >
-                      {check.canBuy ? `Купить за ${cost} QP` : (check.reason || 'Недоступно')}
+                      {check.canBuy ? `Купить за ${formatPoints(cost)} QP` : (check.reason || 'Недоступно')}
                     </button>
                   ) : (
                     <div className="text-center py-3 bg-green-900/30 border border-green-500 rounded-lg">

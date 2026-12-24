@@ -85,6 +85,26 @@ describe('обычная операция', () => {
     expect(server.state.puts.at(-1).vaultOp.id).toBe('ffffffff-ffff-4fff-bfff-ffffffffffff');
   });
 
+  it('заёмное в сейф не кладут: только «кредиты минус долг банку» (bigplan 71)', async () => {
+    const tab = await start(1000);
+    const { useFinanceStore } = await import('./financeStore');
+    expect(useFinanceStore.getState().takeLoan('standard_loan', D(20_000)).success).toBe(true);
+    // На руках 21 000, долг 20 000 с процентами: своих меньше тысячи.
+    const refused = await tab.market().depositToVault(CREDITS, '21000');
+    expect(refused).toMatchObject({ ok: false });
+    expect(refused.message).toContain('банку');
+    expect([tab.credits(), vault()]).toEqual([21_000, 0]);
+    // Своё вносится и при непогашенном кредите.
+    expect(await tab.market().depositToVault(CREDITS, '500')).toEqual({ ok: true });
+    expect([tab.credits(), saved(), vault()]).toEqual([20_500, 20_500, 500]);
+    // Вернул долг — предела нет.
+    tab.setCredits(50_000);
+    useFinanceStore.getState().payOffLoan(useFinanceStore.getState().loans[0].id);
+    const left = Math.floor(tab.credits());
+    expect(left).toBeGreaterThan(20_000);
+    expect(await tab.market().depositToVault(CREDITS, String(left))).toEqual({ ok: true });
+  });
+
   it('ждёт идущий автосейв, а не отказывает', async () => {
     const tab = await start(1000);
     const release = server.hold(PUT);

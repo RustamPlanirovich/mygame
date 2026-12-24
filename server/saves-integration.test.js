@@ -658,6 +658,17 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
       expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['750', 250]);
     });
 
+    it('заёмное у банка не вносится, своё — вносится (bigplan 71)', async () => {
+      const tab = await newTab('1000');
+      const loans = [{ status: 'active', remainingBalance: '900' }];
+      const data = { ...party('1000'), finance: { loans } };
+      const refused = await write(tab, { data, vaultOp: op('deposit', '101') });
+      expect([refused.status, refused.body.error]).toEqual([400, 'BORROWED_DEPOSIT']);
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['1000', 0]);
+      expect((await write(tab, { data: { ...party('1000'), finance: { loans } }, vaultOp: op('deposit', '100') })).status).toBe(200);
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['900', 100]);
+    });
+
     it.each([
       ['сумма', { amount: '-5' }, 'INVALID_AMOUNT'],
       ['сумма', { amount: '1e30' }, 'INVALID_AMOUNT'],

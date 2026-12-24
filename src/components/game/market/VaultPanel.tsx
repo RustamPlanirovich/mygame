@@ -13,7 +13,10 @@ import { useMarketStore } from '../../../features/marketStore';
 import { useGameStore } from '../../../features/gameStore';
 import { formatAmount, formatExactAmount } from '../../../features/marketEscrow';
 import { floorToDepositable, parseAmountInput } from '../../../features/vaultBridge';
+import { useFinanceStore } from '../../../features/financeStore';
 import { D } from '../../../core/math/format';
+import { borrowedDepositRefusal, ownCredits } from '../../../core/systems/borrowedDeposit';
+import { outstandingDebt } from '../../../utils/loanCalculator';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../../../core/gameTypes.market';
 import type { VaultResource, TradeResourceType } from '../../../core/gameTypes.market';
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultResourceName } from './resourceLabels';
@@ -169,6 +172,10 @@ export function VaultPanel() {
   }, [withdrawOptions, withdrawResource]);
 
   const heldForDeposit = held[depositResource] ?? '0';
+  // Заёмное у банка в сейф не вносят (bigplan 71): об этом говорим до нажатия, и «Всё» берёт только своё.
+  const bankDebt = useFinanceStore((s) => outstandingDebt(s.loans).toString());
+  const inDebt = depositResource === VAULT_CREDITS && D(bankDebt).gt(0);
+  const ownForDeposit = inDebt ? ownCredits(D(heldForDeposit), D(bankDebt)) : D(heldForDeposit);
   const availableForWithdraw =
     withdrawResource === VAULT_CREDITS
       ? vaultCredits.available
@@ -179,6 +186,10 @@ export function VaultPanel() {
 
   const depositTooMuch =
     depositPreview && 'amount' in depositPreview && D(depositPreview.amount).gt(D(heldForDeposit));
+  const depositBorrowed =
+    inDebt && !depositTooMuch && depositPreview && 'amount' in depositPreview
+      ? borrowedDepositRefusal(D(heldForDeposit), D(bankDebt), D(depositPreview.amount))
+      : null;
   const withdrawTooMuch =
     withdrawPreview && 'amount' in withdrawPreview && D(withdrawPreview.amount).gt(D(availableForWithdraw));
 
@@ -349,6 +360,14 @@ export function VaultPanel() {
                 {formatAmount(heldForDeposit)}
               </span>
             </div>
+            {inDebt && (
+              <div className="flex items-center justify-between text-2xs">
+                <span className="text-content-faint">Из них можно внести (без долга банку)</span>
+                <span className="font-mono tabular-nums text-warning" title={formatExactAmount(ownForDeposit)}>
+                  {formatAmount(ownForDeposit)}
+                </span>
+              </div>
+            )}
 
             <div className="flex gap-1.5">
               <input
@@ -362,7 +381,7 @@ export function VaultPanel() {
               <button
                 type="button"
                 className="btn btn-ghost btn-xs shrink-0"
-                onClick={() => setDepositAmount(floorToDepositable(D(heldForDeposit)))}
+                onClick={() => setDepositAmount(floorToDepositable(ownForDeposit))}
               >
                 Всё
               </button>
@@ -376,6 +395,7 @@ export function VaultPanel() {
                 В игре только {formatAmount(heldForDeposit)} — больше внести нельзя.
               </p>
             )}
+            {depositBorrowed && <p className="text-3xs text-danger">{depositBorrowed}</p>}
 
             <button
               type="button"
@@ -387,7 +407,8 @@ export function VaultPanel() {
                 !depositAmount ||
                 !depositPreview ||
                 'error' in depositPreview ||
-                !!depositTooMuch
+                !!depositTooMuch ||
+                !!depositBorrowed
               }
             >
               {vaultBusy ? '...' : 'Внести'}
@@ -505,7 +526,7 @@ export function VaultPanel() {
 
         <p className="text-3xs leading-relaxed text-content-faint">
           Партия и сейф меняются вместе: операция либо проходит целиком, либо не меняет ничего.
-          За одну операцию — не больше {MARKET_CONSTANTS.VAULT_MAX_OPERATION.toExponential(0)} и
+          За одну операцию — не больше {formatAmount(MARKET_CONSTANTS.VAULT_MAX_OPERATION)} и
           не больше {MARKET_CONSTANTS.VAULT_MAX_DECIMALS} знаков после запятой.
         </p>
       </Panel>

@@ -10,7 +10,7 @@ import { TradingPanel } from './TradingPanel';
 import { GlobalMarketPanel } from './market/GlobalMarketPanel';
 import { GameIcon } from '../ui/icons';
 import { Alert } from '../ui';
-import { checkStorageRoom, storageRoomNotice } from '../../core/systems/storageRoom';
+import { buyPreview, checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
 import { SPOT_RESOURCES } from '../../core/systems/marketHistory';
 import { buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf } from '../../core/systems/marketPrice';
 
@@ -71,6 +71,12 @@ export function MarketPanel() {
   const setTab = useUiStore((s) => s.setMarketTab);
   const [selected, setSelected] = useState<TradeResourceType>('ore');
   const [qty, setQty] = useState<string>('10');
+  // «ВСЁ» набирает количество на продажу: предупреждать при этом, что столько не купить, незачем (bigplan 71).
+  const [sellingAll, setSellingAll] = useState(false);
+  const chooseQty = (value: string, forSale = false) => {
+    setQty(value);
+    setSellingAll(forSale);
+  };
   const [now, setNow] = useState<number>(() => Date.now());
 
   useEffect(() => {
@@ -110,15 +116,16 @@ export function MarketPanel() {
    * самое заранее и говорим вслух.
    */
   const buyRoom = checkStorageRoom(qtyDec, have, resources[selected].max);
-  const buyRoomNotice = storageRoomNotice(buyRoom, TRADE_LABEL[selected], 'clamp');
+  const buyRoomNotice = sellingAll ? null : storageRoomNotice(buyRoom, TRADE_LABEL[selected], 'clamp');
   const affordable = buyUnit.gt(0) ? credits.div(buyUnit).max(D(0)) : D(0);
   const maxBuy = buyRoom.room.min(affordable);
 
   const canBuy = qtyDec.gt(0) && maxBuy.gt(0);
   const canSell = qtyDec.gt(0) && have.gt(0);
 
-  const estBuyCost = buyUnit.mul(qtyDec);
-  const estSellGain = sellUnit.mul(qtyDec);
+  // За то, что купится и продастся на самом деле: кнопки берут не больше места, денег и запаса.
+  const preview = buyPreview({ want: qtyDec, room: buyRoom.room, credits, unitPrice: buyUnit });
+  const estSellGain = sellUnit.mul(qtyDec.min(have));
 
   return (
     <div className="p-3 border-b border-cyber-gray">
@@ -193,12 +200,12 @@ export function MarketPanel() {
           selected={selected}
           setSelected={setSelected}
           qty={qty}
-          setQty={setQty}
+          setQty={chooseQty}
           resources={resources}
           credits={credits}
           canBuy={canBuy}
           canSell={canSell}
-          estBuyCost={estBuyCost}
+          preview={preview}
           estSellGain={estSellGain}
           sellUnit={sellUnit}
           buyUnit={buyUnit}
@@ -231,7 +238,7 @@ function SpotTradingContent({
   credits,
   canBuy,
   canSell,
-  estBuyCost,
+  preview,
   estSellGain,
   sellUnit,
   buyUnit,
@@ -308,14 +315,14 @@ function SpotTradingContent({
           <div className="mt-2 flex gap-2">
             <button
               className="cyber-button text-xs py-1.5 px-3 flex-1"
-              onClick={() => setQty(maxBuy.toString())}
+              onClick={() => setQty(inputAmount(maxBuy))}
               disabled={maxBuy.lte(0)}
             >
               МАКС
             </button>
             <button 
               className="cyber-button text-xs py-1.5 px-3 flex-1" 
-              onClick={() => setQty(have.toString())}
+              onClick={() => setQty(inputAmount(have), true)}
               disabled={have.lte(0)}
             >
               ВСЁ
@@ -343,7 +350,12 @@ function SpotTradingContent({
 
           {qtyDec.gt(0) && (
             <div className="text-sm text-cyber-text-dim mb-3">
-              Стоимость: <span className="text-cyber-blue font-semibold text-lg">{formatNumber(estBuyCost)} ₡</span>
+              Стоимость: <span className="text-cyber-blue font-semibold text-lg">{formatNumber(preview.cost)} ₡</span>
+              {preview.limit && preview.buys.gt(0) && formatNumber(preview.buys) !== formatNumber(qtyDec) && (
+                <span className="ml-1 text-xs">
+                  за {formatNumber(preview.buys)}: {preview.limit === 'credits' ? 'на большее не хватит кредитов' : 'больше не влезет'}
+                </span>
+              )}
             </div>
           )}
 

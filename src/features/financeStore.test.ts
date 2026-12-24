@@ -226,6 +226,31 @@ describe('кредиты', () => {
     expect(store().takeLoan('quick_loan', D(6000)).success).toBe(true);
   });
 
+  it('предел общий на все долги: три кредита подряд не дают больше, чем один (bigplan 71)', () => {
+    credits = D(1000);
+    const taken: number[] = [];
+    // Каждый раз просим всё, что дают: по стандартному кредиту при рейтинге 600 — до 30 000 ₡.
+    for (const ask of [30_000, 25_000, 15_000, 6000, 5000]) {
+      if (store().takeLoan('standard_loan', D(ask)).success) taken.push(ask);
+    }
+    expect(taken).toEqual([30_000]);
+    expect(store().takeLoan('quick_loan', D(1000)).error).toContain('уже должны');
+    // Занял немного — остаток предела доступен.
+    expect(store().payOffLoan(store().loans[0].id).success).toBe(true);
+    expect(store().takeLoan('standard_loan', D(5000)).success).toBe(true);
+    expect(store().takeLoan('standard_loan', D(20_000)).success).toBe(true);
+  });
+
+  it('взятые в долг деньги не поднимают предел следующего кредита (bigplan 71)', () => {
+    credits = D(0);
+    store().recalculateNetWorth(credits);
+    const before = D(store().maxLoanCapacity);
+    store().takeLoan('standard_loan', D(20_000));
+    store().recalculateNetWorth(credits);
+    // Занял 20 000 — предел упал на весь долг, а не на половину.
+    expect(before.sub(store().maxLoanCapacity).toNumber()).toBeGreaterThanOrEqual(20_000);
+  });
+
   it('бизнес-кредит оформляется под залог вклада, и залог нельзя снять до погашения (п. 41)', () => {
     fin.useFinanceStore.setState({ creditScore: 800 });
     credits = D(1e6);

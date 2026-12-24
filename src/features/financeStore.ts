@@ -485,7 +485,16 @@ export const useFinanceStore = create<FinanceStore>()(
         }
         
         const minAmount = D(product.minAmount);
-        const maxAmount = maxLoanForProduct(product, state.creditScore, D(state.maxLoanCapacity));
+        const debt = D(state.totalDebt);
+        const maxAmount = maxLoanForProduct(product, state.creditScore, D(state.maxLoanCapacity), debt);
+        
+        // Иначе игрок прочёл бы «максимальная сумма: 0 ₡» и не понял, куда делся лимит.
+        if (debt.gt(0) && maxAmount.lt(minAmount)) {
+          return {
+            success: false,
+            error: `Вы уже должны банку ${formatNumber(debt)} ₡, а предел общий на все кредиты. Погасите часть долга`,
+          };
+        }
         
         if (amount.lt(minAmount)) {
           return { success: false, error: `Минимальная сумма: ${formatNumber(minAmount)} ₡` };

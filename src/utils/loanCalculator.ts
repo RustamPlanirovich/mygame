@@ -317,9 +317,17 @@ export function pledgedSavings(loans: readonly Loan[]): Decimal {
 /**
  * Сколько выдадут по этому продукту: меньшее из лимита карточки и общего кредитного лимита.
  * Раньше проверялся только общий, и по карточке «до 6 000» выдавали 20 млн (п. 132).
+ *
+ * Лимит карточки — на все долги вместе, а не на каждый кредит: три кредита подряд давали втрое
+ * больше, чем банк обещал дать (bigplan 71). `debt` — непогашенное сейчас (`outstandingDebt`).
  */
-export function maxLoanForProduct(product: LoanProduct, creditScore: number, capacity: Decimal): Decimal {
-  return capacity.min(calculateMaxLoanAmount(product, creditScore));
+export function maxLoanForProduct(
+  product: LoanProduct,
+  creditScore: number,
+  capacity: Decimal,
+  debt: Decimal = D(0),
+): Decimal {
+  return capacity.min(D(calculateMaxLoanAmount(product, creditScore)).sub(debt)).max(0);
 }
 
 /**
@@ -367,16 +375,13 @@ export function calculateMaxLoanCapacity(
   // Базовая сумма = рейтинг * 100
   const baseAmount = D(creditScore * 100);
   
-  // Добавляем 50% от активов
-  const assetBonus = totalAssets.mul(0.5);
+  // Добавляем 50% от СВОИХ активов: заёмное лежит в тех же кредитах колонии, и каждый взятый
+  // кредит сам поднимал предел следующего (bigplan 71).
+  const assetBonus = totalAssets.sub(existingDebt).max(0).mul(0.5);
   
-  // Вычитаем существующий долг
-  const maxAmount = baseAmount.add(assetBonus).sub(existingDebt);
-  
-  // Минимум 1000
-  if (maxAmount.lt(1000)) {
-    return D(1000);
-  }
+  // Вычитаем существующий долг. Нижней границы в 1000 ₡ больше нет: без долга предел и так не
+  // меньше 30 000, а с долгом она выдавала деньги тому, кто предел уже выбрал.
+  const maxAmount = baseAmount.add(assetBonus).sub(existingDebt).max(0);
   
   return maxAmount;
 }

@@ -10,6 +10,7 @@ import { getFundTypeName, getRiskLevelDescription, getRiskLevelColor } from '../
 import { FUND_DEFINITIONS } from '../../../core/constants/funds';
 import { Alert, EmptyState, Panel, Stat, Tabs, type TabItem } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
+import { notify } from '../../../utils/notifications';
 
 type PortfolioTab = 'stocks' | 'funds';
 
@@ -69,9 +70,9 @@ function PortfolioImpl() {
     const result = investInFund(fundId, amount);
     if (result.success) {
       setInvestAmount(prev => ({ ...prev, [fundId]: '' }));
-      alert(`✅ Инвестировано ${formatNumber(amount)} ₡ в фонд "${fund?.name}".\n\n💳 Средства списаны с вашего БАНКОВСКОГО СЧЁТА.`);
+      notify.success(`Вложено ${formatNumber(amount)} ₡ в фонд «${fund?.name}» — с банковского счёта.`);
     } else {
-      alert(result.error);
+      notify.error(result.error ?? 'Сделка не прошла');
     }
   };
 
@@ -92,9 +93,13 @@ function PortfolioImpl() {
         : result.profit.lt(0)
           ? ` (убыток: ${formatNumber(result.profit)} ₡)`
           : '';
-      alert(`✅ Продано ${formatNumber(shares)} паёв фонда "${fund?.name}"${profitText}.\n\n💰 Средства (${formatNumber(withdrawAmount)} ₡) зачислены на РАСЧЁТНЫЙ СЧЁТ в банке.\n\n👉 Перейдите во вкладку "Банк" и нажмите "Вывести всё", чтобы перевести деньги в кредиты игры.`);
+      // Дольше обычного: в сообщении — что делать дальше.
+      notify.success(
+        `Паи фонда «${fund?.name}» проданы: ${formatNumber(withdrawAmount)} ₡ на расчётном счёте${profitText}. В кредиты колонии их переводит вкладка «Банк» → «Вывести всё».`,
+        8000,
+      );
     } else {
-      alert(result.error);
+      notify.error(result.error ?? 'Сделка не прошла');
     }
   };
 
@@ -123,7 +128,7 @@ function PortfolioImpl() {
           </div>
           <div className="card">
             <Stat
-              label="P&L"
+              label="Прибыль/убыток"
               value={`${combinedPnL.gt(0) ? '+' : ''}${formatNumber(combinedPnL)}`}
               hint="₡"
               tone={combinedPnL.gt(0) ? 'accent' : combinedPnL.lt(0) ? 'danger' : 'neutral'}
@@ -272,7 +277,7 @@ function PortfolioImpl() {
                     <Stat label="Паёв:" value={formatNumber(D(investment.shares))} />
                     <Stat label="Стоимость:" value={`${formatNumber(D(investment.currentValue))} ₡`} />
                     <Stat
-                      label="P&L:"
+                      label="Прибыль/убыток:"
                       value={`${D(investment.unrealizedPnL).gt(0) ? '+' : ''}${formatNumber(D(investment.unrealizedPnL))} ₡`}
                       tone={
                         D(investment.unrealizedPnL).gt(0)

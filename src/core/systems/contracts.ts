@@ -95,7 +95,19 @@ export const CONTRACT_CREDIT_SHARE = balanceNumber({
   step: 0.01,
 });
 
-const CONTRACT_SPEED_BONUS_SHARE = balanceNumber({
+const CONTRACT_CARGO_SHARE = balanceNumber({
+  key: 'contracts.cargo_share',
+  group: 'Контракты',
+  section: 'Выдача',
+  label: 'Груз: не больше доли склада',
+  hint: 'Доля вместимости базы на каждый ресурс обычного заказа: 0.8 — четыре пятых',
+  default: 0.8,
+  min: 0.05,
+  max: 1,
+  step: 0.05,
+});
+
+export const CONTRACT_SPEED_BONUS_SHARE = balanceNumber({
   key: 'contracts.speed_bonus_share',
   group: 'Контракты',
   section: 'Выдача',
@@ -239,6 +251,28 @@ function lateRequirements(input: ContractInput, spec: ContractTierSpec, random: 
 }
 
 /**
+ * Обычный заказ. Просил до 4 500 единиц каждого ресурса, сколько бы ни вмещал склад: на базе новичка
+ * такой груз негде собрать, и карточка до конца срока писала «не успеете» (bigplan 71). `share` — какая
+ * часть задуманного груза осталась: по ней урезаются очки и влияние, иначе маленький склад превращал
+ * бы эпический заказ в подарок.
+ */
+function commonRequirements(input: ContractInput, spec: ContractTierSpec, random: () => number) {
+  const requirements: Partial<Record<ResourceType, Decimal>> = {};
+  let asked = 0;
+  let planned = 0;
+  for (const res of shuffled(COMMON_GOODS, random).slice(0, spec.resourceCount)) {
+    const wanted = spec.requirementScale * (0.5 + random());
+    const room = input.capOf(res) * CONTRACT_CARGO_SHARE.get();
+    // Вместимость неизвестна (0) — не ограничиваем: заказ без груза платил бы ни за что.
+    const amount = room > 0 ? Math.min(wanted, room) : wanted;
+    requirements[res] = D(amount);
+    asked += amount;
+    planned += wanted;
+  }
+  return { requirements, share: planned > 0 ? asked / planned : 1 };
+}
+
+/**
  * Единственная фабрика контрактов: и ручной generateContract, и автовыдача в тике идут через неё.
  * Таблица сложностей читается в момент выдачи: правка администратора действует на следующий заказ.
  */
@@ -249,12 +283,7 @@ export function createContract(input: ContractInput): Contract {
 
   const late = random() < LATE_GOODS_CHANCE.get() ? lateRequirements(input, spec, random) : {};
   const isLate = Object.keys(late).length > 0;
-  const requirements: Partial<Record<ResourceType, Decimal>> = isLate ? late : {};
-  if (!isLate) {
-    for (const res of shuffled(COMMON_GOODS, random).slice(0, spec.resourceCount)) {
-      requirements[res] = D(spec.requirementScale * (0.5 + random()));
-    }
-  }
+  const { requirements, share } = isLate ? { requirements: late, share: 1 } : commonRequirements(input, spec, random);
 
   let cargo = D(0);
   for (const [res, amount] of Object.entries(requirements)) {
@@ -262,22 +291,25 @@ export function createContract(input: ContractInput): Contract {
   }
   const credits = cargo.mul(CONTRACT_CREDIT_SHARE.get());
   const bonusShare = CONTRACT_SPEED_BONUS_SHARE.get();
+  const cut = (reward: number) => (share < 1 && reward > 0 ? Math.max(1, Math.round(reward * share)) : reward);
+  const researchPoints = cut(spec.researchPoints);
+  const influence = cut(spec.influence);
 
   return {
     id: `contract_${input.now}_${Math.random().toString(36).slice(2, 11)}`,
     title: `Контракт уровня ${CONTRACT_TIER_LABEL[tier]}`,
-    description: isLate ? 'Заказ на продукцию ваших заводов' : 'Доставьте необходимые ресурсы',
+    description: isLate ? 'Заказ на продукцию ваших заводов' : 'Сдайте груз со склада базы. Главное в награде — влияние и очки исследований',
     requirements,
     rewards: {
       credits,
-      researchPoints: D(spec.researchPoints),
-      influence: D(spec.influence),
+      researchPoints: D(researchPoints),
+      influence: D(influence),
     },
     // Бонус за скорость: +50% наград, если уложиться в половину срока
     speedBonus: {
       credits: credits.mul(bonusShare),
-      researchPoints: D(spec.researchPoints * bonusShare),
-      influence: D(spec.influence * bonusShare),
+      researchPoints: D(researchPoints * bonusShare),
+      influence: D(influence * bonusShare),
     },
     acceptedAt: input.now, // контракт считается принятым в момент выдачи
     expiresAt: input.now + spec.durationSeconds * 1000,

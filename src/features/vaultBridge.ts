@@ -22,12 +22,14 @@ import { useGameStore } from './gameStore';
 import { D, formatNumber } from '../core/math/format';
 import { resourceLabel } from '../core/i18n/label';
 import { stockCeiling } from '../core/systems/stockCeiling';
+import { borrowedDepositRefusal } from '../core/systems/borrowedDeposit';
 import { isSandboxMap } from '../core/constants/maps';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../core/gameTypes.market';
 import type { VaultResource } from '../core/gameTypes.market';
 import type { GameState, ResourceType } from '../core/gameTypes';
 import type { PendingVaultOp, VaultChange, VaultOp } from './savePolicy';
 import { getSaveSession } from './saveRevision';
+import { bankFacts } from './financeStore';
 
 type Dec = ReturnType<typeof D>;
 
@@ -71,7 +73,7 @@ export function parseAmountInput(raw: string): { amount: string } | { error: str
   const value = D(text);
   if (value.lte(0)) return { error: 'Количество должно быть больше нуля.' };
   if (value.gt(MAX_OPERATION)) {
-    return { error: `За одну операцию — не больше ${MAX_OPERATION_TEXT} (1e15).` };
+    return { error: `За одну операцию — не больше ${formatNumber(D(MAX_OPERATION))}.` };
   }
 
   // Убираем ведущие нули и хвостовые нули дробной части: сервер сравнивает
@@ -234,6 +236,8 @@ export function holdForVault(op: VaultOp): string | null {
   if (op.kind !== 'deposit') return isKnownGameResource(op.resource) ? before : null;
   // Второй замок песочницы: объяснение игрок уже получил в depositToVault (аудит 12.2026, п. 68).
   if (isSandboxMap(useGameStore.getState().maps.currentMapId)) return null;
+  // И второй замок банка: пока вопрос шёл до этой строки, игрок мог взять кредит (bigplan 71).
+  if (op.resource === VAULT_CREDITS && borrowedDepositRefusal(D(before), bankFacts().debt, D(op.amount))) return null;
   return debitGameState(op.resource, op.amount) ? before : null;
 }
 

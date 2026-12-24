@@ -7,10 +7,14 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { MegastructureFundKey, MegastructureFunds, MegastructureId, MegastructuresState } from '../gameTypes';
+import type { GameState, MegastructureFundKey, MegastructureFunds, MegastructureId } from '../gameTypes';
+import { INITIAL_GALAXIES } from '../constants/initialState';
 import { MEGASTRUCTURES } from '../constants/megastructures';
+import { quantumPointBreakdown, type QuantumPointsInput } from '../constants/prestige';
 import { formatNumber } from '../math/format';
 import { resourceLabel } from '../i18n/label';
+import { plural } from '../i18n/plural';
+import { formatPoints } from './confirmTexts';
 import { hasFunds } from './megastructureFunding';
 
 /** Банк игрока: то, что лежит вне кредитов базы. */
@@ -41,9 +45,72 @@ export function formatFunds(funds: MegastructureFunds): string {
     .join(', ');
 }
 
-/** Строки «сгорит»: банк, мегаструктуры, взносы. Пустые пропущены — читать нечего. */
-export function runLossLines(facts: { bank: BankFacts; megastructures: MegastructuresState }): string[] {
-  const { bank, megastructures } = facts;
+/** Чем забег владеет кроме базы: по этим секциям и считаются строки. */
+export type RunLossState = Pick<
+  GameState,
+  | 'megastructures' | 'galaxies' | 'fleet' | 'intergalacticLogistics' | 'currency' | 'politics'
+  | 'meta' | 'productionMatrix' | 'aegis' | 'starChart'
+>;
+
+export interface RunLossFacts {
+  bank: BankFacts;
+  run: RunLossState;
+}
+
+const sum = (levels: object): number => (Object.values(levels) as number[]).reduce((total, n) => total + (n ?? 0), 0);
+const and = (parts: Array<string | false>): string => parts.filter(Boolean).join(' и ');
+
+/**
+ * Космос, влияние, политики и прокачка ядра (bigplan 71). `performPrestige` сбрасывал их всегда, а экран
+ * называл только банк и мегаструктуры: об открытых галактиках и флоте игрок узнавал уже после нажатия.
+ */
+function spaceAndPowerLines(run: RunLossState): string[] {
+  const { galaxies, fleet, intergalacticLogistics: logistics, politics } = run;
+  const lines: string[] = [];
+  const opened = galaxies.unlockedGalaxies.length - INITIAL_GALAXIES.unlockedGalaxies.length;
+  if (opened > 0) lines.push(`галактики: ${opened} ${plural(opened, 'открытая', 'открытые', 'открытых')}, кроме стартовой`);
+  if (galaxies.platforms.length > 0) lines.push(`платформы: ${galaxies.platforms.length} со всеми постройками`);
+
+  const ships = fleet.ships.length;
+  const onDock = fleet.buildQueue.length;
+  if (ships + onDock > 0) {
+    lines.push(`флот: ${and([ships > 0 && `${ships} ${plural(ships, 'корабль', 'корабля', 'кораблей')}`, onDock > 0 && `ещё ${onDock} на верфи`])}`);
+  }
+  const caravanLevels = sum(logistics.upgrades);
+  const onWay = logistics.caravans.length;
+  if (caravanLevels + onWay > 0) {
+    lines.push(`караваны: ${and([
+      caravanLevels > 0 && `${caravanLevels} ${plural(caravanLevels, 'уровень', 'уровня', 'уровней')} улучшений`,
+      onWay > 0 && `${onWay} в пути вместе с грузом`,
+    ])}`);
+  }
+
+  if (run.currency.influence.gt(0)) lines.push(`влияние: ${formatNumber(run.currency.influence)}`);
+  const policies = politics.activePolicies.length;
+  if (policies > 0) lines.push(`политики: ${policies} ${plural(policies, 'действующая', 'действующие', 'действующих')}`);
+
+  const coreLevels = sum(run.productionMatrix.levels) + sum(run.aegis.levels) + sum(run.starChart.levels);
+  const blueprints = Math.floor(run.meta.blueprints.toNumber());
+  const core = [
+    coreLevels > 0 && `${coreLevels} ${plural(coreLevels, 'уровень', 'уровня', 'уровней')} улучшений`,
+    blueprints > 0 && `${formatPoints(blueprints)} ${plural(blueprints, 'чертёж', 'чертежа', 'чертежей')} экспедиций`,
+  ].filter(Boolean);
+  if (core.length > 0) lines.push(`ядро ИКАРа: ${core.join(', ')}`);
+  return lines;
+}
+
+/**
+ * Сколько Quantum Points добавят деньги, выведенные из банка до перезапуска. Экран советовал «вывести в
+ * зачёт» и тогда, когда до следующего очка не хватало: игрок распродавал бумаги зря (bigplan 71).
+ */
+export function bankPoints(now: QuantumPointsInput, withBank: QuantumPointsInput, multiplier: number): number {
+  const gain = (input: QuantumPointsInput) => Math.floor(quantumPointBreakdown(input).total * multiplier);
+  return Math.max(0, gain(withBank) - gain(now));
+}
+
+/** Строки «сгорит». Пустые пропущены — читать нечего. */
+export function runLossLines({ bank, run }: RunLossFacts): string[] {
+  const { megastructures } = run;
   const lines: string[] = [];
   const money = [
     bank.account.gt(0) ? `счёт ${formatNumber(bank.account)} ₡` : '',
@@ -65,5 +132,6 @@ export function runLossLines(facts: { bank: BankFacts; megastructures: Megastruc
     if (!hasFunds(funds) || building.includes(id)) continue;
     lines.push(`взносы, ${MEGASTRUCTURES[id].name}: ${formatFunds(funds)}`);
   }
+  lines.push(...spaceAndPowerLines(run));
   return lines;
 }

@@ -144,7 +144,7 @@ import { keepReference } from '../core/systems/keepReference';
 import { createBufferAccess, deliveryBuffer } from '../core/systems/tickBuffers';
 import { createLogisticsRouteCache } from '../core/systems/logisticsRoutes';
 import { expeditionChances, expeditionLootLine } from '../core/systems/expeditionLoot';
-import { SHIP_SCRAP_REFUND_RATE } from '../core/systems/confirmTexts';
+import { SHIP_SCRAP_REFUND_RATE, formatPoints } from '../core/systems/confirmTexts';
 import {
   beginEnergyStep,
   computeEnergyBalance,
@@ -178,6 +178,7 @@ import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceRe
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
+import { startBonusNow } from '../core/systems/runStart';
 import { netRatePerSecond } from '../core/systems/netRate';
 import {
   buyUnitPrice,
@@ -3840,7 +3841,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       let nextPrestige = state.prestige;
       {
         const peak = state.prestige.runPeakValuePerSec ?? D_ZERO;
-        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost: guildProductionMult });
+        // Временные бусты вычитаются так же, как усиление гильдии: пойманный «×7» удваивал QP (bigplan 71).
+        const boost = guildProductionMult * boosts.production;
+        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost });
         if (value.gt(peak)) {
           nextPrestige = { ...state.prestige, runPeakValuePerSec: value };
         }
@@ -8565,7 +8568,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           title: leavingSandbox ? 'Песочница закончена' : `✨ ПРЕСТИЖ!`,
           message: leavingSandbox
             ? 'Новый забег начат. Quantum Points и счётчик престижей не изменились.'
-            : `Вы получили ${quantumGain} Quantum Points! Престиж #${newPrestige.prestigeCount}`,
+            : `Вы получили ${formatPoints(quantumGain)} Quantum Points! Престиж #${newPrestige.prestigeCount}`,
           timestamp: now,
           read: false,
         },
@@ -8716,13 +8719,13 @@ export const useGameStore = create<GameState>((set, get) => ({
         [upgradeId]: currentLevel + 1,
       };
 
-      return {
-        prestige: {
-          ...state.prestige,
-          availableQuantumPoints: state.prestige.availableQuantumPoints - cost,
-          upgrades: newUpgrades,
-        },
+      const prestige = {
+        ...state.prestige,
+        availableQuantumPoints: state.prestige.availableQuantumPoints - cost,
+        upgrades: newUpgrades,
       };
+      // Стартовый бонус на ещё пустом забеге приходит сразу, а не со следующего (bigplan 71).
+      return { prestige, ...startBonusNow(state, prestige) };
     });
   },
 
@@ -8839,7 +8842,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           id: `ascension_${now}`,
           type: 'success' as const,
           title: `🌟 ВОЗНЕСЕНИЕ!`,
-          message: `Вы вознеслись! Получено ${apGain} Ascension Points. Вознесение #${newAscensionCount}`,
+          message: `Вы вознеслись! Получено ${formatPoints(apGain)} Ascension Points. Вознесение #${newAscensionCount}`,
           timestamp: now,
           read: false,
         },

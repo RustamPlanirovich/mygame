@@ -6,7 +6,7 @@ import { TRADE_LABEL } from '../../core/constants/labels';
 import { TrendingUp, TrendingDown, X, Clock } from 'lucide-react';
 import { GameIcon } from '../ui/icons';
 import { Alert } from '../ui';
-import { checkStorageRoom, storageRoomNotice } from '../../core/systems/storageRoom';
+import { checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
 import { tradeTermsOf } from '../../core/systems/marketPrice';
 import { buyOrderCollateral } from '../../core/systems/marketOrders';
 
@@ -49,14 +49,15 @@ export function TradingPanel() {
    * достроить, — поэтому предупреждаем и отдельно оговариваем, что место считается «на сейчас».
    */
   const orderRoom = checkStorageRoom(amountDec, resources[selected].amount, resources[selected].max);
+  // Пока игрок не назвал цену, ордера ещё нет: форма открывалась сразу с тревогой про склад (bigplan 71).
   const orderRoomNotice =
-    orderType === 'buy' ? storageRoomNotice(orderRoom, TRADE_LABEL[selected], 'wait') : null;
+    orderType === 'buy' && targetPriceDec.gt(0) ? storageRoomNotice(orderRoom, TRADE_LABEL[selected], 'wait') : null;
 
   const getTimeLeft = (expiresAt: number) => {
     const ms = Math.max(0, expiresAt - Date.now());
     const seconds = Math.floor(ms / 1000);
     const minutes = Math.floor(seconds / 60);
-    return minutes > 0 ? `${minutes}м` : `${seconds}с`;
+    return minutes > 0 ? `${minutes} мин` : `${seconds} с`;
   };
 
   const handlePlace = () => {
@@ -134,7 +135,7 @@ export function TradingPanel() {
             value={targetPrice}
             onChange={(e) => setTargetPrice(e.target.value)}
             className="w-full px-3 py-2 rounded-lg bg-cyber-dark/60 border border-cyber-gray/60 text-gray-200 text-center font-mono focus:border-cyber-blue focus:outline-none"
-            placeholder={effectivePrice.toString()}
+            placeholder={inputAmount(effectivePrice)}
           />
         </div>
         <div>
@@ -232,10 +233,12 @@ export function TradingPanel() {
                     </div>
                   </div>
                   <button
+                    type="button"
                     onClick={() => cancelTradingOrder(order.id)}
-                    className="p-1 rounded hover:bg-red-500/20 text-red-400 transition-colors"
+                    title="Залог вернётся"
+                    className="flex shrink-0 items-center gap-1 rounded p-1 text-xs text-red-400 transition-colors hover:bg-red-500/20"
                   >
-                    <X className="w-4 h-4" />
+                    <X className="w-4 h-4" /> Отменить
                   </button>
                 </div>
               </div>

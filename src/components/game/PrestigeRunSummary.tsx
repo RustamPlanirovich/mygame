@@ -7,8 +7,8 @@
  * поэтому разойтись с ней они не могут.
  *
  * Прогноз «через 30 мин / 2 ч» — расчёт для гика: пик производства сам не растёт, растут
- * только валюты со ставкой, и в первой главе прогноз честно плоский. Тогда единственный
- * способ поднять QP — поднять пик, и это сказано словами.
+ * только валюты со ставкой, и в первой главе прогноз честно плоский. Тогда экран говорит,
+ * чем QP поднять: пиком, технологиями и накопленными валютами.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { prestigeGainMultiplier, quantumPointsInputOf, useGameStore } from '../../features/gameStore';
@@ -25,7 +25,9 @@ import {
   poweredMultipliers,
 } from '../../core/production/currencyRates';
 import { megastructureEffects } from '../../core/constants/megastructures';
-import { runLossLines } from '../../core/systems/runLoss';
+import { bankPoints, runLossLines } from '../../core/systems/runLoss';
+import { formatPoints } from '../../core/systems/confirmTexts';
+import { plural } from '../../core/i18n/plural';
 import { bankFacts } from '../../features/financeStore';
 import { useAdvisorStore } from '../../features/advisorStore';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
@@ -105,12 +107,18 @@ export function PrestigeRunSummary() {
     const archive = state.icarus.archive.length;
     const bank = bankFacts();
     const outsideWallet = bank.account.add(bank.savings).add(bank.investments);
+    // Совет вывести деньги — только когда он принесёт хотя бы одно очко (bigplan 71).
+    const withBank = { ...state, currency: { ...state.currency, credits: state.currency.credits.add(outsideWallet) } };
+    const outsidePoints = outsideWallet.gt(0) ? bankPoints(input, quantumPointsInputOf(withBank), mult) : 0;
+    const technologies = input.technologiesResearched ?? 0;
 
     const keep = [
-      `${formatNumber(D(state.prestige.availableQuantumPoints + gainNow))} QP и ${upgradesBought} купленных улучшений`,
+      `${formatPoints(state.prestige.availableQuantumPoints + gainNow)} QP и ${upgradesBought} ${plural(upgradesBought, 'купленное улучшение', 'купленных улучшения', 'купленных улучшений')}`,
       blueprints > 0 ? `квантовые чертежи: ${blueprints}` : 'квантовые чертежи',
       achievements > 0 ? `достижения: ${achievements}` : 'достижения',
-      archive > 0 ? `архив ИКАРа: ${archive} фрагм.` : 'память ИКАРа и торговец',
+      archive > 0
+        ? `архив ИКАРа: ${archive} ${plural(archive, 'фрагмент', 'фрагмента', 'фрагментов')}`
+        : 'память ИКАРа и торговец',
       'вознесение и его множители',
       `культура: уровень ${state.culture.currentLevel}`,
       `артефакты: ${state.artifacts.discovered.length}`,
@@ -119,25 +127,26 @@ export function PrestigeRunSummary() {
       'сейф биржи и займы между игроками',
     ];
     const lose = [
-      `станция: ${buildingsPlaced} зданий и всё поле`,
-      `технологии: ${input.technologiesResearched ?? 0} исследованных`,
+      `станция: ${buildingsPlaced} ${plural(buildingsPlaced, 'здание', 'здания', 'зданий')} и всё поле`,
+      `технологии: ${technologies} ${plural(technologies, 'исследованная', 'исследованные', 'исследованных')}`,
       bonuses.resourceRetention > 0
         ? `склад: останется ${bonuses.resourceRetention.toFixed(0)} % («Квантовая память»)`
         : 'склад: весь запас ресурсов',
       'кредиты и очки исследований сверх стартового бонуса',
-      ...runLossLines({ bank, megastructures: state.megastructures }),
+      ...runLossLines({ bank, run: state }),
     ];
     const gain = [
-      ...breakdown.terms.map((t) => `${t.label}: +${t.qp}`),
+      ...breakdown.terms.map((t) => `${t.label}: +${formatPoints(t.qp)}`),
       ...(state.prestige.prestigeCount > 0 ? [`штраф за повторы: ×${breakdown.penalty.toFixed(2)}`] : []),
-      ...(breakdown.chapterBonus > 0 ? [`глава пройдена: +${breakdown.chapterBonus}`] : []),
+      ...(breakdown.chapterBonus > 0 ? [`глава пройдена: +${formatPoints(breakdown.chapterBonus)}`] : []),
       ...(mult !== 1 ? [`множители артефактов и вознесения: ×${mult.toFixed(2)}`] : []),
-      `итого: ${gainNow} QP`,
+      `итого: ${formatPoints(gainNow)} QP`,
     ];
 
-    return { outsideWallet, debt: bank.debt, gainNow, perHour, at30: at(HALF_HOUR), at120: at(TWO_HOURS), keep, lose, gain, flat: perHour === 0 };
+    return { outsideWallet, outsidePoints, debt: bank.debt, gainNow, perHour, at30: at(HALF_HOUR), at120: at(TWO_HOURS), keep, lose, gain, flat: perHour === 0 };
+    // Покупка улучшения — сразу, иначе «Останется» ещё секунду показывает прежние QP (bigplan 71).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
-  }, [second]);
+  }, [second, state.prestige.upgrades]);
 
   return (
     <div className="mt-2 p-2 rounded-lg border border-gray-700 bg-black/20">
@@ -146,10 +155,10 @@ export function PrestigeRunSummary() {
         <Column title="Уйдёт" tone="text-red-400" items={summary.lose} />
         <Column title="Получите" tone="text-cyan-400" items={summary.gain} />
       </div>
-      {summary.outsideWallet.gt(0) && (
+      {summary.outsidePoints > 0 && (
         <p className="mt-2 text-[10px] text-yellow-300">
-          Деньги в банке и бумагах сгорят и в QP не считаются. Выведите {formatNumber(summary.outsideWallet)} ₡ на счёт
-          базы до перезапуска — тогда они пойдут в зачёт.
+          Деньги в банке и бумагах сгорят и в QP не считаются. Выведите {formatNumber(summary.outsideWallet)} ₡ в кредиты
+          колонии до перезапуска — это ещё +{formatPoints(summary.outsidePoints)} QP.
         </p>
       )}
       {summary.debt.gt(0) && (
@@ -157,14 +166,17 @@ export function PrestigeRunSummary() {
           Долг банку {formatNumber(summary.debt)} ₡ вычтен из кредитов забега: взятое взаймы QP не приносит.
         </p>
       )}
-      {/* Прогноз: когда сбрасывать выгоднее. Плоский прогноз — тоже ответ: растите пик. */}
+      {/* Прогноз: когда сбрасывать выгоднее. Плоский прогноз — тоже ответ: ждать нечего, нужно развиваться. */}
       <div className="mt-2 pt-2 border-t border-gray-700 text-[10px] text-gray-300">
-        Сейчас <span className="font-bold text-cyan-400">{summary.gainNow}</span> · через 30 мин{' '}
-        <span className="font-bold">{summary.at30}</span> · через 2 ч <span className="font-bold">{summary.at120}</span>
+        Сейчас <span className="font-bold text-cyan-400">{formatPoints(summary.gainNow)}</span> · через 30 мин{' '}
+        <span className="font-bold">{formatPoints(summary.at30)}</span> · через 2 ч <span className="font-bold">{formatPoints(summary.at120)}</span>
         {summary.flat ? (
-          <span className="text-gray-400"> — при этих ставках больше не станет: QP растут только с пиком производства.</span>
+          <span className="text-gray-400">
+            {' '}— от ожидания больше не станет. QP прибавят новый пик производства, технологии, кредиты, влияние и
+            остаток очков исследований.
+          </span>
         ) : (
-          <span className="text-gray-400"> — примерно {summary.perHour} QP в час при нынешних ставках валют.</span>
+          <span className="text-gray-400"> — примерно {formatPoints(summary.perHour)} QP в час при нынешних ставках валют.</span>
         )}
       </div>
     </div>

@@ -6,6 +6,7 @@ import { GuildDevelopmentCard } from './GuildDevelopmentCard';
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import { useMarketStore } from '../../../features/marketStore';
+import { formatPoints } from '../../../core/systems/confirmTexts';
 import { currentChapter, selectChapterPrestige } from '../../../core/constants/chapters';
 import { formatVolume } from '../../../utils/marketApi';
 import type { GuildBonus } from '../../../core/gameTypes.market';
@@ -204,7 +205,8 @@ export function GuildPanel() {
             </div>
             <div className="bg-gray-700 rounded-lg p-3 text-center">
               <div className="text-xl font-bold text-blue-400">
-                {myGuild.experience}/{myGuild.experienceForNextLevel}
+                {formatPoints(Number(myGuild.experience))}
+                {myGuild.experienceForNextLevel && ` / ${formatPoints(Number(myGuild.experienceForNextLevel))}`}
               </div>
               <div className="text-xs text-gray-400">Опыт</div>
             </div>

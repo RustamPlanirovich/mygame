@@ -102,6 +102,13 @@ describe('срок кредита (п. 132)', () => {
     expect(maxLoanForProduct(quick, 600, D(20_000_000)).toNumber()).toBe(6000);
     expect(maxLoanForProduct(quick, 600, D(2500)).toNumber()).toBe(2500);
   });
+
+  it('непогашенный долг занимает лимит карточки (bigplan 71)', () => {
+    const quick = product('quick_loan');
+    const capacity = D(20_000_000);
+    expect(maxLoanForProduct(quick, 600, capacity, D(2000)).toNumber()).toBe(4000);
+    expect(maxLoanForProduct(quick, 600, capacity, D(300_000)).toNumber()).toBe(0);
+  });
 });
 
 describe('переплата и досрочное погашение (п. 37, 131)', () => {

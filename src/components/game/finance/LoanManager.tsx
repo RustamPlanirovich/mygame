@@ -8,6 +8,7 @@ import { useFinanceStore } from '../../../features/financeStore';
 import { useAdvisorStore } from '../../../features/advisorStore';
 import { useMarketStore } from '../../../features/marketStore';
 import { formatNumber, D } from '../../../core/math/format';
+import { plural } from '../../../core/i18n/plural';
 import { LOAN_PRODUCTS, calculateInterestRate } from '../../../core/constants/funds';
 import {
   calculateEarlyPayoff,
@@ -16,6 +17,7 @@ import {
   generatePaymentSchedule,
   isOwedDefault,
   maxLoanForProduct,
+  outstandingDebt,
   pledgedSavings,
   requiredCollateral,
 } from '../../../utils/loanCalculator';
@@ -24,6 +26,8 @@ import { getCreditScoreCategory, getCreditScoreCategoryName, getCreditScoreColor
 import { Alert, Badge, Meter, Panel, Stat } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { payP2PLoanFromVault } from './p2pPayment';
+import { askConfirm } from '../../../features/confirmStore';
+import { notify } from '../../../utils/notifications';
 
 // memo: родительская FinancePanel рендерится на каждый тик, пропсов у компонента нет.
 export const LoanManager = memo(LoanManagerImpl);
@@ -70,8 +74,9 @@ function LoanManagerImpl() {
 
   // Сумма, которую банк выдаст на самом деле: лимит карточки И общий лимит. Раньше под
   // карточками «до 300K» стояло «максимум 2.50T» (аудит 12.2026, п. 194).
+  const bankDebt = outstandingDebt(loans);
   const maxFor = (product: (typeof LOAN_PRODUCTS)[number]) =>
-    maxLoanForProduct(product, creditScore, D(maxLoanCapacity));
+    maxLoanForProduct(product, creditScore, D(maxLoanCapacity), bankDebt);
   const maxAmount = LOAN_PRODUCTS
     .filter(p => p.minCreditScore <= creditScore)
     .reduce((max, p) => max.max(maxFor(p)), D(0));
@@ -94,8 +99,9 @@ function LoanManagerImpl() {
     if (result.success) {
       setSelectedProduct(null);
       setLoanAmount('');
+      notify.success(`Кредит оформлен: ${formatNumber(amount)} ₡ — в кредитах колонии`);
     } else {
-      alert(result.error);
+      notify.error(result.error ?? 'Банк отказал в кредите');
     }
   };
 
@@ -108,21 +114,23 @@ function LoanManagerImpl() {
     if (result.success) {
       setPaymentAmount(prev => ({ ...prev, [loanId]: '' }));
     } else {
-      alert(result.error);
+      notify.error(result.error ?? 'Платёж не прошёл');
     }
   };
 
-  const handlePayOff = (loanId: string) => {
+  const handlePayOff = async (loanId: string) => {
     const loan = loans.find(l => l.id === loanId);
     if (!loan) return;
     const { earlyPayoffAmount, savings } = calculateEarlyPayoff(loan);
     const discount = savings.gt(0) ? ` (скидка ${formatNumber(savings)} ₡)` : '';
-    if (confirm(`Погасить кредит полностью за ${formatNumber(earlyPayoffAmount)} ₡${discount}?`)) {
-      const result = payOffLoan(loanId);
-      if (!result.success) {
-        alert(result.error);
-      }
-    }
+    const agreed = await askConfirm({
+      title: 'Погасить кредит?',
+      message: `Спишется ${formatNumber(earlyPayoffAmount)} ₡${discount} из кредитов колонии, и кредит закроется.`,
+      confirmText: 'Погасить',
+    });
+    if (!agreed) return;
+    const result = payOffLoan(loanId);
+    if (!result.success) notify.error(result.error ?? 'Погасить не удалось');
   };
 
   // P2P платёж: деньги берёт сервер из сейфа биржи, кредиты колонии не участвуют.
@@ -141,9 +149,9 @@ function LoanManagerImpl() {
       });
       if (result.ok) {
         setPaymentAmount(prev => ({ ...prev, [loan.id]: '' }));
-        alert(`✅ Платёж ${formatNumber(result.paid)} ₡ проведён успешно!`);
+        notify.success(`Платёж ${formatNumber(result.paid)} ₡ проведён`);
       } else {
-        alert(`❌ ${result.error}`);
+        notify.error(result.error);
       }
     } finally {
       setPayingP2P(false);
@@ -183,9 +191,16 @@ function LoanManagerImpl() {
           <span>850</span>
         </div>
         <div className="mt-2 text-sm text-slate-400">
-          Максимальная сумма кредита: <span className="text-white font-mono font-medium tabular-nums">
+          Сейчас банк даст до <span className="text-white font-mono font-medium tabular-nums">
             {formatNumber(maxAmount)} ₡
           </span>
+          . Предел общий на все кредиты вместе
+          {bankDebt.gt(0) && (
+            <>
+              : вы уже должны <span className="font-mono tabular-nums">{formatNumber(bankDebt)}</span> ₡
+            </>
+          )}
+          .
         </div>
       </Panel>
 
@@ -199,7 +214,10 @@ function LoanManagerImpl() {
           <>
             <div className="grid grid-cols-2 gap-3 mb-4">
               {LOAN_PRODUCTS.map(product => {
-                const isAvailable = product.minCreditScore <= creditScore;
+                const scoreOk = product.minCreditScore <= creditScore;
+                // Долг мог занять предел целиком: «до 0 ₡» не объясняет почему.
+                const spent = scoreOk && maxFor(product).lt(product.minAmount);
+                const isAvailable = scoreOk && !spent;
                 const effectiveRate = calculateInterestRate(product.baseInterestRate, creditScore);
 
                 return (
@@ -221,15 +239,22 @@ function LoanManagerImpl() {
                       {(effectiveRate * 100).toFixed(1)}% годовых
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
-                      <span className="font-mono tabular-nums">{product.termDays}</span> дней • до{' '}
-                      <span className="font-mono tabular-nums">{formatNumber(maxFor(product))}</span> ₡
+                      <span className="font-mono tabular-nums">{product.termDays}</span> {plural(product.termDays, 'день', 'дня', 'дней')}
+                      {!spent && (
+                        <>
+                          {' '}• до <span className="font-mono tabular-nums">{formatNumber(maxFor(product))}</span> ₡
+                        </>
+                      )}
                     </div>
                     {product.requiresCollateral && (
                       <div className="text-xs text-orange-400 mt-1">
                         Залог <span className="font-mono tabular-nums">{LOAN_COLLATERAL_PERCENT.get()}</span>% суммы на вкладе
                       </div>
                     )}
-                    {!isAvailable && (
+                    {spent && (
+                      <div className="text-xs text-orange-400 mt-1">Предел занят долгом</div>
+                    )}
+                    {!scoreOk && (
                       <div className="text-xs text-red-400 mt-1">
                         Требуется рейтинг <span className="font-mono tabular-nums">{product.minCreditScore}</span>
                       </div>
@@ -315,7 +340,7 @@ function LoanManagerImpl() {
                         Кредит #<span className="font-mono">{loan.id.slice(-6)}</span>
                       </div>
                       <div className="text-sm text-slate-400 font-mono tabular-nums">
-                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} дней
+                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} {plural(loan.termDays, 'день', 'дня', 'дней')}
                       </div>
                     </div>
                     <div className="text-right">
@@ -473,7 +498,7 @@ function LoanManagerImpl() {
                         </span>
                       </div>
                       <div className="text-sm text-slate-400 font-mono tabular-nums">
-                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} дней
+                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} {plural(loan.termDays, 'день', 'дня', 'дней')}
                       </div>
                     </div>
                     <div className="text-right">
@@ -518,7 +543,7 @@ function LoanManagerImpl() {
                   {/* Просрочка */}
                   {loan.daysOverdue > 0 && (
                     <div className="mb-3">
-                      <Alert tone="danger"><GameIcon icon="⚠️" /> Просрочено: {loan.daysOverdue} дней</Alert>
+                      <Alert tone="danger"><GameIcon icon="⚠️" /> Просрочено: {loan.daysOverdue} {plural(loan.daysOverdue, 'день', 'дня', 'дней')}</Alert>
                     </div>
                   )}
 

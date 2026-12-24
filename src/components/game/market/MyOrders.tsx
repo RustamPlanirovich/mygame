@@ -8,6 +8,7 @@ import { formatPrice, formatVolume } from '../../../utils/marketApi';
 import { RESOURCE_NAMES } from './OrderForm';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
 import { GameIcon, IconText } from '../../ui/icons';
+import { askConfirm } from '../../../features/confirmStore';
 
 export function MyOrders() {
   // Узкие селекторы вместо подписки на весь стор: список ордеров не должен
@@ -25,7 +26,7 @@ export function MyOrders() {
   const completedOrders = myOrders.filter(o => o.status !== 'open' && o.status !== 'partial');
 
   const handleCancel = async (orderId: string) => {
-    if (confirm('Отменить этот ордер?')) {
+    if (await askConfirm({ title: 'Отменить ордер?', message: 'Неисполненный остаток вернётся в сейф биржи.', confirmText: 'Отменить ордер' })) {
       await cancelOrder(orderId);
     }
   };

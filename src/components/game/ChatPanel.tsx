@@ -14,6 +14,7 @@ import { selectActiveMessages, useChatStore, type ChatChannel } from '../../feat
 import { selectContactBadge, useContactStore } from '../../features/contactStore';
 import { useGameStore } from '../../features/gameStore';
 import { useMarketStore } from '../../features/marketStore';
+import { openGlobalMarket } from '../../features/marketNavigation';
 import { currentChapter, selectChapterPrestige } from '../../core/constants/chapters';
 import { EmptyState, Tabs, type TabItem } from '../ui';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -150,8 +151,17 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
       )}
 
       {channel === 'guild' && !myGuild?.id && (
-        <div className="rounded border border-cyber-border bg-cyber-bg-dark px-2 py-1.5 text-[11px] text-cyber-text-dim">
-          Вы не в гильдии. Вступите в гильдию во вкладке «Биржа», чтобы пользоваться этим чатом.
+        <div className="flex items-center gap-2 rounded border border-cyber-border bg-cyber-bg-dark px-2 py-1.5 text-[11px] text-cyber-text-dim">
+          <span className="min-w-0 flex-1">
+            Этот чат — для своей гильдии, а вы пока без неё. Вступить: «Рынок» → «Глобальная» → «Гильдия».
+          </span>
+          <button
+            type="button"
+            className="btn btn-primary btn-xs shrink-0"
+            onClick={() => openGlobalMarket({ tab: 'guild' })}
+          >
+            К гильдиям
+          </button>
         </div>
       )}
 
