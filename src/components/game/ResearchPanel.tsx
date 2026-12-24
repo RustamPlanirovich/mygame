@@ -75,7 +75,7 @@ export function ResearchPanel() {
           <div className="space-y-0.5 text-2xs text-content-faint">
             <div>Технологии разблокируют новые здания и ресурсы. Изучайте их за очки исследований (RP).</div>
             <div>
-              <GameIcon icon="💡" /> Исследования списывают ресурсы с базы.
+              <GameIcon icon="💡" /> Тратятся только очки: ресурсы и кредиты остаются на базе.
             </div>
           </div>
         </>

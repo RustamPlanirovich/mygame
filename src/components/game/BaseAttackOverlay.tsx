@@ -25,7 +25,9 @@ import {
   computeBaseDefenseStatus,
   countBaseDefense,
 } from '../../core/systems/baseDefenseStatus';
+import { defenseStorageHint } from '../../core/systems/defenseAdvice';
 import { Meter } from '../ui';
+import { IconText } from '../ui/icons';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
 export function BaseAttackOverlay() {
@@ -44,6 +46,11 @@ export function BaseAttackOverlay() {
   const guard = useMemo(
     () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage),
     [ships, activePolicies],
+  );
+
+  // Считаем только в бою: плашка смонтирована всегда, а стор меняется пять раз в секунду.
+  const storageHint = useGameStore((s) =>
+    s.combat.enemies.length > 0 || s.combat.waveEndsAt > s.lastTick ? defenseStorageHint(s) : null,
   );
 
   const isPeacefulMap = useMemo(() => {
@@ -83,6 +90,8 @@ export function BaseAttackOverlay() {
       ? { border: 'border-warning/70', text: 'text-warning' }
       : { border: 'border-accent/60', text: 'text-accent' };
 
+  // Совет «постройте ещё» — только когда оборона не справляется: в спокойном бою он лишний.
+  const wantsMore = undefended || strained || defense.takingDamage;
   const shieldPct = Math.round(defense.shieldRatio * 100);
   const basePct = Math.round(defense.baseRatio * 100);
 
@@ -216,6 +225,11 @@ export function BaseAttackOverlay() {
                   </button>
                 )}
               </div>
+            )}
+            {wantsMore && storageHint && (
+              <p className="mt-1 text-[11px] leading-snug text-warning">
+                <IconText>{storageHint}</IconText>
+              </p>
             )}
           </div>
         </div>

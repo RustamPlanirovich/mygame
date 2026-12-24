@@ -9,7 +9,8 @@ import { PrestigeMapPicker } from './PrestigeMapPicker';
 import { PrestigeRunSummary } from './PrestigeRunSummary';
 import { SandboxExit } from './SandboxExit';
 import { isSandboxMap } from '../../core/constants/maps';
-import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { restartOpens, stepTask } from '../../core/systems/scenarioGoal';
+import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, sectionsClosedByAscension, selectChapterPrestige, storyPrestigeOf } from '../../core/constants/chapters';
 import type { PrestigeUpgradeId } from '../../core/gameTypes';
 import type { MapId } from '../../core/gameTypes.maps';
 import { RotateCcw, Zap, Star, Info } from 'lucide-react';
@@ -72,7 +73,8 @@ export function PrestigePanel() {
    * Ворота главы (Scens/19, этап 0.3): престиж — финал главы. Пока её шаги не пройдены, кнопка
    * закрыта и называет первый невыполненный шаг — тот же, что показывает подсказка цепочки.
    */
-  const stepsRemaining = chapterStepsRemaining(chapterPrestige, scenarioCompleted);
+  const storyPrestige = useGameStore(storyPrestigeOf);
+  const stepsRemaining = chapterStepsRemaining(storyPrestige, scenarioCompleted);
   const chapterCleared = stepsRemaining.length === 0;
   const totalBonuses = getTotalPrestigeBonuses(prestige);
   // Тот же список, что у кнопки покупки в сторе: прошлые забеги цикла плюс текущий (bigplan 59).
@@ -83,6 +85,7 @@ export function PrestigePanel() {
   const ascensionMultipliers = ascensionRunMultipliers(ascension);
   // Главу уже проходили в прошлом цикле: за пустой перезапуск она не платит (аудит 12.2026, п. 45).
   const chapterIdle = useGameStore((s) => chapterReward(s) === 'idle');
+  const opensNext = useGameStore(restartOpens);
   const ascensionGain = calculateAscensionGain();
 
   /*
@@ -103,7 +106,7 @@ export function PrestigePanel() {
   const confirmAscension = async () => {
     const agreed = await askConfirm({
       title: 'Вознестись?',
-      message: ascensionMessage(ascensionGain, lossesNow()),
+      message: ascensionMessage(ascensionGain, lossesNow(), sectionsClosedByAscension(useGameStore.getState())),
       confirmText: 'Вознестись',
       type: 'alert',
     });
@@ -309,7 +312,7 @@ export function PrestigePanel() {
             */}
           {!chapterCleared ? (
             <p className="text-[10px] text-yellow-400 text-center mb-2">
-              Глава не пройдена: осталось {stepsRemaining.length} — «{stepsRemaining[0].title}»
+              Глава не пройдена, осталось целей: {stepsRemaining.length}. {stepTask(stepsRemaining[0], useGameStore.getState())}
             </p>
           ) : quantumGain > 0 ? (
             <p className="text-[10px] text-gray-400 text-center mb-2">
@@ -321,6 +324,8 @@ export function PrestigePanel() {
               Quantum Points
             </p>
           )}
+          {/* Ради чего перезапускать: прогноз называл QP и молчал о новой главе (bigplan 71). */}
+          {opensNext && <p className="text-[10px] text-cyan-300 text-center mb-2">{opensNext}</p>}
           {chapterIdle && (
             <p className="text-[10px] text-gray-400 text-center mb-2">
               За эту главу ещё +{CHAPTER_CLEAR_QP} QP — когда база забега заработает: пик от{' '}

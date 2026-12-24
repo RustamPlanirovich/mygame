@@ -101,10 +101,16 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 describe('база с флотом', () => {
+  /** Флот — шестая глава: волна полная, без скидки первого забега (bigplan 71), и после каждого resetGame. */
+  const fullWave = (s: ReturnType<typeof S>) => ({
+    combat: { ...s.combat, nextWaveAt: now + 1000 },
+    stats: { ...s.stats, attacksDefended: 100 },
+  });
+
   const wave = (ships: Ship[]) => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5);
     fleet(ships);
-    set((s) => ({ combat: { ...s.combat, nextWaveAt: now + 1000 }, nanoSwarm: { ...s.nanoSwarm, total: 0 } }));
+    set((s) => ({ ...fullWave(s), nanoSwarm: { ...s.nanoSwarm, total: 0 } }));
     const kills = S().stats.enemiesKilled;
     let min = 100;
     for (let i = 0; i < 40; i++) {
@@ -147,7 +153,7 @@ describe('база с флотом', () => {
       resetTickSchedule();
       vi.spyOn(Math, 'random').mockReturnValue(0.5);
       fleet([ship('cruiser', { assignedTo: BASE_POST }), ship('fighter', { assignedTo: BASE_POST })], { autoRetreat: true });
-      set((s) => ({ combat: { ...s.combat, nextWaveAt: now + 1000 }, randomEvents: { ...s.randomEvents, eventsEnabled: false } }));
+      set((s) => ({ ...fullWave(s), randomEvents: { ...s.randomEvents, eventsEnabled: false } }));
       const kills = S().stats.enemiesKilled;
       run(60, 1 / perSecond);
       return { kills: S().stats.enemiesKilled - kills, xp: S().fleet.ships.reduce((sum, x) => sum + x.experience, 0) };

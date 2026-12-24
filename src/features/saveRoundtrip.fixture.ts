@@ -408,7 +408,7 @@ export function fullGameState(now: number): LoadedGameState {
       ],
       completedQuests: ['q_done'],
     },
-    scenario: { currentIndex: 2, completedIds: ['a', 'b'], collapsed: false, dismissed: true, unlockedAll: true },
+    scenario: { currentIndex: 2, completedIds: ['a', 'b'], collapsed: true, dismissed: true, unlockedAll: true },
     daily: { day: '2026-12-22', seed: 4242, startedAt: now - 1000, submittedScore: 17.5 },
     icarus: {
       said: { prologue_1: now - 100 },

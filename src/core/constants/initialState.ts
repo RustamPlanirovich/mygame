@@ -30,7 +30,7 @@ import { EMPTY_MASTERY } from '../systems/demonMastery';
 import { BASE_ASCENSION_REQUIREMENTS } from './ascension';
 import { getTotalPrestigeBonuses } from './prestige';
 import { STARTER_QUESTS } from './quests';
-import { BASE_MAX_HP, FIRST_WAVE_DELAY_SECONDS } from './combatParams';
+import { BASE_MAX_HP, firstWaveDelaySeconds } from './combatParams';
 
 export const INITIAL_RESEARCH: ResearchState = {
   levels: {
@@ -328,8 +328,9 @@ export const INITIAL_ACHIEVEMENTS: import('../gameTypes').AchievementsState = {
 export const INITIAL_SCENARIO: import('../gameTypes.tutorial').ScenarioState = {
   currentIndex: 0,
   completedIds: [],
-  // Одна строка по умолчанию (Scens/17, §3.3): подсказка — навигация, а не текст для чтения.
-  collapsed: true,
+  // Первая глава — развёрнутой: одной строкой игрок не узнавал, что делать и где (bigplan 71).
+  // Со второй карточка сворачивается сама после выполненного шага (Scens/17, §3.3).
+  collapsed: false,
   dismissed: false,
   unlockedAll: false,
 };
@@ -716,7 +717,7 @@ export const INITIAL_COMBAT: CombatState = {
   shieldHp: D(0),
 
   enemies: [],
-  nextWaveAt: Date.now() + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
+  nextWaveAt: Date.now() + firstWaveDelaySeconds(true) * 1000,
   waveEndsAt: 0,
   nextSpawnAt: 0,
   

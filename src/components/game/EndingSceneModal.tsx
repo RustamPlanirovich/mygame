@@ -41,7 +41,7 @@ export function EndingSceneModal() {
         </button>
       }
     >
-      <div className="space-y-4 p-1">
+      <div className="space-y-4 p-4">
         <p className="text-sm text-content-secondary">
           <IconText>{ending.description}</IconText>
         </p>

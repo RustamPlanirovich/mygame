@@ -13,7 +13,7 @@ import { generateDepositField } from './deposits';
 import { seededRng } from '../math/seededRng';
 import { D } from '../math/format';
 import { BASE_RESOURCE_MAX, stockWithReserve } from './baseStorage';
-import { FIRST_WAVE_DELAY_SECONDS } from '../constants/combatParams';
+import { firstWaveDelaySeconds, isFirstRun } from '../constants/combatParams';
 import { chapterPrestigeOf, isFeatureUnlocked } from '../constants/chapters';
 
 /**
@@ -122,7 +122,7 @@ export function mapRunPatch(
     enemies: [], // Убираем всех врагов
     waveEndsAt: 0,
     // Новая карта — новая база с нуля: та же отсрочка первой волны, что и у новой партии (Scens/18, §4).
-    nextWaveAt: isPeaceful ? Date.now() + 999999999 : Date.now() + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
+    nextWaveAt: isPeaceful ? Date.now() + 999999999 : Date.now() + firstWaveDelaySeconds(isFirstRun(state) && opts.seed === undefined) * 1000,
   };
 
   /*

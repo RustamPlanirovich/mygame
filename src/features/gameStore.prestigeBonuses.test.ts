@@ -233,6 +233,16 @@ describe('награды за концовки', () => {
     expect(useGameStore.getState().prestige.stats.endingsAchieved).toEqual(['liberator']);
   });
 
+  it('второй раз не достигается: ни сцены, ни уведомления (bigplan 71)', () => {
+    useGameStore.setState((s) => ({ stats: { ...s.stats, contractsCompleted: 500 } }));
+    useGameStore.getState().achieveEnding('liberator');
+    useGameStore.getState().dismissEndingScene();
+    const shown = useGameStore.getState().galaxies.notifications.length;
+    useGameStore.getState().achieveEnding('liberator');
+    expect(useGameStore.getState().endgame.pendingScene ?? null).toBeNull();
+    expect(useGameStore.getState().galaxies.notifications).toHaveLength(shown);
+  });
+
   it('«Квантовая Оптимизация» не продаётся: механики нет', () => {
     useGameStore.setState((s) => ({
       prestige: {

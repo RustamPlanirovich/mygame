@@ -264,7 +264,12 @@ export function MegastructuresPanel() {
           </div>
         )}
 
-        {progress.met && (
+        {/* Достигнутую второй раз не достичь: кнопка звала нажать себя снова и снова (bigplan 71). */}
+        {achieved ? (
+          <p className="mt-2 text-center text-[11px] font-bold text-green-400">
+            <GameIcon icon="✓" /> Концовка достигнута
+          </p>
+        ) : progress.met && (
           <button
             onClick={() => useGameStore.getState().achieveEnding(id)}
             className="w-full mt-2 px-3 py-1.5 bg-gradient-to-r from-yellow-600 to-orange-600 hover:from-yellow-700 hover:to-orange-700 text-white font-bold rounded-lg transition-all animate-pulse text-[11px]"

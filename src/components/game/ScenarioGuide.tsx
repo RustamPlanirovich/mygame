@@ -9,53 +9,47 @@
  * Панель не мешает: её можно свернуть до одной строки или закрыть совсем (вернуть — в настройках
  * сценария внизу подсказки).
  *
- * ПО УМОЛЧАНИЮ — ОДНА СТРОКА (Scens/17, §3.3). Текст «зачем / где» читают один раз, а плашка
- * висит всю партию поверх карты. Свёрнутый вид — заголовок-проблема и счётчик; клик
- * разворачивает объяснение. Выполненный шаг вспыхивает «✓ +300 ₡» на две секунды, и следующий
- * приходит уже свёрнутым. На телефоне подсказка свёрнута всегда: развёрнутая закрывала
- * половину экрана, и сохранённое «развёрнуто» с десктопа там не действует.
+ * ПЕРВОЙ СТРОКОЙ — ЗАДАНИЕ (bigplan 71). Заголовком стояла реплика ИКАРа, и свёрнутая карточка не
+ * говорила, что делать. Теперь там задание со счётчиком (core/systems/scenarioGoal.ts), реплика и
+ * объяснение — ниже. В первой главе карточка приходит развёрнутой, со второй — одной строкой, как
+ * раньше (Scens/17, §3.3): текст «зачем / где» читают один раз, а плашка висит поверх карты всю
+ * партию. На телефоне подсказка свёрнута всегда: развёрнутая закрывала половину экрана, и
+ * сохранённое «развёрнуто» с десктопа там не действует.
  */
 
 import { useEffect, useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Target, X } from 'lucide-react';
+import { useShallow } from 'zustand/react/shallow';
+import { Check, ChevronDown, ChevronUp, Gift, Target, X } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import {
-  SCENARIO,
-  SCENARIO_DONE_TITLE,
-  availableScenarioSteps,
-  currentScenarioStep,
-  type ScenarioStep,
-} from '../../core/constants/scenario';
-import { formatNumber } from '../../core/math/format';
-import { D } from '../../core/math/format';
-import { selectChapterPrestige } from '../../core/constants/chapters';
+import { askConfirm } from '../../features/confirmStore';
+import { SCENARIO } from '../../core/constants/scenario';
+import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
+import { readyQuestRewards } from '../../core/constants/quests';
 import { isSandboxMap } from '../../core/constants/maps';
+import { FLASH_MS, flashLeft, lastStepDone } from '../../core/systems/scenarioFlash';
+import { rewardText, scenarioGoal } from '../../core/systems/scenarioGoal';
 import { useDevice } from '../../hooks/useDevice';
 
-/** Сколько живёт вспышка выполненного шага. */
-const FLASH_MS = 2000;
-
-function rewardText(reward: ScenarioStep['reward']): string {
-  if (!reward) return '';
-  return [
-    reward.credits && `+${formatNumber(D(reward.credits))} ₡`,
-    reward.researchPoints && `+${formatNumber(D(reward.researchPoints))} иссл.`,
-    reward.influence && `+${formatNumber(D(reward.influence))} вл.`,
-  ]
-    .filter(Boolean)
-    .join(' ');
-}
-
 export function ScenarioGuide() {
-  const scenario = useGameStore((s) => s.scenario);
-  // Глава — по престижам или уликам (Scens/18, §5), как и у всех панелей.
-  const prestigeCount = useGameStore(selectChapterPrestige);
+  const dismissed = useGameStore((s) => s.scenario.dismissed);
+  const savedCollapsed = useGameStore((s) => s.scenario.collapsed);
+  const inSandbox = useGameStore((s) => isSandboxMap(s.maps?.currentMapId));
+  // В песочнице шаги не засчитываются (аудит 12.2026, п. 68) — подсказка звала бы сделать невозможное.
+  const goal = useGameStore(
+    useShallow((s) => (s.scenario.dismissed || isSandboxMap(s.maps?.currentMapId) ? null : scenarioGoal(s))),
+  );
+  const quests = useGameStore(
+    useShallow((s) =>
+      isSectionOpen('quests', selectChapterPrestige(s), s.scenario) ? readyQuestRewards(s.quests.activeQuests) : null,
+    ),
+  );
+  // «Открыть всё» — только пока цепочка что-то запирает: первый забег без снятого замка.
+  const locksSections = useGameStore((s) => selectChapterPrestige(s) === 0 && !s.scenario.unlockedAll);
   const setCollapsed = useGameStore((s) => s.setScenarioCollapsed);
   const dismiss = useGameStore((s) => s.dismissScenario);
   const openSection = useUiStore((s) => s.open);
   const setUiPrefs = useGameStore((s) => s.setUiPrefs);
-  const inSandbox = useGameStore((s) => isSandboxMap(s.maps?.currentMapId));
   const { isMobile } = useDevice();
   // На телефоне — своё «развёрнуто» на время показа, не трогающее сохранённое.
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -63,39 +57,48 @@ export function ScenarioGuide() {
   /*
    * Вспышка выполненного шага. Признак — свежее уведомление тика «Цель выполнена», а не рост
    * completedIds: загрузка сейва тоже «добавляет» шаги, и по росту массива вспыхивало бы всё
-   * пройденное раньше. У уведомления есть время — старое из сейва не вспыхнет.
+   * пройденное раньше. Сама вспышка не хранится, хранится только «сейчас»: см. scenarioFlash.ts.
    */
-  const latest = useGameStore((s) => s.galaxies.notifications[0]);
-  const [flash, setFlash] = useState<{ title: string; reward: string } | null>(null);
+  const doneNote = useGameStore((s) => lastStepDone(s.galaxies.notifications));
+  const [now, setNow] = useState(() => Date.now());
+  const lateChapter = (goal?.chapter ?? 1) > 1;
   useEffect(() => {
-    if (!latest || latest.title !== SCENARIO_DONE_TITLE) return;
-    if (Date.now() - latest.timestamp > FLASH_MS) return;
-    const step = SCENARIO.find((candidate) => candidate.title === latest.message);
-    setFlash({ title: latest.message, reward: rewardText(step?.reward) });
+    setNow(Date.now());
+    const left = flashLeft(doneNote, Date.now());
+    if (!doneNote || left <= 0) return;
     const timer = setTimeout(() => {
-      setFlash(null);
-      // Следующий шаг приходит свёрнутым: развёрнутым его оставил бы прошлый шаг.
-      setCollapsed(true);
+      setNow(Math.max(Date.now(), doneNote.timestamp + FLASH_MS));
+      // Со второй главы следующий шаг приходит свёрнутым: развёрнутым его оставил бы прошлый.
+      if (lateChapter) setCollapsed(true);
       setMobileOpen(false);
-    }, FLASH_MS);
+    }, left);
     return () => clearTimeout(timer);
-  }, [latest, setCollapsed]);
+  }, [doneNote, lateChapter, setCollapsed]);
+  const flash =
+    doneNote && flashLeft(doneNote, now) > 0
+      ? {
+          title: doneNote.message,
+          reward: rewardText(SCENARIO.find((candidate) => candidate.title === doneNote.message)?.reward),
+        }
+      : null;
 
-  // В песочнице шаги не засчитываются (аудит 12.2026, п. 68) — подсказка звала бы сделать невозможное.
-  if (scenario.dismissed || inSandbox) return null;
+  if (dismissed || inSandbox || !goal) return null;
 
-  const collapsed = isMobile ? !mobileOpen : scenario.collapsed;
-  const toggleCollapsed = () => (isMobile ? setMobileOpen((v) => !v) : setCollapsed(!scenario.collapsed));
+  const collapsed = isMobile ? !mobileOpen : savedCollapsed;
+  const toggleCollapsed = () => (isMobile ? setMobileOpen((v) => !v) : setCollapsed(!savedCollapsed));
 
-  /*
-   * Считаем от доступных шагов, а не от всей цепочки: часть шагов заперта до своих глав
-   * (Scens/15, §5). «3/14», когда достижимо десять, — тот же обман, что серая кнопка
-   * запертого раздела.
-   */
-  const available = availableScenarioSteps(prestigeCount);
-  const step = currentScenarioStep(prestigeCount, scenario.completedIds);
-  const done = step === null;
-  const doneCount = available.filter((s) => scenario.completedIds.includes(s.id)).length;
+  // Замок назад не вернуть, а кнопка стоит рядом с «Показать где» и нажималась мимоходом (bigplan 71).
+  const askDismiss = async () => {
+    const agreed =
+      !locksSections ||
+      (await askConfirm({
+        title: 'Открыть всё сразу?',
+        message:
+          'Все разделы первой главы появятся в меню сразу, без объяснений, а карточка целей исчезнет. Карточку можно вернуть в «Настройках», разделы обратно не закроются.',
+        confirmText: 'Открыть всё',
+      }));
+    if (agreed) dismiss();
+  };
 
   return (
     /*
@@ -123,11 +126,12 @@ export function ScenarioGuide() {
           title={collapsed ? 'Развернуть' : 'Свернуть'}
         >
           <Target size={13} className="shrink-0 text-cyber-green" />
-          <span className="min-w-0 flex-1 truncate text-xs text-cyber-green">
-            {done ? 'Цели этой главы пройдены' : step!.title}
-          </span>
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-cyber-text-dim">
-            {doneCount}/{available.length}
+          <span className="min-w-0 flex-1 text-xs leading-snug text-cyber-green">{goal.task}</span>
+          <span
+            className="shrink-0 font-mono text-[10px] tabular-nums text-cyber-text-dim"
+            title={`Глава ${goal.chapter}: пройдено целей`}
+          >
+            {goal.done}/{goal.total}
           </span>
           {collapsed ? (
             <ChevronDown size={13} className="shrink-0 text-cyber-text-dim" />
@@ -139,66 +143,69 @@ export function ScenarioGuide() {
 
         {!collapsed && !flash && (
           <div className="border-t border-cyber-green/20 px-2.5 py-2">
-            {done ? (
-              <p className="text-[11px] leading-snug text-cyber-text-dim">
-                Игра бесконечная: дальше растут престиж, вознесение, повторяемые исследования и
-                процедурные галактики. Когда рост встанет — почти всегда мешает одно узкое место,
-                его видно во вкладке «Цепочки».
+            <p className="text-[11px] italic leading-snug text-cyber-text-dim">{goal.title}</p>
+            {/* Зачем: собственно обучение механике */}
+            <p className="mt-1 text-[11px] leading-snug text-cyber-text">{goal.why}</p>
+
+            {/* Где: ровно то, что просили в задании */}
+            {goal.where && (
+              <p className="mt-1.5 text-[11px] leading-snug text-cyber-text-dim">
+                <span className="text-cyber-blue">Где: </span>
+                {goal.where}
               </p>
-            ) : (
-              <>
-                {/* Зачем: собственно обучение механике */}
-                <p className="text-[11px] leading-snug text-cyber-text">{step!.why}</p>
-
-                {/* Где: ровно то, что просили в задании */}
-                {step!.where && (
-                  <p className="mt-1.5 text-[11px] leading-snug text-cyber-text-dim">
-                    <span className="text-cyber-blue">Где: </span>
-                    {step!.where}
-                  </p>
-                )}
-
-                {step!.reward && (
-                  <p className="mt-1.5 font-mono text-[10px] tabular-nums text-cyber-text-dim">
-                    Награда: {rewardText(step!.reward)}
-                  </p>
-                )}
-
-                <div className="mt-2 flex items-center gap-2">
-                  {step!.section && (
-                    <button
-                      type="button"
-                      className="btn-primary btn-xs"
-                      onClick={() => {
-                        // Шаг про культуру ведёт сразу на нужную вкладку каталога, а не на «Все».
-                        if (step!.buildCategory) setUiPrefs({ buildPanel: { category: step!.buildCategory } });
-                        openSection(step!.section!);
-                      }}
-                    >
-                      Показать где
-                    </button>
-                  )}
-                  {/* Застрявшему в первой главе спросить больше негде: чат открывает вторая (bigplan 65). */}
-                  <button type="button" className="btn btn-xs" onClick={() => openSection('contact')}>
-                    Спросить
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-xs flex items-center gap-1"
-                    onClick={dismiss}
-                    // В первом забеге разделы открывает цепочка (Scens/19, этап 1.3): «закрыть» —
-                    // это ещё и «открыть всё сразу», и кнопка обязана это говорить.
-                    title={
-                      prestigeCount === 0
-                        ? 'Скрыть подсказки и открыть все разделы сразу (вернуть подсказки можно в настройках)'
-                        : 'Скрыть подсказки сценария (вернуть можно в настройках)'
-                    }
-                  >
-                    <X size={11} /> {prestigeCount === 0 ? 'Открыть всё' : 'Не нужно'}
-                  </button>
-                </div>
-              </>
             )}
+
+            {goal.reward && (
+              <p className="mt-1.5 font-mono text-[10px] tabular-nums text-cyber-text-dim">Награда: {goal.reward}</p>
+            )}
+
+            {/* Деньги первой главы лежат в «Поручениях», а говорил о них только значок в меню (bigplan 71). */}
+            {quests && quests.count > 0 && (
+              <button
+                type="button"
+                className="mt-2 flex w-full items-center gap-1.5 rounded border border-warning/40 px-2 py-1 text-left text-[11px] text-warning hover:bg-warning/10"
+                onClick={() => openSection('quests')}
+              >
+                <Gift size={12} className="shrink-0" />
+                <span className="min-w-0 flex-1">
+                  В «Поручениях» готово: {quests.count}. Заберите {rewardText(quests)}
+                </span>
+              </button>
+            )}
+
+            <div className="mt-2 flex items-center gap-2">
+              {goal.section && (
+                <button
+                  type="button"
+                  className="btn-primary btn-xs"
+                  onClick={() => {
+                    // Шаг про культуру ведёт сразу на нужную вкладку каталога, а не на «Все».
+                    if (goal.buildCategory) setUiPrefs({ buildPanel: { category: goal.buildCategory } });
+                    openSection(goal.section!);
+                  }}
+                >
+                  {goal.button}
+                </button>
+              )}
+              {/* Застрявшему в первой главе спросить больше негде: чат открывает вторая (bigplan 65). */}
+              <button type="button" className="btn btn-xs" onClick={() => openSection('contact')}>
+                Спросить
+              </button>
+              <button
+                type="button"
+                className="btn btn-xs flex items-center gap-1"
+                onClick={() => void askDismiss()}
+                // В первом забеге разделы открывает цепочка (Scens/19, этап 1.3): «закрыть» —
+                // это ещё и «открыть всё сразу», и кнопка обязана это говорить.
+                title={
+                  locksSections
+                    ? 'Скрыть подсказки и открыть все разделы сразу (вернуть подсказки можно в настройках)'
+                    : 'Скрыть подсказки сценария (вернуть можно в настройках)'
+                }
+              >
+                <X size={11} /> {locksSections ? 'Открыть всё' : 'Не нужно'}
+              </button>
+            </div>
           </div>
         )}
       </div>

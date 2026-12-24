@@ -114,7 +114,11 @@ describe('бой одинаков при 20, 10 и 5 шагах в секунд�
   it('убитых столько же, урон базе тот же', () => {
     const fight = (perSecond: number) => {
       base(1, 1, ['turret_mk1', 'solar_panel_mk1', 'shield_mk1', 'solar_panel_mk1']);
-      useGameStore.setState((s) => ({ combat: { ...s.combat, nextWaveAt: now + 1000 } }));
+      // Волна полная, без скидки первого забега (bigplan 71): в слабой турель не пропускает никого.
+      useGameStore.setState((s) => ({
+        combat: { ...s.combat, nextWaveAt: now + 1000 },
+        stats: { ...s.stats, attacksDefended: 100 },
+      }));
       const kills = S().stats.enemiesKilled;
       let damage = 0;
       run(90, perSecond, () => {

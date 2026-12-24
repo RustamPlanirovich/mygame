@@ -44,6 +44,58 @@ export const FIRST_WAVE_DELAY_SECONDS = balanceNumber({
   step: 30,
 });
 
+/*
+ * ПЕРВЫЙ ЗАБЕГ УЧИТ ОБОРОНЕ, А НЕ НАКАЗЫВАЕТ ЗА НЕЁ (bigplan 71).
+ *
+ * Жадный бот ставит турель на 380-й секунде, живой игрок по тем же целям — на двенадцатой минуте:
+ * сталь появлялась за сорок секунд до волны, корпус падал со 100 до 0, выпуск — вдвое, а следующая
+ * волна через две минуты добивала. Поэтому в первом забеге волна ждёт турель (с готовой обороной она
+ * приходит через обычный интервал), а первые отбитые волны меньше. Срок всё же есть: без него игрок,
+ * не построивший турель никогда, о волнах не узнал бы. Со второй главы — прежние десять минут и
+ * полные волны.
+ */
+export const FIRST_RUN_WAVE_DELAY_SECONDS = balanceNumber({
+  key: 'combat.first_run_wave_delay_seconds',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Отсрочка первой волны в самом первом забеге',
+  hint: 'Игрок только учится: если оборона построена раньше — волна через обычный интервал',
+  unit: 'с',
+  default: 1200,
+  min: 0,
+  max: 86400,
+  step: 30,
+});
+
+export const FIRST_RUN_SOFT_WAVES = balanceNumber({
+  key: 'combat.first_run_soft_waves',
+  group: 'Бой',
+  section: 'Волны',
+  label: 'Сколько первых волн самого первого забега слабее обычных',
+  hint: 'Врагов прибавляется с каждой отбитой: при трёх — четверть волны, половина, три четверти, дальше целая. 0 — сразу целая',
+  default: 3,
+  min: 0,
+  max: 100,
+  step: 1,
+});
+
+/**
+ * Самый первый забег: ни перезапуска, ни вознесения за спиной. «Карта дня» — не он: партия там тоже
+ * начинается с нуля, но у всех одна, и послаблений новичку в общей таблице быть не должно.
+ */
+export function isFirstRun(state: {
+  prestige: { prestigeCount: number };
+  ascension: { ascensionCount: number };
+  daily: { day: string | null };
+}): boolean {
+  return state.prestige.prestigeCount === 0 && state.ascension.ascensionCount === 0 && state.daily.day === null;
+}
+
+/** Через сколько секунд после начала забега придёт первая волна, если обороны нет. */
+export function firstWaveDelaySeconds(firstRun: boolean): number {
+  return firstRun ? FIRST_RUN_WAVE_DELAY_SECONDS.get() : FIRST_WAVE_DELAY_SECONDS.get();
+}
+
 export const WAVE_DURATION_SECONDS = balanceNumber({
   key: 'combat.wave_duration_seconds',
   group: 'Бой',
@@ -69,6 +121,17 @@ export const SPAWN_INTERVAL_SECONDS = balanceNumber({
   max: 600,
   step: 0.1,
 });
+
+/**
+ * Пауза между врагами волны. Волна слабее — враги реже: длительность и сами враги прежние.
+ *
+ * Считаем отбитые волны, а не пришедшие: кто волну не пережил, следующую такую же и получит.
+ */
+export function spawnIntervalSeconds(firstRun: boolean, wavesDefended: number): number {
+  const soft = firstRun ? FIRST_RUN_SOFT_WAVES.get() : 0;
+  const share = wavesDefended < soft ? (wavesDefended + 1) / (soft + 1) : 1;
+  return SPAWN_INTERVAL_SECONDS.get() / share;
+}
 
 export const BASE_MAX_HP = balanceDecimal({
   key: 'combat.base_max_hp',

@@ -171,7 +171,8 @@ import {
   createSupportNoticeMemo,
   supportNotice,
 } from '../core/systems/supportUpkeep';
-import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
+import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked, storyPrestigeOf } from '../core/constants/chapters';
+import { scenarioAfterAscension, scenarioAfterPrestige } from '../core/systems/scenarioCycle';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
@@ -287,7 +288,7 @@ import { payTransportFuel } from '../core/systems/transportFuel';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
 import { playSfx } from '../core/audio/sfx';
-import { SCENARIO_DONE_TITLE, availableScenarioSteps, chapterCountersNow, isFirstWaveNear, type ScenarioStep } from '../core/constants/scenario';
+import { SCENARIO_DONE_TITLE, availableScenarioSteps, isFirstWaveNear, type ScenarioStep } from '../core/constants/scenario';
 import { subscribeTuning, whenTuningReady } from '../core/tuning/tuning';
 import { balanceNumber } from '../core/tuning/balance';
 
@@ -585,6 +586,7 @@ function collectRuleReadings(state: GameState): RuleReadings {
 }
 import { getMapDefinition, isMapUnlocked, isSandboxMap, nextMapAfter } from '../core/constants/maps';
 import { mapEffectsOf, mapYield } from '../core/systems/mapBonuses';
+import { buildingCostMultiplierOf, nextCopyCost, runCostMultiplierOf } from '../core/systems/buildingPrice';
 import {
   CULTURE_BUILDINGS,
   isCultureBuilding,
@@ -628,6 +630,9 @@ import {
   ENEMY_IMPACT_DAMAGE,
   FIRST_WAVE_DELAY_SECONDS,
   SPAWN_INTERVAL_SECONDS,
+  firstWaveDelaySeconds,
+  isFirstRun,
+  spawnIntervalSeconds,
   WAVE_DURATION_SECONDS,
   WAVE_INTERVAL_SECONDS,
 } from '../core/constants/combatParams';
@@ -4258,7 +4263,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             // Номер в волне — от её начала: он не зависит ни от длины шага, ни от числа убитых.
             const waveStart = waveEndsAt - WAVE_DURATION_SECONDS.get() * 1000;
             enemies.push(createEnemy(Math.max(0, Math.round((nextSpawnAt - waveStart) / (SPAWN_INTERVAL_SECONDS.get() * 1000)))));
-            nextSpawnAt += SPAWN_INTERVAL_SECONDS.get() * 1000;
+            nextSpawnAt += spawnIntervalSeconds(isFirstRun(state), state.stats.attacksDefended) * 1000;
             if (nextSpawnAt > waveEndsAt) break;
           }
         }
@@ -5971,7 +5976,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         const completedNow: ScenarioStep[] = [];
         // В песочнице шаги не засчитываются (аудит 12.2026, п. 68): главу, пройденную при выпуске ×10,
         // оплатил бы Quantum Points уже следующий, обычный забег.
-        const steps = isSandboxMap(state.maps.currentMapId) ? [] : availableScenarioSteps(chapterPrestigeOf(state));
+        const steps = isSandboxMap(state.maps.currentMapId) ? [] : availableScenarioSteps(storyPrestigeOf(state));
         for (const step of steps) {
           if (done.has(step.id)) continue;
           try {
@@ -8000,7 +8005,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         baseMaxHp: BASE_MAX_HP.dec(),
         enemies: [],
         // Первая волна новой партии — с отсрочкой (Scens/18, §4), а не через минуту.
-        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
+        nextWaveAt: now + firstWaveDelaySeconds(true) * 1000,
         waveEndsAt: 0,
         nextSpawnAt: 0,
       },
@@ -8359,7 +8364,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   achieveEnding: (endingId: EndingId) => {
     set((state) => {
       const endingData = GAME_ENDINGS[endingId];
-      if (!endingData) return state;
+      // Достигнутая концовка не повторяется: второй клик снова показывал сцену и слал уведомление (bigplan 71).
+      if (!endingData || state.endgame.endings[endingId]?.unlocked) return state;
 
       // Проверить, выполнены ли требования
       /*
@@ -8474,6 +8480,13 @@ export const useGameStore = create<GameState>((set, get) => ({
     );
   },
 
+  /** Игрок закрыл окно новой главы. */
+  dismissChapterIntro: () => {
+    set((state) =>
+      state.scenario.introChapter ? { scenario: { ...state.scenario, introChapter: undefined } } : state,
+    );
+  },
+
   // === ФАЗА 9.3: ПРЕСТИЖ-СИСТЕМА ===
 
   // Рассчитать сколько Quantum Points игрок получит при престиже
@@ -8491,7 +8504,7 @@ export const useGameStore = create<GameState>((set, get) => ({
      * перезапуска нет, сколько бы QP ни обещала формула. Панель показывает те же шаги.
      */
     const leavingSandbox = isSandboxMap(get().maps.currentMapId); // без ворот и QP — см. sandboxExitPrestige
-    if (!leavingSandbox && chapterStepsRemaining(chapterPrestigeOf(get()), get().scenario.completedIds).length > 0) return;
+    if (!leavingSandbox && chapterStepsRemaining(storyPrestigeOf(get()), get().scenario.completedIds).length > 0) return;
     // Планета следующего забега — по состоянию ДО сброса (см. resolveRunMap).
     const runMapId = resolveRunMap(get(), targetMapId);
     const prestigeBefore = get().prestige;
@@ -8519,7 +8532,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         prestigeCount: state.prestige.prestigeCount + 1,
         // Отмечаем только заплатившую главу: её награда уже в quantumGain (chapterReward).
         paidChapters: chapterReward(state) === 'due'
-          ? [...(state.prestige.paidChapters ?? []), currentChapter(chapterPrestigeOf(state)).number]
+          ? [...(state.prestige.paidChapters ?? []), currentChapter(storyPrestigeOf(state)).number]
           : state.prestige.paidChapters ?? [],
         // Пик — прогресс ЭТОГО забега; следующий начинает с нуля (runPeak.ts).
         runPeakValuePerSec: D(0),
@@ -8671,8 +8684,8 @@ export const useGameStore = create<GameState>((set, get) => ({
          * уходит весь §2. Предложения обнуляются: их выдаст updateNpcTrader заново.
          */
         npcTrader: { ...state.npcTrader, deals: [], refreshAt: 0 },
-        // Шаги новой главы считают сделанное в ней: счётчики сделок и контрактов пожизненные (аудит 12.2026, п. 144).
-        scenario: { ...state.scenario, chapterStart: chapterCountersNow(state) },
+        // Шаги новой главы считают сделанное в ней, а сама глава представляется окном.
+        scenario: scenarioAfterPrestige(state, newPrestige),
 
         // Сохраняем престиж
         prestige: newPrestige,
@@ -8928,6 +8941,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
         // Торговец остаётся знакомым, предложения прошлого забега — нет.
         npcTrader: { ...state.npcTrader, deals: [], refreshAt: 0 },
+
+        // Главы круга проходят заново, поэтому и цели — с первой: на пустом поле карточка писала
+        // «Цели этой главы пройдены» (bigplan 71).
+        scenario: scenarioAfterAscension(state),
 
         // Сбрасываем престиж (но не Ascension!). Вместе с ним — и список оплаченных глав:
         // новый цикл платит за них снова (аудит 12.2026, п. 45).
@@ -10372,17 +10389,8 @@ registerGameCreditsAdapter({
   },
 });
 
-/**
- * Множитель цены постройки: политики × скидка престижа («Квантовое Строительство», bigplan 59) × планета.
- * Одна функция на цену в панели, списание и советника — иначе показанное разойдётся со списанным.
- */
-export function buildingCostMultiplierOf(state: Pick<GameState, 'politics' | 'prestige' | 'maps'>): number {
-  return aggregatePolicyEffects(state.politics.activePolicies).buildingCost * runCostMultiplierOf(state);
-}
-
-/** Постоянная на весь забег часть цены: скидка престижа и планеты. По ней же считается возврат за снос. */
-const runCostMultiplierOf = (state: Pick<GameState, 'prestige' | 'maps'>): number =>
-  prestigeRunMultipliers(state.prestige).buildingCost * mapEffectsOf(state.maps.currentMapId).buildingCost;
+// Множитель и формула цены — в ядре: ими же ИКАР решает, влезет ли турель в накопитель (bigplan 71).
+export { buildingCostMultiplierOf };
 
 /**
  * Cost of the next copy of a building.
@@ -10399,13 +10407,7 @@ export const calculateCost = (
   building: Building,
   costMultiplier?: number,
 ): Partial<Record<ResourceType, Decimal>> => {
-  const policyMult = costMultiplier ?? buildingCostMultiplierOf(useGameStore.getState());
-
-  const cost: Record<string, Decimal> = {};
-  for (const [res, amount] of Object.entries(building.baseCost)) {
-    cost[res] = D(amount).mul(Math.pow(building.costFactor, building.count)).mul(D(policyMult));
-  }
-  return cost as Partial<Record<ResourceType, Decimal>>;
+  return nextCopyCost(building, costMultiplier ?? buildingCostMultiplierOf(useGameStore.getState()));
 };
 
 /**

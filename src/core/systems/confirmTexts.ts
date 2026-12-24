@@ -8,6 +8,8 @@
 
 import Decimal from 'break_eternity.js';
 import type { ResourceType } from '../gameTypes';
+import type { PanelSectionId } from '../../features/uiStore';
+import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
 import { resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
 
@@ -87,12 +89,28 @@ export function sandboxExitMessage(losses: readonly string[] = []): string {
   ].join('\n');
 }
 
-/** Перед вознесением: сбрасывается ещё и сам престиж. Что остаётся — по `performAscension`. */
-export function ascensionMessage(ascensionGain: number, losses: readonly string[] = []): string {
+/** «глава 5 — Галактики, Платформы; глава 6 — Флот»: что закроется и когда вернётся. */
+const closedUntil = (closing: readonly { chapter: number; sections: readonly PanelSectionId[] }[]): string =>
+  closing
+    .map(({ chapter, sections }) => `глава ${chapter} — ${sections.map((id) => CHAPTER_SECTION_LABEL[id] ?? '').filter(Boolean).join(', ')}`)
+    .join('; ');
+
+/**
+ * Перед вознесением: сбрасывается ещё и сам престиж. Что остаётся — по `performAscension`.
+ * `closing` — разделы, которых не будет до своих глав (sectionsClosedByAscension): игрок обнаруживал
+ * их пропажу уже на пустом поле (bigplan 71).
+ */
+export function ascensionMessage(
+  ascensionGain: number,
+  losses: readonly string[] = [],
+  closing: readonly { chapter: number; sections: readonly PanelSectionId[] }[] = [],
+): string {
   return [
     `Вы получите ${formatPoints(ascensionGain)} Ascension Points.`,
     'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points и все улучшения престижа.',
     ...alsoLost(losses),
+    'История начнётся с первой главы: её цели и награды придут снова.',
+    ...(closing.length > 0 ? [`Разделы закроются до своих глав: ${closedUntil(closing)}.`] : []),
     'Останутся Ascension Points, бонусы вознесения, достижения, культура, артефакты, сейф биржи и займы между игроками.',
     'Отменить нельзя.',
   ].join('\n');

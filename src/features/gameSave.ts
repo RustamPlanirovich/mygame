@@ -150,6 +150,7 @@ import { INITIAL_NANO_SWARM } from '../core/constants/nanoSwarm';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import type { JobKind } from '../core/systems/jobs';
 import { migrateLegacyConditions } from '../core/systems/buildingRules';
+import { reviveScenarioCycle } from '../core/systems/scenarioCycle';
 import { ASCENSION_UPGRADES, BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 import { prestigeUpgradeCost } from '../core/constants/prestige';
 import { CHAPTERS } from '../core/constants/chapters';
@@ -3802,7 +3803,10 @@ export function deserializeGame(raw: unknown): LoadedGameState {
     market: decMarket(save.market),
     combat: decCombat(save.combat),
     grid: decBaseGrid(save.grid, save.resources, resources),
-    scenario: decScenario(save.scenario),
+    scenario: reviveScenarioCycle(decScenario(save.scenario), {
+      prestigeCount: decPrestige(save.prestige).prestigeCount,
+      ascensionCount: decAscension(save.ascension).ascensionCount,
+    }),
     daily: decDaily(save.daily),
     icarus: decIcarus(save.icarus),
     npcTrader: decNpcTrader(save.npcTrader),
