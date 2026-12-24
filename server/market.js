@@ -1247,7 +1247,8 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       `, [id]);
       
       if (result.rowCount === 0) {
-        res.status(404).json({ ok: false, error: 'TRADER_NOT_FOUND' });
+        // Ещё не торговал — это не ошибка: 404 сыпался в консоль каждому новичку (bigplan 71).
+        res.json({ ok: true, trader: null });
         return;
       }
       
