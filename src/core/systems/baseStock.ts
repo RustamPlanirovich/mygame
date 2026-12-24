@@ -15,7 +15,7 @@ import { stockCeiling } from './stockCeiling';
 import type { SettledReward } from './rewardGrant';
 import { settleResourceReward } from './rewardGrant';
 import type { TileJob } from './construction';
-import { UPGRADE_COST_GROWTH } from './construction';
+import { upgradeCostFactor } from './construction';
 
 // ОПТИМИЗАЦИЯ: Кэшированные Decimal константы (избегаем создания новых объектов каждый тик)
 export const D_ZERO = D(0);
@@ -191,7 +191,7 @@ export const scalePrice = (price: Price, share: number): Price =>
 export const upgradePrice = (building: Building, level: number): Price => {
   const price: Price = { ...building.baseCost };
   if (building.creditCost) price.credits = building.creditCost;
-  return scalePrice(price, Math.pow(UPGRADE_COST_GROWTH.get(), level));
+  return scalePrice(price, upgradeCostFactor(level));
 };
 
 /**

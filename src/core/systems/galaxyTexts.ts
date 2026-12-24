@@ -28,6 +28,12 @@ export function bonusLines(multipliers: Partial<Record<ResourceType, number>> | 
     }));
 }
 
+/**
+ * Имя галактики для текста в кавычках. В каталоге перед именем стоит значок, а тосты и вопросы значки
+ * вырезают — и от него оставался пробел: «Галактика « Кристальные Пояса» открыта» (bigplan 73).
+ */
+export const galaxyPlainName = (name: string): string => name.replace(/^[^\p{L}\p{N}]+/u, '');
+
 export interface GalaxyOffer {
   description: string;
   dangerLevel: string;

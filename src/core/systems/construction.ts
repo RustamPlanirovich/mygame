@@ -154,6 +154,21 @@ export const UPGRADE_COST_GROWTH = balanceNumber({
   step: 0.01,
 });
 
+/*
+ * Скидка открытых процедурных галактик на улучшения (galaxyBonuses.ts, bigplan 73). Модульной переменной, как
+ * множитель аккумуляторов в baseStorage.ts: цену шага спрашивают план улучшения, понижение, снос и инспектор,
+ * и пропущенный аргумент в одном из них вернул бы игроку больше, чем он заплатил. Ставит её стор.
+ */
+let upgradeCostMult = 1;
+export const setUpgradeCostMult = (mult: number) => {
+  upgradeCostMult = Number.isFinite(mult) && mult > 0 ? mult : 1;
+};
+export const getUpgradeCostMult = (): number => upgradeCostMult;
+
+/** Во сколько раз улучшение с уровня `level` дороже постройки: рост за уровень и скидка. */
+export const upgradeCostFactor = (level: number): number =>
+  Math.pow(UPGRADE_COST_GROWTH.get(), level) * upgradeCostMult;
+
 /**
  * Доля цены улучшений, которую отдают понижение уровня и снос. Одно число на оба действия: снос отдавал
  * только постройку, и выгодный путь — сперва «Понизить» до первого уровня — игра не называла (bigplan 72).

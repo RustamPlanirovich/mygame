@@ -1,17 +1,15 @@
 import { useGameStore } from '../../features/gameStore';
 import { GALAXIES, canUnlockGalaxy, galaxyUnlockBlock, galaxyUnlockCost } from '../../core/constants/galaxies';
 import type { GalaxyId } from '../../core/gameTypes';
-import { formatNumber } from '../../core/math/format';
-import { 
-  getSpecialFeatureDescription, 
-  getSpecialFeatureColor, 
-  getDiscoveryCost 
-} from '../../utils/galaxyGenerator';
+import { D, formatNumber } from '../../core/math/format';
+import { getSpecialFeatureColor, getDiscoveryCost } from '../../utils/galaxyGenerator';
 import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { notify } from '../../utils/notifications';
 import { askConfirm } from '../../features/confirmStore';
-import { bonusLines, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
-import { dangerLabel, localizeGalaxyBonus, localizeGeneratedName, specialFeatureLabel, technologyLabel } from '../../core/i18n/label';
+import { bonusLines, galaxyPlainName, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
+import { galaxyBonusReport, specialFeatureText } from '../../core/systems/galaxyBonuses';
+import { isSandboxMap } from '../../core/constants/maps';
+import { dangerLabel, localizeGeneratedName, specialFeatureLabel, technologyLabel } from '../../core/i18n/label';
 import { GameIcon, IconText } from '../ui/icons';
 import { HEX_ALPHA_20, UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
 import type { ColorParam } from '../../core/tuning/tuning';
@@ -68,6 +66,10 @@ export function GalaxyMap() {
   const proceduralUnlocked = useGameStore((s) => s.ascension.unlocks.proceduralGalaxies);
   const generateProceduralGalaxy = useGameStore((s) => s.generateProceduralGalaxy);
   const exploreProceduralGalaxy = useGameStore((s) => s.exploreProceduralGalaxy);
+  const inSandbox = useGameStore((s) => isSandboxMap(s.maps.currentMapId));
+  // Те же числа, что берёт шаг: вклад каждой галактики и общий итог с пределом (bigplan 73).
+  const bonuses = galaxyBonusReport(proceduralGalaxies);
+  const nextCost = getDiscoveryCost(8 + proceduralGalaxies.length, costMultiplier);
 
   const galaxyEntries = Object.entries(GALAXIES) as [GalaxyId, typeof GALAXIES[GalaxyId]][];
   
@@ -96,7 +98,7 @@ export function GalaxyMap() {
         // Тем же касанием по открытой карточке переходят, а здесь оно стоило 50 000 ₡ (bigplan 71, Б6).
         const galaxy = GALAXIES[galaxyId];
         const agreed = await askConfirm({
-          title: `Открыть галактику «${galaxy.name}»?`,
+          title: `Открыть галактику «${galaxyPlainName(galaxy.name)}»?`,
           message: unlockGalaxyMessage(galaxy, galaxyUnlockCost(galaxyId, costMultiplier)),
           confirmText: 'Открыть',
         });
@@ -104,7 +106,7 @@ export function GalaxyMap() {
         unlockGalaxy(galaxyId);
         // Пока окно было открыто, деньги могли уйти: стор проверяет сам, и об отказе не молчим.
         if (useGameStore.getState().galaxies.unlockedGalaxies.includes(galaxyId)) {
-          notify.success(`Галактика «${galaxy.name}» открыта. Нажмите на карточку ещё раз, чтобы перейти в неё.`);
+          notify.success(`Галактика «${galaxyPlainName(galaxy.name)}» открыта. Нажмите на карточку ещё раз, чтобы перейти в неё.`);
         } else {
           notify.warning('Не получилось: средств уже не хватает');
         }
@@ -294,32 +296,49 @@ export function GalaxyMap() {
             </div>
           </div>
 
-          {/* Info Banner */}
-          <div className="bg-gradient-to-r from-purple-900/50 to-pink-900/50 rounded-lg p-3 border border-purple-500/30">
-            <div className="text-[10px] text-gray-300">
-              <GameIcon icon="🌌" /> Бесконечные процедурно генерируемые миры с уникальными свойствами и наградами.
-            </div>
+          {/* Итог: сколько дают все открытые вместе и где предел */}
+          <div className="bg-purple-900/30 rounded-lg p-3 border border-purple-500/30 text-xs text-gray-300 space-y-2">
+            <p>
+              Бонус открытой галактики — навсегда: он переживает и престиж, и вознесение. Каждая следующая
+              прибавляет меньше предыдущей, а итог к своему пределу только приближается.
+            </p>
+            {bonuses.totals.length > 0 ? (
+              <ul className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+                {bonuses.totals.map((total) => (
+                  <li key={total.key} className="flex justify-between gap-2">
+                    <span className="text-gray-400">{total.label}</span>
+                    <span className="text-green-400 whitespace-nowrap">{total.progress}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-gray-400">Пока не открыта ни одна: бонусов нет.</p>
+            )}
+            {inSandbox && (
+              <p className="text-amber-400">В песочнице галактики не ищут и не исследуют: их бонус остался бы в обычной игре.</p>
+            )}
           </div>
 
-          {/* Generate New Galaxy Button */}
+          {/* Новая галактика: цена и причина отказа видны без нажатия */}
           {proceduralGalaxies.length === 0 || proceduralGalaxies[proceduralGalaxies.length - 1].discovered ? (
             <div className="bg-gray-800/50 rounded-lg p-3 border border-gray-600">
               <div className="flex items-center justify-between gap-3">
                 <div className="flex-1 min-w-0">
                   <div className="text-sm text-white font-semibold mb-0.5">
-                    Сгенерировать #{8 + proceduralGalaxies.length}
+                    Найти галактику #{8 + proceduralGalaxies.length}
                   </div>
-                  <div className="text-[10px] text-gray-400">
-                    Стоимость: {formatNumber(getDiscoveryCost(8 + proceduralGalaxies.length, costMultiplier))} <GameIcon icon="💰" />
-                  </div>
+                  <div className="text-xs text-gray-400">Цена: {formatNumber(nextCost)} ₡</div>
+                  {!inSandbox && credits.lt(nextCost) && (
+                    <div className="text-xs text-red-400">Не хватает {formatNumber(D(nextCost).sub(credits))} ₡</div>
+                  )}
                 </div>
                 <button
                   onClick={generateProceduralGalaxy}
-                  disabled={credits.lt(getDiscoveryCost(8 + proceduralGalaxies.length, costMultiplier))}
-                  className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-700 
+                  disabled={inSandbox || credits.lt(nextCost)}
+                  className="px-3 min-h-[44px] bg-purple-600 hover:bg-purple-700 disabled:bg-gray-700 
                            disabled:cursor-not-allowed text-white text-xs rounded-lg transition-colors flex-shrink-0"
                 >
-                  Генерировать
+                  Найти
                 </button>
               </div>
             </div>
@@ -380,53 +399,32 @@ export function GalaxyMap() {
                             </span>
                           )}
 
-                          {/* Difficulty */}
-                          <span className="px-1.5 py-0.5 rounded bg-red-900/30 text-red-400">
-                            <GameIcon icon="⚔️" /> ×{galaxy.generated.difficulty.toFixed(1)}
-                          </span>
-
-                          {/* Resource Modifiers (only if discovered) */}
-                          {isDiscovered && bonusLines(galaxy.generated.resourceModifiers).map(({ resource, text, good }) => (
-                            <BonusChip key={resource} text={text} good={good} />
+                          {/* Вклад этой галактики в общий итог — не паспортное число */}
+                          {(bonuses.contributions.get(galaxy.galaxyNumber) ?? []).map(({ key, text }) => (
+                            <BonusChip key={key} text={text} good />
                           ))}
-
-                          {/* Rewards (only if discovered) */}
-                          {isDiscovered && galaxy.rewards.uniqueBonus && (
-                            <span className="px-1.5 py-0.5 rounded bg-amber-900/30 text-amber-400">
-                              <GameIcon icon="🎁" /> {localizeGalaxyBonus(galaxy.rewards.uniqueBonus)}
-                            </span>
-                          )}
-
-                          {/* Artifact (only if discovered) */}
-                          {isDiscovered && galaxy.rewards.artifactId && (
-                            <span className="px-1.5 py-0.5 rounded bg-purple-900/30 text-purple-400">
-                              <GameIcon icon="💎" /> Артефакт
-                            </span>
-                          )}
                         </div>
 
                         {/* Description (only if discovered) */}
                         {isDiscovered && galaxy.generated.specialFeature && (
-                          <p className="text-[10px] text-gray-400 italic line-clamp-1">
-                            {getSpecialFeatureDescription(galaxy.generated.specialFeature)}
+                          <p className="text-xs text-gray-400 italic">
+                            {specialFeatureText(galaxy.generated.specialFeature)}
                           </p>
                         )}
                       </div>
 
-                      {/* Explore Button or Arrow */}
-                      <div className="flex-shrink-0">
-                        {!isDiscovered ? (
+                      {!isDiscovered && (
+                        <div className="flex-shrink-0">
                           <button
                             onClick={() => exploreProceduralGalaxy(galaxy.galaxyNumber)}
-                            className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 
-                                     text-white text-xs rounded-lg transition-colors"
+                            disabled={inSandbox}
+                            className="px-3 min-h-[44px] bg-purple-600 hover:bg-purple-700 disabled:bg-gray-700
+                                     disabled:cursor-not-allowed text-white text-xs rounded-lg transition-colors"
                           >
                             Исследовать
                           </button>
-                        ) : (
-                          <span className="text-gray-400"><GameIcon icon="→" /></span>
-                        )}
-                      </div>
+                        </div>
+                      )}
                     </div>
                   </div>
                 );

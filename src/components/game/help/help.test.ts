@@ -20,6 +20,8 @@ import { parseHelpMarkup } from './HelpArticle';
 import { buildBuildingReference, buildingFacts, groupBuildings } from './buildingReference';
 import { buildResourceReference, groupResources } from './resourceReference';
 import { BUILDINGS_WITH_PROXIMITY } from '../../../core/constants/buildings';
+import { evolutionSteps } from '../../../core/constants/buildingEvolutions';
+import { galaxyBonusLimits } from '../../../core/systems/galaxyBonuses';
 import { INITIAL_RESOURCES } from '../../../core/constants/initialState';
 import { POLICIES } from '../../../core/constants/policies';
 import { tradeTerms } from '../../../core/systems/marketPrice';
@@ -491,5 +493,27 @@ describe('справочник ресурсов', () => {
     const facts = buildResourceReference({ buildings: catalog(), baseCaps });
     const total = groupResources(facts).reduce((sum, entry) => sum + entry.items.length, 0);
     expect(total).toBe(facts.length);
+  });
+});
+
+describe('числа справки — из каталогов (bigplan 73)', () => {
+  const article = (id: string) => HELP_ARTICLES.find((a) => a.id === id)!;
+
+  it('ступени эволюции: справка обещала 100/250/500, а здания развиваются с двадцатого уровня', () => {
+    const evolution = article('evolution');
+    for (const { level, multiplier } of evolutionSteps()) {
+      expect(evolution.body).toContain(`| ${level} | ×${multiplier} |`);
+      expect(evolution.summary).toContain(String(level));
+    }
+    const everywhere = HELP_ARTICLES.map((a) => `${a.summary}\n${a.body}`).join('\n');
+    expect(everywhere).not.toMatch(/100\s*\/\s*250\s*\/\s*500/);
+    expect(everywhere).toContain(`на уровнях ${evolutionSteps().map((s) => s.level).join(' / ')}`);
+  });
+
+  it('бонусы процедурных галактик названы все, с пределами', () => {
+    const text = article('galaxies').body;
+    for (const { label, cap } of galaxyBonusLimits()) {
+      expect(text, label).toMatch(new RegExp(`\\| ${label.replace(/[()]/g, '.')} \\| [^|]+ \\| ${cap} \\|`));
+    }
   });
 });
