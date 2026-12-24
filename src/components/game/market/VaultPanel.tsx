@@ -19,7 +19,7 @@ import { borrowedDepositRefusal, ownCredits } from '../../../core/systems/borrow
 import { outstandingDebt } from '../../../utils/loanCalculator';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../../../core/gameTypes.market';
 import type { VaultResource, TradeResourceType } from '../../../core/gameTypes.market';
-import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultResourceName } from './resourceLabels';
+import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultAmountText, vaultResourceName } from './resourceLabels';
 import { ledgerReasonLabel } from './ledgerReasons';
 import { GameIcon, IconText } from '../../ui/icons';
 import { useSaveSession } from '../../../features/saveRevision';
@@ -215,7 +215,7 @@ export function VaultPanel() {
       setDepositAmount('');
       setDepositNote({
         tone: result.warning ? 'warning' : 'accent',
-        text: result.warning ?? `Внесено в сейф: ${vaultResourceName(depositResource)}.`,
+        text: result.warning ?? `Внесено в сейф: ${vaultAmountText(depositResource, result.amount ?? depositAmount)}.`,
       });
     } else {
       setDepositNote({ tone: result.pending ? 'warning' : 'danger', text: result.message ?? 'Не удалось пополнить сейф.' });
@@ -229,7 +229,7 @@ export function VaultPanel() {
       setWithdrawAmount('');
       setWithdrawNote({
         tone: result.warning ? 'warning' : 'accent',
-        text: result.warning ?? `Начислено в игру: ${vaultResourceName(withdrawResource)}.`,
+        text: result.warning ?? `Начислено в игру: ${vaultAmountText(withdrawResource, result.amount ?? withdrawAmount)}.`,
       });
     } else {
       setWithdrawNote({ tone: result.pending ? 'warning' : 'danger', text: result.message ?? 'Не удалось вывести из сейфа.' });

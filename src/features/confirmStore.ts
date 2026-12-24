@@ -18,6 +18,8 @@ export interface ConfirmRequest {
   message: string;
   /** Подпись кнопки согласия: глагол того, что произойдёт, а не «ОК». */
   confirmText: string;
+  /** Подпись отказа, по умолчанию «Отмена». Нужна, когда сам вопрос об отмене: «Отмена / Отменить» — загадка. */
+  cancelText?: string;
   /** `alert` — действие что-то уничтожает, кнопка красная. */
   type?: 'confirm' | 'warning' | 'alert';
 }

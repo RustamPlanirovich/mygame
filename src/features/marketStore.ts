@@ -38,7 +38,8 @@ import {
   currentGuildBoosts, guildBoostsForMe, guildBoostStrength, nextGuildBoostChange, setGuildBoosts,
 } from '../core/systems/guildBoosts';
 import type { PricePointDTO } from '../core/gameTypes.market';
-import { orderEscrowRequirement, formatAmount } from './marketEscrow';
+import { orderEscrowRequirement, orderPlacedText, formatAmount } from './marketEscrow';
+import { tradeResourceLabel } from '../core/i18n/label';
 import {
   floorToDepositable, isKnownGameResource, legacyCreditedAt, parseAmountInput, readHeld, vaultName, withdrawRoom,
 } from './vaultBridge';
@@ -153,6 +154,8 @@ interface MarketState {
   orderFormResource: TradeResourceType | null;
   orderFormQuantity: string;
   orderFormPrice: string;
+  /** Чем кончилась последняя заявка из формы; живёт, пока игрок не начал следующую. */
+  orderPlaced: string | null;
 }
 
 interface MarketActions {
@@ -246,6 +249,8 @@ export interface VaultOpResult {
   message?: string;
   /** Предупреждение при успехе. */
   warning?: string;
+  /** Сколько ушло на сервер: с этим числом экран и говорит об успехе. */
+  amount?: string;
   /** Не отказ, а неизвестность: сервер не ответил, исход выяснится сам. */
   pending?: boolean;
 }
@@ -334,6 +339,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   orderFormResource: null,
   orderFormQuantity: '',
   orderFormPrice: '',
+  orderPlaced: null,
 
   // ==========================================
   // ЗАГРУЗКА ДАННЫХ
@@ -491,7 +497,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       return false;
     }
 
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, orderPlaced: null });
     try {
       /*
        * ЭСКРОУ ПРОВЕРЯЕТСЯ ДО ОТПРАВКИ.
@@ -548,7 +554,12 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         }
         // Эскроу ушло в locked, а исполнение уже зачислено в сейф.
         get().fetchVault();
-        get().resetOrderForm();
+        // Чистим только количество: сброс всей формы превращал «Продать» в «Купить» и терял ресурс (bigplan 73).
+        const sent = { type: orderFormType, quantity: parsedQuantity.amount, pricePerUnit: parsedPrice.amount };
+        set({
+          orderFormQuantity: '',
+          orderPlaced: orderPlacedText({ ...sent, ...result.order }, tradeResourceLabel(orderFormResource)),
+        });
         return true;
       } else {
         set({ error: errorText(result, 'Ошибка создания ордера') });
@@ -907,7 +918,8 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
     const borrowed = resource === VAULT_CREDITS && borrowedDepositRefusal(held, bankFacts().debt, D(parsed.amount));
     if (borrowed) return { ok: false, message: borrowed };
-    return get().runVaultTransfer({ id: newVaultOpId(), kind: 'deposit', resource, amount: parsed.amount });
+    const result = await get().runVaultTransfer({ id: newVaultOpId(), kind: 'deposit', resource, amount: parsed.amount });
+    return { ...result, amount: parsed.amount };
   },
 
   withdrawFromVault: async (resource, amount) => {
@@ -927,7 +939,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       return { ok: false, message: `Склад «${name}» заполнен. Ресурс остался в сейфе — освободите место и повторите.` };
     }
     const result = await get().runVaultTransfer({ id: newVaultOpId(), kind: 'withdraw', resource, amount: fits });
-    if (!result.ok || fits === parsed.amount) return result;
+    if (!result.ok || fits === parsed.amount) return { ...result, amount: fits };
     const left = D(parsed.amount).sub(fits);
     return {
       ok: true,
@@ -1168,9 +1180,9 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
   },
   
-  setOrderFormType: (type) => set({ orderFormType: type }),
-  setOrderFormResource: (resource) => set({ orderFormResource: resource }),
-  setOrderFormQuantity: (quantity) => set({ orderFormQuantity: quantity }),
+  setOrderFormType: (type) => set({ orderFormType: type, orderPlaced: null }),
+  setOrderFormResource: (resource) => set({ orderFormResource: resource, orderPlaced: null }),
+  setOrderFormQuantity: (quantity) => set({ orderFormQuantity: quantity, orderPlaced: null }),
   setOrderFormPrice: (price) => set({ orderFormPrice: price }),
   fillOrderFormFromBook: (type, price) => set((state) => {
     // Ресурс берём у самой книги: пока грузится новая, на экране ещё цены прежнего.
@@ -1183,6 +1195,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     orderFormResource: null,
     orderFormQuantity: '',
     orderFormPrice: '',
+    orderPlaced: null,
   }),
   
   clearError: () => set({ error: null }),

@@ -26,6 +26,7 @@ const LEDGER_REASONS: Readonly<Record<string, string>> = {
   offer_pay_resource: 'Обмен: отдан ресурс',
   offer_recv_resource: 'Обмен: получен ресурс',
   offer_fee: 'Комиссия по сделке',
+  guild_treasury_deposit: 'Взнос в казну гильдии',
   p2p_offer_reserve: 'Заём: резерв под предложение',
   p2p_offer_release: 'Заём: возврат резерва',
   p2p_principal_out: 'Заём: выдан заёмщику',

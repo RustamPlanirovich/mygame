@@ -69,6 +69,29 @@ export function orderEscrowRequirement(
   return { resource: VAULT_CREDITS, required: goods.add(fee), goods, fee };
 }
 
+/** Сумма внутри фразы: «10», а не «10.0». */
+export function amountInText(value: Dec | string | number): string {
+  return formatAmount(value).replace(/\.0+$/, '');
+}
+
+/**
+ * Что стало с только что отправленной заявкой — одной строкой под кнопкой (bigplan 73). Форма после отправки
+ * молча пустела, и понять, ушла ли заявка и исполнилась ли сразу, можно было только на другой вкладке.
+ */
+export function orderPlacedText(
+  order: { type: OrderType; quantity: string; quantityFilled?: string; pricePerUnit: string },
+  resourceName: string,
+): string {
+  const sell = order.type === 'sell';
+  const quantity = D(order.quantity);
+  const filled = D(order.quantityFilled ?? '0');
+  const what = `${sell ? 'Продажа' : 'Покупка'} «${resourceName}», ${amountInText(quantity)} по ${amountInText(order.pricePerUnit)} ₡`;
+  const where = sell ? 'кредиты уже в сейфе биржи' : 'товар уже в сейфе биржи';
+  if (filled.gte(quantity)) return `${what}: исполнена сразу, ${where}.`;
+  if (filled.gt(0)) return `${what}: ${amountInText(filled)} исполнено сразу, ${amountInText(quantity.sub(filled))} ждёт в книге.`;
+  return `${what}: выставлена.`;
+}
+
 /**
  * Величина сейфа для показа.
  *
