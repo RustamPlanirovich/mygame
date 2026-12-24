@@ -32,6 +32,7 @@ import { createStations, startCharacters, stopCharacters } from './characters/in
 import { createPlansRoutes, initPlansTables } from './plans.js';
 import { createDailyRoutes, initDailyTables } from './daily.js';
 import { createSaveRoutes, ensureCurrentSlot } from './saves.js';
+import { createSaveSummaryRoutes } from './save-summary.js';
 import {
   compression,
   createBodyParsers,
@@ -843,6 +844,7 @@ createSaveRoutes(app, {
   authMiddleware,
   writeGuards: [authenticate, playerLimit, rateLimit(LIMITS.saves), bodyParsers.late],
 });
+createSaveSummaryRoutes(app, { pool, authMiddleware });
 
 // Регистрация маршрутов для торговой биржи и гильдий
 createMarketRoutes(app, pool, authMiddleware);
