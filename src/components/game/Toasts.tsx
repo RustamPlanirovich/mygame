@@ -9,7 +9,7 @@
  *
  * Теперь сообщения — один компонент в одном углу: правый верх свободной части карты (`.hud-free`
  * в hud.css — без открытой панели), ниже плашек, которые на ней уже стоят. На экране не больше
- * трёх; что не поместилось — счётчиком со ссылкой на «События». Приоритет: сигнал (на него 15
+ * трёх, на телефоне — одна, и рядовые «здание построено» туда не попадают (bigplan 73); что не поместилось — счётчиком со ссылкой на «События». Приоритет: сигнал (на него 15
  * секунд) → ошибка/тревога → событие → предупреждение → остальное → предложение биржи.
  *
  * ПЛАШКА НЕ ЛОЖИТСЯ НА КНОПКИ (bigplan 71). Она накрывала крестик и вкладки панели, «← На базу» и
@@ -40,6 +40,7 @@ import { useClearTop } from '../../hooks/useClearTop';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useMarketAlertStore } from '../../features/marketAlertStore';
 import { offerText, openOffer } from '../../features/marketNavigation';
+import { showBaseTile } from '../../features/mapNavigation';
 
 /** Сколько сообщений одновременно на экране. Остальные ждут или уходят в счётчик. */
 const MAX_VISIBLE = 3;
@@ -62,6 +63,8 @@ interface ToastItem {
   at: number;
   onDismiss: () => void;
   onClick?: () => void;
+  /** Что сделает нажатие. Без этой строки по карточке не видно, что она куда-то ведёт. */
+  action?: string;
   icon?: string;
 }
 
@@ -92,7 +95,7 @@ export function Toasts() {
   const openSection = useUiStore((s) => s.open);
   const openJournal = useUiStore((s) => s.openJournal);
   const eventsOpen = useSectionOpen('archive');
-  const { isDesktop, screenHeight } = useDevice();
+  const { isDesktop, isMobile, screenHeight } = useDevice();
   // Телефон с открытой панелью: место под сообщение даёт сама панель.
   const panelSlot = useUiStore((s) => s.noticeSlot);
 
@@ -164,6 +167,7 @@ export function Toasts() {
         at: liveSignal.expiresAt,
         onDismiss: () => undefined,
         onClick: () => claimSignal(liveSignal.id),
+        action: 'Перехватить',
       });
     }
 
@@ -188,7 +192,7 @@ export function Toasts() {
         priority: 2,
         at: e.at,
         onDismiss: () => setEventToasts((prev) => prev.filter((t) => t.id !== e.id)),
-        ...(eventsOpen ? { onClick: () => openJournal('events') } : {}),
+        ...(eventsOpen ? { onClick: () => openJournal('events'), action: 'Решить' } : {}),
       });
     }
 
@@ -197,6 +201,9 @@ export function Toasts() {
       if (dismissedGame.has(n.id)) continue;
       // Выполненный шаг цепочки вспыхивает в самой подсказке — второй раз здесь не нужен.
       if (n.title === SCENARIO_DONE_TITLE && scenarioVisible) continue;
+      // Телефон: плашка одна, и очередь построек закрывала бы собой волну и пустую жилу.
+      if (n.routine && isMobile) continue;
+      const tile = n.tile;
       list.push({
         key: `game_${n.id}`,
         tone: n.type === 'attack' ? 'danger' : n.type,
@@ -205,10 +212,12 @@ export function Toasts() {
         priority: n.type === 'attack' ? 1 : n.type === 'warning' ? 3 : 4,
         at: n.timestamp,
         onDismiss: () => setDismissedGame((prev) => new Set(prev).add(n.id)),
-        // Уведомление со ссылкой (новый уровень культуры) ведёт в свой раздел.
-        ...(n.section && canOpenSection(useGameStore.getState(), n.section)
-          ? { onClick: () => openSection(n.section!) }
-          : {}),
+        // Уведомление со ссылкой ведёт к клетке («жила выработана») или в свой раздел (уровень культуры).
+        ...(tile
+          ? { onClick: () => showBaseTile(tile), action: 'Показать' }
+          : n.section && canOpenSection(useGameStore.getState(), n.section)
+            ? { onClick: () => openSection(n.section!), action: 'Открыть' }
+            : {}),
       });
     }
 
@@ -223,16 +232,17 @@ export function Toasts() {
           at: offer.shownAt,
           onDismiss: () => dismissOffer(offer.id),
           onClick: () => openOffer(offer),
+          action: 'Открыть заявку',
         });
       }
     }
 
     // Важнее — выше; при равной важности — новее выше.
     return list.sort((a, b) => a.priority - b.priority || b.at - a.at);
-  }, [liveSignal, now, uiNotices, eventToasts, gameNotices, dismissedGame, scenarioVisible, claimSignal, removeUiNotice, openSection, openJournal, eventsOpen, isDesktop, offers, dismissOffer]);
+  }, [liveSignal, now, uiNotices, eventToasts, gameNotices, dismissedGame, scenarioVisible, claimSignal, removeUiNotice, openSection, openJournal, eventsOpen, isDesktop, isMobile, offers, dismissOffer]);
 
   const lowScreen = screenHeight < LOW_SCREEN_PX;
-  const visible = items.slice(0, panelSlot || lowScreen ? 1 : MAX_VISIBLE);
+  const visible = items.slice(0, panelSlot || lowScreen || isMobile ? 1 : MAX_VISIBLE);
   const overflow = items.length - visible.length;
   const shownBoosts = boosts.filter((b) => !hiddenBoosts.includes(b.id) && b.expiresAt > now).slice(0, 2);
 
@@ -265,15 +275,15 @@ export function Toasts() {
           <div className="line-clamp-3 text-[11px] leading-snug text-content-secondary">
             <IconText>{item.message}</IconText>
           </div>
-          {item.tone === 'signal' && (
-            <div className="mt-1 text-[10px] font-semibold text-accent">Перехватить ▸</div>
+          {item.action && (
+            <div className="mt-1 text-[11px] font-semibold text-accent">{item.action} ▸</div>
           )}
         </Tag>
         {item.tone !== 'signal' && (
           <button
             type="button"
             onClick={item.onDismiss}
-            className="shrink-0 text-content-faint transition-colors hover:text-content-primary"
+            className="hud-touch shrink-0 text-content-faint transition-colors hover:text-content-primary"
             aria-label="Скрыть"
           >
             <X className="h-3.5 w-3.5" />

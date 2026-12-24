@@ -6,20 +6,22 @@
  */
 
 import { useMemo } from 'react';
+import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../../features/gameStore';
 import { runGridSize } from '../../../core/systems/baseGrid';
-import { D, formatNumber } from '../../../core/math/format';
-import { baseCapsMultiplier } from '../../../core/systems/baseStorage';
-import type { UpgradeId } from '../../../core/gameTypes';
+import { formatNumber } from '../../../core/math/format';
+import type { ResourceType, UpgradeId } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import {
   UPGRADE_DEFS,
   computeBandwidth,
+  computeCapsMultiplier,
   computeCombatMultiplier,
   computeSpeedMultiplier,
   computeTradeMultiplier,
   upgradeCost,
 } from '../../../core/constants/progression';
+import { IconText } from '../../ui/icons';
 
 const ORDER: UpgradeId[] = [
   'kernel_speed',
@@ -30,18 +32,25 @@ const ORDER: UpgradeId[] = [
   'sector_expansion',
 ];
 
-const EFFECT_TEXT: Record<UpgradeId, string> = {
-  kernel_speed: '+5% скорость зданий/ур.',
-  logistics_bandwidth: '+25% пропускная линий/ур.',
-  storage_caps: '+10% лимиты хранения/ур.',
-  trade_margin: '+5% выручка от продаж/ур.',
-  combat_protocols: '+10% турели/щит/ур.',
-  sector_expansion: '+2×2 клетки сетки/ур.',
+const plus = (multiplier: number) => `+${formatNumber(Math.round((multiplier - 1) * 1000) / 10)}%`;
+
+/**
+ * Что даёт уровень — словами и посчитанным числом. Прибавка за уровень правится в «Редакторе игры», а
+ * подпись «+5 %/ур.» была написана от руки и после правки врала бы. У поля свои числа — размеры ниже.
+ */
+const EFFECT: Record<Exclude<UpgradeId, 'sector_expansion'>, { text: string; at: (levels: Record<UpgradeId, number>) => string }> = {
+  kernel_speed: { text: 'к скорости всех зданий', at: (l) => plus(computeSpeedMultiplier(l, false)) },
+  logistics_bandwidth: {
+    text: 'единиц в секунду у автопродажи и закупки',
+    at: (l) => formatNumber(computeBandwidth(l)),
+  },
+  storage_caps: { text: 'к вместимости склада', at: (l) => plus(computeCapsMultiplier(l).toNumber()) },
+  trade_margin: { text: 'к выручке от продаж', at: (l) => plus(computeTradeMultiplier(l)) },
+  combat_protocols: { text: 'к турелям и ремонту щита', at: (l) => plus(computeCombatMultiplier(l).toNumber()) },
 };
 
 export function CoreUpgradesSection() {
   const research = useGameStore((s) => s.research);
-  const demons = useGameStore((s) => s.demons);
   const resources = useGameStore((s) => s.resources);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
   const gridWidth = useGameStore((s) => s.grid.width);
@@ -60,95 +69,95 @@ export function CoreUpgradesSection() {
     return { width: Math.max(gridWidth, target.width), height: Math.max(gridHeight, target.height) };
   }, [research.levels, mapId, gridWidth, gridHeight]);
 
-  const capsMultiplier = useGameStore((s) => baseCapsMultiplier(s).toNumber());
-  const summary = useMemo(() => {
-    const levels = research.levels;
-    const overclockerPaid = Boolean(demons.active.overclocker && demons.rentPaid?.overclocker);
-
-    const speedMult = computeSpeedMultiplier(levels, overclockerPaid);
-    const bw = computeBandwidth(levels);
-    // С процедурными галактиками, как считает шаг (bigplan 73).
-    const capsMult = D(capsMultiplier);
-    const tradeMult = computeTradeMultiplier(levels);
-    const combatMult = computeCombatMultiplier(levels);
-
+  const items = ORDER.map((id) => {
+    const def = UPGRADE_DEFS[id];
+    const level = research.levels[id] ?? 0;
+    const cost = Object.entries(upgradeCost(id, level)) as [ResourceType, Decimal][];
+    const name = (res: ResourceType) => (res === 'energy' ? '⚡' : RESOURCE_LABEL[res]);
+    const missing = cost.filter(([res, amount]) => resources[res].amount.lt(amount));
     return {
-      speedMult,
-      bw,
-      capsMult,
-      tradeMult,
-      combatMult,
-      overclockerPaid,
+      id,
+      name: def.name,
+      level,
+      maxLevel: def.maxLevel,
+      atMax: level >= def.maxLevel,
+      price: cost.map(([res, amount]) => `${formatNumber(amount)} ${name(res)}`).join(' + '),
+      // Чего не хватает и сколько: серая кнопка с ценой заставляла сверять её со складом самому.
+      missing: missing
+        .map(([res, amount]) => `${formatNumber(amount.sub(resources[res].amount))} ${name(res)}`)
+        .join(' и '),
     };
-  }, [research.levels, demons.active.overclocker, demons.rentPaid?.overclocker, capsMultiplier]);
-
-  const items = useMemo(() => {
-    return ORDER.map((id) => {
-      const def = UPGRADE_DEFS[id];
-      const level = research.levels[id] ?? 0;
-      const cost = upgradeCost(id, level);
-      const canAfford = Object.entries(cost).every(([res, amt]) => resources[res as keyof typeof resources].amount.gte(amt));
-      const atMax = level >= def.maxLevel;
-
-      const costText = Object.entries(cost)
-        .map(([res, amt]) => `${formatNumber(amt)} ${res === 'energy' ? '⚡' : RESOURCE_LABEL[res as keyof typeof RESOURCE_LABEL]}`)
-        .join(', ');
-
-      return { id, def, level, costText, canAfford, atMax };
-    });
-  }, [research.levels, resources]);
+  });
 
   return (
-    <div>
-      <div className="text-[10px] text-cyber-text-dim mb-2 flex flex-wrap gap-x-2 gap-y-0.5">
-        <div>Скор.: x<span className="text-cyber-text">{summary.speedMult.toFixed(2)}</span></div>
-        <div>Пропуск: <span className="text-cyber-text">{formatNumber(summary.bw)}</span></div>
-        <div>Лим.: x<span className="text-cyber-text">{formatNumber(summary.capsMult)}</span></div>
-        <div>Маржа: x<span className="text-cyber-text">{summary.tradeMult.toFixed(2)}</span></div>
-        <div>Обор.: x<span className="text-cyber-text">{formatNumber(summary.combatMult)}</span></div>
-      </div>
-
-      <div className="space-y-1.5">
-        {items.map(({ id, def, level, costText, canAfford, atMax }) => (
-          <div key={id} className="cyber-panel p-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:border-cyber-blue transition-colors">
-            <div className="flex-1 min-w-0">
-              <div className="text-sm text-cyber-blue font-semibold truncate">{def.name}</div>
-              <div className="text-[10px] text-cyber-text-dim mt-0.5">
-                Ур.: {level}/{def.maxLevel}
-                <span className="text-cyber-gray-light"> · {EFFECT_TEXT[id]}</span>
-              </div>
-              {id === 'sector_expansion' && (
-                <div className="text-[10px] text-cyber-text-dim mt-0.5 font-mono tabular-nums">
-                  Поле {gridWidth}×{gridHeight}
-                  {!atMax && (
-                    <>
-                      {' → '}
-                      <span className="text-cyber-text">
-                        {sectorNext.width}×{sectorNext.height}
-                      </span>
-                      {sectorNext.width === gridWidth && sectorNext.height === gridHeight && (
-                        <span className="font-sans text-cyber-yellow"> · поле уже больше этого уровня</span>
-                      )}
-                    </>
-                  )}
-                  <span className="font-sans text-cyber-gray-light"> · новые клетки справа и снизу</span>
-                </div>
+    <div className="space-y-1.5">
+      {items.map(({ id, name, level, maxLevel, atMax, price, missing }) => (
+        <div key={id} className="flex items-center gap-3 rounded-md border border-edge bg-surface-2 p-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <span className="min-w-0 text-xs font-semibold text-content-primary">{name}</span>
+              <span className="shrink-0 text-2xs text-content-faint">
+                ур. {level} из {maxLevel}
+              </span>
+            </div>
+            <div className="mt-0.5 text-2xs text-content-secondary">
+              {id === 'sector_expansion' ? (
+                <>
+                  Поле <Change from={`${gridWidth}×${gridHeight}`} to={atMax ? null : `${sectorNext.width}×${sectorNext.height}`} />
+                  {!atMax &&
+                    (sectorNext.width === gridWidth && sectorNext.height === gridHeight ? (
+                      <span className="text-warning"> · поле уже больше этого уровня</span>
+                    ) : (
+                      <span className="text-content-faint"> · новые клетки справа и снизу</span>
+                    ))}
+                </>
+              ) : (
+                <>
+                  <Change
+                    from={EFFECT[id].at(research.levels)}
+                    to={atMax ? null : EFFECT[id].at({ ...research.levels, [id]: level + 1 })}
+                  />{' '}
+                  {EFFECT[id].text}
+                </>
               )}
             </div>
-
+            {!atMax && missing && (
+              <div className="mt-0.5 text-2xs text-warning">
+                <IconText>{`Не хватает ${missing}`}</IconText>
+              </div>
+            )}
+          </div>
+          {atMax ? (
+            <span className="shrink-0 text-2xs text-content-faint">предел</span>
+          ) : (
             <button
-              className="cyber-button text-[11px] py-1.5 px-3 w-full sm:w-auto sm:min-w-[120px] shrink-0"
-              disabled={atMax || !canAfford}
+              type="button"
+              className="cyber-button min-w-[104px] shrink-0 px-3 py-1.5 text-xs"
+              disabled={missing !== ''}
               onClick={() => buyUpgrade(id)}
             >
-              <div>{atMax ? 'МАКС' : 'КУПИТЬ'}</div>
-              <div className="text-[9px] mt-0.5">
-                {atMax ? '—' : (costText || '—')}
-              </div>
+              <span className="block">Улучшить</span>
+              <span className="block text-2xs opacity-80">
+                <IconText>{price}</IconText>
+              </span>
             </button>
-          </div>
-        ))}
-      </div>
+          )}
+        </div>
+      ))}
     </div>
+  );
+}
+
+function Change({ from, to }: { from: string; to: string | null }) {
+  return (
+    <span className="font-mono tabular-nums">
+      {from}
+      {to !== null && to !== from && (
+        <>
+          {' → '}
+          <span className="text-accent">{to}</span>
+        </>
+      )}
+    </span>
   );
 }

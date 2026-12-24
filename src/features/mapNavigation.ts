@@ -38,3 +38,10 @@ export function showBuildingTile(key: string, { keepPanel = false }: { keepPanel
   if (isPanelFullscreen() && !keepPanel) ui.close();
   ui.showTile({ x, y, building: true });
 }
+
+/** То же для клетки БАЗЫ: плашка о ней приходит и тогда, когда игрок смотрит на платформу. */
+export function showBaseTile(key: string): void {
+  const state = useGameStore.getState();
+  if (state.galaxies.activePlatformId) state.setActivePlatform(null);
+  showBuildingTile(key);
+}

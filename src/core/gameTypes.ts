@@ -907,6 +907,10 @@ export interface Notification {
   platformId?: string; // For platform-related notifications
   /** Раздел, который открывает клик по уведомлению (bigplan 59: «перейти к культуре»). */
   section?: PanelSectionId;
+  /** Клетка базы, о которой речь: клик ведёт к ней карту («жила выработана» — где именно?). */
+  tile?: string;
+  /** Рядовое: на телефоне плашкой не показываем — она одна на экран и закрывает тревогу (bigplan 73). */
+  routine?: boolean;
   read: boolean;
 }
 

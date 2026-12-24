@@ -1661,6 +1661,8 @@ const encNotification = (n: Notification) => ({
   timestamp: num(n.timestamp, 0),
   platformId: strOrNull(n.platformId),
   section: strOrNull(n.section),
+  tile: strOrNull(n.tile),
+  ...(n.routine ? { routine: true } : {}),
   read: bool(n.read, false),
 });
 
@@ -1677,6 +1679,9 @@ const decNotification = (raw: AnyRec): Notification => {
   if (platformId) out.platformId = platformId;
   const section = strOrNull(raw.section);
   if (section) out.section = section as Notification['section'];
+  const tile = strOrNull(raw.tile);
+  if (tile) out.tile = tile;
+  if (raw.routine === true) out.routine = true;
   return out;
 };
 

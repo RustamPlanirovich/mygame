@@ -4764,6 +4764,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         newNotifications.push({
           type: 'warning',
           title: 'Месторождение выработано',
+          // Где это — по одному номеру клетки не найти: клик по плашке ведёт карту туда (bigplan 73).
+          tile: first,
           message:
             depletedTiles.length === 1
               ? `${firstBuilding?.name ?? 'Добывающее здание'} на клетке ${first} разрушено: жила пуста. Снесите его, чтобы вернуть часть вложенного.`
@@ -6007,6 +6009,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: 'success' as const,
             title: job.kind === 'build' ? 'Здание построено' : 'Улучшение завершено',
+            tile: key,
+            routine: true,
             message:
               job.kind === 'build'
                 ? (buildingsMap.get(job.buildingId)?.name ?? job.buildingId)
