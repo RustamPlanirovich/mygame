@@ -1,23 +1,23 @@
 /**
  * Вкладка «Настройки» инспектора (Scens/17, §3.8): режим, приоритеты, авто-продажа, правила
- * и политика рынка — всё, что игрок в этом здании ПЕРЕКЛЮЧАЕТ.
+ * и торговля за энергию — всё, что игрок в этом здании ПЕРЕКЛЮЧАЕТ.
  *
  * Первые четыре — то, что раньше открывалось модалкой по кнопке «НАСТРОЙКИ»; теперь то же
- * содержимое (BuildingSettingsContent) рендерится прямо здесь. Политика рынка переехала сюда
- * из прокрутки инспектора: это тоже переключатели, а не сведения о ресурсах.
+ * содержимое (BuildingSettingsContent) рендерится прямо здесь. Торговля за энергию (бывшая «Политика
+ * рынка») переехала сюда из прокрутки инспектора: это тоже переключатели, а не сведения о ресурсах.
  */
 
 import { useGameStore } from '../../../features/gameStore';
 import { chapterPrestigeOf, isSectionUnlocked } from '../../../core/constants/chapters';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
-import type { TradeResourceType } from '../../../core/gameTypes';
-import { RESOURCE_LABEL } from '../../../core/constants/labels';
+import { computeTradeMultiplier } from '../../../core/constants/progression';
+import { resourceLabel } from '../../../core/i18n/label';
+import { formatNumber } from '../../../core/math/format';
+import { tileTrade, type TileTradeRow } from '../../../core/systems/tileTrade';
+import { useOpenSpotGoods } from '../../../hooks/useSpotGoods';
 import { GameIcon } from '../../ui/icons';
 import { BuildingSettingsContent, type SettingsTabId } from '../building/BuildingSettingsContent';
 import type { BuildingTileContext } from './model';
-
-/** Ресурсы, которыми торгует политика клетки. Список прежний. */
-const POLICY_RESOURCES: TradeResourceType[] = ['ore', 'ice', 'carbon', 'steel'];
 
 interface SettingsTabProps {
   ctx: BuildingTileContext;
@@ -26,17 +26,14 @@ interface SettingsTabProps {
 }
 
 export function SettingsTab({ ctx, initialTab }: SettingsTabProps) {
-  const { grid, tileKey, buildingId, platformId } = ctx;
-  // Политика рынка (импорт/экспорт) существует только вместе с биржей (Scens/16, §1.4).
+  const { tileKey, buildingId, platformId } = ctx;
+  // Торговля здания существует только вместе с биржей (Scens/16, §1.4).
   const marketUnlocked = useGameStore((s) => isSectionUnlocked('market', chapterPrestigeOf(s)));
-  const setTileMarketPolicy = useGameStore((s) => s.setTileMarketPolicy);
-
-  const tileMarketPolicy = grid.marketPolicy[tileKey] ?? {};
 
   return (
     <div className="space-y-3">
       {/*
-        Настройки клетки и политика рынка пишутся в сетку ГЛАВНОЙ базы (действия стора берут
+        Настройки клетки пишутся в сетку ГЛАВНОЙ базы (действия стора берут
         state.grid), а тик платформы их не читает. Прятать их на платформе не стали — так
         было и с модалкой, — но молча показывать переключатели, которые здесь ничего не
         меняют, нельзя.
@@ -65,44 +62,74 @@ export function SettingsTab({ ctx, initialTab }: SettingsTabProps) {
         </div>
       )}
 
-      {marketUnlocked ? (
-        <div className="pt-2 border-t border-cyber-gray/50">
-          <div className="text-xs text-cyber-text-dim mb-2">Политика рынка (автоторговля)</div>
-          <div className="text-[10px] text-cyber-gray-light mb-2 italic">
-            <GameIcon icon="💡" /> ИМП: Автоматически докупать ресурс с рынка если не хватает для производства<br/>
-            <GameIcon icon="💡" /> ЭКС: Автоматически продавать излишки ресурса <GameIcon icon="→" /> конвертация в <GameIcon icon="⚡" />энергию<br/>
-            <GameIcon icon="⚠️" /> Автопродажа останавливается если энергия переполнена (достигнут лимит)
-          </div>
-          <div className="space-y-1">
-            {POLICY_RESOURCES.map((r) => {
-              const p = tileMarketPolicy[r];
-              const imp = Boolean(p?.import);
-              const exp = Boolean(p?.export);
-              return (
-                <div key={r} className="flex items-center justify-between gap-2 text-xs">
-                  <div className="text-cyber-text-dim">{RESOURCE_LABEL[r]}</div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      className={`cyber-button text-xs py-1 px-2 ${imp ? '' : 'opacity-50'}`}
-                      onClick={() => setTileMarketPolicy(tileKey, r, { import: !imp })}
-                      title="Разрешить докупать ресурс на рынке, если не хватает для работы"
-                    >
-                      ИМП
-                    </button>
-                    <button
-                      className={`cyber-button text-xs py-1 px-2 ${exp ? '' : 'opacity-50'}`}
-                      onClick={() => setTileMarketPolicy(tileKey, r, { export: !exp })}
-                      title="Разрешить автопродажу излишков ресурса с этой клетки"
-                    >
-                      ЭКС
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+      {/* На платформе не показываем: переключатель включил бы торговлю зданию базы с теми же координатами. */}
+      {marketUnlocked && !platformId && <TileTradeSettings ctx={ctx} />}
+    </div>
+  );
+}
+
+function TileTradeSettings({ ctx }: { ctx: BuildingTileContext }) {
+  const { grid, tileKey, building } = ctx;
+  const setTileMarketPolicy = useGameStore((s) => s.setTileMarketPolicy);
+  const prices = useGameStore((s) => s.market.prices);
+  const tradeMargin = useGameStore((s) => computeTradeMultiplier(s.research.levels));
+  const openToBuy = useOpenSpotGoods();
+
+  const { inputs, outputs, leftovers } = tileTrade(building, grid.marketPolicy[tileKey], { prices, tradeMargin, openToBuy });
+  if (inputs.length + outputs.length + leftovers.length === 0) return null;
+
+  const line = (row: TileTradeRow, name: string) => (
+    <div key={`${row.resource}-${row.side}`} className="flex items-center justify-between gap-2 text-xs">
+      <div className="min-w-0">
+        <div className="text-cyber-text">{name}</div>
+        <div className="text-2xs text-cyber-text-dim">
+          {row.locked
+            ? 'рынок пока не продаёт: откройте производство'
+            : `${row.side === 'import' ? 'заплатит' : 'получит'} ${formatNumber(row.energyPerUnit)} ⚡ за единицу`}
         </div>
-      ) : null}
+      </div>
+      <button
+        type="button"
+        aria-pressed={row.enabled}
+        disabled={row.locked}
+        className={`btn btn-xs min-h-11 shrink-0 md:min-h-0 ${row.enabled ? 'btn-primary' : ''}`}
+        onClick={() => setTileMarketPolicy(tileKey, row.resource, { [row.side]: !row.enabled })}
+      >
+        {row.enabled ? 'Включено' : 'Выключено'}
+      </button>
+    </div>
+  );
+
+  return (
+    <div className="space-y-3 border-t border-cyber-gray/50 pt-2">
+      <div className="text-xs text-cyber-text">
+        <GameIcon icon="⚡" /> Торговля за энергию
+        <div className="text-2xs text-cyber-text-dim">
+          Здесь платят и получают энергию из накопителя, а не кредиты. За кредиты продаёт «Авто-продажа».
+        </div>
+      </div>
+      {inputs.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-2xs text-cyber-text-dim">Докупать сырьё, когда его не хватает для работы</div>
+          {inputs.map((row) => line(row, resourceLabel(row.resource)))}
+        </div>
+      )}
+      {outputs.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-2xs text-cyber-text-dim">
+            Менять выпуск на энергию — весь, мимо склада, пока накопитель заполнен меньше чем на 85%
+          </div>
+          {outputs.map((row) => line(row, resourceLabel(row.resource)))}
+        </div>
+      )}
+      {leftovers.length > 0 && (
+        <div className="space-y-1.5">
+          <div className="text-2xs text-cyber-text-dim">Осталось от прежних настроек — этому зданию не нужно, можно выключить</div>
+          {leftovers.map((row) =>
+            line(row, `${resourceLabel(row.resource)}: ${row.side === 'import' ? 'докупка' : 'обмен на энергию'}`),
+          )}
+        </div>
+      )}
     </div>
   );
 }
