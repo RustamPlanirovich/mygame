@@ -17,7 +17,7 @@ function openCatalog(buildingId: string | null, category?: 'all'): void {
 }
 
 /** Выбрать стоящее здание и привести к нему карту: на компьютере рядом откроется оно само. */
-function openTile(key: string): void {
+export function openTile(key: string): void {
   const [x, y] = key.split(',').map(Number);
   // Здание в руке: нажатие на клетку читалось бы как «поставить сюда».
   useGameStore.getState().selectBuild(null);

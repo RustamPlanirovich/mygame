@@ -18,6 +18,11 @@ export type RosterProblem =
   | { kind: 'ruined' | 'unpowered' | 'off' | 'no_deposit' }
   | { kind: 'input' | 'full'; resource?: ResourceType };
 
+export interface RosterIssue {
+  problem: RosterProblem;
+  keys: string[];
+}
+
 export interface RosterGroup {
   buildingId: string;
   name: string;
@@ -25,10 +30,21 @@ export interface RosterGroup {
   keys: string[];
   /** Сколько строится или улучшается. */
   busy: number;
-  /** Сколько простаивает по причине `problem`. */
-  stuck: number;
-  /** Самая частая причина простоя; null — работают все. */
-  problem: RosterProblem | null;
+  /** Все, кто простаивает, — по любой причине. */
+  stuck: string[];
+  /** Причины простоя от частой к редкой: у шести шахт она бывает не одна. */
+  issues: RosterIssue[];
+}
+
+/** Стройка или улучшение, которое сейчас идёт. */
+export interface RosterJob {
+  key: string;
+  buildingId: string;
+  name: string;
+  /** Уровень, который получится; null — здание только строится. */
+  toLevel: number | null;
+  /** Когда закончится, мс. */
+  finishAt: number;
 }
 
 type RosterState = Pick<GameState, 'buildings' | 'resources' | 'grid'>;
@@ -52,14 +68,14 @@ function collect(
   buildingsById: ReadonlyMap<string, Building>,
   problemOf: (key: string, building: Building) => RosterProblem | null,
 ): RosterGroup[] {
-  const groups = new Map<string, { group: RosterGroup; problems: Map<string, { problem: RosterProblem; keys: string[] }>; fine: string[] }>();
+  const groups = new Map<string, { group: RosterGroup; problems: Map<string, RosterIssue>; fine: string[] }>();
   for (const [key, id] of Object.entries(grid.tiles)) {
     const building = buildingsById.get(id);
     if (!building) continue;
     let entry = groups.get(id);
     if (!entry) {
       entry = {
-        group: { buildingId: id, name: building.name, keys: [], busy: 0, stuck: 0, problem: null },
+        group: { buildingId: id, name: building.name, keys: [], busy: 0, stuck: [], issues: [] },
         problems: new Map(),
         fine: [],
       };
@@ -82,18 +98,33 @@ function collect(
 
   return [...groups.values()]
     .map(({ group, problems, fine }) => {
-      const ranked = [...problems.values()].sort(
+      const issues = [...problems.values()].sort(
         (a, b) =>
           b.keys.length - a.keys.length || SEVERITY.indexOf(a.problem.kind) - SEVERITY.indexOf(b.problem.kind),
       );
-      return {
-        ...group,
-        keys: [...ranked.flatMap((entry) => entry.keys), ...fine],
-        stuck: ranked[0]?.keys.length ?? 0,
-        problem: ranked[0]?.problem ?? null,
-      };
+      const stuck = issues.flatMap((issue) => issue.keys);
+      return { ...group, keys: [...stuck, ...fine], stuck, issues };
     })
-    .sort((a, b) => b.stuck - a.stuck || a.name.localeCompare(b.name, 'ru'));
+    .sort((a, b) => brokenCount(b) - brokenCount(a) || b.stuck.length - a.stuck.length || a.name.localeCompare(b.name, 'ru'));
+}
+
+/** Сколько стоит не по воле игрока: выключенное им самим — не поломка и выше поломок не идёт. */
+export const brokenCount = (group: RosterGroup): number =>
+  group.issues.reduce((sum, { problem, keys }) => sum + (problem.kind === 'off' ? 0 : keys.length), 0);
+
+/** Что строится и улучшается — от ближнего к дальнему. */
+export function rosterJobs(grid: Pick<GridState, 'tiles' | 'tileJobs'>, buildings: readonly Building[]): RosterJob[] {
+  const names = new Map(buildings.map((b) => [b.id, b.name]));
+  return Object.entries(grid.tileJobs ?? {})
+    .map(([key, job]) => ({
+      key,
+      buildingId: job.buildingId,
+      name: names.get(job.buildingId) ?? '',
+      toLevel: job.kind === 'upgrade' ? (job.targetLevel ?? null) : null,
+      finishAt: job.startedAt + job.duration,
+    }))
+    .filter((job) => job.name !== '')
+    .sort((a, b) => a.finishAt - b.finishAt);
 }
 
 /** Здания базы. */
