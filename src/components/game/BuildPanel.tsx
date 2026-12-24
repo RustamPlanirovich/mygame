@@ -362,7 +362,6 @@ export function BuildPanel() {
     else takeBuilding(id);
   };
 
-  const inHand = grid.selectedBuildId ? buildings.find((b) => b.id === grid.selectedBuildId) : undefined;
   const hover = (id: string | null) => setHighlightedBuilding(id ?? grid.selectedBuildId);
 
   const renderRow = (b: Building) => {
@@ -539,15 +538,8 @@ export function BuildPanel() {
       </div>
 
       {/* ——— подвал: что делать дальше ——— */}
-      <div className="flex shrink-0 items-center gap-2 border-t border-edge bg-surface-2 px-3 py-1.5 leading-snug text-content-muted">
-        {inHand ? (
-          <>
-            <p className="min-w-0 flex-1 text-accent">В руке «{inHand.name}»: нажмите клетку на карте.</p>
-            <button type="button" className="btn hud-touch shrink-0 px-2.5 py-1 text-[12px]" onClick={() => dropBuilding()}>
-              Убрать
-            </button>
-          </>
-        ) : canBuildHere ? (
+      <div className="shrink-0 border-t border-edge bg-surface-2 px-3 py-1.5 leading-snug text-content-muted">
+        {canBuildHere ? (
           <p>«Поставить» — сразу на выбранную клетку. Нажатие на строку покажет подробности.</p>
         ) : (
           <p>
