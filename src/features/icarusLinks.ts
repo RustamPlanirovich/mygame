@@ -14,6 +14,7 @@
 
 import type { BuildPanelCategory } from '../core/gameTypes';
 import { CHAPTERS } from '../core/constants/chapters';
+import { CHAPTER_SECTION_LABEL } from '../core/constants/sectionLabels';
 import { useGameStore } from './gameStore';
 import { useUiStore, type IcarusTabId, type MarketTabId, type PanelSectionId } from './uiStore';
 
@@ -68,16 +69,6 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
 export function linkedLineIds(): string[] {
   return Object.keys(LINKS);
 }
-
-/** Подписи первых разделов глав — реплика главы ведёт в то, что глава открыла. */
-const CHAPTER_SECTION_LABEL: Partial<Record<PanelSectionId, string>> = {
-  market: 'Рынок',
-  culture: 'Культура',
-  politics: 'Политика',
-  galaxies: 'Галактики',
-  fleet: 'Флот',
-  megastructures: 'Мегаструктуры',
-};
 
 /**
  * Куда ведёт реплика. `null` — никуда: говорить про место в интерфейсе ей не о чем.

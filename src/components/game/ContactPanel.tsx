@@ -9,7 +9,7 @@ import { ArrowLeft, Check, Send } from 'lucide-react';
 import { useChatStore } from '../../features/chatStore';
 import { MAX_CONTACT_LENGTH, useContactStore, type ContactThread } from '../../features/contactStore';
 import { useGameStore } from '../../features/gameStore';
-import { currentChapter, selectChapterPrestige } from '../../core/constants/chapters';
+import { currentChapter, selectChapterPrestige, storyPrestigeOf } from '../../core/constants/chapters';
 import { currentScenarioStep, getScenarioStep } from '../../core/constants/scenario';
 import type { ContactMessagePayload } from '../../utils/serverStream';
 import { formatWhen } from '../../utils/adminFormat';
@@ -18,10 +18,9 @@ import { EmptyState } from '../ui';
 /** Где игрок застрял. Уходит вместе с вопросом, чтобы не переспрашивать «а что у вас на экране». */
 function playerContext(): ContactThread['context'] {
   const state = useGameStore.getState();
-  const prestige = selectChapterPrestige(state);
   return {
-    chapter: currentChapter(prestige).number,
-    step: currentScenarioStep(prestige, state.scenario.completedIds)?.id,
+    chapter: currentChapter(selectChapterPrestige(state)).number,
+    step: currentScenarioStep(storyPrestigeOf(state), state.scenario.completedIds)?.id,
   };
 }
 

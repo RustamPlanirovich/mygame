@@ -172,7 +172,8 @@ import {
   createSupportNoticeMemo,
   supportNotice,
 } from '../core/systems/supportUpkeep';
-import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
+import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked, storyPrestigeOf } from '../core/constants/chapters';
+import { scenarioAfterAscension } from '../core/systems/scenarioCycle';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
@@ -5981,7 +5982,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         const completedNow: ScenarioStep[] = [];
         // В песочнице шаги не засчитываются (аудит 12.2026, п. 68): главу, пройденную при выпуске ×10,
         // оплатил бы Quantum Points уже следующий, обычный забег.
-        const steps = isSandboxMap(state.maps.currentMapId) ? [] : availableScenarioSteps(chapterPrestigeOf(state));
+        const steps = isSandboxMap(state.maps.currentMapId) ? [] : availableScenarioSteps(storyPrestigeOf(state));
         for (const step of steps) {
           if (done.has(step.id)) continue;
           try {
@@ -8511,7 +8512,7 @@ export const useGameStore = create<GameState>((set, get) => ({
      * перезапуска нет, сколько бы QP ни обещала формула. Панель показывает те же шаги.
      */
     const leavingSandbox = isSandboxMap(get().maps.currentMapId); // без ворот и QP — см. sandboxExitPrestige
-    if (!leavingSandbox && chapterStepsRemaining(chapterPrestigeOf(get()), get().scenario.completedIds).length > 0) return;
+    if (!leavingSandbox && chapterStepsRemaining(storyPrestigeOf(get()), get().scenario.completedIds).length > 0) return;
     // Планета следующего забега — по состоянию ДО сброса (см. resolveRunMap).
     const runMapId = resolveRunMap(get(), targetMapId);
     const prestigeBefore = get().prestige;
@@ -8539,7 +8540,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         prestigeCount: state.prestige.prestigeCount + 1,
         // Отмечаем только заплатившую главу: её награда уже в quantumGain (chapterReward).
         paidChapters: chapterReward(state) === 'due'
-          ? [...(state.prestige.paidChapters ?? []), currentChapter(chapterPrestigeOf(state)).number]
+          ? [...(state.prestige.paidChapters ?? []), currentChapter(storyPrestigeOf(state)).number]
           : state.prestige.paidChapters ?? [],
         // Пик — прогресс ЭТОГО забега; следующий начинает с нуля (runPeak.ts).
         runPeakValuePerSec: D(0),
@@ -8948,6 +8949,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
         // Торговец остаётся знакомым, предложения прошлого забега — нет.
         npcTrader: { ...state.npcTrader, deals: [], refreshAt: 0 },
+
+        // Главы круга проходят заново, поэтому и цели — с первой: на пустом поле карточка писала
+        // «Цели этой главы пройдены» (bigplan 71).
+        scenario: scenarioAfterAscension(state),
 
         // Сбрасываем престиж (но не Ascension!). Вместе с ним — и список оплаченных глав:
         // новый цикл платит за них снова (аудит 12.2026, п. 45).

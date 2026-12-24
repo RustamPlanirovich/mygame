@@ -11,8 +11,9 @@ import { useAdvisorStore } from './advisorStore';
 import { D } from '../core/math/format';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import { BASE_ASCENSION_REQUIREMENTS, ascensionRunMultipliers } from '../core/constants/ascension';
-import { SCENARIO } from '../core/constants/scenario';
-import { chapterStepsRemaining } from '../core/constants/chapters';
+import { SCENARIO, currentScenarioStep } from '../core/constants/scenario';
+import { chapterStepsRemaining, storyPrestigeOf } from '../core/constants/chapters';
+import { deserializeGame, serializeGame } from './gameSave';
 import { fundingLines, megastructurePrice } from '../core/systems/megastructureFunding';
 import { runLossLines } from '../core/systems/runLoss';
 import { setTuningOverrides } from '../core/tuning/tuning';
@@ -246,6 +247,39 @@ describe('банк и долги при перезапуске (п. 135)', () =>
     S().performAscension();
     expect(S().ascension.ascensionCount).toBe(1);
     expect(empty()).toBe(0);
+  });
+
+  it('новый круг начинается с первой цели и проходит главы заново (bigplan 71)', () => {
+    allSteps();
+    useGameStore.setState((s) => ({
+      stats: { ...s.stats, contractsCompleted: 30 },
+      culture: { ...s.culture, currentLevel: 4 },
+      prestige: { ...s.prestige, prestigeCount: 6, lifetimeQuantumPoints: 1_000_000 },
+      megastructures: {
+        ...s.megastructures,
+        built: Object.fromEntries(IDS.map((id) => [id, { completedAt: 1, buildProgress: 100, active: true }])),
+      },
+    }));
+    S().performAscension();
+    expect(S().ascension.ascensionCount).toBe(1);
+    expect(currentScenarioStep(storyPrestigeOf(S()), S().scenario.completedIds)?.id).toBe('energy');
+
+    // Цепочка живая: первый генератор закрывает первый шаг и платит за него один раз.
+    useGameStore.setState((s) => ({ grid: { ...s.grid, tiles: { ...s.grid.tiles, '1,1': 'generator_mk1' } } }));
+    for (let i = 0; i < 5; i++) pass(1_000);
+    expect(S().scenario.completedIds).toEqual(['energy']);
+    // Старые контракты шаг новой главы не закрывают, а уровень культуры не перескакивает через главы.
+    expect(S().scenario.chapterStart?.contracts).toBe(30);
+
+    const reloaded = deserializeGame(JSON.parse(JSON.stringify(serializeGame(S()))));
+    expect(reloaded.scenario.completedIds).toEqual(['energy']);
+  });
+
+  it('сейв, вознёсшийся раньше, при загрузке тоже получает цель (bigplan 71)', () => {
+    allSteps();
+    useGameStore.setState((s) => ({ ascension: { ...s.ascension, ascensionCount: 1 } }));
+    const loaded = deserializeGame(JSON.parse(JSON.stringify(serializeGame(S()))));
+    expect(currentScenarioStep(0, loaded.scenario.completedIds)?.id).toBe('energy');
   });
 
   it('взятое в банке взаймы не становится QP', () => {

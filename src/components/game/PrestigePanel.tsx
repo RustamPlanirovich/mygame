@@ -9,7 +9,7 @@ import { PrestigeMapPicker } from './PrestigeMapPicker';
 import { PrestigeRunSummary } from './PrestigeRunSummary';
 import { SandboxExit } from './SandboxExit';
 import { isSandboxMap } from '../../core/constants/maps';
-import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, sectionsClosedByAscension, selectChapterPrestige, storyPrestigeOf } from '../../core/constants/chapters';
 import type { PrestigeUpgradeId } from '../../core/gameTypes';
 import type { MapId } from '../../core/gameTypes.maps';
 import { RotateCcw, Zap, Star, Info } from 'lucide-react';
@@ -62,7 +62,8 @@ export function PrestigePanel() {
    * Ворота главы (Scens/19, этап 0.3): престиж — финал главы. Пока её шаги не пройдены, кнопка
    * закрыта и называет первый невыполненный шаг — тот же, что показывает подсказка цепочки.
    */
-  const stepsRemaining = chapterStepsRemaining(chapterPrestige, scenarioCompleted);
+  const storyPrestige = useGameStore(storyPrestigeOf);
+  const stepsRemaining = chapterStepsRemaining(storyPrestige, scenarioCompleted);
   const chapterCleared = stepsRemaining.length === 0;
   const totalBonuses = getTotalPrestigeBonuses(prestige);
   // Тот же список, что у кнопки покупки в сторе: прошлые забеги цикла плюс текущий (bigplan 59).
@@ -93,7 +94,7 @@ export function PrestigePanel() {
   const confirmAscension = async () => {
     const agreed = await askConfirm({
       title: 'Вознестись?',
-      message: ascensionMessage(ascensionGain, lossesNow()),
+      message: ascensionMessage(ascensionGain, lossesNow(), sectionsClosedByAscension(useGameStore.getState())),
       confirmText: 'Вознестись',
       type: 'alert',
     });

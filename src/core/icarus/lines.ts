@@ -34,6 +34,7 @@ import {
   CHAPTERS,
   chapterPrestigeOf,
   chapterStepsRemaining,
+  storyPrestigeOf,
   currentChapter,
   isBuildCategoryOpen,
   isSectionOpen,
@@ -378,12 +379,12 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     channel: 'system',
     text: 'Глава пройдена. Перезапуск протокола открыт: я перенесусь, станция останется здесь. Спешить некуда — но следующий цикл поднимется быстрее.',
     dynamicText: (state) =>
-      currentChapter(chapterPrestigeOf(state)).number === 1
+      currentChapter(storyPrestigeOf(state)).number === 1
         ? 'Этот мир отдал всё, что мог. Протокол не держится за планеты — он растёт сквозь них. Перезапуск открыт: с собой вы берёте память, квантовые узлы и то, чему научились; станция останется здесь. Улетать не обязательно — но следующий цикл поднимется быстрее.'
         : 'Глава пройдена. Перезапуск протокола открыт: я перенесусь, станция останется здесь. Спешить некуда — но следующий цикл поднимется быстрее.',
     when: (state) => {
       if (!state.prestige || !state.scenario) return false;
-      const chapter = chapterPrestigeOf(state);
+      const chapter = storyPrestigeOf(state);
       const steps = state.scenario.completedIds ?? [];
       // «Пройдена» — когда шаги ЭТОЙ главы закрыты и хотя бы один из них есть: у главы без
       // шагов финала нет, и говорить не о чем.

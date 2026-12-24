@@ -256,16 +256,17 @@ export function chapterStepsRemaining(prestigeCount: number, completedIds: reado
  * заплатила в этом цикле вознесения; `idle` — база этого забега ещё ничего не производит.
  *
  * ПОЧЕМУ `idle` ТОЛЬКО ПОСЛЕ ВОЗНЕСЕНИЯ (аудит 12.2026, п. 45). Вознесение обнуляет список
- * оплаченных глав, а пройденные шаги сценария остаются: семь пустых перезапусков подряд снова
- * платили за семь глав и сами набирали шесть престижей из требований вознесения. В первом цикле
- * шаги проходят заново в каждой главе — там пустой забег их не закроет.
+ * оплаченных глав: семь пустых перезапусков подряд снова платили за семь глав и сами набирали
+ * шесть престижей из требований вознесения. Шаги новый круг теперь тоже проходит заново
+ * (bigplan 71), но часть закрывается сразу — уровень культуры вознесение не отбирает, — а сейвы,
+ * вознёсшиеся раньше, помнят пройденное. В первом цикле пустой забег шагов не закроет.
  */
 export type ChapterReward = 'due' | 'steps' | 'paid' | 'idle';
 
 export function chapterReward(
   state: ChapterEvidence & Pick<GameState, 'scenario' | 'ascension'>,
 ): ChapterReward {
-  const chapterPrestige = chapterPrestigeOf(state);
+  const chapterPrestige = storyPrestigeOf(state);
   if (chapterStepsRemaining(chapterPrestige, state.scenario.completedIds).length > 0) return 'steps';
   if ((state.prestige.paidChapters ?? []).includes(currentChapter(chapterPrestige).number)) return 'paid';
   return state.ascension.ascensionCount > 0 && !hasOwnProduction(state) ? 'idle' : 'due';
@@ -357,6 +358,20 @@ export function chapterPrestigeOf(state: ChapterEvidence): number {
   return Math.max(state.prestige.prestigeCount, chapterEvidencePrestige(state));
 }
 
+/**
+ * Глава СЮЖЕТА: по ней идут цели, ворота престижа и плата за главу (bigplan 71).
+ *
+ * До вознесения — та же, что у разделов. После — только престижи нового круга: улики пожизненные
+ * (сданные контракты, уровень культуры), и по ним игрок на пустом поле оказывался сразу в третьей
+ * главе, а первые две вместе с их целями пропадали. Разделы по-прежнему открывает chapterPrestigeOf:
+ * биржу и сейф у того, кто ими пользуется, круг не отбирает.
+ */
+export function storyPrestigeOf(state: StoryState): number {
+  return (state.ascension?.ascensionCount ?? 0) > 0 ? state.prestige.prestigeCount : chapterPrestigeOf(state);
+}
+
+export type StoryState = ChapterEvidence & Partial<Pick<GameState, 'ascension'>>;
+
 /** Селектор для панелей: `useGameStore(selectChapterPrestige)`. Возвращает число — снимок стабилен. */
 export const selectChapterPrestige = (state: GameState): number => chapterPrestigeOf(state);
 
@@ -367,6 +382,21 @@ export function currentChapter(prestigeCount: number): Chapter {
     if (prestigeCount >= candidate.prestigeRequired) chapter = candidate;
   }
   return chapter;
+}
+
+/**
+ * Разделы, которые вознесение закроет до своих глав (bigplan 71): считается по тому, что после него
+ * останется, — пожизненным контрактам и культуре. Игрок узнавал об этом, только потеряв «Флот» и
+ * «Галактики» из меню.
+ */
+export function sectionsClosedByAscension(
+  state: ChapterEvidence,
+): { chapter: number; sections: PanelSectionId[] }[] {
+  const before = chapterPrestigeOf(state);
+  const after = chapterEvidencePrestige({ prestige: state.prestige, stats: state.stats, culture: state.culture });
+  return CHAPTERS.filter((c) => c.sections.length > 0 && c.prestigeRequired > after && c.prestigeRequired <= before).map(
+    (c) => ({ chapter: c.number, sections: c.sections }),
+  );
 }
 
 /** Глава, которая откроется следующей, или `null` если открыты все. */
