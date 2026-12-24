@@ -11,13 +11,19 @@
  *
  * Вместе с сейвом PUT принимает операцию сейфа биржи (vaultOp) и проводит обе записи одной
  * транзакцией — правила и причины в vault-ops.js (пп. 25, 35).
+ *
+ * СТАРУЮ КОПИЮ ОТКРЫВАЕТ СЕРВЕР (POST /api/saves/:id/open, п. 205): копия становится рабочим сейвом, а
+ * сейф биржи возвращается к её моменту — одной транзакцией. Раньше копию открывала вкладка и просто
+ * записывала поверх рабочей строки, и внесённое в сейф после копии удваивалось.
  */
 
 import { sendServerError } from './http-middleware.js';
 import { isUuid } from './market-vault.js';
 import { Refusal } from './refusal.js';
 import { listSaveHistory, restoreFromHistory, snapshotSave } from './save-history.js';
-import { assertSameOp, conductVaultOp, findVaultOp, moveInSave, readVaultOp } from './vault-ops.js';
+import {
+  assertSameOp, conductRollback, conductVaultOp, findVaultOp, moveInSave, planRollback, readVaultOp, takeFromCopy,
+} from './vault-ops.js';
 
 const INT4_MAX = 2_147_483_647;
 const WRITER_ID_MAX = 100;
@@ -242,10 +248,10 @@ const revisionRequired = () =>
 
 async function insertSave(client, input) {
   const { rows } = await client.query(
-    `INSERT INTO game_save (user_id, slot_id, name, save_type, data, writer_id)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+    `INSERT INTO game_save (user_id, slot_id, name, save_type, data, writer_id, vault_seq)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
      RETURNING ${SAVE_RESULT_COLUMNS}`,
-    [input.userId, input.slotId, input.name, input.type, input.json, input.writerId]
+    [input.userId, input.slotId, input.name, input.type, input.json, input.writerId, input.dataVaultSeq]
   );
   return rows[0];
 }
@@ -254,10 +260,10 @@ async function overwriteSave(client, row, input, snapshot) {
   await snapshotSave(client, row.id, snapshot);
   const { rows } = await client.query(
     `UPDATE game_save
-        SET data = $1::jsonb, writer_id = $2, updated_at = NOW(), revision = revision + 1
+        SET data = $1::jsonb, writer_id = $2, updated_at = NOW(), revision = revision + 1, vault_seq = $4
       WHERE id = $3
       RETURNING ${SAVE_RESULT_COLUMNS}`,
-    [input.json, input.writerId, row.id]
+    [input.json, input.writerId, row.id, input.dataVaultSeq]
   );
   return rows[0];
 }
@@ -387,13 +393,26 @@ function parseSaveRequest(req) {
     data,
     // До транзакции: сериализация мегабайтного сейва не должна держать строку под блокировкой.
     json: JSON.stringify(data),
-    name: type === 'auto' ? `Автосохранение ${new Date().toLocaleString('ru-RU')}` : typeof name === 'string' ? name.trim() : '',
+    name: type === 'auto' ? autoSaveName() : typeof name === 'string' ? name.trim() : '',
     saveId: optionalId(saveId, 'INVALID_SAVE_ID'),
     slotId: optionalId(slotId, 'INVALID_SLOT_ID'),
     baseRevision: Number.isInteger(baseRevision) && baseRevision > 0 ? baseRevision : null,
-    writerId: typeof writerId === 'string' && writerId !== '' ? writerId.slice(0, WRITER_ID_MAX) : null,
+    writerId: readWriterId(writerId),
     takeover: takeover === true,
   };
+}
+
+const autoSaveName = () => `Автосохранение ${new Date().toLocaleString('ru-RU')}`;
+const readWriterId = (value) => (typeof value === 'string' && value !== '' ? value.slice(0, WRITER_ID_MAX) : null);
+
+/**
+ * Какие операции сейфа учтены в записываемом сейве. Рабочий сейв всегда идёт вслед за последней: отставший
+ * до записи не доходит (refuseMissedVaultOp). Копию может сделать и отставшая вкладка, и импорт старого
+ * файла — верим названному номеру, а не названному ищем пару по времени записи (NULL).
+ */
+function vaultSeqOfData(input, vaultSeq) {
+  if (input.type === 'auto') return vaultSeq;
+  return input.vaultSeq === null ? null : Math.min(input.vaultSeq, vaultSeq);
 }
 
 async function writeSave(client, request) {
@@ -422,25 +441,98 @@ async function writeSave(client, request) {
   // операцию проводить не над чем: она пришла бы в другую игру (п. 35).
   if (op && input.saveId !== null && !named) throw outdated({}, input);
 
+  const vaultSeq = op ? slotVaultSeq + 1 : slotVaultSeq;
+  input.dataVaultSeq = vaultSeqOfData(input, vaultSeq);
   const save =
     input.type === 'manual' ? await writeManualSave(client, input, named) : await writeAutoSave(client, input, named);
 
-  const vaultSeq = op ? slotVaultSeq + 1 : slotVaultSeq;
   const vaultOp = op && (await conductVaultOp(client, { playerId: input.userId, slotId, save, vaultSeq, op }));
 
-  await client.query('UPDATE game_slots SET last_played_at = NOW(), updated_at = NOW(), vault_seq = $2 WHERE id = $1', [
+  await touchSlot(client, slotId, vaultSeq);
+  if (input.type === 'auto') await pointToWorkingSave(client, input.userId, slotId, save.id);
+  return { ok: true, save, slotId, vaultSeq, ...(vaultOp ? { vaultOp } : {}) };
+}
+
+const touchSlot = (client, slotId, vaultSeq) =>
+  client.query('UPDATE game_slots SET last_played_at = NOW(), updated_at = NOW(), vault_seq = $2 WHERE id = $1', [
     slotId,
     vaultSeq,
   ]);
-  if (input.type === 'auto') {
-    // Указатель аккаунта — справка для админки и старых вкладок; вкладке чужого слота он не её.
-    await client.query(
-      `UPDATE users SET current_save_id = $1
-        WHERE id = $2 AND current_slot_id = $3 AND current_save_id IS DISTINCT FROM $1`,
-      [save.id, input.userId, slotId]
-    );
+
+/** Указатель аккаунта — справка для админки и старых вкладок; вкладке чужого слота он не её. */
+const pointToWorkingSave = (client, userId, slotId, saveId) =>
+  client.query(
+    `UPDATE users SET current_save_id = $1
+      WHERE id = $2 AND current_slot_id = $3 AND current_save_id IS DISTINCT FROM $1`,
+    [saveId, userId, slotId]
+  );
+
+// ============================================================================
+// Открытие копии
+// ============================================================================
+
+/**
+ * Копия и номер последней операции, которую она знает. У сейвов, записанных до колонки vault_seq,
+ * номер — последняя операция к моменту записи. Время сравнивает сама база: в Date нет микросекунд, а
+ * операция и её сейв записаны одной транзакцией, то есть в одно и то же время.
+ */
+const FIND_COPY = `
+  SELECT id, data, COALESCE(vault_seq, (
+           SELECT COALESCE(MAX(o.vault_seq), 0) FROM market_vault_ops o
+            WHERE o.slot_id = g.slot_id AND o.created_at <= g.updated_at
+         )) AS vault_seq
+    FROM game_save g WHERE id = $1 AND user_id = $2 AND slot_id = $3`;
+
+/** Отметка времени из браузера: по ней вкладка сравнивает свои снимки, а её часы могут врать. */
+const CLOCK_SKEW_MAX_MS = 24 * 3600_000;
+const readClock = (value) =>
+  Number.isFinite(value) && Math.abs(value - Date.now()) < CLOCK_SKEW_MAX_MS ? Math.floor(value) : Date.now();
+
+/**
+ * Сделать копию рабочим сейвом игры, а сейф биржи вернуть к её моменту (п. 205; правила — planRollback).
+ *
+ * Если сейф при этом меняется, первый запрос получает 409 со списком изменений, и только повтор с тем же
+ * списком (`accepted`) проводит их: игрок должен видеть, что уйдёт из сейфа. Прежняя партия — в истории.
+ */
+async function openCopy(client, { userId, copyId, slotId: requestedSlotId, writerId, now, accepted }) {
+  const { slotId, slotVaultSeq } = await lockSlot(client, userId, requestedSlotId);
+  const working = await findWorkingSave(client, slotId, { lock: true });
+  const copy = (await client.query(FIND_COPY, [copyId, userId, slotId])).rows[0];
+  if (!copy) throw new Refusal(404, 'SAVE_NOT_FOUND');
+
+  const { data } = copy;
+  // Открывают сам рабочий сейв — он операции знает все.
+  const copySeq = copy.id === working?.id ? slotVaultSeq : copy.vault_seq;
+  const changes = await planRollback(client, { playerId: userId, slotId, copySeq, data });
+  if (changes.some((c) => c.short)) {
+    throw new Refusal(409, 'VAULT_ROLLBACK_SHORT', {
+      message: 'После этой копии в сейф внесено то, чего там уже нет.',
+      changes,
+    });
   }
-  return { ok: true, save, slotId, vaultSeq, ...(vaultOp ? { vaultOp } : {}) };
+  if (changes.length > 0 && JSON.stringify(accepted) !== JSON.stringify(changes)) {
+    throw new Refusal(409, 'VAULT_ROLLBACK_CONFIRM', {
+      message: 'Сейф биржи вернётся к моменту этой копии.',
+      changes,
+    });
+  }
+
+  takeFromCopy(data, changes);
+  // Партия продолжается с этой минуты: со старым временем вход начислил бы доход за всё, что прошло с копии.
+  data.savedAt = now;
+  data.writtenAt = now;
+
+  const vaultSeq = changes.some((c) => c.toVault || c.fromVault) ? slotVaultSeq + 1 : slotVaultSeq;
+  const input = {
+    userId, slotId, writerId, type: 'auto', name: autoSaveName(), json: JSON.stringify(data), dataVaultSeq: vaultSeq,
+  };
+  const save = working
+    ? await overwriteSave(client, working, input, { reason: 'takeover', force: true })
+    : await insertSave(client, input);
+  await conductRollback(client, { playerId: userId, slotId, save, vaultSeq, changes });
+  await touchSlot(client, slotId, vaultSeq);
+  await pointToWorkingSave(client, userId, slotId, save.id);
+  return { ok: true, save: { ...save, data }, slotId, vaultSeq, vaultChanges: changes };
 }
 
 // ============================================================================
@@ -640,10 +732,12 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
     // Рабочую строку читаем ПЕРВОЙ: запись между двумя чтениями даст старую ревизию и честный
     // 409, а в обратном порядке — старые данные с новой ревизией и право их записать.
     const { row: working, vaultSeq } = await workingWithSeq(slotId);
+    // Копию, не знающую последней операции сейфа, вместо партии не открываем, какой бы свежей она ни была.
     const { rows } = await pool.query(
       `SELECT id, name, save_type, slot_id, data, revision, created_at, updated_at
-         FROM game_save WHERE slot_id = $1 ORDER BY updated_at DESC, id DESC LIMIT 1`,
-      [slotId]
+         FROM game_save WHERE slot_id = $1
+        ORDER BY (save_type = 'manual' AND COALESCE(vault_seq < $2, FALSE)), updated_at DESC, id DESC LIMIT 1`,
+      [slotId, vaultSeq]
     );
     if (rows.length === 0) throw new Refusal(404, 'NO_SAVES_FOR_SLOT', { vaultSeq });
     res.json({
@@ -678,6 +772,18 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
       }
       throw e;
     }
+  }));
+
+  /** Открыть копию. Отказ «подтвердите» — обычный ход дела, поэтому в журнал он не пишется. */
+  app.post('/api/saves/:id/open', authMiddleware, idParam('id'), route(async (req, res) => {
+    const writerId = readWriterId(req.body?.writerId);
+    if (!writerId) throw new Refusal(400, 'WRITER_REQUIRED');
+    const slotId = req.body.slotId === undefined ? null : parseId(req.body.slotId);
+    if (req.body.slotId !== undefined && slotId === null) throw new Refusal(400, 'INVALID_SLOT_ID');
+    const request = {
+      userId: req.userId, copyId: req.ids.id, slotId, writerId, now: readClock(req.body.now), accepted: req.body.accepted,
+    };
+    res.json(await inTransaction(pool, (client) => openCopy(client, request)));
   }));
 
   app.delete('/api/saves/:id', authMiddleware, idParam('id'), route(async (req, res) => {

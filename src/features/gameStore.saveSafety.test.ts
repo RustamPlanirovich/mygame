@@ -11,6 +11,7 @@ import { openTab, setVisibility, settle, type GameTab } from './testing/gameTab'
 let server: ReturnType<typeof createFakeSaveServer>;
 /** Сейв развитой базы: 5000 кредитов против стартовых. */
 let saved: Record<string, any>;
+const yes = async () => true;
 const creditsOf = (row: { data: any } | null | undefined) => Number(row?.data.currency.credits);
 
 const useServer = (options?: Parameters<typeof createFakeSaveServer>[0]) => {
@@ -39,7 +40,7 @@ describe('до загрузки сейва не пишется ничего', ()
   it('ни одна причина записи не отправляет стартовую базу', async () => {
     server.addRow({ data: saved });
     const tab = await openTab();
-    for (const reason of ['timer', 'hide', 'action', 'leave', 'replace'] as const) {
+    for (const reason of ['timer', 'hide', 'action', 'leave'] as const) {
       expect(await tab.save(reason)).toMatchObject({ ok: false, error: 'NOT_LOADED' });
     }
     expect(await tab.game().saveGameManual('контроль')).toMatchObject({ ok: false, error: 'NOT_LOADED' });
@@ -122,7 +123,7 @@ describe('сейв на сервере не читается', () => {
     const off = breakLoading(tab);
     await tab.load();
     off();
-    expect(await tab.actions.openSaveCopy(copy.id)).toEqual({ ok: true });
+    expect(await tab.actions.openSaveCopy(copy.id, yes)).toEqual({ ok: true });
     expect(tab.session()).toMatchObject({ loaded: true, halt: null });
     expect(creditsOf(working)).toBe(5000);
     expect(creditsOf(server.state.history[0])).toBe(100);
@@ -257,7 +258,7 @@ describe('ручные сохранения — отдельные копии (�
     const working = server.addRow({ data: { ...saved, currency: { ...saved.currency, credits: '100' } } });
     const tab = await openTab();
     await tab.load();
-    expect(await tab.actions.openSaveCopy(copy.id)).toEqual({ ok: true });
+    expect(await tab.actions.openSaveCopy(copy.id, yes)).toEqual({ ok: true });
     expect(tab.credits()).toBe(5000);
     expect(creditsOf(working)).toBe(5000);
     expect(creditsOf(server.state.history[0])).toBe(100);
@@ -287,7 +288,7 @@ describe('ручные сохранения — отдельные копии (�
     const imported = await tab.actions.importSaveText(file);
     expect(imported.ok).toBe(true);
     expect(creditsOf(working)).toBe(1);
-    await tab.actions.openSaveCopy((imported as { saveId: number }).saveId);
+    await tab.actions.openSaveCopy((imported as { saveId: number }).saveId, yes);
     expect(tab.credits()).toBe(5000);
 
     // «Удалить ручные сохранения» убирает копии и не трогает партию.

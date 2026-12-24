@@ -1411,7 +1411,11 @@ export interface GameState {
   saveGame: (reason?: import('../features/savePolicy').SaveReason) => Promise<import('../features/savePolicy').SaveResult>;
   saveGameManual: (saveName: string) => Promise<{ ok: boolean; save?: any; error?: string }>;
   getSavesList: () => Promise<{ ok: boolean; saves?: any[]; error?: string }>;
-  loadGameFromSave: (saveId: number) => Promise<{ ok: boolean; error?: string }>;
+  /** Открыть копию. `accepted` — изменения сейфа биржи, с которыми игрок согласился. */
+  loadGameFromSave: (
+    saveId: number,
+    accepted?: import('../features/savePolicy').VaultChange[],
+  ) => Promise<{ ok: true } | { ok: false; error: string; changes?: import('../features/savePolicy').VaultChange[] }>;
   deleteSave: (saveId: number) => Promise<{ ok: boolean; error?: string }>;
   /** Записывает текущее состояние поверх существующего слота (PUT /api/saves). */
   overwriteSave: (saveId: number, saveName: string, revision?: number) => Promise<{ ok: boolean; save?: unknown; error?: string }>;

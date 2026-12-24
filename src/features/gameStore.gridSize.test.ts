@@ -139,7 +139,7 @@ describe('перезагрузка сохраняет поле как есть',
       'fetch',
       vi.fn(async (url: string) => {
         const u = String(url);
-        if (u.includes('/api/saves/latest/manual') || /\/api\/saves\/\d+$/.test(u)) {
+        if (u.includes('/api/saves/latest/manual') || /\/api\/saves\/\d+(\/open)?$/.test(u)) {
           return json({ ok: true, save: { id: 7, revision: 3, name: 'test', save_type: 'manual', data } });
         }
         return json({ ok: true });

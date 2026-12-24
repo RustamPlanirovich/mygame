@@ -13,12 +13,11 @@ import type { VaultResource } from '../core/gameTypes.market';
  *  timer   — автосейв; в скрытой вкладке молчит;
  *  hide    — вкладку скрывают;
  *  action  — игрок или игра просят записать сейчас;
- *  leave   — перед сменой партии или выходом;
- *  replace — состояние заменено целиком (открыли копию): прежняя версия обязана уйти в историю.
+ *  leave   — перед сменой партии или выходом.
  */
-export type SaveReason = 'timer' | 'hide' | 'action' | 'leave' | 'replace';
+export type SaveReason = 'timer' | 'hide' | 'action' | 'leave';
 
-const REASONS: readonly SaveReason[] = ['timer', 'hide', 'action', 'leave', 'replace'];
+const REASONS: readonly SaveReason[] = ['timer', 'hide', 'action', 'leave'];
 
 /** `onClick={saveGame}` передаёт событие мыши — всё незнакомое считаем обычным «записать сейчас». */
 export const toSaveReason = (raw: unknown): SaveReason =>
@@ -36,6 +35,22 @@ export interface VaultOp {
   kind: 'deposit' | 'withdraw' | 'claim';
   resource: VaultResource;
   amount: string;
+}
+
+/**
+ * Что станет с сейфом биржи, если открыть старую копию: он вернётся к её моменту (п. 205). Суммы — строки
+ * сервера, список возвращается ему без изменений как согласие игрока.
+ */
+export interface VaultChange {
+  resource: VaultResource;
+  /** Выведенное после копии вернётся в сейф. */
+  toVault?: string;
+  /** Внесённое после копии уйдёт из сейфа. */
+  fromVault?: string;
+  /** Внесённое, которого в сейфе уже нет, спишется со склада копии. */
+  fromSave?: string;
+  /** Нет ни там ни там: копию не открыть. */
+  short?: string;
 }
 
 /** Номер операции. Не crypto.randomUUID: по http без шифрования его в браузере нет, а игра открывается и так. */
@@ -246,7 +261,7 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 export function parseSaveFile(
   text: string,
   clientVersion: number,
-): { ok: true; data: Record<string, unknown> } | { ok: false; error: 'NOT_A_SAVE' | 'CLIENT_OUTDATED' } {
+): { ok: true; data: Record<string, unknown>; vault: VaultMark | null } | { ok: false; error: 'NOT_A_SAVE' | 'CLIENT_OUTDATED' } {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -257,8 +272,24 @@ export function parseSaveFile(
     return { ok: false, error: 'NOT_A_SAVE' };
   }
   if (Number(data.saveVersion) > clientVersion) return { ok: false, error: 'CLIENT_OUTDATED' };
-  return { ok: true, data };
+  const { vaultMark, ...save } = data;
+  const slotId = isObject(vaultMark) ? asId(vaultMark.slotId) : null;
+  const seq = isObject(vaultMark) ? asVaultSeq(vaultMark.seq) : null;
+  return { ok: true, data: save, vault: slotId !== null && seq !== null ? { slotId, seq } : null };
 }
+
+/** Отметка в файле сохранения: из какой он игры и какие операции сейфа биржи в нём учтены (п. 205). */
+export interface VaultMark {
+  slotId: number;
+  seq: number;
+}
+
+/**
+ * Какие операции сейфа ЭТОЙ игры знает партия из файла. Файл другой игры или без отметки не знает ни
+ * одной: иначе внесённое до импорта осталось бы и в сейфе, и в открытой партии.
+ */
+export const vaultSeqOfFile = (mark: VaultMark | null, slotId: number | null): number =>
+  mark !== null && mark.slotId === slotId ? mark.seq : 0;
 
 // ============================================================================
 // Мелкие правила
@@ -349,6 +380,8 @@ export function saveProblemText(error: string): string {
       return 'Сохранение с таким именем уже есть.';
     case 'SAVE_NOT_FOUND':
       return 'Такого сохранения больше нет.';
+    case 'VAULT_ROLLBACK_CONFIRM':
+      return 'Сейф биржи изменился, пока вы решали. Откройте сохранение ещё раз.';
     case 'NOT_A_SAVE':
       return 'Этот файл — не сохранение игры.';
     case 'CLIENT_OUTDATED':
@@ -381,11 +414,7 @@ export function createSerialWriter<R>(write: (reason: SaveReason) => Promise<R>)
     flush(reason: SaveReason): Promise<R> {
       if (!active && !queued) return start(reason);
       if (reason === 'timer') return active ?? queued!.promise;
-      if (queued) {
-        // «Прежнюю версию — в историю» сильнее любой другой причины: потерять её в очереди нельзя.
-        if (reason === 'replace') queued.reason = 'replace';
-        return queued.promise;
-      }
+      if (queued) return queued.promise;
       const job = { reason, promise: null as unknown as Promise<R> };
       job.promise = active!
         .then(() => undefined, () => undefined)

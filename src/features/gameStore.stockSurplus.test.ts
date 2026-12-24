@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { D } from '../core/math/format';
 import { setTuningOverrides } from '../core/tuning/tuning';
 import { useGameStore } from './gameStore';
-import { creditGameState, debitGameState } from './vaultBridge';
+import { debitGameState } from './vaultBridge';
 
 const S = () => useGameStore.getState();
 const inBuffer = (r: string) => D((S().grid.buffers.base as Record<string, string>)?.[r] ?? 0).toNumber();
@@ -85,7 +85,10 @@ describe('лимит действует как раньше, пока запас
   it('начисленное сверх вместимости не копится', () => {
     setCap('ore', 50);
     put({ ore: 40 });
-    creditGameState('ore', '500');
+    // Так приходит выпуск: в буфер базы, мимо зеркала resources.
+    useGameStore.setState((s) => ({
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, ore: '540' } } },
+    }));
     S().tick(0.05);
     expect(inBuffer('ore')).toBe(50);
   });

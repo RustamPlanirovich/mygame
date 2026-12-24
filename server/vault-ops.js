@@ -14,16 +14,28 @@
  * vault_seq — номер последней операции слота. Вкладка называет номер, который учтён в её состоянии:
  * ревизии для этого мало, потому что «Играть здесь» честно берёт свежую ревизию, а состояние
  * остаётся старым — с ресурсом, который уже лежит в сейфе.
+ *
+ * ОТКРЫТАЯ СТАРАЯ КОПИЯ (п. 205). Партия возвращалась к старому моменту, а сейф — нет: внесённое после
+ * копии оказывалось и на складе, и в сейфе, а выведенное пропадало. Теперь к тому же моменту
+ * возвращается и сейф: операции игры, которых копия не знает, отменяются (planRollback). Отмена — тоже
+ * операции, со своим номером, поэтому «сколько игра внесла к номеру N» всегда равно сумме операций до
+ * N, и можно вернуться хоть назад, хоть обратно вперёд.
  */
 import Decimal from 'break_eternity.js';
 import {
-  fromUnits, isUuid, isVaultResource, lockVaultRows, readPositiveAmount,
+  dbUnits, fromUnits, isUuid, isVaultResource, lockVaultRows, readPositiveAmount,
   vaultBalance, vaultCredit, vaultDebit, VAULT_CREDITS,
 } from './market-vault.js';
 import { Refusal } from './refusal.js';
 
 /** claim — вывод, начатый старым клиентом: из сейфа он списан ещё тогда, осталось начислить. */
 const KINDS = new Set(['deposit', 'withdraw', 'claim']);
+
+/** Отмены при открытии копии. Клиент их прислать не может. */
+const UNDO_DEPOSIT = 'undo_put';
+const UNDO_WITHDRAW = 'undo_take';
+/** Сколько операция прибавила к тому, что игра внесла в сейф. */
+const CONTRIBUTED = `CASE WHEN kind IN ('deposit', '${UNDO_WITHDRAW}') THEN amount ELSE -amount END`;
 
 /** Дольше ждать строку сейфа незачем: сейв держит блокировку слота, а клиент спросит об операции сам. */
 const LOCK_TIMEOUT = '5s';
@@ -52,6 +64,7 @@ export async function initVaultOpsTable(pool) {
     );
   `);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_vault_ops_created ON market_vault_ops(created_at);');
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_vault_ops_slot ON market_vault_ops(slot_id, vault_seq);');
 }
 
 /** Операция из тела запроса или null. Бросает Refusal, если она записана с ошибкой. */
@@ -88,18 +101,27 @@ function stockOf(raw) {
  */
 export function moveInSave(data, { kind, resource, amountU }) {
   const amount = new Decimal(fromUnits(amountU));
+  const { held, put } = stockInSave(data, resource);
+  if (kind === 'deposit' && held.lt(amount)) {
+    throw new Refusal(400, 'NOT_ENOUGH_IN_SAVE', { message: 'В игре столько нет.', required: fromUnits(amountU) });
+  }
+  put(kind === 'deposit' ? held.sub(amount) : held.add(amount));
+}
+
+/** Сколько ресурса лежит в сейве и как записать туда новое число. */
+function stockInSave(data, resource) {
   const isCredits = resource === VAULT_CREDITS;
   const holder = isCredits ? data.currency : data.grid?.buffers?.base;
   const key = isCredits ? 'credits' : resource;
   const entry = isCredits ? null : data.resources?.[resource];
   if (!isPlainObject(holder) || (!isCredits && !isPlainObject(entry))) throw unreadable();
-
-  const held = stockOf(holder[key]);
-  if (kind === 'deposit' && held.lt(amount)) {
-    throw new Refusal(400, 'NOT_ENOUGH_IN_SAVE', { message: 'В игре столько нет.', required: fromUnits(amountU) });
-  }
-  holder[key] = (kind === 'deposit' ? held.sub(amount) : held.add(amount)).toString();
-  if (entry) entry.amount = holder[key];
+  return {
+    held: stockOf(holder[key]),
+    put(value) {
+      holder[key] = value.toString();
+      if (entry) entry.amount = holder[key];
+    },
+  };
 }
 
 const OP_COLUMNS = `id, slot_id, kind, resource, trim_scale(amount)::text AS amount, save_id, revision, vault_seq`;
@@ -171,4 +193,78 @@ export async function conductVaultOp(client, { playerId, slotId, save, vaultSeq,
     [playerId, id, slotId, kind, resource, amount, save.id, save.revision, vaultSeq]
   );
   return describeOp(rows[0]);
+}
+
+// ============================================================================
+// ВОЗВРАТ СЕЙФА К МОМЕНТУ КОПИИ (п. 205)
+// ============================================================================
+
+const STEP_U = 10n ** 6n; // шаг сумм — 6 знаков после запятой, а юнит — 12
+
+/** Наибольшая сумма с 6 знаками, не превосходящая запас. */
+function wholeUnits(stock, limitU) {
+  if (stock.gte(new Decimal(fromUnits(limitU)))) return limitU;
+  const units = BigInt(Math.floor(Math.max(0, stock.toNumber()) * 1e6)) * STEP_U;
+  return units < limitU ? units : limitU;
+}
+
+/**
+ * Что изменится в сейфе, если партия игры станет копией с номером `copySeq`.
+ *
+ * Внесённое после копии сейф отдаёт. Чего в нём уже нет (продано, под ордером, выведено в другую игру),
+ * берётся из самой копии, а чего нет и там — `short`: открыть такую копию значило бы создать ресурс
+ * из ничего. Выведенное после копии возвращается в сейф целиком: в копии его нет.
+ *
+ * Строки сейфа остаются заблокированными до конца транзакции: проводит план conductRollback.
+ */
+export async function planRollback(client, { playerId, slotId, copySeq, data }) {
+  const { rows } = await client.query(
+    `SELECT resource, trim_scale(SUM(${CONTRIBUTED}))::text AS net
+       FROM market_vault_ops WHERE slot_id = $1 AND player_id = $2 AND vault_seq > $3
+      GROUP BY resource HAVING SUM(${CONTRIBUTED}) <> 0 ORDER BY resource`,
+    [slotId, playerId, copySeq]
+  );
+  if (rows.length === 0) return [];
+
+  await client.query(`SET LOCAL lock_timeout = '${LOCK_TIMEOUT}'`);
+  const locked = await lockVaultRows(client, rows.map(({ resource }) => ({ playerId, resource })));
+  return rows.map(({ resource, net }) => {
+    const netU = dbUnits(net);
+    if (netU < 0n) return { resource, toVault: fromUnits(-netU) };
+
+    const { availableU } = vaultBalance(locked, playerId, resource);
+    const vaultU = availableU < netU ? availableU : netU;
+    const restU = netU - vaultU;
+    const saveU = restU > 0n ? wholeUnits(stockInSave(data, resource).held, restU) : 0n;
+    const shortU = restU - saveU;
+    return {
+      resource,
+      ...(vaultU > 0n ? { fromVault: fromUnits(vaultU) } : {}),
+      ...(saveU > 0n ? { fromSave: fromUnits(saveU) } : {}),
+      ...(shortU > 0n ? { short: fromUnits(shortU) } : {}),
+    };
+  });
+}
+
+/** Списать из копии то, чего сейфу не хватило. Меняет переданный сейв. */
+export function takeFromCopy(data, changes) {
+  for (const { resource, fromSave } of changes) {
+    if (!fromSave) continue;
+    const { held, put } = stockInSave(data, resource);
+    put(Decimal.max(held.sub(new Decimal(fromSave)), 0));
+  }
+}
+
+/** Провести план по сейфу и записать отмены операциями с номером `vaultSeq`. */
+export async function conductRollback(client, { playerId, slotId, save, vaultSeq, changes }) {
+  for (const { resource, toVault, fromVault } of changes) {
+    if (!toVault && !fromVault) continue;
+    const { rows } = await client.query(
+      `INSERT INTO market_vault_ops (player_id, id, slot_id, kind, resource, amount, save_id, revision, vault_seq)
+       VALUES ($1, gen_random_uuid(), $2, $3, $4, $5::numeric, $6, $7, $8) RETURNING id`,
+      [playerId, slotId, toVault ? UNDO_WITHDRAW : UNDO_DEPOSIT, resource, toVault ?? fromVault, save.id, save.revision, vaultSeq]
+    );
+    if (toVault) await vaultCredit(client, playerId, resource, dbUnits(toVault), 'save_rollback', rows[0].id);
+    else await vaultDebit(client, playerId, resource, dbUnits(fromVault), 'save_rollback', rows[0].id);
+  }
 }

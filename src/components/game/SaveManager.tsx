@@ -74,17 +74,15 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
   };
 
   const handleLoadSave = async (saveId: number) => {
-    console.log('🎮 Пользователь выбрал сохранение:', saveId);
     setLoading(true);
+    setError('');
     try {
-      const result = await openSaveCopy(saveId);
+      const result = await openSaveCopy(saveId, showConfirm);
       if (result.ok) {
-        console.log('✅ Сохранение успешно загружено');
         onClose();
         // Не перезагружаем страницу - состояние уже применено через set()
-      } else {
-        console.error('❌ Ошибка при загрузке:', result.error);
-        setError(`Сохранение не открылось. ${saveProblemText(result.error ?? 'NETWORK')}`);
+      } else if (result.error !== 'CANCELLED') {
+        setError(result.message ?? `Сохранение не открылось. ${saveProblemText(result.error)}`);
       }
     } catch (e) {
       console.error('💥 Исключение при загрузке:', e);
@@ -194,7 +192,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     >
         {/* Content */}
         <div className="p-4 space-y-4">
-          {error && <Alert tone="danger">{error}</Alert>}
+          {error && <Alert tone="danger"><span className="whitespace-pre-line">{error}</span></Alert>}
 
           {/* New Save Button */}
           <button

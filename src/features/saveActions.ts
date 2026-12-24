@@ -8,10 +8,12 @@
 import { deleteGameSlot, getCurrentServerSlotId, switchGameSlot } from '../utils/settingsApi';
 import { SAVE_VERSION } from './gameSave';
 import { buildSavePayload, useGameStore, writeSaveCopy } from './gameStore';
-import { agoText, parseSaveFile, saveProblemText } from './savePolicy';
-import { adoptWorkingRow, closeSaveSession, getSaveSession, markSaveLoaded, noteWorkingRow, patchSaveSession } from './saveRevision';
+import { useMarketStore } from './marketStore';
+import { agoText, parseSaveFile, saveProblemText, vaultSeqOfFile } from './savePolicy';
+import { adoptWorkingRow, closeSaveSession, getSaveSession, patchSaveSession } from './saveRevision';
 import { dropSnapshot, getWorkingSave } from './saveTransport';
 import { verifyWorkingSave } from './saveWriter';
+import { vaultRollbackText, vaultShortText } from './vaultBridge';
 
 type Confirm = (options: {
   title: string;
@@ -68,36 +70,43 @@ export async function deleteGame(slotId: number): Promise<{ ok: boolean; error?:
 /**
  * Открыть сохранённую копию и сделать её текущей партией.
  *
- * Копия остаётся нетронутой: её содержимое сразу уходит в рабочую строку (без этого F5 до
- * автосейва возвращал прежнюю базу), а прежняя партия — в историю на сервере.
+ * Копия остаётся нетронутой: сервер переносит её содержимое в рабочую строку, а прежнюю партию — в
+ * историю. Вместе с ней к моменту копии возвращается сейф биржи: если он при этом меняется, сначала
+ * спрашиваем игрока (аудит 12.2026, п. 205).
+ *
+ * @returns message — что сказать игроку, если кода ошибки мало; CANCELLED — он передумал.
  */
-export async function openSaveCopy(saveId: number): Promise<{ ok: boolean; error?: string }> {
-  // Операция сейфа без ответа относится к прежней партии: её исход надо узнать, пока она открыта.
-  if (getSaveSession().vaultOp) {
-    await useGameStore.getState().saveGame();
-    if (getSaveSession().vaultOp) return { ok: false, error: 'VAULT_OP_PENDING' };
+export async function openSaveCopy(
+  saveId: number,
+  confirm: Confirm,
+): Promise<{ ok: true } | { ok: false; error: string; message?: string }> {
+  const { loadGameFromSave, saveGame } = useGameStore.getState();
+  const { loaded, halt } = getSaveSession();
+  // В историю уйдёт записанное, поэтому дописываем последние секунды. Заодно выясняется исход операции
+  // сейфа без ответа: она относится к прежней партии, и узнать его надо, пока та открыта.
+  if (loaded && !halt) await saveGame('leave');
+  if (getSaveSession().vaultOp) return { ok: false, error: 'VAULT_OP_PENDING' };
+
+  let result = await loadGameFromSave(saveId);
+  const hasChanges = !result.ok && result.error === 'VAULT_ROLLBACK_CONFIRM' && !!result.changes;
+  if (!result.ok && hasChanges) {
+    const changes = result.changes!;
+    const agreed = await confirm({
+      title: 'Сейф биржи тоже вернётся назад',
+      message: vaultRollbackText(changes),
+      type: 'warning',
+      confirmText: 'Открыть',
+      cancelText: 'Отмена',
+    });
+    if (!agreed) return { ok: false, error: 'CANCELLED' };
+    result = await loadGameFromSave(saveId, changes);
   }
-  const { takeover } = getSaveSession();
-  // До загрузки, а не после: автосейв, успевший между ними, записал бы копию, не сложив прежнюю
-  // партию в историю.
-  patchSaveSession({ takeover: true });
-  const result = await useGameStore.getState().loadGameFromSave(saveId);
-  if (!result.ok) {
-    patchSaveSession({ takeover });
-    return result;
+  if (result.ok) {
+    if (hasChanges) void useMarketStore.getState().fetchVault();
+    return { ok: true };
   }
-  const { loaded, slotId } = getSaveSession();
-  if (!loaded) {
-    // Открывают копию с экрана «база не открылась»: слот известен, значит теперь есть что писать.
-    // Версию рабочей строки вкладка не знает — та самая, которая не прочиталась.
-    if (slotId === null) return { ok: false, error: 'NOT_LOADED' };
-    const working = await getWorkingSave(slotId);
-    noteWorkingRow({ slotId, saveId: working?.saveId, revision: working?.revision, vaultSeq: working?.vaultSeq });
-    markSaveLoaded();
-  }
-  const saved = await useGameStore.getState().saveGame('replace');
-  if (!saved.ok) console.warn('[save] копия открыта, но рабочая запись отложена:', saved.error);
-  return { ok: true };
+  const { error, changes } = result;
+  return { ok: false, error, ...(error === 'VAULT_ROLLBACK_SHORT' && changes ? { message: vaultShortText(changes) } : {}) };
 }
 
 /** «Играть здесь»: пишем поверх чужой версии, сервер складывает её в историю. */
@@ -152,7 +161,11 @@ export async function resumeAfterAway(awayMs: number): Promise<void> {
 
 /** Текущая партия одним JSON. null — база ещё не загружена. */
 export function exportSaveText(): string | null {
-  return getSaveSession().loaded ? JSON.stringify(buildSavePayload()) : null;
+  const { loaded, slotId, vaultSeq } = getSaveSession();
+  if (!loaded) return null;
+  // Файл открывают и через месяц: по отметке сервер узнает, что внесли в сейф биржи с тех пор (п. 205).
+  const vaultMark = slotId !== null && vaultSeq !== null ? { slotId, seq: vaultSeq } : undefined;
+  return JSON.stringify({ ...buildSavePayload(), vaultMark });
 }
 
 /** Положить сохранение из файла отдельной копией. Открывать её или нет, игрок решает после. */
@@ -160,7 +173,7 @@ export async function importSaveText(text: string): Promise<{ ok: true; saveId: 
   const parsed = parseSaveFile(text, SAVE_VERSION);
   if (!parsed.ok) return parsed;
   const name = `Импорт ${new Date().toLocaleString('ru-RU')}`;
-  const result = await writeSaveCopy({ name, data: parsed.data });
+  const result = await writeSaveCopy({ name, data: parsed.data, vaultSeq: vaultSeqOfFile(parsed.vault, getSaveSession().slotId) });
   if (!result.ok) return { ok: false, error: result.error ?? 'NETWORK' };
   // При входе открывается самое свежее сохранение слота. Обновляем рабочее, иначе после «Позже» и F5
   // вместо своей партии открылась бы импортированная.

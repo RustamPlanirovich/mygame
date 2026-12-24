@@ -8,6 +8,7 @@
 const LEDGER_REASONS: Readonly<Record<string, string>> = {
   deposit: 'Пополнение сейфа',
   withdraw: 'Вывод из сейфа',
+  save_rollback: 'Открыто прежнее сохранение',
   escrow_lock: 'Эскроу под ордер',
   escrow_release: 'Возврат эскроу',
   escrow_price_improvement: 'Возврат за лучшую цену',

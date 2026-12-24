@@ -36,7 +36,7 @@ export const RETENTION_DAYS = {
   /** Журналы ИИ-оракула и офлайн-трейдера. */
   logs: 30,
   /**
-   * Операции сейфа по их номерам. Нужны, пока клиент может переспросить об исходе, — минуты, а не
+   * Операции сейфа удалённых игр. Нужны, пока клиент может переспросить об исходе, — минуты, а не
    * сутки. Старый запрос позже не пройдёт и без этой строки: у него устарела ревизия сейва.
    */
   vaultOps: 30,
@@ -269,9 +269,12 @@ export async function purgeMarketHistory(client, options = {}) {
       [RETENTION_DAYS.logs]));
   }
 
+  // Пока игра есть, её операции нужны все: по ним сейф возвращают к моменту открытой копии (п. 205).
   await run('vaultOps', 'market_vault_ops', () => deleteBatch(ctx,
     `DELETE FROM market_vault_ops WHERE (player_id, id) IN (
-       SELECT player_id, id FROM market_vault_ops WHERE created_at < NOW() - ($2::int * INTERVAL '1 day') LIMIT $1)`,
+       SELECT o.player_id, o.id FROM market_vault_ops o
+        WHERE o.created_at < NOW() - ($2::int * INTERVAL '1 day')
+          AND NOT EXISTS (SELECT 1 FROM game_slots s WHERE s.id = o.slot_id) LIMIT $1)`,
     [RETENTION_DAYS.vaultOps]));
 
   await run('guildChat', 'guild_chat', async () => {

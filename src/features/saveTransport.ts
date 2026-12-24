@@ -5,7 +5,7 @@
  * держал замок записи, и автосейв молчал до перезагрузки), а большое тело сжимается.
  */
 import { getAuthHeaders } from '../utils/settingsApi';
-import { asVaultSeq, parseSnapshot, type LocalSnapshot, type VaultOp, type WorkingInfo } from './savePolicy';
+import { asVaultSeq, parseSnapshot, type LocalSnapshot, type VaultChange, type VaultOp, type WorkingInfo } from './savePolicy';
 
 /** Сейв без сжатия — до мегабайта: на 100 кбит/с 500 КБ едут 40 с. Сервер ждёт запись 180 с. */
 const SAVE_TIMEOUT_MS = 150_000;
@@ -137,6 +137,32 @@ export function readWorking(raw: any): WorkingInfo | null | undefined {
     vaultSeq: asVaultSeq(raw.vaultSeq),
   };
 }
+
+// ============================================================================
+// Открытие копии
+// ============================================================================
+
+/** Содержимое сохранения без последствий: по нему проверяют, что копия читается. */
+export const getSave = (saveId: number): Promise<Reply> =>
+  request(`/api/saves/${saveId}`, { headers: getAuthHeaders() }, LOAD_TIMEOUT_MS);
+
+/**
+ * Сделать копию рабочим сейвом игры. Партию подменяет сервер, а не вкладка: вместе с ней сейф биржи
+ * возвращается к моменту копии, и разделить это на два запроса нельзя (аудит 12.2026, п. 205).
+ */
+export const openSave = (
+  saveId: number,
+  body: { slotId?: number; writerId: string; accepted?: VaultChange[] },
+): Promise<Reply> =>
+  request(
+    `/api/saves/${saveId}/open`,
+    {
+      method: 'POST',
+      headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...body, now: Date.now() }),
+    },
+    LOAD_TIMEOUT_MS,
+  );
 
 // ============================================================================
 // История на сервере

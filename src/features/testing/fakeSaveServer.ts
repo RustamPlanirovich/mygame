@@ -16,6 +16,8 @@ export interface FakeRow {
   revision: number;
   writerId: string | null;
   data: any;
+  /** Какие операции сейфа учтены в `data`. */
+  vaultSeq?: number;
 }
 
 /** Что сделать с очередным запросом вместо обычного ответа. */
@@ -100,6 +102,59 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     return null;
   };
 
+  /**
+   * Открыть копию: копия — в рабочую строку, прежняя партия — в историю, сейф — к моменту копии
+   * (server/vault-ops.js, planRollback). Правила те же, арифметика — на обычных числах.
+   */
+  const open = (id: number, b: any): Response => {
+    const copy = state.rows.find((r) => r.id === id);
+    if (!copy) return reply({ ok: false, error: 'SAVE_NOT_FOUND' }, 404);
+    const { slotId } = copy;
+    const seq = state.vaultSeq.get(slotId) ?? 0;
+    const net: Record<string, number> = {};
+    for (const op of state.vaultOps.values()) {
+      if (op.slotId !== slotId || op.vaultSeq <= (copy.vaultSeq ?? seq)) continue;
+      net[op.resource] = (net[op.resource] ?? 0) + Number(op.amount) * (op.kind === 'deposit' || op.kind === 'undo_take' ? 1 : -1);
+    }
+    const data = structuredClone(copy.data);
+    const changes = Object.entries(net).filter(([, n]) => n !== 0).map(([resource, n]) => {
+      if (n < 0) return { resource, toVault: String(-n) };
+      const holder = resource === '__credits__' ? data.currency : data.grid.buffers.base;
+      const key = resource === '__credits__' ? 'credits' : resource;
+      const vault = Math.min(n, state.vault[resource] ?? 0);
+      const fromSave = Math.min(n - vault, Number(holder[key] ?? 0));
+      const short = n - vault - fromSave;
+      holder[key] = String(Number(holder[key] ?? 0) - fromSave);
+      return {
+        resource,
+        ...(vault ? { fromVault: String(vault) } : {}),
+        ...(fromSave ? { fromSave: String(fromSave) } : {}),
+        ...(short ? { short: String(short) } : {}),
+      };
+    });
+    if (changes.some((c) => 'short' in c)) return reply({ ok: false, error: 'VAULT_ROLLBACK_SHORT', changes }, 409);
+    if (changes.length > 0 && JSON.stringify(b.accepted) !== JSON.stringify(changes)) {
+      return reply({ ok: false, error: 'VAULT_ROLLBACK_CONFIRM', changes }, 409);
+    }
+    const vaultSeq = changes.length > 0 ? seq + 1 : seq;
+    Object.assign(data, { savedAt: b.now, writtenAt: b.now });
+    let row = working(slotId);
+    if (row) {
+      state.history.push({ ...row });
+      Object.assign(row, { data, writerId: b.writerId, revision: row.revision + 1, vaultSeq });
+      touch(row);
+    } else row = addRow({ slotId, writerId: b.writerId, data, vaultSeq });
+    for (const change of changes as any[]) {
+      const amount = Number(change.toVault ?? -(change.fromVault ?? 0));
+      if (!amount) continue;
+      state.vault[change.resource] = (state.vault[change.resource] ?? 0) + amount;
+      const kind = amount > 0 ? 'undo_take' : 'undo_put';
+      state.vaultOps.set(['undo', vaultSeq, change.resource].join('-'), { kind, resource: change.resource, amount: String(Math.abs(amount)), slotId, vaultSeq });
+    }
+    state.vaultSeq.set(slotId, vaultSeq);
+    return reply({ ok: true, save: { id: row.id, revision: row.revision, data }, slotId, vaultSeq, vaultChanges: changes });
+  };
+
   const put = (b: any): Response => {
     state.puts.push(b);
     const op = state.old ? undefined : b.vaultOp;
@@ -114,6 +169,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
         state.vaultSeq.set(slotId, vaultSeq);
         state.vaultOps.set(op.id, { ...op, slotId, saveId: row.id, revision: row.revision, vaultSeq });
       }
+      row.vaultSeq = b.saveType === 'manual' ? b.vaultSeq : state.vaultSeq.get(slotId) ?? 0;
       const save = { id: row.id, revision: row.revision };
       return reply({ ok: true, save, slotId, ...seqOf(slotId), ...(op ? { vaultOp: state.vaultOps.get(op.id) } : {}) });
     };
@@ -179,6 +235,8 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
       state.withdrawals = state.withdrawals.filter((w) => w.id !== confirmed[1]);
       return reply({ ok: true });
     }
+    const opened = path.match(/^\/api\/saves\/(\d+)\/open$/);
+    if (opened && method === 'POST') return open(Number(opened[1]), body);
     const one = path.match(/^\/api\/saves\/(\d+)$/);
     if (one && method === 'GET') {
       const row = state.rows.find((r) => r.id === Number(one[1]));

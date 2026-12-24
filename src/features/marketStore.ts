@@ -32,7 +32,9 @@ import { getUserId } from '../utils/settingsApi';
 import { D } from '../core/math/format';
 import type { PricePointDTO } from '../core/gameTypes.market';
 import { orderEscrowRequirement, formatAmount } from './marketEscrow';
-import { isKnownGameResource, legacyCreditedAt, parseAmountInput, readHeld } from './vaultBridge';
+import {
+  floorToDepositable, isKnownGameResource, legacyCreditedAt, parseAmountInput, readHeld, vaultName, withdrawRoom,
+} from './vaultBridge';
 import { runVaultOp, useGameStore } from './gameStore';
 import { newVaultOpId, saveProblemText, type VaultOp } from './savePolicy';
 import { getSaveSession } from './saveRevision';
@@ -888,7 +890,23 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     if (!isKnownGameResource(resource)) {
       return { ok: false, message: 'Этот ресурс не найден в вашем игровом состоянии — начислять его некуда.' };
     }
-    return get().runVaultTransfer({ id: newVaultOpId(), kind: 'withdraw', resource, amount: parsed.amount });
+    /*
+     * Выводим, сколько влезет на склад, остальное остаётся в сейфе. Раньше начислялось всё, и лишнее
+     * сгорало на ближайшем шаге: из сейфа ушло, на склад не попало (аудит 12.2026, п. 206).
+     */
+    const room = withdrawRoom(resource);
+    const fits = room === null || room.gte(parsed.amount) ? parsed.amount : floorToDepositable(room);
+    const name = vaultName(resource);
+    if (D(fits).lte(0)) {
+      return { ok: false, message: `Склад «${name}» заполнен. Ресурс остался в сейфе — освободите место и повторите.` };
+    }
+    const result = await get().runVaultTransfer({ id: newVaultOpId(), kind: 'withdraw', resource, amount: fits });
+    if (!result.ok || fits === parsed.amount) return result;
+    const left = D(parsed.amount).sub(fits);
+    return {
+      ok: true,
+      warning: `Начислено в игру: ${name}, ${formatAmount(fits)}. Ещё ${formatAmount(left)} осталось в сейфе: на складе нет места.`,
+    };
   },
 
   runVaultTransfer: async (op) => {

@@ -690,6 +690,197 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
       expect([await savedIn(tab.p.slotId), await inVault(tab.p.id), await status(tab, vaultOp.id)]).toEqual(['990', 10, null]);
     }, 15_000);
 
+    describe('открытие старой копии возвращает и сейф (п. 205)', () => {
+      const open = (tab, id, extra = {}) =>
+        call(tab.p, 'POST', `/api/saves/${id}/open`, { slotId: tab.p.slotId, writerId: 'вкладка-1', now: Date.now(), ...extra });
+      const copyOf = async (tab, name = 'копия') =>
+        (await manual(tab.p, name, 0, { data: party(tab.credits, tab.steel), vaultSeq: tab.vaultSeq })).body.save.id;
+      /** Открыть, согласившись с тем, что станет с сейфом. */
+      const agree = async (tab, id) => {
+        const asked = await open(tab, id);
+        expect([asked.status, asked.body.error]).toEqual([409, 'VAULT_ROLLBACK_CONFIRM']);
+        return open(tab, id, { accepted: asked.body.changes });
+      };
+      const move = async (tab, kind, amount, credits) => {
+        expect((await write(tab, { vaultOp: op(kind, amount) })).status).toBe(200);
+        tab.credits = credits;
+      };
+      const state = async (tab) => [await savedIn(tab.p.slotId), await inVault(tab.p.id)];
+
+      it('внесённое после копии уходит из сейфа, но только с согласия; копия цела', async () => {
+        const tab = await newTab();
+        const id = await copyOf(tab);
+        await move(tab, 'deposit', '400', '600');
+        const asked = await open(tab, id);
+        expect([asked.status, asked.body.changes]).toEqual([409, [{ resource: CREDITS, fromVault: '400' }]]);
+        expect(await state(tab)).toEqual(['600', 400]);
+        const wrong = await open(tab, id, { accepted: [{ resource: CREDITS, fromVault: '1' }] });
+        expect([wrong.status, await state(tab)]).toEqual([409, ['600', 400]]);
+
+        const done = await open(tab, id, { accepted: asked.body.changes });
+        expect(done.body).toMatchObject({ ok: true, vaultSeq: 2, save: { id: tab.saveId, revision: 3, writer_id: 'вкладка-1' } });
+        expect(done.body.save.data.currency.credits).toBe('1000');
+        expect(await state(tab)).toEqual(['1000', 0]);
+        expect((await rows(tab.p.slotId)).find((r) => r.id === id)).toMatchObject({ save_type: 'manual', revision: 1 });
+        expect((await history(tab.saveId)).at(-1)).toMatchObject({ reason: 'takeover', data: { currency: { credits: '600' } } });
+        // Партия продолжается с новой строки, а прежнее состояние — уже нет, даже по «Играть здесь».
+        const stale = await write({ ...tab, baseRevision: 3 }, { takeover: true, writerId: 'вкладка-2' });
+        expect([stale.status, stale.body.error]).toEqual([409, 'SAVE_OUTDATED']);
+        expect((await write({ ...tab, credits: '1000', baseRevision: 3, vaultSeq: 2 })).status).toBe(200);
+      });
+
+      it('выведенное после копии возвращается в сейф, а не пропадает', async () => {
+        const tab = await newTab();
+        await move(tab, 'deposit', '900', '100');
+        const id = await copyOf(tab);
+        await move(tab, 'withdraw', '250.5', '350.5');
+        const asked = await open(tab, id);
+        expect(asked.body.changes).toEqual([{ resource: CREDITS, toVault: '250.5' }]);
+        await open(tab, id, { accepted: asked.body.changes });
+        expect(await state(tab)).toEqual(['100', 900]);
+      });
+
+      it('назад, снова вперёд и ещё раз назад: сумма каждый раз та же', async () => {
+        const tab = await newTab();
+        const early = await copyOf(tab, 'ранняя');
+        await move(tab, 'deposit', '400', '600');
+        const late = await copyOf(tab, 'поздняя');
+        await move(tab, 'deposit', '100', '500');
+        const expected = { [early]: ['1000', 0], [late]: ['600', 400] };
+        for (const id of [early, late, early, late]) {
+          expect((await agree(tab, id)).status).toBe(200);
+          expect(await state(tab)).toEqual(expected[id]);
+        }
+        // Версия из истории помнит свой номер: «вернуть как было до всех открытий» тоже сходится.
+        const first = (await history(tab.saveId)).find((h) => h.data.currency.credits === '500');
+        const restored = await call(tab.p, 'POST', `/api/saves/history/${first.id}/restore`);
+        expect((await agree(tab, restored.body.save.id)).status).toBe(200);
+        expect(await state(tab)).toEqual(['500', 500]);
+      });
+
+      it('копия отставшей вкладки помнит свой номер, а не время записи, — и пройдя через историю тоже', async () => {
+        const tab = await newTab();
+        await move(tab, 'deposit', '400', '600');
+        // Вкладка о взносе не знает: копия записана ПОСЛЕ него, но внесённое в ней ещё лежит.
+        const copy = (await manual(tab.p, 'отставшая', 0, { data: party('1000'), vaultSeq: 0 })).body.save;
+        const asks = async (id) => (await open(tab, id)).body.changes;
+        expect(await asks(copy.id)).toEqual([{ resource: CREDITS, fromVault: '400' }]);
+        await manual(tab.p, 'отставшая', 0, { data: party('600'), vaultSeq: 1, saveId: copy.id, baseRevision: copy.revision });
+        expect((await history(copy.id)).length).toBe(1);
+        const restored = await call(tab.p, 'POST', `/api/saves/history/${(await history(copy.id))[0].id}/restore`);
+        expect(await asks(restored.body.save.id)).toEqual([{ resource: CREDITS, fromVault: '400' }]);
+        expect(await state(tab)).toEqual(['600', 400]);
+      });
+
+      it('внесённое уже потрачено: берётся из копии, а не хватает и там — отказ без изменений', async () => {
+        const tab = await newTab();
+        const id = await copyOf(tab);
+        await move(tab, 'deposit', '800', '200');
+        const spend = (n) => db.query('UPDATE market_vault SET available = available - $2 WHERE player_id = $1', [tab.p.id, n]);
+        await spend(300);
+        const asked = await open(tab, id);
+        expect(asked.body.changes).toEqual([{ resource: CREDITS, fromVault: '500', fromSave: '300' }]);
+        await spend(500);
+        // Согласие было на другое: пока игрок думал, сейф опустел.
+        const late = await open(tab, id, { accepted: asked.body.changes });
+        expect(late.body).toMatchObject({ error: 'VAULT_ROLLBACK_CONFIRM', changes: [{ resource: CREDITS, fromSave: '800' }] });
+        const done = await open(tab, id, { accepted: late.body.changes });
+        // Операции в сейфе не было — и номер прежний.
+        expect([done.status, done.body.vaultSeq, await state(tab)]).toEqual([200, 1, ['200', 0]]);
+
+        const poor = await newTab('100');
+        const empty = await copyOf(poor);
+        poor.credits = '5000';
+        await move(poor, 'deposit', '5000', '0');
+        await db.query('UPDATE market_vault SET available = 1000 WHERE player_id = $1', [poor.p.id]);
+        const refused = await open(poor, empty);
+        expect(refused.status).toBe(409);
+        expect(refused.body).toMatchObject({
+          error: 'VAULT_ROLLBACK_SHORT', changes: [{ resource: CREDITS, fromVault: '1000', fromSave: '100', short: '3900' }],
+        });
+        expect((await open(poor, empty, { accepted: refused.body.changes })).status).toBe(409);
+        expect(await state(poor)).toEqual(['0', 1000]);
+        // Остатки меняли мимо журнала — возвращаем, чтобы общая сверка журнала считала только настоящее.
+        await db.query('UPDATE market_vault SET available = 5000 WHERE player_id = $1', [poor.p.id]);
+        await db.query('UPDATE market_vault SET available = 800 WHERE player_id = $1', [tab.p.id]);
+      });
+
+      it('списание из копии доходит до склада, а не только до счётчика', async () => {
+        const tab = await newTab('0', '70.5');
+        const id = await copyOf(tab);
+        expect((await write(tab, { vaultOp: op('deposit', '70.5', { resource: 'steel' }) })).status).toBe(200);
+        await db.query("UPDATE market_vault SET available = 0.25 WHERE player_id = $1 AND resource = 'steel'", [tab.p.id]);
+        const { body } = await agree(tab, id);
+        expect([body.save.data.grid.buffers.base.steel, body.save.data.resources.steel.amount]).toEqual(['0.25', '0.25']);
+        await db.query("UPDATE market_vault SET available = 70.25 WHERE player_id = $1 AND resource = 'steel'", [tab.p.id]);
+      });
+
+      it('копия без номера (сделана до колонки) узнаётся по времени записи', async () => {
+        const tab = await newTab();
+        const before = await copyOf(tab, 'до');
+        await move(tab, 'deposit', '400', '600');
+        const after = await copyOf(tab, 'после');
+        await db.query('UPDATE game_save SET vault_seq = NULL WHERE slot_id = $1', [tab.p.slotId]);
+        // Копия после операции её знает: сейф не меняется, спрашивать не о чем.
+        expect([(await open(tab, after)).status, await state(tab)]).toEqual([200, ['600', 400]]);
+        expect((await agree(tab, before)).status).toBe(200);
+        expect(await state(tab)).toEqual(['1000', 0]);
+      });
+
+      it('вход после открытия не начисляет доход за время, прошедшее с копии', async () => {
+        const tab = await newTab();
+        const id = (await manual(tab.p, 'старая', 0, { data: { ...party('1000'), savedAt: 1, writtenAt: 1 }, vaultSeq: 0 })).body.save.id;
+        const from = Date.now();
+        await open(tab, id);
+        const { save } = (await call(tab.p, 'GET', `/api/saves/latest/manual?slotId=${tab.p.slotId}`)).body;
+        expect(save.data.savedAt).toBeGreaterThanOrEqual(from);
+        expect(save.data.writtenAt).toBe(save.data.savedAt);
+      });
+
+      it('две вкладки открывают одну копию разом — сейф меняется один раз', async () => {
+        const tab = await newTab();
+        const id = await copyOf(tab);
+        await move(tab, 'deposit', '400', '600');
+        const { changes } = (await open(tab, id)).body;
+        const replies = await Promise.all([open(tab, id, { accepted: changes }), open(tab, id, { accepted: changes, writerId: 'вкладка-2' })]);
+        expect(statuses(replies)).toEqual([200, 200]);
+        expect(await state(tab)).toEqual(['1000', 0]);
+      });
+
+      it('сейф другой игры и чужая копия не участвуют', async () => {
+        const tab = await newTab();
+        const id = await copyOf(tab);
+        const slotId = (await call(tab.p, 'POST', '/api/slots', { name: 'Вторая' })).body.slot.id;
+        const second = { p: { ...tab.p, slotId } };
+        await auto(second.p, 0, { data: party('500'), vaultSeq: 0, vaultOp: op('deposit', '500') });
+        expect((await open(second, id)).status).toBe(404);
+        expect((await open({ p: await newPlayer() }, id, { slotId: undefined })).status).toBe(404);
+        expect([(await open(tab, id)).status, await inVault(tab.p.id)]).toEqual([200, 500]);
+      });
+
+      it('рабочей строки нет — копия её создаёт; копию без последней операции вместо партии не открывают', async () => {
+        const tab = await newTab();
+        const id = await copyOf(tab);
+        await move(tab, 'deposit', '400', '600');
+        await db.query("UPDATE game_save SET updated_at = NOW() + INTERVAL '1 hour' WHERE id = $1", [id]);
+        const latest = await call(tab.p, 'GET', `/api/saves/latest/manual?slotId=${tab.p.slotId}`);
+        expect(latest.body.save.id).toBe(tab.saveId);
+        await db.query('DELETE FROM game_save WHERE id = $1', [tab.saveId]);
+        expect((await agree(tab, id)).status).toBe(200);
+        expect((await rows(tab.p.slotId)).map((r) => r.save_type)).toEqual(['manual', 'auto']);
+        expect(await state(tab)).toEqual(['1000', 0]);
+      });
+
+      it('странные запросы — 4xx', async () => {
+        const tab = await newTab();
+        const id = await copyOf(tab);
+        expect((await open(tab, id, { writerId: '' })).body.error).toBe('WRITER_REQUIRED');
+        expect((await open(tab, id, { slotId: 'x' })).status).toBe(400);
+        expect((await open(tab, 2_000_000_000)).status).toBe(404);
+        expect((await open(tab, id, { now: 'вчера', accepted: 'да' })).status).toBe(200);
+      });
+    });
+
     describe('переход со старой сборки', () => {
       /** Вывод, начатый старым клиентом: из сейфа списан, заявка ждёт. */
       const oldWithdrawal = async (playerId, amount = '300') =>

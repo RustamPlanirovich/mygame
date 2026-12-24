@@ -18,6 +18,7 @@ import {
   snapshotContinues,
   toSaveReason,
   unpaidSavedAt,
+  vaultSeqOfFile,
   wallGapMs,
   type LocalSnapshot,
   type SaveReason,
@@ -29,13 +30,13 @@ describe('refuseWrite: можно ли писать', () => {
   const ready = { loaded: true, loading: false, verifying: false, halted: false, authenticated: true, hidden: false };
 
   it('загруженная видимая вкладка пишет по любой причине', () => {
-    for (const reason of ['timer', 'hide', 'action', 'leave', 'replace'] as SaveReason[]) {
+    for (const reason of ['timer', 'hide', 'action', 'leave'] as SaveReason[]) {
       expect(refuseWrite(reason, ready)).toBeNull();
     }
   });
 
   it('незагруженная не пишет НИ ПО КАКОЙ: в памяти стартовая база', () => {
-    for (const reason of ['timer', 'hide', 'action', 'leave', 'replace'] as SaveReason[]) {
+    for (const reason of ['timer', 'hide', 'action', 'leave'] as SaveReason[]) {
       expect(refuseWrite(reason, { ...ready, loaded: false })).toBe('NOT_LOADED');
     }
   });
@@ -186,6 +187,17 @@ describe('файл сохранения', () => {
     const save = JSON.stringify({ ...serializeGame(useGameStore.getState()), saveVersion: SAVE_VERSION + 1 });
     expect(parseSaveFile(save, SAVE_VERSION)).toEqual({ ok: false, error: 'CLIENT_OUTDATED' });
   });
+
+  it('отметка сейфа читается и в саму партию не попадает; чужая и испорченная не значат ничего (п. 205)', () => {
+    const file = (vaultMark: unknown) => {
+      const parsed = parseSaveFile(JSON.stringify({ resources: {}, buildings: [], grid: {}, saveVersion: 1, vaultMark }), SAVE_VERSION);
+      if (!parsed.ok) throw new Error(parsed.error);
+      expect(parsed.data).not.toHaveProperty('vaultMark');
+      return vaultSeqOfFile(parsed.vault, 7);
+    };
+    expect(file({ slotId: 7, seq: 3 })).toBe(3);
+    for (const mark of [{ slotId: 8, seq: 3 }, { slotId: 7, seq: -1 }, 'x', undefined]) expect(file(mark)).toBe(0);
+  });
 });
 
 describe('мелкие правила', () => {
@@ -269,15 +281,15 @@ describe('createSerialWriter: одна запись в работе, одна в
     expect(await next).toBe('третья');
   });
 
-  it('сколько ни звать — в очереди одна, и «в историю» из неё не теряется', async () => {
+  it('сколько ни звать — в очереди одна', async () => {
     const { calls, queue } = setup();
     void queue.flush('action');
     void queue.flush('action');
-    void queue.flush('replace');
+    void queue.flush('leave');
     void queue.flush('action');
     calls[0].finish('');
     await settle();
-    expect(calls.map((c) => c.reason)).toEqual(['action', 'replace']);
+    expect(calls).toHaveLength(2);
   });
 
   it('таймеру своя запись не нужна', async () => {

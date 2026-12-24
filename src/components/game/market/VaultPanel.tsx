@@ -183,11 +183,8 @@ export function VaultPanel() {
     withdrawPreview && 'amount' in withdrawPreview && D(withdrawPreview.amount).gt(D(availableForWithdraw));
 
   /*
-   * Замечание про склад. Вывод начисляет в base-буфер ВЕСЬ объём, а ближайший тик обрезает
-   * буфер по вместимости — излишек исчезает, и сейф его уже не вернёт (заявка закрыта).
-   * Это последняя дверь, за которой купленное на бирже попадает на склад, поэтому
-   * предупреждение здесь обязательно; операцию не блокируем — игрок вправе вывести всё
-   * и разбираться со складом сам.
+   * Замечание про склад. Выводится только то, что влезает, остальное остаётся в сейфе (п. 206;
+   * сама обрезка — в withdrawFromVault). Говорим об этом до нажатия, чтобы игрок не искал остаток.
    */
   const withdrawStorage = useStorageRoom(
     withdrawResource === VAULT_CREDITS ? null : (withdrawResource as ResourceType),
@@ -196,7 +193,7 @@ export function VaultPanel() {
     if (withdrawResource === VAULT_CREDITS || !withdrawStorage.known) return null;
     if (!withdrawPreview || !('amount' in withdrawPreview)) return null;
     const check = checkStorageRoom(withdrawPreview.amount, withdrawStorage.held, withdrawStorage.cap);
-    const notice = storageRoomNotice(check, vaultResourceName(withdrawResource), 'burn');
+    const notice = storageRoomNotice(check, vaultResourceName(withdrawResource), 'stay');
     return notice ? { ...notice, isFull: check.isFull } : null;
   }, [withdrawResource, withdrawStorage, withdrawPreview]);
 
@@ -489,7 +486,8 @@ export function VaultPanel() {
                     !withdrawAmount ||
                     !withdrawPreview ||
                     'error' in withdrawPreview ||
-                    !!withdrawTooMuch
+                    !!withdrawTooMuch ||
+                    !!withdrawRoomNotice?.isFull
                   }
                 >
                   {vaultBusy ? '...' : 'Вывести'}

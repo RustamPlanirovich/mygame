@@ -48,10 +48,10 @@ import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../co
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
 import { getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession } from './saveRevision';
-import { saveProblemText, toSaveReason, unpaidSavedAt, type VaultOp } from './savePolicy';
+import { saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultOp } from './savePolicy';
 import { createSaveWriter, type VaultTransfer } from './saveWriter';
 import { holdForVault, settleVaultOp, vaultOutcomeNotice, withVaultHold } from './vaultBridge';
-import { dropSnapshot, putSave, writeSnapshot } from './saveTransport';
+import { dropSnapshot, getSave, openSave, putSave, writeSnapshot } from './saveTransport';
 import { fetchSlotSave, loadProblemText } from './saveLoader';
 import { isBuildingDisableable } from '../core/constants/buildingCategories';
 import {
@@ -408,20 +408,24 @@ export const snapshotWorkingSave = (): boolean => workingSave.snapshot();
 /**
  * Отдельная копия партии: новая строка или явная перезапись прежней копии. Рабочую строку и её
  * версию не трогает. `data` — чужой payload (импорт из файла); без него пишется текущая база.
+ * `vaultSeq` — какие операции сейфа биржи учтены в `data`: без номера открытая потом копия не знала бы,
+ * сколько вернуть из сейфа (п. 205).
  */
 export async function writeSaveCopy(copy: {
   name: string;
   saveId?: number;
   baseRevision?: number;
   data?: Record<string, unknown>;
+  vaultSeq?: number;
 }): Promise<{ ok: boolean; save?: any; error?: string }> {
   if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
-  const { loaded, slotId } = getSaveSession();
+  const { loaded, slotId, vaultSeq } = getSaveSession();
   // Копия стартовой заглушки базу не сотрёт, но игрок примет её за свою контрольную точку.
   if (!loaded && !copy.data) return { ok: false, error: 'NOT_LOADED' };
 
   const reply = await putSave({
     saveType: 'manual',
+    ...(vaultSeq !== null ? { vaultSeq } : {}),
     ...copy,
     data: copy.data ?? buildSavePayload(),
     writerId: getWriterId(),
@@ -435,7 +439,7 @@ export async function writeSaveCopy(copy: {
   return { ok: true, save: reply.body.save };
 }
 
-type LoadResult = { ok: true; flush?: boolean } | { ok: false; error: string };
+type LoadResult = { ok: true; flush?: boolean } | { ok: false; error: string; changes?: VaultChange[] };
 
 let activeLoad: Promise<LoadResult> | null = null;
 
@@ -449,8 +453,11 @@ let activeLoad: Promise<LoadResult> | null = null;
  *
  * Загрузка идёт одна (в dev StrictMode зовёт её дважды), ждёт конца начатой записи и отвечает
  * результатом: `loaded` ставит само тело и только после успешного set.
+ *
+ * `quiet` — открывают копию: о неудаче скажет окно сохранений, а экрану «База не открылась» нужна причина
+ * самой базы, а не копии.
  */
-function runLoad(body: () => Promise<LoadResult>): Promise<LoadResult> {
+function runLoad(body: () => Promise<LoadResult>, { quiet = false } = {}): Promise<LoadResult> {
   if (activeLoad) return activeLoad;
   gameLoadInFlight = true;
   patchSaveSession({ loading: true });
@@ -468,8 +475,11 @@ function runLoad(body: () => Promise<LoadResult>): Promise<LoadResult> {
     // Открытой партии отказ сервера ничего не портит: в памяти её же база. Если же сломалось само
     // применение, `loaded` уже снят — и вместо игры будет экран «Повторить».
     const opened = getSaveSession().loaded;
-    patchSaveSession({ loading: false, loadError: result.ok || opened ? null : result.error });
-    if (!result.ok && opened) {
+    patchSaveSession({ loading: false });
+    if (!quiet || result.ok || result.error === 'SAVE_BROKEN') {
+      patchSaveSession({ loadError: result.ok || opened ? null : result.error });
+    }
+    if (!result.ok && opened && !quiet) {
       useGameStore.getState().addNotification({
         type: 'warning',
         title: 'Загрузка не удалась',
@@ -9882,53 +9892,61 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
   },
 
-  // Загрузить конкретное сохранение
-  loadGameFromSave: async (saveId: number) => {
-    console.log('🔄 Загрузка сохранения ID:', saveId);
-    try {
-      if (!isAuthenticated()) {
-        console.error('❌ Пользователь не авторизован');
-        return { ok: false, error: 'NO_USER' };
-      }
-
+  /*
+   * Открыть сохранённую копию (аудит 12.2026, п. 205). Партию подменяет СЕРВЕР, одной транзакцией с
+   * сейфом биржи; вкладка получает уже новый рабочий сейв. Раньше она применяла копию сама и писала её
+   * поверх рабочей строки, а сейф о возвращении в прошлое не знал — внесённый ресурс удваивался.
+   *
+   * Читается ли копия, проверяем до этого: негодная не должна вытеснить настоящую партию.
+   *
+   * Офлайн-добычу открытие копии не начисляет: иначе за одно и то же отсутствие платили бы столько
+   * раз, сколько раз открыли сейв. Время в копии по той же причине переставляет сервер.
+   */
+  loadGameFromSave: async (saveId, accepted) => {
+    if (!isAuthenticated()) return { ok: false, error: 'NO_USER' };
+    if (activeLoad) return { ok: false, error: 'LOADING' };
+    return runLoad(async () => {
       // Как в loadGame: сейв восстанавливается по каталогу и числам с правками администратора.
-      // Ждём ДО запроса, чтобы между ответом сервера и применением сейва не было паузы.
       await whenTuningReady(TUNING_WAIT_MS);
-
-      console.log('📡 Запрос к серверу...');
-      const response = await fetch(`/api/saves/${saveId}`, {
-        headers: getAuthHeaders(),
-      });
-
-      console.log('📦 Ответ получен, статус:', response.status);
-      const result = await response.json();
-      if (!result.ok) {
-        console.error('❌ Ошибка от сервера:', result.error);
-        return { ok: false, error: result.error };
+      const found = await getSave(saveId);
+      if ('error' in found) return { ok: false, error: found.error };
+      if (found.body?.ok !== true) return { ok: false, error: String(found.body?.error ?? `HTTP ${found.status}`) };
+      const copy = found.body.save?.data;
+      if (Number(copy?.saveVersion) > SAVE_VERSION) return { ok: false, error: 'CLIENT_OUTDATED' };
+      try {
+        prepareLoadedSave(copy);
+      } catch (e) {
+        console.error('[load] копия не читается', e);
+        return { ok: false, error: 'SAVE_UNREADABLE' };
       }
 
-      console.log('✅ Данные получены, начинаем применение...');
-      const save = result.save.data;
-      /*
-       * Та же функция, что и в loadGame (аудит 12.2026, п. 6, 124, 125). Своя копия разбора
-       * держалась здесь отдельно и отстала: загрязнение ложилось в состояние строками, и первый
-       * же шаг падал — игра замирала. А чего копия не знала (задания, контракты, карта дня),
-       * то оставалось от партии, открытой до загрузки.
-       *
-       * Офлайн-добычу ручная загрузка не начисляет: иначе за одно и то же отсутствие платили бы
-       * столько раз, сколько раз открыли сейв.
-       */
-      applyLoadedSave(save);
-      // Строку сейва не меняем: копия остаётся нетронутой, пишем по-прежнему в рабочую строку
-      // слота — её ведёт openSaveCopy (features/saveActions).
-
-      console.log('🎉 Загрузка полностью завершена!');
+      const { userId, slotId } = getSaveSession();
+      const opened = await openSave(saveId, {
+        writerId: getWriterId(),
+        ...(slotId !== null ? { slotId } : {}),
+        ...(accepted ? { accepted } : {}),
+      });
+      if ('error' in opened) return { ok: false, error: opened.error };
+      const { body } = opened;
+      if (body?.ok !== true) {
+        return { ok: false, error: String(body?.error ?? `HTTP ${opened.status}`), changes: body?.changes };
+      }
+      try {
+        applyLoadedSave(body.save.data);
+      } catch (e) {
+        // На сервере партия уже новая, а в памяти неизвестно что: писать это нельзя.
+        console.error('[load] открытая копия не применилась', e);
+        patchSaveSession({ loaded: false, saveId: null, revision: null, vaultOp: null });
+        return { ok: false, error: 'SAVE_BROKEN' };
+      }
+      const openedSlotId = body.slotId ?? slotId;
+      noteWorkingRow({ slotId: openedSlotId, saveId: body.save.id, revision: body.save.revision, vaultSeq: body.vaultSeq });
+      patchSaveSession({ baseWrittenAt: Number(body.save.data.writtenAt) || 0 });
+      markSaveLoaded();
+      // Страховка на случай сбитых часов: по ним снимок прежней партии мог бы показаться новее копии.
+      dropSnapshot(userId, openedSlotId);
       return { ok: true };
-    } catch (e) {
-      console.error('💥 КРИТИЧЕСКАЯ ОШИБКА при загрузке:', e);
-      console.error('Stack trace:', (e as Error).stack);
-      return { ok: false, error: String(e) };
-    }
+    }, { quiet: true });
   },
 
   // Удалить сохранение
@@ -15127,6 +15145,11 @@ function withTileDefaults(
  *    разобрать, — исключение, а состояние остаётся прежним.
  */
 export function applyLoadedSave(rawSave: unknown): void {
+  prepareLoadedSave(rawSave)();
+}
+
+/** Разобрать сейв, ничего не меняя. Возвращает «применить»; нечитаемый сейв — исключение здесь. */
+function prepareLoadedSave(rawSave: unknown): () => void {
   const migrated = migrateSave(rawSave);
   // Пустой ответ, строка, чужой JSON: deserializeGame честно сделал бы из них новую партию,
   // и автосейв записал бы её поверх настоящей.
@@ -15236,17 +15259,19 @@ export function applyLoadedSave(rawSave: unknown): void {
    * Дальше — только применение. Память модулей рядом со стором тоже от прежней базы: фронты
    * правил автоматизации, фаза медленных подсистем, маршруты логистики.
    */
-  resetBuildingRuleCache();
-  resetTickSchedule();
-  logisticsCache.reset();
-  /*
-   * Финансы живут в отдельном сторе (clearAllUserData стирает finance-storage). Берутся из
-   * МИГРИРОВАННОГО сейва: v3 именно там сдувает вклад, раздутый старой ставкой.
-   */
-  hydrateFinance(migrated.finance);
-  // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
-  hydrateAppliedGrants(migrated.appliedGrants);
-  useGameStore.setState(loaded);
+  return () => {
+    resetBuildingRuleCache();
+    resetTickSchedule();
+    logisticsCache.reset();
+    /*
+     * Финансы живут в отдельном сторе (clearAllUserData стирает finance-storage). Берутся из
+     * МИГРИРОВАННОГО сейва: v3 именно там сдувает вклад, раздутый старой ставкой.
+     */
+    hydrateFinance(migrated.finance);
+    // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
+    hydrateAppliedGrants(migrated.appliedGrants);
+    useGameStore.setState(loaded);
+  };
 }
 
 /**

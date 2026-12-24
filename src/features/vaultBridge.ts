@@ -25,7 +25,7 @@ import { stockCeiling } from '../core/systems/stockCeiling';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../core/gameTypes.market';
 import type { VaultResource } from '../core/gameTypes.market';
 import type { GameState, ResourceType } from '../core/gameTypes';
-import type { PendingVaultOp, VaultOp } from './savePolicy';
+import type { PendingVaultOp, VaultChange, VaultOp } from './savePolicy';
 import { getSaveSession } from './saveRevision';
 
 type Dec = ReturnType<typeof D>;
@@ -128,6 +128,13 @@ export function isKnownGameResource(resource: VaultResource): boolean {
   return !!useGameStore.getState().resources[resource as ResourceType];
 }
 
+/** Сколько ещё влезет на склад базы. null — предела нет (кредиты). */
+export function withdrawRoom(resource: VaultResource): Dec | null {
+  if (resource === VAULT_CREDITS) return null;
+  const max = useGameStore.getState().resources[resource as ResourceType]?.max ?? D(0);
+  return max.sub(readHeld(resource)).max(D(0));
+}
+
 // ============================================================================
 // ИЗМЕНЕНИЕ ИГРОВОГО СОСТОЯНИЯ
 // ============================================================================
@@ -146,9 +153,12 @@ function syncDerivedAmount(
 ) {
   const entry = state.resources[resource];
   if (!entry) return state.resources;
-  // Потолок — stockCeiling, а не entry.max: иначе вывод единицы ресурса со склада, где лежит
-  // больше уменьшенного лимита, сжигал бы весь излишек на ближайшем тике (аудит 12.2026, п. 122).
-  const amount = D(base[resource] ?? '0').min(stockCeiling(entry.amount, entry.max)).max(D(0));
+  /*
+   * Без обрезки по складу. Списание запаса не прибавит, а вывод ограничен свободным местом ещё до запроса
+   * (withdrawRoom); пока шёл ответ, завод мог его занять. Из сейфа ресурс уже ушёл, поэтому эта малость
+   * ложится сверх лимита и не сгорает: лимит не даёт копить, но не отбирает (stockCeiling; пп. 122, 206).
+   */
+  const amount = D(base[resource] ?? '0').max(D(0));
   return { ...state.resources, [resource]: { ...entry, amount } };
 }
 
@@ -189,7 +199,7 @@ export function debitGameState(resource: VaultResource, amount: string): boolean
   return applied;
 }
 
-/** Начислить в игровое состояние (вывод из сейфа, откат неудачного пополнения). */
+/** Начислить в игровое состояние вывод из сейфа — целиком, даже если место успел занять завод. */
 export function creditGameState(resource: VaultResource, amount: string): boolean {
   const delta = D(amount);
   if (delta.lte(0)) return false;
@@ -235,11 +245,37 @@ export function settleVaultOp(op: PendingVaultOp, applied: boolean): void {
 
 /** Исход операции, о которой игроку уже сказали «ждём ответа сервера». */
 export function vaultOutcomeNotice(op: PendingVaultOp, applied: boolean) {
-  const what = `${op.resource === VAULT_CREDITS ? 'Кредиты' : resourceLabel(op.resource)}: ${formatNumber(D(op.amount))}`;
+  const what = `${vaultName(op.resource)}: ${formatNumber(D(op.amount))}`;
   const done = op.kind === 'deposit' ? 'внесено в сейф биржи' : 'получено из сейфа биржи';
   return applied
     ? { type: 'success' as const, title: 'Операция с сейфом прошла', message: `${what} — ${done}.` }
     : { type: 'warning' as const, title: 'Операция с сейфом не прошла', message: `${what} — всё осталось как было. Попробуйте ещё раз.` };
+}
+
+export const vaultName = (resource: VaultResource) => (resource === VAULT_CREDITS ? 'Кредиты' : resourceLabel(resource));
+const lines = (items: string[]) => items.map((item) => `• ${item}`).join('\n');
+
+/** Вопрос перед открытием старой копии: сейф вернётся к её моменту (п. 205). */
+export function vaultRollbackText(changes: readonly VaultChange[]): string {
+  const parts = changes.flatMap(({ resource, toVault, fromVault, fromSave }) => [
+    ...(fromVault ? [`${vaultName(resource)}: из сейфа уйдёт ${formatNumber(D(fromVault))}`] : []),
+    ...(fromSave ? [`${vaultName(resource)}: в сейфе уже нет ещё ${formatNumber(D(fromSave))} — спишется со склада этой копии`] : []),
+    ...(toVault ? [`${vaultName(resource)}: в сейф вернётся ${formatNumber(D(toVault))}`] : []),
+  ]);
+  return (
+    'После этого сохранения вы вносили ресурсы в сейф биржи или выводили их. Чтобы ничего не удвоилось и не ' +
+    `пропало, сейф вернётся к тому же моменту:\n${lines(parts)}`
+  );
+}
+
+/** Почему копию не открыть: внесённое после неё уже потрачено на бирже. */
+export function vaultShortText(changes: readonly VaultChange[]): string {
+  const missing = changes.flatMap(({ resource, short }) => (short ? [`${vaultName(resource)}: ${formatNumber(D(short))}`] : []));
+  return (
+    'Это сохранение пока не открыть. После него в сейф биржи внесено то, чего там уже нет: продано, отложено под ' +
+    `ордера или выведено в другую игру. Не хватает:\n${lines(missing)}\n` +
+    'Верните это в сейф или выберите сохранение новее.'
+  );
 }
 
 /**

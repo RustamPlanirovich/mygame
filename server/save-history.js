@@ -24,8 +24,8 @@ export const KEEP_DAYS = 14;
  */
 export async function snapshotSave(client, saveId, { reason, force }) {
   const inserted = await client.query(
-    `INSERT INTO game_save_history (save_id, user_id, revision, reason, data, saved_at)
-     SELECT id, user_id, revision, $2, data, updated_at
+    `INSERT INTO game_save_history (save_id, user_id, revision, reason, data, saved_at, vault_seq)
+     SELECT id, user_id, revision, $2, data, updated_at, vault_seq
        FROM game_save
       WHERE id = $1
         AND ($3::boolean OR NOT EXISTS (
@@ -93,8 +93,8 @@ export async function restoreFromHistory(client, historyId, userId) {
   // Имя ручной копии уникально в слоте; повторное восстановление того же снимка — ещё одна копия.
   for (let attempt = 1; ; attempt++) {
     const inserted = await client.query(
-      `INSERT INTO game_save (user_id, slot_id, name, save_type, data, updated_at)
-       SELECT user_id, $2, $3, 'manual', data, saved_at FROM game_save_history WHERE id = $1
+      `INSERT INTO game_save (user_id, slot_id, name, save_type, data, updated_at, vault_seq)
+       SELECT user_id, $2, $3, 'manual', data, saved_at, vault_seq FROM game_save_history WHERE id = $1
        ON CONFLICT (slot_id, name) WHERE save_type = 'manual' AND slot_id IS NOT NULL DO NOTHING
        RETURNING id, name, save_type, slot_id, revision, created_at, updated_at`,
       [historyId, slotId, attempt === 1 ? baseName : `${baseName} (${attempt})`]

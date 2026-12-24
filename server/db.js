@@ -205,6 +205,15 @@ async function createSchema(pool) {
   `);
 
   /*
+   * vault_seq сейва — какие операции сейфа биржи в нём уже учтены (аудит 12.2026, п. 205). По нему
+   * сервер, открывая старую копию, возвращает сейф к тому же моменту. NULL — сейв записан до этой
+   * колонки: номер находится по времени записи (vault-ops.js).
+   */
+  await pool.query(`
+    ALTER TABLE game_save ADD COLUMN IF NOT EXISTS vault_seq INTEGER;
+  `);
+
+  /*
    * ПРЕЖНИЕ ВЕРСИИ СОХРАНЕНИЙ (аудит 12.2026, п. 121). game_save перезаписывается на месте, и
    * до этой таблицы любая потеря прогресса была необратимой. Снимки кладёт и прореживает
    * server/save-history.js: в той же транзакции, что и перезапись, не чаще раза в час.
@@ -220,6 +229,9 @@ async function createSchema(pool) {
       saved_at TIMESTAMPTZ NOT NULL,
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+  `);
+  await pool.query(`
+    ALTER TABLE game_save_history ADD COLUMN IF NOT EXISTS vault_seq INTEGER;
   `);
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_game_save_history_save ON game_save_history(save_id, id DESC);

@@ -85,6 +85,13 @@ describe('storageRoomNotice', () => {
     expect(notice?.text).not.toContain('пропад');
   });
 
+  it('stay: из сейфа выводится, сколько влезает, и ничего не пропадает (п. 206)', () => {
+    const part = storageRoomNotice(checkStorageRoom(D(100), D(90), D(100)), 'Лёд', 'stay');
+    expect(part?.text).toBe('Свободно 10.0 — выведется только столько, ещё 90.0 останется в сейфе.');
+    const full = storageRoomNotice(checkStorageRoom(D(1), D(100), D(100)), 'Лёд', 'stay');
+    expect(full?.text).toContain('останется в сейфе');
+  });
+
   it('полный склад получает свой заголовок', () => {
     const full = checkStorageRoom(D(1), D(100), D(100));
     expect(storageRoomNotice(full, 'Руда', 'clamp')?.title).toBe('Склад «Руда» заполнен');

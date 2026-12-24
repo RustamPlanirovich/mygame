@@ -141,12 +141,6 @@ export function createSaveWriter(deps: SaveWriterDeps) {
       return { ok: false, error: refusal };
     }
 
-    /*
-     * Решение «заменить чужую версию» хранится до удачной записи, а не живёт одним запросом:
-     * оборвись он, следующий автосейв записал бы поверх уже без просьбы сложить её в историю.
-     */
-    if (reason === 'replace') patchSaveSession({ takeover: true });
-
     const writerId = getWriterId();
     const slotId = getSaveSession().slotId;
     patchSaveSession({ saving: true });
@@ -227,7 +221,7 @@ export function createSaveWriter(deps: SaveWriterDeps) {
           // Снимок, сделанный уже ПОСЛЕ отправки (вкладку закрывают), новее записанного — оставляем.
           if (snapshotAt <= collectedAt) dropSnapshot(getSaveSession().userId, slotId);
           const written = getSaveSession().saveId;
-          if (written !== null && (written !== s.saveId || reason === 'replace')) deps.onRowChanged?.(written);
+          if (written !== null && written !== s.saveId) deps.onRowChanged?.(written);
           if (op && !applied) return { ok: false, error: sending ? 'VAULT_UNSUPPORTED' : 'VAULT_OP_LOST' };
           return { ok: true };
         }

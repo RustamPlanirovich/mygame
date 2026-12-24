@@ -224,9 +224,9 @@ export const SettingsPanel: React.FC = () => {
       cancelText: 'Позже',
     });
     if (!open) return;
-    const result = await openSaveCopy(imported.saveId);
+    const result = await openSaveCopy(imported.saveId, showConfirm);
     if (result.ok) showSuccess('Открыта партия из файла.', 'Импорт');
-    else showAlert(saveProblemText(result.error ?? 'NETWORK'), 'Сохранение не открылось');
+    else if (result.error !== 'CANCELLED') showAlert(result.message ?? saveProblemText(result.error), 'Сохранение не открылось');
   };
 
   const handleDeleteSave = async () => {

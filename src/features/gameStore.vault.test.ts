@@ -47,6 +47,14 @@ const start = async (credits: number, inVault = 0) => {
 
 const saved = (slot = 1) => Number(server.working(slot)?.data.currency.credits ?? 0);
 const vault = () => server.state.vault[CREDITS] ?? 0;
+const yes = async () => true;
+/** Сталь на складе базы; лимит склада задаёт тест. */
+const setIron = (tab: Awaited<ReturnType<typeof start>>, amount: number, max = 1000) =>
+  tab.store.setState((s) => ({
+    grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, steel: String(amount) } } },
+    resources: { ...s.resources, steel: { ...s.resources.steel, amount: D(amount), max: D(max) } },
+  }));
+const steel = (tab: Awaited<ReturnType<typeof start>>) => Number(tab.game().grid.buffers.base?.steel ?? 0);
 /** Пока связи нет, не проходит и вопрос об операции. */
 const breakStatus = () => {
   const real = globalThis.fetch;
@@ -112,14 +120,6 @@ describe('обычная операция', () => {
 });
 
 describe('пока ответ в пути', () => {
-  /** Сталь на складе базы; лимит склада задаёт тест. */
-  const setIron = (tab: Awaited<ReturnType<typeof start>>, amount: number, max = 1000) =>
-    tab.store.setState((s) => ({
-      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, steel: String(amount) } } },
-      resources: { ...s.resources, steel: { ...s.resources.steel, amount: D(amount), max: D(max) } },
-    }));
-  const steel = (tab: Awaited<ReturnType<typeof start>>) => Number(tab.game().grid.buffers.base?.steel ?? 0);
-
   it('взнос отложен: завод его не истратит, но снимок на случай закрытия хранит его целиком', async () => {
     const tab = await start(0);
     setIron(tab, 800);
@@ -315,9 +315,9 @@ describe('слоты и обновление сервера', () => {
     const restore = breakStatus();
     server.fail(PUT, 'lost');
     await tab.market().depositToVault(CREDITS, '400');
-    expect(await tab.actions.openSaveCopy(copy.save.id)).toMatchObject({ ok: false, error: 'VAULT_OP_PENDING' });
+    expect(await tab.actions.openSaveCopy(copy.save.id, yes)).toMatchObject({ ok: false, error: 'VAULT_OP_PENDING' });
     restore();
-    expect(await tab.actions.openSaveCopy(copy.save.id)).toMatchObject({ ok: true });
+    expect(await tab.actions.openSaveCopy(copy.save.id, yes)).toMatchObject({ ok: true });
     expect(tab.session().vaultOp).toBeNull();
   });
 
@@ -329,6 +329,165 @@ describe('слоты и обновление сервера', () => {
       message: expect.stringContaining('Сервер обновляется'),
     });
     expect([tab.credits(), saved(), vault()]).toEqual([1000, 1000, 0]);
+  });
+});
+
+describe('вывод на склад, где мало места (п. 206)', () => {
+  it('начисляется, сколько влезло, остальное остаётся в сейфе, и игроку это сказано', async () => {
+    const tab = await start(0);
+    server.state.vault.steel = 500;
+    setIron(tab, 900);
+    const result = await tab.market().withdrawFromVault('steel', '300');
+    expect(result).toMatchObject({ ok: true, warning: expect.stringMatching(/Сталь, 100\. Ещё 200 осталось в сейфе/) });
+    expect([steel(tab), server.state.vault.steel]).toEqual([1000, 400]);
+    tab.game().tick(0.1);
+    expect(steel(tab)).toBe(1000);
+  });
+
+  it('склад полон — в сейф даже не обращаемся', async () => {
+    const tab = await start(0);
+    server.state.vault.steel = 500;
+    // Больше лимита: место не «минус пятьсот», его просто нет.
+    setIron(tab, 1500);
+    server.state.puts = [];
+    expect(await tab.market().withdrawFromVault('steel', '300')).toMatchObject({ ok: false, message: expect.stringContaining('заполнен') });
+    expect([steel(tab), server.state.vault.steel, server.state.puts.length]).toEqual([1500, 500, 0]);
+  });
+
+  it('пока шёл ответ, завод занял место — выведенное ложится сверх лимита, а не сгорает', async () => {
+    const tab = await start(0);
+    server.state.vault.steel = 500;
+    setIron(tab, 900);
+    const release = server.hold(PUT);
+    const withdraw = tab.market().withdrawFromVault('steel', '100');
+    await settle();
+    setIron(tab, 990);
+    release();
+    expect(await withdraw).toEqual({ ok: true });
+    tab.game().tick(0.1);
+    expect([steel(tab), tab.game().resources.steel.amount.toNumber(), server.state.vault.steel]).toEqual([1090, 1090, 400]);
+  });
+
+  it('у кредитов склада нет — выводятся все', async () => {
+    const tab = await start(1000, 1e9);
+    expect(await tab.market().withdrawFromVault(CREDITS, '1000000000')).toEqual({ ok: true });
+    expect(vault()).toBe(0);
+  });
+});
+
+describe('старая копия возвращает и сейф (п. 205)', () => {
+  const deposited = async () => {
+    const tab = await start(1000);
+    const copy = await tab.game().saveGameManual('копия');
+    await tab.market().depositToVault(CREDITS, '400');
+    return { tab, id: copy.save.id as number };
+  };
+
+  it('спрашивает, чем это обернётся для сейфа; согласие — ресурс не удваивается', async () => {
+    const { tab, id } = await deposited();
+    const confirm = vi.fn(yes);
+    expect(await tab.actions.openSaveCopy(id, confirm)).toEqual({ ok: true });
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm.mock.calls[0]).toMatchObject([{ message: expect.stringContaining('Кредиты: из сейфа уйдёт 400') }]);
+    expect([tab.credits(), saved(), vault()]).toEqual([1000, 1000, 0]);
+    expect(tab.session().vaultSeq).toBe(server.state.vaultSeq.get(1));
+    // Дальше партия пишется и ходит в сейф как обычно.
+    tab.setCredits(1100);
+    expect(await tab.save()).toEqual({ ok: true });
+    expect(await tab.market().depositToVault(CREDITS, '100')).toEqual({ ok: true });
+    expect([saved(), vault()]).toEqual([1000, 100]);
+  });
+
+  it('передумал — не изменилось ничего, и партия пишется дальше', async () => {
+    const { tab, id } = await deposited();
+    expect(await tab.actions.openSaveCopy(id, async () => false)).toEqual({ ok: false, error: 'CANCELLED' });
+    expect([tab.credits(), saved(), vault()]).toEqual([600, 600, 400]);
+    tab.setCredits(650);
+    expect(await tab.save()).toEqual({ ok: true });
+    expect(saved()).toBe(650);
+  });
+
+  it('с тех пор сейф не трогали — вопроса нет', async () => {
+    const { tab } = await deposited();
+    const later = await tab.game().saveGameManual('после взноса');
+    tab.setCredits(5);
+    const confirm = vi.fn(yes);
+    expect(await tab.actions.openSaveCopy(later.save.id, confirm)).toEqual({ ok: true });
+    expect([confirm.mock.calls.length, tab.credits(), vault()]).toEqual([0, 600, 400]);
+  });
+
+  it('внесённое уже продано — отказ словами, партия и сейф прежние', async () => {
+    const { tab } = await deposited();
+    const empty = server.addRow({ type: 'manual', vaultSeq: 0, data: structuredClone(server.working(1)!.data) });
+    empty.data.currency.credits = '50';
+    server.state.vault[CREDITS] = 100;
+    expect(await tab.actions.openSaveCopy(empty.id, yes)).toMatchObject({
+      ok: false,
+      error: 'VAULT_ROLLBACK_SHORT',
+      message: expect.stringContaining('Кредиты: 250'),
+    });
+    expect([tab.credits(), saved(), vault(), tab.session().loaded]).toEqual([600, 600, 100, true]);
+  });
+
+  it('нечитаемая копия настоящую партию не вытесняет', async () => {
+    const { tab } = await deposited();
+    const broken = server.addRow({ type: 'manual', vaultSeq: 0, data: { saveVersion: 1 } });
+    expect(await tab.actions.openSaveCopy(broken.id, yes)).toMatchObject({ ok: false, error: 'SAVE_UNREADABLE' });
+    expect(server.state.requests).not.toContain(`POST /api/saves/${broken.id}/open`);
+    expect([tab.credits(), saved(), vault()]).toEqual([600, 600, 400]);
+  });
+
+  it('последние секунды прежней партии уходят в историю, а F5 открывает копию без дохода за отсутствие', async () => {
+    const { tab, id } = await deposited();
+    tab.setCredits(777);
+    tab.snapshot();
+    await tab.actions.openSaveCopy(id, yes);
+    expect(Number(server.state.history.at(-1)!.data.currency.credits)).toBe(777);
+    const again = await openMarketTab();
+    expect([again.credits(), again.game().offlineMining, vault()]).toEqual([1000, null, 0]);
+  });
+
+  it('ответ на открытие потерялся — вкладка со старым состоянием поверх копии не пишет', async () => {
+    const { tab, id } = await deposited();
+    server.state.holds.clear();
+    const open = `POST /api/saves/${id}/open`;
+    // Первый запрос вернёт вопрос, второй проведёт открытие, но ответ на него не дойдёт.
+    const real = globalThis.fetch;
+    let opens = 0;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const response = await real(input, init);
+      if (`${init?.method} ${input}` === open && ++opens === 2) throw new TypeError('Failed to fetch');
+      return response;
+    });
+    expect(await tab.actions.openSaveCopy(id, yes)).toMatchObject({ ok: false, error: 'NETWORK' });
+    expect(await tab.save()).toMatchObject({ ok: false });
+    expect(tab.session().halt).toMatchObject({ kind: 'foreign', mustLoad: true });
+    expect([saved(), vault()]).toEqual([1000, 0]);
+  });
+
+  it('файл помнит, что было внесено: экспорт → взнос → импорт ничего не удваивает', async () => {
+    const tab = await start(1000);
+    const file = tab.actions.exportSaveText()!;
+    await tab.market().depositToVault(CREDITS, '400');
+    const imported = await tab.actions.importSaveText(file);
+    expect(await tab.actions.openSaveCopy((imported as { saveId: number }).saveId, yes)).toEqual({ ok: true });
+    expect([tab.credits(), vault()]).toEqual([1000, 0]);
+
+    // Взнос был до файла — в файле он уже учтён, спрашивать не о чем.
+    await tab.market().depositToVault(CREDITS, '200');
+    const later = await tab.actions.importSaveText(tab.actions.exportSaveText()!);
+    const confirm = vi.fn(yes);
+    expect(await tab.actions.openSaveCopy((later as { saveId: number }).saveId, confirm)).toEqual({ ok: true });
+    expect([confirm.mock.calls.length, tab.credits(), vault()]).toEqual([0, 800, 200]);
+
+    // Файл без отметки (сделан до обновления) не знает ни одной операции.
+    const { vaultMark: _mark, ...old } = JSON.parse(tab.actions.exportSaveText()!);
+    await tab.market().depositToVault(CREDITS, '300');
+    const again = await tab.actions.importSaveText(JSON.stringify(old));
+    expect(await tab.actions.openSaveCopy((again as { saveId: number }).saveId, yes)).toEqual({ ok: true });
+    // В файле 800 кредитов, а из сейфа ушло всё, что внесла эта игра: ни одной лишней единицы.
+    expect(tab.credits() + vault()).toBeLessThanOrEqual(1000);
+    expect(vault()).toBe(0);
   });
 });
 
