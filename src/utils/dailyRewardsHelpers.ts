@@ -221,7 +221,7 @@ export function formatRewardDescription(reward: DailyReward['rewards']): string 
     parts.push(`💰 ${formatNumber(reward.credits)} кредитов`);
   }
   if (reward.researchPoints) {
-    parts.push(`🔬 ${formatNumber(reward.researchPoints)} ОИ`);
+    parts.push(`🔬 ${formatNumber(reward.researchPoints)} очков исследований`);
   }
   if (reward.influence) {
     parts.push(`👑 ${formatNumber(reward.influence)} влияния`);

@@ -5,7 +5,10 @@ import { formatRewardDescription, canClaimDailyReward, getTimeUntilNextContainer
 import { GameIcon } from '../ui/icons';
 import { describeOverflow, settleResourceReward } from '../../core/systems/rewardGrant';
 import { D } from '../../core/math/format';
+import { plural } from '../../core/i18n/plural';
 import type { DailyReward } from '../../core/gameTypes';
+
+const daysText = (n: number) => `${n} ${plural(n, 'день', 'дня', 'дней')}`;
 
 /**
  * Предупреждение ДО сбора: что не поместится на склад и сколько за это дадут (аудит 12.2026,
@@ -47,7 +50,7 @@ export function DailyRewardsPanel() {
         <div className="flex items-center gap-1 text-[10px]">
           <Flame className="w-3 h-3 text-orange-400" />
           <span className="text-orange-400 font-semibold">
-            Стрик: {dailyLogin.currentStreak} дней
+            Стрик: {daysText(dailyLogin.currentStreak)}
           </span>
           {dailyLogin.longestStreak > 0 && (
             <span className="text-cyber-text-dim">
@@ -63,7 +66,8 @@ export function DailyRewardsPanel() {
           <Gift className="w-3.5 h-3.5" />
           Календарь на 7 дней
         </h4>
-        <div className="grid grid-cols-7 gap-1.5">
+        {/* Семь колонок в панель не помещаются: размер награды — главное в календаре — обрезался до «20.0…». */}
+        <div className="grid grid-cols-4 gap-1.5">
           {dailyLogin.rewards.map((reward) => {
             const isCurrent = reward.day === dailyLogin.currentDay;
             const canClaim = canClaimDailyReward(dailyLogin, reward.day);
@@ -107,8 +111,8 @@ export function DailyRewardsPanel() {
                 )}
 
                 {/* Reward hint */}
-                <div className="text-[9px] text-center text-cyber-text-dim mt-0.5 truncate">
-                  {reward.rewards.credits && `${formatNumber(reward.rewards.credits)}`}
+                <div className="text-[10px] text-center text-cyber-text-dim mt-0.5 whitespace-nowrap tabular-nums">
+                  {reward.rewards.credits && `${formatNumber(reward.rewards.credits)} ₡`}
                 </div>
 
                 {/* Current day indicator */}
@@ -230,7 +234,7 @@ export function DailyRewardsPanel() {
           </div>
           <div>
             <span className="text-cyber-text-dim">Рекорд стрика:</span>
-            <div className="text-white font-semibold text-sm">{dailyLogin.longestStreak} дней</div>
+            <div className="text-white font-semibold text-sm">{daysText(dailyLogin.longestStreak)}</div>
           </div>
         </div>
       </div>

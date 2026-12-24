@@ -10,6 +10,8 @@ import { UI_COLOR, UI_EXTRA, UI_SET } from '../core/tuning/colorParams';
 import type { ColorParam } from '../core/tuning/tuning';
 import { tuneFields } from '../core/tuning/balance';
 import { formatRemaining } from '../core/systems/jobs';
+import { plural } from '../core/i18n/plural';
+import { formatNumber } from '../core/math/format';
 import type { 
   SignalType, 
   ActiveSignal, 
@@ -362,6 +364,9 @@ export function getSignalColor(type: SignalType): string {
   return (colors[type] ?? UI_COLOR.ink[400]).get();
 }
 
+const researchText = (points: number): string =>
+  `${points} ${plural(points, 'очко', 'очка', 'очков')} исследований`;
+
 /**
  * Получает описание награды сигнала
  */
@@ -372,19 +377,20 @@ export function getSignalRewardDescription(reward: SignalReward): string {
       
       if (reward.resources) {
         const count = Object.keys(reward.resources).length;
-        if (count > 0) parts.push(`${count} типов ресурсов`);
+        if (count > 0) parts.push(`${count} ${plural(count, 'вид ресурсов', 'вида ресурсов', 'видов ресурсов')}`);
       }
       
       if (reward.credits?.gt(0)) {
-        parts.push(`${reward.credits.toNumber().toLocaleString()} кредитов`);
+        // Не toLocaleString: он пишет по языку браузера («10,000»), а вся игра — «10.00K» (bigplan 71).
+        parts.push(`${formatNumber(reward.credits)} ₡`);
       }
       
       if (reward.researchPoints?.gt(0)) {
-        parts.push(`${reward.researchPoints.toNumber()} RP`);
+        parts.push(researchText(reward.researchPoints.toNumber()));
       }
       
       if (reward.darkMatter?.gt(0)) {
-        parts.push(`${reward.darkMatter.toNumber()} темной материи`);
+        parts.push(`${reward.darkMatter.toNumber()} тёмной материи`);
       }
       
       return parts.join(', ') || 'Ресурсы';
@@ -405,7 +411,7 @@ export function getSignalRewardDescription(reward: SignalReward): string {
     
     case 'instant': {
       if (reward.researchPoints?.gt(0)) {
-        return `${reward.researchPoints.toNumber()} очков исследований`;
+        return researchText(reward.researchPoints.toNumber());
       }
       return 'Мгновенная награда';
     }
