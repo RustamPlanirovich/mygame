@@ -21,6 +21,7 @@ import { getBasePos } from '../core/systems/baseGrid';
 import { FIRST_WAVE_DELAY_SECONDS, SPAWN_INTERVAL_SECONDS, WAVE_DURATION_SECONDS } from '../core/constants/combatParams';
 import { isBuildCategoryOpen } from '../core/constants/chapters';
 import { D } from '../core/math/format';
+import { scenarioGoal } from '../core/systems/scenarioGoal';
 import { availableScenarioSteps, isFirstWaveNear } from '../core/constants/scenario';
 
 const FRAME = 0.1;
@@ -108,7 +109,7 @@ function makeBot({ claimQuests }: { claimQuests: boolean }) {
   expect(ore.length).toBeGreaterThan(0);
   expect(carbon.length).toBeGreaterThan(0);
   const anchor = ore[0];
-  const log = { smelterAt: -1, turretAt: -1, researchAt: -1, lastTurretFail: '' };
+  const log = { smelterAt: -1, turretAt: -1, secondTurretAt: -1, researchAt: -1, lastTurretFail: '' };
 
   const step = () => {
     // Награды за поручения игрок забирает кнопкой; с тех пор как постройка списывает кредиты
@@ -166,6 +167,17 @@ function makeBot({ claimQuests }: { claimQuests: boolean }) {
       }
       log.lastTurretFail = `t=${clock.toFixed(0)} сталь ${s.resources.steel.amount.toFixed(1)} ⚡${energy.toFixed(0)} клетка ${spot ? spot.join(',') : 'нет'} ₡${s.currency.credits.toFixed(0)}`;
     }
+    // 8. Вторая турель, когда её попросит карточка цели (bigplan 73): сперва накопитель, потом она сама.
+    if (scenarioGoal(s).stepId === 'second_turret') {
+      const spot = freeAround(anchor[0], anchor[1], 6)[0];
+      if (!spot) return false;
+      if (surplus < 6 && place('generator_mk1', spot[0], spot[1])) return true;
+      if (count('battery_mk1') === 0) return place('battery_mk1', spot[0], spot[1]);
+      if (place('turret_mk1', spot[0], spot[1])) {
+        log.secondTurretAt = clock;
+        return true;
+      }
+    }
     return false;
   };
 
@@ -182,11 +194,12 @@ const describeRun = () => {
 };
 
 /** Самая низкая прочность корпуса и число врагов за волну; возвращается, когда волна отбита. */
-const playWave = () => {
+const playWave = (act?: () => void) => {
   const from = S().stats.attacksDefended;
   const seen = new Set<string>();
   let hull = S().combat.baseHp.toNumber();
   for (let t = 0; t < 600 && S().stats.attacksDefended === from && hull > 0; t++) {
+    if (t % 30 === 0) act?.();
     run(1);
     hull = Math.min(hull, S().combat.baseHp.toNumber());
     for (const enemy of S().combat.enemies) seen.add(enemy.id);
@@ -226,7 +239,7 @@ describe('первая волна забега против честной це�
    * не знает. На прежних числах сталь у него появлялась вместе с волной, корпус падал со 100 до 0,
    * и дальше волны каждые две минуты добивали станцию, которая сама уже ничего не выпускала.
    */
-  it('живой игрок по целям встречает первую волну с турелью, и три первые волны корпус держит', { timeout: 240_000 }, () => {
+  it('живой игрок по целям встречает первую волну с турелью, и пять первых волн корпус держит', { timeout: 240_000 }, () => {
     const { step, log } = makeBot({ claimQuests: false });
     while (clock < 1800 && log.turretAt < 0 && S().combat.waveEndsAt === 0) {
       step();
@@ -238,11 +251,21 @@ describe('первая волна забега против честной це�
     expect(log.turretAt, 'турель до первой волны').toBeGreaterThan(0);
     expect(S().combat.waveEndsAt).toBe(0);
 
-    const waves = [playWave(), playWave(), playWave()];
+    const waves = [playWave(step), playWave(step), playWave(step)];
     console.log('[живой игрок] волны:', waves.map((w) => `врагов ${w.enemies}, корпус ${w.hull.toFixed(0)}`).join('; '));
     expect(waves[0].enemies).toBeLessThan(waves[1].enemies);
     expect(waves[1].enemies).toBeLessThan(waves[2].enemies);
     for (const wave of waves) expect(wave.hull).toBeGreaterThan(30);
+
+    // Четвёртая — первая полная. С одной турелью она сводила корпус к нулю, и пятая тоже (bigplan 73).
+    const full = [playWave(step), playWave(step)];
+    console.log(
+      `[живой игрок] вторая турель ${log.secondTurretAt.toFixed(0)} с; полные волны:`,
+      full.map((w) => `врагов ${w.enemies}, корпус ${w.hull.toFixed(0)}`).join('; '),
+    );
+    expect(log.secondTurretAt, 'вторая турель по цели').toBeGreaterThan(0);
+    expect(S().scenario.completedIds).toContain('second_turret');
+    for (const wave of full) expect(wave.hull).toBeGreaterThan(0);
   });
 
   it('без турели первая волна всё-таки приходит, но не раньше двадцати минут', () => {

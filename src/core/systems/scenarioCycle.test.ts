@@ -78,6 +78,18 @@ describe('шаги, добавленные в идущую партию (bigplan
   const SIXTH = ['fleet', 'fleet_battle', 'fleet_escort'];
   const MILESTONES = ['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half'];
 
+  it('первая глава: пройдена — «Престиж» открыт, ещё идёт — вторая турель впереди (bigplan 73)', () => {
+    // Сейв прошлого набора: шаги шестой главы сверены, этого шага ещё не знает.
+    const newcomer = (prestigeCount: number, completedIds: string[]) => {
+      const state = { ...veteran(prestigeCount, 0, completedIds), stats: { contractsCompleted: 0 }, culture: { currentLevel: 0 } } as unknown as GameState;
+      return settleAddedSteps({ ...state.scenario, stepSet: 1 }, state);
+    };
+    expect(left(0, newcomer(0, oldUpTo(0)))).toEqual([]);
+    expect(left(0, newcomer(0, oldUpTo(0).filter((id) => id !== 'scale')))).toEqual(['scale', 'second_turret']);
+    // Ушедшего дальше цель первой главы не догоняет.
+    expect(newcomer(1, oldUpTo(0)).completedIds).toContain('second_turret');
+  });
+
   it('шестая глава пройдена, «Престиж» ещё не нажат — кнопка остаётся открытой', () => {
     expect(left(5, settle(5, oldUpTo(5)))).toEqual([]);
   });
@@ -100,7 +112,7 @@ describe('шаги, добавленные в идущую партию (bigplan
   it('вознёсшаяся партия: глава — по престижам круга', () => {
     // Круг дошёл до четвёртой главы: шаги шестой и седьмой впереди и подарены не будут.
     const fourth = settle(3, oldUpTo(2), 2);
-    expect(fourth.completedIds).toEqual(oldUpTo(2));
+    expect(fourth.completedIds).toEqual([...oldUpTo(2), 'second_turret']);
     expect(left(5, settle(5, oldUpTo(5), 2))).toEqual([]);
     expect(left(5, settle(6, oldUpTo(5), 2))).toEqual([]);
     expect(left(6, settle(6, oldUpTo(5), 2))).toEqual([...MILESTONES, 'megastructure']);
