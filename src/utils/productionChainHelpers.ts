@@ -5,12 +5,11 @@
  * core/systems/productionGraph.ts — по клеткам поля и итогам тика. Раньше он жил здесь и
  * брал «потребление» как 1% от цены постройки каждого здания каталога (пункт 5 от Rustam):
  * все проценты, дефициты и «куда идёт» на вкладке были выдуманы. Здесь остался только
- * анализ поверх настоящих чисел: цепочки, узкие места, вывод по узлу и подсказки.
+ * анализ поверх настоящих чисел: цепочки и вывод по узлу. Что мешает и куда идти — productionObstacles.ts.
  */
 
 import type Decimal from 'break_eternity.js';
 import type { ResourceType } from '../core/gameTypes';
-import { resourceLabel } from '../core/i18n/label';
 import { formatNumber } from '../core/math/format';
 import { formatDuration } from '../core/gameTypes.analytics';
 import { UI_COLOR } from '../core/tuning/colorParams';
@@ -19,8 +18,7 @@ import {
   applyLiveData,
   buildFieldGraph,
   heldText,
-  isOverflowing,
-  ownDeficit,
+  isStuffed,
   starvedText,
   stockRunwaySeconds,
   type FieldInput,
@@ -30,7 +28,7 @@ import {
 } from '../core/systems/productionGraph';
 
 export type { FieldInput, FlowSource, GraphNode, LiveInput, ProductionGraph, StockInfo } from '../core/systems/productionGraph';
-export { heldText, isOverflowing, starvedText, stockRunwaySeconds } from '../core/systems/productionGraph';
+export { isOverflowing, isStuffed } from '../core/systems/productionGraph';
 
 // ============================================================================
 // ГРАФ
@@ -193,21 +191,11 @@ export function findProductionChains(graph: ProductionGraph): ChainPath[] {
 }
 
 // ============================================================================
-// АНАЛИЗ И ПОДСКАЗКИ
+// АНАЛИЗ
 // ============================================================================
-
-export type SuggestionTone = 'critical' | 'warning' | 'info' | 'ok';
-
-export interface ChainSuggestion {
-  tone: SuggestionTone;
-  text: string;
-}
 
 export interface ChainAnalysis {
   chains: ChainPath[];
-  /** Ресурсы с покрытием ниже BOTTLENECK_THRESHOLD, худшие первыми. */
-  bottlenecks: ResourceType[];
-  suggestions: ChainSuggestion[];
   /** Среднее покрытие по всем потребляемым ресурсам; 1 — если никто ничего не потребляет. */
   efficiency: number;
 }
@@ -228,139 +216,18 @@ function isBalanced(node: GraphNode): boolean {
   return node.balance.abs().lte(scale.mul(0.01));
 }
 
-/**
- * Узкие места — по всем узлам графа, а не только по найденным цепочкам.
- *
- * Прежде список брался из цепочек, и энергия (она в цепочки не входит, см. materialEdges)
- * никогда не попадала в узкие места — хотя именно её дефицит режет выпуск всей базы.
- *
- * Чей завод сам стоит без сырья, тот не узкое место, а следствие: иначе один пропавший хром красил бы
- * весь список до конца цепочки (bigplan 73).
- */
-function findBottlenecks(graph: ProductionGraph): ResourceType[] {
-  return [...graph.values()]
-    .filter((n) => n.consumption.gt(0) && ownDeficit(n).gt(n.consumption.mul(1 - BOTTLENECK_THRESHOLD)))
-    .sort((a, b) => a.efficiency - b.efficiency || a.resource.localeCompare(b.resource))
-    .map((n) => n.resource);
-}
-
 /** Почему стоят производители этого ресурса, без точки в конце; null — работают. */
 export const idleText = (node: GraphNode): string | null =>
   [heldText(node), starvedText(node)].filter(Boolean).join('; ') || null;
 
-function deficitSuggestion(node: GraphNode): ChainSuggestion {
-  const need = node.consumption.sub(node.production);
-  let text =
-    `${resourceLabel(node.resource)}: производится ${formatPerSecond(node.production)}, ` +
-    `нужно ${formatPerSecond(node.consumption)} — не хватает ${formatPerSecond(need)}.`;
-  const runway = stockRunwaySeconds(node);
-  if (runway !== null) {
-    text += ` Запаса хватит на ${formatDuration(runway)}.`;
-  } else if (node.stock && node.stock.amount.gt(0)) {
-    text += ' Склад пока не убывает — часть потребителей простаивает.';
-  }
-  if (node.resource === 'energy') {
-    text += ' Когда накопитель опустеет, упадёт выпуск всех зданий.';
-  }
-  const idle = idleText(node);
-  if (idle) text += ` ${idle}.`;
-  else if (node.supply) text += ` ${node.supply}`;
-  return { tone: node.efficiency < 0.5 ? 'critical' : 'warning', text };
-}
-
-/** Полный склад останавливает производителей — а с ними и другие их продукты (holdByFullOutputs). */
-function overflowSuggestion(node: GraphNode, graph: ProductionGraph): ChainSuggestion {
-  if (node.resource === 'energy') {
-    return {
-      tone: 'info',
-      text: `Накопитель энергии полон: излишек ${formatPerSecond(node.balance)} теряется. Можно ставить новых потребителей.`,
-    };
-  }
-  const alsoHeld = [...graph.values()]
-    .filter((other) => other.held?.some((row) => row.by === node.resource))
-    .map((other) => resourceLabel(other.resource));
-  return {
-    tone: alsoHeld.length > 0 ? 'warning' : 'info',
-    text:
-      `Склад «${resourceLabel(node.resource)}» полон: производители простаивают, пока не освободится место.` +
-      `${alsoHeld.length > 0 ? ` Заодно они не выпускают: ${alsoHeld.join(', ')}.` : ''} ` +
-      // «Продайте» — только про то, что можно продать: раздел закрыт в первой главе, а отходы не берут нигде.
-      (node.sellable
-        ? 'Продайте его на «Рынке» во вкладке «Спот», пустите в переработку или расширьте склад.'
-        : 'Пустите его в переработку или расширьте склад.'),
-  };
-}
-
-function generateSuggestions(
-  graph: ProductionGraph,
-  bottlenecks: readonly ResourceType[],
-  chains: readonly ChainPath[],
-): ChainSuggestion[] {
-  const suggestions: ChainSuggestion[] = [];
-
-  /*
-   * Вне энергосети — первым: такое здание не работает вовсе, и это самая дешёвая починка.
-   * Одно здание числится в узле каждого своего ресурса — сводим по id, клеток у него везде
-   * одинаково.
-   */
-  const unpowered = new Map<string, { label: string; tiles: number }>();
-  for (const node of graph.values()) {
-    for (const row of node.unpowered) unpowered.set(row.key, { label: row.label, tiles: row.tiles });
-  }
-  if (unpowered.size > 0) {
-    const list = [...unpowered.values()].map((r) => `${r.label} ×${r.tiles}`).join(', ');
-    suggestions.push({
-      tone: 'warning',
-      text: `Вне зоны энергосети стоят без дела: ${list}. Поставьте рядом генератор или подстанцию.`,
-    });
-  }
-
-  for (const resource of bottlenecks) {
-    const node = graph.get(resource);
-    if (node) suggestions.push(deficitSuggestion(node));
-  }
-
-  for (const chain of chains) {
-    if (chain.efficiency < 0.6 && chain.nodes.length > 2) {
-      suggestions.push({
-        tone: 'warning',
-        text:
-          `Цепочка ${resourceLabel(chain.startResource)} → ${resourceLabel(chain.endResource)} ` +
-          `работает на ${(chain.efficiency * 100).toFixed(0)}%${chain.bottleneck ? `: держит «${resourceLabel(chain.bottleneck)}»` : ''}.`,
-      });
-    }
-  }
-
-  for (const node of graph.values()) {
-    if (isOverflowing(node)) suggestions.push(overflowSuggestion(node, graph));
-  }
-
-  const consumed = [...graph.values()].filter((n) => n.consumption.gt(0));
-  if (consumed.length > 0 && bottlenecks.length === 0) {
-    const covered = consumed.filter((n) => n.efficiency >= 0.99).length;
-    suggestions.push({
-      tone: 'ok',
-      text: `Потребители обеспечены: ${covered} из ${consumed.length} потребляемых ресурсов закрыты полностью.`,
-    });
-  }
-
-  return suggestions;
-}
-
 export function analyzeProductionChains(graph: ProductionGraph): ChainAnalysis {
   const chains = findProductionChains(graph);
-  const bottlenecks = findBottlenecks(graph);
 
   const consumed = [...graph.values()].filter((n) => n.consumption.gt(0));
   const efficiency =
-    consumed.length > 0 ? consumed.reduce((sum, n) => sum + n.efficiency, 0) / consumed.length : 1;
+    consumed.length > 0 ? consumed.reduce((sum, n) => sum + (isStuffed(n) ? 1 : n.efficiency), 0) / consumed.length : 1;
 
-  return {
-    chains,
-    bottlenecks,
-    suggestions: generateSuggestions(graph, bottlenecks, chains),
-    efficiency,
-  };
+  return { chains, efficiency };
 }
 
 // ============================================================================

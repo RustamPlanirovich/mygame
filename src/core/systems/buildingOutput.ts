@@ -8,8 +8,13 @@
 
 import type Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
+import type { CultureBuildingEffect, CultureBuildingType } from '../gameTypes.culture';
+import { getCultureBuilding, isCultureBuilding, scienceToResearchRate } from '../constants/cultureBuildings';
 import { resourceLabel } from '../i18n/label';
+import { plural } from '../i18n/plural';
 import { D, formatNumber } from '../math/format';
+import { BASE_RESOURCE_MAX } from './baseStorage';
+import { expandWarehouseProductionMultipliers } from './storageNetwork';
 import { CREDITS_PER_SECOND, INFLUENCE_PER_SECOND, RP_PER_SECOND } from '../production/currencyRates';
 
 const CURRENCIES = [
@@ -18,16 +23,48 @@ const CURRENCIES = [
   { label: 'Кредиты', rates: CREDITS_PER_SECOND },
 ];
 
+/** «0.60/с», а у медленных производств — за час: «+0.00/с» у Кузницы Дайсона не говорило ничего (bigplan 73). */
+export function paceText(perSecond: Decimal): string {
+  return perSecond.gt(0) && perSecond.lt(0.01) ? `${formatNumber(perSecond.mul(3600))}/ч` : `${formatNumber(perSecond)}/с`;
+}
+
 /** Паспортный выпуск на уровне — ресурсы и валюты: «Влияние 0.40/с». null — здание ничего не выпускает. */
 export function outputText(building: Pick<Building, 'id' | 'production'>, level: number): string | null {
   const parts = Object.entries(building.production ?? {}).map(
-    ([res, amount]) => `${resourceLabel(res as ResourceType)} ${formatNumber(D(amount as Decimal).mul(level))}/с`,
+    ([res, amount]) => `${resourceLabel(res as ResourceType)} ${paceText(D(amount as Decimal).mul(level))}`,
   );
   for (const { label, rates } of CURRENCIES) {
     const rate = rates[building.id];
     if (rate !== undefined) parts.push(`${label} ${formatNumber(D(rate).mul(level))}/с`);
   }
   return parts.length > 0 ? parts.join(', ') : null;
+}
+
+/** Очки, влияние и кредиты клетки: `work` — какую долю отдаёт здание при такой энергосети. null — валют не даёт. */
+export function currencyText(buildingId: string, level: number, work = 1): string | null {
+  const parts = CURRENCIES.filter(({ rates }) => rates[buildingId] !== undefined).map(
+    ({ label, rates }) => `${label} ${paceText(D(rates[buildingId]).mul(level * work))}`,
+  );
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
+/**
+ * Сколько места добавляет склад: «Руда +1.00K, Лёд +1.00K и ещё 21». `bonus` — исследования и батареи: без
+ * них панель обещала «+500 за уровень», а лимит рос на тысячу (bigplan 71). null — место не прибавляет.
+ */
+export function capacityText(
+  building: Pick<Building, 'id' | 'productionMultipliers'>,
+  level: number,
+  bonus: (resource: ResourceType) => number,
+  limit: number,
+): string | null {
+  const adds = Object.entries(
+    expandWarehouseProductionMultipliers(building.id, building.productionMultipliers, BASE_RESOURCE_MAX),
+  ) as Array<[ResourceType, Decimal]>;
+  if (adds.length === 0) return null;
+  const parts = adds.map(([res, n]) => `${resourceLabel(res)} +${formatNumber(D(n).mul(level).mul(bonus(res)))}`);
+  const more = parts.length - limit;
+  return parts.slice(0, limit).join(', ') + (more > 0 ? ` и ещё ${more}` : '');
 }
 
 /** Боевые числа обороны. Уровень на них не влияет (upgradeUse.ts), поэтому его здесь и нет. */
@@ -41,4 +78,72 @@ export function defenseText(building: Pick<Building, 'combat' | 'defense'>): str
     );
   }
   return null;
+}
+
+/** Подпись особого эффекта культурного здания — ровно того, что применяет тик (bigplan 52). */
+function cultureEffectText(effect: CultureBuildingEffect): string {
+  const pct = `${Math.round(effect.value * 100)} %`;
+  switch (effect.type) {
+    case 'global_productivity':
+      return `+${pct} выпуска базы`;
+    case 'research_speed':
+      return `+${pct} к исследованиям`;
+    case 'pollution_reduction':
+      return `−${pct} отходов`;
+  }
+}
+
+/** Что даёт базе культурное здание. «Наука» — это очки исследований, поэтому уже переведена в них. */
+export function cultureText(buildingId: string): string | null {
+  const def = isCultureBuilding(buildingId) ? getCultureBuilding(buildingId as CultureBuildingType) : undefined;
+  if (!def) return null;
+  const research = def.sciencePerSecond.mul(scienceToResearchRate());
+  const parts = [
+    def.culturePerSecond.gt(0) ? `Культура +${formatNumber(def.culturePerSecond)}/с` : null,
+    research.gt(0) ? `ОИ +${formatNumber(research)}/с` : null,
+    def.happinessBonus > 0 ? `Счастье +${def.happinessBonus}` : null,
+    ...(def.specialEffects ?? []).map(cultureEffectText),
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(' · ') : null;
+}
+
+const SHORT_CURRENCY: Record<string, string> = { 'Очки исследований': 'ОИ' };
+
+/**
+ * Строка каталога: что здание даст на первом уровне — выпуск, урон, щит, место, культура (bigplan 73). Урон
+ * турели до постройки был только во всплывающей подсказке, а на телефоне подсказок нет. null — сказать
+ * числом нечего, остаётся описание.
+ */
+export function offerText(
+  building: Pick<Building, 'id' | 'production' | 'productionMultipliers' | 'combat' | 'defense' | 'powerGridRadius'>,
+): string | null {
+  const { combat, defense, powerGridRadius } = building;
+  const parts = Object.entries(building.production ?? {}).map(
+    ([res, amount]) => `${resourceLabel(res as ResourceType)} +${paceText(D(amount as Decimal))}`,
+  );
+  for (const { label, rates } of CURRENCIES) {
+    const rate = rates[building.id];
+    if (rate !== undefined) parts.push(`${SHORT_CURRENCY[label] ?? label} +${formatNumber(D(rate))}/с`);
+  }
+  if (combat) parts.push(`Урон ${formatNumber(combat.dps)}/с`, `в бою −${formatNumber(combat.energyPerSecond)} ⚡/с`);
+  if (defense) {
+    parts.push(
+      `Щит ${formatNumber(defense.shieldMaxHp)}`,
+      `в бою +${formatNumber(defense.shieldRegenPerSecond)}/с за ${formatNumber(defense.energyPerSecond)} ⚡/с`,
+    );
+  }
+  const places = Object.entries(building.productionMultipliers ?? {}) as Array<[ResourceType, Decimal]>;
+  if (places.length > 0) {
+    // Склад прибавляет место всем ресурсам, в паспорте у него названы не все (storageNetwork.ts).
+    const all = building.id === 'warehouse_mk1' || building.id === 'advanced_warehouse_mk1';
+    const named = places.slice(0, 3).map(([res, n]) => `${resourceLabel(res)} +${formatNumber(n)}`);
+    parts.push(`Место: ${named.join(', ')}${all ? ' и всё остальное' : ''}`);
+  }
+  const culture = cultureText(building.id);
+  if (culture) parts.push(culture);
+  // Подстанция сама ничего не выпускает: её дело — дотянуть сеть.
+  if (parts.length === 0 && powerGridRadius) {
+    parts.push(`Сеть на ${powerGridRadius} ${plural(powerGridRadius, 'клетку', 'клетки', 'клеток')} вокруг`);
+  }
+  return parts.length > 0 ? parts.join(' · ') : null;
 }

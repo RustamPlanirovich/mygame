@@ -1,77 +1,185 @@
 /**
- * «ЗДАНИЯ» БЕЗ ВЫБРАННОЙ КЛЕТКИ: что стоит и что простаивает (bigplan 73).
+ * «ЗДАНИЯ» БЕЗ ВЫБРАННОЙ КЛЕТКИ: что стоит, что простаивает и что строится (bigplan 73).
  *
  * Раздел звался «Инспектор» и без клетки показывал одну строку «Выберите клетку на карте». Теперь это
- * список стоящих зданий по видам: сперва те, что простаивают, с причиной. «Показать» ведёт карту к
- * зданию, «Выделить все» отдаёт их полосе массовых действий — раньше для этого нужны были Shift и Alt,
- * а на телефоне их нет.
+ * список стоящих зданий по видам: сперва те, что простаивают, с причиной и ссылкой туда, где её
+ * устраняют. «Показать» ведёт карту к зданиям по кругу, «Выделить все» отдаёт их полосе массовых
+ * действий — раньше для этого нужны были Shift и Alt, а на телефоне их нет.
  */
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { showBuildingTile } from '../../features/mapNavigation';
-import { RESOURCE_LABEL } from '../../core/constants/labels';
+import { openTile } from '../../features/goalNavigation';
+import { selectBuildings, showBuildingTile } from '../../features/mapNavigation';
 import { getBuildingEmoji } from '../../core/constants/buildingEmoji';
-import { baseRoster, platformRoster, type RosterGroup, type RosterProblem } from '../../core/systems/buildingRoster';
+import { formatTime } from '../../core/math/format';
+import {
+  baseRoster,
+  brokenCount,
+  platformRoster,
+  rosterJobs,
+  type RosterGroup,
+  type RosterJob,
+} from '../../core/systems/buildingRoster';
+import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { GameIcon } from '../ui/icons';
+import { ProblemText } from './building/ProblemText';
 
 /** Раз в секунду: список обходит все клетки, а меняется он медленнее, чем идёт шаг игры. */
 const REFRESH_MS = 1000;
+/** «Улучшить все» запускает работы сотнями — дальние никто не читает. */
+const MAX_JOBS = 50;
 
-function readRoster(): RosterGroup[] {
+interface Roster {
+  groups: RosterGroup[];
+  jobs: RosterJob[];
+  onPlatform: boolean;
+  now: number;
+}
+
+function readRoster(): Roster {
   const state = useGameStore.getState();
   const platform = state.galaxies.platforms.find((p) => p.id === state.galaxies.activePlatformId);
-  return platform ? platformRoster(platform) : baseRoster(state);
+  return {
+    groups: platform ? platformRoster(platform) : baseRoster(state, baseOutputMeter.stopped),
+    jobs: rosterJobs((platform ?? state).grid, (platform ?? state).buildings),
+    onPlatform: platform !== undefined,
+    now: Date.now(),
+  };
 }
 
-function problemText(problem: RosterProblem): string {
-  switch (problem.kind) {
-    case 'ruined':
-      return 'жила выработана';
-    case 'unpowered':
-      return 'нет энергии';
-    case 'no_deposit':
-      return 'стоит не на своей жиле';
-    case 'off':
-      return 'выключено';
-    case 'input':
-      return problem.resource ? `нет сырья: ${RESOURCE_LABEL[problem.resource]}` : 'нет сырья';
-    case 'full':
-      return problem.resource ? `склад полон: ${RESOURCE_LABEL[problem.resource]}` : 'склад полон';
-  }
+type Filter = 'stuck' | 'busy' | 'all';
+
+/**
+ * На каком здании вида остановился «Показать». Не в состоянии компонента: на телефоне раздел закрывается
+ * после каждого показа, и счёт начинался бы заново — всегда первое здание.
+ */
+const shownIndex = new Map<string, number>();
+
+function ShowButton({ id, keys }: { id: string; keys: string[] }) {
+  const [step, setStep] = useState<number | null>(null);
+  return (
+    <button
+      type="button"
+      className="btn hud-touch shrink-0 px-2.5 py-1 text-[12px]"
+      title={keys.length > 1 ? 'Нажмите ещё раз — покажет следующее' : undefined}
+      onClick={() => {
+        const next = ((shownIndex.get(id) ?? -1) + 1) % keys.length;
+        shownIndex.set(id, next);
+        setStep(next);
+        showBuildingTile(keys[next]);
+      }}
+    >
+      Показать
+      {step !== null && keys.length > 1 && (
+        <span className="ml-1 tabular-nums text-content-muted">
+          {Math.min(step, keys.length - 1) + 1}/{keys.length}
+        </span>
+      )}
+    </button>
+  );
 }
 
-type Filter = 'all' | 'stuck' | 'busy';
+const ROW = 'flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-edge-subtle py-2 last:border-0';
+
+function GroupRow({ group, filter, onPlatform }: { group: RosterGroup; filter: Filter; onPlatform: boolean }) {
+  const keys = filter === 'stuck' ? group.stuck : group.keys;
+  return (
+    <li className={ROW}>
+      <div className="flex min-w-[160px] flex-1 items-start gap-2">
+        <GameIcon icon={getBuildingEmoji(group.buildingId)} size={18} className="mt-0.5 shrink-0 text-content-muted" />
+        <div className="min-w-0 flex-1 text-[12px] leading-snug">
+          <button
+            type="button"
+            className="text-left text-sm font-semibold text-content-primary hover:underline"
+            title="Открыть здание"
+            onClick={() => openTile(keys[0])}
+          >
+            {group.name} <span className="font-normal tabular-nums text-content-muted">×{keys.length}</span>
+          </button>
+          {group.issues.map(({ problem, keys: stuck }) => (
+            <p key={`${problem.kind}:${'resource' in problem ? problem.resource : ''}`} className={problem.kind === 'off' ? 'text-content-muted' : 'text-warning'}>
+              {stuck.length < keys.length && `${stuck.length} из ${keys.length}: `}
+              <ProblemText problem={problem} onPlatform={onPlatform} />
+            </p>
+          ))}
+        </div>
+      </div>
+      <div className="ml-auto flex shrink-0 gap-1.5">
+        <ShowButton id={`${filter}:${group.buildingId}`} keys={keys} />
+        {keys.length > 1 && (
+          <button
+            type="button"
+            className="btn hud-touch shrink-0 px-2.5 py-1 text-[12px]"
+            title="Выделить на карте: их можно улучшить, выключить или снести разом"
+            onClick={() => selectBuildings(keys)}
+          >
+            Выделить все
+          </button>
+        )}
+      </div>
+    </li>
+  );
+}
+
+function JobRow({ job, now }: { job: RosterJob; now: number }) {
+  return (
+    <li className={ROW}>
+      <GameIcon icon={getBuildingEmoji(job.buildingId)} size={18} className="shrink-0 text-content-muted" />
+      <div className="min-w-0 flex-1 text-[12px] leading-snug">
+        <button
+          type="button"
+          className="text-left text-sm font-semibold text-content-primary hover:underline"
+          title="Открыть здание"
+          onClick={() => openTile(job.key)}
+        >
+          {job.name}
+        </button>
+        <p className="tabular-nums text-content-muted">
+          {job.toLevel ? `улучшение до ур. ${job.toLevel}` : 'стройка'} ·{' '}
+          {job.finishAt > now ? `через ${formatTime(Math.ceil((job.finishAt - now) / 1000))}` : 'готово'}
+        </p>
+      </div>
+      <button
+        type="button"
+        className="btn hud-touch shrink-0 px-2.5 py-1 text-[12px]"
+        onClick={() => showBuildingTile(job.key)}
+      >
+        Показать
+      </button>
+    </li>
+  );
+}
 
 export function BuildingsList() {
-  const [groups, setGroups] = useState(readRoster);
+  const [{ groups, jobs, onPlatform, now }, setRoster] = useState(readRoster);
   const platformId = useGameStore((s) => s.galaxies.activePlatformId);
   const tiles = useGameStore((s) => s.grid.tiles);
   useEffect(() => {
-    setGroups(readRoster());
-    const id = window.setInterval(() => setGroups(readRoster()), REFRESH_MS);
+    setRoster(readRoster());
+    const id = window.setInterval(() => setRoster(readRoster()), REFRESH_MS);
     return () => window.clearInterval(id);
   }, [platformId, tiles]);
 
   const openSection = useUiStore((s) => s.open);
-  const setSelectedTiles = useUiStore((s) => s.setSelectedTiles);
-  const [filter, setFilter] = useState<Filter>('all');
+  // Простаивает что-то не по воле игрока — с этого и начинаем: за этим сюда и приходят.
+  const [filter, setFilter] = useState<Filter>(() => (groups.some((g) => brokenCount(g) > 0) ? 'stuck' : 'all'));
 
   const total = groups.reduce((sum, g) => sum + g.keys.length, 0);
-  const stuck = groups.reduce((sum, g) => sum + g.stuck, 0);
-  const busy = groups.reduce((sum, g) => sum + g.busy, 0);
+  const stuck = groups.reduce((sum, g) => sum + g.stuck.length, 0);
   const filters: { id: Filter; label: string; count: number }[] = [
+    { id: 'stuck', label: 'Стоят', count: stuck },
+    { id: 'busy', label: 'В работе', count: jobs.length },
     { id: 'all', label: 'Все', count: total },
-    { id: 'stuck', label: 'Стоят без дела', count: stuck },
-    { id: 'busy', label: 'Строятся', count: busy },
   ];
-  const shown = groups.filter((g) => filter === 'all' || (filter === 'stuck' ? g.stuck > 0 : g.busy > 0));
+  const shown = filter === 'stuck' ? groups.filter((g) => g.stuck.length > 0) : groups;
+  const empty = filter === 'busy' ? jobs.length === 0 : shown.length === 0;
 
   if (total === 0) {
     return (
       <div className="text-sm text-content-muted">
         <p>Зданий пока нет.</p>
-        <button type="button" className="btn btn-primary mt-3" onClick={() => openSection('build')}>
+        <button type="button" className="btn btn-primary hud-touch mt-3" onClick={() => openSection('build')}>
           Открыть «Строительство»
         </button>
       </div>
@@ -80,73 +188,43 @@ export function BuildingsList() {
 
   return (
     <div>
-      <p className="mb-2 text-xs text-content-muted">Нажмите здание на карте — откроются его числа и кнопки.</p>
-      <div className="mb-2 flex flex-wrap gap-1.5">
+      <div className="mb-1 grid grid-cols-3 gap-1.5">
         {filters.map((f) => (
           <button
             key={f.id}
             type="button"
             aria-pressed={filter === f.id}
-            disabled={f.id !== 'all' && f.count === 0}
             onClick={() => setFilter(f.id)}
-            className={`btn btn-xs hud-touch ${filter === f.id ? 'btn-primary' : ''}`}
+            className={`btn hud-touch whitespace-nowrap px-1 py-1.5 text-[12px] ${filter === f.id ? 'btn-primary' : ''}`}
           >
-            {f.label} · {f.count}
+            {f.label} <span className="tabular-nums">{f.count}</span>
           </button>
         ))}
       </div>
 
-      <ul className="flex flex-col gap-1">
-        {shown.map((group) => (
-          <li
-            key={group.buildingId}
-            className="rounded-md border px-2 py-1.5"
-            style={{ borderColor: 'var(--edge)', background: 'var(--surface-2)' }}
-          >
-            <div className="flex items-center gap-2">
-              <GameIcon icon={getBuildingEmoji(group.buildingId)} size={16} className="shrink-0 text-content-muted" />
-              <span className="min-w-0 flex-1 text-xs font-semibold leading-snug text-content-primary">
-                {group.name} <span className="font-mono font-normal text-content-muted">×{group.keys.length}</span>
-              </span>
-              <button
-                type="button"
-                className="btn btn-xs hud-touch shrink-0"
-                onClick={() => showBuildingTile(group.keys[0])}
-              >
-                Показать
-              </button>
-              {group.keys.length > 1 && (
-                <button
-                  type="button"
-                  className="btn btn-xs hud-touch shrink-0"
-                  title="Выделить на карте все здания этого вида: их можно выключить или снести разом"
-                  onClick={() => {
-                    setSelectedTiles(group.keys);
-                    showBuildingTile(group.keys[0], { keepPanel: true });
-                  }}
-                >
-                  Выделить все
-                </button>
-              )}
-            </div>
-            {(group.problem || group.busy > 0) && (
-              <div className="mt-0.5 pl-6 text-2xs leading-snug">
-                {group.problem && (
-                  <span className={group.problem.kind === 'off' ? 'text-content-muted' : 'text-danger'}>
-                    {group.stuck < group.keys.length ? `${group.stuck} из ${group.keys.length}: ` : ''}
-                    {problemText(group.problem)}
-                  </span>
-                )}
-                {group.busy > 0 && (
-                  <span className="text-content-muted">
-                    {group.problem ? ' · ' : ''}строится: {group.busy}
-                  </span>
-                )}
-              </div>
-            )}
-          </li>
-        ))}
-      </ul>
+      {empty ? (
+        <p className="py-4 text-sm text-content-muted">
+          {filter === 'busy' ? 'Сейчас ничего не строится и не улучшается.' : 'Все здания работают.'}
+        </p>
+      ) : (
+        <ul>
+          {filter === 'busy'
+            ? jobs.slice(0, MAX_JOBS).map((job) => <JobRow key={job.key} job={job} now={now} />)
+            : shown.map((group) => (
+                <GroupRow key={group.buildingId} group={group} filter={filter} onPlatform={onPlatform} />
+              ))}
+        </ul>
+      )}
+      {filter === 'busy' && jobs.length > MAX_JOBS && (
+        <p className="py-2 text-[12px] text-content-muted">и ещё {jobs.length - MAX_JOBS} — закончатся позже</p>
+      )}
+
+      <p className="mt-2 text-[12px] leading-snug text-content-muted">
+        или нажмите здание на карте
+        <span className="hidden [@media(hover:hover)]:inline">
+          . Несколько сразу — Shift + нажатие или рамка с Alt, снять выделение — Esc
+        </span>
+      </p>
     </div>
   );
 }

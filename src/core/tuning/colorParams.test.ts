@@ -16,14 +16,12 @@ import { THEME_COLORS } from '../constants/themeColors';
 import { P } from '../../components/ui/icons/palette';
 import {
   AXIS_STROKE,
-  DEFAULT_PIE_COLORS,
   DEFAULT_SERIES_COLOR,
   GRID_STROKE,
 } from '../../components/game/analytics/charts/chartTheme';
-import { ENERGY_CONSUMPTION_COLORS, RESOURCE_DISTRIBUTION_COLORS } from '../../utils/analyticsHelpers';
 import { BUILDING_MODES } from '../gameTypes.buildings';
 import { getCreditScoreColor, getRiskLevelColor } from '../gameTypes.finance';
-import { getProfitabilityColor, getSeverityColor } from '../gameTypes.analytics';
+import { getProfitabilityColor } from '../gameTypes.analytics';
 import { getSignalColor } from '../../utils/signalHelpers';
 import { getChainStatus, getEfficiencyColor } from '../../utils/productionChainHelpers';
 import { getROIColor } from '../../utils/roiCalculator';
@@ -137,16 +135,6 @@ const OLD_ICONS = {
 const OLD_PIE = [
   '#3ee07f', '#8be9fd', '#ffb86c', '#ff5555', '#bd93f9',
   '#f1fa8c', '#ff79c6', '#a1e245', '#3dc5de', '#a370ef',
-];
-
-// Прежние литералы createResourceDistributionData / createEnergyConsumptionData.
-const OLD_RESOURCE_DISTRIBUTION = [
-  '#3ee07f', '#8be9fd', '#ffb86c', '#ff5555', '#bd93f9',
-  '#3dc5de', '#ff79c6', '#a1e245', '#f39c12', '#a370ef',
-];
-const OLD_ENERGY_CONSUMPTION = [
-  '#ff5555', '#f39c12', '#ffb86c', '#f1fa8c', '#a1e245',
-  '#3ee07f', '#3dc5de', '#8be9fd', '#bd93f9', '#ff79c6',
 ];
 
 /*
@@ -333,10 +321,7 @@ describe('значения по умолчанию совпадают с пал�
     expect(resolveCss(AXIS_STROKE)).toBe('#7f849f');
     expect(resolveCss(GRID_STROKE)).toBe('#3d3f4e');
     expect(resolveCss(DEFAULT_SERIES_COLOR)).toBe('#3ee07f');
-    expect(DEFAULT_PIE_COLORS.map(resolveCss)).toEqual(OLD_PIE);
     expect(CHART_COLOR.series.map((p) => p.default)).toEqual(OLD_PIE);
-    expect(RESOURCE_DISTRIBUTION_COLORS.map(resolveCss)).toEqual(OLD_RESOURCE_DISTRIBUTION);
-    expect(ENERGY_CONSUMPTION_COLORS.map(resolveCss)).toEqual(OLD_ENERGY_CONSUMPTION);
   });
 
   it('наборы вне шкал', () => {
@@ -355,9 +340,6 @@ describe('значения по умолчанию совпадают с пал�
     ]);
     expect(([1, 2, 3, 4, 5] as const).map((l) => getRiskLevelColor(l))).toEqual([
       '#3ee07f', '#a1e245', '#f1fa8c', '#f39c12', '#ff5555',
-    ]);
-    expect((['low', 'medium', 'high', 'critical'] as const).map(getSeverityColor)).toEqual([
-      '#3ee07f', '#f1fa8c', '#f39c12', '#ff5555',
     ]);
     expect((['excellent', 'good', 'average', 'poor', 'negative'] as const).map(getProfitabilityColor)).toEqual([
       '#3ee07f', '#a1e245', '#f1fa8c', '#f39c12', '#ff5555',
@@ -389,10 +371,8 @@ describe('значения по умолчанию совпадают с пал�
     ]);
   });
 
-  it('режимы и приоритеты зданий', () => {
-    expect(Object.values(BUILDING_MODES).map((m) => m.color)).toEqual([
-      '#8be9fd', '#ff5555', '#3ee07f', '#7f849f', '#ffb86c',
-    ]);
+  it('режимы зданий', () => {
+    expect(Object.values(BUILDING_MODES).map((m) => m.color)).toEqual(['#8be9fd', '#ff5555', '#3ee07f']);
   });
 });
 
@@ -545,7 +525,7 @@ describe('правка применяется', () => {
     setTuningOverrides({ 'color.map.red': '#123456', 'color.ui.rose.400': '#abcdef' });
     expect(THEME_COLORS.cyberRed).toBe(0x123456);
     expect(BUILDING_MODES.overclock.color).toBe('#abcdef');
-    expect(getSeverityColor('critical')).toBe('#abcdef');
+    expect(getProfitabilityColor('negative')).toBe('#abcdef');
     setTuningOverrides({ 'color.ui.rarity.epic': '#010101', 'color.ui.galaxy_feature.nebula': '#020202' });
     expect(ARTIFACT_RARITY_CONFIGS.epic.color).toBe('#010101');
     expect(getSpecialFeatureColor('nebula')).toBe('#020202');

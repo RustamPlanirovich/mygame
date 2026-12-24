@@ -1,7 +1,7 @@
 /**
  * ЧТО НАПИСАНО НА КАРТОЧКЕ ПОЛИТИКИ (bigplan 71).
  *
- * Цена включения и содержание прятались за значком «i» без подписи, а кнопка «Активировать» брала
+ * Цена включения и содержание прятались за значком «i» без подписи, а кнопка «Включить» брала
  * 200 влияния за политику, которой хватало на секунду: обещание «Влияния хватит на 13с» стояло
  * рядом мелкой строкой, и никто не переспрашивал. Тексты собраны здесь, а не в разметке, чтобы
  * карточка и справочник в «Справке» говорили одно и то же и это проверял тест.
@@ -79,13 +79,13 @@ export function policyEffectLines(policy: Policy): PolicyLine[] {
 export const policyPriceText = (policy: Pick<Policy, 'influenceCost' | 'influenceUpkeep'>): string =>
   `${formatWhole(policy.influenceCost)} влияния сразу и ${formatWhole(policy.influenceUpkeep)}/с, пока работает`;
 
-/** Подсказка «Деактивировать»: отключение бесплатно, но дорога назад — нет. */
+/** Вопрос «Отключить?» и подробности карточки: отключение бесплатно, но дорога назад — нет. */
 export const policyOffHint = (policy: Pick<Policy, 'influenceCost'>): string =>
   `Влияние за включение не вернётся. Включить снова — ещё раз ${formatWhole(policy.influenceCost)}.`;
 
-/** «100», «1.5», «12.50K»: сотые у целой цены только мешают. */
+/** «100», «1.5», «2 000»: сотые у целой цены только мешают, и «2.00K» читалось как две тысячи с дробью. */
 const formatWhole = (value: number): string =>
-  value < 1000 ? String(Math.round(value * 100) / 100) : formatNumber(value);
+  value < 1000 ? String(Math.round(value * 100) / 100) : value < 1e6 ? Math.round(value).toLocaleString('ru-RU') : formatNumber(value);
 
 export interface PolicyStart {
   policy: Pick<Policy, 'name' | 'influenceCost' | 'influenceUpkeep'>;

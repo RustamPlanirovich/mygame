@@ -15,7 +15,7 @@ import { CHAPTERS } from '../core/constants/chapters';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import { SANDBOX_MAP_ID, SANDBOX_RULES } from '../core/constants/maps';
 import { ascensionMultipliersFor, ascensionUnlocksFor } from '../core/constants/ascension';
-import { ascensionRewardLines, megastructureWarning, restartMessage, waitAdvice } from '../core/systems/restartSummary';
+import { ascensionRewardLines, megastructureWarning, restartMessage, restartQuestion, waitAdvice } from '../core/systems/restartSummary';
 import type { MegastructureId } from '../core/gameTypes';
 import type { MapId } from '../core/gameTypes.maps';
 
@@ -92,9 +92,10 @@ describe('вопрос «Начать новый забег?»', () => {
 
   it('обещанные QP, чертежи и концовки остаются', () => {
     veteran(IDS.slice(0, 1));
-    const { keep, gain } = prestigeSummaryNow(undefined);
+    const { keep, rows } = prestigeSummaryNow(undefined);
     const expected = S().calculatePrestigeGain();
-    expect(gain.at(-1)!.replace(/\s/g, '')).toBe(`итого:${expected}QP`);
+    expect(rows.at(-1)!.label).toBe('Итого');
+    expect(rows.at(-1)!.value.replace(/\s/g, '')).toBe(`${expected}QP`);
     expect(prestigeSummaryNow(undefined).prize[0].replace(/\s/g, '')).toBe(`${expected}QuantumPoints`);
     expect(keep).toContain('квантовые чертежи: 2');
     expect(keep.join()).toContain('концовки: 1');
@@ -102,6 +103,46 @@ describe('вопрос «Начать новый забег?»', () => {
     expect(S().prestige.availableQuantumPoints).toBe(1_234 + expected);
     expect(S().prestige.blueprints).toHaveLength(2);
     expect(S().prestige.stats.endingsAchieved).toEqual(['digital_god']);
+  });
+});
+
+describe('«Получите» и окно вопроса (bigplan 73)', () => {
+  it('пять источников видны и на пустом забеге — с тарифом, а не только те, что уже платят', () => {
+    const { rows } = prestigeSummaryNow(undefined);
+    expect(rows.map((row) => row.label.split(/ [\d]/)[0])).toEqual([
+      'Пик производства',
+      'Технологии',
+      'Кредиты забега',
+      'Остаток очков исследований',
+      'Влияние',
+      'Итого',
+    ]);
+    expect(rows.slice(0, 5).every((row) => row.idle && row.value === '0' && row.note !== '')).toBe(true);
+    expect(rows[2].note).toBe('1 QP за 500K ₡');
+  });
+
+  it('слагаемые таблицы складываются в то, что платит кнопка', () => {
+    veteran(IDS.slice(0, 2));
+    const { rows } = prestigeSummaryNow(undefined);
+    const number = (text: string) => Number(text.replace(/[^\d]/g, ''));
+    const terms = rows.filter((row) => row.value.startsWith('+') && row.label !== 'Глава пройдена');
+    const subtotal = terms.reduce((sum, row) => sum + number(row.value), 0);
+    const chapter = number(rows.find((row) => row.label === 'Глава пройдена')?.value ?? '0');
+    expect(rows.some((row) => row.label.startsWith('Мегаструктуры'))).toBe(true);
+    // Множителей в этой партии нет: итог — сумма со штрафом за шесть престижей и наградой за главу.
+    expect(Math.floor(subtotal * 0.92 ** 6) + chapter).toBe(S().calculatePrestigeGain());
+  });
+
+  it('в вопросе — те же три блока, а предупреждение и планета стоят над ними', () => {
+    veteran(IDS.slice(0, 2));
+    const summary = prestigeSummaryNow('map_barren_moon');
+    const { warning, message, blocks, note } = restartQuestion(summary);
+    expect(warning).toContain('снесёт мегаструктуры');
+    expect(message).toContain('Луна');
+    expect(blocks.map((b) => b.tone)).toEqual(['gain', 'lose', 'keep']);
+    expect(blocks[1].items).toEqual(summary.lose);
+    expect(blocks[2].items).toEqual(summary.keep);
+    expect(note).toContain('Отменить нельзя');
   });
 });
 
@@ -143,7 +184,7 @@ describe('вопрос «Вознестись?»', () => {
     for (const before of [0, 1, 2]) {
       S().resetGame();
       veteran(IDS, before);
-      const promised = ascensionSummaryNow().gain;
+      const promised = ascensionSummaryNow().prize;
       const points = S().calculateAscensionGain();
       S().performAscension();
       const { ascension } = S();

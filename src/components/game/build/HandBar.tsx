@@ -1,0 +1,70 @@
+/**
+ * ПОЛОСА «ЗДАНИЕ В РУКЕ» (bigplan 73): что ставим, почём и как бросить.
+ *
+ * После «Взять» каталог на телефоне уходит, а на компьютере нажатие по карте строит, — и единственным
+ * напоминанием была строка в подвале каталога. Здание остаётся в руке и после постройки, поэтому цена и
+ * нехватка — здесь же: вторая плавильня дороже первой, и отказ не должен быть неожиданностью.
+ */
+import { X } from 'lucide-react';
+import { useGameStore, calculateCost, calculateCreditCost } from '../../../features/gameStore';
+import { dropBuilding } from '../../../features/placement';
+import { getBuildingEmoji } from '../../../core/constants/buildingEmoji';
+import type { Building } from '../../../core/gameTypes';
+import { depositLabel } from '../../../core/i18n/label';
+import { D } from '../../../core/math/format';
+import { requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { shortageOf } from '../../../core/systems/placement';
+import { shortageNote } from '../../../core/systems/priceWait';
+import { GameIcon } from '../../ui/icons';
+import { PriceLine } from './BuildRow';
+
+export function HandBar({ building }: { building: Building }) {
+  const resources = useGameStore((s) => s.resources);
+  const credits = useGameStore((s) => s.currency.credits);
+  const cost = calculateCost(building);
+  const creditCost = calculateCreditCost(building);
+  const shortage = shortageOf(
+    cost,
+    creditCost,
+    (r) => ({ held: resources[r]?.amount ?? D(0), cap: resources[r]?.max ?? D(0) }),
+    credits,
+  );
+  const lack = shortageNote(shortage, (r) => resources[r]?.production ?? D(0));
+  const deposit = requiredDepositForBuilding(building.id);
+  const [touch, click] = deposit
+    ? [`Коснитесь жилы «${depositLabel(deposit)}»`, `Нажмите жилу «${depositLabel(deposit)}» на карте`]
+    : ['Коснитесь клетки', 'Нажмите клетку на карте'];
+
+  return (
+    <div
+      role="status"
+      className="pointer-events-auto flex w-full min-w-0 items-center gap-2 rounded-md border border-accent/50 bg-surface-2/95 py-1.5 pl-3 pr-1.5 text-[12px] leading-snug shadow-elev-3 md:w-auto md:max-w-[520px]"
+    >
+      <GameIcon icon={getBuildingEmoji(building.id)} size={18} className="shrink-0 text-accent" />
+      <div className="min-w-0 flex-1">
+        <p className="text-content-secondary">
+          <span className="text-sm font-semibold text-content-primary">{building.name}</span>
+          {' · '}
+          <PriceLine cost={cost} credits={creditCost} shortage={shortage} />
+        </p>
+        {lack ? (
+          <p className="text-warning">не хватает: {lack}</p>
+        ) : (
+          <p className="text-content-muted">
+            <span className="hidden [@media(hover:none)]:inline">{touch}</span>
+            <span className="[@media(hover:none)]:hidden">{click}, Esc — убрать</span>
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        aria-label="Убрать здание из руки"
+        title="Убрать из руки"
+        onClick={() => dropBuilding()}
+        className="icon-btn hud-touch h-9 w-9 shrink-0 md:h-8 md:w-8"
+      >
+        <X size={18} />
+      </button>
+    </div>
+  );
+}

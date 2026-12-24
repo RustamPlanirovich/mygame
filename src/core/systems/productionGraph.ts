@@ -34,6 +34,7 @@ import { scanGrid } from './gridScan';
 import { outputGain, type OutputMeter } from './outputMeter';
 import { activityPlan, solveActivity, stockLimits } from './productionActivity';
 import { isStorageFull } from './storageAlarm';
+import type { SupplyPlace } from './supplyAdvice';
 
 // ============================================================================
 // ТИПЫ
@@ -105,6 +106,8 @@ export interface GraphNode {
   starvedLoss?: Decimal;
   /** Ресурс тратят, но на базе не делают: чем это закрыть прямо сейчас (supplyAdvice.ts). */
   supply?: string;
+  /** Куда идти за названным в `supply`. */
+  supplyPlace?: SupplyPlace;
   /** Излишек можно продать прямо сейчас: ресурс торгуется, и «Рынок» уже открыт (liveProduction.ts). */
   sellable?: boolean;
 }
@@ -527,6 +530,16 @@ function markIdle(field: ProductionGraph, graph: ProductionGraph, power?: (key: 
 export function isOverflowing(node: GraphNode): boolean {
   const s = node.stock;
   return s !== null && isStorageFull(s) && node.balance.gt(0);
+}
+
+/**
+ * Ресурса с избытком: склад полон, и его же производители из-за этого стоят. Расчёт у такого показывает минус —
+ * выпуск простоя вычтен, а расход нет, — и руда при полном складе краснела «0 %» (bigplan 73).
+ */
+export function isStuffed(node: GraphNode): boolean {
+  const s = node.stock;
+  if (s === null || !isStorageFull(s)) return false;
+  return node.balance.gt(0) || Boolean(node.held?.some((row) => row.by === node.resource));
 }
 
 const idleRow = (row: IdleShare, stopped: string, slowed: string): string => {

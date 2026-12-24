@@ -17,7 +17,7 @@ import { baseOutputMeter } from './outputMeter';
 import { applyLiveData, buildFieldGraph, type ProductionGraph } from './productionGraph';
 import { isTradeable } from './spotMarket';
 import { isStorageFull } from './storageAlarm';
-import { supplyHint, type SupplyState } from './supplyAdvice';
+import { supplyAdvice, type SupplyState } from './supplyAdvice';
 
 export type LiveProductionState = SupplyState & Pick<
   GameState,
@@ -117,7 +117,9 @@ export function liveProductionGraph(state: LiveProductionState): ProductionGraph
   for (const node of graph.values()) {
     node.sellable = isMarketOpen && isTradeable(node.resource);
     if (node.resource === 'energy' || node.producers.length > 0 || node.consumption.lte(0)) continue;
-    node.supply = supplyHint(node.resource, state);
+    const { text, place } = supplyAdvice(node.resource, state);
+    node.supply = text;
+    node.supplyPlace = place ?? undefined;
   }
   return graph;
 }

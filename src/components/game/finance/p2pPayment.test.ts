@@ -61,8 +61,8 @@ describe('Платёж по P2P-займу (аудит 12.2026, п. 33)', () => 
     }
   });
 
-  it('карточка займа не трогает кредиты колонии', () => {
-    const source = readFileSync(new URL('./LoanManager.tsx', import.meta.url), 'utf8');
+  it('карточка займа не трогает кассу базы', () => {
+    const source = readFileSync(new URL('./MyDebts.tsx', import.meta.url), 'utf8');
     expect(source).toContain('payP2PLoanFromVault');
     expect(source).not.toMatch(/useGameStore|currency\.credits/);
   });

@@ -9,26 +9,13 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { Bottleneck, BottleneckSeverity } from '../core/gameTypes.analytics';
+import type { Bottleneck } from '../core/gameTypes.analytics';
 import { resourceLabel } from '../core/i18n/label';
 import { formatRate } from '../core/math/format';
 import { heldText, isOverflowing, ownDeficit, starvedText, stockRunwaySeconds, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
 
-/** На сколько секунд должно хватать запаса, чтобы беда считалась не такой срочной. */
-export const RUNWAY_HIGH_SECONDS = 5 * 60;
-export const RUNWAY_MEDIUM_SECONDS = 30 * 60;
-
 /** Расхождение меньше процента — округление ставок, а не дефицит. */
 const DEFICIT_NOISE = 0.01;
-
-const SEVERITY_ORDER: Record<BottleneckSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
-
-function severityOf(runway: number | null): BottleneckSeverity {
-  if (runway === null) return 'critical';
-  if (runway < RUNWAY_HIGH_SECONDS) return 'high';
-  if (runway < RUNWAY_MEDIUM_SECONDS) return 'medium';
-  return 'low';
-}
 
 /** Что сделать. Число зданий — по средней ставке главного производителя, уже с уровнями и режимом. */
 export function bottleneckAdvice(node: GraphNode, deficit: Decimal): string {
@@ -72,7 +59,6 @@ export function detectBottlenecks(graph: ProductionGraph): Bottleneck[] {
     found.push({
       id: `bottleneck_${node.resource}`,
       resource: node.resource,
-      severity: severityOf(runway),
       node,
       deficit,
       timeToDepletion: runway,
@@ -81,7 +67,6 @@ export function detectBottlenecks(graph: ProductionGraph): Bottleneck[] {
   }
   return found.sort(
     (a, b) =>
-      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
       (a.timeToDepletion ?? 0) - (b.timeToDepletion ?? 0) ||
       a.node.efficiency - b.node.efficiency ||
       a.resource.localeCompare(b.resource),
@@ -102,11 +87,4 @@ export function noBottleneckText(graph: ProductionGraph): string {
   return full.length > 0
     ? `Сырья хватает, но склад полон: ${full.map((node) => resourceLabel(node.resource)).join(', ')}.`
     : 'Узких мест нет.';
-}
-
-const SEVERITY_PENALTY: Record<BottleneckSeverity, number> = { critical: 15, high: 10, medium: 5, low: 2 };
-
-/** Сколько процентов узкие места снимают с оценки базы. */
-export function calculateBottleneckPenalty(bottlenecks: readonly Bottleneck[]): number {
-  return Math.min(100, bottlenecks.reduce((sum, b) => sum + SEVERITY_PENALTY[b.severity], 0));
 }

@@ -137,6 +137,29 @@ describe('доход виден в пределах часа', () => {
   });
 });
 
+describe('«за час принесёт» под формой — то, что придёт на самом деле (bigplan 73)', () => {
+  it('фонд и вклад: обещанное сходится с выплаченным', async () => {
+    give({ balance: '20000' });
+    const promised = fin.extraIncomePerHour({ kind: 'fund', id: 'growth_leaders' }, D(20_000)).toNumber();
+    store().investInFund('growth_leaders', D(20_000));
+    await play(HOUR);
+    expect(promised).toBeCloseTo(320, 6);
+    expect(bank()).toBeCloseTo(promised, 6);
+
+    const more = fin.extraIncomePerHour({ kind: 'vault' }, D(1000)).toNumber();
+    expect(more).toBeCloseTo(1000 * VAULT, 6);
+  });
+
+  it('вклад выше потолка и вложенный долг не приносят ничего — и форма этого не обещает', () => {
+    give({ savingsBalance: '1e12' });
+    expect(fin.extraIncomePerHour({ kind: 'vault' }, D(1000)).toNumber()).toBe(0);
+    give({ savingsBalance: '0' });
+    fin.useFinanceStore.setState({ loans: [{ id: 'l', status: 'active', remainingBalance: '5000' } as never] });
+    expect(fin.extraIncomePerHour({ kind: 'fund', id: 'growth_leaders' }, D(5000)).toNumber()).toBe(0);
+    expect(fin.extraIncomePerHour({ kind: 'fund', id: 'growth_leaders' }, D(6000)).toNumber()).toBeCloseTo(16, 6);
+  });
+});
+
 describe('«занял и вложил» не окупается', () => {
   /** Сутки игры: что осталось у игрока за вычетом долга. */
   async function dayWith(loan: number) {

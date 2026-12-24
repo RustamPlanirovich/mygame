@@ -1,50 +1,63 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type Decimal from 'break_eternity.js';
-import type { ResourceType, Building } from '../../core/gameTypes';
+import type { ResourceType } from '../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../core/constants/labels';
 import { formatNumber } from '../../core/math/format';
 import { plural } from '../../core/i18n/plural';
 import { isTradeable } from '../../core/systems/spotMarket';
+import { isBuildCategoryOpen, selectChapterPrestige } from '../../core/constants/chapters';
+import { useGameStore } from '../../features/gameStore';
+import { followGoalLink } from '../../features/goalNavigation';
 import { useUiStore } from '../../features/uiStore';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
-import { Pin, X, Search, Factory } from 'lucide-react';
+import { Fold } from '../ui';
+import { Pin, X, Search } from 'lucide-react';
 
-function productionTone(p: Decimal | undefined) {
-  if (!p) return 'text-cyber-text-dim';
-  if (p.gt(0)) return 'text-cyber-green';
-  if (p.lt(0)) return 'text-cyber-red';
-  return 'text-cyber-text-dim';
+type Stock = { amount: Decimal; max: Decimal; production: Decimal };
+
+/** Меньше сотой доли — остаток после округления, а не запас. */
+const isHeld = (stock: Stock) => stock.amount.gte(0.01) || !stock.production.eq(0);
+const isFull = (stock: Stock) => stock.max.gt(0) && stock.amount.gte(stock.max);
+
+function rateTone(rate: Decimal): string {
+  if (rate.gt(0)) return 'text-cyber-green';
+  return rate.lt(0) ? 'text-cyber-red' : 'text-cyber-text-dim';
 }
 
-/**
- * Подсчитывает количество зданий, производящих ресурс
- */
-function countProducingBuildings(buildings: Building[], resource: ResourceType): number {
-  let count = 0;
-  for (const b of buildings) {
-    if (b.production && b.production[resource] && b.count > 0) {
-      count += b.count;
-    }
-  }
-  return count;
+/** Одна строка склада. У полного вместо скорости — «Продать»: ноль в секунду и так понятен (bigplan 73). */
+function StockRow({ id, stock, pin, children }: { id: ResourceType; stock: Stock; pin: ReactNode; children?: ReactNode }) {
+  return (
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+      <span className="min-w-0 flex-1 truncate text-sm text-cyber-text">{RESOURCE_LABEL[id]}</span>
+      <span className="font-mono text-xs tabular-nums text-cyber-text">
+        {formatNumber(stock.amount)}
+        <span className="text-cyber-text-dim"> / {formatNumber(stock.max)}</span>
+      </span>
+      {children || (
+        <span className={`w-20 text-right font-mono text-xs tabular-nums ${rateTone(stock.production)}`}>
+          {stock.production.gt(0) ? '+' : ''}
+          {formatNumber(stock.production)}/с
+        </span>
+      )}
+      {pin}
+    </li>
+  );
 }
 
 export function WarehousePopover(props: {
   open: boolean;
   onClose: () => void;
   resources: Record<ResourceType, { amount: Decimal; max: Decimal; production: Decimal }>;
-  // В сторе buildings — массив; раньше проп был объявлен как Record и совпадал только
-  // потому, что Object.values() одинаково работает и с массивом.
-  buildings: Building[];
   isPinned: (id: ResourceType) => boolean;
   togglePin: (id: ResourceType) => void;
   /** Достигнут лимит закреплённых ресурсов — новые звёздочки не сработают. */
   isFull?: boolean;
   maxPins?: number;
 }) {
-  const { open, onClose, resources, buildings, isPinned, togglePin } = props;
+  const { open, onClose, resources, isPinned, togglePin } = props;
   const openMarket = useUiStore((s) => s.openMarket);
   const marketOpen = useSectionOpen('market');
+  const storageOpen = useGameStore((s) => isBuildCategoryOpen('storage', selectChapterPrestige(s), s.scenario));
   const pinLimitReached = props.isFull ?? false;
   const maxPins = props.maxPins ?? 0;
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -135,6 +148,37 @@ export function WarehousePopover(props: {
 
   if (!open) return null;
 
+  const pinButton = (key: ResourceType) => {
+    // У энергии закрепления нет: запас и так всегда в шапке.
+    if (key === 'energy') return <span className="w-7 shrink-0" />;
+    const pinned = isPinned(key);
+    const refused = !pinned && pinLimitReached;
+    return (
+      <button
+        type="button"
+        // Без disabled на достигнутом лимите клик просто ничего не делал: normalizePins
+        // отрезает всё за пределами MAX_PINS, и это читалось как «кнопка не работает».
+        disabled={refused}
+        aria-pressed={pinned}
+        aria-label={`${pinned ? 'Открепить' : 'Закрепить'}: ${RESOURCE_LABEL[key]}`}
+        className={`icon-btn hud-touch w-7 shrink-0 ${pinned ? 'text-cyber-green' : refused ? 'opacity-40' : 'text-cyber-text-dim'}`}
+        onClick={() => togglePin(key)}
+        title={pinned ? 'Открепить' : refused ? `Закреплено максимум ${maxPins} ресурсов — открепите любой` : 'Закрепить в шапке'}
+      >
+        <Pin size={13} className={pinned ? 'fill-current' : ''} />
+      </button>
+    );
+  };
+  const goTo = (go: () => void) => () => {
+    onClose();
+    go();
+  };
+  const searching = searchQuery.trim() !== '';
+  // Полный накопитель энергии — норма, а не потеря товара: чинить в нём нечего.
+  const full = searching ? [] : entries.filter((e) => e.key !== 'energy' && isFull(e));
+  const held = filteredEntries.filter((e) => !full.includes(e) && (searching || isHeld(e)));
+  const none = searching ? [] : entries.filter((e) => !full.includes(e) && !isHeld(e));
+
   return (
     <div
       ref={panelRef}
@@ -177,101 +221,59 @@ export function WarehousePopover(props: {
         )}
       </div>
 
-      {/* Resources grid */}
-      <div className="grid grid-cols-2 gap-2 overflow-y-auto pr-1 flex-1">
-        {filteredEntries.map(({ key, amount, max, production }) => {
-          if (!amount || !max) return null;
-          const full = max.gt(0) && amount.gte(max);
-          const pinned = isPinned(key);
-          const producingCount = countProducingBuildings(buildings, key);
-          
-          return (
-            <div 
-              key={key} 
-              className={`border rounded p-2.5 bg-cyber-black/40 transition-colors ${
-                pinned 
-                  ? 'border-cyber-green/50 bg-cyber-green/5' 
-                  : 'border-cyber-gray/40 hover:border-cyber-gray/60'
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                {/* Левая часть - информация */}
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-sm text-cyber-blue font-bold truncate">{RESOURCE_LABEL[key]}</span>
-                    {producingCount > 0 && (
-                      <span 
-                        className="flex items-center gap-0.5 text-[10px] text-cyber-text-dim shrink-0"
-                        title={`Этот ресурс ${producingCount === 1 ? 'делает' : 'делают'} ${producingCount} ${plural(producingCount, 'здание', 'здания', 'зданий')}`}
-                      >
-                        <Factory size={10} />
-                        <span>{producingCount}</span>
-                      </span>
-                    )}
-                  </div>
-                  <div className={`text-xs font-mono mt-0.5 ${full ? 'text-cyber-red' : 'text-cyber-text'}`}>
-                    {formatNumber(amount)} / {formatNumber(max)}
-                    {full && <span className="ml-1.5 text-[9px] text-cyber-red font-sans uppercase">Полно</span>}
-                  </div>
-                  <div className={`text-xs font-mono ${productionTone(production)}`}>
-                    {production?.gt(0) ? '+' : ''}{formatNumber(production)}/с
-                  </div>
-                  {/* Полный склад — повод продать, а не только узнать об этом (bigplan 73). */}
-                  {full && marketOpen && isTradeable(key) && (
-                    <button
-                      type="button"
-                      className="hud-touch mt-0.5 text-xs text-cyber-blue underline underline-offset-2 hover:text-cyber-text"
-                      onClick={() => {
-                        onClose();
-                        openMarket('spot');
-                      }}
-                    >
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+        {full.length > 0 && (
+          <section>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-cyber-red">Полны ({full.length})</h3>
+              {storageOpen && (
+                <button
+                  type="button"
+                  className="btn btn-xs hud-touch"
+                  onClick={goTo(() => followGoalLink({ target: { to: 'catalog', category: 'storage' } }))}
+                >
+                  Расширить склад
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-cyber-text-dim">Здания, которые это делают, стоят, пока нет места.</p>
+            <ul className="divide-y divide-cyber-gray/30">
+              {full.map(({ key, ...stock }) => (
+                <StockRow key={key} id={key} stock={stock} pin={pinButton(key)}>
+                  {marketOpen && isTradeable(key) && (
+                    <button type="button" className="btn btn-xs hud-touch w-20" onClick={goTo(() => openMarket('spot'))}>
                       Продать
                     </button>
                   )}
-                </div>
-
-                {/* Кнопка закрепления. У энергии её нет: запас и так всегда в шапке. */}
-                {key !== 'energy' && <button
-                  type="button"
-                  // Без disabled на достигнутом лимите клик просто ничего не делал: normalizePins
-                  // отрезает всё за пределами MAX_PINS, и это читалось как «кнопка не работает».
-                  disabled={!pinned && pinLimitReached}
-                  className={`p-1.5 rounded border transition-all shrink-0 ${
-                    pinned
-                      ? 'border-cyber-green bg-cyber-green/20 text-cyber-green'
-                      : pinLimitReached
-                        ? 'border-cyber-gray/30 text-cyber-text-dim/40 cursor-not-allowed'
-                        : 'border-cyber-gray/50 hover:border-cyber-blue text-cyber-text-dim hover:text-cyber-blue'
-                  }`}
-                  onClick={() => togglePin(key)}
-                  title={
-                    pinned
-                      ? 'Открепить'
-                      : pinLimitReached
-                        ? `Закреплено максимум ${maxPins} ресурсов — открепите любой`
-                        : 'Закрепить в панели'
-                  }
-                >
-                  <Pin size={12} className={pinned ? 'fill-current' : ''} />
-                </button>}
-              </div>
-            </div>
-          );
-        })}
+                </StockRow>
+              ))}
+            </ul>
+          </section>
+        )}
+        {held.length > 0 && (
+          <section>
+            {!searching && <h3 className="text-sm font-semibold text-cyber-text">Есть на складе</h3>}
+            <ul className="divide-y divide-cyber-gray/30">
+              {held.map(({ key, ...stock }) => <StockRow key={key} id={key} stock={stock} pin={pinButton(key)} />)}
+            </ul>
+          </section>
+        )}
+        {none.length > 0 && (
+          <Fold title={`Ещё ${none.length}, ${plural(none.length, 'которого', 'которых', 'которых')} нет`}>
+            <ul className="divide-y divide-cyber-gray/30">
+              {none.map(({ key, ...stock }) => <StockRow key={key} id={key} stock={stock} pin={pinButton(key)} />)}
+            </ul>
+          </Fold>
+        )}
+        {searching && held.length === 0 && (
+          <p className="py-4 text-center text-sm text-cyber-text-dim">Ничего не найдено по запросу «{searchQuery}»</p>
+        )}
       </div>
-
-      {/* Пустой результат поиска */}
-      {filteredEntries.length === 0 && searchQuery && (
-        <div className="text-center py-4 text-cyber-text-dim text-sm">
-          Ничего не найдено по запросу "{searchQuery}"
-        </div>
-      )}
 
       {/* Footer */}
       <div className="text-[11px] text-cyber-text-dim mt-3 pt-2 border-t border-cyber-gray/30 flex-shrink-0 flex items-center gap-2">
         <Pin size={10} className="text-cyber-green" />
-        <span>Закреплённые ресурсы стоят в нижней строке шапки</span>
+        <span>Закреплённые стоят в шапке</span>
       </div>
     </div>
   );

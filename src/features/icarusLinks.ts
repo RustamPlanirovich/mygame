@@ -16,10 +16,16 @@ import type { BuildPanelCategory } from '../core/gameTypes';
 import { CHAPTERS } from '../core/constants/chapters';
 import { CHAPTER_SECTION_LABEL } from '../core/constants/sectionLabels';
 import { useGameStore } from './gameStore';
-import { useUiStore, type IcarusTabId, type MarketTabId, type PanelSectionId } from './uiStore';
+import { useUiStore, type IcarusTabId, type MarketTabId, type PanelSectionId, type PrestigeTabId } from './uiStore';
 
 export type IcarusTarget =
-  | { kind: 'section'; section: PanelSectionId; buildCategory?: BuildPanelCategory; marketTab?: MarketTabId }
+  | {
+      kind: 'section';
+      section: PanelSectionId;
+      buildCategory?: BuildPanelCategory;
+      marketTab?: MarketTabId;
+      prestigeTab?: PrestigeTabId;
+    }
   | { kind: 'icarus'; tab: IcarusTabId };
 
 export interface IcarusLink {
@@ -31,7 +37,7 @@ export interface IcarusLink {
 const section = (
   label: string,
   id: PanelSectionId,
-  extra: { buildCategory?: BuildPanelCategory; marketTab?: MarketTabId } = {},
+  extra: { buildCategory?: BuildPanelCategory; marketTab?: MarketTabId; prestigeTab?: PrestigeTabId } = {},
 ): IcarusLink => ({ label, target: { kind: 'section', section: id, ...extra } });
 
 /** Реплики с фиксированным id. Реплики-настроение (flavor_*) и пролог ссылок не имеют — им некуда вести. */
@@ -45,8 +51,9 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   first_wave_repelled: section('Бой', 'combat'),
   wave_outmatched: section('Бой', 'combat'),
   threat_grows: section('Бой', 'combat'),
-  prestige_offer: section('Престиж', 'prestige'),
-  archive_exhausted: section('Престиж', 'prestige'),
+  // Обе реплики — про сам перезапуск, а не про магазин улучшений (bigplan 73).
+  prestige_offer: section('Престиж', 'prestige', { prestigeTab: 'prestige' }),
+  archive_exhausted: section('Престиж', 'prestige', { prestigeTab: 'prestige' }),
   proximity_rules: section('Строительство', 'build'),
   quests_ready: section('Забрать награды', 'quests'),
   research_points: section('Исследования', 'research'),
@@ -58,7 +65,7 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   policies_slots: section('Политика', 'politics'),
   galaxies_differ: section('Галактики', 'galaxies'),
   // Планета выбирается на экране перезапуска — туда и ведёт реплика про другие планеты.
-  maps_differ: section('Выбор планеты', 'prestige'),
+  maps_differ: section('Выбор планеты', 'prestige', { prestigeTab: 'prestige' }),
   ecology_low: section('Энергия и экология', 'power'),
   platform_out_of_fuel: section('Отправить караван', 'logistics'),
   fleet_roles: section('Флот', 'fleet'),
@@ -112,5 +119,9 @@ export function followIcarusLink(target: IcarusTarget): void {
     useGameStore.getState().setUiPrefs({ buildPanel: { category: target.buildCategory } });
   }
   if (target.marketTab) ui.setMarketTab(target.marketTab);
+  if (target.prestigeTab) {
+    ui.openPrestige(target.prestigeTab);
+    return;
+  }
   ui.open(target.section);
 }

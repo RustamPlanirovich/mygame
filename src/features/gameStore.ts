@@ -540,26 +540,6 @@ export function resetBuildingRuleCache(): void {
 }
 
 /**
- * Остановить или запустить клетку — ЕДИНСТВЕННОЕ место, где меняется `grid.tileDisabled`
- * поштучно (bigplan 42). Возвращает частичное состояние для `set`.
- *
- * Возвращает ПУСТОЙ патч, если значение не меняется: кэш ставок производства сравнивает
- * `tileDisabledRef` по ссылке (см. `core/systems/construction.ts`), и новый объект на каждую
- * секундную проверку правил сбрасывал бы пересчёт всей базы.
- */
-function setTileDisabled(state: GameState, tileKey: string, disabled: boolean): Partial<GameState> {
-  const current = state.grid.tileDisabled?.[tileKey] ?? false;
-  if (current === disabled) return {};
-
-  const tileDisabled = { ...(state.grid.tileDisabled ?? {}) };
-  if (disabled) tileDisabled[tileKey] = true;
-  // Ложь не храним: запись `false` для каждой когда-либо выключенной клетки — мусор в сейве.
-  else delete tileDisabled[tileKey];
-
-  return { grid: { ...state.grid, tileDisabled } };
-}
-
-/**
  * Снимок величин для правил автоматизации. Считается ОДИН раз на всю базу: правила читают
  * общебазовые показатели, и пересчитывать их на каждую клетку значило бы умножить работу
  * на число зданий без единого нового числа.
@@ -752,7 +732,7 @@ import {
   withPaidCredits,
   withUpgradePaid,
 } from '../core/systems/baseStock';
-import { MAX_BUILDING_LEVEL, planUpgrade } from '../core/systems/upgradePlan';
+import { MAX_BUILDING_LEVEL, planBulkUpgrade, planUpgrade } from '../core/systems/upgradePlan';
 import { applyEventEffects, generateRandomEvent } from '../core/systems/randomEventEffects';
 import { STARTER_MAP_ID, lifetimeStatsOf, mapRunPatch, mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
 import { plural } from '../core/i18n/plural';
@@ -1157,6 +1137,48 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
   };
 }
 
+/**
+ * Улучшить сразу несколько клеток (bigplan 73). Платим теми же `payFromBase` и ставим те же работы, что одиночное
+ * улучшение, но одним обновлением: двадцать отдельных пересобирали бы состояние двадцать раз.
+ */
+function queueUpgrades(state: GameState, coords: readonly GridCoord[], steps: number): GameState | Partial<GameState> {
+  const target = activeGridOf(state);
+  const { grid } = target;
+  const start = purseOf(state);
+  const plan = planBulkUpgrade(
+    grid,
+    state.buildings,
+    coords.map(keyOf),
+    (res) => getBuf(start.buffers, 'base', res),
+    start.credits,
+    steps,
+  );
+  const purse = plan.items.length > 0 ? payFromBase(start, plan.price) : null;
+  if (!purse) return state;
+
+  const startedAt = Date.now();
+  const tileJobs = { ...(grid.tileJobs ?? {}) };
+  for (const { key, plan: one } of plan.items) {
+    tileJobs[key] = {
+      kind: 'upgrade',
+      buildingId: grid.tiles[key],
+      startedAt,
+      duration: Math.round(one.seconds * 1000),
+      targetLevel: one.level,
+      ...paidOf(one.price),
+    };
+  }
+  return {
+    resources: purse.resources,
+    currency: { ...state.currency, credits: purse.credits },
+    ...patchActiveGrid(state, target, { tileJobs }, purse.buffers),
+    // Десять улучшений разом — те же десять, что по одному: и в мастерстве Разгона тоже.
+    ...(steps === 1 && target.kind === 'base'
+      ? { stats: bumpMastery(state.stats, 'manualUpgrades', plan.items.length) }
+      : {}),
+  };
+}
+
 /** Сказать, почему улучшения не будет. true — отказано: молчаливый отказ выглядит поломкой (bigplan 73). */
 function refuseUpgrade(state: GameState, coord: GridCoord): boolean {
   const { grid } = activeGridOf(state);
@@ -1483,8 +1505,11 @@ export const useGameStore = create<GameState>((set, get) => ({
             ...paidOf(price),
           },
         },
-        selected: pos,
-        selectedBuildId: null, // Сбрасываем режим строительства после установки
+        /*
+         * Здание остаётся в руке (bigplan 73): десять одинаковых ставят десятью нажатиями, а не двадцатью.
+         * Клетку отпускаем: она больше не «куда поставить», и открывать на ней нечего.
+         */
+        selected: grid.selected && keyOf(grid.selected) === k ? null : grid.selected,
       };
 
       // Лимиты складов считаются по клеткам БАЗЫ, где бы ни шла стройка.
@@ -4764,6 +4789,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         newNotifications.push({
           type: 'warning',
           title: 'Месторождение выработано',
+          // Где это — по одному номеру клетки не найти: клик по плашке ведёт карту туда (bigplan 73).
+          tile: first,
           message:
             depletedTiles.length === 1
               ? `${firstBuilding?.name ?? 'Добывающее здание'} на клетке ${first} разрушено: жила пуста. Снесите его, чтобы вернуть часть вложенного.`
@@ -6007,6 +6034,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: 'success' as const,
             title: job.kind === 'build' ? 'Здание построено' : 'Улучшение завершено',
+            tile: key,
+            routine: true,
             message:
               job.kind === 'build'
                 ? (buildingsMap.get(job.buildingId)?.name ?? job.buildingId)
@@ -7977,6 +8006,10 @@ export const useGameStore = create<GameState>((set, get) => ({
   upgradeBuildingAt: (coord) => {
     if (refuseUpgrade(get(), coord)) return;
     set((state) => queueUpgrade(state, coord, 1));
+  },
+
+  upgradeBuildingsAt: (coords, steps) => {
+    set((state) => queueUpgrades(state, coords, steps));
   },
 
   downgradeBuildingAt: (coord) => {
@@ -10147,23 +10180,6 @@ export const useGameStore = create<GameState>((set, get) => ({
   setBuildingMode: (tileKey: string, mode: BuildingMode) => {
     const updateTileSettings = get().updateTileSettings;
     updateTileSettings(tileKey, { mode });
-  },
-
-  /**
-   * Включить/выключить здание (bigplan 42).
-   *
-   * Пишет ТОЛЬКО в `grid.tileDisabled` — единственный флаг остановки. Раньше здесь было ещё
-   * и `tileSettings.enabled`, а кнопка «ОТКЛЮЧИТЬ» в инспекторе (`toggleBuildingDisabled`)
-   * писала лишь `tileDisabled`: в обратную сторону состояния расходились, и тумблер в
-   * настройках показывал «работает» у остановленного здания.
-   */
-  setBuildingEnabled: (tileKey: string, enabled: boolean) => {
-    set((state) => {
-      // Тот же запрет, что у кнопки в инспекторе и у массового выключения.
-      const buildingId = state.grid.tiles[tileKey];
-      if (!buildingId || !isBuildingDisableable(buildingId)) return state;
-      return setTileDisabled(state, tileKey, !enabled);
-    });
   },
 
   /**

@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useGameStore } from '../../features/gameStore';
 import { CHAPTER_FINAL_STEP_ID, SCENARIO, SCENARIO_IDS } from '../constants/scenario';
 import { STEP_DONE } from '../constants/scenarioDone';
+import { TECHNOLOGIES } from '../constants/technologies';
 import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
 import { STEPS_WITH_LINK, goalLinks, type GoalTarget } from './goalLinks';
@@ -84,6 +85,24 @@ describe('куда ведёт цель', () => {
       { label: 'Открыть «Вознесение»', target: { to: 'prestige', tab: 'ascension' } },
     ]);
     expect(goalLinks(S(), { kind: 'restart', stepId: null, section: 'prestige' })[0].target).toEqual({ to: 'prestige', tab: 'prestige' });
+  });
+});
+
+describe('седьмая глава (bigplan 73)', () => {
+  it('шаги про технологии ведут к самой технологии, шаги про взносы — на стройку, а не к концовкам', () => {
+    expect(targets('mega_orbit')).toEqual([{ to: 'technology', technologyId: 'space_stations' }]);
+    expect(targets('mega_blueprint')).toEqual([{ to: 'technology', technologyId: 'megastructures' }]);
+    for (const id of ['mega_first', 'mega_quarter', 'mega_half', 'mega_three_quarters', 'megastructure']) {
+      expect(targets(id), id).toEqual([{ to: 'megastructures', tab: 'build' }]);
+    }
+  });
+
+  it('технологии в ссылках существуют', () => {
+    for (const id of SCENARIO_IDS) {
+      for (const target of targets(id)) {
+        if (target.to === 'technology') expect(Object.keys(TECHNOLOGIES), id).toContain(target.technologyId);
+      }
+    }
   });
 });
 

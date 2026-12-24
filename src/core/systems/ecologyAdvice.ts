@@ -23,9 +23,12 @@ export const RECYCLER_ID = 'recycler_mk1';
 
 export interface EcologyAdvice {
   text: string;
-  /** Куда ведёт кнопка: включить подпрограмму или поставить здание. null — сделать пока нечего. */
-  action: 'scrubber' | 'recycler' | null;
+  /** Что можно сделать прямо сейчас, лучшее первым. Пусто — нечего. */
+  actions: EcologyAction[];
 }
+
+/** Включить освоенного «Санитара»; дойти до него, пока он не освоен; поставить переработчик. */
+export type EcologyAction = 'scrubber' | 'scrubber_locked' | 'recycler';
 
 export function ecologyAdvice(state: EcologyState): EcologyAdvice {
   const prestige = chapterPrestigeOf(state);
@@ -47,18 +50,18 @@ export function ecologyAdvice(state: EcologyState): EcologyAdvice {
   if (reachable && mastery.done) {
     return {
       text: `Включите «${scrubber.name}» в «Ядре ИКАРа»: от ${formatNumber(scrubber.energyPerSecond)} ⚡/с.`,
-      action: 'scrubber',
+      actions: canBuild ? ['scrubber', 'recycler'] : ['scrubber'],
     };
   }
-  if (canBuild) return { text: `Поставьте «${recycler.name}»: он убирает мусор.`, action: 'recycler' };
+  if (canBuild) return { text: `Поставьте «${recycler.name}»: он убирает мусор.`, actions: ['recycler'] };
   if (reachable) {
     return {
       text: `«${scrubber.name}» в «Ядре ИКАРа» уберёт мусор, но сначала его надо открыть: ${mastery.label}, сделано ${mastery.have} из ${mastery.need}.`,
-      action: 'scrubber',
+      actions: ['scrubber_locked'],
     };
   }
-  if (working) return { text: `«${scrubber.name}» уже жжёт мусор — следите, чтобы ему хватало энергии.`, action: null };
-  return { text: 'Убирать мусор пока нечем: выключите здания, без которых можно обойтись.', action: null };
+  if (working) return { text: `«${scrubber.name}» уже жжёт мусор — следите, чтобы ему хватало энергии.`, actions: [] };
+  return { text: 'Убирать мусор пока нечем: выключите здания, без которых можно обойтись.', actions: [] };
 }
 
 /** Реплика ИКАРа и подпись на экранах: во что обходится мусор и чем его убрать. */

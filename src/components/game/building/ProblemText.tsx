@@ -1,0 +1,77 @@
+/**
+ * ПОЧЕМУ ЗДАНИЕ СТОИТ — одни слова на список «Здания» и на само здание (bigplan 73).
+ *
+ * Причину решает core/systems/buildingRoster.ts, здесь — подпись. Названное в ней нажимается и ведёт туда,
+ * где причину устраняют.
+ */
+import type { ResourceType } from '../../../core/gameTypes';
+import { resourceLabel } from '../../../core/i18n/label';
+import type { RosterProblem } from '../../../core/systems/buildingRoster';
+import { supplyAdvice } from '../../../core/systems/supplyAdvice';
+import { useGameStore } from '../../../features/gameStore';
+import { followIcarusLink } from '../../../features/icarusLinks';
+import { supplyLink } from '../../../features/supplyLinks';
+import { PlaceLink } from '../PlaceLink';
+
+/** Чего нет — и куда за этим идти. Идти некуда — остаётся совет словами: ссылка в никуда хуже текста. */
+function MissingInput({ resource, withAdvice }: { resource: ResourceType; withAdvice: boolean }) {
+  const advice = supplyAdvice(resource, useGameStore.getState());
+  const link = supplyLink(advice.place);
+  return (
+    <>
+      нет сырья:{' '}
+      {link ? (
+        <button type="button" className="place-link" title={advice.text} onClick={() => followIcarusLink(link.target)}>
+          {resourceLabel(resource)}
+          <span aria-hidden="true"> ▸</span>
+        </button>
+      ) : (
+        resourceLabel(resource)
+      )}
+      {(withAdvice || !link) && <span className="font-normal text-content-muted">. {advice.text}</span>}
+    </>
+  );
+}
+
+export function ProblemText({
+  problem,
+  onPlatform,
+  withAdvice = false,
+}: {
+  problem: RosterProblem;
+  onPlatform: boolean;
+  /** Сказать и что делать: в списке на это нет места, у самого здания — есть. */
+  withAdvice?: boolean;
+}) {
+  switch (problem.kind) {
+    case 'ruined':
+      return <>жила выработана — здание можно только разобрать</>;
+    case 'unpowered':
+      // У платформы сеть общая: дело не в расстоянии до генератора, а в нехватке.
+      if (onPlatform) return <>нет энергии</>;
+      return (
+        <>
+          вне энергосети: <PlaceLink target={{ to: 'building', buildingId: 'generator_mk1' }}>поставить генератор</PlaceLink>
+        </>
+      );
+    case 'no_deposit':
+      return <>стоит не на своей жиле</>;
+    case 'policy':
+      return (
+        <>
+          остановлено политикой: <PlaceLink target={{ to: 'section', section: 'politics' }}>Политика</PlaceLink>
+        </>
+      );
+    case 'off':
+      return <>выключено</>;
+    case 'input':
+      return problem.resource ? <MissingInput resource={problem.resource} withAdvice={withAdvice} /> : <>нет сырья</>;
+    case 'full':
+      if (!problem.resource) return <>склад полон</>;
+      return (
+        <>
+          склад полон: <PlaceLink target={{ to: 'warehouse' }}>{resourceLabel(problem.resource)}</PlaceLink>
+        </>
+      );
+  }
+}

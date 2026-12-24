@@ -49,8 +49,8 @@ export const UPGRADE_DEFS: Record<
     costFactor: 1.55,
   },
   sector_expansion: {
-    name: 'Сектор: Расширение',
-    description: 'Увеличивает размер сетки фабрики (+2×2 клеток за уровень).',
+    name: 'Расширить поле',
+    description: 'Карта базы становится больше на 2×2 клетки за уровень.',
     maxLevel: 8,
     baseCost: { energy: D(450), steel: D(40) },
     costFactor: 1.75,
@@ -71,7 +71,7 @@ for (const [id, def] of Object.entries(UPGRADE_DEFS) as Array<[UpgradeId, (typeo
       maxLevel: {
         label: 'Предел уровня',
         min: 0,
-        // «Сектор: Расширение» растит поле: дальше 12 уровней рендер карты начинает тяжелеть.
+        // «Расширить поле» растит поле: дальше 12 уровней рендер карты начинает тяжелеть.
         max: id === 'sector_expansion' ? 12 : 100,
         int: true,
       },

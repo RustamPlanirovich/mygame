@@ -1,20 +1,17 @@
 /**
- * Настройки здания (Фаза 5): режим, авто-продажа, правила.
- * Живут во вкладке «Настройки» инспектора (Scens/17, §3.8).
+ * Настройки здания: режим, авто-продажа, правила. Живут во вкладке «Настройки» инспектора (Scens/17, §3.8).
  *
- * Вёрстка рассчитана на боковую панель (~400px): мелкий шрифт, плотные отступы, подвкладки
- * прокручиваются по горизонтали.
+ * Одной страницей, без подвкладок (bigplan 73): вкладки внутри вкладок прятали авто-продажу, а «Режим»
+ * открывался вторым выключателем, пятью режимами — два из них тоже «выключено» — и пресетами, которые
+ * выбирали один из тех же режимов. Выключатель теперь один — в «Обзоре».
  */
 
-import { useState, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useGameStore } from '../../../features/gameStore';
-import { EmptyState, NumberField, Tabs, type TabItem } from '../../ui';
-import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
+import { EmptyState, Fold, NumberField } from '../../ui';
 import { chapterPrestigeOf, isSectionUnlocked } from '../../../core/constants/chapters';
 import {
   BUILDING_MODES,
-  SETTINGS_PRESETS,
-  applyPreset,
   createDefaultTileSettings,
   type BuildingMode,
   type TileBuildingSettings,
@@ -47,156 +44,65 @@ import { isBuildingDisableable } from '../../../core/constants/buildingCategorie
 import { TRADEABLE_RESOURCES } from '../../../core/constants/market';
 import { resourceLabel } from '../../../core/i18n/label';
 import type { ResourceType } from '../../../core/gameTypes';
-import { GameIcon, IconText } from '../../ui/icons';
-
-export type SettingsTabId = 'mode' | 'auto' | 'rules';
-
-const SETTINGS_TABS: TabItem<SettingsTabId>[] = [
-  { id: 'mode', label: '⚙️ Режим' },
-  { id: 'auto', label: '🤖 Авто-продажа' },
-  { id: 'rules', label: '📋 Правила' },
-];
+import { GameIcon } from '../../ui/icons';
 
 export interface BuildingSettingsContentProps {
   tileKey: string;
-  /**
-   * С какой подвкладки открыть. Нужна ссылке «правило меняется во вкладке „Правила“» из
-   * «Обзора»: без неё игрок попадал бы на «Режим» и искал правила сам.
-   */
-  initialTab?: SettingsTabId;
+  /** Пришли по ссылке «Правила» из «Обзора»: блок правил сразу раскрыт. */
+  openRules?: boolean;
 }
 
-export function BuildingSettingsContent({ tileKey, initialTab = 'mode' }: BuildingSettingsContentProps) {
-  const [activeTab, setActiveTab] = useState<SettingsTabId>(initialTab);
-
+export function BuildingSettingsContent({ tileKey, openRules = false }: BuildingSettingsContentProps) {
   const buildingId = useGameStore((s) => s.grid.tiles[tileKey]);
   const buildings = useGameStore((s) => s.buildings);
   const tileSettings = useGameStore((s) => s.grid.tileSettings?.[tileKey]);
-  // Автопродажа идёт на биржу: до её главы вкладки нет (Scens/16, §1.4).
+  // Автопродажа идёт на биржу: до её главы блока нет (Scens/16, §1.4).
   const marketUnlocked = useGameStore((s) => isSectionUnlocked('market', chapterPrestigeOf(s)));
-  // Остановка живёт в grid.tileDisabled — там же, где её видит кнопка в инспекторе (bigplan 42).
-  const disabled = useGameStore((s) => s.grid.tileDisabled?.[tileKey] ?? false);
-
   const setBuildingMode = useGameStore((s) => s.setBuildingMode);
-  const setBuildingEnabled = useGameStore((s) => s.setBuildingEnabled);
-  const updateTileSettings = useGameStore((s) => s.updateTileSettings);
 
-  const building = useMemo(() =>
-    buildings.find(b => b.id === buildingId),
-    [buildings, buildingId]
-  );
-
-  if (!buildingId || !building) {
-    return <EmptyState title="Здание не найдено" />;
-  }
+  const building = useMemo(() => buildings.find((b) => b.id === buildingId), [buildings, buildingId]);
+  if (!buildingId || !building) return <EmptyState title="Здание не найдено" />;
 
   // Создаём дефолтные настройки если их нет
   const settings: TileBuildingSettings = tileSettings ?? createDefaultTileSettings(tileKey, buildingId);
-
-  const currentMode = BUILDING_MODES[settings.mode];
-
   /*
-   * Какими ручными переключателями распоряжаются правила. Считается здесь и раздаётся
-   * вкладкам: переключатель, который правило вернёт обратно через секунду, обязан сказать
-   * об этом заранее — иначе он читается как сломанная кнопка.
+   * Какими ручными переключателями распоряжаются правила: переключатель, который правило вернёт обратно
+   * через секунду, обязан сказать об этом заранее — иначе он читается как сломанная кнопка.
    */
   const rules = rulesOf(settings);
-  const powerRules = rulesControlling(rules, 'power');
-  const modeRules = rulesControlling(rules, 'mode');
-
-  // Получаем ресурсы, которые потребляет/производит здание
   const consumedResources = Object.keys(building.consumption ?? {}) as ResourceType[];
   const producedResources = Object.keys(building.production ?? {}) as ResourceType[];
-
-  const tabs = SETTINGS_TABS.filter((tab) => tab.id !== 'auto' || marketUnlocked);
-  /*
-   * Вкладка авто-продажи исчезает без главы биржи. Если открыть её как стартовую (или глава
-   * «закрылась» новым циклом), содержимое не должно показываться без своей вкладки.
-   */
-  const shownTab: SettingsTabId = activeTab === 'auto' && !marketUnlocked ? 'mode' : activeTab;
+  const working = rules.filter((r) => r.enabled).length;
 
   return (
-    <div className="space-y-3">
-      {/* Статус */}
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded border border-cyber-border bg-cyber-darker p-2">
-        <div className="flex items-center gap-2">
-          <span
-            className="h-3 w-3 rounded-full"
-            style={{ backgroundColor: disabled ? cssColor(UI_COLOR.ink[400]) : currentMode.color }}
-          />
-          <span className="text-xs">
-            {disabled ? (powerRules.length > 0 ? 'Остановлено правилом' : 'Отключено') : currentMode.name}
-          </span>
-        </div>
-      </div>
-
-      {/* Подвкладки в узкой панели могут не влезть — ряд прокручивается. */}
-      <div className="overflow-x-auto">
-        <Tabs items={tabs} value={shownTab} onChange={setActiveTab} size="sm" scroll />
-      </div>
-
-      {/* Контент подвкладок */}
-      <div>
-        {shownTab === 'mode' && (
-          <ModeTab
-            settings={settings}
-            disabled={disabled}
-            powerRules={powerRules}
-            modeRules={modeRules}
-            onModeChange={(mode) => setBuildingMode(tileKey, mode)}
-            onEnabledChange={(enabled) => setBuildingEnabled(tileKey, enabled)}
-          />
-        )}
-
-        {shownTab === 'auto' && (
-          <AutoSellTab
-            settings={settings}
-            tileKey={tileKey}
-            producedResources={producedResources}
-            rules={rules}
-          />
-        )}
-
-        {shownTab === 'rules' && (
-          <RulesTab
-            settings={settings}
-            tileKey={tileKey}
-            canDisable={isBuildingDisableable(buildingId)}
-            consumedResources={consumedResources}
-            producedResources={producedResources}
-          />
-        )}
-      </div>
-
-      {/*
-        Пресеты были в подвале модалки. Во вкладке подвала нет, поэтому они идут последним
-        блоком: применяются ко всем подвкладкам сразу, и место под ними честнее, чем над.
-      */}
-      <div className="border-t border-cyber-border pt-2">
-        <p className="mb-2 text-xs text-cyber-muted">Быстрые пресеты:</p>
-        <div className="flex flex-wrap gap-2">
-          {Object.values(SETTINGS_PRESETS).map(preset => (
-            <button
-              key={preset.id}
-              onClick={() => {
-                // Применяем пресет полностью через applyPreset
-                const newSettings = applyPreset(settings, preset.id, producedResources);
-                updateTileSettings(tileKey, newSettings);
-              }}
-              className="btn btn-xs"
-              title={preset.description}
-            >
-              <GameIcon icon={preset.emoji} /> {preset.name}
-            </button>
-          ))}
-        </div>
-      </div>
+    <div className="space-y-4 text-[12px]">
+      <ModeChoice
+        mode={settings.mode}
+        modeRules={rulesControlling(rules, 'mode')}
+        onChange={(mode) => setBuildingMode(tileKey, mode)}
+      />
+      {marketUnlocked && producedResources.length > 0 && (
+        <AutoSell settings={settings} tileKey={tileKey} producedResources={producedResources} rules={rules} />
+      )}
+      <Fold
+        title="Правила"
+        note={rules.length > 0 ? `включено ${working} из ${rules.length}` : 'нет'}
+        defaultOpen={openRules || rules.length > 0}
+      >
+        <Rules
+          settings={settings}
+          tileKey={tileKey}
+          canDisable={isBuildingDisableable(buildingId)}
+          consumedResources={consumedResources}
+          producedResources={producedResources}
+        />
+      </Fold>
     </div>
   );
 }
 
 // ═══════════════════════════════════════════════════════════════
-// ТАБЫ
+// БЛОКИ
 // ═══════════════════════════════════════════════════════════════
 
 interface RuleControlNoteProps {
@@ -218,8 +124,8 @@ function RuleControlNote({ rules, what, hint }: RuleControlNoteProps) {
   if (rules.length === 0) return null;
 
   return (
-    <div className="mt-2 rounded border border-cyber-blue/30 bg-cyber-blue/10 p-2 text-xs text-cyber-muted">
-      <p className="text-cyber-text">
+    <div className="mt-2 rounded border border-info/40 bg-info/10 p-2 text-[12px] text-content-muted">
+      <p className="text-content-primary">
         <GameIcon icon="🤖" /> {what} управляет {rules.length > 1 ? 'правила' : 'правило'}: {rules.map(r => describeRule(r)).join('; ')}
       </p>
       <p className="mt-0.5">{hint}</p>
@@ -227,90 +133,53 @@ function RuleControlNote({ rules, what, hint }: RuleControlNoteProps) {
   );
 }
 
-interface ModeTabProps {
-  settings: TileBuildingSettings;
-  /** Остановлено ли здание. Источник — grid.tileDisabled, тот же, что у кнопки в инспекторе. */
-  disabled: boolean;
-  /** Правила, распоряжающиеся остановкой. */
-  powerRules: BuildingRule[];
+const percent = (share: number): string => `${Math.round(share * 100)}%`;
+
+function ModeChoice({
+  mode,
+  modeRules,
+  onChange,
+}: {
+  mode: BuildingMode;
   /** Правила, распоряжающиеся режимом работы. */
   modeRules: BuildingRule[];
-  onModeChange: (mode: BuildingMode) => void;
-  onEnabledChange: (enabled: boolean) => void;
-}
-
-function ModeTab({ settings, disabled, powerRules, modeRules, onModeChange, onEnabledChange }: ModeTabProps) {
+  onChange: (mode: BuildingMode) => void;
+}) {
   return (
-    <div className="space-y-4">
-      {/* Включение/выключение */}
-      <div className="p-3 bg-cyber-darker rounded-lg">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <h3 className="text-sm font-medium text-cyber-text">Статус здания</h3>
-            <p className="text-xs text-cyber-muted">Включить или выключить работу здания</p>
-          </div>
+    <section>
+      <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Режим работы</h3>
+      <div role="radiogroup" aria-label="Режим работы" className="space-y-1.5">
+        {Object.values(BUILDING_MODES).map((one) => (
           <button
-            onClick={() => onEnabledChange(disabled)}
-            className={`w-14 h-7 shrink-0 rounded-full transition-colors relative ${
-              disabled ? 'bg-cyber-darker border border-cyber-border' : 'bg-cyber-green'
+            key={one.id}
+            type="button"
+            role="radio"
+            aria-checked={mode === one.id}
+            onClick={() => onChange(one.id)}
+            className={`hud-touch flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left ${
+              mode === one.id ? 'border-accent bg-accent/10' : 'border-edge hover:border-info'
             }`}
           >
-            <span
-              className={`absolute top-1 w-5 h-5 rounded-full bg-white transition-all ${
-                disabled ? 'left-1' : 'left-8'
-              }`}
-            />
+            <GameIcon icon={one.emoji} size={16} className="shrink-0 text-content-muted" />
+            <span className="min-w-0 flex-1 text-sm font-semibold text-content-primary">{one.name}</span>
+            <span className="shrink-0 text-right leading-snug text-content-muted">
+              выпуск {percent(one.productionMultiplier)}
+              <br />
+              сырьё {percent(one.consumptionMultiplier)} · энергия {percent(one.energyMultiplier)}
+            </span>
           </button>
-        </div>
-        <RuleControlNote
-          rules={powerRules}
-          what="Остановкой"
-          hint="Переключатель сработает, но ближайшая проверка правил вернёт своё."
-        />
+        ))}
       </div>
-
-      {/* Выбор режима */}
-      <div>
-        <h3 className="text-sm font-medium text-cyber-text mb-2">Режим работы</h3>
-        <RuleControlNote
-          rules={modeRules}
-          what="Режимом"
-          hint="Выбранный вручную режим продержится до ближайшей проверки правил."
-        />
-        <div className="grid grid-cols-1 gap-2">
-          {Object.values(BUILDING_MODES).map(mode => (
-            <button
-              key={mode.id}
-              onClick={() => onModeChange(mode.id)}
-              className={`flex items-center gap-3 p-2.5 rounded-lg border transition-all text-left ${
-                settings.mode === mode.id
-                  ? 'border-cyber-blue bg-cyber-blue/10'
-                  : 'border-cyber-border hover:border-cyber-blue/50'
-              }`}
-            >
-              <span 
-                className="text-xl w-8 h-8 shrink-0 flex items-center justify-center rounded"
-                style={{ backgroundColor: mode.color + '20' }}
-              >
-                <GameIcon icon={mode.emoji} />
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-medium text-cyber-text">{mode.name}</p>
-                <p className="text-xs text-cyber-muted"><IconText>{mode.description}</IconText></p>
-              </div>
-              <div className="shrink-0 text-right text-[10px]">
-                <p>Производство: <span className={mode.productionMultiplier > 1 ? 'text-green-400' : mode.productionMultiplier < 1 ? 'text-yellow-400' : ''}>{Math.round(mode.productionMultiplier * 100)}%</span></p>
-                <p>Потребление: <span className={mode.consumptionMultiplier < 1 ? 'text-green-400' : mode.consumptionMultiplier > 1 ? 'text-red-400' : ''}>{Math.round(mode.consumptionMultiplier * 100)}%</span></p>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-    </div>
+      <RuleControlNote
+        rules={modeRules}
+        what="Режимом"
+        hint="Выбранный вручную режим продержится до ближайшей проверки правил."
+      />
+    </section>
   );
 }
 
-interface AutoSellTabProps {
+interface AutoSellProps {
   settings: TileBuildingSettings;
   tileKey: string;
   producedResources: ResourceType[];
@@ -318,87 +187,73 @@ interface AutoSellTabProps {
   rules: BuildingRule[];
 }
 
-function AutoSellTab({ settings, tileKey, producedResources, rules }: AutoSellTabProps) {
+function AutoSell({ settings, tileKey, producedResources, rules }: AutoSellProps) {
   const updateAutoSell = useGameStore((s) => s.updateAutoSell);
 
   return (
-    <div className="space-y-3">
-      <p className="text-xs text-cyber-muted">
-        Автоматически продавать ресурсы когда хранилище заполнено выше порога
-      </p>
+    <section>
+      <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Авто-продажа</h3>
+      <div className="space-y-2">
+        {producedResources.map((resource) => {
+          const config = settings.autoSell.find((c) => c.resource === resource);
+          const isEnabled = config?.enabled ?? false;
+          const threshold = config?.threshold ?? 80;
+          // Правила именно по ЭТОМУ ресурсу: продажа стали не должна помечать выключатель руды.
+          const sellRules = rulesControlling(rules, 'autoSell', resource);
+          const update = (patch: { enabled?: boolean; threshold?: number }) =>
+            updateAutoSell(tileKey, { enabled: isEnabled, resource, threshold, keepAmount: config?.keepAmount ?? '0', ...patch });
 
-      {producedResources.length === 0 ? (
-        <EmptyState title="Это здание не производит ресурсы" />
-      ) : (
-        <div className="space-y-2">
-          {producedResources.map(resource => {
-            const config = settings.autoSell.find(c => c.resource === resource);
-            const isEnabled = config?.enabled ?? false;
-            const threshold = config?.threshold ?? 80;
-            // Правила именно по ЭТОМУ ресурсу: продажа стали не должна помечать тумблер руды.
-            const sellRules = rulesControlling(rules, 'autoSell', resource);
-
-            return (
-              <div key={resource} className="p-3 bg-cyber-darker rounded-lg">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium">
-                    {resourceLabel(resource)}
-                  </span>
-                  <button
-                    onClick={() => {
-                      updateAutoSell(tileKey, {
-                        enabled: !isEnabled,
-                        resource,
-                        threshold,
-                        keepAmount: config?.keepAmount ?? '0',
-                      });
-                    }}
-                    className={`w-12 h-6 shrink-0 rounded-full transition-colors relative ${
-                      isEnabled ? 'bg-cyber-green' : 'bg-cyber-darker border border-cyber-border'
-                    }`}
-                  >
-                    <span 
-                      className={`absolute top-1 w-4 h-4 rounded-full bg-white transition-all ${
-                        isEnabled ? 'left-7' : 'left-1'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <RuleControlNote
-                  rules={sellRules}
-                  what="Авто-продажей"
-                  hint="Тумблер и порог переставит ближайшая проверка правил."
-                />
-
-                {isEnabled && (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-3">
-                      <span className="text-xs text-cyber-muted w-14">Порог:</span>
-                      <input
-                        type="range"
-                        min="10"
-                        max="95"
-                        step="5"
-                        value={threshold}
-                        onChange={(e) => {
-                          updateAutoSell(tileKey, {
-                            ...config!,
-                            threshold: Number(e.target.value),
-                          });
-                        }}
-                        className="flex-1"
-                      />
-                      <span className="text-xs w-10 text-right">{threshold}%</span>
-                    </div>
-                  </div>
-                )}
+          return (
+            <div key={resource}>
+              <div className="flex items-center justify-between gap-3">
+                <span className="min-w-0 text-content-secondary">
+                  <span className="text-sm text-content-primary">{resourceLabel(resource)}</span>
+                  <br />
+                  {isEnabled ? `продаёт, когда склад полнее ${threshold}%` : 'не продаёт сама'}
+                </span>
+                <Switch on={isEnabled} label={`Авто-продажа: ${resourceLabel(resource)}`} onChange={(enabled) => update({ enabled })} />
               </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+              {isEnabled && (
+                <input
+                  type="range"
+                  aria-label="Порог заполнения склада, %"
+                  min="10"
+                  max="95"
+                  step="5"
+                  value={threshold}
+                  onChange={(e) => update({ threshold: Number(e.target.value) })}
+                  className="mt-1 w-full"
+                />
+              )}
+              <RuleControlNote
+                rules={sellRules}
+                what="Авто-продажей"
+                hint="Выключатель и порог переставит ближайшая проверка правил."
+              />
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** Выключатель: ползунок с подписью для читалки — раньше три самодельных отличались размером и молчали. */
+function Switch({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      title={on ? 'Включено' : 'Выключено'}
+      onClick={() => onChange(!on)}
+      className={`icon-btn relative h-6 w-11 shrink-0 rounded-full border ${on ? 'border-accent bg-accent' : 'border-edge bg-surface-1'}`}
+    >
+      <span
+        className={`absolute top-1/2 h-4 w-4 -translate-y-1/2 rounded-full bg-content-primary transition-all ${on ? 'left-6' : 'left-1'}`}
+      />
+    </button>
   );
 }
 
@@ -417,7 +272,7 @@ function AutoSellTab({ settings, tileKey, producedResources, rules }: AutoSellTa
  * вкладки (или клик по другой клетке) терял бы набранное правило.
  */
 
-interface RulesTabProps {
+interface RulesProps {
   settings: TileBuildingSettings;
   tileKey: string;
   /** Умеет ли игра останавливать это здание: у неотключаемых нет и кнопки в инспекторе. */
@@ -426,7 +281,7 @@ interface RulesTabProps {
   producedResources: ResourceType[];
 }
 
-function RulesTab({ settings, tileKey, canDisable, consumedResources, producedResources }: RulesTabProps) {
+function Rules({ settings, tileKey, canDisable, consumedResources, producedResources }: RulesProps) {
   const upsertBuildingRule = useGameStore((s) => s.upsertBuildingRule);
   const removeBuildingRule = useGameStore((s) => s.removeBuildingRule);
 
@@ -479,7 +334,7 @@ function RulesTab({ settings, tileKey, canDisable, consumedResources, producedRe
 
   return (
     <div className="space-y-3">
-      <p className="text-xs text-cyber-muted">
+      <p className="text-[12px] text-content-muted">
         Правило срабатывает, <b>пока</b> его условия выполняются, и ничего не откатывает обратно —
         обратное действие задаётся вторым правилом. Проверка идёт раз в секунду, правила
         применяются сверху вниз: нижнее переписывает верхнее.
@@ -487,14 +342,14 @@ function RulesTab({ settings, tileKey, canDisable, consumedResources, producedRe
 
       {/* Готовые сценарии */}
       {templates.list.length > 0 && (
-        <div className="rounded-lg bg-cyber-darker p-3">
-          <p className="mb-2 text-xs font-medium text-cyber-text">Готовые сценарии</p>
+        <div className="rounded-lg bg-surface-1 p-3">
+          <p className="mb-2 text-[12px] font-medium text-content-primary">Готовые сценарии</p>
           <div className="flex flex-wrap gap-2">
             {templates.list.map(template => (
               <button
                 key={template.id}
                 onClick={() => applyTemplate(template)}
-                className="btn btn-xs"
+                className="btn hud-touch px-2.5 py-1 text-[12px]"
                 title={template.description}
               >
                 <GameIcon icon={template.emoji} /> {template.name}
@@ -507,7 +362,7 @@ function RulesTab({ settings, tileKey, canDisable, consumedResources, producedRe
       {rules.length === 0 ? (
         <EmptyState
           title="Правил нет"
-          hint="Здание работает так, как настроено на других вкладках."
+          hint="Здание работает так, как настроено выше."
           action={
             <button onClick={addEmptyRule} className="btn btn-info">
               + Своё правило
@@ -529,7 +384,7 @@ function RulesTab({ settings, tileKey, canDisable, consumedResources, producedRe
           ))}
           <button
             onClick={addEmptyRule}
-            className="w-full rounded border border-dashed border-cyber-border px-4 py-2 text-xs text-cyber-muted hover:border-cyber-blue hover:text-cyber-text"
+            className="w-full rounded border border-dashed border-edge px-4 py-2 text-[12px] text-content-muted hover:border-info hover:text-content-primary"
           >
             + Своё правило
           </button>
@@ -581,25 +436,13 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
   return (
     <div
       className={`rounded-lg border p-3 ${
-        rule.enabled ? 'border-cyber-border bg-cyber-darker' : 'border-cyber-border/50 bg-cyber-darker/40'
+        rule.enabled ? 'border-edge bg-surface-1' : 'border-edge-subtle bg-surface-1/50'
       }`}
     >
       {/* Заголовок */}
       <div className="mb-3 flex items-center gap-2">
-        <button
-          onClick={() => onChange({ ...rule, enabled: !rule.enabled })}
-          className={`h-6 w-11 rounded-full transition-colors relative shrink-0 ${
-            rule.enabled ? 'bg-cyber-green' : 'bg-cyber-darker border border-cyber-border'
-          }`}
-          title={rule.enabled ? 'Правило включено' : 'Правило выключено'}
-        >
-          <span
-            className={`absolute top-1 h-4 w-4 rounded-full bg-white transition-all ${
-              rule.enabled ? 'left-6' : 'left-1'
-            }`}
-          />
-        </button>
-        <span className="text-xs text-cyber-muted">#{index + 1}</span>
+        <Switch on={rule.enabled} label={`Правило ${index + 1}`} onChange={(enabled) => onChange({ ...rule, enabled })} />
+        <span className="text-[12px] text-content-muted">#{index + 1}</span>
         <input
           type="text"
           value={rule.name ?? ''}
@@ -607,7 +450,7 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
           placeholder="Название правила"
           className="flex-1 rounded px-2 py-1 text-sm"
         />
-        <button onClick={onRemove} className="text-red-400 hover:text-red-300" title="Удалить правило">
+        <button onClick={onRemove} className="text-danger" title="Удалить правило">
           <GameIcon icon="✕" />
         </button>
       </div>
@@ -615,11 +458,11 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
       {/* Условия */}
       <div className="mb-3">
         <div className="mb-2 flex items-center gap-2">
-          <span className="text-sm font-medium text-cyber-text">Если</span>
+          <span className="text-sm font-medium text-content-primary">Если</span>
           <select
             value={rule.match}
             onChange={(e) => onChange({ ...rule, match: e.target.value as RuleMatch })}
-            className="rounded px-2 py-1 text-xs"
+            className="rounded px-2 py-1 text-[12px]"
           >
             {(Object.keys(MATCH_LABEL) as RuleMatch[]).map(m => (
               <option key={m} value={m}>{MATCH_LABEL[m]}</option>
@@ -645,19 +488,19 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
 
         <button
           onClick={addTrigger}
-          className="mt-2 rounded border border-dashed border-cyber-border px-3 py-1 text-xs text-cyber-muted hover:border-cyber-blue hover:text-cyber-text"
+          className="mt-2 rounded border border-dashed border-edge px-3 py-1 text-[12px] text-content-muted hover:border-info hover:text-content-primary"
         >
           + Условие
         </button>
       </div>
 
       {/* Действие */}
-      <div className="flex flex-wrap items-center gap-2 border-t border-cyber-border pt-3">
-        <span className="text-sm font-medium text-cyber-text">То</span>
+      <div className="flex flex-wrap items-center gap-2 border-t border-edge pt-3">
+        <span className="text-sm font-medium text-content-primary">То</span>
         <select
           value={rule.action.type}
           onChange={(e) => patchAction({ type: e.target.value as RuleActionType })}
-          className="rounded px-2 py-1 text-xs"
+          className="rounded px-2 py-1 text-[12px]"
           title={actionMeta?.hint}
         >
           {availableActions(canDisable).map(meta => (
@@ -669,7 +512,7 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
           <select
             value={rule.action.mode ?? ''}
             onChange={(e) => patchAction({ mode: e.target.value as BuildingMode })}
-            className="rounded px-2 py-1 text-xs"
+            className="rounded px-2 py-1 text-[12px]"
           >
             <option value="">— режим —</option>
             {Object.values(BUILDING_MODES).map(mode => (
@@ -688,14 +531,14 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
         )}
 
         {actionMeta?.needsThreshold && (
-          <label className="flex items-center gap-1 text-xs text-cyber-muted">
+          <label className="flex items-center gap-1 text-[12px] text-content-muted">
             при
             <NumberField
               min={0}
               max={100}
               value={rule.action.threshold ?? 80}
               onCommit={(threshold) => patchAction({ threshold })}
-              className="w-16 rounded px-2 py-1 text-xs"
+              className="w-16 rounded px-2 py-1 text-[12px]"
             />
             % склада
           </label>
@@ -707,16 +550,16 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
             value={rule.action.message ?? ''}
             onChange={(e) => patchAction({ message: e.target.value })}
             placeholder="Текст уведомления (по умолчанию — описание правила)"
-            className="min-w-[12rem] flex-1 rounded px-2 py-1 text-xs"
+            className="min-w-[12rem] flex-1 rounded px-2 py-1 text-[12px]"
           />
         )}
       </div>
 
       {/* Итог и проблемы */}
-      <p className="mt-3 text-xs text-cyber-muted">{describeRule({ ...rule, name: undefined })}</p>
+      <p className="mt-3 text-[12px] text-content-muted">{describeRule({ ...rule, name: undefined })}</p>
 
       {problems.length > 0 && (
-        <ul className="mt-2 space-y-0.5 text-xs text-yellow-400">
+        <ul className="mt-2 space-y-0.5 text-[12px] text-warning">
           {problems.map((problem, i) => (
             <li key={i}>
               <GameIcon icon="⚠️" /> {problem}
@@ -739,7 +582,7 @@ function TriggerRow({ trigger, ownResources, onChange, onRemove }: TriggerRowPro
   const meta = RULE_METRICS[trigger.metric];
 
   return (
-    <div className="flex flex-wrap items-center gap-2 rounded bg-cyber-dark/60 p-2">
+    <div className="flex flex-wrap items-center gap-2 rounded bg-surface-2 p-2">
       <select
         value={trigger.metric}
         onChange={(e) => {
@@ -762,7 +605,7 @@ function TriggerRow({ trigger, ownResources, onChange, onRemove }: TriggerRowPro
               : undefined,
           });
         }}
-        className="rounded px-2 py-1 text-xs"
+        className="rounded px-2 py-1 text-[12px]"
         title={meta?.hint}
       >
         {RULE_METRIC_GROUPS.map(group => (
@@ -788,7 +631,7 @@ function TriggerRow({ trigger, ownResources, onChange, onRemove }: TriggerRowPro
       <select
         value={trigger.op}
         onChange={(e) => onChange({ op: e.target.value as RuleComparator })}
-        className="rounded px-2 py-1 text-xs"
+        className="rounded px-2 py-1 text-[12px]"
       >
         {(Object.keys(COMPARATOR_LABEL) as RuleComparator[]).map(op => (
           <option key={op} value={op}>{COMPARATOR_LABEL[op]}</option>
@@ -798,15 +641,15 @@ function TriggerRow({ trigger, ownResources, onChange, onRemove }: TriggerRowPro
       <NumberField
         value={trigger.value}
         onCommit={(value) => onChange({ value })}
-        className="w-24 rounded px-2 py-1 text-xs"
+        className="w-24 rounded px-2 py-1 text-[12px]"
         aria-label="Значение условия"
       />
-      <span className="text-xs text-cyber-muted">{meta?.unit}</span>
+      <span className="text-[12px] text-content-muted">{meta?.unit}</span>
 
       <div className="flex-1" />
 
       {onRemove && (
-        <button onClick={onRemove} className="text-red-400 hover:text-red-300" title="Убрать условие">
+        <button onClick={onRemove} className="text-danger" title="Убрать условие">
           <GameIcon icon="✕" />
         </button>
       )}
@@ -839,7 +682,7 @@ function ResourceSelect({ value, ownResources, tradeableOnly, onChange }: Resour
     <select
       value={value ?? ''}
       onChange={(e) => onChange(e.target.value as ResourceType)}
-      className="rounded px-2 py-1 text-xs"
+      className="rounded px-2 py-1 text-[12px]"
     >
       <option value="">— ресурс —</option>
       {own.length > 0 && (

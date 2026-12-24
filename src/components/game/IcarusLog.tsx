@@ -10,7 +10,8 @@
  * ОДНА СТРОКА ПО УМОЛЧАНИЮ (Scens/17, §3.4)
  * Развёрнутый лог висел на карте всю партию, хотя читают его раз в несколько минут. Теперь
  * видна последняя реплика в одну строку и счётчик того, что пришло, пока игрок не смотрел;
- * клик раскрывает последние десять. Развёрнутость помнится в сейве слота (uiPrefs.layout).
+ * клик раскрывает последние десять. Тревога, причина которой не ушла, стоит целиком — до трёх строк с кнопкой (bigplan 73):
+ * совет при нуле энергии обрывался на «Накопитель пуст. Здани…». Развёрнутость помнится в сейве слота (uiPrefs.layout).
  * Полный лог — вкладка «Реплики» раздела «Архив», плотность речи — в «Настройках»: её
  * трогают раз за игру, и держать три кнопки на плашке поверх карты незачем.
  *
@@ -25,7 +26,7 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { followIcarusLink, icarusLineLink, type IcarusLink } from '../../features/icarusLinks';
-import { isAdviceSettled } from '../../core/icarus/icarus';
+import { isAdviceSettled, spokenBy, standingEntry } from '../../core/icarus/icarus';
 import { canOpenSection } from '../../core/systems/sectionAccess';
 import type { GameState } from '../../core/gameTypes';
 
@@ -63,7 +64,7 @@ function IcarusLinkButton({ link }: { link: IcarusLink }) {
         e.stopPropagation();
         followIcarusLink(link.target);
       }}
-      className="shrink-0 rounded border border-cyber-blue/40 px-1.5 py-px text-[10px] text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
+      className="min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
       title={`Открыть: ${link.label}`}
     >
       {link.label} ▸
@@ -74,6 +75,7 @@ function IcarusLinkButton({ link }: { link: IcarusLink }) {
 /** Реплика развёрнутого лога: нажимается вся строка, если ей есть куда вести. */
 function LogLine({ entry, isFirst, isLast }: { entry: LogEntry; isFirst: boolean; isLast: boolean }) {
   const link = useAdviceLink(entry.id);
+  const { name, text } = spokenBy(entry);
   return (
     <p
       className={`text-[11px] leading-snug ${isLast ? 'text-cyber-text' : 'text-cyber-text-dim'} ${
@@ -82,13 +84,9 @@ function LogLine({ entry, isFirst, isLast }: { entry: LogEntry; isFirst: boolean
       onClick={link ? () => followIcarusLink(link.target) : undefined}
       title={link ? `Открыть: ${link.label}` : undefined}
     >
-      {/*
-        Канал один на всё повествование, но говорить в нём может не только
-        ИКАР — сцену торговца нельзя приписывать ему. Реплика без автора
-        принадлежит ИКАРу и подписи не требует: он здесь по умолчанию.
-      */}
-      {entry.speaker && <span className="mr-1 text-cyber-yellow">{entry.speaker}:</span>}
-      {entry.text}
+      {/* Канал один на всё повествование, но говорить в нём может не только ИКАР: у каждой реплики — её автор. */}
+      <span className={`mr-1 ${entry.speaker ? 'text-cyber-yellow' : 'text-cyber-blue'}`}>{name}:</span>
+      {text}
       {link && (
         <span className="ml-1.5 inline-block align-baseline">
           <IcarusLinkButton link={link} />
@@ -128,8 +126,18 @@ export function IcarusLog() {
   useBackLayer(expanded && small, () => setUiPrefs({ layout: { icarusLogExpanded: false } }));
 
   const last: LogEntry | undefined = log[log.length - 1];
-  const lastLink = useAdviceLink(last?.id);
-  if (!last) return null;
+  /*
+   * Тревога держится целиком, пока её причина не ушла, даже если после неё ИКАР сказал ещё что-то. Прочитал —
+   * сверни стрелкой: спорить с ним из-за места на карте игрок не должен.
+   */
+  const standing = useGameStore((s) => standingEntry(s.icarus.log, s));
+  const [folded, setFolded] = useState<string | null>(null);
+  const keyOf = (entry: LogEntry) => `${entry.id}_${entry.at}`;
+  const tall = !expanded && standing !== null && folded !== keyOf(standing);
+  const shown = tall ? standing : last;
+  const shownLink = useAdviceLink(shown?.id);
+  if (!shown) return null;
+  const said = spokenBy(shown);
 
   const visible = log.slice(-VISIBLE_LINES);
   const unread = expanded ? 0 : log.filter((entry) => entry.at > seenAt).length;
@@ -137,48 +145,65 @@ export function IcarusLog() {
   const toggle = () => setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
 
   return (
-    /* Позицию задаёт левая нижняя колонка в App.tsx. */
+    /* Позицию задаёт левая нижняя колонка в GameApp.tsx. */
     <div className="pointer-events-auto w-[min(24rem,calc(100vw-1.5rem))]">
       <div className="rounded border border-cyber-blue/40 bg-cyber-black/95 shadow-lg">
         <div className="flex items-center">
-        <button
-          type="button"
-          className="flex min-w-0 flex-1 items-center gap-2 px-2.5 py-1.5 text-left"
-          onClick={toggle}
-          title={expanded ? 'Свернуть' : 'Развернуть последние реплики'}
-        >
-          <Radio size={13} className="shrink-0 text-cyber-blue" />
-          <span className="min-w-0 flex-1 truncate text-xs text-cyber-blue">
-            {expanded ? 'ИКАР' : `${last.speaker ? `${last.speaker}: ` : ''}${last.text}`}
-          </span>
-          {unread > 0 && (
-            <span
-              className="shrink-0 rounded-full px-1.5 text-3xs font-bold tabular-nums text-ink-950"
-              style={{ background: 'var(--info)' }}
-              title={`Новых реплик: ${unread}`}
-            >
-              {unread}
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left"
+            onClick={toggle}
+            aria-expanded={expanded}
+            title={expanded ? 'Свернуть' : 'Развернуть последние реплики'}
+          >
+            <Radio size={13} className="mt-0.5 shrink-0 text-cyber-blue" />
+            <span className={`min-w-0 flex-1 text-xs text-cyber-text ${tall ? 'line-clamp-3' : 'truncate'}`}>
+              <span className={shown.speaker && !expanded ? 'text-cyber-yellow' : 'text-cyber-blue'}>
+                {expanded ? 'ИКАР' : `${said.name}: `}
+              </span>
+              {!expanded && said.text}
+            </span>
+            {unread > 0 && (
+              <span
+                className="shrink-0 rounded-full px-1.5 text-3xs font-bold tabular-nums text-ink-950"
+                style={{ background: 'var(--info)' }}
+                title={`Новых реплик: ${unread}`}
+              >
+                {unread}
+              </span>
+            )}
+            {!tall &&
+              (expanded ? (
+                <ChevronDown size={13} className="shrink-0 text-cyber-text-dim" />
+              ) : (
+                <ChevronUp size={13} className="shrink-0 text-cyber-text-dim" />
+              ))}
+          </button>
+          {!tall && !expanded && shownLink && (
+            <span className="pr-2">
+              <IcarusLinkButton link={shownLink} />
             </span>
           )}
-          {expanded ? (
-            <ChevronDown size={13} className="shrink-0 text-cyber-text-dim" />
-          ) : (
-            <ChevronUp size={13} className="shrink-0 text-cyber-text-dim" />
-          )}
-        </button>
-        {!expanded && lastLink && (
-          <span className="pr-2">
-            <IcarusLinkButton link={lastLink} />
-          </span>
-        )}
         </div>
+        {tall && (
+          <div className="flex items-center justify-between gap-2 px-2.5 pb-1.5">
+            {shownLink ? <IcarusLinkButton link={shownLink} /> : <span />}
+            <button
+              type="button"
+              className="min-h-7 px-1 text-2xs text-cyber-text-dim hover:text-cyber-text"
+              onClick={() => setFolded(keyOf(shown))}
+            >
+              Свернуть
+            </button>
+          </div>
+        )}
 
         {expanded && (
           <>
             <div className="max-h-48 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2">
               {visible.map((entry, index) => (
                 <LogLine
-                  key={`${entry.id}_${entry.at}`}
+                  key={keyOf(entry)}
                   entry={entry}
                   isFirst={index === 0}
                   isLast={index === visible.length - 1}

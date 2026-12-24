@@ -9,7 +9,7 @@
  * Здесь решается только «куда»; открывает — features/goalNavigation.ts.
  */
 import type { BuildPanelCategory, DepositType, GameState } from '../gameTypes';
-import type { IcarusTabId, MarketTabId, PanelSectionId, PrestigeTabId } from '../../features/uiStore';
+import type { IcarusTabId, MarketTabId, MegaTabId, PanelSectionId, PrestigeTabId, ResearchTabId } from '../../features/uiStore';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
 import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
 
@@ -31,6 +31,8 @@ export type GoalTarget =
   | { to: 'warehouse' }
   | { to: 'market'; tab: MarketTabId }
   | { to: 'prestige'; tab: PrestigeTabId }
+  | { to: 'research'; tab: ResearchTabId }
+  | { to: 'megastructures'; tab: MegaTabId }
   | { to: 'section'; section: PanelSectionId };
 
 export interface GoalLink {
@@ -40,6 +42,9 @@ export interface GoalLink {
 
 const SHOW = 'Показать где';
 const show = (target: GoalTarget): GoalLink[] => [{ label: SHOW, target }];
+
+/** Шаги седьмой главы про взносы: «Концовки», открытые в прошлый раз, прятали бы стройку. */
+const megaBuild = () => show({ to: 'megastructures', tab: 'build' });
 
 const catalogAll = show({ to: 'catalog', category: 'all' });
 
@@ -77,6 +82,14 @@ const STEP_LINKS: Record<string, (state: GameState) => GoalLink[]> = {
           { label: 'К платформам', target: { to: 'section', section: 'platforms' } },
         ]
       : catalogAll,
+  // Обе технологии названы в шаге — дерево открывается на них, а не на первой эре.
+  mega_orbit: () => show({ to: 'technology', technologyId: 'space_stations' }),
+  mega_blueprint: () => show({ to: 'technology', technologyId: 'megastructures' }),
+  mega_first: megaBuild,
+  mega_quarter: megaBuild,
+  mega_half: megaBuild,
+  mega_three_quarters: megaBuild,
+  megastructure: megaBuild,
 };
 
 /** Шаги со своей ссылкой — для теста. */
@@ -98,6 +111,8 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
       return target.section;
     case 'market':
     case 'prestige':
+    case 'research':
+    case 'megastructures':
       return target.to;
     case 'technology':
       return 'research';

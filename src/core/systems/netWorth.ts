@@ -39,7 +39,7 @@ export interface NetWorthRow {
 /** Все слагаемые, пустые не показываем. `outside: null` — сервер ещё не ответил. */
 export function netWorthRows(own: OwnMoney, outside: OutsideMoney | null): NetWorthRow[] {
   const rows: NetWorthRow[] = [
-    { id: 'credits', label: 'Кредиты колонии', amount: own.credits },
+    { id: 'credits', label: 'Касса базы', amount: own.credits },
     { id: 'account', label: 'Счёт в банке', amount: own.account },
     { id: 'savings', label: 'Вклад', amount: own.savings },
     { id: 'stocks', label: 'Акции', amount: own.stocks },

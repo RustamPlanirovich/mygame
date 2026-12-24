@@ -13,21 +13,12 @@
 
 import { useGameStore } from '../../features/gameStore';
 import { ARCHIVE_FRAGMENTS, archiveFragment } from '../../core/icarus/archive';
+import { spokenBy } from '../../core/icarus/icarus';
 import { clockText } from '../../core/i18n/saveTexts';
 import { Tabs } from '../ui';
 import { useUiStore, type JournalTabId } from '../../features/uiStore';
 import { IcarusAdvice } from './IcarusLog';
 import { RandomEventsPanel } from './RandomEventsPanel';
-
-/*
- * Кто говорит. В прологе есть реплики носителя — они записаны с тире («— Кто здесь?») и без
- * автора, как и реплики ИКАРа: на плашке их отличает тире, а здесь, где у каждой строки есть
- * подпись, «ИКАР» над словами игрока был бы враньём.
- */
-function speakerOf(entry: { text: string; speaker?: string }): string {
-  if (entry.speaker) return entry.speaker;
-  return entry.text.trimStart().startsWith('—') ? 'Вы' : 'ИКАР';
-}
 
 export function JournalPanel() {
   const unlocked = useGameStore((s) => s.icarus.archive);
@@ -58,23 +49,26 @@ export function JournalPanel() {
             <p className="px-1 text-xs text-content-muted">ИКАР ещё ничего не сказал.</p>
           )}
           {/* Свежие — сверху: сюда приходят за тем, что только что пропустили. */}
-          {[...log].reverse().map((entry) => (
+          {[...log].reverse().map((entry) => {
+            const { name, text } = spokenBy(entry);
+            return (
             <div key={`${entry.id}_${entry.at}`} className="rounded-md border border-edge bg-surface-3 px-2 py-1.5">
               <div className="flex items-baseline gap-2">
-                <span className={`text-xs font-semibold ${speakerOf(entry) === 'ИКАР' ? 'text-info' : 'text-warning'}`}>
-                  {speakerOf(entry)}
+                <span className={`text-xs font-semibold ${name === 'ИКАР' ? 'text-info' : 'text-warning'}`}>
+                  {name}
                 </span>
                 <span className="ml-auto text-xs tabular-nums text-content-muted">
                   {entry.at ? clockText(entry.at, now) : ''}
                 </span>
               </div>
-              <p className="mt-0.5 text-sm leading-snug text-content-primary">{entry.text}</p>
+              <p className="mt-0.5 text-sm leading-snug text-content-primary">{text}</p>
               {/* Та же ссылка «туда, о чём речь», что и в логе на карте. */}
               <div className="mt-1 empty:hidden">
                 <IcarusAdvice lineId={entry.id} />
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <div className="flex flex-col gap-1.5">

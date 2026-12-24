@@ -4,216 +4,67 @@
  * Жила в разделе «Бой» ниже Нано-роя. Вынесена без изменений механики — см. NanoSwarmSection.
  */
 
-import { useMemo } from 'react';
 import { useGameStore } from '../../../features/gameStore';
+import type { AegisUpgradeId } from '../../../core/gameTypes';
 import {
   AEGIS_UPGRADE_DEFS,
   aegisUpgradeCost,
   computeAegisInterference,
   computeAegisInterferenceMultiplier,
-  computeAegisSmartTargetingEnabled,
   computeAegisShieldBoostMultiplier,
   computeAegisTurretOverdriveMultiplier,
   computeAegisAutoRepairPerSecond,
 } from '../../../core/constants/aegis';
-import { GameIcon, IconText } from '../../ui/icons';
+import { Change, UpgradeRow, percentUp, useUpgradePrice } from './UpgradeRow';
+
+const ORDER: AegisUpgradeId[] = ['turret_overdrive', 'shield_boost', 'auto_repair', 'encryption', 'smart_targeting'];
+
+/** Сколько помех снимает «Шифрование»: доля одинакова при любом числе врагов, берём полсотни. */
+const mitigation = (level: number) =>
+  1 - (1 - computeAegisInterferenceMultiplier(50, level, true)) / computeAegisInterference(50);
+
+const EFFECT: Record<AegisUpgradeId, { text: string; at: ((level: number) => string) | null }> = {
+  turret_overdrive: { text: 'к урону турелей', at: (l) => percentUp(computeAegisTurretOverdriveMultiplier(l)) },
+  shield_boost: { text: 'к восстановлению щита', at: (l) => percentUp(computeAegisShieldBoostMultiplier(l)) },
+  auto_repair: {
+    text: 'корпуса в секунду, даже в бою',
+    at: (l) => `+${Math.round(computeAegisAutoRepairPerSecond(l) * 10) / 10}`,
+  },
+  encryption: { text: 'помех, которыми волна замедляет заводы', at: (l) => `−${Math.round(mitigation(l) * 100)}%` },
+  smart_targeting: { text: 'Турели и рой бьют самого крепкого врага: меньше выстрелов впустую.', at: null },
+};
 
 export function AegisSection() {
-  const combat = useGameStore((s) => s.combat);
-  const aegis = useGameStore((s) => s.aegis);
-  const buyAegisUpgrade = useGameStore((s) => s.buyAegisUpgrade);
-  const resources = useGameStore((s) => s.resources);
-
-  const aegisUi = useMemo(() => {
-    const waveActive = combat.waveEndsAt > Date.now();
-    const enemyCount = combat.enemies.length;
-    const raw = computeAegisInterference(enemyCount);
-    const mult = computeAegisInterferenceMultiplier(enemyCount, aegis.levels.encryption ?? 0, waveActive);
-    const effective = waveActive ? 1 - mult : 0;
-    const targeting = computeAegisSmartTargetingEnabled(aegis.levels);
-
-    const smartLevel = aegis.levels.smart_targeting ?? 0;
-    const encLevel = aegis.levels.encryption ?? 0;
-    const shieldBoostLevel = aegis.levels.shield_boost ?? 0;
-    const turretOverdriveLevel = aegis.levels.turret_overdrive ?? 0;
-    const autoRepairLevel = aegis.levels.auto_repair ?? 0;
-
-    const smartCost = aegisUpgradeCost('smart_targeting', smartLevel);
-    const encCost = aegisUpgradeCost('encryption', encLevel);
-    const shieldBoostCost = aegisUpgradeCost('shield_boost', shieldBoostLevel);
-    const turretOverdriveCost = aegisUpgradeCost('turret_overdrive', turretOverdriveLevel);
-    const autoRepairCost = aegisUpgradeCost('auto_repair', autoRepairLevel);
-
-    const canBuy = (cost: ReturnType<typeof aegisUpgradeCost>) =>
-      Object.entries(cost).every(([res, amt]) => !amt || resources[res as keyof typeof resources].amount.gte(amt));
-
-    // Calculate current bonuses
-    const shieldBoostMult = computeAegisShieldBoostMultiplier(shieldBoostLevel);
-    const turretOverdriveMult = computeAegisTurretOverdriveMultiplier(turretOverdriveLevel);
-    const autoRepairPerSec = computeAegisAutoRepairPerSecond(autoRepairLevel);
-
-    return {
-      waveActive,
-      rawPct: Math.round(raw * 100),
-      effectivePct: Math.round(effective * 100),
-      targeting,
-      smart: {
-        level: smartLevel,
-        def: AEGIS_UPGRADE_DEFS.smart_targeting,
-        atMax: smartLevel >= AEGIS_UPGRADE_DEFS.smart_targeting.maxLevel,
-        cost: smartCost,
-        canBuy: canBuy(smartCost),
-      },
-      encryption: {
-        level: encLevel,
-        def: AEGIS_UPGRADE_DEFS.encryption,
-        atMax: encLevel >= AEGIS_UPGRADE_DEFS.encryption.maxLevel,
-        cost: encCost,
-        canBuy: canBuy(encCost),
-      },
-      shieldBoost: {
-        level: shieldBoostLevel,
-        def: AEGIS_UPGRADE_DEFS.shield_boost,
-        atMax: shieldBoostLevel >= AEGIS_UPGRADE_DEFS.shield_boost.maxLevel,
-        cost: shieldBoostCost,
-        canBuy: canBuy(shieldBoostCost),
-        bonus: Math.round((shieldBoostMult - 1) * 100),
-      },
-      turretOverdrive: {
-        level: turretOverdriveLevel,
-        def: AEGIS_UPGRADE_DEFS.turret_overdrive,
-        atMax: turretOverdriveLevel >= AEGIS_UPGRADE_DEFS.turret_overdrive.maxLevel,
-        cost: turretOverdriveCost,
-        canBuy: canBuy(turretOverdriveCost),
-        bonus: Math.round((turretOverdriveMult - 1) * 100),
-      },
-      autoRepair: {
-        level: autoRepairLevel,
-        def: AEGIS_UPGRADE_DEFS.auto_repair,
-        atMax: autoRepairLevel >= AEGIS_UPGRADE_DEFS.auto_repair.maxLevel,
-        cost: autoRepairCost,
-        canBuy: canBuy(autoRepairCost),
-        bonus: autoRepairPerSec,
-      },
-    };
-  }, [combat.waveEndsAt, combat.enemies.length, aegis.levels, resources]);
-
   return (
-    <div className="cyber-panel p-2">
-      <div className="flex items-center justify-between text-[10px] text-cyber-text-dim mb-1.5">
-        <div className="text-cyber-text-dim"><GameIcon icon="🛡️" /> Эгида</div>
-        <div className="text-cyber-gray-light">
-          Интерф.: {aegisUi.waveActive ? (
-            <>
-              -{aegisUi.rawPct}% <GameIcon icon="→" /> -{aegisUi.effectivePct}%
-            </>
-          ) : (
-            '—'
-          )}
-        </div>
-      </div>
-
-      <div className="mt-1.5 grid gap-1.5">
-        <div className="cyber-panel p-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1 min-w-0">
-              <div className="text-[11px] text-cyber-blue font-semibold truncate">{aegisUi.smart.def.name}</div>
-              <div className="text-[9px] text-cyber-text-dim mt-0.5">
-                Ур.: {aegisUi.smart.level}/{aegisUi.smart.def.maxLevel}
-                <span className="text-cyber-gray-light"> · {aegisUi.targeting ? '✓' : '×'}</span>
-              </div>
-            </div>
-            <button
-              className="cyber-button text-[10px] py-1 px-2 shrink-0"
-              disabled={aegisUi.smart.atMax || !aegisUi.smart.canBuy}
-              onClick={() => buyAegisUpgrade('smart_targeting')}
-            >
-              <IconText>{aegisUi.smart.atMax ? 'МАКС' : '↑'}</IconText>
-            </button>
-          </div>
-        </div>
-
-        <div className="cyber-panel p-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1 min-w-0">
-              <div className="text-[11px] text-cyber-blue font-semibold truncate">{aegisUi.encryption.def.name}</div>
-              <div className="text-[9px] text-cyber-text-dim mt-0.5">
-                Ур.: {aegisUi.encryption.level}/{aegisUi.encryption.def.maxLevel}
-              </div>
-            </div>
-            <button
-              className="cyber-button text-[10px] py-1 px-2 shrink-0"
-              disabled={aegisUi.encryption.atMax || !aegisUi.encryption.canBuy}
-              onClick={() => buyAegisUpgrade('encryption')}
-            >
-              <IconText>{aegisUi.encryption.atMax ? 'МАКС' : '↑'}</IconText>
-            </button>
-          </div>
-        </div>
-
-        <div className="cyber-panel p-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1 min-w-0">
-              <div className="text-[11px] text-cyber-blue font-semibold truncate">{aegisUi.shieldBoost.def.name}</div>
-              <div className="text-[9px] text-cyber-text-dim mt-0.5">
-                Ур.: {aegisUi.shieldBoost.level}/{aegisUi.shieldBoost.def.maxLevel}
-                {aegisUi.shieldBoost.bonus > 0 && (
-                  <span className="text-cyber-green"> · +{aegisUi.shieldBoost.bonus}% реген</span>
-                )}
-              </div>
-            </div>
-            <button
-              className="cyber-button text-[10px] py-1 px-2 shrink-0"
-              disabled={aegisUi.shieldBoost.atMax || !aegisUi.shieldBoost.canBuy}
-              onClick={() => buyAegisUpgrade('shield_boost')}
-            >
-              <IconText>{aegisUi.shieldBoost.atMax ? 'МАКС' : '↑'}</IconText>
-            </button>
-          </div>
-        </div>
-
-        <div className="cyber-panel p-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1 min-w-0">
-              <div className="text-[11px] text-cyber-blue font-semibold truncate">{aegisUi.turretOverdrive.def.name}</div>
-              <div className="text-[9px] text-cyber-text-dim mt-0.5">
-                Ур.: {aegisUi.turretOverdrive.level}/{aegisUi.turretOverdrive.def.maxLevel}
-                {aegisUi.turretOverdrive.bonus > 0 && (
-                  <span className="text-cyber-green"> · +{aegisUi.turretOverdrive.bonus}% урон</span>
-                )}
-              </div>
-            </div>
-            <button
-              className="cyber-button text-[10px] py-1 px-2 shrink-0"
-              disabled={aegisUi.turretOverdrive.atMax || !aegisUi.turretOverdrive.canBuy}
-              onClick={() => buyAegisUpgrade('turret_overdrive')}
-            >
-              <IconText>{aegisUi.turretOverdrive.atMax ? 'МАКС' : '↑'}</IconText>
-            </button>
-          </div>
-        </div>
-
-        <div className="cyber-panel p-2">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1 min-w-0">
-              <div className="text-[11px] text-cyber-blue font-semibold truncate">{aegisUi.autoRepair.def.name}</div>
-              <div className="text-[9px] text-cyber-text-dim mt-0.5">
-                Ур.: {aegisUi.autoRepair.level}/{aegisUi.autoRepair.def.maxLevel}
-                {aegisUi.autoRepair.bonus > 0 && (
-                  <span className="text-cyber-green"> · +{aegisUi.autoRepair.bonus.toFixed(1)} HP/с</span>
-                )}
-              </div>
-            </div>
-            <button
-              className="cyber-button text-[10px] py-1 px-2 shrink-0"
-              disabled={aegisUi.autoRepair.atMax || !aegisUi.autoRepair.canBuy}
-              onClick={() => buyAegisUpgrade('auto_repair')}
-            >
-              <IconText>{aegisUi.autoRepair.atMax ? 'МАКС' : '↑'}</IconText>
-            </button>
-          </div>
-        </div>
-      </div>
-    </div>
+    <section className="space-y-1.5">
+      <h3 className="text-xs font-semibold text-content-primary">Эгида</h3>
+      <Interference />
+      {ORDER.map((id) => (
+        <Row key={id} id={id} />
+      ))}
+    </section>
   );
+}
+
+function Row({ id }: { id: AegisUpgradeId }) {
+  const level = useGameStore((s) => s.aegis.levels[id] ?? 0);
+  const buy = useGameStore((s) => s.buyAegisUpgrade);
+  const { name, maxLevel } = AEGIS_UPGRADE_DEFS[id];
+  const { price, missing } = useUpgradePrice(aegisUpgradeCost(id, level));
+  const { text, at } = EFFECT[id];
+  return (
+    // «Эгида: …» в каждом имени повторяла заголовок блока.
+    <UpgradeRow name={name.replace(/^Эгида: /, '')} level={level} maxLevel={maxLevel} price={price} missing={missing} onBuy={() => buy(id)}>
+      {at && <Change from={at(level)} to={level >= maxLevel ? null : at(level + 1)} />} {text}
+    </UpgradeRow>
+  );
+}
+
+/** Помехи есть только во время волны — вне боя строка с прочерком ничего не сообщала. */
+function Interference() {
+  const enemies = useGameStore((s) => (s.combat.waveEndsAt > Date.now() ? s.combat.enemies.length : 0));
+  const level = useGameStore((s) => s.aegis.levels.encryption ?? 0);
+  if (enemies === 0) return null;
+  const slowdown = Math.round((1 - computeAegisInterferenceMultiplier(enemies, level, true)) * 100);
+  return <div className="text-2xs text-warning">Идёт волна: помехи замедляют заводы на {slowdown}%.</div>;
 }

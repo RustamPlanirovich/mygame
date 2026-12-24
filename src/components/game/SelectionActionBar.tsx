@@ -1,39 +1,94 @@
 /**
- * Панель массовых действий над выделенными клетками (bigplan.md, пункты 10 и 28).
+ * ПОЛОСА ВЫДЕЛЕНИЯ: что сделать сразу с несколькими зданиями (bigplan 10, 28 и 73).
  *
- * Появляется только когда что-то выделено, поэтому в обычной игре не занимает места.
- * Показывает сумму возврата ДО подтверждения: массовый снос — самый дорогой способ потерять
- * прогресс, и делать его «на слово» нельзя.
+ * Появляется, только когда что-то выделено. Улучшение первым: ради него и выделяют, а поштучно это двадцать
+ * нажатий на десять плавилен. У каждого действия — цена до нажатия, у серой кнопки — причина словами.
+ * Снос отдельно, справа и красный, и спрашивает всегда, даже если вопрос об одиночном выключен в настройках:
+ * это самый дорогой способ потерять прогресс.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Trash2, Power, PowerOff, X } from 'lucide-react';
+import { X } from 'lucide-react';
 import { demolitionCostOf, demolitionOptionsOf, useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { planDemolition } from '../../core/systems/demolition';
-import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../core/systems/deposits';
-import { useActiveGrid } from './inspector/useActiveGrid';
-import { resourceLabel } from '../../core/i18n/label';
-import { formatNumber } from '../../core/math/format';
 import { isBuildingDisableable } from '../../core/constants/buildingCategories';
 import type { GridCoord, ResourceType } from '../../core/gameTypes';
+import { plural } from '../../core/i18n/plural';
+import { D, formatTime } from '../../core/math/format';
+import { bulkSkipNote, bulkUpgradeLabel, cannotStopNote } from '../../core/systems/bulkTexts';
+import { formatRefundRange } from '../../core/systems/confirmTexts';
+import { planDemolition } from '../../core/systems/demolition';
+import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../core/systems/deposits';
+import { shortageOf } from '../../core/systems/placement';
+import { shortageNote } from '../../core/systems/priceWait';
+import { planBulkUpgrade, type BulkUpgradePlan } from '../../core/systems/upgradePlan';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { usePanelFullscreen } from '../../hooks/usePanelFullscreen';
+import { PriceLine } from './build/BuildRow';
+import { useActiveGrid } from './inspector/useActiveGrid';
 
 function keyToCoord(key: string): GridCoord {
   const comma = key.indexOf(',');
   return { x: Number(key.slice(0, comma)), y: Number(key.slice(comma + 1)) };
 }
 
+const BUTTON = 'btn hud-touch px-3 py-1.5 text-[12px]';
+const percent = (share: number): string => `${Math.round(share * 100)}%`;
+
+/** Цена и срок улучшения; не хватает на всех — чего и сколько ждать. */
+function UpgradeCost({ steps, plan }: { steps: number; plan: BulkUpgradePlan }) {
+  const resources = useGameStore((s) => s.resources);
+  const currency = useGameStore((s) => s.currency.credits);
+  if (plan.eligible === 0) return null;
+  const split = ({ credits = D(0), ...cost }: BulkUpgradePlan['price']) => ({
+    cost,
+    credits,
+    shortage: shortageOf(
+      cost,
+      credits,
+      (r) => ({ held: resources[r]?.amount ?? D(0), cap: resources[r]?.max ?? D(0) }),
+      currency,
+    ),
+  });
+  const full = split(plan.fullPrice);
+  const lack = shortageNote(full.shortage, (r) => resources[r]?.production ?? D(0));
+  // Часть улучшить можно — цена этой части; ни одного — во что обошлись бы все, и чего нет, красным.
+  const shown = plan.items.length > 0 ? split(plan.price) : full;
+  return (
+    <div>
+      <p className="text-content-muted">
+        +{steps}: <PriceLine {...shown} />
+        {plan.items.length > 0 && <span className="whitespace-nowrap"> · {formatTime(Math.ceil(plan.seconds))}</span>}
+      </p>
+      {lack && (
+        <p className="text-warning">
+          {plan.items.length > 0 ? 'на все не хватает' : 'не хватает'}: {lack}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function SelectionActionBar() {
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const clearSelectedTiles = useUiStore((s) => s.clearSelectedTiles);
+  const panelOpen = useUiStore((s) => s.section !== null);
+  const fullscreen = usePanelFullscreen();
 
   // Выделяют клетки той сетки, что на экране: на платформе панель считала здания базы (п. 49).
-  const { grid: { tiles, tileDisabled, tileJobs, tileLevels }, platformId } = useActiveGrid();
+  const { grid, platformId } = useActiveGrid();
+  const { tiles, tileDisabled, tileJobs, tileLevels, tileEvolutionLevels, depositReserves } = grid;
   const buildings = useGameStore((s) => s.buildings);
+  // Улучшение и на платформе оплачивается складом базы (аудит 12.2026, п. 49).
+  const resources = useGameStore((s) => s.resources);
+  const credits = useGameStore((s) => s.currency.credits);
   const removeBuildingsAt = useGameStore((s) => s.removeBuildingsAt);
   const setBuildingsDisabled = useGameStore((s) => s.setBuildingsDisabled);
+  const upgradeBuildingsAt = useGameStore((s) => s.upgradeBuildingsAt);
 
   const [confirming, setConfirming] = useState(false);
+  // Вопрос относился к прежнему набору: снятое Esc выделение оставляло его висеть для следующего.
+  useEffect(() => setConfirming(false), [selectedTiles]);
 
   // Выделение — просто координаты: на другой сетке под ними стоят другие здания.
   const lastPlatformId = useRef(platformId);
@@ -41,133 +96,153 @@ export function SelectionActionBar() {
     if (lastPlatformId.current === platformId) return;
     lastPlatformId.current = platformId;
     clearSelectedTiles();
-    setConfirming(false);
   }, [platformId, clearSelectedTiles]);
+
+  useBackLayer(selectedTiles.length > 0, clearSelectedTiles);
+  useBackLayer(confirming, () => setConfirming(false));
 
   /*
    * План сноса считается тем же кодом и по тем же правилам, что применяет стор, — иначе
-   * показанная сумма возврата и фактическая расходились бы при любой правке правил.
+   * показанная сумма возврата и фактическая расходились бы при любой правке правил. Долю за руину
+   * бросает кубик при сносе, поэтому планов два: меньше и больше.
    */
-  const plan = useMemo(
-    () => planDemolition(selectedTiles, tiles, buildings, demolitionCostOf, demolitionOptionsOf(useGameStore.getState())),
+  const [plan, most] = useMemo(
+    () => {
+      const options = demolitionOptionsOf(useGameStore.getState());
+      return [RUIN_REFUND_MIN, RUIN_REFUND_MAX].map((ruinRefundRate) =>
+        planDemolition(selectedTiles, tiles, buildings, demolitionCostOf, { ...options, ruinRefundRate }),
+      );
+    },
     // tileJobs и tileLevels — не аргументы, а повод пересчитать: опции читают их из стора сами. Уровень
     // входит в возврат (bigplan 72), и понижение выделенной клетки меняет сумму.
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [selectedTiles, tiles, buildings, tileJobs, tileLevels, platformId],
   );
 
+  const [one, five] = useMemo(() => {
+    const held = (r: ResourceType) => resources[r]?.amount ?? D(0);
+    const field = { tiles, tileLevels, tileJobs, depositReserves };
+    return [1, 5].map((steps) => planBulkUpgrade(field, buildings, selectedTiles, held, credits, steps));
+  }, [tiles, tileLevels, tileJobs, depositReserves, buildings, selectedTiles, resources, credits]);
+
+  const built = useMemo(() => selectedTiles.filter((k) => tiles[k]), [selectedTiles, tiles]);
+
+  // На телефоне раздел закрывает карту целиком: полосе над ним делать нечего.
+  if (built.length === 0 || (panelOpen && fullscreen)) return null;
+
   // Сколько из выделенного реально можно выключить: склады и оборона не отключаются.
-  const disableable = useMemo(
-    () => selectedTiles.filter((k) => tiles[k] && isBuildingDisableable(tiles[k])),
-    [selectedTiles, tiles],
-  );
-  const anyEnabled = disableable.some((k) => !tileDisabled?.[k]);
-  const anyDisabled = disableable.some((k) => tileDisabled?.[k]);
+  const stoppable = built.filter((k) => isBuildingDisableable(tiles[k]));
+  const anyEnabled = stoppable.some((k) => !tileDisabled?.[k]);
+  const anyDisabled = stoppable.some((k) => tileDisabled?.[k]);
+  const coords = (keys: string[]) => keys.map(keyToCoord);
+  const evolved = plan.keys.filter((k) => (tileEvolutionLevels?.[k] ?? 0) > 0).length;
+  const refund = formatRefundRange(plan, most);
+  const notes = [bulkSkipNote(one), cannotStopNote(built.map((k) => tiles[k]), buildings, isBuildingDisableable)].filter(Boolean);
 
-  if (selectedTiles.length === 0) return null;
-
-  const coords = plan.keys.map(keyToCoord);
-  const refundEntries = Object.entries(plan.refund) as Array<[ResourceType, (typeof plan.refund)[ResourceType]]>;
-
-  const applyDemolition = () => {
-    removeBuildingsAt(coords);
+  const demolish = () => {
+    removeBuildingsAt(coords(plan.keys));
     clearSelectedTiles();
-    setConfirming(false);
   };
 
   return (
-    <div className="pointer-events-auto absolute bottom-3 left-1/2 z-30 -translate-x-1/2">
-      <div className="rounded border border-cyber-yellow/50 bg-cyber-black/95 px-3 py-2 shadow-lg">
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-cyber-yellow">
-            Выделено: <span className="font-mono tabular-nums">{plan.keys.length}</span>
-            {plan.keys.length !== selectedTiles.length && (
-              <span className="text-cyber-text-dim">
-                {' '}из {selectedTiles.length}
-              </span>
-            )}
-          </span>
-
-          {!confirming ? (
+    // Тот же слой, что у остальных плашек над картой: с открытой панелью он уже на её ширину. Отступ снизу —
+    // как у полосы «в руке»: ниже лежит строка ИКАРа.
+    <div className="hud-free z-30">
+      <div className="absolute inset-x-3 bottom-28 flex justify-center md:bottom-16">
+        <section
+          aria-label="Выделенные здания"
+          className="pointer-events-auto w-full min-w-0 space-y-1.5 rounded-md border border-warning/50 bg-surface-2/95 px-3 py-2 text-[12px] leading-snug text-content-secondary shadow-elev-3 md:w-auto md:max-w-[640px]"
+        >
+          {confirming ? (
             <>
-              <button
-                type="button"
-                className="btn btn-xs flex items-center gap-1"
-                disabled={!anyEnabled}
-                onClick={() => setBuildingsDisabled(disableable.map(keyToCoord), true)}
-                title="Выключить выделенные здания: перестанут производить и потреблять"
-              >
-                <PowerOff size={12} /> Выключить
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-xs flex items-center gap-1"
-                disabled={!anyDisabled}
-                onClick={() => setBuildingsDisabled(disableable.map(keyToCoord), false)}
-                title="Включить выделенные здания"
-              >
-                <Power size={12} /> Включить
-              </button>
-
-              <button
-                type="button"
-                className="btn-danger btn-xs flex items-center gap-1"
-                disabled={plan.keys.length === 0}
-                onClick={() => setConfirming(true)}
-              >
-                <Trash2 size={12} /> Снести
-              </button>
-
-              <button
-                type="button"
-                className="btn btn-xs"
-                onClick={clearSelectedTiles}
-                title="Снять выделение (Esc)"
-              >
-                <X size={12} />
-              </button>
+              <p className="text-sm font-semibold text-content-primary">
+                Снести {plan.keys.length} {plural(plan.keys.length, 'здание', 'здания', 'зданий')}?
+              </p>
+              {/* Сумма возврата до подтверждения: это и есть цена ошибки. */}
+              <p>
+                Вернётся: {refund || 'ничего'} — {percent(plan.rate)} постройки
+                {plan.upgraded.count > 0 && ` и ${percent(plan.upgraded.rate)} улучшений`}
+                {plan.ruined.keys.length > 0 &&
+                  `, за ${plan.ruined.keys.length} на выработанной жиле — ${percent(RUIN_REFUND_MIN)}–${percent(RUIN_REFUND_MAX)}`}
+                .
+              </p>
+              <p className="text-content-muted">
+                Излишек сверх вместимости склада пропадёт.
+                {evolved > 0 && ` Эволюция (${evolved} ${plural(evolved, 'здание', 'здания', 'зданий')}) пропадёт без возврата.`}
+              </p>
+              <div className="flex justify-end gap-2 pt-0.5">
+                <button type="button" className={BUTTON} onClick={() => setConfirming(false)}>
+                  Отмена
+                </button>
+                <button type="button" className={`${BUTTON} btn-danger`} onClick={demolish}>
+                  Снести {plan.keys.length}
+                </button>
+              </div>
             </>
           ) : (
-            <div className="flex items-center gap-3">
-              <div className="text-xs">
-                <div className="text-cyber-text">
-                  Снести {plan.keys.length}{' '}
-                  {plan.keys.length === 1 ? 'здание' : 'зданий'}?
-                </div>
-                {/* Сумма возврата до подтверждения: это и есть цена ошибки. */}
-                <div className="mt-0.5 text-[10px] text-cyber-text-dim">
-                  Вернётся ({Math.round(plan.rate * 100)}% постройки
-                  {plan.upgraded.count > 0 && ` и ${Math.round(plan.upgraded.rate * 100)}% улучшений`}):{' '}
-                  {refundEntries.length === 0 ? (
-                    'ничего'
-                  ) : (
-                    refundEntries
-                      .map(([res, amount]) => `${resourceLabel(res)} ${formatNumber(amount!)}`)
-                      .join(', ')
+            <>
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="mr-1 flex-1 whitespace-nowrap text-sm font-semibold text-content-primary md:flex-none">
+                  Выделено <span className="tabular-nums">{built.length}</span>
+                </p>
+                <button
+                  type="button"
+                  aria-label="Снять выделение"
+                  title="Снять выделение (Esc)"
+                  onClick={clearSelectedTiles}
+                  className="icon-btn hud-touch h-9 w-9 shrink-0 md:order-last md:h-8 md:w-8"
+                >
+                  <X size={18} />
+                </button>
+                <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+                  <button
+                    type="button"
+                    className={`${BUTTON} btn-primary`}
+                    disabled={one.items.length === 0}
+                    onClick={() => upgradeBuildingsAt(coords(selectedTiles), 1)}
+                  >
+                    {bulkUpgradeLabel(one, 1)}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={bulkUpgradeLabel(five, 5)}
+                    className={BUTTON}
+                    disabled={five.items.length === 0}
+                    onClick={() => upgradeBuildingsAt(coords(selectedTiles), 5)}
+                  >
+                    {five.items.length > 0 && five.items.length < five.eligible ? `${five.items.length} из ${five.eligible} +5` : '+5'}
+                  </button>
+                  {(anyEnabled || !anyDisabled) && (
+                    <button
+                      type="button"
+                      className={BUTTON}
+                      disabled={!anyEnabled}
+                      onClick={() => setBuildingsDisabled(coords(stoppable), true)}
+                    >
+                      Выключить
+                    </button>
                   )}
-                  {plan.refundCredits.gt(0) && `, кредиты ${formatNumber(plan.refundCredits)}`}
-                </div>
-                {plan.ruined.keys.length > 0 && (
-                  <div className="mt-0.5 text-[10px] text-cyber-text-dim">
-                    Из них руин: {plan.ruined.keys.length} — за руину от {Math.round(RUIN_REFUND_MIN * 100)}% до{' '}
-                    {Math.round(RUIN_REFUND_MAX * 100)}% вложенного, показан минимум.
-                  </div>
-                )}
-                <div className="mt-0.5 text-[10px] text-cyber-text-dim">
-                  Излишек сверх вместимости склада пропадёт.
+                  {anyDisabled && (
+                    <button type="button" className={BUTTON} onClick={() => setBuildingsDisabled(coords(stoppable), false)}>
+                      Включить
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className={`${BUTTON} btn-danger ml-auto md:ml-4`}
+                    disabled={plan.keys.length === 0}
+                    onClick={() => setConfirming(true)}
+                  >
+                    Снести
+                  </button>
                 </div>
               </div>
-
-              <button type="button" className="btn-danger btn-xs" onClick={applyDemolition}>
-                Снести
-              </button>
-              <button type="button" className="btn btn-xs" onClick={() => setConfirming(false)}>
-                Отмена
-              </button>
-            </div>
+              <UpgradeCost steps={1} plan={one} />
+              <UpgradeCost steps={5} plan={five} />
+              {notes.length > 0 && <p className="text-content-muted">{notes.join('. ')}.</p>}
+            </>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

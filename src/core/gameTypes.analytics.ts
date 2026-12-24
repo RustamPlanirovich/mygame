@@ -39,13 +39,10 @@ export const TIME_RANGE_LABEL: Record<TimeRange, string> = {
   '24h': '24 часа',
 };
 
-export type BottleneckSeverity = 'low' | 'medium' | 'high' | 'critical';
-
 /** Ресурс, которого не хватает: расход больше выпуска, и склад это подтверждает. */
 export interface Bottleneck {
   id: string;
   resource: ResourceType;
-  severity: BottleneckSeverity;
   /** Кто выпускает, кто тратит и сколько — узел графа производства. */
   node: GraphNode;
   /** Чего не хватает в секунду, всегда больше нуля. */
@@ -78,20 +75,6 @@ export interface BuildingROI {
   energyPerSec: Decimal;
   /** Чем из выпускаемого склад уже полон: такой выпуск в `revenuePerSec` не входит. */
   fullOutputs: ResourceType[];
-}
-
-/**
- * Получить цвет для уровня серьёзности
- */
-export function getSeverityColor(severity: BottleneckSeverity): string {
-  switch (severity) {
-    // Ступени палитры (core/tuning/colorParams.ts), а не hex: цвета правит администратор. Отдаём
-    // #rrggbb действующей правки — потребители дописывают к нему hex-прозрачность (`${color}20`).
-    case 'low': return UI_COLOR.mint[400].get();
-    case 'medium': return UI_EXTRA.yellow.get();
-    case 'high': return UI_COLOR.amber[500].get();
-    case 'critical': return UI_COLOR.rose[400].get();
-  }
 }
 
 /**

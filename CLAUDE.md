@@ -186,7 +186,7 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 клик по ресурсу в ней добавляет подплан — пункт с `parent_item_id`, дерево собирает
 `src/core/plans/planTree.ts` (глубина не больше 4, удаление уносит подпланы).
 
-**Размер поля** меняет только «Сектор: Расширение» (`runGridSize` в gameStore: размер карты +
+**Размер поля** меняет только «Расширить поле» (`runGridSize` в gameStore: размер карты +
 2×уровень). Загрузка сейва и зум поле не растят; при расширении база закрепляется на своей клетке
 (`grid.basePos`, `getBasePos`), а не уезжает в новый центр.
 
@@ -196,6 +196,12 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 `depositLabel()`, `technologyLabel()` и т.п. из `src/core/i18n/label.ts`; словари — в
 `src/core/constants/labels.ts`. Самодельная «локализация» через `id.replace(/_/g, ' ')` запрещена.
 Проверяет `npm run lint:labels` (`tools/check-raw-labels.mjs`) с явным allowlist.
+
+**Названо место — оно нажимается** (bigplan 73). Здание, технология, раздел или причина в совете, цели и тревоге — это `PlaceLink` или
+кнопка на `GoalTarget` (`core/systems/goalLinks.ts` решает «куда», `features/goalNavigation.ts` открывает). Меню — `constants/menu.ts`,
+названия разделов — `constants/sectionLabels.ts`: второй подписи раздела в коде быть не должно. Второй заголовок внутри раздела не ставят.
+«Что держит выпуск» — одно на все экраны (`core/systems/productionHold.ts`), улучшения «Ядра» — `icarus/UpgradeRow.tsx`. Уведомление с
+клеткой (`tile`) ведёт к ней карту, рядовое (`routine`) на телефоне не показывают.
 
 **Числа.** Всё крупное — `Decimal` (break_eternity). Создание — `D()`, вывод — `formatNumber`,
 `formatExact`, `formatPercent`, `formatMultiplier`, `formatRate`, `formatTime` из
@@ -268,6 +274,9 @@ ADD COLUMN IF NOT EXISTS`) при старте сервера. Файлы `serve
 **Гильдия персонажей** (bigplan 68) — `server/characters/guild.js`: обычная строка `guilds`, лидер — счёт Старшей смены. Персонажи не занимают
 мест, не считаются активными, а их взносы не растят `treasury_total`: иначе ими накручивали бы силу и уровень. Сторожит `guild-abuse.test.js` —
 30 суток, где вместе с `Date.now` подменён и `NOW()` в SQL.
+
+**Другие игроки видят только «Имя в игре»** (bigplan 73) — `player-names.js`: почта, даже её начало, наружу не уходит; пока имя не выбрано —
+«Игрок-4821». Сторож обходит ответы и поток, новый маршрут с именами берёт их оттуда же.
 
 **Связь с разработчиком** (bigplan 65) — `contact.js` и `ContactPanel.tsx`: личный диалог, открытый с первой минуты, в отличие от
 чата. «Ждёт ответа» считается по номеру сообщения (`handled_id`), а не флагом. Нейросеть — `ai-connection.js`: адрес, модель и ключ

@@ -22,7 +22,7 @@ import { ShowcaseBanner } from './ShowcaseBanner';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { showcaseCombatInput } from '../../core/showcase/showcaseGrid';
 import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
-import { cancelPlacement, confirmPlacement, dropBuilding, placementCheckAt, requestPlacement } from '../../features/placement';
+import { cancelPlacement, confirmPlacement, dropBuilding, placementCheckAt, requestPlacement, takeBuilding } from '../../features/placement';
 // Радиусы разворачиваются в poweredTiles/activeLogisticsHubs один раз в useMemo ниже,
 // поэтому пер-тайловые isInRadius / isBuildingPowered / isInLogisticsZone здесь не нужны.
 import { getPowerSources } from '../../utils/powerGridHelpers';
@@ -68,7 +68,6 @@ import {
   type DepositCell,
   type LiveMapState,
 } from '../../core/systems/mapSignature';
-import { isBuildingUnlocked } from '../../core/constants/technologies';
 import {
   isDepositExhausted,
   requiredDepositForBuilding,
@@ -80,6 +79,7 @@ import {
   countBaseDefense,
 } from '../../core/systems/baseDefenseStatus';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
+import { provideCamera, useCameraView, visibleWorld } from '../../features/cameraView';
 import { getCachedSettings } from '../../utils/settingsApi';
 import { createFlowWindow, flowEdges, flowWidth, isInputStarved, pickFlows, recordTransports } from '../../core/systems/flowMap';
 import { isStorageBuilding } from '../../core/systems/storageNetwork';
@@ -465,7 +465,7 @@ export function FactoryGrid() {
       height: activeGrid.height,
       /*
        * Закреплённая клетка базы (см. getBasePos). Без неё getBasePos(grid) в отрисовке
-       * всегда давал центр: после «Сектор: Расширение» домик и маркер базы уезжали в новый
+       * всегда давал центр: после «Расширить поле» домик и маркер базы уезжали в новый
        * центр, а штраф логистики на карте считался от чужой клетки.
        */
       basePos: activeGrid.basePos ?? null,
@@ -564,7 +564,6 @@ export function FactoryGrid() {
   // Массовое выделение (bigplan.md, пункты 10 и 28) — UI-состояние, не попадает в сейв.
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const selectTile = useGameStore((s) => s.selectTile);
-  const selectBuild = useGameStore((s) => s.selectBuild);
   const setCameraPosition = useGameStore((s) => s.setCameraPosition);
   
   // Throttle для обновления камеры в БД - не сохраняем каждый кадр
@@ -1256,7 +1255,6 @@ export function FactoryGrid() {
         const { x, y } = pixelToGrid(wp.x, wp.y);
         const pos = { x, y };
         const key = `${x},${y}`;
-        const depositType = currentGrid.deposits?.[key];
         const base = getBasePos(currentGrid);
         const occupied =
           Boolean(currentGrid.tiles[key]) ||
@@ -1270,44 +1268,26 @@ export function FactoryGrid() {
           height: currentGrid.height,
           occupied,
           armed: Boolean(currentGrid.selectedBuildId),
-          // На выработанной жиле подсказывать шахту незачем: поставить её туда нельзя.
-          liveDeposit: Boolean(depositType) && !isDepositExhausted(currentGrid.depositReserves, key),
         });
         if (action === 'ignore') return;
 
         // Звук клика по клетке (bigplan.md, пункт 16).
         playSfx('click');
 
-        selectTile(pos);
-
-        if (action === 'select' && currentGrid.selectedBuildId && isPanelFullscreen()) {
-          /*
-           * Занятая клетка со зданием в руке. На телефоне карта остаётся на месте, и нажатие выглядело
-           * пропавшим: пусть стор назовёт причину (bigplan 73). На широком экране откроется инспектор.
-           */
+        /*
+         * Здание в руке — нажатие ставит его, а клетку не выбирает: выбор открывал её панель поверх того,
+         * что игрок смотрел, а на телефоне — поверх самой карты (bigplan 73). То же с занятой клеткой на
+         * телефоне: инспектор там закрыл бы поле, поэтому стор просто назовёт причину отказа.
+         */
+        if (action === 'place' || (currentGrid.selectedBuildId && isPanelFullscreen())) {
           requestPlacement(pos);
           return;
         }
+
+        selectTile(pos);
         const again = currentGrid.selected?.x === x && currentGrid.selected?.y === y;
         const panel = action === 'select' && again ? panelOnRepeat(occupied, useUiStore.getState().section) : null;
         if (panel) useUiStore.getState().open(panel);
-
-        // Нажатие на свободную жилу берёт в руку её добытчик; поставит его следующее нажатие.
-        if (action === 'arm-miner') {
-          // Только открытый технологией: нажатие на жилу титана в первой главе давало в руку
-          // шахту, которой в каталоге ещё нет.
-          const matchingBuilding = s.buildings.find(
-            (b) =>
-              requiredDepositForBuilding(b.id) === depositType &&
-              isBuildingUnlocked(b.id, s.research.technologies),
-          );
-          if (matchingBuilding) selectBuild(matchingBuilding.id);
-          return;
-        }
-
-        if (action === 'place') {
-          requestPlacement(pos);
-        }
       };
 
       /*
@@ -1334,6 +1314,7 @@ export function FactoryGrid() {
           world.position.set(cam.x, cam.y);
           world.scale.set(cam.zoom);
         }
+        useCameraView.setState({ visible: visibleWorld(cam, { w: r.width, h: r.height }) });
       };
 
       const fitCamera = () => {
@@ -1410,7 +1391,7 @@ export function FactoryGrid() {
         if (rail && rail.width > rail.height) free.bottom = rail.top - origin.top;
         else if (rail) free.left = rail.right - origin.left;
         const guide = rectOf('.hud-guide');
-        if (guide && guide.width > (free.right - free.left) * 0.6) free.top = guide.bottom - origin.top;
+        if (guide && guide.height > 0 && guide.width > (free.right - free.left) * 0.6) free.top = guide.bottom - origin.top;
         return free;
       };
 
@@ -1630,6 +1611,8 @@ export function FactoryGrid() {
 
           const keys = tilesInBox();
           const ui = useUiStore.getState();
+          // Выделяют, чтобы сделать что-то с выделенным: здание в руке ждало бы другого нажатия.
+          if (keys.length > 0) dropBuilding();
           if (boxRef.current.additive) ui.addSelectedTiles(keys);
           else ui.setSelectedTiles(keys);
           return;
@@ -1664,11 +1647,28 @@ export function FactoryGrid() {
             if (!isInsideField(gp.x, gp.y, g.width, g.height)) return;
             const key = `${gp.x},${gp.y}`;
             // Пустую клетку выделять нечего — массовые действия работают по зданиям.
-            if (g.tiles[key]) useUiStore.getState().toggleSelectedTile(key);
+            if (g.tiles[key]) {
+              dropBuilding();
+              useUiStore.getState().toggleSelectedTile(key);
+            }
             return;
           }
 
           if (useUiStore.getState().selectedTiles.length > 0) {
+            /*
+             * Пальцем клавишу Shift не зажать: пока что-то выделено, касание здания добавляет его или
+             * убирает (bigplan 73). Начинают выделение из инспектора или списка «Здания», снимают —
+             * крестиком полосы или касанием пустой клетки.
+             */
+            if (e.pointerType === 'touch') {
+              const wp = screenToWorld(sx, sy);
+              const gp = pixelToGrid(wp.x, wp.y);
+              const key = `${gp.x},${gp.y}`;
+              lastTap = { x: e.clientX, y: e.clientY, at: e.timeStamp };
+              if (activeGridOf(useGameStore.getState()).grid.tiles[key]) useUiStore.getState().toggleSelectedTile(key);
+              else useUiStore.getState().clearSelectedTiles();
+              return;
+            }
             useUiStore.getState().clearSelectedTiles();
           }
 
@@ -1760,7 +1760,7 @@ export function FactoryGrid() {
         /*
          * Здесь сетка сама дорастала до размера видимой области при отдалении колесом
          * (expandGrid) — с новой случайной полосой месторождений. Размер поля меняет только
-         * покупка «Сектор: Расширение» (Ядро ИКАРа → Производство).
+         * покупка «Расширить поле» (Ядро ИКАРа → Производство).
          */
       };
 
@@ -1867,10 +1867,22 @@ export function FactoryGrid() {
         saveCameraThrottled(cam.x, cam.y, cam.zoom);
       });
 
+      // Нажатие на мини-карту: масштаб не трогаем, точка — в середину свободной части.
+      const releaseCamera = provideCamera((px, py) => {
+        const cam = camRef.current;
+        const free = freeArea();
+        const target = free.right > free.left ? free : { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
+        Object.assign(cam, centerIn({ px, py }, cam.zoom, target));
+        cam.interacted = true;
+        updateCameraClamp();
+        if (!useGameStore.getState().galaxies.activePlatformId) saveCameraThrottled(cam.x, cam.y, cam.zoom);
+      });
+
       // Добавляем отписку в cleanup
       const originalCleanup = cleanupRef.current;
       cleanupRef.current = () => {
         originalCleanup?.();
+        releaseCamera();
         unsubscribeGoToBase();
         unwatchView();
       };
@@ -2917,6 +2929,14 @@ export function FactoryGrid() {
           buildingName={placementQuestion.building.name}
           onConfirm={confirmPlacement}
           onCancel={cancelPlacement}
+          onTakeGenerator={
+            placementQuestion.check.quality === 'unpowered' && !onPlatform
+              ? () => {
+                  cancelPlacement();
+                  takeBuilding('generator_mk1');
+                }
+              : undefined
+          }
         />
       )}
     </div>

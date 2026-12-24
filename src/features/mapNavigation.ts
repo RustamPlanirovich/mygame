@@ -38,3 +38,24 @@ export function showBuildingTile(key: string, { keepPanel = false }: { keepPanel
   if (isPanelFullscreen() && !keepPanel) ui.close();
   ui.showTile({ x, y, building: true });
 }
+
+/** То же для клетки БАЗЫ: плашка о ней приходит и тогда, когда игрок смотрит на платформу. */
+export function showBaseTile(key: string): void {
+  const state = useGameStore.getState();
+  if (state.galaxies.activePlatformId) state.setActivePlatform(null);
+  showBuildingTile(key);
+}
+
+/**
+ * Выделить здания для полосы массовых действий и привести к ним карту (bigplan 73). Здание из руки
+ * убираем: нажатие по карте было бы сразу и «поставить», и «добавить к выделению». На телефоне раздел
+ * уходит — полоса с кнопками лежит на карте.
+ */
+export function selectBuildings(keys: string[]): void {
+  if (keys.length === 0) return;
+  const store = useGameStore.getState();
+  store.selectBuild(null);
+  store.setHighlightedBuilding(null);
+  useUiStore.getState().setSelectedTiles(keys);
+  showBuildingTile(keys[0]);
+}

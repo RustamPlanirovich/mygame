@@ -6,6 +6,7 @@ import { consumeDailyHandoff } from './utils/dailyApi';
 import { TopBar } from './components/game/TopBar';
 import { FactoryGrid } from './components/game/FactoryGrid';
 import { SelectionActionBar } from './components/game/SelectionActionBar';
+import { PlanStrip } from './components/game/plans/PlanStrip';
 import { ScenarioGuide } from './components/game/ScenarioGuide';
 import { IcarusLog } from './components/game/IcarusLog';
 import { BaseAttackOverlay } from './components/game/BaseAttackOverlay';
@@ -54,7 +55,6 @@ import type { useHudTheme } from './hooks/useHudTheme';
  */
 const HelpModal = lazyWithRetry(() => import('./components/game/help/HelpPanel').then((m) => ({ default: m.HelpModal })));
 const SaveManager = lazyWithRetry(() => import('./components/game/SaveManager').then((m) => ({ default: m.SaveManager })));
-const GameSlotsManager = lazyWithRetry(() => import('./components/game/GameSlotsManager').then((m) => ({ default: m.GameSlotsManager })));
 const ProfilePanel = lazyWithRetry(() => import('./components/game/ProfilePanel').then((m) => ({ default: m.ProfilePanel })));
 const CheatPanel = lazyWithRetry(() => import('./components/game/CheatPanel').then((m) => ({ default: m.CheatPanel })));
 const OfflineProfitModal = lazyWithRetry(() => import('./components/game/finance/OfflineProfitModal').then((m) => ({ default: m.OfflineProfitModal })));
@@ -102,14 +102,10 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
   // Help modal state
   const [showHelpModal, setShowHelpModal] = useState(false);
   
-  // Save manager state
-  const [showSaveManager, setShowSaveManager] = useState(false);
-  
-  // Game slots manager state
-  const [showGameSlots, setShowGameSlots] = useState(false);
-  
-  // Profile modal state
-  const [showProfile, setShowProfile] = useState(false);
+  // «Сохранения» и «Профиль»: их открывают из меню, шапки, настроек и друг из друга — поэтому стор (bigplan 73).
+  const appWindow = useUiStore((s) => s.appWindow);
+  const openWindow = useUiStore((s) => s.openWindow);
+  const closeWindow = useUiStore((s) => s.closeWindow);
   
   // Cheat panel state
   const [showCheatPanel, setShowCheatPanel] = useState(false);
@@ -129,23 +125,11 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
    * зависимостями (сеттеры useState стабильны) даёт одну ссылку на всё время жизни App.
    */
   const closeHelpModal = useCallback(() => setShowHelpModal(false), []);
-  const closeSaveManager = useCallback(() => setShowSaveManager(false), []);
-  const closeProfile = useCallback(() => setShowProfile(false), []);
-  const closeGameSlots = useCallback(() => setShowGameSlots(false), []);
   const closeCheatPanel = useCallback(() => setShowCheatPanel(false), []);
   const closeAdmin = useCallback(() => setShowAdmin(false), []);
-  const openProfile = useCallback(() => setShowProfile(true), []);
-  const openSaveManager = useCallback(() => setShowSaveManager(true), []);
+  const openSaves = useCallback(() => openWindow('saves'), [openWindow]);
   const openHelpModal = useCallback(() => setShowHelpModal(true), []);
   const openAdmin = useCallback(() => setShowAdmin(true), []);
-  const openSaveManagerFromProfile = useCallback(() => {
-    setShowProfile(false);
-    setShowSaveManager(true);
-  }, []);
-  const openGameSlotsFromProfile = useCallback(() => {
-    setShowProfile(false);
-    setShowGameSlots(true);
-  }, []);
 
   // Offline profit modal state
   const [showOfflineProfit, setShowOfflineProfit] = useState(true);
@@ -328,18 +312,12 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           autoRetry={isTemporaryLoadError(loadError)}
           busy={gameLoading}
         >
-          {sessionSlotId !== null && (
-            <button type="button" className="btn" onClick={() => setShowSaveManager(true)}>
-              Сохранения
-            </button>
-          )}
-          <button type="button" className="btn" onClick={() => setShowGameSlots(true)}>
-            Мои игры
+          <button type="button" className="btn" onClick={openSaves}>
+            {sessionSlotId !== null ? 'Сохранения' : 'Мои игры'}
           </button>
         </BootScreen>
         <Suspense fallback={null}>
-          {showSaveManager && <SaveManager isOpen onClose={closeSaveManager} />}
-          {showGameSlots && <GameSlotsManager isOpen onClose={closeGameSlots} />}
+          {appWindow === 'saves' && <SaveManager isOpen onClose={closeWindow} />}
         </Suspense>
       </>
     );
@@ -377,7 +355,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
 
       {/* Шапка: две строки, а с 1700 px — одна (bigplan 73) */}
       <QuietBoundary label="Верхняя строка">
-        <TopBar onOpenProfile={openProfile} compact={device.isMobile} />
+        <TopBar compact={device.isMobile} />
       </QuietBoundary>
 
       {/*
@@ -398,9 +376,18 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} showcaseAllowed={isAdmin} />
         </QuietBoundary>
         {/* Ориентир «что делать дальше» (пункты 20, 29): постоянный, а не одноразовое обучение */}
-        <QuietBoundary label="Ориентир">
-          <ScenarioGuide />
-        </QuietBoundary>
+        {/*
+          Отступ от быстрой панели задаёт hud.css (.hud-guide): подсказка лежала ровно поверх её верхних
+          кнопок (Scens/17, §1.1). Под целью главы — закреплённый игроком список (bigplan 73).
+        */}
+        <div className="hud-guide pointer-events-none absolute left-3 top-3 z-20 flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-1.5 [&>*]:pointer-events-auto">
+          <QuietBoundary label="Ориентир">
+            <ScenarioGuide />
+          </QuietBoundary>
+          <QuietBoundary label="Закреплённый список">
+            <PlanStrip />
+          </QuietBoundary>
+        </div>
         {/*
           Левый нижний угол — одна КОЛОНКА, а не два элемента по одному адресу.
           Голос ИКАРа (Scens/15, §2) и мини-карта оба стояли на `absolute bottom-3 left-3`
@@ -450,7 +437,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           </QuietBoundary>
         </div>
         <QuietBoundary label="Правая панель">
-          <SidePanel streamOnline={streamStatus === 'open'} onOpenProfile={openProfile} onOpenSaves={openSaveManager} />
+          <SidePanel streamOnline={streamStatus === 'open'} />
         </QuietBoundary>
       </main>
 
@@ -473,23 +460,22 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       )}
 
       {/* Save Manager */}
-      {showSaveManager && (
-        <WindowBoundary label="Сохранения" onClose={closeSaveManager}>
+      {appWindow === 'saves' && (
+        <WindowBoundary label="Сохранения" onClose={closeWindow}>
           <Suspense fallback={null}>
-            <SaveManager isOpen onClose={closeSaveManager} />
+            <SaveManager isOpen onClose={closeWindow} />
           </Suspense>
         </WindowBoundary>
       )}
 
       {/* Profile Modal */}
-      {showProfile && (
-        <Modal open onClose={closeProfile} title="Профиль" size="lg">
+      {appWindow === 'profile' && (
+        <Modal open onClose={closeWindow} title="Профиль" size="lg">
           <PanelBoundary label="Профиль">
             <Suspense fallback={<div className="p-4 text-xs text-content-faint">Загрузка…</div>}>
               <ProfilePanel
-                onShowSaveManager={openSaveManagerFromProfile}
-                onShowGameSlots={openGameSlotsFromProfile}
-                onClose={closeProfile}
+                onShowSaveManager={openSaves}
+                onClose={closeWindow}
                 onShowHelp={openHelpModal}
                 onOpenAdmin={staffRole ? openAdmin : undefined}
               />
@@ -498,15 +484,6 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
         </Modal>
       )}
 
-      {/* Game Slots Manager */}
-      {showGameSlots && (
-        <WindowBoundary label="Мои игры" onClose={closeGameSlots}>
-          <Suspense fallback={null}>
-            <GameSlotsManager isOpen onClose={closeGameSlots} />
-          </Suspense>
-        </WindowBoundary>
-      )}
-      
       {/* Cheat Panel - только в dev режиме */}
       {import.meta.env.DEV && showCheatPanel && (
         <Suspense fallback={null}>

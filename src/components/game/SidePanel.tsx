@@ -63,8 +63,7 @@ const HelpPanel = lazyWithRetry(() => import('./help/HelpPanel').then((m) => ({ 
 const AnalyticsPanel = lazyWithRetry(() => import('./analytics/AnalyticsPanel').then((m) => ({ default: m.AnalyticsPanel })));
 const FinancePanel = lazyWithRetry(() => import('./finance').then((m) => ({ default: m.FinancePanel })));
 const CulturePanel = lazyWithRetry(() => import('./culture/CulturePanel').then((m) => ({ default: m.CulturePanel })));
-const EnergyBalancePanel = lazyWithRetry(() => import('./EnergyBalancePanel').then((m) => ({ default: m.EnergyBalancePanel })));
-const PollutionPanel = lazyWithRetry(() => import('./PollutionPanel').then((m) => ({ default: m.PollutionPanel })));
+const PowerSection = lazyWithRetry(() => import('./PowerSection').then((m) => ({ default: m.PowerSection })));
 const SettingsPanel = lazyWithRetry(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
 const PlansPanel = lazyWithRetry(() => import('./plans').then((m) => ({ default: m.PlansPanel })));
 
@@ -82,6 +81,7 @@ const SECTION_COMPONENT: Partial<Record<PanelSectionId, React.ComponentType>> = 
   chains: ProductionChainVisualizer,
   plans: PlansPanel,
   analytics: AnalyticsPanel,
+  power: PowerSection,
   research: ResearchPanel,
   /*
    * Ядро ИКАРа (Scens/17, §4.5): подпрограммы, Эгида, Нано-рой, апгрейды ядра, матрица,
@@ -126,26 +126,7 @@ function PanelLoading() {
   return <div className="p-4 text-xs text-content-faint">Загрузка раздела…</div>;
 }
 
-/** Энергия и экология: два коротких блока, ради которых раньше жертвовали высотой карты. */
-function PowerSection() {
-  return (
-    <div className="space-y-2 p-3">
-      <EnergyBalancePanel />
-      <PollutionPanel />
-    </div>
-  );
-}
-
-export function SidePanel({
-  streamOnline = true,
-  onOpenProfile,
-  onOpenSaves,
-}: {
-  streamOnline?: boolean;
-  /** Профиль и сохранения — окна поверх игры, ими владеет GameApp; меню только зовёт их. */
-  onOpenProfile: () => void;
-  onOpenSaves: () => void;
-}) {
+export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const section = useUiStore((s) => s.section);
   const openSection = useUiStore((s) => s.open);
   const close = useUiStore((s) => s.close);
@@ -327,8 +308,7 @@ export function SidePanel({
   const pickFromMenu = (id: MenuItemId) => {
     const ui = useUiStore.getState();
     if (id === 'warehouse') ui.setWarehouseOpen(true);
-    else if (id === 'profile') onOpenProfile();
-    else if (id === 'saves') onOpenSaves();
+    else if (id === 'profile' || id === 'saves') ui.openWindow(id);
     // «Рынок» и «Контракты» — одна панель: пункт обязан открыть названную им вкладку, а не прошлую.
     else if (id === 'contracts') ui.openMarket('contracts');
     else if (id === 'market') ui.openMarket('spot');

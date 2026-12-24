@@ -104,13 +104,6 @@ export function ScenarioGuide() {
   };
 
   return (
-    /*
-     * На десктопе слева стоит быстрая панель (QuickRail, 36px + отступ): подсказка лежала
-     * ровно поверх её верхних кнопок, и «Строительство» с «Инспектором» были недоступны,
-     * пока игрок не свернёт цепочку (Scens/17, §1.1). md — тот же порог, что isMobile.
-     * Отступ от неё задаёт hud.css (.hud-guide): ширина полосы своя у каждого стиля и экрана.
-     */
-    <div className="hud-guide pointer-events-auto absolute left-3 top-3 z-20 w-[min(22rem,calc(100vw-1.5rem))]">
       <div className="rounded border border-cyber-green/40 bg-cyber-black/95 shadow-lg">
         {/* Заголовок: виден всегда, в том числе в свёрнутом виде */}
         {flash ? (
@@ -197,6 +190,5 @@ export function ScenarioGuide() {
           </div>
         )}
       </div>
-    </div>
   );
 }

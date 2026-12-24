@@ -328,25 +328,9 @@ export function selectActivePlans(state: PlansState): ProductionPlan[] {
 }
 
 /**
- * Счётчик для кнопки в быстрой панели: сколько ЗАКРЕПЛЁННЫХ пунктов ещё не сделано.
- * Именно закреплённых — иначе бейдж горел бы всегда и перестал что-либо значить.
+ * Закреплённые пункты живых списков — для счётчика в меню. Именно закреплённые: иначе он горел бы всегда и
+ * перестал что-либо значить. Сделанные отсеивает вызвавший: стоит ли здание, знает партия.
  */
-export function selectPinnedOpenCount(state: PlansState): number {
-  let count = 0;
-  for (const plan of state.plans) {
-    if (plan.archived) continue;
-    for (const item of plan.items) {
-      if (item.pinned && !item.done) count += 1;
-    }
-  }
-  return count;
-}
-
-/** Сделано / всего по одному списку — для прогресс-полоски в заголовке. */
-export function planProgress(plan: ProductionPlan): { done: number; total: number } {
-  let done = 0;
-  for (const item of plan.items) {
-    if (item.done) done += 1;
-  }
-  return { done, total: plan.items.length };
+export function selectPinnedItems(state: PlansState): PlanItem[] {
+  return state.plans.flatMap((plan) => (plan.archived ? [] : plan.items.filter((item) => item.pinned)));
 }

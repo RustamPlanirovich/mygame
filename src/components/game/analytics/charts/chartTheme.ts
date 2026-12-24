@@ -41,20 +41,10 @@ export const TOOLTIP_CONTENT_STYLE = {
 
 export const TOOLTIP_LABEL_STYLE = { color: 'var(--text-muted)' } as const;
 
-/** Подписи легенды — вторичный текст интерфейса. */
-export const LEGEND_TEXT_COLOR = 'var(--text-secondary)';
-
 export const AXIS_STROKE = cssColor(CHART_COLOR.axis);
 export const GRID_STROKE = cssColor(CHART_COLOR.grid);
 
 export const DEFAULT_SERIES_COLOR = cssColor(CHART_COLOR.series[0]);
-
-/**
- * Палитра по умолчанию для круговых диаграмм — набор Dracula, тот же, что и во
- * всём остальном тёмном оформлении. Оттенки идут через колесо, а не по яркости,
- * поэтому соседние сектора различимы даже когда их десять.
- */
-export const DEFAULT_PIE_COLORS: readonly string[] = CHART_COLOR.series.map((param) => cssColor(param));
 
 /**
  * `useId()` возвращает строку вида `:r3:`; двоеточия ломают `url(#...)` в некоторых

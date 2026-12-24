@@ -30,6 +30,8 @@ import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 interface PlanItemRowProps {
   item: PlanItem;
+  /** Здание уже стоит: пункт сделан сам, и снимать галочку нечем (planProgress.ts). */
+  built: boolean;
   onToggleDone: (done: boolean) => void;
   onTogglePinned: (pinned: boolean) => void;
   onRemove: () => void;
@@ -86,6 +88,7 @@ function useResourceProgress(refId: string | null, target: number | null): Progr
 
 export function PlanItemRow({
   item,
+  built,
   onToggleDone,
   onTogglePinned,
   onRemove,
@@ -93,12 +96,13 @@ export function PlanItemRow({
   subplanState,
   onPickResource,
 }: PlanItemRowProps) {
+  const done = item.done || built;
   const [confirmRemove, setConfirmRemove] = useState(false);
   /*
    * Расшифровка открыта у несделанного пункта: ради неё игрок и открыл список. У сделанного —
    * свёрнута, чтобы закрытые пункты не занимали полпанели. Состояние локальное, как у карточки.
    */
-  const [showNeeds, setShowNeeds] = useState(!item.done);
+  const [showNeeds, setShowNeeds] = useState(!done);
   const rowRef = useRef<HTMLDivElement>(null);
   const highlighted = highlightNonce > 0;
 
@@ -138,7 +142,7 @@ export function PlanItemRow({
   const icon = item.kind === 'building' ? 'crane' : item.kind === 'resource' ? 'crate' : 'clipboard';
 
   /** Цель достигнута по факту, но галочка не поставлена — самая полезная подсказка в списке. */
-  const readyButUnchecked = !item.done && progress?.ratio !== null && (progress?.ratio ?? 0) >= 1;
+  const readyButUnchecked = !done && progress?.ratio !== null && (progress?.ratio ?? 0) >= 1;
 
   const handleBuild = () => {
     if (!item.refId || !unlocked) return;
@@ -159,33 +163,34 @@ export function PlanItemRow({
             ? cssColor(UI_COLOR.mint[400], 0.35)
             : 'var(--edge)',
         boxShadow: highlighted ? '0 0 0 1px var(--info)' : undefined,
-        background: item.done ? 'var(--surface-2)' : 'var(--surface-3)',
-        opacity: item.done ? 0.65 : 1,
+        background: done ? 'var(--surface-2)' : 'var(--surface-3)',
+        opacity: done ? 0.65 : 1,
       }}
     >
       <div className="flex items-start gap-2">
         {/* Галочка — главное действие строки, поэтому она первая и с нормальной областью нажатия. */}
         <button
           type="button"
-          onClick={() => onToggleDone(!item.done)}
-          title={item.done ? 'Снять отметку' : 'Отметить сделанным'}
-          aria-label={item.done ? 'Снять отметку' : 'Отметить сделанным'}
+          onClick={() => onToggleDone(!done)}
+          disabled={built}
+          title={built ? 'Уже стоит на базе' : done ? 'Снять отметку' : 'Отметить сделанным'}
+          aria-label={done ? 'Снять отметку' : 'Отметить сделанным'}
           className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors"
           style={{
-            borderColor: item.done ? 'var(--accent)' : 'var(--edge-strong)',
-            background: item.done ? 'var(--accent)' : 'transparent',
+            borderColor: done ? 'var(--accent)' : 'var(--edge-strong)',
+            background: done ? 'var(--accent)' : 'transparent',
             color: 'var(--ink-950)',
           }}
         >
-          {item.done && <Check size={13} strokeWidth={3} />}
+          {done && <Check size={13} strokeWidth={3} />}
         </button>
 
         <div className="min-w-0 flex-1">
           <div className="flex items-baseline gap-1.5">
             <GameIcon icon={icon} size={13} className="shrink-0 translate-y-0.5 text-info" mono />
             <span
-              className={`min-w-0 flex-1 break-words text-xs ${item.done ? 'line-through' : ''}`}
-              style={{ color: item.done ? 'var(--text-faint)' : 'var(--text-primary)', whiteSpace: 'pre-wrap' }}
+              className={`min-w-0 flex-1 break-words text-xs ${done ? 'line-through' : ''}`}
+              style={{ color: done ? 'var(--text-faint)' : 'var(--text-primary)', whiteSpace: 'pre-wrap' }}
             >
               {title}
             </span>
@@ -201,7 +206,7 @@ export function PlanItemRow({
             <p className="mt-0.5 whitespace-pre-wrap break-words text-3xs text-content-faint">{item.text}</p>
           )}
 
-          {progress?.ratio !== null && progress?.ratio !== undefined && !item.done && (
+          {progress?.ratio !== null && progress?.ratio !== undefined && !done && (
             <div className="meter mt-1">
               <div
                 className="meter-fill"
@@ -248,7 +253,7 @@ export function PlanItemRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {item.kind === 'building' && unlocked && !item.done && (
+          {item.kind === 'building' && unlocked && !done && (
             <button
               type="button"
               onClick={handleBuild}

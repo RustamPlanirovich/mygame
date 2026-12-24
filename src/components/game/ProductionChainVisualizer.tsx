@@ -4,6 +4,10 @@
  * Числа — из core/systems/productionGraph.ts: по клеткам поля и итогам тика. Раньше вкладка
  * считала «потребление» как 1% цены постройки зданий каталога и показывала «Энергия 40%,
  * дефицит» при полном накопителе (пункт 5 от Rustam).
+ *
+ * Порядок — от дела к справке (bigplan 73): что мешает, строкой на причину с кнопкой; баланс ресурсов, где
+ * подробности открываются нажатием; пути «сырьё → продукт» и «Как читать» свёрнуты. Раньше одно и то же
+ * стояло советом, «Узким местом» и карточкой цепочки, и вкладка была высотой в восемь тысяч точек.
  */
 
 import { useMemo } from 'react';
@@ -17,19 +21,24 @@ import {
   getRelatedResources,
   idleText,
   isOverflowing,
+  isStuffed,
   nodeVerdict,
   type ChainPath,
   type FlowSource,
   type GraphNode,
   type ProductionGraph,
   type StockInfo,
-  type SuggestionTone,
   type VerdictTone,
 } from '../../utils/productionChainHelpers';
-import { ArrowRight, AlertTriangle, CheckCircle, TrendingUp, Activity } from 'lucide-react';
+import { ArrowRight, AlertTriangle, TrendingUp, Activity } from 'lucide-react';
 import { resourceLabel } from '../../core/i18n/label';
-import { formatNumber } from '../../core/math/format';
-import { GameIcon, IconText } from '../ui/icons';
+import { formatNumber, formatPercent } from '../../core/math/format';
+import { followIcarusLink } from '../../features/icarusLinks';
+import { supplyLink } from '../../features/supplyLinks';
+import { productionObstacles, type Obstacle } from '../../utils/productionObstacles';
+import { Fold } from '../ui';
+import { IconText } from '../ui/icons';
+import { PlaceLink } from './PlaceLink';
 import { ProductionHoldNote } from './ProductionHoldNote';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
 
@@ -72,17 +81,13 @@ const VERDICT_COLOR: Record<VerdictTone, string> = {
   muted: TONE_MUTED,
 };
 
-const SUGGESTION_STYLE: Record<SuggestionTone, { icon: string; color: string }> = {
-  critical: { icon: 'warning', color: TONE_CRITICAL },
-  warning: { icon: 'warning', color: TONE_WARN },
-  info: { icon: 'bulb', color: TONE_INFO },
-  ok: { icon: 'check', color: TONE_GOOD },
-};
-
 /** «Авто-Майнер v1 ×4»: у служебных строк (аренда, бонусы) клеток нет — и счётчика тоже. */
 function flowTitle(row: Pick<FlowSource, 'label' | 'tiles'>): string {
   return row.tiles > 0 ? `${row.label} ×${row.tiles}` : row.label;
 }
+
+/** Полный склад — избыток, а не нехватка: в хвост списка, к тем, у кого всё в порядке. */
+const coverage = (node: GraphNode): number => (isStuffed(node) ? 1 : node.efficiency);
 
 /**
  * Порядок узлов: энергия первой — от неё зависит выпуск всех зданий; дальше худшее покрытие
@@ -92,7 +97,7 @@ function sortNodes(nodes: GraphNode[]): GraphNode[] {
   return nodes.sort((a, b) => {
     if (a.resource === 'energy') return -1;
     if (b.resource === 'energy') return 1;
-    return a.efficiency - b.efficiency || resourceLabel(a.resource).localeCompare(resourceLabel(b.resource), 'ru');
+    return coverage(a) - coverage(b) || resourceLabel(a.resource).localeCompare(resourceLabel(b.resource), 'ru');
   });
 }
 
@@ -104,126 +109,87 @@ export const ProductionChainVisualizer = () => {
   const { graph, hold, state } = useLiveProduction();
   // Доля выпуска при нехватке энергии 0..1: на неё шаг игры умножает выпуск всех зданий.
   const { energyEfficiency } = state;
-  const analysis = useMemo(() => analyzeProductionChains(graph), [graph]);
-  const { chains, bottlenecks, suggestions, efficiency } = analysis;
+  const { chains, efficiency } = useMemo(() => analyzeProductionChains(graph), [graph]);
+  const obstacles = useMemo(() => productionObstacles(graph, hold), [graph, hold]);
 
   return (
     <div className="space-y-4 p-3">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <h3 className="text-lg font-bold text-cyber-text flex items-center gap-2">
-          <Activity className="w-5 h-5 text-cyber-accent" />
-          Цепочки Производства
-        </h3>
-        <div
-          className="flex items-center gap-2"
-          title="Средняя доля закрытой потребности по всем потребляемым ресурсам: 100% — ни один потребитель не голодает"
-        >
-          <span className="text-xs text-cyber-text-dim">Потребность закрыта на:</span>
-          <span className="text-sm font-bold" style={{ color: getEfficiencyColor(efficiency) }}>
-            {(efficiency * 100).toFixed(0)}%
+      <section className="space-y-2">
+        <div className="flex items-baseline justify-between gap-2">
+          <h3 className="text-sm font-bold text-cyber-text">Что мешает</h3>
+          <span
+            className="text-xs text-cyber-text-dim"
+            title="Средняя доля закрытой потребности по всем потребляемым ресурсам: 100 % — ни один потребитель не голодает"
+          >
+            сырья хватает на{' '}
+            <span className="font-bold" style={{ color: getEfficiencyColor(efficiency) }}>
+              {formatPercent(efficiency, 0)}
+            </span>
           </span>
         </div>
-      </div>
+        <ProductionHoldNote hold={hold} />
+        {obstacles.map((obstacle) => (
+          <ObstacleRow key={obstacle.key} obstacle={obstacle} />
+        ))}
+        {!hold && obstacles.length === 0 && (
+          <p className="rounded border border-cyber-border bg-cyber-bg-dark p-3 text-xs text-cyber-text">
+            Ничего: сырья, энергии и места на складах хватает.
+          </p>
+        )}
+      </section>
 
-      <ProductionHoldNote hold={hold} />
+      <section className="space-y-2">
+        <h3 className="text-sm font-bold text-cyber-text">Баланс ресурсов</h3>
+        <ResourceGraph graph={graph} energyEfficiency={energyEfficiency} />
+      </section>
 
-      {/* Как читать эту вкладку: без пояснения проценты и «+1.2/с» ни о чём не говорят */}
-      <div className="p-3 rounded bg-cyber-bg-dark border border-cyber-border text-[11px] text-cyber-text-dim space-y-1">
-        <div className="text-cyber-blue font-medium">Как читать</div>
-        <div>
-          <span className="text-cyber-text">Расчёт</span> — по зданиям на поле: паспортная ставка ×
-          уровень клетки × режим работы, со всеми бонусами и штрафом за дальность от базы.
-          Выключенные и строящиеся клетки не считаются, а завод без сырья или с полным складом
-          считается за ту долю времени, что он работает. Энергия — ровно как в верхней строке,
-          вместе с арендой подпрограмм.
-        </div>
-        <div>
-          <span className="text-cyber-text">Процент</span> — какая доля потребности закрыта
-          производством. 100% — хватает всем, 50% — потребители работают вполсилы.
-        </div>
-        <div>
-          <span className="text-cyber-text">Факт</span> — как реально менялся склад за последнюю
-          секунду. Он расходится с расчётом, когда потребители простаивают или вмешиваются рынок
-          и контракты.
-        </div>
-        <div>
-          <span className="text-cyber-text">Узкое место</span> — ресурс, которого потребителям
-          достаётся меньше 80% нужного: он тормозит всё, что из него делается.
-        </div>
-      </div>
-
-      {/* Suggestions */}
-      {suggestions.length > 0 && (
-        <div className="space-y-2">
-          <h4 className="text-sm font-bold text-cyber-blue"><GameIcon icon="💡" /> Рекомендации</h4>
+      {chains.length > 0 && (
+        <Fold title="Из чего что делается" note={chains.length}>
           <div className="space-y-2">
-            {suggestions.map((suggestion, i) => {
-              const style = SUGGESTION_STYLE[suggestion.tone];
-              return (
-                <div
-                  key={i}
-                  className="p-3 rounded bg-cyber-bg-dark border border-cyber-border text-xs text-cyber-text flex gap-2"
-                >
-                  <span className="shrink-0" style={{ color: style.color }}>
-                    <GameIcon icon={style.icon} size={14} />
-                  </span>
-                  <span>{suggestion.text}</span>
-                </div>
-              );
-            })}
+            {chains.map((chain) => (
+              <ProductionChainCard key={`${chain.startResource}_${chain.endResource}`} chain={chain} status={getChainStatus(chain)} />
+            ))}
           </div>
-        </div>
+        </Fold>
       )}
 
-      {/* Bottlenecks */}
-      {bottlenecks.length > 0 && (
-        <div className="p-3 rounded bg-red-900/20 border border-red-500/30">
-          <div className="flex items-center gap-2 mb-2">
-            <AlertTriangle className="w-4 h-4 text-red-400" />
-            <h4 className="text-sm font-bold text-red-400">Узкие места</h4>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {bottlenecks.map((resource) => {
-              const node = graph.get(resource);
-              return (
-                <div
-                  key={resource}
-                  className="px-2 py-1 rounded bg-red-800/30 border border-red-500/50 text-xs"
-                  title={node ? efficiencyHint(node.efficiency, node.consumption.gt(0)) : undefined}
-                >
-                  <span className="text-red-300 font-medium">{resourceLabel(resource)}</span>
-                  {node && <span className="ml-2 text-red-400">{(node.efficiency * 100).toFixed(0)}%</span>}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Production Chains */}
-      {chains.length > 0 ? (
-        <div className="space-y-3">
-          <h4 className="text-sm font-bold text-cyber-blue"><GameIcon icon="🔗" /> Активные цепочки</h4>
-          {chains.map((chain, i) => (
-            <ProductionChainCard key={i} chain={chain} status={getChainStatus(chain)} />
-          ))}
-        </div>
-      ) : (
-        <div className="p-4 rounded bg-cyber-bg-dark border border-cyber-border text-center">
-          <p className="text-sm text-cyber-text-dim">Пока нет активных цепочек производства</p>
-          <p className="text-xs text-cyber-text-dim mt-1">
-            Цепочка появится, когда на поле будет здание, перерабатывающее добытое сырьё
+      <Fold title="Как читать">
+        <div className="space-y-1 text-xs leading-relaxed text-cyber-text-dim">
+          <p>
+            <span className="text-cyber-text">Расчёт</span> — по зданиям на поле: уровень, режим, бонусы и дальность от базы.
+            Стоящие здания не считаются, завод без сырья — за ту долю времени, что он работает.
+          </p>
+          <p>
+            <span className="text-cyber-text">Процент</span> — какую долю потребности закрывает производство. 50 % —
+            потребители работают вполсилы.
+          </p>
+          <p>
+            <span className="text-cyber-text">На деле</span> — как склад менялся за последнюю секунду. С расчётом расходится,
+            когда здания стоят или вмешались рынок и контракты.
           </p>
         </div>
-      )}
+      </Fold>
+    </div>
+  );
+};
 
-      {/* Баланс по ресурсам. Раньше называлось «График ресурсов», хотя графика здесь нет —
-          это список ресурсов с производством, потреблением и остатком. */}
-      <div className="space-y-2">
-        <h4 className="text-sm font-bold text-cyber-blue"><GameIcon icon="📊" /> Баланс по ресурсам</h4>
-        <ResourceGraph graph={graph} energyEfficiency={energyEfficiency} />
-      </div>
+/** Одна причина и кнопка туда, где её убирают. */
+const ObstacleRow = ({ obstacle }: { obstacle: Obstacle }) => {
+  const { go } = obstacle;
+  const supply = go && 'supply' in go ? supplyLink(go.supply) : null;
+  return (
+    <div
+      className="flex flex-wrap items-center gap-2 rounded border border-l-2 border-cyber-border bg-cyber-bg-dark p-2 text-xs text-cyber-text"
+      style={{ borderLeftColor: obstacle.tone === 'bad' ? TONE_CRITICAL : TONE_WARN }}
+    >
+      <span className="min-w-[12rem] flex-1 leading-relaxed">{obstacle.text}</span>
+      {go && 'target' in go && <PlaceLink target={go.target}>{go.label}</PlaceLink>}
+      {supply && (
+        <button type="button" className="place-link" onClick={() => followIcarusLink(supply.target)}>
+          {supply.label}
+          <span aria-hidden="true"> ▸</span>
+        </button>
+      )}
     </div>
   );
 };
@@ -313,7 +279,7 @@ const ResourceGraph = ({ graph, energyEfficiency }: { graph: ProductionGraph; en
   }
 
   return (
-    <div className="space-y-2">
+    <div className="rounded border border-cyber-border bg-cyber-bg-darker">
       {sortedNodes.map((node) => (
         <ResourceNode key={node.resource} node={node} graph={graph} energyEfficiency={energyEfficiency} />
       ))}
@@ -358,7 +324,7 @@ const StockLine = ({ stock, overflow }: { stock: StockInfo; overflow: string | n
         className="text-cyber-text-dim"
         title="Как реально менялся склад базы за последнюю секунду. Учитывает простои, рынок, контракты и бонусы, которых нет в расчёте."
       >
-        факт: <span className="font-mono" style={{ color: actualColor }}>{formatBalance(stock.actual)}</span>
+        на деле: <span className="font-mono" style={{ color: actualColor }}>{formatBalance(stock.actual)}</span>
       </span>
       {overflow && (
         <span className="px-1.5 py-0.5 rounded bg-amber-900/30 border border-amber-500/40 text-amber-300">
@@ -384,30 +350,32 @@ const ResourceNode = ({
   const efficiencyColor = getEfficiencyColor(node.efficiency);
   const hasConsumption = node.consumption.gt(0);
   const verdict = nodeVerdict(node);
-  const balanced = verdict.tone === 'good';
+
+  const stuffed = !isEnergy && isStuffed(node);
 
   return (
-    <div className="p-3 rounded bg-cyber-bg-darker border border-cyber-border">
-      {/* Resource Header */}
-      <div className="flex items-center justify-between mb-2">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-bold text-cyber-text">{resourceLabel(node.resource)}</span>
-          {balanced && (
-            <span title="Производство совпадает с потреблением">
-              <CheckCircle className="w-4 h-4 text-green-400" />
+    <details className="border-b border-cyber-border last:border-b-0">
+      <summary className="cursor-pointer list-none px-3 py-2 hover:bg-cyber-bg-dark">
+        <div className="flex items-center justify-between gap-2 text-sm">
+          <span className="min-w-0 truncate font-bold text-cyber-text">{resourceLabel(node.resource)}</span>
+          {stuffed ? (
+            <span className="shrink-0 text-xs text-amber-300">склад полон</span>
+          ) : (
+            <span className="flex shrink-0 items-center gap-2 text-xs">
+              <span className="font-mono" style={{ color: node.balance.gte(0) ? TONE_GOOD : TONE_CRITICAL }}>
+                {formatBalance(node.balance)}
+              </span>
+              {hasConsumption && (
+                <span className="w-11 text-right font-bold" style={{ color: efficiencyColor }} title={efficiencyHint(node.efficiency, hasConsumption)}>
+                  {formatPercent(node.efficiency, 0)}
+                </span>
+              )}
             </span>
           )}
         </div>
-        <div
-          className="text-xs font-bold px-2 py-0.5 rounded"
-          style={{ backgroundColor: `${efficiencyColor}20`, color: efficiencyColor }}
-          title={efficiencyHint(node.efficiency, hasConsumption)}
-        >
-          {(node.efficiency * 100).toFixed(0)}%
-        </div>
-      </div>
-
-      {/* Словесный вывод: главное, чего не хватало — что именно делать с этими числами */}
+      </summary>
+      <div className="border-t border-cyber-border/50 px-3 py-2">
+      {/* Что с этим делать, уже сказано в «Что мешает»: здесь — разбор, и только по нажатию. */}
       <div className="mb-2 text-[11px]" style={{ color: VERDICT_COLOR[verdict.tone] }}>
         {verdict.text}
       </div>
@@ -480,6 +448,7 @@ const ResourceNode = ({
           </div>
         )}
       </div>
-    </div>
+      </div>
+    </details>
   );
 };

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format.ts';
 import { formatDuration } from '../../core/gameTypes.analytics';
@@ -8,7 +8,6 @@ import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { demonMasteryProgress } from '../../core/systems/demonMastery';
 import { TRADE_LABEL } from '../../core/constants/labels';
-import { Skull, Settings } from 'lucide-react';
 import { GameIcon, IconText } from '../ui/icons';
 
 /*
@@ -32,11 +31,10 @@ export function DemonsPanel() {
   const prestigeCount = useGameStore(selectChapterPrestige);
   const buildings = useGameStore((s) => s.buildings);
   const toggleDemon = useGameStore((s) => s.toggleDemon);
-  const toggleBrokerAutoSell = useGameStore((s) => s.toggleBrokerAutoSell);
   const rentNow = useGameStore((s) => s.energyDemonRent);
   // Подпрограммы открываются мастерством (Scens/19, этап 5): счётчики ручных действий в stats.
   const stats = useGameStore((s) => s.stats);
-  const [showBrokerSettings, setShowBrokerSettings] = useState(false);
+  const anyActive = ORDER.some((id) => demons.active[id]);
 
   // Здания нет в каталоге (правка админа убрала его) — совета нет, а не сырой id в подписи.
   const oracleHint = useMemo(() => {
@@ -48,21 +46,19 @@ export function DemonsPanel() {
 
   return (
     <div className="p-3 border-b border-cyber-gray">
-      <div className="flex items-center justify-between mb-2">
-        <h2 className="text-lg text-cyber-green uppercase tracking-wide flex items-center gap-1.5">
-          <Skull size={16} className="text-cyber-green" />
-          <span>Подпрограммы</span>
-        </h2>
-        <div className="text-[10px] text-cyber-text-dim text-right">
-          {rentNow.gt(0) ? (
-            <>
-              списывается <span className="font-mono text-cyber-text">{formatNumber(rentNow)}</span>
-              <GameIcon icon="⚡" />/с
-            </>
-          ) : (
-            <>аренда за <GameIcon icon="⚡" />/с</>
-          )}
-        </div>
+      {/* Без своего заголовка: «Ядро ИКАРа» и вкладка «Автоматика» уже сказали, что здесь (bigplan 73). */}
+      <div className="mb-2 text-[11px] text-content-secondary">
+        Работают за вас, пока хватает энергии.{' '}
+        {rentNow.gt(0) ? (
+          <>
+            Сейчас уходит <span className="font-mono text-content-primary">{formatNumber(rentNow)}</span>
+            <GameIcon icon="⚡" />/с.
+          </>
+        ) : anyActive ? (
+          <span className="text-danger">Сейчас энергии на аренду нет — включённые стоят.</span>
+        ) : (
+          'Пока все выключены.'
+        )}
       </div>
 
       <div className="space-y-1.5">
@@ -102,7 +98,11 @@ export function DemonsPanel() {
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
                   <div className="text-sm text-cyber-blue font-semibold truncate">{def.name}</div>
-                  {active && !paid && <span className="text-[9px] px-1 py-0.5 rounded bg-cyber-red/20 text-cyber-red border border-cyber-red/50 shrink-0">НЕ ОПЛ.</span>}
+                  {active && (
+                    <span className={`shrink-0 text-[10px] ${effective ? 'text-accent' : 'text-danger'}`}>
+                      {effective ? 'работает' : 'стоит: не хватает энергии'}
+                    </span>
+                  )}
                 </div>
                 <div className="text-[10px] text-cyber-text-dim mt-0.5">
                   <IconText>{def.description}</IconText>
@@ -133,20 +133,16 @@ export function DemonsPanel() {
                   </div>
                 )}
                 <div className="text-[10px] text-cyber-text-dim mt-0.5">
-                  {formatNumber(def.energyPerSecond)}<GameIcon icon="⚡" />/с аренда
-                  <span className="text-cyber-gray-light"> · {active ? (
-                    <span className={effective ? 'text-cyber-green' : 'text-cyber-red'}>
-                      <IconText>{effective ? '✓ опл.' : '✗ не опл.'}</IconText>
-                    </span>
-                  ) : 'ВЫКЛ'}</span>
+                  аренда {formatNumber(def.energyPerSecond)}<GameIcon icon="⚡" />/с
                 </div>
+                {id === 'smart_broker' && active && <BrokerSettings />}
               </div>
 
               <button
                 className="cyber-button text-[11px] py-1.5 px-3 w-full sm:w-auto sm:min-w-[100px] shrink-0"
                 onClick={() => toggleDemon(id)}
               >
-                {active ? 'ВЫКЛ' : 'ВКЛ'}
+                {active ? 'Выключить' : 'Включить'}
               </button>
             </div>
           );
@@ -159,48 +155,38 @@ export function DemonsPanel() {
         меняться — сама аренда видна в энергобалансе вверху. Не хватило <GameIcon icon="⚡" /> — подпрограмма в эту
         секунду не работает.
       </div>
-
-      {/* Smart-Broker Settings */}
-      {demons.active.smart_broker && (
-        <div className="mt-3 pt-3 border-t border-cyber-gray/50">
-          <button
-            onClick={() => setShowBrokerSettings(!showBrokerSettings)}
-            className="flex items-center gap-2 text-xs text-cyber-blue hover:text-cyber-green transition-colors mb-2"
-          >
-            <Settings size={14} />
-            <span>Настройки автопродажи Брокера</span>
-            <span className="text-cyber-gray-light"><IconText>{showBrokerSettings ? '▼' : '▶'}</IconText></span>
-          </button>
-
-          {showBrokerSettings && (
-            <div className="space-y-1.5 max-h-48 overflow-y-auto cyber-scrollbar">
-              <div className="text-[10px] text-cyber-text-dim mb-2">
-                <GameIcon icon="💡" /> Отключите автопродажу для ресурсов, которые нужно копить
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {MARKET_RESOURCES.map((res) => {
-                  const excluded = Boolean(demons.brokerExcludeFromAutoSell[res]);
-                  return (
-                    <button
-                      key={res}
-                      onClick={() => toggleBrokerAutoSell(res)}
-                      className={`text-[10px] py-1.5 px-2 rounded border transition-colors text-left ${
-                        excluded
-                          ? 'bg-cyber-dark border-cyber-gray text-cyber-gray-light'
-                          : 'bg-cyber-green/10 border-cyber-green text-cyber-green'
-                      }`}
-                      title={excluded ? 'Не продается' : 'Продается автоматически'}
-                    >
-                      <span className="mr-1"><IconText>{excluded ? '🚫' : '✓'}</IconText></span>
-                      {TRADE_LABEL[res] || res}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
     </div>
+  );
+}
+
+/** Что Брокеру не продавать. В его карточке: под восемью подпрограммами эту настройку не находили (bigplan 73). */
+function BrokerSettings() {
+  const excluded = useGameStore((s) => s.demons.brokerExcludeFromAutoSell);
+  const toggle = useGameStore((s) => s.toggleBrokerAutoSell);
+  const kept = MARKET_RESOURCES.filter((res) => excluded[res]);
+  return (
+    <details className="mt-1.5">
+      <summary className="cursor-pointer text-[11px] text-info">
+        {kept.length > 0
+          ? `Не продаёт: ${kept.map((res) => TRADE_LABEL[res]).join(', ')}`
+          : 'Выбрать, что не продавать'}
+      </summary>
+      <div className="cyber-scrollbar mt-1.5 grid max-h-48 grid-cols-2 gap-1.5 overflow-y-auto sm:grid-cols-3">
+        {MARKET_RESOURCES.map((res) => (
+          <button
+            key={res}
+            type="button"
+            aria-pressed={!excluded[res]}
+            onClick={() => toggle(res)}
+            className={`rounded border px-2 py-1.5 text-left text-[11px] transition-colors ${
+              excluded[res] ? 'border-edge text-content-faint' : 'border-accent/50 bg-accent/10 text-accent'
+            }`}
+          >
+            {TRADE_LABEL[res]}
+            <span className="block text-[10px] opacity-80">{excluded[res] ? 'не продавать' : 'продаёт'}</span>
+          </button>
+        ))}
+      </div>
+    </details>
   );
 }

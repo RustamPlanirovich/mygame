@@ -3,7 +3,9 @@ import { useShallow } from 'zustand/react/shallow';
 import { useChatStore } from '../../features/chatStore';
 import { selectContactBadge, useContactStore } from '../../features/contactStore';
 import { useGameStore } from '../../features/gameStore';
-import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
+import { selectPinnedItems, usePlansStore } from '../../features/plansStore';
+import { isItemDone } from '../../core/plans/planProgress';
+import { useBuiltCount } from './plans/useBuiltCount';
 import { menuBadges, menuTotal } from '../../core/systems/menuBadges';
 import type { MenuItemId } from '../../core/constants/menu';
 
@@ -13,7 +15,9 @@ export function useMenuBadges(): { badges: Partial<Record<MenuItemId, number>>; 
   // Ответ разработчика, а у персонала — вопросы игроков.
   const contact = useContactStore(selectContactBadge);
   // Закреплённые незакрытые пункты планов (пункт 37) — то, что игрок сам попросил не забыть.
-  const plans = usePlansStore(selectPinnedOpenCount);
+  const pinned = usePlansStore(useShallow(selectPinnedItems));
+  const built = useBuiltCount(pinned);
+  const plans = pinned.filter((item) => !isItemDone(item, built)).length;
   const badges = useGameStore(useShallow((s) => menuBadges(s, { chat, contact, plans })));
   return useMemo(() => ({ badges, total: menuTotal(badges) }), [badges]);
 }

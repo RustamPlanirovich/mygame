@@ -907,6 +907,10 @@ export interface Notification {
   platformId?: string; // For platform-related notifications
   /** Раздел, который открывает клик по уведомлению (bigplan 59: «перейти к культуре»). */
   section?: PanelSectionId;
+  /** Клетка базы, о которой речь: клик ведёт к ней карту («жила выработана» — где именно?). */
+  tile?: string;
+  /** Рядовое: на телефоне плашкой не показываем — она одна на экран и закрывает тревогу (bigplan 73). */
+  routine?: boolean;
   read: boolean;
 }
 
@@ -1574,6 +1578,8 @@ export interface GameState {
   upgradeCaravanSystem: (upgradeType: 'speed' | 'capacity' | 'defense') => void;
   // Building level system (Фаза 8.5)
   upgradeBuildingAt: (coord: GridCoord) => void;
+  /** Поднять сразу несколько зданий на `steps` уровней; не хватает на все — сначала дешёвые (bigplan 73). */
+  upgradeBuildingsAt: (coords: readonly GridCoord[], steps: number) => void;
   downgradeBuildingAt: (coord: GridCoord) => void;
   maxUpgradeBuildingAt: (coord: GridCoord) => void;
   upgradeBuildingById: (buildingId: string, instanceId: string) => void;
@@ -1690,7 +1696,6 @@ export interface GameState {
   // ФАЗА 5: Продвинутые настройки зданий
   updateTileSettings: (tileKey: string, updates: Partial<import('./gameTypes.buildings').TileBuildingSettings>) => void;
   setBuildingMode: (tileKey: string, mode: import('./gameTypes.buildings').BuildingMode) => void;
-  setBuildingEnabled: (tileKey: string, enabled: boolean) => void;
   updateAutoSell: (tileKey: string, config: import('./gameTypes.buildings').AutoSellConfig) => void;
   /*
    * Правила автоматизации (bigplan 42). Заменили нерабочие «условия» Фазы 5.
