@@ -21,6 +21,8 @@ import {
   quoteTraderSale,
   traderBuyPrice,
 } from '../../core/constants/npcTrader';
+import { traderRefreshLine } from '../../core/systems/traderRefresh';
+import { useNowTicker } from '../../hooks/useNowTicker';
 import { GameIcon } from '../ui/icons';
 
 export function TraderPanel() {
@@ -29,6 +31,7 @@ export function TraderPanel() {
   const resources = useGameStore((s) => s.resources);
   const accept = useGameStore((s) => s.acceptTraderDeal);
   const sell = useGameStore((s) => s.sellToTrader);
+  const now = useNowTicker(1000);
 
   const stockOf = (resource: string) => {
     const raw = buffers.base?.[resource as keyof typeof buffers.base];
@@ -36,6 +39,8 @@ export function TraderPanel() {
   };
 
   if (!trader.met) return null;
+
+  const refresh = traderRefreshLine(trader, now);
 
   return (
     <div className="p-2">
@@ -53,7 +58,7 @@ export function TraderPanel() {
 
       {trader.deals.length === 0 ? (
         <p className="px-1 text-[11px] text-cyber-text-dim">
-          Предложений сейчас нет — торговец ушёл за грузом. Загляните позже.
+          Предложений сейчас нет — торговец ушёл за грузом.
         </p>
       ) : (
         <div className="flex flex-col gap-1.5">
@@ -121,6 +126,8 @@ export function TraderPanel() {
           })}
         </div>
       )}
+
+      {refresh && <p className="mt-1.5 px-1 text-[11px] text-cyber-text-dim">{refresh}</p>}
 
       {/*
         Сбыт за кредиты (Scens/17, §4.2): локальный рынок до биржи. Спрос ограничен окном

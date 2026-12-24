@@ -3,8 +3,8 @@ import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber, formatPercent } from '../../core/math/format';
 import type { Caravan, ResourceType, GalaxyId, ResourceState } from '../../core/gameTypes';
-import { RESOURCE_EMOJI } from '../../core/constants/labels';
-import { resourceLabel } from '../../core/i18n/label';
+import { useUiStore } from '../../features/uiStore';
+import { resourceIcon, resourceLabel } from '../../core/i18n/label';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import {
   planCargo,
@@ -27,7 +27,7 @@ import { fleetRoster } from '../../core/systems/fleetBattle';
 import { formatRemaining } from '../../core/systems/jobs';
 import { D } from '../../utils/bigNumber';
 import { notify } from '../../utils/notifications';
-import { GameIcon, IconText } from '../ui/icons';
+import { GameIcon, hasGlyph } from '../ui/icons';
 
 const CARAVAN_STATUS: Record<Caravan['status'], { text: string; icon: string; className: string }> = {
   idle: { text: 'Готовится', icon: '⏸️', className: 'bg-gray-600' },
@@ -37,7 +37,14 @@ const CARAVAN_STATUS: Record<Caravan['status'], { text: string; icon: string; cl
   destroyed: { text: 'Уничтожен', icon: '💥', className: 'bg-red-800' },
 };
 
+/** Значок ресурса. У части ресурсов вместо эмодзи буквы — рядом с названием выходило «ЛЁДЛёд». */
+function CargoIcon({ id }: { id: string }) {
+  const icon = resourceIcon(id);
+  return <GameIcon icon={hasGlyph(icon) ? icon : '📦'} />;
+}
+
 export const IntergalacticLogisticsPanel: React.FC = () => {
+  const openSection = useUiStore((s) => s.open);
   const {
     intergalacticLogistics,
     galaxies,
@@ -55,9 +62,10 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
   const [resourceQuery, setResourceQuery] = useState('');
   const [showEmpty, setShowEmpty] = useState(false);
 
+  const noPlatforms = galaxies.platforms.length === 0;
   const availableDestinations = [
-    { id: 'main_base', name: '🏠 Главная база', galaxyId: 'galaxy_1_nebula_beginning' as GalaxyId },
-    ...galaxies.platforms.map(p => ({ id: p.id, name: `🛰️ ${p.name}`, galaxyId: p.galaxyId })),
+    { id: 'main_base', name: 'Главная база', galaxyId: 'galaxy_1_nebula_beginning' as GalaxyId },
+    ...galaxies.platforms.map(p => ({ id: p.id, name: p.name, galaxyId: p.galaxyId })),
   ].filter(d => d.id !== selectedFrom);
 
   const sourcePlatform = selectedFrom === 'main_base'
@@ -280,6 +288,22 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
     <div className="flex flex-col gap-2 p-2.5 bg-gray-800 text-white rounded-lg max-h-[85vh] overflow-y-auto">
       <h2 className="text-lg font-bold text-cyan-400"><GameIcon icon="🚛" /> Межгалакт. Логистика</h2>
 
+      {/* Без платформ в «Куда» пусто, и форма была тупиком: говорим, чего не хватает и где это взять (bigplan 71, Б36). */}
+      {noPlatforms && (
+        <div className="bg-gray-700 p-3 rounded text-[11px] text-gray-300">
+          <p className="mb-2">
+            Караваны возят груз между главной базой и платформами, а платформ у вас ещё нет — отправлять
+            некуда. Постройте первую в разделе «Платформы».
+          </p>
+          <button
+            onClick={() => openSection('platforms')}
+            className="bg-blue-600 hover:bg-blue-700 py-1.5 px-3 rounded font-semibold"
+          >
+            <GameIcon icon="🛰️" /> Открыть «Платформы»
+          </button>
+        </div>
+      )}
+
       {/* Upgrades Section */}
       <div className="bg-gray-700 p-2 rounded">
         <h3 className="text-sm font-semibold mb-1.5 text-yellow-400"><GameIcon icon="⚡" /> Улучшения</h3>
@@ -360,7 +384,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
       </div>
 
       {/* Send Caravan Section */}
-      <div className="bg-gray-700 p-1.5 rounded">
+      <div className={`bg-gray-700 p-1.5 rounded ${noPlatforms ? 'hidden' : ''}`}>
         <h3 className="text-sm font-semibold mb-1 text-green-400"><GameIcon icon="📤" /> Отправить караван</h3>
         
         <div className="grid grid-cols-2 gap-1 mb-1">
@@ -371,9 +395,9 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
               onChange={(e) => handleSourceChange(e.target.value)}
               className="w-full bg-gray-600 text-white p-1 rounded text-[11px]"
             >
-              <option value="main_base"><GameIcon icon="🏠" /> Главная база</option>
+              <option value="main_base">Главная база</option>
               {galaxies.platforms.map(p => (
-                <option key={p.id} value={p.id}><GameIcon icon="🛰️" /> {p.name}</option>
+                <option key={p.id} value={p.id}>{p.name}</option>
               ))}
             </select>
           </div>
@@ -450,7 +474,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                     className={`flex items-center gap-1 bg-gray-600 p-1 rounded ${empty ? 'opacity-50' : ''}`}
                   >
                     <span className="text-xs flex-shrink-0 w-5 text-center">
-                      <IconText>{RESOURCE_EMOJI[resType] || '📦'}</IconText>
+                      <CargoIcon id={resType} />
                     </span>
                     <span className="text-[10px] text-gray-200 truncate flex-1" title={resourceLabel(resType)}>
                       {resourceLabel(resType)}
@@ -630,8 +654,8 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                   </div>
                   
                   <div className="text-[10px] text-gray-400 mt-0.5 truncate">
-                    Груз: {Object.entries(caravan.cargo).map(([res, amt]) => 
-                      `${RESOURCE_EMOJI[res as ResourceType]} ${formatNumber(amt)}`
+                    Груз: {Object.entries(caravan.cargo).map(([res, amt]) =>
+                      `${resourceLabel(res)} ${formatNumber(amt)}`
                     ).join(', ')}
                   </div>
                 </div>
