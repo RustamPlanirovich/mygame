@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GALAXIES, galaxyUnlockCost } from '../constants/galaxies';
 import type { GalaxyId } from '../gameTypes';
-import { bonusLines, unlockGalaxyMessage } from './galaxyTexts';
+import { bonusLines, galaxyDeposits, unlockGalaxyMessage } from './galaxyTexts';
 
 const ids = Object.keys(GALAXIES) as GalaxyId[];
 
@@ -17,6 +17,16 @@ describe('вопрос перед покупкой галактики (bigplan 7
     }
     // Проверка не пустая: есть галактика, у которой бонусов больше двух — раньше остальные прятались.
     expect(ids.some((id) => bonusLines(GALAXIES[id].resourceBonuses).length > 2)).toBe(true);
+  });
+
+  it('жилы названы у каждой, а QP — только когда за неё ещё платят (bigplan 73)', () => {
+    for (const id of ids) {
+      const text = unlockGalaxyMessage(GALAXIES[id], galaxyUnlockCost(id));
+      expect(text, id).toMatch(/Жилы на платформах: [а-я]/);
+      expect(text, id).not.toContain('QP');
+    }
+    expect(galaxyDeposits(GALAXIES.galaxy_2_gas_giants)).toBe('природный газ, нефть, углерод');
+    expect(unlockGalaxyMessage(GALAXIES.galaxy_2_gas_giants, { credits: 1, influence: 0 }, 'Первое открытие: +50 QP')).toContain('+50 QP.');
   });
 
   it('штраф не выдаёт себя за бонус', () => {

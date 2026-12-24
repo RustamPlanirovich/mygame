@@ -394,6 +394,8 @@ export interface ExpeditionState {
   // Reward stored as stringified decimals for save compatibility.
   reward: Partial<Record<TradeResourceType, string>> | null;
   lastReport: string | null;
+  /** Древний артефакт из последнего вылета: отчёт предлагает его надеть. */
+  foundArtifactId?: string | null;
   // Optional metadata for reports.
   anomaly?: boolean;
 }

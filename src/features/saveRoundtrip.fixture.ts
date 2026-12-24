@@ -236,7 +236,7 @@ export function fullGameState(now: number): LoadedGameState {
       brokerExcludeFromAutoSell: byTrade(() => true),
     },
     meta: { lifetimeEnergyProduced: D('1e25'), blueprints: D(4) },
-    expedition: { active: true, kind: 'recon', endsAt: soon, reward: { ore: '15' }, lastReport: 'Отчёт', anomaly: true },
+    expedition: { active: true, kind: 'recon', endsAt: soon, reward: { ore: '15' }, lastReport: 'Отчёт', foundArtifactId: 'ancient_1', anomaly: true },
     // Доли роя держит normalizeNanoAllocation: в сумме единица.
     nanoSwarm: { total: 230, allocation: { attack: 0.5, repair: 0.25, boost: 0.25 } },
     ship: {

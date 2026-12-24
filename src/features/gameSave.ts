@@ -1310,6 +1310,7 @@ interface SavedExpedition {
   endsAt: number;
   reward: Record<string, string> | null;
   lastReport: string | null;
+  foundArtifactId: string | null;
   anomaly: boolean;
 }
 
@@ -1320,6 +1321,7 @@ const encExpedition = (src: ExpeditionState): SavedExpedition => ({
   // `reward` is already a map of stringified decimals in the type itself.
   reward: src.reward ? cloneJson(src.reward as Record<string, string>, {}) : null,
   lastReport: strOrNull(src.lastReport),
+  foundArtifactId: strOrNull(src.foundArtifactId),
   anomaly: bool(src.anomaly, false),
 });
 
@@ -1333,6 +1335,7 @@ const decExpedition = (raw: unknown): ExpeditionState => {
       ? (cloneJson(r.reward, {}) as Partial<Record<TradeResourceType, string>>)
       : null,
     lastReport: strOrNull(r.lastReport),
+    foundArtifactId: strOrNull(r.foundArtifactId),
     anomaly: bool(r.anomaly, false),
   };
 };

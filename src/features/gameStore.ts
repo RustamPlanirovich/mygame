@@ -56,15 +56,10 @@ import {
 } from '../core/constants/nanoSwarm';
 import {
   SHIP_MODULE_DEFS,
-  computeShipExpeditionDurationMs,
-  computeShipRewardMultiplier,
-  computeShipSteelBonusChance,
 } from '../core/constants/ship';
 import {
   STAR_CHART_UPGRADE_DEFS,
-  computeStarChartAnomalyChance,
   computeStarChartAnomalySteelBonus,
-  computeStarChartDurationMultiplier,
   starChartUpgradeCost,
 } from '../core/constants/starChart';
 import {
@@ -147,7 +142,7 @@ import { createStorageRouter } from '../core/systems/storageNetwork';
 import { keepReference } from '../core/systems/keepReference';
 import { createBufferAccess, deliveryBuffer } from '../core/systems/tickBuffers';
 import { createLogisticsRouteCache } from '../core/systems/logisticsRoutes';
-import { expeditionChances, expeditionLootLine } from '../core/systems/expeditionLoot';
+import { EXPEDITION_COST, expeditionLootLine, expeditionPlan } from '../core/systems/expeditionLoot';
 import { SHIP_SCRAP_REFUND_RATE, formatPoints } from '../core/systems/confirmTexts';
 import { unpaidGalaxies } from '../core/systems/galaxyReward';
 import {
@@ -2417,30 +2412,21 @@ export const useGameStore = create<GameState>((set, get) => ({
   startExpedition: () => {
     set((state) => {
       if (state.expedition.active) return state;
-      const cost: Partial<Record<ResourceType, Decimal>> = { energy: D(180), steel: D(8) };
-      if (!canAffordFromBase(state.grid.buffers, cost)) return state;
+      if (!canAffordFromBase(state.grid.buffers, EXPEDITION_COST)) return state;
 
-      let buffers = spendCostFromBase(state.grid.buffers, cost);
+      let buffers = spendCostFromBase(state.grid.buffers, EXPEDITION_COST);
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = baseCapsMultiplier(state);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
 
-      const now = Date.now();
-      const shipDurationMs = computeShipExpeditionDurationMs(state.ship.installed);
-      const durationMult = computeStarChartDurationMultiplier(state.starChart.levels.subspace ?? 0);
-      const durationMs = Math.max(5_000, Math.round(shipDurationMs * durationMult));
-      const endsAt = now + durationMs;
-
-      const rewardMult = computeShipRewardMultiplier(state.ship.installed);
-      const chances = expeditionChances(
-        {
-          steel: computeShipSteelBonusChance(state.ship.installed),
-          anomaly: computeStarChartAnomalyChance(state.starChart.levels.anomaly ?? 0),
-        },
+      const { durationMs, rewardMult, chances } = expeditionPlan(
+        state.ship,
+        state.starChart,
         calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).expeditionSuccess,
       );
+      const endsAt = Date.now() + durationMs;
       const anomaly = Math.random() < chances.anomaly;
 
       const reward: Partial<Record<TradeResourceType, string>> = {
@@ -2469,6 +2455,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           endsAt,
           reward,
           lastReport: null,
+          foundArtifactId: null,
           anomaly,
         },
       };
@@ -4579,6 +4566,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Expeditions completion
       let nextExpedition = state.expedition;
       let nextArtifacts = state.artifacts;
+      let foundAncient: ReturnType<typeof nextAncientArtifact> = null;
       if (state.expedition.active && now >= state.expedition.endsAt && state.expedition.reward) {
         const parts: string[] = [];
         for (const [k, v] of Object.entries(state.expedition.reward)) {
@@ -4619,7 +4607,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               discovered: [...state.artifacts.discovered, ancient],
               totalFound: state.artifacts.totalFound + 1,
             };
-            parts.push(`Древний артефакт: ${ancient.name}`);
+            foundAncient = ancient;
           }
         }
 
@@ -4629,6 +4617,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           endsAt: 0,
           reward: null,
           anomaly: false,
+          foundArtifactId: foundAncient?.id ?? null,
           lastReport: parts.length > 0
             ? `Экспедиция завершена${state.expedition.anomaly ? ' · Аномалия' : ''} · Добыча: ${parts.join(', ')}`
             : 'Экспедиция завершена · Добыча: нет',
@@ -4753,6 +4742,15 @@ export const useGameStore = create<GameState>((set, get) => ({
       newNotifications.push(...soldOrderOverflow.map((sold) => orderOverflowNotice('истёк', sold)));
       // Оповещения об атаке на базу собраны выше, в боевом блоке (bigplan 39).
       if (baseWaveNotices.length > 0) newNotifications.push(...baseWaveNotices);
+      // Находка стояла последним словом в отчёте вылета: без надетого артефакта она ничего не даёт (bigplan 73).
+      if (foundAncient) {
+        newNotifications.push({
+          type: 'success',
+          title: 'Найден древний артефакт',
+          message: `«${foundAncient.name}» ждёт в «Артефактах»: действует только надетый.`,
+          section: 'artifacts',
+        });
+      }
 
       /*
        * Жила кончилась именно сейчас (bigplan.md, пункт 38). Молча вставшая шахта выглядит
