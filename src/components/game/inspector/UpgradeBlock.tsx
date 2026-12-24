@@ -56,10 +56,10 @@ function UpgradeRow({
         <p>
           ур. <span className="tabular-nums text-content-primary">{plan.level}</span>
           {gives && <span> → {gives}</span>}
+          <span className="whitespace-nowrap text-content-muted"> · {formatTime(Math.ceil(plan.seconds))}</span>
         </p>
         <p className="text-content-muted">
           <PriceLine cost={cost} credits={creditCost} shortage={shortage} />
-          <span className="whitespace-nowrap"> · {formatTime(Math.ceil(plan.seconds))}</span>
         </p>
         {lack && <p className="text-warning">не хватает: {lack}</p>}
       </div>
@@ -94,7 +94,6 @@ export function UpgradeBlock({ ctx, givesAt }: { ctx: BuildingTileContext; gives
           label={`+${five.level - level}`}
           plan={five}
           gives={givesAt(five.level)}
-         
           onClick={() => upgradeMany([coord], 5)}
         />
       )}
