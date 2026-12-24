@@ -21,7 +21,9 @@ import { rememberSaveRevision } from '../features/saveRevision';
 import { resourceLabel } from '../core/i18n/label';
 import { TRADE_LABEL } from '../core/constants/labels';
 import { describeGrant, measureGrant, parseGrantDeltas } from '../core/systems/adminGrant';
+import { GUILD_BOOST_INFO, guildBoostStrengthText } from '../core/systems/guildBoosts';
 import { notify } from '../utils/notifications';
+import { getUserId } from '../utils/settingsApi';
 import type { ResourceType, TradeResourceType } from '../core/gameTypes';
 
 export type StreamStatus = 'connecting' | 'open' | 'closed';
@@ -80,6 +82,7 @@ export function catchUpAfterReconnect(): void {
   const guildId = useMarketStore.getState().myGuild?.id;
   if (guildId && chat.guild.length > 0) void chat.loadGuildHistory(guildId, catchUp);
 
+  void useMarketStore.getState().refreshMyGuild();
   void useGameStore.getState().drainPendingGrants();
   useServerNoticeStore.getState().refreshAnnouncements();
 
@@ -112,6 +115,8 @@ export function useServerStream(): StreamStatus {
 
   useEffect(() => {
     const startedAt = Date.now();
+    // Усиления гильдии нужны шагу игры сразу, а не когда игрок откроет биржу.
+    void useMarketStore.getState().refreshMyGuild();
     const connection = connectServerStream(
       (event) => {
         switch (event.type) {
@@ -126,6 +131,16 @@ export function useServerStream(): StreamStatus {
           case 'account.banned':
             useServerNoticeStore.getState().setBan(event.payload);
             break;
+
+          case 'guild.changed': {
+            void useMarketStore.getState().refreshMyGuild();
+            const { boost } = event.payload;
+            // Купивший видит результат в панели; вкладка старой сборки может не знать нового усиления.
+            if (!boost || boost.buyerId === getUserId() || !Object.hasOwn(GUILD_BOOST_INFO, boost.kind)) break;
+            const { title, effect } = GUILD_BOOST_INFO[boost.kind];
+            notify.success(`Гильдия включила «${title}»: ${effect(guildBoostStrengthText(boost.strength))}`, 8000);
+            break;
+          }
 
           case 'announcement.changed':
             useServerNoticeStore.getState().refreshAnnouncements();

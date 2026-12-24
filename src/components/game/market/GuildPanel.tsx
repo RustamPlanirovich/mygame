@@ -11,6 +11,7 @@ import { GameIcon, IconText } from '../../ui/icons';
 import { Alert } from '../../ui';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { GuildMembers, GuildRoleLabel } from './GuildMembers';
+import { GuildTreasury } from './GuildTreasury';
 import * as guildApi from '../../../utils/guildApi';
 
 const BONUS_INFO: Record<GuildBonus, { emoji: string; title: string; description: string }> = {
@@ -243,10 +244,12 @@ export function GuildPanel() {
             </button>
           </div>
           <p className="mt-1 text-xs text-gray-400">
-            Взнос списывается из вашего сейфа биржи и не возвращается. Опыт гильдии зависит от того, сколько в казне
-            накоплено всего, поэтому делить взнос на части незачем. Тратить казну пока не на что.
+            Взнос списывается из вашего сейфа биржи и не возвращается. Опыт гильдии зависит от того, сколько внесено
+            за всё время, поэтому делить взнос на части незачем, а траты казны опыт не уменьшают.
           </p>
         </div>
+
+        <GuildTreasury guild={myGuild} onChanged={() => void fetchMyGuild()} />
 
         <GuildMembers guild={myGuild} onChanged={() => void fetchMyGuild()} onLeft={forgetGuild} />
 

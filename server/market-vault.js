@@ -63,6 +63,7 @@
 import { RESOURCE_UNIVERSE } from './market-sim/universe.js';
 // Ставки комиссии и пороги бонусов гильдии — один источник на весь сервер.
 import { GUILD_FEE, feePercentFor } from './guild-bonuses.js';
+import { guildFeeDiscount } from './guild-boosts.js';
 
 // ============================================================================
 // КОНСТАНТЫ
@@ -716,6 +717,7 @@ async function feePercentUnitsFor(client, playerId, goodsU = 0n) {
     isVip: isVipVolume(r.rows[0]?.vip_volume),
     guildLevel: Number(r.rows[0]?.guild_level) || 0,
     isBulk: goodsU >= BigInt(GUILD_FEE.BULK_ORDER_VALUE) * SCALE_UNIT,
+    discount: await guildFeeDiscount(client, playerId),
   });
   return toUnits(String(percent), 2);
 }

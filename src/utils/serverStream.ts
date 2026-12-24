@@ -17,6 +17,7 @@
  * намеренно: лишний код без применения — лишние места для ошибок.
  */
 
+import type { GuildBoostKind } from '../core/gameTypes.market';
 import { getAuthToken } from './settingsApi';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -27,6 +28,11 @@ export type ServerStreamEvent =
   | { type: 'chat.message'; payload: ChatMessagePayload }
   /** Модератор удалил сообщение: убираем его и с открытых экранов. */
   | { type: 'chat.deleted'; payload: { channel: 'global' | 'guild'; id: string } }
+  /**
+   * Гильдия игрока изменилась: купили усиление (`boost`) или поменялся он сам — вступил, вышел,
+   * исключён. Подробности — обычным запросом.
+   */
+  | { type: 'guild.changed'; payload: { boost?: { kind: GuildBoostKind; strength: number; buyerId: string } } }
   /** Объявление создали или сняли — баннер перечитывает список. */
   | { type: 'announcement.changed'; payload: { id: number } }
   /** Аккаунт заблокировали во время игры. То же событие шлёт сам поток на ответ 403. */

@@ -126,6 +126,23 @@ export interface TradeGuildDTO {
     } | null;
     events: { at: number; text: string }[];
   } | null;
+  /** Усиления за казну; null — выключены или гильдия торговцев. Только /api/guilds/my. */
+  boosts?: GuildBoostsDTO | null;
+}
+
+export type GuildBoostKind = 'production' | 'research' | 'fee';
+
+/** server/guild-boosts.js, describeGuildBoosts. Сроки — по часам сервера. */
+export interface GuildBoostsDTO {
+  serverNow: number;
+  /** Сколько разных усилений действует одновременно. */
+  slots: number;
+  activeMembers: number;
+  hours: number;
+  maxHours: number;
+  active: { kind: GuildBoostKind; strength: number; startsAt: number; endsAt: number; /** Куплено после вступления игрока. */ forMe: boolean }[];
+  offers: { kind: GuildBoostKind; price: string; strength: number }[];
+  log: { kind: GuildBoostKind; strength: number; price: string; buyerName: string; at: number }[];
 }
 
 export type GuildBonus = 
@@ -531,6 +548,8 @@ export const MARKET_CONSTANTS = {
   BASE_FEE_PERCENT: 2,
   GUILD_FEE_PERCENT: 1.5,
   VIP_FEE_PERCENT: 1,
+  /** Ниже комиссия не опускается ни при каких скидках (GUILD_FEE.MIN_PERCENT на сервере). */
+  MIN_FEE_PERCENT: 0.5,
   VIP_VOLUME_THRESHOLD: 1_000_000,
   
   // Лимиты
@@ -579,18 +598,18 @@ export function getGuildLevelExperience(level: number): number {
   return 1000 * Math.pow(2, level - 1);
 }
 
-// Расчёт комиссии. vipVolume — засчитанный оборот, а не весь (аудит 12.2026, п. 136)
+// Расчёт комиссии. vipVolume — засчитанный оборот, а не весь (аудит 12.2026, п. 136);
+// discount — «Торговая сеть» гильдии, процентные пункты.
 export function calculateFeePercent(
   vipVolume: number,
-  hasGuild: boolean
+  hasGuild: boolean,
+  discount = 0
 ): number {
-  if (vipVolume >= MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD) {
-    return MARKET_CONSTANTS.VIP_FEE_PERCENT;
-  }
-  if (hasGuild) {
-    return MARKET_CONSTANTS.GUILD_FEE_PERCENT;
-  }
-  return MARKET_CONSTANTS.BASE_FEE_PERCENT;
+  const percent =
+    vipVolume >= MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD ? MARKET_CONSTANTS.VIP_FEE_PERCENT
+    : hasGuild ? MARKET_CONSTANTS.GUILD_FEE_PERCENT
+    : MARKET_CONSTANTS.BASE_FEE_PERCENT;
+  return Math.max(MARKET_CONSTANTS.MIN_FEE_PERCENT, Math.round((percent - discount) * 100) / 100);
 }
 
 // Бейджи трейдера

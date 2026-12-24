@@ -232,6 +232,10 @@ ADD COLUMN IF NOT EXISTS`) при старте сервера. Файлы `serve
 (`sourcemap: 'hidden'` в `vite.config.ts`). Отсутствующий `/assets/*` — тоже 404, а не index.html;
 файлы прошлых сборок лежат рядом неделю, чтобы открытые вкладки пережили выкатку.
 
+**Усиления за казну гильдии** (bigplan 64, [docs/GUILD_TREASURY_PLAN.md](docs/GUILD_TREASURY_PLAN.md)) — `guild-boosts.js`:
+цена, сила и сроки считаются на сервере, шаг игры берёт готовый список из `core/systems/guildBoosts.ts`. Опыт гильдии — от
+`guilds.treasury_total` (внесено за всё время), а не от остатка казны.
+
 Таблицы биржи и чатов чистит `market-retention.js` (сроки — в начале файла, `MARKET_RETENTION=0`
 выключает). Удаление игрока начинается с расчёта его сделок и займов — `player-exchange-cleanup.js`.
 

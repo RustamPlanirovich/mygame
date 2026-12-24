@@ -30,7 +30,8 @@ describe('realtime-хаб', () => {
     const stays = connect(8, 'g1');
     hub.setUserGuild('7', null);
     hub.broadcastToGuild('g1', 'chat.message', {});
-    expect(kicked.events()).toEqual(['stream.ready']);
+    // Последнее, что он получает, — «состав изменился»: по нему вкладка снимает усиления гильдии.
+    expect(kicked.events()).toEqual(['stream.ready', 'guild.changed']);
     expect(stays.events()).toEqual(['stream.ready', 'chat.message']);
   });
 

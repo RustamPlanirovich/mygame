@@ -8,6 +8,7 @@ import { realtimeHub } from './realtime.js';
 // Пороги бонусов держит guild-bonuses.js: их же читает рынок, иначе панель
 // гильдии и биржа расходятся (Scens/15, §7).
 import { depositExperience, getGuildBonuses, guildLevelExperience } from './guild-bonuses.js';
+import { buyGuildBoost, describeGuildBoosts } from './guild-boosts.js';
 import { grantGuildExperience } from './guild-progress.js';
 import { checkRateLimit, displayNameFromEmail, normalizeMessage } from './chat.js';
 import {
@@ -330,7 +331,8 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           bonuses: row.organization_key ? [] : getGuildBonuses(row.level),
           createdAt: new Date(row.created_at).getTime(),
           myRole: row.my_role,
-          myContribution: row.my_contribution.toString()
+          myContribution: row.my_contribution.toString(),
+          boosts: await describeGuildBoosts(pool, row, playerId)
         }
       });
     } catch (e) {
@@ -1008,8 +1010,11 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       const depositAmount = fromUnits(amount);
       
       const treasury = await client.query(
-        `UPDATE guilds SET treasury = treasury + $1::numeric WHERE id = $2
-          RETURNING (treasury - $1::numeric)::text AS before, treasury::text AS after`,
+        `UPDATE guilds
+            SET treasury = treasury + $1::numeric,
+                treasury_total = COALESCE(treasury_total, treasury) + $1::numeric
+          WHERE id = $2
+          RETURNING (treasury_total - $1::numeric)::text AS before, treasury_total::text AS after`,
         [depositAmount, id]
       );
       
@@ -1067,6 +1072,49 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       }
       console.error('Error depositing to treasury:', e);
       res.status(500).json({ ok: false, error: String(e?.message ?? e) });
+    } finally {
+      client?.release();
+    }
+  });
+
+  /**
+   * POST /api/guilds/:id/boosts - Купить усиление за казну (правила — guild-boosts.js)
+   *
+   * Замок гильдии держит и состав, и цену: две покупки одновременно идут по очереди, и вторая
+   * увидит уже подросшую цену. Сейфов покупка не касается, поэтому с взносом (сейф → гильдия) и
+   * сделкой на бирже взаимной блокировки быть не может.
+   */
+  app.post('/api/guilds/:id/boosts', authMiddleware, async (req, res) => {
+    const { id } = req.params;
+    let client;
+    try {
+      client = await pool.connect();
+      await client.query('BEGIN');
+      const guild = await lockGuild(client, id);
+      const result = guild
+        ? await buyGuildBoost(client, {
+            guild,
+            playerId: req.userId,
+            playerName: displayNameFromEmail(req.userEmail),
+            kind: req.body?.kind,
+            expectedPrice: req.body?.expectedPrice,
+          })
+        : { ok: false, status: 404, error: 'GUILD_NOT_FOUND', message: 'Гильдия не найдена.' };
+      if (!result.ok) {
+        await client.query('ROLLBACK');
+        const { status, ...body } = result;
+        res.status(status).json(body);
+        return;
+      }
+      await client.query('COMMIT');
+      realtimeHub.broadcastToGuild(id, 'guild.changed', {
+        boost: { kind: result.kind, strength: result.strength, buyerId: String(req.userId) },
+      });
+      res.json(result);
+    } catch (e) {
+      await client?.query('ROLLBACK').catch(() => {});
+      console.error('Error buying guild boost:', e);
+      res.status(500).json({ ok: false, error: 'BOOST_FAILED', message: 'Не удалось купить усиление. Казна не тронута.' });
     } finally {
       client?.release();
     }

@@ -48,3 +48,27 @@ export const GUILD_DEPOSIT_XP = defineNumber({
   max: 1000,
   step: 1,
 });
+
+/*
+ * УСИЛЕНИЯ ЗА КАЗНУ ГИЛЬДИИ (docs/GUILD_TREASURY_PLAN.md). Покупку считает server/guild-boosts.js.
+ * Имена здесь не нужны никому: числа приходят в игру с сервера уже посчитанными.
+ */
+const BOOSTS = { group: GROUP, section: 'Усиления за казну' };
+const boostNumber = (key: string, label: string, value: number, min: number, max: number, unit?: string, hint?: string) =>
+  defineNumber({ key: `guild.boost_${key}`, ...BOOSTS, label, default: value, min, max, unit, hint });
+
+boostNumber('enabled', 'Усиления включены', 1, 0, 1, undefined, '1 — да, 0 — нет: купить нельзя, действующие перестают работать');
+boostNumber('price_growth', 'Во сколько раз дорожает каждая покупка', 1.5, 1, 10, '×', 'Сутки без покупок опускают цену на одну ступень');
+boostNumber('hours', 'Сколько действует одна покупка', 24, 1, 168, 'ч');
+boostNumber('max_hours', 'Запас одного усиления вперёд', 72, 1, 720, 'ч');
+boostNumber('active_days', 'Активный участник заходил за последние', 7, 1, 90, 'дн.');
+boostNumber('second_level', 'Второе усиление сразу — с уровня гильдии', 4, 1, 11, undefined, '11 — никогда: уровней десять');
+boostNumber('third_level', 'Третье усиление сразу — с уровня гильдии', 8, 1, 11, undefined, '11 — никогда: уровней десять');
+boostNumber('production_price', '«Общая смена»: цена первой покупки', 100_000, 1, 1e12, '₡');
+boostNumber('production_per_member', '«Общая смена»: к выпуску за активного участника', 2, 0, 100, '%');
+boostNumber('production_max', '«Общая смена»: предел', 10, 0, 100, '%', 'Больше 20% — и без гильдии играть станет обидно');
+boostNumber('research_price', '«Общий архив»: цена первой покупки', 100_000, 1, 1e12, '₡');
+boostNumber('research_per_member', '«Общий архив»: к исследованиям за активного участника', 3, 0, 100, '%');
+boostNumber('research_max', '«Общий архив»: предел', 15, 0, 100, '%');
+boostNumber('fee_price', '«Торговая сеть»: цена первой покупки', 50_000, 1, 1e12, '₡');
+boostNumber('fee_discount', '«Торговая сеть»: комиссия биржи меньше на', 0.5, 0, 2, 'п. п.', 'Ниже 0,5% комиссия не опускается');

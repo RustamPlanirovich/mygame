@@ -6,7 +6,7 @@
  */
 
 import { getAuthHeaders } from './settingsApi';
-import type { GuildMemberDTO } from '../core/gameTypes.market';
+import type { GuildBoostKind, GuildMemberDTO } from '../core/gameTypes.market';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -71,6 +71,13 @@ export const promoteMember = (guildId: string, targetPlayerId: string, expectedR
   post(`/${guildId}/promote`, { targetPlayerId, expectedRole });
 export const demoteMember = (guildId: string, targetPlayerId: string) => post(`/${guildId}/demote`, { targetPlayerId });
 export const kickMember = (guildId: string, targetPlayerId: string) => post(`/${guildId}/kick`, { targetPlayerId });
+
+/**
+ * Купить усиление за казну. Цена, которую видел игрок, уходит вместе с запросом: второй офицер мог
+ * купить секундой раньше, и молча списать в полтора раза больше нельзя — сервер вернёт отказ.
+ */
+export const buyBoost = (guildId: string, kind: GuildBoostKind, expectedPrice: string) =>
+  post(`/${guildId}/boosts`, { kind, expectedPrice });
 
 export async function fetchGuildMembers(guildId: string): Promise<{ members: GuildMemberDTO[]; error?: string }> {
   try {

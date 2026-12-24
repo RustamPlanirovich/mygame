@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { useMarketStore } from './marketStore';
 import { setSaveUser } from './saveRevision';
+import { setGuildBoosts } from '../core/systems/guildBoosts';
 
 const fresh = useMarketStore.getState();
 
@@ -34,4 +35,41 @@ it('сервер прежней сборки засчитанного не пр�
 
 it('без входа не спрашивает никого', async () => {
   expect((await ask(null, {})).urls).toEqual([]);
+});
+
+it('«Торговая сеть» гильдии снижает ставку, но не ниже 0,5%', async () => {
+  const now = Date.now();
+  const network = (strength: number) => setGuildBoosts([{ kind: 'fee', strength, from: now - 1000, until: now + 60_000 }]);
+  network(0.5);
+  expect(await ask(3, { vipVolume: '0', guildId: 'g' })).toMatchObject({ myFeePercent: 1 });
+  network(2);
+  expect(await ask(3, { vipVolume: '1000000', guildId: 'g' })).toMatchObject({ myFeePercent: 0.5 });
+  setGuildBoosts([]);
+  expect(await ask(3, { vipVolume: '0', guildId: 'g' })).toMatchObject({ myFeePercent: 1.5 });
+});
+
+it('«Торговая сеть» кончилась сама — ставка в форме возвращается к обычной', async () => {
+  vi.useFakeTimers();
+  const start = Date.now();
+  const active = [{ kind: 'fee' as const, strength: 0.5, startsAt: start, endsAt: start + 60_000, forMe: true }];
+  const guild = () => ({
+    id: 'g',
+    boosts: { serverNow: Date.now(), slots: 1, activeMembers: 1, hours: 24, maxHours: 72, offers: [], log: [], active: active.filter((b) => b.endsAt > Date.now()) },
+  });
+  vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => {}, removeItem: () => {} });
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+    ok: true, status: 200,
+    json: async () => (url.includes('/guilds/my') ? { ok: true, guild: guild() } : { ok: true, trader: { vipVolume: '0', guildId: 'g' } }),
+  })));
+  setSaveUser(3);
+  try {
+    await useMarketStore.getState().refreshMyGuild();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(useMarketStore.getState().myFeePercent).toBe(1);
+    await vi.advanceTimersByTimeAsync(62_000);
+    expect(useMarketStore.getState().myFeePercent).toBe(1.5);
+  } finally {
+    useMarketStore.setState({ myGuild: null });
+    vi.useRealTimers();
+  }
 });

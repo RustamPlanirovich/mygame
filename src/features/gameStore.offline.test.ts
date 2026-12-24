@@ -118,6 +118,16 @@ describe('офлайн-добыча после загрузки сейва', () 
     expect(ore.amount.toNumber()).toBeCloseTo(0.1 * 0.75 * (full + (HOUR - full) * 0.75), 3);
   });
 
+  it('усиление гильдии, кончившееся за время отсутствия, берётся из сейва и действует только до своего срока', async () => {
+    const data = makeSave(HOUR);
+    const left = data.savedAt;
+    stubApi({ ...data, guildBoosts: [{ kind: 'production', strength: 25, from: left - 1000, until: left + (HOUR * 1000) / 2 }] });
+    await useGameStore.getState().loadGame();
+    const ore = useGameStore.getState().offlineMining!.gains.find((g) => g.resource === 'ore')!;
+    // Ставка 0,1 — уже с усилением: полчаса по ней, полчаса по 0,1 / 1,25.
+    expect(ore.amount.toNumber()).toBeCloseTo((0.1 + 0.08) * (HOUR / 2) * 0.75, 1);
+  });
+
   it('короткая отлучка (перезагрузка страницы) окна не открывает', async () => {
     stubApi(makeSave(20));
 

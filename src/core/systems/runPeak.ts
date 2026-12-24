@@ -91,9 +91,14 @@ export function advancePeakMeter(
     /** Нетто ресурсов за шаг: выпущено минус израсходовано, единицы. */
     net: Readonly<Partial<Record<ResourceType, Decimal>>>;
     dt: number;
+    /**
+     * Во сколько раз усиление гильдии подняло этот шаг. Пик считается без него: очки престижа и счёт
+     * «Карты дня» — за построенную базу, а не за купленные в этот день проценты.
+     */
+    boost?: number;
   },
 ): Decimal {
-  const { runKey, peak, net, dt } = step;
+  const { runKey, peak, net, dt, boost = 1 } = step;
   if (meter.runKey !== runKey || peak.lt(meter.lastPeak)) {
     meter.runKey = runKey;
     meter.rates = {};
@@ -103,7 +108,7 @@ export function advancePeakMeter(
 
   const seconds = PEAK_SMOOTHING_SECONDS.get();
   for (const res of new Set([...Object.keys(meter.rates), ...Object.keys(net)]) as Set<ResourceType>) {
-    meter.rates[res] = smoothRate(meter.rates[res] ?? D(0), (net[res] ?? D(0)).div(dt), dt, seconds);
+    meter.rates[res] = smoothRate(meter.rates[res] ?? D(0), (net[res] ?? D(0)).div(dt * boost), dt, seconds);
   }
   return productionValuePerSec(meter.rates, 1);
 }

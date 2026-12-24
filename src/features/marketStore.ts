@@ -32,6 +32,9 @@ import * as api from '../utils/marketApi';
 import type { GuildChatMessage, PendingTransaction } from '../utils/marketApi';
 import { D } from '../core/math/format';
 import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
+import {
+  currentGuildBoosts, guildBoostsForMe, guildBoostStrength, nextGuildBoostChange, setGuildBoosts,
+} from '../core/systems/guildBoosts';
 import type { PricePointDTO } from '../core/gameTypes.market';
 import { orderEscrowRequirement, formatAmount } from './marketEscrow';
 import {
@@ -168,6 +171,8 @@ interface MarketActions {
   
   // Гильдии
   fetchMyGuild: () => Promise<void>;
+  /** То же без полоски загрузки и текста ошибки: зовёт поток событий, а не игрок. */
+  refreshMyGuild: () => Promise<void>;
   fetchGuilds: (search?: string) => Promise<void>;
   fetchGuild: (guildId: string) => Promise<void>;
   createGuild: (name: string, tag: string) => Promise<boolean>;
@@ -595,6 +600,15 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
   },
   
+  refreshMyGuild: async () => {
+    try {
+      const result = await api.getMyGuild();
+      if (result.ok) set({ myGuild: result.guild || null });
+    } catch {
+      // Связи нет: действующие усиления кончатся в свой срок сами, а список догрузит переподключение.
+    }
+  },
+
   fetchGuilds: async (search) => {
     set({ isLoading: true, error: null });
     try {
@@ -1129,7 +1143,8 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (!result.ok || !result.trader) return; // 404 у новичка — остаётся базовая ставка
       // Сервер прежней сборки присылает только общий оборот — тогда по нему он ставку и считает.
       const volume = parseFloat(result.trader.vipVolume ?? result.trader.totalVolume) || 0;
-      set({ myFeePercent: calculateFeePercent(volume, !!result.trader.guildId), myVipVolume: volume });
+      const discount = guildBoostStrength(currentGuildBoosts(), 'fee', Date.now());
+      set({ myFeePercent: calculateFeePercent(volume, !!result.trader.guildId, discount), myVipVolume: volume });
     } catch {
       // Ставка нужна только для предварительной оценки эскроу — молча оставляем базовую.
     }
@@ -1167,6 +1182,32 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   
   clearError: () => set({ error: null }),
 }));
+
+/*
+ * Усиления гильдии приходят вместе с ней, а нужны шагу игры и предпросмотру комиссии. Подписка, а не
+ * вызов в каждом действии: гильдию меняют шесть мест, и забытое оставило бы усиление ушедшему.
+ */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+let boostTimer: ReturnType<typeof setTimeout> | undefined;
+let shownDiscount = 0;
+useMarketStore.subscribe((state, previous) => {
+  if (state.myGuild === previous.myGuild) return;
+  const now = Date.now();
+  const boosts = guildBoostsForMe(state.myGuild?.boosts, now);
+  setGuildBoosts(boosts);
+  // Прежнюю скидку помним, а не считаем заново: у кончившегося усиления она уже ноль, и форма
+  // ордера так и показывала бы ставку со скидкой.
+  const discount = guildBoostStrength(boosts, 'fee', now);
+  if (discount !== shownDiscount) void state.fetchMyFeePercent();
+  shownDiscount = discount;
+
+  // К началу или концу усиления перечитываем: освободился слот, изменились цена и комиссия.
+  clearTimeout(boostTimer);
+  const next = nextGuildBoostChange(boosts, now);
+  if (next !== null) {
+    boostTimer = setTimeout(() => void useMarketStore.getState().refreshMyGuild(), Math.min(MAX_TIMEOUT_MS, next - now + 1000));
+  }
+});
 
 // Экспортируем типы для использования в компонентах
 export type { MarketState, MarketActions };

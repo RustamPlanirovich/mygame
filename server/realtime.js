@@ -120,8 +120,11 @@ export function createRealtimeHub() {
      * на каждое сообщение. Вызывается при входе в гильдию и выходе из неё.
      */
     setUserGuild(userId, guildId) {
-      for (const client of clients) {
-        if (samePlayer(client, userId)) client.guildId = guildId ?? null;
+      for (const client of [...clients]) {
+        if (!samePlayer(client, userId)) continue;
+        client.guildId = guildId ?? null;
+        // Усиления гильдии живут на сервере: исключённый узнаёт об этом сразу, а не после перезагрузки.
+        write(client, 'guild.changed', {});
       }
     },
 

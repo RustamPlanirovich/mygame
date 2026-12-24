@@ -9,7 +9,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import express from 'express';
-import { initMarketTables } from './market.js';
+import { initMarketTables, placeMarketOrder } from './market.js';
+import { guildFeeDiscount } from './guild-boosts.js';
 import { createGuildRoutes, initGuildTables } from './guilds.js';
 import { initTradingGuild } from './trading-guild/index.js';
 import { beginTx, dbUnits, lockVaultRows, vaultCredit, VAULT_CREDITS } from './market-vault.js';
@@ -171,6 +172,169 @@ describe.skipIf(!url)('Гильдии — PostgreSQL', () => {
       const result = await api('POST', `/${id}/treasury/deposit`, stranger, { amount: 100 });
       expect(result.error).toBe('NOT_IN_GUILD');
       expect(await vault(stranger)).toBe(500);
+    });
+  });
+
+  describe('усиления за казну', () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    /** Гильдия с казной и уровнем; участники активны, вступили час назад. */
+    const richGuild = async ({ treasury = 10_000_000, level = 1, extra = 0 } = {}) => {
+      const leader = await player();
+      const id = await guild(leader);
+      const others = await Promise.all(Array.from({ length: extra }, () => player()));
+      for (const other of others) expect((await api('POST', `/${id}/join`, other)).ok).toBe(true);
+      await pool.query('UPDATE guilds SET treasury = $2, treasury_total = $2, level = $3 WHERE id = $1', [id, treasury, level]);
+      await pool.query('UPDATE users SET last_seen_at = NOW()');
+      await pool.query("UPDATE guild_members SET joined_at = NOW() - INTERVAL '1 hour'");
+      return { id, leader, others };
+    };
+    const buy = (id, user, kind, expectedPrice) => api('POST', `/${id}/boosts`, user, { kind, expectedPrice });
+    const boosts = async (user) => (await api('GET', '/my', user)).guild.boosts;
+    const offer = async (user, kind) => (await boosts(user)).offers.find((o) => o.kind === kind);
+    const treasury = async (id) => Number((await pool.query('SELECT treasury FROM guilds WHERE id = $1', [id])).rows[0].treasury);
+    const discount = async (user) => {
+      const client = await pool.connect();
+      try {
+        return await guildFeeDiscount(client, user);
+      } finally {
+        client.release();
+      }
+    };
+    /** Сдвинуть всё купленное и отметку цены в прошлое. */
+    const timePasses = async (id, ms) => {
+      await pool.query(
+        `UPDATE guild_boosts SET created_at = created_at - $2 * INTERVAL '1 ms', starts_at = starts_at - $2 * INTERVAL '1 ms',
+                ends_at = ends_at - $2 * INTERVAL '1 ms' WHERE guild_id = $1`, [id, ms]);
+      await pool.query("UPDATE guilds SET boost_bought_at = boost_bought_at - $2 * INTERVAL '1 ms' WHERE id = $1", [id, ms]);
+    };
+
+    it('лидер покупает: казна убыла на цену, действует на всех, запись в журнале, следующая дороже', async () => {
+      const { id, leader, others } = await richGuild({ extra: 2 });
+      expect(await offer(leader, 'production')).toEqual({ kind: 'production', price: '100000', strength: 6 });
+      const bought = await buy(id, leader, 'production', '100000');
+      expect(bought).toMatchObject({ ok: true, strength: 6, price: '100000' });
+      expect(bought.endsAt - bought.startsAt).toBe(DAY);
+      expect(await treasury(id)).toBe(9_900_000);
+      const seen = await boosts(others[0]);
+      expect(seen.active).toEqual([expect.objectContaining({ kind: 'production', strength: 6, forMe: true })]);
+      expect(seen.log).toEqual([expect.objectContaining({ kind: 'production', price: '100000' })]);
+      expect(seen.offers.map((o) => o.price)).toEqual(['150000', '150000', '75000']);
+    });
+
+    it('две покупки сразу: проходит одна, вторая узнаёт новую цену', async () => {
+      const { id, leader, others } = await richGuild({ extra: 1 });
+      expect((await api('POST', `/${id}/promote`, leader, { targetPlayerId: String(others[0]), expectedRole: 'member' })).ok).toBe(true);
+      const results = await Promise.all([leader, others[0], leader, others[0]].map((u) => buy(id, u, 'research', '100000')));
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      for (const r of results.filter((x) => !x.ok)) expect([r.status, r.error, r.price]).toEqual([409, 'PRICE_CHANGED', '150000']);
+      expect(await treasury(id)).toBe(9_900_000);
+    });
+
+    it('рядовой, чужой и пустая казна: казна не тронута, усиления нет', async () => {
+      const { id, leader, others } = await richGuild({ treasury: 99_999, extra: 1 });
+      expect((await buy(id, others[0], 'production', '100000')).error).toBe('TREASURY_FORBIDDEN');
+      expect((await buy(id, await player(), 'production', '100000')).error).toBe('NOT_IN_GUILD');
+      expect((await buy(id, leader, 'production', '100000')).error).toBe('TREASURY_LOW');
+      expect((await buy(id, leader, 'constructor', '100000')).error).toBe('UNKNOWN_BOOST');
+      expect((await buy(id, leader, 'production', undefined)).error).toBe('PRICE_CHANGED');
+      expect(await treasury(id)).toBe(99_999);
+      expect((await boosts(leader)).log).toEqual([]);
+    });
+
+    it('слоты по уровню: на 1-м второе усиление не купить, на 4-м можно два, на 8-м три', async () => {
+      const kinds = ['production', 'research', 'fee'];
+      for (const [level, expected] of [[1, 1], [4, 2], [8, 3]]) {
+        const { id, leader } = await richGuild({ level });
+        const results = [];
+        for (const kind of kinds) results.push(await buy(id, leader, kind, (await offer(leader, kind)).price));
+        expect(results.map((r) => (r.ok ? 'ok' : r.error))).toEqual(kinds.map((_, i) => (i < expected ? 'ok' : 'BOOST_SLOTS_FULL')));
+      }
+    });
+
+    it('повторная покупка встаёт следом, запас — не больше 72 ч', async () => {
+      const { id, leader } = await richGuild();
+      const results = [];
+      for (let i = 0; i < 4; i += 1) results.push(await buy(id, leader, 'production', (await offer(leader, 'production')).price));
+      expect(results.map((r) => r.ok || r.error)).toEqual([true, true, true, 'BOOST_QUEUE_FULL']);
+      expect(results[1].startsAt).toBe(results[0].endsAt);
+      expect(results[2].startsAt).toBe(results[1].endsAt);
+    });
+
+    it('цена опускается за сутки без покупок, но не за сутки самой покупки', async () => {
+      const { id, leader } = await richGuild();
+      await buy(id, leader, 'production', '100000');
+      await timePasses(id, 1.5 * DAY);
+      expect((await offer(leader, 'production')).price).toBe('150000');
+      await timePasses(id, 1 * DAY);
+      expect((await offer(leader, 'production')).price).toBe('100000');
+    });
+
+    it('купленное до вступления на новичка не действует, у ушедшего пропадает', async () => {
+      const { id, leader, others } = await richGuild({ extra: 1 });
+      expect((await buy(id, leader, 'fee', '50000')).ok).toBe(true);
+      const late = await player();
+      await api('POST', `/${id}/join`, late);
+      expect((await boosts(late)).active).toEqual([expect.objectContaining({ kind: 'fee', forMe: false })]);
+      expect([await discount(others[0]), await discount(late)]).toEqual([0.5, 0]);
+      await api('POST', `/${id}/leave`, others[0]);
+      expect(await discount(others[0])).toBe(0);
+      expect((await api('GET', '/my', others[0])).guild ?? null).toBeNull();
+    });
+
+    it('истёкшее не действует', async () => {
+      const { id, leader } = await richGuild();
+      await buy(id, leader, 'fee', '50000');
+      expect(await discount(leader)).toBe(0.5);
+      await timePasses(id, DAY + 1000);
+      // Вступил раньше покупки: без этого скидка пропала бы из-за правила о новичках.
+      await pool.query("UPDATE guild_members SET joined_at = NOW() - INTERVAL '9 days'");
+      expect(await discount(leader)).toBe(0);
+      expect((await boosts(leader)).active).toEqual([]);
+    });
+
+    it('скидка попадает в комиссию ордера', async () => {
+      const feeOf = async (user) => {
+        const client = await beginTx(pool);
+        try {
+          const placed = await placeMarketOrder(client, { playerId: user, type: 'buy', resource: 'steel', quantity: 10, pricePerUnit: 1 });
+          await client.query('ROLLBACK');
+          return Number(placed.newOrder.fee_percent);
+        } finally {
+          client.release();
+        }
+      };
+      const leader = await player(100_000);
+      const id = await guild(leader);
+      await pool.query('UPDATE guilds SET treasury = 1000000 WHERE id = $1', [id]);
+      const before = await feeOf(leader);
+      expect((await buy(id, leader, 'fee', '50000')).ok).toBe(true);
+      expect(await feeOf(leader)).toBeCloseTo(before - 0.5, 9);
+    });
+
+    it('потратили всё и внесли снова — опыт не начисляется второй раз', async () => {
+      const leader = await player(200_000);
+      const id = await guild(leader);
+      const state = async () => {
+        const { rows } = await pool.query('SELECT experience, treasury, treasury_total FROM guilds WHERE id = $1', [id]);
+        return [Number(rows[0].experience), Number(rows[0].treasury), Number(rows[0].treasury_total)];
+      };
+      const deposit = () => api('POST', `/${id}/treasury/deposit`, leader, { amount: '100000' });
+      await deposit();
+      const [once] = await state();
+      expect(once).toBeGreaterThan(5);
+      expect((await buy(id, leader, 'production', '100000')).ok).toBe(true);
+      expect(await state()).toEqual([once, 0, 100_000]);
+      await deposit();
+      // Удвоение взносов по логарифму опыта не добавляет, а счёт от пустой казны выдал бы всё заново.
+      expect(await state()).toEqual([once, 100_000, 200_000]);
+    });
+
+    it('казна гильдии торговцев неприкосновенна', async () => {
+      const { id, leader } = await richGuild();
+      await pool.query("UPDATE guilds SET organization_key = 'test' WHERE id = $1", [id]);
+      expect((await buy(id, leader, 'production', '100000')).error).toBe('GUILD_CLOSED');
+      expect(await boosts(leader)).toBeNull();
+      expect(await treasury(id)).toBe(10_000_000);
     });
   });
 

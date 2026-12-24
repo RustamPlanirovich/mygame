@@ -232,6 +232,7 @@ import {
   selectGrantsForSlot,
 } from '../core/systems/adminGrant';
 import { computeOfflineMining } from '../core/systems/offlineProgress';
+import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
 import { computePlatformTick } from '../core/systems/platformProduction';
 import {
   BASE_SHIELD_ID,
@@ -369,8 +370,14 @@ export function buildSavePayload(): Record<string, unknown> {
     writtenAt: now,
     finance: serializeFinance(),
     appliedGrants: serializeAppliedGrants(),
+    // Только для расчёта отсутствия: сохранённые ставки уже умножены на «Общую смену» (guildBoosts.ts).
+    guildBoosts: guildBoostsOf(state),
   };
 }
+
+/** Усиления гильдии, которые действуют в этой партии: «Творческий режим» и «Карта дня» — без них. */
+const guildBoostsOf = (state: GameState) =>
+  isSandboxMap(state.maps.currentMapId) || state.daily.day ? NO_GUILD_BOOSTS : currentGuildBoosts();
 
 /** Рабочий сейв этой вкладки: одна запись в работе, одна в очереди (saveWriter.ts). */
 const workingSave = createSaveWriter({
@@ -2693,12 +2700,14 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Бусты сигналов и событий: показывались, но до выпуска не доходили (аудит 12.2026, п. 61).
       const boosts = boostEffects(state.signalInterception.activeBoosts, now);
+      const guildBoosts = guildBoostsOf(state);
+      const guildProductionMult = guildMultiplier(guildBoosts, 'production', now);
 
       const dtFacilities = dt * speedMult * boostMult * interferenceMult * baseDamageMult *
         artifactBonuses.globalProduction * artifactBonuses.buildingEfficiency *
         ascensionProdMult * repeatableProdMult * policyEffects.production *
         specials.productionSpeed * robotProdMult * prestigeMult.production *
-        planet.production * megaEffects.production * boosts.production;
+        planet.production * megaEffects.production * boosts.production * guildProductionMult;
 
       /*
        * «Авто-стоп убыточных производств» (specialEffect auto_stop_unprofitable).
@@ -3830,7 +3839,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let nextPrestige = state.prestige;
       {
         const peak = state.prestige.runPeakValuePerSec ?? D_ZERO;
-        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt });
+        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost: guildProductionMult });
         if (value.gt(peak)) {
           nextPrestige = { ...state.prestige, runPeakValuePerSec: value };
         }
@@ -4606,6 +4615,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           prestige: prestigeMult.research,
           planet: planet.research,
           megastructures: megaEffects.research,
+          guild: guildMultiplier(guildBoosts, 'research', now),
         },
         cultureResearchPerSecond: cultureResearchPerSecond(
           scaleCounts(cultureCounts, supportWork.work),
@@ -6368,7 +6378,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       markSaveLoaded();
       if (found.vaultOp) workingSave.resumeOp(found.vaultOp);
       try {
-        get().creditOfflineMining(savedAt);
+        // Нынешний список гильдии мог ещё не прийти, а ставки посчитаны с тем, что действовал при записи.
+        get().creditOfflineMining(savedAt, readSavedGuildBoosts(save?.guildBoosts));
       } catch (e) {
         // База уже открыта и цела: сбой в расчёте отсутствия — не повод её не показывать.
         console.error('[offline] доход за отсутствие не посчитан', e);
@@ -7172,7 +7183,7 @@ export const useGameStore = create<GameState>((set, get) => ({
    * (тик их не трогал, потому что не шёл). Вместимость складов тоже текущая, и обрезка по
    * свободному месту идёт по реальным складам, а не по тем, что были при записи сейва.
    */
-  creditOfflineMining: (since: number) => {
+  creditOfflineMining: (since: number, guildBoosts) => {
     const state = get();
     /*
      * Непрочитанный отчёт не перетираем: игрок уже увидел сумму, и подмена её другой была бы
@@ -7191,6 +7202,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       resources: state.resources,
       savedAt: since,
       now: Date.now(),
+      guildBoosts: guildBoosts ?? guildBoostsOf(state),
       // Сейв, ещё не начавший подключение, получает офлайн по прежним правилам (п. 55).
       ...(state.energySupportShare > 0
         ? { energyGrid: { production: state.energyProduction.toNumber(), efficiency: state.energyEfficiency } }

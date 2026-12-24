@@ -2,6 +2,7 @@ import type { PanelSectionId } from '../features/uiStore';
 import type Decimal from 'break_eternity.js';
 import type { Job } from './systems/jobs';
 import type { CultureState } from './gameTypes.culture';
+import type { GuildBoost } from './systems/guildBoosts';
 
 export type ResourceType = 
   | 'energy' 
@@ -1408,7 +1409,8 @@ export interface GameState {
    * Посчитать офлайн-добычу за отрезок от `since` (мс) до сейчас и показать отчёт.
    * Непрочитанный отчёт не перетирает: то, что игрок уже увидел, не должно исчезать.
    */
-  creditOfflineMining: (since: number) => void;
+  /** `guildBoosts` — усиления, с которыми посчитаны сохранённые ставки; без них берутся нынешние. */
+  creditOfflineMining: (since: number, guildBoosts?: readonly GuildBoost[]) => void;
   /**
    * Начислить накопленную офлайн-добычу и очистить отчёт. Повторный вызов ничего не делает:
    * отчёт уже пуст, а значит окно нельзя «нажать дважды».

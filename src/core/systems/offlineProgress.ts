@@ -20,6 +20,7 @@
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type { ResourceState, ResourceType } from '../gameTypes';
+import { averageGuildMultiplier, guildMultiplier, NO_GUILD_BOOSTS, type GuildBoost } from './guildBoosts';
 import { balanceNumber } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
 
@@ -149,6 +150,11 @@ export interface OfflineMiningInput {
     rentPerSecond: number;
     boostedEfficiency: number;
   };
+  /**
+   * Усиления гильдии на момент выхода. Ставки уже посчитаны с ними, а действуют они до своего срока,
+   * поэтому часы после него считаются без них.
+   */
+  guildBoosts?: readonly GuildBoost[];
 }
 
 /**
@@ -230,6 +236,10 @@ export function computeOfflineMining(input: OfflineMiningInput): OfflineMiningRe
   }
 
   const factor = D(creditedSeconds).mul(efficiency).mul(offlinePower(resources.energy, input.energyGrid, creditedSeconds));
+  const guildBoosts = input.guildBoosts ?? NO_GUILD_BOOSTS;
+  const guildShare =
+    averageGuildMultiplier(guildBoosts, 'production', savedAt, savedAt + creditedSeconds * 1000) /
+    guildMultiplier(guildBoosts, 'production', savedAt);
   const gains: OfflineMiningGain[] = [];
   let anyCapped = false;
 
@@ -247,7 +257,8 @@ export function computeOfflineMining(input: OfflineMiningInput): OfflineMiningRe
     const room = res.max.sub(res.amount);
     if (room.lte(0)) continue;
 
-    let raw = rate.mul(factor);
+    // Энергию «Общая смена» не поднимает: её ставка усиления не содержит.
+    let raw = rate.mul(key === 'energy' ? factor : factor.mul(guildShare));
     // Аренда «Ночной смены» удерживается прямо из наработанной за ночь энергии (см. выше).
     if (key === 'energy' && nightShift) raw = raw.sub(nightShift.energyFee).max(D(0));
     if (raw.lte(0)) continue;

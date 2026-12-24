@@ -69,8 +69,9 @@ export const GUILD_FEE = {
  * @param {boolean} opts.isVip       оборот для VIP перевалил за порог (market-vip.js)
  * @param {number}  opts.guildLevel  0, если игрок вне гильдии
  * @param {boolean} opts.isBulk      номинал ордера ≥ BULK_ORDER_VALUE
+ * @param {number}  opts.discount    скидка «Торговой сети» из казны гильдии, п. п. (guild-boosts.js)
  */
-export function feePercentFor({ isVip = false, guildLevel = 0, isBulk = false } = {}) {
+export function feePercentFor({ isVip = false, guildLevel = 0, isBulk = false, discount = 0 } = {}) {
   let percent = GUILD_FEE.BASE_PERCENT;
   if (isVip) {
     percent = GUILD_FEE.VIP_PERCENT;
@@ -81,7 +82,8 @@ export function feePercentFor({ isVip = false, guildLevel = 0, isBulk = false } 
   if (isBulk && hasGuildBonus(guildLevel, 'bulk_discount')) {
     percent -= GUILD_FEE.BULK_DISCOUNT;
   }
-  return Math.max(GUILD_FEE.MIN_PERCENT, percent);
+  // Скидку правит администратор: 2 − 0,3 в double — не всегда 1,7, а toUnits ждёт два знака.
+  return Math.max(GUILD_FEE.MIN_PERCENT, Math.round((percent - discount) * 100) / 100);
 }
 
 /**
@@ -131,8 +133,8 @@ function treasuryExperience(text) {
  * сумме выходит одно и то же (аудит 12.2026, п. 204). Считаем от казны, а не от вклада участника:
  * вклад обнуляется при выходе, и тот же опыт набирали бы повторным вступлением.
  *
- * Казну пока не на что тратить, она только растёт. Появятся траты — понадобится отдельный счётчик
- * внесённого, иначе «потратил и внёс снова» опять станет источником опыта.
+ * «Казна» здесь — внесено за всё время (guilds.treasury_total), а не остаток: иначе «потратил и внёс
+ * снова» опять стало бы источником опыта.
  *
  * Суммы приходят строкой из NUMERIC и бывают больше Number.MAX_SAFE_INTEGER; логарифму хватит
  * приблизительного значения.

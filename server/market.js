@@ -45,6 +45,7 @@ import {
 import { grantTradeExperience } from './guild-progress.js';
 import { fetchMarketPrices } from './market-prices.js';
 import { countVipTurnover, initVipTables, readMarketPrice } from './market-vip.js';
+import { guildFeeDiscount, initGuildBoostTables } from './guild-boosts.js';
 import { startMarketRetention, stopMarketRetention } from './market-retention.js';
 
 /**
@@ -168,6 +169,7 @@ export async function initMarketTables(rawPool) {
     );
   `);
   await initVipTables(pool);
+  await initGuildBoostTables(pool);
 
   // Таблица ордеров
   await pool.query(`
@@ -1613,12 +1615,13 @@ async function rollbackQuietly(client) {
 /**
  * Процент комиссии в точных юнитах (шкала 12) по той же лестнице, что и раньше.
  */
-function feePercentUnits(vipVolumeText, guildLevel, goodsU = 0n) {
+function feePercentUnits(vipVolumeText, guildLevel, goodsU = 0n, discount = 0) {
   const bulkThresholdU = toUnits(String(GUILD_FEE.BULK_ORDER_VALUE), 0);
   const percent = feePercentFor({
     isVip: isVipVolume(vipVolumeText),
     guildLevel,
     isBulk: goodsU >= bulkThresholdU,
+    discount,
   });
   return toUnits(String(percent), 2);
 }
@@ -2086,9 +2089,11 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
    */
   const guildId = traderResult.rows[0]?.guild_id || null;
   let guildLevel = 0;
+  let guildDiscount = 0;
   if (guildId && !organization) {
     const guildResult = await client.query('SELECT level FROM guilds WHERE id = $1', [guildId]);
     guildLevel = Number(guildResult.rows[0]?.level) || 0;
+    guildDiscount = await guildFeeDiscount(client, playerId);
   }
 
   const duration = hasGuildBonus(guildLevel, 'extended_order_time')
@@ -2102,7 +2107,7 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
   // Оптовая скидка (bulk_discount) считается от номинала ордера, поэтому
   // goodsU нужен и продавцу, у которого эскроу — ресурс, а не кредиты.
   const goodsU = mulUnits(qtyU, priceU);
-  const feePercentU = feePercentUnits(organization ? '0' : traderResult.rows[0]?.vip_volume, guildLevel, goodsU);
+  const feePercentU = feePercentUnits(organization ? '0' : traderResult.rows[0]?.vip_volume, guildLevel, goodsU, guildDiscount);
   const priorityRank = orderPriorityRank(guildLevel);
   const isSell = type === 'sell';
   const escrowResourceKey = isSell ? resource : VAULT_CREDITS;

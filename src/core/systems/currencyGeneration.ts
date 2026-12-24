@@ -58,6 +58,8 @@ export interface CurrencyGenerationInput {
     culture?: number;
     /** Улучшения престижа за QP (bigplan 59). Не задан — эффекта нет. */
     prestige?: number;
+    /** «Общий архив» гильдии (guildBoosts.ts). Не задан — эффекта нет. */
+    guild?: number;
     /** Бонус планеты (mapBonuses.ts). Не задан — его нет. */
     planet?: number;
     /** Работающие мегаструктуры (аудит 12.2026, п. 69). Не задан — эффекта нет. */
@@ -139,6 +141,8 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
     if (prestige !== 1 && Number.isFinite(prestige) && prestige > 0) gained = gained.mul(prestige);
     const planet = researchMultipliers.planet ?? 1;
     if (planet !== 1) gained = gained.mul(planet);
+    const guild = researchMultipliers.guild ?? 1;
+    if (guild !== 1) gained = gained.mul(guild);
     const megastructures = researchMultipliers.megastructures ?? 1;
     if (megastructures !== 1 && Number.isFinite(megastructures) && megastructures > 0) gained = gained.mul(megastructures);
     researchPoints = researchPoints.add(gained);
