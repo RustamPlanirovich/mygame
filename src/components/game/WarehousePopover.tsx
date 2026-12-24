@@ -132,7 +132,7 @@ export function WarehousePopover(props: {
   return (
     <div
       ref={panelRef}
-      className="absolute right-3 sm:right-4 top-full mt-2 w-[min(560px,calc(100vw-1.5rem))] max-h-[calc(100vh-8rem)] cyber-panel z-50 flex flex-col"
+      className="absolute right-3 sm:right-4 top-full mt-2 w-[min(560px,calc(100vw-1.5rem))] max-h-[calc(100dvh-9.5rem-env(safe-area-inset-bottom))] md:max-h-[calc(100dvh-8rem)] cyber-panel z-50 flex flex-col"
       role="dialog"
       aria-label="Склад"
     >

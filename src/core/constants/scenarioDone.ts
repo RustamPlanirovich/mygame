@@ -11,6 +11,7 @@ export const STEP_DONE: Record<string, string> = {
   research: 'первая технология',
   processing: 'первая сталь',
   defense: 'турель у базы',
+  second_turret: 'вторая турель',
   storage: 'склад',
   automation: 'подпрограмма включена',
   levels: 'здание третьего уровня',

@@ -11,6 +11,7 @@ import { nextTechnology } from '../../core/systems/freeTechnology';
 import { fullStorages } from '../../core/systems/storageAlarm';
 import { waveVerdict } from '../../core/systems/defenseAdvice';
 import { nextWave } from '../../core/systems/waveForecast';
+import { attackLine } from '../../core/systems/attackLine';
 import { productionValuePerSec } from '../../core/systems/runPeak';
 import { noBottleneckText } from '../../utils/bottleneckDetector';
 import { productionHold } from '../../core/systems/productionHold';
@@ -330,13 +331,24 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const hullGone = !platform && combat.baseHp.lte(0);
   const activeEnemies = battle.enemies.length;
   const waveActive = battle.waveEndsAt > now;
+  /*
+   * Идёт атака: сколько ещё и держит ли оборона (bigplan 73). Прежнее «АТАКА ×7» мигало красным на каждой
+   * волне, хотя почти все отбиваются сами. Расчёт тот же, что у плашки, и только про базу: у платформы бой свой.
+   */
+  const attack = useMemo(
+    () => (platform || !(activeEnemies > 0 || waveActive) ? null : attackLine(useGameStore.getState(), now)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- раз в секунду и на смену числа врагов
+    [now, platform === null, activeEnemies, waveActive],
+  );
   const threat = hullGone
     ? { label: 'ОФФЛАЙН', cls: 'badge badge-danger' }
-    : activeEnemies > 0
-      ? { label: `АТАКА ×${activeEnemies}`, cls: 'badge badge-danger animate-pulse' }
-      : waveActive
-        ? { label: 'ВОЛНА', cls: 'badge badge-warning' }
-        : null;
+    : attack
+      ? { label: attack.text, cls: `badge ${attack.tone === 'danger' ? 'badge-danger animate-pulse' : 'badge-info'}` }
+      : activeEnemies > 0
+        ? { label: `АТАКА ×${activeEnemies}`, cls: 'badge badge-danger animate-pulse' }
+        : waveActive
+          ? { label: 'ВОЛНА', cls: 'badge badge-warning' }
+          : null;
 
   const politicsOpen = isSectionUnlocked('politics', prestigeCount);
 
@@ -512,7 +524,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   // ——— тревоги: бейджи, а не чипы — у них нет числа, за которым следят ———
   /*
    * До волны: показывается всегда, пока волны нет и она вообще запланирована (у мирной карты
-   * nextWaveAt — «через 30 лет», такой отсчёт не показываем). Последняя минута — красным.
+   * nextWaveAt — «через 30 лет», такой отсчёт не показываем). Красным — когда расчёт говорит, что база
+   * не устоит, и только последняя минута тогда мигает; пока расчёта нет, красная любая последняя минута.
    * Клик ведёт в «Бой», только если раздел уже открыт: в первом забеге он приходит шагом
    * про оборону (Scens/19, этап 1.1), а до него бейдж — просто часы.
    */
@@ -566,7 +579,13 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         >
           <span
             className={`hud-wave whitespace-nowrap ${
-              waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : upcoming?.verdict === 'breaks' ? 'badge badge-danger' : 'badge badge-warning'
+              upcoming && upcoming.verdict !== 'breaks'
+                ? 'badge badge-warning'
+                : waveCountdown <= 60
+                  ? 'badge badge-danger animate-pulse'
+                  : upcoming
+                    ? 'badge badge-danger'
+                    : 'badge badge-warning'
             }`}
           >
             <GameIcon icon="show_chart" size={14} className="hud-wave-icon" />
@@ -581,7 +600,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           title="Идёт атака — клик: раздел «Бой»"
           onClick={() => openPanel('combat')}
         >
-          <span className={threat.cls}>{threat.label}</span>
+          <span className={`${threat.cls} whitespace-nowrap tabular-nums`}>{threat.label}</span>
         </button>
       )}
       {full.length > 0 && (

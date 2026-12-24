@@ -178,7 +178,7 @@ export function ScenarioGuide() {
               </button>
             )}
 
-            <div className="mt-2 flex flex-wrap items-center gap-2">
+            <div className="hud-guide-actions mt-2 flex flex-wrap items-center gap-2">
               {goalLinks(useGameStore.getState(), goal).map((link, index) => (
                 <button
                   key={link.label}

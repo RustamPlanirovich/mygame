@@ -48,6 +48,7 @@ const STEP_LINKS: Record<string, (state: GameState) => GoalLink[]> = {
       ? show({ to: 'placed', buildingId: 'steel_smelter_mk1' })
       : show({ to: 'building', buildingId: 'steel_smelter_mk1' }),
   defense: () => show({ to: 'building', buildingId: 'turret_mk1' }),
+  second_turret: () => show({ to: 'building', buildingId: 'turret_mk1' }),
   storage: () => show({ to: 'building', buildingId: 'warehouse_mk1' }),
   levels: () => show({ to: 'upgrade', level: 3 }),
   scale: () => catalogAll,

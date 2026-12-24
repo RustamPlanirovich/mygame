@@ -664,6 +664,21 @@ body[data-hud] {
     height: 18px;
   }
 }
+/* Причина простоя ужимается с многоточием, а не обрывается краем ленты на полуслове. */
+.hud-chip:has(.hud-hold) {
+  min-width: 170px;
+  flex-shrink: 1;
+}
+/* Телефон стоймя: на причину места нет, остаются жёлтый значок и дорога по нажатию. */
+@media (max-width: 639px) {
+  .hud-chip:has(.hud-hold) {
+    min-width: 0;
+    flex-shrink: 0;
+  }
+  .hud-hold {
+    display: none;
+  }
+}
 /* Телефон боком: каждая строка шапки отнята у карты — те же 60 px, что были у одной. */
 @media (max-height: 500px) {
   .hud-topbar-row,
@@ -1133,9 +1148,22 @@ body[data-hud] {
   max-height: calc(100dvh - 330px);
   overflow-y: auto;
 }
+/* Кнопки видны, даже когда объяснение не поместилось: ради «Показать где» карточку и открывают. */
+.hud-guide-actions {
+  position: sticky;
+  bottom: -8px;
+  margin-bottom: -8px;
+  padding-block: 6px 8px;
+  background: rgb(var(--c-ink-900));
+}
 @media (max-height: 500px) {
   .hud-guide-body {
     max-height: calc(100dvh - 190px);
+  }
+  /* Кнопка карты — рядом со строкой ИКАРа: столбиком она ложилась на карточку цели. */
+  .hud-corner {
+    flex-direction: row;
+    align-items: flex-end;
   }
 }
 /* Телефон боком с открытой панелью: на плашку и карточку вместе высоты нет, плашка важнее. */
