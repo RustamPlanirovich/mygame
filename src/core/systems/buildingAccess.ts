@@ -57,6 +57,8 @@ export interface BuildingKey {
   rank: number;
   /** Название технологии или чертежа. */
   name: string;
+  /** Какую технологию открыть по ссылке; у чертежа её нет. */
+  technologyId?: string;
 }
 
 const BLUEPRINT_RANK = 100;
@@ -71,6 +73,6 @@ export function buildingKey(b: Building, gate: BuildingGate): BuildingKey | null
     (bp) => bp && !isBlueprintOwned(bp, gate.blueprints),
   );
   if (blueprint) return { kind: 'blueprint', rank: BLUEPRINT_RANK, name: blueprint.name };
-  if (missingTech) return { kind: 'technology', rank: missingTech.era, name: missingTech.name };
+  if (missingTech) return { kind: 'technology', rank: missingTech.era, name: missingTech.name, technologyId: missingTech.id };
   return null;
 }

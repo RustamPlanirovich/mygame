@@ -183,6 +183,7 @@ import { generateCurrencies } from '../core/systems/currencyGeneration';
 import { megastructureInfluence } from '../core/systems/influenceIncome';
 import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
 import { outputMultiplier } from '../core/systems/productionOutput';
+import { BROKER_KEEP_SHARE, baseBrokerMeter, createBrokerMeter, noteBrokerSales } from '../core/systems/broker';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
 import { startBonusNow } from '../core/systems/runStart';
@@ -776,7 +777,7 @@ const CONTRACT_SPAWN_INTERVAL_SECONDS = balanceNumber({
 });
 
 /** Потолок одновременно висящих контрактов: панель на большее не рассчитана. */
-const MAX_ACTIVE_CONTRACTS = balanceNumber({
+export const MAX_ACTIVE_CONTRACTS = balanceNumber({
   key: 'contracts.max_active',
   group: 'Контракты',
   section: 'Выдача',
@@ -902,6 +903,7 @@ export function resetTickSchedule(): void {
   }
   beginEnergyStep(energyMeter, undefined);
   resetOutputMeter(baseOutputMeter);
+  Object.assign(baseBrokerMeter, createBrokerMeter());
   Object.assign(supportNoticeAt, createSupportNoticeMemo());
   Object.assign(influenceMemo, createInfluenceMemo());
   Object.assign(producedMeter, createProducedMeter());
@@ -3988,17 +3990,17 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Smart-Broker: auto-sell surplus (only if rent was paid)
       // Сначала заполняет энергию, потом продаёт за кредиты
+      let brokerCredits = D_ZERO;
+      let brokerEnergy = D_ZERO;
       if (demonsPaid.smart_broker) {
         const energyCap = newResources.energy.max;
-        const threshold = D('0.90');
-        
         for (const t of TRADEABLE) {
           // Пропускаем если пользователь отключил автопродажу этого ресурса
           if (state.demons.brokerExcludeFromAutoSell[t]) continue;
           
           const cap = newResources[t].max;
           let have = getBuf(buffers, baseKey, t);
-          const limit = cap.mul(threshold);
+          const limit = cap.mul(BROKER_KEEP_SHARE);
           if (have.lte(limit)) continue;
 
           const excess = have.sub(limit);
@@ -4019,6 +4021,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               buffers = setBuf(buffers, baseKey, 'energy', curE.add(earnedEnergy));
               // Без этого шапка не видела выручки брокера: показывала убыль, пока запас рос (п. 56).
               energyEarnedTick = energyEarnedTick.add(earnedEnergy);
+              brokerEnergy = brokerEnergy.add(earnedEnergy);
               have = getBuf(buffers, baseKey, t);
               remainingSell = remainingSell.sub(sellForEnergy);
             }
@@ -4032,6 +4035,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             buffers = setBuf(buffers, baseKey, t, have.sub(remainingSell).max(D(0)));
             // Накапливаем кредиты, добавим к nextCurrency позже
             autoSellCreditsEarned = autoSellCreditsEarned.add(earnedCredits);
+            brokerCredits = brokerCredits.add(earnedCredits);
           }
         }
 
@@ -4040,6 +4044,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       bufferAccess.rebind();
         newResources = syncResourcesFromBase(newResources, buffers);
       }
+
+      // Сколько принёс Брокер — карточке на «Рынке»: в общем приходе кредитов его выручка не видна (bigplan 73).
+      noteBrokerSales(baseBrokerMeter, dt, brokerCredits, brokerEnergy);
 
       // Demons: tick telemetry
       let nextDemons: DemonsState = {

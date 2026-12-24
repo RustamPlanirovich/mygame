@@ -1,15 +1,15 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format.ts';
 import { formatDuration } from '../../core/gameTypes.analytics';
 import type { DemonId } from '../../core/gameTypes';
-import { MARKET_RESOURCES } from '../../core/constants/market';
 import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { demonMasteryProgress } from '../../core/systems/demonMastery';
-import { TRADE_LABEL } from '../../core/constants/labels';
-import { Skull, Settings } from 'lucide-react';
+import { Skull } from 'lucide-react';
 import { GameIcon, IconText } from '../ui/icons';
+import { BrokerIncome } from './market/BrokerCard';
+import { BrokerExclusions } from './market/BrokerExclusions';
 
 /*
  * Порядок ручной, а не по Object.keys: сверху три демона с одной только арендой (их можно
@@ -32,11 +32,9 @@ export function DemonsPanel() {
   const prestigeCount = useGameStore(selectChapterPrestige);
   const buildings = useGameStore((s) => s.buildings);
   const toggleDemon = useGameStore((s) => s.toggleDemon);
-  const toggleBrokerAutoSell = useGameStore((s) => s.toggleBrokerAutoSell);
   const rentNow = useGameStore((s) => s.energyDemonRent);
   // Подпрограммы открываются мастерством (Scens/19, этап 5): счётчики ручных действий в stats.
   const stats = useGameStore((s) => s.stats);
-  const [showBrokerSettings, setShowBrokerSettings] = useState(false);
 
   // Здания нет в каталоге (правка админа убрала его) — совета нет, а не сырой id в подписи.
   const oracleHint = useMemo(() => {
@@ -127,6 +125,13 @@ export function DemonsPanel() {
                     )}
                   </div>
                 )}
+                {/* Настройка Брокера — в его карточке, а не под всем списком; та же, что на «Рынке» (bigplan 73). */}
+                {id === 'smart_broker' && active && (
+                  <div className="mt-1.5 space-y-1.5">
+                    <BrokerIncome />
+                    <BrokerExclusions />
+                  </div>
+                )}
                 {def.variableCost && (
                   <div className="text-[10px] text-cyber-yellow/80 mt-0.5">
                     <GameIcon icon="🧾" /> сдельно: <IconText>{def.variableCost}</IconText>
@@ -159,48 +164,6 @@ export function DemonsPanel() {
         меняться — сама аренда видна в энергобалансе вверху. Не хватило <GameIcon icon="⚡" /> — подпрограмма в эту
         секунду не работает.
       </div>
-
-      {/* Smart-Broker Settings */}
-      {demons.active.smart_broker && (
-        <div className="mt-3 pt-3 border-t border-cyber-gray/50">
-          <button
-            onClick={() => setShowBrokerSettings(!showBrokerSettings)}
-            className="flex items-center gap-2 text-xs text-cyber-blue hover:text-cyber-green transition-colors mb-2"
-          >
-            <Settings size={14} />
-            <span>Настройки автопродажи Брокера</span>
-            <span className="text-cyber-gray-light"><IconText>{showBrokerSettings ? '▼' : '▶'}</IconText></span>
-          </button>
-
-          {showBrokerSettings && (
-            <div className="space-y-1.5 max-h-48 overflow-y-auto cyber-scrollbar">
-              <div className="text-[10px] text-cyber-text-dim mb-2">
-                <GameIcon icon="💡" /> Отключите автопродажу для ресурсов, которые нужно копить
-              </div>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                {MARKET_RESOURCES.map((res) => {
-                  const excluded = Boolean(demons.brokerExcludeFromAutoSell[res]);
-                  return (
-                    <button
-                      key={res}
-                      onClick={() => toggleBrokerAutoSell(res)}
-                      className={`text-[10px] py-1.5 px-2 rounded border transition-colors text-left ${
-                        excluded
-                          ? 'bg-cyber-dark border-cyber-gray text-cyber-gray-light'
-                          : 'bg-cyber-green/10 border-cyber-green text-cyber-green'
-                      }`}
-                      title={excluded ? 'Не продается' : 'Продается автоматически'}
-                    >
-                      <span className="mr-1"><IconText>{excluded ? '🚫' : '✓'}</IconText></span>
-                      {TRADE_LABEL[res] || res}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 }

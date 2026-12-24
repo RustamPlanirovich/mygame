@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
 import type { TradingOrder } from '../gameTypes';
-import { buyOrderCollateral, settleLimitOrders } from './marketOrders';
+import { buyOrderCollateral, orderRefusal, settleLimitOrders } from './marketOrders';
 import { tradeTerms } from './marketPrice';
 
 const PLAIN = tradeTerms({ policyTradePrice: 1, sellCredits: 1, tradeMargin: 1 });
@@ -105,5 +105,24 @@ describe('лимитные ордера', () => {
       const spent = D(purchase.collateral).sub(bought.credits);
       expect(sold.credits.lt(spent)).toBe(true);
     }
+  });
+});
+
+describe('почему ордер не разместить (bigplan 73)', () => {
+  const ask = (patch: Partial<Parameters<typeof orderRefusal>[0]>) =>
+    orderRefusal({ type: 'buy', targetPrice: D(10), amount: D(2), collateral: D(26), credits: D(100), have: D(0), lock: null, ...patch });
+
+  it('у каждой помехи своё слово, у готового ордера — ни одного', () => {
+    expect(ask({})).toBeNull();
+    expect(ask({ targetPrice: D(0) })).toMatch(/цену/);
+    expect(ask({ amount: D(0) })).toMatch(/количество/);
+    expect(ask({ credits: D(20) })).toMatch(/Залог — 26/);
+    expect(ask({ lock: 'Изучите «Нефтедобыча».' })).toMatch(/Нефтедобыча/);
+  });
+
+  it('продаже кредиты и замок покупки не помеха, нужен только товар', () => {
+    const sell = { type: 'sell' as const, collateral: D(2), credits: D(0), lock: 'закрыто' };
+    expect(ask({ ...sell, have: D(2) })).toBeNull();
+    expect(ask({ ...sell, have: D(1) })).toMatch(/На складе только/);
   });
 });

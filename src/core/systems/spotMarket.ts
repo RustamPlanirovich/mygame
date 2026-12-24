@@ -50,6 +50,7 @@ export interface SpotBuyLock {
   text: string;
   /** Чем открывается: по нему форма решает, куда вести ссылку. null — ждать следующей главы. */
   kind: BuildingKey['kind'] | null;
+  technologyId?: string;
 }
 
 /** Почему рынок не продаёт ресурс; null — продаёт. */
@@ -65,7 +66,7 @@ export function spotBuyLock(
     .sort((a, b) => a.rank - b.rank)[0];
   if (!key) return { text: 'Рынок продаст его, когда вы откроете здание, которое его выпускает.', kind: null };
   return key.kind === 'technology'
-    ? { text: `Рынок продаст его, когда вы изучите технологию «${key.name}».`, kind: 'technology' }
+    ? { text: `Рынок продаст его, когда вы изучите технологию «${key.name}».`, kind: 'technology', technologyId: key.technologyId }
     : { text: `Рынок продаст его, когда вы купите чертёж «${key.name}».`, kind: 'blueprint' };
 }
 
@@ -89,4 +90,20 @@ export function spotGoods(
     else if (openToBuy.has(r)) buyable.push(r);
   }
   return { held, buyable };
+}
+
+/** Склад забит этим товаром: дальше он только пропадает, и продать его — первое дело. */
+export const isStockFull = (amount: Decimal, cap: Decimal): boolean => cap.gt(0) && amount.gte(cap.mul(0.995));
+
+/**
+ * Товары одной строкой: полные первыми, выбранный — всегда на виду, остальное под «ещё N». Полсотни кнопок
+ * отодвигали сделку за край экрана (bigplan 73).
+ */
+export function spotChips(
+  held: readonly TradeResourceType[],
+  options: { isFull: (resource: TradeResourceType) => boolean; selected: TradeResourceType; limit: number },
+): TradeResourceType[] {
+  const full = held.filter(options.isFull);
+  const shown = [...full, ...held.filter((r) => !full.includes(r))].slice(0, options.limit);
+  return shown.includes(options.selected) ? shown : [options.selected, ...shown.slice(0, options.limit - 1)];
 }

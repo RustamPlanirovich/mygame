@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { TradeResourceType } from '../core/gameTypes';
 
 /**
  * Состояние оболочки интерфейса (какой раздел открыт в правой панели).
@@ -91,7 +92,10 @@ interface UiState {
   marketTab: MarketTabId;
   setMarketTab: (tab: MarketTabId) => void;
   /** Открыть «Рынок» на нужной вкладке: ссылка обязана вести на названное ею место (bigplan 73). */
-  openMarket: (tab: MarketTabId) => void;
+  openMarket: (tab: MarketTabId, good?: TradeResourceType) => void;
+  /** Товар, выбранный на «Споте»: помнится между открытиями, ссылка может назвать свой. null — ещё не выбирали. */
+  spotGood: TradeResourceType | null;
+  setSpotGood: (good: TradeResourceType) => void;
 
   /** Какая вкладка открыта в «Престиже». */
   prestigeTab: PrestigeTabId;
@@ -209,7 +213,9 @@ export const useUiStore = create<UiState>((set) => ({
 
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),
-  openMarket: (marketTab) => set({ section: 'market', marketTab }),
+  openMarket: (marketTab, good) => set({ section: 'market', marketTab, ...(good && { spotGood: good }) }),
+  spotGood: null,
+  setSpotGood: (spotGood) => set({ spotGood }),
 
   prestigeTab: 'prestige',
   setPrestigeTab: (prestigeTab) => set((state) => (state.prestigeTab === prestigeTab ? state : { prestigeTab })),

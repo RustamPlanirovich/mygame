@@ -1,0 +1,66 @@
+/**
+ * БРОКЕР: С КАКОГО ЗАПАСА ПРОДАЁТ И СКОЛЬКО ПРИНЁС (bigplan 73).
+ *
+ * О пользе Брокера игра не говорила ничего: включил, ⚡ списывается, а сколько пришло — не видно, потому что
+ * выручка тонула в общем приходе кредитов. Шаг игры записывает её сюда, а карточка на «Рынке» показывает
+ * за последний час игры.
+ *
+ * Живёт рядом со стором, а не в состоянии (как outputMeter.ts): это не прогресс, и в сейв ему незачем. Поэтому
+ * после загрузки счёт начинается заново — и карточка пишет, за сколько минут он собран, а не «за час».
+ */
+import type Decimal from 'break_eternity.js';
+import { D } from '../math/format';
+
+/** Доля склада, выше которой Брокер продаёт: остальное — запас игрока. */
+export const BROKER_KEEP_SHARE = D('0.90');
+
+const MINUTE = 60;
+const MINUTES = 60;
+
+interface MinuteSales {
+  credits: Decimal;
+  energy: Decimal;
+}
+
+export interface BrokerMeter {
+  /** Последние минуты, текущая — последней. */
+  minutes: MinuteSales[];
+  /** Сколько секунд прошло в текущей минуте. */
+  elapsed: number;
+}
+
+const nothing = (): MinuteSales => ({ credits: D(0), energy: D(0) });
+
+export const createBrokerMeter = (): BrokerMeter => ({ minutes: [nothing()], elapsed: 0 });
+
+/** Счётчик базы: его пишет шаг игры и читает карточка Брокера. */
+export const baseBrokerMeter = createBrokerMeter();
+
+/** Записать шаг. Зовут и при выключенном Брокере: иначе вчерашняя выручка висела бы «за последний час». */
+export function noteBrokerSales(meter: BrokerMeter, dt: number, credits: Decimal, energy: Decimal): void {
+  if (!(dt > 0)) return;
+  if (credits.gt(0) || energy.gt(0)) {
+    const current = meter.minutes[meter.minutes.length - 1];
+    current.credits = current.credits.add(credits);
+    current.energy = current.energy.add(energy);
+  }
+  meter.elapsed += dt;
+  while (meter.elapsed >= MINUTE) {
+    meter.elapsed -= MINUTE;
+    meter.minutes.push(nothing());
+    if (meter.minutes.length > MINUTES) meter.minutes.shift();
+  }
+}
+
+export interface BrokerSales extends MinuteSales {
+  /** За сколько минут игры собрано, от 1 до 60. */
+  minutes: number;
+}
+
+export function brokerSales(meter: BrokerMeter): BrokerSales {
+  const total = meter.minutes.reduce(
+    (sum, m) => ({ credits: sum.credits.add(m.credits), energy: sum.energy.add(m.energy) }),
+    nothing(),
+  );
+  return { ...total, minutes: meter.minutes.length };
+}

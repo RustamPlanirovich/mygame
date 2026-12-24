@@ -18,7 +18,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import { D } from '../math/format';
+import { D, formatNumber } from '../math/format';
 import type { TradeResourceType, TradingOrder } from '../gameTypes';
 import { buyUnitPrice, sellUnitPrice, type TradeTerms } from './marketPrice';
 
@@ -29,6 +29,25 @@ export const buyOrderCollateral = (
   terms: TradeTerms,
   resource: TradeResourceType,
 ): Decimal => buyUnitPrice(targetPrice, terms, resource).mul(amount);
+
+/** Почему ордер не разместить; null — можно. Серая кнопка без слов оставляла гадать, чего не хватает (bigplan 73). */
+export function orderRefusal(input: {
+  type: TradingOrder['type'];
+  targetPrice: Decimal;
+  amount: Decimal;
+  collateral: Decimal;
+  credits: Decimal;
+  have: Decimal;
+  /** Чем закрыта покупка этого товара (spotBuyLock). */
+  lock: string | null;
+}): string | null {
+  const { type, targetPrice, amount, collateral, credits, have, lock } = input;
+  if (type === 'buy' && lock) return lock;
+  if (amount.lte(0)) return 'Укажите количество.';
+  if (targetPrice.lte(0)) return 'Укажите цену.';
+  if (type === 'buy') return credits.gte(collateral) ? null : `Залог — ${formatNumber(collateral)} ₡, а в кассе базы ${formatNumber(credits)} ₡.`;
+  return have.gte(collateral) ? null : `На складе только ${formatNumber(have)}.`;
+}
 
 export interface OrdersSettlement {
   /** Оставшиеся ордера. Та же ссылка, если ничего не закрылось. */

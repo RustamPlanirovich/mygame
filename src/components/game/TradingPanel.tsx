@@ -1,267 +1,192 @@
-import { useState } from 'react';
+/**
+ * «Отложенные» — ордера рынка базы: купить или продать, когда цена дойдёт до названной (bigplan 73).
+ *
+ * Вкладка звалась «Биржа», хотя с другими игроками здесь не торгуют: их биржа — соседняя, «Игроки». Размещённые
+ * ордера стоят первыми: за ними сюда и возвращаются.
+ */
+import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { D, formatNumber } from '../../core/math/format';
-import type { TradeResourceType } from '../../core/gameTypes';
+import { useUiStore } from '../../features/uiStore';
+import type { TradeResourceType, TradingOrder } from '../../core/gameTypes';
 import { TRADE_LABEL } from '../../core/constants/labels';
-import { TrendingUp, TrendingDown, X, Clock } from 'lucide-react';
-import { GameIcon } from '../ui/icons';
-import { Alert } from '../ui';
-import { checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
+import { amountFromText } from '../../core/math/amountDraft';
+import { formatNumber, formatTime } from '../../core/math/format';
 import { buildingGateOf } from '../../core/systems/buildingAccess';
 import { buyMultiplier, buyUnitPrice, marketQuote, tradeTermsOf } from '../../core/systems/marketPrice';
+import { buyOrderCollateral, orderRefusal } from '../../core/systems/marketOrders';
+import { pieces } from '../../core/systems/spotDeal';
 import { spotBuyLock } from '../../core/systems/spotMarket';
+import { checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
 import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
+import { ActionButton, Fold, Tabs } from '../ui';
 import { GoodsPicker } from './market/GoodsPicker';
-import { buyOrderCollateral } from '../../core/systems/marketOrders';
+
+const SIDES = [
+  { id: 'buy', label: 'Купить дешевле' },
+  { id: 'sell', label: 'Продать дороже' },
+] as const;
+
+/** Насколько ниже или выше нынешней цены: набирать копейки руками незачем. */
+const STEPS = { buy: [-5, -10, -20], sell: [5, 10, 20] } as const;
+
+function useNow() {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return now;
+}
+
+function OrderRow({ order }: { order: TradingOrder }) {
+  const now = useNow();
+  const cancel = useGameStore((s) => s.cancelTradingOrder);
+  const buying = order.type === 'buy';
+  return (
+    <li className="flex items-center gap-2 border-b border-edge py-1.5 last:border-0">
+      <div className="min-w-0 flex-1 text-xs text-content-muted">
+        <div className="text-content-primary">
+          <span className={buying ? 'text-info' : 'text-accent'}>{buying ? 'Купить' : 'Продать'}</span>{' '}
+          {TRADE_LABEL[order.resource]} {pieces(order.amount)} по {formatNumber(order.targetPrice)} ₡
+        </div>
+        <div>
+          залог {pieces(order.collateral)} {buying ? '₡' : TRADE_LABEL[order.resource]} · ещё{' '}
+          {formatTime(Math.max(0, Math.ceil((order.expiresAt - now) / 1000)))}
+        </div>
+      </div>
+      <button type="button" className="btn hud-touch shrink-0 text-xs" title="Залог вернётся" onClick={() => cancel(order.id)}>
+        Отменить
+      </button>
+    </li>
+  );
+}
 
 export function TradingPanel() {
-  const market = useGameStore((s) => s.market);
-  const currency = useGameStore((s) => s.currency);
-  const resources = useGameStore((s) => s.resources);
-  const activePolicies = useGameStore((s) => s.politics.activePolicies);
-  const researchLevels = useGameStore((s) => s.research.levels);
-  const placeTradingOrder = useGameStore((s) => s.placeTradingOrder);
-  const cancelTradingOrder = useGameStore((s) => s.cancelTradingOrder);
-
-  const [selected, setSelected] = useState<TradeResourceType>('ore');
-  const [orderType, setOrderType] = useState<'buy' | 'sell'>('buy');
-  const [targetPrice, setTargetPrice] = useState<string>('');
-  const [amount, setAmount] = useState<string>('10');
-
-  const orders = market.orders ?? [];
-  const currentPrice = market.prices[selected];
-  const eventMult = market.event?.multiplier ?? 1.0;
-  const effectivePrice = currentPrice.mul(D(eventMult));
-
-  // Залог — по той же цене покупки, что спишет стор (marketPrice.ts).
-  const terms = tradeTermsOf(activePolicies, researchLevels);
-
-  const targetPriceDec = targetPrice ? D(targetPrice) : D(0);
-  const amountDec = amount ? D(amount) : D(0);
-
-  const collateral = orderType === 'buy' 
-    ? buyOrderCollateral(targetPriceDec, amountDec, terms, selected)
-    : amountDec;
-
+  const orders = useGameStore((s) => s.market.orders);
+  const prices = useGameStore((s) => s.market.prices);
+  const event = useGameStore((s) => s.market.event);
+  const credits = useGameStore((s) => s.currency.credits);
+  const policies = useGameStore((s) => s.politics.activePolicies);
+  const levels = useGameStore((s) => s.research.levels);
+  const place = useGameStore((s) => s.placeTradingOrder);
   const openToBuy = useOpenSpotGoods();
-  const buyLock =
-    orderType === 'buy' && !openToBuy.has(selected)
-      ? spotBuyLock(selected, useGameStore.getState().buildings, buildingGateOf(useGameStore.getState()))
-      : null;
 
-  const canPlace = buyLock ? false : orderType === 'buy'
-    ? currency.credits.gte(collateral) && targetPriceDec.gt(0) && amountDec.gt(0)
-    : resources[selected].amount.gte(collateral) && targetPriceDec.gt(0) && amountDec.gt(0);
+  // Товар общий со «Спотом»: пришли с него ждать цену лучше — выбирать заново незачем.
+  const good = useUiStore((s) => s.spotGood) ?? 'ore';
+  const setSpotGood = useUiStore((s) => s.setSpotGood);
+  const stock = useGameStore((s) => s.resources[good]);
+  const [side, setSide] = useState<TradingOrder['type']>('buy');
+  const [priceText, setPriceText] = useState('');
+  const [amountText, setAmountText] = useState('100');
+
+  const terms = useMemo(() => tradeTermsOf(policies, levels), [policies, levels]);
+  const quoteOf = (r: TradeResourceType) => marketQuote(prices[r], event?.multiplier);
+  const quote = quoteOf(good);
+  const targetPrice = amountFromText(priceText);
+  const amount = amountFromText(amountText);
+  const buying = side === 'buy';
+  // Залог — по той же цене покупки, что спишет стор (marketPrice.ts).
+  const collateral = buying ? buyOrderCollateral(targetPrice, amount, terms, good) : amount;
+
+  const lock = useMemo(() => {
+    if (openToBuy.has(good)) return null;
+    const s = useGameStore.getState();
+    return spotBuyLock(good, s.buildings, buildingGateOf(s))?.text ?? null;
+  }, [openToBuy, good]);
+  const refusal = orderRefusal({ type: side, targetPrice, amount, collateral, credits, have: stock.amount, lock });
 
   /*
    * Замечание про склад. Ордер купит, сколько поместится, а остаток подождёт места или вернёт
    * залог (bigplan 71, А4). Ордер не блокируем: цена может сойтись через минуты, и к тому времени склад успеют
-   * достроить, — поэтому предупреждаем и отдельно оговариваем, что место считается «на сейчас».
+   * достроить. Пока игрок не назвал цену, ордера ещё нет — и тревожить нечем.
    */
-  const orderRoom = checkStorageRoom(amountDec, resources[selected].amount, resources[selected].max);
-  // Пока игрок не назвал цену, ордера ещё нет: форма открывалась сразу с тревогой про склад (bigplan 71).
-  const orderRoomNotice =
-    orderType === 'buy' && !buyLock && targetPriceDec.gt(0) ? storageRoomNotice(orderRoom, TRADE_LABEL[selected], 'wait') : null;
+  const room =
+    buying && !refusal ? storageRoomNotice(checkStorageRoom(amount, stock.amount, stock.max), TRADE_LABEL[good], 'wait') : null;
 
-  const getTimeLeft = (expiresAt: number) => {
-    const ms = Math.max(0, expiresAt - Date.now());
-    const seconds = Math.floor(ms / 1000);
-    const minutes = Math.floor(seconds / 60);
-    return minutes > 0 ? `${minutes} мин` : `${seconds} с`;
-  };
-
-  const handlePlace = () => {
-    if (!canPlace) return;
-    placeTradingOrder(selected, orderType, targetPriceDec, amountDec);
-    setTargetPrice('');
-    setAmount('10');
+  const submit = () => {
+    place(good, side, targetPrice, amount);
+    setPriceText('');
   };
 
   return (
-    <div className="p-4 space-y-4">
-      <div className="flex items-center gap-2 mb-3">
-        <TrendingUp className="w-5 h-5 text-cyber-blue" />
-        <h3 className="text-lg font-semibold text-cyber-blue">Биржа</h3>
-      </div>
-
-      {/* Resource Selection */}
-      <div className="cyber-panel">
-        <div className="text-xs text-cyber-text-dim mb-2"><GameIcon icon="📦" /> Ресурс</div>
-        <GoodsPicker
-          selected={selected}
-          onSelect={setSelected}
-          resources={resources}
-          openToBuy={openToBuy}
-          buyPriceOf={(r) => buyUnitPrice(marketQuote(market.prices[r], eventMult), terms, r)}
-        />
-        <div className="mt-2 text-xs text-cyber-text-dim">
-          Текущая цена: <span className="text-cyber-text font-mono">{formatNumber(effectivePrice)} ₡</span>
-        </div>
-      </div>
-
-      {/* Order Type */}
-      <div className="cyber-panel">
-        <div className="text-xs text-cyber-text-dim mb-2">Тип ордера</div>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            className={`py-2 rounded-lg border text-sm font-semibold transition-all ${
-              orderType === 'buy'
-                ? 'bg-green-500/20 border-green-500 text-green-400'
-                : 'border-cyber-gray/40 hover:border-green-500/60 text-cyber-text'
-            }`}
-            onClick={() => setOrderType('buy')}
-          >
-            <TrendingUp className="w-4 h-4 inline mr-1" />
-            КУПИТЬ
-          </button>
-          <button
-            className={`py-2 rounded-lg border text-sm font-semibold transition-all ${
-              orderType === 'sell'
-                ? 'bg-red-500/20 border-red-500 text-red-400'
-                : 'border-cyber-gray/40 hover:border-red-500/60 text-cyber-text'
-            }`}
-            onClick={() => setOrderType('sell')}
-          >
-            <TrendingDown className="w-4 h-4 inline mr-1" />
-            ПРОДАТЬ
-          </button>
-        </div>
-      </div>
-
-      {/* Target Price & Amount */}
-      <div className="cyber-panel space-y-3">
-        <div>
-          <div className="text-xs text-cyber-text-dim mb-1">Целевая цена (₡)</div>
-          <input
-            type="number"
-            value={targetPrice}
-            onChange={(e) => setTargetPrice(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg bg-cyber-dark/60 border border-cyber-gray/60 text-gray-200 text-center font-mono focus:border-cyber-blue focus:outline-none"
-            placeholder={inputAmount(effectivePrice)}
-          />
-        </div>
-        <div>
-          <div className="text-xs text-cyber-text-dim mb-1">Количество</div>
-          <input
-            type="number"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value)}
-            className="w-full px-3 py-2 rounded-lg bg-cyber-dark/60 border border-cyber-gray/60 text-gray-200 text-center font-mono focus:border-cyber-blue focus:outline-none"
-            placeholder="10"
-          />
-        </div>
-        
-        {targetPriceDec.gt(0) && amountDec.gt(0) && (
-          <div className="text-xs text-cyber-text-dim">
-            Залог: <span className={`font-mono ${canPlace ? 'text-green-400' : 'text-red-400'}`}>
-              {formatNumber(collateral)} {orderType === 'buy' ? '₡' : TRADE_LABEL[selected]}
-            </span>
-            {orderType === 'buy' && ` — покупка в ${buyMultiplier(terms, selected).toFixed(2)} раза дороже цены`}
-          </div>
-        )}
-
-        {orderType === 'buy' && (
-          <div className="text-xs text-cyber-text-dim">
-            Место на складе:{' '}
-            <span className={`font-mono ${orderRoom.isFull ? 'text-red-400' : 'text-cyber-text'}`}>
-              {formatNumber(orderRoom.room)}
-            </span>
-          </div>
-        )}
-      </div>
-
-      {orderRoomNotice && (
-        <Alert tone={orderRoom.isFull ? 'danger' : 'warning'} title={orderRoomNotice.title}>
-          {orderRoomNotice.text} Место считается по складу на сейчас, а ордер исполнится позже —
-          успеете расширить склад, всё поместится.
-        </Alert>
+    <div className="space-y-3">
+      {(orders?.length ?? 0) > 0 && (
+        <section>
+          <h3 className="text-xs font-semibold text-content-secondary">Ждут своей цены</h3>
+          <ul>
+            {orders!.map((order) => (
+              <OrderRow key={order.id} order={order} />
+            ))}
+          </ul>
+        </section>
       )}
 
-      {buyLock && <div className="text-xs text-cyber-text">{buyLock.text}</div>}
+      <GoodsPicker selected={good} onSelect={setSpotGood} openToBuy={openToBuy} buyPriceOf={(r) => buyUnitPrice(quoteOf(r), terms, r)} />
+      <Tabs items={SIDES} value={side} onChange={setSide} size="sm" />
 
-      {/* Place Order Button */}
-      <button
-        onClick={handlePlace}
-        disabled={!canPlace}
-        className={`w-full py-3 rounded-lg font-semibold transition-all ${
-          canPlace
-            ? orderType === 'buy'
-              ? 'bg-green-500 hover:bg-green-600 text-white shadow-elev-3 shadow-green-500/20'
-              : 'bg-red-500 hover:bg-red-600 text-white shadow-elev-3 shadow-red-500/20'
-            : 'bg-cyber-gray/20 text-cyber-gray-light cursor-not-allowed'
-        }`}
-      >
-        РАЗМЕСТИТЬ ОРДЕР
-      </button>
-
-      {/* Active Orders */}
-      <div className="cyber-panel">
-        <div className="text-xs text-cyber-text-dim mb-2">
-          Активные ордера ({orders.length})
-        </div>
-        {orders.length === 0 ? (
-          <div className="text-xs text-center text-cyber-text-dim py-4">
-            Нет активных ордеров
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {orders.map((order) => (
-              <div
-                key={order.id}
-                className={`cyber-panel border-l-2 ${
-                  order.type === 'buy' ? 'border-green-500' : 'border-red-500'
-                }`}
-              >
-                <div className="flex items-start justify-between">
-                  <div className="flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      {order.type === 'buy' ? (
-                        <TrendingUp className="w-3 h-3 text-green-400" />
-                      ) : (
-                        <TrendingDown className="w-3 h-3 text-red-400" />
-                      )}
-                      <span className="text-xs font-semibold text-white">
-                        {TRADE_LABEL[order.resource]}
-                      </span>
-                      <span className="text-xs text-cyber-text-dim flex items-center gap-1">
-                        <Clock className="w-3 h-3" />
-                        {getTimeLeft(order.expiresAt)}
-                      </span>
-                    </div>
-                    <div className="text-xs text-cyber-text-dim space-y-0.5">
-                      <div>Цель: {formatNumber(order.targetPrice)} ₡</div>
-                      <div>Кол-во: {formatNumber(order.amount)}</div>
-                      <div>
-                        Залог: {formatNumber(order.collateral)}{' '}
-                        {order.type === 'buy' ? '₡' : TRADE_LABEL[order.resource]}
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => cancelTradingOrder(order.id)}
-                    title="Залог вернётся"
-                    className="flex shrink-0 items-center gap-1 rounded p-1 text-xs text-red-400 transition-colors hover:bg-red-500/20"
-                  >
-                    <X className="w-4 h-4" /> Отменить
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+      <div className="grid grid-cols-2 gap-2">
+        <label className="min-w-0 space-y-1 text-xs text-content-muted">
+          <span className="block">
+            Цена, ₡ <span className="text-content-secondary">— сейчас {formatNumber(quote)}</span>
+          </span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={priceText}
+            onChange={(e) => setPriceText(e.target.value)}
+            placeholder={inputAmount(quote)}
+            className="hud-touch w-full px-2 py-1.5 font-mono text-sm tabular-nums"
+          />
+        </label>
+        <label className="min-w-0 space-y-1 text-xs text-content-muted">
+          <span className="block">
+            Сколько <span className="text-content-secondary">— на складе {pieces(stock.amount)}</span>
+          </span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={amountText}
+            onChange={(e) => setAmountText(e.target.value)}
+            className="hud-touch w-full px-2 py-1.5 font-mono text-sm tabular-nums"
+          />
+        </label>
+      </div>
+      <div className="flex gap-1">
+        {STEPS[side].map((percent) => (
+          <button
+            key={percent}
+            type="button"
+            className="btn hud-touch flex-1 px-1 text-xs"
+            onClick={() => setPriceText(inputAmount(quote.mul(1 + percent / 100)))}
+          >
+            {percent > 0 ? '+' : '−'}
+            {Math.abs(percent)} %
+          </button>
+        ))}
       </div>
 
-      {/* Info */}
-      <div className="text-xs text-cyber-text-dim bg-cyber-dark/30 rounded-lg p-3">
-        <div className="font-semibold text-cyber-text mb-1"><GameIcon icon="💡" /> Как работает биржа:</div>
-        <ul className="space-y-1 list-disc list-inside">
-          <li>Разместите ордер на покупку/продажу по целевой цене</li>
-          <li>Ордер исполнится когда цена достигнет целевой</li>
-          <li>Ресурсы/кредиты блокируются как залог</li>
-          <li>Ордер истекает через 5 минут если не исполнен</li>
+      {targetPrice.gt(0) && amount.gt(0) && (
+        <p className="text-xs text-content-muted">
+          Залог: <span className="font-mono text-content-primary">{pieces(collateral)} {buying ? '₡' : TRADE_LABEL[good]}</span>
+          {buying && ` — покупка в ${buyMultiplier(terms, good).toFixed(2)} раза дороже цены`}. Не дождётся — вернётся.
+        </p>
+      )}
+      {room && (
+        <p className="text-xs text-warning">
+          {room.title}. {room.text}
+        </p>
+      )}
+      <ActionButton block tone="primary" reason={refusal} onClick={submit}>
+        {buying ? 'Ждать и купить' : 'Ждать и продать'}
+      </ActionButton>
+
+      <Fold title="Как это работает">
+        <ul className="list-inside list-disc space-y-1 text-xs text-content-muted">
+          <li>Ордер ждёт 5 минут и исполняется сам, когда цена дойдёт до названной.</li>
+          <li>Кредиты или товар на это время уходят в залог. Не дождались или отменили — залог вернётся.</li>
+          <li>Продажа проходит по рынку на тот момент: цена выше названной — ваша выгода.</li>
         </ul>
-      </div>
+      </Fold>
     </div>
   );
 }
