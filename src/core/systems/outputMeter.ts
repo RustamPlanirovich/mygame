@@ -13,6 +13,15 @@ const SAMPLE_SECONDS = 1;
 /** Меньшая разница ставку на экране не меняет, а граф из-за неё обходил бы всё поле заново. */
 const NOTICEABLE = 0.01;
 
+/** Отходы базы в секунду: сколько прибывает, сколько снимают переработчики и сколько может сжечь «Санитар». */
+export interface WasteRates {
+  waste: number;
+  radioactive: number;
+  recycled: number;
+  burnsWaste: number;
+  burnsRadioactive: number;
+}
+
 export interface OutputMeter {
   /** Общая скорость заводов: множит и выпуск, и расход сырья. */
   speed: number;
@@ -20,6 +29,8 @@ export interface OutputMeter {
   consumption: number;
   /** Очки исследований в секунду, как их начислил шаг: со всеми множителями. */
   research: number;
+  /** Отходы: по ним карточки мегаструктур говорят, что станет с экологией (ecologyOutlook.ts). */
+  waste: WasteRates;
   /** Здания, которые остановила политика «авто-стоп»: ни выпуска, ни расхода. */
   stopped: ReadonlySet<string>;
   /** «клетка|ресурс» → во сколько раз выпуск отличается от паспорта × уровень × режим. */
@@ -30,9 +41,10 @@ export interface OutputMeter {
 }
 
 const NONE: ReadonlySet<string> = new Set();
+const NO_WASTE: WasteRates = { waste: 0, radioactive: 0, recycled: 0, burnsWaste: 0, burnsRadioactive: 0 };
 
 export const createOutputMeter = (): OutputMeter => ({
-  speed: 1, consumption: 1, research: 0, stopped: NONE, gains: new Map(), version: 0, elapsed: Infinity,
+  speed: 1, consumption: 1, research: 0, waste: NO_WASTE, stopped: NONE, gains: new Map(), version: 0, elapsed: Infinity,
 });
 
 /** Измеритель базы: его пишет шаг игры и читает `liveProduction.ts`. */
@@ -43,6 +55,7 @@ export function resetOutputMeter(meter: OutputMeter): void {
   meter.speed = 1;
   meter.consumption = 1;
   meter.research = 0;
+  meter.waste = NO_WASTE;
   meter.stopped = NONE;
   meter.gains.clear();
   meter.version += 1;

@@ -9,12 +9,15 @@
 import type { GameState } from '../gameTypes';
 import { chapterPrestigeOf, isDemonUnlocked, isSectionOpen } from '../constants/chapters';
 import { DEMON_DEFS } from '../constants/progression';
-import { formatNumber } from '../math/format';
+import { formatNumber, formatPercent } from '../math/format';
 import { demonMasteryProgress } from './demonMastery';
 import { isOracleCandidate } from './oracleAdvice';
 
 export type EcologyState = Pick<GameState, 'buildings' | 'research' | 'scenario' | 'culture' | 'demons' | 'prestige' | 'stats'> &
   Parameters<typeof chapterPrestigeOf>[0];
+
+/** Ниже этой доли экология режет выпуск вдвое: о ней говорит ИКАР и предупреждают мегаструктуры. */
+export const ECOLOGY_ALARM = 0.5;
 
 export const RECYCLER_ID = 'recycler_mk1';
 
@@ -57,3 +60,7 @@ export function ecologyAdvice(state: EcologyState): EcologyAdvice {
   if (working) return { text: `«${scrubber.name}» уже жжёт мусор — следите, чтобы ему хватало энергии.`, action: null };
   return { text: 'Убирать мусор пока нечем: выключите здания, без которых можно обойтись.', action: null };
 }
+
+/** Реплика ИКАРа и подпись на экранах: во что обходится мусор и чем его убрать. */
+export const ecologyAlarmLine = (state: EcologyState & Pick<GameState, 'pollution'>): string =>
+  `Экология — ${formatPercent(state.pollution.efficiencyMultiplier, 0)}, и выпуск ресурсов срезан до той же доли: его душат накопленные отходы. ${ecologyAdvice(state).text}`;

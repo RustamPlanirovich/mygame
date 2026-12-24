@@ -59,6 +59,7 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   galaxies_differ: section('Галактики', 'galaxies'),
   // Планета выбирается на экране перезапуска — туда и ведёт реплика про другие планеты.
   maps_differ: section('Выбор планеты', 'prestige'),
+  ecology_low: section('Энергия и экология', 'power'),
   platform_out_of_fuel: section('Отправить караван', 'logistics'),
   fleet_roles: section('Флот', 'fleet'),
   megastructures_meaning: section('Мегаструктуры', 'megastructures'),

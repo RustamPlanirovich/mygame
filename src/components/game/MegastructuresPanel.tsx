@@ -2,7 +2,7 @@
 import { useGameStore } from '../../features/gameStore';
 import { MEGASTRUCTURES, getMegastructureRewards, megastructureEffects } from '../../core/constants/megastructures';
 import { GAME_ENDINGS, achievedEndingIds, checkEndingRequirements, endingCheckStateFrom } from '../../core/constants/megastructures';
-import { endingRewardUpgrade, qpPerEnding } from '../../core/constants/prestige';
+import { endingRewardUpgrade, prestigeRunMultipliers, qpPerEnding } from '../../core/constants/prestige';
 import type { MegastructureId, EndingId } from '../../core/gameTypes';
 import { D, formatNumber, formatPercent } from '../../core/math/format';
 import { askConfirm } from '../../features/confirmStore';
@@ -11,6 +11,12 @@ import { formatRemaining, progressOf, remainingMs } from '../../core/systems/job
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { megastructureTechnologies } from '../../core/systems/megastructureAccess';
 import { canFundMegastructure, hasFunds, isFullyFunded } from '../../core/systems/megastructureFunding';
+import { ECOLOGY_ALARM } from '../../core/systems/ecologyAdvice';
+import { megastructureWaste } from '../../core/systems/ecologyOutlook';
+import { megastructureInfluence } from '../../core/systems/influenceIncome';
+import { baseOutputMeter } from '../../core/systems/outputMeter';
+import { RESOURCE_SHORT } from '../../core/constants/labels';
+import { EcologyAdviceNote } from './EcologyAdviceNote';
 import { MegastructureFunding } from './MegastructureFunding';
 
 export function MegastructuresPanel() {
@@ -18,6 +24,8 @@ export function MegastructuresPanel() {
     megastructures, 
     research,
     politics,
+    pollution,
+    prestige,
     cancelMegastructure,
     toggleMegastructure,
   } = useGameStore();
@@ -45,8 +53,11 @@ export function MegastructuresPanel() {
     effects.production !== 1 && `производство +${formatPercent(effects.production - 1, 0)}`,
     effects.research !== 1 && `исследования +${formatPercent(effects.research - 1, 0)}`,
     effects.energyConsumption !== 1 && `расход энергии −${formatPercent(1 - effects.energyConsumption, 0)}`,
-    effects.influencePerSecond > 0 && `влияние +${formatNumber(D(effects.influencePerSecond))}/с`,
+    effects.influencePerSecond > 0 && `влияние +${formatNumber(D(megastructureInfluence(megastructures.built, prestige)))}/с`,
   ].filter(Boolean);
+
+  // «Освободитель» удваивает и этот приток: карточка обязана называть то, что придёт (bigplan 73).
+  const influenceMultiplier = prestigeRunMultipliers(prestige).influence;
 
   const renderMegastructure = (id: MegastructureId) => {
     const megastructure = MEGASTRUCTURES[id];
@@ -61,6 +72,13 @@ export function MegastructuresPanel() {
 
     const isBuilt = !!builtInfo;
     const isActive = builtInfo?.active || false;
+    const waste = megastructureWaste(
+      megastructure.effects.productionBonus ?? 1,
+      effects.production,
+      isActive,
+      pollution,
+      baseOutputMeter.waste,
+    );
 
     return (
       <div 
@@ -138,6 +156,11 @@ export function MegastructuresPanel() {
               <GameIcon icon="📦" /> +{((megastructure.effects.productionBonus - 1) * 100).toFixed(0)}% к производству
             </p>
           )}
+          {waste && (
+            <p className={`text-[10px] ${waste.bad ? 'text-orange-400' : 'text-gray-400'}`}>
+              <GameIcon icon={RESOURCE_SHORT.waste} /> {waste.text}
+            </p>
+          )}
           {megastructure.effects.researchBonus && (
             <p className="text-[10px] text-purple-400">
               <GameIcon icon="🔬" /> +{((megastructure.effects.researchBonus - 1) * 100).toFixed(0)}% к исследованиям
@@ -145,7 +168,7 @@ export function MegastructuresPanel() {
           )}
           {megastructure.effects.influenceBonus && (
             <p className="text-[10px] text-yellow-400">
-              <GameIcon icon="👑" /> +{megastructure.effects.influenceBonus} влияния/сек
+              <GameIcon icon="👑" /> +{formatNumber(D(megastructure.effects.influenceBonus * influenceMultiplier))} влияния/сек
             </p>
           )}
           {megastructure.effects.energyConsumption !== undefined && (
@@ -181,7 +204,7 @@ export function MegastructuresPanel() {
         {isBuilt && (
           <div className="mt-2 pt-2 border-t border-green-600">
             <p className="text-[10px] text-green-400 font-semibold">
-              <GameIcon icon="✓" /> Построена {new Date(builtInfo.completedAt).toLocaleDateString()}
+              <GameIcon icon="✓" /> Построена {new Date(builtInfo.completedAt).toLocaleDateString('ru-RU')}
             </p>
           </div>
         )}
@@ -295,6 +318,8 @@ export function MegastructuresPanel() {
         </p>
         {active.length > 0 && <p className="text-[10px] text-green-400 mt-1">Сейчас работает: {active.join(', ')}</p>}
       </div>
+
+      <EcologyAdviceNote below={ECOLOGY_ALARM} />
 
       {/* Мегаструктуры */}
       <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-2">

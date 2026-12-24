@@ -161,3 +161,22 @@ describe('реплика не зовёт туда, чего ещё нет', () =
     }
   });
 });
+
+describe('экология ниже половины (bigplan 73)', () => {
+  const dirty = (efficiencyMultiplier: number) => patch({ pollution: { ...S().pollution, efficiencyMultiplier } });
+
+  it('говорит процент и чем убрать мусор, ведёт в «Энергию и экологию», замолкает после уборки', () => {
+    patch({ prestige: { ...S().prestige, prestigeCount: 4 }, stats: { ...S().stats, mastery: { ...S().stats.mastery, manualDemolitions: 3 } } });
+    dirty(0.55);
+    expect(line('ecology_low').when(S())).toBe(false);
+    dirty(0.1);
+    expect(line('ecology_low').when(S())).toBe(true);
+    expect(say('ecology_low', S())).toContain('10%');
+    expect(say('ecology_low', S())).toContain('Включите «Санитар»');
+    expect(icarusLineLink('ecology_low')?.target).toMatchObject({ section: 'power' });
+    dirty(0.55);
+    expect(line('ecology_low').settled!(S())).toBe(true);
+    // Качание вокруг порога — не новость.
+    expect(line('ecology_low').rearm!(S())).toBe(false);
+  });
+});

@@ -52,6 +52,7 @@ import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/bas
 import { defenseStorageHint, waveVerdict } from '../systems/defenseAdvice';
 import { nextWave } from '../systems/waveForecast';
 import { outOfFuelLine, platformOutOfFuel } from '../systems/platformFuel';
+import { ECOLOGY_ALARM, ecologyAlarmLine } from '../systems/ecologyAdvice';
 import { formatMultiplier } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
@@ -180,6 +181,9 @@ function producedStorageFull(state: GameState, fullShare = 0.99): boolean {
       }),
   );
 }
+
+/** Доля экологии; без данных — чисто: реплика не должна звучать наугад. */
+const ecologyShare = (state: GameState): number => state.pollution?.efficiencyMultiplier ?? 1;
 
 /** Полон хоть один склад, свой или нет. Накопитель не в счёт: при запасе хода он полон всегда. */
 function anyStorageFull(state: GameState): boolean {
@@ -550,6 +554,21 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     when: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) !== null && placeOpen.section(state, 'logistics'),
     rearm: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
     settled: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
+  },
+  {
+    /*
+     * Мегаструктуры умножают и отходы: экология падала с 82 % до 10 %, выпуск становился меньше, чем до
+     * стройки, а станция молчала (bigplan 73).
+     */
+    id: 'ecology_low',
+    channel: 'system',
+    cooldownSec: 1800,
+    text: 'Экология ниже половины, и выпуск ресурсов срезан до той же доли: его душат накопленные отходы. Чем их убрать, написано в «Энергии и экологии».',
+    dynamicText: ecologyAlarmLine,
+    when: (state) => ecologyShare(state) < ECOLOGY_ALARM && placeOpen.section(state, 'power'),
+    // Экология качается вокруг порога, пока «Санитар» то оплачен, то нет: это не новость.
+    rearm: (state) => ecologyShare(state) > ECOLOGY_ALARM + 0.15,
+    settled: (state) => ecologyShare(state) >= ECOLOGY_ALARM,
   },
 
   /*

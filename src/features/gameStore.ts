@@ -178,6 +178,7 @@ import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter
 import { scenarioAfterAscension, scenarioAfterPrestige } from '../core/systems/scenarioCycle';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
+import { megastructureInfluence } from '../core/systems/influenceIncome';
 import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
@@ -210,7 +211,7 @@ import { megastructureTechnologies } from '../core/systems/megastructureAccess';
 import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFullyFunded, planContribution, splitWithdrawal } from '../core/systems/megastructureFunding';
 import { bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
-import { runScrubber, stepPollution } from '../core/systems/pollution';
+import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
 import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
@@ -2672,6 +2673,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const planet = mapEffectsOf(state.maps.currentMapId);
       // Работающие мегаструктуры (аудит 12.2026, п. 69): прежде в тик шли только влияние и энергия.
       const megaEffects = megastructureEffects(state.megastructures.built);
+      // С наградой «Освободителя»: «приток влияния удвоен» — это и о мегаструктурах (bigplan 73).
+      const megaInfluencePerSecond = megastructureInfluence(state.megastructures.built, state.prestige);
       
       /*
        * Спецэффекты политик. Разворачиваются один раз на тик: всё, что ниже читает `specials`
@@ -4765,7 +4768,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const influenceWatch = watchInfluence(influenceMemo, {
         influence: nextCurrency.influence.toNumber(),
         // Мегаструктуры дают влияние ниже по шагу, но содержание политик покрывают и они.
-        income: currencyStep.influenceIncome + megaEffects.influencePerSecond,
+        income: currencyStep.influenceIncome + megaInfluencePerSecond,
         upkeep: currencyStep.influenceUpkeep,
         activePolicies: state.politics.activePolicies,
       });
@@ -5254,8 +5257,8 @@ export const useGameStore = create<GameState>((set, get) => ({
        * Когда не пора — берём предыдущее значение ПО ССЫЛКЕ. Раньше здесь безусловно
        * создавался новый объект, и каждый подписчик загрязнения перерисовывался всегда.
        */
-      let nextPollution = slowRuns.pollution.due
-        ? stepPollution(state.pollution, {
+      const pollutionInput = slowRuns.pollution.due
+        ? {
             buildings: buildingsWithProximity,
             tiles: state.grid.tiles,
             tileEvolutionLevels: state.grid.tileEvolutionLevels,
@@ -5263,8 +5266,20 @@ export const useGameStore = create<GameState>((set, get) => ({
             dt: slowRuns.pollution.dt * (dtFacilities / (dt || 1)),
             autoRecycleWaste: policyEffects.specialEffects.has('auto_recycle_waste'),
             cultureWasteMultiplier: cultureEffects.pollutionReduction,
-          })
-        : state.pollution;
+          }
+        : null;
+      const waste = pollutionInput && wasteFlow(pollutionInput);
+      let nextPollution = pollutionInput && waste ? stepPollution(state.pollution, pollutionInput, waste) : state.pollution;
+      if (waste && slowRuns.pollution.dt > 0) {
+        const perSecond = (amount: Decimal): number => amount.toNumber() / slowRuns.pollution.dt;
+        baseOutputMeter.waste = {
+          waste: perSecond(waste.waste),
+          radioactive: perSecond(waste.radioactive),
+          recycled: perSecond(waste.recycled),
+          burnsWaste: demonsPaid.scrubber ? DEMON_BALANCE.SCRUBBER_WASTE_PER_SECOND : 0,
+          burnsRadioactive: demonsPaid.scrubber ? DEMON_BALANCE.SCRUBBER_RADIOACTIVE_PER_SECOND : 0,
+        };
+      }
 
       /*
        * ДЕМОН-САНИТАР. Жжёт накопленные отходы за энергию — то, что иначе делают
@@ -5797,10 +5812,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         : null;
       
       // Влияние мегаструктур. Производство, исследования и энергию они дают выше — в своих блоках.
-      if (megaEffects.influencePerSecond > 0) {
+      if (megaInfluencePerSecond > 0) {
         nextCurrency = {
           ...nextCurrency,
-          influence: nextCurrency.influence.add(D(megaEffects.influencePerSecond).mul(dt)),
+          influence: nextCurrency.influence.add(D(megaInfluencePerSecond).mul(dt)),
         };
       }
 
