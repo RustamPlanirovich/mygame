@@ -281,7 +281,7 @@ import {
   stepCaravanBattle,
 } from '../core/systems/caravanBattle';
 import { addBoost, boostEffects } from '../core/systems/activeBoosts';
-import { pickFreeTechnology } from '../core/systems/freeTechnology';
+import { innovationGift } from '../core/systems/freeTechnology';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
 import { hullOutputMultiplier } from '../core/systems/hullPenalty';
 import { energyIsWasted, freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
@@ -5162,15 +5162,22 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       if (specials.freeTechChancePerSecond > 0 &&
           Math.random() < specials.freeTechChancePerSecond * dt) {
-        const granted = pickFreeTechnology(state);
-        if (granted) {
+        const gift = innovationGift(state, currencyStep.researchIncome);
+        if (gift && 'technology' in gift) {
           // Гранта в сторе нет: researchTechnology всегда списывает стоимость, поэтому
           // открываем технологию здесь, не трогая researchPoints.
-          nextResearchTechnologies = { ...state.research.technologies, [granted]: true };
+          nextResearchTechnologies = { ...state.research.technologies, [gift.technology]: true };
           newNotifications.push({
             type: 'success',
             title: '💡 Прорыв в лаборатории',
-            message: `Технология «${TECHNOLOGIES[granted].name}» открыта бесплатно.`,
+            message: `Технология «${TECHNOLOGIES[gift.technology].name}» открыта бесплатно.`,
+          });
+        } else if (gift) {
+          nextCurrency = { ...nextCurrency, researchPoints: nextCurrency.researchPoints.add(gift.researchPoints) };
+          newNotifications.push({
+            type: 'success',
+            title: '💡 Прорыв в лаборатории',
+            message: `Подходящей по цене технологии нет, поэтому +${formatNumber(gift.researchPoints)} очков исследований.`,
           });
         }
       }

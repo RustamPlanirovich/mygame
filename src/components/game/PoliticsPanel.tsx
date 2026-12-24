@@ -110,7 +110,7 @@ export function PoliticsPanel() {
           </div>
           <div className="bg-slate-700/50 rounded px-2 py-1.5">
             <div className="text-slate-400">Расход/с</div>
-            <div className="text-red-300 font-bold">-{totalUpkeep.toFixed(1)}</div>
+            <div className="text-red-300 font-bold">-{formatNumber(totalUpkeep)}</div>
           </div>
         </div>
         {totalUpkeep > 0 && (

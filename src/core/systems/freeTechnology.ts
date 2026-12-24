@@ -10,6 +10,7 @@
 import type { GameState, Technology, TechnologyId } from '../gameTypes';
 import { isTechnologyBlueprintOwned } from '../constants/blueprints';
 import { chapterPrestigeOf, maxEraForPrestige } from '../constants/chapters';
+import { FREE_TECH_LAB_MINUTES } from '../constants/policies';
 import { TECHNOLOGIES, canResearchTechnology } from '../constants/technologies';
 
 /** Что можно открыть, не глядя на цену: в этом и смысл подарка. */
@@ -22,10 +23,27 @@ export function freeTechnologyChoices(state: GameState): TechnologyId[] {
   );
 }
 
-/** Случайная доступная технология; null — открывать нечего. */
-export function pickFreeTechnology(state: GameState): TechnologyId | null {
-  const choices = freeTechnologyChoices(state);
+/** Случайная доступная технология не дороже `maxCost`; null — открывать нечего. */
+export function pickFreeTechnology(state: GameState, maxCost = Number.POSITIVE_INFINITY): TechnologyId | null {
+  const choices = freeTechnologyChoices(state).filter((id) => TECHNOLOGIES[id].cost <= maxCost);
   return choices.length > 0 ? choices[Math.floor(Math.random() * choices.length)] : null;
+}
+
+/** Что приносит удача «Инноваций»: технология или очки. */
+export type InnovationGift = { technology: TechnologyId } | { researchPoints: number };
+
+/**
+ * Подарок «Инноваций» (bigplan 72): технология не дороже FREE_TECH_LAB_MINUTES минут работы своих
+ * лабораторий, а если все дороже — сами эти очки. Без второй половины политика молча брала бы
+ * содержание, как только дешёвые технологии кончились. `null` — лаборатории стоят, дарить нечего.
+ *
+ * @param researchPerSecond приход очков со всеми множителями — то же число, что в шапке
+ */
+export function innovationGift(state: GameState, researchPerSecond: number): InnovationGift | null {
+  const worth = researchPerSecond * FREE_TECH_LAB_MINUTES.get() * 60;
+  if (!(worth > 0)) return null;
+  const technology = pickFreeTechnology(state, worth);
+  return technology ? { technology } : { researchPoints: worth };
 }
 
 /**

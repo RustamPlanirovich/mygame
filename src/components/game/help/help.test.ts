@@ -23,6 +23,7 @@ import { BUILDINGS_WITH_PROXIMITY } from '../../../core/constants/buildings';
 import { INITIAL_RESOURCES } from '../../../core/constants/initialState';
 import { POLICIES } from '../../../core/constants/policies';
 import { tradeTerms } from '../../../core/systems/marketPrice';
+import { INFLUENCE_PER_SECOND } from '../../../core/production/currencyRates';
 
 // ─────────────────────────────────────────────────────────── оглавление
 
@@ -215,6 +216,27 @@ describe('числа в статьях сходятся с игрой', () => {
     expect(policy.buy).toBeGreaterThanOrEqual(plain.buy);
     expect(body('market')).not.toMatch(/÷ множитель_политик|покупку дешевле/);
     expect(body('market')).toMatch(/покупку не удешевля/);
+  });
+
+  it('таблица «сколько центров держит политику» верна для каждой политики (bigplan 72)', () => {
+    const body = HELP_ARTICLES.find((e) => e.id === 'politics')!.body!;
+    const span = (cell: string) => {
+      const n = (cell.match(/\d[\d.]*/g) ?? []).map(Number);
+      return [n[0], n[n.length - 1]] as const;
+    };
+    const rows = body.split('\n')
+      .filter((line) => /^\| \d+(–\d+)? \| [\d.–]+\/с \| /.test(line))
+      .map((line) => line.split('|').slice(1, 4).map(span));
+    expect(rows.length).toBeGreaterThan(3);
+    const perLevel = INFLUENCE_PER_SECOND.political_center_mk1;
+    for (const p of Object.values(POLICIES)) {
+      const row = rows.find(([cost]) => p.influenceCost >= cost[0] && p.influenceCost <= cost[1]);
+      expect(row, p.name).toBeDefined();
+      const [, upkeep, levels] = row!;
+      const need = Math.ceil(p.influenceUpkeep / perLevel - 1e-9);
+      expect(p.influenceUpkeep >= upkeep[0] && p.influenceUpkeep <= upkeep[1], `${p.name}: содержание`).toBe(true);
+      expect(need >= levels[0] && need <= levels[1], `${p.name}: центров ${need}`).toBe(true);
+    }
   });
 
   it('частота шага названа одинаково во всех статьях', () => {

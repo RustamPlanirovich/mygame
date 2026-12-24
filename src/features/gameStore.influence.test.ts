@@ -54,7 +54,7 @@ afterEach(() => {
 
 describe('влияние кончилось', () => {
   it('предупреждение, затем отключение всех политик; сами они не включаются', () => {
-    start(70, ['overtime', 'energy_saving']); // содержание 4/с — 17 секунд
+    start(7, ['overtime', 'energy_saving']); // содержание 0.4/с — 17 секунд
     run(5);
     expect(titles()).toEqual(['Влияние заканчивается']);
     expect(S().politics.activePolicies).toHaveLength(2);
@@ -70,7 +70,7 @@ describe('влияние кончилось', () => {
   });
 
   it('центры покрывают содержание — политика работает и при пустом запасе', () => {
-    // Два центра 10-го уровня дают 4/с, «Сверхурочная работа» берёт 2/с.
+    // Два центра 10-го уровня дают 4/с, «Сверхурочная работа» берёт 0.2/с.
     start(0, ['overtime'], { '1,1': 'generator_mk1', '1,2': 'political_center_mk1', '2,1': 'political_center_mk1' });
     run(5);
     expect(S().politics.activePolicies).toEqual(['overtime']);
@@ -80,8 +80,10 @@ describe('влияние кончилось', () => {
 });
 
 describe('«Инновации»', () => {
+  const LABS = { '1,1': 'research_center_mk1', '1,2': 'research_center_mk1' };
+
   it('не открывают технологию без чертежа', () => {
-    start(1e6, ['innovations']);
+    start(1e6, ['innovations'], LABS);
     // Открыто всё, кроме технологий за чертежом: раньше политика выдавала именно их.
     const locked = (Object.keys(TECHNOLOGIES) as TechnologyId[]).filter((id) => blueprintForTechnology(id));
     expect(locked.length).toBeGreaterThan(0);
@@ -101,5 +103,26 @@ describe('«Инновации»', () => {
     useGameStore.setState((s) => ({ research: { ...s.research, technologies: { ...technologies, [free]: false } } }));
     run(1);
     expect(S().research.technologies[free]).toBe(true);
+  });
+
+  it('технология не по лабораториям — вместо неё очки; без лабораторий — ничего (bigplan 72)', () => {
+    // Две лаборатории десятого уровня за пятнадцать минут дают девять тысяч очков.
+    const dear = (Object.keys(TECHNOLOGIES) as TechnologyId[]).find((id) =>
+      TECHNOLOGIES[id].cost > 12_000 && TECHNOLOGIES[id].era === 3 && !blueprintForTechnology(id))!;
+    const technologies = Object.fromEntries(Object.keys(TECHNOLOGIES).map((id) => [id, id !== dear])) as Record<TechnologyId, boolean>;
+    const points = () => S().currency.researchPoints.toNumber();
+    const once = (tiles: Record<string, string>) => {
+      start(1e6, ['innovations'], tiles);
+      useGameStore.setState((s) => ({ research: { ...s.research, technologies } }));
+      const before = points();
+      vi.spyOn(Math, 'random').mockReturnValue(0);
+      S().tick(0.1);
+      return points() - before;
+    };
+    const gift = once(LABS);
+    expect(gift).toBeGreaterThan(5000); // пятнадцать минут работы, а не один шаг
+    expect(gift).toBeLessThan(12_000);
+    expect(S().research.technologies[dear]).toBe(false);
+    expect(once({})).toBe(0);
   });
 });
