@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
-import { PLATFORM_CREDIT_COST, platformRepairCost } from './platformCost';
+import { PLATFORM_CREDIT_COST, platformRepairCost, platformUpgradeCost, repairOffers } from './platformCost';
 import {
   autoTransportRule,
   newPlatformMessage,
+  nextPlatformName,
   platformLossMessage,
   rememberLostPlatforms,
   removePlatformMessage,
@@ -52,6 +53,23 @@ describe('вопрос перед постройкой платформы (bigpl
     expect(text).toContain('кредиты 3');
     expect(text).not.toContain('сейчас хватает');
   });
+
+  it('по нехватке говорит, где взять, а про резерв — прилетит ли он сам (bigplan 73)', () => {
+    const lacking = facts({ missing: { computer: D(4) }, sources: ['Компьютер: постройте завод.'] });
+    expect(newPlatformMessage(lacking)).toContain('Компьютер: постройте завод.');
+    expect(newPlatformMessage({ ...facts(), reserve: { ships: 2, autoDefend: true } })).toContain('кораблей: 2 — к первой волне они вылетят сами');
+    expect(newPlatformMessage({ ...facts(), reserve: { ships: 2, autoDefend: false } })).toContain('пришлите их на платформу сами');
+    expect(newPlatformMessage({ ...facts(), reserve: { ships: 0, autoDefend: true } })).not.toContain('резерв');
+  });
+});
+
+describe('имя новой платформы', () => {
+  it('номер не повторяется ни у стоящих, ни у погибших', () => {
+    const named = (...names: string[]) => names.map((name) => ({ name }));
+    expect(nextPlatformName([], [])).toBe('Платформа 1');
+    expect(nextPlatformName(named('Платформа 2'), [])).toBe('Платформа 3');
+    expect(nextPlatformName(named('Платформа 1'), named('Платформа 4', 'Верфь'))).toBe('Платформа 5');
+  });
 });
 
 describe('гибель платформы', () => {
@@ -84,6 +102,24 @@ describe('цена ремонта платформы (bigplan 71, Б31)', () => 
 
   it('щит больше запаса ремонт не удешевляет', () => {
     expect(platformRepairCost({ ...damaged, shieldHp: D(900) }, 'all').toNumber()).toBe(10_420);
+  });
+});
+
+describe('что предложить на карточке (bigplan 73)', () => {
+  const whole = { hp: D(1000), maxHp: D(1000), armor: D(200), maxArmor: D(200), shieldHp: D(500), shieldMaxHp: D(500) };
+
+  it('цело — ничего, повреждена одна часть — одна кнопка, несколько — ещё и по частям', () => {
+    expect(repairOffers(whole)).toBeNull();
+    expect(repairOffers({ ...whole, hp: D(900) })).toMatchObject({ all: { type: 'all' }, parts: [] });
+    const both = repairOffers({ ...whole, hp: D(900), armor: D(100) })!;
+    expect(both.parts.map((p) => p.type)).toEqual(['hull', 'armor']);
+    expect(both.all.cost.toNumber()).toBe(1500);
+  });
+
+  it('улучшение дорожает в полтора раза за уровень', () => {
+    expect([0, 1, 2].map((level) => platformUpgradeCost('defense', level))).toEqual([10_000, 15_000, 22_500]);
+    expect(platformUpgradeCost('mining', 0)).toBe(15_000);
+    expect(platformUpgradeCost('storage', 0)).toBe(8000);
   });
 });
 

@@ -394,6 +394,8 @@ export interface ExpeditionState {
   // Reward stored as stringified decimals for save compatibility.
   reward: Partial<Record<TradeResourceType, string>> | null;
   lastReport: string | null;
+  /** Древний артефакт из последнего вылета: отчёт предлагает его надеть. */
+  foundArtifactId?: string | null;
   // Optional metadata for reports.
   anomaly?: boolean;
 }
@@ -1802,7 +1804,16 @@ export interface CaravanUpgrades {
   defense: number; // Defense upgrade level (caravan hull)
 }
 
+/** Последний отправленный рейс: из него «Караваны» предлагают «Повторить» (bigplan 73). */
+export interface CaravanTrip {
+  fromId: string;
+  toId: string;
+  cargo: Partial<Record<ResourceType, Decimal>>;
+}
+
 export interface IntergalacticLogisticsState {
+  /** Нет — в этом забеге ещё ничего не отправляли. */
+  lastTrip?: CaravanTrip;
   // Active caravans
   caravans: Caravan[];
   // Upgrades

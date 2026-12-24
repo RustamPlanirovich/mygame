@@ -76,6 +76,8 @@ const QP_PER_GALAXY = qpParam('per_galaxy', 'Очков за первое отк
   min: 0,
   max: 1e6,
 });
+/** Сколько QP даёт первое открытие галактики — для карточек и вопроса перед покупкой. */
+export const qpPerGalaxy = (): number => QP_PER_GALAXY.get();
 const QP_REPEAT_PENALTY = qpParam('repeat_penalty', 'Штраф за каждый повторный престиж', 0.92, {
   hint: 'Множитель в степени числа престижей: 0.92 — каждый следующий на 8% скромнее',
   min: 0.01,

@@ -1,7 +1,38 @@
 import type Decimal from 'break_eternity.js';
-import { clamp01 } from '../constants/ship';
+import { clamp01, computeShipExpeditionDurationMs, computeShipRewardMultiplier, computeShipSteelBonusChance } from '../constants/ship';
+import { computeStarChartAnomalyChance, computeStarChartDurationMultiplier } from '../constants/starChart';
+import type { ShipState, StarChartState } from '../gameTypes';
 import { resourceLabel } from '../i18n/label';
-import { formatNumber } from '../math/format';
+import { D, formatNumber } from '../math/format';
+
+/** Цена вылета — одна для списания и для кнопки. */
+export const EXPEDITION_COST = { energy: D(180), steel: D(8) };
+
+export interface ExpeditionPlan {
+  durationMs: number;
+  rewardMult: number;
+  chances: { steel: number; anomaly: number };
+}
+
+/** Каким выйдет вылет сейчас. Панель повторяла эти формулы за стором и могла с ним разойтись (bigplan 73). */
+export function expeditionPlan(
+  ship: Pick<ShipState, 'installed'>,
+  starChart: Pick<StarChartState, 'levels'>,
+  success: number,
+): ExpeditionPlan {
+  const speedup = computeStarChartDurationMultiplier(starChart.levels.subspace ?? 0);
+  return {
+    durationMs: Math.max(5_000, Math.round(computeShipExpeditionDurationMs(ship.installed) * speedup)),
+    rewardMult: computeShipRewardMultiplier(ship.installed),
+    chances: expeditionChances(
+      {
+        steel: computeShipSteelBonusChance(ship.installed),
+        anomaly: computeStarChartAnomalyChance(starChart.levels.anomaly ?? 0),
+      },
+      success,
+    ),
+  };
+}
 
 /**
  * Шансы вылета: бонусная сталь и аномалия.

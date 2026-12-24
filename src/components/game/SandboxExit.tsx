@@ -29,17 +29,13 @@ export function SandboxExit({ onExit }: { onExit: (mapId: MapId) => void }) {
   };
 
   return (
-    <div className="mt-2 p-2 rounded-lg border border-yellow-500/30 bg-yellow-900/20">
-      <p className="text-[11px] text-yellow-300 mb-2">{SANDBOX_RULES}</p>
-      <p className="text-[10px] text-gray-400 mb-2">
-        Начать новый забег можно в любой момент: шаги главы и Quantum Points для этого не нужны.
+    <div className="mt-2 space-y-2 rounded border border-warning/40 p-3 text-[0.75rem]">
+      <p className="text-warning">{SANDBOX_RULES}</p>
+      <p className="text-content-secondary">
+        Уйти можно в любой момент: шаги главы и Quantum Points для этого не нужны. Выберите, где начнётся новый забег.
       </p>
       <PrestigeMapPicker value={target} onChange={setTarget} />
-      <button
-        type="button"
-        onClick={() => void confirmExit()}
-        className="w-full px-4 py-2 rounded-lg font-bold text-sm bg-blue-600 hover:bg-blue-700 text-white"
-      >
+      <button type="button" onClick={() => void confirmExit()} className="btn-danger btn-block hud-touch">
         {label}
       </button>
     </div>

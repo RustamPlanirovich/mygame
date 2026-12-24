@@ -12,6 +12,7 @@ import { IcarusLog } from './components/game/IcarusLog';
 import { BaseAttackOverlay } from './components/game/BaseAttackOverlay';
 import { EndingSceneModal } from './components/game/EndingSceneModal';
 import { ChapterIntroModal } from './components/game/ChapterIntroModal';
+import { SandboxIntro } from './components/game/SandboxIntro';
 import { useServerStream } from './hooks/useServerStream';
 import { useAudio } from './hooks/useAudio';
 import { SidePanel } from './components/game/SidePanel';
@@ -448,6 +449,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       <QuietBoundary label="Сцена концовки">
         <EndingSceneModal />
         <ChapterIntroModal />
+        <SandboxIntro />
       </QuietBoundary>
       
       {/* Help Modal - открывается по F1 */}

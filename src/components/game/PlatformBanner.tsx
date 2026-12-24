@@ -15,20 +15,12 @@
  */
 
 import { useMemo } from 'react';
-import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { useGameStore } from '../../features/gameStore';
-import { D, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
-import { aggregatePolicyEffects } from '../../core/production/policyEffects';
+import { formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
 import { formatRemaining } from '../../core/systems/jobs';
-import { platformHullWarning } from '../../core/systems/platformSafety';
-import { fleetFireShare, fleetRoster } from '../../core/systems/fleetBattle';
-import {
-  computePlatformDefense,
-  computePlatformThreat,
-  platformDefenseDps,
-  type PlatformThreat,
-} from '../../core/systems/platformDefense';
-import { fuelAdvice, isFuelOut } from '../../core/systems/platformFuel';
+import { platformBattle, platformBattleContext, platformHullWarning } from '../../core/systems/platformSafety';
+import type { PlatformThreat } from '../../core/systems/platformDefense';
+import { fuelAdvice } from '../../core/systems/platformFuel';
 import type { PlatformFuel } from '../../core/gameTypes';
 import { GameIcon } from '../ui/icons';
 import { Meter } from '../ui';
@@ -138,63 +130,33 @@ export function PlatformBanner() {
   const setActivePlatform = useGameStore((s) => s.setActivePlatform);
   const fleetOpen = useGameStore((s) => isSectionUnlocked('fleet', selectChapterPrestige(s)));
 
-  const buildingsById = useMemo(() => new Map(buildings.map((b) => [b.id, b])), [buildings]);
+  const battle = useMemo(
+    () => platformBattleContext(buildings, ships, activePolicies, galaxies),
+    [buildings, ships, activePolicies, galaxies],
+  );
 
   const view = useMemo(() => {
     if (!platform) return null;
 
-    const specials = aggregatePolicyEffects(activePolicies).specials;
-    // Как в бою: броню платформ и урон кораблей поднимают и процедурные галактики (bigplan 73).
-    const bonus = galaxyEffectsOf(galaxies);
-    const policy = { ...specials, defense: specials.defense * bonus.platforms };
-    const defense = computePlatformDefense({
-      tiles: platform.grid.tiles,
-      tileJobs: platform.grid.tileJobs,
-      tileDisabled: platform.grid.tileDisabled,
-      buildingsById,
-      defenseLevel: platform.upgrades?.defense,
-      policy,
-    });
-
-    // Корабли на посту — та же сводка, что в боевом блоке тика: с флагманом и без тех, что в доке.
-    const guards = fleetRoster(ships).posts.get(platform.id) ?? null;
-    const shipDps = D((guards?.dps ?? 0) * policy.damage * bonus.fleet);
-    const fireShare = fleetFireShare(
-      guards,
-      platform.maxHp.add(platform.maxArmor).add(platform.shieldMaxHp).toNumber(),
-    );
-
     /*
-     * Обесточенные турели не стреляют (см. platformDefenseDps), поэтому и срок до разрушения
-     * должен считаться по ним же — иначе плашка обещала бы оборону, которой нет.
-     * `status` считает тик и в сейв не пишет: до первого шага считаем, что энергия есть.
+     * Обесточенные турели не стреляют, и срок до разрушения считается по ним же — иначе плашка обещала бы
+     * оборону, которой нет. Расчёт общий с карточкой платформы и разделом «Бой» (platformSafety.ts).
      */
-    const threat = computePlatformThreat({
-      hp: platform.hp,
-      maxHp: platform.maxHp,
-      armor: platform.armor,
-      shieldHp: platform.shieldHp,
-      enemies: platform.combat.enemies,
-      defenseDps: platformDefenseDps(defense, platform.status?.energyEfficiency ?? 1, shipDps),
-      // Часть огня принимает флот — на срок до разрушения это влияет так же, как бронепластина.
-      damageTakenMultiplier: defense.damageTakenMultiplier * (1 - fireShare),
-      nextWaveAt: platform.combat.nextWaveAt,
-      now: Date.now(),
-    });
+    const { defense, threat, guards, powered, fuelOut } = platformBattle(platform, battle, Date.now());
 
     return {
       defense,
       threat,
-      guards: guards?.count ?? 0,
+      guards,
       status: describe(threat, {
         turretCount: defense.turretCount,
-        guards: guards?.count ?? 0,
-        powered: (platform.status?.energyEfficiency ?? 1) > 0,
+        guards,
+        powered,
         fleetOpen,
-        fuel: (platform.status?.fuel ?? []).filter(isFuelOut),
+        fuel: fuelOut,
       }),
     };
-  }, [platform, buildingsById, ships, fleetOpen, activePolicies, galaxies]);
+  }, [platform, battle, fleetOpen]);
 
   if (!platform || !view) return null;
 

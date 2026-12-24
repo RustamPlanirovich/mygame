@@ -22,7 +22,7 @@ import {
   withExperience,
 } from './fleetBattle';
 import { fleetNotices } from './fleetNotices';
-import { baseGuard, baseGuardLine, fleetPosts, shipStatus } from './fleetStatus';
+import { baseGuard, baseGuardLine, fleetPosts, fleetSummary, shipStatus } from './fleetStatus';
 
 let n = 0;
 const ship = (type: ShipType, over: Partial<Ship> = {}): Ship => {
@@ -276,6 +276,18 @@ describe('что видит игрок', () => {
     const hurt = ship('fighter', { assignedTo: BASE_POST });
     const docked = shipStatus(sendToDock({ ...hurt, hp: hurt.maxHp.mul(0.5) }), posts, true);
     expect(docked).toEqual({ tone: 'dock', text: 'В доке ещё 5м 00с, потом вернётся: Главная база' });
+  });
+
+  it('сводка считает каждый корабль один раз, чинящийся — в доке, а не на посту (bigplan 73)', () => {
+    const hurt = ship('fighter', { assignedTo: BASE_POST });
+    const ships = [ship('fighter', { assignedTo: BASE_POST }), sendToDock({ ...hurt, hp: hurt.maxHp.mul(0.5) }), ship('corvette'), ship('corvette', { assignedTo: 'p' })];
+    expect(fleetSummary(ships, posts)).toEqual([
+      { name: 'Главная база', count: 1 },
+      { name: 'Платформа «Альфа»', count: 1 },
+      { name: 'Резерв', count: 1 },
+      { name: 'В доке', count: 1 },
+    ]);
+    expect(fleetSummary([], posts)).toEqual([]);
   });
 
   it('доля волны на плашке — та же, что в бою, с политикой на урон', () => {

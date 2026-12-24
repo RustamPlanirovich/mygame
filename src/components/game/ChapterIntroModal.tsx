@@ -14,7 +14,7 @@ import { followGoalLink } from '../../features/goalNavigation';
 import { useUiStore, type PrestigeTabId } from '../../features/uiStore';
 import { goalLinks } from '../../core/systems/goalLinks';
 import { canOpenSection } from '../../core/systems/sectionAccess';
-import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
+import { isSandboxMap } from '../../core/constants/maps';
 import { formatPoints } from '../../core/systems/confirmTexts';
 import { ascensionRewardLines } from '../../core/systems/restartSummary';
 import { chapterIntro, scenarioGoal } from '../../core/systems/scenarioGoal';
@@ -45,7 +45,8 @@ export function ChapterIntroModal() {
   const quantumPoints = useGameStore((s) => s.prestige.availableQuantumPoints);
   const prestigeOpen = useGameStore((s) => canOpenSection(s, 'prestige'));
   const dismiss = useGameStore((s) => s.dismissChapterIntro);
-  if (!intro) return null;
+  // В песочнице встречает своё окно — с правилами и выходом (SandboxIntro).
+  if (!intro || inSandbox) return null;
 
   const spend = (tab: PrestigeTabId) => {
     dismiss();
@@ -104,7 +105,6 @@ export function ChapterIntroModal() {
         {quantumPoints > 0 && prestigeOpen && (
           <Spend have={`${formatPoints(quantumPoints)} QP`} onSpend={() => spend('upgrades')} />
         )}
-        {inSandbox && <p className="text-xs text-cyber-yellow">{SANDBOX_RULES}</p>}
         {goal && (
           <div className="rounded border border-cyber-green/40 p-3">
             <p className="text-sm text-cyber-green">Первая цель: {goal.task}</p>
