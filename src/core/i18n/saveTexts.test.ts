@@ -13,7 +13,7 @@ describe('партия одной строкой', () => {
     expect(partyLine(undefined)).toBe('');
     expect(partyLine({ chapter: null, buildings: null, credits: null, qp: null, sandbox: false })).toBe('');
     expect(partyLine({ ...party, chapter: null, credits: null })).toBe('35 зданий');
-    expect(partyLine({ ...party, credits: '512.4' })).toBe('Глава 3 · 35 зданий · 512 ₡');
+    expect(partyLine({ ...party, credits: '7.9' })).toBe('Глава 3 · 35 зданий · 7 ₡');
     expect(partyLine({ ...party, qp: 0 }, { money: false })).toBe('Глава 3 · 35 зданий');
   });
 

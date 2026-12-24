@@ -159,7 +159,7 @@ export const ProfilePanel = ({
   return (
     <div>
       <div className="px-4 pt-3">
-        <Tabs items={PROFILE_TABS} value={tab} onChange={setTab} size="sm" />
+        <Tabs items={PROFILE_TABS} value={tab} onChange={setTab} />
       </div>
       {tab === 'stats' ? (
         <ProfileStats onNavigate={onClose} />

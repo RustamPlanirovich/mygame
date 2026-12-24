@@ -37,7 +37,8 @@ export function achievementRows(
 /** «Ближе всего»: начатые, по доле пути. Нетронутых здесь нет — «0 из 50» ничему не ближе. */
 export function nearestAchievements(rows: readonly AchievementRow[], limit = 3): AchievementRow[] {
   return rows
-    .filter((row) => row.unlockedAt === null && shareOf(row) > 0)
+    // У полученных прогресса нет вовсе (achievementRows), отдельно их не отсеиваем.
+    .filter((row) => shareOf(row) > 0)
     .sort((a, b) => shareOf(b) - shareOf(a))
     .slice(0, limit);
 }

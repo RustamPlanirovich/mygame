@@ -38,7 +38,7 @@ export function TraderLeaderboard() {
 
   return (
     <div className="space-y-2">
-      <Tabs items={SORT} value={sortBy} onChange={setSortBy} size="sm" />
+      <Tabs items={SORT} value={sortBy} onChange={setSortBy} />
 
       {leaderboard.length === 0 && (
         <p className="px-1 text-xs text-content-muted">{isLoading ? 'Загрузка…' : 'Сделок пока не было.'}</p>
