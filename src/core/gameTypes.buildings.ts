@@ -9,7 +9,7 @@ import type { ResourceType } from './gameTypes';
  */
 import type { BuildingRule } from './systems/buildingRules';
 /*
- * Цвета режимов и приоритетов — ступени палитры интерфейса (core/tuning/colorParams.ts), их правит
+ * Цвета режимов — ступени палитры интерфейса (core/tuning/colorParams.ts), их правит
  * администратор. Поле `color` стало геттером, а не строкой: потребители (настройки здания)
  * дописывают к нему hex-прозрачность (`color + '20'`), поэтому нужен именно #rrggbb действующей
  * правки в момент чтения, а не ссылка на CSS-переменную.
@@ -21,12 +21,10 @@ import { UI_COLOR } from './tuning/colorParams';
 // ═══════════════════════════════════════════════════════════════
 
 /**
- * Режим работы здания
- * - normal: 100% производство, 100% потребление
- * - overclock: 150% производство, 200% потребление, износ
- * - economy: 70% производство, 50% потребление
- * - idle: 0% производство, 10% потребление (поддержание)
- * - maintenance: 0% производство, 0% потребление, -1% HP/мин
+ * Режим работы здания. Плата за «Разгон» — двойной расход сырья и +30 % энергии.
+ *
+ * Износа и ремонта в игре нет: панель обещала «−10 %/ч», но здоровье никто не менял и в выпуске
+ * не учитывал. Вместе с ними убраны приоритеты 1–5 — их тоже никто не читал (аудит 12.2026, п. 71).
  */
 export type BuildingMode = 
   | 'normal'
@@ -46,7 +44,6 @@ export interface BuildingModeConfig {
   productionMultiplier: number;     // 1.0 = 100%
   consumptionMultiplier: number;    // 1.0 = 100%
   energyMultiplier: number;         // 1.0 = 100%
-  healthChangePerHour: number;      // Изменение HP в % за час
   color: string;                    // Цвет индикатора
 }
 
@@ -62,7 +59,6 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     productionMultiplier: 1.0,
     consumptionMultiplier: 1.0,
     energyMultiplier: 1.0,
-    healthChangePerHour: 0,
     get color() {
       return UI_COLOR.azure[300].get();
     },
@@ -71,11 +67,10 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     id: 'overclock',
     name: 'Разгон',
     emoji: '⚡',
-    description: '150% производство, 200% потребление, износ -10%/ч',
+    description: '150% производство, 200% потребление, энергия 130%',
     productionMultiplier: 1.5,
     consumptionMultiplier: 2.0,
     energyMultiplier: 1.3,
-    healthChangePerHour: -10,
     get color() {
       return UI_COLOR.rose[400].get();
     },
@@ -84,11 +79,10 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     id: 'economy',
     name: 'Экономия',
     emoji: '💰',
-    description: '70% производство, 50% потребление, восстановление +5%/ч',
+    description: '70% производство, 50% потребление, энергия 60%',
     productionMultiplier: 0.7,
     consumptionMultiplier: 0.5,
     energyMultiplier: 0.6,
-    healthChangePerHour: 5,
     get color() {
       return UI_COLOR.mint[400].get();
     },
@@ -97,11 +91,10 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     id: 'idle',
     name: 'Ожидание',
     emoji: '💤',
-    description: '0% производство, 10% потребление (поддержание)',
+    description: '0% производство, 10% потребление и энергии',
     productionMultiplier: 0,
     consumptionMultiplier: 0.1,
     energyMultiplier: 0.1,
-    healthChangePerHour: 0,
     get color() {
       return UI_COLOR.ink[400].get();
     },
@@ -110,35 +103,14 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     id: 'maintenance',
     name: 'Обслуживание',
     emoji: '🔧',
-    description: '0% производство, 0% потребление, требует ремонта',
+    description: '0% производство, 0% потребление и энергии',
     productionMultiplier: 0,
     consumptionMultiplier: 0,
     energyMultiplier: 0,
-    healthChangePerHour: -1,
     get color() {
       return UI_COLOR.amber[300].get();
     },
   },
-};
-
-// ═══════════════════════════════════════════════════════════════
-// ПРИОРИТЕТЫ
-// ═══════════════════════════════════════════════════════════════
-
-/**
- * Приоритет ресурса (1 - низкий, 5 - высокий)
- */
-export type ResourcePriority = 1 | 2 | 3 | 4 | 5;
-
-/**
- * Описание приоритетов
- */
-export const PRIORITY_LABELS: Record<ResourcePriority, { name: string; color: string }> = {
-  1: { name: 'Очень низкий', get color() { return UI_COLOR.ink[400].get(); } },
-  2: { name: 'Низкий', get color() { return UI_COLOR.azure[300].get(); } },
-  3: { name: 'Средний', get color() { return UI_COLOR.mint[400].get(); } },
-  4: { name: 'Высокий', get color() { return UI_COLOR.amber[300].get(); } },
-  5: { name: 'Критический', get color() { return UI_COLOR.rose[400].get(); } },
 };
 
 // ═══════════════════════════════════════════════════════════════
@@ -154,24 +126,6 @@ export interface AutoSellConfig {
   threshold: number;              // Продавать когда > X% заполнения (0-100)
   keepAmount: string;             // Decimal string - оставлять минимум N единиц
   minPrice?: string;              // Decimal string - продавать только если цена >= X
-}
-
-// ═══════════════════════════════════════════════════════════════
-// ЛИМИТЫ ХРАНЕНИЯ
-// ═══════════════════════════════════════════════════════════════
-
-/**
- * Действие при переполнении
- */
-export type OverflowAction = 'stop' | 'sell' | 'discard';
-
-/**
- * Лимит хранения для конкретного ресурса в здании
- */
-export interface StorageLimit {
-  resource: ResourceType;
-  maxAmount: string;              // Decimal string - максимум в этом здании
-  overflowAction: OverflowAction;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -207,22 +161,6 @@ export interface BuildingCondition {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// СТАТИСТИКА ЗДАНИЯ
-// ═══════════════════════════════════════════════════════════════
-
-/**
- * Статистика работы здания
- */
-export interface BuildingStats {
-  totalProduced: string;          // Decimal string - всего произведено
-  totalConsumed: string;          // Decimal string - всего потреблено
-  uptime: number;                 // % времени работы (0-100)
-  efficiency: number;             // Текущая эффективность (0-100)
-  lastActiveAt: number;           // timestamp последней активности
-  createdAt: number;              // timestamp создания
-}
-
-// ═══════════════════════════════════════════════════════════════
 // НАСТРОЙКИ ЗДАНИЯ
 // ═══════════════════════════════════════════════════════════════
 
@@ -235,7 +173,6 @@ export interface TileBuildingSettings {
   
   // Основные настройки
   mode: BuildingMode;
-  health: number;                 // 0-100, влияет на производительность
 
   /**
    * @deprecated Остановка здания живёт в `grid.tileDisabled` — ОДИН флаг на всю игру.
@@ -246,15 +183,6 @@ export interface TileBuildingSettings {
    * ронял производство и жил незамеченным. Поле читается только миграцией v1→v2.
    */
   enabled?: boolean;
-  
-  // Приоритеты входящих ресурсов
-  inputPriorities: Partial<Record<ResourceType, ResourcePriority>>;
-  
-  // Приоритет выходящих ресурсов
-  outputPriority: ResourcePriority;
-  
-  // Лимиты хранения
-  storageLimits: StorageLimit[];
   
   // Авто-продажа
   autoSell: AutoSellConfig[];
@@ -267,9 +195,6 @@ export interface TileBuildingSettings {
 
   /** @deprecated Старые условия «Фазы 5»; читаются только для переноса в `rules`. */
   conditions?: BuildingCondition[];
-
-  // Статистика
-  stats: BuildingStats;
 }
 
 /**
@@ -277,20 +202,8 @@ export interface TileBuildingSettings {
  */
 export const DEFAULT_BUILDING_SETTINGS: Omit<TileBuildingSettings, 'tileKey' | 'buildingId'> = {
   mode: 'normal',
-  health: 100,
-  inputPriorities: {},
-  outputPriority: 3,
-  storageLimits: [],
   autoSell: [],
   rules: [],
-  stats: {
-    totalProduced: '0',
-    totalConsumed: '0',
-    uptime: 100,
-    efficiency: 100,
-    lastActiveAt: 0,
-    createdAt: 0,
-  },
 };
 
 // ═══════════════════════════════════════════════════════════════
@@ -304,8 +217,7 @@ export type SettingsPresetId =
   | 'max_production'
   | 'profit_focused'
   | 'energy_saver'
-  | 'balanced'
-  | 'maintenance_only';
+  | 'balanced';
 
 /**
  * Пресет настроек
@@ -316,7 +228,6 @@ export interface SettingsPreset {
   emoji: string;
   description: string;
   mode: BuildingMode;
-  outputPriority: ResourcePriority;
   autoSellThreshold?: number;     // % заполнения для авто-продажи
 }
 
@@ -328,115 +239,36 @@ export const SETTINGS_PRESETS: Record<SettingsPresetId, SettingsPreset> = {
     id: 'max_production',
     name: 'Максимум производства',
     emoji: '🏭',
-    description: 'Overclock, высокий приоритет',
+    description: 'Режим «Разгон»',
     mode: 'overclock',
-    outputPriority: 5,
   },
   profit_focused: {
     id: 'profit_focused',
     name: 'Максимум прибыли',
     emoji: '💰',
-    description: 'Авто-продажа при 80%, экономный режим',
+    description: 'Режим «Экономия» и авто-продажа при 80% склада',
     mode: 'economy',
-    outputPriority: 3,
     autoSellThreshold: 80,
   },
   energy_saver: {
     id: 'energy_saver',
     name: 'Экономия энергии',
     emoji: '⚡',
-    description: 'Экономный режим, низкий приоритет',
+    description: 'Режим «Экономия»',
     mode: 'economy',
-    outputPriority: 2,
   },
   balanced: {
     id: 'balanced',
     name: 'Сбалансированный',
     emoji: '🔄',
-    description: 'Обычный режим, средний приоритет',
+    description: 'Режим «Обычный»',
     mode: 'normal',
-    outputPriority: 3,
   },
-  maintenance_only: {
-    id: 'maintenance_only',
-    name: 'Только обслуживание',
-    emoji: '🛑',
-    description: 'Режим обслуживания, отключено',
-    mode: 'maintenance',
-    outputPriority: 1,
-  },
-};
-
-// ═══════════════════════════════════════════════════════════════
-// СОСТОЯНИЕ STORE
-// ═══════════════════════════════════════════════════════════════
-
-/**
- * Состояние хранилища настроек зданий
- */
-export interface BuildingSettingsState {
-  // Настройки по тайлам: { "x,y": TileBuildingSettings }
-  settings: Record<string, TileBuildingSettings>;
-  
-  // Глобальные настройки по типам зданий (применяются к новым)
-  globalDefaults: Record<string, Partial<TileBuildingSettings>>;
-  
-  // Пользовательские пресеты
-  customPresets: SettingsPreset[];
-  
-  // Последний использованный пресет
-  lastPresetId: SettingsPresetId | null;
-}
-
-/**
- * Начальное состояние
- */
-export const INITIAL_BUILDING_SETTINGS_STATE: BuildingSettingsState = {
-  settings: {},
-  globalDefaults: {},
-  customPresets: [],
-  lastPresetId: null,
 };
 
 // ═══════════════════════════════════════════════════════════════
 // ХЕЛПЕРЫ
 // ═══════════════════════════════════════════════════════════════
-
-/**
- * Получить эффективный множитель производства с учётом режима и здоровья
- */
-export function getEffectiveProductionMultiplier(
-  mode: BuildingMode,
-  health: number
-): number {
-  const modeConfig = BUILDING_MODES[mode];
-  // Здоровье влияет на производительность: 100% HP = 100%, 50% HP = 75%, 0% HP = 50%
-  const healthMultiplier = 0.5 + (health / 100) * 0.5;
-  return modeConfig.productionMultiplier * healthMultiplier;
-}
-
-/**
- * Получить эффективный множитель потребления с учётом режима
- */
-export function getEffectiveConsumptionMultiplier(mode: BuildingMode): number {
-  return BUILDING_MODES[mode].consumptionMultiplier;
-}
-
-/**
- * Получить эффективный множитель энергии с учётом режима
- */
-export function getEffectiveEnergyMultiplier(mode: BuildingMode): number {
-  return BUILDING_MODES[mode].energyMultiplier;
-}
-
-/**
- * Рассчитать изменение здоровья за время dt (в секундах)
- */
-export function calculateHealthChange(mode: BuildingMode, dt: number): number {
-  const config = BUILDING_MODES[mode];
-  // healthChangePerHour → per second
-  return (config.healthChangePerHour / 3600) * dt;
-}
 
 /**
  * Создать настройки здания по умолчанию для тайла
@@ -445,16 +277,7 @@ export function createDefaultTileSettings(
   tileKey: string,
   buildingId: string
 ): TileBuildingSettings {
-  return {
-    ...DEFAULT_BUILDING_SETTINGS,
-    tileKey,
-    buildingId,
-    stats: {
-      ...DEFAULT_BUILDING_SETTINGS.stats,
-      createdAt: Date.now(),
-      lastActiveAt: Date.now(),
-    },
-  };
+  return { ...DEFAULT_BUILDING_SETTINGS, tileKey, buildingId };
 }
 
 /**
@@ -473,7 +296,6 @@ export function applyPreset(
   
   const newSettings = { ...settings };
   newSettings.mode = preset.mode;
-  newSettings.outputPriority = preset.outputPriority;
   
   // Если пресет предполагает авто-продажу и есть ресурсы для продажи
   if (preset.autoSellThreshold !== undefined && producedResources && producedResources.length > 0) {

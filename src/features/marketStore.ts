@@ -26,10 +26,12 @@ import {
   MARKET_CONSTANTS,
   calculateFeePercent,
 } from '../core/gameTypes.market';
+// Ради объявлений: параметры биржи должны стоять в «Редакторе игры», даже если форму ордера не открывали.
+import '../core/constants/exchangeParams';
 import * as api from '../utils/marketApi';
 import type { GuildChatMessage, PendingTransaction } from '../utils/marketApi';
-import { getUserId } from '../utils/settingsApi';
 import { D } from '../core/math/format';
+import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
 import type { PricePointDTO } from '../core/gameTypes.market';
 import { orderEscrowRequirement, formatAmount } from './marketEscrow';
 import {
@@ -136,6 +138,8 @@ interface MarketState {
 
   /** Моя ставка комиссии в процентах: нужна, чтобы посчитать эскроу ДО отправки. */
   myFeePercent: number;
+  /** Оборот, засчитанный для VIP. null — ещё не спрашивали. */
+  myVipVolume: number | null;
 
   // UI состояние
   activeTab: 'orders' | 'myOrders' | 'history' | 'prices' | 'leaderboard' | 'guild' | 'vault' | 'offers';
@@ -315,6 +319,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   offerBusyId: null,
 
   myFeePercent: MARKET_CONSTANTS.BASE_FEE_PERCENT,
+  myVipVolume: null,
 
   activeTab: 'orders',
   orderFormType: 'buy',
@@ -869,6 +874,8 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   },
 
   depositToVault: async (resource, amount) => {
+    // Выпуск ×10 «Творческого режима» на общую биржу не уходит (аудит 12.2026, п. 68). Вывод открыт.
+    if (isSandboxMap(useGameStore.getState().maps.currentMapId)) return { ok: false, message: SANDBOX_DEPOSIT_REFUSED };
     const parsed = parseAmountInput(amount);
     if ('error' in parsed) return { ok: false, message: parsed.error };
     if (!isKnownGameResource(resource)) {
@@ -1115,18 +1122,14 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   },
 
   fetchMyFeePercent: async () => {
-    const playerId = getUserId();
-    if (!playerId) return;
+    const playerId = getSaveSession().userId;
+    if (playerId === null) return;
     try {
-      const result = await api.getTraderProfile(playerId);
+      const result = await api.getTraderProfile(String(playerId));
       if (!result.ok || !result.trader) return; // 404 у новичка — остаётся базовая ставка
-      const volume = parseFloat(result.trader.totalVolume ?? '0');
-      set({
-        myFeePercent: calculateFeePercent(
-          Number.isFinite(volume) ? volume : 0,
-          !!result.trader.guildId,
-        ),
-      });
+      // Сервер прежней сборки присылает только общий оборот — тогда по нему он ставку и считает.
+      const volume = parseFloat(result.trader.vipVolume ?? result.trader.totalVolume) || 0;
+      set({ myFeePercent: calculateFeePercent(volume, !!result.trader.guildId), myVipVolume: volume });
     } catch {
       // Ставка нужна только для предварительной оценки эскроу — молча оставляем базовую.
     }

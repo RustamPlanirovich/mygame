@@ -8,7 +8,25 @@ import type {
   ArtifactRarityConfig,
   ResourceType 
 } from '../core/gameTypes';
+import { formatPercent } from '../core/math/format';
+import { balanceNumber } from '../core/tuning/balance';
 import { UI_SET } from '../core/tuning/colorParams';
+
+/*
+ * Скидка на открытие галактик у мифического артефакта — 100–200%, и без предела цена уходила в
+ * минус: открытие ПРИНОСИЛО бы кредиты и влияние (аудит 12.2026, п. 166).
+ */
+const GALAXY_DISCOUNT_MAX = balanceNumber({
+  key: 'galaxies.artifact_discount_max',
+  group: 'Галактики',
+  section: 'Скидка артефактов',
+  label: 'Наибольшая скидка на открытие галактик',
+  hint: 'Доля цены: 0.75 — с любыми артефактами галактика стоит не меньше четверти цены',
+  default: 0.75,
+  min: 0,
+  max: 1,
+  step: 0.05,
+});
 
 // ============================================================================
 // RARITY CONFIGURATIONS
@@ -141,7 +159,7 @@ const ARTIFACT_TEMPLATES = [
   { 
     name: 'Навигационный Маяк', 
     effect: 'expeditionSuccess' as ArtifactEffectType,
-    desc: 'Повышает шанс успеха экспедиций'
+    desc: 'Повышает шанс бонусной стали и аномалии в экспедициях'
   },
 ];
 
@@ -267,12 +285,12 @@ export function getEffectDescription(effect: ArtifactEffect): string {
     resourceProduction: 'Производство ресурса',
     researchSpeed: 'Скорость исследований',
     buildingEfficiency: 'Эффективность зданий',
-    expeditionSuccess: 'Успех экспедиций',
+    expeditionSuccess: 'Шанс стали и аномалии в экспедициях',
     combatPower: 'Боевая мощь',
     energyCapacity: 'Максимум энергии',
     prestigeGain: 'Получение QP',
     ascensionPoints: 'Получение AP',
-    galaxyUnlockCost: 'Стоимость галактик',
+    galaxyUnlockCost: `Цена открытия галактик (скидка не больше ${formatPercent(GALAXY_DISCOUNT_MAX.get(), 0)})`,
     // Без этой строки артефакт с таким эффектом печатался как «+X% undefined».
     logisticsPenaltyReduction: 'Снижение логистических штрафов',
   };
@@ -511,7 +529,8 @@ export function calculateArtifactBonuses(
           multipliers.combatPower *= (1 + bonus);
           break;
         case 'galaxyUnlockCost':
-          multipliers.galaxyUnlockCost *= (1 - bonus); // Reduction
+          // Каждая скидка не ниже нуля: иначе две «отрицательные» цены дали бы положительную.
+          multipliers.galaxyUnlockCost *= Math.max(0, 1 - bonus);
           break;
         case 'logisticsPenaltyReduction':
           // Суммируется, но не больше 0.9 (90%)
@@ -526,6 +545,7 @@ export function calculateArtifactBonuses(
       }
     });
   });
-  
+
+  multipliers.galaxyUnlockCost = Math.max(1 - GALAXY_DISCOUNT_MAX.get(), multipliers.galaxyUnlockCost);
   return multipliers;
 }

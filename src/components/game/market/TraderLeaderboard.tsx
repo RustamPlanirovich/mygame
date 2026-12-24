@@ -39,12 +39,6 @@ export function TraderLeaderboard() {
     }
   };
 
-  const getRatingStars = (rating: number) => {
-    const fullStars = Math.floor(rating);
-    const hasHalf = rating % 1 >= 0.5;
-    return '⭐'.repeat(fullStars) + (hasHalf ? '½' : '');
-  };
-
   return (
     <div className="bg-gray-800 rounded-lg p-3">
       {/* Заголовок и переключатель сортировки — в столбик: в строку они не помещались */}
@@ -136,9 +130,6 @@ export function TraderLeaderboard() {
                   </div>
                   <div className="whitespace-nowrap text-2xs text-gray-400">
                     {trader.totalTrades} сделок
-                  </div>
-                  <div className="whitespace-nowrap text-3xs text-gray-500">
-                    {getRatingStars(trader.rating)} ({trader.rating.toFixed(1)})
                   </div>
                 </div>
               </div>

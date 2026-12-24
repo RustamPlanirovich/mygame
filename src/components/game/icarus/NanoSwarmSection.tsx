@@ -21,9 +21,8 @@ export function NanoSwarmSection() {
   const nanoSwarm = useGameStore((s) => s.nanoSwarm);
   const setNanoSwarmAllocation = useGameStore((s) => s.setNanoSwarmAllocation);
   const researchLevels = useGameStore((s) => s.research.levels);
-  const qubits = useGameStore((s) => s.meta.qubits);
 
-  const combatMult = useMemo(() => computeCombatMultiplier(researchLevels, qubits), [researchLevels, qubits]);
+  const combatMult = useMemo(() => computeCombatMultiplier(researchLevels), [researchLevels]);
 
   const nanoUi = useMemo(() => {
     const attackPct = Math.round((nanoSwarm.allocation.attack ?? 0) * 100);

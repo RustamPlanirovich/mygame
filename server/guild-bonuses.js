@@ -13,6 +13,8 @@
  * Поэтому пороги живут здесь, а market.js/market-vault.js/guilds.js только спрашивают.
  */
 
+import { serverNumber } from './game-params.js';
+
 /** Уровень гильдии, с которого действует бонус. */
 export const GUILD_BONUS_LEVEL = {
   trade_fee_reduction: 1,
@@ -47,6 +49,8 @@ export const GUILD_FEE = {
   MEMBER_PERCENT: 1.5,
   /** объём торгов игрока, а не гильдии */
   VIP_PERCENT: 1,
+  /** Оборот для VIP, ₡. Что в него идёт — market-vip.js; сравнивает isVipVolume в market-vault.js. */
+  VIP_VOLUME: 1_000_000,
   /** bulk_discount вычитается из уже выбранной ставки */
   BULK_DISCOUNT: 0.5,
   MIN_PERCENT: 0.5,
@@ -62,7 +66,7 @@ export const GUILD_FEE = {
  * Итоговый процент комиссии.
  *
  * @param {object}  opts
- * @param {boolean} opts.isVip       объём торгов игрока перевалил за порог VIP
+ * @param {boolean} opts.isVip       оборот для VIP перевалил за порог (market-vip.js)
  * @param {number}  opts.guildLevel  0, если игрок вне гильдии
  * @param {boolean} opts.isBulk      номинал ордера ≥ BULK_ORDER_VALUE
  */
@@ -99,8 +103,8 @@ export function orderPriorityRank(guildLevel) {
  *
  * Правило: величина, по которой считается вклад, не должна инфлировать вместе с
  * экономикой. Поэтому:
- *   - взнос в казну даёт ЛОГАРИФМ суммы (1 000 💰 → 3 XP, 1e9 → 9, 1e30 → 30):
- *     крупный взнос всё ещё лучше мелкого, но не в 1e21 раз;
+ *   - взносы в казну дают ЛОГАРИФМ её суммы (казна 1 000 ₡ — 6 XP, 1e9 — 18, 1e30 — 60):
+ *     богатая казна всё ещё лучше бедной, но не в 1e27 раз;
  *   - основной источник — ДЕЙСТВИЯ: закрытая сделка на бирже даёт фиксированный опыт
  *     каждому участнику, состоящему в гильдии. Число сделок растёт линейно со временем
  *     игрока, а не экспоненциально с его прогрессом.
@@ -108,19 +112,33 @@ export function orderPriorityRank(guildLevel) {
 export const GUILD_XP = {
   /** Опыт за одну закрытую сделку каждой стороне, состоящей в гильдии. */
   PER_TRADE: 5,
-  /** Множитель логарифма взноса: log10(1 + сумма) × это. */
-  DEPOSIT_LOG_FACTOR: 2,
+  /** Множитель логарифма казны: log10(1 + сумма) × это. Правится в «Редакторе игры». */
+  DEPOSIT: serverNumber('guild.deposit_xp', { default: 2, min: 0, max: 1000 }),
 };
 
+/** Сколько всего опыта даёт казна такого размера. */
+function treasuryExperience(text) {
+  const total = Number(text);
+  if (!Number.isFinite(total) || total <= 0) return 0;
+  return Math.floor(Math.log10(1 + total) * GUILD_XP.DEPOSIT.get());
+}
+
 /**
- * Опыт за взнос в казну. Принимает сумму строкой: она приходит из NUMERIC и может быть
- * больше Number.MAX_SAFE_INTEGER, но логарифму хватит и приблизительного значения —
- * ошибка в последнем знаке меняет результат не больше чем на единицу.
+ * Опыт за взнос: насколько выросла «стоимость» казны от суммы ДО к сумме ПОСЛЕ.
+ *
+ * Раньше логарифм брался от самого взноса, и дробить его было выгодно: сто взносов по 10 ₡ давали
+ * 200 опыта, один на 1000 ₡ — 6. Разность зависит только от итога: на сколько частей ни дели, в
+ * сумме выходит одно и то же (аудит 12.2026, п. 204). Считаем от казны, а не от вклада участника:
+ * вклад обнуляется при выходе, и тот же опыт набирали бы повторным вступлением.
+ *
+ * Казну пока не на что тратить, она только растёт. Появятся траты — понадобится отдельный счётчик
+ * внесённого, иначе «потратил и внёс снова» опять станет источником опыта.
+ *
+ * Суммы приходят строкой из NUMERIC и бывают больше Number.MAX_SAFE_INTEGER; логарифму хватит
+ * приблизительного значения.
  */
-export function depositExperience(amountText) {
-  const amount = Number(amountText);
-  if (!Number.isFinite(amount) || amount <= 0) return 0;
-  return Math.floor(Math.log10(1 + amount) * GUILD_XP.DEPOSIT_LOG_FACTOR);
+export function depositExperience(beforeText, afterText) {
+  return Math.max(0, treasuryExperience(afterText) - treasuryExperience(beforeText));
 }
 
 /**

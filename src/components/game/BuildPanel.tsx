@@ -2,7 +2,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { hexDistance } from '../../core/math/hexGeometry';
 import type Decimal from 'break_eternity.js';
 import { useShallow } from 'zustand/react/shallow';
-import { useGameStore, calculateCost, getBasePos } from '../../features/gameStore';
+import {
+  useGameStore,
+  buildingCostMultiplierOf,
+  calculateCost,
+  calculateCreditCost,
+  getBasePos,
+} from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format';
 import { formatDuration } from '../../core/gameTypes.analytics';
 import type {
@@ -208,6 +214,7 @@ export function BuildPanel() {
    * делает и никто не объясняет почему.
    */
   const resources = useGameStore((s) => s.resources);
+  const credits = useGameStore((s) => s.currency.credits);
   const onPlatform = useGameStore((s) => Boolean(s.galaxies.activePlatformId));
 
   const [query, setQuery] = useState('');
@@ -287,15 +294,19 @@ export function BuildPanel() {
 
   const affordable = useMemo(() => {
     const map: Record<string, boolean> = {};
+    // Множитель политик один на весь каталог — не пересчитывать его на каждое здание.
+    const multiplier = buildingCostMultiplierOf(useGameStore.getState());
     for (const b of buildings) {
-      const cost = calculateCost(b);
-      map[b.id] = Object.entries(cost).every(([res, amount]) => {
-        const r = resources[res as ResourceType];
-        return Boolean(r) && r.amount.gte(amount);
-      });
+      const cost = calculateCost(b, multiplier);
+      map[b.id] =
+        credits.gte(calculateCreditCost(b, multiplier)) &&
+        Object.entries(cost).every(([res, amount]) => {
+          const r = resources[res as ResourceType];
+          return Boolean(r) && r.amount.gte(amount);
+        });
     }
     return map;
-  }, [buildings, resources]);
+  }, [buildings, resources, credits]);
 
   /*
    * Каталог этой главы — одна точка правды для вкладок, поиска и списка. Здание из главы,
@@ -377,7 +388,10 @@ export function BuildPanel() {
       if (filters.sortBy === 'placed') return (placedCounts[b.id] ?? 0) - (placedCounts[a.id] ?? 0);
       if (filters.sortBy === 'cost') {
         const costOf = (x: Building) =>
-          Object.values(calculateCost(x)).reduce((sum, amount) => sum + amount.toNumber(), 0);
+          Object.values(calculateCost(x)).reduce(
+            (sum, amount) => sum + amount.toNumber(),
+            calculateCreditCost(x).toNumber(),
+          );
         return costOf(a) - costOf(b);
       }
       return a.name.localeCompare(b.name);
@@ -480,6 +494,7 @@ export function BuildPanel() {
     const modifier = tileModifiers[b.id] ?? 0;
     const placed = placedCounts[b.id] ?? 0;
     const cost = calculateCost(b);
+    const creditCost = calculateCreditCost(b);
     const canPay = affordable[b.id];
     const requiredDeposit = DEPOSIT_BY_BUILDING[b.id];
     // Выработанная жила — такой же отказ, как её отсутствие: строить шахту негде.
@@ -509,7 +524,7 @@ export function BuildPanel() {
           type="button"
           onClick={() => handlePick(b, unlocked)}
           disabled={!unlocked}
-          title={buildTooltip(b, cost, modifier, requiredDeposit)}
+          title={buildTooltip(b, cost, creditCost, modifier, requiredDeposit)}
           className="flex w-full items-start gap-2 px-3 py-2 text-left disabled:cursor-not-allowed"
         >
           {/* флажок = «этим строим сейчас» */}
@@ -669,7 +684,20 @@ export function BuildPanel() {
                 );
               })
             )}
-            {unlocked && Object.keys(cost).length === 0 && (
+            {/* Кредиты списываются вместе с ресурсами (аудит 12.2026, п. 72) — и видны так же. */}
+            {unlocked && creditCost.gt(0) && (
+              <span
+                className={`whitespace-nowrap font-mono text-3xs tabular-nums ${
+                  credits.gte(creditCost) ? 'text-info' : 'text-danger'
+                }`}
+                title={`Кредиты: ${formatNumber(creditCost)}${
+                  credits.gte(creditCost) ? '' : ` — не хватает ${formatNumber(creditCost.sub(credits))}`
+                }`}
+              >
+                {formatNumber(creditCost)} ₡
+              </span>
+            )}
+            {unlocked && Object.keys(cost).length === 0 && !creditCost.gt(0) && (
               <span className="font-mono text-3xs text-accent">бесплатно</span>
             )}
             {/*
@@ -859,6 +887,7 @@ export function BuildPanel() {
 function buildTooltip(
   b: Building,
   cost: Partial<Record<ResourceType, Decimal>>,
+  creditCost: Decimal,
   modifier: number,
   requiredDeposit?: DepositType,
 ): string {
@@ -873,7 +902,9 @@ function buildTooltip(
   return [
     b.name,
     b.description,
-    line('Стоимость', cost),
+    [line('Стоимость', cost), creditCost.gt(0) ? `${formatNumber(creditCost)} ₡` : null]
+      .filter(Boolean)
+      .join(', ') || null,
     line('Производит', b.production, '/с'),
     line('Потребляет', b.consumption, '/с'),
     b.energyConsumption?.gt(0) ? `Энергия: ${formatNumber(b.energyConsumption)}/с` : null,

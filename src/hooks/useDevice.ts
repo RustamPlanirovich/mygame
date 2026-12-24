@@ -93,19 +93,3 @@ export const useIsTouchDevice = (): boolean => {
   const device = useDevice();
   return device.isTouchDevice;
 };
-
-/**
- * Хук для получения рекомендуемых настроек производительности
- */
-export const useRecommendedSettings = () => {
-  const device = useDevice();
-
-  return {
-    targetFPS: device.isMobile ? 30 : 60,
-    quality: device.isMobile ? 'low' : device.isTablet ? 'medium' : 'high',
-    showAnimations: !device.isMobile,
-    particleEffects: device.isDesktop,
-    showGrid: !device.isMobile,
-    compactMode: device.isMobile || device.isTablet,
-  } as const;
-};

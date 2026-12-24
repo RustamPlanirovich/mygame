@@ -1,10 +1,13 @@
 /**
  * AI Oracle - Централизованный модуль генерации рыночных данных
  *
- * Каскад источников (строго в этом порядке):
- *   1. DeepSeek         — только если задан DEEPSEEK_API_KEY (source: 'ai')
- *   2. Локальный квант-генератор server/market-sim (source: 'local')
- *   3. Статический фолбэк — только если и генератор упал (source: 'fallback')
+ * Числа, направления и выбор бумаг — ВСЕГДА из локального генератора server/market-sim, того же, что
+ * двигает цены (source: 'local'). Упал он — статический запас (source: 'fallback').
+ * DeepSeek, если задан DEEPSEEK_API_KEY, пишет к готовому прогнозу пояснения (source: 'ai').
+ *
+ * ПОЧЕМУ НЕ НАОБОРОТ (аудит 12.2026, п. 169). Раньше с ключом модель придумывала и сами прогнозы. О том,
+ * куда пойдёт цена, она не знает ничего, а генератор знает: он её и считает. Платный совет был хуже
+ * бесплатного, и по нему же торговали автотрейдер и офлайн-торговля.
  *
  * Отсутствие ключа — НОРМАЛЬНЫЙ режим работы, а не ошибка: в ai_oracle_logs
  * такие циклы больше не пишутся как FAILURE.
@@ -89,9 +92,6 @@ const RISK_RU = {
   5: 'очень высокий риск',
 };
 
-const STOCK_IDS_LIST = STOCKS.map((s) => s.id).join(', ');
-const FUND_IDS_LIST = FUNDS.map((f) => f.id).join(', ');
-
 function buildSystemPrompt() {
   const stockLines = STOCKS.map(
     (s) => `- ${s.symbol} (${s.name}) - ${SECTOR_RU[s.sector]}, ${VOLATILITY_RU[s.volatility]}`
@@ -100,8 +100,8 @@ function buildSystemPrompt() {
     (f) => `- ${f.id} - ${f.name}, ${RISK_RU[f.riskLevel] || 'средний риск'}`
   ).join('\n');
 
-  return `Ты - финансовый аналитик в космической игре. Твоя задача - анализировать рынок акций и фондов,
-предсказывать движения цен и давать рекомендации. Отвечай ТОЛЬКО в формате JSON без markdown.
+  return `Ты - финансовый обозреватель в космической игре. Прогноз и рекомендации уже посчитаны игрой.
+Твоя задача - коротко и живо объяснить их игроку на русском языке. Отвечай ТОЛЬКО в формате JSON без markdown.
 
 Акции в игре (${STOCKS.length}):
 ${stockLines}
@@ -109,7 +109,10 @@ ${stockLines}
 Фонды:
 ${fundLines}
 
-Генерируй реалистичные, но интересные прогнозы для игры.`;
+Правила:
+- не спорь с посчитанным: направление, ставки и советы менять нельзя, твои пояснения должны им соответствовать;
+- не пиши чисел и процентов: игра показывает их сама, а текст с цифрами будет отброшен;
+- одно пояснение - одно короткое предложение.`;
 }
 
 const FINANCE_SYSTEM_PROMPT = buildSystemPrompt();
@@ -192,110 +195,66 @@ function parseAIResponse(response) {
 }
 
 // ==========================================
-// ПРОВЕРКА ОТВЕТА МОДЕЛИ
-// Промпт просит форму, но не гарантирует её: один прогноз без predictedChange доезжал до
-// AIAdvisor.tsx, падал там на toFixed и ронял всю игру (аудит 12.2026, п. 113). Поэтому в
-// ai_oracle_data попадает только документ, собранный отсюда: известные бумаги, числа в пределах,
-// значения из перечислений. Непригодный ответ бросает исключение — и цикл берёт локальный прогноз.
+// ПОЯСНЕНИЯ МОДЕЛИ К ГОТОВОМУ ПРОГНОЗУ
+// Документ уже собран локальным генератором, из ответа в него попадают только строки, каждая на своё
+// место. Лишнее поле, чужая бумага, «прогноз» с числами ничего не меняют, поэтому форму документа
+// ответ испортить не может: раньше один прогноз без predictedChange ронял игру (п. 113).
 // ==========================================
 
-const STOCK_BY_ID = new Map(STOCKS.map((s) => [s.id, s]));
-const FUND_IDS = new Set(FUNDS.map((f) => f.id));
-/** Прогноз, в котором нет и половины бумаг, хуже локального: игрок увидел бы пустые списки. */
-const MIN_STOCKS_SHARE = 0.5;
-/** Движение за час в процентах; больше — модель ошиблась в единицах. */
-const MAX_PREDICTED_CHANGE = 25;
 const MAX_TEXT = 600;
 
-const asList = (v) => (Array.isArray(v) ? v.filter((x) => x && typeof x === 'object') : []);
-const asText = (v, fallback) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, MAX_TEXT) : fallback);
-const oneOf = (v, allowed, fallback) => (allowed.includes(v) ? v : fallback);
-/** Число или null. Строку «2.5» модель присылает регулярно, а null и '' Number() превратил бы в 0. */
-const asNumber = (v) => {
-  const n = typeof v === 'string' && v.trim() ? Number(v) : v;
-  return typeof n === 'number' && Number.isFinite(n) ? n : null;
-};
-const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
-
-/** Оставляет по одной записи на каждую известную акцию; parse возвращает null для негодной. */
-function pickStocks(list, parse, what) {
-  const byId = new Map();
-  for (const raw of asList(list)) {
-    const stock = STOCK_BY_ID.get(raw.stockId);
-    const parsed = stock && !byId.has(stock.id) ? parse(raw, stock) : null;
-    if (parsed) byId.set(stock.id, parsed);
-  }
-  if (byId.size < STOCKS.length * MIN_STOCKS_SHARE) {
-    throw new Error(`Ответ модели не разобран: ${what} — годных записей ${byId.size} из ${STOCKS.length}`);
-  }
-  return [...byId.values()];
-}
-
-export function normalizeMarketPrediction(raw, fallback = getFallbackMarketPrediction()) {
-  const rate = raw?.creditRatePrediction;
-  const baseRate = asNumber(rate?.predictedBaseRate);
+/**
+ * Вставка пояснений. text(своё, из ответа) возвращает строку ответа, если она годится, иначе свою.
+ * Строка с цифрами не годится: рядом стоят числа игры, а модель придумала бы другие (п. 169).
+ */
+function createTextOverlay() {
+  let used = 0;
   return {
-    overallSentiment: oneOf(raw?.overallSentiment, ['bullish', 'bearish', 'neutral'], 'neutral'),
-    stockPredictions: pickStocks(raw?.stockPredictions, (p, stock) => {
-      const change = asNumber(p.predictedChange);
-      const confidence = asNumber(p.confidence);
-      if (change === null || confidence === null) return null;
-      return {
-        stockId: stock.id,
-        symbol: stock.symbol,
-        predictedDirection: oneOf(p.predictedDirection, ['up', 'down', 'stable'], change > 0 ? 'up' : change < 0 ? 'down' : 'stable'),
-        confidence: clamp(confidence, 0, 1),
-        predictedChange: clamp(change, -MAX_PREDICTED_CHANGE, MAX_PREDICTED_CHANGE),
-        reasoning: asText(p.reasoning, ''),
-      };
-    }, 'прогноз рынка'),
-    creditRatePrediction:
-      baseRate !== null && baseRate > 0 && baseRate < 1
-        ? {
-            predictedBaseRate: baseRate,
-            rateDirection: oneOf(rate.rateDirection, ['rising', 'falling', 'stable'], 'stable'),
-            reasoning: asText(rate.reasoning, ''),
-          }
-        : fallback.creditRatePrediction,
-    marketNarrative: asText(raw?.marketNarrative, fallback.marketNarrative),
+    text(own, answered) {
+      const value = typeof answered === 'string' ? answered.trim().slice(0, MAX_TEXT) : '';
+      if (!value || /\d/.test(value)) return own;
+      used++;
+      return value;
+    },
+    /** Ни одной годной строки — это не ответ ИИ, и называть документ его именем нельзя. */
+    done(data, what) {
+      if (used === 0) throw new Error(`Ответ модели не разобран: ${what} — ни одного годного пояснения`);
+      return { ...data, source: 'ai' };
+    },
   };
 }
 
-export function normalizeDividends(raw, fallback = getFallbackDividends()) {
-  return {
-    dividendUpdates: pickStocks(raw?.dividendUpdates, (d, stock) => {
-      const newYield = asNumber(d.newYield);
-      if (newYield === null) return null;
-      return {
-        stockId: stock.id,
-        // Потолок 0.06 обязателен и для AI: processDividends платит newYield от
-        // стоимости позиции раз в 7 дней без деления на 52.
-        newYield: clamp(newYield, 0, 0.06),
-        change: oneOf(d.change, ['increased', 'decreased', 'unchanged'], 'unchanged'),
-        reason: asText(d.reason, ''),
-      };
-    }, 'дивиденды'),
-    marketConditions: asText(raw?.marketConditions, fallback.marketConditions),
-  };
+export function explainMarketPrediction(local, answer) {
+  const { text, done } = createTextOverlay();
+  return done({
+    ...local,
+    stockPredictions: local.stockPredictions.map((p) => ({ ...p, reasoning: text(p.reasoning, answer?.stocks?.[p.stockId]) })),
+    creditRatePrediction: {
+      ...local.creditRatePrediction,
+      reasoning: text(local.creditRatePrediction.reasoning, answer?.creditRate),
+    },
+    marketNarrative: text(local.marketNarrative, answer?.marketNarrative),
+  }, 'прогноз рынка');
 }
 
-export function normalizeRecommendations(raw, fallback = getFallbackRecommendations()) {
-  const profile = (name) => {
-    const list = asList(raw?.[name]).flatMap((r) => {
-      const confidence = asNumber(r.confidence);
-      const isFund = r.type === 'buy_fund' || r.type === 'sell_fund';
-      const isStock = r.type === 'buy_stock' || r.type === 'sell_stock';
-      const known = (isFund && FUND_IDS.has(r.targetId)) || (isStock && STOCK_BY_ID.has(r.targetId));
-      if (!known || confidence === null) return [];
-      return [{ type: r.type, targetId: r.targetId, reasoning: asText(r.reasoning, ''), confidence: clamp(confidence, 0, 1) }];
-    });
-    return list.length > 0 ? list.slice(0, 5).map((r, i) => ({ ...r, priority: i + 1 })) : fallback[name];
-  };
-  return {
-    conservative: profile('conservative'),
-    balanced: profile('balanced'),
-    aggressive: profile('aggressive'),
-  };
+export function explainDividends(local, answer) {
+  const { text, done } = createTextOverlay();
+  return done({
+    ...local,
+    dividendUpdates: local.dividendUpdates.map((d) => ({ ...d, reason: text(d.reason, answer?.stocks?.[d.stockId]) })),
+    marketConditions: text(local.marketConditions, answer?.marketConditions),
+  }, 'дивиденды');
+}
+
+const PROFILES = ['conservative', 'balanced', 'aggressive'];
+
+export function explainRecommendations(local, answer) {
+  const { text, done } = createTextOverlay();
+  const explained = PROFILES.map((name) => [
+    name,
+    local[name].map((r) => ({ ...r, reasoning: text(r.reasoning, answer?.[name]?.[r.targetId]) })),
+  ]);
+  return done({ ...local, ...Object.fromEntries(explained) }, 'рекомендации');
 }
 
 /**
@@ -315,133 +274,60 @@ async function logRequest(pool, requestType, success, errorMessage = null, token
   }
 }
 
-/**
- * Генерация прогноза рынка
- */
-async function generateMarketPrediction(apiKey) {
-  const prompt = `Сгенерируй прогноз рынка на следующий час для всех ${STOCKS.length} акций.
+/** Запросить пояснения и вставить их в готовый документ. */
+async function askForTexts(apiKey, prompt, local, explain) {
+  const { content, tokensUsed, duration } = await callDeepSeek(apiKey, prompt, FINANCE_SYSTEM_PROMPT);
+  return { data: explain(local, parseAIResponse(content)), tokensUsed, duration };
+}
 
-Формат ответа JSON:
+/** Пояснения к прогнозу рынка */
+function explainMarketPredictionByAI(apiKey, local) {
+  const facts = local.stockPredictions.map(({ stockId, predictedDirection, confidence, reasoning }) => ({
+    stockId, predictedDirection, confidence, facts: reasoning,
+  }));
+  return askForTexts(apiKey, `Прогноз игры на следующий час:
+${JSON.stringify({ overallSentiment: local.overallSentiment, stocks: facts, creditRate: local.creditRatePrediction })}
+
+Объясни, почему каждая акция движется именно в эту сторону, что со ставкой и что происходит на рынке.
+
+Формат JSON (ключи в stocks - те же stockId):
 {
-  "overallSentiment": "bullish" | "bearish" | "neutral",
-  "stockPredictions": [
-    {
-      "stockId": "ores",
-      "symbol": "ORES",
-      "predictedDirection": "up" | "down" | "stable",
-      "confidence": 0.75,
-      "predictedChange": 2.5,
-      "reasoning": "Рост спроса на руду"
-    }
-  ],
-  "creditRatePrediction": {
-    "predictedBaseRate": 0.08,
-    "rateDirection": "rising" | "falling" | "stable",
-    "reasoning": "объяснение"
-  },
-  "marketNarrative": "краткий обзор рынка (2-3 предложения)"
+  "stocks": { "ores": "Рост спроса на руду" },
+  "creditRate": "почему ставка растёт, падает или стоит",
+  "marketNarrative": "обзор рынка, два-три предложения"
+}${simContext()}`, local, explainMarketPrediction);
 }
 
-Включи прогнозы для всех акций: ${STOCK_IDS_LIST}.
-Делай разнообразные прогнозы - не все акции должны расти или падать одинаково.${simContext()}`;
+/** Пояснения к дивидендам */
+function explainDividendsByAI(apiKey, local) {
+  return askForTexts(apiKey, `Дивиденды, назначенные игрой на следующий час:
+${JSON.stringify(local.dividendUpdates)}
 
-  const result = await callDeepSeek(apiKey, prompt, FINANCE_SYSTEM_PROMPT);
-  return {
-    data: normalizeMarketPrediction(parseAIResponse(result.content)),
-    tokensUsed: result.tokensUsed,
-    duration: result.duration,
-  };
-}
+Объясни решение каждой компании (change: increased - повысила, decreased - снизила, unchanged - оставила).
 
-/**
- * Генерация дивидендных ставок
- */
-async function generateDividendYields(apiKey) {
-  const payers = STOCKS.filter((s) => s.dividendYield >= 0.025).map((s) => s.symbol).join(', ');
-  const growth = STOCKS.filter((s) => s.dividendYield === 0).map((s) => s.symbol).join(', ');
-  const middle = STOCKS.filter((s) => s.dividendYield > 0 && s.dividendYield < 0.025)
-    .map((s) => s.symbol)
-    .join(', ');
-
-  const prompt = `Сгенерируй дивидендные ставки для всех акций на следующий час.
-
-Правила дивидендов:
-- Акции роста (${growth}) обычно не платят дивиденды (0-0.5%)
-- Стабильные компании (${payers}) платят высокие дивиденды (2-4%)
-- Средние компании (${middle}) платят умеренные дивиденды (0.5-2%)
-- ЖЁСТКОЕ ограничение: newYield не может превышать 0.06
-
-Формат JSON:
+Формат JSON (ключи в stocks - те же stockId):
 {
-  "dividendUpdates": [
-    {
-      "stockId": "ores",
-      "newYield": 0.035,
-      "change": "increased" | "decreased" | "unchanged",
-      "reason": "Увеличение добычи"
-    }
-  ],
-  "marketConditions": "Описание текущих условий влияющих на дивиденды"
+  "stocks": { "ores": "Увеличение добычи" },
+  "marketConditions": "что сейчас влияет на выплаты"
+}`, local, explainDividends);
 }
 
-Включи все ${STOCKS.length} акций: ${STOCK_IDS_LIST}.`;
+/** Пояснения к рекомендациям для разных профилей риска */
+function explainRecommendationsByAI(apiKey, local) {
+  const advice = Object.fromEntries(
+    PROFILES.map((name) => [name, local[name].map(({ type, targetId, reasoning }) => ({ type, targetId, facts: reasoning }))])
+  );
+  return askForTexts(apiKey, `Рекомендации игры для трёх типов инвесторов:
+${JSON.stringify(advice)}
 
-  const result = await callDeepSeek(apiKey, prompt, FINANCE_SYSTEM_PROMPT);
-  return {
-    data: normalizeDividends(parseAIResponse(result.content)),
-    tokensUsed: result.tokensUsed,
-    duration: result.duration,
-  };
-}
+Объясни каждую: почему это стоит купить (buy) или продать (sell) именно такому инвестору.
 
-/**
- * Генерация шаблонов рекомендаций для разных профилей риска
- */
-async function generateRecommendationTemplates(apiKey, marketPrediction) {
-  const lowRisk = STOCKS.filter((s) => s.volatility === 'low' || s.volatility === 'medium')
-    .map((s) => s.id)
-    .join(', ');
-  const highRisk = STOCKS.filter((s) => s.volatility === 'very_high' || s.volatility === 'extreme')
-    .map((s) => s.id)
-    .join(', ');
-
-  const prompt = `На основе прогноза рынка: ${JSON.stringify({
-    overallSentiment: marketPrediction.overallSentiment,
-    stockPredictions: marketPrediction.stockPredictions,
-    creditRatePrediction: marketPrediction.creditRatePrediction,
-  })}
-
-Сгенерируй рекомендации для 3 типов инвесторов.
-
-Формат JSON:
+Формат JSON (ключи внутри профиля - те же targetId):
 {
-  "conservative": [
-    {
-      "type": "buy_stock" | "sell_stock" | "buy_fund" | "sell_fund",
-      "targetId": "ores",
-      "reasoning": "Стабильный рост с низким риском",
-      "confidence": 0.85,
-      "priority": 1
-    }
-  ],
-  "balanced": [],
-  "aggressive": []
-}
-
-Правила:
-- conservative: только низкорисковые акции (${lowRisk}) и стабильные фонды
-- balanced: смесь стабильных и растущих акций
-- aggressive: акции роста (${highRisk}) и технологические фонды
-
-Для каждого профиля дай 3-5 рекомендаций.
-Доступные фонды: ${FUND_IDS_LIST}`;
-
-  const result = await callDeepSeek(apiKey, prompt, FINANCE_SYSTEM_PROMPT);
-  return {
-    data: normalizeRecommendations(parseAIResponse(result.content)),
-    tokensUsed: result.tokensUsed,
-    duration: result.duration,
-  };
+  "conservative": { "ores": "Стабильный рост с низким риском" },
+  "balanced": {},
+  "aggressive": {}
+}`, local, explainRecommendations);
 }
 
 // ==========================================
@@ -587,7 +473,7 @@ let stopRequests = new AbortController();
 /**
  * Основная функция обновления AI Oracle.
  * Сначала ВСЕГДА продвигает рыночную симуляцию (она — источник правды по ценам),
- * затем строит три документа по каскаду источников.
+ * затем строит по ней три документа.
  */
 async function runOracleUpdate(pool) {
   const apiKey = hasApiKey() ? process.env.DEEPSEEK_API_KEY : null;
@@ -607,74 +493,29 @@ async function runOracleUpdate(pool) {
     console.error('[AI Oracle] шаг рыночной симуляции не удался:', describeError(e));
   }
 
-  // === 1. Прогноз рынка ===
-  let marketPrediction = null;
-  if (apiKey && requestCount < MAX_REQUESTS_PER_CYCLE) {
-    try {
-      console.log('[AI Oracle] Generating market prediction via DeepSeek...');
-      const result = await generateMarketPrediction(apiKey);
-      marketPrediction = { ...result.data, source: 'ai', generatedAt: Date.now() };
-      requestCount++;
-      totalTokens += result.tokensUsed;
-      await logRequest(pool, 'market_prediction', true, null, result.tokensUsed, result.duration);
-      console.log(`[AI Oracle] Market prediction generated (${result.tokensUsed} tokens, ${result.duration}ms)`);
-    } catch (error) {
-      console.error('[AI Oracle] DeepSeek market prediction failed:', error.message);
-      await logRequest(pool, 'market_prediction', false, error.message);
-      marketPrediction = null;
+  /** Документ генератора, а при ключе — с пояснениями DeepSeek. */
+  const produce = async (type, local, explain) => {
+    let data = local;
+    // Статический запас объяснять незачем: в нём и сказано, что данных нет.
+    if (apiKey && local.source === 'local' && requestCount < MAX_REQUESTS_PER_CYCLE) {
+      try {
+        const result = await explain(apiKey, local);
+        data = result.data;
+        requestCount++;
+        totalTokens += result.tokensUsed;
+        await logRequest(pool, type, true, null, result.tokensUsed, result.duration);
+      } catch (error) {
+        console.error(`[AI Oracle] DeepSeek, ${type}:`, error.message);
+        await logRequest(pool, type, false, error.message);
+      }
     }
-  }
-  if (!marketPrediction) {
-    marketPrediction = getFallbackMarketPrediction();
-  }
-  lastSources.market_prediction = marketPrediction.source;
-  await upsertOracleData(pool, 'market_prediction', marketPrediction, expiresAt, requestCount);
+    lastSources[type] = data.source;
+    await upsertOracleData(pool, type, data, expiresAt, requestCount);
+  };
 
-  // === 2. Дивиденды ===
-  let dividends = null;
-  if (apiKey && requestCount < MAX_REQUESTS_PER_CYCLE) {
-    try {
-      console.log('[AI Oracle] Generating dividend yields via DeepSeek...');
-      const result = await generateDividendYields(apiKey);
-      dividends = { ...result.data, source: 'ai', generatedAt: Date.now() };
-      requestCount++;
-      totalTokens += result.tokensUsed;
-      await logRequest(pool, 'dividends', true, null, result.tokensUsed, result.duration);
-      console.log(`[AI Oracle] Dividends generated (${result.tokensUsed} tokens, ${result.duration}ms)`);
-    } catch (error) {
-      console.error('[AI Oracle] DeepSeek dividends failed:', error.message);
-      await logRequest(pool, 'dividends', false, error.message);
-      dividends = null;
-    }
-  }
-  if (!dividends) {
-    dividends = getFallbackDividends();
-  }
-  lastSources.dividends = dividends.source;
-  await upsertOracleData(pool, 'dividends', dividends, expiresAt, requestCount);
-
-  // === 3. Рекомендации ===
-  let recommendations = null;
-  if (apiKey && requestCount < MAX_REQUESTS_PER_CYCLE) {
-    try {
-      console.log('[AI Oracle] Generating recommendation templates via DeepSeek...');
-      const result = await generateRecommendationTemplates(apiKey, marketPrediction);
-      recommendations = { ...result.data, source: 'ai', generatedAt: Date.now() };
-      requestCount++;
-      totalTokens += result.tokensUsed;
-      await logRequest(pool, 'recommendations', true, null, result.tokensUsed, result.duration);
-      console.log(`[AI Oracle] Recommendations generated (${result.tokensUsed} tokens, ${result.duration}ms)`);
-    } catch (error) {
-      console.error('[AI Oracle] DeepSeek recommendations failed:', error.message);
-      await logRequest(pool, 'recommendations', false, error.message);
-      recommendations = null;
-    }
-  }
-  if (!recommendations) {
-    recommendations = getFallbackRecommendations();
-  }
-  lastSources.recommendations = recommendations.source;
-  await upsertOracleData(pool, 'recommendations', recommendations, expiresAt, requestCount);
+  await produce('market_prediction', getFallbackMarketPrediction(), explainMarketPredictionByAI);
+  await produce('dividends', getFallbackDividends(), explainDividendsByAI);
+  await produce('recommendations', getFallbackRecommendations(), explainRecommendationsByAI);
 
   lastCycleAt = Date.now();
 

@@ -44,7 +44,7 @@ export function SettingsTab({ ctx, initialTab }: SettingsTabProps) {
       {platformId && (
         <div className="text-[10px] p-2 rounded border bg-amber-900/25 border-amber-500/50 text-amber-200">
           <GameIcon icon="⚠️" /> На платформе эти настройки не действуют: тик платформы не знает
-          режимов, приоритетов и правил, а переключатели пишут в клетку главной базы с теми же
+          режимов и правил, а переключатели пишут в клетку главной базы с теми же
           координатами.
         </div>
       )}
@@ -60,8 +60,8 @@ export function SettingsTab({ ctx, initialTab }: SettingsTabProps) {
         */
         <div className="text-xs text-cyber-gray-light p-2 rounded border bg-cyber-dark/40 border-cyber-gray/30">
           <GameIcon icon="⚙️" /> Это здание нельзя остановить, и настраивать в нём нечего: у
-          энергетики, складов, обороны, лабораторий и политических зданий нет режимов,
-          приоритетов и правил.
+          энергетики, складов, обороны, лабораторий и политических зданий нет режимов
+          и правил.
         </div>
       )}
 

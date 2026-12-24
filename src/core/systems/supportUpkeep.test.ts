@@ -8,6 +8,7 @@ import { D } from '../math/format';
 import { setTuningOverrides } from '../tuning/tuning';
 import { TECHNOLOGIES } from '../constants/technologies';
 import type { Building, TechnologyId } from '../gameTypes';
+import { baseResearchPointsPerSecond, poweredMultipliers } from '../production/currencyRates';
 import { getTunedBuildingCatalog } from '../../features/gameStore';
 import {
   advanceSupportShare,
@@ -45,10 +46,16 @@ describe('роли', () => {
     for (const b of fighting) expect(supportRole(b)).toBe('combat');
   });
 
-  it('уровень склада оплачивается, уровень лаборатории — нет: он ей ничего не даёт (п. 54)', () => {
+  it('оплачивается уровень, который что-то даёт: вместимость или выпуск (п. 54)', () => {
     const warehouse = catalog.find((b) => b.productionMultipliers && Object.keys(b.productionMultipliers).length > 0)!;
     expect(supportLevel(warehouse, 5)).toBe(5);
-    expect(supportLevel(byId('research_center_mk1'), 5)).toBe(1);
+    for (const id of ['research_center_mk1', 'quantum_lab_mk1', 'political_center_mk1', 'bitcoin_farm_mk1']) {
+      expect(supportLevel(byId(id), 5)).toBe(5);
+    }
+    // Культуре, охлаждению и подстанции уровень не даёт ничего.
+    for (const id of ['library_mk1', 'cooling_system_mk1', 'power_substation_mk1']) {
+      expect(supportLevel(byId(id), 5)).toBe(1);
+    }
   });
 });
 
@@ -124,16 +131,49 @@ describe('работа', () => {
     expect(r.offGrid).toBe(1);
     expect(r.work.research_center_mk1).toBeCloseTo(0.5 + 0.5 * 0.5, 9);
   });
+
+  /**
+   * Доля работы и сумма ставок обязаны считать одни и те же клетки: очки — это их произведение.
+   * Лаборатории 1-го и 4-го уровня; эталон — сложить клетки по одной.
+   */
+  it('доля × ставка = сумма по клеткам с их уровнями (п. 54)', () => {
+    const tiles = { '0,0': 'research_center_mk1', '1,0': 'research_center_mk1' };
+    const levels = { '0,0': 1, '1,0': 4 };
+    const rp = (share: number, disabled: Record<string, boolean>, stopped: Record<string, boolean>) => {
+      const { work: parts } = computeSupportWork({
+        buildings: catalog,
+        tilesByBuildingId: new Map([['research_center_mk1', ['0,0', '1,0']]]),
+        tileDisabled: disabled,
+        tileStopped: stopped,
+        tileLevels: levels,
+        share,
+        efficiency: 1,
+        shedEfficiency: 1,
+        workOf: () => 1,
+      });
+      const mult = poweredMultipliers(undefined, parts, 1);
+      return baseResearchPointsPerSecond(tiles, mult, { levels, stopped }).toNumber();
+    };
+    expect(rp(1, {}, {})).toBeCloseTo(0.5 * 5, 9);
+    // Старшая вне сети: при полной плате остаётся младшая, при половинной — ещё половина старшей.
+    expect(rp(1, { '1,0': true }, {})).toBeCloseTo(0.5, 9);
+    expect(rp(0.5, { '1,0': true }, {})).toBeCloseTo(0.5 + 0.5 * 4 * 0.5, 9);
+    // Старшая выключена: не печатает и не убавляет выпуск младшей.
+    expect(rp(0.5, { '1,0': true }, { '1,0': true })).toBeCloseTo(0.5, 9);
+    expect(rp(0, { '1,0': true }, { '1,0': true })).toBeCloseTo(0.5, 9);
+    expect(rp(0.5, { '0,0': true, '1,0': true }, { '0,0': true, '1,0': true })).toBe(0);
+  });
 });
 
 describe('сырьё', () => {
-  const uranium = (share: number, stock: number) => {
+  const uranium = (share: number, stock: number, level = 1) => {
     let left = D(stock);
     const notes: number[] = [];
     supplySupport({
       buildings: [{ ...byId('quantum_lab_mk1'), count: 1 }],
       tilesByBuildingId: new Map([['quantum_lab_mk1', ['0,0']]]),
       tileDisabled: {},
+      tileLevels: { '0,0': level },
       share,
       dtFacilities: 10,
       take: (_res, need) => {
@@ -150,6 +190,8 @@ describe('сырьё', () => {
     expect(uranium(1, 100).used).toBeCloseTo(0.2, 9);
     expect(uranium(0.5, 100).used).toBeCloseTo(0.1, 9);
     expect(uranium(0, 100).used).toBe(0);
+    // Пятый уровень даёт пятикратные очки и берёт пятикратный уран (п. 54).
+    expect(uranium(1, 100, 5).used).toBeCloseTo(1, 9);
   });
 
   it('сырья хватило на половину — работает вполсилы', () => {

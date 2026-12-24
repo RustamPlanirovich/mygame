@@ -52,7 +52,6 @@ export interface MarketOrderDTO {
 export interface TraderProfile {
   playerId: string;
   playerName: string;
-  rating: number;              // 1-5 звёзд
   totalTrades: number;
   successfulTrades: number;
   totalVolume: Decimal;        // Общий объём торгов
@@ -64,10 +63,11 @@ export interface TraderProfile {
 export interface TraderProfileDTO {
   playerId: string;
   playerName: string;
-  rating: number;
   totalTrades: number;
   successfulTrades: number;
   totalVolume: string;
+  /** Оборот, засчитанный для VIP (server/market-vip.js). В таблице лидеров его нет. */
+  vipVolume?: string;
   memberSince: number;
   guildId?: string;
   badges: TraderBadge[];
@@ -556,7 +556,6 @@ export const MARKET_CONSTANTS = {
   DEFAULT_OFFER_HOURS: 24,
   
   // Гильдии
-  GUILD_CREATE_COST: 10_000,
   MIN_GUILD_NAME_LENGTH: 3,
   MAX_GUILD_NAME_LENGTH: 24,
   MIN_GUILD_TAG_LENGTH: 2,
@@ -580,12 +579,12 @@ export function getGuildLevelExperience(level: number): number {
   return 1000 * Math.pow(2, level - 1);
 }
 
-// Расчёт комиссии
+// Расчёт комиссии. vipVolume — засчитанный оборот, а не весь (аудит 12.2026, п. 136)
 export function calculateFeePercent(
-  totalVolume: number,
+  vipVolume: number,
   hasGuild: boolean
 ): number {
-  if (totalVolume >= MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD) {
+  if (vipVolume >= MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD) {
     return MARKET_CONSTANTS.VIP_FEE_PERCENT;
   }
   if (hasGuild) {

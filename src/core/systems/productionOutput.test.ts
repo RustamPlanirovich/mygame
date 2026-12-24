@@ -155,6 +155,14 @@ describe('бонус культурных зданий (bigplan 52)', () => {
   });
 });
 
+describe('счастье населения (аудит 12.2026, п. 163)', () => {
+  it('умножает выпуск завода, не трогает энергию и не боится мусора из сейва', () => {
+    expect(outputMultiplier(input({ happinessMultiplier: 0.9 })).toNumber()).toBeCloseTo(0.9, 9);
+    expect(outputMultiplier(input({ resource: 'energy', happinessMultiplier: 1.1 })).toNumber()).toBe(1);
+    expect(outputMultiplier(input({ happinessMultiplier: Number.NaN })).toNumber()).toBe(1);
+  });
+});
+
 describe('множитель только для энергии (престиж, bigplan 59)', () => {
   it('«Имперское Наследие» поднимает энергию и не трогает остальные ресурсы', () => {
     expect(outputMultiplier(input({ resource: 'energy', energyOutputMultiplier: 1.25 })).toNumber()).toBeCloseTo(1.25, 9);

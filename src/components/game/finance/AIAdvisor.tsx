@@ -9,7 +9,7 @@ import { useFinanceStore } from '../../../features/financeStore';
 import { formatNumber, D } from '../../../core/math/format';
 import { ADVISOR_PRICES } from '../../../core/gameTypes.ai';
 import type { FinancialAdvisorTier, AdvisorRecommendation } from '../../../core/gameTypes.ai';
-import { Alert, Badge, EmptyState, Field, Panel, Stat } from '../../ui';
+import { Badge, EmptyState, Field, Panel, Stat } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 
 // memo: родительская FinancePanel рендерится на каждый тик, пропсов у компонента нет.
@@ -203,15 +203,10 @@ function AIAdvisorImpl() {
       <div className="space-y-4">
         <Panel title="🤖 AI Финансовый советник">
           <p className="text-slate-400 text-sm mb-4">
-            Получайте рекомендации от искусственного интеллекта по торговле акциями, фондами и управлению
-            кредитами.
+            Советы по торговле акциями, фондами и управлению кредитами. Прогноз считает модель рынка — та же,
+            что двигает цены.
           </p>
 
-          {!aiEnabled && (
-            <Alert tone="warning">
-              <GameIcon icon="⚠️" /> DeepSeek AI не подключён. Будут использоваться базовые алгоритмы анализа.
-            </Alert>
-          )}
         </Panel>
 
         {/* Тарифы в столбик: в половине панели пункты вроде «Рекомендации по
@@ -328,12 +323,12 @@ function AIAdvisorImpl() {
         {aiEnabled ? (
           <div className="text-sm text-green-400 flex items-center gap-1">
             <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
-            DeepSeek AI подключён
+            Прогноз считает модель рынка, пояснения к нему пишет ИИ
           </div>
         ) : (
           <div className="text-sm text-yellow-400 flex items-center gap-1">
             <span className="w-2 h-2 bg-yellow-400 rounded-full" />
-            Базовый анализ
+            Прогноз и пояснения — от модели рынка
           </div>
         )}
 

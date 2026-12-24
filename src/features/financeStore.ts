@@ -58,12 +58,18 @@ import {
   trimLoans,
 } from '../utils/loanCalculator';
 import { D, formatNumber } from '../core/math/format';
+import type { BankFacts } from '../core/systems/runLoss';
 import { getServerStockPrices } from '../utils/marketApi';
 import { notify } from '../utils/notifications';
 
 // ==========================================
 // ТИПЫ STORE
 // ==========================================
+
+/** Престиж и вознесение: банк с нуля, а купленный советник остаётся — о нём решения не было. */
+export interface FinanceResetOptions {
+  keepAdvisor?: boolean;
+}
 
 interface FinanceStore extends FinanceState {
   // Данные рынка (не сохраняются, генерируются)
@@ -120,7 +126,7 @@ interface FinanceStore extends FinanceState {
   getTotalPortfolioValue: () => Decimal;
   
   // Сброс
-  resetFinance: () => void;
+  resetFinance: (options?: FinanceResetOptions) => void;
 }
 
 // ==========================================
@@ -1376,7 +1382,7 @@ export const useFinanceStore = create<FinanceStore>()(
       // СБРОС
       // ========================================
       
-      resetFinance: () => {
+      resetFinance: (options) => {
         const { stocks, funds } = get();
         const now = Date.now();
         // Цены общие для всех игроков, к партии они не относятся: каталог с ценами сервера
@@ -1393,6 +1399,7 @@ export const useFinanceStore = create<FinanceStore>()(
           funds: keepPrices ? funds : createAllFunds(),
           marketEvents: [],
         });
+        if (options?.keepAdvisor) return;
         pendingAdvisor = undefined;
         advisorBridge?.reset();
       },
@@ -1424,8 +1431,28 @@ export const useFinanceStore = create<FinanceStore>()(
  * Полный сброс финансов. Нужен gameStore.resetGame: новая игра обязана начинаться без
  * кредитов и портфеля предыдущей, иначе долг переезжает в свежую партию.
  */
-export function resetFinanceState(): void {
-  useFinanceStore.getState().resetFinance();
+export function resetFinanceState(options?: FinanceResetOptions): void {
+  useFinanceStore.getState().resetFinance(options);
+}
+
+/**
+ * Финансы в конце забега: счёт, вклады, кредиты и бумаги сгорают, советник остаётся (аудит 12.2026,
+ * п. 135). Зовётся при любом перезапуске — престиж, вознесение, выход из «Творческого режима»:
+ * деньги одного забега не должны переезжать в следующий через банк.
+ */
+export function resetRunFinance(): void {
+  resetFinanceState({ keepAdvisor: true });
+}
+
+/** Банк игрока одной сводкой: по ней экран престижа говорит, что сгорит (аудит 12.2026, п. 135). */
+export function bankFacts(): BankFacts {
+  const s = useFinanceStore.getState();
+  return {
+    account: D(s.bank.balance),
+    savings: D(s.bank.savingsBalance),
+    investments: s.getTotalPortfolioValue(),
+    debt: outstandingDebt(s.loans),
+  };
 }
 
 export function serializeFinance(): Record<string, unknown> {

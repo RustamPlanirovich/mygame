@@ -14,7 +14,7 @@
 import { gunzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from './gameStore';
-import { serializeGame } from './gameSave';
+import { deserializeGame, serializeGame } from './gameSave';
 import type { GameState } from '../core/gameTypes';
 
 /** Токен нужен только чтобы `isAuthenticated()` пропустил загрузку дальше. */
@@ -43,7 +43,6 @@ describe('загрузка сейва: продвинутые настройки
     }));
     const store = useGameStore.getState();
     store.setBuildingMode(TILE, 'economy');
-    store.setOutputPriority(TILE, 5);
     store.updateAutoSell(TILE, { enabled: true, resource: 'ore', threshold: 60, keepAmount: '0' });
     store.upsertBuildingRule(TILE, {
       id: 'rule_test',
@@ -85,14 +84,13 @@ describe('загрузка сейва: продвинутые настройки
     const settings = useGameStore.getState().grid.tileSettings?.[TILE];
     expect(settings).toBeDefined();
     expect(settings?.mode).toBe('economy');
-    expect(settings?.outputPriority).toBe(5);
     expect(settings?.autoSell).toEqual([
       { enabled: true, resource: 'ore', threshold: 60, keepAmount: '0' },
     ]);
     expect(settings?.rules?.map((r) => r.id)).toEqual(['rule_test']);
   };
 
-  it('loadGameFromSave: режим, приоритет, авто-продажа и правила возвращаются', async () => {
+  it('loadGameFromSave: режим, авто-продажа и правила возвращаются', async () => {
     const res = await useGameStore.getState().loadGameFromSave(1);
     expect(res.ok).toBe(true);
     expectRestored();
@@ -102,6 +100,14 @@ describe('загрузка сейва: продвинутые настройки
   it('loadGame: настройки возвращаются при входе в игру', async () => {
     await useGameStore.getState().loadGame();
     expectRestored();
+  });
+
+  // Износ, приоритеты и лимиты игра не читала никогда — из старых сейвов они уходят (аудит 12.2026, п. 71).
+  it('старые поля без дела в новый сейв не переносятся', async () => {
+    const settings = (savePayload.grid as { tileSettings: Record<string, object> }).tileSettings;
+    Object.assign(settings[TILE], { health: 40, outputPriority: 5, inputPriorities: { ore: 1 }, storageLimits: [], stats: {} });
+    const { grid } = deserializeGame(savePayload);
+    expect(Object.keys(grid!.tileSettings![TILE]).sort()).toEqual(['autoSell', 'buildingId', 'mode', 'rules', 'tileKey']);
   });
 
   /*

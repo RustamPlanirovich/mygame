@@ -9,6 +9,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { checkAchievements, createAchievementMeter } from './achievementsHelpers';
 import { getAchievementById } from '../core/constants/achievements';
+import { D } from '../core/math/format';
 import { useGameStore } from '../features/gameStore';
 import type { GameState } from '../core/gameTypes';
 
@@ -41,9 +42,17 @@ describe('условия, которые раньше были недостиж�
     expect(captureUnlocks(stateWith({ bossKills: 10 }))).toContain('boss_hunter');
   });
 
-  it('«Непобедимый» — по числу отбитых волн', () => {
-    expect(captureUnlocks(stateWith({ attacksDefended: 49 }))).not.toContain('invincible');
-    expect(captureUnlocks(stateWith({ attacksDefended: 50 }))).toContain('invincible');
+  it('«Непобедимый» — по атакам на платформы, а не по волнам базы (аудит 12.2026, п. 167)', () => {
+    expect(captureUnlocks(stateWith({ attacksDefended: 500, platformDefenseStreak: 49 }))).not.toContain('invincible');
+    expect(captureUnlocks(stateWith({ platformDefenseStreak: 50 }))).toContain('invincible');
+  });
+
+  it('«Произведите N» — по выпуску за всё время, а не по запасу на складе (п. 167)', () => {
+    const state = stateWith({ lifetimeResourcesProduced: { steel: D(49_999) } });
+    const rich = { ...state, resources: { ...state.resources, steel: { ...state.resources.steel, amount: D(1e9) } } };
+    expect(captureUnlocks(rich)).not.toContain('steel_tycoon');
+    // Сталь ушла в дело, склад пуст — произведена она всё равно.
+    expect(captureUnlocks(stateWith({ lifetimeResourcesProduced: { steel: D(50_000) } }))).toContain('steel_tycoon');
   });
 
   it('«Торговец» и «Мастер рынка» — по выполненным контрактам', () => {
@@ -70,6 +79,24 @@ describe('условия, которые раньше были недостиж�
   it('«Выживший» — за пережитую цепную реакцию', () => {
     expect(captureUnlocks(stateWith({ chainReactionsSurvived: 0 }))).not.toContain('survivor');
     expect(captureUnlocks(stateWith({ chainReactionsSurvived: 1 }))).toContain('survivor');
+  });
+
+  it('«Крепость» — по турелям базы и платформ вместе (аудит 12.2026, п. 74)', () => {
+    const state = stateWith({});
+    const turrets = (id: string, count: number) =>
+      Object.fromEntries(Array.from({ length: count }, (_, i) => [`${i},0`, id]));
+    const withTurrets = (base: number): GameState => ({
+      ...state,
+      grid: { ...state.grid, tiles: turrets('turret_mk1', base) },
+      galaxies: {
+        ...state.galaxies,
+        platforms: [
+          { grid: { tiles: { ...turrets('defense_turret_mk1', 4), '9,9': 'defense_turret_mk2', '8,8': 'shield_generator_mk1' } } },
+        ] as unknown as GameState['galaxies']['platforms'],
+      },
+    });
+    expect(captureUnlocks(withTurrets(14))).not.toContain('fortress');
+    expect(captureUnlocks(withTurrets(15))).toContain('fortress');
   });
 
   it('«Мастер караванов» — по доставленным караванам', () => {

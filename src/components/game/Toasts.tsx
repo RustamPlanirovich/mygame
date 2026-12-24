@@ -24,6 +24,7 @@ import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { SCENARIO_DONE_TITLE } from '../../core/constants/scenario';
 import {
+  boostLabel,
   formatBoostTimeRemaining,
   getBoostTypeName,
   getSignalRewardDescription,
@@ -271,7 +272,7 @@ export function Toasts() {
         >
           <Sparkles className="h-3.5 w-3.5 shrink-0 text-accent" />
           <span className="min-w-0 flex-1 truncate text-[11px] text-content-secondary">
-            Буст ×{boost.multiplier}
+            {boostLabel(boost)}
           </span>
           <span className="shrink-0 font-mono text-[10px] tabular-nums text-accent">
             {formatBoostTimeRemaining(boost)}

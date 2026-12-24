@@ -55,7 +55,7 @@ export interface DemolitionPlan {
   countByBuilding: Record<string, number>;
   /** Сколько ресурсов вернуть (уже с учётом ставки возврата). */
   refund: Partial<Record<ResourceType, Decimal>>;
-  /** Кредиты к возврату (за незавершённые улучшения на этих клетках). */
+  /** Кредиты к возврату: доля уплаченного за постройку и всё за незавершённые работы. */
   refundCredits: Decimal;
   /** Клетки, которые пропущены, и почему — чтобы UI не врал «снесено N». */
   skipped: Array<{ key: string; reason: 'empty' | 'unknown-building' | 'base' }>;
@@ -136,6 +136,11 @@ export function planDemolition(
     /** Уровни клеток: без них у руины не посчитать вложенное в улучшения. */
     tileLevels?: Record<string, number>;
     /**
+     * Сколько кредитов заплачено за постройку на клетке. Не цена из каталога: старые здания
+     * кредитов не стоили, а множитель цены и скидки с тех пор могли измениться (аудит, п. 72).
+     */
+    tilePaidCredits?: Record<string, string>;
+    /**
      * Доля возврата за руину, 0.25–0.5 (rollRuinRefundRate). Бросок делает вызывающий:
      * план обязан оставаться чистой функцией, иначе его нельзя проверить тестом.
      */
@@ -211,13 +216,19 @@ export function planDemolition(
     const group = finished.get(buildingId) ?? { building, intact: 0, ruins: 0 };
     finished.set(buildingId, group);
 
+    const isRuin = options.isRuined?.(key) ?? false;
+    const paidCredits = options.tilePaidCredits?.[key];
+    if (paidCredits) {
+      plan.refundCredits = plan.refundCredits.add(new Decimal(paidCredits).mul(isRuin ? ruinRate : rate));
+    }
+
     /*
      * Разбор руины (bigplan.md, пункт 38) считается иначе, чем обычный снос: доля меньше
      * (25–50% против 75%), но берётся со ВСЕГО вложенного — постройки и всех улучшений.
      * Обычный снос по-прежнему отдаёт только долю постройки: менять его экономику
      * задним числом значило бы переписать баланс там, где об этом никто не просил.
      */
-    if (!options.isRuined?.(key)) {
+    if (!isRuin) {
       group.intact++;
       continue;
     }

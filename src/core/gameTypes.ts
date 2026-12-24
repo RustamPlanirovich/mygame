@@ -374,7 +374,6 @@ export interface CurrencyState {
 }
 
 export interface MetaState {
-  qubits: Decimal;
   lifetimeEnergyProduced: Decimal;
   // Soft currency from expeditions, used for Production Matrix upgrades.
   blueprints: Decimal;
@@ -384,14 +383,6 @@ export type ProductionMatrixUpgradeId = 'cold_fusion' | 'molecular_stability' | 
 
 export interface ProductionMatrixState {
   levels: Record<ProductionMatrixUpgradeId, number>;
-}
-
-export type QuantumNetUpgradeId = 'chrono_shift' | 'memory_preservation';
-
-export interface QuantumNetState {
-  levels: Record<QuantumNetUpgradeId, number>;
-  // Used by Memory Preservation.
-  preservedBuildingId: string | null;
 }
 
 export interface ExpeditionState {
@@ -505,6 +496,8 @@ export interface Enemy {
   distance: number;
   // Distance units per second (from 1.0 to 0.0)
   speed: number;
+  /** Номер в волне: по нему флот решает, кого перехватить (core/systems/fleetBattle.ts). */
+  order?: number;
 }
 
 export interface CombatState {
@@ -819,7 +812,10 @@ export interface Ship {
   armor: Decimal;
   speed: number; // Movement speed (0-1)
   // Assignment
-  assignedTo?: string; // Platform ID or 'main_base'
+  /** Пост: 'main_base', id платформы или каравана. Нет — корабль в резерве. */
+  assignedTo?: string;
+  /** Вызван из резерва «Автозащитой»: после боя вернётся. У приписанного игроком поля нет. */
+  onCall?: boolean;
   status: 'idle' | 'defending' | 'attacking' | 'damaged' | 'repairing';
   // Experience and upgrades
   experience: number;
@@ -828,8 +824,10 @@ export interface Ship {
 
 export interface FleetState {
   ships: Ship[];
-  // Auto-assign ships to platforms under attack?
+  /** Резерв сам летит туда, где идёт бой (core/systems/fleetBattle.ts). */
   autoDefend: boolean;
+  /** Уходить на ремонт у порога прочности, а не гибнуть. Нет поля — включено. */
+  autoRetreat?: boolean;
   /**
    * Очередь постройки кораблей (bigplan.md, пункт 25).
    *
@@ -912,6 +910,13 @@ export interface GridState {
    * Работа хранит абсолютное время старта, поэтому достраивается за оффлайн сама.
    */
   tileJobs?: Record<string, import('./systems/construction').TileJob>;
+  /*
+   * Сколько кредитов ЗАПЛАЧЕНО за постройку здания на клетке, десятичной строкой. key = "x,y".
+   * Снос возвращает долю именно этого, а не цены из каталога: здания, поставленные до того, как
+   * постройка стала стоить кредитов (аудит 12.2026, п. 72), достались даром, и возврат за них
+   * печатал бы деньги. Нет записи — не платили ничего.
+   */
+  tilePaidCredits?: Record<string, string>;
   // key = "x,y"; value = deposit type (where extraction buildings can be placed)
   deposits?: Record<string, DepositType>;
   /*
@@ -1103,6 +1108,7 @@ export interface PlayerStats {
   totalPlayTime: number;            // Секунд всего
   sessionsCount: number;            // Количество сессий
   currentSessionStart: number;      // Timestamp начала текущей сессии
+  /** Выпуск зданий и офлайн-добыча за всё время, без энергии — см. core/systems/producedTotals.ts. */
   lifetimeResourcesProduced: Partial<Record<ResourceType, Decimal>>;
   lifetimeResourcesSpent: Partial<Record<ResourceType, Decimal>>;
   lifetimeCreditsEarned: Decimal;
@@ -1134,6 +1140,11 @@ export interface PlayerStats {
   bossKills: number;
   /** Волн атак отбито без потери базы. */
   attacksDefended: number;
+  /**
+   * Атак на платформы отбито подряд. Единственный счётчик, который обнуляется: «Непобедимый»
+   * просит пятьдесят атак БЕЗ потери платформ (аудит 12.2026, п. 167).
+   */
+  platformDefenseStreak: number;
   /** Караванов доставлено успешно (не потеряно по пути). */
   caravansDelivered: number;
   /** Получено награды от редких случайных событий. */
@@ -1178,6 +1189,7 @@ export interface SignalReward {
   // Бусты
   productionMultiplier?: number;
   boostDuration?: number;           // В миллисекундах
+  energyCost?: number;              // Множитель расхода энергии: 0 — бесплатно
   // Другие награды
   artifact?: string;                // ID артефакта
   darkMatter?: Decimal;
@@ -1204,6 +1216,8 @@ export interface ActiveBoost {
   expiresAt: number;
   multiplier: number;
   affectedResources?: ResourceType[]; // Если пусто - все ресурсы
+  /** Множитель расхода энергии зданиями, пока буст действует. Нет — не меняет. */
+  energyCost?: number;
 }
 
 export interface SignalInterceptionState {
@@ -1286,7 +1300,6 @@ export interface GameState {
   starChart: StarChartState;
   aegis: AegisState;
   productionMatrix: ProductionMatrixState;
-  quantumNet: QuantumNetState;
   politics: PoliticsState; // New: Politics system
   galaxies: GalaxiesState; // New: Galaxy system
   fleet: FleetState; // New: Fleet system
@@ -1451,15 +1464,11 @@ export interface GameState {
   buyStarChartUpgrade: (id: StarChartUpgradeId) => void;
   buyAegisUpgrade: (id: AegisUpgradeId) => void;
   buyProductionMatrixUpgrade: (id: ProductionMatrixUpgradeId) => void;
-  buyQuantumNetUpgrade: (id: QuantumNetUpgradeId) => void;
-  setQuantumNetPreservedBuildingId: (buildingId: string | null) => void;
   emergencyRepairBase: () => boolean; // Returns true if repair was successful
   activatePolicy: (id: PolicyId) => void;
   deactivatePolicy: (id: PolicyId) => void;
-  prestigeReset: () => void;
   startExpedition: () => void;
   resetGame: () => void;
-  startNewGame: () => Promise<{ ok: boolean; error?: string }>;
   // Galaxy system actions
   switchGalaxy: (galaxyId: GalaxyId) => void;
   unlockGalaxy: (galaxyId: GalaxyId) => void;
@@ -1479,10 +1488,9 @@ export interface GameState {
   repairShip: (shipId: string) => void;
   scrapShip: (shipId: string) => void;
   toggleAutoDefend: () => void;
+  toggleAutoRetreat: () => void;
+  retreatShip: (shipId: string) => void;
   // Platform combat and repair
-  spawnPlatformEnemy: (platformId: string) => void;
-  processPlatformCombat: (platformId: string, dt: number) => void;
-  updatePlatformDefenses: (platformId: string) => void;
   repairPlatform: (platformId: string, repairType: 'hull' | 'armor' | 'shield' | 'all') => void;
   // Notifications
   addNotification: (notification: Omit<Notification, 'id' | 'timestamp' | 'read'>) => void;
@@ -1496,7 +1504,6 @@ export interface GameState {
    * (bigplan.md, пункт 9). Ошибки глотает: не забранное начисление никуда не денется.
    */
   drainPendingGrants: () => Promise<void>;
-  markNotificationRead: (notificationId: string) => void;
   clearNotifications: () => void;
   // Intergalactic logistics
   sendCaravan: (fromId: string, toId: string, resources: Partial<Record<ResourceType, Decimal>>) => void;
@@ -1511,7 +1518,6 @@ export interface GameState {
   toggleBuildingDisabled: (coord: GridCoord) => void;
   // Random events system (Фаза 8.6)
   resolveEvent: (eventId: string, choiceId?: string) => void;
-  dismissEvent: (eventId: string) => void;
   toggleRandomEvents: () => void;
   // Achievements system (Фаза 8.7)
   unlockAchievement: (achievementId: string) => void;
@@ -1555,7 +1561,14 @@ export interface GameState {
     accountPinsImported?: boolean;
   }) => void;
   // Megastructures system (Фаза 9)
+  /** Внести на мегаструктуру: не больше имеющегося и недостающего. Внесено всё — стройка началась. */
+  fundMegastructure: (megastructureId: MegastructureId, want: MegastructureFunds) => void;
+  /** Забрать взносы: что не влезло на склад, остаётся во взносах. */
+  withdrawMegastructureFunds: (megastructureId: MegastructureId) => void;
+  /** Начать стройку, когда всё внесено (цену снизили, стройку отменяли). */
   startMegastructure: (megastructureId: MegastructureId) => void;
+  /** Остановить стройку: взносы остаются внесёнными, пройденное время пропадает. */
+  cancelMegastructure: (megastructureId: MegastructureId) => void;
   toggleMegastructure: (megastructureId: MegastructureId, active: boolean) => void;
   // Endgame system (Фаза 9)
   checkEndingRequirements: (endingId: EndingId) => void;
@@ -1574,6 +1587,8 @@ export interface GameState {
   toggleFastMode: () => void;
   // Ascension system (Phase 2 - infinitely.md)
   checkAscensionRequirements: () => boolean;
+  /** Купить уровень улучшения за Ascension Points. */
+  buyAscensionUpgrade: (upgradeId: AscensionUpgradeId) => void;
   calculateAscensionGain: () => number;
   performAscension: () => void;
   // Repeatable research system (Phase 3 - infinitely.md)
@@ -1599,26 +1614,16 @@ export interface GameState {
   updateSignals: () => void;
   toggleSignals: (enabled: boolean) => void;
   // Quest system
-  updateQuestProgress: (questId: string, amount: number) => void;
   claimQuestReward: (questId: string) => void;
-  activateQuest: (questId: string) => void;
   // Map system (Phase 4)
   startMap: (mapId: import('./gameTypes.maps').MapId) => void;
   completeMap: () => void;
-  abandonMap: () => void;
-  triggerMapEvent: () => void;
   
   // ФАЗА 5: Продвинутые настройки зданий
-  getTileSettings: (tileKey: string) => import('./gameTypes.buildings').TileBuildingSettings | null;
   updateTileSettings: (tileKey: string, updates: Partial<import('./gameTypes.buildings').TileBuildingSettings>) => void;
   setBuildingMode: (tileKey: string, mode: import('./gameTypes.buildings').BuildingMode) => void;
   setBuildingEnabled: (tileKey: string, enabled: boolean) => void;
-  setInputPriority: (tileKey: string, resource: ResourceType, priority: import('./gameTypes.buildings').ResourcePriority) => void;
-  setOutputPriority: (tileKey: string, priority: import('./gameTypes.buildings').ResourcePriority) => void;
   updateAutoSell: (tileKey: string, config: import('./gameTypes.buildings').AutoSellConfig) => void;
-  removeAutoSell: (tileKey: string, resource: ResourceType) => void;
-  addStorageLimit: (tileKey: string, limit: import('./gameTypes.buildings').StorageLimit) => void;
-  removeStorageLimit: (tileKey: string, resource: ResourceType) => void;
   /*
    * Правила автоматизации (bigplan 42). Заменили нерабочие «условия» Фазы 5.
    * `applyBuildingRules` зовёт ИГРОВОЙ ЦИКЛ раз в секунду, а не tick: правила выдают
@@ -1627,9 +1632,6 @@ export interface GameState {
   upsertBuildingRule: (tileKey: string, rule: import('./systems/buildingRules').BuildingRule) => void;
   removeBuildingRule: (tileKey: string, ruleId: string) => void;
   applyBuildingRules: () => void;
-  setBuildingModeForAll: (buildingId: string, mode: import('./gameTypes.buildings').BuildingMode) => void;
-  repairBuilding: (tileKey: string) => void;
-  repairAllBuildings: () => void;
 }
 
 // Фаза 8.7: Система достижений
@@ -1712,7 +1714,10 @@ export interface Caravan {
   fuelPaid: Decimal; // Already paid fuel
   // Attack risk and defense
   riskLevel: number; // 0-1 (based on galaxy danger)
-  defense: Decimal; // Defense rating (based on upgrades and escorts)
+  /** Остаток прочности: засады снимают её, до конца рейса она не восстанавливается. */
+  defense: Decimal;
+  /** Прочность при отправке. Нет — караван из сейва до п. 148, её выставит первый же шаг. */
+  maxDefense?: Decimal;
   underAttackBy?: PlatformEnemy[]; // Enemies attacking this caravan
   // Escort ships
   escortShips?: string[]; // Ship IDs escorting this caravan
@@ -1721,7 +1726,7 @@ export interface Caravan {
 export interface CaravanUpgrades {
   speed: number; // Speed upgrade level (reduces travel time)
   capacity: number; // Capacity upgrade level (increases cargo limit)
-  defense: number; // Defense upgrade level (reduces attack risk)
+  defense: number; // Defense upgrade level (caravan hull)
 }
 
 export interface IntergalacticLogisticsState {
@@ -1771,14 +1776,28 @@ export interface Megastructure {
     productionBonus?: number; // Global production multiplier (e.g., 1.5 = +50%)
     researchBonus?: number; // Research points multiplier
     influenceBonus?: number; // Influence per second
-    platformCapacity?: number; // Additional platform slots
+    /** Множитель расхода энергии зданиями: 0.1 — вдесятеро меньше. */
+    energyConsumption?: number;
+    /** Караваны между галактиками прибывают сразу. */
+    instantCaravans?: boolean;
     special?: string; // Special effect description
   };
   // UI
   category: 'production' | 'science' | 'military' | 'special';
 }
 
+/** Позиция цены мегаструктуры: валюта или ресурс склада. */
+export type MegastructureFundKey = 'credits' | 'researchPoints' | 'influence' | ResourceType;
+
+/** Внесённое на одну мегаструктуру (core/systems/megastructureFunding.ts). */
+export type MegastructureFunds = Partial<Record<MegastructureFundKey, Decimal>>;
+
 export interface MegastructuresState {
+  /**
+   * Взносы (аудит 12.2026, п. 44): внесённое уже снято со склада и копится здесь. Запись живёт
+   * до конца стройки, чтобы отмена вернула ровно внесённое. Престиж и вознесение её сжигают.
+   */
+  funds: Partial<Record<MegastructureId, MegastructureFunds>>;
   // Built megastructures
   built: Partial<Record<MegastructureId, {
     completedAt: number; // timestamp
@@ -1977,6 +1996,9 @@ export interface AscensionUnlocks {
   proceduralGalaxies: boolean;    // Unlock procedural galaxy generation
 }
 
+/** Улучшения за Ascension Points (core/constants/ascension.ts). */
+export type AscensionUpgradeId = 'quantum_boost' | 'production_ascension' | 'research_transcendence';
+
 export interface AscensionState {
   // Total number of ascensions
   ascensionCount: number;
@@ -1993,6 +2015,9 @@ export interface AscensionState {
   // Permanent multipliers (increase with each ascension)
   multipliers: AscensionMultipliers;
   
+  /** Уровни купленного за AP; живут вечно, как и сами вознесения. */
+  upgrades: Partial<Record<AscensionUpgradeId, number>>;
+
   // Features unlocked through ascension
   unlocks: AscensionUnlocks;
   

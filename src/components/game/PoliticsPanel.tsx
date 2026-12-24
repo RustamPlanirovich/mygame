@@ -10,6 +10,9 @@ import {
 import { Landmark, Info, XCircle } from 'lucide-react';
 import { notify } from '../../utils/notifications';
 import { technologyLabel } from '../../core/i18n/label';
+import { formatTimeRemaining } from '../../utils/contractHelpers';
+import { secondsUntilBroke } from '../../core/systems/influenceReserve';
+import { useInfluenceFlow } from './useInfluenceFlow';
 import { GameIcon, IconText } from '../ui/icons';
 
 const CATEGORY_LABELS: Record<PolicyCategory, string> = {
@@ -40,10 +43,12 @@ export function PoliticsPanel() {
     return politics.activePolicies.map(id => POLICIES[id]).filter(Boolean);
   }, [politics.activePolicies]);
   
-  const totalUpkeep = useMemo(() => {
-    return activePolicies.reduce((sum, policy) => sum + (policy?.influenceUpkeep ?? 0), 0);
-  }, [activePolicies]);
-  
+  // Приход и содержание — те же, что в тике: по ним же он предупредит и отключит (п. 165).
+  const { income, upkeep: totalUpkeep, secondsLeft } = useInfluenceFlow();
+  /** На сколько хватит влияния, если включить ещё и эту политику. `null` — хватит насовсем. */
+  const secondsWith = (cost: number, upkeep: number) =>
+    secondsUntilBroke(influence - cost, income, totalUpkeep + upkeep);
+
   const categorizedPolicies = useMemo(() => {
     return getPoliciesByCategory(selectedCategory);
   }, [selectedCategory]);
@@ -82,10 +87,14 @@ export function PoliticsPanel() {
         </div>
         
         {/* Stats */}
-        <div className="grid grid-cols-3 gap-1.5 text-[10px]">
+        <div className="grid grid-cols-4 gap-1.5 text-[10px]">
           <div className="bg-slate-700/50 rounded px-2 py-1.5">
             <div className="text-slate-400">Влияние</div>
             <div className="text-purple-300 font-bold">{formatNumber(influence)}</div>
+          </div>
+          <div className="bg-slate-700/50 rounded px-2 py-1.5">
+            <div className="text-slate-400">Приход/с</div>
+            <div className="text-green-300 font-bold">+{formatNumber(income)}</div>
           </div>
           <div className="bg-slate-700/50 rounded px-2 py-1.5">
             <div className="text-slate-400">Активных</div>
@@ -96,6 +105,13 @@ export function PoliticsPanel() {
             <div className="text-red-300 font-bold">-{totalUpkeep.toFixed(1)}</div>
           </div>
         </div>
+        {totalUpkeep > 0 && (
+          <p className={`mt-1.5 text-[10px] ${secondsLeft === null ? 'text-slate-400' : 'text-orange-300'}`}>
+            {secondsLeft === null
+              ? 'Приход покрывает содержание: политики работают, пока вы их не отключите.'
+              : `Влияния хватит на ${formatTimeRemaining(secondsLeft)}. На нуле все политики отключатся, включать их придётся вручную.`}
+          </p>
+        )}
       </div>
 
       {/* Active Policies */}
@@ -153,6 +169,7 @@ export function PoliticsPanel() {
               politics.maxActivePolicies
             );
             const isExpanded = expandedPolicyId === policy.id;
+            const lasts = secondsWith(policy.influenceCost, policy.influenceUpkeep);
             
             // Check if prerequisites are met
             const prerequisitesMet = !policy.prerequisites || policy.prerequisites.every(
@@ -274,6 +291,11 @@ export function PoliticsPanel() {
                       {policy.effects.researchMultiplier && policy.effects.researchMultiplier !== 1 && (
                         <div className="text-purple-300">
                           Исследования: {((policy.effects.researchMultiplier - 1) * 100).toFixed(0)}%
+                        </div>
+                      )}
+                      {!isActive && check.can && lasts !== null && (
+                        <div className="text-orange-300">
+                          Влияния хватит на {formatTimeRemaining(lasts)}
                         </div>
                       )}
                     </div>

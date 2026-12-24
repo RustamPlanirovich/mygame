@@ -1,10 +1,46 @@
 import Decimal from 'break_eternity.js';
 import type { Megastructure, MegastructureId, GameEnding, EndingId, TechnologyId, GameState, MegastructuresState } from '../gameTypes';
-import { resourceLabel } from '../i18n/label';
+import { D } from '../math/format';
+import { balanceNumber, tuneFields } from '../tuning/balance';
 import { TECHNOLOGIES } from './technologies';
 import { ANCIENT_ARTIFACT_COUNT, countAncientArtifacts } from './ancientArtifacts';
 
-// Мегаструктуры - финальные постройки для эндгейма
+/*
+ * ВО СКОЛЬКО РАЗ ЦЕНА НИЖЕ КАТАЛОЖНОЙ (аудит 12.2026, п. 44; решение владельца).
+ *
+ * В каталоге ниже — полные цены, как их задумывали: миллиард стали не влезает ни в один
+ * склад, и мегаструктуру не строил никто. Игрок платит цену, поделённую на эти числа, взносами
+ * (core/systems/megastructureFunding.ts). Награда за постройку делится на те же числа: при
+ * прежних наградах Сфера возвращала бы в сто раз больше кредитов, чем стоит.
+ */
+const priceDivisor = (key: string, label: string, def: number, hint?: string) =>
+  balanceNumber({
+    key: `megastructures.price_divisor.${key}`,
+    group: 'Мегаструктуры',
+    section: 'Цена',
+    label,
+    hint: hint ?? 'Цена и награда из каталога делятся на это число. Уже внесённое игроками не меняется',
+    default: def,
+    min: 1,
+    max: 1e9,
+    step: 1,
+  });
+
+const PRICE_DIVISORS = {
+  resources: priceDivisor('resources', 'Делитель цены в ресурсах', 1000, 'Цена из каталога делится на это число. Уже внесённое игроками не меняется'),
+  credits: priceDivisor('credits', 'Делитель цены в кредитах', 100_000),
+  influence: priceDivisor('influence', 'Делитель цены во влиянии', 50),
+  researchPoints: priceDivisor('research_points', 'Делитель цены в очках исследований', 1),
+};
+
+/** Каталожное количество — в то, что платит (или получает) игрок. Дробей нет: округляется вверх. */
+export function megastructureAmount(kind: keyof typeof PRICE_DIVISORS, full: Decimal): Decimal {
+  const divisor = PRICE_DIVISORS[kind].get();
+  // Каталог далёк от границ double; вычитание — чтобы хвост деления не добавлял лишнюю единицу.
+  return D(Math.ceil(full.toNumber() / divisor - 1e-9));
+}
+
+// Мегаструктуры - финальные постройки для эндгейма. Цены — полные, до делителей (см. выше).
 export const MEGASTRUCTURES: Record<MegastructureId, Megastructure> = {
   dyson_sphere: {
     id: 'dyson_sphere',
@@ -28,7 +64,7 @@ export const MEGASTRUCTURES: Record<MegastructureId, Megastructure> = {
     effects: {
       energyProduction: new Decimal(100000), // +100k энергии/сек
       productionBonus: 1.5, // +50% к производству
-      special: 'Бесконечная энергия: Энергопотребление зданий снижено на 90%',
+      energyConsumption: 0.1, // здания тратят на 90% меньше энергии
     },
     category: 'production',
   },
@@ -56,9 +92,11 @@ export const MEGASTRUCTURES: Record<MegastructureId, Megastructure> = {
     requiredTechnology: 'megastructures',
     effects: {
       productionBonus: 2.0, // +100% к производству
-      platformCapacity: 100, // +100 слотов для платформ
+      /*
+       * Здесь обещали ещё «+100 слотов для платформ» и «лимит зданий до 1000». Ни у платформ, ни у
+       * зданий предела в игре нет, поднимать нечего — обещания убраны (аудит 12.2026, п. 69).
+       */
       influenceBonus: 1000, // +1000 влияния/сек
-      special: 'Безграничные просторы: Лимит зданий увеличен до 1000',
     },
     category: 'production',
   },
@@ -85,7 +123,7 @@ export const MEGASTRUCTURES: Record<MegastructureId, Megastructure> = {
     effects: {
       researchBonus: 5.0, // +400% к исследованиям
       productionBonus: 1.3, // +30% к производству
-      special: 'Межизмерительная торговля: Мгновенная телепортация ресурсов между галактиками',
+      instantCaravans: true, // «мгновенная телепортация ресурсов между галактиками»
     },
     category: 'science',
   },
@@ -113,12 +151,32 @@ export const MEGASTRUCTURES: Record<MegastructureId, Megastructure> = {
     effects: {
       researchBonus: 10.0, // +900% к исследованиям
       productionBonus: 2.5, // +150% к производству
+      // «Все здания работают с максимальной эффективностью» убрано: чем это отличается от +150 %
+      // к производству, не знал и код (аудит 12.2026, п. 69).
       influenceBonus: 5000, // +5000 влияния/сек
-      special: 'Цифровое всемогущество: Все здания работают с максимальной эффективностью',
     },
     category: 'special',
   },
 };
+
+/** Сила эффектов и время стройки — в редакторе (группа «Мегаструктуры», раздел — сооружение). */
+for (const megastructure of Object.values(MEGASTRUCTURES)) {
+  const tuned = { prefix: `megastructures.${megastructure.id}`, group: 'Мегаструктуры', section: megastructure.name };
+  tuneFields(megastructure, {
+    ...tuned,
+    fields: { buildTime: { label: 'Время стройки', unit: 'с', min: 1, max: 1e6, step: 60 } },
+  });
+  tuneFields(megastructure.effects, {
+    ...tuned,
+    fields: {
+      energyProduction: { label: 'Выработка энергии', unit: '⚡/с', min: 0, max: 1e12, step: 1000 },
+      productionBonus: { label: 'Множитель производства', hint: '1.5 — это +50 %. Прибавки разных мегаструктур складываются', min: 1, max: 100, step: 0.05 },
+      researchBonus: { label: 'Множитель исследований', hint: '5 — это +400 %. Прибавки разных мегаструктур складываются', min: 1, max: 100, step: 0.1 },
+      energyConsumption: { label: 'Множитель расхода энергии зданиями', hint: '0.1 — здания тратят вдесятеро меньше', min: 0, max: 1, step: 0.05 },
+      influenceBonus: { label: 'Влияние', unit: '/с', min: 0, max: 1e9, step: 100 },
+    },
+  });
+}
 
 // Концовки игры
 export const GAME_ENDINGS: Record<EndingId, Omit<GameEnding, 'unlocked' | 'achievedAt'>> = {
@@ -360,8 +418,21 @@ export function checkEndingRequirements(
   };
 }
 
-// Награды за постройку мегаструктуры
+// Награды за постройку мегаструктуры: каталожные, поделённые на делители цены.
 export function getMegastructureRewards(megastructureId: MegastructureId): {
+  credits: Decimal;
+  researchPoints: Decimal;
+  influence: Decimal;
+} {
+  const full = fullMegastructureRewards(megastructureId);
+  return {
+    credits: megastructureAmount('credits', full.credits),
+    researchPoints: megastructureAmount('researchPoints', full.researchPoints),
+    influence: megastructureAmount('influence', full.influence),
+  };
+}
+
+function fullMegastructureRewards(megastructureId: MegastructureId): {
   credits: Decimal;
   researchPoints: Decimal;
   influence: Decimal;
@@ -407,55 +478,49 @@ export function megastructureEnergyPerSecond(built: MegastructuresState['built']
   return total;
 }
 
-// Проверка, можно ли начать строительство мегаструктуры
-export function canBuildMegastructure(
-  megastructureId: MegastructureId,
-  state: {
-    credits: Decimal;
-    researchPoints: Decimal;
-    influence: Decimal;
-    resources: any;
-    technologies: Record<string, boolean>;
-    megastructures: any;
-  }
-): { canBuild: boolean; missingRequirements: string[] } {
-  const megastructure = MEGASTRUCTURES[megastructureId];
-  const missing: string[] = [];
+/** Что работающие мегаструктуры дают базе. Всё по единице и нулю — ничего. */
+export interface MegastructureEffects {
+  /** К выпуску зданий базы. */
+  production: number;
+  /** К приросту очков исследований. */
+  research: number;
+  /** К расходу энергии зданиями базы. */
+  energyConsumption: number;
+  influencePerSecond: number;
+  /** Караваны между галактиками прибывают сразу. */
+  instantCaravans: boolean;
+}
 
-  // Проверка технологии
-  if (!state.technologies[megastructure.requiredTechnology]) {
-    missing.push(`Требуется технология: ${megastructure.requiredTechnology}`);
-  }
-
-  // Проверка, не построена ли уже
-  if (state.megastructures?.built?.[megastructureId]) {
-    missing.push('Мегаструктура уже построена');
-  }
-
-  // Проверка валют
-  if (state.credits.lt(megastructure.buildCost.credits)) {
-    missing.push(`Недостаточно кредитов (${state.credits.toFixed(0)}/${megastructure.buildCost.credits.toFixed(0)})`);
-  }
-  if (state.researchPoints.lt(megastructure.buildCost.researchPoints)) {
-    missing.push(`Недостаточно очков исследований`);
-  }
-  if (state.influence.lt(megastructure.buildCost.influence)) {
-    missing.push(`Недостаточно влияния`);
-  }
-
-  // Проверка ресурсов
-  for (const [resource, amount] of Object.entries(megastructure.buildCost.resources)) {
-    const resourceData = state.resources[resource];
-    const available = resourceData ? resourceData.amount : new Decimal(0);
-    if (available.lt(amount)) {
-      missing.push(`Недостаточно ${resourceLabel(resource)}: ${available.toFixed(0)}/${amount.toFixed(0)}`);
-    }
-  }
-
-  return {
-    canBuild: missing.length === 0,
-    missingRequirements: missing,
+/**
+ * Действующие эффекты — одна сумма на тик и на панель (аудит 12.2026, п. 69).
+ *
+ * До этой функции тик начислял только влияние и энергию, а производство, исследования и экономия
+ * энергии оставались строками карточки с пометкой «будет учтён в game loop».
+ *
+ * ПОЧЕМУ ПРИБАВКИ СКЛАДЫВАЮТСЯ, А НЕ ПЕРЕМНОЖАЮТСЯ. Карточки обещают «+400 %» и «+900 %»
+ * исследований. Суммой это ×14, произведением — ×50 поверх множителей престижа и политик: после
+ * Врат Суперкомпьютер исследовал бы всё оставшееся дерево за минуты. С производством так же:
+ * сумма четырёх — ×4,3, произведение — ×9,75.
+ */
+export function megastructureEffects(built: MegastructuresState['built']): MegastructureEffects {
+  const out: MegastructureEffects = {
+    production: 1,
+    research: 1,
+    energyConsumption: 1,
+    influencePerSecond: 0,
+    instantCaravans: false,
   };
+  for (const id in built) {
+    if (!built[id as MegastructureId]?.active) continue;
+    const effects = MEGASTRUCTURES[id as MegastructureId]?.effects;
+    if (!effects) continue;
+    out.production += (effects.productionBonus ?? 1) - 1;
+    out.research += (effects.researchBonus ?? 1) - 1;
+    out.energyConsumption *= effects.energyConsumption ?? 1;
+    out.influencePerSecond += effects.influenceBonus ?? 0;
+    out.instantCaravans ||= effects.instantCaravans ?? false;
+  }
+  return out;
 }
 
 /** Сколько концовок в игре. Числом из данных, а не «4» в тексте: панели и сцена читают его. */

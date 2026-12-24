@@ -1,9 +1,8 @@
 import { useGameStore } from '../../features/gameStore';
-import { SHIP_DEFINITIONS, calculateShipUpgradeCost } from '../../core/constants/ships';
-import { formatNumber } from '../../core/math/format';
-import { D } from '../../core/math/format';
+import { SHIP_DEFINITIONS, calculateShipUpgradeCost, getExperienceForLevel } from '../../core/constants/ships';
+import { D, formatNumber, formatPercent } from '../../core/math/format';
 import type { Ship, ShipType } from '../../core/gameTypes';
-import { Anchor, Award, Heart, Shield, Sword, Settings, Trash2, Wrench } from 'lucide-react';
+import { Anchor, Award, Heart, LifeBuoy, Shield, Sword, Settings, Trash2, Wrench } from 'lucide-react';
 import { notify } from '../../utils/notifications';
 import { GameIcon, IconText, hasGlyph } from '../ui/icons';
 import { costIcon, costLabel } from '../../core/i18n/costLabel';
@@ -11,14 +10,35 @@ import { formatRemaining, progressOf, remainingMs } from '../../core/systems/job
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { askDestruction } from '../../features/confirmStore';
 import { scrapShipMessage } from '../../core/systems/confirmTexts';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
+import {
+  FLEET_BASE_SHARE,
+  FLEET_DOCK_REPAIR_PER_MINUTE,
+  FLEET_FIRE_SHARE,
+  FLEET_FLAGSHIP_BONUS,
+  FLEET_RETREAT_SHARE,
+  SHIP_MAX_LEVEL,
+  isDamaged,
+} from '../../core/systems/fleetBattle';
+import { baseGuardLine, fleetPosts, shipStatus, type FleetPost, type ShipStatusLine } from '../../core/systems/fleetStatus';
+
+const STATUS_CLASS: Record<ShipStatusLine['tone'], string> = {
+  reserve: 'text-gray-400',
+  post: 'text-green-400',
+  called: 'text-cyan-300',
+  dock: 'text-blue-400',
+};
 
 export function FleetPanel() {
   const ships = useGameStore((s) => s.fleet.ships);
   const autoDefend = useGameStore((s) => s.fleet.autoDefend);
+  const autoRetreat = useGameStore((s) => s.fleet.autoRetreat !== false);
   const credits = useGameStore((s) => s.currency.credits);
   const resources = useGameStore((s) => s.resources);
   const platforms = useGameStore((s) => s.galaxies.platforms);
-  
+  const caravans = useGameStore((s) => s.intergalacticLogistics.caravans);
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
+
   const buildQueue = useGameStore((s) => s.fleet.buildQueue);
   const buildShip = useGameStore((s) => s.buildShip);
   const cancelShipJob = useGameStore((s) => s.cancelShipJob);
@@ -34,6 +54,11 @@ export function FleetPanel() {
   const repairShip = useGameStore((s) => s.repairShip);
   const scrapShip = useGameStore((s) => s.scrapShip);
   const toggleAutoDefend = useGameStore((s) => s.toggleAutoDefend);
+  const toggleAutoRetreat = useGameStore((s) => s.toggleAutoRetreat);
+  const retreatShip = useGameStore((s) => s.retreatShip);
+
+  const posts = fleetPosts(platforms, caravans);
+  const guardLine = baseGuardLine(ships, autoDefend, aggregatePolicyEffects(activePolicies).specials.damage);
 
   // Утилизация стоит рядом с ремонтом и возвращает 30%: промах стоил корабля (аудит 12.2026, п. 102).
   const confirmScrap = async (ship: Ship) => {
@@ -143,6 +168,22 @@ export function FleetPanel() {
         </div>
       </div>
 
+      {/* Что флот делает прямо сейчас: раньше об этом говорила только зелёная кнопка (п. 147). */}
+      <div className="rounded-lg border border-gray-700 bg-gray-800/50 p-2.5 text-[11px] text-gray-300">
+        <div>
+          {guardLine}
+        </div>
+        <label className="mt-1.5 flex cursor-pointer items-start gap-2">
+          <input type="checkbox" checked={autoRetreat} onChange={toggleAutoRetreat} className="mt-0.5" />
+          <span>
+            Отступать на ремонт при {formatPercent(FLEET_RETREAT_SHARE.get(), 0)} прочности.
+            {!autoRetreat && (
+              <span className="text-red-300"> Выключено: корабли сражаются до гибели, погибший корабль не вернуть.</span>
+            )}
+          </span>
+        </label>
+      </div>
+
       {/* Build Ships */}
       <div className="bg-gray-800/50 rounded-lg p-3 border border-gray-700">
         <h3 className="text-base font-bold text-white mb-2 flex items-center gap-1.5">
@@ -248,7 +289,7 @@ export function FleetPanel() {
           <div className="text-3xl mb-2"><GameIcon icon="🛸" /></div>
           <div className="text-gray-400 text-sm mb-1">Флот пуст</div>
           <div className="text-[11px] text-gray-500">
-            Постройте первый корабль для защиты баз и атак
+            Постройте первый корабль: он прикроет базу, платформу или караван
           </div>
         </div>
       ) : (
@@ -265,8 +306,10 @@ export function FleetPanel() {
               onUpgrade={() => handleUpgradeShip(ship.id)}
               onAssign={(targetId) => assignShip(ship.id, targetId)}
               onRepair={() => repairShip(ship.id)}
+              onRetreat={() => retreatShip(ship.id)}
               onScrap={() => void confirmScrap(ship)}
-              platforms={platforms}
+              posts={posts}
+              status={shipStatus(ship, posts, autoDefend)}
             />
           ))}
         </div>
@@ -277,12 +320,12 @@ export function FleetPanel() {
         <div className="text-sm text-blue-300">
           <div className="font-semibold mb-1.5 text-[11px]"><GameIcon icon="ℹ️" /> Информация о флоте</div>
           <ul className="space-y-0.5 text-[10px] text-blue-200/80">
-            <li>• Корабли защищают базы от вражеских атак</li>
-            <li>• Автозащита автоматически направляет корабли на защиту атакуемых платформ</li>
-            <li>• Улучшение кораблей увеличивает их характеристики</li>
-            <li>• Поврежденные корабли можно отремонтировать за 20% от стоимости постройки</li>
-            <li>• Утилизация корабля возвращает 30% ресурсов</li>
-            <li>• Флагманы усиливают весь флот бонусами</li>
+            <li>• Корабль всегда в одном месте и защищает только его: базу, платформу или караван</li>
+            <li>• Без назначения — резерв: при включённой «Автозащите» летит туда, где идёт бой, и возвращается</li>
+            <li>• У базы флот берёт на себя до {formatPercent(FLEET_BASE_SHARE.get(), 0)} волны, у платформы и каравана принимает до {formatPercent(FLEET_FIRE_SHARE.get(), 0)} огня — турели и щиты нужны всегда</li>
+            <li>• В бою корабли теряют прочность и получают опыт. Вне боя чинятся сами: {formatPercent(FLEET_DOCK_REPAIR_PER_MINUTE.get(), 0)} в минуту</li>
+            <li>• Ремонт за 20% стоимости постройки — мгновенный. Утилизация возвращает 30% ресурсов</li>
+            <li>• Флагман даёт кораблям на своём посту +{formatPercent(FLEET_FLAGSHIP_BONUS.get(), 0)} урона; два флагмана не складываются</li>
           </ul>
         </div>
       </div>
@@ -296,36 +339,18 @@ interface ShipCardProps {
   onUpgrade: () => void;
   onAssign: (targetId: string) => void;
   onRepair: () => void;
+  onRetreat: () => void;
   onScrap: () => void;
-  platforms: any[];
+  posts: FleetPost[];
+  status: ShipStatusLine;
 }
 
-function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onScrap, platforms }: ShipCardProps) {
+function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onRetreat, onScrap, posts, status }: ShipCardProps) {
   const def = SHIP_DEFINITIONS[ship.type];
   const hpPercent = ship.hp.div(ship.maxHp).mul(100).toNumber();
-  const isDamaged = hpPercent < 100;
-
-  const getStatusColor = (status: Ship['status']) => {
-    switch (status) {
-      case 'idle': return 'text-gray-400';
-      case 'defending': return 'text-green-400';
-      case 'attacking': return 'text-red-400';
-      case 'damaged': return 'text-yellow-400';
-      case 'repairing': return 'text-blue-400';
-      default: return 'text-gray-400';
-    }
-  };
-
-  const getStatusLabel = (status: Ship['status']) => {
-    switch (status) {
-      case 'idle': return 'Ожидание';
-      case 'defending': return 'Защита';
-      case 'attacking': return 'Атака';
-      case 'damaged': return 'Повреждён';
-      case 'repairing': return 'Ремонт';
-      default: return status;
-    }
-  };
+  const damaged = isDamaged(ship);
+  const maxed = ship.level >= SHIP_MAX_LEVEL;
+  const nextLevel = getExperienceForLevel(ship.level);
 
   return (
     <div className="bg-gradient-to-br from-gray-800/80 to-gray-900/80 rounded-lg p-2.5 border border-gray-700 hover:border-gray-600 transition-all">
@@ -338,17 +363,24 @@ function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onScr
               <h4 className="text-sm font-bold text-white truncate">{ship.name}</h4>
               <span className="text-[10px] text-gray-400 flex-shrink-0">Ур.{ship.level}{ship.upgradeLevel > 0 && <span className="text-cyan-400">+{ship.upgradeLevel}</span>}</span>
             </div>
-            <div className={`text-[10px] ${getStatusColor(ship.status)} font-semibold`}>
-              {getStatusLabel(ship.status)}
-            </div>
+            <div className={`text-[10px] ${STATUS_CLASS[status.tone]} font-semibold`}>{status.text}</div>
           </div>
         </div>
         <div className="flex gap-1 flex-shrink-0">
-          {isDamaged && (
+          {damaged && ship.status !== 'repairing' && (
+            <button
+              onClick={onRetreat}
+              className="p-1.5 bg-blue-700 hover:bg-blue-600 text-white rounded transition-all"
+              title="Отвести в док: бесплатный ремонт, потом корабль вернётся на свой пост"
+            >
+              <LifeBuoy size={12} />
+            </button>
+          )}
+          {damaged && (
             <button
               onClick={onRepair}
               className="p-1.5 bg-green-700 hover:bg-green-600 text-white rounded transition-all"
-              title="Отремонтировать"
+              title="Отремонтировать за ресурсы — сразу"
             >
               <Wrench size={12} />
             </button>
@@ -375,6 +407,20 @@ function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onScr
                 : 'bg-red-500'
             }`}
             style={{ width: `${hpPercent}%` }}
+          />
+        </div>
+      </div>
+
+      {/* Опыт: он копится только в бою и раньше не менялся никогда */}
+      <div className="mb-2" title={maxed ? undefined : 'Опыт дают убитые враги; уровень поднимает урон, прочность и броню'}>
+        <div className="mb-0.5 flex justify-between text-[9px] text-gray-400">
+          <span>Опыт</span>
+          <span>{maxed ? 'предельный уровень' : `${Math.floor(ship.experience)} / ${nextLevel}`}</span>
+        </div>
+        <div className="h-1 overflow-hidden rounded-full bg-gray-700">
+          <div
+            className="h-full bg-purple-400 transition-all"
+            style={{ width: `${maxed ? 100 : Math.min(100, (ship.experience / nextLevel) * 100)}%` }}
           />
         </div>
       </div>
@@ -412,13 +458,13 @@ function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onScr
           Улучшить
         </button>
         <select
-          value={ship.assignedTo || ''}
+          // Вызванный «Автозащитой» приписан на время боя, а не игроком: в списке он остаётся резервом.
+          value={ship.onCall ? '' : ship.assignedTo || ''}
           onChange={(e) => onAssign(e.target.value)}
           className="flex-1 py-1.5 px-2 bg-gray-700 text-white rounded text-[11px]"
         >
-          <option value="">Без назначения</option>
-          <option value="main_base">Главная база</option>
-          {platforms.map((p) => (
+          <option value="">Резерв</option>
+          {posts.map((p) => (
             <option key={p.id} value={p.id}>{p.name}</option>
           ))}
         </select>

@@ -13,7 +13,8 @@ export const BASE_RESOURCE_PRICES: Partial<Record<ResourceType, Decimal>> = {
   ice: D(3),
   carbon: D(4),
   steel: D(15),
-  dark_matter: D(1000), // Редкий ресурс
+  // Была 1000: конденсатор окупался за 3–4 минуты против получаса у соседей (аудит 12.2026, п. 106).
+  dark_matter: D(250),
   // Фаза 2: Базовые новые ресурсы
   natural_gas: D(5),
   oil: D(6),

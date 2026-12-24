@@ -9,12 +9,12 @@ lerna-debug.log*
 
 node_modules
 dist
-# Промежуточные папки атомарной публикации сборки (tools/publish-dist.mjs)
-dist.next
-dist.prev
+# Готовящаяся и прошлая сборки (tools/dist-store.mjs)
+dist.*
 dist-ssr
 # Карты кода выносятся из dist после сборки (tools/stash-sourcemaps.mjs)
 sourcemaps
+sourcemaps.*
 *.local
 
 # Env files

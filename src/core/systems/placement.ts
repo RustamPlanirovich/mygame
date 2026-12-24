@@ -25,6 +25,10 @@ export interface PlacementInput {
   building: Pick<Building, 'id' | 'name'>;
   /** Сколько ещё нужно каждого ресурса на складе базы; пусто — хватает. */
   missing: Partial<Record<ResourceType, Decimal>>;
+  /** Сколько ещё нужно кредитов; нет или ноль — хватает. */
+  missingCredits?: Decimal;
+  /** Есть выполненные поручения с незабранной наградой: в первой главе это главный доход. */
+  rewardWaiting?: boolean;
   blueprintOwned: boolean;
   cultureOpen: boolean;
 }
@@ -64,8 +68,13 @@ export function placementRefusal(input: PlacementInput): string | null {
   if (!input.cultureOpen) return `${building.name}: нужен более высокий уровень культуры.`;
 
   const missing = Object.entries(input.missing) as Array<[ResourceType, Decimal]>;
+  const lack: string[] = [];
   if (missing.length > 0) {
-    return `Не хватает на складе базы: ${missing.map(([res, n]) => `${resourceLabel(res)} ${formatNumber(n)}`).join(', ')}.`;
+    lack.push(`Не хватает на складе базы: ${missing.map(([res, n]) => `${resourceLabel(res)} ${formatNumber(n)}`).join(', ')}.`);
   }
-  return null;
+  if (input.missingCredits?.gt(0)) {
+    lack.push(`Не хватает кредитов: ${formatNumber(input.missingCredits)} ₡.`);
+    if (input.rewardWaiting) lack.push('Заберите награду за выполненное поручение.');
+  }
+  return lack.length > 0 ? lack.join(' ') : null;
 }

@@ -2,7 +2,9 @@ import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
-import { formatNumber, D } from '../../core/math/format.ts';
+import { formatNumber, formatPercent, D } from '../../core/math/format.ts';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
+import { baseGuard } from '../../core/systems/fleetStatus';
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import { ShieldAlert } from 'lucide-react';
 import { BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
@@ -17,6 +19,12 @@ export function CombatPanel() {
   const steel = useGameStore((s) => s.resources.steel?.amount ?? D(0));
   const emergencyRepairBase = useGameStore((s) => s.emergencyRepairBase);
   const openIcarus = useUiStore((s) => s.openIcarus);
+  const ships = useGameStore((s) => s.fleet.ships);
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const guard = useMemo(
+    () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage),
+    [ships, activePolicies],
+  );
   // Отсчёт до волны ведут часы, а не combat: в тишине шаг игры его не меняет (аудит 12.2026, п. 173).
   const now = useNowTicker(1000);
 
@@ -114,6 +122,11 @@ export function CombatPanel() {
           <div className="text-[10px] text-cyber-text-dim text-right">
             <div>Враги: <span className="text-cyber-text">{combat.enemies.length}</span></div>
             <div>Турели: <span className="text-cyber-text">{turretCount}</span> · {firing ? '🔥' : '⏸️'}</div>
+            {guard && (
+              <div title="Какую часть врагов волны корабли на посту у базы берут на себя">
+                Флот: <span className="text-cyber-text">{guard.count}</span> · {formatPercent(guard.share, 0)} волны
+              </div>
+            )}
           </div>
         </div>
 

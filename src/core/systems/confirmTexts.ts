@@ -60,22 +60,39 @@ function formatPoints(points: number): string {
   return Number.isSafeInteger(points) ? points.toLocaleString('ru-RU') : formatNumber(points);
 }
 
+/** «Сгорит и это: …» — строки runLossLines; без них текст не меняется. */
+const alsoLost = (losses: readonly string[]): string[] =>
+  losses.length > 0 ? [`Сгорит и это — ${losses.join('; ')}.`] : [];
+
 /** Перед престижем: забег закончится. Что переживает сброс — по `performPrestige`. */
-export function prestigeMessage(quantumGain: number): string {
+export function prestigeMessage(quantumGain: number, losses: readonly string[] = []): string {
   return [
     `Вы получите ${formatPoints(quantumGain)} Quantum Points.`,
-    'Забег закончится: здания, склад, кредиты, технологии, платформы и флот начнутся с нуля — кроме того, что сохраняют улучшения престижа.',
-    'Останутся Quantum Points, улучшения престижа и достижения.',
+    'Забег закончится: здания, склад, кредиты, технологии, платформы, флот и мегаструктуры начнутся с нуля — кроме того, что сохраняют улучшения престижа. Банк, бумаги и долги банку обнулятся.',
+    ...alsoLost(losses),
+    'Останутся Quantum Points, улучшения престижа, достижения, культура, артефакты, сейф биржи и займы между игроками.',
+    'Отменить нельзя.',
+  ].join('\n');
+}
+
+/** Перед выходом из «Творческого режима»: тот же сброс, но без QP (аудит 12.2026, п. 68). */
+export function sandboxExitMessage(losses: readonly string[] = []): string {
+  return [
+    'Забег закончится: здания, склад, кредиты, технологии, платформы, флот и мегаструктуры начнутся с нуля. «Квантовая Память» склад песочницы не сохраняет. Банк, бумаги и долги банку обнулятся.',
+    ...alsoLost(losses),
+    'Quantum Points за песочницу не начисляются, счётчик престижей не вырастет.',
+    'Останутся прежние Quantum Points, улучшения престижа и достижения.',
     'Отменить нельзя.',
   ].join('\n');
 }
 
 /** Перед вознесением: сбрасывается ещё и сам престиж. Что остаётся — по `performAscension`. */
-export function ascensionMessage(ascensionGain: number): string {
+export function ascensionMessage(ascensionGain: number, losses: readonly string[] = []): string {
   return [
     `Вы получите ${formatPoints(ascensionGain)} Ascension Points.`,
     'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points и все улучшения престижа.',
-    'Останутся Ascension Points, бонусы вознесения и достижения.',
+    ...alsoLost(losses),
+    'Останутся Ascension Points, бонусы вознесения, достижения, культура, артефакты, сейф биржи и займы между игроками.',
     'Отменить нельзя.',
   ].join('\n');
 }

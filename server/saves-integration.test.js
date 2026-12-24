@@ -637,6 +637,28 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
     });
 
     it.each([
+      ['на карте', { currentMapId: 'map_creative' }],
+      ['ушёл с неё на другую', { currentMapId: 'map_home', sandboxRun: true }],
+    ])('«Творческий режим» (%s): взнос отклонён целиком, вывод и сейв работают', async (_name, maps) => {
+      const tab = await newTab('1000');
+      const home = { ...party('1000'), maps: { currentMapId: 'map_home', sandboxRun: false } };
+      expect((await write(tab, { data: home, vaultOp: op('deposit', '400') })).status).toBe(200);
+
+      const sandbox = (credits) => ({ ...party(credits, '50'), maps });
+      for (const extra of [{}, { resource: 'steel' }]) {
+        const refused = await write(tab, { data: sandbox('600'), vaultOp: op('deposit', '10', extra) });
+        expect([refused.status, refused.body.error]).toEqual([400, 'SANDBOX_DEPOSIT']);
+        expect(refused.body.message).toMatch(/Творческого режима.*Ничего не изменилось/);
+      }
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id), await inVault(tab.p.id, 'steel'), await revisionOf(tab)]).toEqual(['600', 400, 0, 2]);
+
+      // Отказ — операции, а не партии: следующая запись той же вкладки идёт обычным порядком.
+      expect((await write(tab, { data: sandbox('600') })).body).toMatchObject({ ok: true, vaultSeq: 1 });
+      expect((await write(tab, { data: sandbox('600'), vaultOp: op('withdraw', '150') })).body).toMatchObject({ ok: true, vaultSeq: 2 });
+      expect([await savedIn(tab.p.slotId), await inVault(tab.p.id)]).toEqual(['750', 250]);
+    });
+
+    it.each([
       ['сумма', { amount: '-5' }, 'INVALID_AMOUNT'],
       ['сумма', { amount: '1e30' }, 'INVALID_AMOUNT'],
       ['сумма', { amount: 0 }, 'INVALID_AMOUNT'],

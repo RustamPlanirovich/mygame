@@ -89,18 +89,6 @@ CREATE TABLE IF NOT EXISTS guild_chat (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Таблица заявок на вступление в гильдию
-CREATE TABLE IF NOT EXISTS guild_applications (
-  id SERIAL PRIMARY KEY,
-  guild_id UUID NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-  player_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  message TEXT,
-  status VARCHAR(20) DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
-  created_at TIMESTAMPTZ DEFAULT NOW(),
-  processed_at TIMESTAMPTZ,
-  UNIQUE(guild_id, player_id)
-);
-
 -- =============================================
 -- ИНДЕКСЫ
 -- =============================================
@@ -130,7 +118,6 @@ CREATE INDEX IF NOT EXISTS idx_guild_members_guild ON guild_members(guild_id);
 CREATE INDEX IF NOT EXISTS idx_guild_members_player ON guild_members(player_id);
 CREATE INDEX IF NOT EXISTS idx_guild_chat_guild ON guild_chat(guild_id);
 CREATE INDEX IF NOT EXISTS idx_guild_chat_time ON guild_chat(created_at);
-CREATE INDEX IF NOT EXISTS idx_guild_applications_guild ON guild_applications(guild_id) WHERE status = 'pending';
 
 -- Индексы для трейдеров
 CREATE INDEX IF NOT EXISTS idx_traders_guild ON traders(guild_id);

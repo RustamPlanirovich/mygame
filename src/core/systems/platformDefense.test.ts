@@ -266,3 +266,25 @@ describe('platformBuildLock: платформа — только когда её
     expect(platformBuildLock({ advanced_weapons: true, radar_tech: true })).toBe('defense_systems');
   });
 });
+
+describe('политика и улучшение «Защита» в обороне платформы (аудит 12.2026, пп. 149, 164)', () => {
+  const tiles = { '0,0': 'defense_turret_mk1', '1,0': 'armor_plating_mk1' };
+
+  it('«Укрепление обороны»: урон турелей ×2, урон по платформе вдвое меньше', () => {
+    const plain = defense(tiles);
+    const fortified = defense(tiles, { policy: { damage: 1, defense: 2 } });
+    expect(fortified.turretDps.div(plain.turretDps).toNumber()).toBeCloseTo(2, 9);
+    expect(fortified.damageTakenMultiplier).toBeCloseTo(plain.damageTakenMultiplier / 2, 9);
+    // Политика на урон прочности не прибавляет.
+    const angry = defense(tiles, { policy: { damage: 1.5, defense: 1 } });
+    expect(angry.turretDps.div(plain.turretDps).toNumber()).toBeCloseTo(1.5, 9);
+    expect(angry.damageTakenMultiplier).toBe(plain.damageTakenMultiplier);
+  });
+
+  it('уровень «Защиты» ускоряет собственное восстановление щита, но не генераторы', () => {
+    const own = (level: number, extra: Record<string, string> = {}) => defense(extra, { defenseLevel: level }).shieldRegenPerSecond.toNumber();
+    expect(own(0)).toBe(PLATFORM_BASE_SHIELD_REGEN);
+    expect(own(3)).toBeCloseTo(PLATFORM_BASE_SHIELD_REGEN * 1.3 ** 3, 9);
+    expect(own(3, { '0,0': 'shield_generator_mk1' }) - own(3)).toBeCloseTo(10, 9);
+  });
+});

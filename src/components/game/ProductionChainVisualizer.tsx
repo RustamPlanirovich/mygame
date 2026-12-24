@@ -6,12 +6,8 @@
  * дефицит» при полном накопителе (пункт 5 от Rustam).
  */
 
-import { useEffect, useMemo, useState } from 'react';
-import { useGameStore } from '../../features/gameStore';
-import type { GameState } from '../../core/gameTypes';
-import { energyByBuilding } from '../../core/systems/energyBalance';
-import { applyLiveData, buildFieldGraph, type LiveInput } from '../../core/systems/productionGraph';
-import { isDepositExhausted, requiredDepositForBuilding } from '../../core/systems/deposits';
+import { useMemo } from 'react';
+import { useLiveProduction } from '../../hooks/useLiveProduction';
 import {
   analyzeProductionChains,
   formatBalance,
@@ -31,121 +27,9 @@ import {
 } from '../../utils/productionChainHelpers';
 import { ArrowRight, AlertTriangle, CheckCircle, TrendingUp, Activity } from 'lucide-react';
 import { resourceLabel } from '../../core/i18n/label';
-import { D, formatNumber } from '../../core/math/format';
+import { formatNumber } from '../../core/math/format';
 import { GameIcon, IconText } from '../ui/icons';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
-
-// ============================================================================
-// ДАННЫЕ ИЗ СТОРА
-// ============================================================================
-
-/*
- * Как часто сверять расчёт со складом. Тик идёт 20 раз в секунду, и прежняя подписка на
- * `state.resources` перестраивала весь граф и перерисовывала вкладку на каждом тике.
- * Цифрам склада на этой вкладке хватает раза в секунду.
- */
-const LIVE_REFRESH_MS = 1000;
-
-interface LiveSnapshot {
-  live: LiveInput;
-  /** Эффективность энергосети 0..1: на неё тик умножает выпуск всех зданий. */
-  energyEfficiency: number;
-  /**
-   * Клетки с выработанной жилой одной строкой. Строка, а не набор: useMemo сравнивает по
-   * значению, и граф поля пересчитывается, только когда жила действительно кончилась.
-   */
-  exhaustedKey: string;
-}
-
-function readLive(s: GameState): LiveSnapshot {
-  const exhausted: string[] = [];
-  const reserves = s.grid.depositReserves;
-  if (reserves) {
-    for (const key in s.grid.tiles) {
-      if (requiredDepositForBuilding(s.grid.tiles[key]) && isDepositExhausted(reserves, key)) {
-        exhausted.push(key);
-      }
-    }
-  }
-  exhausted.sort();
-  return {
-    live: {
-      resources: s.resources,
-      energyProduction: s.energyProduction,
-      energyConsumption: s.energyConsumption,
-      // Поле новое: состояние, собранное в обход начального (старые тесты, частичный set), его
-      // не несёт, а падение вкладки из-за витринного числа хуже, чем ноль аренды на секунду.
-      energyDemonRent: s.energyDemonRent ?? D(0),
-      energyOther: s.energyOther ?? D(0),
-      energyRows: energyByBuilding(s.grid.tiles, s.energyFlow?.tiles ?? {}, s.buildings),
-    },
-    energyEfficiency: s.energyEfficiency,
-    exhaustedKey: exhausted.join(';'),
-  };
-}
-
-/** Снимок быстро меняющейся части стора раз в LIVE_REFRESH_MS — без подписки на каждый тик. */
-function useLiveSnapshot(): LiveSnapshot {
-  const [snapshot, setSnapshot] = useState(() => readLive(useGameStore.getState()));
-  useEffect(() => {
-    const id = setInterval(() => setSnapshot(readLive(useGameStore.getState())), LIVE_REFRESH_MS);
-    return () => clearInterval(id);
-  }, []);
-  return snapshot;
-}
-
-/** Граф поля + сверка со складом. Поле — по ссылкам структуры, сверка — раз в секунду. */
-function useProductionGraph(): { graph: ProductionGraph; energyEfficiency: number } {
-  // Эти ссылки меняются при постройке, сносе, улучшении, смене режима — не на каждом тике.
-  const tiles = useGameStore((s) => s.grid.tiles);
-  const tileLevels = useGameStore((s) => s.grid.tileLevels);
-  const tileEvolutionLevels = useGameStore((s) => s.grid.tileEvolutionLevels);
-  const tileSettings = useGameStore((s) => s.grid.tileSettings);
-  const tileDisabled = useGameStore((s) => s.grid.tileDisabled);
-  const tileJobs = useGameStore((s) => s.grid.tileJobs);
-  const deposits = useGameStore((s) => s.grid.deposits);
-  // Размер поля — для зоны энергосети: здание за её краем в тике не работает вовсе.
-  const width = useGameStore((s) => s.grid.width);
-  const height = useGameStore((s) => s.grid.height);
-  // Каталог после тика несёт proximityMultiplier; его ссылка стабильна, пока не менялось поле.
-  const buildings = useGameStore((s) => s.buildings);
-
-  const snapshot = useLiveSnapshot();
-  const { exhaustedKey } = snapshot;
-
-  const field = useMemo(
-    () =>
-      buildFieldGraph({
-        tiles,
-        buildings,
-        tileLevels,
-        tileEvolutionLevels,
-        tileSettings,
-        tileDisabled,
-        tileJobs,
-        deposits,
-        exhaustedTiles: new Set(exhaustedKey ? exhaustedKey.split(';') : []),
-        width,
-        height,
-      }),
-    [
-      tiles,
-      buildings,
-      tileLevels,
-      tileEvolutionLevels,
-      tileSettings,
-      tileDisabled,
-      tileJobs,
-      deposits,
-      exhaustedKey,
-      width,
-      height,
-    ],
-  );
-
-  const graph = useMemo(() => applyLiveData(field, snapshot.live), [field, snapshot.live]);
-  return { graph, energyEfficiency: snapshot.energyEfficiency };
-}
 
 // ============================================================================
 // ОФОРМЛЕНИЕ
@@ -211,12 +95,14 @@ function sortNodes(nodes: GraphNode[]): GraphNode[] {
 // ============================================================================
 
 export const ProductionChainVisualizer = () => {
-  const { graph, energyEfficiency } = useProductionGraph();
+  const { graph, state } = useLiveProduction();
+  // Доля выпуска при нехватке энергии 0..1: на неё шаг игры умножает выпуск всех зданий.
+  const { energyEfficiency } = state;
   const analysis = useMemo(() => analyzeProductionChains(graph), [graph]);
   const { chains, bottlenecks, suggestions, efficiency } = analysis;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 p-3">
       {/* Header */}
       <div className="flex items-center justify-between">
         <h3 className="text-lg font-bold text-cyber-text flex items-center gap-2">
@@ -239,8 +125,9 @@ export const ProductionChainVisualizer = () => {
         <div className="text-cyber-blue font-medium">Как читать</div>
         <div>
           <span className="text-cyber-text">Расчёт</span> — по зданиям на поле: паспортная ставка ×
-          уровень клетки × режим работы. Выключенные и строящиеся клетки не считаются. Энергия —
-          ровно как в верхней строке, вместе с арендой подпрограмм.
+          уровень клетки × режим работы, со всеми бонусами и штрафом за дальность от базы.
+          Выключенные и строящиеся клетки не считаются. Энергия — ровно как в верхней строке,
+          вместе с арендой подпрограмм.
         </div>
         <div>
           <span className="text-cyber-text">Процент</span> — какая доля потребности закрыта
@@ -248,8 +135,8 @@ export const ProductionChainVisualizer = () => {
         </div>
         <div>
           <span className="text-cyber-text">Факт</span> — как реально менялся склад за последнюю
-          секунду. Он расходится с расчётом, когда потребители простаивают или вмешиваются рынок,
-          контракты и бонусы.
+          секунду. Он расходится с расчётом, когда потребители простаивают или вмешиваются рынок
+          и контракты.
         </div>
         <div>
           <span className="text-cyber-text">Узкое место</span> — ресурс, которого потребителям

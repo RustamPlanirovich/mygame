@@ -1,53 +1,19 @@
-// Settings system types
-
+/**
+ * НАСТРОЙКИ ИГРОКА — только те, которые игра действительно читает (аудит 12.2026, п. 70).
+ *
+ * Здесь лежало ещё двадцать с лишним полей: скорость игры, качество графики, мини-карта,
+ * «пауза при потере фокуса», переназначаемые клавиши. Экран настроек их показывал и сохранял, а
+ * читать было некому. Новое поле заводят вместе с местом, которое его читает.
+ */
 export interface GameSettings {
-  // Графика
   graphics: {
-    showGrid: boolean;
-    showProximityHints: boolean;
-    showEnergyGrid: boolean;
-    showLogisticsGrid: boolean;
-    showAnimations: boolean;
-    particleEffects: boolean;
-    targetFPS: number; // Целевой FPS: 30, 60, 120
-    quality: 'low' | 'medium' | 'high'; // Качество графики
+    /** Сколько раз в секунду карта самое большее обновляет картинку: `core/systems/mapFrameGate.ts`. */
+    targetFPS: number;
   };
-  
-  // Игровой процесс
   gameplay: {
-    gameSpeed: number; // 0.5, 1, 2, 4
-    autosaveInterval: number; // в секундах, 30/60/120/300
-    autosaveEnabled: boolean;
-    pauseOnBlur: boolean; // Пауза при потере фокуса
-    confirmBuilding: boolean; // Подтверждение перед постройкой
-    confirmDestruction: boolean; // Подтверждение перед сносом
+    /** Спрашивать перед сносом: `features/confirmStore.ts`. */
+    confirmDestruction: boolean;
   };
-  
-  // Интерфейс
-  ui: {
-    showTooltips: boolean;
-    showMinimap: boolean;
-    showDashboard: boolean;
-    compactMode: boolean; // Компактный режим UI
-    tooltipDelay: number; // Задержка появления подсказок в мс
-    notificationsEnabled: boolean;
-  };
-  
-  // Горячие клавиши
-  hotkeys: {
-    togglePause: string;
-    quickSave: string;
-    quickLoad: string;
-    openBuildings: string;
-    openResearch: string;
-    openMarket: string;
-    toggleGrid: string;
-    speedUp: string;
-    speedDown: string;
-    deleteBuilding: string;
-  };
-  
-  // Аудио (для будущего)
   audio: {
     masterVolume: number;
     musicVolume: number;
@@ -56,45 +22,11 @@ export interface GameSettings {
   };
 }
 
+export const MAP_FPS_OPTIONS = [30, 60, 120] as const;
+
 export const DEFAULT_SETTINGS: GameSettings = {
-  graphics: {
-    showGrid: true,
-    showProximityHints: true,
-    showEnergyGrid: true,
-    showLogisticsGrid: true,
-    showAnimations: true,
-    particleEffects: true,
-    targetFPS: 60,
-    quality: 'high',
-  },
-  gameplay: {
-    gameSpeed: 1,
-    autosaveInterval: 30,
-    autosaveEnabled: true,
-    pauseOnBlur: false,
-    confirmBuilding: false,
-    confirmDestruction: true,
-  },
-  ui: {
-    showTooltips: true,
-    showMinimap: true,
-    showDashboard: true,
-    compactMode: false,
-    tooltipDelay: 300,
-    notificationsEnabled: true,
-  },
-  hotkeys: {
-    togglePause: 'Space',
-    quickSave: 'F5',
-    quickLoad: 'F9',
-    openBuildings: 'B',
-    openResearch: 'R',
-    openMarket: 'M',
-    toggleGrid: 'G',
-    speedUp: '+',
-    speedDown: '-',
-    deleteBuilding: 'Delete',
-  },
+  graphics: { targetFPS: 60 },
+  gameplay: { confirmDestruction: true },
   audio: {
     masterVolume: 0.7,
     musicVolume: 0.5,
@@ -102,3 +34,37 @@ export const DEFAULT_SETTINGS: GameSettings = {
     muteAll: false,
   },
 };
+
+const asObject = (value: unknown): Record<string, unknown> =>
+  value !== null && typeof value === 'object' ? (value as Record<string, unknown>) : {};
+
+const asFlag = (value: unknown, fallback: boolean): boolean => (typeof value === 'boolean' ? value : fallback);
+
+const asVolume = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+
+/**
+ * Настройки из того, что лежит на сервере. Там бывает и запись прежних версий с лишними полями, и
+ * запись без новых: раньше секции сливались целиком, и недостающее внутри секции становилось
+ * undefined, то есть, например, громкостью NaN.
+ */
+export function normalizeSettings(raw: unknown): GameSettings {
+  const { graphics, gameplay, audio } = asObject(raw);
+  const fps = asObject(graphics).targetFPS;
+  const sound = asObject(audio);
+  const base = DEFAULT_SETTINGS;
+  return {
+    graphics: {
+      targetFPS: MAP_FPS_OPTIONS.find((option) => option === fps) ?? base.graphics.targetFPS,
+    },
+    gameplay: {
+      confirmDestruction: asFlag(asObject(gameplay).confirmDestruction, base.gameplay.confirmDestruction),
+    },
+    audio: {
+      masterVolume: asVolume(sound.masterVolume, base.audio.masterVolume),
+      musicVolume: asVolume(sound.musicVolume, base.audio.musicVolume),
+      sfxVolume: asVolume(sound.sfxVolume, base.audio.sfxVolume),
+      muteAll: asFlag(sound.muteAll, base.audio.muteAll),
+    },
+  };
+}

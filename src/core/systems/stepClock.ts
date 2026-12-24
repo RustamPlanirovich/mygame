@@ -49,10 +49,9 @@ const CATCH_UP_SECONDS = defineNumber({
   step: 0.5,
 });
 
-/** Длительность шага, мс. `targetFPS` из настроек графики ниже частоты шагов замедляет и их. */
-export function stepLengthMs(targetFPS: number): number {
-  const wanted = STEPS_PER_SECOND.get();
-  return 1000 / (targetFPS > 0 ? Math.min(targetFPS, wanted) : wanted);
+/** Длительность шага, мс. */
+export function stepLengthMs(): number {
+  return 1000 / STEPS_PER_SECOND.get();
 }
 
 /** Потолок на шаги одного кадра, мс: после долгой заминки игрок не должен ждать ещё одну. */

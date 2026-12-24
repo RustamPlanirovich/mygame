@@ -33,9 +33,9 @@ export type BaseDefenseLevel =
   | 'offline'
   /** Волны нет: тишина. */
   | 'calm'
-  /** Идёт волна, но ни турелей, ни щитов не построено. */
+  /** Идёт волна, но нет ни турелей, ни щитов, ни кораблей. */
   | 'undefended'
-  /** Оборона есть, но не работает: турели без энергии либо щит пробит. */
+  /** Оборона есть, но не справится: турели без энергии, щит пробит или у базы одни корабли. */
   | 'strained'
   /** Оборона на месте и работает. */
   | 'defended';
@@ -125,6 +125,8 @@ export function computeBaseDefenseStatus(
   now: number,
   /** Мирные карты (модификатор `peaceful`) волн не получают — тревоги там не бывает. */
   isPeacefulMap = false,
+  /** Корабли на посту у базы: с ними база не беззащитна и без турелей (аудит 12.2026, п. 147). */
+  guards = 0,
 ): BaseDefenseStatus {
   const turretCount = buildings.find((b) => b.id === BASE_TURRET_ID)?.count ?? 0;
   const shieldCount = buildings.find((b) => b.id === BASE_SHIELD_ID)?.count ?? 0;
@@ -147,8 +149,9 @@ export function computeBaseDefenseStatus(
   let level: BaseDefenseLevel;
   if (!baseAlive) level = 'offline';
   else if (!alarm) level = 'calm';
-  else if (turretCount === 0 && shieldCount === 0) level = 'undefended';
-  else if (turretsStarved || shieldDown) level = 'strained';
+  else if (turretCount === 0 && shieldCount === 0 && guards === 0) level = 'undefended';
+  // Одни корабли — оборона неполная: часть волны они не берут никогда, и встретить её нечем.
+  else if (turretsStarved || shieldDown || (turretCount === 0 && shieldCount === 0)) level = 'strained';
   else level = 'defended';
 
   return {

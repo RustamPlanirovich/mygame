@@ -1,4 +1,4 @@
-import type { RandomEventType } from '../gameTypes';
+import type { PlayerStats, RandomEvent, RandomEventType } from '../gameTypes';
 import { balanceNumber, tuneFields } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
 
@@ -263,4 +263,25 @@ export const EVENT_EFFECTS = {
 export function isRareEvent(type: RandomEventType): boolean {
   const config = EVENT_CONFIGS[type];
   return !!config && config.weight <= RARE_EVENT_MAX_WEIGHT;
+}
+
+/**
+ * Счётчики «Везунчика» и «Выжившего» после события (аудит 12.2026, п. 74).
+ *
+ * Считались они только в resolveEvent, а события давно применяет сам шаг игры — действие никто не
+ * зовёт, и оба достижения были недостижимы. Награда — это положительный эффект; редкое событие с
+ * одним уроном в счёт не идёт. Нечего прибавить — возвращается та же ссылка.
+ */
+export function countEvent(stats: PlayerStats, event: Pick<RandomEvent, 'type' | 'effects'>): PlayerStats {
+  const { effects } = event;
+  const rewarded =
+    isRareEvent(event.type) &&
+    !!(effects?.resourceGain || effects?.researchPointsGain || effects?.productionMultiplier || effects?.unlockRandomTechnology);
+  const survived = event.type === 'chain_reaction';
+  if (!rewarded && !survived) return stats;
+  return {
+    ...stats,
+    rareEventRewards: stats.rareEventRewards + (rewarded ? 1 : 0),
+    chainReactionsSurvived: stats.chainReactionsSurvived + (survived ? 1 : 0),
+  };
 }

@@ -174,10 +174,18 @@ for (const galaxy of Object.values(GALAXIES)) {
   });
 }
 
-/** Цена открытия галактики. Без цены в данных — бесплатно. */
-export function galaxyUnlockCost(galaxyId: GalaxyId): { credits: number; influence: number } {
+/**
+ * Цена открытия галактики. Без цены в данных — бесплатно.
+ *
+ * @param multiplier доля цены после скидки артефактов («Карта Звёзд»): её считает и ограничивает
+ *   calculateArtifactBonuses (аудит 12.2026, п. 166)
+ */
+export function galaxyUnlockCost(galaxyId: GalaxyId, multiplier = 1): { credits: number; influence: number } {
   const cost = GALAXIES[galaxyId]?.unlockCost;
-  return { credits: cost?.credits ?? 0, influence: cost?.influence ?? 0 };
+  return {
+    credits: Math.ceil((cost?.credits ?? 0) * multiplier),
+    influence: Math.ceil((cost?.influence ?? 0) * multiplier),
+  };
 }
 
 /** Почему галактику нельзя открыть прямо сейчас. */
@@ -197,6 +205,8 @@ export function galaxyUnlockBlock(
     technologies: Partial<Record<TechnologyId, boolean>>;
     credits: Decimal;
     influence: Decimal;
+    /** Скидка артефактов — та же, что в galaxyUnlockCost. */
+    costMultiplier?: number;
   },
 ): GalaxyUnlockBlock | null {
   if (!GALAXIES[galaxyId]) return { kind: 'technology', technology: null };
@@ -204,7 +214,7 @@ export function galaxyUnlockBlock(
   if (!canUnlockGalaxy(galaxyId, state.technologies as Record<TechnologyId, boolean>)) {
     return { kind: 'technology', technology: GALAXIES[galaxyId].unlockRequirement ?? null };
   }
-  const cost = galaxyUnlockCost(galaxyId);
+  const cost = galaxyUnlockCost(galaxyId, state.costMultiplier);
   const missingCredits = Math.max(0, cost.credits - state.credits.toNumber());
   const missingInfluence = Math.max(0, cost.influence - state.influence.toNumber());
   if (missingCredits > 0 || missingInfluence > 0) return { kind: 'funds', missingCredits, missingInfluence };

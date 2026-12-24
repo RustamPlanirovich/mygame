@@ -1,356 +1,89 @@
 /**
- * Bottleneck Detector
- * 
- * Детектор узких мест в производстве
+ * УЗКИЕ МЕСТА: каких ресурсов базе не хватает прямо сейчас и что с этим делать.
+ *
+ * Источник — граф производства (`core/systems/liveProduction.ts`), тот же, что у вкладки «Цепочки».
+ * Раньше детектор складывал паспорт × число зданий и сравнивал расход с выпуском вслепую: он не
+ * знал уровней, режимов и остановленных клеток и называл узким местом ресурс, запас которого рос
+ * (аудит 12.2026, п. 168). Теперь дефицит по расчёту обязан подтвердиться складом: запас пуст
+ * или тает.
  */
 
-import Decimal from 'break_eternity.js';
-import type { 
-  ResourceType, 
-  Building,
-  ResourceState
-} from '../core/gameTypes';
-import type {
-  Bottleneck,
-  BottleneckSeverity,
-} from '../core/gameTypes.analytics';
-// BOTTLENECK_THRESHOLDS — const, а не тип: он лежал в `import type`, поэтому пороги
-// ниже стояли числами по месту и разъезжались бы с конфигом.
-import { formatDuration, BOTTLENECK_THRESHOLDS } from '../core/gameTypes.analytics';
-import { 
-  calculateResourceProduction, 
-  calculateResourceConsumption 
-} from './analyticsHelpers';
+import type Decimal from 'break_eternity.js';
+import type { Bottleneck, BottleneckSeverity } from '../core/gameTypes.analytics';
 import { resourceLabel } from '../core/i18n/label';
+import { formatRate } from '../core/math/format';
+import { stockRunwaySeconds, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
 
-// ============================================================================
-// Основной детектор
-// ============================================================================
+/** На сколько секунд должно хватать запаса, чтобы беда считалась не такой срочной. */
+export const RUNWAY_HIGH_SECONDS = 5 * 60;
+export const RUNWAY_MEDIUM_SECONDS = 30 * 60;
 
-/**
- * Анализирует все ресурсы и находит узкие места
- */
-export function detectBottlenecks(
-  buildings: Building[],
-  resources: Record<ResourceType, ResourceState>
-): Bottleneck[] {
-  const bottlenecks: Bottleneck[] = [];
-  const now = Date.now();
-  
-  for (const [resourceKey, state] of Object.entries(resources)) {
-    const resource = resourceKey as ResourceType;
-    
-    // Пропускаем энергию и кредиты - они обрабатываются отдельно
-    if (resource === 'energy') continue;
-    
-    const production = calculateResourceProduction(buildings, resource);
-    const consumption = calculateResourceConsumption(buildings, resource);
-    
-    // Если нет потребления - нет проблемы
-    if (consumption.eq(0)) continue;
-    
-    const deficit = consumption.sub(production);
-    
-    // Проверяем есть ли узкое место
-    const severity = calculateSeverity(
-      production, 
-      consumption, 
-      state.amount
-    );
-    
-    if (severity === null) continue;
-    
-    // Находим здания-производители и потребители
-    const producers = findProducers(buildings, resource);
-    const consumers = findConsumers(buildings, resource);
-    
-    // Рассчитываем время до истощения
-    const timeToDepletion = deficit.gt(0) && state.amount.gt(0)
-      ? state.amount.div(deficit).toNumber()
-      : null;
-    
-    // Генерируем рекомендацию
-    const recommendation = generateRecommendation(
-      resource,
-      severity,
-      production,
-      consumption,
-      producers
-    );
-    
-    bottlenecks.push({
-      id: `bottleneck_${resource}_${now}`,
-      resource,
-      severity,
-      consumingBuildings: consumers,
-      producingBuildings: producers,
-      consumption: consumption.toString(),
-      production: production.toString(),
-      deficit: deficit.toString(),
-      currentStock: state.amount.toString(),
-      timeToDepletion,
-      recommendation,
-      detectedAt: now,
+/** Расхождение меньше процента — округление ставок, а не дефицит. */
+const DEFICIT_NOISE = 0.01;
+
+const SEVERITY_ORDER: Record<BottleneckSeverity, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+
+function severityOf(runway: number | null): BottleneckSeverity {
+  if (runway === null) return 'critical';
+  if (runway < RUNWAY_HIGH_SECONDS) return 'high';
+  if (runway < RUNWAY_MEDIUM_SECONDS) return 'medium';
+  return 'low';
+}
+
+/** Что сделать. Число зданий — по средней ставке главного производителя, уже с уровнями и режимом. */
+export function bottleneckAdvice(node: GraphNode, deficit: Decimal): string {
+  const name = `«${resourceLabel(node.resource)}»`;
+  const maker = node.producers[0];
+  const idle = node.unpowered.map((row) => `${row.label} ×${row.tiles}`).join(', ');
+  const idleHint = idle ? ` Вне энергосети стоят без дела: ${idle}.` : '';
+
+  if (!maker) {
+    return `${name} на базе никто не производит. Постройте здание, которое его выпускает, или купите ресурс на рынке.${idleHint}`;
+  }
+  const perTile = maker.rate.div(Math.max(1, maker.tiles));
+  const more = perTile.gt(0) ? deficit.div(perTile).ceil().toNumber() : 0;
+  const build =
+    more > 0 && more <= 1000 ? `Поможет ещё ${more} × «${maker.label}»` : `Нужно больше зданий «${maker.label}» или выше их уровень`;
+  const eater = node.consumers[0];
+  const cut = eater ? ` — или меньше расхода у «${eater.label}»` : '';
+  return `${name}: не хватает ${formatRate(deficit)}. ${build}${cut}.${idleHint}`;
+}
+
+/** Узкие места, худшие первыми. Энергии здесь нет: у неё своя вкладка и своё предупреждение в шапке. */
+export function detectBottlenecks(graph: ProductionGraph): Bottleneck[] {
+  const found: Bottleneck[] = [];
+  for (const node of graph.values()) {
+    if (node.resource === 'energy' || !node.stock) continue;
+    const deficit = node.consumption.sub(node.production);
+    if (deficit.lte(node.consumption.mul(DEFICIT_NOISE))) continue;
+
+    // Пусто — это меньше секунды расхода: остаток у нуля дрожит, и сравнение с нулём мигало бы.
+    const empty = node.stock.amount.lt(node.consumption);
+    const runway = empty ? null : stockRunwaySeconds(node);
+    if (!empty && runway === null) continue;
+
+    found.push({
+      id: `bottleneck_${node.resource}`,
+      resource: node.resource,
+      severity: severityOf(runway),
+      node,
+      deficit,
+      timeToDepletion: runway,
+      recommendation: bottleneckAdvice(node, deficit),
     });
   }
-  
-  // Сортируем по серьёзности
-  return sortBottlenecksBySeverity(bottlenecks);
-}
-
-// ============================================================================
-// Расчёт серьёзности
-// ============================================================================
-
-/**
- * Определяет уровень серьёзности узкого места
- */
-export function calculateSeverity(
-  production: Decimal,
-  consumption: Decimal,
-  currentStock: Decimal
-): BottleneckSeverity | null {
-  // Критический: ресурс на нуле и есть потребление
-  if (currentStock.eq(0) && consumption.gt(0)) {
-    return 'critical';
-  }
-  
-  // Нет производства, но есть потребление
-  if (production.eq(0) && consumption.gt(0)) {
-    return 'high';
-  }
-  
-  const ratio = consumption.div(production);
-  
-  if (ratio.gte(BOTTLENECK_THRESHOLDS.HIGH)) {
-    return 'high';
-  }
-
-  if (ratio.gte(BOTTLENECK_THRESHOLDS.MEDIUM)) {
-    return 'medium';
-  }
-
-  if (ratio.gte(BOTTLENECK_THRESHOLDS.LOW)) {
-    return 'low';
-  }
-  
-  return null; // Нет узкого места
-}
-
-/**
- * Сортирует узкие места по серьёзности
- */
-function sortBottlenecksBySeverity(bottlenecks: Bottleneck[]): Bottleneck[] {
-  const severityOrder: Record<BottleneckSeverity, number> = {
-    critical: 0,
-    high: 1,
-    medium: 2,
-    low: 3,
-  };
-  
-  return bottlenecks.sort((a, b) => 
-    severityOrder[a.severity] - severityOrder[b.severity]
+  return found.sort(
+    (a, b) =>
+      SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
+      (a.timeToDepletion ?? 0) - (b.timeToDepletion ?? 0) ||
+      a.node.efficiency - b.node.efficiency ||
+      a.resource.localeCompare(b.resource),
   );
 }
 
-// ============================================================================
-// Поиск зданий
-// ============================================================================
+const SEVERITY_PENALTY: Record<BottleneckSeverity, number> = { critical: 15, high: 10, medium: 5, low: 2 };
 
-/**
- * Находит все здания, производящие ресурс
- */
-export function findProducers(
-  buildings: Building[],
-  resource: ResourceType
-): string[] {
-  return buildings
-    .filter(b => b.count > 0 && b.production?.[resource]?.gt(0))
-    .map(b => b.id);
-}
-
-/**
- * Находит все здания, потребляющие ресурс
- */
-export function findConsumers(
-  buildings: Building[],
-  resource: ResourceType
-): string[] {
-      // Building has `consumption`, not `upkeep`/`inputs` — no building anywhere defines those
-      // two, so this filter matched nothing and the detector reported zero consumers for
-      // every resource. `disabled` is likewise not a Building field (per-tile disabling lives
-      // in grid.tileDisabled), so the check was always a no-op and is dropped.
-  return buildings
-    .filter(b => b.count > 0 && b.consumption?.[resource]?.gt(0))
-    .map(b => b.id);
-}
-
-// ============================================================================
-// Рекомендации
-// ============================================================================
-
-/**
- * Генерирует рекомендацию для устранения узкого места
- */
-export function generateRecommendation(
-  resource: ResourceType,
-  severity: BottleneckSeverity,
-  production: Decimal,
-  consumption: Decimal,
-  producers: string[]
-): string {
-  /*
-   * Название — из общего словаря, в именительном падеже и в кавычках (аудит 12.2026, п. 188).
-   * Здесь жил свой список в родительном («Нет производства Стали»); ресурсов в нём не хватало, и
-   * остальные печатались сырым id.
-   */
-  const resourceName = `«${resourceLabel(resource)}»`;
-
-  if (severity === 'critical') {
-    if (producers.length === 0) {
-      return `⚠️ ${resourceName} не производится! Постройте здания для добычи этого ресурса.`;
-    }
-    return `🔴 Критический дефицит: ${resourceName}. Срочно увеличьте производство или уменьшите потребление.`;
-  }
-  
-  if (severity === 'high') {
-    /*
-     * При нулевом производстве это было 0/0 = NaN, и игрок читал «увеличить
-     * производство в NaNx раз». Увеличивать нечего — надо строить.
-     */
-    if (production.lte(0)) {
-      return `🟠 Сильный дефицит: ${resourceName}. Производства нет совсем. Постройте здания для добычи.`;
-    }
-    const needed = consumption.div(production).ceil();
-    return `🟠 Сильный дефицит: ${resourceName}. Нужно увеличить производство в ${needed.toString()} раз.`;
-  }
-  
-  if (severity === 'medium') {
-    return `🟡 Умеренный дефицит: ${resourceName}. Рекомендуется построить дополнительные производственные здания.`;
-  }
-  
-  return `🔵 Небольшой дефицит: ${resourceName}. Ситуация под контролем, но стоит следить.`;
-}
-
-// ============================================================================
-// Анализ тенденций
-// ============================================================================
-
-/**
- * Прогнозирует будущие узкие места
- */
-export function predictBottlenecks(
-  buildings: Building[],
-  resources: Record<ResourceType, ResourceState>,
-  hoursAhead: number = 1
-): Bottleneck[] {
-  const predictedBottlenecks: Bottleneck[] = [];
-  const now = Date.now();
-  const secondsAhead = hoursAhead * 3600;
-  
-  for (const [resourceKey, state] of Object.entries(resources)) {
-    const resource = resourceKey as ResourceType;
-    if (resource === 'energy') continue;
-    
-    const production = calculateResourceProduction(buildings, resource);
-    const consumption = calculateResourceConsumption(buildings, resource);
-    
-    if (consumption.lte(production)) continue; // Нет дефицита
-    
-    const deficit = consumption.sub(production);
-    
-    // Рассчитываем время до истощения
-    if (state.amount.gt(0)) {
-      const timeToDepletion = state.amount.div(deficit).toNumber();
-      
-      // Если истощится в пределах прогноза
-      if (timeToDepletion <= secondsAhead && timeToDepletion > 0) {
-        const producers = findProducers(buildings, resource);
-        const consumers = findConsumers(buildings, resource);
-        
-        predictedBottlenecks.push({
-          id: `predicted_${resource}_${now}`,
-          resource,
-          severity: 'medium',
-          consumingBuildings: consumers,
-          producingBuildings: producers,
-          consumption: consumption.toString(),
-          production: production.toString(),
-          deficit: deficit.toString(),
-          currentStock: state.amount.toString(),
-          timeToDepletion,
-          recommendation: `⏰ «${resourceLabel(resource)}»: запас закончится через ${formatDuration(timeToDepletion)}. Подготовьтесь заранее!`,
-          detectedAt: now,
-        });
-      }
-    }
-  }
-  
-  return sortBottlenecksBySeverity(predictedBottlenecks);
-}
-
-// ============================================================================
-// Группировка и приоритизация
-// ============================================================================
-
-/**
- * Группирует узкие места по категориям
- */
-export function groupBottlenecksByCategory(
-  bottlenecks: Bottleneck[]
-): Record<string, Bottleneck[]> {
-  const groups: Record<string, Bottleneck[]> = {
-    critical: [],
-    production: [],
-    storage: [],
-    chain: [],
-  };
-  
-  for (const bottleneck of bottlenecks) {
-    if (bottleneck.severity === 'critical') {
-      groups.critical.push(bottleneck);
-    } else if (bottleneck.producingBuildings.length === 0) {
-      groups.production.push(bottleneck);
-    } else {
-      groups.chain.push(bottleneck);
-    }
-  }
-  
-  return groups;
-}
-
-/**
- * Возвращает топ N самых критичных узких мест
- */
-export function getTopBottlenecks(
-  bottlenecks: Bottleneck[],
-  limit: number = 5
-): Bottleneck[] {
-  return sortBottlenecksBySeverity(bottlenecks).slice(0, limit);
-}
-
-/**
- * Подсчитывает штраф эффективности от узких мест
- */
-export function calculateBottleneckPenalty(bottlenecks: Bottleneck[]): number {
-  let penalty = 0;
-  
-  for (const bottleneck of bottlenecks) {
-    switch (bottleneck.severity) {
-      case 'critical':
-        penalty += 15;
-        break;
-      case 'high':
-        penalty += 10;
-        break;
-      case 'medium':
-        penalty += 5;
-        break;
-      case 'low':
-        penalty += 2;
-        break;
-    }
-  }
-  
-  return Math.min(100, penalty);
+/** Сколько процентов узкие места снимают с оценки базы. */
+export function calculateBottleneckPenalty(bottlenecks: readonly Bottleneck[]): number {
+  return Math.min(100, bottlenecks.reduce((sum, b) => sum + SEVERITY_PENALTY[b.severity], 0));
 }

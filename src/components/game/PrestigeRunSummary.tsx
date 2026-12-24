@@ -21,13 +21,16 @@ import {
 import {
   baseCreditsPerSecond,
   baseInfluencePerSecond,
-  baseResearchPointsPerSecond,
   currencyProximityMultipliers,
   poweredMultipliers,
 } from '../../core/production/currencyRates';
+import { megastructureEffects } from '../../core/constants/megastructures';
+import { runLossLines } from '../../core/systems/runLoss';
+import { bankFacts } from '../../features/financeStore';
+import { useAdvisorStore } from '../../features/advisorStore';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
-import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
-import { scaleCounts } from '../../core/systems/supportUpkeep';
+import { effectiveDisabledTiles } from '../../core/systems/construction';
+import { baseOutputMeter } from '../../core/systems/outputMeter';
 
 const HALF_HOUR = 1800;
 const HOUR = 3600;
@@ -77,15 +80,18 @@ export function PrestigeRunSummary() {
       work,
       state.energyEfficiency,
     );
+    const placed = {
+      levels: state.grid.tileLevels,
+      stopped: effectiveDisabledTiles(state.grid.tileDisabled, state.grid.tileJobs),
+    };
     const rates = {
-      credits: baseCreditsPerSecond(state.grid.tiles, multipliers),
-      researchPoints: baseResearchPointsPerSecond(state.grid.tiles, multipliers).add(
-        cultureResearchPerSecond(
-          scaleCounts(countCultureBuildings(state.buildings), work),
-          state.culture.happiness.productivityMultiplier,
-        ),
+      credits: baseCreditsPerSecond(state.grid.tiles, multipliers, placed),
+      // Со всеми множителями — из шага игры, как в шапке.
+      researchPoints: D(baseOutputMeter.research),
+      // Влияние мегаструктур — главный источник QP в седьмой главе, без него прогноз врал бы вниз.
+      influence: baseInfluencePerSecond(state.grid.tiles, multipliers, placed).add(
+        megastructureEffects(state.megastructures.built).influencePerSecond,
       ),
-      influence: baseInfluencePerSecond(state.grid.tiles, multipliers),
     };
     const at = (seconds: number) =>
       Math.floor(quantumPointBreakdown(forecastQuantumPointsInput(input, rates, seconds)).total * mult);
@@ -97,6 +103,8 @@ export function PrestigeRunSummary() {
     const blueprints = state.prestige.blueprints?.length ?? 0;
     const achievements = Object.keys(state.achievements.unlocked ?? {}).length;
     const archive = state.icarus.archive.length;
+    const bank = bankFacts();
+    const outsideWallet = bank.account.add(bank.savings).add(bank.investments);
 
     const keep = [
       `${formatNumber(D(state.prestige.availableQuantumPoints + gainNow))} QP и ${upgradesBought} купленных улучшений`,
@@ -104,6 +112,11 @@ export function PrestigeRunSummary() {
       achievements > 0 ? `достижения: ${achievements}` : 'достижения',
       archive > 0 ? `архив ИКАРа: ${archive} фрагм.` : 'память ИКАРа и торговец',
       'вознесение и его множители',
+      `культура: уровень ${state.culture.currentLevel}`,
+      `артефакты: ${state.artifacts.discovered.length}`,
+      ...(useAdvisorStore.getState().advisor.tier !== 'none' ? ['финансовый советник'] : []),
+      // Это записи на сервере: забег их не касается ни в чью пользу.
+      'сейф биржи и займы между игроками',
     ];
     const lose = [
       `станция: ${buildingsPlaced} зданий и всё поле`,
@@ -112,6 +125,7 @@ export function PrestigeRunSummary() {
         ? `склад: останется ${bonuses.resourceRetention.toFixed(0)} % («Квантовая память»)`
         : 'склад: весь запас ресурсов',
       'кредиты и очки исследований сверх стартового бонуса',
+      ...runLossLines({ bank, megastructures: state.megastructures }),
     ];
     const gain = [
       ...breakdown.terms.map((t) => `${t.label}: +${t.qp}`),
@@ -121,7 +135,7 @@ export function PrestigeRunSummary() {
       `итого: ${gainNow} QP`,
     ];
 
-    return { gainNow, perHour, at30: at(HALF_HOUR), at120: at(TWO_HOURS), keep, lose, gain, flat: perHour === 0 };
+    return { outsideWallet, debt: bank.debt, gainNow, perHour, at30: at(HALF_HOUR), at120: at(TWO_HOURS), keep, lose, gain, flat: perHour === 0 };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
   }, [second]);
 
@@ -132,6 +146,17 @@ export function PrestigeRunSummary() {
         <Column title="Уйдёт" tone="text-red-400" items={summary.lose} />
         <Column title="Получите" tone="text-cyan-400" items={summary.gain} />
       </div>
+      {summary.outsideWallet.gt(0) && (
+        <p className="mt-2 text-[10px] text-yellow-300">
+          Деньги в банке и бумагах сгорят и в QP не считаются. Выведите {formatNumber(summary.outsideWallet)} ₡ на счёт
+          базы до перезапуска — тогда они пойдут в зачёт.
+        </p>
+      )}
+      {summary.debt.gt(0) && (
+        <p className="mt-1 text-[10px] text-gray-400">
+          Долг банку {formatNumber(summary.debt)} ₡ вычтен из кредитов забега: взятое взаймы QP не приносит.
+        </p>
+      )}
       {/* Прогноз: когда сбрасывать выгоднее. Плоский прогноз — тоже ответ: растите пик. */}
       <div className="mt-2 pt-2 border-t border-gray-700 text-[10px] text-gray-300">
         Сейчас <span className="font-bold text-cyan-400">{summary.gainNow}</span> · через 30 мин{' '}

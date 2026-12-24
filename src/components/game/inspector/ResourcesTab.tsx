@@ -72,7 +72,7 @@ export function ResourcesTab({ ctx, placement }: { ctx: BuildingTileContext; pla
     return { inputs, outputs, hasInputs, hasOutputs, isBlocked, missingList };
   }, [building, grid.buffers, tileKey, storageLabel]);
 
-  // Лаборатория и культура платят как первый уровень: уровень им пока ничего не даёт (supportUpkeep.ts).
+  // Культура платит как первый уровень: уровень ей ничего не даёт (supportUpkeep.ts).
   const paidLevel = supportRole(building) === 'main' ? buildingLevel : supportLevel(building, buildingLevel);
   const passport = D(building.energyConsumption ?? 0).mul(energyFlow === undefined ? buildingLevel : paidLevel);
 

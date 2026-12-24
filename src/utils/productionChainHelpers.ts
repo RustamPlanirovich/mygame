@@ -6,14 +6,10 @@
  * брал «потребление» как 1% от цены постройки каждого здания каталога (пункт 5 от Rustam):
  * все проценты, дефициты и «куда идёт» на вкладке были выдуманы. Здесь остался только
  * анализ поверх настоящих чисел: цепочки, узкие места, вывод по узлу и подсказки.
- *
- * Ниже, отдельным блоком, — дерево «из чего делается» для закреплённых чек-листов
- * (ProductionChainOverlay). Оно строится по каталогу, а не по полю: там вопрос «что нужно
- * построить», а не «сколько сейчас производится».
  */
 
 import type Decimal from 'break_eternity.js';
-import type { ResourceType, Building } from '../core/gameTypes';
+import type { ResourceType } from '../core/gameTypes';
 import { resourceLabel } from '../core/i18n/label';
 import { formatNumber } from '../core/math/format';
 import { formatDuration } from '../core/gameTypes.analytics';
@@ -427,127 +423,4 @@ export function getChainStatus(chain: ChainPath): { label: string; color: string
   if (chain.efficiency >= 0.7) return { label: 'Хорошо', color };
   if (chain.efficiency >= 0.5) return { label: 'Удовлетворительно', color };
   return { label: 'Плохо', color };
-}
-
-// ============================================================================
-// ДЕРЕВО «ИЗ ЧЕГО ДЕЛАЕТСЯ» ДЛЯ ЗАКРЕПЛЁННЫХ ЧЕК-ЛИСТОВ (по каталогу, без чисел)
-// ============================================================================
-
-
-/**
- * Информация о шаге в производственной цепочке
- */
-export interface ProductionChainStep {
-  resource: ResourceType;
-  buildings: string[]; // ID зданий, которые производят этот ресурс
-  isProducing: boolean; // Производится ли сейчас
-  inputs?: ProductionChainStep[]; // Требуемые входные ресурсы
-}
-
-/**
- * Строит полную производственную цепочку для ресурса
- * Показывает какие здания и материалы нужны для производства
- */
-export function getResourceProductionChain(
-  targetResource: ResourceType,
-  buildings: Building[]
-): ProductionChainStep | null {
-  const visited = new Set<ResourceType>();
-
-  function buildChainRecursive(resource: ResourceType): ProductionChainStep | null {
-    // Предотвращаем циклы
-    if (visited.has(resource)) {
-      return null;
-    }
-    visited.add(resource);
-
-    // Находим здания, которые производят этот ресурс
-    const producers = buildings.filter(b => 
-      b.production && resource in b.production
-    );
-
-    const producerIds = producers.map(b => b.id);
-    const isProducing = producers.some(b => b.count > 0);
-
-    // Если это базовый ресурс (добывается, а не производится)
-    if (producers.length === 0) {
-      return {
-        resource,
-        buildings: [],
-        isProducing: false,
-        inputs: undefined,
-      };
-    }
-
-    // Находим все входные ресурсы для производителей
-    const inputResources = new Set<ResourceType>();
-    for (const producer of producers) {
-      if (producer.consumption) {
-        for (const inputRes of Object.keys(producer.consumption)) {
-          inputResources.add(inputRes as ResourceType);
-        }
-      }
-      // Также учитываем стоимость строительства как "входные ресурсы"
-      if (producer.baseCost) {
-        for (const costRes of Object.keys(producer.baseCost)) {
-          if (costRes !== 'energy') { // Энергию не считаем материалом
-            inputResources.add(costRes as ResourceType);
-          }
-        }
-      }
-    }
-
-    // Рекурсивно строим цепочки для входных ресурсов
-    const inputs: ProductionChainStep[] = [];
-    for (const inputRes of inputResources) {
-      const inputChain = buildChainRecursive(inputRes);
-      if (inputChain) {
-        inputs.push(inputChain);
-      }
-    }
-
-    visited.delete(resource);
-
-    return {
-      resource,
-      buildings: producerIds,
-      isProducing,
-      inputs: inputs.length > 0 ? inputs : undefined,
-    };
-  }
-
-  return buildChainRecursive(targetResource);
-}
-
-/**
- * Собирает плоский список всех ресурсов и зданий в цепочке
- */
-export function flattenProductionChain(
-  chain: ProductionChainStep | null
-): Array<{ resource: ResourceType; buildings: string[]; isProducing: boolean; level: number }> {
-  if (!chain) return [];
-
-  const result: Array<{ resource: ResourceType; buildings: string[]; isProducing: boolean; level: number }> = [];
-  const visited = new Set<ResourceType>();
-
-  function traverse(step: ProductionChainStep, level: number) {
-    if (visited.has(step.resource)) return;
-    visited.add(step.resource);
-
-    result.push({
-      resource: step.resource,
-      buildings: step.buildings,
-      isProducing: step.isProducing,
-      level,
-    });
-
-    if (step.inputs) {
-      for (const input of step.inputs) {
-        traverse(input, level + 1);
-      }
-    }
-  }
-
-  traverse(chain, 0);
-  return result;
 }

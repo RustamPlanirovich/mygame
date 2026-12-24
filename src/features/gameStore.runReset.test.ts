@@ -14,6 +14,7 @@ import { CHAPTERS } from '../core/constants/chapters';
 import { getMapDefinition } from '../core/constants/maps';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import { CHAPTER_CLEAR_QP, quantumPointBreakdown } from '../core/constants/prestige';
+import { BASE_EVENT_INTERVAL_MIN } from '../core/constants/randomEvents';
 import { SCENARIO } from '../core/constants/scenario';
 import { getTuningParam } from '../core/tuning/tuning';
 import type { GameState } from '../core/gameTypes';
@@ -68,6 +69,25 @@ describe('награда за главу (п. 45)', () => {
       S().performPrestige();
       expect(S().prestige.paidChapters).toContain(chapter.number);
     }
+    expect(chapterQp()).toBe(0);
+  });
+
+  it('после вознесения пустой перезапуск не платит за главу, работающая база — платит, и один раз', () => {
+    allSteps();
+    useGameStore.setState((s) => ({ ascension: { ...s.ascension, ascensionCount: 1 } }));
+    expect(chapterQp()).toBe(0);
+    S().performPrestige();
+    expect(S().prestige.prestigeCount).toBe(0);
+
+    const working = () => useGameStore.setState((s) => ({ prestige: { ...s.prestige, runPeakValuePerSec: D(6) } }));
+    for (const chapter of CHAPTERS) {
+      working();
+      expect(chapterQp()).toBe(CHAPTER_CLEAR_QP);
+      S().performPrestige();
+      expect(S().prestige.paidChapters).toContain(chapter.number);
+      expect(chapterQp()).toBe(0);
+    }
+    working();
     expect(chapterQp()).toBe(0);
   });
 
@@ -236,6 +256,7 @@ describe('вознесение начинает забег по тем же пр
     // От вознесения, а не от загрузки страницы: INITIAL_COMBAT посчитан вместе с модулем.
     const seconds = Number(getTuningParam('combat.first_wave_delay_seconds')!.default);
     expect(S().combat.nextWaveAt - NOW).toBe(seconds * 1000);
+    expect(S().randomEvents.nextEventAt - NOW).toBe(BASE_EVENT_INTERVAL_MIN);
   });
 
   it('карта — стартовая, как и поле; событие и запись о прошлой карте сняты', () => {
@@ -273,5 +294,18 @@ describe('«Ещё попытка» карты дня (п. 66)', () => {
     delete first.uiPrefs;
     delete second.uiPrefs;
     expect(second).toEqual(first);
+  });
+});
+
+describe('случайные события', () => {
+  it.each([
+    ['новая игра', () => S().resetGame()],
+    ['престиж', () => (allSteps(), S().performPrestige(), expect(S().prestige.prestigeCount).toBe(1))],
+  ])('%s после часа игры начинается без события на первом шаге', (_name, restart) => {
+    vi.setSystemTime(NOW + 3_600_000);
+    restart();
+    expect(S().randomEvents.nextEventAt).toBe(NOW + 3_600_000 + BASE_EVENT_INTERVAL_MIN);
+    ticks(1);
+    expect(S().randomEvents.eventHistory).toEqual([]);
   });
 });

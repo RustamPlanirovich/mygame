@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getBasePos, useGameStore } from './gameStore';
 import { D } from '../core/math/format';
 import { POLICIES } from '../core/constants/policies';
+import { upgradeCost } from '../core/constants/progression';
 import { seededRng } from '../core/math/seededRng';
 import type { DemonId, PolicyId, ResourceType, TradingOrder, UpgradeId } from '../core/gameTypes';
 
@@ -249,7 +250,7 @@ describe('шаг игры', () => {
     for (const [r, cap] of caps) expect(base(r).toString()).toBe(cap);
   });
 
-  it('покупки не срезают склад, увеличенный артефактом (п. 62)', () => {
+  it('покупки не срезают накопитель, увеличенный артефактом (п. 62; только энергия — п. 166)', () => {
     set((s) => ({
       artifacts: {
         ...s.artifacts,
@@ -270,15 +271,18 @@ describe('шаг игры', () => {
       },
     }));
     step(1);
-    const cap = S().resources.ore.max;
-    expect(cap.toNumber()).toBeGreaterThan(1000);
-    setBase({ ore: cap.toString(), steel: 300, energy: 900 });
+    const cap = S().resources.energy.max;
+    expect(cap.toNumber()).toBe(1000);
+    setBase({ steel: 300, energy: cap.toString() });
+    const price = upgradeCost('logistics_bandwidth', 0).energy ?? D(0);
     S().buyUpgrade('logistics_bandwidth');
     expect(S().research.levels.logistics_bandwidth).toBe(1);
-    expect(base('ore').toString()).toBe(cap.toString());
+    expect(S().resources.energy.max.toString()).toBe(cap.toString());
+    expect(base('energy').toString()).toBe(cap.sub(price).toString());
     S().startExpedition();
     expect(S().expedition.active).toBe(true);
-    expect(base('ore').toString()).toBe(cap.toString());
+    expect(S().resources.energy.max.toString()).toBe(cap.toString());
+    expect(base('energy').toString()).toBe(cap.sub(price).sub(180).toString());
   });
 });
 
@@ -335,7 +339,7 @@ describe('пик производства — по фактическому вы
     };
     const plain = run(() => {});
     expect(plain).toBeGreaterThan(3);
-    expect(run((key) => S().setOutputPriority(key, 5))).toBeCloseTo(plain, 6);
+    expect(run((key) => S().setBuildingMode(key, 'normal'))).toBeCloseTo(plain, 6);
   });
 
   it('пик прошлой партии не достаётся новой', () => {

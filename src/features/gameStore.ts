@@ -4,7 +4,6 @@ import type {
   AegisState,
   Building,
   CombatState,
-  Contract,
   DemonId,
   DemonsState,
   DepositType,
@@ -18,8 +17,6 @@ import type {
   NanoSwarmChannel,
   ProductionMatrixState,
   ProductionMatrixUpgradeId,
-  QuantumNetState,
-  QuantumNetUpgradeId,
   RandomEvent,
   RandomEventsState,
   ResearchState,
@@ -33,7 +30,7 @@ import type {
   MegastructureId,
   EndingId,
 } from '../core/gameTypes';
-import { D, formatNumber } from '../core/math/format.ts';
+import { D, formatNumber, formatPercent } from '../core/math/format.ts';
 import { RESOURCE_LABEL } from '../core/constants/labels';
 // NOTE: ./gameSave imports the INITIAL_* constants back from this module, so these two form
 // an import cycle. It is safe because every cross-module reference happens inside a function
@@ -43,7 +40,7 @@ import { RESOURCE_LABEL } from '../core/constants/labels';
 import { SAVE_VERSION, serializeGame, deserializeGame, migrateSave, type LoadedGameState } from './gameSave';
 // Финансы — отдельный store, поэтому их снимок добавляется к payload здесь, а не внутри
 // serializeGame (который работает только с GameState).
-import { serializeFinance, hydrateFinance, registerGameCreditsAdapter, resetFinanceState } from './financeStore';
+import { bankFacts, serializeFinance, hydrateFinance, registerGameCreditsAdapter, resetFinanceState, resetRunFinance } from './financeStore';
 import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../core/production/currencyRates';
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
@@ -53,6 +50,7 @@ import { createSaveWriter, type VaultTransfer } from './saveWriter';
 import { holdForVault, settleVaultOp, vaultOutcomeNotice, withVaultHold } from './vaultBridge';
 import { dropSnapshot, getSave, openSave, putSave, writeSnapshot } from './saveTransport';
 import { fetchSlotSave, loadProblemText } from './saveLoader';
+import { useUiStore } from './uiStore';
 import { isBuildingDisableable } from '../core/constants/buildingCategories';
 import {
   DEMON_BALANCE,
@@ -103,12 +101,6 @@ import {
   computeAutoSortTargetRatio,
   productionMatrixUpgradeCost,
 } from '../core/constants/productionMatrix';
-import {
-  QUANTUM_NET_UPGRADE_DEFS,
-  computeChronoShiftStartingBonus,
-  computeMemoryPreservationEnabled,
-  quantumNetUpgradeCost,
-} from '../core/constants/quantumNet';
 import { updateAllProximityMultipliers } from '../utils/proximityHelpers';
 import { getProximityRulesForBuilding } from '../core/constants/proximityRules';
 import { TECHNOLOGIES, canResearchTechnology } from '../core/constants/technologies';
@@ -117,12 +109,11 @@ import { POLICIES, canActivatePolicy } from '../core/constants/policies';
 import { aggregatePolicyEffects } from '../core/production/policyEffects';
 import { GALAXIES, galaxyUnlockBlock, galaxyUnlockCost } from '../core/constants/galaxies';
 import { SHIP_DEFINITIONS, calculateShipStats, calculateShipUpgradeCost, generateShipName } from '../core/constants/ships';
-import { type EnemyType, ENEMY_DEFINITIONS, getBossForLevel, createPlatformEnemy } from '../core/constants/enemies';
 import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
-import { EVENT_CONFIGS, EVENT_EFFECTS, BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, isRareEvent } from '../core/constants/randomEvents';
+import { EVENT_CONFIGS, EVENT_EFFECTS, BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, countEvent } from '../core/constants/randomEvents';
 import { getAchievementById } from '../core/constants/achievements';
-import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, canBuildMegastructure, getMegastructureRewards, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
-import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
+import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, getMegastructureRewards, megastructureEffects, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
+import { ASCENSION_UPGRADES, BASE_ASCENSION_REQUIREMENTS, ascensionRunMultipliers, ascensionStatus } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
 import { markPrologueSeen, obsoleteLines, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
 import { newArchiveFragments } from '../core/icarus/archive';
@@ -158,20 +149,21 @@ import { generateGalaxy, getDiscoveryCost } from '../utils/galaxyGenerator';
 import { localizeGeneratedName, resourceLabel } from '../core/i18n/label';
 import {
   UPGRADE_COST_GROWTH,
+  buildCreditCost,
   buildDurationSeconds,
   collectCompletedJobs,
   effectiveDisabledTiles,
   upgradeDurationSeconds,
   type TileJob,
 } from '../core/systems/construction';
-import { createJob, splitCompleted, type Job } from '../core/systems/jobs';
+import { createJob, formatRemaining, splitCompleted, type Job } from '../core/systems/jobs';
 import { scanGrid } from '../core/systems/gridScan';
 import { createStorageRouter } from '../core/systems/storageNetwork';
 import { keepReference } from '../core/systems/keepReference';
 import { createStorageCaps } from '../core/systems/storageCaps';
 import { createBufferAccess, deliveryBuffer, parseStock } from '../core/systems/tickBuffers';
 import { createLogisticsRouteCache } from '../core/systems/logisticsRoutes';
-import { expeditionLootLine } from '../core/systems/expeditionLoot';
+import { expeditionChances, expeditionLootLine } from '../core/systems/expeditionLoot';
 import { SHIP_SCRAP_REFUND_RATE } from '../core/systems/confirmTexts';
 import {
   beginEnergyStep,
@@ -199,10 +191,12 @@ import {
   createSupportNoticeMemo,
   supportNotice,
 } from '../core/systems/supportUpkeep';
-import { chapterPrestigeOf, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
+import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter, isFeatureUnlocked, isSectionUnlocked } from '../core/constants/chapters';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
+import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
 import { outputMultiplier } from '../core/systems/productionOutput';
+import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
 import { netRatePerSecond } from '../core/systems/netRate';
 import {
@@ -214,10 +208,21 @@ import {
   tradeTermsOf,
 } from '../core/systems/marketPrice';
 import { buyOrderCollateral, settleLimitOrders } from '../core/systems/marketOrders';
+import {
+  contractCredits,
+  createContract,
+  hasSpeedBonus,
+  lateGoodsOutput,
+  type ContractInput,
+  type MarketView,
+} from '../core/systems/contracts';
+import { autoStoppedBuildings } from '../core/systems/autoStop';
 import { recordPrices } from '../core/systems/marketHistory';
+import { isInputStarved } from '../core/systems/flowMap';
 import { autoSellAmount } from '../core/systems/autoSell';
 import { autoSortVictims } from '../core/systems/autoSort';
 import { megastructureTechnologies } from '../core/systems/megastructureAccess';
+import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFullyFunded, planContribution, splitWithdrawal } from '../core/systems/megastructureFunding';
 import { EMPTY_MASTERY, bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { seededRng } from '../core/math/seededRng';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
@@ -262,12 +267,37 @@ import {
   platformBuildLock,
   platformDefenseDps,
   platformShieldMax,
-  releaseOrphanShips,
 } from '../core/systems/platformDefense';
+import { PLATFORM_WAVE_INTERVAL_SECONDS, normalizePlatformEnemies, spawnPlatformWave } from '../core/systems/platformWaves';
+import {
+  BASE_POST,
+  FleetSession,
+  assignShipTo,
+  baseNeedDps,
+  dpsToClear,
+  fleetFireShare,
+  fleetWaveShare,
+  fromDock,
+  isIntercepted,
+  releaseOrphanShips,
+  sendToDock,
+} from '../core/systems/fleetBattle';
+import { fleetNotices } from '../core/systems/fleetNotices';
+import {
+  caravanHull,
+  caravanRoute,
+  caravanSeconds,
+  overCapacity,
+  routeRisk,
+  stepCaravanBattle,
+} from '../core/systems/caravanBattle';
+import { addBoost, boostEffects } from '../core/systems/activeBoosts';
+import { pickFreeTechnology } from '../core/systems/freeTechnology';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
 import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { stockCeiling } from '../core/systems/stockCeiling';
+import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
 import { playSfx } from '../core/audio/sfx';
 import { SCENARIO_DONE_TITLE, availableScenarioSteps, chapterCountersNow, isFirstWaveNear, type ScenarioStep } from '../core/constants/scenario';
 import { getTuningOverrides, getTuningVersion, subscribeTuning, whenTuningReady } from '../core/tuning/tuning';
@@ -561,7 +591,8 @@ function collectRuleReadings(state: GameState): RuleReadings {
     happiness: state.culture?.happiness?.current ?? 100,
   };
 }
-import { getMapDefinition, isMapUnlocked, nextMapAfter, type MapUnlockProgress } from '../core/constants/maps';
+import { getMapDefinition, isMapUnlocked, isSandboxMap, nextMapAfter, type MapUnlockProgress } from '../core/constants/maps';
+import { mapEffectsOf, mapYield } from '../core/systems/mapBonuses';
 import {
   CULTURE_BUILDINGS,
   isCultureBuilding,
@@ -571,18 +602,17 @@ import {
   cultureGridBuildings,
   cultureResearchPerSecond,
 } from '../core/constants/cultureBuildings';
-import { getCultureLevel, getCultureProgress } from '../core/constants/cultureLevels';
+import { getCultureLevel, getCultureProgress, getHappinessTier } from '../core/constants/cultureLevels';
 import { cultureLevelUpNotice } from '../core/systems/cultureLevelSignal';
 import { calculateHappiness, calculateHappinessTrend, smoothHappinessTransition } from '../utils/happinessCalculator';
+import { happinessProductionMultiplier } from '../core/systems/happinessProduction';
 import type { PrestigeUpgradeId } from '../core/gameTypes';
 import type { GeneratedMapData, MapId } from '../core/gameTypes.maps';
 import type { Quest, QuestState } from '../core/gameTypes.tutorial';
 import type {
   TileBuildingSettings,
   BuildingMode,
-  ResourcePriority,
   AutoSellConfig,
-  StorageLimit,
 } from '../core/gameTypes.buildings';
 import {
   BUILDING_MODES,
@@ -701,76 +731,6 @@ const MAX_ACTIVE_CONTRACTS = balanceNumber({
   int: true,
 });
 
-type ContractTier = 'easy' | 'medium' | 'hard' | 'epic';
-
-const CONTRACT_TIER_LABEL: Record<ContractTier, string> = {
-  easy: 'Лёгкий',
-  medium: 'Средний',
-  hard: 'Сложный',
-  epic: 'Эпический',
-};
-
-/**
- * Требования и награды контракта по сложности. Таблица, а не четыре литерала по месту: так
- * её поля становятся параметрами редактора (группа «Контракты», подгруппа — сложность).
- */
-const CONTRACT_TIERS: Record<
-  ContractTier,
-  {
-    requirementScale: number;
-    resourceCount: number;
-    credits: number;
-    researchPoints: number;
-    influence: number;
-    durationSeconds: number;
-  }
-> = {
-  easy: { requirementScale: 50, resourceCount: 1, credits: 100, researchPoints: 5, influence: 1, durationSeconds: 180 },
-  medium: { requirementScale: 200, resourceCount: 2, credits: 500, researchPoints: 20, influence: 5, durationSeconds: 240 },
-  hard: { requirementScale: 800, resourceCount: 3, credits: 2500, researchPoints: 100, influence: 25, durationSeconds: 300 },
-  epic: { requirementScale: 3000, resourceCount: 4, credits: 15000, researchPoints: 500, influence: 150, durationSeconds: 420 },
-};
-
-for (const tier of Object.keys(CONTRACT_TIERS) as ContractTier[]) {
-  tuneFields(CONTRACT_TIERS[tier], {
-    prefix: `contracts.${tier}`,
-    group: 'Контракты',
-    section: `Сложность: ${CONTRACT_TIER_LABEL[tier]}`,
-    fields: {
-      requirementScale: {
-        label: 'Объём поставки на ресурс',
-        hint: 'Каждое требование — от половины до полутора этого числа',
-        min: 1,
-        max: 1e9,
-        step: 10,
-      },
-      resourceCount: {
-        label: 'Сколько разных ресурсов требуется',
-        hint: 'Из руды, льда, углерода и стали — не больше четырёх',
-        min: 1,
-        max: 4,
-        int: true,
-      },
-      credits: { label: 'Награда: кредиты', unit: '₡', min: 0, max: 1e12, step: 10 },
-      researchPoints: { label: 'Награда: очки исследований', min: 0, max: 1e9, step: 1 },
-      influence: { label: 'Награда: влияние', min: 0, max: 1e9, step: 1 },
-      durationSeconds: { label: 'Срок контракта', unit: 'с', min: 10, max: 86400, step: 10 },
-    },
-  });
-}
-
-const CONTRACT_SPEED_BONUS_SHARE = balanceNumber({
-  key: 'contracts.speed_bonus_share',
-  group: 'Контракты',
-  section: 'Выдача',
-  label: 'Бонус за скорость',
-  hint: 'Доля награды сверху, если уложиться в половину срока: 0.5 — +50%',
-  default: 0.5,
-  min: 0,
-  max: 10,
-  step: 0.05,
-});
-
 /*
  * Таймер выдачи живёт в модуле, а не в MarketState, по двум причинам: в срезе нет такого
  * поля (тип общий с сервером), и таймер НЕ должен переживать перезагрузку — иначе после
@@ -780,54 +740,31 @@ const CONTRACT_SPEED_BONUS_SHARE = balanceNumber({
  */
 let nextContractAt = 0;
 
-/**
- * Единственная фабрика контрактов: и ручной generateContract, и автовыдача в тике идут
- * через неё. Раньше существовали две разошедшиеся копии — у той, что в тике, не было ни
- * speedBonus, ни acceptedAt, ни зависящего от сложности срока.
- */
-function createContract(now: number): Contract {
-  const tiers = ['easy', 'medium', 'hard', 'epic'] as const;
-  const tier = tiers[Math.floor(Math.random() * tiers.length)];
-  // Таблица читается в момент выдачи: правка администратора действует на следующий контракт.
-  const spec = CONTRACT_TIERS[tier];
-
-  // Требования по ресурсам зависят от сложности
-  const mult = spec.requirementScale;
-
-  const resources: TradeResourceType[] = ['ore', 'ice', 'carbon', 'steel'];
-  const reqCount = spec.resourceCount;
-  // sort() перемешивает копию, а не сам массив-константу: иначе порядок утекал бы между вызовами.
-  const selectedResources = [...resources].sort(() => Math.random() - 0.5).slice(0, reqCount);
-
-  const requirements: Partial<Record<ResourceType, Decimal>> = {};
-  selectedResources.forEach(res => {
-    requirements[res] = D(mult * (0.5 + Math.random()));
-  });
-
-  const bonusShare = CONTRACT_SPEED_BONUS_SHARE.get();
-
-  return {
-    id: `contract_${now}_${Math.random().toString(36).slice(2, 11)}`,
-    title: `Контракт уровня ${CONTRACT_TIER_LABEL[tier]}`,
-    description: `Доставьте необходимые ресурсы`,
-    requirements,
-    rewards: {
-      credits: D(spec.credits),
-      researchPoints: D(spec.researchPoints),
-      influence: D(spec.influence),
+/** Что нужно фабрике заказов от базы: цены, выпуск поздних заводов и ёмкость склада. */
+const contractInputOf = (state: GameState, market: GameState['market'], now: number): ContractInput => ({
+  now,
+  prices: market.prices,
+  lateOutput: lateGoodsOutput(
+    {
+      tiles: state.grid.tiles,
+      tileLevels: state.grid.tileLevels,
+      idle: effectiveDisabledTiles(state.grid.tileDisabled, state.grid.tileJobs),
+      efficiency: state.energyEfficiency,
+      // Пустой склад — ещё не нехватка: цепочка в равновесии держит его около нуля.
+      isSupplied: (res, perSecond) =>
+        !isInputStarved(state.resources[res].amount.toNumber(), perSecond) || state.resources[res].production.gte(0),
     },
-    // Бонус за скорость: +50% наград, если уложиться в половину срока
-    speedBonus: {
-      credits: D(spec.credits * bonusShare),
-      researchPoints: D(spec.researchPoints * bonusShare),
-      influence: D(spec.influence * bonusShare),
-    },
-    acceptedAt: now, // контракт считается принятым в момент выдачи
-    // Срок жизни в миллисекундах: 3, 4, 5 и 7 минут по умолчанию
-    expiresAt: now + spec.durationSeconds * 1000,
-    tier,
-  };
-}
+    state.buildings,
+  ),
+  capOf: (res) => state.resources[res]?.max.toNumber() ?? 0,
+});
+
+/** Рынок глазами сдачи заказа: одна выборка для начисления и для карточки. */
+export const contractMarketOf = (state: GameState): MarketView => ({
+  prices: state.market.prices,
+  eventMultiplier: state.market.event?.multiplier,
+  terms: tradeTermsOf(state.politics.activePolicies, state.research.levels),
+});
 
 /**
  * Единственное место, где растёт прогресс квестов.
@@ -1032,19 +969,29 @@ const D_ZERO = D(0);
 const logisticsCache = createLogisticsRouteCache();
 
 /*
- * Множитель ёмкости энергохранилищ от политик (specials.energyStorage).
+ * Множитель ёмкости энергохранилищ — политики (specials.energyStorage) и артефакты
+ * («Максимум энергии»). Только на энергию: раньше артефакт умножал ВСЕ склады, хотя в игре
+ * подписан «Максимум энергии» (аудит 12.2026, п. 166).
  *
  * Живёт модульной переменной, а не параметром recomputeCaps, потому что вызовов у неё 19
  * (постройка, продажа, апгрейд, загрузка сейва, тик...), и любой пропущенный вызов молча
  * потерял бы бонус: лимит энергии прыгал бы вниз и обратно. Единое значение исключает такое
  * расхождение между вызовами.
  */
-let policyEnergyStorageMult = 1;
+let energyStorageMult = 1;
 
 /** Обновляется из тика и из активации/деактивации политик, чтобы caps не отставали на тик. */
-const setPolicyEnergyStorageMult = (mult: number) => {
-  policyEnergyStorageMult = Number.isFinite(mult) && mult > 0 ? mult : 1;
+const setEnergyStorageMult = (mult: number) => {
+  energyStorageMult = Number.isFinite(mult) && mult > 0 ? mult : 1;
 };
+
+/** Ёмкость энергии от политик и надетых артефактов — одна формула для тика, действий и загрузки. */
+const energyStorageFrom = (
+  activePolicies: GameState['politics']['activePolicies'],
+  artifacts: GameState['artifacts'],
+): number =>
+  aggregatePolicyEffects(activePolicies).specials.energyStorage *
+  calculateArtifactBonuses(artifacts.discovered, artifacts.equipped).energyCapacity;
 
 // PRODUCTION RATES CACHE: Пересчитываем только при изменении сетки/зданий
 /*
@@ -1057,6 +1004,9 @@ const tickSchedule = createTickSchedule();
 /** Измеритель пика производства — рядом со стором по той же причине (см. runPeak.ts). */
 const peakMeter = createPeakMeter();
 
+/** Выпуск, ещё не попавший в пожизненный итог (producedTotals.ts), — рядом со стором по той же причине. */
+const producedMeter = createProducedMeter();
+
 /** Память энергобаланса между шагами: простой клеток и недоплата (см. energyBalance.ts). */
 const energyMeter = createEnergyMeter();
 
@@ -1064,16 +1014,18 @@ const energyMeter = createEnergyMeter();
 const supportNoticeAt = createSupportNoticeMemo();
 
 /**
- * Когда игрок последний раз предупреждён, что содержание политик съело всё влияние.
- * Вне стора: это защита от спама, а не игровое состояние, и в сохранение ей незачем.
+ * Предупреждён ли игрок, что влияние кончается. Вне стора: это защита от спама, а не игровое
+ * состояние, и в сохранение ей незачем.
  */
-let lastInfluenceWarningAt = 0;
+const influenceMemo = createInfluenceMemo();
 
 /**
  * Антиспам для двух подсказок по космосу (bigplan.md, пункт 45): обесточенная платформа и
  * вставший авто-транспорт. Там же, где и предупреждение о влиянии, и по той же причине.
  */
 let lastPlatformPowerWarningAt = 0;
+/** Когда последний раз говорили, что добыча с платформ не помещается на склад. */
+let lastLootOverflowAt = 0;
 let lastTransportFuelWarningAt = 0;
 
 /** Сброс расписания: новая игра или загрузка не должны наследовать фазу предыдущей. */
@@ -1084,7 +1036,10 @@ export function resetTickSchedule(): void {
     tickSchedule[key].period = fresh[key].period;
   }
   beginEnergyStep(energyMeter, undefined);
+  resetOutputMeter(baseOutputMeter);
   Object.assign(supportNoticeAt, createSupportNoticeMemo());
+  Object.assign(influenceMemo, createInfluenceMemo());
+  Object.assign(producedMeter, createProducedMeter());
 }
 
 // Это экономит O(N*M) операций каждый тик где N=tiles, M=resources
@@ -1251,7 +1206,7 @@ const rollEnemyType = (): Enemy['type'] => {
   return 'brute';
 };
 
-const createEnemy = (): Enemy => {
+const createEnemy = (order: number): Enemy => {
   const type = rollEnemyType();
   // Keep stats modest for MVP.
   const stats = WAVE_ENEMY_STATS[type];
@@ -1263,6 +1218,7 @@ const createEnemy = (): Enemy => {
     hp: maxHp,
     distance: 1,
     speed: stats.speed + Math.random() * WAVE_ENEMY_SPEED_JITTER.get(),
+    order,
   };
 };
 
@@ -1366,7 +1322,6 @@ const INITIAL_DEMONS: DemonsState = {
 };
 
 const INITIAL_META: MetaState = {
-  qubits: D(0),
   lifetimeEnergyProduced: D(0),
   blueprints: D(0),
 };
@@ -1490,14 +1445,6 @@ const INITIAL_PRODUCTION_MATRIX: ProductionMatrixState = {
   },
 };
 
-const INITIAL_QUANTUM_NET: QuantumNetState = {
-  levels: {
-    chrono_shift: 0,
-    memory_preservation: 0,
-  },
-  preservedBuildingId: null,
-};
-
 const INITIAL_POLITICS: import('../core/gameTypes').PoliticsState = {
   activePolicies: [],
   maxActivePolicies: 3, // Start with 3 active policy slots
@@ -1543,6 +1490,15 @@ const INITIAL_RANDOM_EVENTS: RandomEventsState = {
   eventsEnabled: true,
   eventFrequencyMultiplier: 1.0,
 };
+
+/**
+ * События нового забега. Отсрочка — от его начала: в INITIAL_RANDOM_EVENTS она посчитана при загрузке
+ * страницы, и после пяти минут игры каждый престиж начинался событием на первом же шаге — часто подарком.
+ */
+const freshRandomEvents = (now: number): RandomEventsState => ({
+  ...INITIAL_RANDOM_EVENTS,
+  nextEventAt: now + BASE_EVENT_INTERVAL_MIN,
+});
 
 const INITIAL_ACHIEVEMENTS: import('../core/gameTypes').AchievementsState = {
   unlocked: {},
@@ -1653,6 +1609,7 @@ export const INITIAL_PLAYER_STATS: import('../core/gameTypes').PlayerStats = {
   enemiesKilled: 0,
   bossKills: 0,
   attacksDefended: 0,
+  platformDefenseStreak: 0,
   caravansDelivered: 0,
   rareEventRewards: 0,
   chainReactionsSurvived: 0,
@@ -1660,6 +1617,7 @@ export const INITIAL_PLAYER_STATS: import('../core/gameTypes').PlayerStats = {
 };
 
 const INITIAL_MEGASTRUCTURES: import('../core/gameTypes').MegastructuresState = {
+  funds: {},
   built: {},
   constructionQueue: [],
 };
@@ -1707,6 +1665,7 @@ const INITIAL_ASCENSION: import('../core/gameTypes').AscensionState = {
     researchSpeed: 1.0,
     startingCredits: 0,
   },
+  upgrades: {},
   unlocks: {
     infiniteResearch: false,
     buildingEvolution: false,
@@ -1762,11 +1721,15 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
    */
   const currentMapDef = state.maps.currentMapId ? getMapDefinition(state.maps.currentMapId) : null;
   const mapStartCredits = D(currentMapDef?.startingCredits ?? 0);
-  const runCredits = state.currency.credits.sub(runStart.credits.max(mapStartCredits));
+  /*
+   * Долг банку — не прогресс: престиж его списывает (аудит 12.2026, п. 135), и без вычета взятый
+   * перед перезапуском кредит превращался бы в QP бесплатно. Займы между игроками не вычитаются:
+   * они живут на сервере, и возвращать их придётся в любом забеге.
+   */
+  const runCredits = state.currency.credits.sub(runStart.credits.max(mapStartCredits)).sub(bankFacts().debt);
   const runInfluence = state.currency.influence.sub(runStart.influence);
   // Стартовые очки — подарок престижа, а не прогресс забега: в QP их не пересчитываем.
   const runResearch = state.currency.researchPoints.sub(runStart.researchPoints);
-  const chapterPrestige = chapterPrestigeOf(state);
 
   return {
     runCredits: runCredits.lt(0) ? D(0) : runCredits,
@@ -1801,18 +1764,29 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
      * она не выдана. Глава с последним номером не сменяется следующей, и без второй проверки
      * каждый пустой перезапуск платил за неё снова (аудит 12.2026, п. 45).
      */
-    chapterCleared:
-      chapterStepsRemaining(chapterPrestige, state.scenario.completedIds).length === 0 &&
-      !(state.prestige.paidChapters ?? []).includes(currentChapter(chapterPrestige).number),
+    chapterCleared: chapterReward(state) === 'due',
     prestigeCount: state.prestige.prestigeCount,
   };
 }
 
 /** Множители к QP сверх формулы: артефакты, вознесение, повторяемые исследования. */
 export function prestigeGainMultiplier(state: GameState): number {
+  // Песочница QP не приносит (аудит 12.2026, п. 68). Ноль стоит здесь, а не в кнопке: этот же
+  // множитель берёт прогноз на экране престижа, и обещанное там не разойдётся с начисленным.
+  if (isSandboxMap(state.maps.currentMapId)) return 0;
   const artifactBonuses = calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped);
   const repeatableBonuses = getTotalRepeatableBonuses(state.repeatableResearch.researches);
-  return artifactBonuses.prestigeGain * state.ascension.multipliers.qpGain * repeatableBonuses.qpGainMultiplier;
+  return artifactBonuses.prestigeGain * ascensionRunMultipliers(state.ascension).qpGain * repeatableBonuses.qpGainMultiplier;
+}
+
+/**
+ * ВЫХОД ИЗ ПЕСОЧНИЦЫ (аудит 12.2026, п. 68). QP там не начисляются, а обычный престиж при нуле QP
+ * закрыт — без отдельного выхода забег на «Творческом режиме» не кончился бы никогда. Забег
+ * сбрасывается как при престиже, но престижем не считается: счётчик, оплаченные главы и
+ * статистика прошлых забегов (по ней открываются концовки) остаются как до входа.
+ */
+function sandboxExitPrestige(before: GameState['prestige']): Partial<GameState['prestige']> {
+  return { prestigeCount: before.prestigeCount, paidChapters: before.paidChapters, stats: before.stats };
 }
 
 // ============================================================================
@@ -2082,6 +2056,7 @@ function mapRunPatch(
        * и записью уровня на чужую клетку.
        */
       tileJobs: {},
+      tilePaidCredits: {},
       buffers: newBuffers,
     },
     resources: newResources,
@@ -2182,6 +2157,12 @@ const pickMaxHpEnemyIndex = (enemies: Enemy[]) => {
 };
 
 
+/*
+ * Рецепты: выпуск стоит хотя бы в 1,3 раза дороже сырья по базовым ценам рынка (аудит 12.2026, п. 105).
+ * Раньше 22 рецепта из 44 переводили сырьё в убыток: продать компьютер выходило дешевле, чем
+ * микросхемы, из которых он собран, — и длинные цепочки было выгоднее не строить. Менялись только
+ * выпуск и расход, а не цены: цены общие с биржей сервера. Держит `gameStore.recipes.test.ts`.
+ */
 const INITIAL_BUILDINGS: Building[] = [
   {
     id: 'generator_mk1',
@@ -2362,8 +2343,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(50), plastic: D(30) },
     creditCost: D(1000),
     costFactor: 1.15,
-    consumption: { natural_gas: D(2) },
-    production: { energy: D(18) },
+    consumption: { natural_gas: D(1) },
+    production: { energy: D(24) },
     powerGridRadius: 5,
     count: 0
   },
@@ -2374,8 +2355,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(60), plastic: D(25) },
     creditCost: D(1200),
     costFactor: 1.15,
-    consumption: { gasoline: D(1.5) },
-    production: { energy: D(22) },
+    consumption: { gasoline: D(0.5) },
+    production: { energy: D(40) },
     powerGridRadius: 5,
     count: 0
   },
@@ -2423,7 +2404,7 @@ const INITIAL_BUILDINGS: Building[] = [
     creditCost: D(2200),
     costFactor: 1.15,
     consumption: { energy: D(2.5), oil: D(0.3), natural_gas: D(0.4) },
-    production: { chemicals: D(0.3) },
+    production: { chemicals: D(0.36) },
     count: 0
   },
   // Фаза 2.3: Металлические шахты
@@ -2503,7 +2484,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(95), plastic: D(50), glass: D(35) },
     creditCost: D(1900),
     costFactor: 1.13,
-    production: { dynamite: D(0.15) },
+    production: { dynamite: D(0.22) },
     consumption: { chemicals: D(0.25) },
     energyConsumption: D(4.2),
     count: 0
@@ -2515,7 +2496,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(75), plastic: D(80) },
     creditCost: D(1600),
     costFactor: 1.12,
-    production: { fiber: D(0.18) },
+    production: { fiber: D(0.25) },
     consumption: { plastic: D(0.28) },
     energyConsumption: D(3.8),
     count: 0
@@ -2528,7 +2509,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(150), plastic: D(90), glass: D(80) },
     creditCost: D(3500),
     costFactor: 1.18,
-    production: { integrated_circuit: D(0.10) },
+    production: { integrated_circuit: D(0.15) },
     consumption: { semiconductors: D(0.15), copper: D(0.12) },
     energyConsumption: D(7.0),
     count: 0
@@ -2552,7 +2533,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(180), chrome: D(50), titanium: D(40) },
     creditCost: D(3800),
     costFactor: 1.19,
-    production: { engine: D(0.06) },
+    production: { engine: D(0.12) },
     consumption: { steel: D(0.25), copper: D(0.15), fiber: D(0.12) },
     energyConsumption: D(8.5),
     count: 0
@@ -2576,8 +2557,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(200), plastic: D(120), glass: D(100) },
     creditCost: D(6000),
     costFactor: 1.22,
-    production: { computer: D(0.06) },
-    consumption: { integrated_circuit: D(0.12), display: D(0.08), battery: D(0.06) },
+    production: { computer: D(0.10) },
+    consumption: { integrated_circuit: D(0.07), display: D(0.05), battery: D(0.035) },
     energyConsumption: D(9.0),
     count: 0
   },
@@ -2588,7 +2569,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(140), plastic: D(80), glass: D(60) },
     creditCost: D(2800),
     costFactor: 1.15,
-    production: { liquid_fuel: D(0.35) },
+    production: { liquid_fuel: D(0.38) },
     consumption: { oil: D(0.4), chemicals: D(0.18) },
     energyConsumption: D(7.0),
     count: 0
@@ -2600,7 +2581,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(160), ore: D(120) },
     creditCost: D(3000),
     costFactor: 1.17,
-    production: { chrome_alloy: D(0.14) },
+    production: { chrome_alloy: D(0.25) },
     consumption: { chrome: D(0.2), steel: D(0.15) },
     energyConsumption: D(8.0),
     count: 0
@@ -2612,7 +2593,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(180), titanium: D(80) },
     creditCost: D(3500),
     costFactor: 1.18,
-    production: { titanium_alloy: D(0.12) },
+    production: { titanium_alloy: D(0.21) },
     consumption: { titanium: D(0.18), steel: D(0.15) },
     energyConsumption: D(8.5),
     count: 0
@@ -2624,8 +2605,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(250), chrome: D(100), titanium: D(80) },
     creditCost: D(6000),
     costFactor: 1.25,
-    production: { enriched_uranium: D(0.04) },
-    consumption: { uranium: D(0.15), chemicals: D(0.2) },
+    production: { enriched_uranium: D(0.07) },
+    consumption: { uranium: D(0.10), chemicals: D(0.14) },
     energyConsumption: D(12.0),
     count: 0
   },
@@ -2656,7 +2637,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(140), chrome: D(60), plastic: D(50) },
     creditCost: D(2800),
     costFactor: 1.17,
-    production: { weapon: D(0.10) },
+    production: { weapon: D(0.15) },
     consumption: { steel: D(0.2), chrome: D(0.12), dynamite: D(0.08) },
     energyConsumption: D(7.0),
     count: 0
@@ -2668,8 +2649,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(200), chrome_alloy: D(80), titanium: D(60) },
     creditCost: D(4200),
     costFactor: 1.20,
-    production: { artillery: D(0.06) },
-    consumption: { steel: D(0.25), chrome_alloy: D(0.15), dynamite: D(0.12) },
+    production: { artillery: D(0.10) },
+    consumption: { steel: D(0.15), chrome_alloy: D(0.09), dynamite: D(0.06) },
     energyConsumption: D(9.0),
     count: 0
   },
@@ -2680,7 +2661,7 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(160), copper: D(100), semiconductors: D(70) },
     creditCost: D(3500),
     costFactor: 1.18,
-    production: { radar: D(0.08) },
+    production: { radar: D(0.15) },
     consumption: { steel: D(0.18), copper: D(0.15), integrated_circuit: D(0.1) },
     energyConsumption: D(8.0),
     count: 0
@@ -2692,8 +2673,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(300), titanium_alloy: D(120), computer: D(50) },
     creditCost: D(10000),
     costFactor: 1.30,
-    production: { nuclear_bomb: D(0.02) },
-    consumption: { enriched_uranium: D(0.08), titanium_alloy: D(0.12), integrated_circuit: D(0.15) },
+    production: { nuclear_bomb: D(0.04) },
+    consumption: { enriched_uranium: D(0.045), titanium_alloy: D(0.06), integrated_circuit: D(0.07) },
     energyConsumption: D(15.0),
     count: 0
   },
@@ -2705,8 +2686,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(250), titanium_alloy: D(150), engine: D(80) },
     creditCost: D(7000),
     costFactor: 1.22,
-    production: { jet_engine: D(0.06) },
-    consumption: { titanium_alloy: D(0.2), engine: D(0.15), liquid_fuel: D(0.3) },
+    production: { jet_engine: D(0.10) },
+    consumption: { titanium_alloy: D(0.10), engine: D(0.08), liquid_fuel: D(0.15) },
     energyConsumption: D(12.0),
     count: 0
   },
@@ -2717,8 +2698,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(200), computer: D(60), battery: D(40) },
     creditCost: D(5500),
     costFactor: 1.20,
-    production: { satellite: D(0.05) },
-    consumption: { steel: D(0.15), computer: D(0.1), integrated_circuit: D(0.18) },
+    production: { satellite: D(0.07) },
+    consumption: { steel: D(0.10), computer: D(0.07), integrated_circuit: D(0.09) },
     energyConsumption: D(9.0),
     count: 0
   },
@@ -2729,8 +2710,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(300), titanium_alloy: D(180), liquid_fuel: D(200) },
     creditCost: D(8000),
     costFactor: 1.24,
-    production: { rocket: D(0.04) },
-    consumption: { steel: D(0.25), titanium_alloy: D(0.2), liquid_fuel: D(0.4) },
+    production: { rocket: D(0.07) },
+    consumption: { steel: D(0.15), titanium_alloy: D(0.12), liquid_fuel: D(0.24) },
     energyConsumption: D(14.0),
     count: 0
   },
@@ -2741,8 +2722,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(400), titanium_alloy: D(250), jet_engine: D(60), computer: D(80) },
     creditCost: D(10000),
     costFactor: 1.28,
-    production: { spaceship: D(0.025) },
-    consumption: { titanium_alloy: D(0.3), jet_engine: D(0.08), computer: D(0.12) },
+    production: { spaceship: D(0.06) },
+    consumption: { titanium_alloy: D(0.14), jet_engine: D(0.04), computer: D(0.05) },
     energyConsumption: D(18.0),
     count: 0
   },
@@ -2753,8 +2734,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(180), computer: D(70), display: D(50) },
     creditCost: D(5500),
     costFactor: 1.18,
-    production: { console: D(0.06) },
-    consumption: { computer: D(0.12), display: D(0.08), integrated_circuit: D(0.15) },
+    production: { console: D(0.12) },
+    consumption: { computer: D(0.055), display: D(0.035), integrated_circuit: D(0.07) },
     energyConsumption: D(7.5),
     count: 0
   },
@@ -2765,8 +2746,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(500), titanium_alloy: D(300), spaceship: D(40), console: D(60) },
     creditCost: D(15000),
     costFactor: 1.35,
-    production: { space_station: D(0.015) },
-    consumption: { steel: D(0.4), titanium_alloy: D(0.35), spaceship: D(0.05), console: D(0.08) },
+    production: { space_station: D(0.035) },
+    consumption: { steel: D(0.16), titanium_alloy: D(0.14), spaceship: D(0.02), console: D(0.035) },
     energyConsumption: D(25.0),
     count: 0
   },
@@ -2780,10 +2761,11 @@ const INITIAL_BUILDINGS: Building[] = [
     costFactor: 1.40,
     production: { 
       energy: D(60), 
-      steel: D(5), 
-      computer: D(2),
-      liquid_fuel: D(3),
-      satellite: D(0.5)
+      // Окупалась за 3 минуты против часа у соседних поздних зданий (аудит 12.2026, п. 106).
+      steel: D(0.4),
+      computer: D(0.08),
+      liquid_fuel: D(0.4),
+      satellite: D(0.015)
     },
     consumption: { },
     energyConsumption: D(0),
@@ -2797,8 +2779,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(350), computer: D(120), engine: D(80), integrated_circuit: D(100) },
     creditCost: D(12000),
     costFactor: 1.25,
-    production: { robot: D(0.03) },
-    consumption: { steel: D(0.25), computer: D(0.15), engine: D(0.1), integrated_circuit: D(0.12) },
+    production: { robot: D(0.12) },
+    consumption: { steel: D(0.10), computer: D(0.065), engine: D(0.04), integrated_circuit: D(0.05) },
     energyConsumption: D(18.0),
     count: 0
   },
@@ -2930,7 +2912,11 @@ const INITIAL_BUILDINGS: Building[] = [
      * (STARTER_DEPOSITS) — в отличие от меди, которой на конкретной карте может не быть.
      */
     baseCost: { steel: D(200), ice: D(120) },
-    creditCost: D(5000),
+    /*
+     * Было 5000. Пока кредиты не списывались, цена ничего не решала; со списанием центры забирали
+     * три четверти всех трат, и «Автоматизация» открывалась на 1,5–2 ч позже (аудит 12.2026, п. 72).
+     */
+    creditCost: D(1500),
     costFactor: 1.22,
     production: { },
     consumption: { },
@@ -2942,7 +2928,7 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'supercomputer_lab_mk1',
     name: 'Лаборатория Супер Компьютеров v1',
     description: 'Продвинутая лаборатория с мощными вычислительными системами. Генерирует больше RP.',
-    baseCost: { steel: D(500), computer: D(200), battery: D(150), display: D(100) },
+    baseCost: { steel: D(500), computer: D(80), battery: D(60), display: D(50) },
     creditCost: D(15000),
     costFactor: 1.25,
     production: { },
@@ -3084,8 +3070,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(600), computer: D(120), display: D(100), fiber: D(50) },
     creditCost: D(15000),
     costFactor: 1.25,
-    production: { movie: D(0.02) },
-    consumption: { computer: D(0.1), display: D(0.08), fiber: D(0.05) },
+    production: { movie: D(0.045) },
+    consumption: { computer: D(0.08), display: D(0.06), fiber: D(0.04) },
     energyConsumption: D(25.0),
     count: 0
   },
@@ -3096,8 +3082,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(500), computer: D(150), integrated_circuit: D(80), display: D(60) },
     creditCost: D(12000),
     costFactor: 1.24,
-    production: { video_game: D(0.03) },
-    consumption: { computer: D(0.12), integrated_circuit: D(0.06), display: D(0.04) },
+    production: { video_game: D(0.06) },
+    consumption: { computer: D(0.09), integrated_circuit: D(0.04), display: D(0.03) },
     energyConsumption: D(20.0),
     count: 0
   },
@@ -3306,8 +3292,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(800), computer: D(300), integrated_circuit: D(120) },
     creditCost: D(25000),
     costFactor: 1.32,
-    production: { cryptocurrency: D(0.008) },
-    consumption: { computer: D(0.2), integrated_circuit: D(0.08) },
+    production: { cryptocurrency: D(0.05) },
+    consumption: { computer: D(0.07), integrated_circuit: D(0.03) },
     energyConsumption: D(120.0),
     count: 0
   },
@@ -3333,8 +3319,8 @@ const INITIAL_BUILDINGS: Building[] = [
     baseCost: { steel: D(650), chemicals: D(200), medicine: D(50), robot: D(25) },
     creditCost: D(25000),
     costFactor: 1.28,
-    production: { vaccine: D(0.02) },
-    consumption: { chemicals: D(0.1), medicine: D(0.04), robot: D(0.02) },
+    production: { vaccine: D(0.06) },
+    consumption: { chemicals: D(0.1), medicine: D(0.04), robot: D(0.01) },
     energyConsumption: D(35.0),
     count: 0
   },
@@ -3852,8 +3838,8 @@ const recomputeCaps = (
     tiles,
     tileLevels,
     capsMultiplier,
-    // Политики вида «удвоенные аккумуляторы» бьют только по энергии — остальные склады не их дело.
-    energyMultiplier: policyEnergyStorageMult,
+    // «Удвоенные аккумуляторы» и артефакты на энергию — остальные склады не их дело.
+    energyMultiplier: energyStorageMult,
   });
 
   for (const rType of Object.keys(next) as ResourceType[]) {
@@ -3907,15 +3893,12 @@ function stockWithReserve(cur: ResourceState, amount: Decimal, cap: Decimal): Re
 }
 
 /**
- * Множитель складов базы — тот же, что применяет тик: исследования, кубиты и артефакты.
- *
- * Покупки, которые сами пересчитывают склад и срезают буфер по вместимости, артефакт забывали:
- * «Логистика» за 10 стали срезала руду 1624 → 1000 при бонусе +62% (аудит 12.2026, п. 62).
+ * Множитель складов базы — тот же, что применяет тик. Одно место на все покупки: своя формула
+ * в каждой из них уже срезала запас по чужому лимиту (аудит 12.2026, п. 62). Ёмкость энергии
+ * от политик и артефактов сюда не входит — она в energyStorageMult.
  */
 const baseCapsMultiplier = (state: GameState, levels = state.research.levels): Decimal =>
-  computeCapsMultiplier(levels, state.meta.qubits).mul(
-    calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).energyCapacity,
-  );
+  computeCapsMultiplier(levels);
 
 /**
  * Клетка базы. На свежем поле — центр карты; после расширения сектора — там, где база стояла.
@@ -4098,7 +4081,7 @@ const mapDepositOptions = (
   const types = def.availableDeposits.filter((d) =>
     (EXTRACTABLE_DEPOSITS as string[]).includes(d),
   ) as DepositType[];
-  // Модификаторы карты богатят или обедняют жилы — то же правило, что в MODIFIER_EFFECTS.
+  // Модификаторы карты богатят или обедняют жилы — подписи для игрока — в MODIFIER_LABEL.
   const richness = def.modifiers.includes('rich_deposits')
     ? 1.5
     : def.modifiers.includes('poor_deposits')
@@ -4489,6 +4472,18 @@ const upgradePrice = (building: Building, level: number): Price => {
   return scalePrice(price, Math.pow(UPGRADE_COST_GROWTH.get(), level));
 };
 
+/** Записи «сколько ₡ заплачено за клетку» с новой постройкой: бесплатная стирает чужую запись. */
+const withPaidCredits = (
+  paid: Record<string, string> | undefined,
+  key: string,
+  credits: Decimal,
+): Record<string, string> => {
+  const next = { ...(paid ?? {}) };
+  if (credits.gt(0)) next[key] = credits.toString();
+  else delete next[key];
+  return next;
+};
+
 /** Уплаченное за работу — в виде, в котором оно лежит в сейве. */
 const paidOf = (price: Price): Pick<TileJob, 'paidCost' | 'paidCredits'> => {
   const { credits, cost } = splitPrice(price);
@@ -4514,6 +4509,55 @@ const releaseTileBuffers = (purse: Purse, keys: readonly string[]): Purse => {
     next = { ...next, buffers: rest };
   }
   return next;
+};
+
+/** Чертёж и очередь мегаструктуры. «Мегапроекты» открывают её без технологии — как и в панели. */
+const megastructureGateOf = (state: GameState, id: MegastructureId) => ({
+  technologies: megastructureTechnologies(id, state.research.technologies, state.politics.activePolicies),
+  megastructures: state.megastructures,
+});
+
+/** Сколько есть у игрока для взноса: по складу базы — из буфера, `resources` лишь его зеркало. */
+const megastructureStock = (state: GameState, key: import('../core/gameTypes').MegastructureFundKey): Decimal => {
+  if (key === 'credits' || key === 'researchPoints' || key === 'influence') return state.currency[key];
+  return getBuf(state.grid.buffers, 'base', key);
+};
+
+/** Поставить мегаструктуру в очередь. Оплата уже снята взносами, здесь только время. */
+const megastructureStartPatch = (
+  state: GameState,
+  id: MegastructureId,
+): Pick<GameState, 'megastructures' | 'galaxies'> => {
+  const megastructure = MEGASTRUCTURES[id];
+  const now = Date.now();
+  return {
+    megastructures: {
+      ...state.megastructures,
+      constructionQueue: [
+        ...state.megastructures.constructionQueue,
+        {
+          megastructureId: id,
+          startedAt: now,
+          // buildTime в каталоге — в СЕКУНДАХ. «Квантовое Строительство Мегаструктур» (bigplan 59): ×0,5.
+          duration: Math.max(0, megastructure.buildTime * 1000 * prestigeRunMultipliers(state.prestige).megastructureBuildTime),
+        },
+      ],
+    },
+    galaxies: {
+      ...state.galaxies,
+      notifications: [
+        ...state.galaxies.notifications,
+        {
+          id: `megastructure_${id}_${now}`,
+          type: 'info' as const,
+          title: `🏗️ Начато строительство`,
+          message: `${megastructure.name}: внесено всё, стройка началась.`,
+          timestamp: now,
+          read: false,
+        },
+      ],
+    },
+  };
 };
 
 /** Работы всех сеток: счётчик каталога у базы и платформ общий, и снос считает по нему цену. */
@@ -4824,7 +4868,6 @@ export const useGameStore = create<GameState>((set, get) => ({
   starChart: INITIAL_STAR_CHART,
   aegis: INITIAL_AEGIS,
   productionMatrix: INITIAL_PRODUCTION_MATRIX,
-  quantumNet: INITIAL_QUANTUM_NET,
   politics: INITIAL_POLITICS,
   galaxies: INITIAL_GALAXIES,
   fleet: INITIAL_FLEET,
@@ -4941,12 +4984,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const building = state.buildings[buildingIndex];
       const cost = calculateCost(building);
-
-      // Check credit affordability if creditCost is specified
-      if (building.creditCost) {
-        const creditCostScaled = building.creditCost.mul(Math.pow(building.costFactor, building.count));
-        if (state.currency.credits.lt(creditCostScaled)) return state;
-      }
+      const creditCost = calculateCreditCost(building);
+      if (state.currency.credits.lt(creditCost)) return state;
 
       // Check resource affordability
       for (const [resType, amount] of Object.entries(cost)) {
@@ -4956,14 +4995,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       // Pay credit cost
-      let newCurrency = state.currency;
-      if (building.creditCost) {
-        const creditCostScaled = building.creditCost.mul(Math.pow(building.costFactor, building.count));
-        newCurrency = {
-          ...state.currency,
-          credits: state.currency.credits.sub(creditCostScaled).max(D(0))
-        };
-      }
+      const newCurrency = { ...state.currency, credits: state.currency.credits.sub(creditCost).max(D(0)) };
 
       // Pay resource cost
       const newResources = { ...state.resources };
@@ -5050,7 +5082,9 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const k = keyOf(pos);
       const cost = calculateCost(building);
-      const paid = payFromBase(purseOf(state), cost);
+      const credits = calculateCreditCost(building);
+      const price: Price = { ...cost, credits };
+      const paid = payFromBase(purseOf(state), price);
       refusal = placementRefusal({
         kind,
         grid,
@@ -5064,6 +5098,8 @@ export const useGameStore = create<GameState>((set, get) => ({
                 .map(([res, need]) => [res, need.sub(getBuf(state.grid.buffers, 'base', res as ResourceType))] as const)
                 .filter(([, lack]) => lack.gt(0)),
             ),
+        missingCredits: credits.sub(state.currency.credits),
+        rewardWaiting: state.quests.activeQuests.some((quest) => quest.isCompleted),
         // Те же два замка, что в панели строительства (Scens/18, §6).
         blueprintOwned: isBuildingBlueprintOwned(building.id, state),
         cultureOpen: isCultureBuildingPlaceable(state, building.id),
@@ -5087,6 +5123,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         tiles: { ...grid.tiles, [k]: building.id },
         tileLevels: { ...(grid.tileLevels ?? {}), [k]: 1 },
         tileEvolutionLevels: { ...(grid.tileEvolutionLevels ?? {}), [k]: 0 },
+        /*
+         * Уплаченные кредиты помнит и работа, и клетка: отмена вернёт их по работе целиком, а снос
+         * готового здания — долю по клетке, когда работы уже нет (аудит 12.2026, п. 72).
+         */
+        tilePaidCredits: withPaidCredits(grid.tilePaidCredits, k, credits),
         tileJobs: {
           ...(grid.tileJobs ?? {}),
           [k]: {
@@ -5094,7 +5135,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             buildingId: building.id,
             startedAt: Date.now(),
             duration: Math.round(buildDurationSeconds(building, building.count) * 1000),
-            ...paidOf(cost),
+            ...paidOf(price),
           },
         },
         selected: pos,
@@ -5127,6 +5168,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           : {}),
         resources: capped,
         buildings: newBuildings,
+        currency: { ...state.currency, credits: paid.credits },
         ...patchActiveGrid(state, target, patch, buffers),
       };
     });
@@ -5445,7 +5487,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (current.length >= MAX_ACTIVE_CONTRACTS.get()) return state;
 
       return {
-        market: { ...state.market, contracts: [...current, createContract(Date.now())] },
+        market: { ...state.market, contracts: [...current, createContract(contractInputOf(state, state.market, Date.now()))] },
       };
     });
   },
@@ -5478,13 +5520,13 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       // Check if player gets speed bonus (completed in less than half the time)
       const now = Date.now();
-      const totalTime = contract.expiresAt - contract.acceptedAt;
-      const timeTaken = now - contract.acceptedAt;
-      const earnedSpeedBonus = timeTaken < totalTime * 0.5 && contract.speedBonus;
+      const earnedSpeedBonus = hasSpeedBonus(contract, now);
+      // Кредиты — с потолком от цены покупки груза, иначе «купил — сдал» печатал бы деньги.
+      const pay = contractCredits(contract, contractMarketOf(state), now);
       
       // Add base rewards
       let nextCurrency = {
-        credits: state.currency.credits.add(contract.rewards.credits ?? D(0)),
+        credits: state.currency.credits.add(pay.reward),
         researchPoints: state.currency.researchPoints.add(contract.rewards.researchPoints ?? D(0)),
         influence: state.currency.influence.add(contract.rewards.influence ?? D(0)),
       };
@@ -5493,7 +5535,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (earnedSpeedBonus && contract.speedBonus) {
         const bonus = contract.speedBonus;
         nextCurrency = {
-          credits: nextCurrency.credits.add(bonus.credits ?? D(0)),
+          credits: nextCurrency.credits.add(pay.bonus),
           researchPoints: nextCurrency.researchPoints.add(bonus.researchPoints ?? D(0)),
           influence: nextCurrency.influence.add(bonus.influence ?? D(0)),
         };
@@ -5504,7 +5546,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         queuedNotification = {
           type: 'success' as const,
           title: 'Бонус за скорость',
-          message: `🚀 +${bonus.credits?.toFixed(0) ?? 0} кредитов за досрочную сдачу`,
+          message: `🚀 +${formatNumber(pay.bonus)} кредитов за досрочную сдачу`,
         };
 
         return {
@@ -5925,34 +5967,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  buyQuantumNetUpgrade: (id: QuantumNetUpgradeId) => {
-    set((state) => {
-      const def = QUANTUM_NET_UPGRADE_DEFS[id];
-      const curLevel = state.quantumNet.levels[id] ?? 0;
-      if (curLevel >= def.maxLevel) return state;
-
-      const cost = quantumNetUpgradeCost(id, curLevel);
-      if (state.meta.qubits.lt(D(cost))) return state;
-
-      return {
-        meta: { ...state.meta, qubits: state.meta.qubits.sub(D(cost)).max(D(0)) },
-        quantumNet: {
-          ...state.quantumNet,
-          levels: {
-            ...state.quantumNet.levels,
-            [id]: curLevel + 1,
-          },
-        },
-      };
-    });
-  },
-
-  setQuantumNetPreservedBuildingId: (buildingId: string | null) => {
-    set((state) => ({
-      quantumNet: { ...state.quantumNet, preservedBuildingId: buildingId },
-    }));
-  },
-
   activatePolicy: (policyId: import('../core/gameTypes').PolicyId) => {
     set((state) => {
       const policy = POLICIES[policyId];
@@ -5979,7 +5993,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Лимит энергии зависит от политик, поэтому его надо пересчитать сразу: иначе бонус
       // «удвоенных аккумуляторов» проявился бы только после следующей постройки/продажи.
-      setPolicyEnergyStorageMult(aggregatePolicyEffects(nextActive).specials.energyStorage);
+      setEnergyStorageMult(energyStorageFrom(nextActive, state.artifacts));
       const capsMult = baseCapsMultiplier(state);
       const resources = recomputeCaps(
         { ...state.resources },
@@ -6029,7 +6043,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Симметрично активации: снятие политики может УМЕНЬШИТЬ лимит энергии. Накопленное
       // сверх него остаётся и тратится, но больше не растёт (см. stockCeiling).
-      setPolicyEnergyStorageMult(aggregatePolicyEffects(nextActive).specials.energyStorage);
+      setEnergyStorageMult(energyStorageFrom(nextActive, state.artifacts));
       const capsMult = baseCapsMultiplier(state);
       const resources = recomputeCaps(
         { ...state.resources },
@@ -6045,99 +6059,6 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...state.politics,
           activePolicies: nextActive,
         },
-      };
-    });
-  },
-
-  prestigeReset: () => {
-    set((state) => {
-      const life = Number(state.meta.lifetimeEnergyProduced.toString());
-      const gain = Number.isFinite(life) && life > 0 ? Math.floor(Math.log10(life + 1)) : 0;
-      if (gain <= 0) return state;
-
-      const now = Date.now();
-      const nextMeta: MetaState = {
-        qubits: state.meta.qubits.add(D(gain)),
-        lifetimeEnergyProduced: D(0),
-        blueprints: D(0),
-      };
-
-      const nextMarket = {
-        ...INITIAL_MARKET,
-        prices: baseMarketPricesSnapshot(),
-        nextUpdateAt: now + MARKET_UPDATE_SECONDS.get() * 1000,
-      };
-      const nextCombat: CombatState = {
-        ...INITIAL_COMBAT,
-        // Прочность базы нового забега — с правкой (INITIAL_COMBAT снят при загрузке модуля).
-        baseMaxHp: BASE_MAX_HP.dec(),
-        baseHp: BASE_MAX_HP.dec(),
-        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
-        waveEndsAt: 0,
-        nextSpawnAt: 0,
-      };
-
-      const chronoLevel = state.quantumNet.levels.chrono_shift ?? 0;
-      const bonus = computeChronoShiftStartingBonus(chronoLevel);
-
-      const memoryEnabled = computeMemoryPreservationEnabled(state.quantumNet.levels.memory_preservation ?? 0);
-      const preserveId = memoryEnabled ? state.quantumNet.preservedBuildingId : null;
-
-      const nextTiles: Record<string, string> = {};
-      if (preserveId) {
-        const hadIt = Object.values(state.grid.tiles ?? {}).some((v) => v === preserveId);
-        if (hadIt) nextTiles['0,0'] = preserveId;
-      }
-
-      const nextGrid = {
-        ...DEFAULT_GRID,
-        tiles: nextTiles,
-        buffers: {
-          base: {
-            energy: D(START_ENERGY.dec()).add(D(bonus.energy)).toString(),
-            ore: D(INITIAL_RESOURCES.ore.amount).add(D(bonus.ore)).toString(),
-            ice: D(INITIAL_RESOURCES.ice.amount).add(D(bonus.ice)).toString(),
-            carbon: D(INITIAL_RESOURCES.carbon.amount).add(D(bonus.carbon)).toString(),
-            steel: D(INITIAL_RESOURCES.steel.amount).add(D(bonus.steel)).toString(),
-            dark_matter: INITIAL_RESOURCES.dark_matter.amount.toString(),
-          },
-        },
-      };
-
-      const nextBuildings = getTunedBuildingCatalog().map((b) => {
-        if (preserveId && nextTiles['0,0'] === preserveId && b.id === preserveId) return { ...b, count: 1 };
-        return b;
-      });
-
-      const capsMult = baseCapsMultiplier({ ...state, meta: nextMeta });
-      let resources = recomputeCaps({ ...INITIAL_RESOURCES }, nextBuildings, capsMult, {}, nextTiles);
-      const buffers = clampBaseBufferToCaps(nextGrid.buffers, resources);
-      resources = syncResourcesFromBase(resources, buffers);
-
-      return {
-        resources,
-        buildings: nextBuildings,
-        currency: { 
-          credits: startingCurrency().credits, // Reset credits
-          researchPoints: state.currency.researchPoints, // Keep research points
-          influence: state.currency.influence, // Keep influence
-        },
-        market: nextMarket,
-        combat: nextCombat,
-        grid: { ...nextGrid, buffers },
-        research: state.research,
-        demons: { ...state.demons, oracleRecommendationId: null, oracleRecommendationRoiSeconds: null },
-        meta: nextMeta,
-        expedition: { ...INITIAL_EXPEDITION },
-        nanoSwarm: INITIAL_NANO_SWARM,
-        ship: INITIAL_SHIP,
-        starChart: INITIAL_STAR_CHART,
-        aegis: INITIAL_AEGIS,
-        productionMatrix: INITIAL_PRODUCTION_MATRIX,
-        quantumNet: state.quantumNet,
-        politics: state.politics, // Keep politics state on prestige
-        galaxies: state.galaxies, // Keep galaxies state on prestige
-        lastTick: now,
       };
     });
   },
@@ -6162,17 +6083,21 @@ export const useGameStore = create<GameState>((set, get) => ({
       const endsAt = now + durationMs;
 
       const rewardMult = computeShipRewardMultiplier(state.ship.installed);
-      const steelChance = computeShipSteelBonusChance(state.ship.installed);
-
-      const anomalyChance = computeStarChartAnomalyChance(state.starChart.levels.anomaly ?? 0);
-      const anomaly = Math.random() < anomalyChance;
+      const chances = expeditionChances(
+        {
+          steel: computeShipSteelBonusChance(state.ship.installed),
+          anomaly: computeStarChartAnomalyChance(state.starChart.levels.anomaly ?? 0),
+        },
+        calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).expeditionSuccess,
+      );
+      const anomaly = Math.random() < chances.anomaly;
 
       const reward: Partial<Record<TradeResourceType, string>> = {
         ore: D(30 + Math.random() * 30).mul(D(rewardMult)).toString(),
         ice: D(20 + Math.random() * 25).mul(D(rewardMult)).toString(),
         carbon: D(15 + Math.random() * 25).mul(D(rewardMult)).toString(),
       };
-      if (Math.random() < steelChance) {
+      if (Math.random() < chances.steel) {
         reward.steel = D(2 + Math.random() * 4).mul(D(rewardMult)).toString();
       }
 
@@ -6235,7 +6160,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const policyEffects = aggregatePolicyEffects(state.politics.activePolicies);
 
       // Страховка от рассинхрона: политика могла прийти из загрузки сейва, минуя activatePolicy.
-      setPolicyEnergyStorageMult(policyEffects.specials.energyStorage);
+      setEnergyStorageMult(policyEffects.specials.energyStorage * artifactBonuses.energyCapacity);
 
       const waveActiveEconomy = state.combat.waveEndsAt > now;
       const smartTargeting = computeAegisSmartTargetingEnabled(state.aegis.levels);
@@ -6260,8 +6185,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const levels = state.research.levels;
       const tradeMult = computeTradeMultiplier(levels);
-      const capsMult = computeCapsMultiplier(levels, state.meta.qubits);
-      const combatMult = computeCombatMultiplier(levels, state.meta.qubits).mul(artifactBonuses.combatPower);
+      const capsMult = computeCapsMultiplier(levels);
+      const combatMult = computeCombatMultiplier(levels).mul(artifactBonuses.combatPower);
 
       // Update proximity multipliers for all buildings
       /*
@@ -6279,6 +6204,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const cultureCounts = countCultureBuildings(state.buildings);
       // Недоплаченная культура работает вполсилы — доля с прошлого шага (supportUpkeep.ts).
       const cultureEffects = aggregateCultureEffects(scaleCounts(cultureCounts, state.energyFlow.cultureWork));
+      // Счастье населения: до ±10 % выпуска, кроме энергии (happinessProduction.ts, п. 163).
+      const happinessProductionMult = happinessProductionMultiplier(state.culture.happiness.current);
 
       // OPTIMIZATION: Prepare data structures once (Move BEFORE caps and energy calc)
       const buildingsMap = new Map(buildingsWithProximity.map(b => [b.id, b]));
@@ -6316,7 +6243,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let newResources = recomputeCaps(
         state.resources,
         buildingsWithProximity, 
-        capsMult.mul(artifactBonuses.energyCapacity),
+        capsMult,
         state.grid.tileLevels, // без `|| {}`: новый объект на каждом шаге промахивался бы мимо кэша лимитов
         tiles,
       );
@@ -6398,12 +6325,12 @@ export const useGameStore = create<GameState>((set, get) => ({
         demonsPaid[id] = true;
       }
 
-      const speedMult = computeSpeedMultiplier(levels, state.meta.qubits, demonsPaid.overclocker);
+      const speedMult = computeSpeedMultiplier(levels, demonsPaid.overclocker);
       const boostMult = computeNanoBoostMultiplier(state.nanoSwarm.allocation.boost ?? 0);
       
       // Apply ascension multipliers
-      const ascensionProdMult = state.ascension.multipliers.globalProduction;
-      const ascensionResearchMult = state.ascension.multipliers.researchSpeed;
+      const { globalProduction: ascensionProdMult, researchSpeed: ascensionResearchMult } =
+        ascensionRunMultipliers(state.ascension);
       
       // Apply repeatable research bonuses
       const repeatableProdMult = repeatableBonuses.productionMultiplier;
@@ -6415,6 +6342,10 @@ export const useGameStore = create<GameState>((set, get) => ({
        * как вознесение и повторяемые исследования; платформы считают свой выпуск отдельно.
        */
       const prestigeMult = prestigeRunMultipliers(state.prestige);
+      // Бонусы планеты: раньше карточка их обещала, а шаг не читал (аудит 12.2026, п. 68).
+      const planet = mapEffectsOf(state.maps.currentMapId);
+      // Работающие мегаструктуры (аудит 12.2026, п. 69): прежде в тик шли только влияние и энергия.
+      const megaEffects = megastructureEffects(state.megastructures.built);
       
       /*
        * Спецэффекты политик. Разворачиваются один раз на тик: всё, что ниже читает `specials`
@@ -6456,10 +6387,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
       }
 
+      // Бусты сигналов и событий: показывались, но до выпуска не доходили (аудит 12.2026, п. 61).
+      const boosts = boostEffects(state.signalInterception.activeBoosts, now);
+
       const dtFacilities = dt * speedMult * boostMult * interferenceMult * baseDamageMult *
         artifactBonuses.globalProduction * artifactBonuses.buildingEfficiency *
         ascensionProdMult * repeatableProdMult * policyEffects.production *
-        specials.productionSpeed * robotProdMult * prestigeMult.production;
+        specials.productionSpeed * robotProdMult * prestigeMult.production *
+        planet.production * megaEffects.production * boosts.production;
 
       /*
        * «Авто-стоп убыточных производств» (specialEffect auto_stop_unprofitable).
@@ -6468,51 +6403,15 @@ export const useGameStore = create<GameState>((set, get) => ({
        * пересобирается каждый тик, поэтому здание само оживает, как только рынок или цепочка
        * поставок меняются, а ручные переключатели игрока остаются его собственными.
        *
-       * Считаем только по зданиям, которые (а) реально стоят на карте, (б) объявлены
-       * отключаемыми (энергетику, склады и оборону останавливать нельзя — это каскадом
-       * обесточило бы базу) и (в) вообще что-то потребляют. Такой фильтр оставляет единицы
-       * зданий из сотни, поэтому цикл дешевле, чем аналогичный расчёт ROI у демона-оракула.
+       * Кого и почему останавливать — `autoStop.ts`; сюда передаём только стоящие здания.
        */
-      let autoStoppedBuildingIds: Set<string> | null = null;
-      if (policyEffects.specialEffects.has('auto_stop_unprofitable')) {
-        // Стоимость в «энергетическом эквиваленте»: энергия по номиналу, торгуемое — по цене.
-        const valueOf = (res: string, perSec: Decimal | string | number): number => {
-          if (res === 'energy') return Number(D(perSec).toString());
-          const price = state.market.prices[res as TradeResourceType];
-          return price ? Number(price.mul(D(perSec)).toString()) : 0;
-        };
-
-        for (const b of buildingsWithProximity) {
-          if (b.count <= 0 || !b.consumption) continue;
-          if (!tilesByBuildingId.has(b.id)) continue;
-          if (!isBuildingDisableable(b.id)) continue;
-
-          /*
-           * Если хотя бы один выход не торгуется (тёмная материя, омега-материя, кристаллы
-           * времени...), оценить здание нечем: по ценам оно выглядело бы как чистый убыток,
-           * хотя производит самое ценное в игре. Такие не трогаем вообще.
-           */
-          let priceable = true;
-          let net = 0;
-          for (const [res, perSec] of Object.entries(b.production ?? {})) {
-            if (res !== 'energy' && !state.market.prices[res as TradeResourceType]) {
-              priceable = false;
-              break;
-            }
-            net += valueOf(res, perSec);
-          }
-          if (!priceable) continue;
-
-          for (const [res, perSec] of Object.entries(b.consumption)) net -= valueOf(res, perSec);
-          if (b.energyConsumption) net -= Number(D(b.energyConsumption).toString());
-
-          // Строго меньше нуля: здание в нуле не глушим — это не убыток, а ровный размен.
-          if (net < 0) {
-            if (!autoStoppedBuildingIds) autoStoppedBuildingIds = new Set<string>();
-            autoStoppedBuildingIds.add(b.id);
-          }
-        }
-      }
+      const autoStoppedBuildingIds = policyEffects.specialEffects.has('auto_stop_unprofitable')
+        ? autoStoppedBuildings(
+            buildingsWithProximity.filter((b) => b.count > 0 && tilesByBuildingId.has(b.id)),
+            state.market.prices,
+            isBuildingDisableable,
+          )
+        : null;
 
       const coldFusionMult = computeColdFusionEnergyMultiplier(state.productionMatrix.levels.cold_fusion ?? 0);
       const doubleChance = computeMolecularStabilityDoubleChance(state.productionMatrix.levels.molecular_stability ?? 0);
@@ -6633,10 +6532,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       // АВТОМАТИЧЕСКАЯ ЛОГИСТИКА: Находим ближайшие источники для каждого потребителя
       // Структура для хранения активных транспортов (для визуализации)
       /*
-       * Сколько перевозок за шаг записать для слоя «Потоки». Это витрина, а не логистика:
-       * перевозки идут и без записи. Предел держит сейв и отрисовку ограниченными на огромной базе.
+       * Перевозки шага записываются, только пока на карте включён слой «Потоки» (аудит 12.2026,
+       * п. 198): это витрина, логистика идёт и без записи. Раньше писались первые двести, всегда и
+       * даже в сейв, — на базе с тысячей перевозок слой показывал пятую их часть.
        */
-      const MAX_RECORDED_TRANSPORTS = 200;
+      const recordTransports = traceFlows || useUiStore.getState().showFlows;
       const activeTransports: Array<{
         from: { x: number; y: number };
         to: { x: number; y: number };
@@ -6675,11 +6575,13 @@ export const useGameStore = create<GameState>((set, get) => ({
         repeatableEnergyEfficiency: repeatableBonuses.energyEfficiency,
         policyEnergyConsumption: policyEffects.energyConsumption,
         policyEnergyProduction: policyEffects.energyProduction,
-        specialConsumption: specials.consumption,
+        specialConsumption: specials.consumption * boosts.energyCost,
         prestigeEnergyConsumption: prestigeMult.energyConsumption,
+        megastructureEnergyConsumption: megaEffects.energyConsumption,
         prestigeEnergyProduction: prestigeMult.energyProduction,
         matrixEnergyConsumption: coldFusionMult,
         galaxyEnergyBonus: GALAXIES[state.galaxies.currentGalaxyId]?.resourceBonuses?.energy,
+        mapEnergyBonus: planet.energy,
         bonusOutput: megastructureEnergy,
         supportShare: energySupportShare,
         workOf: (key, id) => workOfTile(energyMeter, key, id),
@@ -6738,6 +6640,49 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
       };
 
+      const currentGalaxy = GALAXIES[state.galaxies.currentGalaxyId];
+      /** Весь множитель выпуска клетки. Его же раз в секунду записывает измеритель для панелей. */
+      const multiplierOf = (
+        b: Building,
+        tileKey: string,
+        tilePos: { x: number; y: number },
+        rType: ResourceType,
+        modeMultiplier: number,
+        policyBuildingMultiplier: number,
+      ): Decimal => {
+        const evolutionLevel = state.grid.tileEvolutionLevels?.[tileKey] || 0;
+        return outputMultiplier({
+          resource: rType,
+          buildingLevel: state.grid.tileLevels?.[tileKey] || 1,
+          modeMultiplier,
+          policyBuildingMultiplier,
+          evolutionMultiplier: evolutionLevel > 0 ? getEvolutionMultiplier(b.id, evolutionLevel) : 1,
+          // Доля энергии уже в ratio: второй раз выпуск она не режет (п. 57).
+          energyEfficiency: 1,
+          pollutionEfficiency: state.pollution.efficiencyMultiplier,
+          proximityMultiplier: b.proximityMultiplier ?? 1,
+          exoticMultiplier: repeatableExoticMult,
+          galaxyBonus: currentGalaxy?.resourceBonuses?.[rType] ?? 1,
+          mapBonus: planet.byResource[rType],
+          // Добывающие здания привязаны к месторождению и штрафа за дальность не получают —
+          // это решает calculateLogisticsEfficiency по id здания.
+          logisticsEfficiency: calculateLogisticsEfficiency(
+            tilePos,
+            basePosition,
+            activeLogisticsHubs,
+            b.id,
+            artifactBonuses.logisticsPenaltyReduction,
+          ),
+          cultureMultiplier: cultureEffects.globalProductivity,
+          happinessMultiplier: happinessProductionMult,
+        });
+      };
+      const samplingOutput = beginOutputSample(baseOutputMeter, dt, {
+        speed: dtFacilities / dt,
+        consumption: specials.consumption,
+        stopped: autoStoppedBuildingIds,
+      });
+
       for (const b of buildingsWithProximity) {
         if (b.count <= 0) continue;
 
@@ -6793,6 +6738,18 @@ export const useGameStore = create<GameState>((set, get) => ({
           const modeConfig = BUILDING_MODES[buildingMode];
           const productionMult = modeConfig?.productionMultiplier ?? 1;
           const consumptionMult = (modeConfig?.consumptionMultiplier ?? 1) * specials.consumption;
+
+          // До проверок склада: мощность нужна панелям и у здания, которое сейчас стоит без сырья.
+          if (samplingOutput) {
+            const evolutionLevel = state.grid.tileEvolutionLevels?.[tileKey] || 0;
+            const nominal = (state.grid.tileLevels?.[tileKey] || 1) * productionMult * (b.proximityMultiplier ?? 1) *
+              (evolutionLevel > 0 ? getEvolutionMultiplier(b.id, evolutionLevel) : 1);
+            for (const out in b.production) {
+              if (out === 'energy') continue;
+              const full = multiplierOf(b, tileKey, tilePos, out as ResourceType, productionMult, policyBuildingMult);
+              noteOutputGain(baseOutputMeter, tileKey, out, full.toNumber() * (1 + doubleChance), nominal);
+            }
+          }
 
           // Если здание производственное, но его выходы уже заблокированы (переполнение),
           // то оно не должно тратить энергию/ресурсы «вхолостую».
@@ -6975,11 +6932,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                         
                         shortfall = shortfall.sub(toTransfer);
                         
-                        // Visualization (only needed if UI is open really, but cheap enough)
-                        // Decoding positions from keys is slightly expensive, maybe optimize?
-                        // For now keep it to maintain feature parity.
-                        // Can optimize by checking if we really need to push to activeTransports
-                        if (activeTransports.length < MAX_RECORDED_TRANSPORTS) {
+                        if (recordTransports) {
                             // Со склада базы вход едет из ближайшего к потребителю склада сети.
                             const sourcePos = sourceKey === baseKey ? storageFor(tileKey, tilePos).pos : parseKey(sourceKey);
                             if (sourcePos) {
@@ -7046,6 +6999,11 @@ export const useGameStore = create<GameState>((set, get) => ({
           noteTileWork(energyMeter, tileKey, b.id, ratio.toNumber(), dt);
           const isEnergySource = energyBalance.output.has(tileKey);
           const energyAsked = (energyBalance.demand.get(tileKey) ?? 0) * dt * ratio.toNumber();
+          /*
+           * Полный накопитель убавляет мощность станции вместе с топливом. Колония топлива не жжёт,
+           * и её сталь со спутниками от накопителя зависеть не должна (аудит 12.2026, п. 106).
+           */
+          const freeGoodsRatio = isEnergySource && Object.keys(b.consumption ?? {}).length === 0 ? ratio : null;
           ratio = ratio.mul(isEnergySource ? energyBalance.generation : energyEfficiency);
           if (energyAsked > 0) {
             const spent = energyAsked * (isEnergySource ? energyBalance.generation : energyBalance.paidShare);
@@ -7073,7 +7031,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
           }
 
-          if (ratio.gt(0)) {
+          if (ratio.gt(0) || freeGoodsRatio?.gt(0)) {
             for (const [resType, perSecond] of Object.entries(b.production)) {
               const rType = resType as ResourceType;
               
@@ -7109,37 +7067,11 @@ export const useGameStore = create<GameState>((set, get) => ({
                * дословно: именно там живёт правило «энергию не режут ни дефицит, ни
                * загрязнение, ни логистика», которое посреди цикла было не видно.
                */
-              const evolutionLevel = state.grid.tileEvolutionLevels?.[tileKey] || 0;
-              const currentGalaxy = GALAXIES[state.galaxies.currentGalaxyId];
-
-              const multiplier = rType === 'energy' ? D_ZERO : outputMultiplier({
-                resource: rType,
-                buildingLevel: state.grid.tileLevels?.[tileKey] || 1,
-                modeMultiplier: productionMult,
-                policyBuildingMultiplier: policyBuildingMult,
-                evolutionMultiplier:
-                  evolutionLevel > 0 ? getEvolutionMultiplier(b.id, evolutionLevel) : 1,
-                // Доля энергии уже в ratio: второй раз выпуск она не режет (п. 57).
-                energyEfficiency: 1,
-                pollutionEfficiency: state.pollution.efficiencyMultiplier,
-                proximityMultiplier: b.proximityMultiplier ?? 1,
-                exoticMultiplier: repeatableExoticMult,
-                galaxyBonus: currentGalaxy?.resourceBonuses?.[rType] ?? 1,
-                // Добывающие здания привязаны к месторождению и штрафа за дальность не получают —
-                // это решает calculateLogisticsEfficiency по id здания.
-                logisticsEfficiency: calculateLogisticsEfficiency(
-                  tilePos,
-                  basePosition,
-                  activeLogisticsHubs,
-                  b.id,
-                  artifactBonuses.logisticsPenaltyReduction,
-                ),
-                cultureMultiplier: cultureEffects.globalProductivity,
-              });
+              const multiplier = rType === 'energy' ? D_ZERO : multiplierOf(b, tileKey, tilePos, rType, productionMult, policyBuildingMult);
 
               let produced = rType === 'energy'
                 ? ratio.mul((energyBalance.output.get(tileKey) ?? 0) * dt)
-                : D(perSecond).mul(dtFacilities).mul(ratio).mul(multiplier);
+                : D(perSecond).mul(dtFacilities).mul(freeGoodsRatio ?? ratio).mul(multiplier);
 
               if (rType !== 'energy' && produced.gt(0) && doubleChance > 0 && Math.random() < doubleChance) {
                 produced = produced.mul(2);
@@ -7173,16 +7105,19 @@ export const useGameStore = create<GameState>((set, get) => ({
                  * Плата берётся за фактически сбережённое, уже ПОСЛЕ списания: последний тик
                  * жилы отдаёт остаток, и платить за «сбережённое» из пустой жилы не за что.
                  */
-                let drainAmount = produced;
+                // Прибавка планеты — сверх взятого из жилы, а не её ускоренная выработка (mapBonuses.ts).
+                const yieldMult = mapYield(planet, rType);
+                const dug = yieldMult > 1 ? produced.div(yieldMult) : produced;
+                let drainAmount = dug;
                 let unitSaveCost = D(0);
                 if (demonsPaid.geologist) {
                   const price = state.market.prices[rType as TradeResourceType];
                   if (price?.gt(0)) {
                     unitSaveCost = price.mul(D(DEMON_BALANCE.GEOLOGIST_PRICE_MULTIPLIER));
-                    const wantSave = produced.mul(D(DEMON_BALANCE.GEOLOGIST_SAVE_SHARE));
+                    const wantSave = dug.mul(D(DEMON_BALANCE.GEOLOGIST_SAVE_SHARE));
                     const affordable = getBuf(buffers, baseKey, 'energy').div(unitSaveCost);
                     const save = wantSave.min(affordable).max(D(0));
-                    drainAmount = produced.sub(save).max(D(0));
+                    drainAmount = dug.sub(save).max(D(0));
                   }
                 }
 
@@ -7197,7 +7132,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 produced = D(drained.taken).mul(takenFactor);
 
                 if (unitSaveCost.gt(0)) {
-                  const savedActual = produced.sub(D(drained.taken)).max(D(0));
+                  const savedActual = (yieldMult > 1 ? produced.div(yieldMult) : produced).sub(D(drained.taken)).max(D(0));
                   if (savedActual.gt(0)) {
                     const cost = savedActual.mul(unitSaveCost);
                     const curE = getBuf(buffers, baseKey, 'energy');
@@ -7222,7 +7157,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                   energyMade += produced.toNumber();
                   // Для слоя «Потоки»: энергия не везётся, но идёт в накопитель базы — и игрок
                   // должен видеть, какая станция сколько даёт.
-                  if (tilePos && activeTransports.length < MAX_RECORDED_TRANSPORTS) {
+                  if (tilePos && recordTransports) {
                     activeTransports.push({ from: tilePos, to: basePosition, resource: 'energy', amount: produced });
                   }
                 }
@@ -7232,6 +7167,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 const cur = getBuf(buffers, tileKey, rType);
                 buffers = setBuf(buffers, tileKey, rType, cur.add(produced));
                 countOutput(rType, produced);
+                noteProduced(producedMeter, rType, produced);
               }
             }
 
@@ -7256,6 +7192,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 if (!cap || cap.lte(0) || cur.lt(cap)) {
                   buffers = setBuf(buffers, baseKey, 'gasoline', cur.add(byproduct));
                   countOutput('gasoline', byproduct);
+                  noteProduced(producedMeter, 'gasoline', byproduct);
                 }
               }
             }
@@ -7353,7 +7290,7 @@ export const useGameStore = create<GameState>((set, get) => ({
              * кнопка не рисовала ничего. Едет он в ближайший склад сети — базу или складской
              * модуль, в зоне которого стоит здание (bigplan 48).
              */
-            if (activeTransports.length < MAX_RECORDED_TRANSPORTS) {
+            if (recordTransports) {
               const from = parseKey(tileKey);
               if (from) activeTransports.push({ from, to: storageFor(tileKey, from).pos, resource: resourceType, amount: toTransfer });
             }
@@ -7366,6 +7303,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         buildings: buildingsWithProximity,
         tilesByBuildingId,
         tileDisabled: energyIdleTiles,
+        tileLevels,
         share: energySupportShare,
         dtFacilities,
         take: (resource, need) => {
@@ -7680,7 +7618,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (spawnDue) {
           nextContractAt = now + CONTRACT_SPAWN_INTERVAL_SECONDS.get() * 1000;
           if (contracts.length < MAX_ACTIVE_CONTRACTS.get()) {
-            contracts = [...contracts, createContract(now)];
+            contracts = [...contracts, createContract(contractInputOf(state, nextMarket, now))];
           }
         }
         if (contracts !== currentContracts) {
@@ -7768,9 +7706,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           const advice = pickFastestPayback(
             state.buildings,
             (b) => isOracleCandidate(b, oracleGate),
-            (b) => calculateCost(b, policyCostMult),
+            (b) => ({ ...calculateCost(b, policyCostMult), credits: calculateCreditCost(b, policyCostMult) }),
             (res) =>
-              res === 'energy'
+              // Кредит входит в цену здания наравне с ⚡: цены биржи и так считаются один к одному.
+              res === 'energy' || res === 'credits'
                 ? D(1)
                 : TRADEABLE.includes(res as TradeResourceType)
                   ? nextMarket.prices[res as TradeResourceType] ?? null
@@ -7802,6 +7741,7 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       let bossKillsThisTick = 0;
       let attacksDefendedThisTick = 0;
+      let platformAttacksDefendedThisTick = 0;
       let caravansDeliveredThisTick = 0;
       /*
        * ОПОВЕЩЕНИЯ ОБ АТАКЕ НА БАЗУ (bigplan 39).
@@ -7812,6 +7752,9 @@ export const useGameStore = create<GameState>((set, get) => ({
        * там где объявлен newNotifications — он объявлен уже после боевого блока.
        */
       const baseWaveNotices: Array<Omit<import('../core/gameTypes').Notification, 'id' | 'timestamp' | 'read'>> = [];
+      // Флот на этот шаг: один на бой базы, платформ и караванов (core/systems/fleetBattle.ts, п. 147).
+      const fleet = new FleetSession(state.fleet, specials.damage);
+      let baseUnderAttack = false;
       // Note: We now process combat even when baseHp <= 0 to handle regen
       {
         let baseHp = state.combat.baseHp;
@@ -7919,7 +7862,13 @@ export const useGameStore = create<GameState>((set, get) => ({
          * значит нечему и разъезжаться с сейвом.
          */
         if (!waveWasActiveBefore && waveActive && baseHp.gt(0)) {
-          if (turretCount === 0 && shieldCount === 0) {
+          const guards = fleet.force(BASE_POST);
+          const fleetLine = guards
+            ? `Кораблей у базы: ${guards.count}, берут на себя ${formatPercent(fleetWaveShare(fleet.dps(BASE_POST)), 0)} волны. `
+            : fleet.hasReserve
+              ? 'Резерв флота вылетает на помощь. '
+              : '';
+          if (turretCount === 0 && shieldCount === 0 && !fleetLine) {
             baseWaveNotices.push({
               type: 'warning',
               title: '☠️ База без обороны',
@@ -7932,15 +7881,15 @@ export const useGameStore = create<GameState>((set, get) => ({
               type: 'attack',
               title: '⚔️ Атака на базу',
               message:
-                `Оборона: турелей ${turretCount}, щитов ${shieldCount}. ` +
-                'Во время волны они едят энергию — при её нехватке турели не стреляют, а щит не восстанавливается.',
+                `Оборона: турелей ${turretCount}, щитов ${shieldCount}. ${fleetLine}` +
+                'Во время волны турели и щиты едят энергию — при её нехватке турели не стреляют, а щит не восстанавливается.',
             });
           }
         }
 
         // Shield regen (only during active wave to create an energy conflict)
         if (baseHp.gt(0) && waveActive && shieldCount > 0 && shieldDef && shieldMaxHp.gt(0) && shieldHp.lt(shieldMaxHp) && dt > 0) {
-          shieldEnergyNeedPerSecond = shieldDef.energyPerSecond.mul(shieldCount).mul(prestigeMult.energyConsumption);
+          shieldEnergyNeedPerSecond = shieldDef.energyPerSecond.mul(shieldCount).mul(prestigeMult.energyConsumption * megaEffects.energyConsumption);
           const energyNeed = shieldEnergyNeedPerSecond.mul(dt);
           let ratio = D(1);
           if (energyNeed.gt(0)) {
@@ -7988,7 +7937,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Spawn enemies during active wave (only if base is alive and not peaceful map)
         if (baseHp.gt(0) && waveActive) {
           while (now >= nextSpawnAt && enemies.length < 40) {
-            enemies.push(createEnemy());
+            // Номер в волне — от её начала: он не зависит ни от длины шага, ни от числа убитых.
+            const waveStart = waveEndsAt - WAVE_DURATION_SECONDS.get() * 1000;
+            enemies.push(createEnemy(Math.max(0, Math.round((nextSpawnAt - waveStart) / (SPAWN_INTERVAL_SECONDS.get() * 1000)))));
             nextSpawnAt += SPAWN_INTERVAL_SECONDS.get() * 1000;
             if (nextSpawnAt > waveEndsAt) break;
           }
@@ -8019,9 +7970,37 @@ export const useGameStore = create<GameState>((set, get) => ({
           enemies = moved;
         }
 
+        /*
+         * ФЛОТ У БАЗЫ (аудит 12.2026, п. 147). Перехватывает свою долю волны ещё на подлёте; остальные —
+         * дело турелей. Сбитый успевает ударить по кораблям тем же, чем ударил бы по базе.
+         */
+        const fleetDps = enemies.length > 0 && baseHp.gt(0) && dt > 0 ? fleet.dps(BASE_POST) : 0;
+        if (fleetDps > 0) {
+          const share = fleetWaveShare(fleetDps);
+          let damage = D(fleetDps * dt);
+          const survivors: Enemy[] = [];
+          for (const enemy of enemies) {
+            if (damage.lte(0) || !isIntercepted(enemy.order, share)) {
+              survivors.push(enemy);
+              continue;
+            }
+            const left = enemy.hp.sub(damage);
+            if (left.gt(0)) survivors.push({ ...enemy, hp: left });
+            damage = left.gt(0) ? D(0) : left.abs();
+          }
+          const shot = enemies.length - survivors.length;
+          if (shot > 0) {
+            const impact = ENEMY_IMPACT_DAMAGE.dec().toNumber();
+            enemyKillsThisTick += shot;
+            fleet.reward(BASE_POST, shot);
+            fleet.hit(BASE_POST, impact * shot, impact);
+          }
+          enemies = survivors;
+        }
+
         // Turrets fire if enemies exist (energy is only consumed while firing)
         if (turretCount > 0 && turretCombat && enemies.length > 0 && baseHp.gt(0)) {
-          defenseEnergyNeedPerSecond = turretCombat.energyPerSecond.mul(turretCount).mul(prestigeMult.energyConsumption);
+          defenseEnergyNeedPerSecond = turretCombat.energyPerSecond.mul(turretCount).mul(prestigeMult.energyConsumption * megaEffects.energyConsumption);
           const energyNeed = defenseEnergyNeedPerSecond.mul(dt);
           let ratio = D(1);
           if (energyNeed.gt(0)) {
@@ -8218,6 +8197,8 @@ export const useGameStore = create<GameState>((set, get) => ({
          * кончилась: без него плашка «База под атакой» осталась бы висеть.
          */
         if (!waveActive && !waveWasActiveBefore) nextCombat = keepReference(state.combat, nextCombat);
+        // Резерв зовём ниже, после платформ и караванов: их гибель невосполнима, а база отстроится.
+        baseUnderAttack = baseHp.gt(0) && (waveActive || enemies.length > 0);
       }
 
       // Expeditions completion
@@ -8299,6 +8280,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         tilesByBuildingId,
         tileDisabled: energyIdleTiles,
         tileStopped: tileDisabled,
+        tileLevels,
         share: energySupportShare,
         efficiency: energyEfficiency,
         shedEfficiency: energyBalance.shedEfficiency,
@@ -8307,6 +8289,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const currencyStep = generateCurrencies({
         currency: state.currency,
         tiles: state.grid.tiles,
+        placed: { levels: tileLevels, stopped: tileDisabled },
         dt,
         energyEfficiency,
         supportWork: supportWork.work,
@@ -8318,6 +8301,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           policies: policyEffects.research,
           culture: cultureEffects.researchSpeed,
           prestige: prestigeMult.research,
+          planet: planet.research,
+          megastructures: megaEffects.research,
         },
         cultureResearchPerSecond: cultureResearchPerSecond(
           scaleCounts(cultureCounts, supportWork.work),
@@ -8330,6 +8315,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         proximityMultipliers: currencyProximityMultipliers(buildingsWithProximity, policyEffects.buildingTypeMultipliers),
       });
       let nextCurrency = currencyStep.currency;
+      if (samplingOutput) baseOutputMeter.research = currencyStep.researchIncome;
 
       /*
        * ДЕМОН-АРХИВАРИУС: энергия сверх ARCHIVIST_SURPLUS_THRESHOLD ёмкости уходит в очки
@@ -8404,26 +8390,18 @@ export const useGameStore = create<GameState>((set, get) => ({
         });
       }
 
-      /*
-       * Влияние съедено содержанием политик.
-       *
-       * ПОВЕДЕНИЕ НЕ МЕНЯЕТСЯ: политики остаются активными, как и было (в старом коде на
-       * этом месте стояла заметка «политики надо будет отключить ниже», и это «ниже» так и
-       * не появилось). Отключать их отсюда — заметная правка баланса, и делать её заодно с
-       * выносом кода в модуль неправильно.
-       *
-       * Что меняется — игрок наконец узнаёт, почему влияние стоит на нуле. Не чаще раза в
-       * минуту: тик идёт 20 раз в секунду, и без ограничения это была бы стена уведомлений.
-       */
-      if (currencyStep.influenceExhausted && now - lastInfluenceWarningAt > 60_000) {
-        lastInfluenceWarningAt = now;
-        newNotifications.push({
-          type: 'warning',
-          title: 'Влияние на нуле',
-          message: 'Содержание активных политик съедает всё влияние. Отключите часть политик или постройте политические центры.',
-        });
-      }
-      
+      // Влияние на исходе: предупредить заранее, на нуле выключить политики (influenceReserve.ts, п. 165).
+      const influenceWatch = watchInfluence(influenceMemo, {
+        influence: nextCurrency.influence.toNumber(),
+        // Мегаструктуры дают влияние ниже по шагу, но содержание политик покрывают и они.
+        income: currencyStep.influenceIncome + megaEffects.influencePerSecond,
+        upkeep: currencyStep.influenceUpkeep,
+        activePolicies: state.politics.activePolicies,
+      });
+      if (influenceWatch.notice) newNotifications.push(influenceWatch.notice);
+
+      /** Ресурсы с убитых у платформ: на склад базы кладутся одним разом после обхода. */
+      const platformLoot: Partial<Record<ResourceType, Decimal>> = {};
       const updatedPlatforms = state.galaxies.platforms.map(platform => {
         let updatedPlatform = { ...platform };
         const galaxy = GALAXIES[platform.galaxyId];
@@ -8506,6 +8484,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         updatedPlatform.resources = platformTick.resources;
         updatedPlatform.status = platformTick.status;
+        for (const [r, amount] of Object.entries(platformTick.produced)) noteProduced(producedMeter, r as ResourceType, amount);
 
         /*
          * ОБОРОНА ПЛАТФОРМЫ — ОТ ЕЁ СОБСТВЕННОЙ СЕТКИ (bigplan.md, пункт 46;
@@ -8522,6 +8501,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           tileJobs: updatedPlatform.grid.tileJobs,
           tileDisabled: updatedPlatform.grid.tileDisabled,
           buildingsById: buildingsMap,
+          defenseLevel: updatedPlatform.upgrades?.defense,
+          policy: specials,
         });
 
         updatedPlatform.combat = {
@@ -8553,32 +8534,9 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         // Check if it's time to spawn new enemy
         if (galaxy && galaxy.enemyLevelRange && now >= platform.combat.nextWaveAt) {
-          // Spawn a wave of enemies
-          const numEnemies = Math.floor(Math.random() * 3) + 1; // 1-3 enemies
-          const newEnemies = [...platform.combat.enemies];
-          let hasBoss = false;
-          
-          for (let i = 0; i < numEnemies; i++) {
-            const shouldSpawnBoss = Math.random() < (galaxy.bossChance || 0);
-            const enemyLevel = Math.floor(Math.random() * (galaxy.enemyLevelRange[1] - galaxy.enemyLevelRange[0] + 1)) + galaxy.enemyLevelRange[0];
-            
-            let enemyType: string | null = null;
-            
-            if (shouldSpawnBoss) {
-              enemyType = getBossForLevel(enemyLevel);
-              if (enemyType) hasBoss = true;
-            } else {
-              const validEnemyTypes = galaxy.enemyTypes?.filter(type => ENEMY_DEFINITIONS[type as EnemyType]) || [];
-              if (validEnemyTypes.length > 0) {
-                enemyType = validEnemyTypes[Math.floor(Math.random() * validEnemyTypes.length)];
-              }
-            }
-            
-            if (enemyType) {
-              const newEnemy = createPlatformEnemy(enemyType as EnemyType, enemyLevel);
-              newEnemies.push(newEnemy);
-            }
-          }
+          const wave = spawnPlatformWave(galaxy, platform.combat.enemies.length);
+          const newEnemies = [...platform.combat.enemies, ...wave];
+          const hasBoss = wave.some((e) => e.isBoss);
           
           // Add notification about the attack
           if (newEnemies.length > platform.combat.enemies.length) {
@@ -8602,9 +8560,9 @@ export const useGameStore = create<GameState>((set, get) => ({
             combat: {
               ...updatedPlatform.combat,
               enemies: newEnemies,
-              underAttack: true,
+              underAttack: newEnemies.length > 0,
               // Та же политика «реже нападают» действует и на орбитальные платформы.
-              nextWaveAt: now + 120000 * specials.waveInterval, // Next wave in 2 minutes
+              nextWaveAt: now + PLATFORM_WAVE_INTERVAL_SECONDS.get() * 1000 * specials.waveInterval,
               shieldRegenPerSecond: updatedPlatform.combat.shieldRegenPerSecond || D(5),
               damagePerSecond: updatedPlatform.combat.damagePerSecond || D(0),
             },
@@ -8617,16 +8575,16 @@ export const useGameStore = create<GameState>((set, get) => ({
            * Огонь обороны: турели платформы (паспортный DPS из каталога, а не бывшая
            * константа «10 за штуку») плюс приписанные к платформе корабли.
            */
-          const assignedShips = state.fleet.ships.filter(s => s.assignedTo === platform.id && s.status !== 'repairing');
-          const shipDamage = assignedShips.reduce((total, ship) => {
-            return total.add(ship.dps);
-          }, D(0));
-
-          const totalDefenseDPS = platformDefenseDps(
-            platformDefense,
-            platformTick.status.energyEfficiency,
-            shipDamage,
+          const turretsDps = platformDefenseDps(platformDefense, platformTick.status.energyEfficiency);
+          /*
+           * Резерв вылетает, только если турели не успевают сами: корабли изнашиваются, и гонять их
+           * на каждую волну, которую оборона добьёт без них, — тратить флот впустую (п. 147).
+           */
+          fleet.engage(platform.id, () =>
+            dpsToClear(updatedPlatform.combat.enemies.reduce((sum, e) => sum + e.hp.toNumber(), 0)) - turretsDps.toNumber(),
           );
+          const guards = fleet.force(platform.id);
+          const totalDefenseDPS = turretsDps.add(fleet.dps(platform.id));
           const damageDealt = totalDefenseDPS.mul(dt);
           
           // Calculate enemy damage to platform
@@ -8659,27 +8617,30 @@ export const useGameStore = create<GameState>((set, get) => ({
            */
           bossKillsThisTick += deadEnemies.filter(e => e.isBoss).length;
 
-          // Grant loot from dead enemies (will be added to currency below)
-          deadEnemies.forEach(enemy => {
-            if (enemy.loot) {
-              nextCurrency = {
-                ...nextCurrency,
-                credits: nextCurrency.credits.add(enemy.loot.credits || D(0)),
-              };
-              
-              if (enemy.loot.resources) {
-                Object.entries(enemy.loot.resources).forEach(([resource, amount]) => {
-                  const resType = resource as ResourceType;
-                  if (newResources[resType]) {
-                    newResources[resType] = {
-                      ...newResources[resType],
-                      amount: newResources[resType].amount.add(amount as any),
-                    };
-                  }
-                });
-              }
+          for (const enemy of deadEnemies) {
+            if (!enemy.loot) continue;
+            nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.add(enemy.loot.credits || 0) };
+            for (const [resource, amount] of Object.entries(enemy.loot.resources ?? {})) {
+              const type = resource as ResourceType;
+              if (!newResources[type]) continue;
+              platformLoot[type] = (platformLoot[type] ?? D(0)).add(amount);
             }
-          });
+          }
+
+          /*
+           * Флот принимает часть огня: по запасу прочности рядом с запасом платформы. Без этого корабли
+           * на посту были бессмертны, а платформа от их присутствия не держалась дольше ни на секунду.
+           */
+          if (guards) {
+            fleet.reward(platform.id, deadEnemies.reduce((sum, e) => sum + e.level, 0));
+            const share = fleetFireShare(
+              guards,
+              updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp).toNumber(),
+            );
+            const incoming = totalEnemyDamage.toNumber();
+            fleet.hit(platform.id, incoming * share, dt > 0 ? incoming / dt / updatedPlatform.combat.enemies.length : 0);
+            totalEnemyDamage = totalEnemyDamage.mul(1 - share);
+          }
           
           // Щит → броня → корпус; бронепластины режут урон до щита (core/systems/platformDefense).
           const damaged = applyPlatformDamage(
@@ -8690,6 +8651,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           const newShieldHp = damaged.shieldHp;
           const newArmor = damaged.armor;
           const newHp = damaged.hp;
+          // Последний враг атаки пал, платформа цела — для «Непобедимого» (аудит 12.2026, п. 167).
+          if (aliveEnemies.length === 0 && newHp.gt(0)) platformAttacksDefendedThisTick += 1;
           
           updatedPlatform = {
             ...updatedPlatform,
@@ -8741,6 +8704,32 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Remove destroyed platforms
       const destroyedPlatformIds = updatedPlatforms.filter((p: any) => p._destroyed).map(p => p.id);
       const survivingPlatforms = updatedPlatforms.filter((p: any) => !p._destroyed);
+
+      /*
+       * ДОБЫЧА С ПЛАТФОРМ (аудит 12.2026, п. 64). Ресурсы прибавлялись к `resources[*].amount`, а это
+       * зеркало буфера базы: ближайшая синхронизация стирала их тем же шагом, и с пятидесяти рейдеров
+       * на склад не приходило ничего. Не поместившееся — кредитами, как у остальных наград.
+       */
+      const lootKinds = Object.keys(platformLoot);
+      if (lootKinds.length > 0) {
+        const settled = settleResourceReward(platformLoot, (r) => ({
+          held: getBuf(buffers, baseKey, r),
+          cap: newResources[r]?.max ?? D(0),
+        }));
+        for (const line of settled.lines) {
+          buffers = setBuf(buffers, baseKey, line.resource, getBuf(buffers, baseKey, line.resource).add(line.granted));
+          countOneOff(line.resource, line.granted);
+        }
+        newResources = syncResourcesFromBase(newResources, buffers);
+        nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.add(settled.overflowCredits) };
+        // Молчим о рядовой добыче: волны идут каждые две минуты у каждой платформы. Говорим о боссе и о
+        // том, что склад полон, — и о последнем не чаще раза в две минуты.
+        const spilled = settled.lines.some((l) => l.overflow.gt(0)) && now - lastLootOverflowAt > 120_000;
+        if (spilled) lastLootOverflowAt = now;
+        if (spilled || bossKillsThisTick > 0) {
+          newNotifications.push({ type: 'success', title: '🎁 Добыча с платформ', message: describeGrantedReward({}, settled) });
+        }
+      }
 
       // Auto-transport resources from platforms to main station
       let nextGalaxies: GameState['galaxies'] = { 
@@ -8874,7 +8863,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           Math.random() < specials.researchBonusChancePerSecond * dt) {
         // Разовый куш соразмерен текущему притоку RP, а не фиксированному числу: иначе он
         // либо ломает ранний баланс, либо к середине игры превращается в пыль.
-        const lump = baseResearchPointsPerSecond(state.grid.tiles).mul(60).max(D(50));
+        const lump = baseResearchPointsPerSecond(state.grid.tiles, undefined, { levels: tileLevels, stopped: tileDisabled }).mul(60).max(D(50));
         nextCurrency = {
           ...nextCurrency,
           researchPoints: nextCurrency.researchPoints.add(lump),
@@ -8888,24 +8877,15 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       if (specials.freeTechChancePerSecond > 0 &&
           Math.random() < specials.freeTechChancePerSecond * dt) {
-        // Кандидаты — только технологии с выполненными пререквизитами. Проверку по стоимости
-        // обходим (в этом весь смысл «бесплатной» технологии), поэтому canResearchTechnology
-        // зовём с бесконечными очками, а не дублируем его правила здесь.
-        const candidates: string[] = [];
-        for (const techId of Object.keys(TECHNOLOGIES)) {
-          if (canResearchTechnology(techId as any, state.research.technologies, Number.POSITIVE_INFINITY)) {
-            candidates.push(techId);
-          }
-        }
-        if (candidates.length > 0) {
-          const granted = candidates[Math.floor(Math.random() * candidates.length)];
+        const granted = pickFreeTechnology(state);
+        if (granted) {
           // Гранта в сторе нет: researchTechnology всегда списывает стоимость, поэтому
           // открываем технологию здесь, не трогая researchPoints.
           nextResearchTechnologies = { ...state.research.technologies, [granted]: true };
           newNotifications.push({
             type: 'success',
             title: '💡 Прорыв в лаборатории',
-            message: `Технология «${TECHNOLOGIES[granted as keyof typeof TECHNOLOGIES]?.name ?? granted}» открыта бесплатно.`,
+            message: `Технология «${TECHNOLOGIES[granted].name}» открыта бесплатно.`,
           });
         }
       }
@@ -8981,9 +8961,52 @@ export const useGameStore = create<GameState>((set, get) => ({
         : state.intergalacticLogistics;
       const updatedCaravans = runCaravans ? [...nextIntergalacticLogistics.caravans] : [];
       const caravansToRemove: string[] = [];
+      /** Боевая часть рейса на один шаг: засада, перестрелка, охрана, сообщения. */
+      const battleStep = (caravan: import('../core/gameTypes').Caravan): import('../core/gameTypes').Caravan => {
+        const route = caravanRoute(caravan, state.galaxies.platforms);
+        const fighting = caravan.status === 'under_attack';
+        if (fighting) {
+          fleet.engage(caravan.id, () =>
+            dpsToClear((caravan.underAttackBy ?? []).reduce((sum, e) => sum + e.hp.toNumber(), 0)),
+          );
+        }
+        const step = stepCaravanBattle(caravan, {
+          dt: dtLogistics,
+          now,
+          defenseLevel: state.intergalacticLogistics.upgrades.defense,
+          escortDps: fighting ? fleet.dps(caravan.id) : 0,
+          escortShare: fighting ? fleetFireShare(fleet.force(caravan.id), (caravan.maxDefense ?? caravan.defense).toNumber()) : 0,
+        });
+        if (step.kills > 0) {
+          enemyKillsThisTick += step.kills;
+          fleet.reward(caravan.id, step.killedLevels);
+        }
+        fleet.hit(caravan.id, step.escortDamage, step.enemyPower);
+        if (step.event === 'ambush') {
+          newNotifications.push({
+            type: 'attack',
+            title: '🚨 Караван атакован!',
+            message: `Караван ${route} попал в засаду. Прочность ${formatNumber(step.caravan.defense)} из ${formatNumber(step.caravan.maxDefense ?? step.caravan.defense)}.`,
+          });
+        } else if (step.event === 'destroyed') {
+          newNotifications.push({
+            type: 'warning',
+            title: '💥 Караван уничтожен!',
+            message: `Караван ${route} не пережил засаду, груз потерян. Поднимите «Защиту» караванов или дайте им охрану из флота.`,
+          });
+          caravansToRemove.push(caravan.id);
+        } else if (step.event) {
+          newNotifications.push({
+            type: 'success',
+            title: step.event === 'repelled' ? '⚔️ Засада отбита' : '💨 Караван оторвался от засады',
+            message: `Караван ${route} продолжает путь. Прочность ${formatNumber(step.caravan.defense)} из ${formatNumber(step.caravan.maxDefense ?? step.caravan.defense)}.`,
+          });
+        }
+        return step.caravan;
+      };
 
       for (let i = 0; runCaravans && i < updatedCaravans.length; i++) {
-        const caravan = { ...updatedCaravans[i] };
+        let caravan = { ...updatedCaravans[i] };
         
         if (caravan.status === 'traveling') {
           // Update progress
@@ -8991,23 +9014,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           const totalTime = caravan.arrivalTime - caravan.departureTime;
           caravan.progress = Math.min(1, elapsed / totalTime);
           
-          // Check for random attacks
-          if (Math.random() < caravan.riskLevel * dtLogistics * 0.1) { // 10% chance per second scaled by risk
-            caravan.status = 'under_attack';
-            caravan.underAttackBy = [
-              createPlatformEnemy('pirate_raider', Math.floor(Math.random() * 10) + 5), // Random pirate level 5-15
-            ];
-            
-            // Add notification
-            newNotifications.push({
-              type: 'attack',
-              title: '🚨 Караван атакован!',
-              message: `Караван ${caravan.id.slice(0, 8)} подвергся нападению пиратов!`,
-            });
-          }
+          // Засада — случайна, исход — нет: прочность, охрана и отрыв (core/systems/caravanBattle.ts, п. 148).
+          caravan = battleStep(caravan);
           
           // Check if arrived
-          if (now >= caravan.arrivalTime) {
+          // Прибыть, пока на караване сидит засада, нельзя: сначала он должен от неё оторваться.
+          if (caravan.status === 'traveling' && now >= caravan.arrivalTime) {
             caravan.status = 'delivered';
             
             /*
@@ -9017,7 +9029,8 @@ export const useGameStore = create<GameState>((set, get) => ({
              */
             const platformIndex = nextGalaxies.platforms.findIndex((p) => p.id === caravan.toId);
             const returned = caravan.toId !== 'main_base' && platformIndex === -1;
-            const shortId = caravan.id.slice(0, 8);
+            // Не начало id: у всех караванов оно одно — «caravan_».
+            const route = caravanRoute(caravan, state.galaxies.platforms);
             let overflow = D(0);
             /** Сколько станет на складе после разгрузки; что не влезло — копится в overflow. */
             const unload = (have: Decimal, amount: Decimal, max: Decimal): Decimal => {
@@ -9066,7 +9079,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               newNotifications.push({
                 type: 'warning',
                 title: 'Караван вернулся на базу',
-                message: `Платформы, куда шёл караван ${shortId}, больше нет — груз выгружен на базе.`,
+                message: `Караван ${route}: платформы назначения больше нет — груз выгружен на базе.`,
               });
             } else {
               // Успешная доставка: без этого счётчика достижение «Мастер караванов»
@@ -9076,7 +9089,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 newNotifications.push({
                   type: 'success',
                   title: '✅ Караван доставлен',
-                  message: `Караван ${shortId} успешно прибыл в пункт назначения!`,
+                  message: `Караван ${route} успешно прибыл в пункт назначения!`,
                 });
               }
             }
@@ -9084,49 +9097,8 @@ export const useGameStore = create<GameState>((set, get) => ({
             // Mark for removal
             caravansToRemove.push(caravan.id);
           }
-        } else if (caravan.status === 'under_attack' && caravan.underAttackBy) {
-          // Process combat
-          const totalEnemyDps = caravan.underAttackBy.reduce((sum, enemy) => sum.add(enemy.dps), D(0));
-          const damage = totalEnemyDps.mul(dtLogistics);
-          
-          // Caravan takes damage (reduce defense)
-          caravan.defense = caravan.defense.sub(damage).max(D(0));
-          
-          // If defense reaches zero, caravan is destroyed
-          if (caravan.defense.lte(0)) {
-            caravan.status = 'destroyed';
-            
-            // Add failure notification
-            newNotifications.push({
-              type: 'warning',
-              title: '💥 Караван уничтожен!',
-              message: `Караван ${caravan.id.slice(0, 8)} был уничтожен пиратами. Груз потерян.`,
-            });
-            
-            // Mark for removal
-            caravansToRemove.push(caravan.id);
-          } else {
-            // Caravan fights back
-            const caravanDps = caravan.defense.mul(0.5); // 50% of defense rating as DPS
-            caravan.underAttackBy = caravan.underAttackBy.filter(enemy => {
-              const enemyDamage = caravanDps.mul(dtLogistics);
-              enemy.hp = enemy.hp.sub(enemyDamage);
-              return enemy.hp.gt(0);
-            });
-            
-            // If all enemies defeated, continue traveling
-            if (caravan.underAttackBy.length === 0) {
-              caravan.status = 'traveling';
-              delete caravan.underAttackBy;
-              
-              // Add notification
-              newNotifications.push({
-                type: 'success',
-                title: '⚔️ Атака отбита',
-                message: `Караван ${caravan.id.slice(0, 8)} успешно отбил атаку и продолжает путь!`,
-              });
-            }
-          }
+        } else if (caravan.status === 'under_attack') {
+          caravan = battleStep(caravan);
         }
         
         updatedCaravans[i] = caravan;
@@ -9149,6 +9121,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Копия создаётся только теми ветками, которые реально что-то меняют: без этого
       // новый объект уходил в стор каждый тик (bigplan.md, пункт 22).
       let nextRandomEvents = state.randomEvents;
+      let statsAfterEvent = state.stats;
+      let eventBoosts = state.signalInterception.activeBoosts;
       
       // Проверяем, пора ли генерировать новое событие
       if (nextRandomEvents.eventsEnabled && now >= nextRandomEvents.nextEventAt) {
@@ -9159,6 +9133,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           grid: { ...state.grid, buffers },
           currency: nextCurrency,
           galaxies: nextGalaxies,
+          // С технологией, подаренной политикой в этом же шаге: иначе один подарок стёр бы другой.
+          ...(nextResearchTechnologies
+            ? { research: { ...state.research, technologies: nextResearchTechnologies } }
+            : {}),
         };
         
         const newEvent = generateRandomEvent(tempState);
@@ -9178,7 +9156,15 @@ export const useGameStore = create<GameState>((set, get) => ({
         
         if (newEvent) {
           // Автоматически применяем эффекты события при его генерации
-          const stateWithEffects = applyEventEffects(tempState, newEvent);
+          const { state: stateWithEffects, note } = applyEventEffects(tempState, newEvent);
+          /*
+           * Технология и буст терялись здесь же: шаг забирал из события только ресурсы и валюту
+           * (аудит 12.2026, п. 64). Игрок читал «Открыта случайная технология» и не находил её.
+           */
+          if (stateWithEffects.research !== tempState.research) {
+            nextResearchTechnologies = stateWithEffects.research.technologies;
+          }
+          eventBoosts = stateWithEffects.signalInterception.activeBoosts;
           
           // Копируем обновленные ресурсы и валюту
           newResources = { ...stateWithEffects.resources };
@@ -9186,6 +9172,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           // Буферы пришли из другого состояния: владение сброшено.
           bufferAccess.rebind();
           nextCurrency = { ...stateWithEffects.currency };
+          statsAfterEvent = countEvent(state.stats, newEvent);
           
           nextRandomEvents = {
             ...nextRandomEvents,
@@ -9204,7 +9191,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: eventNotificationType(newEvent.type),
             title: newEvent.title,
-            message: newEvent.description,
+            message: note ? `${newEvent.description} ${note}` : newEvent.description,
           });
         } else {
           // Событие пропущено (не подходит условие), просто обновляем время
@@ -9277,8 +9264,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       // Новая ссылка — только когда мегаструктура реально достроилась.
       if (completedMegastructures.length > 0) {
+        const nextFunds = { ...nextMegastructures.funds };
+        // Взносы держались ради отмены; стройка окончена — возвращать больше нечего.
+        for (const job of completedMegastructures) delete nextFunds[job.megastructureId];
         nextMegastructures = {
           ...nextMegastructures,
+          funds: nextFunds,
           built: newBuiltMegastructures,
           constructionQueue: remainingQueue,
         };
@@ -9293,7 +9284,31 @@ export const useGameStore = create<GameState>((set, get) => ({
        * всегда, а новая ссылка на fleet каждый тик перерисовывала бы панель флота впустую.
        */
       const shipSplit = splitCompleted(state.fleet.buildQueue, now);
-      let nextFleet = state.fleet;
+      /*
+       * КОНЕЦ БОЯ ДЛЯ ФЛОТА (аудит 12.2026, п. 147). База зовёт резерв последней: платформу и караван
+       * потом не отстроить. Вызванные, чей бой кончился, возвращаются; корабли погибшей платформы или
+       * доехавшего каравана свободны (п. 146). Чинятся раз в секунду — чаще незачем.
+       */
+      if (baseUnderAttack) fleet.engage(BASE_POST, baseNeedDps);
+      // Логистика шагает раз в секунду, а отзыв — каждый шаг: без этой отметки охрана улетала бы между
+      // её шагами и возвращалась обратно.
+      if (fleet.ships.length > 0) {
+        for (const c of nextIntergalacticLogistics.caravans) if (c.status === 'under_attack') fleet.engaged.add(c.id);
+      }
+      fleet.standDown([survivingPlatforms, nextIntergalacticLogistics.caravans]);
+      const repairedShips = fleet.repair(dtLogistics);
+      if (fleet.ships !== state.fleet.ships) {
+        newNotifications.push(
+          ...fleetNotices({
+            lost: fleet.lost,
+            endangered: fleet.endangered,
+            retreated: fleet.retreated,
+            promoted: fleet.promoted,
+            repaired: repairedShips,
+          }),
+        );
+      }
+      let nextFleet = fleet.ships === state.fleet.ships ? state.fleet : { ...state.fleet, ships: fleet.ships };
       let shipsBuiltThisTick = 0;
       if (shipSplit.done.length > 0) {
         const builtShips: import('../core/gameTypes').Ship[] = [];
@@ -9322,15 +9337,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           });
         }
         nextFleet = {
-          ...state.fleet,
-          ships: [...state.fleet.ships, ...builtShips],
+          ...nextFleet,
+          ships: [...nextFleet.ships, ...builtShips],
           buildQueue: shipSplit.pending as Job[],
         };
         shipsBuiltThisTick = builtShips.length;
       }
-      // Платформа погибла — её корабли свободны (аудит 12.2026, п. 146).
-      const freeShips = releaseOrphanShips(nextFleet.ships, survivingPlatforms);
-      if (freeShips !== nextFleet.ships) nextFleet = { ...nextFleet, ships: freeShips };
 
       const debugLastFlow = traceFlows
         ? (() => {
@@ -9413,24 +9425,13 @@ export const useGameStore = create<GameState>((set, get) => ({
           })()
         : null;
       
-      // Применяем эффекты активных мегаструктур
-      Object.entries(nextMegastructures.built).forEach(([id, info]) => {
-        if (!info.active) return;
-        
-        const megastructure = MEGASTRUCTURES[id as MegastructureId];
-        if (!megastructure) return;
-        
-        // Влияние (энергию мегаструктур считает энергобаланс)
-        if (megastructure.effects.influenceBonus) {
-          nextCurrency = {
-            ...nextCurrency,
-            influence: nextCurrency.influence.add(D(megastructure.effects.influenceBonus).mul(dt)),
-          };
-        }
-        
-        // Бонус к производству применяется через multiplier (будет учтен в game loop)
-        // Бонус к исследованиям применяется к начислению RP
-      });
+      // Влияние мегаструктур. Производство, исследования и энергию они дают выше — в своих блоках.
+      if (megaEffects.influencePerSecond > 0) {
+        nextCurrency = {
+          ...nextCurrency,
+          influence: nextCurrency.influence.add(D(megaEffects.influencePerSecond).mul(dt)),
+        };
+      }
 
       // ========================================================================
       // CULTURE & SCIENCE SYSTEM (Phase 7)
@@ -9518,6 +9519,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       nextCulture.happiness = {
         ...calculatedHappiness,
         current: smoothedHappiness,
+        // По показанному счастью, а не по цели: панель писала «Нейтрально» и сразу «−30 %» (п. 163).
+        productivityMultiplier: getHappinessTier(smoothedHappiness).productivityMultiplier,
         trend,
         lastUpdated: now,
       };
@@ -9659,7 +9662,10 @@ export const useGameStore = create<GameState>((set, get) => ({
          */
         const done = new Set(state.scenario.completedIds);
         const completedNow: ScenarioStep[] = [];
-        for (const step of availableScenarioSteps(chapterPrestigeOf(state))) {
+        // В песочнице шаги не засчитываются (аудит 12.2026, п. 68): главу, пройденную при выпуске ×10,
+        // оплатил бы Quantum Points уже следующий, обычный забег.
+        const steps = isSandboxMap(state.maps.currentMapId) ? [] : availableScenarioSteps(chapterPrestigeOf(state));
+        for (const step of steps) {
           if (done.has(step.id)) continue;
           try {
             if (step.check(state) === true) completedNow.push(step);
@@ -9695,17 +9701,27 @@ export const useGameStore = create<GameState>((set, get) => ({
        * когда за тик реально что-то произошло: иначе подписчики (профиль, достижения) получали
        * бы новую ссылку 20 раз в секунду на пустом месте.
        */
+      const lifetimeResourcesProduced = flushProduced(producedMeter, state.stats.lifetimeResourcesProduced, dt);
+      // Потеря любой платформы обрывает серию отбитых атак.
+      const platformDefenseStreak = destroyedPlatformIds.length > 0
+        ? 0
+        : state.stats.platformDefenseStreak + platformAttacksDefendedThisTick;
       const statsDelta =
         enemyKillsThisTick + bossKillsThisTick + attacksDefendedThisTick + caravansDeliveredThisTick;
-      const nextStats = statsDelta > 0
+      const statsChanged = statsDelta > 0
+        || platformDefenseStreak !== state.stats.platformDefenseStreak
+        || lifetimeResourcesProduced !== state.stats.lifetimeResourcesProduced;
+      const nextStats = statsChanged
         ? {
-            ...state.stats,
+            ...statsAfterEvent,
             enemiesKilled: state.stats.enemiesKilled + enemyKillsThisTick,
             bossKills: state.stats.bossKills + bossKillsThisTick,
             attacksDefended: state.stats.attacksDefended + attacksDefendedThisTick,
+            platformDefenseStreak,
+            lifetimeResourcesProduced,
             caravansDelivered: state.stats.caravansDelivered + caravansDeliveredThisTick,
           }
-        : state.stats;
+        : statsAfterEvent;
 
       /*
        * Показ энергии (п. 56). Баланс складывается один раз и расходится по стору: шапка, панель
@@ -9803,7 +9819,6 @@ export const useGameStore = create<GameState>((set, get) => ({
         artifacts: nextArtifacts,
         nanoSwarm: state.nanoSwarm,
         productionMatrix: state.productionMatrix,
-        quantumNet: state.quantumNet,
         galaxies: nextGalaxies,
         // И загрязнение — только когда подсистема отработала и что-то изменила.
         ...(nextPollution !== state.pollution ? { pollution: nextPollution } : {}),
@@ -9812,6 +9827,9 @@ export const useGameStore = create<GameState>((set, get) => ({
           ? { intergalacticLogistics: nextIntergalacticLogistics }
           : {}),
         ...(nextRandomEvents !== state.randomEvents ? { randomEvents: nextRandomEvents } : {}),
+        ...(eventBoosts !== state.signalInterception.activeBoosts
+          ? { signalInterception: { ...state.signalInterception, activeBoosts: eventBoosts } }
+          : {}),
         ...(nextMegastructures !== state.megastructures ? { megastructures: nextMegastructures } : {}),
         // Культура — только когда подсистема отработала (bigplan.md, пункт 22).
         ...(nextCulture !== state.culture ? { culture: nextCulture } : {}),
@@ -9829,6 +9847,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         ...(nextStats !== state.stats ? { stats: nextStats } : {}),
         // Прогресс сценария — только при реальном продвижении.
         ...(nextScenario !== state.scenario ? { scenario: nextScenario } : {}),
+        // Влияние кончилось — политики выключены (influenceReserve.ts); лимит энергии пересчитает следующий шаг.
+        ...(influenceWatch.disable ? { politics: { ...state.politics, activePolicies: [] } } : {}),
         // Пик производства забега — только когда вырос (см. runPeak.ts).
         ...(nextPrestige !== state.prestige ? { prestige: nextPrestige } : {}),
         lastTick: now,
@@ -10100,14 +10120,16 @@ export const useGameStore = create<GameState>((set, get) => ({
        * одним set(): раньше стор не проверял ни то, ни другое, а карта требовала «1000 влияния»,
        * которые не списывала (AGENT_SCENARIO_IMPLEMENTATION, P1.1).
        */
+      const costMultiplier = calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).galaxyUnlockCost;
       const block = galaxyUnlockBlock(galaxyId, {
         unlockedGalaxies: state.galaxies.unlockedGalaxies,
         technologies: state.research.technologies,
         credits: state.currency.credits,
         influence: state.currency.influence,
+        costMultiplier,
       });
       if (block) return state;
-      const cost = galaxyUnlockCost(galaxyId);
+      const cost = galaxyUnlockCost(galaxyId, costMultiplier);
 
       /*
        * Единственное место, где галактика действительно открывается, — значит и единственная
@@ -10351,7 +10373,7 @@ export const useGameStore = create<GameState>((set, get) => ({
        * выбирать клетки; корабли числились на защите пустоты, а её здания удорожали новые.
        */
       const platforms = state.galaxies.platforms.filter((p) => p.id !== platformId);
-      const ships = releaseOrphanShips(state.fleet.ships, platforms);
+      const ships = releaseOrphanShips(state.fleet.ships, [...platforms, ...state.intergalacticLogistics.caravans]);
       return {
         galaxies: {
           ...state.galaxies,
@@ -10532,11 +10554,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const shipIndex = state.fleet.ships.findIndex(s => s.id === shipId);
       if (shipIndex === -1) return state;
       
-      const updatedShip = {
-        ...state.fleet.ships[shipIndex],
-        assignedTo: targetId,
-        status: 'defending' as const,
-      };
+      // «Без назначения» приходит пустой строкой: раньше корабль вставал «на защиту» ничего.
+      const updatedShip = assignShipTo(state.fleet.ships[shipIndex], targetId);
       
       const newShips = [...state.fleet.ships];
       newShips[shipIndex] = updatedShip;
@@ -10561,12 +10580,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const purse = payFromBase(purseOf(state), scalePrice(SHIP_DEFINITIONS[ship.type].buildCost, 0.2));
       if (!purse) return state;
 
-      // Repair ship to full HP
-      const updatedShip = {
-        ...ship,
-        hp: ship.maxHp,
-        status: 'idle' as const,
-      };
+      // Чинится на месте и остаётся на своём посту: раньше ремонт молча снимал корабль с защиты.
+      const updatedShip = fromDock({ ...ship, hp: ship.maxHp });
       
       const newShips = [...state.fleet.ships];
       newShips[shipIndex] = updatedShip;
@@ -10609,222 +10624,17 @@ export const useGameStore = create<GameState>((set, get) => ({
     }));
   },
 
-  // Combat Functions
-  spawnPlatformEnemy: (platformId: string) => {
-    set((state) => {
-      const platformIndex = state.galaxies.platforms.findIndex(p => p.id === platformId);
-      if (platformIndex === -1) return state;
-      
-      const platform = state.galaxies.platforms[platformIndex];
-      const galaxy = GALAXIES[platform.galaxyId];
-      if (!galaxy || !galaxy.enemyLevelRange) return state;
-      
-      // Check if should spawn boss
-      const shouldSpawnBoss = Math.random() < (galaxy.bossChance || 0);
-      const enemyLevel = Math.floor(Math.random() * (galaxy.enemyLevelRange[1] - galaxy.enemyLevelRange[0] + 1)) + galaxy.enemyLevelRange[0];
-      
-      let enemyType: string | null = null;
-      
-      if (shouldSpawnBoss) {
-        enemyType = getBossForLevel(enemyLevel);
-      } else {
-        const validEnemyTypes = galaxy.enemyTypes?.filter(type => ENEMY_DEFINITIONS[type as EnemyType]) || [];
-        if (validEnemyTypes.length > 0) {
-          enemyType = validEnemyTypes[Math.floor(Math.random() * validEnemyTypes.length)];
-        }
-      }
-      
-      if (!enemyType) return state;
-      
-      const newEnemy = createPlatformEnemy(enemyType as EnemyType, enemyLevel);
-      
-      const updatedPlatforms = [...state.galaxies.platforms];
-      updatedPlatforms[platformIndex] = {
-        ...platform,
-        combat: {
-          ...platform.combat,
-          enemies: [...platform.combat.enemies, newEnemy],
-          underAttack: true,
-        },
-      };
-      
-      return {
-        galaxies: {
-          ...state.galaxies,
-          platforms: updatedPlatforms,
-        },
-      };
-    });
+  toggleAutoRetreat: () => {
+    set((state) => ({
+      fleet: { ...state.fleet, autoRetreat: state.fleet.autoRetreat === false },
+    }));
   },
 
-  processPlatformCombat: (platformId: string, dt: number) => {
+  /** Вывести корабль из боя в док, не дожидаясь порога. */
+  retreatShip: (shipId: string) => {
     set((state) => {
-      const platformIndex = state.galaxies.platforms.findIndex(p => p.id === platformId);
-      if (platformIndex === -1) return state;
-      
-      const platform = state.galaxies.platforms[platformIndex];
-      if (platform.combat.enemies.length === 0) {
-        // No enemies, regenerate shields
-        const newShieldHp = platform.shieldHp.add(platform.combat.shieldRegenPerSecond.mul(dt)).min(platform.shieldMaxHp);
-        
-        const updatedPlatforms = [...state.galaxies.platforms];
-        updatedPlatforms[platformIndex] = {
-          ...platform,
-          shieldHp: newShieldHp,
-          combat: {
-            ...platform.combat,
-            underAttack: false,
-          },
-        };
-        
-        return {
-          galaxies: {
-            ...state.galaxies,
-            platforms: updatedPlatforms,
-          },
-        };
-      }
-      
-      /*
-       * Огонь обороны считаем тем же модулем, что и тик: две реализации боя уже разъезжались
-       * (здесь была константа «10 DPS за турель», в тике — она же, но по счётчику, который
-       * никто не заполнял).
-       */
-      const defense = computePlatformDefense({
-        tiles: platform.grid.tiles,
-        tileJobs: platform.grid.tileJobs,
-        tileDisabled: platform.grid.tileDisabled,
-        buildingsById: new Map(state.buildings.map((b) => [b.id, b])),
-      });
-      const assignedShips = state.fleet.ships.filter(s => s.assignedTo === platformId && s.status !== 'repairing');
-      const shipDamage = assignedShips.reduce((total, ship) => {
-        return total.add(ship.dps);
-      }, D(0));
-
-      // `status` считается тиком и в сейв не пишется: до первого шага честнее считать, что
-      // энергия есть, чем молча обнулить оборону сразу после загрузки.
-      const totalDefenseDPS = platformDefenseDps(
-        defense,
-        platform.status?.energyEfficiency ?? 1,
-        shipDamage,
-      );
-      const damageDealt = totalDefenseDPS.mul(dt);
-      
-      // Calculate enemy damage to platform
-      let totalEnemyDamage = D(0);
-      const updatedEnemies = platform.combat.enemies.map(enemy => {
-        if (enemy.hp.lte(0)) return enemy;
-        
-        const enemyDPS = enemy.dps || D(10);
-        totalEnemyDamage = totalEnemyDamage.add(enemyDPS.mul(dt));
-        
-        // Apply damage to enemy
-        const enemyDamageTaken = damageDealt.div(platform.combat.enemies.length); // Distribute damage
-        return {
-          ...enemy,
-          hp: enemy.hp.sub(enemyDamageTaken).max(0),
-        };
-      });
-      
-      // Filter out dead enemies and grant loot
-      const deadEnemies = updatedEnemies.filter(e => e.hp.lte(0));
-      const aliveEnemies = updatedEnemies.filter(e => e.hp.gt(0));
-      
-      const newCurrency = { ...state.currency };
-      const newResources = { ...state.resources };
-      
-      // Grant loot from dead enemies
-      deadEnemies.forEach(enemy => {
-        if (enemy.loot) {
-          newCurrency.credits = newCurrency.credits.add(enemy.loot.credits || D(0));
-          
-          if (enemy.loot.resources) {
-            Object.entries(enemy.loot.resources).forEach(([resource, amount]) => {
-              const resType = resource as import('../core/gameTypes').ResourceType;
-              if (newResources[resType]) {
-                newResources[resType] = {
-                  ...newResources[resType],
-                  amount: newResources[resType].amount.add(amount as any),
-                };
-              }
-            });
-          }
-        }
-      });
-      
-      // Щит → броня → корпус; бронепластины режут урон до щита (core/systems/platformDefense).
-      const damaged = applyPlatformDamage(
-        { shieldHp: platform.shieldHp, armor: platform.armor, hp: platform.hp },
-        totalEnemyDamage,
-        defense.damageTakenMultiplier,
-      );
-      const newShieldHp = damaged.shieldHp;
-      const newArmor = damaged.armor;
-      const newHp = damaged.hp;
-      
-      const updatedPlatforms = [...state.galaxies.platforms];
-      updatedPlatforms[platformIndex] = {
-        ...platform,
-        hp: newHp,
-        armor: newArmor,
-        shieldHp: newShieldHp,
-        combat: {
-          ...platform.combat,
-          enemies: aliveEnemies,
-          underAttack: aliveEnemies.length > 0,
-          damagePerSecond: totalEnemyDamage.div(dt),
-        },
-      };
-      
-      return {
-        currency: newCurrency,
-        resources: newResources,
-        galaxies: {
-          ...state.galaxies,
-          platforms: updatedPlatforms,
-        },
-      };
-    });
-  },
-
-  updatePlatformDefenses: (platformId: string) => {
-    set((state) => {
-      const platformIndex = state.galaxies.platforms.findIndex(p => p.id === platformId);
-      if (platformIndex === -1) return state;
-      
-      const platform = state.galaxies.platforms[platformIndex];
-
-      /*
-       * Считаем по КЛЕТКАМ платформы, а не по `platform.buildings`: этот массив пустой у
-       * каждой платформы — постройка на платформенной сетке в него никогда не писала, и
-       * потому вся оборона платформы много версий подряд была нулевой (см. platformDefense).
-       * Тик пересчитывает то же самое каждым шагом, так что это действие нужно только тем,
-       * кто хочет обновить показания немедленно.
-       */
-      const defense = computePlatformDefense({
-        tiles: platform.grid.tiles,
-        tileJobs: platform.grid.tileJobs,
-        tileDisabled: platform.grid.tileDisabled,
-        buildingsById: new Map(state.buildings.map((b) => [b.id, b])),
-      });
-
-      const updatedPlatforms = [...state.galaxies.platforms];
-      updatedPlatforms[platformIndex] = {
-        ...platform,
-        combat: {
-          ...platform.combat,
-          turretCount: defense.turretCount,
-          radarCount: defense.radarCount,
-          shieldRegenPerSecond: defense.shieldRegenPerSecond,
-        },
-      };
-      
-      return {
-        galaxies: {
-          ...state.galaxies,
-          platforms: updatedPlatforms,
-        },
-      };
+      const ships = state.fleet.ships.map((s) => (s.id === shipId ? sendToDock(s) : s));
+      return ships.some((s, i) => s !== state.fleet.ships[i]) ? { fleet: { ...state.fleet, ships } } : state;
     });
   },
 
@@ -11117,6 +10927,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((state) => {
       let buffers = state.grid.buffers;
       const nextResources = { ...state.resources };
+      const mined: Partial<Record<ResourceType, Decimal>> = {};
 
       for (const gain of report.gains) {
         const res = nextResources[gain.resource];
@@ -11131,11 +10942,17 @@ export const useGameStore = create<GameState>((set, get) => ({
         const next = cur.add(gain.amount).max(D(0)).min(stockCeiling(cur, res.max));
         buffers = setBuf(buffers, 'base', gain.resource, next);
         nextResources[gain.resource] = { ...res, amount: next };
+        mined[gain.resource] = next.sub(cur);
       }
 
       return {
         resources: nextResources,
         grid: { ...state.grid, buffers },
+        // База работала и без игрока: её выпуск — такой же произведённый (producedTotals.ts).
+        stats: {
+          ...state.stats,
+          lifetimeResourcesProduced: addProduced(state.stats.lifetimeResourcesProduced, mined),
+        },
         offlineMining: null,
       };
     });
@@ -11548,21 +11365,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  markNotificationRead: (notificationId: string) => {
-    set((state) => {
-      const notifications = state.galaxies.notifications.map(n =>
-        n.id === notificationId ? { ...n, read: true } : n
-      );
-      
-      return {
-        galaxies: {
-          ...state.galaxies,
-          notifications,
-        },
-      };
-    });
-  },
-
   clearNotifications: () => {
     set((state) => ({
       galaxies: {
@@ -11592,15 +11394,20 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
       
       // Calculate travel time based on distance and upgrades
-      const baseTime = fromGalaxyId === toGalaxyId ? 30 : 180; // 30s same galaxy, 3min different
-      const speedMultiplier = 1 / (1 + intergalacticLogistics.upgrades.speed * 0.2); // -20% per level
-      const travelTime = baseTime * speedMultiplier;
+      // Врата между Измерениями: рейс между галактиками — секунда.
+      const viaGate = megastructureEffects(state.megastructures.built).instantCaravans;
+      const travelTime = caravanSeconds(fromGalaxyId, toGalaxyId, intergalacticLogistics.upgrades.speed, viaGate);
       
+      // Отрицательный груз прибавлялся бы к складу отправителя, а топливо — к резерву.
+      if (Object.values(resources).some((amount) => amount && !amount.gte(0))) return state;
+
       // Calculate fuel cost
       let totalCargo = D(0);
       Object.values(resources).forEach(amount => {
         if (amount) totalCargo = totalCargo.plus(amount);
       });
+      // «Вместимость» каравана (п. 148). Панель обрезает груз до отправки, это — последний рубеж.
+      if (overCapacity(totalCargo, intergalacticLogistics.upgrades.capacity)) return state;
       // «Межгалактическая торговля дешевле на 25%» (trade_routes) удешевляет только
       // межгалактические рейсы: внутри одной галактики скидке нечего удешевлять.
       const isIntergalactic = fromGalaxyId !== toGalaxyId;
@@ -11712,15 +11519,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
       }
       
-      // Calculate risk level
-      const fromGalaxy = Object.values(GALAXIES).find(g => g.id === fromGalaxyId);
-      const toGalaxy = Object.values(GALAXIES).find(g => g.id === toGalaxyId);
-      const dangerMap: Record<import('../core/gameTypes').GalaxyDangerLevel, number> = { very_low: 0.05, low: 0.1, medium: 0.2, high: 0.35, very_high: 0.5, extreme: 0.7 };
-      const avgDanger = ((dangerMap[fromGalaxy?.dangerLevel || 'low'] || 0.1) + 
-                         (dangerMap[toGalaxy?.dangerLevel || 'low'] || 0.1)) / 2;
-      
       // Create new caravan
       const now = Date.now();
+      const hull = D(caravanHull(intergalacticLogistics.upgrades.defense));
       const newCaravan: import('../core/gameTypes').Caravan = {
         id: `caravan_${now}_${Math.random().toString(36).substr(2, 9)}`,
         fromId,
@@ -11734,8 +11535,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         arrivalTime: now + travelTime * 1000,
         fuelCost,
         fuelPaid: fuelCost,
-        riskLevel: avgDanger,
-        defense: D(10 + intergalacticLogistics.upgrades.defense * 5),
+        riskLevel: routeRisk(fromGalaxyId, toGalaxyId),
+        defense: hull,
+        maxDefense: hull,
       };
       
       return {
@@ -11844,8 +11646,8 @@ export const useGameStore = create<GameState>((set, get) => ({
      */
     resetTickSchedule();
     resetBuildingRuleCache();
-    // Политик в новой партии нет, а множитель аккумуляторов живёт рядом со стором.
-    setPolicyEnergyStorageMult(1);
+    // Политик и артефактов в новой партии нет, а множитель аккумуляторов живёт рядом со стором.
+    setEnergyStorageMult(1);
 
     /*
      * Финансы живут в отдельном сторе, и resetGame их не трогал — новая игра начиналась
@@ -11855,7 +11657,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     // Каталог и стартовые числа — с правками администратора: loadGame ждёт их до сброса.
     const catalog = getTunedBuildingCatalog();
-    const capsMult = computeCapsMultiplier(INITIAL_RESEARCH.levels, INITIAL_META.qubits);
+    const capsMult = computeCapsMultiplier(INITIAL_RESEARCH.levels);
     let resources = recomputeCaps({ ...INITIAL_RESOURCES }, catalog, capsMult, {}, {});
     const buffers = clampBaseBufferToCaps(startingBaseBuffers(), resources);
     resources = syncResourcesFromBase(resources, buffers);
@@ -11913,13 +11715,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       starChart: INITIAL_STAR_CHART,
       aegis: INITIAL_AEGIS,
       productionMatrix: INITIAL_PRODUCTION_MATRIX,
-      quantumNet: INITIAL_QUANTUM_NET,
       politics: INITIAL_POLITICS,
       galaxies: INITIAL_GALAXIES,
       fleet: INITIAL_FLEET,
       pollution: INITIAL_POLLUTION,
       intergalacticLogistics: INITIAL_INTERGALACTIC_LOGISTICS,
-      randomEvents: INITIAL_RANDOM_EVENTS,
+      randomEvents: freshRandomEvents(now),
       achievements: INITIAL_ACHIEVEMENTS,
       /*
        * Надстройка над забегами — тоже часть партии. Раньше resetGame её не трогал, и новая
@@ -11970,27 +11771,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  startNewGame: async () => {
-    const state = get();
-    
-    // Сбрасываем состояние игры
-    state.resetGame();
-    
-    // Сохраняем новую игру на сервер (очищаем текущий save id)
-    try {
-      await saveCurrentSaveIdToServer(null);
-      
-      // Очищаем localStorage
-      localStorage.removeItem('gameState');
-      localStorage.removeItem('currentSaveId');
-      
-      return { ok: true };
-    } catch (error) {
-      console.error('Ошибка при создании новой игры:', error);
-      return { ok: false, error: 'Не удалось создать новую игру' };
-    }
-  },
-
   // =======================================
   // Фаза 8.6: Random Events System
   // =======================================
@@ -12001,7 +11781,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!event || event.status !== 'pending') return state;
       
       // Применяем эффекты события
-      const updatedState = applyEventEffects(state, event);
+      const { state: updatedState } = applyEventEffects(state, event);
       
       // Обновляем статус события
       const updatedEvents = state.randomEvents.activeEvents.map(e =>
@@ -12018,31 +11798,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         ...state.randomEvents.eventHistory,
       ].slice(0, 20); // Храним последние 20
 
-      /*
-       * Счётчики событий (bigplan.md, пункты 11 и 26). До этого достижения «Везунчик»
-       * (получить награду от редкого события) и «Выживший» (пережить цепную реакцию) были
-       * недостижимы: игра не различала редкие события и не помнила о пережитых.
-       *
-       * «Награда» — это положительный эффект: ресурсы, очки исследований, бонус производства
-       * или открытая технология. Редкое событие с одним только уроном наградой не считается.
-       */
-      const gaveReward = !!(
-        event.effects?.resourceGain ||
-        event.effects?.researchPointsGain ||
-        event.effects?.productionMultiplier ||
-        event.effects?.unlockRandomTechnology
-      );
-      const isRare = isRareEvent(event.type);
-      const survivedChain = event.type === 'chain_reaction';
-
-      const nextStats =
-        (isRare && gaveReward) || survivedChain
-          ? {
-              ...state.stats,
-              rareEventRewards: state.stats.rareEventRewards + (isRare && gaveReward ? 1 : 0),
-              chainReactionsSurvived: state.stats.chainReactionsSurvived + (survivedChain ? 1 : 0),
-            }
-          : state.stats;
+      const nextStats = countEvent(state.stats, event);
 
       return {
         ...updatedState,
@@ -12056,14 +11812,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
   
-  dismissEvent: (eventId) => {
-    set((state) => ({
-      randomEvents: {
-        ...state.randomEvents,
-        activeEvents: state.randomEvents.activeEvents.filter(e => e.id !== eventId),
-      },
-    }));
-  },
   
   toggleRandomEvents: () => {
     set((state) => ({
@@ -12153,92 +11901,109 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // === ФАЗА 9: МЕГАСТРУКТУРЫ И ЭНДГЕЙМ ===
 
-  // Начать строительство мегаструктуры
-  startMegastructure: (megastructureId: MegastructureId) => {
+  // Внести часть цены (аудит 12.2026, п. 44). Внесено всё — стройка начинается этим же действием.
+  fundMegastructure: (megastructureId, want) => {
     set((state) => {
-      const megastructure = MEGASTRUCTURES[megastructureId];
-      if (!megastructure) return state;
+      if (!canFundMegastructure(megastructureId, megastructureGateOf(state, megastructureId)).ok) return state;
 
-      // «Мегапроекты» открывают мегаструктуру без технологии — тем же правилом, что в панели.
-      const technologies = megastructureTechnologies(
-        megastructureId,
-        state.research.technologies,
-        state.politics.activePolicies,
-      );
+      const funds = state.megastructures.funds[megastructureId];
+      const purse = purseOf(state);
+      const payment = planContribution(megastructureId, funds, (key) => megastructureStock(state, key), want);
+      if (Object.keys(payment).length === 0) return state;
 
-      // Проверка возможности строительства
-      const check = canBuildMegastructure(megastructureId, {
-        credits: state.currency.credits,
-        researchPoints: state.currency.researchPoints,
-        influence: state.currency.influence,
-        resources: state.resources,
-        technologies,
-        megastructures: state.megastructures,
-      });
+      const { researchPoints = D(0), influence = D(0), ...price } = payment;
+      const paid = payFromBase(purse, price);
+      if (!paid) return state;
 
-      if (!check.canBuild) {
-        // Можно добавить уведомление о недостающих ресурсах
-        return state;
-      }
-
-      // Оплата стоимости
-      const newCurrency = {
-        ...state.currency,
-        credits: state.currency.credits.sub(megastructure.buildCost.credits),
-        researchPoints: state.currency.researchPoints.sub(megastructure.buildCost.researchPoints),
-        influence: state.currency.influence.sub(megastructure.buildCost.influence),
-      };
-
-      const newResources = { ...state.resources };
-      let buffers = state.grid.buffers;
-
-      for (const [resType, amount] of Object.entries(megastructure.buildCost.resources)) {
-        const type = resType as ResourceType;
-        const cur = getBuf(buffers, 'base', type);
-        const next = cur.sub(amount).max(D(0));
-        buffers = setBuf(buffers, 'base', type, next);
-        newResources[type] = { ...newResources[type], amount: next };
-      }
-
-      // Добавить в очередь строительства
-      // Абсолютное время вместо накопителя прогресса (bigplan.md, пункт 25):
-      // buildTime в каталоге задан в СЕКУНДАХ.
-      const newQueue = [
-        ...state.megastructures.constructionQueue,
-        {
-          megastructureId,
-          startedAt: Date.now(),
-          // «Квантовое Строительство Мегаструктур» (bigplan 59): ×0,5 раньше было только строкой.
-          duration: Math.max(0, megastructure.buildTime * 1000 * prestigeRunMultipliers(state.prestige).megastructureBuildTime),
+      const patch = pursePatch(state, paid);
+      const next = {
+        ...patch,
+        // Очки исследований и влияние в кассу базы не входят: у них нет склада.
+        currency: {
+          ...patch.currency,
+          researchPoints: state.currency.researchPoints.sub(researchPoints),
+          influence: state.currency.influence.sub(influence),
         },
-      ];
-
-      // Уведомление
-      const notifications: import('../core/gameTypes').Notification[] = [
-        ...state.galaxies.notifications,
-        {
-          id: `megastructure_${megastructureId}_${Date.now()}`,
-          type: 'info' as const,
-          title: `🏗️ Начато строительство`,
-          message: `${megastructure.name} - строительство началось!`,
-          timestamp: Date.now(),
-          read: false,
-        },
-      ];
-
-      return {
-        currency: newCurrency,
-        resources: newResources,
-        grid: { ...state.grid, buffers },
         megastructures: {
           ...state.megastructures,
-          constructionQueue: newQueue,
-        },
-        galaxies: {
-          ...state.galaxies,
-          notifications,
+          funds: { ...state.megastructures.funds, [megastructureId]: addFunds(funds, payment) },
         },
       };
+      return isFullyFunded(megastructureId, next.megastructures.funds[megastructureId])
+        ? { ...next, ...megastructureStartPatch({ ...state, ...next }, megastructureId) }
+        : next;
+    });
+  },
+
+  // Забрать взносы — ровно внесённое, тем же путём, что и остальные возвраты (касса базы).
+  withdrawMegastructureFunds: (megastructureId) => {
+    set((state) => {
+      const funds = state.megastructures.funds[megastructureId];
+      // Во время стройки взносы заняты: сначала отмена.
+      if (!funds || state.megastructures.constructionQueue.some((job) => job.megastructureId === megastructureId)) {
+        return state;
+      }
+      const { back, stay } = splitWithdrawal(funds, (key) => {
+        if (key === 'credits' || key === 'researchPoints' || key === 'influence') return null;
+        return (state.resources[key]?.max ?? D(0)).sub(getBuf(state.grid.buffers, 'base', key));
+      });
+      const { researchPoints = D(0), influence = D(0), ...refund } = back;
+      const patch = pursePatch(state, refundToBase(purseOf(state), refund));
+      const { [megastructureId]: _withdrawn, ...otherFunds } = state.megastructures.funds;
+      const left = Object.keys(stay).length > 0;
+      const now = Date.now();
+      return {
+        ...patch,
+        currency: {
+          ...patch.currency,
+          researchPoints: state.currency.researchPoints.add(researchPoints),
+          influence: state.currency.influence.add(influence),
+        },
+        megastructures: {
+          ...state.megastructures,
+          funds: left ? { ...otherFunds, [megastructureId]: stay } : otherFunds,
+        },
+        galaxies: left
+          ? {
+              ...state.galaxies,
+              notifications: [
+                ...state.galaxies.notifications,
+                {
+                  id: `megastructure_refund_${megastructureId}_${now}`,
+                  type: 'warning' as const,
+                  title: 'Вернулись не все взносы',
+                  message: `${MEGASTRUCTURES[megastructureId].name}: на складе нет места, остаток лежит во взносах. Освободите склад и заберите ещё раз.`,
+                  timestamp: now,
+                  read: false,
+                },
+              ],
+            }
+          : state.galaxies,
+      };
+    });
+  },
+
+  // Начать стройку, когда всё уже внесено: цену снизили в редакторе или стройку отменяли.
+  startMegastructure: (megastructureId: MegastructureId) => {
+    set((state) =>
+      canStartMegastructure(megastructureId, megastructureGateOf(state, megastructureId))
+        ? megastructureStartPatch(state, megastructureId)
+        : state,
+    );
+  },
+
+  /*
+   * Остановить стройку. Взносы остаются внесёнными — отсюда их можно забрать или начать заново.
+   * Без записи о взносах (стройка из старого сейва, оплаченная целиком) отмена сожгла бы всё
+   * уплаченное, поэтому там её нет.
+   */
+  cancelMegastructure: (megastructureId) => {
+    set((state) => {
+      const { funds, constructionQueue } = state.megastructures;
+      if (!hasFunds(funds[megastructureId])) return state;
+      const rest = constructionQueue.filter((job) => job.megastructureId !== megastructureId);
+      if (rest.length === constructionQueue.length) return state;
+      return { megastructures: { ...state.megastructures, constructionQueue: rest } };
     });
   },
 
@@ -12426,14 +12191,16 @@ export const useGameStore = create<GameState>((set, get) => ({
      * ВОРОТА ГЛАВЫ (Scens/19, этап 0.3): престиж — финал главы. Пока её шаги не пройдены,
      * перезапуска нет, сколько бы QP ни обещала формула. Панель показывает те же шаги.
      */
-    if (chapterStepsRemaining(chapterPrestigeOf(get()), get().scenario.completedIds).length > 0) return;
+    const leavingSandbox = isSandboxMap(get().maps.currentMapId); // без ворот и QP — см. sandboxExitPrestige
+    if (!leavingSandbox && chapterStepsRemaining(chapterPrestigeOf(get()), get().scenario.completedIds).length > 0) return;
     // Планета следующего забега — по состоянию ДО сброса (см. resolveRunMap).
     const runMapId = resolveRunMap(get(), targetMapId);
+    const prestigeBefore = get().prestige;
     set((state) => {
       // Рассчитать получаемые Quantum Points
       const quantumGain = get().calculatePrestigeGain();
       
-      if (quantumGain <= 0) {
+      if (quantumGain <= 0 && !leavingSandbox) {
         // Недостаточно прогресса для престижа
         return state;
       }
@@ -12451,10 +12218,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         lifetimeQuantumPoints: state.prestige.lifetimeQuantumPoints + quantumGain,
         availableQuantumPoints: state.prestige.availableQuantumPoints + quantumGain,
         prestigeCount: state.prestige.prestigeCount + 1,
-        // Ворота выше пройдены — значит, глава закрыта и награда за неё уже в quantumGain.
-        paidChapters: [
-          ...new Set([...(state.prestige.paidChapters ?? []), currentChapter(chapterPrestigeOf(state)).number]),
-        ],
+        // Отмечаем только заплатившую главу: её награда уже в quantumGain (chapterReward).
+        paidChapters: chapterReward(state) === 'due'
+          ? [...(state.prestige.paidChapters ?? []), currentChapter(chapterPrestigeOf(state)).number]
+          : state.prestige.paidChapters ?? [],
         // Пик — прогресс ЭТОГО забега; следующий начинает с нуля (runPeak.ts).
         runPeakValuePerSec: D(0),
         stats: {
@@ -12467,6 +12234,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ),
           endingsAchieved: Array.from(new Set([...state.prestige.stats.endingsAchieved, ...endingsAchieved])),
         },
+        ...(leavingSandbox ? sandboxExitPrestige(state.prestige) : {}),
       };
 
       // Получаем бонусы престижа
@@ -12481,7 +12249,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const startBuffers = startingBaseBuffers();
       const freshBase = { ...startBuffers.base };
       const freshResources = { ...INITIAL_RESOURCES };
-      if (bonuses.resourceRetention > 0) {
+      // Из песочницы склад не уносят: добытое при ×10 ушло бы в обычный забег, а оттуда — на биржу.
+      if (bonuses.resourceRetention > 0 && !leavingSandbox) {
         const retentionRate = bonuses.resourceRetention / 100;
         for (const res of Object.keys(freshResources) as ResourceType[]) {
           const kept = state.resources[res].amount.mul(retentionRate);
@@ -12516,8 +12285,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         {
           id: `prestige_${now}`,
           type: 'success' as const,
-          title: `✨ ПРЕСТИЖ!`,
-          message: `Вы получили ${quantumGain} Quantum Points! Престиж #${newPrestige.prestigeCount}`,
+          title: leavingSandbox ? 'Песочница закончена' : `✨ ПРЕСТИЖ!`,
+          message: leavingSandbox
+            ? 'Новый забег начат. Quantum Points и счётчик престижей не изменились.'
+            : `Вы получили ${quantumGain} Quantum Points! Престиж #${newPrestige.prestigeCount}`,
           timestamp: now,
           read: false,
         },
@@ -12558,7 +12329,6 @@ export const useGameStore = create<GameState>((set, get) => ({
         starChart: INITIAL_STAR_CHART,
         aegis: INITIAL_AEGIS,
         productionMatrix: INITIAL_PRODUCTION_MATRIX,
-        quantumNet: INITIAL_QUANTUM_NET,
         politics: INITIAL_POLITICS,
         galaxies: {
           ...INITIAL_GALAXIES,
@@ -12567,7 +12337,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         fleet: INITIAL_FLEET,
         pollution: INITIAL_POLLUTION,
         intergalacticLogistics: INITIAL_INTERGALACTIC_LOGISTICS,
-        randomEvents: INITIAL_RANDOM_EVENTS,
+        randomEvents: freshRandomEvents(now),
         /*
          * Достижения ПЕРЕЖИВАЮТ престиж. Их условия читают пожизненную статистику (`stats`:
          * убитые враги, отражённые атаки), которую престиж не сбрасывает, — поэтому сброшенные
@@ -12640,6 +12410,13 @@ export const useGameStore = create<GameState>((set, get) => ({
         ...mapRunPatch({ ...state, ...reset } as GameState, runMapId, runMap, { keepEconomy: true }),
       };
     });
+    /*
+     * Банк, вклады, бумаги и долги — часть забега (аудит 12.2026, п. 135; решение владельца):
+     * раньше деньги прятали на вклад и начинали новый забег богатыми. Финансы — отдельный стор,
+     * поэтому сброс после `set`, а не внутри него, и только если забег начат заново. Признак —
+     * новая запись о престиже, а не выросший счётчик: выход из песочницы счётчик не двигает.
+     */
+    if (get().prestige !== prestigeBefore) resetRunFinance();
   },
 
   // Купить улучшение престижа
@@ -12694,32 +12471,25 @@ export const useGameStore = create<GameState>((set, get) => ({
   // ============================================================================
 
   // Проверить требования для Ascension
-  checkAscensionRequirements: () => {
-    const state = get();
-    const { requirements } = state.ascension;
-    
-    // Проверяем минимальное количество престижей
-    if (state.prestige.prestigeCount < requirements.minPrestigeCount) {
-      return false;
-    }
-    
-    // Проверяем минимальное количество QP
-    if (state.prestige.lifetimeQuantumPoints < requirements.minQuantumPoints) {
-      return false;
-    }
-    
-    // Проверяем все мегаструктуры
-    if (requirements.allMegastructures) {
-      // Получаем количество доступных мегаструктур и построенных
-      const totalMegastructures = Object.keys(MEGASTRUCTURES).length;
-      const builtMegastructures = Object.keys(state.megastructures.built).length;
-      
-      if (builtMegastructures < totalMegastructures) {
-        return false;
-      }
-    }
-    
-    return true;
+  // Правило — в constants/ascension.ts: его же показывает панель.
+  // В песочнице мегаструктуры строятся при выпуске ×10: вознесение за них — тот же бесплатный прогресс,
+  // что и QP (аудит 12.2026, п. 68).
+  checkAscensionRequirements: () =>
+    !isSandboxMap(get().maps.currentMapId) && ascensionStatus(get().prestige, get().megastructures).met,
+
+  // Купить уровень улучшения за Ascension Points (аудит 12.2026, п. 74).
+  buyAscensionUpgrade: (upgradeId) => {
+    set((state) => {
+      const upgrade = ASCENSION_UPGRADES[upgradeId];
+      if (!upgrade || state.ascension.ascensionPoints < upgrade.cost) return state;
+      return {
+        ascension: {
+          ...state.ascension,
+          ascensionPoints: state.ascension.ascensionPoints - upgrade.cost,
+          upgrades: { ...state.ascension.upgrades, [upgradeId]: (state.ascension.upgrades[upgradeId] ?? 0) + 1 },
+        },
+      };
+    });
   },
 
   // Рассчитать получаемые Ascension Points
@@ -12744,6 +12514,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Выполнить Ascension
   performAscension: () => {
+    const ascensionsBefore = get().ascension.ascensionCount;
     set((state) => {
       // Проверяем требования
       if (!get().checkAscensionRequirements()) {
@@ -12836,7 +12607,6 @@ export const useGameStore = create<GameState>((set, get) => ({
         starChart: INITIAL_STAR_CHART,
         aegis: INITIAL_AEGIS,
         productionMatrix: INITIAL_PRODUCTION_MATRIX,
-        quantumNet: INITIAL_QUANTUM_NET,
         politics: INITIAL_POLITICS,
         galaxies: {
           ...INITIAL_GALAXIES,
@@ -12845,7 +12615,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         fleet: INITIAL_FLEET,
         pollution: INITIAL_POLLUTION,
         intergalacticLogistics: INITIAL_INTERGALACTIC_LOGISTICS,
-        randomEvents: INITIAL_RANDOM_EVENTS,
+        randomEvents: freshRandomEvents(now),
         // Достижения переживают и вознесение — по той же причине, что и престиж (см. performPrestige).
         achievements: state.achievements,
         megastructures: INITIAL_MEGASTRUCTURES,
@@ -12909,6 +12679,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         energyEfficiency: 1.0,
       };
     });
+    // Банк и долги сгорают, как при престиже (см. performPrestige).
+    if (get().ascension.ascensionCount > ascensionsBefore) resetRunFinance();
   },
 
   // ============================================================================
@@ -13186,7 +12958,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       const nextGalaxyNumber = 8 + state.proceduralGalaxies.galaxies.length;
       
       // Проверяем стоимость открытия
-      const cost = getDiscoveryCost(nextGalaxyNumber);
+      const cost = getDiscoveryCost(
+        nextGalaxyNumber,
+        calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).galaxyUnlockCost,
+      );
       if (state.currency.credits.lt(cost)) {
         return state; // Недостаточно кредитов
       }
@@ -13617,10 +13392,13 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Получаем текущее производство для расчёта наград
       const currentProduction: Partial<Record<ResourceType, Decimal>> = {};
+      // Награда — минуты ОБЫЧНОГО производства. Буст «×7» длится полминуты, а «Тайник» под ним выдал бы
+      // пять минут семикратного: два клика подряд стоили бы получаса игры.
+      const boosted = boostEffects(s.signalInterception.activeBoosts, Date.now()).production;
       for (const [type, resState] of Object.entries(s.resources)) {
         // Поля perSecond у ResourceState нет — выработка за секунду лежит в `production`.
         // Прежний код клал сюда undefined, и награда за сигнал считалась от нулевого дохода.
-        currentProduction[type as ResourceType] = resState.production;
+        currentProduction[type as ResourceType] = resState.production.div(boosted);
       }
 
       return {
@@ -13675,7 +13453,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Применяем награду
       const newCurrency = { ...s.currency };
       let newGrid = s.grid;
-      const newBoosts = [...s.signalInterception.activeBoosts];
+      let newBoosts = s.signalInterception.activeBoosts;
 
       // Мгновенные награды
       if (reward.type === 'resources' || reward.type === 'instant') {
@@ -13702,9 +13480,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Бусты
       if (reward.type === 'boost') {
         const boost = createBoostFromReward(signal);
-        if (boost) {
-          newBoosts.push(boost);
-        }
+        if (boost) newBoosts = addBoost(newBoosts, boost, Date.now());
       }
 
       claimed = true;
@@ -13715,7 +13491,12 @@ export const useGameStore = create<GameState>((set, get) => ({
         grid: newGrid,
         signalInterception: {
           ...s.signalInterception,
-          activeSignal: { ...current, claimed: true },
+          /*
+           * Взятый сигнал уходит сразу. Раньше он оставался с пометкой «взят» и гас по таймеру через
+           * секунду: закрытая в эту секунду вкладка сохраняла его навсегда, а пока сигнал есть, новый не
+           * приходит (аудит 12.2026, п. 61). Показывать его после клика никто не показывал.
+           */
+          activeSignal: null,
           activeBoosts: newBoosts,
           totalSignalsCaught: s.signalInterception.totalSignalsCaught + 1,
         },
@@ -13723,20 +13504,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
 
     if (!claimed) return;
-
-    // Через небольшую задержку убираем сигнал
-    setTimeout(() => {
-      set((s) => {
-        // Не гасим сигнал, если за секунду успел заспавниться следующий.
-        if (s.signalInterception.activeSignal?.id !== signalId) return s;
-        return {
-          signalInterception: {
-            ...s.signalInterception,
-            activeSignal: null,
-          },
-        };
-      });
-    }, 1000);
 
     get().addNotification({
       type: 'success',
@@ -13757,7 +13524,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       let activeSignal = s.signalInterception.activeSignal;
       let totalMissed = s.signalInterception.totalSignalsMissed;
 
-      if (activeSignal && !activeSignal.claimed && isSignalExpired(activeSignal)) {
+      // Взятый сигнал из сейва, записанного до п. 61: он висел вечно и не пускал новые.
+      if (activeSignal?.claimed) activeSignal = null;
+
+      if (activeSignal && isSignalExpired(activeSignal)) {
         // Сигнал истёк и не был собран
         activeSignal = null;
         totalMissed += 1;
@@ -13800,26 +13570,6 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Quest System
   // =======================================
   
-  updateQuestProgress: (questId: string, amount: number) => {
-    set((state) => {
-      const quest = state.quests.activeQuests.find(q => q.id === questId);
-      if (!quest || quest.isCompleted) return state;
-      
-      const newCurrentAmount = (quest.currentAmount || 0) + amount;
-      const isNowCompleted = quest.targetAmount ? newCurrentAmount >= quest.targetAmount : newCurrentAmount >= 1;
-      
-      return {
-        quests: {
-          ...state.quests,
-          activeQuests: state.quests.activeQuests.map(q => 
-            q.id === questId
-              ? { ...q, currentAmount: newCurrentAmount, isCompleted: isNowCompleted }
-              : q
-          ),
-        },
-      };
-    });
-  },
 
   claimQuestReward: (questId: string) => {
     let overflowNote = '';
@@ -13880,22 +13630,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (overflowNote) {
       get().addNotification({ type: 'info', title: 'Склад полон', message: overflowNote });
     }
-  },
-
-  activateQuest: (questId: string) => {
-    set((state) => {
-      const quest = state.quests.activeQuests.find(q => q.id === questId);
-      if (!quest) return state;
-      
-      return {
-        quests: {
-          ...state.quests,
-          activeQuests: state.quests.activeQuests.map(q =>
-            q.id === questId ? { ...q, isActive: true } : q
-          ),
-        },
-      };
-    });
   },
 
   /*
@@ -14033,58 +13767,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  abandonMap: () => {
-    set((state) => ({
-      maps: {
-        ...state.maps,
-        activeMapData: null,
-        currentEvent: null,
-      },
-    }));
-  },
-
-  triggerMapEvent: () => {
-    set((state) => {
-      const { currentMapId, activeMapData } = state.maps;
-      if (!currentMapId || !activeMapData) return state;
-
-      const mapDef = getMapDefinition(currentMapId);
-      
-      if (!mapDef?.specialEvents?.length) return state;
-
-      // Случайно выбираем событие
-      const event = mapDef.specialEvents[Math.floor(Math.random() * mapDef.specialEvents.length)];
-
-      return {
-        maps: {
-          ...state.maps,
-          currentEvent: event.id,
-          eventHistory: [...state.maps.eventHistory, event.id],
-        },
-      };
-    });
-  },
-
   // ═══════════════════════════════════════════════════════════════
   // ФАЗА 5: ПРОДВИНУТЫЕ НАСТРОЙКИ ЗДАНИЙ
   // ═══════════════════════════════════════════════════════════════
-
-  /**
-   * Получить или создать настройки для тайла
-   */
-  getTileSettings: (tileKey: string): TileBuildingSettings | null => {
-    const state = get();
-    const buildingId = state.grid.tiles[tileKey];
-    if (!buildingId) return null;
-
-    // grid.tileSettings опционален (появился в «Фазе 5»), у сейвов до неё его просто нет —
-    // отсюда и здесь, и во всех сеттерах ниже обращение через ?. с откатом на дефолт.
-    const existing = state.grid.tileSettings?.[tileKey];
-    if (existing) return existing;
-
-    // Создаём дефолтные настройки
-    return createDefaultTileSettings(tileKey, buildingId);
-  },
 
   /**
    * Обновить настройки тайла
@@ -14138,43 +13823,6 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   /**
-   * Установить приоритет входящего ресурса
-   */
-  setInputPriority: (tileKey: string, resource: ResourceType, priority: ResourcePriority) => {
-    set((state) => {
-      const buildingId = state.grid.tiles[tileKey];
-      if (!buildingId) return state;
-
-      const existing = state.grid.tileSettings?.[tileKey] 
-        ?? createDefaultTileSettings(tileKey, buildingId);
-
-      return {
-        grid: {
-          ...state.grid,
-          tileSettings: {
-            ...state.grid.tileSettings,
-            [tileKey]: {
-              ...existing,
-              inputPriorities: {
-                ...existing.inputPriorities,
-                [resource]: priority,
-              },
-            },
-          },
-        },
-      };
-    });
-  },
-
-  /**
-   * Установить приоритет выходящего ресурса
-   */
-  setOutputPriority: (tileKey: string, priority: ResourcePriority) => {
-    const updateTileSettings = get().updateTileSettings;
-    updateTileSettings(tileKey, { outputPriority: priority });
-  },
-
-  /**
    * Добавить/обновить конфигурацию авто-продажи
    */
   updateAutoSell: (tileKey: string, config: AutoSellConfig) => {
@@ -14203,87 +13851,6 @@ export const useGameStore = create<GameState>((set, get) => ({
             [tileKey]: {
               ...existing,
               autoSell,
-            },
-          },
-        },
-      };
-    });
-  },
-
-  /**
-   * Удалить авто-продажу для ресурса
-   */
-  removeAutoSell: (tileKey: string, resource: ResourceType) => {
-    set((state) => {
-      const existing = state.grid.tileSettings?.[tileKey];
-      if (!existing) return state;
-
-      return {
-        grid: {
-          ...state.grid,
-          tileSettings: {
-            ...state.grid.tileSettings,
-            [tileKey]: {
-              ...existing,
-              autoSell: existing.autoSell.filter(c => c.resource !== resource),
-            },
-          },
-        },
-      };
-    });
-  },
-
-  /**
-   * Добавить лимит хранения
-   */
-  addStorageLimit: (tileKey: string, limit: StorageLimit) => {
-    set((state) => {
-      const buildingId = state.grid.tiles[tileKey];
-      if (!buildingId) return state;
-
-      const existing = state.grid.tileSettings?.[tileKey] 
-        ?? createDefaultTileSettings(tileKey, buildingId);
-
-      const storageLimits = [...existing.storageLimits];
-      const idx = storageLimits.findIndex(l => l.resource === limit.resource);
-      
-      if (idx >= 0) {
-        storageLimits[idx] = limit;
-      } else {
-        storageLimits.push(limit);
-      }
-
-      return {
-        grid: {
-          ...state.grid,
-          tileSettings: {
-            ...state.grid.tileSettings,
-            [tileKey]: {
-              ...existing,
-              storageLimits,
-            },
-          },
-        },
-      };
-    });
-  },
-
-  /**
-   * Удалить лимит хранения
-   */
-  removeStorageLimit: (tileKey: string, resource: ResourceType) => {
-    set((state) => {
-      const existing = state.grid.tileSettings?.[tileKey];
-      if (!existing) return state;
-
-      return {
-        grid: {
-          ...state.grid,
-          tileSettings: {
-            ...state.grid.tileSettings,
-            [tileKey]: {
-              ...existing,
-              storageLimits: existing.storageLimits.filter(l => l.resource !== resource),
             },
           },
         },
@@ -14398,7 +13965,6 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         const required = requiredDepositForBuilding(buildingId);
         const tileReadings: RuleTileReadings = {
-          health: settings.health ?? 100,
           depositLeftPercent: required
             ? depositRatio(state.grid.depositReserves, tileKey) * 100
             : null,
@@ -14465,101 +14031,6 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
   },
 
-  /**
-   * Массовое обновление режима для всех зданий одного типа
-   */
-  setBuildingModeForAll: (buildingId: string, mode: BuildingMode) => {
-    set((state) => {
-      const newSettings = { ...state.grid.tileSettings };
-      
-      for (const [tileKey, tileBuildingId] of Object.entries(state.grid.tiles)) {
-        if (tileBuildingId === buildingId) {
-          const existing = newSettings[tileKey] 
-            ?? createDefaultTileSettings(tileKey, buildingId);
-          newSettings[tileKey] = { ...existing, mode };
-        }
-      }
-
-      return {
-        grid: {
-          ...state.grid,
-          tileSettings: newSettings,
-        },
-      };
-    });
-  },
-
-  /**
-   * Ремонт здания (восстановление health)
-   */
-  repairBuilding: (tileKey: string) => {
-    set((state) => {
-      const existing = state.grid.tileSettings?.[tileKey];
-      if (!existing) return state;
-
-      // Стоимость ремонта = (100 - health) * 10 кредитов
-      const repairCost = D((100 - existing.health) * 10);
-      
-      if (state.currency.credits.lt(repairCost)) {
-        return state; // Недостаточно кредитов
-      }
-
-      return {
-        currency: {
-          ...state.currency,
-          credits: state.currency.credits.sub(repairCost),
-        },
-        grid: {
-          ...state.grid,
-          tileSettings: {
-            ...state.grid.tileSettings,
-            [tileKey]: {
-              ...existing,
-              health: 100,
-            },
-          },
-        },
-      };
-    });
-  },
-
-  /**
-   * Ремонт всех зданий
-   */
-  repairAllBuildings: () => {
-    set((state) => {
-      let totalCost = D(0);
-      const newSettings = { ...state.grid.tileSettings };
-      
-      for (const settings of Object.values(state.grid.tileSettings ?? {})) {
-        if (settings.health < 100) {
-          const cost = D((100 - settings.health) * 10);
-          totalCost = totalCost.add(cost);
-        }
-      }
-
-      if (state.currency.credits.lt(totalCost)) {
-        return state; // Недостаточно кредитов
-      }
-
-      for (const [tileKey, settings] of Object.entries(newSettings)) {
-        if (settings.health < 100) {
-          newSettings[tileKey] = { ...settings, health: 100 };
-        }
-      }
-
-      return {
-        currency: {
-          ...state.currency,
-          credits: state.currency.credits.sub(totalCost),
-        },
-        grid: {
-          ...state.grid,
-          tileSettings: newSettings,
-        },
-      };
-    });
-  },
 }));
 
 /*
@@ -14590,31 +14061,47 @@ registerGameCreditsAdapter({
   },
 });
 
-// Вспомогательная функция для применения эффектов события
-function applyEventEffects(state: GameState, event: RandomEvent): GameState {
-  if (!event.effects) return state;
+/**
+ * Применить событие. `note` — что произошло на самом деле, если это видно только после применения:
+ * какая технология открылась и что не поместилось на склад.
+ */
+function applyEventEffects(state: GameState, event: RandomEvent): { state: GameState; note: string } {
+  if (!event.effects) return { state, note: '' };
+  const notes: string[] = [];
   
   let newState = { ...state };
   const effects = event.effects;
   
   // Бонус к ресурсам
   if (effects.resourceGain) {
-    for (const [resType, amount] of Object.entries(effects.resourceGain)) {
-      const type = resType as ResourceType;
-      const res = newState.resources[type];
-      const cur = getBuf(newState.grid.buffers, 'base', type);
-      const cappedNext = cur.add(amount).min(stockCeiling(cur, res.max));
-      const nextBuffers = setBuf(newState.grid.buffers, 'base', type, cappedNext);
-      
-      newState = {
-        ...newState,
-        grid: { ...newState.grid, buffers: nextBuffers },
-        resources: {
-          ...newState.resources,
-          [type]: { ...res, amount: cappedNext },
-        },
-      };
-    }
+    // Излишек сверх склада — кредитами, как у остальных наград, а не молча в никуда (п. 64).
+    const { grid, settled } = grantResourceReward(newState, effects.resourceGain);
+    newState = {
+      ...newState,
+      grid,
+      resources: syncResourcesFromBase({ ...newState.resources }, grid.buffers),
+      currency: { ...newState.currency, credits: newState.currency.credits.add(settled.overflowCredits) },
+    };
+    const overflow = describeOverflow(settled);
+    if (overflow) notes.push(overflow);
+  }
+  
+  // Временный множитель производства (аномалия) — тем же списком, что и бусты сигналов.
+  if (effects.productionMultiplier) {
+    const { multiplier, duration } = effects.productionMultiplier;
+    const now = Date.now();
+    newState = {
+      ...newState,
+      signalInterception: {
+        ...newState.signalInterception,
+        activeBoosts: addBoost(
+          newState.signalInterception.activeBoosts,
+          { id: `boost_${event.id}`, type: event.title, startedAt: now, expiresAt: now + duration, multiplier },
+          now,
+        ),
+      },
+    };
+    notes.push(`Производство базы ×${multiplier} на ${formatRemaining(duration)}.`);
   }
   
   // Потеря ресурсов
@@ -14667,25 +14154,20 @@ function applyEventEffects(state: GameState, event: RandomEvent): GameState {
   
   // Разблокировка случайной технологии
   if (effects.unlockRandomTechnology) {
-    const availableTechs = Object.keys(TECHNOLOGIES).filter(
-      techId => !newState.research.technologies[techId as import('../core/gameTypes').TechnologyId]
-    );
-    
-    if (availableTechs.length > 0) {
-      const randomTech = availableTechs[Math.floor(Math.random() * availableTechs.length)] as import('../core/gameTypes').TechnologyId;
+    const technology = pickFreeTechnology(newState);
+    if (technology) {
       newState = {
         ...newState,
         research: {
           ...newState.research,
-          technologies: { ...newState.research.technologies, [randomTech]: true },
+          technologies: { ...newState.research.technologies, [technology]: true },
         },
       };
-      
-      // Уведомление будет добавлено в resolveEvent через addNotification
+      notes.push(`Это «${TECHNOLOGIES[technology].name}».`);
     }
   }
   
-  return newState;
+  return { state: newState, note: notes.join(' ') };
 }
 
 // Счетчик для уникальности ID событий
@@ -14698,10 +14180,8 @@ function canGenerateEvent(eventType: import('../core/gameTypes').RandomEventType
       // Пиратский рейд только если есть платформы
       return state.galaxies.platforms.length > 0;
     case 'synergy_discovery': {
-      // Синергетическое открытие только если есть неисследованные технологии
-      const unlockedCount = Object.values(state.research.technologies).filter(Boolean).length;
-      const totalTechs = Object.keys(TECHNOLOGIES).length;
-      return unlockedCount < totalTechs;
+      // Синергетическое открытие — только если есть что открыть: условия хоть одной выполнены.
+      return pickFreeTechnology(state) !== null;
     }
     case 'power_outage': {
       // Перегрузка сети только если есть энергия
@@ -14993,15 +14473,16 @@ function formatEventDescription(config: import('../core/constants/randomEvents')
 }
 
 /**
- * Множитель цены постройки: политики × скидка престижа («Квантовое Строительство», bigplan 59).
+ * Множитель цены постройки: политики × скидка престижа («Квантовое Строительство», bigplan 59) × планета.
  * Одна функция на цену в панели, списание и советника — иначе показанное разойдётся со списанным.
  */
-export function buildingCostMultiplierOf(state: Pick<GameState, 'politics' | 'prestige'>): number {
-  return (
-    aggregatePolicyEffects(state.politics.activePolicies).buildingCost *
-    prestigeRunMultipliers(state.prestige).buildingCost
-  );
+export function buildingCostMultiplierOf(state: Pick<GameState, 'politics' | 'prestige' | 'maps'>): number {
+  return aggregatePolicyEffects(state.politics.activePolicies).buildingCost * runCostMultiplierOf(state);
 }
+
+/** Постоянная на весь забег часть цены: скидка престижа и планеты. По ней же считается возврат за снос. */
+const runCostMultiplierOf = (state: Pick<GameState, 'prestige' | 'maps'>): number =>
+  prestigeRunMultipliers(state.prestige).buildingCost * mapEffectsOf(state.maps.currentMapId).buildingCost;
 
 /**
  * Cost of the next copy of a building.
@@ -15028,14 +14509,23 @@ export const calculateCost = (
 };
 
 /**
- * Цена копии для СНОСА (аудит 12.2026, п. 128): без политик, но со скидкой престижа.
+ * Кредиты за следующую копию (аудит 12.2026, п. 72): те же политики и те же скидки престижа и
+ * планеты, что у ресурсов, плюс множитель из редактора. Отдельно от `calculateCost`, потому что ресурсы берут
+ * со склада базы, а кредиты — со счёта: панели сравнивают их с разными остатками.
+ */
+export const calculateCreditCost = (building: Building, costMultiplier?: number): Decimal =>
+  buildCreditCost(building, costMultiplier ?? buildingCostMultiplierOf(useGameStore.getState()));
+
+/**
+ * Цена копии для СНОСА (аудит 12.2026, п. 128): без политик, но со скидкой престижа и планеты.
  *
  * Политику включают и выключают на минуту: «Приоритет энергии» удваивал возврат за здания,
  * купленные по обычной цене. Скидка престижа другая — она постоянная, и здание куплено уже по
- * ней: без неё снос при скидке глубже 25% приносил бы больше уплаченного.
+ * ней: без неё снос при скидке глубже 25% приносил бы больше уплаченного. Планету посреди забега
+ * тоже не сменить, а на «Творческом режиме» скидка 99% — снос возвращал бы 75-кратную цену.
  */
 export const demolitionCostOf = (building: Building): Partial<Record<ResourceType, Decimal>> =>
-  calculateCost(building, prestigeRunMultipliers(useGameStore.getState().prestige).buildingCost);
+  calculateCost(building, runCostMultiplierOf(useGameStore.getState()));
 
 /**
  * Всё, что план сноса должен знать об активной сетке. Одно место на стор и панель выделения:
@@ -15051,6 +14541,7 @@ export function demolitionOptionsOf(
     tileJobs: grid.tileJobs,
     allTileJobs: allTileJobsOf(state),
     tileLevels: grid.tileLevels,
+    tilePaidCredits: grid.tilePaidCredits,
     isRuined: (key) =>
       requiredDepositForBuilding(grid.tiles[key]) !== null && isDepositExhausted(grid.depositReserves, key),
     maxRate: cheapestPolicyBuildingCost(),
@@ -15085,9 +14576,9 @@ subscribeTuning(() => {
    * правка может их сдвинуть, а кэш о ней не узнает. Один пересчёт на публикацию правок.
    */
   productionRatesCache.rates = null;
-  // Тот же множитель, что у тика (ёмкость артефактов входит), — иначе склад мигнул бы вниз.
-  const artifactBonuses = calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped);
-  const capsMult = computeCapsMultiplier(state.research.levels, state.meta.qubits).mul(artifactBonuses.energyCapacity);
+  // Те же множители, что у тика, — иначе склад мигнул бы вниз.
+  setEnergyStorageMult(energyStorageFrom(state.politics.activePolicies, state.artifacts));
+  const capsMult = baseCapsMultiplier(state);
   const resources = recomputeCaps(
     { ...state.resources },
     buildings,
@@ -15174,10 +14665,8 @@ function prepareLoadedSave(rawSave: unknown): () => void {
    * аккумуляторов. Без них загрузка считала склад меньше настоящего и срезала накопленное.
    */
   const tileLevels = withTileDefaults(tiles, restored.grid.tileLevels, 1);
-  setPolicyEnergyStorageMult(aggregatePolicyEffects(restored.politics.activePolicies).specials.energyStorage);
-  const capsMult = computeCapsMultiplier(restored.research.levels, restored.meta.qubits).mul(
-    calculateArtifactBonuses(restored.artifacts.discovered, restored.artifacts.equipped).energyCapacity,
-  );
+  setEnergyStorageMult(energyStorageFrom(restored.politics.activePolicies, restored.artifacts));
+  const capsMult = computeCapsMultiplier(restored.research.levels);
   const capped = recomputeCaps(restored.resources, buildings, capsMult, tileLevels, tiles);
   const buffers = clampBaseBufferToCaps(restored.grid.buffers, capped);
 
@@ -15205,13 +14694,26 @@ function prepareLoadedSave(rawSave: unknown): () => void {
   grid = ensureGridSize(withDepositReserves(grid) as typeof DEFAULT_GRID, size.width, size.height, mapId);
 
   /*
-   * Корабли, приписанные к платформе, которой больше нет, никого не защищают и заняты
+   * Враги у платформ, записанные до правки п. 149: их прочность считалась от первого уровня и в сотни
+   * раз выше нынешней. Пересчитываем, иначе старая волна добивала бы платформу и после выкатки.
+   */
+  const platforms = restored.galaxies.platforms.map((p) => {
+    const enemies = normalizePlatformEnemies(p.galaxyId, p.combat.enemies);
+    return enemies === p.combat.enemies ? p : { ...p, combat: { ...p.combat, enemies } };
+  });
+
+  /*
+   * Корабли, приписанные к платформе или каравану, которых больше нет, никого не защищают и заняты
    * (аудит 12.2026, п. 146) — возвращаем их на базу.
    */
-  const posts = new Set(['main_base', ...restored.galaxies.platforms.map((p) => p.id)]);
+  const posts = new Set([
+    BASE_POST,
+    ...restored.galaxies.platforms.map((p) => p.id),
+    ...restored.intergalacticLogistics.caravans.map((c) => c.id),
+  ]);
   const ships = restored.fleet.ships.map((ship) => {
     if (!ship.assignedTo || posts.has(ship.assignedTo)) return ship;
-    const { assignedTo: _gone, ...free } = ship;
+    const { assignedTo: _gone, onCall: _call, ...free } = ship;
     return { ...free, status: ship.status === 'defending' ? ('idle' as const) : ship.status };
   });
 
@@ -15233,6 +14735,7 @@ function prepareLoadedSave(rawSave: unknown): () => void {
     buildings,
     grid,
     fleet: { ...restored.fleet, ships },
+    galaxies: { ...restored.galaxies, platforms },
     icarus,
     demons: {
       ...restored.demons,
@@ -15308,7 +14811,6 @@ export {
   INITIAL_PRESTIGE,
   INITIAL_PROCEDURAL_GALAXIES,
   INITIAL_PRODUCTION_MATRIX,
-  INITIAL_QUANTUM_NET,
   INITIAL_QUESTS,
   INITIAL_RANDOM_EVENTS,
   INITIAL_REPEATABLE_RESEARCH,

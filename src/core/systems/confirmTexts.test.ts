@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
-import { ascensionMessage, demolishMessage, formatRefund, prestigeMessage, scrapShipMessage } from './confirmTexts';
+import { ascensionMessage, demolishMessage, formatRefund, prestigeMessage, sandboxExitMessage, scrapShipMessage } from './confirmTexts';
 import { SHIP_DEFINITIONS } from '../constants/ships';
 
 const D = (n: number) => new Decimal(n);
@@ -57,5 +57,19 @@ describe('престиж и вознесение', () => {
     // Было «5.87e+6»: игрок сверяет окно с панелью, а там 5867235.
     expect(prestigeMessage(5867235).replace(/\s/g, '')).toContain('5867235QuantumPoints');
     for (const text of [prestigeMessage(1), ascensionMessage(1)]) expect(text).toContain('Отменить нельзя');
+  });
+
+  it('выход из песочницы не обещает Quantum Points (аудит 12.2026, п. 68)', () => {
+    expect(sandboxExitMessage()).toContain('не начисляются');
+    expect(sandboxExitMessage()).not.toContain('Вы получите');
+    expect(sandboxExitMessage()).toContain('Отменить нельзя');
+  });
+
+  it('называют, что сгорит из банка и взносов (п. 135)', () => {
+    const losses = ['банк: вклад 5.00K ₡', 'мегаструктуры: Сфера Дайсона'];
+    for (const text of [prestigeMessage(1, losses), ascensionMessage(1, losses), sandboxExitMessage(losses)]) {
+      for (const line of losses) expect(text).toContain(line);
+    }
+    expect(prestigeMessage(1)).not.toContain('Сгорит и это');
   });
 });

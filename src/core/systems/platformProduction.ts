@@ -69,6 +69,8 @@ export interface PlatformTickResult {
   /** Новый склад платформы (новый объект, исходный не тронут). */
   resources: Record<ResourceType, ResourceState>;
   status: PlatformStatus;
+  /** Выпущено за шаг, единицы, без энергии: идёт в пожизненный итог (producedTotals.ts). */
+  produced: Partial<Record<ResourceType, Decimal>>;
 }
 
 const ZERO = D(0);
@@ -112,7 +114,7 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
   const tileStates = status.tileStates;
   const tileKeys = Object.keys(tiles);
   if (tileKeys.length === 0 || dt <= 0) {
-    return { resources, status };
+    return { resources, status, produced: {} };
   }
 
   /*
@@ -149,6 +151,9 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
    * Энергобаланс — тот же модуль, что у базы. Множители политик и исследований сюда не
    * заходят: платформа стоит в другой галактике, и распространять на неё земные политики
    * значило бы придумать правило, которого нет ни в одном другом месте кода.
+   *
+   * Бонус галактики на энергию передаётся сюда, а не в цикл выпуска: энергию цикл пропускает, и
+   * ×2,5 «Туманности» на платформе не действовал вовсе (аудит 12.2026, п. 170).
    */
   const balance = computeEnergyBalance({
     buildings: placedBuildings,
@@ -163,6 +168,7 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
     policyEnergyConsumption: 1,
     policyEnergyProduction: 1,
     specialConsumption: 1,
+    galaxyEnergyBonus: galaxyBonuses?.energy,
     energyDeficitRelief: 0,
     storedEnergy: energyStock,
     dtFacilities: dt,
@@ -321,5 +327,5 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
 
   status.missingInputs = [...missing];
 
-  return { resources: next, status };
+  return { resources: next, status, produced };
 }

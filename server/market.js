@@ -29,6 +29,7 @@ import {
   dbUnits,
   mulUnits,
   feeUnits,
+  isVipVolume,
   readPositiveAmount,
   isTradeableResource,
   isPlayerId,
@@ -43,6 +44,7 @@ import {
 } from './guild-bonuses.js';
 import { grantTradeExperience } from './guild-progress.js';
 import { fetchMarketPrices } from './market-prices.js';
+import { countVipTurnover, initVipTables, readMarketPrice } from './market-vip.js';
 import { startMarketRetention, stopMarketRetention } from './market-retention.js';
 
 /**
@@ -80,7 +82,6 @@ const MARKET_CONSTANTS = {
    * дублировались здесь, priority_orders и bulk_discount были объявлены в UI и
    * не существовали в коде (Scens/15, §7).
    */
-  VIP_VOLUME_THRESHOLD: 1_000_000,
   MAX_ACTIVE_ORDERS: 100,
   MIN_ORDER_QUANTITY: 10,
   /*
@@ -166,6 +167,7 @@ export async function initMarketTables(rawPool) {
       last_order_time TIMESTAMPTZ
     );
   `);
+  await initVipTables(pool);
 
   // Таблица ордеров
   await pool.query(`
@@ -254,14 +256,13 @@ export async function initMarketTables(rawPool) {
   );
 
   /*
-   * Эти три таблицы использовались кодом, но не создавались НИ ОДНОЙ функцией инициализации —
+   * Эти две таблицы использовались кодом, но не создавались НИ ОДНОЙ функцией инициализации —
    * они существовали только в server/migration_market.sql и migration_market_transactions.sql,
    * которые применяются руками и на практике не применялись. На чистой БД это означало:
    *   - market_pending_transactions: любая сделка на бирже падала с
    *     'relation "market_pending_transactions" does not exist' уже ПОСЛЕ записи в market_trades,
    *     то есть сделка фиксировалась, а расчёт по ней — нет;
-   *   - guild_chat: GET/POST /api/guilds/:id/chat отдавали 500;
-   *   - guild_applications: заявки на вступление не работали.
+   *   - guild_chat: GET/POST /api/guilds/:id/chat отдавали 500.
    * Теперь схема живёт в коде, рядом с остальными CREATE TABLE IF NOT EXISTS.
    */
 
@@ -307,24 +308,6 @@ export async function initMarketTables(rawPool) {
   await pool.query(
     `CREATE INDEX IF NOT EXISTS idx_guild_chat_guild_time ON guild_chat(guild_id, created_at DESC);`
   );
-
-  // Заявки на вступление в гильдию.
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS guild_applications (
-      id SERIAL PRIMARY KEY,
-      guild_id UUID NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
-      player_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      message TEXT,
-      status VARCHAR(20) DEFAULT 'pending' CHECK (status IN ('pending', 'accepted', 'rejected')),
-      created_at TIMESTAMPTZ DEFAULT NOW(),
-      processed_at TIMESTAMPTZ,
-      UNIQUE(guild_id, player_id)
-    );
-  `);
-  await pool.query(`
-    CREATE INDEX IF NOT EXISTS idx_guild_applications_guild
-      ON guild_applications(guild_id) WHERE status = 'pending';
-  `);
 
   // ==========================================================================
   // БИРЖЕВОЙ СЕЙФ (эскроу)
@@ -1214,7 +1197,6 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         return {
           playerId: row.player_id.toString(),
           playerName: publicPlayerName(row.player_name),
-          rating: parseFloat(row.rating),
           totalTrades: row.total_trades,
           successfulTrades: row.successful_trades,
           totalVolume: row.total_volume.toString(),
@@ -1276,10 +1258,11 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         trader: {
           playerId: row.player_id.toString(),
           playerName: publicPlayerName(row.player_name),
-          rating: parseFloat(row.rating),
           totalTrades: row.total_trades,
           successfulTrades: row.successful_trades,
           totalVolume: row.total_volume.toString(),
+          /** Засчитанное для VIP: по нему форма ордера оценивает комиссию (market-vip.js). */
+          vipVolume: row.vip_volume.toString(),
           memberSince: new Date(row.member_since).getTime(),
           guildId: row.guild_id,
           badges
@@ -1629,14 +1612,11 @@ async function rollbackQuietly(client) {
 
 /**
  * Процент комиссии в точных юнитах (шкала 12) по той же лестнице, что и раньше.
- * Порог VIP сравнивается точно, без float: total_volume приходит из NUMERIC строкой.
  */
-function feePercentUnits(totalVolumeText, guildLevel, goodsU = 0n) {
-  const volumeU = dbUnits(totalVolumeText ?? '0');
-  const vipThresholdU = toUnits(String(MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD), 0);
+function feePercentUnits(vipVolumeText, guildLevel, goodsU = 0n) {
   const bulkThresholdU = toUnits(String(GUILD_FEE.BULK_ORDER_VALUE), 0);
   const percent = feePercentFor({
-    isVip: volumeU >= vipThresholdU,
+    isVip: isVipVolume(vipVolumeText),
     guildLevel,
     isBulk: goodsU >= bulkThresholdU,
   });
@@ -1725,7 +1705,13 @@ async function matchOrder(client, takerOrder, playerId) {
 
   const skipIds = [];
   let fills = 0;
+  // Одна на всю постановку и только если есть что исполнять: котировка меняется раз в пять минут.
+  let marketPrice = null;
 
+  /*
+   * В ORDER BY — колонка таблицы, с её именем. Просто price_per_unit PostgreSQL понимает как колонку
+   * ВЫВОДА, а она текст: «99» оказывалось дороже «100», и продавцу доставалась не лучшая цена.
+   */
   while (remainingU > 0n && fills < MARKET_CONSTANTS.MAX_FILLS_PER_ORDER) {
     const candidate = await client.query(
       `SELECT id, player_id, order_type, quantity::text AS quantity,
@@ -1741,7 +1727,7 @@ async function matchOrder(client, takerOrder, playerId) {
           AND expires_at > NOW()
           AND quantity - quantity_filled > 0
           AND NOT (id = ANY($5::uuid[]))
-        ORDER BY price_per_unit ${priceOrder}, priority_rank DESC, created_at ASC, id ASC
+        ORDER BY market_orders.price_per_unit ${priceOrder}, priority_rank DESC, created_at ASC, id ASC
         LIMIT 1
         FOR UPDATE SKIP LOCKED`,
       [resource, oppositeType, takerOrder.price_per_unit, playerId, skipIds]
@@ -1916,24 +1902,27 @@ async function matchOrder(client, takerOrder, playerId) {
     }
 
     // --- Статистика, история цен, клиентская запись --------------------------
-    await client.query(
-      `INSERT INTO traders (player_id, player_name, total_trades, successful_trades, total_volume)
-       VALUES ($1, (SELECT email FROM users WHERE id = $1), 1, 1, $2::numeric)
-       ON CONFLICT (player_id) DO UPDATE SET
-         total_trades = traders.total_trades + 1,
-         successful_trades = traders.successful_trades + 1,
-         total_volume = traders.total_volume + $2::numeric`,
-      [buyerId, fromUnits(grossU)]
-    );
-    await client.query(
-      `INSERT INTO traders (player_id, player_name, total_trades, successful_trades, total_volume)
-       VALUES ($1, (SELECT email FROM users WHERE id = $1), 1, 1, $2::numeric)
-       ON CONFLICT (player_id) DO UPDATE SET
-         total_trades = traders.total_trades + 1,
-         successful_trades = traders.successful_trades + 1,
-         total_volume = traders.total_volume + $2::numeric`,
-      [sellerId, fromUnits(grossU)]
-    );
+    /*
+     * Оборот для VIP считается отдельно от общего (market-vip.js). Перейти порог посреди сделки
+     * безопасно: ставка уже записана в обоих ордерах, скидка достанется следующему.
+     */
+    marketPrice ??= await readMarketPrice(client, resource);
+    const vipCounted = await countVipTurnover(client, {
+      buyerId, sellerId, withMerchants: participants.rowCount > 0,
+      price: Number(fromUnits(tradePriceU)), marketPrice, grossU,
+    });
+    for (const traderId of [buyerId, sellerId]) {
+      await client.query(
+        `INSERT INTO traders (player_id, player_name, total_trades, successful_trades, total_volume, vip_volume)
+         VALUES ($1, (SELECT email FROM users WHERE id = $1), 1, 1, $2::numeric, $3::numeric)
+         ON CONFLICT (player_id) DO UPDATE SET
+           total_trades = traders.total_trades + 1,
+           successful_trades = traders.successful_trades + 1,
+           total_volume = traders.total_volume + $2::numeric,
+           vip_volume = traders.vip_volume + $3::numeric`,
+        [traderId, fromUnits(grossU), vipCounted]
+      );
+    }
 
     await client.query(
       `INSERT INTO market_price_history (resource, price, volume, synthetic)
@@ -2069,7 +2058,7 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
 
   // Проверка cooldown
   const traderResult = await client.query(
-    'SELECT last_order_time, guild_id, total_volume::text AS total_volume FROM traders WHERE player_id = $1',
+    'SELECT last_order_time, guild_id, vip_volume::text AS vip_volume FROM traders WHERE player_id = $1',
     [playerId]
   );
 
@@ -2113,7 +2102,7 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
   // Оптовая скидка (bulk_discount) считается от номинала ордера, поэтому
   // goodsU нужен и продавцу, у которого эскроу — ресурс, а не кредиты.
   const goodsU = mulUnits(qtyU, priceU);
-  const feePercentU = feePercentUnits(organization ? '0' : traderResult.rows[0]?.total_volume, guildLevel, goodsU);
+  const feePercentU = feePercentUnits(organization ? '0' : traderResult.rows[0]?.vip_volume, guildLevel, goodsU);
   const priorityRank = orderPriorityRank(guildLevel);
   const isSell = type === 'sell';
   const escrowResourceKey = isSell ? resource : VAULT_CREDITS;

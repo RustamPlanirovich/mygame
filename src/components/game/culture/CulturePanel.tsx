@@ -14,6 +14,7 @@ import {
   cultureResearchPerSecond,
 } from '../../../core/constants/cultureBuildings';
 import { scaleCounts } from '../../../core/systems/supportUpkeep';
+import { happinessProductionLimits, happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { GameIcon, IconText } from '../../ui/icons';
 
 // ==========================================
@@ -185,11 +186,23 @@ interface HappinessSectionProps {
   tierInfo: ReturnType<typeof getHappinessTier>;
 }
 
+/** «+15 %», «−2.5 %», «без изменений»: до десятых, потому что пределы счастья — единицы процентов. */
+const bonusText = (multiplier: number): string => {
+  const percent = Math.round((multiplier - 1) * 1000) / 10;
+  if (percent === 0) return 'без изменений';
+  return `${percent > 0 ? '+' : '−'}${Math.abs(percent)}%`;
+};
+
+const bonusTone = (multiplier: number): string => {
+  const percent = Math.round((multiplier - 1) * 1000);
+  return percent === 0 ? 'text-gray-300' : percent > 0 ? 'text-green-400' : 'text-red-400';
+};
+
 const HappinessSection: React.FC<HappinessSectionProps> = ({ happiness, tierInfo }) => {
   const trendIcon = happiness.trend === 'rising' ? '📈' : happiness.trend === 'falling' ? '📉' : '➡️';
-  const productivityBonus = happiness.productivityMultiplier >= 1
-    ? `+${Math.round((happiness.productivityMultiplier - 1) * 100)}%`
-    : `${Math.round((happiness.productivityMultiplier - 1) * 100)}%`;
+  // Тот же множитель, что берёт тик для заводов и карточка здания (аудит 12.2026, п. 163).
+  const factories = happinessProductionMultiplier(happiness.current);
+  const limits = happinessProductionLimits();
 
   return (
     <div className="bg-gray-700/50 rounded-lg p-3">
@@ -221,14 +234,24 @@ const HappinessSection: React.FC<HappinessSectionProps> = ({ happiness, tierInfo
       </div>
 
       {/*
-        Счастье ускоряет только культурные здания — их культуру и очки исследований. Подпись
-        «Производительность» обещала бонус всей базе, которого нет.
+        Две строки, потому что действие разное: культурные здания счастье меняет ступенями до
+        трети, а остальной выпуск базы — плавно и слабо, чтобы обычная база не потеряла ничего.
       */}
-      <div className="flex items-center justify-center gap-2 text-sm">
-        <span className="text-gray-400">Выпуск культурных зданий:</span>
-        <span className={happiness.productivityMultiplier >= 1 ? 'text-green-400' : 'text-red-400'}>
-          {productivityBonus}
-        </span>
+      <div className="space-y-0.5 text-sm">
+        <div className="flex items-center justify-center gap-2">
+          <span className="text-gray-400">Выпуск шахт и заводов:</span>
+          <span className={bonusTone(factories)}>{bonusText(factories)}</span>
+        </div>
+        <div className="flex items-center justify-center gap-2">
+          <span className="text-gray-400">Выпуск культурных зданий:</span>
+          <span className={bonusTone(happiness.productivityMultiplier)}>
+            {bonusText(happiness.productivityMultiplier)}
+          </span>
+        </div>
+        <p className="text-center text-xs text-gray-500">
+          Шахты и заводы: при счастье {limits.from}–{limits.to} без изменений, при 100 —{' '}
+          {bonusText(1 + limits.bonus)}, при 0 — {bonusText(1 - limits.penalty)}. Энергию счастье не меняет.
+        </p>
       </div>
 
       {/* Factors */}

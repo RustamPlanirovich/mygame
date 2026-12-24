@@ -17,6 +17,8 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatMultiplier, formatNumber, formatPercent, formatTime } from '../../core/math/format';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
+import { fleetFireShare, fleetRoster } from '../../core/systems/fleetBattle';
 import {
   computePlatformDefense,
   computePlatformThreat,
@@ -30,7 +32,7 @@ import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/c
 /** Что писать в строке состояния и каким цветом. */
 function describe(
   threat: PlatformThreat,
-  ctx: { turretCount: number; powered: boolean; fleetOpen: boolean },
+  ctx: { turretCount: number; guards: number; powered: boolean; fleetOpen: boolean },
 ): {
   text: string;
   tone: 'danger' | 'warning' | 'accent' | 'dim';
@@ -75,7 +77,7 @@ function describe(
       const wave =
         threat.secondsToNextWave > 0 ? ` · волна через ${formatTime(threat.secondsToNextWave)}` : '';
 
-      if (ctx.turretCount === 0) {
+      if (ctx.turretCount === 0 && ctx.guards === 0) {
         return {
           text: `Обороны нет${wave}`,
           tone: 'warning',
@@ -116,6 +118,7 @@ export function PlatformBanner() {
   );
   const buildings = useGameStore((s) => s.buildings);
   const ships = useGameStore((s) => s.fleet.ships);
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const setActivePlatform = useGameStore((s) => s.setActivePlatform);
   const fleetOpen = useGameStore((s) => isSectionUnlocked('fleet', selectChapterPrestige(s)));
 
@@ -124,17 +127,23 @@ export function PlatformBanner() {
   const view = useMemo(() => {
     if (!platform) return null;
 
+    const policy = aggregatePolicyEffects(activePolicies).specials;
     const defense = computePlatformDefense({
       tiles: platform.grid.tiles,
       tileJobs: platform.grid.tileJobs,
       tileDisabled: platform.grid.tileDisabled,
       buildingsById,
+      defenseLevel: platform.upgrades?.defense,
+      policy,
     });
 
-    // Приписанный флот считаем ровно так же, как боевой блок тика: корабли в ремонте не бьют.
-    const shipDps = ships
-      .filter((s) => s.assignedTo === platform.id && s.status !== 'repairing')
-      .reduce((sum, s) => sum.add(s.dps), D(0));
+    // Корабли на посту — та же сводка, что в боевом блоке тика: с флагманом и без тех, что в доке.
+    const guards = fleetRoster(ships).posts.get(platform.id) ?? null;
+    const shipDps = D((guards?.dps ?? 0) * policy.damage);
+    const fireShare = fleetFireShare(
+      guards,
+      platform.maxHp.add(platform.maxArmor).add(platform.shieldMaxHp).toNumber(),
+    );
 
     /*
      * Обесточенные турели не стреляют (см. platformDefenseDps), поэтому и срок до разрушения
@@ -148,7 +157,8 @@ export function PlatformBanner() {
       shieldHp: platform.shieldHp,
       enemies: platform.combat.enemies,
       defenseDps: platformDefenseDps(defense, platform.status?.energyEfficiency ?? 1, shipDps),
-      damageTakenMultiplier: defense.damageTakenMultiplier,
+      // Часть огня принимает флот — на срок до разрушения это влияет так же, как бронепластина.
+      damageTakenMultiplier: defense.damageTakenMultiplier * (1 - fireShare),
       nextWaveAt: platform.combat.nextWaveAt,
       now: Date.now(),
     });
@@ -156,17 +166,19 @@ export function PlatformBanner() {
     return {
       defense,
       threat,
+      guards: guards?.count ?? 0,
       status: describe(threat, {
         turretCount: defense.turretCount,
+        guards: guards?.count ?? 0,
         powered: (platform.status?.energyEfficiency ?? 1) > 0,
         fleetOpen,
       }),
     };
-  }, [platform, buildingsById, ships, fleetOpen]);
+  }, [platform, buildingsById, ships, fleetOpen, activePolicies]);
 
   if (!platform || !view) return null;
 
-  const { defense, threat, status } = view;
+  const { defense, threat, status, guards } = view;
   const hullPct = Math.round(threat.hullRatio * 100);
 
   return (
@@ -213,6 +225,11 @@ export function PlatformBanner() {
           <span>
             Турели: <span className="font-mono tabular-nums text-cyber-text">{defense.turretCount}</span>
           </span>
+          {guards > 0 && (
+            <span>
+              Флот: <span className="font-mono tabular-nums text-cyber-text">{guards}</span>
+            </span>
+          )}
           <span>
             Урон обороны:{' '}
             <span className="font-mono tabular-nums text-cyber-text">{formatNumber(threat.defenseDps)}</span>/с

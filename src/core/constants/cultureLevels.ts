@@ -211,15 +211,17 @@ export function getCultureProgress(culture: Decimal, currentLevel: number): numb
 
 /**
  * Get happiness tier by happiness value
+ *
+ * Сглаженное счастье почти всегда дробное, а границы ступеней целые: 20,5 и 80,5 не попадали ни в
+ * одну ступень и считались «Нейтрально». Ступень действует до начала следующей.
  */
 export function getHappinessTier(happiness: number): HappinessTierInfo {
+  if (!Number.isFinite(happiness)) return HAPPINESS_TIERS[2];
+  let found = HAPPINESS_TIERS[0];
   for (const tier of HAPPINESS_TIERS) {
-    if (happiness >= tier.minHappiness && happiness <= tier.maxHappiness) {
-      return tier;
-    }
+    if (happiness >= tier.minHappiness) found = tier;
   }
-  // Default to neutral if somehow out of range
-  return HAPPINESS_TIERS[2];
+  return found;
 }
 
 /**

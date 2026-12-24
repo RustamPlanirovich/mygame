@@ -1142,7 +1142,7 @@ export function AdminPlayerDetail({
                     label="Сделки"
                     value={`${formatInt(player.successfulTrades)}/${formatInt(player.totalTrades)}`}
                   />
-                  <Stat label="Рейтинг" value={formatAmount(player.traderRating)} />
+                  <Stat label="Оборот для VIP" value={formatAmount(player.vipVolume)} hint={player.vipVolume} />
                   <Stat label="Открытых ордеров" value={formatInt(player.openOrderCount)} />
                 </div>
 

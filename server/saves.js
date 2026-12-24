@@ -22,7 +22,8 @@ import { isUuid } from './market-vault.js';
 import { Refusal } from './refusal.js';
 import { listSaveHistory, restoreFromHistory, snapshotSave } from './save-history.js';
 import {
-  assertSameOp, conductRollback, conductVaultOp, findVaultOp, moveInSave, planRollback, readVaultOp, takeFromCopy,
+  assertSameOp, conductRollback, conductVaultOp, findVaultOp, moveInSave, planRollback, readVaultOp,
+  refuseSandboxDeposit, takeFromCopy,
 } from './vault-ops.js';
 
 const INT4_MAX = 2_147_483_647;
@@ -383,6 +384,7 @@ function parseSaveRequest(req) {
   if (vaultOp) {
     // Операция меняет партию, а не её копию, и без номера прошлой операции её состоянию верить нельзя.
     if (type !== 'auto' || !writerId || vaultSeq === null) throw new Refusal(400, 'INVALID_VAULT_OP');
+    refuseSandboxDeposit(data, vaultOp);
     moveInSave(data, vaultOp);
   }
   return {

@@ -40,16 +40,36 @@ export const CREDITS_PER_SECOND: Readonly<Record<string, number>> = {
  */
 export type ProximityMultipliers = Readonly<Record<string, number>>;
 
+/**
+ * Уровни и остановленные клетки (аудит 12.2026, п. 54).
+ *
+ * Ставка умножалась на ЧИСЛО клеток: улучшенная до пятого уровня лаборатория давала те же 0,5
+ * очка, а выключенная и строящаяся — как работающая. Уровень множит выпуск линейно, как у
+ * любого завода. Без аргумента каждая клетка — работающее здание первого уровня.
+ */
+export interface PlacedState {
+  levels?: Readonly<Record<string, number>>;
+  /** Выключенные и занятые стройкой клетки (effectiveDisabledTiles). */
+  stopped?: Readonly<Record<string, boolean>>;
+}
+
+/** Печатает ли здание валюту: очки исследований, влияние или кредиты. */
+export const isCurrencyBuilding = (id: string): boolean =>
+  id in RP_PER_SECOND || id in INFLUENCE_PER_SECOND || id in CREDITS_PER_SECOND;
+
 function sumPlaced(
   tiles: Readonly<Record<string, string | undefined>>,
   rates: Readonly<Record<string, number>>,
   multipliers?: ProximityMultipliers,
+  placed?: PlacedState,
 ): Decimal {
   // Counting per rate-bearing id is O(tiles) once, rather than O(tiles) per id as the tick used
   // to do with a separate Object.values(...).filter(...) pass for each building.
   const counts: Record<string, number> = {};
-  for (const id of Object.values(tiles)) {
-    if (id && rates[id] !== undefined) counts[id] = (counts[id] ?? 0) + 1;
+  for (const key in tiles) {
+    const id = tiles[key];
+    if (!id || rates[id] === undefined || placed?.stopped?.[key]) continue;
+    counts[id] = (counts[id] ?? 0) + (placed?.levels?.[key] || 1);
   }
 
   let total = D(0);
@@ -63,19 +83,22 @@ function sumPlaced(
 export const baseResearchPointsPerSecond = (
   tiles: Readonly<Record<string, string | undefined>>,
   multipliers?: ProximityMultipliers,
-): Decimal => sumPlaced(tiles, RP_PER_SECOND, multipliers);
+  placed?: PlacedState,
+): Decimal => sumPlaced(tiles, RP_PER_SECOND, multipliers, placed);
 
 /** Base influence/second from placed buildings, before efficiency. */
 export const baseInfluencePerSecond = (
   tiles: Readonly<Record<string, string | undefined>>,
   multipliers?: ProximityMultipliers,
-): Decimal => sumPlaced(tiles, INFLUENCE_PER_SECOND, multipliers);
+  placed?: PlacedState,
+): Decimal => sumPlaced(tiles, INFLUENCE_PER_SECOND, multipliers, placed);
 
 /** Base credits/second from placed buildings, before efficiency. */
 export const baseCreditsPerSecond = (
   tiles: Readonly<Record<string, string | undefined>>,
   multipliers?: ProximityMultipliers,
-): Decimal => sumPlaced(tiles, CREDITS_PER_SECOND, multipliers);
+  placed?: PlacedState,
+): Decimal => sumPlaced(tiles, CREDITS_PER_SECOND, multipliers, placed);
 
 /**
  * Те же множители с учётом энергосети: какую часть своего отдаёт каждый вид зданий. `work` считает

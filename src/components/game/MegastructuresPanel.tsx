@@ -1,25 +1,24 @@
 
 import { useGameStore } from '../../features/gameStore';
-import { MEGASTRUCTURES, canBuildMegastructure } from '../../core/constants/megastructures';
+import { MEGASTRUCTURES, getMegastructureRewards, megastructureEffects } from '../../core/constants/megastructures';
 import { GAME_ENDINGS, achievedEndingIds, checkEndingRequirements, endingCheckStateFrom } from '../../core/constants/megastructures';
 import { endingRewardUpgrade, qpPerEnding } from '../../core/constants/prestige';
 import type { MegastructureId, EndingId } from '../../core/gameTypes';
-import { formatNumber } from '../../core/math/format';
-import Decimal from 'break_eternity.js';
+import { D, formatNumber, formatPercent } from '../../core/math/format';
+import { askConfirm } from '../../features/confirmStore';
 import { GameIcon, IconText } from '../ui/icons';
 import { formatRemaining, progressOf, remainingMs } from '../../core/systems/jobs';
 import { useNowTicker } from '../../hooks/useNowTicker';
-import { resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { megastructureTechnologies } from '../../core/systems/megastructureAccess';
+import { canFundMegastructure, hasFunds, isFullyFunded } from '../../core/systems/megastructureFunding';
+import { MegastructureFunding } from './MegastructureFunding';
 
 export function MegastructuresPanel() {
   const { 
     megastructures, 
-    currency, 
-    resources, 
     research,
     politics,
-    startMegastructure,
+    cancelMegastructure,
     toggleMegastructure,
   } = useGameStore();
 
@@ -30,19 +29,35 @@ export function MegastructuresPanel() {
    */
   const now = useNowTicker(1000);
 
+  const confirmCancel = async (id: MegastructureId) => {
+    const agreed = await askConfirm({
+      title: 'Остановить стройку?',
+      message: `${MEGASTRUCTURES[id].name}: пройденное время пропадёт, а взносы останутся внесёнными — их можно забрать или начать стройку заново.`,
+      confirmText: 'Остановить',
+      type: 'alert',
+    });
+    if (agreed) cancelMegastructure(id);
+  };
+
+  // Сумма работающих мегаструктур — та же, что читает тик.
+  const effects = megastructureEffects(megastructures.built);
+  const active = [
+    effects.production !== 1 && `производство +${formatPercent(effects.production - 1, 0)}`,
+    effects.research !== 1 && `исследования +${formatPercent(effects.research - 1, 0)}`,
+    effects.energyConsumption !== 1 && `расход энергии −${formatPercent(1 - effects.energyConsumption, 0)}`,
+    effects.influencePerSecond > 0 && `влияние +${formatNumber(D(effects.influencePerSecond))}/с`,
+  ].filter(Boolean);
+
   const renderMegastructure = (id: MegastructureId) => {
     const megastructure = MEGASTRUCTURES[id];
     const builtInfo = megastructures.built[id];
     const inProgress = megastructures.constructionQueue.find(c => c.megastructureId === id);
     
-    const check = canBuildMegastructure(id, {
-      credits: currency.credits,
-      researchPoints: currency.researchPoints,
-      influence: currency.influence,
-      resources,
+    const gate = canFundMegastructure(id, {
       technologies: megastructureTechnologies(id, research.technologies, politics.activePolicies),
       megastructures,
     });
+    const reward = getMegastructureRewards(id);
 
     const isBuilt = !!builtInfo;
     const isActive = builtInfo?.active || false;
@@ -55,9 +70,9 @@ export function MegastructuresPanel() {
             ? 'border-green-500/50 bg-green-900/20' 
             : inProgress 
             ? 'border-yellow-500/50 bg-yellow-900/20'
-            : check.canBuild
+            : gate.ok && isFullyFunded(id, megastructures.funds[id])
             ? 'border-blue-500/50 bg-blue-900/20'
-            : 'border-gray-600 bg-gray-800/50 opacity-60'
+            : `border-gray-600 bg-gray-800/50 ${gate.ok ? '' : 'opacity-60'}`
         }`}
       >
         <div className="flex justify-between items-start mb-1.5">
@@ -98,6 +113,15 @@ export function MegastructuresPanel() {
             <p className="text-[9px] text-gray-400 mt-0.5">
               Осталось: {formatRemaining(remainingMs(inProgress, now))}
             </p>
+            {/* Стройку из старого сейва, без записи о взносах, отменить нельзя: возвращать нечего. */}
+            {hasFunds(megastructures.funds[id]) && (
+              <button
+                onClick={() => void confirmCancel(id)}
+                className="w-full mt-1 px-3 py-1 rounded-lg text-[11px] bg-gray-700 hover:bg-gray-600 text-gray-200"
+              >
+                Остановить стройку
+              </button>
+            )}
           </div>
         )}
 
@@ -124,9 +148,14 @@ export function MegastructuresPanel() {
               <GameIcon icon="👑" /> +{megastructure.effects.influenceBonus} влияния/сек
             </p>
           )}
-          {megastructure.effects.platformCapacity && (
+          {megastructure.effects.energyConsumption !== undefined && (
+            <p className="text-[10px] text-green-400">
+              <GameIcon icon="⚡" /> −{formatPercent(1 - megastructure.effects.energyConsumption, 0)} расхода энергии зданиями
+            </p>
+          )}
+          {megastructure.effects.instantCaravans && (
             <p className="text-[10px] text-cyan-400">
-              <GameIcon icon="🏭" /> +{megastructure.effects.platformCapacity} слотов платформ
+              <GameIcon icon="🌀" /> Караваны между галактиками прибывают сразу
             </p>
           )}
           {megastructure.effects.special && (
@@ -134,56 +163,20 @@ export function MegastructuresPanel() {
               <GameIcon icon="✨" /> {megastructure.effects.special}
             </p>
           )}
+          {!isBuilt && (
+            <p className="text-[10px] text-gray-400">
+              За постройку: {formatNumber(reward.credits)} ₡, {formatNumber(reward.researchPoints)} RP и{' '}
+              {formatNumber(reward.influence)} влияния
+            </p>
+          )}
         </div>
 
-        {/* Стоимость */}
-        {!isBuilt && !inProgress && (
-          <div className="mt-2 pt-2 border-t border-gray-600">
-            <p className="text-[10px] font-semibold text-gray-300 uppercase mb-1">Требования:</p>
-            <div className="grid grid-cols-2 gap-1 text-[10px]">
-              <div className={currency.credits.gte(megastructure.buildCost.credits) ? 'text-green-400' : 'text-red-400'}>
-                <GameIcon icon="💰" /> {formatNumber(megastructure.buildCost.credits)} кредитов
-              </div>
-              <div className={currency.researchPoints.gte(megastructure.buildCost.researchPoints) ? 'text-green-400' : 'text-red-400'}>
-                <GameIcon icon="🔬" /> {formatNumber(megastructure.buildCost.researchPoints)} RP
-              </div>
-              <div className={currency.influence.gte(megastructure.buildCost.influence) ? 'text-green-400' : 'text-red-400'}>
-                <GameIcon icon="👑" /> {formatNumber(megastructure.buildCost.influence)} влияния
-              </div>
-              {Object.entries(megastructure.buildCost.resources).map(([resType, amount]) => {
-                const available = resources[resType as keyof typeof resources]?.amount || new Decimal(0);
-                const sufficient = available.gte(amount as Decimal);
-                return (
-                  <div key={resType} className={sufficient ? 'text-green-400' : 'text-red-400'}>
-                    {resourceLabel(resType)}: {formatNumber(amount as Decimal)}
-                  </div>
-                );
-              })}
-            </div>
-            
-            {!research.technologies[megastructure.requiredTechnology] && (
-              <p className="text-[10px] text-red-400 mt-1">
-                <GameIcon icon="🔒" /> Требуется технология: «{technologyLabel(megastructure.requiredTechnology)}»
-              </p>
-            )}
-
-            {check.canBuild ? (
-              <button
-                onClick={() => startMegastructure(id)}
-                className="w-full mt-2 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg transition-all text-[11px]"
-              >
-                <GameIcon icon="🚀" /> Начать строительство
-              </button>
-            ) : (
-              <button
-                disabled
-                className="w-full mt-2 px-3 py-1.5 bg-gray-700 text-gray-500 font-bold rounded-lg cursor-not-allowed text-[11px]"
-              >
-                Недостаточно ресурсов
-              </button>
-            )}
-          </div>
+        {!isBuilt && !gate.ok && !inProgress && (
+          <p className="text-[10px] text-red-400 mt-1">
+            <GameIcon icon="🔒" /> {gate.reason}
+          </p>
         )}
+        {!isBuilt && !inProgress && <MegastructureFunding id={id} locked={!gate.ok} />}
 
         {isBuilt && (
           <div className="mt-2 pt-2 border-t border-green-600">
@@ -288,8 +281,14 @@ export function MegastructuresPanel() {
       <div>
         <h2 className="text-lg font-bold text-white mb-1"><GameIcon icon="🏗️" /> Мегаструктуры</h2>
         <p className="text-[10px] text-gray-400">
-          Величайшие сооружения галактики. Каждая мегаструктура дает уникальные бонусы и приближает вас к концовке игры.
+          Величайшие сооружения галактики. Каждая даёт свои бонусы и приближает к концовке игры. Цену вносят
+          частями, забрать внесённое можно в любой момент до начала стройки.
         </p>
+        {/* О потере взносов игрок узнаёт здесь, а не после престижа (аудит 12.2026, п. 44). */}
+        <p className="text-[10px] text-yellow-300 mt-1">
+          Престиж и вознесение сносят мегаструктуры и сжигают взносы: заберите внесённое до перезапуска.
+        </p>
+        {active.length > 0 && <p className="text-[10px] text-green-400 mt-1">Сейчас работает: {active.join(', ')}</p>}
       </div>
 
       {/* Мегаструктуры */}

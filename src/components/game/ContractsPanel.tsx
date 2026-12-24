@@ -1,4 +1,5 @@
-import { useGameStore } from '../../features/gameStore';
+import { contractMarketOf, useGameStore } from '../../features/gameStore';
+import { contractCredits } from '../../core/systems/contracts';
 import { formatNumber } from '../../core/math/format';
 // Статусы контрактов рисуются эмодзи из getStatusIcon, отдельные иконки lucide не нужны.
 import { Clock, Gift, Award, Zap } from 'lucide-react';
@@ -38,6 +39,9 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
   
   // useMemo теперь вызывается на верхнем уровне компонента
   const analysis = useMemo(() => analyzeContract(contract, state), [contract, state]);
+
+  // Ровно то, что начислит сдача прямо сейчас: сумма зависит от рынка и от срока.
+  const pay = contractCredits(contract, contractMarketOf(state), Date.now());
 
   return (
     <div
@@ -136,7 +140,7 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
         <div className="flex gap-3 text-xs flex-wrap">
           {contract.rewards.credits && (
             <span className="text-yellow-400">
-              <GameIcon icon="💰" /> {formatNumber(contract.rewards.credits)}
+              <GameIcon icon="💰" /> {formatNumber(pay.reward)}
             </span>
           )}
           {contract.rewards.researchPoints && (
@@ -149,10 +153,10 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
               <GameIcon icon="👑" /> {formatNumber(contract.rewards.influence)}
             </span>
           )}
-          {analysis.speedBonus && contract.speedBonus?.credits && (
+          {pay.bonus.gt(0) && (
             <span className="text-yellow-300 flex items-center gap-1">
               <Zap className="w-3 h-3" />
-              +{formatNumber(contract.speedBonus.credits)}
+              +{formatNumber(pay.bonus)} ₡ за скорость
             </span>
           )}
         </div>

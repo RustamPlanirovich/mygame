@@ -12,10 +12,11 @@
 import React from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format';
-import { resourceIcon, resourceLabel } from '../../core/i18n/label';
+import { resourceLabel } from '../../core/i18n/label';
 import { OFFLINE_MAX_SECONDS } from '../../core/systems/offlineProgress';
 import { Alert, Modal } from '../ui';
 import { GameIcon } from '../ui/icons';
+import { resourceGlyph } from '../ui/icons/resourceGlyph';
 
 /**
  * Длительность по-русски: «7 ч 20 мин». formatTime из core/math/format даёт «7h 20m» —
@@ -82,7 +83,7 @@ export const OfflineMiningModal: React.FC = () => {
                 className="flex items-center justify-between rounded bg-surface-3 px-2 py-1 text-sm"
               >
                 <span className="flex items-center gap-2 text-content-secondary">
-                  <GameIcon icon={resourceIcon(gain.resource)} />
+                  <GameIcon icon={resourceGlyph(gain.resource)} />
                   {resourceLabel(gain.resource)}
                 </span>
                 <span className="flex items-center gap-2">

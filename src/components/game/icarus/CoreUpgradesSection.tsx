@@ -40,7 +40,6 @@ const EFFECT_TEXT: Record<UpgradeId, string> = {
 
 export function CoreUpgradesSection() {
   const research = useGameStore((s) => s.research);
-  const meta = useGameStore((s) => s.meta);
   const demons = useGameStore((s) => s.demons);
   const resources = useGameStore((s) => s.resources);
   const buyUpgrade = useGameStore((s) => s.buyUpgrade);
@@ -64,11 +63,11 @@ export function CoreUpgradesSection() {
     const levels = research.levels;
     const overclockerPaid = Boolean(demons.active.overclocker && demons.rentPaid?.overclocker);
 
-    const speedMult = computeSpeedMultiplier(levels, meta.qubits, overclockerPaid);
+    const speedMult = computeSpeedMultiplier(levels, overclockerPaid);
     const bw = computeBandwidth(levels);
-    const capsMult = computeCapsMultiplier(levels, meta.qubits);
+    const capsMult = computeCapsMultiplier(levels);
     const tradeMult = computeTradeMultiplier(levels);
-    const combatMult = computeCombatMultiplier(levels, meta.qubits);
+    const combatMult = computeCombatMultiplier(levels);
 
     return {
       speedMult,
@@ -78,7 +77,7 @@ export function CoreUpgradesSection() {
       combatMult,
       overclockerPaid,
     };
-  }, [research.levels, meta.qubits, demons.active.overclocker, demons.rentPaid?.overclocker]);
+  }, [research.levels, demons.active.overclocker, demons.rentPaid?.overclocker]);
 
   const items = useMemo(() => {
     return ORDER.map((id) => {

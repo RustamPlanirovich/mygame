@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Circle, Gift, ChevronDown, ChevronUp, Info } from 'lucide-react';
 import type { Quest } from '../../core/gameTypes.tutorial';
 import { formatNumber, D } from '../../core/math/format';
-import { useGameStore } from '../../features/gameStore';
+import { calculateCost, calculateCreditCost, useGameStore } from '../../features/gameStore';
 import { RESOURCE_LABEL } from '../../core/constants/labels';
 import type { GalaxyId, ResourceType, TechnologyId } from '../../core/gameTypes';
 import { GameIcon, IconText } from '../ui/icons';
@@ -56,14 +56,9 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
       const building = buildings.find(b => b.id === quest.target);
       
       if (building) {
-        // Проверяем стоимость здания
-        const baseCost = building.baseCost;
-        const creditCost = building.creditCost;
-        const costFactor = Math.pow(building.costFactor, building.count);
-        
-        // Кредиты
-        if (creditCost) {
-          const scaledCost = creditCost.mul(costFactor);
+        // Та же цена, что спишет постройка: с политиками и скидкой престижа (аудит 12.2026, п. 72).
+        const scaledCost = calculateCreditCost(building);
+        if (scaledCost.gt(0)) {
           const met = currency.credits.gte(scaledCost);
           requirements.push({
             label: 'Кредиты',
@@ -74,8 +69,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
         }
         
         // Ресурсы
-        Object.entries(baseCost).forEach(([res, cost]) => {
-          const scaledCost = cost.mul(costFactor);
+        Object.entries(calculateCost(building)).forEach(([res, scaledCost]) => {
           const resType = res as ResourceType;
           const currentAmount = resources[resType]?.amount || D(0);
           const met = currentAmount.gte(scaledCost);

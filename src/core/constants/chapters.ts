@@ -40,6 +40,7 @@ import { TECHNOLOGIES } from './technologies';
 import {
   CHAPTER_FINAL_STEP_ID,
   SCENARIO,
+  hasOwnProduction,
   isBuildCategoryOpenInFirstRun,
   isSectionOpenInFirstRun,
   type ScenarioStep,
@@ -248,6 +249,26 @@ export function chapterStepsRemaining(prestigeCount: number, completedIds: reado
       step.id !== CHAPTER_FINAL_STEP_ID &&
       !done.has(step.id),
   );
+}
+
+/**
+ * Платит ли сейчас глава при престиже: `due` — да; `steps` — шаги не пройдены; `paid` — уже
+ * заплатила в этом цикле вознесения; `idle` — база этого забега ещё ничего не производит.
+ *
+ * ПОЧЕМУ `idle` ТОЛЬКО ПОСЛЕ ВОЗНЕСЕНИЯ (аудит 12.2026, п. 45). Вознесение обнуляет список
+ * оплаченных глав, а пройденные шаги сценария остаются: семь пустых перезапусков подряд снова
+ * платили за семь глав и сами набирали шесть престижей из требований вознесения. В первом цикле
+ * шаги проходят заново в каждой главе — там пустой забег их не закроет.
+ */
+export type ChapterReward = 'due' | 'steps' | 'paid' | 'idle';
+
+export function chapterReward(
+  state: ChapterEvidence & Pick<GameState, 'scenario' | 'ascension'>,
+): ChapterReward {
+  const chapterPrestige = chapterPrestigeOf(state);
+  if (chapterStepsRemaining(chapterPrestige, state.scenario.completedIds).length > 0) return 'steps';
+  if ((state.prestige.paidChapters ?? []).includes(currentChapter(chapterPrestige).number)) return 'paid';
+  return state.ascension.ascensionCount > 0 && !hasOwnProduction(state) ? 'idle' : 'due';
 }
 
 /** Доступна ли возможность шапки (например, выбор карты) при таком числе престижей. */

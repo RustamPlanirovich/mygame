@@ -43,6 +43,7 @@ import { POLICIES } from '../core/constants/policies';
 import { freshTraderDemand } from '../core/constants/npcTrader';
 import { EMPTY_MASTERY } from '../core/systems/demonMastery';
 import { compactHistory, type PriceHistory } from '../core/systems/marketHistory';
+import { addProduced } from '../core/systems/producedTotals';
 import type {
   AegisState,
   AscensionState,
@@ -73,6 +74,8 @@ import type {
   IntergalacticLogisticsState,
   MarketEvent,
   MarketState,
+  MegastructureFundKey,
+  MegastructureFunds,
   MegastructureId,
   MegastructuresState,
   MetaState,
@@ -89,7 +92,6 @@ import type {
   ProceduralGalaxy,
   ProceduralGalaxyState,
   ProductionMatrixState,
-  QuantumNetState,
   RandomEvent,
   RandomEventsState,
   RepeatableResearchId,
@@ -113,7 +115,7 @@ import type {
 import type { CultureState } from '../core/gameTypes.culture';
 import type { ActiveMapState } from '../core/gameTypes.maps';
 import type { QuestState } from '../core/gameTypes.tutorial';
-import { DEFAULT_BUILDING_SETTINGS, type TileBuildingSettings } from '../core/gameTypes.buildings';
+import { BUILDING_MODES, DEFAULT_BUILDING_SETTINGS, type TileBuildingSettings } from '../core/gameTypes.buildings';
 import {
   getTunedBuildingCatalog,
   DEFAULT_GRID,
@@ -135,7 +137,6 @@ import {
   INITIAL_PRESTIGE,
   INITIAL_PROCEDURAL_GALAXIES,
   INITIAL_PRODUCTION_MATRIX,
-  INITIAL_QUANTUM_NET,
   INITIAL_QUESTS,
   INITIAL_RANDOM_EVENTS,
   INITIAL_RESEARCH,
@@ -150,7 +151,7 @@ import { INITIAL_NANO_SWARM } from '../core/constants/nanoSwarm';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import type { JobKind } from '../core/systems/jobs';
 import { migrateLegacyConditions } from '../core/systems/buildingRules';
-import { BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
+import { ASCENSION_UPGRADES, BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 import { prestigeUpgradeCost } from '../core/constants/prestige';
 import { CHAPTERS } from '../core/constants/chapters';
 
@@ -603,21 +604,19 @@ const decCurrency = (raw: unknown): CurrencyState => {
 // --------------------------------------------------------------------- meta --
 
 interface SavedMeta {
-  qubits: DecStr;
   lifetimeEnergyProduced: DecStr;
   blueprints: DecStr;
 }
 
 const encMeta = (src: MetaState): SavedMeta => ({
-  qubits: encD(src.qubits),
   lifetimeEnergyProduced: encD(src.lifetimeEnergyProduced),
   blueprints: encD(src.blueprints),
 });
 
+// Поля `qubits` и `quantumNet` старых сейвов не читаются: кубиты нечем было получить (аудит 12.2026, п. 162).
 const decMeta = (raw: unknown): MetaState => {
   const r = rec(raw);
   return {
-    qubits: decD(r.qubits, 0).max(D(0)),
     lifetimeEnergyProduced: decD(r.lifetimeEnergyProduced, 0).max(D(0)),
     blueprints: decD(r.blueprints, 0).max(D(0)),
   };
@@ -791,6 +790,7 @@ const encEnemy = (e: Enemy): SavedEnemy => ({
   maxHp: encD(e.maxHp),
   distance: num(e.distance, 1),
   speed: num(e.speed, 0.08),
+  ...(typeof e.order === 'number' ? { order: nonNegInt(e.order, 0) } : {}),
 });
 
 const decEnemy = (raw: AnyRec): Enemy => ({
@@ -800,6 +800,8 @@ const decEnemy = (raw: AnyRec): Enemy => ({
   maxHp: decD(raw.maxHp, decD(raw.hp, 1)).max(D(1)),
   distance: num(raw.distance, 1),
   speed: num(raw.speed, 0.08),
+  // Нет номера — волна из старого сейва: таких врагов флот не перехватывает, их бьют турели.
+  ...(typeof raw.order === 'number' ? { order: nonNegInt(raw.order, 0) } : {}),
 });
 
 interface SavedCombat {
@@ -898,6 +900,8 @@ interface SavedGrid {
    * списаны, а работы нет — здание навсегда осталось бы неработающим.
    */
   tileJobs: Record<string, SavedTileJob>;
+  /** Уплаченные за постройку кредиты; клеток из сейвов до этого поля здесь нет — за них не платили. */
+  tilePaidCredits: Record<string, DecStr>;
   deposits: Record<string, string>;
   /*
    * Остатки месторождений (bigplan.md, пункт 38). Отсутствие секции — законный случай:
@@ -907,12 +911,6 @@ interface SavedGrid {
    */
   depositReserves: Record<string, { left: DecStr; total: DecStr }>;
   buffers: Record<string, Record<string, DecStr>>;
-  activeTransports: Array<{
-    from: { x: number; y: number };
-    to: { x: number; y: number };
-    resource: string;
-    amount: DecStr;
-  }>;
   lastDtSeconds: number;
   selectedBuildId: string | null;
   highlightedBuildingId: string | null;
@@ -988,6 +986,20 @@ const decTileJobs = (raw: unknown): NonNullable<GridState['tileJobs']> => {
       paidCost,
       ...(j.paidCredits ? { paidCredits: encD(j.paidCredits) } : {}),
     };
+  }
+  return out;
+};
+
+/**
+ * Уплаченное за постройку: одна функция на запись и чтение. Нечитаемое и неположительное
+ * отбрасывается — «не платили», то есть снос вернёт ноль, а не что попало.
+ */
+const encPaidCredits = (raw: unknown): Record<string, DecStr> => {
+  const out: Record<string, DecStr> = {};
+  for (const [tileKey, value] of Object.entries(rec(raw))) {
+    if (typeof value !== 'string') continue;
+    const paid = decD(value, 0);
+    if (paid.gt(0) && Number.isFinite(paid.layer)) out[tileKey] = paid.toString();
   }
   return out;
 };
@@ -1080,15 +1092,10 @@ const encGrid = (src: GridState): SavedGrid => ({
   tileEvolutionLevels: encNumRecord(src.tileEvolutionLevels),
   tileDisabled: encBoolRecord(src.tileDisabled),
   tileJobs: encTileJobs(src.tileJobs),
+  tilePaidCredits: encPaidCredits(src.tilePaidCredits),
   deposits: cloneJson(src.deposits as Record<string, string>, {}),
   depositReserves: encDepositReserves(src.depositReserves),
   buffers: encBuffers(src.buffers),
-  activeTransports: encArray(src.activeTransports, (t) => ({
-    from: { x: num(t.from?.x, 0), y: num(t.from?.y, 0) },
-    to: { x: num(t.to?.x, 0), y: num(t.to?.y, 0) },
-    resource: String(t.resource),
-    amount: encD(t.amount),
-  })),
   lastDtSeconds: num(src.lastDtSeconds, 0),
   selectedBuildId: strOrNull(src.selectedBuildId),
   highlightedBuildingId: strOrNull(src.highlightedBuildingId),
@@ -1115,16 +1122,16 @@ const decTileSettings = (raw: unknown): Record<string, TileBuildingSettings> => 
   for (const [key, value] of Object.entries(rec(raw))) {
     if (!isRec(value)) continue;
     const saved = cloneJson(value, {}) as Partial<TileBuildingSettings>;
+    // Поля перечислены поимённо: в старых сейвах лежат ещё здоровье, приоритеты, лимиты и пустая
+    // статистика каждой клетки — игра их не читает (аудит 12.2026, п. 71).
     out[key] = {
-      ...DEFAULT_BUILDING_SETTINGS,
       tileKey: key,
-      buildingId: '',
-      ...saved,
-      inputPriorities: isRec(saved.inputPriorities) ? saved.inputPriorities : {},
-      storageLimits: Array.isArray(saved.storageLimits) ? saved.storageLimits.filter(isRec) : [],
+      buildingId: typeof saved.buildingId === 'string' ? saved.buildingId : '',
+      mode: saved.mode && saved.mode in BUILDING_MODES ? saved.mode : DEFAULT_BUILDING_SETTINGS.mode,
+      ...(typeof saved.enabled === 'boolean' ? { enabled: saved.enabled } : {}),
+      ...(Array.isArray(saved.conditions) ? { conditions: saved.conditions } : {}),
       autoSell: Array.isArray(saved.autoSell) ? saved.autoSell.filter(isRec) : [],
       rules: Array.isArray(saved.rules) ? saved.rules.filter(isRec) : [],
-      stats: { ...DEFAULT_BUILDING_SETTINGS.stats, ...rec(saved.stats) },
     };
   }
   return out;
@@ -1155,6 +1162,7 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     tileEvolutionLevels: decNumRecord<string>(r.tileEvolutionLevels) as Record<string, number>,
     tileDisabled: decBoolRecord<string>(r.tileDisabled) as Record<string, boolean>,
     tileJobs: decTileJobs(r.tileJobs),
+    tilePaidCredits: encPaidCredits(r.tilePaidCredits),
     deposits: isRec(r.deposits)
       ? (decStrRecord(r.deposits) as Record<string, DepositType>)
       : { ...(base.deposits ?? {}) },
@@ -1166,12 +1174,8 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
      */
     depositReserves: isRec(r.depositReserves) ? decDepositReserves(r.depositReserves) : {},
     buffers: isRec(r.buffers) ? decBuffers(r.buffers) : decBuffers(base.buffers),
-    activeTransports: decArray(r.activeTransports, (t) => ({
-      from: { x: num(rec(t.from).x, 0), y: num(rec(t.from).y, 0) },
-      to: { x: num(rec(t.to).x, 0), y: num(rec(t.to).y, 0) },
-      resource: str(t.resource, 'ore') as ResourceType,
-      amount: encD(t.amount),
-    })),
+    // Живут один шаг и в сейв не пишутся: прежние версии клали туда двести штук.
+    activeTransports: [],
     lastDtSeconds: num(r.lastDtSeconds, 0),
     selectedBuildId: strOrNull(r.selectedBuildId),
     highlightedBuildingId: strOrNull(r.highlightedBuildingId),
@@ -1379,15 +1383,6 @@ const decAegis = (raw: unknown): AegisState => ({
 const encProductionMatrix = (src: ProductionMatrixState) => ({ levels: encLevels(src.levels) });
 const decProductionMatrix = (raw: unknown): ProductionMatrixState => ({
   levels: decLevels(raw, INITIAL_PRODUCTION_MATRIX.levels),
-});
-
-const encQuantumNet = (src: QuantumNetState) => ({
-  levels: encLevels(src.levels),
-  preservedBuildingId: strOrNull(src.preservedBuildingId),
-});
-const decQuantumNet = (raw: unknown): QuantumNetState => ({
-  levels: decLevels(raw, INITIAL_QUANTUM_NET.levels),
-  preservedBuildingId: strOrNull(rec(raw).preservedBuildingId),
 });
 
 // ----------------------------------------------------------------- politics --
@@ -1698,6 +1693,7 @@ interface SavedShipUnit {
   armor: DecStr;
   speed: number;
   assignedTo: string | null;
+  onCall: boolean;
   status: Ship['status'];
   experience: number;
   upgradeLevel: number;
@@ -1714,8 +1710,10 @@ const encShipUnit = (s: Ship): SavedShipUnit => ({
   armor: encD(s.armor),
   speed: num(s.speed, 0),
   assignedTo: strOrNull(s.assignedTo),
+  onCall: bool(s.onCall, false),
   status: oneOf(s.status, SHIP_STATUSES, 'idle'),
-  experience: nonNegInt(s.experience, 0),
+  // Не целое: опыт за врага делится на всю линию, и округление при записи съедало бы его.
+  experience: Math.max(0, num(s.experience, 0)),
   upgradeLevel: nonNegInt(s.upgradeLevel, 0),
 });
 
@@ -1731,17 +1729,21 @@ const decShipUnit = (raw: AnyRec): Ship => {
     armor: decD(raw.armor, 0),
     speed: num(raw.speed, 0),
     status: oneOf(raw.status, SHIP_STATUSES, 'idle'),
-    experience: nonNegInt(raw.experience, 0),
+    experience: Math.max(0, num(raw.experience, 0)),
     upgradeLevel: nonNegInt(raw.upgradeLevel, 0),
   };
   const assignedTo = strOrNull(raw.assignedTo);
-  if (assignedTo) out.assignedTo = assignedTo;
+  if (assignedTo) {
+    out.assignedTo = assignedTo;
+    if (raw.onCall === true) out.onCall = true;
+  }
   return out;
 };
 
 interface SavedFleet {
   ships: SavedShipUnit[];
   autoDefend: boolean;
+  autoRetreat: boolean;
   /** Очередь постройки кораблей — обычные задачи движка (bigplan.md, пункт 25). */
   buildQueue: Array<{ id: string; kind: JobKind; target: ShipType; startedAt: number; duration: number; pausedAt?: number }>;
 }
@@ -1749,6 +1751,7 @@ interface SavedFleet {
 const encFleet = (src: FleetState): SavedFleet => ({
   ships: encArray(src.ships, encShipUnit),
   autoDefend: bool(src.autoDefend, INITIAL_FLEET.autoDefend),
+  autoRetreat: bool(src.autoRetreat, true),
   buildQueue: encArray(src.buildQueue, (q) => ({
     id: str(q.id, ''),
     kind: 'ship' as JobKind,
@@ -1765,6 +1768,8 @@ const decFleet = (raw: unknown): FleetState => {
   return {
     ships: decArray(r.ships, decShipUnit),
     autoDefend: bool(r.autoDefend, INITIAL_FLEET.autoDefend),
+    // В старом сейве поля нет: корабли раньше не гибли вовсе, и начинать со смертности нечестно.
+    autoRetreat: bool(r.autoRetreat, true),
     /*
      * Старый сейв содержит `productionQueue` с полями progress/timeRemaining — очередь,
      * которую НИКТО никогда не заполнял (buildShip создавал корабль мгновенно). Читать
@@ -1843,6 +1848,7 @@ interface SavedCaravan {
   fuelPaid: DecStr;
   riskLevel: number;
   defense: DecStr;
+  maxDefense: DecStr | null;
   underAttackBy: SavedPlatformEnemy[];
   escortShips: string[];
 }
@@ -1860,8 +1866,10 @@ const encCaravan = (c: Caravan): SavedCaravan => ({
   arrivalTime: num(c.arrivalTime, 0),
   fuelCost: encD(c.fuelCost),
   fuelPaid: encD(c.fuelPaid),
-  riskLevel: frac01(c.riskLevel, 0),
+  // Засад в минуту, а не доля: администратор может поставить и больше одной.
+  riskLevel: Math.max(0, num(c.riskLevel, 0)),
   defense: encD(c.defense),
+  maxDefense: encDOpt(c.maxDefense),
   underAttackBy: encArray(c.underAttackBy, encPlatformEnemy),
   escortShips: encArray(c.escortShips, (s) => String(s)),
 });
@@ -1879,8 +1887,10 @@ const decCaravan = (raw: AnyRec): Caravan => ({
   arrivalTime: num(raw.arrivalTime, 0),
   fuelCost: decD(raw.fuelCost, 0),
   fuelPaid: decD(raw.fuelPaid, 0),
-  riskLevel: frac01(raw.riskLevel, 0),
+  riskLevel: Math.max(0, num(raw.riskLevel, 0)),
   defense: decD(raw.defense, 10),
+  // Без прочности — караван, отправленный до п. 148: её выставит первый же шаг.
+  ...(decDOpt(raw.maxDefense) ? { maxDefense: decDOpt(raw.maxDefense) } : {}),
   // Поле есть только у каравана под атакой: тик удаляет его, отбив врагов.
   ...(Array.isArray(raw.underAttackBy) && raw.underAttackBy.length > 0
     ? { underAttackBy: decArray(raw.underAttackBy, decPlatformEnemy) }
@@ -2100,7 +2110,12 @@ const encMegastructures = (src: MegastructuresState) => {
       active: bool(v.active, false),
     };
   }
+  const funds: Record<string, Record<string, string>> = {};
+  for (const [k, v] of Object.entries(rec(src.funds))) {
+    if (isRec(v)) funds[k] = Object.fromEntries(Object.entries(v).map(([key, amount]) => [key, encD(amount)]));
+  }
   return {
+    funds,
     built,
     constructionQueue: encArray(src.constructionQueue, (q) => ({
       megastructureId: String(q.megastructureId),
@@ -2121,7 +2136,22 @@ const decMegastructures = (raw: unknown): MegastructuresState => {
       active: bool(v.active, false),
     };
   }
+  /*
+   * Взносы (аудит 12.2026, п. 44). В старых сейвах поля нет — значит, ничего и не внесено.
+   * Мегаструктура не из каталога выбрасывается: вернуть её взносы было бы некуда нажать.
+   */
+  const funds: MegastructuresState['funds'] = {};
+  for (const [k, v] of Object.entries(rec(r.funds))) {
+    if (!isRec(v) || MEGASTRUCTURE_BUILD_SECONDS[k as MegastructureId] === undefined) continue;
+    const entry: MegastructureFunds = {};
+    for (const [key, raw] of Object.entries(v)) {
+      const amount = decD(raw);
+      if (amount.gt(0)) entry[key as MegastructureFundKey] = amount;
+    }
+    funds[k as MegastructureId] = entry;
+  }
   return {
+    funds,
     built,
     /*
      * Миграция очереди мегаструктур (bigplan.md, пункт 25). В старом сейве лежат
@@ -2303,6 +2333,7 @@ const encAscension = (src: AscensionState) => ({
     researchSpeed: num(src.multipliers?.researchSpeed, 1),
     startingCredits: num(src.multipliers?.startingCredits, 0),
   },
+  upgrades: { ...src.upgrades },
   unlocks: {
     infiniteResearch: bool(src.unlocks?.infiniteResearch, false),
     buildingEvolution: bool(src.unlocks?.buildingEvolution, false),
@@ -2340,6 +2371,12 @@ const decAscension = (raw: unknown): AscensionState => {
       researchSpeed: num(mul.researchSpeed, defaults.multipliers.researchSpeed),
       startingCredits: num(mul.startingCredits, defaults.multipliers.startingCredits),
     },
+    // Старый сейв о покупках за AP не знает: их и не было (аудит 12.2026, п. 74).
+    upgrades: Object.fromEntries(
+      Object.keys(ASCENSION_UPGRADES)
+        .map((id) => [id, nonNegInt(rec(r.upgrades)[id], 0)] as const)
+        .filter(([, level]) => level > 0),
+    ),
     // These three are the feature gates for infinite research, building evolution
     // and procedural galaxies. Losing them re-locked three whole systems.
     unlocks: {
@@ -2572,6 +2609,7 @@ interface SavedPlayerStats {
   enemiesKilled: number;
   bossKills: number;
   attacksDefended: number;
+  platformDefenseStreak: number;
   caravansDelivered: number;
   rareEventRewards: number;
   chainReactionsSurvived: number;
@@ -2594,6 +2632,7 @@ const encPlayerStats = (src: PlayerStats): SavedPlayerStats => ({
   enemiesKilled: nonNegInt(src.enemiesKilled, 0),
   bossKills: nonNegInt(src.bossKills, 0),
   attacksDefended: nonNegInt(src.attacksDefended, 0),
+  platformDefenseStreak: nonNegInt(src.platformDefenseStreak, 0),
   caravansDelivered: nonNegInt(src.caravansDelivered, 0),
   rareEventRewards: nonNegInt(src.rareEventRewards, 0),
   chainReactionsSurvived: nonNegInt(src.chainReactionsSurvived, 0),
@@ -2601,13 +2640,22 @@ const encPlayerStats = (src: PlayerStats): SavedPlayerStats => ({
   mastery: encNumRecord<keyof MasteryCounters>({ ...EMPTY_MASTERY, ...(src.mastery ?? {}) }),
 });
 
-const decPlayerStats = (raw: unknown): PlayerStats => {
+const decPlayerStats = (raw: unknown, stock?: LoadedGameState['resources']): PlayerStats => {
   const r = rec(raw);
+  /*
+   * Сейв до аудита 12.2026 (п. 167) произведённого не считал. Узнаём его по отсутствию
+   * platformDefenseStreak — счётчики появились вместе — и начинаем с запаса на складе: именно он
+   * показывался в полосе достижения, и откатить её на ноль значило бы отнять прогресс.
+   */
+  const counted = r.platformDefenseStreak !== undefined || !stock;
+  const produced = counted
+    ? decRecord<ResourceType>(r.lifetimeResourcesProduced)
+    : addProduced({}, Object.fromEntries(Object.entries(stock).map(([key, res]) => [key, res.amount])));
   return {
     totalPlayTime: Math.max(0, num(r.totalPlayTime, 0)),
     sessionsCount: nonNegInt(r.sessionsCount, 0),
     currentSessionStart: num(r.currentSessionStart, 0),
-    lifetimeResourcesProduced: decRecord<ResourceType>(r.lifetimeResourcesProduced),
+    lifetimeResourcesProduced: produced,
     lifetimeResourcesSpent: decRecord<ResourceType>(r.lifetimeResourcesSpent),
     lifetimeCreditsEarned: decD(r.lifetimeCreditsEarned, 0),
     lifetimeCreditsSpent: decD(r.lifetimeCreditsSpent, 0),
@@ -2617,6 +2665,7 @@ const decPlayerStats = (raw: unknown): PlayerStats => {
     enemiesKilled: nonNegInt(r.enemiesKilled, 0),
     bossKills: nonNegInt(r.bossKills, 0),
     attacksDefended: nonNegInt(r.attacksDefended, 0),
+    platformDefenseStreak: nonNegInt(r.platformDefenseStreak, 0),
     caravansDelivered: nonNegInt(r.caravansDelivered, 0),
     rareEventRewards: nonNegInt(r.rareEventRewards, 0),
     chainReactionsSurvived: nonNegInt(r.chainReactionsSurvived, 0),
@@ -3049,6 +3098,8 @@ const encSignalInterception = (src: SignalInterceptionState) => ({
             typeof src.activeSignal.reward?.boostDuration === 'number'
               ? src.activeSignal.reward.boostDuration
               : null,
+          energyCost:
+            typeof src.activeSignal.reward?.energyCost === 'number' ? src.activeSignal.reward.energyCost : null,
           artifact: strOrNull(src.activeSignal.reward?.artifact),
         },
       }
@@ -3059,6 +3110,7 @@ const encSignalInterception = (src: SignalInterceptionState) => ({
     startedAt: num(b.startedAt, 0),
     expiresAt: num(b.expiresAt, 0),
     multiplier: num(b.multiplier, 1),
+    ...(typeof b.energyCost === 'number' ? { energyCost: b.energyCost } : {}),
     affectedResources: encArray(b.affectedResources, (r) => String(r)),
   })),
   nextSignalAt: num(src.nextSignalAt, 0),
@@ -3092,6 +3144,7 @@ const decSignalInterception = (raw: unknown): SignalInterceptionState => {
       reward.productionMultiplier = rw.productionMultiplier;
     }
     if (typeof rw.boostDuration === 'number') reward.boostDuration = rw.boostDuration;
+    if (typeof rw.energyCost === 'number') reward.energyCost = rw.energyCost;
     const artifact = strOrNull(rw.artifact);
     if (artifact) reward.artifact = artifact;
 
@@ -3115,6 +3168,7 @@ const decSignalInterception = (raw: unknown): SignalInterceptionState => {
         startedAt: num(b.startedAt, 0),
         expiresAt: num(b.expiresAt, 0),
         multiplier: num(b.multiplier, 1),
+        ...(typeof b.energyCost === 'number' ? { energyCost: b.energyCost } : {}),
       };
       if (Array.isArray(b.affectedResources) && b.affectedResources.length > 0) {
         boost.affectedResources = b.affectedResources.filter(
@@ -3279,7 +3333,6 @@ export interface GameSaveV1 {
   starChart: ReturnType<typeof encStarChart>;
   aegis: ReturnType<typeof encAegis>;
   productionMatrix: ReturnType<typeof encProductionMatrix>;
-  quantumNet: ReturnType<typeof encQuantumNet>;
   politics: ReturnType<typeof encPolitics>;
   galaxies: SavedGalaxies;
   fleet: SavedFleet;
@@ -3334,7 +3387,6 @@ export function serializeGame(state: GameState): GameSaveV1 {
     starChart: encStarChart(state.starChart),
     aegis: encAegis(state.aegis),
     productionMatrix: encProductionMatrix(state.productionMatrix),
-    quantumNet: encQuantumNet(state.quantumNet),
     politics: encPolitics(state.politics),
     galaxies: encGalaxies(state.galaxies),
     fleet: encFleet(state.fleet),
@@ -3742,7 +3794,6 @@ export function deserializeGame(raw: unknown): LoadedGameState {
     starChart: decStarChart(save.starChart),
     aegis: decAegis(save.aegis),
     productionMatrix: decProductionMatrix(save.productionMatrix),
-    quantumNet: decQuantumNet(save.quantumNet),
     politics: decPolitics(save.politics),
     galaxies: decGalaxies(save.galaxies),
     fleet: decFleet(save.fleet),
@@ -3763,7 +3814,7 @@ export function deserializeGame(raw: unknown): LoadedGameState {
     maps: decMaps(save.maps),
     culture: decCulture(save.culture),
     lastTick: num(save.lastTick, Date.now()),
-    stats: decPlayerStats(save.stats),
+    stats: decPlayerStats(save.stats, resources),
     energyProduction: decD(rec(save.energy).production, 0),
     energyConsumption: decD(rec(save.energy).consumption, 0),
     energyEfficiency: num(rec(save.energy).efficiency, 1),

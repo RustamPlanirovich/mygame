@@ -1,5 +1,6 @@
 import { D } from '../math/format';
 import type Decimal from 'break_eternity.js';
+import type { PlatformEnemy } from '../gameTypes';
 import { balanceNumber, tuneFields } from '../tuning/balance';
 
 export type EnemyType = 
@@ -22,7 +23,7 @@ export interface EnemyDefinition {
   minLevel: number;
   maxLevel: number;
   isBoss: boolean;
-  // Base stats at level 1
+  // Характеристики на `minLevel` врага, а не на первом уровне: см. calculateEnemyStats.
   baseHp: Decimal;
   baseDps: Decimal;
   baseArmor: Decimal;
@@ -468,9 +469,9 @@ for (const def of Object.values(ENEMY_DEFINITIONS)) {
     group: 'Враги платформ',
     section: def.name,
     fields: {
-      baseHp: { label: 'Прочность на первом уровне', unit: 'HP', min: 1, max: 1e15, step: 10 },
-      baseDps: { label: 'Урон в секунду на первом уровне', min: 0, max: 1e15, step: 1 },
-      baseArmor: { label: 'Броня на первом уровне', min: 0, max: 1e15, step: 1 },
+      baseHp: { label: 'Прочность на наименьшем уровне', unit: 'HP', min: 1, max: 1e15, step: 10 },
+      baseDps: { label: 'Урон в секунду на наименьшем уровне', min: 0, max: 1e15, step: 1 },
+      baseArmor: { label: 'Броня на наименьшем уровне', min: 0, max: 1e15, step: 1 },
       baseSpeed: { label: 'Скорость', min: 0.001, max: 10, step: 0.01 },
       hpPerLevel: { label: 'Рост прочности за уровень', hint: 'Множитель', min: 1, max: 10, step: 0.01 },
       dpsPerLevel: { label: 'Рост урона за уровень', hint: 'Множитель', min: 1, max: 10, step: 0.01 },
@@ -493,10 +494,19 @@ const LOOT_BONUS_PER_LEVEL = balanceNumber({
   step: 0.01,
 });
 
-// Calculate enemy stats at a given level
+/**
+ * Характеристики врага на уровне.
+ *
+ * РОСТ СЧИТАЕТСЯ ОТ НАИМЕНЬШЕГО УРОВНЯ ВРАГА, а не от первого (аудит 12.2026, п. 149). Каталог задаёт
+ * врагу и диапазон уровней, и силу: «Охотник Пустоты», уровни 10–13, 800 HP. При счёте от первого
+ * уровня он появлялся с 800 × 1.45⁹ = 22 000 HP, древний хранитель 17-го уровня — с 58 миллионами, и
+ * платформа в пятой галактике и дальше гибла за две минуты с любой обороной. Добыча при этом всегда
+ * росла от наименьшего уровня. Уровень вне диапазона прижимается к его краю: галактика вправе
+ * прислать «Громилу» и на двенадцатом уровне, но второй силой он от этого не становится.
+ */
 export function calculateEnemyStats(type: EnemyType, level: number) {
   const def = ENEMY_DEFINITIONS[type];
-  const levelMultiplier = level - 1;
+  const levelMultiplier = Math.min(Math.max(level, def.minLevel), def.maxLevel) - def.minLevel;
   
   return {
     maxHp: def.baseHp.mul(Math.pow(def.hpPerLevel, levelMultiplier)),
@@ -509,10 +519,24 @@ export function calculateEnemyStats(type: EnemyType, level: number) {
   };
 }
 
+const LOOT_MULTIPLIER = balanceNumber({
+  key: 'enemies.loot_multiplier',
+  group: 'Враги платформ',
+  section: 'Добыча',
+  label: 'Множитель добычи с врагов у платформ',
+  hint: 'И кредиты, и ресурсы. Действует на врагов, прилетевших после правки',
+  default: 1,
+  min: 0,
+  max: 100,
+  step: 0.05,
+});
+
 // Calculate loot from enemy
 export function calculateEnemyLoot(type: EnemyType, level: number) {
   const def = ENEMY_DEFINITIONS[type];
-  const levelBonus = 1 + (level - def.minLevel) * LOOT_BONUS_PER_LEVEL.get(); // +10% per level
+  // Прижимается к диапазону врага, как и характеристики: иначе с врага ниже своего уровня добыча
+  // шла бы со скидкой, а у десятого ниже минимума — ушла бы в минус.
+  const levelBonus = LOOT_MULTIPLIER.get() * (1 + (Math.min(Math.max(level, def.minLevel), def.maxLevel) - def.minLevel) * LOOT_BONUS_PER_LEVEL.get());
   
   const credits = Math.floor(
     (def.creditsDrop[0] + Math.random() * (def.creditsDrop[1] - def.creditsDrop[0])) * levelBonus
@@ -565,19 +589,20 @@ export function getBossForLevel(level: number): EnemyType | null {
   return bosses[Math.floor(Math.random() * bosses.length)];
 }
 
-// Create full PlatformEnemy from enemy type
-export function createPlatformEnemy(type: EnemyType, level: number): import('../gameTypes').PlatformEnemy {
+/** Враг для боя на платформе. `power` — множитель прочности и урона галактики. */
+export function createPlatformEnemy(type: EnemyType, level: number, power = 1): PlatformEnemy {
   const def = ENEMY_DEFINITIONS[type];
   const stats = calculateEnemyStats(type, level);
+  const maxHp = power === 1 ? stats.maxHp : stats.maxHp.mul(power);
   
   return {
     id: `enemy_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
     type,
     level,
     name: def.name,
-    maxHp: stats.maxHp,
-    hp: stats.maxHp,
-    dps: stats.dps,
+    maxHp,
+    hp: maxHp,
+    dps: power === 1 ? stats.dps : stats.dps.mul(power),
     armor: stats.armor,
     damageType: def.damageType,
     shieldPierce: def.shieldPierce || 0,
@@ -587,4 +612,20 @@ export function createPlatformEnemy(type: EnemyType, level: number): import('../
     speed: def.baseSpeed,
     loot: calculateEnemyLoot(type, level),
   };
+}
+
+/**
+ * Враг из сейва, записанного до п. 149: его прочность и урон посчитаны от первого уровня и в сотни
+ * раз выше нынешних. Без пересчёта платформа, пережившая волну до выкатки, погибла бы сразу после.
+ * Доля оставшейся прочности сохраняется; врага в пределах каталога не трогаем — ссылка та же.
+ */
+export function normalizePlatformEnemy(enemy: PlatformEnemy, power = 1): PlatformEnemy {
+  if (!ENEMY_DEFINITIONS[enemy.type as EnemyType]) return enemy;
+  const stats = calculateEnemyStats(enemy.type as EnemyType, enemy.level);
+  const maxHp = stats.maxHp.mul(power);
+  const dps = stats.dps.mul(power);
+  // Запас на округление и на правку параметров: лечим старую формулу, а не чужой баланс.
+  if (enemy.maxHp.lte(maxHp.mul(1.5)) && enemy.dps.lte(dps.mul(1.5))) return enemy;
+  const share = enemy.maxHp.gt(0) ? enemy.hp.div(enemy.maxHp) : D(1);
+  return { ...enemy, maxHp, hp: maxHp.mul(share), dps, armor: stats.armor };
 }

@@ -46,7 +46,7 @@ function readings(patch: Partial<RuleReadings> = {}): RuleReadings {
 }
 
 function tile(patch: Partial<RuleTileReadings> = {}): RuleTileReadings {
-  return { health: 100, depositLeftPercent: 50, ...patch };
+  return { depositLeftPercent: 50, ...patch };
 }
 
 function subject(patch: Partial<RuleTileSubject> = {}): RuleTileSubject {

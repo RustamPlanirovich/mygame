@@ -20,6 +20,18 @@ export const MAP_FX_FPS = defineInt({
   max: 60,
 });
 
+export const MAP_FLOW_LIMIT = defineInt({
+  key: 'map.flow_limit',
+  group: GROUP,
+  section: SECTION,
+  label: 'Стрелок «Потоков» на экране',
+  hint: 'Если перевозок в кадре больше, рисуются самые крупные, а легенда говорит, сколько скрыто.',
+  default: 600,
+  min: 50,
+  max: 3000,
+  step: 50,
+});
+
 export const MAP_STATUS_MS = defineInt({
   key: 'map.status_ms',
   group: GROUP,

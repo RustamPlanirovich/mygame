@@ -24,7 +24,6 @@ import {
 
 // Константы гильдий
 const GUILD_CONSTANTS = {
-  CREATE_COST: 10_000,
   MIN_NAME_LENGTH: 3,
   MAX_NAME_LENGTH: 24,
   MIN_TAG_LENGTH: 2,
@@ -369,8 +368,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         SELECT 
           gm.*,
           u.email as player_name,
-          t.total_volume,
-          t.rating
+          t.total_volume
         FROM guild_members gm
         JOIN users u ON gm.player_id = u.id
         LEFT JOIN traders t ON gm.player_id = t.player_id
@@ -402,8 +400,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
             role: m.role,
             contribution: m.contribution.toString(),
             joinedAt: new Date(m.joined_at).getTime(),
-            totalVolume: (m.total_volume || '0').toString(),
-            rating: parseFloat(m.rating || 5)
+            totalVolume: (m.total_volume || '0').toString()
           }))
         }
       });
@@ -1010,8 +1007,9 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       const vault = await lockVaultRows(client, [{ playerId, resource: VAULT_CREDITS }]);
       const depositAmount = fromUnits(amount);
       
-      await client.query(
-        'UPDATE guilds SET treasury = treasury + $1::numeric WHERE id = $2',
+      const treasury = await client.query(
+        `UPDATE guilds SET treasury = treasury + $1::numeric WHERE id = $2
+          RETURNING (treasury - $1::numeric)::text AS before, treasury::text AS after`,
         [depositAmount, id]
       );
       
@@ -1042,7 +1040,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       const after = await vaultDebit(client, playerId, VAULT_CREDITS, amount, 'guild_treasury_deposit', id);
       
       /*
-       * Опыт за взнос — ЛОГАРИФМ суммы, а не «кредит/100» (Scens/15, §7).
+       * Опыт за взнос — ЛОГАРИФМ казны, а не «кредит/100» (Scens/15, §7).
        *
        * Старая линейная шкала ломалась о Decimal-экономику: на первом забеге до 10-го
        * уровня было не добраться, а уже на третьем престиже один игрок закрывал гильдию
@@ -1050,7 +1048,8 @@ export function createGuildRoutes(app, pool, authMiddleware) {
        * опыта теперь — действия (закрытые сделки), а взнос остаётся как ускоритель,
        * который нельзя превратить в кнопку «победить».
        */
-      await grantGuildExperience(client, id, depositExperience(depositAmount));
+      const { before, after: total } = treasury.rows[0];
+      await grantGuildExperience(client, id, depositExperience(before, total));
       
       await client.query('COMMIT');
       

@@ -27,6 +27,7 @@ import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { realtimeHub } from './realtime.js';
+import { setServerTuning } from './game-params.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..');
@@ -375,6 +376,10 @@ export async function initTileVisualTables(pool) {
   );
   await pool.query(`ALTER TABLE tile_visual_presets ADD COLUMN IF NOT EXISTS tuning JSONB;`);
 
+  // Биржа и гильдии читают часть параметров на сервере: правки нужны им до первой сделки.
+  const saved = await pool.query('SELECT tuning FROM tile_visuals_meta WHERE id = true');
+  setServerTuning(saved.rows[0]?.tuning);
+
   console.log('[TileVisuals] Tables initialized');
 }
 
@@ -452,6 +457,8 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
       pool.query('SELECT * FROM tile_visuals ORDER BY key'),
       pool.query('SELECT version, applied_preset_id, tuning FROM tile_visuals_meta WHERE id = true'),
     ]);
+    // Сюда приходят и публикация, и вход каждого игрока: второй процесс узнаёт о правке так же.
+    setServerTuning(meta.rows[0]?.tuning);
     const entries = {};
     for (const row of rows.rows) entries[row.key] = rowToEntry(row);
     return {

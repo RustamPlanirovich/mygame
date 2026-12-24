@@ -6,8 +6,21 @@ import { askConfirm, useConfirmStore } from '../features/confirmStore';
 interface HotkeyConfig {
   key: string;
   handler: () => void;
-  description?: string;
 }
+
+/**
+ * Что игра действительно слушает: список для экрана настроек (аудит 12.2026, п. 70). Там показывали
+ * десять «переназначаемых» клавиш, из которых работали две. Новую клавишу дописывают и сюда.
+ */
+export const HOTKEY_HELP: readonly { keys: string; action: string }[] = [
+  { keys: 'F1', action: 'Справка' },
+  { keys: 'F5', action: 'Сохранить игру' },
+  { keys: 'F9', action: 'Загрузить последнее сохранение (сначала спросит)' },
+  { keys: 'Esc', action: 'Закрыть окно или раздел, снять выделение' },
+  { keys: 'Пробел + мышь', action: 'Двигать карту, не задевая здания' },
+  { keys: 'Shift + клик', action: 'Добавить клетку к выделению или убрать из него' },
+  { keys: 'Alt + мышь', action: 'Выделить клетки рамкой, с Shift — дополнить выделение' },
+];
 
 export const useHotkeys = (hotkeys: HotkeyConfig[], enabled = true) => {
   useEffect(() => {
@@ -53,7 +66,6 @@ export const useGameHotkeys = (enabled = true) => {
         saveGame();
         console.log('Quick save!');
       },
-      description: 'Быстрое сохранение',
     },
     {
       key: 'F9',
@@ -73,7 +85,6 @@ export const useGameHotkeys = (enabled = true) => {
           if (agreed) void loadGame();
         });
       },
-      description: 'Быстрая загрузка',
     },
     {
       key: 'Escape',
@@ -85,7 +96,6 @@ export const useGameHotkeys = (enabled = true) => {
          */
         useUiStore.getState().clearSelectedTiles();
       },
-      description: 'Снять выделение',
     },
   ];
 

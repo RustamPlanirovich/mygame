@@ -106,7 +106,7 @@ describe('миграция условий в правила', () => {
         pollutionPenalty: 0,
         happiness: 100,
       },
-      { health: 100, depositLeftPercent: null },
+      { depositLeftPercent: null },
       undefined,
     );
 

@@ -12,11 +12,13 @@
  */
 
 import { useMemo } from 'react';
-import { AlertTriangle, Crosshair, ShieldAlert, ShieldCheck, Zap } from 'lucide-react';
+import { AlertTriangle, Crosshair, Rocket, ShieldAlert, ShieldCheck, Zap } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { getMapDefinition } from '../../core/constants/maps';
-import { formatNumber } from '../../core/math/format';
+import { formatNumber, formatPercent } from '../../core/math/format';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
+import { baseGuard } from '../../core/systems/fleetStatus';
 import {
   BASE_SHIELD_ID,
   BASE_TURRET_ID,
@@ -37,6 +39,12 @@ export function BaseAttackOverlay() {
   // Плашка про ГЛАВНУЮ базу: у платформ свой бой, и показывать её поверх чужой сетки нельзя.
   const activePlatformId = useGameStore((s) => s.galaxies.activePlatformId);
   const openPanel = useUiStore((s) => s.open);
+  const ships = useGameStore((s) => s.fleet.ships);
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const guard = useMemo(
+    () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage),
+    [ships, activePolicies],
+  );
 
   const isPeacefulMap = useMemo(() => {
     if (!currentMapId) return false;
@@ -55,8 +63,9 @@ export function BaseAttackOverlay() {
         countBaseDefense(tiles, tileDisabled, tileJobs),
         Date.now(),
         isPeacefulMap,
+        guard?.count,
       ),
-    [combat, tiles, tileDisabled, tileJobs, isPeacefulMap],
+    [combat, tiles, tileDisabled, tileJobs, isPeacefulMap, guard],
   );
 
   // Названия берём из каталога, а не пишем текстом: иначе плашка соврёт после переименования.
@@ -188,7 +197,15 @@ export function BaseAttackOverlay() {
                   </span>
                 </span>
 
-                {strained && (
+                {guard && (
+                  <span className="inline-flex items-center gap-1 text-cyber-text-dim">
+                    <Rocket size={12} className="text-info" />
+                    Флот: <span className="font-mono tabular-nums">{guard.count}</span> — берёт{' '}
+                    {formatPercent(guard.share, 0)} волны
+                  </span>
+                )}
+
+                {(defense.turretsStarved || defense.shieldDown) && (
                   <button
                     type="button"
                     className="ml-auto inline-flex shrink-0 items-center gap-1 rounded border border-warning/60 px-2 py-0.5 text-[10px] text-warning hover:bg-warning/10"

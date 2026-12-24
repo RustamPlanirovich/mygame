@@ -27,7 +27,7 @@
 
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
-import type { Building, Ship, TechnologyId } from '../gameTypes';
+import type { Building, TechnologyId } from '../gameTypes';
 import { getTechnologyForBuilding } from '../constants/technologies';
 import { balanceNumber } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
@@ -119,21 +119,21 @@ export function platformShieldMax(defenseLevel: number, generatorsShield: Decima
     .add(generatorsShield);
 }
 
-/**
- * Освободить корабли, приписанные к платформе, которой больше нет (аудит 12.2026, п. 146).
- *
- * Такой корабль вечно числился «на защите» и не защищал ничего. Смотрим на живые платформы, а
- * не на только что удалённую: так лечатся и сейвы, где платформа исчезла раньше.
- * Освобождать некого — возвращается та же ссылка: иначе панель флота перерисовывал бы каждый шаг.
+/*
+ * Улучшение «Защита» всегда писало платформе «реген щита ×1.3», карточка его показывала, а бой брал
+ * константу: пятнадцатый уровень восстанавливал щит теми же пятью единицами (аудит 12.2026, п. 149).
  */
-export function releaseOrphanShips(ships: Ship[], platforms: ReadonlyArray<{ id: string }>): Ship[] {
-  const orphan = (s: Ship) =>
-    !!s.assignedTo && s.assignedTo !== 'main_base' && !platforms.some((p) => p.id === s.assignedTo);
-  if (!ships.some(orphan)) return ships;
-  return ships.map((s) =>
-    orphan(s) ? { ...s, assignedTo: undefined, status: s.status === 'repairing' ? s.status : 'idle' } : s,
-  );
-}
+const PLATFORM_REGEN_PER_DEFENSE_LEVEL_PARAM = balanceNumber({
+  key: 'platform.regen_per_defense_level',
+  group: 'Платформы',
+  section: 'Оборона',
+  label: 'Рост собственного восстановления щита за уровень «Защиты»',
+  hint: '1.3 — каждый уровень умножает его в 1.3 раза; восстановление от генераторов не умножается',
+  default: 1.3,
+  min: 1,
+  max: 10,
+  step: 0.05,
+});
 
 /*
  * РАДАР — НАВЕДЕНИЕ, А НЕ ДАЛЬНОСТЬ (bigplan 52). Радар раньше «расширял зону турелей», но
@@ -219,29 +219,37 @@ export interface PlatformDefenseInput {
   tileDisabled?: Record<string, boolean>;
   /** Каталог зданий по id (общий для базы и платформ). */
   buildingsById: Map<string, Building>;
+  /** Уровень улучшения «Защита»: от него растёт собственное восстановление щита. */
+  defenseLevel?: number;
+  /**
+   * Военные политики — `aggregatePolicyEffects().specials`. «Укрепление обороны» обещает платформам
+   * вдвое больше прочности и урона, а действовало только на турели и щиты базы (аудит 12.2026,
+   * п. 164). `defense` умножает урон турелей и делит урон по платформе, `damage` — только урон.
+   */
+  policy?: { damage: number; defense: number };
 }
 
 export interface PlatformDefenseLoadout {
   /** Сколько турелей реально стоит на платформе (Mk.I и Mk.II — каждая по одной). */
   turretCount: number;
-  /** Суммарный DPS турелей платформы — уже с наведением радаров. */
+  /** Суммарный DPS турелей платформы — уже с наведением радаров и военными политиками. */
   turretDps: Decimal;
   radarCount: number;
   /** Множитель урона турелей от радаров: 1 без радара. */
   radarDpsMultiplier: number;
   armorCount: number;
-  /** Какая доля урона врагов доходит до платформы: 1 без бронепластин. */
+  /** Какая доля урона врагов доходит до платформы: 1 без бронепластин и политик. */
   damageTakenMultiplier: number;
   shieldCount: number;
   /** Сколько HP щита добавляют генераторы — слагаемое platformShieldMax. */
   shieldMaxHp: Decimal;
-  /** Регенерация щита в секунду: базовые 5 + вклад генераторов. */
+  /** Регенерация щита в секунду: своя (растёт с «Защитой») + вклад генераторов. */
   shieldRegenPerSecond: Decimal;
 }
 
 const ZERO = D(0);
 
-export function emptyPlatformDefense(): PlatformDefenseLoadout {
+export function emptyPlatformDefense(defenseLevel = 0): PlatformDefenseLoadout {
   return {
     turretCount: 0,
     turretDps: ZERO,
@@ -251,7 +259,9 @@ export function emptyPlatformDefense(): PlatformDefenseLoadout {
     damageTakenMultiplier: 1,
     shieldCount: 0,
     shieldMaxHp: ZERO,
-    shieldRegenPerSecond: D(PLATFORM_BASE_SHIELD_REGEN_PARAM.get()),
+    shieldRegenPerSecond: D(
+      PLATFORM_BASE_SHIELD_REGEN_PARAM.get() * PLATFORM_REGEN_PER_DEFENSE_LEVEL_PARAM.get() ** Math.max(0, defenseLevel),
+    ),
   };
 }
 
@@ -262,8 +272,8 @@ const isArmor = (id: string) => (PLATFORM_ARMOR_IDS as readonly string[]).includ
 
 /** Что из построенного на платформе реально участвует в бою. */
 export function computePlatformDefense(input: PlatformDefenseInput): PlatformDefenseLoadout {
-  const { tiles, tileJobs, tileDisabled, buildingsById } = input;
-  const out = emptyPlatformDefense();
+  const { tiles, tileJobs, tileDisabled, buildingsById, policy } = input;
+  const out = emptyPlatformDefense(input.defenseLevel);
 
   for (const key in tiles) {
     const id = tiles[key];
@@ -305,6 +315,14 @@ export function computePlatformDefense(input: PlatformDefenseInput): PlatformDef
   // Сложение долей дошло бы до 100 % на четвёртой пластине.
   out.damageTakenMultiplier = (1 - PLATFORM_ARMOR_PLATING_REDUCTION_PARAM.get()) ** out.armorCount;
 
+  if (policy) {
+    const firepower = policy.damage * policy.defense;
+    if (firepower !== 1) out.turretDps = out.turretDps.mul(firepower);
+    // Прочность ×2 — это вдвое меньше урона по щиту, броне и корпусу: запас платформы политика не
+    // меняет, поэтому её отмена не срезает ни корпус, ни щит.
+    if (policy.defense > 0) out.damageTakenMultiplier /= policy.defense;
+  }
+
   return out;
 }
 
@@ -317,8 +335,7 @@ export interface PlatformHull {
 /**
  * Урон по платформе: сначала щит, потом броня, потом корпус.
  *
- * Жило двумя копиями — в тике и в действии `processPlatformCombat`, — и обе держали долю
- * брони константой 0.5, хотя в редакторе есть параметр `platform.armor_absorb`: правка
+ * Раньше тик держал долю брони константой 0.5, хотя в редакторе есть параметр `platform.armor_absorb`: правка
  * меняла оценку живучести на плашке, а сам бой шёл по-старому.
  *
  * `damageTakenMultiplier` — бронепластины (computePlatformDefense): режут урон ДО щита, как

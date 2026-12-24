@@ -9,6 +9,8 @@ import { GameIcon, IconText } from '../ui/icons';
 import { resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { totalTransportFuel } from '../../core/systems/transportFuel';
 import { computePlatformDefense, platformBuildLock } from '../../core/systems/platformDefense';
+import { fleetRoster } from '../../core/systems/fleetBattle';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { platformSafety } from '../../core/systems/platformSafety';
 
 export function PlatformsPanel() {
@@ -432,9 +434,8 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
    * «В БЕЗОПАСНОСТИ» — на платформе вовсе без обороны (аудит 12.2026, п. 190).
    */
   const buildings = useGameStore((s) => s.buildings);
-  const shipCount = useGameStore(
-    (s) => s.fleet.ships.filter((ship) => ship.assignedTo === platform.id && ship.status !== 'repairing').length,
-  );
+  const shipCount = useGameStore((s) => fleetRoster(s.fleet.ships).posts.get(platform.id)?.count ?? 0);
+  const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const defense = useMemo(
     () =>
       computePlatformDefense({
@@ -442,8 +443,10 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
         tileJobs: platform.grid.tileJobs,
         tileDisabled: platform.grid.tileDisabled,
         buildingsById: new Map(buildings.map((b) => [b.id, b])),
+        defenseLevel,
+        policy: aggregatePolicyEffects(activePolicies).specials,
       }),
-    [platform.grid.tiles, platform.grid.tileJobs, platform.grid.tileDisabled, buildings],
+    [platform.grid.tiles, platform.grid.tileJobs, platform.grid.tileDisabled, buildings, defenseLevel, activePolicies],
   );
   const safety = platformSafety({
     underAttack: platform.combat.underAttack,
@@ -632,7 +635,7 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
           const getUpgradeDescription = (type: 'defense' | 'mining' | 'storage', lvl: number) => {
             switch (type) {
               case 'defense':
-                return `Увеличивает HP, броню и щит платформы.\nТекущий бонус: +${(lvl * 50)}% к защите`;
+                return `Увеличивает корпус, броню, щит платформы и его восстановление.\nСейчас корпус ×${formatNumber(1.5 ** lvl)}, за уровень — ещё ×1.5`;
               case 'mining':
                 return `Ускоряет добычу ресурсов зданиями на платформе.\nТекущий бонус: +${(lvl * 50)}% к скорости добычи`;
               case 'storage':
@@ -665,9 +668,9 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
       <div className="mt-4 pt-4 border-t border-gray-700">
         <div className="text-xs text-gray-400 space-y-1">
           <div className="flex items-center justify-between">
-            <span><GameIcon icon="🛡️" /> Бонус защиты:</span>
+            <span><GameIcon icon="🛡️" /> Корпус от «Защиты»:</span>
             <span className="text-purple-400 font-semibold">
-              +{(defenseLevel * 50)}%
+              ×{formatNumber(1.5 ** defenseLevel)}
             </span>
           </div>
           <div className="flex items-center justify-between">
@@ -713,14 +716,15 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
                 {defense.radarCount}
               </span>
             </div>
-            {platform.shieldRegenRate && D(platform.shieldRegenRate).gt(0) && (
-              <div className="flex items-center justify-between">
-                <span>Реген щитов:</span>
-                <span className="text-cyan-300">
-                  +{formatNumber(D(platform.shieldRegenRate))}/с
-                </span>
-              </div>
-            )}
+            <div className="flex items-center justify-between">
+              <span>Корабли:</span>
+              <span className="text-cyan-400">{shipCount}</span>
+            </div>
+            {/* Из той же сводки, что и бой: поле `shieldRegenRate` бой не читал (п. 149). */}
+            <div className="flex items-center justify-between">
+              <span>Восстановление щита:</span>
+              <span className="text-cyan-300">+{formatNumber(defense.shieldRegenPerSecond)}/с</span>
+            </div>
           </div>
         </div>
       </div>

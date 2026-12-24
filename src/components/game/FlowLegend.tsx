@@ -30,6 +30,7 @@ const ROWS: Array<{ color: string; label: string }> = [
 export function FlowLegend() {
   const showFlows = useUiStore((s) => s.showFlows);
   const toggleFlows = useUiStore((s) => s.toggleFlows);
+  const hidden = useUiStore((s) => s.hiddenFlows);
   const onPlatform = useGameStore((s) => Boolean(s.galaxies.activePlatformId));
   // Логический флаг, а не длина: иначе подписка будила бы легенду каждый тик.
   const hasTransports = useGameStore((s) => (s.grid.activeTransports?.length ?? 0) > 0);
@@ -69,6 +70,11 @@ export function FlowLegend() {
             Толщина — объём в секунду за последние 3 с. Стрелка показывает, куда едет груз.
             Склад — база или складской модуль, в зоне которого стоит здание: запас у них общий.
           </p>
+          {hidden > 0 && (
+            <p className="mt-1 text-[10px] text-cyber-yellow">
+              Показаны самые крупные потоки, ещё {hidden} не поместились. Приблизьте карту.
+            </p>
+          )}
           {!hasTransports && (
             <p className="mt-1 text-[10px] text-cyber-yellow">
               Сейчас ничего не перевозится: стрелки появятся, когда здания начнут выпускать продукцию.

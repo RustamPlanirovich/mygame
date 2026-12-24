@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { shouldPlayMusic } from './useAudio';
+import { shouldPlayMusic, shouldWakeAudio } from './useAudio';
 import type { GameSettings } from '../core/gameTypes.settings';
 
 const audio = (patch: Partial<GameSettings['audio']> = {}): GameSettings['audio'] => ({
@@ -43,5 +43,16 @@ describe('shouldPlayMusic', () => {
 
   it('играет на минимально слышимой громкости', () => {
     expect(shouldPlayMusic(audio({ musicVolume: 0.01 }))).toBe(true);
+  });
+});
+
+describe('shouldWakeAudio — вкладку развернули', () => {
+  it('музыка на нуле, а клики слышны: звук просыпается', () => {
+    expect(shouldWakeAudio(audio({ musicVolume: 0 }))).toBe(true);
+  });
+
+  it('звук выключен целиком: не просыпается', () => {
+    expect(shouldWakeAudio(audio({ muteAll: true }))).toBe(false);
+    expect(shouldWakeAudio(audio({ masterVolume: 0 }))).toBe(false);
   });
 });

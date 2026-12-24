@@ -302,7 +302,7 @@ describe('explainRequirements', () => {
 
   it('ресурс без производителя: пустое «построить», а не выдуманное здание', () => {
     const req = explainRequirements({ kind: 'resource', refId: 'computer' }, PLASTIC_CATALOG);
-    expect(req).toEqual({ build: [], moreProducers: 0, inputsFor: null, inputs: [], energy: null });
+    expect(req).toEqual({ build: [], moreProducers: 0, inputsFor: null, inputs: [], energy: null, credits: null });
   });
 
   it('неизвестная цель и энергия — null', () => {

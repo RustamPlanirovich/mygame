@@ -7,6 +7,7 @@ import {
   getSpecialFeatureColor, 
   getDiscoveryCost 
 } from '../../utils/galaxyGenerator';
+import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { notify } from '../../utils/notifications';
 import { dangerLabel, localizeGalaxyBonus, localizeGeneratedName, resourceLabel, specialFeatureLabel, technologyLabel } from '../../core/i18n/label';
 import { GameIcon, IconText } from '../ui/icons';
@@ -47,6 +48,10 @@ export function GalaxyMap() {
   const unlockGalaxy = useGameStore((s) => s.unlockGalaxy);
   const influence = useGameStore((s) => s.currency.influence);
   const credits = useGameStore((s) => s.currency.credits);
+  // «Карта Звёзд»: цена на карточке и в списании одна.
+  const costMultiplier = useGameStore(
+    (s) => calculateArtifactBonuses(s.artifacts.discovered, s.artifacts.equipped).galaxyUnlockCost,
+  );
   
   // Procedural galaxies
   const proceduralGalaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
@@ -75,6 +80,7 @@ export function GalaxyMap() {
         technologies: unlockedTechnologies,
         credits,
         influence,
+        costMultiplier,
       });
       if (!block) {
         unlockGalaxy(galaxyId);
@@ -207,7 +213,7 @@ export function GalaxyMap() {
 
                     {/* Цена открытия — видна до клика; красным то, чего не хватает. */}
                     {!isUnlocked && (() => {
-                      const cost = galaxyUnlockCost(galaxyId);
+                      const cost = galaxyUnlockCost(galaxyId, costMultiplier);
                       if (cost.credits <= 0 && cost.influence <= 0) return null;
                       return (
                         <span className="px-1.5 py-0.5 rounded bg-gray-800/60 text-gray-300">
@@ -289,12 +295,12 @@ export function GalaxyMap() {
                     Сгенерировать #{8 + proceduralGalaxies.length}
                   </div>
                   <div className="text-[10px] text-gray-400">
-                    Стоимость: {formatNumber(getDiscoveryCost(8 + proceduralGalaxies.length))} <GameIcon icon="💰" />
+                    Стоимость: {formatNumber(getDiscoveryCost(8 + proceduralGalaxies.length, costMultiplier))} <GameIcon icon="💰" />
                   </div>
                 </div>
                 <button
                   onClick={generateProceduralGalaxy}
-                  disabled={credits.lt(getDiscoveryCost(8 + proceduralGalaxies.length))}
+                  disabled={credits.lt(getDiscoveryCost(8 + proceduralGalaxies.length, costMultiplier))}
                   className="px-3 py-1.5 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-700 
                            disabled:cursor-not-allowed text-white text-xs rounded-lg transition-colors flex-shrink-0"
                 >

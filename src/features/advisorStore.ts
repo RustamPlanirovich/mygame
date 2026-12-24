@@ -313,6 +313,24 @@ let slotEpoch = 0;
  * пропадал (аудит 12.2026, п. 43). Теперь он лежит в сейве слота, рядом с финансами: см.
  * registerAdvisorBridge внизу файла.
  */
+/**
+ * С чем автотрейдер остаётся без игрока. Профиль риска — в словах сервера: туда уходило «high»,
+ * он такого не знает, и без игрока все торговали как «сбалансированные» (аудит 12.2026, п. 208).
+ */
+export function offlineTradingState() {
+  const { autoTrading } = useAdvisorStore.getState().advisor;
+  const finance = useFinanceStore.getState();
+  return {
+    autotraderEnabled: autoTrading.enabled,
+    riskTolerance: RISK_PROFILE[autoTrading.riskTolerance] ?? RISK_PROFILE.medium,
+    maxInvestmentPercent: autoTrading.maxInvestmentPercent,
+    takeProfitPercent: autoTrading.takeProfitPercent,
+    stopLossPercent: autoTrading.stopLossPercent,
+    portfolio: finance.positions,
+    balance: finance.bank.balance,
+  };
+}
+
 export const useAdvisorStore = create<AdvisorStore>()(
     (set, get) => ({
       advisor: INITIAL_ADVISOR_STATE,
@@ -1090,28 +1108,13 @@ export const useAdvisorStore = create<AdvisorStore>()(
       // ========================================
 
       saveOfflineState: async (slotId: number) => {
-        const state = get();
-        const financeStore = useFinanceStore.getState();
-        
-        if (state.advisor.tier !== 'premium') {
-          return; // Только для премиум пользователей
-        }
+        if (get().advisor.tier !== 'premium') return;
         
         try {
           await fetchWithAuth('/offline-trading/save-state', {
             method: 'POST',
-            body: JSON.stringify({
-              slotId,
-              autotraderEnabled: state.advisor.autoTrading.enabled,
-              riskTolerance: state.advisor.autoTrading.riskTolerance,
-              maxInvestmentPercent: state.advisor.autoTrading.maxInvestmentPercent,
-              takeProfitPercent: state.advisor.autoTrading.takeProfitPercent,
-              stopLossPercent: state.advisor.autoTrading.stopLossPercent,
-              portfolio: financeStore.positions,
-              balance: financeStore.bank.balance,
-            }),
+            body: JSON.stringify({ slotId, ...offlineTradingState() }),
           });
-          console.log('[Offline Trading] State saved');
         } catch (error) {
           console.error('[Offline Trading] Failed to save state:', error);
         }
@@ -1124,7 +1127,8 @@ export const useAdvisorStore = create<AdvisorStore>()(
             body: JSON.stringify({ slotId }),
           });
           
-          if (response.ok && response.hasOfflineProfit) {
+          // Ни одной сделки — рассказывать не о чем: окно открывалось с «+0» (аудит 12.2026, п. 208).
+          if (response.ok && response.hasOfflineProfit && response.tradesExecuted > 0) {
             const result: OfflineProfitResult = {
               hasOfflineProfit: true,
               offlineMinutes: response.offlineMinutes,

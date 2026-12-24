@@ -26,63 +26,34 @@
  * ФАЙЛЫ ПРОШЛЫХ СБОРОК ПЕРЕЕЗЖАЮТ В НОВУЮ (аудит 12.2026, п. 8)
  * Вкладка, открытая до выкатки, подгружает окна по именам СВОЕЙ сборки. Раньше этих файлов уже не
  * было, и игра падала целиком на первом же открытом окне. Теперь они лежат рядом с новыми ещё
- * RETIRED_DAYS дней — имена с хешем содержимого, столкнуться не могут. Когда файл выбыл, помнит
- * .retired-assets.json: по дате самого файла этого не узнать.
+ * неделю — имена с хешем содержимого, столкнуться не могут (carryAssets в dist-store.mjs).
+ *
+ * ПРОШЛАЯ СБОРКА ОСТАЁТСЯ В dist.prev (п. 177): раньше она удалялась сразу, и вернуть игру после
+ * неудачной выкатки было нечем, кроме новой сборки. Возвращает её `npm run deploy:rollback`.
  *
  * Рядом пишется build.json — коммит и время сборки: по нему /api/health и tools/check-deploy.mjs
- * отличают удачную выкатку от старой версии (п. 176).
+ * отличают удачную выкатку от старой версии (п. 176), а откат узнаёт, к какому коду вернулся.
  */
 
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, linkSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { carryAssets, isBuild, promoteNext, readBuild, restoreInterrupted } from './dist-store.mjs';
 
 // fileURLToPath, а не .pathname: тот отдаёт путь закодированным, и в папке с кириллицей или пробелом скрипт её не находит.
 // Аргументом можно передать другую папку — так подмену проверяет тест.
 const ROOT = process.argv[2] ?? fileURLToPath(new URL('..', import.meta.url));
 const STAGING = join(ROOT, 'dist.next');
 const LIVE = join(ROOT, 'dist');
-const PREVIOUS = join(ROOT, 'dist.prev');
-const RETIRED_LIST = '.retired-assets.json';
-const RETIRED_DAYS = 7;
 
-if (!existsSync(join(STAGING, 'index.html'))) {
+restoreInterrupted(ROOT);
+
+if (!isBuild(STAGING)) {
   console.error(
     `publish-dist: в ${STAGING} нет index.html — публиковать нечего, dist/ оставлен без изменений`,
   );
   process.exit(1);
-}
-
-/** Переносит в новую сборку файлы прежних, которых в ней нет. Возвращает, сколько перенесено. */
-function keepRetiredAssets() {
-  const from = join(LIVE, 'assets');
-  const to = join(STAGING, 'assets');
-  if (!existsSync(from) || !existsSync(to)) return 0;
-
-  let since = {};
-  try {
-    since = JSON.parse(readFileSync(join(LIVE, RETIRED_LIST), 'utf8'));
-  } catch {
-    /* первая публикация со списком или он повреждён: выбывшими считаем файлы с этой минуты */
-  }
-
-  const now = Date.now();
-  const retired = {};
-  for (const file of readdirSync(from)) {
-    const target = join(to, file);
-    if (existsSync(target)) continue; // файл не изменился и остался в сборке
-    const retiredAt = since[file] ?? now;
-    if (now - retiredAt > RETIRED_DAYS * 24 * 60 * 60 * 1000) continue;
-    try {
-      linkSync(join(from, file), target); // жёсткая ссылка: без копирования мегабайтов
-    } catch {
-      copyFileSync(join(from, file), target);
-    }
-    retired[file] = retiredAt;
-  }
-  writeFileSync(join(STAGING, RETIRED_LIST), JSON.stringify(retired));
-  return Object.keys(retired).length;
 }
 
 function currentCommit() {
@@ -95,14 +66,18 @@ function currentCommit() {
   }
 }
 
-writeFileSync(join(STAGING, 'build.json'), JSON.stringify({ commit: currentCommit(), builtAt: new Date().toISOString() }));
-const kept = keepRetiredAssets();
-
-// Остаток от прерванного деплоя: dist.prev мог не удалиться, и тогда rename ниже упадёт.
-rmSync(PREVIOUS, { recursive: true, force: true });
-
-if (existsSync(LIVE)) renameSync(LIVE, PREVIOUS);
-renameSync(STAGING, LIVE);
-rmSync(PREVIOUS, { recursive: true, force: true });
+const commit = currentCommit();
+const replaced = readBuild(LIVE);
+writeFileSync(join(STAGING, 'build.json'), JSON.stringify({ commit, builtAt: new Date().toISOString() }));
+const kept = carryAssets(LIVE, STAGING);
+/*
+ * Сломанную папку в прошлые не берём: возвращаться к ней незачем. Тот же коммит, собранный ещё раз
+ * (повтор неудачной выкатки), тоже: он вытеснил бы последнюю исправную сборку своей копией.
+ */
+promoteNext(ROOT, { keepPrevious: !isBuild(LIVE) || (commit !== null && replaced.commit === commit) });
 
 console.log(`publish-dist: dist.next -> dist (сборка опубликована, файлов прошлых сборок сохранено: ${kept})`);
+const previous = readBuild(join(ROOT, 'dist.prev'));
+if (previous.builtAt) {
+  console.log(`publish-dist: для отката хранится сборка ${previous.commit ?? 'без коммита'} от ${previous.builtAt} — npm run deploy:rollback`);
+}

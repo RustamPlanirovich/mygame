@@ -1,12 +1,15 @@
 import { useGameStore } from '../../features/gameStore';
 import { D, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
-import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, getUpgradeEffect, prestigeUpgradeCost } from '../../core/constants/prestige';
+import { CHAPTER_CLEAR_QP, PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, getUpgradeEffect, prestigeUpgradeCost } from '../../core/constants/prestige';
 import { ENDING_COUNT, achievedEndingIds } from '../../core/constants/megastructures';
-import { BASE_ASCENSION_REQUIREMENTS } from '../../core/constants/ascension';
+import { ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../../core/constants/ascension';
+import { OWN_PRODUCTION_MIN } from '../../core/constants/scenario';
 import { QuantumBlueprintsSection } from './QuantumBlueprintsSection';
 import { PrestigeMapPicker } from './PrestigeMapPicker';
 import { PrestigeRunSummary } from './PrestigeRunSummary';
-import { chapterStepsRemaining, isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { SandboxExit } from './SandboxExit';
+import { isSandboxMap } from '../../core/constants/maps';
+import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import type { PrestigeUpgradeId } from '../../core/gameTypes';
 import type { MapId } from '../../core/gameTypes.maps';
 import { RotateCcw, Zap, Star, Info } from 'lucide-react';
@@ -14,6 +17,8 @@ import { useCallback, useState } from 'react';
 import { Modal } from '../ui';
 import { askConfirm } from '../../features/confirmStore';
 import { ascensionMessage, prestigeMessage } from '../../core/systems/confirmTexts';
+import { runLossLines } from '../../core/systems/runLoss';
+import { bankFacts } from '../../features/financeStore';
 import { GameIcon, IconText } from '../ui/icons';
 
 type TabType = 'prestige' | 'ascension';
@@ -23,12 +28,13 @@ export function PrestigePanel() {
     prestige,
     endgame,
     ascension,
+    megastructures,
     calculatePrestigeGain, 
     performPrestige, 
     buyPrestigeUpgrade,
     toggleFastMode,
-    checkAscensionRequirements,
     calculateAscensionGain,
+    buyAscensionUpgrade,
     performAscension,
   } = useGameStore();
 
@@ -41,6 +47,7 @@ export function PrestigePanel() {
   const scenarioCompleted = useGameStore((s) => s.scenario.completedIds);
   const currentMapId = useGameStore((s) => (s.maps?.currentMapId ?? 'map_crash_site') as MapId);
   const [runMapId, setRunMapId] = useState<MapId>(currentMapId);
+  const inSandbox = isSandboxMap(currentMapId);
 
   /*
    * Панель подписана на весь стор (`useGameStore()` без селектора), поэтому
@@ -60,17 +67,24 @@ export function PrestigePanel() {
   const totalBonuses = getTotalPrestigeBonuses(prestige);
   // Тот же список, что у кнопки покупки в сторе: прошлые забеги цикла плюс текущий (bigplan 59).
   const endingsAchieved = achievedEndingIds({ prestige, endgame });
-  const canAscend = checkAscensionRequirements();
+  // Те же требования проверяет стор (checkAscensionRequirements).
+  const ascensionNeeds = ascensionStatus(prestige, megastructures);
+  const canAscend = ascensionNeeds.met && !inSandbox;
+  const ascensionMultipliers = ascensionRunMultipliers(ascension);
+  // Главу уже проходили в прошлом цикле: за пустой перезапуск она не платит (аудит 12.2026, п. 45).
+  const chapterIdle = useGameStore((s) => chapterReward(s) === 'idle');
   const ascensionGain = calculateAscensionGain();
 
   /*
    * Престиж и вознесение стирали базу одним кликом (аудит 12.2026, п. 127). Спрашиваем всегда:
    * настройка «Подтверждение сноса» — про здания, а здесь на кону весь забег.
    */
+  // Банк и взносы — с суммами на момент нажатия, а не на момент отрисовки.
+  const lossesNow = () => runLossLines({ bank: bankFacts(), megastructures: useGameStore.getState().megastructures });
   const confirmPrestige = async () => {
     const agreed = await askConfirm({
       title: 'Начать новый забег?',
-      message: prestigeMessage(quantumGain),
+      message: prestigeMessage(quantumGain, lossesNow()),
       confirmText: 'Престиж',
       type: 'alert',
     });
@@ -79,7 +93,7 @@ export function PrestigePanel() {
   const confirmAscension = async () => {
     const agreed = await askConfirm({
       title: 'Вознестись?',
-      message: ascensionMessage(ascensionGain),
+      message: ascensionMessage(ascensionGain, lossesNow()),
       confirmText: 'Вознестись',
       type: 'alert',
     });
@@ -262,10 +276,11 @@ export function PrestigePanel() {
         </div>
 
         {/* Что останется, что уйдёт, за что платят — до кнопки, а не после (Scens/19, этап 4.2). */}
-        <PrestigeRunSummary />
+        {inSandbox ? <SandboxExit onExit={setRunMapId} /> : <PrestigeRunSummary />}
 
         {/* Кнопка престижа */}
         {/* Градиент на панели — только у кнопки престижа (Scens/17, §5.4): карточка вокруг плоская. */}
+        {!inSandbox && (
         <div className="mt-2 p-2 rounded-lg border border-purple-500/30 bg-purple-900/20">
           <p className="text-white text-center mb-1 text-[11px]">
             При престиже вы получите: <span className="font-bold text-cyan-400">{quantumGain} Quantum Points</span>
@@ -293,6 +308,12 @@ export function PrestigePanel() {
               Quantum Points
             </p>
           )}
+          {chapterIdle && (
+            <p className="text-[10px] text-gray-400 text-center mb-2">
+              За эту главу ещё +{CHAPTER_CLEAR_QP} QP — когда база забега заработает: пик от{' '}
+              {formatNumber(D(OWN_PRODUCTION_MIN.get()))} ₡/с
+            </p>
+          )}
           {canChoosePlanet && <PrestigeMapPicker value={runMapId} onChange={setRunMapId} />}
           <button
             onClick={() => void confirmPrestige()}
@@ -306,6 +327,7 @@ export function PrestigePanel() {
             <GameIcon icon="✨" /> ПРЕСТИЖ <GameIcon icon="✨" />
           </button>
         </div>
+        )}
       </div>
 
       {/* Колонки ниже — по ширине панели, а не окна (аудит 12.2026, п. 185): см. ArtifactsPanel. */}
@@ -380,16 +402,16 @@ export function PrestigePanel() {
               <h3 className="text-sm font-bold text-white mb-1">Бонусы Вознесения:</h3>
               <div className="grid grid-cols-2 gap-1 text-[10px]">
                 <div className="text-cyan-400">
-                  <GameIcon icon="🌀" /> QP Gain: x{ascension.multipliers.qpGain.toFixed(2)}
+                  <GameIcon icon="🌀" /> Получение QP: x{ascensionMultipliers.qpGain.toFixed(2)}
                 </div>
                 <div className="text-green-400">
-                  <GameIcon icon="📦" /> Производство: x{ascension.multipliers.globalProduction.toFixed(2)}
+                  <GameIcon icon="📦" /> Производство: x{ascensionMultipliers.globalProduction.toFixed(2)}
                 </div>
                 <div className="text-purple-400">
-                  <GameIcon icon="🔬" /> Исследования: x{ascension.multipliers.researchSpeed.toFixed(2)}
+                  <GameIcon icon="🔬" /> Исследования: x{ascensionMultipliers.researchSpeed.toFixed(2)}
                 </div>
                 <div className="text-yellow-400">
-                  <GameIcon icon="💰" /> Стартовые кредиты: +{formatNumber(ascension.multipliers.startingCredits)}
+                  <GameIcon icon="💰" /> Стартовые кредиты: +{formatNumber(ascensionMultipliers.startingCredits)}
                 </div>
               </div>
             </div>
@@ -415,17 +437,56 @@ export function PrestigePanel() {
           <div className="cyber-panel p-2">
             <h3 className="text-sm font-bold text-white mb-1.5">Требования для Вознесения:</h3>
             <div className="space-y-0.5 text-[10px]">
-              {/* Порог — из констант: здесь стояла захардкоженная десятка, а правило давно 6. */}
-              <div className={prestige.prestigeCount >= BASE_ASCENSION_REQUIREMENTS.minPrestigeCount ? 'text-green-400' : 'text-red-400'}>
-                <IconText>{prestige.prestigeCount >= BASE_ASCENSION_REQUIREMENTS.minPrestigeCount ? '✓' : '✗'}</IconText>{' '}
-                {BASE_ASCENSION_REQUIREMENTS.minPrestigeCount}+ Престижей ({prestige.prestigeCount}/{BASE_ASCENSION_REQUIREMENTS.minPrestigeCount})
-              </div>
-              <div className={prestige.lifetimeQuantumPoints >= 1000000 ? 'text-green-400' : 'text-red-400'}>
-                <IconText>{prestige.lifetimeQuantumPoints >= 1000000 ? '✓' : '✗'}</IconText> 1M+ Lifetime QP ({formatNumber(prestige.lifetimeQuantumPoints)}/1M)
-              </div>
-              <div className="text-gray-400">
-                <GameIcon icon="✓" /> Все мегаструктуры построены (проверка в игре)
-              </div>
+              {(
+                [
+                  ['Престижей', ascensionNeeds.prestiges],
+                  ['Quantum Points за всё время', ascensionNeeds.quantumPoints],
+                  ['Мегаструктур в этом забеге', ascensionNeeds.megastructures],
+                ] as const
+              ).map(([label, { have, need, met }]) => (
+                <div key={label} className={met ? 'text-green-400' : 'text-red-400'}>
+                  <IconText>{met ? '✓' : '✗'}</IconText> {label}: {have.toLocaleString('ru-RU')} из {need.toLocaleString('ru-RU')}
+                </div>
+              ))}
+              {/* QP зачисляет только престиж, а он сносит мегаструктуры: порядок действий неочевиден. */}
+              {!ascensionNeeds.quantumPoints.met && (
+                <p className="text-gray-400 pt-1">
+                  QP зачисляются при престиже, а он сносит мегаструктуры. Поэтому сначала наберите очки, а
+                  мегаструктуры для вознесения постройте в забеге после этого.
+                </p>
+              )}
+            </div>
+          </div>
+
+          {/* Улучшения за AP: список был в данных, а купить его было негде (аудит 12.2026, п. 74). */}
+          <div className="cyber-panel p-2">
+            <h3 className="text-sm font-bold text-white mb-1.5">Улучшения за Ascension Points:</h3>
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,13rem),1fr))] gap-2">
+              {Object.values(ASCENSION_UPGRADES).map((upgrade) => {
+                const level = ascension.upgrades[upgrade.id] ?? 0;
+                const affordable = ascension.ascensionPoints >= upgrade.cost;
+                return (
+                  <div key={upgrade.id} className="border border-gray-600 bg-gray-800/50 rounded-lg p-2">
+                    <div className="flex items-center justify-between gap-1 text-xs font-bold text-white">
+                      <span className="min-w-0 truncate"><GameIcon icon={upgrade.icon} /> {upgrade.name}</span>
+                      {level > 0 && <span className="text-[10px] text-purple-300">ур. {level}</span>}
+                    </div>
+                    <p className="text-[10px] text-gray-400 my-1">
+                      +{formatPercent(upgrade.bonus, 0)} {upgrade.effectLabel} за уровень
+                      {level > 0 && `, сейчас +${formatPercent(upgrade.bonus * level, 0)}`}. Не сгорает никогда.
+                    </p>
+                    <button
+                      onClick={() => buyAscensionUpgrade(upgrade.id)}
+                      disabled={!affordable}
+                      className={`w-full px-2 py-1 rounded font-bold text-[11px] ${
+                        affordable ? 'bg-purple-600 hover:bg-purple-700 text-white' : 'bg-gray-700 text-gray-500 cursor-not-allowed'
+                      }`}
+                    >
+                      Купить за {upgrade.cost} AP
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -438,8 +499,13 @@ export function PrestigePanel() {
               <GameIcon icon="⚠️" /> ПОЛНЫЙ СБРОС! Все престиж-улучшения и прогресс будут потеряны!
             </p>
             <p className="text-[10px] text-gray-400 text-center mb-2">
-              Вы сохраните только Ascension Points и бонусы вознесения
+              Останутся Ascension Points, купленные за них улучшения и бонусы вознесения
             </p>
+            {inSandbox && (
+              <p className="text-[11px] text-yellow-300 text-center mb-2">
+                Из «Творческого режима» вознестись нельзя: выпуск здесь ускорен. Начните забег на обычной планете.
+              </p>
+            )}
             <button
               onClick={() => void confirmAscension()}
               disabled={!canAscend}

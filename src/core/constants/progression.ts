@@ -296,20 +296,6 @@ const STORAGE_CAPS_PER_LEVEL = balanceDecimal(
   },
   D('0.10'),
 );
-const STORAGE_CAPS_PER_QUBIT = balanceDecimal(
-  {
-    key: 'research.storage_caps.per_qubit',
-    group: 'Исследования',
-    section: UPGRADE_DEFS.storage_caps.name,
-    label: 'Прибавка к вместимости за каждый кубит',
-    hint: 'Доля: 0.02 — +2% за кубит',
-    default: 0.02,
-    min: 0,
-    max: 10,
-    step: 0.005,
-  },
-  D('0.02'),
-);
 const KERNEL_SPEED_PER_LEVEL = balanceNumber({
   key: 'research.kernel_speed.per_level',
   group: 'Исследования',
@@ -320,17 +306,6 @@ const KERNEL_SPEED_PER_LEVEL = balanceNumber({
   min: 0,
   max: 10,
   step: 0.01,
-});
-const KERNEL_SPEED_PER_QUBIT = balanceNumber({
-  key: 'research.kernel_speed.per_qubit',
-  group: 'Исследования',
-  section: UPGRADE_DEFS.kernel_speed.name,
-  label: 'Ускорение зданий за каждый кубит',
-  hint: 'Доля: 0.02 — +2% за кубит',
-  default: 0.02,
-  min: 0,
-  max: 10,
-  step: 0.005,
 });
 const OVERCLOCKER_SPEED = balanceNumber({
   key: 'demons.overclocker.speed_multiplier',
@@ -383,20 +358,6 @@ const COMBAT_PER_LEVEL = balanceDecimal(
   },
   D('0.10'),
 );
-const COMBAT_PER_QUBIT = balanceDecimal(
-  {
-    key: 'research.combat_protocols.per_qubit',
-    group: 'Исследования',
-    section: UPGRADE_DEFS.combat_protocols.name,
-    label: 'Усиление обороны за каждый кубит',
-    hint: 'Доля: 0.02 — +2% за кубит',
-    default: 0.02,
-    min: 0,
-    max: 10,
-    step: 0.005,
-  },
-  D('0.02'),
-);
 
 export const upgradeCost = (id: UpgradeId, level: number) => {
   const def = UPGRADE_DEFS[id];
@@ -410,14 +371,14 @@ export const upgradeCost = (id: UpgradeId, level: number) => {
 export const computeTradeMultiplier = (levels: Record<UpgradeId, number>) =>
   1 + TRADE_MARGIN_PER_LEVEL.get() * (levels.trade_margin ?? 0);
 
-export const computeCapsMultiplier = (levels: Record<UpgradeId, number>, qubits: Decimal) => {
+export const computeCapsMultiplier = (levels: Record<UpgradeId, number>) => {
   const l = levels.storage_caps ?? 0;
-  return D(1).add(STORAGE_CAPS_PER_LEVEL.dec().mul(l)).add(STORAGE_CAPS_PER_QUBIT.dec().mul(qubits));
+  return D(1).add(STORAGE_CAPS_PER_LEVEL.dec().mul(l));
 };
 
-export const computeSpeedMultiplier = (levels: Record<UpgradeId, number>, qubits: Decimal, overclockerActive: boolean) => {
+export const computeSpeedMultiplier = (levels: Record<UpgradeId, number>, overclockerActive: boolean) => {
   const l = levels.kernel_speed ?? 0;
-  const base = 1 + KERNEL_SPEED_PER_LEVEL.get() * l + KERNEL_SPEED_PER_QUBIT.get() * Number(qubits.toString());
+  const base = 1 + KERNEL_SPEED_PER_LEVEL.get() * l;
   return base * (overclockerActive ? OVERCLOCKER_SPEED.get() : 1);
 };
 
@@ -426,7 +387,7 @@ export const computeBandwidth = (levels: Record<UpgradeId, number>) => {
   return BANDWIDTH_BASE.dec().mul(D(1).add(BANDWIDTH_PER_LEVEL.dec().mul(l)));
 };
 
-export const computeCombatMultiplier = (levels: Record<UpgradeId, number>, qubits: Decimal) => {
+export const computeCombatMultiplier = (levels: Record<UpgradeId, number>) => {
   const l = levels.combat_protocols ?? 0;
-  return D(1).add(COMBAT_PER_LEVEL.dec().mul(l)).add(COMBAT_PER_QUBIT.dec().mul(qubits));
+  return D(1).add(COMBAT_PER_LEVEL.dec().mul(l));
 };

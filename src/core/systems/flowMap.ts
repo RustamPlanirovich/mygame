@@ -85,6 +85,40 @@ export function flowEdges(window: FlowWindow, now: number, windowMs = FLOW_WINDO
   return out;
 }
 
+/** Прямоугольник на поле в тех же единицах, что и `center`. */
+export interface FlowViewport {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * Что нарисовать: перевозки, задевающие экран, самые крупные первыми, не больше `limit`.
+ * `hidden` — сколько не поместилось: об этом говорит легенда, иначе игрок ищет завод без стрелки и
+ * считает его сломанным (аудит 12.2026, п. 198).
+ */
+export function pickFlows(
+  edges: readonly FlowEdge[],
+  center: (x: number, y: number) => { px: number; py: number },
+  view: FlowViewport,
+  limit: number,
+): { shown: FlowEdge[]; hidden: number } {
+  const onScreen = edges.filter(({ from, to }) => {
+    const a = center(from.x, from.y);
+    const b = center(to.x, to.y);
+    return (
+      Math.max(a.px, b.px) >= view.left &&
+      Math.min(a.px, b.px) <= view.right &&
+      Math.max(a.py, b.py) >= view.top &&
+      Math.min(a.py, b.py) <= view.bottom
+    );
+  });
+  if (onScreen.length <= limit) return { shown: onScreen, hidden: 0 };
+  onScreen.sort((a, b) => b.perSecond - a.perSecond);
+  return { shown: onScreen.slice(0, limit), hidden: onScreen.length - limit };
+}
+
 /**
  * Толщина стрелки по объёму: логарифм, а не линия — объёмы на одной карте различаются на
  * порядки (руда против микросхем), и линейная шкала рисовала бы либо канаты, либо нитки.

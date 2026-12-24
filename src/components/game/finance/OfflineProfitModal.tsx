@@ -12,10 +12,15 @@ import { GameIcon, IconText } from '../../ui/icons';
 
 interface OfflineProfitModalProps {
   onClose: () => void;
-  onCollect: () => void;
 }
 
-export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose, onCollect }) => {
+const OFFLINE_RISK_LABEL: Record<string, string> = {
+  conservative: '🛡️ Консервативный',
+  balanced: '⚖️ Сбалансированный',
+  aggressive: '🚀 Агрессивный',
+};
+
+export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose }) => {
   // Точечные подписки: окно перерисовывается только когда меняется офлайн-прибыль,
   // а не на каждое обновление advisor/finance-стора.
   const offlineProfit = useAdvisorStore((s) => s.offlineProfit);
@@ -30,7 +35,7 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose,
   const profit = parseFloat(offlineProfit.totalProfit || '0');
   const isPositive = profit >= 0;
 
-  // Итог применяется и по кнопке, и при закрытии окна. Убыток раньше только показывался:
+  // Итог применяется и по кнопке, и по крестику. Убыток раньше только показывался:
   // минус на экране был, а счёт не менялся, и агрессивный профиль торговал без риска.
   // Списываем не больше остатка — в долг офлайн-трейдер игрока не загоняет.
   const applyResult = () => {
@@ -43,24 +48,12 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose,
     clearOfflineProfit();
   };
 
-  const handleCollect = () => {
-    applyResult();
-    onCollect();
-  };
-
   const handleClose = () => {
     applyResult();
     onClose();
   };
 
-  const riskLabel =
-    offlineProfit.riskTolerance === 'conservative'
-      ? '🛡️ Консервативный'
-      : offlineProfit.riskTolerance === 'balanced'
-        ? '⚖️ Сбалансированный'
-        : offlineProfit.riskTolerance === 'aggressive'
-          ? '🚀 Агрессивный'
-          : '';
+  const riskLabel = OFFLINE_RISK_LABEL[offlineProfit.riskTolerance ?? ''];
 
   return (
     <Modal
@@ -71,19 +64,14 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose,
       title="С возвращением!"
       subtitle={`Пока вас не было (${offlineProfit.offlineTimeFormatted}), ваш AI-трейдер работал`}
       footer={
-        <div className="flex gap-3">
-          <button type="button" onClick={handleClose} className="btn flex-1">
-            Закрыть
-          </button>
-          <button
-            type="button"
-            data-autofocus
-            onClick={handleCollect}
-            className={`${isPositive ? 'btn-primary' : 'btn'} flex-1`}
-          >
-            <IconText>{isPositive ? '💰 Забрать прибыль' : 'Понятно'}</IconText>
-          </button>
-        </div>
+        <button
+          type="button"
+          data-autofocus
+          onClick={handleClose}
+          className={`${isPositive ? 'btn-primary' : 'btn'} w-full`}
+        >
+          <IconText>{isPositive ? '💰 Забрать прибыль' : 'Понятно'}</IconText>
+        </button>
       }
     >
       <div className="space-y-4 p-4">
@@ -111,10 +99,12 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose,
         {/* Детали. Строки «подпись — значение», а не <Stat>: значение слева —
             текст, и моноширинный шрифт <Stat> смотрелся бы на нём чужеродно. */}
         <div className="card">
-          <div className="flex justify-between text-sm mb-2">
-            <span className="text-content-faint">Профиль риска:</span>
-            <span className="text-content-primary">{riskLabel}</span>
-          </div>
+          {riskLabel && (
+            <div className="flex justify-between text-sm mb-2">
+              <span className="text-content-faint">Профиль риска:</span>
+              <span className="text-content-primary"><IconText>{riskLabel}</IconText></span>
+            </div>
+          )}
           <div className="flex justify-between text-sm">
             <span className="text-content-faint">Эффективность офлайн:</span>
             <span className="font-mono tabular-nums text-warning">
@@ -167,114 +157,3 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose,
     </Modal>
   );
 };
-
-/**
- * Хук для автоматического сохранения состояния и heartbeat
- */
-export function useOfflineTrading(slotId: number | null) {
-  const { advisor, saveOfflineState, sendHeartbeat, calculateOfflineProfit } = useAdvisorStore();
-  const [hasCalculated, setHasCalculated] = React.useState(false);
-
-  // Проверяем, есть ли хотя бы базовый тариф
-  const hasAdvisor = advisor.tier === 'basic' || advisor.tier === 'premium';
-
-  // Логируем состояние при первой загрузке
-  React.useEffect(() => {
-    console.log('[OfflineTrading] Hook initialized:', {
-      slotId,
-      advisorTier: advisor.tier,
-      hasAdvisor,
-      autotraderEnabled: advisor.autoTrading.enabled,
-      hasToken: !!localStorage.getItem('authToken'),
-    });
-  }, []);
-
-  // Рассчитываем офлайн-прибыль при загрузке (даже без премиума - чтобы проверить)
-  React.useEffect(() => {
-    if (slotId && !hasCalculated) {
-      console.log('[OfflineTrading] Calculating offline profit for slot:', slotId);
-      calculateOfflineProfit(slotId).then((result) => {
-        console.log('[OfflineTrading] Calculate result:', result);
-        setHasCalculated(true);
-      }).catch((err) => {
-        console.error('[OfflineTrading] Calculate error:', err);
-      });
-    }
-  }, [slotId, calculateOfflineProfit, hasCalculated]);
-
-  // Сохраняем состояние при изменении настроек автотрейдера (без проверки тарифа)
-  React.useEffect(() => {
-    if (slotId) {
-      console.log('[OfflineTrading] Saving state for slot:', slotId, 'autotrader:', advisor.autoTrading.enabled);
-      saveOfflineState(slotId);
-    }
-  }, [
-    slotId,
-    advisor.autoTrading.enabled,
-    advisor.autoTrading.riskTolerance,
-    advisor.autoTrading.maxInvestmentPercent,
-    saveOfflineState,
-  ]);
-
-  // Heartbeat и периодическое сохранение каждые 2 минуты
-  React.useEffect(() => {
-    if (!slotId) return;
-
-    const interval = setInterval(() => {
-      console.log('[OfflineTrading] Heartbeat + save for slot:', slotId);
-      sendHeartbeat(slotId);
-      saveOfflineState(slotId);
-    }, 2 * 60 * 1000); // 2 минуты
-
-    return () => clearInterval(interval);
-  }, [slotId, sendHeartbeat, saveOfflineState]);
-
-  // Сохраняем состояние перед закрытием страницы (без проверки тарифа)
-  React.useEffect(() => {
-    if (!slotId) {
-      console.log('[OfflineTrading] No slotId, skipping beforeunload handler');
-      return;
-    }
-
-    const handleBeforeUnload = () => {
-      console.log('[OfflineTrading] beforeunload triggered, saving state...');
-      // Используем sendBeacon для надёжной отправки
-      const token = localStorage.getItem('authToken');
-      const financeState = useFinanceStore.getState();
-
-      console.log('[OfflineTrading] Beacon data:', {
-        hasToken: !!token,
-        slotId,
-        autotraderEnabled: advisor.autoTrading.enabled,
-        portfolioCount: financeState.positions?.length || 0,
-      });
-
-      if (token) {
-        const success = navigator.sendBeacon(
-          '/api/offline-trading/beacon-save',
-          new Blob([JSON.stringify({
-            token,
-            slotId,
-            autotraderEnabled: advisor.autoTrading.enabled,
-            riskTolerance: advisor.autoTrading.riskTolerance,
-            maxInvestmentPercent: advisor.autoTrading.maxInvestmentPercent,
-            takeProfitPercent: advisor.autoTrading.takeProfitPercent,
-            stopLossPercent: advisor.autoTrading.stopLossPercent,
-            portfolio: financeState.positions,
-            balance: financeState.bank.balance,
-          })], { type: 'application/json' })
-        );
-        console.log('[OfflineTrading] sendBeacon result:', success);
-      } else {
-        console.log('[OfflineTrading] No auth token, cannot send beacon');
-      }
-    };
-
-    window.addEventListener('beforeunload', handleBeforeUnload);
-    console.log('[OfflineTrading] beforeunload handler registered for slot:', slotId);
-
-    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
-  }, [slotId, advisor]);
-}
-
-export default OfflineProfitModal;

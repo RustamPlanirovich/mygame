@@ -35,7 +35,7 @@ function machine(renderMs: number, stepCostMs: number) {
       previous = time;
       const steps = runDueSteps(clock, {
         elapsedMs,
-        stepMs: stepLengthMs(60),
+        stepMs: stepLengthMs(),
         now: () => time,
         step: (dt) => {
           time += stepCostMs;
@@ -83,7 +83,7 @@ describe('скорость игры', () => {
   it('частота шагов — из админки, скорость игры от неё не зависит', () => {
     for (const perSecond of [5, 20]) {
       setTuningOverrides({ 'loop.steps_per_second': perSecond });
-      expect(stepLengthMs(60)).toBe(1000 / perSecond);
+      expect(stepLengthMs()).toBe(1000 / perSecond);
       const m = machine(16, 2);
       m.run(10_000);
       expect(m.gameMs / m.time).toBeCloseTo(1, 1);

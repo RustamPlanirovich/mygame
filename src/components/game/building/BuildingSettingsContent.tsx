@@ -1,13 +1,9 @@
 /**
- * Настройки здания (Фаза 5): режим, приоритеты, авто-продажа, правила.
- *
- * Раньше жили только в модалке BuildingSettingsPanel, которую открывала кнопка «НАСТРОЙКИ»
- * посреди инспектора. Теперь инспектор — одна панель с вкладками (Scens/17, §3.8), и это
- * содержимое рендерится прямо во вкладке «Настройки». Модалка осталась тонкой обёрткой над
- * этим же компонентом, поэтому логика настроек существует в одном экземпляре.
+ * Настройки здания (Фаза 5): режим, авто-продажа, правила.
+ * Живут во вкладке «Настройки» инспектора (Scens/17, §3.8).
  *
  * Вёрстка рассчитана на боковую панель (~400px): мелкий шрифт, плотные отступы, подвкладки
- * прокручиваются по горизонтали. В большой модалке это тоже читается, наоборот — нет.
+ * прокручиваются по горизонтали.
  */
 
 import { useState, useMemo } from 'react';
@@ -17,11 +13,10 @@ import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 import { chapterPrestigeOf, isSectionUnlocked } from '../../../core/constants/chapters';
 import {
   BUILDING_MODES,
-  PRIORITY_LABELS,
   SETTINGS_PRESETS,
   applyPreset,
+  createDefaultTileSettings,
   type BuildingMode,
-  type ResourcePriority,
   type TileBuildingSettings,
 } from '../../../core/gameTypes.buildings';
 import {
@@ -52,14 +47,12 @@ import { isBuildingDisableable } from '../../../core/constants/buildingCategorie
 import { TRADEABLE_RESOURCES } from '../../../core/constants/market';
 import { resourceLabel } from '../../../core/i18n/label';
 import type { ResourceType } from '../../../core/gameTypes';
-import { formatNumber, D } from '../../../core/math/format';
 import { GameIcon, IconText } from '../../ui/icons';
 
-export type SettingsTabId = 'mode' | 'priority' | 'auto' | 'rules';
+export type SettingsTabId = 'mode' | 'auto' | 'rules';
 
 const SETTINGS_TABS: TabItem<SettingsTabId>[] = [
   { id: 'mode', label: '⚙️ Режим' },
-  { id: 'priority', label: '📊 Приоритеты' },
   { id: 'auto', label: '🤖 Авто-продажа' },
   { id: 'rules', label: '📋 Правила' },
 ];
@@ -83,13 +76,9 @@ export function BuildingSettingsContent({ tileKey, initialTab = 'mode' }: Buildi
   const marketUnlocked = useGameStore((s) => isSectionUnlocked('market', chapterPrestigeOf(s)));
   // Остановка живёт в grid.tileDisabled — там же, где её видит кнопка в инспекторе (bigplan 42).
   const disabled = useGameStore((s) => s.grid.tileDisabled?.[tileKey] ?? false);
-  const credits = useGameStore((s) => s.currency.credits);
 
   const setBuildingMode = useGameStore((s) => s.setBuildingMode);
   const setBuildingEnabled = useGameStore((s) => s.setBuildingEnabled);
-  const setOutputPriority = useGameStore((s) => s.setOutputPriority);
-  const setInputPriority = useGameStore((s) => s.setInputPriority);
-  const repairBuilding = useGameStore((s) => s.repairBuilding);
   const updateTileSettings = useGameStore((s) => s.updateTileSettings);
 
   const building = useMemo(() =>
@@ -102,29 +91,9 @@ export function BuildingSettingsContent({ tileKey, initialTab = 'mode' }: Buildi
   }
 
   // Создаём дефолтные настройки если их нет
-  const settings: TileBuildingSettings = tileSettings ?? {
-    tileKey,
-    buildingId,
-    mode: 'normal',
-    health: 100,
-    inputPriorities: {},
-    outputPriority: 3,
-    storageLimits: [],
-    autoSell: [],
-    rules: [],
-    stats: {
-      totalProduced: '0',
-      totalConsumed: '0',
-      uptime: 100,
-      efficiency: 100,
-      lastActiveAt: Date.now(),
-      createdAt: Date.now(),
-    },
-  };
+  const settings: TileBuildingSettings = tileSettings ?? createDefaultTileSettings(tileKey, buildingId);
 
   const currentMode = BUILDING_MODES[settings.mode];
-  const repairCost = D((100 - settings.health) * 10);
-  const canRepair = credits.gte(repairCost) && settings.health < 100;
 
   /*
    * Какими ручными переключателями распоряжаются правила. Считается здесь и раздаётся
@@ -159,41 +128,9 @@ export function BuildingSettingsContent({ tileKey, initialTab = 'mode' }: Buildi
             {disabled ? (powerRules.length > 0 ? 'Остановлено правилом' : 'Отключено') : currentMode.name}
           </span>
         </div>
-
-        <div className="flex-1" />
-
-        <div className="flex items-center gap-2">
-          <span className="text-xs text-cyber-muted">Здоровье:</span>
-          {/*
-            `.meter` из дизайн-системы, но заливка красится вручную: здесь непрерывная
-            шкала (зелёный/жёлтый/красный по порогам 70/30), а `Meter` знает только
-            фиксированные семантические тона.
-          */}
-          <div className="meter w-16">
-            <div
-              className="meter-fill"
-              style={{
-                width: `${settings.health}%`,
-                // Токены интерфейса, а не hex: цвета правит администратор (core/tuning/colorParams.ts).
-                backgroundColor: settings.health > 70 ? 'var(--accent)' : settings.health > 30 ? 'var(--warning)' : 'var(--danger)'
-              }}
-            />
-          </div>
-          <span className="text-xs">{settings.health}%</span>
-        </div>
-
-        {settings.health < 100 && (
-          <button
-            onClick={() => repairBuilding(tileKey)}
-            disabled={!canRepair}
-            className="btn btn-info btn-xs"
-          >
-            <GameIcon icon="🔧" /> Ремонт ({formatNumber(repairCost)} ₡)
-          </button>
-        )}
       </div>
 
-      {/* Подвкладки: четыре штуки в боковой панели могут не влезть — ряд прокручивается. */}
+      {/* Подвкладки в узкой панели могут не влезть — ряд прокручивается. */}
       <div className="overflow-x-auto">
         <Tabs items={tabs} value={shownTab} onChange={setActiveTab} size="sm" scroll />
       </div>
@@ -208,16 +145,6 @@ export function BuildingSettingsContent({ tileKey, initialTab = 'mode' }: Buildi
             modeRules={modeRules}
             onModeChange={(mode) => setBuildingMode(tileKey, mode)}
             onEnabledChange={(enabled) => setBuildingEnabled(tileKey, enabled)}
-          />
-        )}
-
-        {shownTab === 'priority' && (
-          <PriorityTab
-            settings={settings}
-            consumedResources={consumedResources}
-            producedResources={producedResources}
-            onInputPriorityChange={(res, priority) => setInputPriority(tileKey, res, priority)}
-            onOutputPriorityChange={(priority) => setOutputPriority(tileKey, priority)}
           />
         )}
 
@@ -379,101 +306,6 @@ function ModeTab({ settings, disabled, powerRules, modeRules, onModeChange, onEn
           ))}
         </div>
       </div>
-    </div>
-  );
-}
-
-interface PriorityTabProps {
-  settings: TileBuildingSettings;
-  consumedResources: ResourceType[];
-  producedResources: ResourceType[];
-  onInputPriorityChange: (resource: ResourceType, priority: ResourcePriority) => void;
-  onOutputPriorityChange: (priority: ResourcePriority) => void;
-}
-
-function PriorityTab({ 
-  settings, 
-  consumedResources, 
-  producedResources,
-  onInputPriorityChange, 
-  onOutputPriorityChange 
-}: PriorityTabProps) {
-  const priorities: ResourcePriority[] = [1, 2, 3, 4, 5];
-
-  return (
-    <div className="space-y-4">
-      {/* Приоритет выхода */}
-      <div>
-        <h3 className="text-sm font-medium text-cyber-text mb-1">Приоритет производства</h3>
-        <p className="text-xs text-cyber-muted mb-2">
-          Здания с высоким приоритетом получают ресурсы первыми
-        </p>
-        <div className="flex gap-1.5">
-          {priorities.map(p => (
-            <button
-              key={p}
-              onClick={() => onOutputPriorityChange(p)}
-              className={`min-w-0 flex-1 py-2 rounded-lg border transition-all ${
-                settings.outputPriority === p
-                  ? 'border'
-                  : 'border-cyber-border hover:border-cyber-blue/50'
-              }`}
-              style={{ 
-                borderColor: settings.outputPriority === p ? PRIORITY_LABELS[p].color : undefined,
-                backgroundColor: settings.outputPriority === p ? PRIORITY_LABELS[p].color + '20' : undefined
-              }}
-            >
-              <p className="text-base font-bold">{p}</p>
-              <p className="text-[9px] leading-tight text-cyber-muted">{PRIORITY_LABELS[p].name}</p>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* Приоритеты входов */}
-      {consumedResources.length > 0 && (
-        <div>
-          <h3 className="text-sm font-medium text-cyber-text mb-1">Приоритеты потребления</h3>
-          <p className="text-xs text-cyber-muted mb-2">
-            При нехватке ресурсов, высокий приоритет получает первым
-          </p>
-          <div className="space-y-2">
-            {consumedResources.map(resource => {
-              const currentPriority = settings.inputPriorities[resource] ?? 3;
-              return (
-                <div key={resource} className="flex items-center gap-2 p-2 bg-cyber-darker rounded-lg">
-                  <span className="text-xs font-medium w-24 shrink-0 truncate">
-                    {resourceLabel(resource)}
-                  </span>
-                  <div className="flex gap-1 flex-1">
-                    {priorities.map(p => (
-                      <button
-                        key={p}
-                        onClick={() => onInputPriorityChange(resource, p)}
-                        className={`flex-1 py-1.5 rounded transition-all text-xs ${
-                          currentPriority === p
-                            ? 'font-bold'
-                            : 'text-cyber-muted hover:text-cyber-text'
-                        }`}
-                        style={{ 
-                          backgroundColor: currentPriority === p ? PRIORITY_LABELS[p].color + '30' : undefined,
-                          color: currentPriority === p ? PRIORITY_LABELS[p].color : undefined
-                        }}
-                      >
-                        {p}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {consumedResources.length === 0 && producedResources.length === 0 && (
-        <EmptyState title="Это здание не потребляет ресурсы" />
-      )}
     </div>
   );
 }
@@ -940,6 +772,8 @@ function TriggerRow({ trigger, ownResources, onChange, onRemove }: TriggerRowPro
             ))}
           </optgroup>
         ))}
+        {/* Старое правило с убранной метрикой: без своей строки селект показал бы чужую. */}
+        {meta?.retired && <option value={meta.id}>{meta.label}</option>}
       </select>
 
       {meta?.needsResource && (

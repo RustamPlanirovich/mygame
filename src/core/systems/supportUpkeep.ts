@@ -28,7 +28,7 @@ import { D, formatNumber } from '../math/format';
 import type { Building, ResourceType, TechnologyId } from '../gameTypes';
 import { isCultureBuilding } from '../constants/cultureBuildings';
 import { isBuildingUnlocked } from '../constants/technologies';
-import { CREDITS_PER_SECOND, INFLUENCE_PER_SECOND, RP_PER_SECOND } from '../production/currencyRates';
+import { CREDITS_PER_SECOND, isCurrencyBuilding } from '../production/currencyRates';
 import { balanceNumber } from '../tuning/balance';
 import { PLATFORM_ARMOR_IDS, PLATFORM_RADAR_IDS } from './platformDefense';
 
@@ -92,11 +92,12 @@ export function supportRole(b: RolePassport): SupportRole {
 /**
  * Уровень, за который здание поддержки платит.
  *
- * Уровень склада даёт вместимость, и расход растёт с ним. Лаборатории, политцентру и ферме он
- * пока не даёт ничего (аудит 12.2026, п. 54), и плата за него наказывала бы за уже купленное.
- * Заработает уровень — верните сюда `level` и для них.
+ * Платят за то, что уровень даёт: складу — вместимость, лаборатории, политцентру и ферме — выпуск
+ * (с п. 54 аудита 12.2026 он растёт с уровнем). Культуре, охлаждению и подстанции уровень не даёт
+ * ничего, и плата за него наказывала бы за уже купленное.
  */
-export function supportLevel(b: Pick<Building, 'productionMultipliers'>, level: number): number {
+export function supportLevel(b: Pick<Building, 'id' | 'productionMultipliers'>, level: number): number {
+  if (isCurrencyBuilding(b.id)) return level;
   for (const _res in b.productionMultipliers) return level;
   return 1;
 }
@@ -133,6 +134,8 @@ export interface SupportWorkInput {
   tileDisabled: Record<string, boolean>;
   /** То же без проверки сети: разница двух наборов — клетки, до которых сеть не дотянулась. */
   tileStopped: Record<string, boolean>;
+  /** Уровни клеток: вес лаборатории, фермы и политцентра в доле работы. */
+  tileLevels?: Readonly<Record<string, number>>;
   share: number;
   /** Доля обычных зданий: ею здания поддержки резались и раньше. */
   efficiency: number;
@@ -144,6 +147,10 @@ export interface SupportWorkInput {
  * Какую часть отдают здания поддержки, у которых есть что отдавать: очки, влияние, кредиты,
  * культура. `work` — для валют (раньше их резала общая доля), `cultureWork` — для очков культуры
  * и особых эффектов (их не резало ничего). Счастье остаётся полным: парк радует и без света.
+ *
+ * Доля валютных зданий считается по УРОВНЯМ неостановленных клеток — по тому же набору, что
+ * складывает currencyRates (п. 54): иначе лаборатория 10-го уровня вне сети убавляла бы очки
+ * как лаборатория первого, а выключенная — снижала бы выпуск работающих.
  */
 export function computeSupportWork(input: SupportWorkInput): {
   work: Record<string, number>;
@@ -158,17 +165,21 @@ export function computeSupportWork(input: SupportWorkInput): {
 
   for (const b of input.buildings) {
     const culture = isCultureBuilding(b.id);
-    if (!culture && !(b.id in RP_PER_SECOND) && !(b.id in INFLUENCE_PER_SECOND) && !(b.id in CREDITS_PER_SECOND)) continue;
+    if (!culture && !isCurrencyBuilding(b.id)) continue;
     const keys = input.tilesByBuildingId.get(b.id);
     if (!keys || keys.length === 0) continue;
 
     let supplied = 0;
+    let total = 0;
     const power = supportRole(b) === 'shed' ? shedEfficiency : efficiency;
     for (const key of keys) {
-      if (!input.tileDisabled[key]) supplied += power * input.workOf(key, b.id);
+      const weight = culture ? 1 : input.tileLevels?.[key] || 1;
+      // Остановленная лаборатория в сумму ставок не входит; культуру считают по числу зданий.
+      if (culture || !input.tileStopped[key]) total += weight;
+      if (!input.tileDisabled[key]) supplied += weight * power * input.workOf(key, b.id);
       else if (!input.tileStopped[key]) offGrid++;
     }
-    supplied /= keys.length;
+    if (total > 0) supplied /= total;
     work[b.id] = (1 - share) * efficiency + share * supplied;
     if (culture) cultureWork[b.id] = 1 - share + share * supplied;
   }
@@ -195,6 +206,8 @@ export function supplySupport(input: {
   buildings: readonly Building[];
   tilesByBuildingId: Map<string, string[]>;
   tileDisabled: Record<string, boolean>;
+  /** Уровни клеток: сырьё, как и энергию, платят за тот уровень, который что-то даёт. */
+  tileLevels?: Readonly<Record<string, number>>;
   share: number;
   dtFacilities: number;
   take: (resource: ResourceType, need: Decimal) => number;
@@ -210,9 +223,10 @@ export function supplySupport(input: {
     for (const key of keys) {
       if (input.tileDisabled[key]) continue;
       let ratio = 1;
+      const level = supportLevel(b, input.tileLevels?.[key] || 1);
       for (const res in b.consumption) {
         if (res === 'energy') continue;
-        const need = D(b.consumption[res as ResourceType] ?? 0).mul(input.dtFacilities * input.share);
+        const need = D(b.consumption[res as ResourceType] ?? 0).mul(input.dtFacilities * input.share * level);
         if (need.gt(0)) ratio = Math.min(ratio, input.take(res as ResourceType, need));
       }
       input.note(key, b.id, ratio);

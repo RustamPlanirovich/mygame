@@ -260,6 +260,8 @@ export interface Requirements {
    * нефтезавод без 2 ⚡/с просто не заработает. null — энергия зданию не нужна.
    */
   energy: { perSecond: Decimal | null; toBuild: Decimal | null } | null;
+  /** Кредиты на постройку того же здания (аудит 12.2026, п. 72); null — не нужны или цена не передана. */
+  credits: Decimal | null;
 }
 
 export interface RequirementOptions {
@@ -275,6 +277,8 @@ export interface RequirementOptions {
    * обязаны совпадать. По умолчанию — baseCost × costFactor^count, без политик.
    */
   costOf?: (building: Building) => Partial<Record<ResourceType, Decimal>>;
+  /** Кредиты за следующее здание — тоже снаружи и по той же причине. */
+  creditCostOf?: (building: Building) => Decimal;
 }
 
 const DEFAULT_MAX_PRODUCERS = 3;
@@ -390,5 +394,6 @@ export function explainRequirements(
     inputsFor: build[0] ?? null,
     inputs,
     energy,
+    credits: primary && options.creditCostOf ? positive(options.creditCostOf(primary)) : null,
   };
 }

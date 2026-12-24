@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import * as PIXI from 'pixi.js';
 import { THEME_COLORS } from '../../core/constants/themeColors';
 import { MAP_COLOR, cssColor } from '../../core/tuning/colorParams';
-import { MAP_FX_FPS, MAP_MAX_DENSITY, MAP_STATUS_MS } from '../../core/tuning/mapParams';
+import { MAP_FLOW_LIMIT, MAP_FX_FPS, MAP_MAX_DENSITY, MAP_STATUS_MS } from '../../core/tuning/mapParams';
 import { getTuningVersion } from '../../core/tuning/tuning';
 import { useGameStore, getBasePos } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
@@ -49,6 +49,7 @@ import {
 } from '../../core/math/mapPointer';
 import { activeGridOf } from '../../core/systems/activeGrid';
 import { isInsideField, resolveMapClick } from '../../core/systems/mapClick';
+import { createMapFrameGate } from '../../core/systems/mapFrameGate';
 import { createMapRedraw } from '../../core/systems/mapRedraw';
 import {
   barView,
@@ -73,7 +74,8 @@ import {
   countBaseDefense,
 } from '../../core/systems/baseDefenseStatus';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
-import { createFlowWindow, flowEdges, flowWidth, isInputStarved, recordTransports } from '../../core/systems/flowMap';
+import { getCachedSettings } from '../../utils/settingsApi';
+import { createFlowWindow, flowEdges, flowWidth, isInputStarved, pickFlows, recordTransports } from '../../core/systems/flowMap';
 import { isStorageBuilding } from '../../core/systems/storageNetwork';
 import { getIconTexture, preloadIconTextures } from '../ui/icons/pixiIcon';
 import { texturesReady } from '../ui/icons/textureCache';
@@ -597,6 +599,8 @@ export function FactoryGrid() {
   const layersRef = useRef<MapLayers | null>(null);
   const cellsRef = useRef<SceneCells>(emptySceneCells(mapDetail(1)));
   const [redraw] = useState(() => createMapRedraw(() => MAP_STATUS_MS.get()));
+  // Что рисует в сцене, обязано сказать `frameGate.sceneChanged()`: иначе новое выйдет с опозданием.
+  const [frameGate] = useState(createMapFrameGate);
   const selectionDirtyRef = useRef(true);
   // Нарисовано ли что-нибудь в живом слое: в тишине его не чистим каждый кадр заново.
   const liveShownRef = useRef(false);
@@ -967,6 +971,7 @@ export function FactoryGrid() {
       // Клетки складских модулей — узлы сети складов (bigplan 48); пересчёт только при смене поля.
       let storageKeysOf: unknown = null;
       let storageKeys = new Set<string>();
+      let byId = new Map<string, Building>();
       const drawFlows = () => {
         const s = useGameStore.getState();
         // Потоки — перевозки тика базы: на витрине они легли бы стрелками на чужие клетки.
@@ -977,6 +982,7 @@ export function FactoryGrid() {
         if (!show) {
           if (flowShown) {
             flowLayer.clear();
+            frameGate.sceneChanged();
             flowWindow.clear();
             lastTransports = null;
             flowShown = false;
@@ -993,11 +999,12 @@ export function FactoryGrid() {
         lastFlowDraw = now;
         flowShown = true;
         flowLayer.clear();
+        frameGate.sceneChanged();
 
         const base = getBasePos(s.grid);
         const baseKey = `${base.x},${base.y}`;
         if (storageKeysOf !== s.grid.tiles) {
-          const byId = new Map(s.buildings.map((b) => [b.id, b]));
+          byId = new Map(s.buildings.map((b) => [b.id, b]));
           storageKeys = new Set();
           for (const key in s.grid.tiles) {
             if (isStorageBuilding(byId.get(s.grid.tiles[key]))) storageKeys.add(key);
@@ -1006,11 +1013,26 @@ export function FactoryGrid() {
         }
         // Склад сети — та же база: груз в него и из него красится как груз в базу и из базы.
         const isStorageKey = (key: string) => key === baseKey || storageKeys.has(key);
-        for (const edge of flowEdges(flowWindow, now)) {
+        // С запасом в четверть экрана: камера едет между перерисовками стрелок.
+        const { x, y, zoom } = camRef.current;
+        const { width, height } = app.renderer;
+        const { shown, hidden } = pickFlows(
+          flowEdges(flowWindow, now),
+          cellCenter,
+          {
+            left: (-x - width / 4) / zoom,
+            top: (-y - height / 4) / zoom,
+            right: (-x + width * 1.25) / zoom,
+            bottom: (-y + height * 1.25) / zoom,
+          },
+          MAP_FLOW_LIMIT.get(),
+        );
+        useUiStore.getState().setHiddenFlows(hidden);
+        for (const edge of shown) {
           const width = flowWidth(edge.perSecond);
           if (width <= 0) continue;
           const consumerId = s.grid.tiles[edge.toKey];
-          const consumer = consumerId ? s.buildings.find((b) => b.id === consumerId) : undefined;
+          const consumer = consumerId ? byId.get(consumerId) : undefined;
           const need = Number(consumer?.consumption?.[edge.resource as ResourceType]?.toString() ?? 0);
           const buffered = Number(s.grid.buffers[edge.toKey]?.[edge.resource as ResourceType] ?? 0);
           const starved = isInputStarved(buffered, need);
@@ -1080,6 +1102,7 @@ export function FactoryGrid() {
         const box = boxRef.current;
         if (!box.active && !boxShown) return;
         boxLayer.clear();
+        frameGate.sceneChanged();
         boxShown = box.active;
         if (!box.active) return;
 
@@ -1107,6 +1130,7 @@ export function FactoryGrid() {
       };
       // Слои новые и пустые: после пересоздания app (StrictMode, смена слота) рисуем всё заново.
       redraw.invalidate();
+      frameGate.sceneChanged();
       selectionDirtyRef.current = true;
       liveShownRef.current = false;
       let frameFailed = false;
@@ -1120,6 +1144,23 @@ export function FactoryGrid() {
           setFrameError({ error });
         }
       });
+
+      /*
+       * Вывод кадра — только когда есть что показать (core/systems/mapFrameGate.ts). Свой вызов
+       * вместо того, что ставит pixi: тот рисует на каждом кадре экрана. Приоритет прежний —
+       * после всех слушателей, готовящих сцену.
+       */
+      app.ticker.remove(app.render, app);
+      app.ticker.add(
+        () => {
+          const { x, y, zoom } = camRef.current;
+          const { width: w, height: h, resolution: density } = app.renderer;
+          const view = { x, y, zoom, w, h, density };
+          if (frameGate.take(performance.now(), view, getCachedSettings().graphics.targetFPS)) app.render();
+        },
+        undefined,
+        PIXI.UPDATE_PRIORITY.LOW,
+      );
 
       app.canvas.style.display = 'block';
       app.canvas.style.width = '100%';
@@ -2486,6 +2527,7 @@ export function FactoryGrid() {
     const shown = alarm || cells.jobs.length > 0 || enemies.length > 0;
     if (!shown && !liveShownRef.current) return;
     liveShownRef.current = shown;
+    frameGate.sceneChanged();
     g.clear();
     layers.liveIcons.used = 0;
 
@@ -2628,7 +2670,7 @@ export function FactoryGrid() {
     }
 
     hideUnusedSprites(layers.liveIcons);
-  }, [showcase, showcaseCombat, baseDefenseCounts, isPeacefulMap, onPlatform, worldSize, grid]);
+  }, [showcase, showcaseCombat, baseDefenseCounts, isPeacefulMap, onPlatform, worldSize, grid, frameGate]);
 
   /** Рамки выбранной клетки и массового выделения. */
   const drawSelection = useCallback(() => {
@@ -2709,10 +2751,12 @@ export function FactoryGrid() {
       } else if (what === 'bars') {
         drawBars();
       }
+      if (what) frameGate.sceneChanged();
 
       if (selectionDirtyRef.current) {
         selectionDirtyRef.current = false;
         drawSelection();
+        frameGate.sceneChanged();
       }
 
       // Запас в 4 мс: кадры приходят не ровно, и без него 20 раз в секунду превращались бы в 15.
@@ -2721,7 +2765,7 @@ export function FactoryGrid() {
         drawLive();
       }
     };
-  }, [redraw, readLive, drawScene, drawBars, drawLive, drawSelection, grid]);
+  }, [redraw, frameGate, readLive, drawScene, drawBars, drawLive, drawSelection, grid]);
 
   // Обработчики модального окна
   const handleConfirmPlacement = () => {

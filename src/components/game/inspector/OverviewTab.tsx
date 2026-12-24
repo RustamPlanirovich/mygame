@@ -32,6 +32,7 @@ import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEffici
 import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
 import { isInputMissing } from '../../../core/systems/inputShortage';
 import { planDemolition } from '../../../core/systems/demolition';
+import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { activeGridOf } from '../../../core/systems/activeGrid';
 import { demolishMessage } from '../../../core/systems/confirmTexts';
 import { askDestruction } from '../../../features/confirmStore';
@@ -86,6 +87,8 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     () => aggregateCultureEffects(scaleCounts(countCultureBuildings(allBuildings), cultureWork)).globalProductivity,
     [allBuildings, cultureWork],
   );
+  // Счастье населения — тоже множитель выпуска базы (п. 163).
+  const happinessProduction = useGameStore((s) => happinessProductionMultiplier(s.culture.happiness.current));
   // Лаборатории, фермы и культура: какую часть своего они отдают при такой энергосети.
   const supportWork = useGameStore((s) => s.energyFlow.work[buildingId]);
 
@@ -225,6 +228,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
       galaxyBonus: 1,
       logisticsEfficiency: logistics,
       cultureMultiplier: cultureProductivity,
+      happinessMultiplier: happinessProduction,
     }).toNumber();
 
     /*
@@ -239,9 +243,10 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     if (matters(proximity)) factors.push({ label: 'соседство', value: proximity });
     if (!isEnergy && matters(logistics)) factors.push({ label: 'логистика', value: logistics });
     if (!isEnergy && matters(cultureProductivity)) factors.push({ label: 'культура', value: cultureProductivity });
+    if (!isEnergy && matters(happinessProduction)) factors.push({ label: 'счастье', value: happinessProduction });
 
     return { total, factors };
-  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, supportWork]);
+  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork]);
 
   /*
    * Одно состояние вместо трёх плашек. Раньше «здание работает» (кнопка отключения),

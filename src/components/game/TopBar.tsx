@@ -8,17 +8,12 @@ import { isSectionOpen, isSectionUnlocked, maxEraForPrestige, selectChapterPrest
 import { TECHNOLOGIES } from '../../core/constants/technologies';
 import { energyNet } from '../../core/systems/energyBalance';
 import { productionValuePerSec } from '../../core/systems/runPeak';
-import { scaleCounts } from '../../core/systems/supportUpkeep';
 import { detectBottlenecks } from '../../utils/bottleneckDetector';
-import {
-  baseInfluencePerSecond,
-  baseResearchPointsPerSecond,
-  currencyProximityMultipliers,
-  poweredMultipliers,
-} from '../../core/production/currencyRates';
-import { aggregatePolicyEffects } from '../../core/production/policyEffects';
-import { countCultureBuildings, cultureResearchPerSecond } from '../../core/constants/cultureBuildings';
+import { liveProductionGraph } from '../../core/systems/liveProduction';
+import { baseOutputMeter } from '../../core/systems/outputMeter';
+import { formatTimeRemaining } from '../../utils/contractHelpers';
 import { usePinnedResources } from '../../hooks/usePinnedResources';
+import { useInfluenceFlow } from './useInfluenceFlow';
 import { WarehousePopover } from './WarehousePopover';
 import { SaveIndicator } from './save/SaveIndicator';
 import { GameIcon, hasGlyph } from '../ui/icons';
@@ -157,37 +152,13 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     return s.resources;
   });
 
-  // Скорости RP/влияния считаются из размещённых клеток, а не из каталога зданий.
-  const tiles = useGameStore((s) => s.grid.tiles);
   const buildings = useGameStore((s) => s.buildings);
-  // Тот же множитель соседства, что применяет тик: каталог после тика несёт proximityMultiplier.
-  // Политики («Биткоин-бум», «Квантовые вычисления») множат те же здания — без них шапка
-  // показывала бы меньше, чем начисляется (аудит 12.2026, п. 164).
-  const activePolicies = useGameStore((s) => s.politics.activePolicies);
-  // Энергия — туда же: у лаборатории, фермы и библиотеки своя доля работы (supportUpkeep.ts).
-  const supportWork = useGameStore((s) => s.energyFlow.work);
-  const multipliers = useMemo(
-    () =>
-      poweredMultipliers(
-        currencyProximityMultipliers(buildings, aggregatePolicyEffects(activePolicies).buildingTypeMultipliers),
-        supportWork,
-        energyEfficiency,
-      ),
-    [buildings, activePolicies, supportWork, energyEfficiency],
-  );
-  // Культурные здания тоже дают очки — их бывшая «наука» (bigplan 52); без неё шапка
-  // показывала бы «+0» при целом квартале библиотек.
-  const happinessMult = useGameStore((s) => s.culture.happiness.productivityMultiplier);
-  const rpRate = useMemo(
-    () =>
-      baseResearchPointsPerSecond(tiles, multipliers)
-        .add(cultureResearchPerSecond(scaleCounts(countCultureBuildings(buildings), supportWork), happinessMult)),
-    [tiles, multipliers, buildings, happinessMult, supportWork],
-  );
-  const influenceRate = useMemo(
-    () => baseInfluencePerSecond(tiles, multipliers),
-    [tiles, multipliers],
-  );
+  // Готовое число из шага игры: своя формула не знала престижа, политик и планеты и занижала науку
+  // в разы. Шапка перерисовывается раз в секунду — с той же частотой шаг его и записывает.
+  const rpRate = D(baseOutputMeter.research);
+  // Влияние — чистая скорость: приход за вычетом содержания политик (п. 165).
+  const influenceFlow = useInfluenceFlow();
+  const influenceRate = D(influenceFlow.income - influenceFlow.upkeep);
 
   const combat = useGameStore((s) => s.combat);
   const prestigeCount = useGameStore(selectChapterPrestige);
@@ -238,7 +209,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     for (const [key, r] of Object.entries(resources)) rates[key as ResourceType] = r.production;
     // `production` — уже фактическая ставка: просадка энергии в ней учтена, второй раз не множим.
     const value = productionValuePerSec(rates, 1);
-    const worst = detectBottlenecks(buildings, resources)[0] ?? null;
+    const worst = detectBottlenecks(liveProductionGraph(useGameStore.getState()))[0] ?? null;
     return { value, worst };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
   }, [now]);
@@ -341,14 +312,15 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         value={`${formatNumber(hero.value)} ₡/с`}
         title={`Производство станции: стоимость выпуска в секунду по базовым ценам, с учётом энергии.\nПо пику этого числа считается престиж.${
           hero.worst
-            ? `\nДержит: ${RESOURCE_LABEL[hero.worst.resource]} — не хватает ${formatNumber(D(hero.worst.deficit))}/с. ${hero.worst.recommendation}`
+            ? `\nДержит. ${hero.worst.recommendation}`
             : '\nУзких мест нет.'
         }${chainsOpen ? '\nКлик: цепочки' : ''}`}
         onClick={chainsOpen ? () => openPanel('chains') : undefined}
       >
         {hero.worst && (
-          <span className="ml-0.5 font-mono text-3xs text-warning">
-            держит: {RESOURCE_SHORT[hero.worst.resource] ?? RESOURCE_LABEL[hero.worst.resource]}
+          // Имя, а не RESOURCE_SHORT: там у большинства ресурсов эмодзи, и «держит: ⚪» не читалось.
+          <span className="ml-0.5 max-w-[7rem] truncate font-mono text-3xs text-warning">
+            держит: {RESOURCE_LABEL[hero.worst.resource]}
           </span>
         )}
       </Chip>
@@ -366,7 +338,13 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           deltaTone={tone(influenceRate)}
           title={
             politicsOpen
-              ? `Влияние\n+${formatNumber(influenceRate)}/с\nКлик: политика`
+              ? `Влияние\nПриход: +${formatNumber(influenceFlow.income)}/с${
+                  influenceFlow.upkeep > 0 ? `\nСодержание политик: −${formatNumber(influenceFlow.upkeep)}/с` : ''
+                }${
+                  influenceFlow.secondsLeft === null
+                    ? ''
+                    : `\nХватит на ${formatTimeRemaining(influenceFlow.secondsLeft)}, на нуле политики отключатся`
+                }\nКлик: политика`
               : `Влияние\n+${formatNumber(influenceRate)}/с\nКопится: блок управления ещё не восстановлен`
           }
           onClick={politicsOpen ? () => openPanel('politics') : undefined}

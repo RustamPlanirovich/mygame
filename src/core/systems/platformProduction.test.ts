@@ -162,6 +162,16 @@ describe('производство платформы', () => {
     expect(result.resources.ore.amount.toNumber()).toBeCloseTo(3);
   });
 
+  it('бонус галактики на энергию поднимает выработку станций платформы (аудит 12.2026, п. 170)', () => {
+    const tiles = { '0,0': GENERATOR.id };
+    const plain = computePlatformTick(input({ tiles }));
+    const nebula = computePlatformTick(input({ tiles, galaxyBonuses: { energy: 2.5 } }));
+
+    expect(plain.status.energyProduction).toBe(10);
+    expect(nebula.status.energyProduction).toBe(25);
+    expect(nebula.resources.energy.amount.toNumber()).toBe(25);
+  });
+
   it('строящееся здание не производит и не ест энергию', () => {
     const result = computePlatformTick(
       input({

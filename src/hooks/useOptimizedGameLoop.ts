@@ -3,6 +3,8 @@ import { snapshotWorkingSave, useGameStore } from '../features/gameStore';
 import { resumeAfterAway } from '../features/saveActions';
 import { wallGapMs } from '../features/savePolicy';
 import { useFinanceStore } from '../features/financeStore';
+import { useAnalyticsStore } from '../features/analyticsStore';
+import { getSaveSlotId } from '../features/saveRevision';
 import { checkAchievements } from '../utils/achievementsHelpers';
 import { playSfx } from '../core/audio/sfx';
 import { DAILY_RUN_MS } from '../core/constants/daily';
@@ -99,7 +101,7 @@ function reportLoopError(where: 'tick' | 'frame', error: unknown): void {
  * 3. Тяжёлые операции (achievements, signals) вынесены в отдельные интервалы
  * 4. Батчинг обновлений состояния
  */
-export const useOptimizedGameLoop = (targetFPS: number = 60) => {
+export const useOptimizedGameLoop = () => {
   // ОПТИМИЗАЦИЯ: Получаем функции один раз, не подписываясь на изменения
   const tickRef = useRef(useGameStore.getState().tick);
   // Нужен для сброса сейва при скрытии вкладки (см. эффект visibilitychange ниже).
@@ -303,6 +305,9 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
         const financeStore = useFinanceStore.getState();
         queueMicrotask(() => financeStore.updateFinance());
         useGameStore.getState().refreshRetention(); // новый день и контейнеры (аудит 12.2026, п. 48)
+        // История для «Аналитики» копится всегда, а не только при открытой панели (там же, п. 168).
+        // Отдельной задачей: переполненное хранилище браузера не должно ронять шаг игры.
+        queueMicrotask(() => useAnalyticsStore.getState().collect(useGameStore.getState(), getSaveSlotId()));
         financeCheckRef.current = 0;
       }
 
@@ -312,7 +317,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
 
     runDueSteps(stepClockRef.current, {
       elapsedMs: gap > 0 ? 0 : deltaTime,
-      stepMs: stepLengthMs(targetFPS),
+      stepMs: stepLengthMs(),
       now: () => performance.now(),
       step,
     });
@@ -330,7 +335,7 @@ export const useOptimizedGameLoop = (targetFPS: number = 60) => {
         lastLogTimeRef.current = time;
       }
     }
-  }, [targetFPS]);
+  }, []);
 
   useEffect(() => {
     // Следующий кадр планируется всегда, даже если этот упал (аудит 12.2026, п. 5).

@@ -299,8 +299,10 @@ export function canDiscoverProceduralGalaxy(ascensionCount: number): boolean {
 
 /**
  * Get cost to discover the next procedural galaxy
+ *
+ * @param multiplier доля цены после скидки артефактов («Карта Звёзд»)
  */
-export function getDiscoveryCost(galaxyNumber: number): number {
+export function getDiscoveryCost(galaxyNumber: number, multiplier = 1): number {
   // Cost grows exponentially
-  return Math.floor(1000000 * Math.pow(1.5, galaxyNumber - 8));
+  return Math.floor(1000000 * Math.pow(1.5, galaxyNumber - 8) * multiplier);
 }

@@ -76,6 +76,9 @@ interface UiState {
    */
   showFlows: boolean;
   toggleFlows: () => void;
+  /** Сколько перевозок в кадре не поместилось на карту: пишет карта, показывает легенда. */
+  hiddenFlows: number;
+  setHiddenFlows: (count: number) => void;
 
   /** Какая вкладка открыта в «Ядре ИКАРа». */
   icarusTab: IcarusTabId;
@@ -125,6 +128,8 @@ export const useUiStore = create<UiState>((set) => ({
 
   showFlows: false,
   toggleFlows: () => set((state) => ({ showFlows: !state.showFlows })),
+  hiddenFlows: 0,
+  setHiddenFlows: (hiddenFlows) => set((state) => (state.hiddenFlows === hiddenFlows ? state : { hiddenFlows })),
 
   icarusTab: 'automation',
   // Раздел панели называется 'demons' по историческим причинам (горячие клавиши, ссылки).

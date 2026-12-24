@@ -106,21 +106,21 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         {facts.researchPointsPerSecond !== null && (
           <StatRow
             label="Очки исследований"
-            value={`${facts.researchPointsPerSecond} 🔬/с за поставленную копию`}
+            value={`${facts.researchPointsPerSecond} 🔬/с за каждый уровень`}
             tone="text-info"
           />
         )}
         {facts.influencePerSecond !== null && (
           <StatRow
             label="Влияние"
-            value={`${facts.influencePerSecond} 👑/с за поставленную копию`}
+            value={`${facts.influencePerSecond} 👑/с за каждый уровень`}
             tone="text-info"
           />
         )}
         {facts.creditsPerSecond !== null && (
           <StatRow
             label="Кредиты"
-            value={`${facts.creditsPerSecond} ₡/с за поставленную копию`}
+            value={`${facts.creditsPerSecond} ₡/с за каждый уровень`}
             tone="text-info"
           />
         )}

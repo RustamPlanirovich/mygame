@@ -5,7 +5,9 @@ import {
   flowEdges,
   flowWidth,
   isInputStarved,
+  pickFlows,
   recordTransports,
+  type FlowEdge,
 } from './flowMap';
 
 const ore = (amount: number) => ({ from: { x: 1, y: 1 }, to: { x: 2, y: 1 }, resource: 'ore', amount });
@@ -60,5 +62,40 @@ describe('вид стрелки', () => {
     expect(isInputStarved(0.5, 1)).toBe(true);
     expect(isInputStarved(1, 1)).toBe(false);
     expect(isInputStarved(0, 0)).toBe(false);
+  });
+});
+
+describe('какие стрелки рисовать', () => {
+  const center = (x: number, y: number) => ({ px: x * 10, py: y * 10 });
+  const edge = (x: number, perSecond: number): FlowEdge => ({
+    fromKey: `${x},0`,
+    toKey: `${x},1`,
+    from: { x, y: 0 },
+    to: { x, y: 1 },
+    resource: 'ore',
+    perSecond,
+  });
+  const screen = { left: 0, top: 0, right: 100, bottom: 100 };
+
+  it('тысяча перевозок при пределе в тысячу видна целиком', () => {
+    const all = Array.from({ length: 1000 }, (_, i) => edge(i % 10, 1));
+    expect(pickFlows(all, center, screen, 1000)).toEqual({ shown: all, hidden: 0 });
+  });
+
+  it('за экраном не рисуется и в «не поместилось» не считается', () => {
+    const { shown, hidden } = pickFlows([edge(5, 1), edge(50, 9)], center, screen, 1);
+    expect(shown.map((e) => e.from.x)).toEqual([5]);
+    expect(hidden).toBe(0);
+  });
+
+  it('стрелка через весь экран видна, хотя оба её конца за краем', () => {
+    const through: FlowEdge = { ...edge(0, 1), from: { x: -5, y: 5 }, to: { x: 50, y: 5 } };
+    expect(pickFlows([through], center, screen, 5).shown).toHaveLength(1);
+  });
+
+  it('не поместились — остаются самые крупные, и сказано, сколько скрыто', () => {
+    const { shown, hidden } = pickFlows([edge(1, 1), edge(2, 7), edge(3, 3), edge(4, 5)], center, screen, 2);
+    expect(shown.map((e) => e.perSecond)).toEqual([7, 5]);
+    expect(hidden).toBe(2);
   });
 });

@@ -7,7 +7,7 @@
 import { memo, useCallback, useMemo } from 'react';
 import { PieChart as PieIcon } from 'lucide-react';
 import { useGameStore } from '../../../features/gameStore';
-import { DonutChart } from './charts';
+import { DonutChart } from './charts/PieChart';
 import { EmptyState, Panel } from '../../ui';
 import { D, formatNumber } from '../../../core/math/format';
 import type { LabeledDataPoint } from '../../../core/gameTypes.analytics';
@@ -18,7 +18,7 @@ import {
 import { energyByBuilding } from '../../../core/systems/energyBalance';
 import { distributionSignature } from './distributionSignature';
 
-type DistributionType = 'resources' | 'energy' | 'production';
+type DistributionType = 'resources' | 'energy';
 
 interface ResourceDistributionProps {
   type?: DistributionType;
@@ -75,7 +75,7 @@ export const ResourceDistribution = memo(function ResourceDistribution({
         }
       : {
           data: mapped,
-          title: 'Распределение ресурсов',
+          title: 'Что лежит на складах',
           centerValue: formatNumber(D(total)),
           centerLabel: 'Всего',
         };

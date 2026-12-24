@@ -73,10 +73,14 @@ export interface EnergyBalanceInput {
    */
   prestigeEnergyConsumption?: number;
   prestigeEnergyProduction?: number;
+  /** Сфера Дайсона: здания тратят меньше (аудит 12.2026, п. 69). Не задан — эффекта нет. */
+  megastructureEnergyConsumption?: number;
   /** «Холодный синтез» матрицы производства. */
   matrixEnergyConsumption?: number;
   /** Бонус текущей галактики на энергию. */
   galaxyEnergyBonus?: number;
+  /** Бонус планеты на выработку (mapBonuses.ts). Не задан — его нет. */
+  mapEnergyBonus?: number;
   /** Выработка мегаструктур, /с: от уровня и ускорения базы не зависит. */
   bonusOutput?: number;
   /**
@@ -188,12 +192,14 @@ export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
     input.policyEnergyConsumption *
     input.specialConsumption *
     Math.max(0, input.prestigeEnergyConsumption ?? 1) *
+    Math.max(0, input.megastructureEnergyConsumption ?? 1) *
     (input.matrixEnergyConsumption ?? 1);
   const outputBoost =
     speed *
     input.policyEnergyProduction *
     Math.max(0, input.prestigeEnergyProduction ?? 1) *
-    (input.galaxyEnergyBonus ?? 1);
+    (input.galaxyEnergyBonus ?? 1) *
+    (input.mapEnergyBonus ?? 1);
 
   const output = new Map<string, number>();
   const demand = new Map<string, number>();

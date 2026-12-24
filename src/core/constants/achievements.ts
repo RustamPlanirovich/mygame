@@ -445,7 +445,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'fortress',
     name: 'Крепость',
-    description: 'Постройте 20 оборонительных турелей',
+    description: 'Постройте 20 турелей — на базе и платформах вместе',
     category: 'combat',
     icon: '🏰',
     requirement: {
@@ -460,13 +460,13 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'invincible',
     name: 'Непобедимый',
-    description: 'Отразите 50 атак без потери платформ',
+    description: 'Отразите подряд 50 атак на платформы, не потеряв ни одной',
     category: 'combat',
     icon: '🛡️',
     requirement: {
       type: 'special',
       target: 50,
-      customCheck: 'attacks_defended',
+      customCheck: 'platform_defense_streak',
     },
     reward: {
       influence: new Decimal(5000),
@@ -600,7 +600,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'lucky',
     name: 'Везунчик',
-    description: 'Получите редкий ресурс из случайного события',
+    description: 'Получите награду от редкого случайного события',
     category: 'special',
     icon: '🍀',
     requirement: {
@@ -616,7 +616,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'survivor',
     name: 'Выживший',
-    description: 'Переживите цепную реакцию без потери зданий',
+    description: 'Переживите цепную реакцию',
     category: 'special',
     icon: '💥',
     requirement: {

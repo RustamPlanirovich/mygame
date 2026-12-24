@@ -21,9 +21,10 @@ npm run typecheck      # tsc -b (strict, noUnusedLocals/Parameters)
 npm test               # vitest run — ~215 файлов, ~2200 тестов; интеграционные на PostgreSQL без TEST_GUILD_DATABASE_URL пропускаются
 npm run test:watch
 npm run lint           # lint:labels + eslint .
-npm run build          # vite build в dist.next → stash-sourcemaps (карты в sourcemaps/) → publish-dist (подмена dist)
+npm run build          # tools/build.mjs: vite build в dist.next → карты кода в sourcemaps/ → подмена dist (прежняя — в dist.prev)
 npm start              # NODE_ENV=production node server/index.js
 npm run deploy:pm2     # build + pm2 startOrReload + deploy:check (падает, если сервер не ожил с новой сборкой)
+npm run deploy:rollback  # вернуть dist.prev без пересборки; при другом формате сейва требует -- --force
 node tools/gen-glyphs.mjs   # регенерация src/components/ui/icons/glyphs.ts
 ```
 
@@ -123,6 +124,10 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 `core/systems/rewardGrant.ts`: что не влезло, приходит кредитами. Действия над клеткой идут на
 АКТИВНУЮ сетку — базу или платформу (`core/systems/activeGrid.ts`).
 
+**Здание стоит и ресурсов, и ₡** (`calculateCost` + `calculateCreditCost`, обе — через `buildingCostMultiplierOf`:
+политики, престиж, планета). Уплаченные ₡ помнит клетка (`grid.tilePaidCredits`), и возврат считается от них, а
+не от нынешней цены: здания, поставленные до списания, кредитов не вернут. Множитель цены — в редакторе, 0 выключает.
+
 **Цена на рынке базы одна** — `core/systems/marketPrice.ts`: её берут ручная торговля, автопродажа,
 Брокер и ордера. Покупка всегда дороже продажи, иначе круг «купил — продал» печатает кредиты.
 Акции торгуются только по ценам сервера (`financeParams.ts` — лимиты и условия).
@@ -131,6 +136,19 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 открыта + массовое выделение клеток), `advisorStore`, `adminStore`, `analyticsStore`,
 `chatStore`, `plansStore`. Культура живёт в `gameStore` (`state.culture`): отдельный
 `cultureStore` никто не обновлял, и панель культуры показывала вечные нули (bigplan 52).
+
+**Показанные ставки берут у шага, а не считают второй раз.** «Цепочки», «Аналитика», шапка и прогноз престижа
+читают `core/systems/outputMeter.ts` — множители, которые шаг записал сам. Новый множитель выпуска добавляют в
+`multiplierOf` (`gameStore`), и экраны узнают о нём сами. Бонусы планет — `mapBonuses.ts`, счастье —
+`happinessProduction.ts`, временные бусты — `activeBoosts.ts`.
+
+**Песочница** («Творческий режим») не даёт QP, вознесения и взноса в сейф биржи: иначе ×10 к выпуску уходит в
+настоящую игру. Что запрещено и что об этом написано игроку — `SANDBOX_RULES`.
+
+**Перезапуск забега** (престиж, вознесение, смена карты) сбрасывает и банк: вклады, кредиты, акции —
+`resetRunFinance`. Мегаструктуры оплачивают взносами (`megastructureFunding.ts`): внесённое лежит отдельно от склада.
+
+**Флот** в бою один на базу, платформы и караваны — `fleetBattle.ts`: корабль в каждый момент в одном месте.
 
 **Оборона базы и платформы — разные здания.** Бой базы считает только `turret_mk1`/`shield_mk1`,
 бой платформы — турели, щитовые генераторы и бронепластины платформы; где что работает —

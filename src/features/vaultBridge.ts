@@ -22,6 +22,7 @@ import { useGameStore } from './gameStore';
 import { D, formatNumber } from '../core/math/format';
 import { resourceLabel } from '../core/i18n/label';
 import { stockCeiling } from '../core/systems/stockCeiling';
+import { isSandboxMap } from '../core/constants/maps';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../core/gameTypes.market';
 import type { VaultResource } from '../core/gameTypes.market';
 import type { GameState, ResourceType } from '../core/gameTypes';
@@ -231,6 +232,8 @@ export function creditGameState(resource: VaultResource, amount: string): boolea
 export function holdForVault(op: VaultOp): string | null {
   const before = readHeld(op.resource).toString();
   if (op.kind !== 'deposit') return isKnownGameResource(op.resource) ? before : null;
+  // Второй замок песочницы: объяснение игрок уже получил в depositToVault (аудит 12.2026, п. 68).
+  if (isSandboxMap(useGameStore.getState().maps.currentMapId)) return null;
   return debitGameState(op.resource, op.amount) ? before : null;
 }
 

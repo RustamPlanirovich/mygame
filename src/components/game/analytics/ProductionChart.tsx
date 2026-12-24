@@ -1,17 +1,17 @@
 /**
  * ProductionChart Component
  *
- * График производства ресурсов
+ * График мощности производства: выпуск зданий без простоев из-за нехватки сырья.
  */
 
 import { memo, useMemo } from 'react';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
-import { AreaChart } from './charts';
+import { AreaChart } from './charts/AreaChart';
 import { EmptyState, Panel, Stat } from '../../ui';
 import { useAnalyticsStore } from '../../../features/analyticsStore';
 import type { ResourceType } from '../../../core/gameTypes';
-import { D, formatNumber, formatRate } from '../../../core/math/format';
-import { toRechartsData } from '../../../utils/analyticsHelpers';
+import { D, formatRate } from '../../../core/math/format';
+import { filterByTimeRange, historyStats, toRechartsData } from '../../../utils/analyticsHelpers';
 import { resourceLabel } from '../../../core/i18n/label';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../../core/tuning/colorParams';
 
@@ -41,6 +41,9 @@ const RESOURCE_COLORS: Partial<Record<ResourceType, string>> = {
   computer: cssColor(UI_COLOR.violet[500]),
 };
 
+/** Изменение за час, которое ещё не тренд, %. */
+const TREND_NOISE = 5;
+
 /** Ресурс без своего цвета рисуется акцентом. */
 const FALLBACK_RESOURCE_COLOR = 'var(--accent)';
 
@@ -54,58 +57,51 @@ export const ProductionChart = memo(function ProductionChart({
   resource,
   height = 220,
 }: ProductionChartProps) {
-  const history = useAnalyticsStore(state => state.productionHistory[resource]);
-  const getFilteredHistory = useAnalyticsStore(state => state.getFilteredHistory);
-
-  const chartData = useMemo(() => {
-    const filtered = getFilteredHistory(resource);
-    return toRechartsData(filtered);
-  }, [resource, getFilteredHistory, history]);
+  const history = useAnalyticsStore((s) => s.productionHistory[resource]);
+  const timeRange = useAnalyticsStore((s) => s.timeRange);
+  const chartData = useMemo(() => toRechartsData(filterByTimeRange(history ?? [], timeRange)), [history, timeRange]);
+  const stats = useMemo(() => historyStats(history ?? [], timeRange), [history, timeRange]);
 
   const color = RESOURCE_COLORS[resource] || FALLBACK_RESOURCE_COLOR;
-  const label = resourceLabel(resource);
+  const title = <span className="capitalize">{resourceLabel(resource)}</span>;
+  const icon = <span className="block h-3 w-3 rounded-full" style={{ backgroundColor: color }} />;
 
-  if (!history || history.data.length === 0) {
+  if (!stats) {
     return (
-      <Panel
-        title={<span className="capitalize">{label}</span>}
-        icon={<span className="block h-3 w-3 rounded-full" style={{ backgroundColor: color }} />}
-      >
-        <div className="flex items-center justify-center" style={{ height: height - 60 }}>
-          <EmptyState title="Нет данных" />
-        </div>
+      <Panel title={title} icon={icon}>
+        <EmptyState title="За этот период точек нет" />
       </Panel>
     );
   }
 
-  const TrendIcon =
-    history.trend === 'up' ? TrendingUp : history.trend === 'down' ? TrendingDown : Minus;
-
-  const trendColor =
-    history.trend === 'up'
-      ? 'text-green-400'
-      : history.trend === 'down'
-        ? 'text-red-400'
-        : 'text-gray-400';
+  const trend = stats.trendPercent;
+  const [TrendIcon, trendColor] =
+    trend !== null && trend > TREND_NOISE
+      ? [TrendingUp, 'text-green-400']
+      : trend !== null && trend < -TREND_NOISE
+        ? [TrendingDown, 'text-red-400']
+        : [Minus, 'text-gray-400'];
 
   return (
     <Panel
-      title={<span className="capitalize">{label}</span>}
-      icon={<span className="block h-3 w-3 rounded-full" style={{ backgroundColor: color }} />}
+      title={title}
+      icon={icon}
       actions={
-        <span className={`flex items-center gap-2 ${trendColor}`}>
-          <TrendIcon className="h-4 w-4" />
-          <span className="text-xs">
-            {history.trendPercent > 0 ? '+' : ''}
-            {history.trendPercent.toFixed(1)}%
+        trend !== null && (
+          <span className={`flex items-center gap-2 ${trendColor}`} title="Последний час против предыдущего">
+            <TrendIcon className="h-4 w-4" />
+            <span className="text-xs">
+              {trend > 0 ? '+' : ''}
+              {trend.toFixed(1)}%
+            </span>
           </span>
-        </span>
+        )
       }
     >
       <div className="mb-2 grid grid-cols-3 gap-2">
-        <Stat label="Средн." value={`${formatRate(D(history.avgProduction))}/с`} />
-        <Stat label="Пик" value={`${formatRate(D(history.peakProduction))}/с`} />
-        <Stat label="Всего" value={formatNumber(D(history.totalProduced))} />
+        <Stat label="Сейчас" value={formatRate(stats.last)} />
+        <Stat label="Средн." value={formatRate(stats.avg)} />
+        <Stat label="Пик" value={formatRate(stats.peak)} />
       </div>
 
       <AreaChart
@@ -137,8 +133,8 @@ export const ProductionChartsGrid = memo(function ProductionChartsGrid() {
   if (resources.length === 0) {
     return (
       <EmptyState
-        title="Данные о производстве ещё не собраны"
-        hint="Подождите несколько минут."
+        title="История ещё копится"
+        hint="Точка записывается раз в пять минут, пока игра открыта."
       />
     );
   }

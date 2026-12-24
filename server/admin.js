@@ -198,7 +198,7 @@ const PLAYER_BASE_CTE = `
       COALESCE(t.total_volume, 0) AS total_volume,
       COALESCE(t.total_trades, 0)::int AS total_trades,
       COALESCE(t.successful_trades, 0)::int AS successful_trades,
-      t.rating AS trader_rating,
+      COALESCE(t.vip_volume, 0)::text AS vip_volume,
       gi.guild_id,
       gi.guild_name,
       gi.guild_tag,
@@ -669,7 +669,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       `),
       pool.query(`
         SELECT t.player_id, t.player_name, u.email, t.total_volume::text AS total_volume,
-               t.total_trades, t.successful_trades, t.rating::text AS rating
+               t.total_trades, t.successful_trades
         FROM traders t
         LEFT JOIN users u ON u.id = t.player_id
         ORDER BY t.total_volume DESC NULLS LAST, t.total_trades DESC
@@ -747,7 +747,6 @@ export function createAdminRoutes(app, pool, authMiddleware) {
           totalVolume: r.total_volume,
           totalTrades: r.total_trades,
           successfulTrades: r.successful_trades,
-          rating: r.rating,
         })),
       },
       p2p: {
@@ -858,7 +857,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       totalVolume: String(r.total_volume ?? '0'),
       totalTrades: r.total_trades,
       successfulTrades: r.successful_trades,
-      traderRating: r.trader_rating === null ? null : String(r.trader_rating),
+      vipVolume: String(r.vip_volume ?? '0'),
       guild: r.guild_id
         ? {
             id: r.guild_id,

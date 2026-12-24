@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
-import { formatNumber } from '../../core/math/format';
-import type { ResourceType, GalaxyId, ResourceState } from '../../core/gameTypes';
+import { formatNumber, formatPercent } from '../../core/math/format';
+import type { Caravan, ResourceType, GalaxyId, ResourceState } from '../../core/gameTypes';
 import { RESOURCE_EMOJI } from '../../core/constants/labels';
 import { resourceLabel } from '../../core/i18n/label';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
@@ -11,11 +11,31 @@ import {
   parseCargoAmount,
   destinationRoom,
   fitCargoToDestination,
+  trimCargoToCapacity,
 } from '../../core/logistics/cargoInput';
 import { totalTransportFuel } from '../../core/systems/transportFuel';
+import {
+  caravanArrivalChance,
+  caravanCapacity,
+  caravanHull,
+  caravanRoute,
+  caravanSeconds,
+  overCapacity,
+} from '../../core/systems/caravanBattle';
+import { megastructureEffects } from '../../core/constants/megastructures';
+import { fleetRoster } from '../../core/systems/fleetBattle';
+import { formatRemaining } from '../../core/systems/jobs';
 import { D } from '../../utils/bigNumber';
 import { notify } from '../../utils/notifications';
 import { GameIcon, IconText } from '../ui/icons';
+
+const CARAVAN_STATUS: Record<Caravan['status'], { text: string; icon: string; className: string }> = {
+  idle: { text: 'Готовится', icon: '⏸️', className: 'bg-gray-600' },
+  traveling: { text: 'В пути', icon: '🚛', className: 'bg-blue-600' },
+  under_attack: { text: 'Засада', icon: '⚔️', className: 'bg-red-600' },
+  delivered: { text: 'Доставлен', icon: '✅', className: 'bg-green-600' },
+  destroyed: { text: 'Уничтожен', icon: '💥', className: 'bg-red-800' },
+};
 
 export const IntergalacticLogisticsPanel: React.FC = () => {
   const {
@@ -24,6 +44,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
     resources,
     currency,
     politics,
+    fleet,
     sendCaravan,
     upgradeCaravanSystem,
   } = useGameStore();
@@ -86,6 +107,20 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
   const totalCargo = useMemo(
     () => cargoEntries.reduce((sum, [, amount]) => sum.plus(amount), D(0)),
     [cargoEntries]
+  );
+
+  /*
+   * Вместимость, время и шанс дойти — те же функции, по которым караван потом едет (п. 148): раньше
+   * «Вместимость» и «Защита» были ценой без последствий, и увидеть это можно было только потеряв груз.
+   */
+  const viaGate = useGameStore((s) => megastructureEffects(s.megastructures.built).instantCaravans);
+  const { speed, capacity: capacityLevel, defense: defenseLevel } = intergalacticLogistics.upgrades;
+  const capacity = caravanCapacity(capacityLevel);
+  const overloaded = overCapacity(totalCargo, capacityLevel);
+  const tripSeconds = caravanSeconds(fromGalaxyId, toGalaxyId, speed, viaGate);
+  const arrival = useMemo(
+    () => caravanArrivalChance({ from: fromGalaxyId, to: toGalaxyId, seconds: tripSeconds, defenseLevel }),
+    [fromGalaxyId, toGalaxyId, tripSeconds, defenseLevel],
   );
 
   /** Что из груза влезет в приёмник, а что сгорит при разгрузке. */
@@ -171,6 +206,18 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
     });
   };
 
+  /** «Всё» — сколько ещё поместится в караван рядом с уже набранным. */
+  const maxFor = (resType: ResourceType, sendable: Decimal): Decimal => {
+    const others = cargoEntries.reduce((sum, [type, amount]) => (type === resType ? sum : sum.plus(amount)), D(0));
+    return sendable.min(capacity.sub(others).max(D(0)));
+  };
+
+  const handleTrimToCapacity = () => {
+    setCargoInput(
+      Object.fromEntries(trimCargoToCapacity(cargoEntries, capacity).map(([type, amount]) => [type, amount.toString()])),
+    );
+  };
+
   const handleSourceChange = (nextFrom: string) => {
     setSelectedFrom(nextFrom);
     // Количества относились к другому складу — переносить их на новый источник нельзя.
@@ -189,6 +236,10 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
     }
     if (cargoEntries.length === 0) {
       notify.warning('Добавьте ресурсы для отправки');
+      return;
+    }
+    if (overloaded) {
+      notify.warning(`Караван увезёт не больше ${formatNumber(capacity)} ед. — уменьшите груз или улучшите «Вместимость»`);
       return;
     }
     if (availableFuel.lt(fuelCost)) {
@@ -240,7 +291,10 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                 <span className="text-[11px] text-gray-300 truncate">Скорость</span>
                 <span className="text-xs font-bold text-white flex-shrink-0">Уровень {intergalacticLogistics.upgrades.speed}</span>
               </div>
-              <div className="text-[10px] text-gray-400">-20% время доставки</div>
+              <div className="text-[10px] text-gray-400">
+                Между галактиками: {formatRemaining(caravanSeconds('galaxy_1_nebula_beginning', 'galaxy_2_gas_giants', speed, viaGate) * 1000)} →{' '}
+                {formatRemaining(caravanSeconds('galaxy_1_nebula_beginning', 'galaxy_2_gas_giants', speed + 1, viaGate) * 1000)}
+              </div>
             </div>
             <button
               onClick={() => handleUpgrade('speed')}
@@ -262,7 +316,9 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                 <span className="text-[11px] text-gray-300 truncate">Вместимость</span>
                 <span className="text-xs font-bold text-white flex-shrink-0">Уровень {intergalacticLogistics.upgrades.capacity}</span>
               </div>
-              <div className="text-[10px] text-gray-400">+20% грузоподъемность</div>
+              <div className="text-[10px] text-gray-400">
+                Груз: {formatNumber(capacity)} → {formatNumber(caravanCapacity(capacityLevel + 1))} ед.
+              </div>
             </div>
             <button
               onClick={() => handleUpgrade('capacity')}
@@ -284,7 +340,9 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                 <span className="text-[11px] text-gray-300 truncate">Защита</span>
                 <span className="text-xs font-bold text-white flex-shrink-0">Уровень {intergalacticLogistics.upgrades.defense}</span>
               </div>
-              <div className="text-[10px] text-gray-400">+50% к защите</div>
+              <div className="text-[10px] text-gray-400">
+                Прочность: {formatNumber(caravanHull(defenseLevel))} → {formatNumber(caravanHull(defenseLevel + 1))} HP
+              </div>
             </div>
             <button
               onClick={() => handleUpgrade('defense')}
@@ -424,12 +482,12 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                       placeholder="0"
                     />
                     <button
-                      onClick={() => setCargoInput(prev => ({ ...prev, [resType]: sendable.toString() }))}
+                      onClick={() => setCargoInput(prev => ({ ...prev, [resType]: maxFor(resType, sendable).toString() }))}
                       disabled={empty}
                       title={
                         destResources
-                          ? 'Максимум, который влезет получателю'
-                          : 'Весь запас со склада источника'
+                          ? 'Максимум, который влезет получателю и в караван'
+                          : 'Весь запас со склада источника, но не больше вместимости каравана'
                       }
                       className="text-[9px] py-0.5 px-1 rounded flex-shrink-0 bg-gray-500 hover:bg-gray-400 disabled:opacity-40 disabled:hover:bg-gray-500"
                     >
@@ -443,12 +501,36 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
         </div>
 
         <div className="text-[10px] text-gray-300 mb-1">
-          В грузе: {cargoEntries.length} видов, {formatNumber(totalCargo)} ед. · топливо:{' '}
+          В грузе: {cargoEntries.length} видов,{' '}
+          <span className={overloaded ? 'text-red-400' : undefined}>
+            {formatNumber(totalCargo)} из {formatNumber(capacity)} ед.
+          </span>{' '}
+          · топливо:{' '}
           <span className={availableFuel.lt(fuelCost) ? 'text-red-400' : 'text-green-400'}>
             {formatNumber(fuelCost)}
           </span>{' '}
           из {formatNumber(availableFuel)}
         </div>
+        {selectedTo && (
+          <div className="text-[10px] text-gray-300 mb-1">
+            В пути {formatRemaining(tripSeconds * 1000)} · дойдёт без охраны:{' '}
+            <span className={arrival >= 0.8 ? 'text-green-400' : arrival >= 0.5 ? 'text-yellow-400' : 'text-red-400'}>
+              {formatPercent(arrival, 0)}
+            </span>
+            {arrival < 0.8 && ' — поднимите «Защиту» или приставьте корабли флота'}
+          </div>
+        )}
+        {overloaded && (
+          <div className="text-[10px] bg-red-900/25 border border-red-700/40 rounded p-1.5 mb-1 text-red-200">
+            Груз больше вместимости каравана ({formatNumber(capacity)} ед.).
+            <button
+              onClick={handleTrimToCapacity}
+              className="ml-1 px-1.5 py-0.5 rounded bg-blue-600 hover:bg-blue-700 text-white"
+            >
+              Обрезать по вместимости
+            </button>
+          </div>
+        )}
         {/*
           Перебор виден ДО отправки: топливо списывается за весь груз, а лишнее сгорает при
           разгрузке — раньше игрок узнавал об этом из оповещения через несколько минут.
@@ -516,30 +598,18 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
         ) : (
           <div className="space-y-1.5 max-h-48 overflow-y-auto">
             {intergalacticLogistics.caravans.map((caravan) => {
-              const statusColors = {
-                idle: 'bg-gray-600',
-                traveling: 'bg-blue-600',
-                under_attack: 'bg-red-600',
-                delivered: 'bg-green-600',
-                destroyed: 'bg-red-800',
-              };
-
-              const statusEmojis = {
-                idle: '⏸️',
-                traveling: '🚛',
-                under_attack: '⚔️',
-                delivered: '✅',
-                destroyed: '💥',
-              };
+              const status = CARAVAN_STATUS[caravan.status];
+              const hull = caravan.maxDefense ?? caravan.defense;
+              const escort = fleetRoster(fleet.ships).posts.get(caravan.id);
 
               return (
                 <div key={caravan.id} className="bg-gray-600 p-1.5 rounded">
                   <div className="flex justify-between items-center mb-1">
                     <span className="font-semibold text-[11px] truncate">
-                      {statusEmojis[caravan.status]} {caravan.fromId.slice(0, 8)} <GameIcon icon="→" /> {caravan.toId.slice(0, 8)}
+                      <GameIcon icon={status.icon} /> {caravanRoute(caravan, galaxies.platforms)}
                     </span>
-                    <span className={`px-1.5 py-0.5 rounded text-[10px] flex-shrink-0 ${statusColors[caravan.status]}`}>
-                      {caravan.status}
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] flex-shrink-0 ${status.className}`}>
+                      {status.text}
                     </span>
                   </div>
                   
@@ -555,6 +625,8 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                     {caravan.status === 'under_attack' && (
                       <span className="text-red-400 ml-1"><GameIcon icon="⚠️" /> Под атакой!</span>
                     )}
+                    {' · '}прочность {formatNumber(caravan.defense)} / {formatNumber(hull)}
+                    {' · '}{escort ? `охрана: ${escort.count} (${formatNumber(escort.dps)}/с)` : 'без охраны'}
                   </div>
                   
                   <div className="text-[10px] text-gray-400 mt-0.5 truncate">
@@ -575,10 +647,11 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
           <li>Караваны перевозят ресурсы между базой и платформами</li>
           <li>Список груза — это склад выбранного источника: с платформы отправляется то, что лежит на ней</li>
           <li>Топливо одно на караваны и авто-транспорт: резерв (за кредиты) → жидкое топливо → бензин, всё с главной базы</li>
-          <li>Колонка «→» — свободное место на складе получателя; «Всё» подставляет ровно столько, сколько туда влезет</li>
+          <li>Колонка «→» — свободное место на складе получателя; «Всё» подставляет столько, сколько влезет туда и в караван</li>
           <li>Груз сверх вместимости склада получателя пропадает при разгрузке, а топливо за него всё равно списывается</li>
-          <li>Есть риск атаки пиратами (зависит от опасности галактики)</li>
-          <li>Улучшайте систему для более быстрой и безопасной доставки</li>
+          <li>В пути нападают пираты: чем опаснее галактика, тем чаще и сильнее. Засада снимает прочность, пока караван не оторвётся или охрана её не добьёт</li>
+          <li>«Защита» поднимает прочность, «Скорость» сокращает время под засадами, корабли флота добивают пиратов и принимают часть огня</li>
+          <li>Прочность в пути не восстанавливается: погибший караван теряет весь груз</li>
         </ul>
       </div>
     </div>

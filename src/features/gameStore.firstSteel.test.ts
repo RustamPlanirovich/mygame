@@ -103,6 +103,9 @@ describe('первая волна забега против честной це�
     const anchor = ore[0];
 
     const step = () => {
+      // Награды за поручения игрок забирает кнопкой; с тех пор как постройка списывает кредиты
+      // (аудит 12.2026, п. 72), без них на турель не хватает. Раздел открывает шаг «Исследования».
+      for (const quest of S().quests.activeQuests) if (quest.isCompleted) S().claimQuestReward(quest.id);
       const s = S();
       const energy = s.resources.energy.amount.toNumber();
       const surplus = s.energyProduction.sub(s.energyConsumption).toNumber();

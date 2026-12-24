@@ -2,9 +2,9 @@
  * МНОЖИТЕЛИ ВЫПУСКА КЛЕТКИ — ядро производства как чистая функция (bigplan.md, пункт 22).
  *
  * Сколько единиц ресурса даёт одна клетка за тик — это паспортная ставка здания, умноженная
- * на цепочку из одиннадцати множителей: уровень, режим работы, политика на тип здания,
+ * на цепочку из двенадцати множителей: уровень, режим работы, политика на тип здания,
  * эволюция, энергоэффективность, загрязнение, близость соседей, бонус за экзотику, бонус
- * галактики, логистический штраф за дальность и бонус культурных зданий.
+ * галактики, бонус планеты, логистический штраф за дальность и бонус культурных зданий.
  *
  * ЗАЧЕМ ВЫНОСИЛОСЬ. Цепочка жила посреди цикла на 580 строк, и у неё есть свойство, которое
  * внутри цикла не видно: **часть множителей не применяется к энергии**. Энергия глобальна,
@@ -44,6 +44,8 @@ export interface TileOutputInput {
   exoticMultiplier: number | Decimal;
   /** Бонус текущей галактики на этот ресурс. 1 — бонуса нет. */
   galaxyBonus: number;
+  /** Бонус планеты на этот ресурс (mapBonuses.ts). Не задан — его нет. */
+  mapBonus?: number;
   /** Логистическая эффективность 0..1 за дальность от базы. К энергии НЕ применяется. */
   logisticsEfficiency: number;
   /**
@@ -52,6 +54,11 @@ export interface TileOutputInput {
    * Не задан — эффекта нет.
    */
   cultureMultiplier?: number;
+  /**
+   * Счастье населения (happinessProduction.ts, аудит 12.2026, п. 163). К энергии НЕ применяется по
+   * той же причине, что и культура. Не задан — эффекта нет.
+   */
+  happinessMultiplier?: number;
   /**
    * Множитель ТОЛЬКО для энергии — «Имперское Наследие» из престижа (bigplan 59). К остальным
    * ресурсам не применяется. Не задан — эффекта нет.
@@ -109,6 +116,10 @@ export function outputMultiplier(input: TileOutputInput): Decimal {
     multiplier = multiplier.mul(input.galaxyBonus);
   }
 
+  if (input.mapBonus && input.mapBonus !== 1) {
+    multiplier = multiplier.mul(input.mapBonus);
+  }
+
   /*
    * Логистический штраф за дальность — тоже мимо энергии: её не везут по клеткам, она
    * попадает в общий буфер напрямую.
@@ -121,6 +132,11 @@ export function outputMultiplier(input: TileOutputInput): Decimal {
   const culture = input.cultureMultiplier ?? 1;
   if (!isEnergy && culture !== 1 && Number.isFinite(culture) && culture > 0) {
     multiplier = multiplier.mul(culture);
+  }
+
+  const happiness = input.happinessMultiplier ?? 1;
+  if (!isEnergy && happiness !== 1 && Number.isFinite(happiness) && happiness > 0) {
+    multiplier = multiplier.mul(happiness);
   }
 
   const energyBonus = input.energyOutputMultiplier ?? 1;

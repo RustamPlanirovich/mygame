@@ -1,6 +1,24 @@
 import type Decimal from 'break_eternity.js';
+import { clamp01 } from '../constants/ship';
 import { resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
+
+/**
+ * Шансы вылета: бонусная сталь и аномалия.
+ *
+ * Провалиться экспедиция не может, поэтому «успех» артефактов («Маяк Древних», «Навигационный
+ * Маяк») — это шанс находок; раньше его не читал никто (аудит 12.2026, п. 166). Считает одно
+ * место и для запуска, и для панели.
+ *
+ * @param base    шансы корабля и сканеров без артефактов
+ * @param success множитель артефактов, 1 — без них
+ */
+export function expeditionChances(
+  base: { steel: number; anomaly: number },
+  success: number,
+): { steel: number; anomaly: number } {
+  return { steel: clamp01(base.steel * success), anomaly: clamp01(base.anomaly * success) };
+}
 
 /**
  * Строка добычи в отчёте экспедиции (аудит 12.2026, п. 188).

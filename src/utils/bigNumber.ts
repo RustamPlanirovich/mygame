@@ -99,7 +99,7 @@ export function formatMultiplier(value: number | Decimal, decimals: number = 2):
  * Форматирует производство в секунду
  */
 export function formatRate(value: number | Decimal, decimals: number = 2): string {
-  return formatBigNumber(value, decimals) + '/s';
+  return formatBigNumber(value, decimals) + '/с';
 }
 
 /**

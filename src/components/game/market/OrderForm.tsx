@@ -15,6 +15,7 @@ import { Alert, Field } from '../../ui';
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES } from './resourceLabels';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
 import { MARKET_CONSTANTS } from '../../../core/gameTypes.market';
+import { VIP_PARTNER_SHARE, VIP_PRICE_TOLERANCE } from '../../../core/constants/exchangeParams';
 import { GameIcon, IconText } from '../../ui/icons';
 import { useStorageRoom } from '../../../hooks/useStorageRoom';
 import { checkStorageRoom, storageRoomNotice } from '../../../core/systems/storageRoom';
@@ -39,6 +40,7 @@ export function OrderForm() {
   const isLoading = useMarketStore((s) => s.isLoading);
 
   const myFeePercent = useMarketStore((s) => s.myFeePercent);
+  const myVipVolume = useMarketStore((s) => s.myVipVolume);
   const vaultLoadedAt = useMarketStore((s) => s.vaultLoadedAt);
   const fetchVault = useMarketStore((s) => s.fetchVault);
   const vaultCredits = useMarketStore((s) => s.vaultCredits);
@@ -233,6 +235,18 @@ export function OrderForm() {
                 {formatAmount(coverage.sideFee)} ₡
               </span>
             </div>
+            {/* Что именно засчитывается, игрок должен узнать до сделки, а не по стоящему счётчику (аудит 12.2026, п. 136) */}
+            {myVipVolume !== null && myVipVolume < MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD && (
+              <p className="text-3xs text-content-faint">
+                VIP, комиссия {MARKET_CONSTANTS.VIP_FEE_PERCENT}%: набрано {formatAmount(myVipVolume)} из{' '}
+                {formatAmount(MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD)} ₡. Засчитываются сделки по цене не дальше{' '}
+                {VIP_PRICE_TOLERANCE.get()}% от рыночной
+                {VIP_PARTNER_SHARE.get() < 100 && (
+                  <>, с одним игроком — не больше {formatAmount((MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD * VIP_PARTNER_SHARE.get()) / 100)} ₡</>
+                )}
+                . Прямые предложения не засчитываются.
+              </p>
+            )}
             <div className="flex items-center justify-between border-t border-edge-subtle pt-1">
               <span className="text-content-muted">
                 {isSell ? 'Уйдёт в эскроу (ресурс)' : 'Уйдёт в эскроу (кредиты)'}

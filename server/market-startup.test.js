@@ -74,8 +74,12 @@ describe.skipIf(!url)('Старт биржевых модулей — PostgreSQL
     const old = `${schema}_old`;
     const pool = await emptyBase(old);
     await start(pool);
+    await pool.query(`INSERT INTO users (email) VALUES ('vip@test.invalid'), ('new@test.invalid')`);
+    await pool.query(`INSERT INTO traders (player_id, player_name, total_volume) SELECT id, email, CASE WHEN email LIKE 'vip%' THEN 1500000.5 ELSE 0 END FROM users WHERE email LIKE '%@test.invalid'`);
     // Возвращаем схему к виду до сейфа. Колонки займов снимаются вместе со своими ограничениями.
     await pool.query(`
+      ALTER TABLE traders DROP COLUMN vip_volume;
+      DROP TABLE market_vip_pairs;
       ALTER TABLE users DROP COLUMN service_account;
       ALTER TABLE guilds DROP COLUMN organization_key;
       ALTER TABLE market_price_history DROP COLUMN synthetic;
@@ -94,5 +98,15 @@ describe.skipIf(!url)('Старт биржевых модулей — PostgreSQL
     expect(upgraded.columns).toEqual(fresh.columns);
     expect(upgraded.indexes).toEqual(fresh.indexes);
     expect(upgraded.constraints).toEqual(fresh.constraints);
+
+    /*
+     * Набранный оборот засчитан для VIP целиком и один раз: перенос при каждом старте возвращал бы
+     * сделки, которые новые правила отклонили (п. 136).
+     */
+    const volumes = async () => (await pool.query("SELECT total_volume::float AS total, vip_volume::float AS vip FROM traders WHERE player_name LIKE '%@test.invalid' ORDER BY total DESC")).rows;
+    expect(await volumes()).toEqual([{ total: 1500000.5, vip: 1500000.5 }, { total: 0, vip: 0 }]);
+    await pool.query("UPDATE traders SET total_volume = total_volume + 7 WHERE player_name LIKE '%@test.invalid'");
+    await start(pool);
+    expect(await volumes()).toEqual([{ total: 1500007.5, vip: 1500000.5 }, { total: 7, vip: 0 }]);
   }, 20000);
 });

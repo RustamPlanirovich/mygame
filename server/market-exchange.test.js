@@ -138,6 +138,128 @@ describe.skipIf(!url)('Биржа — PostgreSQL', () => {
     await ledgerMatches();
   }, 20000);
 
+  it('первой исполняется лучшая цена, а не первая по алфавиту', async () => {
+    const [seller, buyer, ...rest] = players;
+    for (const [i, price] of ['9', '100', '99'].entries()) {
+      await fund(rest[i], VAULT_CREDITS, '5000');
+      await call('/api/market/orders', rest[i], { type: 'buy', resource: 'steel', quantity: '10', pricePerUnit: price });
+      await fund(rest[i + 3], 'copper', '10');
+      await call('/api/market/orders', rest[i + 3], { type: 'sell', resource: 'copper', quantity: '10', pricePerUnit: price });
+    }
+    await fund(seller, 'steel', '10');
+    await call('/api/market/orders', seller, { type: 'sell', resource: 'steel', quantity: '10', pricePerUnit: '1' });
+    await fund(buyer, VAULT_CREDITS, '5000');
+    await call('/api/market/orders', buyer, { type: 'buy', resource: 'copper', quantity: '10', pricePerUnit: '200' });
+    const trades = await pool.query('SELECT resource, price_per_unit::float AS price FROM market_trades ORDER BY 1');
+    expect(trades.rows).toEqual([{ resource: 'copper', price: 9 }, { resource: 'steel', price: 100 }]);
+  });
+
+  describe('оборот для VIP (аудит 12.2026, п. 136)', () => {
+    const volumes = async (id) => {
+      const { rows } = await pool.query('SELECT total_volume::float AS total, vip_volume::float AS vip FROM traders WHERE player_id = $1', [id]);
+      return rows[0] ? [rows[0].total, rows[0].vip] : null;
+    };
+    const place = async (id, type, quantity, pricePerUnit) => {
+      await pool.query('UPDATE traders SET last_order_time = NULL WHERE player_id = $1', [id]); // пауза между ордерами здесь ни при чём
+      const answer = await call('/api/market/orders', id, { type, resource: 'steel', quantity: String(quantity), pricePerUnit: String(pricePerUnit) });
+      expect(answer.body.ok, JSON.stringify(answer.body)).toBe(true);
+      return answer.body;
+    };
+    /** Продавец ставит, покупатель забирает. */
+    const trade = async (seller, buyer, quantity, price) => {
+      await place(seller, 'sell', quantity, price);
+      await place(buyer, 'buy', quantity, price);
+    };
+    beforeEach(async () => {
+      await pool.query("INSERT INTO market_sim_resource_quotes VALUES ('steel', 100, 0)");
+      for (const id of players.slice(0, 7)) {
+        await fund(id, 'steel', '100000');
+        await fund(id, VAULT_CREDITS, '10000000000');
+      }
+    });
+
+    it('сделка по выдуманной цене в зачёт не идёт, рядом с рыночной — идёт', async () => {
+      const [a, b] = players;
+      await trade(a, b, 10, 100_000);
+      expect([await volumes(a), await volumes(b)]).toEqual([[1_000_000, 0], [1_000_000, 0]]);
+      await trade(a, b, 10, 49);
+      expect(await volumes(a)).toEqual([1_000_490, 0]);
+      await trade(a, b, 10, 150);
+      expect([await volumes(a), await volumes(b)]).toEqual([[1_001_990, 1500], [1_001_990, 1500]]);
+      await place(a, 'sell', 10, 100);
+      expect((await pool.query("SELECT fee_percent::float AS fee FROM market_orders WHERE player_id = $1 AND status = 'open'", [a])).rows).toEqual([{ fee: 2 }]);
+    });
+
+    it('двое своих гоняют товар по кругу — получают не больше четверти порога; четверо партнёров дают VIP', async () => {
+      const [a, ...partners] = players.slice(0, 5);
+      for (let i = 0; i < 3; i += 1) {
+        await trade(a, partners[0], 2000, 100);
+        await trade(partners[0], a, 2000, 100);
+      }
+      expect([await volumes(a), await volumes(partners[0])]).toEqual([[1_200_000, 250_000], [1_200_000, 250_000]]);
+      await place(a, 'sell', 10, 120);
+      for (const partner of partners.slice(1)) await trade(partner, a, 3000, 100);
+      expect((await volumes(a))[1]).toBe(1_000_000);
+
+      // Ставка записана в ордере при постановке: VIP, полученный позже, висящий ордер не меняет.
+      await place(a, 'sell', 10, 130);
+      const fees = await pool.query("SELECT price_per_unit::float AS price, fee_percent::float AS fee FROM market_orders WHERE player_id = $1 AND status = 'open' ORDER BY 1", [a]);
+      expect(fees.rows).toEqual([{ price: 120, fee: 2 }, { price: 130, fee: 1 }]);
+      const open = (await call(`/api/traders/${a}`, a)).body.trader;
+      expect(open).toMatchObject({ vipVolume: '1000000' });
+      await ledgerMatches();
+    }, 20000);
+
+    it('резерв висящей покупки сходится с её ставкой, когда хозяин стал VIP или перестал им быть', async () => {
+      const [a, b] = players;
+      await place(a, 'buy', 100, 100);
+      await pool.query('UPDATE traders SET vip_volume = 2000000 WHERE player_id = $1', [a]);
+      await place(a, 'buy', 100, 99);
+      await pool.query('UPDATE traders SET vip_volume = 0 WHERE player_id = $1', [a]);
+      const locked = async () => (await pool.query('SELECT locked::float AS n FROM market_vault WHERE player_id = $1 AND resource = $2', [a, VAULT_CREDITS])).rows[0].n;
+      expect(await locked()).toBe(100 * 100 * 1.02 + 100 * 99 * 1.01);
+      await place(b, 'sell', 150, 99);
+      expect(await locked()).toBeCloseTo(50 * 99 * 1.01, 6);
+      await place(b, 'sell', 50, 99);
+      expect(await locked()).toBe(0);
+      await ledgerMatches();
+    });
+
+    it('торговля с гильдией торговцев пределом не ограничена, но цена проверяется и у неё', async () => {
+      const [a, merchants] = players;
+      await pool.query('UPDATE users SET service_account = true WHERE id = $1', [merchants]);
+      await trade(merchants, a, 4000, 140);
+      expect(await volumes(a)).toEqual([560_000, 560_000]);
+      await trade(merchants, a, 100, 151);
+      expect(await volumes(a)).toEqual([575_100, 560_000]);
+    });
+
+    it('прямое предложение — не обход: оборота не даёт ни по какой цене', async () => {
+      const [a, b] = players;
+      const offer = (await call('/api/market/offers', a, { offerResource: 'steel', offerAmount: '20000', wantCredits: '2000000' })).body;
+      expect(offer.ok, JSON.stringify(offer)).toBe(true);
+      expect((await call(`/api/market/offers/${offer.offer.id}/accept`, b, {})).body.ok).toBe(true);
+      expect([await volumes(a), await volumes(b)].map((v) => v?.[1] ?? 0)).toEqual([0, 0]);
+    });
+
+    it('котировки ещё нет — сравниваем с опорной ценой ресурса', async () => {
+      await pool.query('TRUNCATE market_sim_resource_quotes');
+      const { RESOURCE_REFERENCE_PRICES } = await import('./market-sim/universe.js');
+      const [a, b] = players;
+      await trade(a, b, 10, RESOURCE_REFERENCE_PRICES.steel);
+      expect((await volumes(a))[1]).toBeGreaterThan(0);
+    });
+
+    it('рейтинга в ответах больше нет (всегда был 5.0)', async () => {
+      const [a, b] = players;
+      await trade(a, b, 10, 100);
+      const board = (await call('/api/traders/leaderboard', a)).body;
+      const profile = (await call(`/api/traders/${a}`, a)).body;
+      expect(JSON.stringify(board)).toContain('"totalVolume":"1000"');
+      expect(JSON.stringify([board, profile])).not.toContain('rating');
+    });
+  });
+
   it('старые триггеры снимаются: сделка считается в обороте один раз (п. 137)', async () => {
     await pool.query(`CREATE FUNCTION ${schema}.bump() RETURNS TRIGGER AS $$ BEGIN
       INSERT INTO traders (player_id, player_name, total_trades, total_volume) VALUES (NEW.buyer_id, '', 1, NEW.total_amount)

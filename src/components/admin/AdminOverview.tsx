@@ -187,9 +187,6 @@ export function AdminOverview() {
                     <th scope="col" className="text-right">
                       Сделки
                     </th>
-                    <th scope="col" className="text-right">
-                      Рейтинг
-                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -205,9 +202,6 @@ export function AdminOverview() {
                         <Num>
                           {formatInt(trader.successfulTrades)}/{formatInt(trader.totalTrades)}
                         </Num>
-                      </td>
-                      <td className="text-right">
-                        <Num>{formatAmount(trader.rating)}</Num>
                       </td>
                     </tr>
                   ))}

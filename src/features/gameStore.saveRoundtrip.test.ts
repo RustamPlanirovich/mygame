@@ -211,7 +211,8 @@ describe('лимиты складов при загрузке', () => {
    */
   it('те же, что считает шаг игры: бонус артефакта и политики не срезает накопленное', () => {
     const full = fullGameState(NOW);
-    useGameStore.setState({ artifacts: full.artifacts, politics: full.politics });
+    // Влияние — чтобы политику было чем содержать: на нуле первый же шаг её отключит (п. 165).
+    useGameStore.setState({ artifacts: full.artifacts, politics: full.politics, currency: full.currency });
     S().tick(0.05);
     const max = S().resources.energy.max;
     expect(max.gt(1000)).toBe(true);
@@ -286,6 +287,23 @@ describe('старые сейвы', () => {
     expect(S().market.orders).toHaveLength(1);
     expect(() => S().tick(0.05)).not.toThrow();
   });
+
+  it('кубиты и Quantum Net старого сейва не читаются, а партия открывается той же (п. 162)', () => {
+    useGameStore.setState(fullGameState(NOW));
+    const payload = wire(S()) as Record<string, Record<string, unknown>>;
+    applyLoadedSave(payload);
+    const without = data(S());
+
+    applyLoadedSave({
+      ...payload,
+      meta: { ...payload.meta, qubits: '500' },
+      quantumNet: { levels: { chrono_shift: 3, memory_preservation: 1 }, preservedBuildingId: 'smelter_mk1' },
+    });
+    expect(diff(without, data(S()), '')).toEqual([]);
+    expect(wire(S())).not.toHaveProperty('quantumNet');
+    expect(wire(S()).meta).not.toHaveProperty('qubits');
+    expect(() => S().tick(0.05)).not.toThrow();
+  });
 });
 
 describe('порченый сейв', () => {
@@ -317,7 +335,7 @@ describe('порченый сейв', () => {
     applyLoadedSave(payload);
     expect(Object.keys(S().grid.tiles)).not.toContain('5,5');
     expect(Object.keys(S().grid.tileSettings!)).toEqual(['3,3']);
-    expect(S().grid.tileSettings!['3,3']).toMatchObject({ mode: 'economy', autoSell: [], storageLimits: [], rules: [] });
+    expect(S().grid.tileSettings!['3,3']).toMatchObject({ mode: 'economy', autoSell: [], rules: [] });
   });
 
   type Loose = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any

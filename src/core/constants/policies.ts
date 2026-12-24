@@ -371,7 +371,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   defense_reinforcement: {
     id: 'defense_reinforcement',
     name: 'Укрепление обороны',
-    description: 'Защитные платформы +100% прочности и урона',
+    description: 'Турели стреляют вдвое сильнее, щит базы вдвое прочнее, платформы получают вдвое меньше урона',
     category: 'military',
     influenceCost: 300,
     influenceUpkeep: 6,

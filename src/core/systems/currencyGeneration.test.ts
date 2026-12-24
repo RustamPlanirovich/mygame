@@ -149,10 +149,11 @@ describe('влияние и содержание политик', () => {
       }),
     );
     expect(r.currency.influence.toString()).toBe(D(1000).sub(D(upkeep)).toString());
-    expect(r.influenceExhausted).toBe(false);
+    expect(r.influenceUpkeep).toBe(upkeep);
+    expect(r.influenceIncome).toBe(0);
   });
 
-  it('влияние не уходит в минус и поднимает флаг', () => {
+  it('влияние не уходит в минус', () => {
     if (!paid) return;
     const [id] = paid;
 
@@ -165,7 +166,13 @@ describe('влияние и содержание политик', () => {
     );
     // Отрицательное влияние — тихая порча состояния, а не «долг».
     expect(r.currency.influence.toString()).toBe('0');
-    expect(r.influenceExhausted).toBe(true);
+  });
+
+  it('приход называет со всеми множителями: по нему решают, отключать ли политики (п. 165)', () => {
+    const tiles = { '0,0': 'political_center_mk1' };
+    const r = generateCurrencies(input({ tiles, placed: { levels: { '0,0': 5 } }, influenceMultiplier: 2, energyEfficiency: 0.5 }));
+    expect(r.influenceIncome).toBeCloseTo(0.2 * 5 * 2 * 0.5, 9);
+    expect(r.currency.influence.toNumber()).toBeCloseTo(r.influenceIncome, 9);
   });
 
   it('без активных политик содержание не списывается', () => {
@@ -173,7 +180,7 @@ describe('влияние и содержание политик', () => {
       input({ currency: { credits: D(0), researchPoints: D(0), influence: D(100) } as never }),
     );
     expect(r.currency.influence.toString()).toBe('100');
-    expect(r.influenceExhausted).toBe(false);
+    expect(r.influenceUpkeep).toBe(0);
   });
 
   it('неизвестная политика в списке не ломает расчёт', () => {

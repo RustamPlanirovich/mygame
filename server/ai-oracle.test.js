@@ -1,13 +1,16 @@
 /**
- * Ответ модели не доходит до игроков в непредсказуемой форме (аудит 12.2026, п. 113), а запуск
- * оракула переживает ошибку (п. 3).
+ * Числа прогноза считает модель рынка, языковая пишет только пояснения (аудит 12.2026, п. 169); её ответ
+ * не доходит до игроков в непредсказуемой форме (п. 113), а запуск оракула переживает ошибку (п. 3).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  explainDividends,
+  explainMarketPrediction,
+  explainRecommendations,
+  getLocalDividends,
+  getLocalMarketPrediction,
+  getLocalRecommendations,
   getOracleSourceStatus,
-  normalizeDividends,
-  normalizeMarketPrediction,
-  normalizeRecommendations,
   runOracleUpdate,
   startAIOracle,
   stopAIOracle,
@@ -15,76 +18,60 @@ import {
 } from './ai-oracle.js';
 import { STOCKS } from './market-sim/universe.js';
 
-const fallback = {
-  creditRatePrediction: { predictedBaseRate: 0.09, rateDirection: 'stable', reasoning: 'запас' },
-  marketNarrative: 'запас',
-  marketConditions: 'запас',
-  conservative: ['запас-к'], balanced: ['запас-б'], aggressive: ['запас-а'],
-};
-const goodStocks = () => STOCKS.map((s) => ({ stockId: s.id, symbol: 'ЧУЖОЙ', predictedDirection: 'up', confidence: 0.7, predictedChange: 1.5, reasoning: 'рост' }));
-
 /** То, что делает с прогнозом AIAdvisor.tsx: именно эти строки роняли игру. */
 const render = (p) => [
   (p.creditRatePrediction.predictedBaseRate * 100).toFixed(1),
   ...p.stockPredictions.map((s) => `${s.symbol} ${s.predictedChange.toFixed(1)} ${s.confidence.toFixed(2)}`),
 ];
+/** Документ без текстов и времени: то, по чему игрок и автотрейдер принимают решения. */
+const TEXT_KEYS = new Set(['reasoning', 'reason', 'marketNarrative', 'marketConditions', 'source', 'generatedAt']);
+const numbers = (doc) => JSON.parse(JSON.stringify(doc, (key, value) => (TEXT_KEYS.has(key) ? undefined : value)));
 
-describe('прогноз рынка', () => {
-  it('битые записи отброшены, числа приведены и ограничены, панель рисуется', () => {
-    const stocks = goodStocks();
-    delete stocks[0].predictedChange;
-    stocks[1].predictedChange = null;
-    stocks[2].predictedChange = '2.5';
-    stocks[3].predictedChange = 900;
-    stocks[4].confidence = 75;
-    stocks[5].predictedDirection = 'вверх';
-    const p = normalizeMarketPrediction(
-      { overallSentiment: 'эйфория', stockPredictions: [...stocks, null, 'x', { stockId: 'нет такой', predictedChange: 1, confidence: 1 }, stocks[6]] },
-      fallback
-    );
+describe('пояснения модели к готовому прогнозу', () => {
+  const [first, second, third] = STOCKS.map((s) => s.id);
+
+  it('прогноз: тексты берутся, а числа и направления — нет, даже если модель их прислала', () => {
+    const local = getLocalMarketPrediction();
+    const p = explainMarketPrediction(local, {
+      overallSentiment: 'bullish',
+      marketNarrative: ' Рынок ждёт новостей ',
+      creditRate: 'Ставку держат',
+      creditRatePrediction: { predictedBaseRate: 0.5, rateDirection: 'falling' },
+      stocks: { [first]: 'Руда дорожает', [second]: 'Вырастет на 40%', [third]: { predictedChange: 900 }, 'нет такой': 'мимо' },
+      stockPredictions: STOCKS.map((s) => ({ stockId: s.id, predictedDirection: 'up', predictedChange: 25, confidence: 1 })),
+    });
+    expect(numbers(p)).toEqual(numbers(local));
+    expect(p.source).toBe('ai');
+    expect(p.marketNarrative).toBe('Рынок ждёт новостей');
+    expect(p.creditRatePrediction.reasoning).toBe('Ставку держат');
+    expect(p.stockPredictions.map((s) => s.reasoning)).toEqual(['Руда дорожает', ...local.stockPredictions.slice(1).map((s) => s.reasoning)]);
     expect(() => render(p)).not.toThrow();
-    expect(p.stockPredictions).toHaveLength(STOCKS.length - 2);
-    const byId = Object.fromEntries(p.stockPredictions.map((s) => [s.stockId, s]));
-    expect(byId[STOCKS[2].id]).toMatchObject({ predictedChange: 2.5, symbol: STOCKS[2].symbol });
-    expect(byId[STOCKS[3].id].predictedChange).toBe(25);
-    expect(byId[STOCKS[4].id].confidence).toBe(1);
-    expect(byId[STOCKS[5].id].predictedDirection).toBe('up');
-    expect(p).toMatchObject({ overallSentiment: 'neutral', marketNarrative: 'запас', creditRatePrediction: fallback.creditRatePrediction });
   });
 
-  it('ответ без половины бумаг целиком негоден', () => {
-    for (const raw of [null, {}, [], { stockPredictions: 'нет' }, { stockPredictions: goodStocks().slice(0, 3) }]) {
-      expect(() => normalizeMarketPrediction(raw, fallback)).toThrow('не разобран');
+  it('дивиденды и рекомендации: состав, порядок и уверенность — игры', () => {
+    const dividends = getLocalDividends();
+    const d = explainDividends(dividends, { stocks: { [first]: 'Прибыль растёт' }, dividendUpdates: [{ stockId: first, newYield: 0.06 }] });
+    expect(numbers(d)).toEqual(numbers(dividends));
+    expect(d.dividendUpdates.find((x) => x.stockId === first).reason).toBe('Прибыль растёт');
+
+    const advice = getLocalRecommendations();
+    const { targetId } = advice.balanced[0];
+    const r = explainRecommendations(advice, {
+      balanced: { [targetId]: 'Спокойный рост' },
+      aggressive: [{ type: 'buy_stock', targetId: first, confidence: 1 }],
+    });
+    expect(numbers(r)).toEqual(numbers(advice));
+    expect(r.balanced[0].reasoning).toBe('Спокойный рост');
+    expect(r.conservative).toEqual(advice.conservative);
+  });
+
+  it('ни одного годного пояснения — ответ негоден', () => {
+    for (const answer of [null, [], 'текст', {}, { stocks: 'нет' }, { stocks: { [first]: '' }, marketNarrative: 'Рост 5%' }]) {
+      expect(() => explainMarketPrediction(getLocalMarketPrediction(), answer)).toThrow('не разобран');
+      expect(() => explainDividends(getLocalDividends(), answer)).toThrow('не разобран');
+      expect(() => explainRecommendations(getLocalRecommendations(), answer)).toThrow('не разобран');
     }
   });
-});
-
-it('дивиденды: потолок 6 %, негодные записи отброшены', () => {
-  const list = STOCKS.map((s) => ({ stockId: s.id, newYield: 0.5, change: 'выросли', reason: 5 }));
-  list[0].newYield = 'много';
-  const d = normalizeDividends({ dividendUpdates: list }, fallback);
-  expect(d.dividendUpdates).toHaveLength(STOCKS.length - 1);
-  expect(d.dividendUpdates[0]).toMatchObject({ newYield: 0.06, change: 'unchanged', reason: '' });
-  expect(d.marketConditions).toBe('запас');
-});
-
-it('рекомендации: только известные бумаги и действия, пустой профиль берётся из запаса', () => {
-  const r = normalizeRecommendations(
-    {
-      conservative: [
-        { type: 'buy_stock', targetId: STOCKS[0].id, confidence: 0.8, reasoning: 'да' },
-        { type: 'buy_stock', targetId: 'stable_index', confidence: 0.8 },
-        { type: 'buy_moon', targetId: STOCKS[0].id, confidence: 0.8 },
-        { type: 'sell_stock', targetId: STOCKS[1].id },
-        { type: 'buy_stock', confidence: 0.5 },
-      ],
-      balanced: 'нет',
-    },
-    fallback
-  );
-  expect(r.conservative).toEqual([{ type: 'buy_stock', targetId: STOCKS[0].id, reasoning: 'да', confidence: 0.8, priority: 1 }]);
-  expect(r.balanced).toBe(fallback.balanced);
-  expect(r.aggressive).toBe(fallback.aggressive);
 });
 
 describe('работа оракула', () => {
@@ -115,13 +102,11 @@ describe('работа оракула', () => {
     expect(query.mock.calls.some(([sql]) => sql.includes('CREATE TABLE IF NOT EXISTS ai_oracle_data'))).toBe(true);
   });
 
-  it('кривой ответ DeepSeek: в базу уходит локальный прогноз, запрос идёт с таймаутом', async () => {
+  /** Цикл оракула с подменённым DeepSeek: что ушло в запросах и что легло в базу. */
+  async function cycle(answer) {
     silence();
     vi.stubEnv('DEEPSEEK_API_KEY', 'test-key');
-    const fetchMock = vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ choices: [{ message: { content: '{"stockPredictions":[{"stockId":"ores"}]}' } }], usage: {} }),
-    }));
+    const fetchMock = vi.fn(async () => ({ ok: true, json: async () => ({ choices: [{ message: { content: answer } }], usage: {} }) }));
     vi.stubGlobal('fetch', fetchMock);
     const saved = {};
     const pool = {
@@ -132,10 +117,30 @@ describe('работа оракула', () => {
       connect: async () => ({ query: async () => ({ rows: [{}], rowCount: 1 }), release() {} }),
     };
     await runOracleUpdate(pool);
-    expect(fetchMock.mock.calls[0][1].signal).toBeInstanceOf(AbortSignal);
-    expect(saved.market_prediction.source).not.toBe('ai');
+    return { saved, requests: fetchMock.mock.calls.map(([, init]) => init) };
+  }
+
+  it('кривой ответ DeepSeek: в базу уходит локальный прогноз, запрос идёт с таймаутом', async () => {
+    const { saved, requests } = await cycle('{"stockPredictions":[{"stockId":"ores"}]}');
+    expect(requests[0].signal).toBeInstanceOf(AbortSignal);
+    for (const type of ['market_prediction', 'dividends', 'recommendations']) expect(saved[type].source).toBe('local');
     expect(() => render(saved.market_prediction)).not.toThrow();
-    expect(saved.dividends.source).not.toBe('ai');
-    expect(getOracleSourceStatus().perType.market_prediction).not.toBe('ai');
+    expect(getOracleSourceStatus().perType.market_prediction).toBe('local');
+  });
+
+  it('с ключом игроки получают те же числа, что и без него; DeepSeek узнаёт готовый прогноз', async () => {
+    const id = STOCKS[0].id;
+    const { saved, requests } = await cycle(JSON.stringify({
+      stocks: { [id]: 'Пояснение' }, marketNarrative: 'Обзор', marketConditions: 'Условия',
+      stockPredictions: STOCKS.map((s) => ({ stockId: s.id, predictedDirection: 'up', predictedChange: 20, confidence: 1 })),
+      conservative: { [getLocalRecommendations().conservative[0].targetId]: 'Надёжно' },
+    }));
+    expect(Object.values(saved).map((doc) => doc.source)).toEqual(['ai', 'ai', 'ai']);
+    expect(numbers(saved.market_prediction)).toEqual(numbers(getLocalMarketPrediction()));
+    expect(numbers(saved.dividends)).toEqual(numbers(getLocalDividends()));
+    expect(numbers(saved.recommendations)).toEqual(numbers(getLocalRecommendations()));
+    expect(saved.market_prediction.stockPredictions[0].reasoning).toBe('Пояснение');
+    const prompt = JSON.parse(requests[0].body).messages.at(-1).content;
+    expect(prompt).toContain(`"predictedDirection":"${getLocalMarketPrediction().stockPredictions[0].predictedDirection}"`);
   });
 });

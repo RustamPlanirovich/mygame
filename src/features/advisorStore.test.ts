@@ -16,6 +16,9 @@ let market: number;
 let advice: object[];
 /** Профиль риска, с которым клиент пришёл за советами. */
 let askedRisk: unknown;
+/** Что ушло серверу для торговли без игрока и что он насчитал. */
+let offlineState: Record<string, unknown> | undefined;
+let offlineTrades: number;
 let storage: Map<string, string>;
 
 const finance = () => fin.useFinanceStore.getState();
@@ -37,6 +40,8 @@ beforeEach(async () => {
   market = 1;
   advice = [];
   askedRisk = undefined;
+  offlineState = undefined;
+  offlineTrades = 0;
   vi.stubGlobal('localStorage', {
     getItem: (k: string) => storage.get(k) ?? null,
     setItem: (k: string, v: string) => void storage.set(k, v),
@@ -47,6 +52,13 @@ beforeEach(async () => {
       if (url.includes('advisor-recommendations')) {
         askedRisk = JSON.parse(init!.body!).riskTolerance;
         return { ok: true, recommendations: advice };
+      }
+      if (url.includes('offline-trading/save-state')) {
+        offlineState = JSON.parse(init!.body!);
+        return { ok: true };
+      }
+      if (url.includes('offline-trading/calculate')) {
+        return { ok: true, hasOfflineProfit: true, tradesExecuted: offlineTrades, totalProfit: '0.00', trades: [] };
       }
       return {
         ok: true,
@@ -95,6 +107,26 @@ describe('профиль риска (п. 52)', () => {
       expect(askedRisk).toBe(profile);
     },
   );
+});
+
+describe('торговля без игрока (п. 208)', () => {
+  it.each([['low', 'conservative'], ['medium', 'balanced'], ['high', 'aggressive']] as const)(
+    'настройка %s остаётся на сервере профилем %s',
+    async (risk, profile) => {
+      buyTier('premium');
+      advisor().updateAdvisorSettings({ riskTolerance: risk });
+      await advisor().saveOfflineState(7);
+      expect(offlineState).toMatchObject({ slotId: 7, riskTolerance: profile, balance: finance().bank.balance });
+    },
+  );
+
+  it('ни одной сделки — окна нет, была хоть одна — есть', async () => {
+    await advisor().calculateOfflineProfit(7);
+    expect(advisor().offlineProfit).toBeNull();
+    offlineTrades = 1;
+    await advisor().calculateOfflineProfit(7);
+    expect(advisor().offlineProfit?.tradesExecuted).toBe(1);
+  });
 });
 
 describe('кнопка «Выполнить» (п. 134)', () => {

@@ -5,9 +5,17 @@
 import { useMemo, useState } from 'react';
 import { Map, Lock, Star, Zap } from 'lucide-react';
 import { Modal, EmptyState } from '../ui';
-import { MAP_DEFINITIONS, getUnlockedMaps, getMapDefinition } from '../../core/constants/maps';
+import {
+  MAP_DEFINITIONS,
+  SANDBOX_RULES,
+  getMapDefinition,
+  getUnlockedMaps,
+  isSandboxMap,
+  mapCompletionGoal,
+} from '../../core/constants/maps';
 import type { MapDefinition, MapDifficulty, MapSize } from '../../core/gameTypes.maps';
-import { DIFFICULTY_MULTIPLIERS } from '../../core/gameTypes.maps';
+import { MODIFIER_LABEL } from '../../core/gameTypes.maps';
+import { describeMapBonus } from '../../core/systems/mapBonuses';
 import { depositLabel, resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { GameIcon, IconText } from '../ui/icons';
 
@@ -219,8 +227,6 @@ function MapPreview({
   isUnlocked: boolean;
   isCurrent: boolean;
 }) {
-  const diffMult = DIFFICULTY_MULTIPLIERS[map.difficulty];
-
   return (
     <div className="space-y-4">
       {/* Заголовок */}
@@ -254,6 +260,13 @@ function MapPreview({
         </div>
       )}
 
+      {/* Правила песочницы игрок обязан видеть ДО выбора, а не на экране престижа (аудит 12.2026, п. 68). */}
+      {isSandboxMap(map.id) && (
+        <div className="p-3 rounded bg-cyber-yellow/10 border border-cyber-yellow/30 text-sm text-cyber-yellow">
+          {SANDBOX_RULES}
+        </div>
+      )}
+
       {/* Характеристики. Типа сетки среди них нет: все карты гексовые (bigplan 50). */}
       <div className="grid grid-cols-2 gap-3">
         <div className="col-span-2 p-3 rounded bg-cyber-gray/10">
@@ -269,10 +282,9 @@ function MapPreview({
           </div>
         </div>
         <div className="p-3 rounded bg-cyber-gray/10">
-          <div className="text-xs text-cyber-text-dim mb-1">Награда</div>
-          <div className="font-medium text-cyber-yellow">
-            ×{diffMult.rewardMultiplier}
-          </div>
+          {/* Здесь стояла «Награда ×N» — множителя, который ничего не умножал. Сложность решает вот что. */}
+          <div className="text-xs text-cyber-text-dim mb-1">Карта пройдена при</div>
+          <div className="font-medium text-cyber-yellow">{mapCompletionGoal(map)} зданиях</div>
         </div>
       </div>
 
@@ -317,7 +329,7 @@ function MapPreview({
             {map.modifiers.map(mod => (
               <div key={mod} className="flex items-center gap-2 text-sm">
                 <span className="text-cyber-yellow">•</span>
-                <span className="text-cyber-text">{getModifierName(mod)}</span>
+                <span className="text-cyber-text">{MODIFIER_LABEL[mod]}</span>
               </div>
             ))}
           </div>
@@ -332,21 +344,7 @@ function MapPreview({
             {map.bonuses.map((bonus, i) => (
               <div key={i} className="flex items-center gap-2 text-sm">
                 <Zap size={12} className="text-cyber-green" />
-                <span className="text-cyber-text"><IconText>{bonus.description}</IconText></span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* Спецсобытия */}
-      {map.specialEvents && map.specialEvents.length > 0 && (
-        <div className="p-3 rounded bg-cyber-orange/10 border border-cyber-orange/30">
-          <div className="text-xs text-cyber-orange mb-2"><GameIcon icon="⚠️" /> Случайные события</div>
-          <div className="space-y-1">
-            {map.specialEvents.map(event => (
-              <div key={event.id} className="text-sm text-cyber-text-dim">
-                • {event.name}: {event.description}
+                <span className="text-cyber-text">{describeMapBonus(bonus)}</span>
               </div>
             ))}
           </div>
@@ -370,22 +368,4 @@ function getUnlockRequirementText(map: MapDefinition): string {
     default:
       return 'Доступна с начала игры';
   }
-}
-
-function getModifierName(modifier: string): string {
-  const names: Record<string, string> = {
-    rich_deposits: '+50% ресурсов в депозитах',
-    poor_deposits: '-30% ресурсов в депозитах',
-    hostile: 'Усиленные враги',
-    peaceful: 'Нет атак врагов',
-    toxic: 'Токсичная атмосфера (урон зданиям)',
-    radioactive: 'Радиоактивная зона',
-    frozen: '+50% потребление энергии',
-    volcanic: 'Вулканическая активность',
-    asteroid_field: 'Карта разделена на острова',
-    trade_hub: '+20% к торговле',
-    isolated: 'Торговля недоступна',
-    ancient_ruins: 'Можно найти артефакты',
-  };
-  return names[modifier] || modifier;
 }

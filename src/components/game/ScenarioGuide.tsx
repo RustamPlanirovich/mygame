@@ -30,6 +30,7 @@ import {
 import { formatNumber } from '../../core/math/format';
 import { D } from '../../core/math/format';
 import { selectChapterPrestige } from '../../core/constants/chapters';
+import { isSandboxMap } from '../../core/constants/maps';
 import { useDevice } from '../../hooks/useDevice';
 
 /** Сколько живёт вспышка выполненного шага. */
@@ -54,6 +55,7 @@ export function ScenarioGuide() {
   const dismiss = useGameStore((s) => s.dismissScenario);
   const openSection = useUiStore((s) => s.open);
   const setUiPrefs = useGameStore((s) => s.setUiPrefs);
+  const inSandbox = useGameStore((s) => isSandboxMap(s.maps?.currentMapId));
   const { isMobile } = useDevice();
   // На телефоне — своё «развёрнуто» на время показа, не трогающее сохранённое.
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -79,7 +81,8 @@ export function ScenarioGuide() {
     return () => clearTimeout(timer);
   }, [latest, setCollapsed]);
 
-  if (scenario.dismissed) return null;
+  // В песочнице шаги не засчитываются (аудит 12.2026, п. 68) — подсказка звала бы сделать невозможное.
+  if (scenario.dismissed || inSandbox) return null;
 
   const collapsed = isMobile ? !mobileOpen : scenario.collapsed;
   const toggleCollapsed = () => (isMobile ? setMobileOpen((v) => !v) : setCollapsed(!scenario.collapsed));

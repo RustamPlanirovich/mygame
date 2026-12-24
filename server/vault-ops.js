@@ -81,6 +81,23 @@ export function readVaultOp(raw) {
   return { id: raw.id.toLowerCase(), kind: raw.kind, resource: raw.resource, amountU };
 }
 
+/** Песочница: карта с выпуском ×10 (решение владельца по п. 68). */
+const SANDBOX_MAP = 'map_creative';
+
+/**
+ * Взнос из «Творческого режима» закрыт (аудит 12.2026, п. 68): сейф — единственный выход ресурсов к
+ * другим игрокам, и десятикратный выпуск обрушил бы общую биржу. Игра этого не предложит сама, но
+ * вкладка прежней сборки о запрете не знает. `sandboxRun` — забег побывал в песочнице и ушёл с её
+ * запасами на другую карту. Вывод не трогаем: он ресурса на биржу не добавляет.
+ */
+export function refuseSandboxDeposit(data, { kind }) {
+  if (kind !== 'deposit') return;
+  if (data.maps?.currentMapId !== SANDBOX_MAP && data.maps?.sandboxRun !== true) return;
+  throw new Refusal(400, 'SANDBOX_DEPOSIT', {
+    message: 'Внести в сейф биржи нельзя: это забег «Творческого режима», его запасы на общую биржу не выносятся. Ничего не изменилось.',
+  });
+}
+
 const unreadable = () =>
   new Refusal(400, 'VAULT_SAVE_UNREADABLE', { message: 'Этого ресурса нет в сохранении. Обновите страницу.' });
 

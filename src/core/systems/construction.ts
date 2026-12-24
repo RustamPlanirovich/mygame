@@ -22,6 +22,7 @@
  * таймеры на каждое здание убивают темп.
  */
 
+import Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
 import { isComplete, progressOf, remainingMs } from './jobs';
 import { balanceNumber, tuneFields } from '../tuning/balance';
@@ -45,7 +46,7 @@ export interface TileJob {
   targetLevel?: number;
   /** Что списали при старте — возвращается при отмене. Десятичные строки. */
   paidCost?: Partial<Record<ResourceType, string>>;
-  /** Кредиты, списанные при старте (для upgrade). Десятичная строка. */
+  /** Кредиты, списанные при старте. Десятичная строка; нет поля — кредитов не брали. */
   paidCredits?: string;
 }
 
@@ -152,6 +153,38 @@ export const UPGRADE_COST_GROWTH = balanceNumber({
   max: 3,
   step: 0.01,
 });
+
+/**
+ * Во сколько раз дороже каталога стройка в кредитах (аудит 12.2026, п. 72).
+ *
+ * Цена в ₡ стояла в каталоге и справке у всех 125 зданий, но при постройке не списывалась.
+ * Множитель касается только ПОСТРОЙКИ: улучшения брали кредиты и раньше.
+ */
+export const BUILD_CREDIT_MULTIPLIER = balanceNumber({
+  key: 'construction.build_credit_multiplier',
+  group: 'Стройка',
+  section: 'Цена постройки',
+  label: 'Цена постройки в кредитах: множитель',
+  hint: '1 — цена из каталога, 0 — здания не стоят кредитов. Возврат при сносе считается от уплаченного, поэтому уже построенного правка не меняет',
+  default: 1,
+  min: 0,
+  max: 100,
+  step: 0.1,
+});
+
+/**
+ * Сколько кредитов стоит СЛЕДУЮЩАЯ копия: растёт со счётчиком так же, как цена в ресурсах.
+ *
+ * @param costMultiplier политики и скидка престижа — тот же множитель, что у ресурсов
+ */
+export function buildCreditCost(
+  building: Pick<Building, 'creditCost' | 'costFactor' | 'count'>,
+  costMultiplier: number,
+): Decimal {
+  const share = BUILD_CREDIT_MULTIPLIER.get() * costMultiplier;
+  if (!building.creditCost || !(share > 0)) return new Decimal(0);
+  return building.creditCost.mul(Math.pow(building.costFactor, building.count)).mul(share);
+}
 
 // ============================================================================
 // РАСЧЁТ ДЛИТЕЛЬНОСТИ

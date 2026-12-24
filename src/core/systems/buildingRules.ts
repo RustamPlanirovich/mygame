@@ -81,6 +81,8 @@ export interface RuleMetricMeta {
   hint: string;
   /** Значение нового блока: осмысленное, чтобы правило работало сразу после добавления. */
   defaultValue: number;
+  /** Метрики больше нет: в списке не предлагается, но старое правило её читает и показывает. */
+  retired?: boolean;
 }
 
 export const RULE_METRICS: Record<RuleMetric, RuleMetricMeta> = {
@@ -151,11 +153,12 @@ export const RULE_METRICS: Record<RuleMetric, RuleMetricMeta> = {
   building_health: {
     id: 'building_health',
     group: 'base',
-    label: 'Здоровье здания',
+    label: 'Здоровье здания (убрано)',
     needsResource: false,
     unit: '%',
-    hint: 'Износ именно этого здания. Разгон изнашивает, экономия чинит.',
+    hint: 'Износа в игре нет, и здоровье всегда 100 %. Замените условие другим.',
     defaultValue: 50,
+    retired: true,
   },
   deposit_left: {
     id: 'deposit_left',
@@ -191,7 +194,7 @@ export const RULE_METRIC_GROUPS: Array<{ group: RuleMetricGroup; metrics: RuleMe
   ['resources', 'energy', 'market', 'base'] as RuleMetricGroup[]
 ).map((group) => ({
   group,
-  metrics: Object.values(RULE_METRICS).filter((m) => m.group === group),
+  metrics: Object.values(RULE_METRICS).filter((m) => m.group === group && !m.retired),
 }));
 
 // ═══════════════════════════════════════════════════════════════
@@ -352,7 +355,6 @@ export interface RuleReadings {
 
 /** Показания, относящиеся к конкретной клетке. */
 export interface RuleTileReadings {
-  health: number;
   /** Остаток жилы в процентах. null — жилы под клеткой нет, блок не срабатывает. */
   depositLeftPercent: number | null;
 }
@@ -400,8 +402,9 @@ export function readMetric(
     case 'market_price':
       return readings.prices[trigger.resource!] ?? null;
 
+    // Таким здоровье и было у каждого здания: старые правила срабатывают ровно как раньше.
     case 'building_health':
-      return tile.health;
+      return 100;
 
     case 'deposit_left':
       return tile.depositLeftPercent;
@@ -886,16 +889,6 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
             { metric: 'market_price', resource: ctx.tradeableProduced, op: 'lt', value: 12 },
           ], { type: 'auto_sell_off', resource: ctx.tradeableProduced })
         : null,
-  },
-  {
-    id: 'stop_on_wear',
-    name: 'Стоп при износе',
-    emoji: '🔧',
-    description: 'Выключает здание до ремонта, когда здоровье упало ниже трети.',
-    build: (_ctx, seed) =>
-      makeRule(seed, 'Стоп при износе', 'all', [{ metric: 'building_health', op: 'lt', value: 30 }], {
-        type: 'disable',
-      }),
   },
   {
     id: 'warn_deposit',

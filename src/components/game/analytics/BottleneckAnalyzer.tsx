@@ -4,16 +4,15 @@
  * Анализ и отображение узких мест производства
  */
 
-import { memo, useCallback } from 'react';
-import { AlertTriangle, AlertCircle, Info, Skull, Clock, ArrowRight } from 'lucide-react';
-import { useAnalyticsStore } from '../../../features/analyticsStore';
-import { useGameStore } from '../../../features/gameStore';
+import { memo } from 'react';
+import { AlertTriangle, AlertCircle, Info, Skull, Clock } from 'lucide-react';
 import { EmptyState, Panel, Stat } from '../../ui';
 import type { Bottleneck } from '../../../core/gameTypes.analytics';
 import { getSeverityColor, formatDuration } from '../../../core/gameTypes.analytics';
-import { D, formatNumber, formatRate } from '../../../core/math/format';
+import { formatNumber, formatRate } from '../../../core/math/format';
 import { resourceLabel } from '../../../core/i18n/label';
 import { GameIcon } from '../../ui/icons';
+import type { FlowSource } from '../../../core/systems/productionGraph';
 
 const SEVERITY_ICON = {
   low: Info,
@@ -29,23 +28,34 @@ const SEVERITY_LABEL = {
   critical: 'Критично',
 } as const;
 
+/** Сколько зданий назвать поимённо. */
+const SOURCES_SHOWN = 3;
+
+function SourceList({ title, rows, chip }: { title: string; rows: readonly FlowSource[]; chip: string }) {
+  return (
+    <div>
+      <span className="mb-1 block">{title}:</span>
+      <div className="flex flex-wrap gap-1">
+        {rows.length === 0 && <span className="text-red-400">никто</span>}
+        {rows.slice(0, SOURCES_SHOWN).map((row) => (
+          <span key={row.key} className={`rounded px-1.5 py-0.5 ${chip}`}>
+            {row.label} ×{row.tiles}
+          </span>
+        ))}
+        {rows.length > SOURCES_SHOWN && <span className="text-cyber-gray-500">+{rows.length - SOURCES_SHOWN}</span>}
+      </div>
+    </div>
+  );
+}
+
 interface BottleneckCardProps {
   bottleneck: Bottleneck;
 }
 
 const BottleneckCard = memo(function BottleneckCard({ bottleneck }: BottleneckCardProps) {
-  const buildings = useGameStore(state => state.buildings);
-
+  const { node } = bottleneck;
   const SeverityIcon = SEVERITY_ICON[bottleneck.severity];
   const severityColor = getSeverityColor(bottleneck.severity);
-
-  const producerNames = bottleneck.producingBuildings
-    .map(id => buildings.find(b => b.id === id)?.name || id)
-    .slice(0, 3);
-
-  const consumerNames = bottleneck.consumingBuildings
-    .map(id => buildings.find(b => b.id === id)?.name || id)
-    .slice(0, 3);
 
   return (
     <div className="card" style={{ borderColor: severityColor }}>
@@ -74,73 +84,35 @@ const BottleneckCard = memo(function BottleneckCard({ bottleneck }: BottleneckCa
         <Stat
           label="Производство"
           tone="accent"
-          value={`${formatRate(D(bottleneck.production))}/с`}
+          value={formatRate(node.production)}
         />
         <Stat
           label="Потребление"
           tone="danger"
-          value={`${formatRate(D(bottleneck.consumption))}/с`}
+          value={formatRate(node.consumption)}
         />
         <Stat
           label="Дефицит"
           tone="warning"
-          value={`-${formatRate(D(bottleneck.deficit))}/с`}
+          value={`−${formatRate(bottleneck.deficit)}`}
         />
-        <Stat label="Запас" value={formatNumber(D(bottleneck.currentStock))} />
+        <Stat label="Запас" value={formatNumber(node.stock?.amount ?? 0)} />
       </div>
 
-      {bottleneck.timeToDepletion !== null && bottleneck.timeToDepletion > 0 && (
-        <div className="mb-2 flex items-center gap-1.5 text-2xs">
-          <Clock className="h-3 w-3 shrink-0 text-yellow-500" />
-          <span className="text-yellow-400">
-            Истощится через {formatDuration(bottleneck.timeToDepletion)}
-          </span>
-        </div>
-      )}
+      <div className="mb-2 flex items-center gap-1.5 text-2xs text-yellow-400">
+        <Clock className="h-3 w-3 shrink-0" />
+        {bottleneck.timeToDepletion === null
+          ? 'Запаса нет: потребители простаивают'
+          : `Запаса хватит на ${formatDuration(bottleneck.timeToDepletion)}`}
+      </div>
 
       {/*
-        Производители и потребители — друг под другом, а не в две колонки.
-        Названия зданий длинные («Плавильня Титановых Сплавов v1»), и в половине
-        карточки они рассыпались по одному слову на строку.
+        Производители и потребители — друг под другом, а не в две колонки: названия зданий
+        длинные, и в половине карточки они рассыпались по одному слову на строку.
       */}
       <div className="mb-2 space-y-1.5 text-2xs text-cyber-gray-400">
-        <div>
-          <span className="mb-1 block">Производители:</span>
-          <div className="flex flex-wrap gap-1">
-            {producerNames.length > 0 ? (
-              producerNames.map((name, i) => (
-                <span key={i} className="rounded bg-green-900/30 px-1.5 py-0.5 text-green-400">
-                  {name}
-                </span>
-              ))
-            ) : (
-              <span className="text-red-400">Нет производителей!</span>
-            )}
-            {bottleneck.producingBuildings.length > 3 && (
-              <span className="text-cyber-gray-500">
-                +{bottleneck.producingBuildings.length - 3}
-              </span>
-            )}
-          </div>
-        </div>
-        <div className="flex items-center gap-1 text-cyber-gray-600">
-          <ArrowRight className="h-3 w-3" />
-        </div>
-        <div>
-          <span className="mb-1 block">Потребители:</span>
-          <div className="flex flex-wrap gap-1">
-            {consumerNames.map((name, i) => (
-              <span key={i} className="rounded bg-red-900/30 px-1.5 py-0.5 text-red-400">
-                {name}
-              </span>
-            ))}
-            {bottleneck.consumingBuildings.length > 3 && (
-              <span className="text-cyber-gray-500">
-                +{bottleneck.consumingBuildings.length - 3}
-              </span>
-            )}
-          </div>
-        </div>
+        <SourceList title="Производят" rows={node.producers} chip="bg-green-900/30 text-green-400" />
+        <SourceList title="Потребляют" rows={node.consumers} chip="bg-red-900/30 text-red-400" />
       </div>
 
       <div className="rounded bg-cyber-gray-900/50 p-2 text-2xs leading-relaxed">
@@ -150,20 +122,11 @@ const BottleneckCard = memo(function BottleneckCard({ bottleneck }: BottleneckCa
   );
 });
 
-export const BottleneckAnalyzer = memo(function BottleneckAnalyzer() {
-  const bottlenecks = useAnalyticsStore(state => state.bottlenecks);
-  const updateBottlenecks = useAnalyticsStore(state => state.updateBottlenecks);
-
-  /*
-   * buildings/resources нужны ТОЛЬКО в обработчике кнопки. Подписка на них
-   * перерисовывала эту панель 20 раз в секунду (tick() возвращает новый `resources`
-   * на каждый тик). Читаем актуальное состояние в момент клика — не из замыкания.
-   */
-  const handleRefresh = useCallback(() => {
-    const { buildings, resources } = useGameStore.getState();
-    updateBottlenecks(buildings, resources);
-  }, [updateBottlenecks]);
-
+export const BottleneckAnalyzer = memo(function BottleneckAnalyzer({
+  bottlenecks,
+}: {
+  bottlenecks: readonly Bottleneck[];
+}) {
   const criticalCount = bottlenecks.filter(b => b.severity === 'critical').length;
   const highCount = bottlenecks.filter(b => b.severity === 'high').length;
   const mediumCount = bottlenecks.filter(b => b.severity === 'medium').length;
@@ -174,20 +137,15 @@ export const BottleneckAnalyzer = memo(function BottleneckAnalyzer() {
       {/* Summary */}
       <Panel
         title="Анализ узких мест"
-        actions={
-          <button onClick={handleRefresh} className="btn btn-xs">
-            Обновить
-          </button>
-        }
       >
         {bottlenecks.length === 0 ? (
           <EmptyState
             icon={<span className="text-4xl"><GameIcon icon="✅" /></span>}
             title={<span className="text-green-400">Узких мест не обнаружено</span>}
-            hint="Производство работает эффективно"
+            hint="Сырья хватает всем зданиям на поле"
           />
         ) : (
-          <div className="grid grid-cols-4 gap-1.5">
+          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
             <div className="min-w-0 rounded bg-red-900/20 p-1.5">
               <Stat align="center" tone="danger" label="Критичных" value={criticalCount} />
             </div>

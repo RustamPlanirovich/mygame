@@ -10,20 +10,21 @@
  * (кроме фиксированных выплат от политик и содержания), и любой новый источник валюты
  * легко забывал этот множитель — то есть при полном обесточивании базы продолжал капать.
  *
- * КОНТРАКТ. Функция ничего не мутирует и возвращает НОВОЕ значение валют плюс отдельный
- * флаг «влияние обнулилось». Флаг нужен потому, что нулевое влияние означает отключение
- * всех политик, а политики — не валюта, и трогать их отсюда было бы смешением слоёв.
+ * КОНТРАКТ. Функция ничего не мутирует и возвращает НОВОЕ значение валют плюс приход и содержание
+ * влияния. По ним вызывающий предупреждает о нуле и отключает политики (influenceReserve.ts):
+ * политики — не валюта, и трогать их отсюда было бы смешением слоёв.
  */
 
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type { CurrencyState } from '../gameTypes';
-import { POLICIES } from '../constants/policies';
+import { policyUpkeepPerSecond } from './influenceReserve';
 import {
   baseCreditsPerSecond,
   baseInfluencePerSecond,
   baseResearchPointsPerSecond,
   poweredMultipliers,
+  type PlacedState,
   type ProximityMultipliers,
 } from '../production/currencyRates';
 
@@ -31,6 +32,8 @@ export interface CurrencyGenerationInput {
   currency: CurrencyState;
   /** Клетки базы: по ним считаются ставки очков исследований и влияния. */
   tiles: Record<string, string>;
+  /** Уровни клеток и остановленные клетки (п. 54). Не заданы — каждая клетка первого уровня и работает. */
+  placed?: PlacedState;
   /** Секунды тика. */
   dt: number;
   /**
@@ -55,6 +58,10 @@ export interface CurrencyGenerationInput {
     culture?: number;
     /** Улучшения престижа за QP (bigplan 59). Не задан — эффекта нет. */
     prestige?: number;
+    /** Бонус планеты (mapBonuses.ts). Не задан — его нет. */
+    planet?: number;
+    /** Работающие мегаструктуры (аудит 12.2026, п. 69). Не задан — эффекта нет. */
+    megastructures?: number;
   };
   /**
    * Очки исследований от культурных зданий в секунду — их бывшая «наука» (bigplan 52,
@@ -77,17 +84,18 @@ export interface CurrencyGenerationInput {
 
 export interface CurrencyGenerationResult {
   currency: CurrencyState;
-  /**
-   * Влияние ушло в ноль из-за содержания политик. Вызывающий обязан отключить политики:
-   * без этого игрок держал бы их бесплатно.
-   */
-  influenceExhausted: boolean;
+  /** Очки исследований в секунду со всеми множителями: это число и показывает шапка. */
+  researchIncome: number;
+  /** Приход влияния со всеми множителями и содержание политик, /с. */
+  influenceIncome: number;
+  influenceUpkeep: number;
 }
 
 export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGenerationResult {
   const {
     currency,
     tiles,
+    placed,
     dt,
     energyEfficiency,
     autoSellCredits,
@@ -104,6 +112,7 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
   let credits = currency.credits;
   let researchPoints = currency.researchPoints;
   let influence = currency.influence;
+  let researchIncome = 0;
 
   // Выручка биржевого автопродавца: уже итоговая сумма, домножать нечем.
   if (autoSellCredits.gt(0)) credits = credits.add(autoSellCredits);
@@ -113,7 +122,7 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
    * показывала ровно то число, которое тик и производит: раньше она читала
    * несуществующее поле Building.production.researchPoints и всегда рисовала +0/с.
    */
-  let rpPerSec = baseResearchPointsPerSecond(tiles, multipliers);
+  let rpPerSec = baseResearchPointsPerSecond(tiles, multipliers, placed);
   if (cultureResearchPerSecond && cultureResearchPerSecond.gt(0)) {
     rpPerSec = rpPerSec.add(input.supportWork ? cultureResearchPerSecond : cultureResearchPerSecond.mul(energyEfficiency));
   }
@@ -128,11 +137,16 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
     if (culture !== 1 && Number.isFinite(culture) && culture > 0) gained = gained.mul(culture);
     const prestige = researchMultipliers.prestige ?? 1;
     if (prestige !== 1 && Number.isFinite(prestige) && prestige > 0) gained = gained.mul(prestige);
+    const planet = researchMultipliers.planet ?? 1;
+    if (planet !== 1) gained = gained.mul(planet);
+    const megastructures = researchMultipliers.megastructures ?? 1;
+    if (megastructures !== 1 && Number.isFinite(megastructures) && megastructures > 0) gained = gained.mul(megastructures);
     researchPoints = researchPoints.add(gained);
+    if (dt > 0) researchIncome = gained.toNumber() / dt;
   }
 
   // Биткоин-фермы печатают кредиты (ставка — в currencyRates, там же, где у очков и влияния).
-  const farmCreditsPerSec = baseCreditsPerSecond(tiles, multipliers);
+  const farmCreditsPerSec = baseCreditsPerSecond(tiles, multipliers, placed);
   if (farmCreditsPerSec.gt(0)) {
     credits = credits.add(farmCreditsPerSec.mul(dt));
   }
@@ -146,34 +160,17 @@ export function generateCurrencies(input: CurrencyGenerationInput): CurrencyGene
   }
 
   // Влияние с политических центров.
-  const influencePerSec = baseInfluencePerSecond(tiles, multipliers);
-  if (influencePerSec.gt(0)) {
-    influence = influence.add(
-      influencePerSec.mul(dt).mul(influenceMultiplier),
-    );
-  }
+  const influenceIncome = baseInfluencePerSecond(tiles, multipliers, placed).mul(influenceMultiplier);
+  if (influenceIncome.gt(0)) influence = influence.add(influenceIncome.mul(dt));
 
   // Содержание активных политик — единственное списание в этом модуле.
-  let influenceExhausted = false;
-  if (activePolicies.length > 0) {
-    let upkeep = D(0);
-    for (const policyId of activePolicies) {
-      const policy = POLICIES[policyId as keyof typeof POLICIES];
-      if (policy?.influenceUpkeep) upkeep = upkeep.add(D(policy.influenceUpkeep).mul(dt));
-    }
-    if (upkeep.gt(0)) {
-      const next = influence.sub(upkeep);
-      if (next.lte(0)) {
-        influence = D(0);
-        influenceExhausted = true;
-      } else {
-        influence = next;
-      }
-    }
-  }
+  const influenceUpkeep = policyUpkeepPerSecond(activePolicies);
+  if (influenceUpkeep > 0) influence = influence.sub(D(influenceUpkeep).mul(dt)).max(D(0));
 
   return {
     currency: { ...currency, credits, researchPoints, influence },
-    influenceExhausted,
+    researchIncome,
+    influenceIncome: influenceIncome.toNumber(),
+    influenceUpkeep,
   };
 }

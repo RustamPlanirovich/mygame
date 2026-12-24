@@ -18,6 +18,8 @@ import {
   computeSpeedMultiplier,
   computeTradeMultiplier,
 } from '../../../core/constants/progression';
+import { getMapDefinition } from '../../../core/constants/maps';
+import { describeMapBonus } from '../../../core/systems/mapBonuses';
 import { GameIcon, IconText } from '../../ui/icons';
 import type { ActiveGrid } from './useActiveGrid';
 
@@ -38,6 +40,8 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
     return s.resources;
   });
   const combat = useGameStore((s) => s.combat);
+  // У платформы своё производство, бонусы планеты на неё не действуют.
+  const planet = useGameStore((s) => (s.galaxies.activePlatformId ? undefined : getMapDefinition(s.maps.currentMapId ?? '')));
   const researchLevels = useGameStore((s) => s.research.levels);
   const meta = useGameStore((s) => s.meta);
   const demons = useGameStore((s) => s.demons);
@@ -89,13 +93,13 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
 
   const progressionUi = useMemo(() => {
     const overclockerPaid = Boolean(demons.active.overclocker && demons.rentPaid?.overclocker);
-    const speedMult = computeSpeedMultiplier(researchLevels, meta.qubits, overclockerPaid);
+    const speedMult = computeSpeedMultiplier(researchLevels, overclockerPaid);
     const bandwidth = computeBandwidth(researchLevels);
-    const capsMult = computeCapsMultiplier(researchLevels, meta.qubits);
+    const capsMult = computeCapsMultiplier(researchLevels);
     const tradeMult = computeTradeMultiplier(researchLevels);
-    const combatMult = computeCombatMultiplier(researchLevels, meta.qubits);
+    const combatMult = computeCombatMultiplier(researchLevels);
     return { overclockerPaid, speedMult, bandwidth, capsMult, tradeMult, combatMult };
-  }, [demons.active.overclocker, demons.rentPaid, meta.qubits, researchLevels]);
+  }, [demons.active.overclocker, demons.rentPaid, researchLevels]);
 
   return (
     <div className="space-y-2">
@@ -202,8 +206,7 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
           <div className="text-xs text-cyber-text-dim mb-2">Прогресс</div>
           <div className="text-xs text-cyber-text-dim space-y-1">
             <div>
-              Кубиты: <span className="text-cyber-text">{formatNumber(meta.qubits)}</span>
-              <span className="text-cyber-gray-light"> · Энергии за цикл: {formatNumber(meta.lifetimeEnergyProduced)}</span>
+              Энергии за цикл: <span className="text-cyber-text">{formatNumber(meta.lifetimeEnergyProduced)}</span>
             </div>
             <div>
               Итоговые множители:{' '}
@@ -219,6 +222,12 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
               <span className="text-cyber-gray-light"> · оборона x</span>
               <span className="text-cyber-text">{formatNumber(progressionUi.combatMult)}</span>
             </div>
+            {planet?.bonuses?.length ? (
+              <div>
+                Бонусы планеты «{planet.name}»:{' '}
+                <span className="text-cyber-text">{planet.bonuses.map(describeMapBonus).join(' · ')}</span>
+              </div>
+            ) : null}
           </div>
         </div>
 

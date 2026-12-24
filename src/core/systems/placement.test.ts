@@ -38,6 +38,19 @@ describe('placementRefusal', () => {
     expect(new Set(reasons).size).toBe(reasons.length);
   });
 
+  it('кредиты: называет сумму, складывает с ресурсами и напоминает о незабранной награде (п. 72)', () => {
+    expect(placementRefusal(input({ missingCredits: D(0) }))).toBeNull();
+    expect(placementRefusal(input({ missingCredits: D(-500), rewardWaiting: true }))).toBeNull();
+    expect(placementRefusal(input({ missingCredits: D(700) }))).toBe('Не хватает кредитов: 700 ₡.');
+
+    const both = placementRefusal(input({ missing: { steel: D(5) }, missingCredits: D(700), rewardWaiting: true }))!;
+    expect(both).toContain(resourceLabel('steel'));
+    expect(both).toContain('700 ₡');
+    expect(both).toContain('Заберите награду');
+    // Награда не поможет, если не хватает только ресурсов.
+    expect(placementRefusal(input({ missing: { steel: D(5) }, rewardWaiting: true }))).not.toContain('награду');
+  });
+
   it('шахте называет нужную жилу, а выработанную жилу отличает от отсутствующей', () => {
     const building = { id: 'miner_mk1', name: 'Шахта' };
     const deposit = requiredDepositForBuilding(building.id)!;

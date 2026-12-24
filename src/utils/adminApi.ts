@@ -67,7 +67,6 @@ export interface TopTrader {
   totalVolume: string;
   totalTrades: number;
   successfulTrades: number;
-  rating: string | null;
 }
 
 export interface OverviewMarket {
@@ -156,7 +155,8 @@ export interface PlayerListItem {
   totalVolume: string;
   totalTrades: number;
   successfulTrades: number;
-  traderRating: string | null;
+  /** Засчитанный для VIP оборот: меньше общего, если торговали между своими. */
+  vipVolume: string;
   guild: PlayerGuild | null;
   openOrderCount: number;
 }

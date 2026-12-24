@@ -2,6 +2,8 @@ import type { Achievement, GameState } from '../core/gameTypes';
 import { ACHIEVEMENTS, getAchievementById } from '../core/constants/achievements';
 import { DISABLEABLE_BUILDINGS } from '../core/constants/buildingCategories';
 import { detectDistricts, isDistrictMaxed } from '../core/math/districts';
+import { BASE_TURRET_ID } from '../core/systems/baseDefenseStatus';
+import { PLATFORM_TURRET_IDS } from '../core/systems/platformDefense';
 import { getBuildingsWithCoordinates } from './proximityHelpers';
 
 /**
@@ -36,7 +38,8 @@ export function createAchievementMeter(state: GameState): (achievement: Achievem
         return specificBuilding ? placedByType[specificBuilding] ?? 0 : placedTotal;
 
       case 'resource_amount':
-        return specificResource ? state.resources[specificResource]?.amount.toNumber() ?? 0 : 0;
+        // Произведённое за всё время, а не запас: «Произведите» — не «накопите» (аудит 12.2026, п. 167).
+        return specificResource ? state.stats.lifetimeResourcesProduced[specificResource]?.toNumber() ?? 0 : 0;
 
       case 'technology_count':
         return Object.values(state.research.technologies).filter(Boolean).length;
@@ -161,6 +164,8 @@ export function checkAchievements(state: GameState): void {
   }
 }
 
+const PLATFORM_TURRETS: ReadonlySet<string> = new Set(PLATFORM_TURRET_IDS);
+
 /** Измеримая часть условий вида `special`: сколько сделано. */
 function measureSpecial(
   state: GameState,
@@ -183,14 +188,23 @@ function measureSpecial(
       return stats.bossKills;
 
     case 'defense_turret_count':
-      // Турели в каталоге называются defense_turret_mk1/mk2, а не ..._v1/..._v2 (v1/v2 — только
-      // в отображаемых названиях «Защитная Турель v1/v2»).
-      return countPlaced((id) => id === 'defense_turret_mk1' || id === 'defense_turret_mk2');
+      /*
+       * Турели базы — `turret_mk1`, турели платформ — свои, и ставить их на базу нельзя
+       * (defensePlacement.ts). Здесь искали платформенные на базе: счёт всегда был нулём
+       * (аудит 12.2026, п. 74).
+       */
+      return (
+        countPlaced((id) => id === BASE_TURRET_ID) +
+        state.galaxies.platforms.reduce(
+          (sum, p) => sum + Object.values(p.grid?.tiles ?? {}).filter((id) => PLATFORM_TURRETS.has(id)).length,
+          0,
+        )
+      );
 
-    case 'attacks_defended':
-      // Волна считается отбитой в тике на переходе «волна была активна -> закончилась,
-      // база жива» (см. gameStore).
-      return stats.attacksDefended;
+    case 'platform_defense_streak':
+      // Атака отбита, когда пал её последний враг, а платформа цела; потеря платформы
+      // обнуляет серию (см. бой платформ в gameStore).
+      return stats.platformDefenseStreak;
 
     case 'contracts_completed':
       // Тот же счётчик, что у условий концовок: инкрементируется при сдаче контракта.
@@ -213,7 +227,7 @@ function measureSpecial(
 
     case 'rare_event_reward':
       // Редкость определяется весом события (isRareEvent), награда — наличием
-      // положительного эффекта. Считается в resolveEvent.
+      // положительного эффекта. Считает countEvent в шаге игры.
       return stats.rareEventRewards;
 
     case 'survived_chain_reaction':

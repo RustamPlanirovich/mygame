@@ -28,6 +28,8 @@ export const cleanupLegacyLocalStorage = () => {
     'currentSlotId',
     'currentSaveId',
     'gameState',
+    // Закреплённые цепочки: кнопки «закрепить» не было, раздел «Планы» их заменил (аудит 12.2026, п. 109).
+    'pinnedProductionChains',
   ];
 
   let cleaned = 0;

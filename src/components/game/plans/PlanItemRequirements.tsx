@@ -29,11 +29,12 @@ import {
   type Requirements,
 } from '../../../core/plans/planChain';
 import { absentOnGrid } from '../../../core/systems/deposits';
-import { calculateCost, useGameStore } from '../../../features/gameStore';
+import { calculateCost, calculateCreditCost, useGameStore } from '../../../features/gameStore';
 import { useUiStore } from '../../../features/uiStore';
-import { depositLabel, resourceIcon, resourceLabel, technologyLabel } from '../../../core/i18n/label';
+import { depositLabel, resourceLabel, technologyLabel } from '../../../core/i18n/label';
 import { formatNumber } from '../../../core/math/format';
 import { GameIcon } from '../../ui/icons';
+import { resourceGlyph } from '../../ui/icons/resourceGlyph';
 
 /** Что PlanCard знает о ресурсе в контексте всего списка. */
 export type SubplanState =
@@ -78,6 +79,7 @@ function useRequirements(kind: 'building' | 'resource', refId: string): Requirem
         // Та же цена, что спишет покупка (рост по count и политики): показанная и списанная
         // цены обязаны совпадать — см. комментарий у calculateCost.
         costOf: (building) => calculateCost(building),
+        creditCostOf: (building) => calculateCreditCost(building),
       }),
     // buildRevision и activePolicies — сигналы «каталог или цены изменились»; сами здания
     // и политики читаются через getState()/calculateCost в момент расчёта.
@@ -194,7 +196,7 @@ function InputLine({
         aria-label={hint}
         className="flex w-full items-start gap-1.5 rounded px-1 py-0.5 text-left transition-colors enabled:hover:bg-white/[0.06] disabled:cursor-default"
       >
-        <GameIcon icon={resourceIcon(input.resource)} size={11} className="shrink-0 translate-y-0.5" />
+        <GameIcon icon={resourceGlyph(input.resource)} size={11} className="shrink-0 translate-y-0.5" />
         <span className="min-w-0 flex-1 break-words">
           <span className="text-content-secondary underline decoration-dotted underline-offset-2">{label}</span>
           {details.length > 0 && <span className="text-content-faint"> — {details.join(', ')}</span>}
@@ -221,7 +223,7 @@ export function PlanItemRequirements({ kind, refId, subplanState, onPickResource
   const requirements = useRequirements(kind, refId);
   if (!requirements) return null;
 
-  const { build, moreProducers, inputsFor, inputs, energy } = requirements;
+  const { build, moreProducers, inputsFor, inputs, energy, credits } = requirements;
 
   return (
     <div
@@ -280,7 +282,14 @@ export function PlanItemRequirements({ kind, refId, subplanState, onPickResource
         </p>
       )}
 
-      {build.length > 0 && inputs.length === 0 && !energy && (
+      {credits && (
+        <p className="flex items-start gap-1.5 text-content-faint">
+          <GameIcon icon="credits" size={11} className="shrink-0 translate-y-0.5 text-warning" mono />
+          <span>Кредиты: {formatNumber(credits)} ₡ на постройку</span>
+        </p>
+      )}
+
+      {build.length > 0 && inputs.length === 0 && !energy && !credits && (
         <p className="text-content-faint">Ресурсов ни на вход, ни на постройку не требует.</p>
       )}
     </div>

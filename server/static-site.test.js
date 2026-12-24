@@ -85,7 +85,6 @@ describe('публикация', () => {
     expect((await get('/assets/index-A.js')).status).toBe(404);
     expect((await get('/assets/index-B.js')).status).toBe(200);
     expect((await get('/assets/index-C.js')).status).toBe(200);
-    expect(existsSync(join(root, 'dist.prev'))).toBe(false);
   });
 
   it('сборку без index.html не публикует', () => {

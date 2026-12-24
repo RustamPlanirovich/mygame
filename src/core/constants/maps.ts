@@ -6,6 +6,7 @@
  */
 
 import type { MapDefinition, MapDifficulty } from '../gameTypes.maps';
+import { resourceName, tuneFields } from '../tuning/balance';
 
 /**
  * Все доступные карты в игре
@@ -61,7 +62,7 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_training_ground',
     name: 'Тренировочная Площадка',
     emoji: '🏕️',
-    description: 'Идеальное место для обучения. Богатые ресурсы, нет врагов, подробные подсказки.',
+    description: 'Идеальное место для обучения. Богатые жилы, нет врагов, стройка дешевле.',
     size: 'tiny',
     difficulty: 'easy',
     modifiers: ['peaceful', 'rich_deposits'],
@@ -89,8 +90,8 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#4a8a4a',
     },
     bonuses: [
-      { type: 'production', modifier: 1.2, description: '+20% производство' },
-      { type: 'building_cost', modifier: 0.8, description: '-20% стоимость строительства' },
+      { type: 'production', modifier: 1.2 },
+      { type: 'building_cost', modifier: 0.8 },
     ],
   },
 
@@ -101,7 +102,7 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_barren_moon',
     name: 'Бесплодная Луна',
     emoji: '🌑',
-    description: 'Суровый мир с минимумом ресурсов. Эффективность - ключ к выживанию.',
+    description: 'Суровый мир с минимумом ресурсов. Жилы бедные, зато исследования идут быстрее.',
     size: 'small',
     difficulty: 'normal',
     modifiers: ['poor_deposits'],
@@ -127,7 +128,7 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#3a3a4a',
     },
     bonuses: [
-      { type: 'research', modifier: 1.15, description: '+15% скорость исследований' },
+      { type: 'research', modifier: 1.15 },
     ],
   },
 
@@ -165,8 +166,8 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#6a4a9a',
     },
     bonuses: [
-      { type: 'production', resource: 'semiconductors', modifier: 2.0, description: '+100% производство полупроводников' },
-      { type: 'production', resource: 'copper', modifier: 1.5, description: '+50% производство меди' },
+      { type: 'production', resource: 'semiconductors', modifier: 2.0 },
+      { type: 'production', resource: 'copper', modifier: 1.5 },
     ],
   },
 
@@ -177,10 +178,10 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_volcanic_world',
     name: 'Вулканический Мир',
     emoji: '🌋',
-    description: 'Мир расплавленной лавы. Бесплатная геотермальная энергия, но опасные извержения.',
+    description: 'Мир расплавленной лавы. Тепло недр поднимает выработку станций, уран добывается быстрее.',
     size: 'medium',
     difficulty: 'hard',
-    modifiers: ['volcanic', 'hostile'],
+    modifiers: [],
     gridDimensions: { width: 16, height: 16 },
     startingResources: {
       energy: 1000,
@@ -204,24 +205,8 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#aa4a2a',
     },
     bonuses: [
-      { type: 'energy', modifier: 1.5, description: '+50% производство энергии' },
-      { type: 'production', resource: 'uranium', modifier: 1.3, description: '+30% производство урана' },
-    ],
-    specialEvents: [
-      {
-        id: 'volcanic_eruption',
-        name: 'Извержение вулкана',
-        description: 'Лава наносит урон ближайшим зданиям',
-        chance: 0.05, // 5% каждый тик
-        effect: { type: 'damage_buildings', amount: 10 },
-      },
-      {
-        id: 'geothermal_surge',
-        name: 'Геотермальный всплеск',
-        description: 'Энергия временно удваивается',
-        chance: 0.03,
-        effect: { type: 'energy_surge', multiplier: 2, durationSeconds: 60 },
-      },
+      { type: 'energy', modifier: 1.5 },
+      { type: 'production', resource: 'uranium', modifier: 1.3 },
     ],
   },
 
@@ -232,10 +217,10 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_ice_giant',
     name: 'Ледяной Гигант',
     emoji: '🧊',
-    description: 'Замёрзшая луна с бесконечными запасами льда, но повышенным энергопотреблением.',
+    description: 'Замёрзшая луна: жилы богатые, а лёд добывается в разы быстрее обычного.',
     size: 'large',
     difficulty: 'hard',
-    modifiers: ['frozen', 'rich_deposits'],
+    modifiers: ['rich_deposits'],
     gridDimensions: { width: 20, height: 20 },
     startingResources: {
       energy: 400,
@@ -259,7 +244,7 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#5a8aba',
     },
     bonuses: [
-      { type: 'production', resource: 'ice', modifier: 3.0, description: '+200% производство льда' },
+      { type: 'production', resource: 'ice', modifier: 3.0 },
     ],
   },
 
@@ -270,10 +255,10 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_toxic_swamp',
     name: 'Токсичные Болота',
     emoji: '☠️',
-    description: 'Ядовитая атмосфера разъедает здания. Постоянная борьба за выживание.',
+    description: 'Ядовитые топи без руды и металлов. Химикаты и нефть здесь идут быстрее.',
     size: 'medium',
     difficulty: 'extreme',
-    modifiers: ['toxic', 'hostile'],
+    modifiers: [],
     gridDimensions: { width: 16, height: 16 },
     startingResources: {
       energy: 350,
@@ -298,17 +283,8 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#4a8a2a',
     },
     bonuses: [
-      { type: 'production', resource: 'chemicals', modifier: 2.0, description: '+100% производство химикатов' },
-      { type: 'production', resource: 'oil', modifier: 1.5, description: '+50% производство нефти' },
-    ],
-    specialEvents: [
-      {
-        id: 'acid_rain',
-        name: 'Кислотный дождь',
-        description: 'Все здания получают дополнительный урон',
-        chance: 0.08,
-        effect: { type: 'damage_buildings', amount: 5 },
-      },
+      { type: 'production', resource: 'chemicals', modifier: 2.0 },
+      { type: 'production', resource: 'oil', modifier: 1.5 },
     ],
   },
 
@@ -319,10 +295,10 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_asteroid_belt',
     name: 'Астероидный Пояс',
     emoji: '🪨',
-    description: 'Сеть астероидов без единого рынка. Нужны мосты между островами.',
+    description: 'Россыпь астероидов: редкие жилы, зато титан и хром добываются быстрее.',
     size: 'huge',
     difficulty: 'hard',
-    modifiers: ['asteroid_field', 'isolated'],
+    modifiers: [],
     gridDimensions: { width: 24, height: 24 },
     startingResources: {
       energy: 500,
@@ -347,8 +323,8 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#3a3a5a',
     },
     bonuses: [
-      { type: 'production', resource: 'titanium', modifier: 1.5, description: '+50% производство титана' },
-      { type: 'production', resource: 'chrome', modifier: 1.5, description: '+50% производство хрома' },
+      { type: 'production', resource: 'titanium', modifier: 1.5 },
+      { type: 'production', resource: 'chrome', modifier: 1.5 },
     ],
   },
 
@@ -359,10 +335,10 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_ancient_ruins',
     name: 'Древние Руины',
     emoji: '🏛️',
-    description: 'Остатки древней цивилизации. Можно найти мощные артефакты, но опасность на каждом шагу.',
+    description: 'Остатки древней цивилизации. Жилы редкие, но встречается тёмная материя, а исследования идут быстрее.',
     size: 'large',
     difficulty: 'nightmare',
-    modifiers: ['ancient_ruins', 'hostile'],
+    modifiers: [],
     gridDimensions: { width: 20, height: 20 },
     startingResources: {
       energy: 250,
@@ -385,23 +361,7 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#6a6a40',
     },
     bonuses: [
-      { type: 'research', modifier: 1.5, description: '+50% скорость исследований' },
-    ],
-    specialEvents: [
-      {
-        id: 'artifact_discovery',
-        name: 'Обнаружен артефакт',
-        description: 'Найден древний артефакт с особыми свойствами',
-        chance: 0.02,
-        effect: { type: 'discover_artifact' },
-      },
-      {
-        id: 'guardian_awakening',
-        name: 'Пробуждение стража',
-        description: 'Древние защитники атакуют базу',
-        chance: 0.04,
-        effect: { type: 'spawn_enemies', count: 5, strength: 3 },
-      },
+      { type: 'research', modifier: 1.5 },
     ],
   },
 
@@ -412,10 +372,10 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
     id: 'map_creative',
     name: 'Творческий Режим',
     emoji: '🎨',
-    description: 'Безграничная песочница для экспериментов. Все ресурсы, все технологии, без ограничений.',
+    description: 'Песочница для экспериментов: стройка почти бесплатна, производство ускорено, врагов нет.',
     size: 'huge',
     difficulty: 'easy',
-    modifiers: ['peaceful', 'rich_deposits', 'unlimited'],
+    modifiers: ['peaceful', 'rich_deposits'],
     gridDimensions: { width: 200, height: 200 },
     startingResources: {
       energy: 1000000,
@@ -446,13 +406,60 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
       borderColor: '#6a6a9a',
     },
     bonuses: [
-      { type: 'production', modifier: 10.0, description: '+900% производство' },
-      { type: 'research', modifier: 10.0, description: '+900% скорость исследований' },
-      { type: 'building_cost', modifier: 0.01, description: '-99% стоимость строительства' },
-      { type: 'energy', modifier: 10.0, description: '+900% выработка энергии' },
+      { type: 'production', modifier: 10.0 },
+      { type: 'research', modifier: 10.0 },
+      { type: 'building_cost', modifier: 0.01 },
+      { type: 'energy', modifier: 10.0 },
     ],
   },
 ];
+
+/*
+ * Бонусы планет — параметры редактора (группа «Планеты»). Подпись на карточке строится из этого же
+ * числа (describeMapBonus), поэтому правка не разведёт обещание с делом. Снизу не ноль — по той же
+ * причине, что у политик: нулевой множитель останавливал бы базу целиком.
+ */
+const BONUS_LABEL = {
+  production: 'Производство',
+  research: 'Скорость исследований',
+  building_cost: 'Цена зданий',
+  energy: 'Выработка энергии',
+} as const;
+for (const map of MAP_DEFINITIONS) {
+  for (const bonus of map.bonuses ?? []) {
+    tuneFields(bonus, {
+      prefix: ['maps', map.id, bonus.type, bonus.resource].filter(Boolean).join('.'),
+      group: 'Планеты',
+      section: map.name,
+      fields: {
+        modifier: {
+          label: bonus.resource ? `Выпуск: ${resourceName(bonus.resource)}` : BONUS_LABEL[bonus.type],
+          hint: '1 — без бонуса, 1.5 — в полтора раза больше',
+          min: 0.01,
+          max: 100,
+          step: 0.05,
+        },
+      },
+    });
+  }
+}
+
+/**
+ * ПЕСОЧНИЦА (аудит 12.2026, п. 68): забег на «Творческом режиме» не приносит QP и рейтинга —
+ * решение владельца. С выпуском ×10 и почти бесплатной стройкой любой счёт, который забег выносит
+ * наружу, обесценился бы.
+ *
+ * Признак — сама карта, отдельного флага в сейве нет: сменить планету, не начав забег заново,
+ * нельзя (это делают только престиж и вознесение; `startMap` доступен лишь в панели разработчика).
+ */
+export const SANDBOX_MAP_ID = 'map_creative';
+export const isSandboxMap = (mapId: string | null | undefined): boolean => mapId === SANDBOX_MAP_ID;
+
+/** Что песочница не засчитывает — одна фраза на карточку карты, экран престижа и справку. */
+export const SANDBOX_RULES =
+  'Песочница: Quantum Points и шаги главы здесь не засчитываются, вознестись нельзя, а внести ресурсы в сейф общей биржи — тоже.';
+export const SANDBOX_DEPOSIT_REFUSED =
+  'На «Творческом режиме» внести ресурсы в сейф биржи нельзя: их добыча здесь ускорена. Забрать своё из сейфа можно.';
 
 /**
  * Получить определение карты по ID

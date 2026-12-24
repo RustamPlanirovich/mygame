@@ -125,7 +125,7 @@ export const SHIP_DEFINITIONS: Record<ShipType, ShipDefinition> = {
   flagship: {
     type: 'flagship',
     name: 'Флагман',
-    description: 'Уникальный командный корабль. Усиливает весь флот.',
+    description: 'Командный корабль: усиливает урон кораблей на том же посту.',
     icon: '👑',
     baseHp: D(3000),
     baseDps: D(150),

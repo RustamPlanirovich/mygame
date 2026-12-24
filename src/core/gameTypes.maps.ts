@@ -10,21 +10,16 @@ export type MapSize = 'tiny' | 'small' | 'medium' | 'large' | 'huge';
 // Сложность карты
 export type MapDifficulty = 'easy' | 'normal' | 'hard' | 'extreme' | 'nightmare';
 
-// Модификаторы карты
+/*
+ * Модификаторы карты — только те, которые игра исполняет (аудит 12.2026, п. 68). Ещё десять
+ * («урон зданиям», «торговля недоступна», «острова», извержения) карточка обещала, а кода за
+ * ними не было. Включать их задним числом нельзя: это отняло бы у тех, кто уже там играет.
+ * В старых сейвах прежние имена встречаются в `activeMapData.modifiers` — их никто не ищет.
+ */
 export type MapModifier =
   | 'rich_deposits'       // +50% ресурсов в депозитах
   | 'poor_deposits'       // -30% ресурсов
-  | 'hostile'             // Враги сильнее
-  | 'peaceful'            // Без врагов
-  | 'toxic'               // Урон зданиям со временем
-  | 'radioactive'         // Уран везде, но радиация
-  | 'frozen'              // Лёд повсюду, энергия нужна для обогрева
-  | 'volcanic'            // Много энергии, но случайные извержения
-  | 'asteroid_field'      // Много мелких островков
-  | 'trade_hub'           // Бонус к торговле
-  | 'isolated'            // Нет торговли
-  | 'ancient_ruins'       // Можно найти артефакты
-  | 'unlimited';          // Творческий режим - без ограничений
+  | 'peaceful';           // Без врагов
 
 // Тема оформления карты
 export interface MapTheme {
@@ -49,23 +44,6 @@ export interface MapUnlockRequirement {
   playtimeHours?: number;
 }
 
-// Спецсобытия карты
-export interface MapEvent {
-  id: string;
-  name: string;
-  description: string;
-  chance: number; // 0-1
-  effect: MapEventEffect;
-}
-
-export type MapEventEffect =
-  | { type: 'damage_buildings'; amount: number } // % урона
-  | { type: 'bonus_resources'; resource: ResourceType; amount: number }
-  | { type: 'spawn_enemies'; count: number; strength: number }
-  | { type: 'discover_artifact' }
-  | { type: 'energy_surge'; multiplier: number; durationSeconds: number }
-  | { type: 'resource_depletion'; resource: ResourceType; percentage: number };
-
 // Определение карты
 export interface MapDefinition {
   id: string;
@@ -82,16 +60,18 @@ export interface MapDefinition {
   depositDensity: number; // 0.1 - 0.9
   unlockRequirement: MapUnlockRequirement;
   theme: MapTheme;
-  specialEvents?: MapEvent[];
   bonuses?: MapBonus[];
 }
 
-// Бонусы карты
+/**
+ * Бонус карты. Как он действует — core/systems/mapBonuses.ts; там же подпись, посчитанная из
+ * `modifier`: хранить её рядом текстом значило бы разъехаться с первой же правкой числа.
+ */
 export interface MapBonus {
-  type: 'production' | 'trade' | 'research' | 'building_cost' | 'energy';
+  type: 'production' | 'research' | 'building_cost' | 'energy';
+  /** Только для `production`: на какой ресурс. Не задан — на всю базу. */
   resource?: ResourceType;
   modifier: number; // 1.5 = +50%, 0.8 = -20%
-  description: string;
 }
 
 // Состояние активной карты (для хранения генерированных данных)
@@ -157,94 +137,9 @@ export type MapId =
   // творческий режим нельзя было положить в currentMapId/unlockedMaps.
   | 'map_creative';
 
-// Размеры карт
-export const MAP_SIZE_DIMENSIONS: Record<MapSize, { width: number; height: number }> = {
-  tiny: { width: 8, height: 8 },
-  small: { width: 12, height: 12 },
-  medium: { width: 16, height: 16 },
-  large: { width: 20, height: 20 },
-  huge: { width: 24, height: 24 },
-};
-
-// Множители сложности
-export const DIFFICULTY_MULTIPLIERS: Record<MapDifficulty, {
-  enemyStrength: number;
-  resourceScarcity: number;
-  eventFrequency: number;
-  rewardMultiplier: number;
-}> = {
-  easy: { enemyStrength: 0.5, resourceScarcity: 0.8, eventFrequency: 0.5, rewardMultiplier: 0.8 },
-  normal: { enemyStrength: 1.0, resourceScarcity: 1.0, eventFrequency: 1.0, rewardMultiplier: 1.0 },
-  hard: { enemyStrength: 1.5, resourceScarcity: 1.2, eventFrequency: 1.3, rewardMultiplier: 1.3 },
-  extreme: { enemyStrength: 2.0, resourceScarcity: 1.5, eventFrequency: 1.5, rewardMultiplier: 1.6 },
-  nightmare: { enemyStrength: 3.0, resourceScarcity: 2.0, eventFrequency: 2.0, rewardMultiplier: 2.0 },
-};
-
-// Модификаторы эффектов
-export const MODIFIER_EFFECTS: Record<MapModifier, {
-  description: string;
-  effects: Partial<{
-    depositMultiplier: number;
-    enemyMultiplier: number;
-    energyConsumption: number;
-    buildingDamagePerMinute: number;
-    tradeBonus: number;
-    hasEnemies: boolean;
-    specialMechanic: string;
-  }>;
-}> = {
-  rich_deposits: {
-    description: '+50% ресурсов в депозитах',
-    effects: { depositMultiplier: 1.5 },
-  },
-  poor_deposits: {
-    description: '-30% ресурсов в депозитах',
-    effects: { depositMultiplier: 0.7 },
-  },
-  hostile: {
-    description: 'Враги на 50% сильнее',
-    effects: { enemyMultiplier: 1.5 },
-  },
-  peaceful: {
-    description: 'Нет атак врагов',
-    effects: { hasEnemies: false },
-  },
-  toxic: {
-    description: 'Здания получают 1% урона/мин',
-    effects: { buildingDamagePerMinute: 0.01 },
-  },
-  radioactive: {
-    description: 'Много урана, но радиация',
-    effects: { specialMechanic: 'radiation' },
-  },
-  frozen: {
-    description: '+50% потребление энергии',
-    effects: { energyConsumption: 1.5 },
-  },
-  volcanic: {
-    description: 'Геотермальная энергия, но извержения',
-    effects: { specialMechanic: 'eruptions' },
-  },
-  asteroid_field: {
-    description: 'Карта разделена на острова',
-    effects: { specialMechanic: 'islands' },
-  },
-  trade_hub: {
-    description: '+20% к торговым ценам',
-    effects: { tradeBonus: 1.2 },
-  },
-  isolated: {
-    description: 'Торговля недоступна',
-    effects: { tradeBonus: 0 },
-  },
-  ancient_ruins: {
-    description: 'Можно найти артефакты',
-    effects: { specialMechanic: 'artifacts' },
-  },
-  // Модификатор карты map_creative: записи здесь не было, поэтому
-  // MODIFIER_EFFECTS['unlimited'] возвращал undefined и песочница оставалась без описания.
-  unlimited: {
-    description: 'Творческий режим — без ограничений',
-    effects: { specialMechanic: 'creative' },
-  },
+/** Что пишет карточка карты о каждом модификаторе. */
+export const MODIFIER_LABEL: Record<MapModifier, string> = {
+  rich_deposits: '+50% ресурсов в депозитах',
+  poor_deposits: '−30% ресурсов в депозитах',
+  peaceful: 'Нет атак врагов',
 };

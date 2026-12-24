@@ -126,6 +126,19 @@ describe.skipIf(!url)('Гильдии — PostgreSQL', () => {
       expect(Number(treasury.rows[0].treasury)).toBe(500);
     });
 
+    it('опыт за взносы зависит от их суммы, а не от числа (аудит 12.2026, п. 204)', async () => {
+      const experience = async (amounts) => {
+        const leader = await player(1000);
+        const id = await guild(leader);
+        const results = await Promise.all(amounts.map((amount) => api('POST', `/${id}/treasury/deposit`, leader, { amount })));
+        expect(results.every((r) => r.ok)).toBe(true);
+        return Number((await pool.query('SELECT experience FROM guilds WHERE id = $1', [id])).rows[0].experience);
+      };
+      const once = await experience(['1000']);
+      expect(once).toBe(6);
+      expect(await experience(Array(20).fill('50'))).toBe(once);
+    });
+
     it('роспуск во время вступления не оставляет участника без гильдии', async () => {
       for (let i = 0; i < 5; i += 1) {
         const leader = await player();

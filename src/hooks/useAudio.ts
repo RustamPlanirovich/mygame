@@ -8,12 +8,11 @@
  * менял число, которое никуда не шло.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { audioBus } from '../core/audio/AudioBus';
 import { isAmbientPlaying, startAmbientMusic, stopAmbientMusic } from '../core/audio/ambientMusic';
-import { loadSettingsFromServer } from '../utils/settingsApi';
+import { getCachedSettings, loadSettingsFromServer } from '../utils/settingsApi';
 import type { GameSettings } from '../core/gameTypes.settings';
-import { DEFAULT_SETTINGS } from '../core/gameTypes.settings';
 
 /**
  * Считать, что музыка должна играть.
@@ -42,53 +41,54 @@ export function applyAudioSettings(audio: GameSettings['audio']): void {
   }
 }
 
-export function useAudio(): { audio: GameSettings['audio']; setAudio: (next: GameSettings['audio']) => void } {
-  const [audio, setAudioState] = useState<GameSettings['audio']>(DEFAULT_SETTINGS.audio);
+/**
+ * Будить ли звук, когда игрок вернулся на вкладку. Не то же, что «играет музыка»: при музыке на
+ * нуле остаются клики, и раньше они после первого же сворачивания пропадали до перезагрузки.
+ */
+export function shouldWakeAudio(audio: GameSettings['audio']): boolean {
+  return !audio.muteAll && audio.masterVolume > 0;
+}
 
+/** @param userId чей это звук: вошёл другой игрок — у него свои настройки. */
+export function useAudio(userId: number | string): void {
   // Разблокировка по первому жесту: браузер не даст создать работающий AudioContext раньше.
   useEffect(() => {
     audioBus.bindUnlock();
   }, []);
 
-  // Настройки с сервера — источник правды для громкостей.
+  /*
+   * Единственная загрузка настроек при входе — всех, не только звука: предел кадров карты и
+   * вопрос перед сносом читают их через getCachedSettings. Нет связи — действуют прежние.
+   */
   useEffect(() => {
     let cancelled = false;
-    loadSettingsFromServer()
-      .then((settings) => {
-        if (cancelled) return;
-        setAudioState(settings.audio ?? DEFAULT_SETTINGS.audio);
-      })
-      .catch(() => {
-        // Нет связи — играем на значениях по умолчанию, а не молчим.
-      });
+    void loadSettingsFromServer().then(() => {
+      if (!cancelled) applyAudioSettings(getCachedSettings().audio);
+    });
     return () => {
       cancelled = true;
     };
-  }, []);
-
-  // Громкости в шину + запуск/остановка музыки при изменении настроек.
-  useEffect(() => {
-    applyAudioSettings(audio);
-  }, [audio]);
+  }, [userId]);
 
   /*
    * Неактивная вкладка: браузер и сам душит таймеры, но AudioContext продолжает играть —
    * фоновая музыка из свёрнутого окна воспринимается как «игра шумит непонятно откуда».
+   *
+   * Настройки берём в момент возвращения, а не те, что были при входе: звук, включённый в
+   * настройках уже после, иначе не просыпался.
    */
   useEffect(() => {
     const onVisibility = () => {
       if (document.hidden) {
         audioBus.suspend();
-      } else if (shouldPlayMusic(audio)) {
+      } else if (shouldWakeAudio(getCachedSettings().audio)) {
         void audioBus.resume();
       }
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
-  }, [audio]);
+  }, []);
 
   // Остановка музыки при размонтировании: иначе она продолжит играть после выхода из игры.
   useEffect(() => () => stopAmbientMusic(), []);
-
-  return { audio, setAudio: setAudioState };
 }

@@ -35,13 +35,12 @@ beforeEach(() => {
       base[res] = resources[res].amount.toString();
     }
     return {
-      meta: { ...s.meta, qubits: D(1e8) },
       resources,
       grid: { ...s.grid, buffers: { base } },
       currency: { ...s.currency, credits: D(1e12), influence: D(1e9) },
       randomEvents: { ...s.randomEvents, eventsEnabled: false },
       combat: { ...s.combat, nextWaveAt: 9e15 },
-      research: { ...s.research, technologies: { ...s.research.technologies, defense_systems: true } },
+      research: { ...s.research, levels: { ...s.research.levels, storage_caps: 2e7 }, technologies: { ...s.research.technologies, defense_systems: true } },
     };
   });
   S().createPlatform(S().galaxies.currentGalaxyId, 'Первая');

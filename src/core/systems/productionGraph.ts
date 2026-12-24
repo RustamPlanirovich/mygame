@@ -15,10 +15,9 @@
  *      (ровно те числа, что игрок видит в верхней строке) и склад с фактической динамикой.
  *      Дешёвый проход по готовым узлам, его можно звать с троттлингом.
  *
- * ЧЕГО ЗДЕСЬ НАМЕРЕННО НЕТ. Политики, спецэффекты и повторяемые исследования считаются
- * внутри тика из десятка подсистем; тащить их сюда значило бы завести вторую копию тика.
- * Для энергии это закрыто числами самого тика (шаг 2), для остальных ресурсов рядом с
- * расчётом показывается ФАКТ — как реально менялся склад, — и расхождение видно глазами.
+ * ПОЛИТИКИ, ПРЕСТИЖ, АРТЕФАКТЫ, ЛОГИСТИКА считаются внутри тика из десятка подсистем; повторять их
+ * здесь значило бы завести вторую копию тика. Он отдаёт готовые множители сам (`outputMeter.ts`).
+ * Простоя из-за нехватки сырья в расчёте нет: рядом показывается ФАКТ — как реально менялся склад.
  */
 
 import type Decimal from 'break_eternity.js';
@@ -30,6 +29,7 @@ import { requiredDepositForBuilding } from './deposits';
 import { effectiveDisabledTiles, type TileJobs } from './construction';
 import type { EnergyRow } from './energyBalance';
 import { scanGrid } from './gridScan';
+import { outputGain, type OutputMeter } from './outputMeter';
 
 // ============================================================================
 // ТИПЫ
@@ -131,6 +131,8 @@ export interface FieldInput {
    */
   width?: number;
   height?: number;
+  /** Множители последнего шага игры. Нет — ставки паспортные. */
+  meter?: OutputMeter;
 }
 
 export interface LiveResource {
@@ -268,8 +270,9 @@ function parseKey(key: string): { x: number; y: number } | null {
  * Правила — дословно из тика, со ссылками на оригинал:
  *   - клетка не работает, если она в `tileDisabled`, строится/улучшается (tileJobs) или у
  *     неё `tileSettings.enabled === false` (последнее — как в productionRatesCache);
- *   - выпуск = паспорт × уровень клетки × эволюция × режим × близость (productionRatesCache);
- *   - расход = паспорт × уровень × режим (там же);
+ *   - выпуск = паспорт × уровень клетки × эволюция × режим × близость (productionRatesCache) и
+ *     множители из последнего шага игры, если переданы (outputMeter);
+ *   - расход = паспорт × уровень × режим (там же) и множители расхода оттуда же;
  *   - добытчик на выработанной жиле — руина: тик дописывает его в остановленные клетки
  *     (withRuinedTiles в gameStore);
  *   - добытчик не на своей жиле ничего не добывает (в тике ratio = 0);
@@ -288,11 +291,13 @@ export function buildFieldGraph(input: FieldInput): ProductionGraph {
       ? scanGrid({ tiles: input.tiles, buildingsById: catalog, tileDisabled: stopped, width: input.width, height: input.height })
       : null;
   const acc = new Map<ResourceType, NodeAcc>();
+  const speed = input.meter?.speed ?? 1;
+  const intake = speed * (input.meter?.consumption ?? 1);
 
   for (const key in input.tiles) {
     const building = catalog.get(input.tiles[key]);
     if (!building) continue;
-    if (stopped[key]) continue;
+    if (stopped[key] || input.meter?.stopped.has(building.id)) continue;
     const settings = input.tileSettings?.[key];
     if (settings && settings.enabled === false) continue;
 
@@ -325,6 +330,7 @@ export function buildFieldGraph(input: FieldInput): ProductionGraph {
       if (!base) continue;
       let rate = D(base).mul(level).mul(evolutionMult).mul(prodModeMult);
       if (proximity !== 1) rate = rate.mul(proximity);
+      if (input.meter) rate = rate.mul(speed * outputGain(input.meter, key, r));
       if (rate.gt(0)) addFlow(acc, r, 'producers', building, rate);
     }
     for (const res in building.consumption ?? {}) {
@@ -332,7 +338,7 @@ export function buildFieldGraph(input: FieldInput): ProductionGraph {
       if (r === 'energy') continue;
       const base = building.consumption?.[r];
       if (!base) continue;
-      const rate = D(base).mul(level).mul(consModeMult);
+      const rate = D(base).mul(level).mul(consModeMult).mul(intake);
       if (rate.gt(0)) addFlow(acc, r, 'consumers', building, rate);
     }
   }

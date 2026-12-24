@@ -18,10 +18,11 @@ import { checkAchievements } from '../utils/achievementsHelpers';
 import { MAP_DEFINITIONS } from '../core/constants/maps';
 import { D } from '../core/math/format';
 
-/** Ветеран: сотни отбитых волн и тысяча убитых врагов — как в сейве, где ловился баг. */
+/** Ветеран: сотни отбитых атак и тысяча убитых врагов — как в сейве, где ловился баг. */
 const veteranStats = () =>
   useGameStore.setState((s) => ({
-    stats: { ...s.stats, enemiesKilled: 1084, attacksDefended: 129 },
+    // «Непобедимый» считает атаки на платформы, а не волны базы (аудит 12.2026, п. 167).
+    stats: { ...s.stats, enemiesKilled: 1084, attacksDefended: 129, platformDefenseStreak: 129 },
   }));
 
 /** Прогресс забега, за который престиж честно платит, и пройденные шаги главы (ворота, Scens/19). */

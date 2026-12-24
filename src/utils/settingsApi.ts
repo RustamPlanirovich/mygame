@@ -2,8 +2,8 @@
 
 import type { GameSettings } from '../core/gameTypes.settings';
 import type { ResourceType } from '../core/gameTypes';
-import { DEFAULT_SETTINGS } from '../core/gameTypes.settings';
-import { closeSaveSession, getSaveSlotId } from '../features/saveRevision';
+import { DEFAULT_SETTINGS, normalizeSettings } from '../core/gameTypes.settings';
+import { closeSaveSession, getSaveSession, getSaveSlotId } from '../features/saveRevision';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -146,18 +146,12 @@ export const logout = async (): Promise<{ ok: boolean; error?: string }> => {
 };
 
 /**
- * Получить ID текущего пользователя из localStorage
- * @deprecated Используйте getCurrentSession() вместо этого
+ * Номер игрока — строкой, как его присылает биржа. Берётся из сессии сейва: ключ `user` в localStorage
+ * давно никто не пишет, и свои продажи в «Истории» подписывались «Покупка» (аудит 12.2026, п. 136).
  */
 export const getUserId = (): string | null => {
-  const userStr = localStorage.getItem('user');
-  if (!userStr) return null;
-  try {
-    const user = JSON.parse(userStr);
-    return user.id?.toString() || null;
-  } catch {
-    return null;
-  }
+  const id = getSaveSession().userId;
+  return id === null ? null : String(id);
 };
 
 /*
@@ -166,21 +160,20 @@ export const getUserId = (): string | null => {
  */
 let cachedSettings: GameSettings = DEFAULT_SETTINGS;
 
-/** Настройки без запроса к серверу: то, что загрузили или сохранили последним (аудит 12.2026, п. 102). */
+/** Настройки без запроса к серверу: то, что загрузили или выбрали последним (аудит 12.2026, п. 102). */
 export const getCachedSettings = (): GameSettings => cachedSettings;
 
-/**
- * Загрузить настройки пользователя с сервера
- */
-export const loadSettingsFromServer = async (): Promise<GameSettings> => {
-  cachedSettings = await fetchSettings();
-  return cachedSettings;
+/** Игрок поменял настройку: игра слушается сразу, запись на сервер — отдельно, `saveSettingsToServer`. */
+export const applySettings = (settings: GameSettings): void => {
+  cachedSettings = settings;
 };
 
-const fetchSettings = async (): Promise<GameSettings> => {
-  if (!isAuthenticated()) {
-    return DEFAULT_SETTINGS;
-  }
+/**
+ * Загрузить настройки пользователя с сервера. `null` — не вышло: действуют прежние, и записывать
+ * поверх настоящих, которых мы не видели, нельзя.
+ */
+export const loadSettingsFromServer = async (): Promise<GameSettings | null> => {
+  if (!isAuthenticated()) return null;
 
   try {
     const response = await fetch(`${API_URL}/api/settings`, {
@@ -189,20 +182,16 @@ const fetchSettings = async (): Promise<GameSettings> => {
 
     if (response.status === 401) {
       removeAuthToken();
-      return DEFAULT_SETTINGS;
+      return null;
     }
 
     const data = await response.json();
-    
-    if (data.ok && data.settings && Object.keys(data.settings).length > 0) {
-      // Мерджим с дефолтными настройками на случай, если в БД сохранены не все поля
-      return { ...DEFAULT_SETTINGS, ...data.settings };
-    }
-    
-    return DEFAULT_SETTINGS;
+    if (!data?.ok) return null;
+    cachedSettings = normalizeSettings(data.settings);
+    return cachedSettings;
   } catch (err) {
     console.error('Ошибка загрузки настроек:', err);
-    return DEFAULT_SETTINGS;
+    return null;
   }
 };
 
@@ -226,23 +215,11 @@ export const saveSettingsToServer = async (settings: GameSettings): Promise<{ ok
       return { ok: false, error: 'NOT_AUTHENTICATED' };
     }
 
-    const data = await response.json();
-    // Здесь, а не в экранах настроек: их два (настройки и профиль), и о сохранении сообщает один.
-    if (data?.ok) cachedSettings = settings;
-    return data;
+    return await response.json();
   } catch (err) {
     console.error('Ошибка сохранения настроек:', err);
     return { ok: false, error: 'Ошибка подключения к серверу' };
   }
-};
-
-/**
- * Применить настройки (можно добавить логику применения настроек к игре)
- */
-export const applySettings = (settings: GameSettings) => {
-  // Здесь можно добавить логику применения настроек
-  // Например, изменение FPS, включение/выключение анимаций и т.д.
-  console.log('Применение настроек:', settings);
 };
 
 // ========== USER PREFERENCES API ==========

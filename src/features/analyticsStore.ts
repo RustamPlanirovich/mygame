@@ -1,378 +1,123 @@
 /**
- * Analytics Store
- * 
- * Zustand store для управления аналитикой и сбором данных
+ * ИСТОРИЯ АНАЛИТИКИ: мощность производства и остаток кредитов, точка раз в пять минут, сутки.
+ *
+ * Точки пишет игровой цикл, а не открытая панель: раньше история росла, только пока игрок на неё
+ * смотрел, и через час игры график был пуст (аудит 12.2026, п. 168). Всё, что считается «сейчас» —
+ * узкие места, окупаемость, оценка, — здесь не хранится: панель берёт это из живого графа.
+ *
+ * Живёт в localStorage, а не в сейве: сейв перезаписывается целиком каждые полминуты, и сутки
+ * точек по каждому ресурсу утяжеляли бы его ради картинки. История привязана к слоту — в другой
+ * партии она начинается с нуля.
  */
 
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
-import Decimal from 'break_eternity.js';
-import type { ResourceType, Building, GameState, ResourceState } from '../core/gameTypes';
-import type {
-  AnalyticsState,
-  ResourceLoss,
-  DataPoint,
-  TimeRange,
-  ChartType,
-  ChartSettings,
-  LossReason,
-} from '../core/gameTypes.analytics';
-// ANALYTICS_CONFIG — const, а не тип: он стоял в `import type`, поэтому реального
-// импорта не возникало и лимиты хранения дублировались литералами по месту.
-import { getDefaultAnalyticsState, ANALYTICS_CONFIG } from '../core/gameTypes.analytics';
+import type { GameState, ResourceType } from '../core/gameTypes';
+import { ANALYTICS_CONFIG, TIME_RANGES, type DataPoint, type TimeRange } from '../core/gameTypes.analytics';
 import { D } from '../core/math/format';
-import {
-  updateProductionHistory,
-  calculateResourceProduction,
-  filterByTimeRange,
-  calculateEfficiencyScore,
-  calculateStorageEfficiency,
-  calculateEnergyEfficiency,
-} from '../utils/analyticsHelpers';
-import { detectBottlenecks, calculateBottleneckPenalty } from '../utils/bottleneckDetector';
-import { calculateAllBuildingsROI } from '../utils/roiCalculator';
+import { liveProductionGraph, type LiveProductionState } from '../core/systems/liveProduction';
+import { appendPoint } from '../utils/analyticsHelpers';
 
-// ============================================================================
-// Store Interface
-// ============================================================================
+interface AnalyticsData {
+  /** Слот, чья это история. */
+  slotId: number | null;
+  productionHistory: Partial<Record<ResourceType, DataPoint[]>>;
+  creditsHistory: DataPoint[];
+  lastCollected: number;
+  timeRange: TimeRange;
+  /** Графики, выбранные игроком; пусто — первые шесть. */
+  selectedResources: ResourceType[];
+}
 
-interface AnalyticsStoreState extends AnalyticsState {
-  // Actions - Сбор данных
-  collectData: (
-    buildings: Building[],
-    resources: Record<ResourceType, ResourceState>,
-    /** Выработка и расход энергосети — те же, что в шапке. */
-    energy: Pick<GameState, 'energyProduction' | 'energyConsumption'>
-  ) => void;
-  
-  // Actions - Узкие места
-  updateBottlenecks: (
-    buildings: Building[],
-    resources: Record<ResourceType, ResourceState>
-  ) => void;
-  
-  // Actions - ROI
-  updateROIs: (
-    buildings: Building[],
-    resources: Record<ResourceType, ResourceState>
-  ) => void;
-  
-  // Actions - Потери
-  recordLoss: (
-    resource: ResourceType,
-    amount: Decimal,
-    reason: LossReason,
-    details?: string
-  ) => void;
-  clearOldLosses: () => void;
-  
-  // Actions - Финансы
-  recordCreditsEarned: (amount: Decimal) => void;
-  recordCreditsSpent: (amount: Decimal) => void;
-  
-  // Actions - Настройки отображения
-  setChartSettings: (settings: Partial<ChartSettings>) => void;
+interface AnalyticsStoreState extends AnalyticsData {
+  /** Записать точку, если подошло время. Зовёт игровой цикл. */
+  collect: (state: LiveProductionState & Pick<GameState, 'currency' | 'energyEfficiency'>, slotId: number | null, now?: number) => void;
   setTimeRange: (range: TimeRange) => void;
-  setChartType: (type: ChartType) => void;
   toggleResource: (resource: ResourceType) => void;
   setSelectedResources: (resources: ResourceType[]) => void;
-  setShowOnlyProblems: (show: boolean) => void;
-  
-  // Actions - Утилиты
-  getFilteredHistory: (resource: ResourceType) => DataPoint[];
-  getResourcesWithHistory: () => ResourceType[];
+  /** Стереть историю этой партии. */
   reset: () => void;
 }
 
-// ============================================================================
-// Store Implementation
-// ============================================================================
+const EMPTY_HISTORY = { productionHistory: {}, creditsHistory: [], lastCollected: 0 };
+
+const initialData = (): AnalyticsData => ({
+  slotId: null,
+  ...EMPTY_HISTORY,
+  timeRange: '24h',
+  selectedResources: [],
+});
+
+/** Версия 1 считала производство другой формулой: её точки рядом с новыми дали бы ложный скачок. */
+export function migrateAnalytics(stored: unknown): AnalyticsData {
+  const old = (stored ?? {}) as { selectedResources?: unknown; chartSettings?: { timeRange?: unknown } };
+  const range = TIME_RANGES.find((r) => r === old.chartSettings?.timeRange);
+  return {
+    ...initialData(),
+    ...(range ? { timeRange: range } : {}),
+    selectedResources: Array.isArray(old.selectedResources) ? (old.selectedResources as ResourceType[]) : [],
+  };
+}
 
 export const useAnalyticsStore = create<AnalyticsStoreState>()(
   persist(
     (set, get) => ({
-      ...getDefaultAnalyticsState(),
+      ...initialData(),
 
-      // ==========================================
-      // Сбор данных
-      // ==========================================
-      
-      collectData: (buildings, resources, energy) => {
-        const state = get();
-        const now = Date.now();
-        
-        // Проверяем интервал сбора (5 минут)
-        if (now - state.lastCollected < ANALYTICS_CONFIG.COLLECTION_INTERVAL_MS) {
-          return;
+      collect: (state, slotId, now = Date.now()) => {
+        const current = get();
+        const sameGame = current.slotId === slotId;
+        const history = sameGame ? current : EMPTY_HISTORY;
+        const passed = now - history.lastCollected;
+        // Часы перевели назад — ждать старой отметки незачем.
+        if (passed >= 0 && passed < ANALYTICS_CONFIG.COLLECTION_INTERVAL_MS) return;
+
+        const productionHistory: AnalyticsData['productionHistory'] = { ...history.productionHistory };
+        const graph = liveProductionGraph(state);
+        for (const resource of new Set([...graph.keys(), ...(Object.keys(productionHistory) as ResourceType[])])) {
+          const node = graph.get(resource);
+          const points = productionHistory[resource];
+          if (!points && !node?.production.gt(0)) continue;
+          // Энергия в графе уже фактическая; остальным нехватка энергии режет выпуск на общую долю.
+          const share = resource === 'energy' ? 1 : state.energyEfficiency;
+          productionHistory[resource] = appendPoint(points ?? [], (node?.production ?? D(0)).mul(share), now);
         }
-        
-        // Обновляем историю производства для каждого ресурса
-        const newProductionHistory = { ...state.productionHistory };
-        
-        for (const resourceKey of Object.keys(resources)) {
-          const resource = resourceKey as ResourceType;
-          const production = resource === 'energy' ? energy.energyProduction : calculateResourceProduction(buildings, resource);
-          
-          // Обновляем только если есть какое-то производство или уже есть история
-          if (production.gt(0) || state.productionHistory[resource]) {
-            newProductionHistory[resource] = updateProductionHistory(
-              state.productionHistory[resource],
-              resource,
-              production
-            );
-          }
-        }
-        
-        // Рассчитываем эффективность
-        // Энергия — готовой из энергобаланса: паспорт × число зданий не знал ни уровней, ни
-        // остановленных клеток, ни зданий вне сети (аудит 12.2026, п. 56).
-        const productionEfficiency = 100; // Упрощённо
-        const energyEfficiency = calculateEnergyEfficiency(energy.energyProduction, energy.energyConsumption);
-        const storageEfficiency = calculateStorageEfficiency(resources);
-        const bottleneckPenalty = calculateBottleneckPenalty(state.bottlenecks);
-        
-        const efficiencyScore = calculateEfficiencyScore(
-          productionEfficiency,
-          energyEfficiency,
-          storageEfficiency,
-          bottleneckPenalty
-        );
-        
+
         set({
-          productionHistory: newProductionHistory,
-          efficiencyScore,
-          efficiencyBreakdown: {
-            production: productionEfficiency,
-            energy: energyEfficiency,
-            storage: storageEfficiency,
-            bottlenecks: 100 - bottleneckPenalty,
-          },
+          slotId,
+          productionHistory,
+          creditsHistory: appendPoint(history.creditsHistory, state.currency.credits, now),
           lastCollected: now,
-          lastUpdated: now,
         });
       },
 
-      // ==========================================
-      // Узкие места
-      // ==========================================
-      
-      updateBottlenecks: (buildings, resources) => {
-        const bottlenecks = detectBottlenecks(buildings, resources);
-        set({ 
-          bottlenecks,
-          lastUpdated: Date.now(),
-        });
-      },
+      setTimeRange: (timeRange) => set({ timeRange }),
 
-      // ==========================================
-      // ROI
-      // ==========================================
-      
-      updateROIs: (buildings, resources) => {
-        const buildingROIs = calculateAllBuildingsROI(buildings, resources);
-        set({ 
-          buildingROIs,
-          lastUpdated: Date.now(),
-        });
-      },
-
-      // ==========================================
-      // Потери ресурсов
-      // ==========================================
-      
-      recordLoss: (resource, amount, reason, details) => {
-        const state = get();
-        const newLoss: ResourceLoss = {
-          id: `loss_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`,
-          resource,
-          reason,
-          amount: amount.toString(),
-          timestamp: Date.now(),
-          details,
-        };
-        
-        // Храним последние 100 записей
-        const losses = [newLoss, ...state.losses].slice(0, 100);
-        set({ losses });
-      },
-      
-      clearOldLosses: () => {
-        const state = get();
-        const oneDayAgo = Date.now() - 24 * 60 * 60 * 1000;
-        const losses = state.losses.filter(l => l.timestamp >= oneDayAgo);
-        set({ losses });
-      },
-
-      // ==========================================
-      // Финансы
-      // ==========================================
-      
-      recordCreditsEarned: (amount) => {
-        const state = get();
-        const newTotal = D(state.totalCreditsEarned).add(amount);
-        
-        // Добавляем точку в историю P/L
-        const profitLossHistory = [
-          ...state.profitLossHistory,
-          {
-            timestamp: Date.now(),
-            value: newTotal.sub(D(state.totalCreditsSpent)).toString(),
-          },
-        ].slice(-ANALYTICS_CONFIG.MAX_DATA_POINTS); // Последние 24 часа
-        
-        set({ 
-          totalCreditsEarned: newTotal.toString(),
-          profitLossHistory,
-        });
-      },
-      
-      recordCreditsSpent: (amount) => {
-        const state = get();
-        const newTotal = D(state.totalCreditsSpent).add(amount);
-        
-        // Добавляем точку в историю P/L
-        const profitLossHistory = [
-          ...state.profitLossHistory,
-          {
-            timestamp: Date.now(),
-            value: D(state.totalCreditsEarned).sub(newTotal).toString(),
-          },
-        ].slice(-ANALYTICS_CONFIG.MAX_DATA_POINTS);
-        
-        set({ 
-          totalCreditsSpent: newTotal.toString(),
-          profitLossHistory,
-        });
-      },
-
-      // ==========================================
-      // Настройки отображения
-      // ==========================================
-      
-      setChartSettings: (settings) => {
-        const state = get();
-        set({
-          chartSettings: { ...state.chartSettings, ...settings },
-        });
-      },
-      
-      setTimeRange: (timeRange) => {
-        const state = get();
-        set({
-          chartSettings: { ...state.chartSettings, timeRange },
-        });
-      },
-      
-      setChartType: (type) => {
-        const state = get();
-        set({
-          chartSettings: { ...state.chartSettings, type },
-        });
-      },
-      
       toggleResource: (resource) => {
-        const state = get();
-        const selected = state.selectedResources.includes(resource)
-          ? state.selectedResources.filter(r => r !== resource)
-          : [...state.selectedResources, resource];
-        set({ selectedResources: selected });
-      },
-      
-      setSelectedResources: (resources) => {
-        set({ selectedResources: resources });
-      },
-      
-      setShowOnlyProblems: (show) => {
-        set({ showOnlyProblems: show });
+        const { selectedResources } = get();
+        set({
+          selectedResources: selectedResources.includes(resource)
+            ? selectedResources.filter((r) => r !== resource)
+            : [...selectedResources, resource],
+        });
       },
 
-      // ==========================================
-      // Утилиты
-      // ==========================================
-      
-      getFilteredHistory: (resource) => {
-        const state = get();
-        const history = state.productionHistory[resource];
-        if (!history) return [];
-        return filterByTimeRange(history.data, state.chartSettings.timeRange);
-      },
-      
-      getResourcesWithHistory: () => {
-        const state = get();
-        return Object.keys(state.productionHistory) as ResourceType[];
-      },
-      
-      reset: () => {
-        set(getDefaultAnalyticsState());
-      },
+      setSelectedResources: (selectedResources) => set({ selectedResources }),
+
+      reset: () => set({ ...EMPTY_HISTORY }),
     }),
     {
       name: 'analytics-storage',
-      version: 1,
-      partialize: (state) => ({
-        // Сохраняем только важные данные
-        productionHistory: state.productionHistory,
-        losses: state.losses,
-        totalCreditsEarned: state.totalCreditsEarned,
-        totalCreditsSpent: state.totalCreditsSpent,
-        profitLossHistory: state.profitLossHistory,
-        chartSettings: state.chartSettings,
-        selectedResources: state.selectedResources,
-        lastCollected: state.lastCollected,
+      version: 2,
+      migrate: migrateAnalytics,
+      partialize: ({ slotId, productionHistory, creditsHistory, lastCollected, timeRange, selectedResources }) => ({
+        slotId,
+        productionHistory,
+        creditsHistory,
+        lastCollected,
+        timeRange,
+        selectedResources,
       }),
-    }
-  )
+    },
+  ),
 );
-
-// ============================================================================
-// Селекторы
-// ============================================================================
-
-/**
- * Селектор для получения топ узких мест
- */
-export const selectTopBottlenecks = (limit: number = 5) => 
-  (state: AnalyticsStoreState) => state.bottlenecks.slice(0, limit);
-
-/**
- * Селектор для получения критических узких мест
- */
-export const selectCriticalBottlenecks = 
-  (state: AnalyticsStoreState) => state.bottlenecks.filter(b => b.severity === 'critical');
-
-/**
- * Селектор для топ прибыльных зданий
- */
-export const selectTopProfitableBuildings = (limit: number = 5) =>
-  (state: AnalyticsStoreState) => state.buildingROIs
-    .filter(r => r.currentROI > 0)
-    .slice(0, limit);
-
-/**
- * Селектор для убыточных зданий
- */
-export const selectUnprofitableBuildings = 
-  (state: AnalyticsStoreState) => state.buildingROIs.filter(r => r.currentROI < 0);
-
-/**
- * Селектор для общего P/L
- */
-export const selectNetProfitLoss = (state: AnalyticsStoreState) => 
-  D(state.totalCreditsEarned).sub(D(state.totalCreditsSpent));
-
-/**
- * Селектор для истории выбранных ресурсов
- */
-export const selectSelectedResourcesHistory = (state: AnalyticsStoreState) => {
-  const result: Array<{ key: string; data: DataPoint[] }> = [];
-  for (const resource of state.selectedResources) {
-    const history = state.productionHistory[resource];
-    if (history) {
-      result.push({
-        key: resource,
-        data: filterByTimeRange(history.data, state.chartSettings.timeRange),
-      });
-    }
-  }
-  return result;
-};

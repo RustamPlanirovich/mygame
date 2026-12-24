@@ -92,10 +92,6 @@ export function fullGameState(now: number): LoadedGameState {
     tileKey: '3,3',
     buildingId: 'iron_mine',
     mode: 'economy',
-    health: 61,
-    inputPriorities: { ore: 5 },
-    outputPriority: 4,
-    storageLimits: [{ resource: 'ore', maxAmount: '77', overflowAction: 'discard' }],
     autoSell: [{ enabled: true, resource: 'ore', threshold: 60, keepAmount: '3', minPrice: '2' }],
     rules: [
       full<BuildingRule>({
@@ -104,7 +100,6 @@ export function fullGameState(now: number): LoadedGameState {
         action: { type: 'disable' },
       }),
     ],
-    stats: { totalProduced: '12', totalConsumed: '4', uptime: 71, efficiency: 82, lastActiveAt: now - 9, createdAt: now - 99 },
   });
 
   const makeGrid = (tiles: Record<string, string>, extra: Partial<GridState>): GridState =>
@@ -123,6 +118,7 @@ export function fullGameState(now: number): LoadedGameState {
           targetLevel: 5, paidCost: { ore: '11' }, paidCredits: '22',
         }),
       },
+      tilePaidCredits: { '3,3': '250' },
       deposits: { '3,3': 'ore', '7,7': 'uranium' },
       depositReserves: { '3,3': { left: '123', total: '456' }, '7,7': { left: '0', total: '999' } },
       buffers: { base: { ...baseBuffer }, '3,3': { ore: '8' } },
@@ -173,7 +169,7 @@ export function fullGameState(now: number): LoadedGameState {
   });
   const signalReward = full<SignalReward>({
     type: 'boost', resources: { ore: D(2) }, credits: D(3), researchPoints: D(4),
-    productionMultiplier: 2, boostDuration: 30, artifact: 'artifact_y', darkMatter: D(5),
+    productionMultiplier: 2, boostDuration: 30, energyCost: 0.5, artifact: 'artifact_y', darkMatter: D(5),
   });
   const mastery = mapAll<keyof MasteryCounters, number>(s.stats.mastery, (i) => i + 3);
   const stats = full<PlayerStats>({
@@ -185,7 +181,7 @@ export function fullGameState(now: number): LoadedGameState {
     lifetimeResourcesSpent: { ore: D('1e39') },
     lifetimeCreditsEarned: D(901),
     lifetimeCreditsSpent: D(902),
-    contractsCompleted: 3, enemiesKilled: 4, bossKills: 5, attacksDefended: 6,
+    contractsCompleted: 3, enemiesKilled: 4, bossKills: 5, attacksDefended: 6, platformDefenseStreak: 10,
     caravansDelivered: 7, rareEventRewards: 8, chainReactionsSurvived: 9,
     mastery,
     uniquePoliciesActivated: ['eco_friendly', 'war_economy'],
@@ -216,7 +212,7 @@ export function fullGameState(now: number): LoadedGameState {
     },
     combat: {
       baseMaxHp: D(1200), baseHp: D(1100), shieldMaxHp: D(300), shieldHp: D(200),
-      enemies: [full<Enemy>({ id: 'e1', type: 'brute', maxHp: D(60), hp: D(50), distance: 44, speed: 3 })],
+      enemies: [full<Enemy>({ id: 'e1', type: 'brute', maxHp: D(60), hp: D(50), distance: 44, speed: 3, order: 7 })],
       nextWaveAt: soon, waveEndsAt: soon + 1, nextSpawnAt: soon + 2, lastDamageAt: now - 7,
       baseRegenPerSecond: D(1.5), defenseEnergyNeedPerSecond: D(2), defenseEnergyUsedPerSecond: D(3),
       defenseFireRatio: D(0.4), baseDamageTakenPerSecond: D(5), shieldEnergyNeedPerSecond: D(6),
@@ -235,7 +231,7 @@ export function fullGameState(now: number): LoadedGameState {
       oracleRecommendationRoiSeconds: null,
       brokerExcludeFromAutoSell: byTrade(() => true),
     },
-    meta: { qubits: D(12), lifetimeEnergyProduced: D('1e25'), blueprints: D(4) },
+    meta: { lifetimeEnergyProduced: D('1e25'), blueprints: D(4) },
     expedition: { active: true, kind: 'recon', endsAt: soon, reward: { ore: '15' }, lastReport: 'Отчёт', anomaly: true },
     // Доли роя держит normalizeNanoAllocation: в сумме единица.
     nanoSwarm: { total: 230, allocation: { attack: 0.5, repair: 0.25, boost: 0.25 } },
@@ -246,7 +242,6 @@ export function fullGameState(now: number): LoadedGameState {
     starChart: { levels: { subspace: 2, anomaly: 3 } },
     aegis: { levels: mapAll(s.aegis.levels, (i) => i + 1) },
     productionMatrix: { levels: mapAll(s.productionMatrix.levels, (i) => i + 1) },
-    quantumNet: { levels: { chrono_shift: 1, memory_preservation: 2 }, preservedBuildingId: 'smelter_mk1' },
     politics: {
       activePolicies: ['eco_friendly', 'backup_energy'],
       maxActivePolicies: 5,
@@ -270,10 +265,11 @@ export function fullGameState(now: number): LoadedGameState {
       ships: [
         full<Ship>({
           id: 's1', type: 'cruiser', name: 'Крейсер', level: 3, maxHp: D(400), hp: D(350), dps: D(20), armor: D(5),
-          speed: 6, assignedTo: PLATFORM_ID, status: 'defending', experience: 17, upgradeLevel: 2,
+          speed: 6, assignedTo: PLATFORM_ID, onCall: true, status: 'defending', experience: 17.5, upgradeLevel: 2,
         }),
       ],
       autoDefend: false,
+      autoRetreat: false,
       buildQueue: [full<Job>({ id: 'j1', kind: 'ship', target: 'fighter', startedAt: now, duration: 9_000_000, pausedAt: now })],
     },
     pollution: {
@@ -286,7 +282,7 @@ export function fullGameState(now: number): LoadedGameState {
           id: 'cv1', fromId: PLATFORM_ID, toId: 'main_base', fromGalaxyId: 'galaxy_2_gas_giants',
           toGalaxyId: 'galaxy_1_nebula_beginning', cargo: { ore: D(9) }, status: 'under_attack', progress: 0.5,
           departureTime: now - 100, arrivalTime: soon, fuelCost: D(3), fuelPaid: D(2), riskLevel: 0.3,
-          defense: D(15), underAttackBy: [enemy], escortShips: ['s1'],
+          defense: D(15), maxDefense: D(300), underAttackBy: [enemy], escortShips: ['s1'],
         }),
       ],
       upgrades: { speed: 1, capacity: 2, defense: 3 },
@@ -314,6 +310,7 @@ export function fullGameState(now: number): LoadedGameState {
     },
     achievements: { unlocked: { first_steps: now - 10 }, recentlyUnlocked: [{ achievementId: 'first_steps', unlockedAt: now - 10 }] },
     megastructures: {
+      funds: { ring_world: { credits: D(12_345), researchPoints: D(77), influence: D(9), steel: D(4_000) } },
       built: { dyson_sphere: { completedAt: now - 1, buildProgress: 100, active: true } },
       constructionQueue: [{ megastructureId: 'ring_world', startedAt: now, duration: 9_000_000 }],
     },
@@ -344,6 +341,7 @@ export function fullGameState(now: number): LoadedGameState {
       // Правила игры, а не прогресс: при загрузке берутся из констант (decAscension).
       requirements: s.ascension.requirements,
       multipliers: { qpGain: 2, globalProduction: 1.2, researchSpeed: 1.4, startingCredits: 20_000 },
+      upgrades: { quantum_boost: 2, production_ascension: 1 },
       unlocks: { infiniteResearch: true, buildingEvolution: true, proceduralGalaxies: true },
       stats: { totalAscensionTime: 10, fastestAscension: 11, totalQuantumPointsEarned: 12 },
     },
@@ -388,7 +386,7 @@ export function fullGameState(now: number): LoadedGameState {
         reward: signalReward, claimed: false,
       }),
       activeBoosts: [
-        full<ActiveBoost>({ id: 'b1', type: 'production', startedAt: now - 1, expiresAt: soon, multiplier: 1.5, affectedResources: ['ore'] }),
+        full<ActiveBoost>({ id: 'b1', type: 'production', startedAt: now - 1, expiresAt: soon, multiplier: 1.5, energyCost: 0, affectedResources: ['ore'] }),
       ],
       nextSignalAt: soon, totalSignalsCaught: 6, totalSignalsMissed: 7, signalFrequency: 4.4, signalsEnabled: false,
     },

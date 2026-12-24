@@ -37,6 +37,11 @@ describe('computeBaseDefenseStatus', () => {
     expect(s.level).toBe('undefended');
   });
 
+  it('одни корабли — не «без обороны», но и не полная оборона (аудит 12.2026, п. 147)', () => {
+    expect(computeBaseDefenseStatus(combat(wave), [], NOW, false, 3).level).toBe('strained');
+    expect(computeBaseDefenseStatus(combat(wave), [{ id: BASE_TURRET_ID, count: 1 }], NOW, false, 3).level).toBe('defended');
+  });
+
   it('тревога держится между спавнами, пока идёт волна', () => {
     const s = computeBaseDefenseStatus(combat(wave), [{ id: BASE_TURRET_ID, count: 2 }], NOW);
     expect(s.enemies).toBe(0);

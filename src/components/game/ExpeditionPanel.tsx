@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { formatNumber, D } from '../../core/math/format.ts';
+import { formatMultiplier, formatNumber, D } from '../../core/math/format.ts';
 import type { ShipModuleId, ShipSlot } from '../../core/gameTypes';
 import { Rocket } from 'lucide-react';
 import {
@@ -11,10 +11,9 @@ import {
   computeShipRewardMultiplier,
   computeShipSteelBonusChance,
 } from '../../core/constants/ship';
-import {
-  computeStarChartAnomalyChance,
-  computeStarChartDurationMultiplier,
-} from '../../core/constants/starChart';
+import { computeStarChartAnomalyChance, computeStarChartDurationMultiplier } from '../../core/constants/starChart';
+import { expeditionChances } from '../../core/systems/expeditionLoot';
+import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { GameIcon, IconText } from '../ui/icons';
 
 export function ExpeditionPanel() {
@@ -27,6 +26,9 @@ export function ExpeditionPanel() {
   const unlockShipModule = useGameStore((s) => s.unlockShipModule);
   const starChart = useGameStore((s) => s.starChart);
   const openIcarus = useUiStore((s) => s.openIcarus);
+  const success = useGameStore(
+    (s) => calculateArtifactBonuses(s.artifacts.discovered, s.artifacts.equipped).expeditionSuccess,
+  );
 
   const { active, secondsLeft } = useMemo(() => {
     const active = expedition.active;
@@ -42,11 +44,16 @@ export function ExpeditionPanel() {
   const shipUi = useMemo(() => {
     const shipDurationMs = computeShipExpeditionDurationMs(ship.installed);
     const rewardMult = computeShipRewardMultiplier(ship.installed);
-    const steelChance = computeShipSteelBonusChance(ship.installed);
+    const chances = expeditionChances(
+      {
+        steel: computeShipSteelBonusChance(ship.installed),
+        anomaly: computeStarChartAnomalyChance(starChart.levels.anomaly ?? 0),
+      },
+      success,
+    );
 
     const durationMult = computeStarChartDurationMultiplier(starChart.levels.subspace ?? 0);
     const durationMs = Math.max(5_000, Math.round(shipDurationMs * durationMult));
-    const anomalyChancePct = Math.round(computeStarChartAnomalyChance(starChart.levels.anomaly ?? 0) * 100);
 
     const unlockedIds = (Object.keys(ship.unlocked) as ShipModuleId[]).filter((id) => ship.unlocked[id]);
     const bySlot: Record<ShipSlot, ShipModuleId[]> = { hull: [], engine: [], cargo: [] };
@@ -58,12 +65,12 @@ export function ExpeditionPanel() {
     return {
       durationSeconds: Math.max(1, Math.round(durationMs / 1000)),
       rewardMult,
-      steelChancePct: Math.round(steelChance * 100),
-      anomalyChancePct,
+      steelChancePct: Math.round(chances.steel * 100),
+      anomalyChancePct: Math.round(chances.anomaly * 100),
       subspaceMult: durationMult,
       options: bySlot,
     };
-  }, [ship.installed, ship.unlocked, starChart.levels.subspace, starChart.levels.anomaly]);
+  }, [ship.installed, ship.unlocked, starChart.levels.subspace, starChart.levels.anomaly, success]);
 
   return (
     <div className="p-3 border-b border-cyber-gray">
@@ -127,6 +134,11 @@ export function ExpeditionPanel() {
             <div>Бонус сталь: <span className="text-cyber-text">{shipUi.steelChancePct}%</span></div>
             <div>Аномалия: <span className="text-cyber-text">{shipUi.anomalyChancePct}%</span></div>
           </div>
+          {success > 1 && (
+            <div className="mt-1 text-xs text-cyber-gray-light">
+              Артефакты: шанс стали и аномалии {formatMultiplier(success)}
+            </div>
+          )}
 
           <div className="mt-3 grid gap-2">
             {(['hull_mk2', 'engine_mk2', 'cargo_mk2'] as ShipModuleId[]).map((id) => {

@@ -28,15 +28,14 @@ export function analyzeContract(
   for (const [resType, required] of Object.entries(contract.requirements)) {
     const resource = resType as ResourceType;
     const currentRaw = state.grid.buffers.base?.[resource];
-    const productionRaw = state.grid.buffers.production?.[resource];
+    // Чистый приход ресурса. Раньше читали `buffers.production`, которого нет, и карточка писала
+    // «не производится» про сталь и про продукцию заводов, на которую пришёл заказ (п. 107).
+    const production = state.resources[resource]?.production ?? new Decimal(0);
     
     // Конвертируем в Decimal если не Decimal уже
     const current = typeof currentRaw === 'string' || typeof currentRaw === 'number' 
       ? new Decimal(currentRaw || 0) 
       : currentRaw || new Decimal(0);
-    const production = typeof productionRaw === 'string' || typeof productionRaw === 'number'
-      ? new Decimal(productionRaw || 0)
-      : productionRaw || new Decimal(0);
 
     const needed = required instanceof Decimal ? required : new Decimal(required);
     const remaining = Decimal.max(0, needed.minus(current));
@@ -86,8 +85,8 @@ export function analyzeContract(
     overallStatus = 'will_fail'; // Не успеем
   }
 
-  // Проверяем бонус за скорость
-  const speedBonus = timeToComplete < totalTime * 0.5;
+  // Успеет ли заказ в первую половину срока: считаем от выдачи, а не от открытия панели.
+  const speedBonus = totalTime - timeLeft + timeToComplete < totalTime * 0.5;
 
   // Генерируем подсказку
   const suggestion = generateSuggestion(perResource, overallStatus, criticalResource, timeLeft);

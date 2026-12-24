@@ -78,8 +78,8 @@ describe('вспомогательное форматирование', () => {
   });
 
   it('formatRate добавляет единицу времени', () => {
-    expect(formatRate(10)).toBe('10.0/s');
-    expect(formatRate(50_000)).toBe('50.00K/s');
+    expect(formatRate(10)).toBe('10.0/с');
+    expect(formatRate(50_000)).toBe('50.00K/с');
   });
 
   it('formatExact не сокращает до миллиона', () => {

@@ -17,24 +17,21 @@ import { QuickRail } from './components/game/QuickRail';
 import { Toasts } from './components/game/Toasts';
 import { MarketOfferToast } from './components/game/MarketOfferToast';
 import { SignalOverlay } from './components/game/SignalOverlay';
-import { ProductionChainOverlay } from './components/game/ProductionChainOverlay';
 import { Minimap } from './components/game/Minimap';
 import { FlowLegend } from './components/game/FlowLegend';
 import { ConfirmHost } from './components/game/ConfirmHost';
-import { useOfflineTrading } from './components/game/finance/OfflineProfitModal';
+import { useOfflineTrading } from './hooks/useOfflineTrading';
 import { useAdvisorStore } from './features/advisorStore';
 import { usePlansStore } from './features/plansStore';
 import { useShowcaseStore } from './features/showcaseStore';
 import { useAutosave } from './hooks/useAutosave';
 import { useGameHotkeys } from './hooks/useHotkeys';
 import { useMarketTransactions } from './hooks/useMarketTransactions';
-import { useDevice, useRecommendedSettings } from './hooks/useDevice';
-import { loadSettingsFromServer } from './utils/settingsApi';
+import { useDevice } from './hooks/useDevice';
 import { closeSaveSession, useSaveSession } from './features/saveRevision';
 import { isTemporaryLoadError, loadProblemText } from './features/saveLoader';
 import { BootScreen } from './components/game/save/BootScreen';
 import { SaveGuard } from './components/game/save/SaveGuard';
-import type { GameSettings } from './core/gameTypes.settings';
 // Напрямую, а не через components/admin: сборный файл тянул каждому игроку всю админку (аудит 12.2026, п. 84).
 import { AnnouncementBanner } from './components/admin/AnnouncementBanner';
 import { Modal, PanelBoundary, QuietBoundary, WindowBoundary, lazyWithRetry } from './components/ui';
@@ -94,19 +91,9 @@ export interface GameAppProps {
 export function GameApp({ user, covered, background, onSignedOut }: GameAppProps) {
   const loadGame = useGameStore(state => state.loadGame);
   const checkAndUpdateDailyLogin = useGameStore(state => state.checkAndUpdateDailyLogin);
-  const buildings = useGameStore(state => state.buildings);
-  /*
-   * Settings are NOT a gameStore slice — `state.settings` does not exist, so this selector
-   * always returned undefined and targetFPS silently fell back to the device default,
-   * meaning the graphics setting in SettingsPanel had no effect on the game loop at all.
-   * They live server-side behind loadSettingsFromServer() (the same source SettingsPanel,
-   * ProfilePanel and AuthForm already use).
-   */
-  const [settings, setSettings] = useState<GameSettings | null>(null);
 
   // Определяем устройство
   const device = useDevice();
-  const recommendedSettings = useRecommendedSettings();
   
   // Help modal state
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -190,11 +177,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
     usePlansStore.getState().load(currentSlotId, true);
   }, [user, currentSlotId]);
   
-  // Используем целевой FPS из настроек (по умолчанию 60 для desktop, 30 для mobile)
-  const targetFPS = settings?.graphics?.targetFPS ?? recommendedSettings.targetFPS;
-
-  // Initialize optimized game loop with target FPS
-  const { getFPS } = useOptimizedGameLoop(targetFPS);
+  const { getFPS } = useOptimizedGameLoop();
   
   // FPS монитор (только в dev режиме)
   const [showFPS, setShowFPS] = useState(false);
@@ -246,7 +229,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
    * в неактивной вкладке. Контекст создаётся по первому жесту игрока — иначе браузер
    * заблокирует автоплей.
    */
-  useAudio();
+  useAudio(user.id);
 
   // Горячие клавиши — только на desktop. Хук вызывается ВСЕГДА, а «только для desktop»
   // передаётся флагом: условный вызов хука менял их порядок при смене размера окна.
@@ -301,36 +284,6 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
     void openGame();
   }, [user, openGame]);
   
-  // Настройки графики/геймплея приходят с сервера; без этого targetFPS из SettingsPanel
-  // никогда не доходил до игрового цикла.
-  useEffect(() => {
-    let cancelled = false;
-    loadSettingsFromServer()
-      .then((loaded) => {
-        if (!cancelled) setSettings(loaded);
-      })
-      .catch((e) => console.warn('[App] не удалось загрузить настройки:', e));
-
-    // SettingsPanel сохраняет настройки сам; событие позволяет подхватить их без перезагрузки.
-    const onChanged = (e: Event) => {
-      const detail = (e as CustomEvent<GameSettings>).detail;
-      if (detail) setSettings(detail);
-    };
-    window.addEventListener('settingsChanged', onChanged);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('settingsChanged', onChanged);
-    };
-  }, [user]);
-
-  // Применяем рекомендуемые настройки при первом запуске на мобильном
-  useEffect(() => {
-    if (device.isMobile && !settings) {
-      // Здесь можно применить recommendedSettings
-      console.log('Mobile device detected, recommended settings:', recommendedSettings);
-    }
-  }, [device.isMobile, settings, recommendedSettings]);
-
   /*
    * Витрина карты (bigplan 47) — инструмент администратора. Её стор живёт дольше сессии, и без
    * этого выход из админского аккаунта и вход игроком в той же вкладке оставил бы на экране
@@ -497,11 +450,6 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
         <SignalOverlay />
       </QuietBoundary>
       
-      {/* Production Chain Overlay (HelMod-style) */}
-      <QuietBoundary label="Производственная цепочка">
-        <ProductionChainOverlay buildings={buildings} />
-      </QuietBoundary>
-      
       {/* Help Modal - открывается по F1 */}
       {showHelpModal && (
         <WindowBoundary label="Справка" onClose={closeHelpModal}>
@@ -606,10 +554,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       {showOfflineProfit && offlineProfit?.hasOfflineProfit && (
         <WindowBoundary label="Прибыль за отсутствие" onClose={() => setShowOfflineProfit(false)}>
           <Suspense fallback={null}>
-            <OfflineProfitModal
-              onClose={() => setShowOfflineProfit(false)}
-              onCollect={() => setShowOfflineProfit(false)}
-            />
+            <OfflineProfitModal onClose={() => setShowOfflineProfit(false)} />
           </Suspense>
         </WindowBoundary>
       )}

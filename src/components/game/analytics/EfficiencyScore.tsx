@@ -1,13 +1,17 @@
 /**
  * EfficiencyScore Component
  *
- * Общая оценка эффективности производства
+ * Общая оценка базы: хватает ли энергии, не переполнены ли склады, есть ли узкие места.
+ * Строки «Производство» нет: в ней стояло постоянное 100 %, и пустая база получала «Отлично»
+ * (аудит 12.2026, п. 168).
  */
 
-import { memo, type ReactNode } from 'react';
-import { Gauge, Zap, Box, AlertTriangle, Factory } from 'lucide-react';
-import { useAnalyticsStore } from '../../../features/analyticsStore';
-import { Panel } from '../../ui';
+import { memo, useMemo, type ReactNode } from 'react';
+import { Gauge, Zap, Box, AlertTriangle } from 'lucide-react';
+import type { LiveProduction } from '../../../hooks/useLiveProduction';
+import type { Bottleneck } from '../../../core/gameTypes.analytics';
+import { scoreBase } from '../../../utils/analyticsHelpers';
+import { EmptyState, Panel } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../../core/tuning/colorParams';
 
@@ -79,10 +83,27 @@ function getScoreLabel(score: number) {
   return 'Критично';
 }
 
-export const EfficiencyScore = memo(function EfficiencyScore() {
-  const efficiencyScore = useAnalyticsStore(state => state.efficiencyScore);
-  const breakdown = useAnalyticsStore(state => state.efficiencyBreakdown);
+interface EfficiencyScoreProps {
+  live: LiveProduction;
+  bottlenecks: readonly Bottleneck[];
+}
 
+export const EfficiencyScore = memo(function EfficiencyScore({ live, bottlenecks }: EfficiencyScoreProps) {
+  const score = useMemo(() => {
+    const { energyProduction, energyConsumption, energyDemonRent, energyOther } = live.state;
+    const consumption = energyConsumption.add(energyDemonRent).add(energyOther.max(0));
+    return scoreBase(live.graph, { production: energyProduction, consumption }, bottlenecks);
+  }, [live, bottlenecks]);
+
+  if (!score) {
+    return (
+      <Panel title="Эффективность" icon={<Gauge className="h-5 w-5" />}>
+        <EmptyState title="Оценивать пока нечего" hint="Постройте первые здания и дайте им энергию." />
+      </Panel>
+    );
+  }
+
+  const efficiencyScore = score.total;
   const scoreColor = getScoreColor(efficiencyScore);
 
   return (
@@ -124,28 +145,22 @@ export const EfficiencyScore = memo(function EfficiencyScore() {
         {/* Breakdown Bars */}
         <div className="space-y-4">
           <ScoreBar
-            label="Производство"
-            value={breakdown.production}
-            icon={<Factory className="h-4 w-4 text-green-400" />}
-            color={getScoreColor(breakdown.production)}
-          />
-          <ScoreBar
             label="Энергия"
-            value={breakdown.energy}
+            value={score.energy}
             icon={<Zap className="h-4 w-4 text-yellow-400" />}
-            color={getScoreColor(breakdown.energy)}
+            color={getScoreColor(score.energy)}
           />
           <ScoreBar
             label="Хранилища"
-            value={breakdown.storage}
+            value={score.storage}
             icon={<Box className="h-4 w-4 text-blue-400" />}
-            color={getScoreColor(breakdown.storage)}
+            color={getScoreColor(score.storage)}
           />
           <ScoreBar
             label="Без узких мест"
-            value={breakdown.bottlenecks}
+            value={score.bottlenecks}
             icon={<AlertTriangle className="h-4 w-4 text-red-400" />}
-            color={getScoreColor(breakdown.bottlenecks)}
+            color={getScoreColor(score.bottlenecks)}
           />
         </div>
       </div>
@@ -156,17 +171,14 @@ export const EfficiencyScore = memo(function EfficiencyScore() {
           <GameIcon icon="💡" /> Рекомендации
         </h4>
         <ul className="space-y-1 text-2xs leading-relaxed text-cyber-gray-400">
-          {breakdown.production < 80 && (
-            <li>• Увеличьте производство ключевых ресурсов</li>
-          )}
-          {breakdown.energy < 80 && (
+          {score.energy < 80 && (
             <li>• Постройте больше электростанций или оптимизируйте потребление</li>
           )}
-          {breakdown.storage < 80 && (
-            <li>• Расширьте хранилища или продайте избыток ресурсов</li>
+          {score.storage < 80 && (
+            <li>• Часть складов полна, и выпуск пропадает: расширьте их, продайте излишек или пустите в дело</li>
           )}
-          {breakdown.bottlenecks < 80 && (
-            <li>• Устраните узкие места в производственных цепочках</li>
+          {score.bottlenecks < 80 && (
+            <li>• Не хватает сырья — что именно и сколько, написано на вкладке «Узкие места»</li>
           )}
           {efficiencyScore >= 90 && (
             <li><GameIcon icon="✨" /> Отличная работа! Ваше производство работает эффективно!</li>

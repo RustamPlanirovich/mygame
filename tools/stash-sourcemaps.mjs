@@ -22,18 +22,23 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // fileURLToPath, а не .pathname: тот отдаёт путь закодированным, и в папке с кириллицей или пробелом скрипт её не находит.
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+// Вторым аргументом можно передать другую папку проекта — так перенос проверяет тест.
+const ROOT = process.argv[3] ?? fileURLToPath(new URL('..', import.meta.url));
 // Папку сборки можно передать аргументом: production собирается в dist.next и подменяет dist
 // одним переименованием уже после того, как карты вынесены (tools/publish-dist.mjs).
-const DIST = join(ROOT, process.argv[2] ?? 'dist');
-const TARGET = join(ROOT, 'sourcemaps');
+const NAME = process.argv[2] ?? 'dist';
+const DIST = join(ROOT, NAME);
+// Карты dist.next ждут публикации в sourcemaps.next: сборка может и не выйти, а карты рабочей
+// нужны всё это время — и потом, если к ней вернутся (аудит 12.2026, п. 177).
+const TARGET_NAME = NAME.replace('dist', 'sourcemaps');
+const TARGET = join(ROOT, TARGET_NAME);
 
 if (!existsSync(DIST)) {
-  console.log(`stash-sourcemaps: ${process.argv[2] ?? 'dist'}/ нет, нечего переносить`);
+  console.log(`stash-sourcemaps: ${NAME}/ нет, нечего переносить`);
   process.exit(0);
 }
 
-// Предыдущие карты не нужны: они от старой сборки и к новым бандлам не подходят.
+// Остаток прежней сборки: к новым бандлам эти карты не подходят.
 if (existsSync(TARGET)) rmSync(TARGET, { recursive: true, force: true });
 
 let moved = 0;
@@ -64,6 +69,6 @@ if (moved === 0) {
 } else {
   console.log(
     `stash-sourcemaps: ${moved} карт (${(bytes / 1024 / 1024).toFixed(1)} МБ) перенесено ` +
-      `из ${process.argv[2] ?? 'dist'}/ в sourcemaps/ — наружу они больше не раздаются`,
+      `из ${NAME}/ в ${TARGET_NAME}/ — наружу они больше не раздаются`,
   );
 }

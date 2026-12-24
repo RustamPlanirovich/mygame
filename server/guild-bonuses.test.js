@@ -94,24 +94,38 @@ describe('ранг в книге', () => {
 
 describe('опыт гильдии', () => {
   it('взнос даёт логарифм: миллиард лучше тысячи, но не в миллион раз', () => {
-    const small = depositExperience('1000');
-    const huge = depositExperience('1e9');
+    const small = depositExperience('0', '1000');
+    const huge = depositExperience('0', '1e9');
     expect(huge).toBeGreaterThan(small);
     expect(huge).toBeLessThan(small * 5);
   });
 
   it('абсурдный взнос не закрывает гильдию одним кликом', () => {
     // Именно этот сценарий ломал старую линейную шкалу: 1e30 давало 1e28 опыта.
-    const absurd = depositExperience('1e30');
+    const absurd = depositExperience('0', '1e30');
     const toMaxLevel = guildLevelExperience(9);
     expect(absurd).toBeLessThan(toMaxLevel / 100);
   });
 
   it('мусор и ноль опыта не дают', () => {
-    expect(depositExperience('0')).toBe(0);
-    expect(depositExperience('-100')).toBe(0);
-    expect(depositExperience('не число')).toBe(0);
-    expect(depositExperience(undefined)).toBe(0);
+    expect(depositExperience('0', '0')).toBe(0);
+    expect(depositExperience('0', '-100')).toBe(0);
+    expect(depositExperience('0', 'не число')).toBe(0);
+    expect(depositExperience('0', undefined)).toBe(0);
+    expect(depositExperience('1000', '10')).toBe(0);
+  });
+
+  it('много мелких взносов дают столько же, сколько один на ту же сумму (аудит 12.2026, п. 204)', () => {
+    for (const [parts, step, start] of [[100, 10, 0], [1000, 1, 0], [7, 333.333333, 5000]]) {
+      let treasury = start;
+      let earned = 0;
+      for (let i = 0; i < parts; i += 1) {
+        earned += depositExperience(String(treasury), String(treasury + step));
+        treasury += step;
+      }
+      expect(earned).toBe(depositExperience(String(start), String(treasury)));
+    }
+    expect(depositExperience('0', '1000')).toBe(6);
   });
 
   it('порог уровня растёт монотонно и достижим за разумное число сделок', () => {

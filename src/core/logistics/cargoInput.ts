@@ -54,6 +54,27 @@ export function planCargo(
 }
 
 /**
+ * Обрезать груз по вместимости каравана (аудит 12.2026, п. 148).
+ *
+ * «Вместимость» не читал никто, и любой груз уезжал одним рейсом. Ресурсы берутся по порядку списка,
+ * последний — сколько осталось места: игрок видит, что именно не поедет, а не поровну урезанные доли.
+ */
+export function trimCargoToCapacity(
+  entries: Array<[ResourceType, Decimal]>,
+  capacity: Decimal
+): Array<[ResourceType, Decimal]> {
+  const out: Array<[ResourceType, Decimal]> = [];
+  let left = capacity;
+  for (const [resType, amount] of entries) {
+    if (left.lte(0)) break;
+    const taken = amount.min(left);
+    out.push([resType, taken]);
+    left = left.sub(taken);
+  }
+  return out;
+}
+
+/**
  * Сколько ЕЩЁ влезет в склад приёмника по одному ресурсу.
  *
  * `null` — лимита нет: при разгрузке (`gameStore.tick`, доставка каравана) клампа не

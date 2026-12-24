@@ -691,6 +691,11 @@ async function rollback(client) {
   }
 }
 
+/** Набран ли оборот для VIP (traders.vip_volume). Без float: число приходит из NUMERIC строкой. */
+export function isVipVolume(volumeText) {
+  return dbUnits(volumeText) >= BigInt(GUILD_FEE.VIP_VOLUME) * SCALE_UNIT;
+}
+
 /**
  * Комиссия игрока — та же лестница, что на бирже, и теперь буквально та же:
  * ставки и пороги бонусов гильдии считает guild-bonuses.js. Раньше здесь лежала
@@ -701,15 +706,14 @@ async function rollback(client) {
  */
 async function feePercentUnitsFor(client, playerId, goodsU = 0n) {
   const r = await client.query(
-    `SELECT t.total_volume::text AS total_volume, g.level AS guild_level
+    `SELECT t.vip_volume::text AS vip_volume, g.level AS guild_level
        FROM traders t
        LEFT JOIN guilds g ON g.id = t.guild_id
       WHERE t.player_id = $1`,
     [playerId]
   );
-  const volumeU = r.rows[0] ? dbUnits(r.rows[0].total_volume) : 0n;
   const percent = feePercentFor({
-    isVip: volumeU >= 1_000_000n * SCALE_UNIT,
+    isVip: isVipVolume(r.rows[0]?.vip_volume),
     guildLevel: Number(r.rows[0]?.guild_level) || 0,
     isBulk: goodsU >= BigInt(GUILD_FEE.BULK_ORDER_VALUE) * SCALE_UNIT,
   });
@@ -1377,6 +1381,11 @@ export function createVaultRoutes(app, pool, authMiddleware) {
         [id, buyerId]
       );
 
+      /*
+       * Статистики трейдера здесь нет намеренно: прямая сделка не идёт в оборот для VIP. Партнёра и
+       * цену в ней выбирают сами, и скидка снова покупалась бы одной сделкой между своими (аудит
+       * 12.2026, п. 136).
+       */
       // Нога товара: из эскроу продавца -> в доступное покупателю.
       await vaultSpendLocked(client, offer.seller_id, offer.offer_resource, offerU, 'offer_give_resource', id);
       await vaultCredit(client, buyerId, offer.offer_resource, offerU, 'offer_take_resource', id);

@@ -1,0 +1,102 @@
+/**
+ * МНОЖИТЕЛИ ВЫПУСКА ДЛЯ ГРАФА ПРОИЗВОДСТВА: что шаг игры умножает сверх паспорта, уровня и режима.
+ *
+ * «Цепочки» и «Аналитика» считают ставки по полю и этих множителей не знали: после престижа
+ * занижали выпуск в разы, а штраф логистики не видели вовсе и писали «узких мест нет» при пустом
+ * складе (аудит 12.2026, п. 168). Считать их второй раз — завести вторую копию шага, поэтому шаг
+ * записывает готовые, раз в секунду.
+ *
+ * Живёт рядом со стором, а не в состоянии: это не прогресс игрока, и в сейв ему незачем.
+ */
+
+const SAMPLE_SECONDS = 1;
+/** Меньшая разница ставку на экране не меняет, а граф из-за неё обходил бы всё поле заново. */
+const NOTICEABLE = 0.01;
+
+export interface OutputMeter {
+  /** Общая скорость заводов: множит и выпуск, и расход сырья. */
+  speed: number;
+  /** Расход сырья сверх общей скорости и режима клетки (спецэффекты политик). */
+  consumption: number;
+  /** Очки исследований в секунду, как их начислил шаг: со всеми множителями. */
+  research: number;
+  /** Здания, которые остановила политика «авто-стоп»: ни выпуска, ни расхода. */
+  stopped: ReadonlySet<string>;
+  /** «клетка|ресурс» → во сколько раз выпуск отличается от паспорта × уровень × режим. */
+  gains: Map<string, number>;
+  /** Растёт, когда числа заметно изменились: ключ кэша графа. */
+  version: number;
+  elapsed: number;
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
+export const createOutputMeter = (): OutputMeter => ({
+  speed: 1, consumption: 1, research: 0, stopped: NONE, gains: new Map(), version: 0, elapsed: Infinity,
+});
+
+/** Измеритель базы: его пишет шаг игры и читает `liveProduction.ts`. */
+export const baseOutputMeter = createOutputMeter();
+
+/** Новая партия на той же странице: клетки те же, а здания на них другие. */
+export function resetOutputMeter(meter: OutputMeter): void {
+  meter.speed = 1;
+  meter.consumption = 1;
+  meter.research = 0;
+  meter.stopped = NONE;
+  meter.gains.clear();
+  meter.version += 1;
+  meter.elapsed = Infinity;
+}
+
+const differs = (a: number, b: number): boolean => Math.abs(a - b) > NOTICEABLE * Math.max(Math.abs(a), Math.abs(b));
+
+const sameIds = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean =>
+  a === b || (a.size === b.size && [...a].every((id) => b.has(id)));
+
+const usable = (value: number): boolean => Number.isFinite(value) && value >= 0;
+
+/** Начало шага. true — в этом шаге множители клеток пора записать. */
+export function beginOutputSample(
+  meter: OutputMeter,
+  dt: number,
+  now: { speed: number; consumption: number; stopped?: ReadonlySet<string> | null },
+): boolean {
+  // Шаг нулевой длины (его зовут, чтобы применить стройку) скорости не показывает.
+  if (!(dt > 0)) return false;
+  meter.elapsed += dt;
+  if (meter.elapsed < SAMPLE_SECONDS) return false;
+  meter.elapsed = 0;
+  const stopped = now.stopped ?? NONE;
+  if (usable(now.speed) && differs(meter.speed, now.speed)) {
+    meter.speed = now.speed;
+    meter.version += 1;
+  }
+  if (usable(now.consumption) && differs(meter.consumption, now.consumption)) {
+    meter.consumption = now.consumption;
+    meter.version += 1;
+  }
+  if (!sameIds(meter.stopped, stopped)) {
+    // Копия: набор пересобирает шаг, и чужая ссылка здесь ничего не обещает.
+    meter.stopped = new Set(stopped);
+    meter.version += 1;
+  }
+  return true;
+}
+
+const gainKey = (tileKey: string, output: string): string => `${tileKey}|${output}`;
+
+/** Записать множитель клетки: `multiplier` — весь, `nominal` — часть, которую граф считает сам. */
+export function noteOutputGain(meter: OutputMeter, tileKey: string, resource: string, multiplier: number, nominal: number): void {
+  const gain = multiplier / nominal;
+  if (!Number.isFinite(gain)) return;
+  const key = gainKey(tileKey, resource);
+  const known = meter.gains.get(key);
+  if (known !== undefined && !differs(known, gain)) return;
+  meter.gains.set(key, gain);
+  // Обычное здание без бонусов граф и так считает верно — ради него поле не пересчитываем.
+  if (known !== undefined || differs(1, gain)) meter.version += 1;
+}
+
+export const outputGain = (meter: OutputMeter, tileKey: string, resource: string): number =>
+  meter.gains.get(gainKey(tileKey, resource)) ?? 1;

@@ -39,3 +39,13 @@ it('обрыв связи и страница прокси вместо JSON —
   expect(await getCurrentSession()).toEqual({ ok: false, error: SESSION_UNREACHABLE });
   expect(isAuthenticated()).toBe(true);
 });
+
+it('номер игрока известен из сессии сейва, строкой — так его присылает биржа', async () => {
+  const { getUserId } = await import('./settingsApi');
+  const { setSaveUser } = await import('../features/saveRevision');
+  setSaveUser(null);
+  expect(getUserId()).toBeNull();
+  setSaveUser(42);
+  expect(getUserId()).toBe('42');
+  setSaveUser(null);
+});

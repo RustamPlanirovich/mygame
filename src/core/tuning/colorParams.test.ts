@@ -21,7 +21,7 @@ import {
   GRID_STROKE,
 } from '../../components/game/analytics/charts/chartTheme';
 import { ENERGY_CONSUMPTION_COLORS, RESOURCE_DISTRIBUTION_COLORS } from '../../utils/analyticsHelpers';
-import { BUILDING_MODES, PRIORITY_LABELS } from '../gameTypes.buildings';
+import { BUILDING_MODES } from '../gameTypes.buildings';
 import { getCreditScoreColor, getRiskLevelColor } from '../gameTypes.finance';
 import { getProfitabilityColor, getSeverityColor } from '../gameTypes.analytics';
 import { getSignalColor } from '../../utils/signalHelpers';
@@ -393,9 +393,6 @@ describe('значения по умолчанию совпадают с пал�
     expect(Object.values(BUILDING_MODES).map((m) => m.color)).toEqual([
       '#8be9fd', '#ff5555', '#3ee07f', '#7f849f', '#ffb86c',
     ]);
-    expect(Object.values(PRIORITY_LABELS).map((p) => p.color)).toEqual([
-      '#7f849f', '#8be9fd', '#3ee07f', '#ffb86c', '#ff5555',
-    ]);
   });
 });
 
@@ -548,7 +545,6 @@ describe('правка применяется', () => {
     setTuningOverrides({ 'color.map.red': '#123456', 'color.ui.rose.400': '#abcdef' });
     expect(THEME_COLORS.cyberRed).toBe(0x123456);
     expect(BUILDING_MODES.overclock.color).toBe('#abcdef');
-    expect(PRIORITY_LABELS[5].color).toBe('#abcdef');
     expect(getSeverityColor('critical')).toBe('#abcdef');
     setTuningOverrides({ 'color.ui.rarity.epic': '#010101', 'color.ui.galaxy_feature.nebula': '#020202' });
     expect(ARTIFACT_RARITY_CONFIGS.epic.color).toBe('#010101');
