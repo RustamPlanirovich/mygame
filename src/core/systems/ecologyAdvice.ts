@@ -1,0 +1,49 @@
+/**
+ * ЧЕМ УБРАТЬ МУСОР ПРЯМО СЕЙЧАС (bigplan 73).
+ *
+ * Экран экологии советовал «Постройте Переработчик», не говоря, что тот закрыт технологией и просит
+ * восемьдесят компьютеров, — а «Санитар» в «Ядре ИКАРа» снимал весь мусор за полторы энергии в
+ * секунду, и о нём не было ни слова. Совет называет только то, что игрок может сделать сейчас.
+ */
+
+import type { GameState } from '../gameTypes';
+import { chapterPrestigeOf, isDemonUnlocked, isSectionOpen } from '../constants/chapters';
+import { DEMON_DEFS } from '../constants/progression';
+import { formatNumber } from '../math/format';
+import { isOracleCandidate } from './oracleAdvice';
+
+export type EcologyState = Pick<GameState, 'buildings' | 'research' | 'scenario' | 'culture' | 'demons' | 'prestige'> &
+  Parameters<typeof chapterPrestigeOf>[0];
+
+export const RECYCLER_ID = 'recycler_mk1';
+
+export interface EcologyAdvice {
+  text: string;
+  /** Куда ведёт кнопка: включить подпрограмму или поставить здание. null — сделать пока нечего. */
+  action: 'scrubber' | 'recycler' | null;
+}
+
+export function ecologyAdvice(state: EcologyState): EcologyAdvice {
+  const prestige = chapterPrestigeOf(state);
+  const scrubber = DEMON_DEFS.scrubber;
+  const recycler = state.buildings.find((b) => b.id === RECYCLER_ID);
+  const canBuild = recycler !== undefined && isOracleCandidate(recycler, {
+    prestigeCount: prestige,
+    scenario: state.scenario,
+    technologies: state.research.technologies,
+    cultureLevel: state.culture.currentLevel,
+    blueprints: state,
+    freeDeposits: new Set(),
+  });
+  const working = Boolean(state.demons?.active?.scrubber);
+
+  if (!working && isDemonUnlocked('scrubber', prestige) && isSectionOpen('demons', prestige, state.scenario)) {
+    return {
+      text: `Включите «${scrubber.name}» в «Ядре ИКАРа»: от ${formatNumber(scrubber.energyPerSecond)} ⚡/с.`,
+      action: 'scrubber',
+    };
+  }
+  if (canBuild) return { text: `Поставьте «${recycler.name}»: он убирает мусор.`, action: 'recycler' };
+  if (working) return { text: `«${scrubber.name}» уже жжёт мусор — следите, чтобы ему хватало энергии.`, action: null };
+  return { text: 'Убирать мусор пока нечем: выключите здания, без которых можно обойтись.', action: null };
+}

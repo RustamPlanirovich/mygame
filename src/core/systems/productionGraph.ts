@@ -31,6 +31,7 @@ import type { EnergyRow } from './energyBalance';
 import { resourceLabel } from '../i18n/label';
 import { scanGrid } from './gridScan';
 import { outputGain, type OutputMeter } from './outputMeter';
+import { isStorageFull } from './storageAlarm';
 
 // ============================================================================
 // ТИПЫ
@@ -492,14 +493,10 @@ function holdByFullOutputs(graph: ProductionGraph): void {
 // ПОДСКАЗКИ ПО СКЛАДУ
 // ============================================================================
 
-/** С этой заполненности склад считается полным: тик режет выпуск уже на потолке. */
-export const STOCK_FULL_RATIO = 0.99;
-
 /** Склад полон, а расчёт даёт плюс: производители ждут, пока освободится место. */
 export function isOverflowing(node: GraphNode): boolean {
   const s = node.stock;
-  if (!s || s.max.lte(0)) return false;
-  return s.amount.gte(s.max.mul(STOCK_FULL_RATIO)) && node.balance.gt(0);
+  return s !== null && isStorageFull(s) && node.balance.gt(0);
 }
 
 /** Кто простаивает и из-за какого склада, без точки в конце; null — никого не держат. */

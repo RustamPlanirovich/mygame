@@ -9,6 +9,8 @@ import { useGameStore } from './gameStore';
 import { D } from '../core/math/format';
 import { liveProductionGraph } from '../core/systems/liveProduction';
 import { baseOutputMeter } from '../core/systems/outputMeter';
+import { productionHold } from '../core/systems/productionHold';
+import { productionValuePerSec } from '../core/systems/runPeak';
 import { detectBottlenecks } from '../utils/bottleneckDetector';
 import type { ResourceType } from '../core/gameTypes';
 import type { MapId } from '../core/gameTypes.maps';
@@ -90,6 +92,31 @@ describe('мощность в панелях против факта', () => {
     scene(FAR, 'map_crash_site', '0');
     expect(fact().made).toBe(0);
     expect(node('steel').production.toNumber()).toBeCloseTo(working, 6);
+  });
+
+  it('полный склад: шапка обещает ровно столько, сколько приходит, когда его освободили (bigplan 73)', () => {
+    scene(NEAR);
+    const store = (steel: string) => useGameStore.setState((s) => ({
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, steel, ore: '50000', carbon: '50000', coal: '50000' } } },
+    }));
+    /** То самое число из шапки: нетто складов по ценам пика забега. */
+    const shown = () => {
+      const rates = Object.fromEntries(Object.entries(S().resources).map(([r, v]) => [r, v.production]));
+      return productionValuePerSec(rates, 1).toNumber();
+    };
+    // Вместимость складов считает шаг: до первого она ещё начальная.
+    step(2);
+    store(S().resources.steel.max.toString());
+    step(300);
+    const hold = productionHold(S())!;
+    expect(hold).toMatchObject({ kind: 'storage', resources: ['steel'] });
+    const stuck = shown();
+    store('0');
+    // Накопленное в буфере завода уходит на склад сразу — ждём, пока всплеск сойдёт.
+    step(300);
+    expect(shown() - stuck).toBeGreaterThan(0);
+    expect((shown() - stuck) / hold.lossPerSec).toBeCloseTo(1, 2);
+    expect(productionHold(S())).toBeNull();
   });
 
   it('далёкий поставщик не покрывает расход, хотя по паспорту покрывает', () => {
