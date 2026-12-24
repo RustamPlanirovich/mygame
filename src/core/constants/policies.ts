@@ -354,7 +354,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   quantum_computing: {
     id: 'quantum_computing',
     name: 'Квантовые вычисления',
-    description: 'Квантовые компьютеры +100% производства RP',
+    description: 'Квантовые компьютеры: +100% очков исследований',
     category: 'science',
     influenceCost: 300,
     influenceUpkeep: 1,
@@ -367,7 +367,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   experimental_science: {
     id: 'experimental_science',
     name: 'Экспериментальная наука',
-    description: '+100% производства RP',
+    description: '+100% очков исследований',
     category: 'science',
     influenceCost: 250,
     influenceUpkeep: 0.8,

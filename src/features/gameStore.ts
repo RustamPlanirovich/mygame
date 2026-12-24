@@ -131,6 +131,7 @@ import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
 import { generateGalaxy, getDiscoveryCost } from '../utils/galaxyGenerator';
 import { localizeGeneratedName, resourceLabel } from '../core/i18n/label';
+import { rewardLabel } from '../core/i18n/rewardLabel';
 import {
   DOWNGRADE_REFUND_RATE,
   buildCreditCost,
@@ -8219,7 +8220,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           id: `achievement_${achievementId}_${now}`,
           type: 'success' as const,
           title: `🎉 ${achievement?.name || achievementId}`,
-          message: `Достижение разблокировано!`,
+          // Тысячи очков и влияние приходили без единого слова (bigplan 73).
+          message: `Достижение открыто${achievement?.reward ? `. Награда: ${rewardLabel(achievement.reward)}` : ''}`,
           timestamp: now,
           read: false,
         });

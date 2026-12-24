@@ -1,7 +1,8 @@
 import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format';
 import { Calendar, Gift, Flame, Clock, Package } from 'lucide-react';
-import { formatRewardDescription, canClaimDailyReward, getTimeUntilNextContainer, formatTimeUntilNext } from '../../utils/dailyRewardsHelpers';
+import { rewardLabel } from '../../core/i18n/rewardLabel';
+import { canClaimDailyReward, getTimeUntilNextContainer, formatTimeUntilNext } from '../../utils/dailyRewardsHelpers';
 import { GameIcon } from '../ui/icons';
 import { describeOverflow, settleResourceReward } from '../../core/systems/rewardGrant';
 import { D } from '../../core/math/format';
@@ -131,7 +132,7 @@ export function DailyRewardsPanel() {
               Награда за день {dailyLogin.currentDay}:
             </div>
             <div className="text-[10px] text-cyber-text-dim">
-              {formatRewardDescription(dailyLogin.rewards.find(r => r.day === dailyLogin.currentDay)!.rewards)}
+              {rewardLabel(dailyLogin.rewards.find(r => r.day === dailyLogin.currentDay)!.rewards)}
             </div>
             {canClaimDailyReward(dailyLogin, dailyLogin.currentDay) && (
               <OverflowHint resources={dailyLogin.rewards.find(r => r.day === dailyLogin.currentDay)!.rewards.resources} />
@@ -185,7 +186,7 @@ export function DailyRewardsPanel() {
                 {!container.collected && (
                   <>
                     <div className="text-[10px] text-cyber-text-dim mb-1.5">
-                      {formatRewardDescription(container.rewards)}
+                      {rewardLabel(container.rewards)}
                       <OverflowHint resources={container.rewards.resources} />
                     </div>
                     <button

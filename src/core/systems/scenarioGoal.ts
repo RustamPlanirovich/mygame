@@ -36,6 +36,7 @@ import { getMapDefinition } from '../constants/maps';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { costLabel } from '../i18n/costLabel';
 import { plural } from '../i18n/plural';
+import { rewardLabel } from '../i18n/rewardLabel';
 import { D, formatNumber, formatPercent } from '../math/format';
 import { BASE_TURRET_ID } from './baseDefenseStatus';
 import { formatPoints } from './confirmTexts';
@@ -283,14 +284,7 @@ export interface ScenarioGoal {
 }
 
 export function rewardText(reward: GoalReward): string {
-  if (!reward) return '';
-  return [
-    reward.credits && `+${whole(D(reward.credits))} ₡`,
-    reward.researchPoints && `+${whole(D(reward.researchPoints))} иссл.`,
-    reward.influence && `+${whole(D(reward.influence))} вл.`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  return rewardLabel(reward);
 }
 
 /** Куда ведёт перезапуск — для панели «Престиж»; `null`, когда новых глав больше нет. */

@@ -643,7 +643,7 @@ export function BuildPanel() {
             )}
             {!unlocked && requiredTech && (
               <div className="mt-0.5 text-3xs text-danger">
-                нужна технология: {requiredTech.name} ({formatNumber(requiredTech.cost)} RP)
+                нужна технология: {requiredTech.name} ({formatNumber(requiredTech.cost)} ОИ)
               </div>
             )}
             {cultureLocked && cultureDef && (
