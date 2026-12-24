@@ -171,17 +171,23 @@ export function computeSupportWork(input: SupportWorkInput): {
 
     let supplied = 0;
     let total = 0;
+    let running = 0;
     const power = supportRole(b) === 'shed' ? shedEfficiency : efficiency;
     for (const key of keys) {
       const weight = culture ? 1 : input.tileLevels?.[key] || 1;
       // Остановленная лаборатория в сумму ставок не входит; культуру считают по числу зданий.
       if (culture || !input.tileStopped[key]) total += weight;
+      if (!input.tileStopped[key]) running += weight;
       if (!input.tileDisabled[key]) supplied += weight * power * input.workOf(key, b.id);
       else if (!input.tileStopped[key]) offGrid++;
     }
-    if (total > 0) supplied /= total;
-    work[b.id] = (1 - share) * efficiency + share * supplied;
-    if (culture) cultureWork[b.id] = 1 - share + share * supplied;
+    if (total > 0) {
+      supplied /= total;
+      running /= total;
+    }
+    // Не подключённая к сети часть тоже даётся только работающим: стройка не печатает культуру (bigplan 71).
+    work[b.id] = (1 - share) * efficiency * running + share * supplied;
+    if (culture) cultureWork[b.id] = (1 - share) * running + share * supplied;
   }
   return { work, cultureWork, offGrid };
 }

@@ -132,6 +132,25 @@ describe('работа', () => {
     expect(r.work.research_center_mk1).toBeCloseTo(0.5 + 0.5 * 0.5, 9);
   });
 
+  /*
+   * bigplan 71: вторая библиотека ещё строилась, а культуры капало почти вдвое больше: при малой доле
+   * сети стройка отнимала только эту долю. Счёт культуры идёт по числу зданий, поэтому остановленные
+   * обязана убирать доля работы.
+   */
+  it('строящаяся и выключенная библиотека не даёт ничего при любой доле', () => {
+    for (const share of [0, 0.08, 1]) {
+      const r = computeSupportWork({
+        buildings: catalog,
+        tilesByBuildingId: new Map([['library_mk1', ['0,0', '1,0']]]),
+        tileDisabled: { '1,0': true }, tileStopped: { '1,0': true },
+        share, efficiency: 1, shedEfficiency: 1, workOf: () => 1,
+      });
+      expect(r.cultureWork.library_mk1, `доля ${share}`).toBeCloseTo(0.5, 9);
+      expect(r.work.library_mk1, `доля ${share}`).toBeCloseTo(0.5, 9);
+      expect(r.offGrid).toBe(0);
+    }
+  });
+
   /**
    * Доля работы и сумма ставок обязаны считать одни и те же клетки: очки — это их произведение.
    * Лаборатории 1-го и 4-го уровня; эталон — сложить клетки по одной.
