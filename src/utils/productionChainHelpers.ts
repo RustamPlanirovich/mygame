@@ -18,6 +18,7 @@ import type { ColorParam } from '../core/tuning/tuning';
 import {
   applyLiveData,
   buildFieldGraph,
+  heldText,
   isOverflowing,
   stockRunwaySeconds,
   type FieldInput,
@@ -27,7 +28,7 @@ import {
 } from '../core/systems/productionGraph';
 
 export type { FieldInput, FlowSource, GraphNode, LiveInput, ProductionGraph, StockInfo } from '../core/systems/productionGraph';
-export { isOverflowing, stockRunwaySeconds } from '../core/systems/productionGraph';
+export { heldText, isOverflowing, stockRunwaySeconds } from '../core/systems/productionGraph';
 
 // ============================================================================
 // ГРАФ
@@ -52,9 +53,9 @@ export interface ChainPath {
   startResource: ResourceType;
   endResource: ResourceType;
   nodes: GraphNode[];
-  /** Узел с наименьшим покрытием, если оно ниже 80%. */
+  /** Сырьё с наименьшим покрытием, если оно ниже 80%. Бывает и сбоку от пути: сплаву нужен ещё и хром. */
   bottleneck: ResourceType | null;
-  /** Среднее покрытие узлов цепочки 0..1. */
+  /** Покрытие худшего звена 0..1: быстрее него цепочка не работает. */
   efficiency: number;
 }
 
@@ -100,20 +101,44 @@ function materialEdges(graph: ProductionGraph): Map<ResourceType, ResourceType[]
   return out;
 }
 
+/**
+ * Худшее сырьё шага `from → to`: у здания, которое из одного делает другое, бывает и второй вход.
+ * Зданий на этот шаг несколько — судим по тому, которому сырья хватает лучше.
+ */
+function weakestInput(from: GraphNode, to: GraphNode, graph: ProductionGraph): GraphNode {
+  let best: GraphNode | null = null;
+  for (const maker of to.producers) {
+    const eats = (node: GraphNode) => node.consumers.some((c) => c.key === maker.key);
+    if (!eats(from)) continue;
+    let worst = from;
+    for (const node of graph.values()) {
+      if (node.resource !== 'energy' && node.efficiency < worst.efficiency && eats(node)) worst = node;
+    }
+    if (!best || worst.efficiency > best.efficiency) best = worst;
+  }
+  return best ?? from;
+}
+
+/*
+ * Цепочку судят по худшему звену, а не по среднему: с хромом на нуле «Хром → Сплав» называлась
+ * «Удовлетворительно», а «Углерод → Сплав» — «Отлично», хотя сплава не было вовсе (bigplan 71).
+ */
 function makeChain(path: readonly ResourceType[], graph: ProductionGraph): ChainPath {
   const nodes = path.map((r) => graph.get(r)).filter((n): n is GraphNode => Boolean(n));
   let weakest: GraphNode | null = null;
-  let total = 0;
-  for (const node of nodes) {
-    total += node.efficiency;
-    if (!weakest || node.efficiency < weakest.efficiency) weakest = node;
-  }
+  nodes.forEach((node, i) => {
+    const next = nodes[i + 1];
+    for (const link of next ? [node, weakestInput(node, next, graph)] : [node]) {
+      if (!weakest || link.efficiency < weakest.efficiency) weakest = link;
+    }
+  });
+  const worst = weakest as GraphNode | null;
   return {
     startResource: path[0],
     endResource: path[path.length - 1],
     nodes,
-    bottleneck: weakest && weakest.efficiency < BOTTLENECK_THRESHOLD ? weakest.resource : null,
-    efficiency: nodes.length > 0 ? total / nodes.length : 0,
+    bottleneck: worst && worst.efficiency < BOTTLENECK_THRESHOLD ? worst.resource : null,
+    efficiency: worst?.efficiency ?? 0,
   };
 }
 
@@ -228,20 +253,28 @@ function deficitSuggestion(node: GraphNode): ChainSuggestion {
   if (node.resource === 'energy') {
     text += ' Когда накопитель опустеет, упадёт выпуск всех зданий.';
   }
+  const held = heldText(node);
+  if (held) text += ` ${held}.`;
+  else if (node.supply) text += ` ${node.supply}`;
   return { tone: node.efficiency < 0.5 ? 'critical' : 'warning', text };
 }
 
-function overflowSuggestion(node: GraphNode): ChainSuggestion {
+/** Полный склад останавливает производителей — а с ними и другие их продукты (holdByFullOutputs). */
+function overflowSuggestion(node: GraphNode, graph: ProductionGraph): ChainSuggestion {
   if (node.resource === 'energy') {
     return {
       tone: 'info',
       text: `Накопитель энергии полон: излишек ${formatPerSecond(node.balance)} теряется. Можно ставить новых потребителей.`,
     };
   }
+  const alsoHeld = [...graph.values()]
+    .filter((other) => other.held?.some((row) => row.by === node.resource))
+    .map((other) => resourceLabel(other.resource));
   return {
-    tone: 'info',
+    tone: alsoHeld.length > 0 ? 'warning' : 'info',
     text:
-      `Склад «${resourceLabel(node.resource)}» полон: излишек ${formatPerSecond(node.balance)} теряется. ` +
+      `Склад «${resourceLabel(node.resource)}» полон: производители простаивают, пока не освободится место.` +
+      `${alsoHeld.length > 0 ? ` Заодно они не выпускают: ${alsoHeld.join(', ')}.` : ''} ` +
       'Продайте его, пустите в переработку или расширьте склад.',
   };
 }
@@ -281,13 +314,13 @@ function generateSuggestions(
         tone: 'warning',
         text:
           `Цепочка ${resourceLabel(chain.startResource)} → ${resourceLabel(chain.endResource)} ` +
-          `работает на ${(chain.efficiency * 100).toFixed(0)}%: подтяните промежуточные звенья.`,
+          `работает на ${(chain.efficiency * 100).toFixed(0)}%${chain.bottleneck ? `: держит «${resourceLabel(chain.bottleneck)}»` : ''}.`,
       });
     }
   }
 
   for (const node of graph.values()) {
-    if (isOverflowing(node)) suggestions.push(overflowSuggestion(node));
+    if (isOverflowing(node)) suggestions.push(overflowSuggestion(node, graph));
   }
 
   const consumed = [...graph.values()].filter((n) => n.consumption.gt(0));
@@ -334,7 +367,10 @@ export type VerdictTone = 'bad' | 'warn' | 'good' | 'info' | 'muted';
  */
 export function nodeVerdict(node: GraphNode): { tone: VerdictTone; text: string } {
   const hasConsumption = node.consumption.gt(0);
+  const held = heldText(node);
 
+  // Причина известна точно — она важнее любых процентов (bigplan 71).
+  if (held && node.efficiency < 0.99) return { tone: 'warn', text: `${held}. Освободите место — выпуск пойдёт снова.` };
   if (hasConsumption && node.efficiency < 0.99) {
     const need = formatPerSecond(node.consumption.sub(node.production));
     const runway = stockRunwaySeconds(node);
@@ -352,7 +388,7 @@ export function nodeVerdict(node: GraphNode): { tone: VerdictTone; text: string 
     }
     return {
       tone: 'bad',
-      text: `Дефицит: не хватает ${need}, потребители получают ${(node.efficiency * 100).toFixed(0)}% нужного. Добавьте производство или снимите часть потребителей.`,
+      text: `Дефицит: не хватает ${need}, потребители получают ${(node.efficiency * 100).toFixed(0)}% нужного. ${node.supply ?? 'Добавьте производство или снимите часть потребителей.'}`,
     };
   }
 
@@ -416,7 +452,7 @@ export function getEfficiencyColor(efficiency: number): string {
   return efficiencyParam(efficiency).get();
 }
 
-/** Словесный статус цепочки по её среднему покрытию. */
+/** Словесный статус цепочки по её худшему звену. */
 export function getChainStatus(chain: ChainPath): { label: string; color: string } {
   const color = getEfficiencyColor(chain.efficiency);
   if (chain.efficiency >= 0.9) return { label: 'Отлично', color };

@@ -13,7 +13,7 @@ import {
   demolitionOptionsOf,
   DOWNGRADE_REFUND_RATE,
 } from '../../../features/gameStore';
-import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
+import { BASE_RESOURCE_MAX, baseCapsMultiplier, energyStorageFrom } from '../../../core/systems/baseStorage';
 import { D, formatNumber, formatPercent, formatTime } from '../../../core/math/format';
 import type { BuildPanelCategory, ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
@@ -30,13 +30,15 @@ import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/b
 import { UPGRADE_COST_GROWTH, jobProgress } from '../../../core/systems/construction';
 import { isUpgradeUseful } from '../../../core/systems/upgradeUse';
 import { MAX_BUILDING_LEVEL, planUpgrade } from '../../../core/systems/upgradePlan';
-import { outputMultiplier } from '../../../core/systems/productionOutput';
+import { tileConditions } from '../../../core/systems/tileConditions';
+import { hullOutputMultiplier } from '../../../core/systems/hullPenalty';
+import { defenseText, outputText } from '../../../core/systems/buildingOutput';
 import { defenseGridOf } from '../../../core/systems/defensePlacement';
 import { aggregateCultureEffects, countCultureBuildings } from '../../../core/constants/cultureBuildings';
 import { scaleCounts } from '../../../core/systems/supportUpkeep';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
-import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../../core/systems/deposits';
+import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
 import { isInputMissing } from '../../../core/systems/inputShortage';
 import { planDemolition } from '../../../core/systems/demolition';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
@@ -202,61 +204,34 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const setUiPrefs = useGameStore((s) => s.setUiPrefs);
 
   /*
-   * Эффективность — доля паспортной выработки, которую клетка реально получает от условий:
-   * режим, энергосеть, загрязнение, соседство, логистика. Считается ТОЙ ЖЕ функцией, что
-   * тик (outputMultiplier), с единицей вместо уровня, эволюции и прочих бонусов: иначе
-   * «эффективность» росла бы с каждым улучшением и ничего не говорила о том, хорошо ли
-   * здание стоит. Нехватку сырья сюда не подмешиваем — это доля от буфера на конкретном
+   * Эффективность — доля паспортной выработки, которую клетка реально получает от условий
+   * (tileConditions.ts). Нехватку сырья сюда не подмешиваем — это доля от буфера на конкретном
    * тике, её видно на вкладке «Ресурсы».
    *
    * Только для главной базы: тик платформы режимов, логистики и соседства не знает.
    */
+  const hull = useGameStore((s) => hullOutputMultiplier(s.combat));
   const efficiency = useMemo(() => {
     if (platformId || !placement) return null;
     const produced = Object.keys(building.production ?? {}) as ResourceType[];
     if (produced.length === 0) {
+      // Очки, влияние и кредиты корпус не режет: они идут мимо выпуска заводов.
       if (supportWork === undefined) return null;
       return { total: supportWork, factors: supportWork < 0.995 ? [{ label: 'энергосеть', value: supportWork }] : [] };
     }
-    // Для смешанных зданий берём не энергию: к ней половина множителей не применяется.
-    const resource = produced.find((r) => r !== 'energy') ?? produced[0];
-    const isEnergy = resource === 'energy';
-    const mode = BUILDING_MODES[tileSettingsForKey?.mode ?? 'normal'] ?? BUILDING_MODES.normal;
-    const proximity = building.proximityMultiplier ?? 1;
-    const logistics = placement.logistics.efficiency;
-
-    const total = outputMultiplier({
-      resource,
-      buildingLevel: 1,
-      modeMultiplier: mode.productionMultiplier,
-      policyBuildingMultiplier: 1,
-      evolutionMultiplier: 1,
+    return tileConditions({
+      // Для смешанных зданий берём не энергию: к ней половина множителей не применяется.
+      resource: produced.find((r) => r !== 'energy') ?? produced[0],
+      mode: BUILDING_MODES[tileSettingsForKey?.mode ?? 'normal'] ?? BUILDING_MODES.normal,
       energyEfficiency,
       pollutionEfficiency,
-      proximityMultiplier: proximity,
-      exoticMultiplier: 1,
-      galaxyBonus: 1,
-      logisticsEfficiency: logistics,
-      cultureMultiplier: cultureProductivity,
-      happinessMultiplier: happinessProduction,
-    }).toNumber();
-
-    /*
-     * Показываем только множители, которые что-то меняют: список «всё по 100%» — шум. Порог —
-     * полпроцента: загрязнение 99,95 % выводилось как «загрязнение 100 %» и красило полосу.
-     */
-    const matters = (v: number) => Math.abs(v - 1) >= 0.005;
-    const factors: Array<{ label: string; value: number }> = [];
-    if (matters(mode.productionMultiplier)) factors.push({ label: `режим «${mode.name}»`, value: mode.productionMultiplier });
-    if (!isEnergy && matters(energyEfficiency)) factors.push({ label: 'энергосеть', value: energyEfficiency });
-    if (!isEnergy && matters(pollutionEfficiency)) factors.push({ label: 'загрязнение', value: pollutionEfficiency });
-    if (matters(proximity)) factors.push({ label: 'соседство', value: proximity });
-    if (!isEnergy && matters(logistics)) factors.push({ label: 'логистика', value: logistics });
-    if (!isEnergy && matters(cultureProductivity)) factors.push({ label: 'культура', value: cultureProductivity });
-    if (!isEnergy && matters(happinessProduction)) factors.push({ label: 'счастье', value: happinessProduction });
-
-    return { total, factors };
-  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork]);
+      proximity: building.proximityMultiplier ?? 1,
+      logistics: placement.logistics.efficiency,
+      culture: cultureProductivity,
+      happiness: happinessProduction,
+      hull,
+    });
+  }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, hull]);
 
   /*
    * Одно состояние вместо трёх плашек. Раньше «здание работает» (кнопка отключения),
@@ -319,6 +294,18 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           ? 'Производство идёт автоматически, если хватает входных ресурсов. Кликни, чтобы остановить.'
           : 'Производство идёт автоматически, если хватает входных ресурсов.',
       };
+
+  const output = outputText(building, buildingLevel);
+  const defense = defenseText(building);
+  /*
+   * Прибавка склада — с исследованиями и бонусами батарей, как её считает шаг: панель обещала
+   * «+500 за уровень», а лимит рос на тысячу (bigplan 71).
+   */
+  const capacityMultiplier = (resource: string): number => {
+    const state = useGameStore.getState();
+    const energy = resource === 'energy' ? energyStorageFrom(state.politics.activePolicies, state.artifacts) : 1;
+    return baseCapsMultiplier(state).toNumber() * energy;
+  };
 
   // На какой сетке работает эта оборона, если стоит не на ней; null — всё на месте.
   const onlyGrid = defenseGridOf(buildingId);
@@ -453,7 +440,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               <div className="text-[10px] text-cyber-gray-light mt-1">
                 {efficiency.factors.length > 0
                   ? efficiency.factors.map((f) => `${f.label} ${formatPercent(f.value, 0)}`).join(' · ')
-                  : 'Все условия в норме: режим, энергосеть, загрязнение, соседство и логистика не срезают выпуск.'}
+                  : 'Все условия в норме: корпус, режим, энергосеть, загрязнение, соседство и логистика не срезают выпуск.'}
               </div>
               <div className="text-[9px] text-cyber-gray-light/70 mt-0.5">
                 Доля паспортной выработки на текущем уровне. Нехватка сырья сюда не входит — см. «Ресурсы».
@@ -482,8 +469,12 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
       {/* Что лежит на складе и кто сюда возит (bigplan 48). Только база: у платформы склад свой. */}
       {placement && isStorageBuilding(building) && <StorageContents ctx={ctx} placement={placement} />}
 
-      {/* Остаток жилы под добывающим зданием: по нему видно, когда искать новое место. */}
-      {depositInfo && !isRuined ? (
+      {/*
+        Остаток жилы под добывающим зданием: по нему видно, когда искать новое место. Только у
+        добытчика: складу на той же клетке жила безразлична, а совет «присмотрите место под
+        следующую шахту» он показывал тоже (bigplan 71).
+      */}
+      {depositInfo && !isRuined && requiredDepositForBuilding(buildingId) ? (
         <div className="p-2 rounded border bg-cyber-dark/40 border-cyber-gray/30">
           <div className="flex items-center justify-between text-[11px]">
             <span className="text-cyber-text-dim">
@@ -613,10 +604,11 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                   <span className="font-bold">МАКС</span>
                 </button>
                 </>}
-                {(upgradeUseful || buildingLevel > 1) && <button
+                {/* У первого уровня понижать некуда: кнопка «Понизить (Ур. 0)» стояла серой у каждого нового здания. */}
+                {buildingLevel > 1 && <button
                   className="flex-1 bg-orange-600/80 hover:bg-orange-600 text-white text-xs py-2 px-3 rounded flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                   onClick={() => downgradeBuildingAt(coord)}
-                  disabled={buildingLevel <= 1 || !!activeJob}
+                  disabled={!!activeJob}
                 >
                   <ArrowDown size={14} />
                   <span>Понизить (Ур. {buildingLevel - 1})</span>
@@ -664,19 +656,16 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               <div className="text-[10px] text-cyber-gray-light mt-2 space-y-0.5">
                 {upgradeUseful && <div><GameIcon icon="💡" /> Каждый уровень умножает производство и потребление</div>}
 
-                {/* Производство */}
-                {building.production && Object.keys(building.production).length > 0 && (
+                {/* Что выпускает: ресурсы, очки, влияние, кредиты. */}
+                {output && (
                   <>
-                    <div><GameIcon icon="🎯" /> Производство на уровне {buildingLevel}: {Object.entries(building.production).map(([res, amt]) =>
-                      `${RESOURCE_LABEL[res as ResourceType]} ${formatNumber(D(amt).mul(buildingLevel))}/с`
-                    ).join(', ')}</div>
+                    <div><GameIcon icon="🎯" /> Производство на уровне {buildingLevel}: {output}</div>
                     {buildingLevel < MAX_BUILDING_LEVEL && (
-                      <div><GameIcon icon="🔮" /> На уровне {buildingLevel + 1}: {Object.entries(building.production).map(([res, amt]) =>
-                        `${RESOURCE_LABEL[res as ResourceType]} ${formatNumber(D(amt).mul(buildingLevel + 1))}/с`
-                      ).join(', ')}</div>
+                      <div><GameIcon icon="🔮" /> На уровне {buildingLevel + 1}: {outputText(building, buildingLevel + 1)}</div>
                     )}
                   </>
                 )}
+                {defense && <div><GameIcon icon="🎯" /> {defense}</div>}
 
                 {/* Вместимость (для складов) */}
                 {building.productionMultipliers && Object.keys(building.productionMultipliers).length > 0 && (() => {
@@ -690,7 +679,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
 
                   const fmt = (lvl: number) => {
                     const parts = entries.map(([res, amt]) =>
-                      `${RESOURCE_LABEL[res as ResourceType]} +${formatNumber(D(amt).mul(lvl))}`
+                      `${RESOURCE_LABEL[res as ResourceType]} +${formatNumber(D(amt).mul(lvl).mul(capacityMultiplier(res)))}`
                     );
                     const shown = parts.slice(0, LIMIT);
                     const more = parts.length - shown.length;

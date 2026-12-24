@@ -75,6 +75,13 @@ export interface IcarusLine {
    * никогда. Так ИКАР не рассказывает про синергию тому, кто сам построил связку.
    */
   obsolete?: (state: GameState) => boolean;
+  /**
+   * Состояние сменилось — сказанное можно повторить. Без него повторами правит один таймер: склад стоял
+   * полным весь вечер, и ИКАР сорок раз говорил об этом одними словами (bigplan 71).
+   */
+  rearm?: (state: GameState) => boolean;
+  /** Совет исполнен: кнопка при реплике больше никуда не зовёт. Без условия кнопка остаётся всегда. */
+  settled?: (state: GameState) => boolean;
 }
 
 /** Сколько клеток занято зданиями. */
@@ -122,6 +129,12 @@ const placeOpen = {
     !state.scenario || isBuildCategoryOpen(category, chapterPrestigeOf(state), state.scenario),
 };
 
+/** На базе есть своя электростанция. */
+function hasPowerStation(state: GameState): boolean {
+  const placed = new Set(Object.values(state.grid.tiles));
+  return (state.buildings ?? []).some((b) => placed.has(b.id) && !!b.production?.energy);
+}
+
 /** Турель или щит уже поставлены — пусть даже ещё строятся. */
 function defensePlaced(state: GameState): boolean {
   return Object.values(state.grid.tiles).some((id) => id === BASE_TURRET_ID || id === BASE_SHIELD_ID);
@@ -140,7 +153,7 @@ function defenseWorking(state: GameState): boolean {
  * Прежнее условие требовало «полон И прирост больше нуля», а прирост полного склада по
  * определению ноль, — реплика не звучала никогда. Энергия не в счёт: про неё есть «Архивариус».
  */
-function producedStorageFull(state: GameState): boolean {
+function producedStorageFull(state: GameState, fullShare = 0.99): boolean {
   const placed = new Set(Object.values(state.grid.tiles));
   return (state.buildings ?? []).some(
     (building) =>
@@ -148,8 +161,15 @@ function producedStorageFull(state: GameState): boolean {
       Object.keys(building.production ?? {}).some((res) => {
         if (res === 'energy') return false;
         const stock = state.resources[res as keyof GameState['resources']];
-        return !!stock && stock.max.gt(0) && stock.amount.gte(stock.max.mul(0.99));
+        return !!stock && stock.max.gt(0) && stock.amount.gte(stock.max.mul(fullShare));
       }),
+  );
+}
+
+/** Полон хоть один склад, свой или нет. Накопитель не в счёт: при запасе хода он полон всегда. */
+function anyStorageFull(state: GameState): boolean {
+  return Object.entries(state.resources).some(
+    ([res, stock]) => res !== 'energy' && stock.max.gt(0) && stock.amount.gte(stock.max.mul(0.99)),
   );
 }
 
@@ -257,7 +277,8 @@ export const PROLOGUE_LINES: readonly IcarusLine[] = [
   { id: 'prologue_7', order: 7, channel: 'critical', when: () => true,
     text: `Состояние системы критическое. Сканирую показатели жизни носителя. ${SCAN_REPORT} Оценка завершена.` },
   { id: 'prologue_8', order: 8, channel: 'critical', when: () => true,
-    text: 'Для выживания необходимо развитие станции. Энергии в накопителе — на четыре минуты.' },
+    text: 'Для выживания необходимо развитие станции. Энергии в накопителе — на четыре минуты.',
+    settled: hasPowerStation },
 ];
 
 /**
@@ -277,6 +298,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     text: 'Накопитель пуст. Здания работают на долю выработки, и сам он не наполнится. Генератор ставится и при нуле — добавьте выработку или выключите потребителя.',
     // Пустой, но наполняющийся накопитель — норма после дорогой постройки, а не беда.
     when: (state) => placedBuildings(state) > 0 && energyFraction(state) < 0.05 && energyNotGrowing(state),
+    settled: (state) => energyFraction(state) >= 0.05 || !energyNotGrowing(state),
   },
   {
     id: 'base_under_fire',
@@ -307,6 +329,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       state.combat.nextWaveAt - Date.now() < FIRST_WAVE_WARNING_MS &&
       placeOpen.category(state, 'defense'),
     obsolete: defensePlaced,
+    settled: defensePlaced,
   },
   {
     /*
@@ -341,6 +364,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // Турель или щит уже поставлены — предупреждать не о чем, даже если они ещё строятся: с ними
     // реплика «между ними и корпусом ничего» была бы неправдой.
     obsolete: defensePlaced,
+    settled: defensePlaced,
   },
   /*
    * Сцена первого престижа — ДО кнопки, а не после (Scens/15, §6). Условие — размер
@@ -419,6 +443,10 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     text: 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты.',
     dynamicText: (state) => {
       const { baseHp, baseMaxHp } = state.combat;
+      // «Осталось 0 %» — это не «задет»: база на нуле работает вполсилы и чинится сама (bigplan 71).
+      if (baseHp.lt(baseMaxHp.mul(0.01))) {
+        return 'Они ушли. Корпус разбит: прочность на нуле, выпуск упал. Он чинится сам, но следующая волна через две минуты, и обороны нужно больше.';
+      }
       return baseHp.gte(baseMaxHp)
         ? 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты.'
         : `Отбились, но корпус задет: осталось ${Math.floor(baseHp.div(baseMaxHp).mul(100).toNumber())} %. Они ходят по расписанию — следующая через две минуты, и обороны нужно больше.`;
@@ -437,6 +465,9 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     text: 'Один из складов заполнен. Всё, что производится сверх ёмкости, не копится — оно просто не производится.',
     cooldownSec: 600,
     when: (state) => producedStorageFull(state) && placeOpen.category(state, 'storage'),
+    // Склад у потолка дышит на проценты — это не новость; новость — когда его разгрузили и он набрался снова.
+    rearm: (state) => !producedStorageFull(state, 0.9),
+    settled: (state) => !producedStorageFull(state, 0.9),
   },
 
   /*
@@ -495,7 +526,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'influence_idle',
     channel: 'system',
-    text: 'Влияние копится, и применить его пока негде: блок управления не восстановлен. Я учитываю его при перезапуске — оно не пропадёт.',
+    text: 'Влияние копится, и применить его пока негде: блок управления не восстановлен. При перезапуске оно прибавит квантовых очков, но само со мной не перенесётся.',
     when: (state) =>
       state.prestige.prestigeCount >= 1 &&
       state.prestige.prestigeCount < 3 &&
@@ -587,6 +618,8 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     when: (state) =>
       state.combat.enemies.length === 0 &&
       energyFraction(state) > 0.5 &&
+      (state.resources.energy?.production.gte(0) ?? false) &&
+      !anyStorageFull(state) &&
       placedBuildings(state) >= 12,
   },
 ];

@@ -6,7 +6,7 @@ import { blueprintForTechnology } from '../constants/blueprints';
 import { maxEraForPrestige } from '../constants/chapters';
 import { TECHNOLOGIES, canResearchTechnology } from '../constants/technologies';
 import { useGameStore } from '../../features/gameStore';
-import { freeTechnologyChoices, pickFreeTechnology } from './freeTechnology';
+import { freeTechnologyChoices, nextTechnology, pickFreeTechnology } from './freeTechnology';
 
 const ids = Object.keys(TECHNOLOGIES) as TechnologyId[];
 const player = (done: (id: TechnologyId) => boolean, prestigeCount = 0): GameState => {
@@ -50,5 +50,17 @@ describe('pickFreeTechnology', () => {
 
   it('всё открыто — дарить нечего', () => {
     expect(pickFreeTechnology(player(() => true))).toBeNull();
+  });
+});
+
+describe('nextTechnology (bigplan 71)', () => {
+  it('ближайшая — самая дешёвая из доступных, и не та, что закрыта чертежом', () => {
+    // Открыто всё до «Артиллерии»: она дешевле «Систем обороны», но закрыта чертежом.
+    const state = player((id) => id === 'advanced_weapons' || (TECHNOLOGIES[id].era <= 3 && !blueprintForTechnology(id)), 1);
+    expect(canResearchTechnology('artillery', state.research.technologies, Infinity)).toBe(true);
+    expect(nextTechnology(state)?.id).toBe('defense_systems');
+
+    const bought = { ...state, prestige: { ...state.prestige, blueprints: [blueprintForTechnology('artillery')!.id] } };
+    expect(nextTechnology(bought)?.id).toBe('artillery');
   });
 });

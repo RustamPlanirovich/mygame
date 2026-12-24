@@ -12,7 +12,7 @@ import type Decimal from 'break_eternity.js';
 import type { Bottleneck, BottleneckSeverity } from '../core/gameTypes.analytics';
 import { resourceLabel } from '../core/i18n/label';
 import { formatRate } from '../core/math/format';
-import { stockRunwaySeconds, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
+import { heldText, isOverflowing, stockRunwaySeconds, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
 
 /** На сколько секунд должно хватать запаса, чтобы беда считалась не такой срочной. */
 export const RUNWAY_HIGH_SECONDS = 5 * 60;
@@ -38,8 +38,12 @@ export function bottleneckAdvice(node: GraphNode, deficit: Decimal): string {
   const idleHint = idle ? ` Вне энергосети стоят без дела: ${idle}.` : '';
 
   if (!maker) {
-    return `${name} на базе никто не производит. Постройте здание, которое его выпускает, или купите ресурс на рынке.${idleHint}`;
+    // Без состояния партии (supply) честно сказать можно только «никто»: совет наугад вёл к шахте без жилы.
+    return `${name} на базе никто не производит.${node.supply ? ` ${node.supply}` : ''}${idleHint}`;
   }
+  // Ещё одно такое же здание встанет рядом по той же причине.
+  const held = heldText(node);
+  if (held) return `${name}: не хватает ${formatRate(deficit)}. ${held}. Освободите этот склад.${idleHint}`;
   const perTile = maker.rate.div(Math.max(1, maker.tiles));
   const more = perTile.gt(0) ? deficit.div(perTile).ceil().toNumber() : 0;
   const build =
@@ -79,6 +83,22 @@ export function detectBottlenecks(graph: ProductionGraph): Bottleneck[] {
       a.node.efficiency - b.node.efficiency ||
       a.resource.localeCompare(b.resource),
   );
+}
+
+/**
+ * Что написать, когда сырья хватает всем. «Узких мест нет» при нехватке энергии или полном складе
+ * читалось как «всё хорошо», а «Цепочки» в ту же минуту называли узкое место (bigplan 71).
+ */
+export function noBottleneckText(graph: ProductionGraph): string {
+  const energy = graph.get('energy');
+  if (energy) {
+    const deficit = energy.consumption.sub(energy.production);
+    if (deficit.gt(energy.consumption.mul(DEFICIT_NOISE))) return `Держит энергия: не хватает ${formatRate(deficit)}.`;
+  }
+  const full = [...graph.values()].filter((node) => node.resource !== 'energy' && isOverflowing(node));
+  return full.length > 0
+    ? `Сырья хватает, но склад полон: ${full.map((node) => resourceLabel(node.resource)).join(', ')}.`
+    : 'Узких мест нет.';
 }
 
 const SEVERITY_PENALTY: Record<BottleneckSeverity, number> = { critical: 15, high: 10, medium: 5, low: 2 };

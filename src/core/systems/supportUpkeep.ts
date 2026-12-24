@@ -171,17 +171,23 @@ export function computeSupportWork(input: SupportWorkInput): {
 
     let supplied = 0;
     let total = 0;
+    let running = 0;
     const power = supportRole(b) === 'shed' ? shedEfficiency : efficiency;
     for (const key of keys) {
       const weight = culture ? 1 : input.tileLevels?.[key] || 1;
       // Остановленная лаборатория в сумму ставок не входит; культуру считают по числу зданий.
       if (culture || !input.tileStopped[key]) total += weight;
+      if (!input.tileStopped[key]) running += weight;
       if (!input.tileDisabled[key]) supplied += weight * power * input.workOf(key, b.id);
       else if (!input.tileStopped[key]) offGrid++;
     }
-    if (total > 0) supplied /= total;
-    work[b.id] = (1 - share) * efficiency + share * supplied;
-    if (culture) cultureWork[b.id] = 1 - share + share * supplied;
+    if (total > 0) {
+      supplied /= total;
+      running /= total;
+    }
+    // Не подключённая к сети часть тоже даётся только работающим: стройка не печатает культуру (bigplan 71).
+    work[b.id] = (1 - share) * efficiency * running + share * supplied;
+    if (culture) cultureWork[b.id] = (1 - share) * running + share * supplied;
   }
   return { work, cultureWork, offGrid };
 }
@@ -253,9 +259,29 @@ export interface StationHint {
   count: number;
 }
 
+/** Запас и прирост на складе базы — по ним видно, есть ли чем топить. */
+export type FuelStock = Partial<Record<ResourceType, { amount: Decimal; production: Decimal }>>;
+
+/** На сколько секунд должно хватить запаса, чтобы звать строить станцию на этом топливе. */
+const FUEL_RESERVE_SECONDS = 30 * 60;
+
+/** Хватит ли топлива на `count` новых станций: прироста — навсегда или запаса — на полчаса. */
+function hasFuel(b: Building, count: number, fuel: FuelStock): boolean {
+  return Object.entries(b.consumption ?? {}).every(([res, perSec]) => {
+    if (res === 'energy' || !perSec) return true;
+    const stock = fuel[res as ResourceType];
+    if (!stock) return false;
+    const need = D(perSec).mul(count);
+    return stock.production.gte(need) || stock.amount.gte(need.mul(FUEL_RESERVE_SECONDS));
+  });
+}
+
 /**
  * Сколько станций закроет нехватку. Берётся самая мощная из доступных игроку: не требующая
- * топлива или такая, какая на базе уже есть — её топливо он уже умеет добывать.
+ * топлива; та, на чьё топливо есть запас или прирост; или такая, какая на базе уже есть и топится.
+ *
+ * Без склада (`fuel`) топливная станция годится, только если уже стоит. Раньше так было всегда, и при
+ * полном складе газа панель звала ставить 29 солнечных панелей (bigplan 71).
  */
 export function stationsFor(
   shortage: number,
@@ -263,6 +289,7 @@ export function stationsFor(
   technologies: Record<TechnologyId, boolean>,
   outputBoost: number,
   typeMultipliers: Readonly<Record<string, number>> = {},
+  fuel?: FuelStock,
 ): StationHint | null {
   if (!(shortage > 0)) return null;
   let best: { id: string; name: string; output: number } | null = null;
@@ -270,8 +297,12 @@ export function stationsFor(
     const rate = b.production?.energy?.toNumber() ?? 0;
     // Без радиуса сети это не станция, а орбитальная колония: советовать её рано.
     if (!(rate > 0) || !b.powerGridRadius || !isBuildingUnlocked(b.id, technologies)) continue;
-    if (b.count <= 0 && Object.keys(b.consumption ?? {}).length > 0) continue;
     const output = rate * outputBoost * (typeMultipliers[b.id] ?? 1);
+    const inputs = Object.keys(b.consumption ?? {}).filter((res) => res !== 'energy') as ResourceType[];
+    if (inputs.length > 0) {
+      const running = b.count > 0 && (!fuel || inputs.every((res) => fuel[res]?.amount.gt(0)));
+      if (!running && !(fuel && output > 0 && hasFuel(b, Math.ceil(shortage / output), fuel))) continue;
+    }
     if (!best || output > best.output) best = { id: b.id, name: b.name, output };
   }
   return best && best.output > 0 ? { id: best.id, name: best.name, count: Math.ceil(shortage / best.output - 1e-9) } : null;
@@ -313,6 +344,7 @@ export interface SupportNoticeInput {
   technologies: Record<TechnologyId, boolean>;
   outputBoost: number;
   typeMultipliers?: Readonly<Record<string, number>>;
+  fuel?: FuelStock;
 }
 
 /**
@@ -343,7 +375,7 @@ export function supportNotice(
   // Меньше сотой доли энергии в секунду — погрешность, а не нехватка.
   const lack = shortage < 0.01 ? null : shortageText(
     shortage,
-    stationsFor(shortage, input.buildings, input.technologies, input.outputBoost, input.typeMultipliers),
+    stationsFor(shortage, input.buildings, input.technologies, input.outputBoost, input.typeMultipliers, input.fuel),
   );
   if (!lack && input.offGrid === 0) return null;
 

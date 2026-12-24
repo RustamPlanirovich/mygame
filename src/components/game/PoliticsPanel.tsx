@@ -3,10 +3,9 @@ import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format.ts';
 import type { PolicyId, PolicyCategory } from '../../core/gameTypes';
 import { POLICIES, canActivatePolicy, getPoliciesByCategory } from '../../core/constants/policies';
-import {
-  HANDLED_SPECIAL_EFFECTS,
-  SPECIAL_EFFECT_LABELS_RU,
-} from '../../core/production/policyEffects';
+import { HANDLED_SPECIAL_EFFECTS } from '../../core/production/policyEffects';
+import { policyEffectLines, policyOffHint, policyPriceText, policyStartQuestion } from '../../core/systems/policyCard';
+import { askConfirm } from '../../features/confirmStore';
 import { Landmark, Info, XCircle } from 'lucide-react';
 import { notify } from '../../utils/notifications';
 import { technologyLabel } from '../../core/i18n/label';
@@ -53,7 +52,7 @@ export function PoliticsPanel() {
     return getPoliciesByCategory(selectedCategory);
   }, [selectedCategory]);
 
-  const handleActivate = (policyId: PolicyId) => {
+  const handleActivate = async (policyId: PolicyId) => {
     const check = canActivatePolicy(
       policyId,
       influence,
@@ -62,11 +61,20 @@ export function PoliticsPanel() {
       politics.maxActivePolicies
     );
     
-    if (check.can) {
-      activatePolicy(policyId);
-    } else {
+    if (!check.can) {
       notify.warning(check.reason || 'Невозможно активировать политику');
+      return;
     }
+    // Политика за 200 влияния, которой хватит на секунду, включалась молча (bigplan 71).
+    const policy = POLICIES[policyId];
+    const question = policyStartQuestion({
+      policy,
+      influence,
+      secondsLeft: secondsWith(policy.influenceCost, policy.influenceUpkeep),
+      activeCount: politics.activePolicies.length,
+    });
+    if (question && !(await askConfirm({ ...question, type: 'warning' }))) return;
+    activatePolicy(policyId);
   };
 
   const handleDeactivate = (policyId: PolicyId) => {
@@ -129,6 +137,8 @@ export function PoliticsPanel() {
                   <button
                     onClick={() => handleDeactivate(policy.id)}
                     className="px-2 py-1 bg-red-600 hover:bg-red-700 rounded text-white text-xs transition-colors"
+                    title={`Деактивировать. ${policyOffHint(policy)}`}
+                    aria-label={`Деактивировать «${policy.name}»`}
                   >
                     <XCircle className="w-4 h-4" />
                   </button>
@@ -202,6 +212,7 @@ export function PoliticsPanel() {
                     <button
                       onClick={() => toggleExpand(policy.id)}
                       className="p-1 hover:bg-slate-700 rounded transition-colors"
+                      title={isExpanded ? 'Скрыть подробности' : 'Подробности: что требуется и чем рискуете'}
                     >
                       <Info className="w-4 h-4 text-slate-400" />
                     </button>
@@ -214,15 +225,6 @@ export function PoliticsPanel() {
                         <span className="text-slate-400">Категория:</span>
                         <span className="text-white ml-2">{CATEGORY_LABELS[policy.category]}</span>
                       </div>
-                      <div>
-                        <span className="text-slate-400">Стоимость активации:</span>
-                        <span className="text-purple-300 ml-2">{policy.influenceCost} влияния</span>
-                      </div>
-                      <div>
-                        <span className="text-slate-400">Расход:</span>
-                        <span className="text-red-300 ml-2">{policy.influenceUpkeep}/сек</span>
-                      </div>
-                      
                       {policy.prerequisites && policy.prerequisites.length > 0 && (
                         <div>
                           <span className="text-slate-400">Требуется:</span>
@@ -248,51 +250,29 @@ export function PoliticsPanel() {
                         </div>
                       )}
                       
-                      {policy.effects.specialEffect && (
-                        <div>
-                          <span className="text-slate-400">Особый эффект:</span>
-                          <span className="text-cyan-300 ml-2">
-                            {SPECIAL_EFFECT_LABELS_RU[policy.effects.specialEffect] ??
-                              policy.effects.specialEffect}
-                          </span>
-                          {/*
-                            Раньше строка вроде `gas_power_produces_gasoline` показывалась как
-                            обычный эффект, хотя ни один из них не реализован — политику можно
-                            было купить за влияние и платить upkeep вечно ни за что.
-                            Числовые множители теперь работают (см. core/production/policyEffects),
-                            а специальные эффекты помечены честно.
-                          */}
-                          {!HANDLED_SPECIAL_EFFECTS.has(policy.effects.specialEffect) && (
-                            <span
-                              className="badge badge-warning ml-2 align-middle"
-                              title="Этот эффект пока не влияет на игру. Числовые множители политики работают."
-                            >
-                              не реализовано
-                            </span>
-                          )}
-                        </div>
+                      {/* Эффект без обработчика в шаге: купить его за влияние нельзя дать молча. */}
+                      {policy.effects.specialEffect && !HANDLED_SPECIAL_EFFECTS.has(policy.effects.specialEffect) && (
+                        <span
+                          className="badge badge-warning align-middle"
+                          title="Этот эффект пока не влияет на игру. Числовые множители политики работают."
+                        >
+                          особый эффект не реализован
+                        </span>
                       )}
                     </div>
                   )}
 
                   {/* Action Button */}
-                  <div className="mt-3 flex items-center justify-between">
+                  <div className="mt-3 flex items-center justify-between gap-2">
                     <div className="text-xs space-y-1">
-                      {policy.effects.productionMultiplier && policy.effects.productionMultiplier !== 1 && (
-                        <div className="text-blue-300">
-                          Производство: {((policy.effects.productionMultiplier - 1) * 100).toFixed(0)}%
+                      {policyEffectLines(policy).map((line) => (
+                        <div key={line.text} className={line.good ? 'text-green-300' : 'text-yellow-300'}>
+                          {line.text}
                         </div>
-                      )}
-                      {policy.effects.energyConsumptionMultiplier && policy.effects.energyConsumptionMultiplier !== 1 && (
-                        <div className="text-yellow-300">
-                          Энергопотребление: {((policy.effects.energyConsumptionMultiplier - 1) * 100).toFixed(0)}%
-                        </div>
-                      )}
-                      {policy.effects.researchMultiplier && policy.effects.researchMultiplier !== 1 && (
-                        <div className="text-purple-300">
-                          Исследования: {((policy.effects.researchMultiplier - 1) * 100).toFixed(0)}%
-                        </div>
-                      )}
+                      ))}
+                      {/* Цена — до нажатия: раньше она пряталась за значком подробностей (bigplan 71). */}
+                      <div className="text-purple-300">{policyPriceText(policy)}</div>
+                      {isActive && <div className="text-slate-400">{policyOffHint(policy)}</div>}
                       {!isActive && check.can && lasts !== null && (
                         <div className="text-orange-300">
                           Влияния хватит на {formatTimeRemaining(lasts)}
@@ -304,6 +284,7 @@ export function PoliticsPanel() {
                       <button
                         onClick={() => handleDeactivate(policy.id)}
                         className="px-4 py-1.5 bg-red-600 hover:bg-red-700 rounded text-white text-sm font-medium transition-colors"
+                        title={policyOffHint(policy)}
                       >
                         Деактивировать
                       </button>

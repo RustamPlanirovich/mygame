@@ -61,6 +61,7 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   trader_discovery: section('Торговец', 'trader'),
   trader_signal: section('Торговец', 'trader'),
   trader_offer: section('Торговец', 'trader'),
+  trader_income: section('Торговец', 'trader'),
   trader_thanks: section('Торговец', 'trader'),
 };
 

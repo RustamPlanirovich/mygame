@@ -8,7 +8,8 @@
 import type Decimal from 'break_eternity.js';
 import type { GameState, RandomEvent, ResourceType } from '../gameTypes';
 import { getBuf, grantResourceReward, setBuf, syncResourcesFromBase } from './baseStock';
-import { describeOverflow } from './rewardGrant';
+import { describeOverflow, energyWithinRoom } from './rewardGrant';
+import { checkStorageRoom } from './storageRoom';
 import { addBoost } from './activeBoosts';
 import { formatRemaining } from './jobs';
 import { D } from '../math/format';
@@ -125,6 +126,15 @@ export function applyEventEffects(state: GameState, event: RandomEvent): { state
   return { state: newState, note: notes.join(' ') };
 }
 
+/** «Скачок энергии» приносит от стольких единиц: меньше места в накопителе — событию нечего дать. */
+const POWER_SURGE_MIN = 200;
+
+/** Накопитель базы: сколько лежит и сколько вмещает. */
+const energyStock = (state: GameState) => ({
+  held: getBuf(state.grid.buffers, 'base', 'energy'),
+  cap: state.resources.energy.max,
+});
+
 // Счетчик для уникальности ID событий
 let eventIdCounter = 0;
 
@@ -137,6 +147,11 @@ function canGenerateEvent(eventType: import('../gameTypes').RandomEventType, sta
     case 'synergy_discovery': {
       // Синергетическое открытие — только если есть что открыть: условия хоть одной выполнены.
       return pickFreeTechnology(state) !== null;
+    }
+    case 'power_surge': {
+      // Скачок энергии — только когда её есть куда принять: лишняя пропадает, цены у неё нет (bigplan 71).
+      const { held, cap } = energyStock(state);
+      return checkStorageRoom(POWER_SURGE_MIN, held, cap).overflow.lte(0);
     }
     case 'power_outage': {
       // Перегрузка сети только если есть энергия
@@ -310,12 +325,8 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
     
     case 'power_surge': {
       // Скачок энергии — добавляем бонус энергии вместо множителя
-      const energyBonus = D(Math.floor(Math.random() * 500 + 200)); // 200-700 энергии
-      return {
-        resourceGain: {
-          energy: energyBonus,
-        },
-      };
+      const energyBonus = D(Math.floor(Math.random() * 500 + POWER_SURGE_MIN)); // 200-700 энергии
+      return { resourceGain: energyWithinRoom({ energy: energyBonus }, energyStock(state)) };
     }
     
     case 'power_outage': {

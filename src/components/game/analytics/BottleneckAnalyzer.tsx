@@ -141,8 +141,8 @@ export const BottleneckAnalyzer = memo(function BottleneckAnalyzer({
         {bottlenecks.length === 0 ? (
           <EmptyState
             icon={<span className="text-4xl"><GameIcon icon="✅" /></span>}
-            title={<span className="text-green-400">Узких мест не обнаружено</span>}
-            hint="Сырья хватает всем зданиям на поле"
+            title={<span className="text-green-400">Сырья хватает всем зданиям на поле</span>}
+            hint="Нехватку энергии и полные склады показывают «Цепочки»"
           />
         ) : (
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">

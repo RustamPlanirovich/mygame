@@ -278,6 +278,43 @@ describe('applyLiveData: сверка с тиком', () => {
   });
 });
 
+/*
+ * bigplan 71: бензин полон — нефтезавод встаёт целиком (в тике `outputsBlocked`), а «Цепочки» обещали
+ * пластик по паспорту, пока его склад стоял на месте.
+ */
+describe('полный побочный продукт останавливает всё здание', () => {
+  const REFINERY = building('refinery', 'Нефтезавод', {
+    production: { gasoline: D(0.4), plastic: D(0.2) },
+    consumption: { oil: D(1) },
+  });
+  const CAR = building('car', 'Потребитель бензина', { consumption: { gasoline: D(0.1) }, production: { steel: D(1) } });
+  const at = (gasoline: number, tiles: Record<string, string> = { '0,0': 'refinery' }) =>
+    applyLiveData(buildFieldGraph({ tiles, buildings: [REFINERY, CAR] }), {
+      resources: {
+        gasoline: { amount: D(gasoline), max: D(500), production: D(0) },
+        plastic: { amount: D(10), max: D(500), production: D(0) },
+      },
+      energyProduction: D(0), energyConsumption: D(0), energyDemonRent: D(0), energyOther: D(0), energyRows: [],
+    });
+
+  it('бензин некуда девать — пластика нет, и сказано из-за чего', () => {
+    const plastic = at(500).get('plastic')!;
+    expect(plastic.production.toNumber()).toBe(0);
+    expect(plastic.held).toEqual([{ key: 'refinery', label: 'Нефтезавод', tiles: 1, by: 'gasoline' }]);
+    expect(at(500).get('gasoline')!.held).toBeUndefined();
+  });
+
+  it('место есть — ставка по паспорту', () => {
+    expect(at(100).get('plastic')!.production.toNumber()).toBe(0.2);
+    expect(at(100).get('plastic')!.held).toBeUndefined();
+  });
+
+  it('бензин понемногу тратят — завод работает ровно на эту долю', () => {
+    const plastic = at(500, { '0,0': 'refinery', '1,0': 'car' }).get('plastic')!;
+    expect(plastic.production.toNumber()).toBeCloseTo(0.05, 9);
+  });
+});
+
 describe('подсказки по складу', () => {
   const node = (amount: number, max: number, actual: number, production: number, consumption: number) => {
     const g = applyLiveData(buildFieldGraph(smallField()), live({ resources: { ore: res(amount, max, actual) } }));

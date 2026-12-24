@@ -14,10 +14,11 @@ import { isDepositExhausted, requiredDepositForBuilding } from './deposits';
 import { energyByBuilding } from './energyBalance';
 import { baseOutputMeter } from './outputMeter';
 import { applyLiveData, buildFieldGraph, type ProductionGraph } from './productionGraph';
+import { supplyHint, type SupplyState } from './supplyAdvice';
 
-export type LiveProductionState = Pick<
+export type LiveProductionState = SupplyState & Pick<
   GameState,
-  'grid' | 'buildings' | 'resources' | 'energyProduction' | 'energyConsumption' | 'energyDemonRent' | 'energyOther' | 'energyFlow'
+  'resources' | 'energyProduction' | 'energyConsumption' | 'energyDemonRent' | 'energyOther' | 'energyFlow'
 >;
 
 /**
@@ -67,7 +68,7 @@ function fieldGraph(state: LiveProductionState): ProductionGraph {
 
 /** Ставки поля, сверенные с тем, что сейчас на складе и в энергосети. */
 export function liveProductionGraph(state: LiveProductionState): ProductionGraph {
-  return applyLiveData(fieldGraph(state), {
+  const graph = applyLiveData(fieldGraph(state), {
     resources: state.resources,
     energyProduction: state.energyProduction,
     energyConsumption: state.energyConsumption,
@@ -75,4 +76,10 @@ export function liveProductionGraph(state: LiveProductionState): ProductionGraph
     energyOther: state.energyOther,
     energyRows: energyByBuilding(state.grid.tiles, state.energyFlow?.tiles ?? {}, state.buildings),
   });
+  // Совет ищут только для того, что тратят, но не делают: таких узлов единицы.
+  for (const node of graph.values()) {
+    if (node.resource === 'energy' || node.producers.length > 0 || node.consumption.lte(0)) continue;
+    node.supply = supplyHint(node.resource, state);
+  }
+  return graph;
 }

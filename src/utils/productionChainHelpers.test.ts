@@ -16,6 +16,7 @@ import {
   buildProductionGraph,
   findProductionChains,
   formatBalance,
+  getChainStatus,
   getRelatedResources,
   nodeVerdict,
 } from './productionChainHelpers';
@@ -144,5 +145,40 @@ describe('подсказки', () => {
     // Плавильня числится в узлах руды, углерода и стали — в тексте она одна.
     expect(hints[0].text.match(/Плавильня: Сталь ×1/g)).toHaveLength(1);
     expect(hints[0].text).toContain('Авто-Майнер v1 ×1');
+  });
+});
+
+describe('полный побочный продукт и худшее звено (bigplan 71)', () => {
+  const REFINERY = building('refinery', 'Нефтезавод', {
+    consumption: { oil: D(0.5) },
+    production: { gasoline: D(0.4), plastic: D(0.2) },
+  });
+  const PUMP = building('pump', 'Вышка', { production: { oil: D(1) } });
+  const resources = {
+    gasoline: { amount: D(500), max: D(500), production: D(0) },
+    plastic: { amount: D(172), max: D(500), production: D(0) },
+  };
+  const graph = buildProductionGraph(
+    { tiles: { '0,0': 'pump', '1,0': 'refinery' }, buildings: [PUMP, REFINERY] },
+    live({ resources, energyRows: [] }),
+  );
+
+  it('у пластика сказано, что завод стоит, у бензина — что именно он держит', () => {
+    expect(nodeVerdict(graph.get('plastic')!).text).toContain('«Нефтезавод» простаивает: полон склад «Бензин»');
+    const texts = analyzeProductionChains(graph).suggestions.map((s) => s.text);
+    const gasoline = texts.find((t) => t.startsWith('Склад «Бензин» полон'))!;
+    expect(gasoline).toContain('Пластик');
+    expect(texts.join(' ')).not.toContain('излишек');
+  });
+
+  it('цепочку с пустым звеном не хвалят, и соседнюю с тем же продуктом — тоже', () => {
+    // Плавильне нужны руда и углерод; углерода нет вовсе.
+    const starving = buildProductionGraph(field({ tiles: { '0,0': 'generator', '1,0': 'miner_mk1', '3,0': 'steel_smelter_mk1' } }));
+    const chains = findProductionChains(starving);
+    expect(chains.map((c) => c.startResource).sort()).toEqual(['carbon', 'ore']);
+    for (const chain of chains) {
+      expect(chain.bottleneck).toBe('carbon');
+      expect(getChainStatus(chain).label).toBe('Плохо');
+    }
   });
 });

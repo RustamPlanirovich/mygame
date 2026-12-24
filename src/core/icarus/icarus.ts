@@ -66,12 +66,33 @@ function safe(predicate: ((state: GameState) => boolean) | undefined, state: Gam
   }
 }
 
-/** Прозвучит ли реплика ещё раз: либо не звучала, либо кулдаун истёк. */
+/** Под этим ключом в `said` лежит, когда состояние реплики сменилось и её снова можно сказать. */
+const rearmKey = (lineId: string): string => `${lineId}:rearm`;
+
+/** Прозвучит ли реплика ещё раз: либо не звучала, либо кулдаун истёк — и состояние успело смениться. */
 function isReady(line: IcarusLine, said: Readonly<Record<string, number>>, nowMs: number): boolean {
   const saidAt = said[line.id];
   if (saidAt === undefined) return true;
   if (line.cooldownSec === undefined) return false;
+  if (line.rearm && !(said[rearmKey(line.id)] >= saidAt)) return false;
   return nowMs - saidAt >= line.cooldownSec * 1000;
+}
+
+/**
+ * Ключи `said`, которые пора отметить текущим временем: состояние прозвучавших реплик сменилось.
+ * Живут рядом со сказанным, а не отдельным полем: в сейве это тот же словарь «ключ → время».
+ */
+export function rearmedKeys(state: GameState, said: Readonly<Record<string, number>>): string[] {
+  return ICARUS_LINES.filter((line) => {
+    const saidAt = said[line.id];
+    return line.rearm && saidAt !== undefined && !(said[rearmKey(line.id)] >= saidAt) && safe(line.rearm, state);
+  }).map((line) => rearmKey(line.id));
+}
+
+/** Совет уже исполнен — звать туда же незачем. Реплики без такого условия кнопку сохраняют. */
+export function isAdviceSettled(lineId: string, state: GameState): boolean {
+  const line = ICARUS_LINES.find((l) => l.id === lineId) ?? PROLOGUE_LINES.find((l) => l.id === lineId);
+  return safe(line?.settled, state);
 }
 
 /**

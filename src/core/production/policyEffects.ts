@@ -24,16 +24,18 @@
  */
 
 import Decimal from 'break_eternity.js';
-import { POLICIES } from '../constants/policies';
+import { FREE_TECH_EVERY_SECONDS, POLICIES, RESEARCH_BONUS_EVERY_SECONDS } from '../constants/policies';
 import type { PolicyId } from '../gameTypes';
 import { D } from '../math/format';
 
 export interface PolicyEffects {
   /** Global production multiplier (1 = neutral). Multiplied into the tick's effective dt. */
   production: number;
-  /** Energy production multiplier (1 = neutral). */
+  /**
+   * Множители выработки и расхода энергии (1 — без изменений) ПОВЕРХ скорости заводов: скорость
+   * самой политики из них уже вынута (см. `ownSpeed`), иначе она считалась бы дважды.
+   */
   energyProduction: number;
-  /** Energy consumption multiplier (1 = neutral). >1 means policies cost more power. */
   energyConsumption: number;
   /** Building purchase cost multiplier (1 = neutral). */
   buildingCost: number;
@@ -228,8 +230,8 @@ export function derivePolicySpecials(specialEffects: ReadonlySet<string>): Polic
   if (has('reduce_demon_attacks')) s.waveInterval *= 2;
   if (has('reduce_random_events')) s.eventFrequency *= 0.5;
 
-  if (has('random_research_bonus')) s.researchBonusChancePerSecond += 1 / 120;
-  if (has('random_tech_unlock')) s.freeTechChancePerSecond += 1 / 600;
+  if (has('random_research_bonus')) s.researchBonusChancePerSecond += 1 / RESEARCH_BONUS_EVERY_SECONDS;
+  if (has('random_tech_unlock')) s.freeTechChancePerSecond += 1 / FREE_TECH_EVERY_SECONDS;
 
   // Финальная политика: небольшая прибавка к тому, что не покрыто её обычными множителями.
   if (has('divine_machine_all_bonus')) {
@@ -248,8 +250,8 @@ export function derivePolicySpecials(specialEffects: ReadonlySet<string>): Polic
  * и подпись должна читаться.
  */
 export const SPECIAL_EFFECT_LABELS_RU: Record<string, string> = {
-  reduces_consumption_20: 'Расход входных ресурсов −20%',
-  quality_penalty_10: 'Входных ресурсов требуется на 10% больше',
+  reduces_consumption_20: 'Сырья и энергии на единицу продукции −20%',
+  quality_penalty_10: 'Сырья и энергии на единицу продукции на 10% больше',
   production_speed_15: 'Производственные цепочки быстрее на 15%',
   game_speed_20: 'Производство идёт на 20% быстрее',
   recycle_10_percent: '10% израсходованных материалов возвращается',
@@ -262,8 +264,8 @@ export const SPECIAL_EFFECT_LABELS_RU: Record<string, string> = {
   defense_double: 'Прочность и урон защиты ×2',
   reduce_demon_attacks: 'Волны вдвое реже, военное производство −30%',
   reduce_random_events: 'Случайные события вдвое реже',
-  random_research_bonus: 'Периодические бонусы к исследованиям',
-  random_tech_unlock: 'Шанс открыть случайную технологию бесплатно',
+  random_research_bonus: `Бонус очков исследований в среднем раз в ${RESEARCH_BONUS_EVERY_SECONDS / 60} минуты`,
+  random_tech_unlock: `Бесплатная технология в среднем раз в ${FREE_TECH_EVERY_SECONDS / 60} минут`,
   divine_machine_all_bonus: 'Небольшая прибавка к доходу и влиянию',
   auto_stop_unprofitable: 'Убыточные производства останавливаются сами',
   gas_power_produces_gasoline: 'Газовые станции дают бензин побочным продуктом',
@@ -310,6 +312,19 @@ export const NEUTRAL_POLICY_EFFECTS: PolicyEffects = {
   specials: NEUTRAL_POLICY_SPECIALS,
 };
 
+/**
+ * Во сколько раз политика сама ускоряет заводы.
+ *
+ * Скорость множит и выпуск, и расход энергии, а на карточке стоит ИТОГ: «+30 % производства, +50 %
+ * расхода энергии». Без этой поправки выходило 1.3 × 1.5 — обещано +50 %, взято +95 %; у
+ * «Энергосбережения» вместо −30 % было −44 % (bigplan 71). Поэтому из своего множителя энергии
+ * политика вынимает собственную скорость. Чужую не трогает: ускорили базу другой политикой —
+ * расход вырастает вместе с выпуском, и это не обман.
+ */
+const ownSpeed = (e: (typeof POLICIES)[PolicyId]['effects']): number =>
+  clampMult(e.productionMultiplier ?? 1) *
+  (e.specialEffect ? derivePolicySpecials(new Set([e.specialEffect])).productionSpeed : 1);
+
 /** Multipliers compose multiplicatively: two +30% policies give ×1.69, not ×1.6. */
 export function aggregatePolicyEffects(activePolicies: readonly PolicyId[]): PolicyEffects {
   if (!activePolicies || activePolicies.length === 0) return NEUTRAL_POLICY_EFFECTS;
@@ -335,8 +350,8 @@ export function aggregatePolicyEffects(activePolicies: readonly PolicyId[]): Pol
 
     // `Number.isFinite` guards against an authored `undefined`/NaN silently zeroing production.
     if (Number.isFinite(e.productionMultiplier)) out.production *= e.productionMultiplier as number;
-    if (Number.isFinite(e.energyProductionMultiplier)) out.energyProduction *= e.energyProductionMultiplier as number;
-    if (Number.isFinite(e.energyConsumptionMultiplier)) out.energyConsumption *= e.energyConsumptionMultiplier as number;
+    if (Number.isFinite(e.energyProductionMultiplier)) out.energyProduction *= (e.energyProductionMultiplier as number) / ownSpeed(e);
+    if (Number.isFinite(e.energyConsumptionMultiplier)) out.energyConsumption *= (e.energyConsumptionMultiplier as number) / ownSpeed(e);
     if (Number.isFinite(e.buildingCostMultiplier)) out.buildingCost *= e.buildingCostMultiplier as number;
     if (Number.isFinite(e.researchMultiplier)) out.research *= e.researchMultiplier as number;
     if (Number.isFinite(e.tradePriceMultiplier)) out.tradePrice *= e.tradePriceMultiplier as number;

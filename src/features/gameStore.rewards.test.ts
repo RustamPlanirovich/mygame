@@ -83,6 +83,42 @@ describe('награда при полном складе', () => {
   });
 });
 
+describe('«Тайник» и энергия (bigplan 71)', () => {
+  /** Пришёл сигнал «Тайник с ресурсами»: пять минут нынешней выработки. */
+  const cacheAt = (energyHeld: number, ore: number) => {
+    vi.spyOn(Math, 'random').mockReturnValue(0.1);
+    useGameStore.setState((s) => ({
+      resources: {
+        ...Object.fromEntries(Object.entries(s.resources).map(([id, r]) => [id, { ...r, production: D(0) }])) as typeof s.resources,
+        ore: { ...s.resources.ore, production: D(ore) },
+        energy: { ...s.resources.energy, production: D(110), max: D(850) },
+      },
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, energy: String(energyHeld) } } },
+      signalInterception: { ...s.signalInterception, signalsEnabled: true, activeSignal: null, nextSignalAt: 0 },
+    }));
+    S().spawnNewSignal();
+    vi.restoreAllMocks();
+    return S().signalInterception;
+  };
+
+  it('обещает энергии не больше, чем примет накопитель', () => {
+    const { activeSignal } = cacheAt(600, 2);
+    expect(activeSignal?.type).toBe('resource_cache');
+    expect(activeSignal?.reward.resources?.energy?.toNumber()).toBe(250);
+    expect(activeSignal?.reward.resources?.ore?.toNumber()).toBe(600);
+  });
+
+  it('при полном накопителе об энергии молчит, остальное отдаёт', () => {
+    expect(Object.keys(cacheAt(850, 2).activeSignal?.reward.resources ?? {})).toEqual(['ore']);
+  });
+
+  it('пустой «Тайник» не приходит: следующий сигнал — в свой срок', () => {
+    const { activeSignal, nextSignalAt } = cacheAt(850, 0);
+    expect(activeSignal).toBeNull();
+    expect(nextSignalAt).toBeGreaterThan(Date.now());
+  });
+});
+
 describe('открытая вкладка (аудит 12.2026, п. 48)', () => {
   it('новый день и контейнеры наступают сами, а сессия не начинается заново', () => {
     S().claimDailyReward(1);

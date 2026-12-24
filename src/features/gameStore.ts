@@ -98,7 +98,7 @@ import { getAchievementById } from '../core/constants/achievements';
 import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, getMegastructureRewards, megastructureEffects, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
 import { ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
-import { markPrologueSeen, obsoleteLines, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
+import { markPrologueSeen, obsoleteLines, rearmedKeys, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
 import { newArchiveFragments } from '../core/icarus/archive';
 import {
   DEAL_REFRESH_MS,
@@ -122,7 +122,7 @@ import {
   updateDailyLogin,
   updateTimeBasedRewards,
 } from '../utils/dailyRewardsHelpers';
-import { describeGrantedReward, describeOverflow, settleResourceReward } from '../core/systems/rewardGrant';
+import { describeGrantedReward, describeOverflow, energyWithinRoom, settleResourceReward } from '../core/systems/rewardGrant';
 import { STARTER_QUESTS, questReward } from '../core/constants/quests';
 import { getTotalRepeatableBonuses, getMaxLevelPerAscension, calculateRepeatableCost } from '../utils/repeatableResearchHelpers';
 import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredBoosts, isSignalExpired, getSignalRewardDescription, createBoostFromReward } from '../utils/signalHelpers';
@@ -281,7 +281,8 @@ import {
 import { addBoost, boostEffects } from '../core/systems/activeBoosts';
 import { pickFreeTechnology } from '../core/systems/freeTechnology';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
-import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
+import { hullOutputMultiplier } from '../core/systems/hullPenalty';
+import { energyIsWasted, freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
@@ -618,7 +619,6 @@ import {
 } from '../core/systems/buildingRules';
 import { getTunedBuildingCatalog, retuneBuildings } from '../core/constants/buildings';
 import {
-  BASE_DAMAGE_PRODUCTION_PENALTY_MAX,
   BASE_MAX_HP,
   BASE_REGEN_COOLDOWN_SECONDS,
   BASE_REGEN_PER_SECOND,
@@ -2492,10 +2492,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Base damage penalty: production decreases as base HP goes down
       // At 100% HP: no penalty (mult = 1.0)
       // At 0% HP: max penalty (mult = 1 - BASE_DAMAGE_PRODUCTION_PENALTY_MAX = 0.5)
-      const baseHpRatio = state.combat.baseMaxHp.gt(0) 
-        ? Math.max(0, Math.min(1, Number(state.combat.baseHp.div(state.combat.baseMaxHp).toString())))
-        : 1;
-      const baseDamageMult = 1 - (1 - baseHpRatio) * BASE_DAMAGE_PRODUCTION_PENALTY_MAX.get();
+      const baseDamageMult = hullOutputMultiplier(state.combat);
 
       const levels = state.research.levels;
       const tradeMult = computeTradeMultiplier(levels);
@@ -4033,6 +4030,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 : TRADEABLE.includes(res as TradeResourceType)
                   ? nextMarket.prices[res as TradeResourceType] ?? null
                   : null,
+            energyIsWasted(state.resources.energy, energyNet(state)),
           );
           nextDemons = {
             ...nextDemons,
@@ -4202,7 +4200,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               title: '⚔️ Атака на базу',
               message:
                 `Оборона: турелей ${turretCount}, щитов ${shieldCount}. ${fleetLine}` +
-                'Во время волны турели и щиты едят энергию — при её нехватке турели не стреляют, а щит не восстанавливается.',
+                'Во время волны турели и щиты едят энергию — чем сильнее её не хватает, тем слабее они работают; при пустом накопителе молчат.',
             });
           }
         }
@@ -6062,6 +6060,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         technologies: state.research.technologies,
         outputBoost: energyBalance.outputBoost,
         typeMultipliers: policyEffects.buildingTypeMultipliers,
+        fuel: newResources,
       });
       if (supportWarning) newNotifications.push(supportWarning);
 
@@ -7263,6 +7262,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     // Реплики, которые объяснять уже нечего: помечаем сказанными МОЛЧА.
     const obsolete = obsoleteLines(state, state.icarus.said);
+    // Состояние повторяемых реплик сменилось — их снова можно сказать (rearm в lines.ts).
+    const rearmed = rearmedKeys(state, state.icarus.said);
     /*
      * Фрагменты архива (Scens/15, §2). Проверяются здесь же, а не своим таймером: условия
      * читают то же состояние, и второй проход по нему ради необязательного текста —
@@ -7277,11 +7278,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       verbosity,
       lastSpokeAt: state.icarus.lastSpokeAt,
     });
-    if (!selection && obsolete.length === 0 && fragments.length === 0) return;
+    if (!selection && obsolete.length === 0 && rearmed.length === 0 && fragments.length === 0) return;
 
     set((s) => {
       const said = { ...s.icarus.said };
       for (const line of obsolete) said[line.id] = nowMs;
+      for (const key of rearmed) said[key] = nowMs;
 
       let log = s.icarus.log;
       let lastSpokeAt = s.icarus.lastSpokeAt;
@@ -7374,6 +7376,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         { id: 'trader_signal', text: TRADER_LINES.signal(wants ?? TRADER_WANTS), speaker: undefined },
         { id: 'trader_offer', text: TRADER_LINES.offer(wants ?? TRADER_WANTS), speaker: TRADER_NAME },
       ];
+      // До биржи он — единственный покупатель: говорим последней строкой и плашкой (bigplan 71).
+      const onlyBuyer = !isSectionUnlocked('market', chapterPrestigeOf(state));
+      if (onlyBuyer) scene.push({ id: 'trader_income', text: TRADER_LINES.income(), speaker: undefined });
 
       set((s) => ({
         npcTrader: {
@@ -7390,6 +7395,20 @@ export const useGameStore = create<GameState>((set, get) => ({
           ),
           lastSpokeAt: now,
         },
+        ...(onlyBuyer
+          ? {
+              galaxies: {
+                ...s.galaxies,
+                notifications: [
+                  {
+                    id: `trader_met_${now}`, type: 'info' as const, title: 'На связи торговец',
+                    message: TRADER_LINES.income(), section: 'trader' as const, timestamp: now, read: false,
+                  },
+                  ...s.galaxies.notifications,
+                ].slice(0, 50),
+              },
+            }
+          : {}),
       }));
       return;
     }
@@ -9681,10 +9700,22 @@ export const useGameStore = create<GameState>((set, get) => ({
         currentProduction[type as ResourceType] = resState.production.div(boosted);
       }
 
+      let signal: ReturnType<typeof spawnSignal> | null = spawnSignal(currentProduction);
+      if (signal.reward.resources) {
+        // Энергии — не больше, чем примет накопитель; остальному остаток возместят кредитами.
+        const resources = energyWithinRoom(signal.reward.resources, {
+          held: getBuf(s.grid.buffers, 'base', 'energy'),
+          cap: s.resources.energy.max,
+        });
+        signal = { ...signal, reward: { ...signal.reward, resources } };
+        // «Тайник», в котором ничего не осталось, не показываем: клик по нему не дал бы ничего.
+        if (signal.type === 'resource_cache' && Object.keys(resources).length === 0) signal = null;
+      }
+
       return {
         signalInterception: {
           ...s.signalInterception,
-          activeSignal: spawnSignal(currentProduction),
+          activeSignal: signal,
           nextSignalAt: calculateNextSignalTime(),
         },
       };

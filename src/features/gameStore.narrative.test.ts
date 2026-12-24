@@ -12,6 +12,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useGameStore } from './gameStore';
+import { icarusLineLink } from './icarusLinks';
 import { SCENARIO } from '../core/constants/scenario';
 import { PROLOGUE_LINES, prologueAnswer } from '../core/icarus/lines';
 import { FIRST_DEAL_AMOUNT, TRADER_WANTS } from '../core/constants/npcTrader';
@@ -186,6 +187,35 @@ describe('торговец', () => {
     const deal = useGameStore.getState().npcTrader.deals[0];
     const present = new Set<string>(Object.values(useGameStore.getState().grid.deposits ?? {}));
     expect(present.has(deal.gives)).toBe(false);
+  });
+
+  /*
+   * bigplan 71: в первой главе торговец — единственный, кто платит кредитами за излишек, а узнать об
+   * этом можно было только из раздела, о котором говорила строка в журнале.
+   */
+  it('в первой главе сцена говорит о доходе и зовёт в «Торговца» — один раз и заметно', () => {
+    readyForTrader();
+    useGameStore.getState().updateNpcTrader();
+    useGameStore.getState().updateNpcTrader();
+
+    const log = useGameStore.getState().icarus.log;
+    const last = log[log.length - 1];
+    expect(last.id).toBe('trader_income');
+    expect(last.text).toContain('300');
+    expect(last.text).toContain('сталь, стекло, пластик');
+    expect(last.text).toContain('30 минут');
+    expect(icarusLineLink(last.id)?.target).toEqual({ kind: 'section', section: 'trader' });
+    const plaques = useGameStore.getState().galaxies.notifications.filter((n) => n.section === 'trader');
+    expect(plaques).toHaveLength(1);
+  });
+
+  it('когда биржа уже открыта, плашка не нужна', () => {
+    useGameStore.setState((s) => ({ prestige: { ...s.prestige, prestigeCount: 1 } }));
+    readyForTrader();
+    useGameStore.getState().updateNpcTrader();
+    expect(useGameStore.getState().npcTrader.met).toBe(true);
+    expect(useGameStore.getState().galaxies.notifications.some((n) => n.section === 'trader')).toBe(false);
+    expect(useGameStore.getState().icarus.log.at(-1)?.id).toBe('trader_offer');
   });
 
   it('реплики сцены подписаны торговцем, а не приписаны ИКАРу', () => {

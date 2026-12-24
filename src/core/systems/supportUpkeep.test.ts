@@ -132,6 +132,25 @@ describe('работа', () => {
     expect(r.work.research_center_mk1).toBeCloseTo(0.5 + 0.5 * 0.5, 9);
   });
 
+  /*
+   * bigplan 71: вторая библиотека ещё строилась, а культуры капало почти вдвое больше: при малой доле
+   * сети стройка отнимала только эту долю. Счёт культуры идёт по числу зданий, поэтому остановленные
+   * обязана убирать доля работы.
+   */
+  it('строящаяся и выключенная библиотека не даёт ничего при любой доле', () => {
+    for (const share of [0, 0.08, 1]) {
+      const r = computeSupportWork({
+        buildings: catalog,
+        tilesByBuildingId: new Map([['library_mk1', ['0,0', '1,0']]]),
+        tileDisabled: { '1,0': true }, tileStopped: { '1,0': true },
+        share, efficiency: 1, shedEfficiency: 1, workOf: () => 1,
+      });
+      expect(r.cultureWork.library_mk1, `доля ${share}`).toBeCloseTo(0.5, 9);
+      expect(r.work.library_mk1, `доля ${share}`).toBeCloseTo(0.5, 9);
+      expect(r.offGrid).toBe(0);
+    }
+  });
+
   /**
    * Доля работы и сумма ставок обязаны считать одни и те же клетки: очки — это их произведение.
    * Лаборатории 1-го и 4-го уровня; эталон — сложить клетки по одной.
@@ -223,6 +242,25 @@ describe('предупреждение', () => {
     expect(stationsFor(1000, [...stations, { ...fuel, count: 0 }], all, 1)!.id).toBe('generator_mk1');
     expect(stationsFor(1000, [...stations, { ...fuel, count: 1 }], all, 1)!.id).toBe(fuel.id);
     expect(stationsFor(1000, [...stations, { ...fuel, count: 1 }], tech, 1)!.id).toBe('generator_mk1');
+  });
+
+  /*
+   * bigplan 71: склад полон газа, газовая станция открыта, а панель звала ставить 29 солнечных панелей —
+   * потому что газовой на базе ещё не было.
+   */
+  it('топливо на складе есть — советует и ещё не построенную станцию; нет топлива — не советует и построенную', () => {
+    const gas = byId('gas_power_plant_mk1');
+    const all = Object.fromEntries(Object.keys(TECHNOLOGIES).map((id) => [id, true])) as Record<TechnologyId, boolean>;
+    const hint = (count: number, amount: number, production = 0) =>
+      stationsFor(96, [...stations, { ...gas, count }], all, 1, {}, {
+        natural_gas: { amount: D(amount), production: D(production) },
+      })!;
+    expect(hint(0, 40_000)).toMatchObject({ id: gas.id, count: 4 });
+    // Четырём станциям нужно 4 газа в секунду: на полчаса — 7200.
+    expect(hint(0, 5000).id).toBe('generator_mk1');
+    expect(hint(0, 0, 4).id).toBe(gas.id);
+    expect(hint(1, 0, -1).id).toBe('generator_mk1');
+    expect(hint(1, 100).id).toBe(gas.id);
   });
 
   it('говорит не сразу, один раз на ступень и молчит, когда энергии хватает', () => {

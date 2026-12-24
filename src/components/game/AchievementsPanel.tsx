@@ -4,8 +4,11 @@ import { createAchievementMeter } from '../../utils/achievementsHelpers';
 import type { Achievement, AchievementCategory } from '../../core/gameTypes';
 import { D, formatNumber } from '../../core/math/format';
 
-/** Здания и технологии считают штуками: «3 / 10», а не «3.00 / 10.0». Крупное — как везде. */
-const formatProgress = (n: number): string => (n < 1000 ? String(Math.floor(n)) : formatNumber(D(n)));
+/**
+ * Здания и технологии считают штуками: «3 / 10», а не «3.00 / 10.0». Крупное — как везде; награда — тоже:
+ * `toLocaleString()` печатал её по языку браузера, и рядом с русским текстом стояло «10,000» (bigplan 71).
+ */
+const formatWhole = (n: number): string => (n < 1000 ? String(Math.floor(n)) : formatNumber(D(n)));
 import { GameIcon, IconText } from '../ui/icons';
 
 const CATEGORY_NAMES: Record<AchievementCategory, string> = {
@@ -144,7 +147,7 @@ export default function AchievementsPanel() {
                         {!isUnlocked && progress.target > 0 && (
                           <div className="mb-2">
                             <div className="flex items-center justify-between text-xs text-gray-400 mb-1">
-                              <span>Прогресс: {formatProgress(progress.current)} / {formatProgress(progress.target)}</span>
+                              <span>Прогресс: {formatWhole(progress.current)} / {formatWhole(progress.target)}</span>
                               <span>{progress.percent}%</span>
                             </div>
                             <div className="w-full bg-gray-700 rounded-full h-1.5 overflow-hidden">
@@ -161,17 +164,17 @@ export default function AchievementsPanel() {
                           <div className="flex flex-wrap gap-2 text-xs">
                             {achievement.reward.credits && D(achievement.reward.credits).gt(0) && (
                               <span className={`px-2 py-0.5 rounded ${isUnlocked ? 'bg-yellow-500/20 text-yellow-300' : 'bg-gray-700/50 text-gray-500'}`}>
-                                <GameIcon icon="💰" /> {D(achievement.reward.credits).toNumber().toLocaleString()}
+                                <GameIcon icon="💰" /> {formatWhole(D(achievement.reward.credits).toNumber())}
                               </span>
                             )}
                             {achievement.reward.researchPoints && D(achievement.reward.researchPoints).gt(0) && (
                               <span className={`px-2 py-0.5 rounded ${isUnlocked ? 'bg-blue-500/20 text-blue-300' : 'bg-gray-700/50 text-gray-500'}`}>
-                                <GameIcon icon="🔬" /> {D(achievement.reward.researchPoints).toNumber().toLocaleString()}
+                                <GameIcon icon="🔬" /> {formatWhole(D(achievement.reward.researchPoints).toNumber())}
                               </span>
                             )}
                             {achievement.reward.influence && D(achievement.reward.influence).gt(0) && (
                               <span className={`px-2 py-0.5 rounded ${isUnlocked ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-700/50 text-gray-500'}`}>
-                                <GameIcon icon="👑" /> {D(achievement.reward.influence).toNumber().toLocaleString()}
+                                <GameIcon icon="👑" /> {formatWhole(D(achievement.reward.influence).toNumber())}
                               </span>
                             )}
                           </div>

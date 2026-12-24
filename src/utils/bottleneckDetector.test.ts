@@ -4,7 +4,7 @@ import { RESOURCE_LABEL } from '../core/constants/labels';
 import type { ResourceType } from '../core/gameTypes';
 import { D } from '../core/math/format';
 import type { FlowSource, GraphNode, ProductionGraph } from '../core/systems/productionGraph';
-import { bottleneckAdvice, calculateBottleneckPenalty, detectBottlenecks } from './bottleneckDetector';
+import { bottleneckAdvice, calculateBottleneckPenalty, detectBottlenecks, noBottleneckText } from './bottleneckDetector';
 
 const flow = (label: string, tiles: number, rate: number): FlowSource => ({ key: label, label, tiles, rate: D(rate) });
 
@@ -79,6 +79,22 @@ describe('узкие места (аудит 12.2026, п. 168)', () => {
     expect(bottleneckAdvice(node('ore', { makes: [MINER], eats: [SMELTER] }), D(3))).toContain('ещё 3 × «Шахта»');
   });
 
+  it('производителя держит полный склад другого продукта — строить ещё один незачем (bigplan 71)', () => {
+    const held = { ...node('plastic', { makes: [flow('Нефтезавод', 1, 0)], eats: [SMELTER] }) };
+    held.held = [{ key: 'Нефтезавод', label: 'Нефтезавод', tiles: 1, by: 'gasoline' }];
+    const text = bottleneckAdvice(held, D(5));
+    expect(text).toContain('«Нефтезавод»');
+    expect(text).toContain(`полон склад «${RESOURCE_LABEL.gasoline}»`);
+    expect(text).not.toContain('больше зданий');
+  });
+
+  it('никто не производит — совет берёт выполнимый путь, а не «постройте здание» (bigplan 71)', () => {
+    const titanium = { ...node('titanium', { eats: [SMELTER] }), supply: 'Жилы «Титан» на этой планете нет.' };
+    const text = bottleneckAdvice(titanium, D(5));
+    expect(text).toContain('Жилы «Титан» на этой планете нет.');
+    expect(text).not.toContain('Постройте здание');
+  });
+
   it('производителя нет, но он стоит вне энергосети — совет говорит и об этом', () => {
     const text = bottleneckAdvice(node('ore', { eats: [SMELTER], unpowered: [{ key: 'm', label: 'Шахта', tiles: 4 }] }), D(5));
     expect(text).toContain('никто не производит');
@@ -89,5 +105,24 @@ describe('узкие места (аудит 12.2026, п. 168)', () => {
     for (const makes of [[], [MINER]]) {
       expect(bottleneckAdvice(node(resource, { makes, eats: [SMELTER] }), D(1))).toContain(`«${RESOURCE_LABEL[resource]}»`);
     }
+  });
+});
+
+describe('когда сырья хватает (bigplan 71)', () => {
+  const fed = node('ore', { makes: [flow('Шахта', 5, 5)], eats: [SMELTER], amount: 100 });
+
+  it('«узких мест нет» — только если и энергия в порядке, и склады не полны', () => {
+    expect(noBottleneckText(graphOf(fed))).toBe('Узких мест нет.');
+  });
+
+  it('нехватку энергии называет', () => {
+    const energy = node('energy', { makes: [flow('Генератор', 1, 5)], eats: [flow('Шахта', 5, 9)] });
+    expect(noBottleneckText(graphOf(fed, energy))).toBe('Держит энергия: не хватает 4.00/с.');
+  });
+
+  it('полный склад называет, полный накопитель — нет', () => {
+    const steel = { ...node('steel', { makes: [SMELTER], amount: 1e6 }) };
+    const energy = node('energy', { makes: [flow('Генератор', 1, 5)], amount: 1e6 });
+    expect(noBottleneckText(graphOf(fed, steel, energy))).toBe('Сырья хватает, но склад полон: Сталь.');
   });
 });
