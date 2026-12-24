@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { IconText } from './icons';
+import { useBackLayer } from '../../hooks/useBackLayer';
 
 /**
  * Стек открытых модальных окон в порядке открытия.
@@ -102,6 +103,9 @@ export function Modal({
       if (index !== -1) modalStack.splice(index, 1);
     };
   }, [open]);
+
+  // На телефоне нет Escape: окно закрывает «Назад», а не уводит из игры (bigplan 71).
+  useBackLayer(open, onClose);
 
   // Escape to close + focus trap + focus restore.
   useEffect(() => {
