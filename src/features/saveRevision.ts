@@ -98,6 +98,14 @@ const EMPTY: SaveSession = {
 export const useSaveSession = create<SaveSession>(() => ({ ...EMPTY }));
 
 export const getSaveSession = (): SaveSession => useSaveSession.getState();
+
+/**
+ * Эта строка и есть партия на экране, и пишет в неё эта вкладка. Открыть её «как копию» нельзя: перед открытием игра
+ * дописывает последние секунды, то есть вернула бы то же самое (bigplan 73). База не открылась или строку держит
+ * другая вкладка — там лежит не то, что на экране, и открыть её есть смысл.
+ */
+export const isPartyOnScreen = ({ loaded, halt, saveId }: SaveSession, id: number): boolean =>
+  loaded && halt === null && saveId === id;
 export const patchSaveSession = (patch: Partial<SaveSession>): void => useSaveSession.setState(patch);
 
 const WRITER_KEY = 'saveWriterId';

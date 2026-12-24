@@ -10,7 +10,7 @@ import { SAVE_VERSION } from './gameSave';
 import { buildSavePayload, useGameStore, writeSaveCopy } from './gameStore';
 import { useMarketStore } from './marketStore';
 import { agoText, parseSaveFile, saveProblemText, vaultSeqOfFile } from './savePolicy';
-import { adoptWorkingRow, closeSaveSession, getSaveSession, patchSaveSession } from './saveRevision';
+import { adoptWorkingRow, closeSaveSession, getSaveSession, isPartyOnScreen, patchSaveSession } from './saveRevision';
 import { dropSnapshot, getWorkingSave } from './saveTransport';
 import { verifyWorkingSave } from './saveWriter';
 import { vaultRollbackText, vaultShortText } from './vaultBridge';
@@ -82,6 +82,8 @@ export async function openSaveCopy(
 ): Promise<{ ok: true } | { ok: false; error: string; message?: string }> {
   const { loadGameFromSave, saveGame } = useGameStore.getState();
   const { loaded, halt } = getSaveSession();
+  // Кнопки у этой строки нет, но список копий мог устареть: открытие вернуло бы то же, что на экране (bigplan 73).
+  if (isPartyOnScreen(getSaveSession(), saveId)) return { ok: false, error: 'SAVE_ON_SCREEN' };
   // В историю уйдёт записанное, поэтому дописываем последние секунды. Заодно выясняется исход операции
   // сейфа без ответа: она относится к прежней партии, и узнать его надо, пока та открыта.
   if (loaded && !halt) await saveGame('leave');

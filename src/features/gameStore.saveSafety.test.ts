@@ -273,6 +273,24 @@ describe('ручные сохранения — отдельные копии (�
     expect(copy.revision).toBe(1);
   });
 
+  it('партия на экране как копия не открывается: ни вопроса, ни записи; удержанная другой вкладкой — открывается', async () => {
+    const working = server.addRow({ data: saved });
+    const tab = await openTab();
+    await tab.load();
+    tab.setCredits(6000);
+    expect(await tab.actions.openSaveCopy(working.id, yes)).toEqual({ ok: false, error: 'SAVE_ON_SCREEN' });
+    expect(tab.credits()).toBe(6000);
+    expect(server.state.puts).toHaveLength(0);
+    expect(server.state.history).toHaveLength(0);
+
+    // Партию продолжили на телефоне: в этой же строке теперь не то, что на экране.
+    Object.assign(working, { writerId: 'phone', revision: working.revision + 1, data: { ...saved, currency: { ...saved.currency, credits: '9000' } } });
+    await tab.save();
+    expect(tab.session().halt).toMatchObject({ kind: 'foreign' });
+    expect(await tab.actions.openSaveCopy(working.id, yes)).toEqual({ ok: true });
+    expect(tab.credits()).toBe(9000);
+  });
+
   it('импортировали и отложили — при следующем входе открывается своя партия, а не файл', async () => {
     server.addRow({ data: saved });
     const tab = await openTab();
