@@ -97,6 +97,11 @@ export interface IcarusLine {
   rearm?: (state: GameState) => boolean;
   /** Совет исполнен: кнопка при реплике больше никуда не зовёт. Без условия кнопка остаётся всегда. */
   settled?: (state: GameState) => boolean;
+  /**
+   * Беда, о которой реплика, ещё не ушла. Пока это так, строка ИКАРа над картой держит её целиком: при нуле
+   * энергии он говорил ровно то, что нужно, а видно было «Накопитель пуст. Здани…» (bigplan 73).
+   */
+  alarm?: (state: GameState) => boolean;
 }
 
 /** Сколько клеток занято зданиями. */
@@ -146,6 +151,21 @@ const placeOpen = {
   category: (state: GameState, category: BuildPanelCategory): boolean =>
     !state.scenario || isBuildCategoryOpen(category, chapterPrestigeOf(state), state.scenario),
 };
+
+/** Здания стоят на пустом накопителе, и сам он не наполнится. */
+function energyStarving(state: GameState): boolean {
+  return placedBuildings(state) > 0 && energyFraction(state) < 0.05 && energyNotGrowing(state);
+}
+
+/** Прочность базы ниже семи десятых. */
+function hullLow(state: GameState): boolean {
+  return state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7));
+}
+
+/** Первые волны ещё впереди, а обороны нет. */
+function firstWaveUndefended(state: GameState): boolean {
+  return state.stats.attacksDefended === 0 && state.combat.nextWaveAt > 0 && !defensePlaced(state);
+}
 
 /** На базе есть своя электростанция. */
 function hasPowerStation(state: GameState): boolean {
@@ -323,7 +343,8 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // накопитель сам не наполнится (Scens/18, §1). Выход — выработка, и генератор ставится при нуле.
     text: 'Накопитель пуст. Здания работают на долю выработки, и сам он не наполнится. Генератор ставится и при нуле — добавьте выработку или выключите потребителя.',
     // Пустой, но наполняющийся накопитель — норма после дорогой постройки, а не беда.
-    when: (state) => placedBuildings(state) > 0 && energyFraction(state) < 0.05 && energyNotGrowing(state),
+    when: energyStarving,
+    alarm: energyStarving,
     settled: (state) => energyFraction(state) >= 0.05 || !energyNotGrowing(state),
   },
   {
@@ -335,7 +356,8 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
      * волне говорит плашка поверх карты.
      */
     cooldownSec: 900,
-    rearm: (state) => state.combat.baseHp.gte(state.combat.baseMaxHp.mul(0.7)),
+    rearm: (state) => !hullLow(state),
+    alarm: hullLow,
     text: 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
     // С работающей турелью «ничего нет» — неправда, а совет другой: её одной мало.
     dynamicText: (state) =>
@@ -346,7 +368,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       // «Падает» — это потеря в нынешней волне, а не след прошлой.
       state.combat.enemies.length > 0 &&
       (state.combat.wave?.hullLost ?? 0) > 0 &&
-      state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7)),
+      hullLow(state),
   },
   {
     /*
@@ -365,6 +387,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       placeOpen.category(state, 'defense'),
     obsolete: defensePlaced,
     settled: defensePlaced,
+    alarm: firstWaveUndefended,
   },
   {
     /*
@@ -406,6 +429,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // реплика «между ними и корпусом ничего» была бы неправдой.
     obsolete: defensePlaced,
     settled: defensePlaced,
+    alarm: firstWaveUndefended,
   },
   {
     /*
@@ -432,6 +456,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     },
     rearm: (state) => nextWave(state)?.verdict === 'holds',
     settled: (state) => nextWave(state)?.verdict !== 'breaks',
+    alarm: (state) => nextWave(state)?.verdict === 'breaks',
   },
   /*
    * Сцена первого престижа — ДО кнопки, а не после (Scens/15, §6). Условие — размер
@@ -575,6 +600,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     dynamicText: (state) => outOfFuelLine(state.galaxies.platforms) ?? 'Топливо на платформы доставлено.',
     when: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) !== null && placeOpen.section(state, 'logistics'),
     rearm: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
+    alarm: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) !== null,
     settled: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
   },
   {

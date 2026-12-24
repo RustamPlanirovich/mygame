@@ -113,6 +113,30 @@ export function isAdviceSettled(lineId: string, state: GameState): boolean {
   return safe(line?.settled, state);
 }
 
+type SaidEntry = GameState['icarus']['log'][number];
+
+/** Глубже в лог не ищем: тревога, поверх которой прозвучало столько реплик, давно прочитана. */
+const ALARM_LOOKBACK = 10;
+
+/**
+ * Реплика, которую строка над картой держит целиком: последняя тревога, чья причина не ушла, а в прологе — сама
+ * его реплика. `null` — раскрывать нечего, хватит одной строки (bigplan 73).
+ */
+export function standingEntry(log: readonly SaidEntry[], state: GameState): SaidEntry | null {
+  for (const entry of log.slice(-ALARM_LOOKBACK).reverse()) {
+    if (safe(ICARUS_LINES.find((line) => line.id === entry.id)?.alarm, state)) return entry;
+  }
+  const last = log[log.length - 1];
+  const prologue = last && PROLOGUE_LINES.find((line) => line.id === last.id);
+  return prologue && !safe(prologue.settled, state) ? last : null;
+}
+
+/** Реплика носителя в прологе начинается с тире: подписать её «ИКАР» — приписать ему чужие слова. */
+export function spokenBy(entry: Pick<SaidEntry, 'speaker' | 'text'>): { name: string; text: string } {
+  if (entry.speaker) return { name: entry.speaker, text: entry.text };
+  return entry.text.startsWith('—') ? { name: 'Вы', text: entry.text.replace(/^—\s*/, '') } : { name: 'ИКАР', text: entry.text };
+}
+
 /**
  * Реплики, которые больше не нужно говорить: игрок разобрался сам.
  * Возвращаются отдельно, чтобы вызывающий пометил их сказанными БЕЗ показа.
