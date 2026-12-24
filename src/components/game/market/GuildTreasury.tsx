@@ -6,7 +6,8 @@
 import { useEffect, useState } from 'react';
 import type { GuildBoostKind, TradeGuildDTO } from '../../../core/gameTypes.market';
 import { GUILD_BOOST_INFO, GUILD_BOOST_KINDS, guildBoostStrengthText } from '../../../core/systems/guildBoosts';
-import { D, formatTime } from '../../../core/math/format';
+import { D } from '../../../core/math/format';
+import { formatTimeLeft } from '../../../features/marketEscrow';
 import { buyBoost } from '../../../utils/guildApi';
 import { formatVolume } from '../../../utils/marketApi';
 import { Alert } from '../../ui';
@@ -107,7 +108,7 @@ function Boosts({
               <p className="text-xs text-gray-400">{info.about}</p>
               {until !== null && (
                 <p className="mt-1 text-xs text-green-400">
-                  Действует ещё {formatTime((until - now) / 1000)}
+                  Действует ещё {formatTimeLeft(until, now)}
                   {running && running.strength !== offer.strength && `, сила ${guildBoostStrengthText(running.strength)}`}
                 </p>
               )}
