@@ -31,6 +31,7 @@ import '../core/constants/exchangeParams';
 import * as api from '../utils/marketApi';
 import type { GuildChatMessage, PendingTransaction } from '../utils/marketApi';
 import { humanizeError } from './chatStore';
+import { serverErrorText } from '../core/i18n/serverError';
 import { D } from '../core/math/format';
 import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
 import { borrowedDepositRefusal } from '../core/systems/borrowedDeposit';
@@ -64,12 +65,12 @@ function indexBalances(balances: VaultBalanceDTO[]): Record<string, VaultBalance
   return map;
 }
 
-/** Сообщение об ошибке из ответа сервера: message для игрока, error как запас. */
+/** Сообщение об ошибке из ответа сервера: пояснение для игрока, а код на экран не выходит (bigplan 73). */
 function errorText(
   result: { error?: string; message?: string } | null | undefined,
   fallback: string,
 ): string {
-  return result?.message || result?.error || fallback;
+  return serverErrorText(result, fallback);
 }
 
 // ==========================================

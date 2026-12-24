@@ -10,6 +10,7 @@
  */
 
 import { getAuthHeaders } from './settingsApi';
+import { serverErrorText } from '../core/i18n/serverError';
 import { MAX_SUBPLAN_DEPTH } from '../core/plans/planTree';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -100,7 +101,7 @@ export function humanizePlansError(code: string | undefined): string {
     case 'CONNECTION_ERROR':
       return 'Нет связи с сервером';
     default:
-      return code ? `Ошибка: ${code}` : 'Не удалось сохранить изменения';
+      return serverErrorText(code, 'Не удалось сохранить изменения');
   }
 }
 

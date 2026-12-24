@@ -143,6 +143,6 @@ export function loadProblemText(error: string): string {
     case 'NOT_AUTHENTICATED':
       return 'Вход устарел. Войдите снова.';
     default:
-      return `Сервер не отдал сохранение (${error}). База цела: ничего не перезаписано.`;
+      return 'Сервер не отдал сохранение. База цела: ничего не перезаписано.';
   }
 }

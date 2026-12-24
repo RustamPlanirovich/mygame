@@ -360,7 +360,7 @@ export function saveProblemText(error: string): string {
   if (error.includes('SAVE_UNREADABLE')) return 'Это сохранение не удалось прочитать. Партия на экране не изменена.';
   switch (error) {
     case 'PAYLOAD_TOO_LARGE':
-      return 'Сохранение слишком большое. Сообщите администратору.';
+      return 'Сохранение слишком большое. Напишите об этом в «Связь».';
     case 'NOT_AUTHENTICATED':
       return 'Вход устарел. Войдите снова — партия останется на экране.';
     case 'NETWORK':
@@ -378,6 +378,8 @@ export function saveProblemText(error: string): string {
       return 'Аккаунт заблокирован.';
     case 'SAVE_NAME_EXISTS':
       return 'Сохранение с таким именем уже есть.';
+    case 'SAVE_ON_SCREEN':
+      return 'Это и есть партия на экране. Вернуться назад можно из её «Прежних версий».';
     case 'SAVE_NOT_FOUND':
       return 'Такого сохранения больше нет.';
     case 'VAULT_ROLLBACK_CONFIRM':
@@ -387,7 +389,10 @@ export function saveProblemText(error: string): string {
     case 'CLIENT_OUTDATED':
       return 'Файл сделан в более новой версии игры. Обновите страницу.';
     default:
-      return `Сервер не принял запись (${error}).`;
+      // Лимит запросов и сбой на сервере проходят сами — остальное повтором не лечится.
+      return /^HTTP (5\d\d|429)$|^RATE_LIMITED$|^INTERNAL_ERROR$|^REQUEST_TIMEOUT$/.test(error)
+        ? 'Сервер сейчас занят. Попробуйте через минуту.'
+        : 'Сервер не принял запись. Попробуйте ещё раз, а если не поможет — напишите в «Связь».';
   }
 }
 

@@ -25,6 +25,7 @@ import {
   normalizeMarketAnalysis,
   normalizeRecommendations,
 } from '../utils/advisorPayload';
+import { serverErrorText } from '../core/i18n/serverError';
 import { isStockPriceSourceServer, registerAdvisorBridge, useFinanceStore } from './financeStore';
 
 // ==========================================
@@ -34,6 +35,12 @@ import { isStockPriceSourceServer, registerAdvisorBridge, useFinanceStore } from
 const API_BASE = `${import.meta.env.VITE_API_URL || ''}/api`;
 
 const pendingP2P = new Map<string, string>();
+
+/*
+ * Запрос не дошёл или ответ не прочитался. Раньше сюда попадало само исключение: «TypeError: Failed to fetch» (bigplan 73).
+ * Повторить безопасно: ключ операции до ответа сервера остаётся прежним (см. fetchWithAuth).
+ */
+const NO_ANSWER = 'Сервер не ответил. Проверьте связь и повторите: второй раз деньги не спишутся.';
 
 async function fetchWithAuth(url: string, options: RequestInit = {}) {
   const token = localStorage.getItem('authToken');
@@ -714,10 +721,10 @@ export const useAdvisorStore = create<AdvisorStore>()(
       fundP2PRequest: async (id) => {
         try {
           const response = await fetchWithAuth(`/p2p/requests/${id}/fund`, { method: 'POST' });
-          if (!response.ok) return { success: false, error: response.error };
+          if (!response.ok) return { success: false, error: serverErrorText(response, 'Не удалось выдать заём') };
           await Promise.all([get().fetchMyP2PData(), get().fetchP2PRequests()]);
           return { success: true };
-        } catch (error) { return { success: false, error: String(error) }; }
+        } catch { return { success: false, error: NO_ANSWER }; }
       },
 
       createP2POffer: async (amount, interestRate, termDays, minCreditScore, requiresCollateral = false) => {
@@ -732,9 +739,9 @@ export const useAdvisorStore = create<AdvisorStore>()(
             return { success: true };
           }
 
-          return { success: false, error: response.error };
-        } catch (error) {
-          return { success: false, error: String(error) };
+          return { success: false, error: serverErrorText(response, 'Не удалось создать предложение') };
+        } catch {
+          return { success: false, error: NO_ANSWER };
         }
       },
 
@@ -769,9 +776,9 @@ export const useAdvisorStore = create<AdvisorStore>()(
             return { success: true, amountReceived: response.amountReceived };
           }
 
-          return { success: false, error: response.error };
-        } catch (error) {
-          return { success: false, error: String(error) };
+          return { success: false, error: serverErrorText(response, 'Не удалось взять заём') };
+        } catch {
+          return { success: false, error: NO_ANSWER };
         }
       },
 
@@ -787,9 +794,9 @@ export const useAdvisorStore = create<AdvisorStore>()(
             return { success: true };
           }
 
-          return { success: false, error: response.error };
-        } catch (error) {
-          return { success: false, error: String(error) };
+          return { success: false, error: serverErrorText(response, 'Платёж не прошёл') };
+        } catch {
+          return { success: false, error: NO_ANSWER };
         }
       },
 

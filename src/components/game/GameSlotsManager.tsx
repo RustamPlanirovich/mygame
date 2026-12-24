@@ -22,6 +22,7 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { IconText } from '../ui/icons';
 import { deleteGame, keepProgressBeforeLeaving, leaveForAnotherGame } from '../../features/saveActions';
 import { getSaveSlotId } from '../../features/saveRevision';
+import { SLOT_ERROR_TEXT, serverErrorText } from '../../core/i18n/serverError';
 
 interface GameSlotsManagerProps {
   isOpen: boolean;
@@ -85,7 +86,7 @@ export const GameSlotsManager = ({ isOpen, onClose }: GameSlotsManagerProps) => 
       // «Текущая» — игра этой вкладки. Сервер помнит последнюю открытую, а её могли открыть рядом.
       setCurrentSlotId(getSaveSlotId() ?? result.currentSlotId ?? null);
     } else {
-      setError(result.error || 'Ошибка загрузки');
+      setError(serverErrorText(result, 'Не удалось загрузить список игр', SLOT_ERROR_TEXT));
     }
     setLoading(false);
   };
@@ -112,11 +113,7 @@ export const GameSlotsManager = ({ isOpen, onClose }: GameSlotsManagerProps) => 
       leaveForAnotherGame();
       return;
     } else {
-      if (result.error === 'SLOT_NAME_EXISTS') {
-        setError('Игра с таким названием уже существует');
-      } else {
-        setError(result.error || 'Ошибка создания игры');
-      }
+      setError(serverErrorText(result, 'Игра не создана', SLOT_ERROR_TEXT));
     }
     setLoading(false);
   };
@@ -143,7 +140,7 @@ export const GameSlotsManager = ({ isOpen, onClose }: GameSlotsManagerProps) => 
     if (result.ok) {
       await loadSlots();
     } else {
-      setError(result.error || 'Ошибка удаления игры');
+      setError(serverErrorText(result, 'Игра не удалена', SLOT_ERROR_TEXT));
     }
     setLoading(false);
   };
@@ -175,7 +172,7 @@ export const GameSlotsManager = ({ isOpen, onClose }: GameSlotsManagerProps) => 
     if (result.ok) {
       leaveForAnotherGame();
     } else {
-      setError(result.error || 'Ошибка переключения игры');
+      setError(serverErrorText(result, 'Не удалось открыть игру', SLOT_ERROR_TEXT));
       setLoading(false);
     }
   };
@@ -198,11 +195,7 @@ export const GameSlotsManager = ({ isOpen, onClose }: GameSlotsManagerProps) => 
       setEditingSlotId(null);
       await loadSlots();
     } else {
-      if (result.error === 'SLOT_NAME_EXISTS') {
-        setError('Игра с таким названием уже существует');
-      } else {
-        setError(result.error || 'Ошибка переименования');
-      }
+      setError(serverErrorText(result, 'Название не изменено', SLOT_ERROR_TEXT));
     }
     setLoading(false);
   };
