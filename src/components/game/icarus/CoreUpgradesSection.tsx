@@ -5,13 +5,10 @@
  * технологиями, а не за «+5 % скорости». Механика не менялась.
  */
 
-import { useMemo } from 'react';
-import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../../features/gameStore';
 import { runGridSize } from '../../../core/systems/baseGrid';
 import { formatNumber } from '../../../core/math/format';
-import type { ResourceType, UpgradeId } from '../../../core/gameTypes';
-import { RESOURCE_LABEL } from '../../../core/constants/labels';
+import type { UpgradeId } from '../../../core/gameTypes';
 import {
   UPGRADE_DEFS,
   computeBandwidth,
@@ -21,7 +18,7 @@ import {
   computeTradeMultiplier,
   upgradeCost,
 } from '../../../core/constants/progression';
-import { IconText } from '../../ui/icons';
+import { Change, UpgradeRow, percentUp, useUpgradePrice } from './UpgradeRow';
 
 const ORDER: UpgradeId[] = [
   'kernel_speed',
@@ -32,132 +29,79 @@ const ORDER: UpgradeId[] = [
   'sector_expansion',
 ];
 
-const plus = (multiplier: number) => `+${formatNumber(Math.round((multiplier - 1) * 1000) / 10)}%`;
+type Levels = Record<UpgradeId, number>;
 
 /**
  * Что даёт уровень — словами и посчитанным числом. Прибавка за уровень правится в «Редакторе игры», а
- * подпись «+5 %/ур.» была написана от руки и после правки врала бы. У поля свои числа — размеры ниже.
+ * подпись «+5 %/ур.» была написана от руки и после правки врала бы. У поля свои числа — FieldSize.
  */
-const EFFECT: Record<Exclude<UpgradeId, 'sector_expansion'>, { text: string; at: (levels: Record<UpgradeId, number>) => string }> = {
-  kernel_speed: { text: 'к скорости всех зданий', at: (l) => plus(computeSpeedMultiplier(l, false)) },
+const EFFECT: Record<Exclude<UpgradeId, 'sector_expansion'>, { text: string; at: (levels: Levels) => string }> = {
+  kernel_speed: { text: 'к скорости всех зданий', at: (l) => percentUp(computeSpeedMultiplier(l, false)) },
   logistics_bandwidth: {
     text: 'единиц в секунду у автопродажи и закупки',
     at: (l) => formatNumber(computeBandwidth(l)),
   },
-  storage_caps: { text: 'к вместимости склада', at: (l) => plus(computeCapsMultiplier(l).toNumber()) },
-  trade_margin: { text: 'к выручке от продаж', at: (l) => plus(computeTradeMultiplier(l)) },
-  combat_protocols: { text: 'к турелям и ремонту щита', at: (l) => plus(computeCombatMultiplier(l).toNumber()) },
+  storage_caps: { text: 'к вместимости склада', at: (l) => percentUp(computeCapsMultiplier(l).toNumber()) },
+  trade_margin: { text: 'к выручке от продаж', at: (l) => percentUp(computeTradeMultiplier(l)) },
+  combat_protocols: { text: 'к турелям и ремонту щита', at: (l) => percentUp(computeCombatMultiplier(l).toNumber()) },
 };
 
 export function CoreUpgradesSection() {
-  const research = useGameStore((s) => s.research);
-  const resources = useGameStore((s) => s.resources);
-  const buyUpgrade = useGameStore((s) => s.buyUpgrade);
-  const gridWidth = useGameStore((s) => s.grid.width);
-  const gridHeight = useGameStore((s) => s.grid.height);
-  const mapId = useGameStore((s) => s.maps.currentMapId);
-
-  /*
-   * Размер поля до и после следующего уровня. Расширение — единственный способ изменить поле
-   * (раньше ещё был «+» у края карты и самопроизвольный рост при загрузке), поэтому цифры
-   * стоят прямо у кнопки: игрок видит, что именно покупает. Поле, выращенное старыми сейвами
-   * сверх формулы, не уменьшается — тогда ближайшие уровни честно ничего не добавляют.
-   */
-  const sectorNext = useMemo(() => {
-    const level = research.levels.sector_expansion ?? 0;
-    const target = runGridSize(mapId, { ...research.levels, sector_expansion: level + 1 });
-    return { width: Math.max(gridWidth, target.width), height: Math.max(gridHeight, target.height) };
-  }, [research.levels, mapId, gridWidth, gridHeight]);
-
-  const items = ORDER.map((id) => {
-    const def = UPGRADE_DEFS[id];
-    const level = research.levels[id] ?? 0;
-    const cost = Object.entries(upgradeCost(id, level)) as [ResourceType, Decimal][];
-    const name = (res: ResourceType) => (res === 'energy' ? '⚡' : RESOURCE_LABEL[res]);
-    const missing = cost.filter(([res, amount]) => resources[res].amount.lt(amount));
-    return {
-      id,
-      name: def.name,
-      level,
-      maxLevel: def.maxLevel,
-      atMax: level >= def.maxLevel,
-      price: cost.map(([res, amount]) => `${formatNumber(amount)} ${name(res)}`).join(' + '),
-      // Чего не хватает и сколько: серая кнопка с ценой заставляла сверять её со складом самому.
-      missing: missing
-        .map(([res, amount]) => `${formatNumber(amount.sub(resources[res].amount))} ${name(res)}`)
-        .join(' и '),
-    };
-  });
-
   return (
     <div className="space-y-1.5">
-      {items.map(({ id, name, level, maxLevel, atMax, price, missing }) => (
-        <div key={id} className="flex items-center gap-3 rounded-md border border-edge bg-surface-2 p-2">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-baseline gap-2">
-              <span className="min-w-0 text-xs font-semibold text-content-primary">{name}</span>
-              <span className="shrink-0 text-2xs text-content-faint">
-                ур. {level} из {maxLevel}
-              </span>
-            </div>
-            <div className="mt-0.5 text-2xs text-content-secondary">
-              {id === 'sector_expansion' ? (
-                <>
-                  Поле <Change from={`${gridWidth}×${gridHeight}`} to={atMax ? null : `${sectorNext.width}×${sectorNext.height}`} />
-                  {!atMax &&
-                    (sectorNext.width === gridWidth && sectorNext.height === gridHeight ? (
-                      <span className="text-warning"> · поле уже больше этого уровня</span>
-                    ) : (
-                      <span className="text-content-faint"> · новые клетки справа и снизу</span>
-                    ))}
-                </>
-              ) : (
-                <>
-                  <Change
-                    from={EFFECT[id].at(research.levels)}
-                    to={atMax ? null : EFFECT[id].at({ ...research.levels, [id]: level + 1 })}
-                  />{' '}
-                  {EFFECT[id].text}
-                </>
-              )}
-            </div>
-            {!atMax && missing && (
-              <div className="mt-0.5 text-2xs text-warning">
-                <IconText>{`Не хватает ${missing}`}</IconText>
-              </div>
-            )}
-          </div>
-          {atMax ? (
-            <span className="shrink-0 text-2xs text-content-faint">предел</span>
-          ) : (
-            <button
-              type="button"
-              className="cyber-button min-w-[104px] shrink-0 px-3 py-1.5 text-xs"
-              disabled={missing !== ''}
-              onClick={() => buyUpgrade(id)}
-            >
-              <span className="block">Улучшить</span>
-              <span className="block text-2xs opacity-80">
-                <IconText>{price}</IconText>
-              </span>
-            </button>
-          )}
-        </div>
+      {ORDER.map((id) => (
+        <Row key={id} id={id} />
       ))}
     </div>
   );
 }
 
-function Change({ from, to }: { from: string; to: string | null }) {
+function Row({ id }: { id: UpgradeId }) {
+  const levels = useGameStore((s) => s.research.levels);
+  const buyUpgrade = useGameStore((s) => s.buyUpgrade);
+  const { name, maxLevel } = UPGRADE_DEFS[id];
+  const level = levels[id] ?? 0;
+  const atMax = level >= maxLevel;
+  const next = { ...levels, [id]: level + 1 };
+  const { price, missing } = useUpgradePrice(upgradeCost(id, level));
   return (
-    <span className="font-mono tabular-nums">
-      {from}
-      {to !== null && to !== from && (
+    <UpgradeRow name={name} level={level} maxLevel={maxLevel} price={price} missing={missing} onBuy={() => buyUpgrade(id)}>
+      {id === 'sector_expansion' ? (
+        <FieldSize next={atMax ? null : next} />
+      ) : (
         <>
-          {' → '}
-          <span className="text-accent">{to}</span>
+          <Change from={EFFECT[id].at(levels)} to={atMax ? null : EFFECT[id].at(next)} /> {EFFECT[id].text}
         </>
       )}
-    </span>
+    </UpgradeRow>
+  );
+}
+
+/*
+ * Размер поля до и после следующего уровня. Расширение — единственный способ изменить поле
+ * (раньше ещё был «+» у края карты и самопроизвольный рост при загрузке), поэтому цифры
+ * стоят прямо у кнопки: игрок видит, что именно покупает. Поле, выращенное старыми сейвами
+ * сверх формулы, не уменьшается — тогда ближайшие уровни честно ничего не добавляют.
+ */
+function FieldSize({ next }: { next: Levels | null }) {
+  const width = useGameStore((s) => s.grid.width);
+  const height = useGameStore((s) => s.grid.height);
+  const mapId = useGameStore((s) => s.maps.currentMapId);
+  const target = next && runGridSize(mapId, next);
+  const grows = target !== null && (target.width > width || target.height > height);
+  return (
+    <>
+      Поле{' '}
+      <Change
+        from={`${width}×${height}`}
+        to={target && `${Math.max(width, target.width)}×${Math.max(height, target.height)}`}
+      />
+      {target &&
+        (grows ? (
+          <span className="text-content-faint"> · новые клетки справа и снизу</span>
+        ) : (
+          <span className="text-warning"> · поле уже больше этого уровня</span>
+        ))}
+    </>
   );
 }

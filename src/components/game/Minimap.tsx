@@ -8,7 +8,9 @@ import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
 import { HEX_SIZE, hexCenter, hexPolygonPoints, hexWorldSize } from '../../core/math/hexLayout';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
-const MINIMAP_SIZE = 80; // фиксированный размер мини-карты в пикселях
+/** Сторона мини-карты, px. На 80 px рамка «где я» закрывала собой то, что обводит (bigplan 73). */
+const MINIMAP_SIZE = 132;
+const MINIMAP_SIZE_LARGE = 240;
 
 /*
  * Цвета категорий — ссылки на палитру интерфейса (CSS-переменные), а не hex: цвета правит
@@ -119,7 +121,7 @@ export const Minimap = () => {
     return parts.join('');
   }, [gridWidth, gridHeight]);
 
-  const mapSize = isExpanded ? MINIMAP_SIZE * 2 : MINIMAP_SIZE;
+  const mapSize = isExpanded ? MINIMAP_SIZE_LARGE : MINIMAP_SIZE;
 
   const world = hexWorldSize(gridWidth, gridHeight);
   const oversized = world.w > viewport.w * OVERSIZE || world.h > viewport.h * OVERSIZE;
@@ -160,34 +162,25 @@ export const Minimap = () => {
      * разворачивании, так что подобрать смещение константой было нельзя.
      */
     <div className="pointer-events-auto animate-scale-in">
-      <div className="glass rounded-md border border-edge p-3 shadow-elev-3">
-        <div className="flex items-center justify-between mb-2">
-          <span className="stat-label">Мини-карта</span>
-          <div className="flex gap-1">
-            <button
-              onClick={() => gameEvents.emit(GAME_EVENTS.GO_TO_BASE)}
-              className="cyber-button p-1 text-[10px]"
-              title="На базу"
-            >
-              <Home size={12} />
-            </button>
-            <button
-              onClick={() => setIsExpanded(!isExpanded)}
-              className="cyber-button p-1 text-[10px]"
-              title={isExpanded ? 'Уменьшить' : 'Увеличить'}
-            >
-              {isExpanded ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-            </button>
-            <button
-              onClick={() => setOpen(false)}
-              className="cyber-button p-1 text-[10px]"
-              title="Свернуть в кнопку"
-            >
-              <X size={12} />
-            </button>
-          </div>
+      <div className="glass rounded-md border border-edge p-1.5 shadow-elev-3">
+        <div className="mb-1 flex justify-end gap-1">
+          <button type="button" className="icon-btn" onClick={() => gameEvents.emit(GAME_EVENTS.GO_TO_BASE)} title="На базу" aria-label="На базу">
+            <Home size={14} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setIsExpanded(!isExpanded)}
+            title={isExpanded ? 'Уменьшить' : 'Увеличить'}
+            aria-label={isExpanded ? 'Уменьшить' : 'Увеличить'}
+          >
+            {isExpanded ? <Minimize2 size={14} /> : <Maximize2 size={14} />}
+          </button>
+          <button type="button" className="icon-btn" onClick={() => setOpen(false)} title="Свернуть" aria-label="Свернуть мини-карту">
+            <X size={14} />
+          </button>
         </div>
-        
+
         {/* Нажал или провёл — камера идёт туда: сворачивает её крестик, а не сама карта (bigplan 73). */}
         <div
           className="relative cursor-crosshair touch-none border border-edge bg-surface-base"
@@ -222,7 +215,7 @@ export const Minimap = () => {
                 <title>{`Здание на (${cell.gridX}, ${cell.gridY})`}</title>
               </polygon>
             ))}
-            <ViewFrame />
+            <ViewFrame world={world} />
           </svg>
         </div>
         {isExpanded && (
@@ -236,24 +229,28 @@ export const Minimap = () => {
           </div>
         )}
 
-        <div className="mt-2 pt-2 border-t border-cyber-gray/50 text-[10px] text-cyber-text-dim text-center">
-          Всего зданий: {cells.length}/{gridWidth * gridHeight}
-        </div>
       </div>
     </div>
   );
 };
 
 /** Что сейчас на экране. Своя подписка: камера двигается каждый кадр, а соты под ней — нет. */
-function ViewFrame() {
+function ViewFrame({ world }: { world: { w: number; h: number } }) {
   const visible = useCameraView((s) => s.visible);
   if (!visible) return null;
+  // За краем поля рамку обрезало бы вместе с её линией — и она читалась бы как незаконченная.
+  const inset = world.w / 100;
+  const left = Math.max(inset, visible.x);
+  const top = Math.max(inset, visible.y);
+  const right = Math.min(world.w - inset, visible.x + visible.w);
+  const bottom = Math.min(world.h - inset, visible.y + visible.h);
+  if (right <= left || bottom <= top) return null;
   return (
     <rect
-      x={visible.x}
-      y={visible.y}
-      width={visible.w}
-      height={visible.h}
+      x={left}
+      y={top}
+      width={right - left}
+      height={bottom - top}
       fill="none"
       stroke="var(--info)"
       strokeWidth={1.5}

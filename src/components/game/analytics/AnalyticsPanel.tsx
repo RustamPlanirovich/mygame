@@ -11,7 +11,7 @@ import { BarChart2, Calculator, Coins } from 'lucide-react';
 import { askConfirm } from '../../../features/confirmStore';
 import { useAnalyticsStore } from '../../../features/analyticsStore';
 import { resourceLabel } from '../../../core/i18n/label';
-import { Panel, Tabs, type TabItem } from '../../ui';
+import { Fold, Tabs, type TabItem } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
 import { ProductionChartsGrid } from './ProductionChart';
 import { ROICalculator } from './ROICalculator';
@@ -79,15 +79,10 @@ const ProductionTab = memo(function ProductionTab() {
     <div className="space-y-3">
       <PeriodTabs />
       {available.length > 0 && (
-        <Panel
-          title="Ресурсы на графиках"
-          actions={
-            selectedResources.length > 0 && (
-              <button onClick={() => setSelectedResources([])} className="btn btn-xs">
-                Сбросить выбор
-              </button>
-            )
-          }
+        // Свёрнуто: двадцать кнопок выбора отодвигали сами графики на полэкрана вниз (bigplan 73).
+        <Fold
+          title="Выбрать ресурсы"
+          note={selectedResources.length > 0 ? `показано ${selectedResources.length} из ${available.length}` : available.length > 6 ? 'показаны первые шесть' : 'показаны все'}
         >
           <div className="flex flex-wrap gap-2">
             {available.map((resource) => (
@@ -95,13 +90,18 @@ const ProductionTab = memo(function ProductionTab() {
                 key={resource}
                 onClick={() => toggleResource(resource)}
                 aria-pressed={selectedResources.includes(resource)}
-                className={`btn btn-xs capitalize ${selectedResources.includes(resource) ? 'btn-primary' : ''}`}
+                className={`btn btn-xs hud-touch ${selectedResources.includes(resource) ? 'btn-primary' : ''}`}
               >
                 {resourceLabel(resource)}
               </button>
             ))}
+            {selectedResources.length > 0 && (
+              <button onClick={() => setSelectedResources([])} className="btn btn-xs btn-ghost hud-touch">
+                Сбросить
+              </button>
+            )}
           </div>
-        </Panel>
+        </Fold>
       )}
       <p className="text-2xs leading-relaxed text-cyber-gray-500">
         Мощность базы: сколько здания выпускали бы с учётом уровней, режимов, бонусов и доли энергии. Простой без сырья и

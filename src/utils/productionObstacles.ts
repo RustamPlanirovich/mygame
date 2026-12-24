@@ -92,17 +92,22 @@ function goFor(node: GraphNode): Obstacle['go'] {
 
 function scarce(graph: ProductionGraph): Obstacle[] {
   return detectBottlenecks(graph).map(({ resource, node, recommendation, timeToDepletion }) => ({
-    key: `resource_${resource}`,
+    key: resourceKey(resource),
     tone: timeToDepletion === null ? 'bad' : 'warn',
     go: goFor(node),
     text: `${recommendation}${timeToDepletion === null ? '' : ` Запаса хватит на ${formatDuration(timeToDepletion)}.`}`,
   }));
 }
 
+/** Ключ строки списка, а не подпись. */
+function resourceKey(resource: string): string {
+  return `resource_${resource}`;
+}
+
 const isSaid = (obstacle: Obstacle, hold: ProductionHold | null): boolean => {
   if (!hold) return false;
   if (hold.kind === 'storage' || hold.kind === 'energy') return obstacle.key === hold.kind;
-  return hold.kind === 'resource' && obstacle.key === `resource_${hold.resource}`;
+  return hold.kind === 'resource' && obstacle.key === resourceKey(hold.resource);
 };
 
 /** Всё, что держит выпуск, кроме уже названной главной причины. */

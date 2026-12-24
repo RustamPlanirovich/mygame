@@ -39,7 +39,18 @@ function Strip({ plan }: { plan: ProductionPlan }) {
           {next ? <NextTitle item={next} /> : <span className="text-cyber-green"> · всё готово</span>}
         </span>
       </button>
-      {next && <NextButton item={next} />}
+      {next ? (
+        <NextButton item={next} />
+      ) : (
+        // Сделанный список сам над картой не нужен, но снять его может только тот, кто закрепил.
+        <button
+          type="button"
+          className="btn btn-xs hud-touch shrink-0"
+          onClick={() => void usePlansStore.getState().setPlanPinned(plan.id, false)}
+        >
+          Убрать
+        </button>
+      )}
     </div>
   );
 }
