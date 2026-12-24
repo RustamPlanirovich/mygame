@@ -26,12 +26,14 @@ import { UI_COLOR } from './tuning/colorParams';
  * Износа и ремонта в игре нет: панель обещала «−10 %/ч», но здоровье никто не менял и в выпуске
  * не учитывал. Вместе с ними убраны приоритеты 1–5 — их тоже никто не читал (аудит 12.2026, п. 71).
  */
-export type BuildingMode = 
-  | 'normal'
-  | 'overclock'
-  | 'economy'
-  | 'idle'
-  | 'maintenance';
+export type BuildingMode = 'normal' | 'overclock' | 'economy';
+
+/**
+ * «Ожидание» и «Обслуживание» — прежние режимы без выпуска (bigplan 73). Это был второй выключатель, причём
+ * хуже первого: здание стояло, а карта и список показывали его работающим. Старый сейв читает их как
+ * «выключено» (gameSave.ts), старые правила — как «выключить» (`retireModes` в buildingRules.ts).
+ */
+export const isRetiredMode = (mode: unknown): boolean => mode === 'idle' || mode === 'maintenance';
 
 /**
  * Конфигурация режима работы
@@ -85,30 +87,6 @@ export const BUILDING_MODES: Record<BuildingMode, BuildingModeConfig> = {
     energyMultiplier: 0.6,
     get color() {
       return UI_COLOR.mint[400].get();
-    },
-  },
-  idle: {
-    id: 'idle',
-    name: 'Ожидание',
-    emoji: '💤',
-    description: '0% производство, 10% потребление и энергии',
-    productionMultiplier: 0,
-    consumptionMultiplier: 0.1,
-    energyMultiplier: 0.1,
-    get color() {
-      return UI_COLOR.ink[400].get();
-    },
-  },
-  maintenance: {
-    id: 'maintenance',
-    name: 'Обслуживание',
-    emoji: '🔧',
-    description: '0% производство, 0% потребление и энергии',
-    productionMultiplier: 0,
-    consumptionMultiplier: 0,
-    energyMultiplier: 0,
-    get color() {
-      return UI_COLOR.amber[300].get();
     },
   },
 };
@@ -207,66 +185,6 @@ export const DEFAULT_BUILDING_SETTINGS: Omit<TileBuildingSettings, 'tileKey' | '
 };
 
 // ═══════════════════════════════════════════════════════════════
-// ПРЕСЕТЫ НАСТРОЕК
-// ═══════════════════════════════════════════════════════════════
-
-/**
- * ID пресета настроек
- */
-export type SettingsPresetId = 
-  | 'max_production'
-  | 'profit_focused'
-  | 'energy_saver'
-  | 'balanced';
-
-/**
- * Пресет настроек
- */
-export interface SettingsPreset {
-  id: SettingsPresetId;
-  name: string;
-  emoji: string;
-  description: string;
-  mode: BuildingMode;
-  autoSellThreshold?: number;     // % заполнения для авто-продажи
-}
-
-/**
- * Предопределённые пресеты
- */
-export const SETTINGS_PRESETS: Record<SettingsPresetId, SettingsPreset> = {
-  max_production: {
-    id: 'max_production',
-    name: 'Максимум производства',
-    emoji: '🏭',
-    description: 'Режим «Разгон»',
-    mode: 'overclock',
-  },
-  profit_focused: {
-    id: 'profit_focused',
-    name: 'Максимум прибыли',
-    emoji: '💰',
-    description: 'Режим «Экономия» и авто-продажа при 80% склада',
-    mode: 'economy',
-    autoSellThreshold: 80,
-  },
-  energy_saver: {
-    id: 'energy_saver',
-    name: 'Экономия энергии',
-    emoji: '⚡',
-    description: 'Режим «Экономия»',
-    mode: 'economy',
-  },
-  balanced: {
-    id: 'balanced',
-    name: 'Сбалансированный',
-    emoji: '🔄',
-    description: 'Режим «Обычный»',
-    mode: 'normal',
-  },
-};
-
-// ═══════════════════════════════════════════════════════════════
 // ХЕЛПЕРЫ
 // ═══════════════════════════════════════════════════════════════
 
@@ -278,36 +196,4 @@ export function createDefaultTileSettings(
   buildingId: string
 ): TileBuildingSettings {
   return { ...DEFAULT_BUILDING_SETTINGS, tileKey, buildingId };
-}
-
-/**
- * Применить пресет к настройкам
- * @param settings - текущие настройки
- * @param presetId - ID пресета
- * @param producedResources - список ресурсов, которые производит здание (для авто-продажи)
- */
-export function applyPreset(
-  settings: TileBuildingSettings,
-  presetId: SettingsPresetId,
-  producedResources?: ResourceType[]
-): TileBuildingSettings {
-  const preset = SETTINGS_PRESETS[presetId];
-  if (!preset) return settings;
-  
-  const newSettings = { ...settings };
-  newSettings.mode = preset.mode;
-  
-  // Если пресет предполагает авто-продажу и есть ресурсы для продажи
-  if (preset.autoSellThreshold !== undefined && producedResources && producedResources.length > 0) {
-    // Создаём autoSell конфиги для всех производимых ресурсов
-    const newAutoSell: AutoSellConfig[] = producedResources.map(resource => ({
-      enabled: true,
-      resource,
-      threshold: preset.autoSellThreshold!,
-      keepAmount: '0',
-    }));
-    newSettings.autoSell = newAutoSell;
-  }
-  
-  return newSettings;
 }

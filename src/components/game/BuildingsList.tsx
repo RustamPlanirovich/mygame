@@ -9,13 +9,9 @@
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { followIcarusLink } from '../../features/icarusLinks';
 import { openTile } from '../../features/goalNavigation';
 import { selectBuildings, showBuildingTile } from '../../features/mapNavigation';
-import { supplyLink } from '../../features/supplyLinks';
 import { getBuildingEmoji } from '../../core/constants/buildingEmoji';
-import type { ResourceType } from '../../core/gameTypes';
-import { resourceLabel } from '../../core/i18n/label';
 import { formatTime } from '../../core/math/format';
 import {
   baseRoster,
@@ -24,11 +20,10 @@ import {
   rosterJobs,
   type RosterGroup,
   type RosterJob,
-  type RosterProblem,
 } from '../../core/systems/buildingRoster';
-import { supplyAdvice } from '../../core/systems/supplyAdvice';
+import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { GameIcon } from '../ui/icons';
-import { PlaceLink } from './PlaceLink';
+import { ProblemText } from './building/ProblemText';
 
 /** Раз в секунду: список обходит все клетки, а меняется он медленнее, чем идёт шаг игры. */
 const REFRESH_MS = 1000;
@@ -46,57 +41,11 @@ function readRoster(): Roster {
   const state = useGameStore.getState();
   const platform = state.galaxies.platforms.find((p) => p.id === state.galaxies.activePlatformId);
   return {
-    groups: platform ? platformRoster(platform) : baseRoster(state),
+    groups: platform ? platformRoster(platform) : baseRoster(state, baseOutputMeter.stopped),
     jobs: rosterJobs((platform ?? state).grid, (platform ?? state).buildings),
     onPlatform: platform !== undefined,
     now: Date.now(),
   };
-}
-
-/** Чего нет — и куда за этим идти. Идти некуда — совет словами: ссылка в никуда хуже текста. */
-function MissingInput({ resource }: { resource: ResourceType }) {
-  const advice = supplyAdvice(resource, useGameStore.getState());
-  const link = supplyLink(advice.place);
-  const name = resourceLabel(resource);
-  if (!link) return <>нет сырья: {name}. {advice.text}</>;
-  return (
-    <>
-      нет сырья:{' '}
-      <button type="button" className="place-link" title={advice.text} onClick={() => followIcarusLink(link.target)}>
-        {name}
-        <span aria-hidden="true"> ▸</span>
-      </button>
-    </>
-  );
-}
-
-/** Причина простоя. Названное в ней — нажимается. */
-function ProblemText({ problem, onPlatform }: { problem: RosterProblem; onPlatform: boolean }) {
-  switch (problem.kind) {
-    case 'ruined':
-      return <>жила выработана — здание можно только снести</>;
-    case 'unpowered':
-      // У платформы сеть общая: дело не в расстоянии до генератора, а в нехватке.
-      if (onPlatform) return <>нет энергии</>;
-      return (
-        <>
-          вне энергосети: <PlaceLink target={{ to: 'building', buildingId: 'generator_mk1' }}>поставить генератор</PlaceLink>
-        </>
-      );
-    case 'no_deposit':
-      return <>стоит не на своей жиле</>;
-    case 'off':
-      return <>выключено</>;
-    case 'input':
-      return problem.resource ? <MissingInput resource={problem.resource} /> : <>нет сырья</>;
-    case 'full':
-      if (!problem.resource) return <>склад полон</>;
-      return (
-        <>
-          склад полон: <PlaceLink target={{ to: 'warehouse' }}>{resourceLabel(problem.resource)}</PlaceLink>
-        </>
-      );
-  }
 }
 
 type Filter = 'stuck' | 'busy' | 'all';

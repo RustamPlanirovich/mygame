@@ -13,6 +13,8 @@ import { getCultureBuilding, isCultureBuilding, scienceToResearchRate } from '..
 import { resourceLabel } from '../i18n/label';
 import { plural } from '../i18n/plural';
 import { D, formatNumber } from '../math/format';
+import { BASE_RESOURCE_MAX } from './baseStorage';
+import { expandWarehouseProductionMultipliers } from './storageNetwork';
 import { CREDITS_PER_SECOND, INFLUENCE_PER_SECOND, RP_PER_SECOND } from '../production/currencyRates';
 
 const CURRENCIES = [
@@ -36,6 +38,33 @@ export function outputText(building: Pick<Building, 'id' | 'production'>, level:
     if (rate !== undefined) parts.push(`${label} ${formatNumber(D(rate).mul(level))}/с`);
   }
   return parts.length > 0 ? parts.join(', ') : null;
+}
+
+/** Очки, влияние и кредиты клетки: `work` — какую долю отдаёт здание при такой энергосети. null — валют не даёт. */
+export function currencyText(buildingId: string, level: number, work = 1): string | null {
+  const parts = CURRENCIES.filter(({ rates }) => rates[buildingId] !== undefined).map(
+    ({ label, rates }) => `${label} ${paceText(D(rates[buildingId]).mul(level * work))}`,
+  );
+  return parts.length > 0 ? parts.join(', ') : null;
+}
+
+/**
+ * Сколько места добавляет склад: «Руда +1.00K, Лёд +1.00K и ещё 21». `bonus` — исследования и батареи: без
+ * них панель обещала «+500 за уровень», а лимит рос на тысячу (bigplan 71). null — место не прибавляет.
+ */
+export function capacityText(
+  building: Pick<Building, 'id' | 'productionMultipliers'>,
+  level: number,
+  bonus: (resource: ResourceType) => number,
+  limit: number,
+): string | null {
+  const adds = Object.entries(
+    expandWarehouseProductionMultipliers(building.id, building.productionMultipliers, BASE_RESOURCE_MAX),
+  ) as Array<[ResourceType, Decimal]>;
+  if (adds.length === 0) return null;
+  const parts = adds.map(([res, n]) => `${resourceLabel(res)} +${formatNumber(D(n).mul(level).mul(bonus(res)))}`);
+  const more = parts.length - limit;
+  return parts.slice(0, limit).join(', ') + (more > 0 ? ` и ещё ${more}` : '');
 }
 
 /** Боевые числа обороны. Уровень на них не влияет (upgradeUse.ts), поэтому его здесь и нет. */

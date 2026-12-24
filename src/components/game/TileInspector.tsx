@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { getBasePos } from '../../core/systems/baseGrid';
-import { getBuildingIcon } from '../../core/constants/buildingIcons';
 import {
   depositLeft,
   depositRatio,
@@ -28,7 +27,6 @@ import { BuildingsList } from './BuildingsList';
 export function TileInspector() {
   const { grid, platformId, platformTileState } = useActiveGrid();
   const buildings = useGameStore((s) => s.buildings);
-  const selectBuild = useGameStore((s) => s.selectBuild);
 
   const selectedKey = grid.selected ? `${grid.selected.x},${grid.selected.y}` : null;
   const buildingId = selectedKey ? grid.tiles[selectedKey] : null;
@@ -67,13 +65,6 @@ export function TileInspector() {
     return buildings.find((b) => b.id === buildingId) ?? null;
   }, [buildingId, buildings]);
 
-  const selectedBuild = useMemo(() => {
-    if (!grid.selectedBuildId) return null;
-    return buildings.find((b) => b.id === grid.selectedBuildId) ?? null;
-  }, [buildings, grid.selectedBuildId]);
-
-  const SelectedBuildIcon = selectedBuild ? getBuildingIcon(selectedBuild.id) : null;
-
   /*
    * Контекст клетки со зданием — считается здесь, один раз, и раздаётся вкладкам. Уровень,
    * остановка, стройка и разрушение раньше выводились по месту в каждом блоке прокрутки.
@@ -110,44 +101,20 @@ export function TileInspector() {
    */
   return (
     <div className="p-3">
-      <div className="cyber-panel">
-        {/* Строка про режим строительства нужна только когда он включён — «выкл» первой
-            строкой инспектора ничего не сообщало, но занимало место. */}
-        {selectedBuild ? (
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <div className="text-xs text-cyber-text-dim">
-              Режим строительства:{' '}
-              <span className="text-cyber-text inline-flex items-center gap-2">
-                {SelectedBuildIcon ? <SelectedBuildIcon size={14} className="text-cyber-text" /> : null}
-                <span>{selectedBuild.name}</span>
-              </span>
-            </div>
-            <button className="cyber-button text-xs py-2 px-3" onClick={() => selectBuild(null)}>
-              ОТМЕНА
-            </button>
-          </div>
-        ) : null}
-
-        {!grid.selected ? (
-          <BuildingsList />
-        ) : isBaseSelected ? (
-          <BaseTileView grid={grid} basePos={basePos} />
-        ) : ctx ? (
-          /*
-            key по клетке (и платформе) — это и есть правило «клик по новой клетке открывает
-            „Обзор“»: другая клетка монтирует инспектор заново с вкладкой по умолчанию. Та же
-            клетка на базе и на платформе — разные клетки, отсюда префикс.
-          */
-          <BuildingInspector key={`${platformId ?? 'base'}:${ctx.tileKey}`} ctx={ctx} />
-        ) : (
-          <EmptyTileView
-            coord={grid.selected}
-            deposit={deposit}
-            depositInfo={depositInfo}
-            selectedBuild={selectedBuild}
-          />
-        )}
-      </div>
+      {!grid.selected ? (
+        <BuildingsList />
+      ) : isBaseSelected ? (
+        <BaseTileView grid={grid} />
+      ) : ctx ? (
+        /*
+          key по клетке (и платформе) — это и есть правило «клик по новой клетке открывает
+          „Обзор“»: другая клетка монтирует инспектор заново с вкладкой по умолчанию. Та же
+          клетка на базе и на платформе — разные клетки, отсюда префикс.
+        */
+        <BuildingInspector key={`${platformId ?? 'base'}:${ctx.tileKey}`} ctx={ctx} />
+      ) : (
+        <EmptyTileView deposit={deposit} depositInfo={depositInfo} />
+      )}
     </div>
   );
 }

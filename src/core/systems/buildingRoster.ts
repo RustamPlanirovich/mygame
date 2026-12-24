@@ -13,9 +13,10 @@ import { D } from '../math/format';
 import { isTileRuined, requiredDepositForBuilding } from './deposits';
 import { scanGrid } from './gridScan';
 import { isInputMissing } from './inputShortage';
+import { isStorageFull } from './storageAlarm';
 
 export type RosterProblem =
-  | { kind: 'ruined' | 'unpowered' | 'off' | 'no_deposit' }
+  | { kind: 'ruined' | 'unpowered' | 'off' | 'no_deposit' | 'policy' }
   | { kind: 'input' | 'full'; resource?: ResourceType };
 
 export interface RosterIssue {
@@ -50,7 +51,7 @@ export interface RosterJob {
 type RosterState = Pick<GameState, 'buildings' | 'resources' | 'grid'>;
 
 /** Чем раньше в списке, тем важнее: при равном счёте называем то, что само не пройдёт. */
-const SEVERITY: readonly RosterProblem['kind'][] = ['ruined', 'unpowered', 'no_deposit', 'input', 'full', 'off'];
+const SEVERITY: readonly RosterProblem['kind'][] = ['ruined', 'unpowered', 'no_deposit', 'policy', 'input', 'full', 'off'];
 
 const problemKey = (problem: RosterProblem): string =>
   'resource' in problem && problem.resource ? [problem.kind, problem.resource].join(':') : problem.kind;
@@ -127,31 +128,48 @@ export function rosterJobs(grid: Pick<GridState, 'tiles' | 'tileJobs'>, building
     .sort((a, b) => a.finishAt - b.finishAt);
 }
 
+/**
+ * Почему стоит здание базы; null — работает. Одно правило на список и на само здание: список писал «склад
+ * полон», когда здание ещё работало на второй выпуск, а инспектор — наоборот (bigplan 73).
+ */
+export function baseTileProblem(
+  key: string,
+  building: Building,
+  { grid, resources, isPowered, autoStopped }: {
+    grid: Pick<GridState, 'depositReserves' | 'buffers'>;
+    resources: GameState['resources'];
+    /** Клетка в зоне энергосети. */
+    isPowered: boolean;
+    /** Виды, остановленные политикой «авто-стоп»: снаружи это неотличимо от поломки. */
+    autoStopped?: ReadonlySet<string>;
+  },
+): RosterProblem | null {
+  if (isTileRuined(requiredDepositForBuilding(building.id), grid.depositReserves, key)) return { kind: 'ruined' };
+  const needsPower = (building.energyConsumption?.gt(0) ?? false) || D(building.consumption?.energy ?? 0).gt(0);
+  if (needsPower && !building.powerGridRadius && !isPowered) return { kind: 'unpowered' };
+  if (autoStopped?.has(building.id)) return { kind: 'policy' };
+  for (const [id, need] of Object.entries(building.consumption ?? {})) {
+    if (id === 'energy') continue;
+    const buffered = Number(grid.buffers[key]?.[id as ResourceType] ?? 0);
+    const stock = resources[id as ResourceType]?.amount.toNumber() ?? 0;
+    if (isInputMissing(buffered, stock, D(need).toNumber())) return { kind: 'input', resource: id as ResourceType };
+  }
+  // Полон хотя бы один выпуск — здание ещё работает на остальные; стоит, когда полны все.
+  const outputs = Object.keys(building.production ?? {}).filter((id) => id !== 'energy') as ResourceType[];
+  const full = outputs.filter((id) => resources[id] && isStorageFull(resources[id]));
+  return outputs.length > 0 && full.length === outputs.length ? { kind: 'full', resource: full[0] } : null;
+}
+
 /** Здания базы. */
-export function baseRoster({ buildings, resources, grid }: RosterState): RosterGroup[] {
+export function baseRoster({ buildings, resources, grid }: RosterState, autoStopped?: ReadonlySet<string>): RosterGroup[] {
   const byId = new Map(buildings.map((b) => [b.id, b]));
   const stopped: Record<string, boolean> = { ...grid.tileDisabled };
   for (const key in grid.tileJobs ?? {}) stopped[key] = true;
   const scan = scanGrid({ tiles: grid.tiles, buildingsById: byId, tileDisabled: stopped, width: grid.width, height: grid.height });
 
   return collect(grid, byId, (key, building) => {
-    if (isTileRuined(requiredDepositForBuilding(building.id), grid.depositReserves, key)) return { kind: 'ruined' };
     const [x, y] = key.split(',').map(Number);
-    const needsPower = (building.energyConsumption?.gt(0) ?? false) || D(building.consumption?.energy ?? 0).gt(0);
-    if (needsPower && !building.powerGridRadius && !scan.isPowered(x, y)) return { kind: 'unpowered' };
-    for (const [id, need] of Object.entries(building.consumption ?? {})) {
-      if (id === 'energy') continue;
-      const buffered = Number(grid.buffers[key]?.[id as ResourceType] ?? 0);
-      const stock = resources[id as ResourceType]?.amount.toNumber() ?? 0;
-      if (isInputMissing(buffered, stock, D(need).toNumber())) return { kind: 'input', resource: id as ResourceType };
-    }
-    // Полон хотя бы один выпуск — здание ещё работает на остальные; стоит, когда полны все.
-    const outputs = Object.keys(building.production ?? {}).filter((id) => id !== 'energy') as ResourceType[];
-    const full = outputs.filter((id) => {
-      const r = resources[id];
-      return r && r.max.gt(0) && r.amount.gte(r.max.mul(0.99));
-    });
-    return outputs.length > 0 && full.length === outputs.length ? { kind: 'full', resource: full[0] } : null;
+    return baseTileProblem(key, building, { grid, resources, isPowered: scan.isPowered(x, y), autoStopped });
   });
 }
 

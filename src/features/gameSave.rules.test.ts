@@ -191,3 +191,31 @@ describe('миграция условий в правила', () => {
     expect(settings?.conditions).toBeUndefined();
   });
 });
+
+describe('режимы «Ожидание» и «Обслуживание» (bigplan 73)', () => {
+  const loadWithMode = (mode: string, building: string) => {
+    const save = legacySave([]);
+    save.saveVersion = SAVE_VERSION;
+    save.grid.tiles = { '1,1': building };
+    Object.assign(save.grid.tileSettings['1,1'], { buildingId: building, mode, conditions: undefined, rules: [] });
+    return loadSavePayload(save).grid;
+  };
+
+  it('здание стояло — выключенным и остаётся, а не запускается само после обновления', () => {
+    for (const mode of ['idle', 'maintenance']) {
+      const grid = loadWithMode(mode, 'steel_smelter_mk1');
+      expect(grid?.tileDisabled?.['1,1']).toBe(true);
+      expect(grid?.tileSettings?.['1,1'].mode).toBe('normal');
+    }
+  });
+
+  it('рабочий режим читается как был и здание не выключает', () => {
+    const grid = loadWithMode('economy', 'steel_smelter_mk1');
+    expect(grid?.tileDisabled?.['1,1']).toBeUndefined();
+    expect(grid?.tileSettings?.['1,1'].mode).toBe('economy');
+  });
+
+  it('то, что выключить нельзя, просто работает: включить его обратно игроку было бы нечем', () => {
+    expect(loadWithMode('idle', 'generator_mk1')?.tileDisabled?.['1,1']).toBeUndefined();
+  });
+});

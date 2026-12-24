@@ -10,7 +10,6 @@
  */
 
 import { useMemo } from 'react';
-import { Zap } from 'lucide-react';
 import { useGameStore } from '../../../features/gameStore';
 import { formatMultiplier, formatPercent } from '../../../core/math/format';
 import { calculateProximityBonus, getAdjacentBuildings, ruleText } from '../../../core/math/proximity';
@@ -21,6 +20,7 @@ import { getBuildingsWithCoordinates } from '../../../utils/proximityHelpers';
 import { GameIcon, IconText } from '../../ui/icons';
 import type { BuildingTileContext, TilePlacement } from './model';
 import { SectionTitle } from './shared';
+import { PlaceLink } from '../PlaceLink';
 
 interface NeighborhoodTabProps {
   ctx: BuildingTileContext;
@@ -86,47 +86,30 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
     <div className="space-y-3">
       {/* ── Энергосеть ── */}
       <div>
-        <SectionTitle><GameIcon icon="⚡" /> Энергосеть</SectionTitle>
+        <SectionTitle>Энергосеть</SectionTitle>
         {!placement ? (
           // На платформе зон покрытия нет: энергосеть общая.
-          <div className="text-xs p-2 rounded border bg-cyber-dark/40 border-cyber-gray/30 text-cyber-text-dim">
-            <GameIcon icon="🛰️" /> Энергосеть платформы общая: зон покрытия нет, клетку питает любая
-            электростанция платформы.
-          </div>
+          <p className="text-[12px] text-content-muted">
+            У платформы сеть общая: клетку питает любая её электростанция, где бы та ни стояла.
+          </p>
+        ) : placement.power.isPowerSource ? (
+          <p className="text-[12px] leading-snug text-content-secondary">
+            Само раздаёт энергию на {placement.power.radius} {plural(placement.power.radius, 'клетку', 'клетки', 'клеток')} вокруг, пока
+            работает: выключенный или строящийся источник никого не питает.
+          </p>
+        ) : placement.power.isPowered ? (
+          <p className="text-[12px] text-accent">Клетка в энергосети</p>
         ) : (
-          <div className={`text-xs p-2 rounded border ${
-            placement.power.isPowerSource
-              ? 'bg-cyan-900/20 border-cyan-500/30 text-cyan-300'
-              : placement.power.isPowered
-              ? 'bg-green-900/20 border-green-500/30 text-green-300'
-              : 'bg-red-900/30 border-red-500/50 text-red-300'
-          }`}>
-            <div className="flex items-center gap-2 font-bold">
-              <Zap size={14} className={placement.power.isPowerSource ? 'text-cyan-400' : placement.power.isPowered ? 'text-green-400' : 'text-red-400'} />
-              {placement.power.isPowerSource ? (
-                <span><GameIcon icon="⚡" /> Источник энергии (радиус: {placement.power.radius} {plural(placement.power.radius, 'клетка', 'клетки', 'клеток')})</span>
-              ) : placement.power.isPowered ? (
-                <span><GameIcon icon="✅" /> В зоне энергопокрытия</span>
-              ) : (
-                <span><GameIcon icon="⚠️" /> ВНЕ ЗОНЫ ЭНЕРГОПОКРЫТИЯ</span>
-              )}
-            </div>
-            {!placement.power.isPowerSource && !placement.power.isPowered && (
-              <div className="text-[10px] text-red-200/80 mt-1 space-y-0.5">
-                <div><GameIcon icon="💡" /> Постройте электростанцию или подстанцию поблизости!</div>
-                <div>
-                  {placement.power.nearest
-                    ? `Ближайший работающий источник — ${placement.power.nearest.name}: ${placement.power.nearest.distance} кл. отсюда при радиусе ${placement.power.nearest.radius}.`
-                    : 'На карте нет ни одного работающего источника энергии.'}
-                </div>
-              </div>
-            )}
-            {placement.power.isPowerSource && (
-              <div className="text-[10px] opacity-80 mt-1">
-                Питает клетки в радиусе, пока само работает: отключённый или строящийся источник
-                никого не питает.
-              </div>
-            )}
+          <div className="space-y-0.5 text-[12px] leading-snug">
+            <p className="font-semibold text-danger">
+              Вне энергосети:{' '}
+              <PlaceLink target={{ to: 'building', buildingId: 'generator_mk1' }}>поставить генератор</PlaceLink>
+            </p>
+            <p className="text-content-secondary">
+              {placement.power.nearest
+                ? `Ближайший работающий источник — «${placement.power.nearest.name}»: до него ${placement.power.nearest.distance} кл., а достаёт он на ${placement.power.nearest.radius}.`
+                : 'На карте нет ни одного работающего источника энергии.'}
+            </p>
           </div>
         )}
       </div>
@@ -134,24 +117,24 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
       {/* ── Логистика: штраф за дальность от базы ── */}
       {placement && producesGoods && (
         <div>
-          <SectionTitle><GameIcon icon="🚚" /> Логистика</SectionTitle>
-          <div className="text-xs p-2 rounded border bg-cyber-dark/40 border-cyber-gray/30 space-y-1">
+          <SectionTitle>Логистика</SectionTitle>
+          <div className="space-y-1 text-[12px] text-content-secondary">
             <div className="flex items-center justify-between">
-              <span className="text-cyber-text-dim">До базы</span>
-              <span className="font-mono text-cyber-text">{placement.logistics.distanceToBase} кл.</span>
+              <span className="text-content-muted">До базы</span>
+              <span className="font-mono text-content-primary">{placement.logistics.distanceToBase} кл.</span>
             </div>
             {/* Тот же выбор склада, что у тика и слоя «Потоки» (bigplan 48). */}
             <div className="flex items-center justify-between gap-2">
-              <span className="text-cyber-text-dim">Сдаёт выпуск в</span>
-              <span className="font-mono text-cyber-text text-right">{placement.storage.label}</span>
+              <span className="text-content-muted">Сдаёт выпуск в</span>
+              <span className="font-mono text-content-primary text-right">{placement.storage.label}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-cyber-text-dim">Выпуск после доставки</span>
-              <span className={`font-mono ${placement.logistics.efficiency < 1 ? 'text-orange-400' : 'text-cyber-green'}`}>
+              <span className="text-content-muted">Выпуск после доставки</span>
+              <span className={`font-mono ${placement.logistics.efficiency < 1 ? 'text-warning' : 'text-accent'}`}>
                 {formatPercent(placement.logistics.efficiency, 0)}
               </span>
             </div>
-            <div className="text-[10px] text-cyber-gray-light">
+            <div className="text-[12px] text-content-muted">
               {placement.logistics.exempt
                 ? 'Добывающее здание: штрафа за дальность нет — его место выбирает жила.'
                 : placement.logistics.inHubZone
@@ -166,30 +149,30 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
 
       {/* ── Синергия и штрафы соседей ── */}
       <div>
-        <SectionTitle><GameIcon icon="🔗" /> Синергия и штрафы</SectionTitle>
+        <SectionTitle>Синергия и штрафы</SectionTitle>
         {platformId ? (
-          <div className="text-xs text-cyber-gray-light">
+          <div className="text-[12px] text-content-muted">
             Тик платформы соседство не учитывает: бонусов и штрафов за соседей там нет.
           </div>
         ) : proximity.rules.length === 0 ? (
-          <div className="text-xs text-cyber-gray-light">
+          <div className="text-[12px] text-content-muted">
             У этого здания нет правил соседства: соседи не дают ему ни бонусов, ни штрафов.
           </div>
         ) : (
           <div className="space-y-1">
             {proximity.bonuses.length === 0 ? (
-              <div className="text-xs text-cyber-gray-light">Сейчас ни одно правило не срабатывает.</div>
+              <div className="text-[12px] text-content-muted">Сейчас ни одно правило не срабатывает.</div>
             ) : (
               proximity.bonuses.map((b, i) => (
-                <div key={i} className="flex items-center justify-between gap-2 text-xs">
-                  <span className={b.multiplier >= 1 ? 'text-green-300' : 'text-red-300'}>
+                <div key={i} className="flex items-center justify-between gap-2 text-[12px]">
+                  <span className={b.multiplier >= 1 ? 'text-accent' : 'text-danger'}>
                     <IconText>{b.description}</IconText>
                   </span>
                   <span className="font-mono shrink-0">{formatMultiplier(b.multiplier)}</span>
                 </div>
               ))
             )}
-            <div className="text-[10px] text-cyber-gray-light pt-1 border-t border-cyber-gray/30">
+            <div className="text-[12px] text-content-muted pt-1 border-t border-edge-subtle">
               Правила здания: {proximity.rules.map((r) => ruleText(r)).join('; ')}
             </div>
           </div>
@@ -198,18 +181,18 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
 
       {/* ── Производственный район ── */}
       <div>
-        <SectionTitle><GameIcon icon="location_city" /> Район</SectionTitle>
+        <SectionTitle>Район</SectionTitle>
         {platformId ? (
-          <div className="text-xs text-cyber-gray-light">На платформе районов нет.</div>
+          <div className="text-[12px] text-content-muted">На платформе районов нет.</div>
         ) : proximity.district ? (
-          <div className="text-xs p-2 rounded border bg-green-900/20 border-green-500/30 text-green-300">
+          <div className="text-[12px] text-accent">
             <IconText>{proximity.district.description}</IconText>
-            <div className="text-[10px] text-cyber-gray-light mt-0.5">
+            <div className="text-[12px] text-content-muted mt-0.5">
               В районе {proximity.district.buildings.length} {plural(proximity.district.buildings.length, 'здание', 'здания', 'зданий')}, множитель {formatMultiplier(proximity.district.bonus)}.
             </div>
           </div>
         ) : (
-          <div className="text-xs text-cyber-gray-light">
+          <div className="text-[12px] text-content-muted">
             Клетка не входит ни в один район. Район складывается из нескольких зданий одной
             категории (от 3 до 5 — зависит от типа), стоящих не дальше 4 клеток друг от друга.
           </div>
@@ -218,30 +201,30 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
 
       {/* Что тик реально применяет: у множителя соседства одна цифра на весь тип здания. */}
       {!platformId && (
-        <div className="text-[10px] text-cyber-gray-light">
+        <div className="text-[12px] text-content-muted">
           Тик применяет к выпуску этого здания множитель соседства {formatMultiplier(appliedProximity)} —
           среднее по всем клеткам, где оно стоит (бонус района входит сюда же).
         </div>
       )}
 
       {/* ── Кто рядом ── */}
-      <div className="pt-2 border-t border-cyber-gray/50">
-        <SectionTitle><GameIcon icon="hexagon" /> Соседние клетки</SectionTitle>
-        <div className="space-y-0.5 text-xs">
+      <div className="pt-2 border-t border-edge-subtle">
+        <SectionTitle>Соседние клетки</SectionTitle>
+        <div className="space-y-0.5 text-[12px]">
           {neighbors.touchesBase && (
-            <div className="text-cyber-blue"><GameIcon icon="🏠" /> Центральная база</div>
+            <div className="text-info"><GameIcon icon="🏠" /> Центральная база</div>
           )}
           {neighbors.list.map(([name, count]) => (
             <div key={name} className="flex items-center justify-between">
-              <span className="text-cyber-text">{name}</span>
-              {count > 1 && <span className="font-mono text-cyber-text-dim">×{count}</span>}
+              <span className="text-content-primary">{name}</span>
+              {count > 1 && <span className="font-mono text-content-muted">×{count}</span>}
             </div>
           ))}
           {neighbors.list.length === 0 && !neighbors.touchesBase && (
-            <div className="text-cyber-gray-light">Рядом нет зданий.</div>
+            <div className="text-content-muted">Рядом нет зданий.</div>
           )}
           {neighbors.empty > 0 && (
-            <div className="text-[10px] text-cyber-gray-light">Свободных клеток рядом: {neighbors.empty}</div>
+            <div className="text-[12px] text-content-muted">Свободных клеток рядом: {neighbors.empty}</div>
           )}
         </div>
       </div>

@@ -540,26 +540,6 @@ export function resetBuildingRuleCache(): void {
 }
 
 /**
- * Остановить или запустить клетку — ЕДИНСТВЕННОЕ место, где меняется `grid.tileDisabled`
- * поштучно (bigplan 42). Возвращает частичное состояние для `set`.
- *
- * Возвращает ПУСТОЙ патч, если значение не меняется: кэш ставок производства сравнивает
- * `tileDisabledRef` по ссылке (см. `core/systems/construction.ts`), и новый объект на каждую
- * секундную проверку правил сбрасывал бы пересчёт всей базы.
- */
-function setTileDisabled(state: GameState, tileKey: string, disabled: boolean): Partial<GameState> {
-  const current = state.grid.tileDisabled?.[tileKey] ?? false;
-  if (current === disabled) return {};
-
-  const tileDisabled = { ...(state.grid.tileDisabled ?? {}) };
-  if (disabled) tileDisabled[tileKey] = true;
-  // Ложь не храним: запись `false` для каждой когда-либо выключенной клетки — мусор в сейве.
-  else delete tileDisabled[tileKey];
-
-  return { grid: { ...state.grid, tileDisabled } };
-}
-
-/**
  * Снимок величин для правил автоматизации. Считается ОДИН раз на всю базу: правила читают
  * общебазовые показатели, и пересчитывать их на каждую клетку значило бы умножить работу
  * на число зданий без единого нового числа.
@@ -10196,23 +10176,6 @@ export const useGameStore = create<GameState>((set, get) => ({
   setBuildingMode: (tileKey: string, mode: BuildingMode) => {
     const updateTileSettings = get().updateTileSettings;
     updateTileSettings(tileKey, { mode });
-  },
-
-  /**
-   * Включить/выключить здание (bigplan 42).
-   *
-   * Пишет ТОЛЬКО в `grid.tileDisabled` — единственный флаг остановки. Раньше здесь было ещё
-   * и `tileSettings.enabled`, а кнопка «ОТКЛЮЧИТЬ» в инспекторе (`toggleBuildingDisabled`)
-   * писала лишь `tileDisabled`: в обратную сторону состояния расходились, и тумблер в
-   * настройках показывал «работает» у остановленного здания.
-   */
-  setBuildingEnabled: (tileKey: string, enabled: boolean) => {
-    set((state) => {
-      // Тот же запрет, что у кнопки в инспекторе и у массового выключения.
-      const buildingId = state.grid.tiles[tileKey];
-      if (!buildingId || !isBuildingDisableable(buildingId)) return state;
-      return setTileDisabled(state, tileKey, !enabled);
-    });
   },
 
   /**

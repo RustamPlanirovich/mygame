@@ -25,7 +25,7 @@
 
 import type { ResourceType } from '../gameTypes';
 import type { AutoSellConfig, BuildingMode } from '../gameTypes.buildings';
-import { BUILDING_MODES } from '../gameTypes.buildings';
+import { BUILDING_MODES, isRetiredMode } from '../gameTypes.buildings';
 import { resourceLabel } from '../i18n/label';
 
 // ═══════════════════════════════════════════════════════════════
@@ -271,7 +271,7 @@ export const RULE_ACTIONS: Record<RuleActionType, RuleActionMeta> = {
     needsMode: true,
     needsResource: false,
     needsThreshold: false,
-    hint: 'Переключить на разгон, экономию или другой режим.',
+    hint: 'Переключить на разгон, экономию или обычный режим.',
   },
   auto_sell_on: {
     id: 'auto_sell_on',
@@ -980,7 +980,8 @@ export function migrateLegacyConditions(raw: unknown): BuildingRule[] {
     const actionType: RuleActionType =
       rawAction === 'disable' ? 'disable' : rawAction === 'switch_mode' ? 'switch_mode' : 'enable';
     const mode = cond.targetMode as BuildingMode | undefined;
-    if (actionType === 'switch_mode' && (!mode || !BUILDING_MODES[mode])) continue;
+    // Режим без выпуска доживает до `retireModes`: выбросить его значило бы потерять правило.
+    if (actionType === 'switch_mode' && (!mode || (!BUILDING_MODES[mode] && !isRetiredMode(mode)))) continue;
 
     const id = typeof cond.id === 'string' && cond.id ? cond.id : `legacy_${i}`;
     const migrated: RuleTrigger = { id: `${id}_t0`, metric, op, value };
@@ -996,4 +997,21 @@ export function migrateLegacyConditions(raw: unknown): BuildingRule[] {
   }
 
   return rules;
+}
+
+/**
+ * Правила, переключавшие здание в режим без выпуска, — в правила про выключатель (bigplan 73).
+ *
+ * Обратно такое здание включало правило с рабочим режимом. Выключенному одного режима мало, поэтому за каждым
+ * из них встаёт пара «включить» с теми же условиями: иначе здание остановилось бы навсегда. Правил о таких
+ * режимах нет — возвращается тот же список.
+ */
+export function retireModes(rules: BuildingRule[]): BuildingRule[] {
+  const stops = ({ action }: BuildingRule) => action?.type === 'switch_mode' && isRetiredMode(action.mode);
+  if (!rules.some(stops)) return rules;
+  return rules.flatMap((rule) => {
+    if (stops(rule)) return [{ ...rule, action: { type: 'disable' as const } }];
+    if (rule.action?.type !== 'switch_mode') return [rule];
+    return [rule, { ...rule, id: `${rule.id}_on`, name: undefined, action: { type: 'enable' as const } }];
+  });
 }

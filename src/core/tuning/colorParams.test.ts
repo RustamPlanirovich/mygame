@@ -389,10 +389,8 @@ describe('значения по умолчанию совпадают с пал�
     ]);
   });
 
-  it('режимы и приоритеты зданий', () => {
-    expect(Object.values(BUILDING_MODES).map((m) => m.color)).toEqual([
-      '#8be9fd', '#ff5555', '#3ee07f', '#7f849f', '#ffb86c',
-    ]);
+  it('режимы зданий', () => {
+    expect(Object.values(BUILDING_MODES).map((m) => m.color)).toEqual(['#8be9fd', '#ff5555', '#3ee07f']);
   });
 });
 

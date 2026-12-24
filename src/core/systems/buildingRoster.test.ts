@@ -86,6 +86,11 @@ describe('список стоящих зданий', () => {
     expect(smelter?.issues.map((i) => i.problem.kind)).toEqual(['unpowered', 'input', 'off']);
   });
 
+  it('остановленное политикой названо: сырьё есть, склад пуст, а здание стоит', () => {
+    const row = baseRoster(game(powered), new Set(['steel_smelter_mk1'])).find((g) => g.buildingId === 'steel_smelter_mk1');
+    expect(row?.issues[0]).toMatchObject({ problem: { kind: 'policy' }, keys: ['5,6', '6,5'] });
+  });
+
   it('сломанное — выше выключенного: выключил сам игрок', () => {
     const off = { '7,5': 'carbon_harvester_mk1', '7,6': 'carbon_harvester_mk1', '6,6': 'carbon_harvester_mk1' };
     const state = game(

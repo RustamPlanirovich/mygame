@@ -72,31 +72,15 @@ beforeEach(() => {
 });
 
 describe('один флаг остановки', () => {
-  it('тумблер настроек пишет туда же, откуда читает кнопка инспектора', () => {
-    placeMine([]);
-    useGameStore.getState().setBuildingEnabled(TILE, false);
-    expect(disabled()).toBe(true);
-
-    useGameStore.getState().setBuildingEnabled(TILE, true);
-    expect(disabled()).toBe(false);
-  });
-
-  it('включённое здание не оставляет записи `false` в сейве', () => {
-    // Хранить ложь для каждой когда-либо выключенной клетки — мусор в сохранении.
-    placeMine([]);
-    useGameStore.getState().setBuildingEnabled(TILE, false);
-    useGameStore.getState().setBuildingEnabled(TILE, true);
-    expect(TILE in (useGameStore.getState().grid.tileDisabled ?? {})).toBe(false);
-  });
-
-  it('кнопка инспектора и тумблер настроек видят друг друга', () => {
+  it('кнопка здания и полоса выделения пишут в одно место и видят друг друга', () => {
     placeMine([]);
     useGameStore.getState().toggleBuildingDisabled({ x: 3, y: 4 });
     expect(disabled()).toBe(true);
 
-    // Раньше здесь состояния расходились: панель показывала «работает» у остановленного здания.
-    useGameStore.getState().setBuildingEnabled(TILE, true);
+    useGameStore.getState().setBuildingsDisabled([{ x: 3, y: 4 }], false);
     expect(disabled()).toBe(false);
+    // Хранить ложь для каждой когда-либо выключенной клетки — мусор в сохранении.
+    expect(TILE in (useGameStore.getState().grid.tileDisabled ?? {})).toBe(false);
   });
 });
 
