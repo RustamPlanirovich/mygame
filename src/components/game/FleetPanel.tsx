@@ -8,9 +8,9 @@ import { costIcon, costLabel } from '../../core/i18n/costLabel';
 import { formatRemaining, progressOf, remainingMs } from '../../core/systems/jobs';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { askDestruction } from '../../features/confirmStore';
-import { scrapShipMessage } from '../../core/systems/confirmTexts';
+import { SHIP_SCRAP_REFUND_RATE, scrapShipMessage } from '../../core/systems/confirmTexts';
 import type { Price } from '../../core/systems/baseStock';
-import { canPay, costLines, shipRepairCost, shipUpgradeGain, shortageLines, type CostLine } from '../../core/systems/shipCost';
+import { SHIP_REPAIR_SHARE, canPay, costLines, shipRepairCost, shipUpgradeGain, shortageLines, type CostLine } from '../../core/systems/shipCost';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import {
   FLEET_BASE_SHARE,
@@ -269,7 +269,7 @@ export function FleetPanel() {
               key={ship.id}
               ship={ship}
               upgradeLines={linesOf(calculateShipUpgradeCost(ship.type, ship.upgradeLevel) as Price)}
-              repairLines={linesOf(shipRepairCost(ship.type))}
+              repairLines={linesOf(shipRepairCost(ship))}
               shortageOf={shortageOf}
               onUpgrade={() => upgradeShip(ship.id)}
               onAssign={(targetId) => assignShip(ship.id, targetId)}
@@ -292,7 +292,8 @@ export function FleetPanel() {
             <li>• Без назначения — резерв: при включённой «Автозащите» летит туда, где идёт бой, и возвращается</li>
             <li>• У базы флот берёт на себя до {formatPercent(FLEET_BASE_SHARE.get(), 0)} волны, у платформы и каравана принимает до {formatPercent(FLEET_FIRE_SHARE.get(), 0)} огня — турели и щиты нужны всегда</li>
             <li>• В бою корабли теряют прочность и получают опыт. Вне боя чинятся сами: {formatPercent(FLEET_DOCK_REPAIR_PER_MINUTE.get(), 0)} в минуту</li>
-            <li>• Ремонт за 20% стоимости постройки — мгновенный. Утилизация возвращает 30% ресурсов</li>
+            <li>• Мгновенный ремонт платный и берёт за недостающую прочность: корабль на грани гибели — {formatPercent(SHIP_REPAIR_SHARE.get(), 0)} цены постройки. Утилизация возвращает {formatPercent(SHIP_SCRAP_REFUND_RATE, 0)} ресурсов</li>
+            <li>• С караваном корабль уходит на один рейс, а потом возвращается на прежний пост</li>
             <li>• Флагман даёт кораблям на своём посту +{formatPercent(FLEET_FLAGSHIP_BONUS.get(), 0)} урона; два флагмана не складываются</li>
           </ul>
         </div>

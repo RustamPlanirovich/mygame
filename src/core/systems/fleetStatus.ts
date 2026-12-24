@@ -44,7 +44,11 @@ export function shipStatus(ship: Ship, posts: readonly FleetPost[], autoDefend: 
       text: ms === null ? 'В доке: чинится только за ресурсы' : `В доке ещё ${formatRemaining(ms)}, ${then}`,
     };
   }
-  if (place) return ship.onCall ? { tone: 'called', text: `Вылетел на помощь: ${place}` } : { tone: 'post', text: `На посту: ${place}` };
+  if (place) {
+    if (ship.onCall) return { tone: 'called', text: `Вылетел на помощь: ${place}` };
+    const home = posts.find((p) => p.id === ship.homePost)?.name;
+    return { tone: 'post', text: `На посту: ${place}${home ? `. После рейса вернётся: ${home}` : ''}` };
+  }
   if (!autoDefend) return { tone: 'reserve', text: 'В резерве: «Автозащита» выключена, в бой не летит' };
   if (ship.hp.lt(ship.maxHp.mul(FLEET_CALL_SHARE.get()))) {
     return { tone: 'reserve', text: `В резерве, чинится: вылетит с ${formatPercent(FLEET_CALL_SHARE.get(), 0)} прочности` };

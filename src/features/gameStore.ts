@@ -263,7 +263,7 @@ import { platformLossMessage, rememberLostPlatforms } from '../core/systems/plat
 import {
   BASE_POST,
   FleetSession,
-  assignShipTo,
+  orderShip,
   baseNeedDps,
   dpsToClear,
   fleetFireShare,
@@ -6912,7 +6912,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (shipIndex === -1) return state;
       
       // «Без назначения» приходит пустой строкой: раньше корабль вставал «на защиту» ничего.
-      const updatedShip = assignShipTo(state.fleet.ships[shipIndex], targetId);
+      const updatedShip = orderShip(state.fleet.ships[shipIndex], targetId, state.intergalacticLogistics.caravans);
       
       const newShips = [...state.fleet.ships];
       newShips[shipIndex] = updatedShip;
@@ -6934,7 +6934,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const ship = state.fleet.ships[shipIndex];
       
       // Та же цена, что на карточке корабля (bigplan 71, Б19).
-      const purse = payFromBase(purseOf(state), shipRepairCost(ship.type));
+      const purse = payFromBase(purseOf(state), shipRepairCost(ship));
       if (!purse) return state;
 
       // Чинится на месте и остаётся на своём посту: раньше ремонт молча снимал корабль с защиты.
@@ -10579,7 +10579,9 @@ function prepareLoadedSave(rawSave: unknown): () => void {
   ]);
   const ships = restored.fleet.ships.map((ship) => {
     if (!ship.assignedTo || posts.has(ship.assignedTo)) return ship;
-    const { assignedTo: _gone, onCall: _call, ...free } = ship;
+    const { assignedTo: _gone, onCall: _call, homePost, ...free } = ship;
+    // Караван доехал, пока игрока не было: охранник возвращается на свой пост, как и в игре (bigplan 73).
+    if (homePost && posts.has(homePost)) return { ...free, assignedTo: homePost };
     return { ...free, status: ship.status === 'defending' ? ('idle' as const) : ship.status };
   });
 

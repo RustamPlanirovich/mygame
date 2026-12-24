@@ -275,7 +275,7 @@ export function fullGameState(now: number): LoadedGameState {
       ships: [
         full<Ship>({
           id: 's1', type: 'cruiser', name: 'Крейсер', level: 3, maxHp: D(400), hp: D(350), dps: D(20), armor: D(5),
-          speed: 6, assignedTo: PLATFORM_ID, onCall: true, inBattle: true, status: 'defending', experience: 17.5, upgradeLevel: 2,
+          speed: 6, assignedTo: PLATFORM_ID, onCall: true, homePost: 'main_base', inBattle: true, status: 'defending', experience: 17.5, upgradeLevel: 2,
         }),
       ],
       autoDefend: false,

@@ -10,18 +10,35 @@ import type Decimal from 'break_eternity.js';
 import { blueprintForTechnology } from '../constants/blueprints';
 import { SHIP_DEFINITIONS, calculateShipStats } from '../constants/ships';
 import { getTechnologyForBuilding, isBuildingUnlocked } from '../constants/technologies';
-import type { Building, Ship, ShipType, TechnologyId } from '../gameTypes';
+import type { Building, Ship, TechnologyId } from '../gameTypes';
 import { costLabel } from '../i18n/costLabel';
 import { technologyLabel } from '../i18n/label';
 import { D, formatNumber } from '../math/format';
 import { rankProducers } from '../plans/planChain';
+import { balanceNumber } from '../tuning/balance';
 import { scalePrice, type Price } from './baseStock';
 
-/** Ремонт — доля цены постройки. Её же списывает `repairShip`. */
-const SHIP_REPAIR_SHARE = 0.2;
+/**
+ * Ремонт за ресурсы — доля цены постройки, и только за недостающую прочность (bigplan 73). Царапина в
+ * одиннадцать единиц стоила столько же, сколько корабль на грани гибели, а в доке она заживает даром.
+ */
+export const SHIP_REPAIR_SHARE = balanceNumber({
+  key: 'fleet.repair_share',
+  group: 'Флот',
+  section: 'Ремонт',
+  label: 'Цена мгновенного ремонта корабля без единицы прочности',
+  hint: 'Доля цены постройки. За половину урона — половина этой цены; в доке ремонт бесплатный',
+  default: 0.2,
+  min: 0,
+  max: 1,
+  step: 0.05,
+});
 
-export const shipRepairCost = (type: ShipType): Price =>
-  scalePrice(SHIP_DEFINITIONS[type].buildCost as Price, SHIP_REPAIR_SHARE);
+/** Цена ремонта этого корабля сейчас. Её же списывает `repairShip`. */
+export function shipRepairCost({ type, hp, maxHp }: Pick<Ship, 'type' | 'hp' | 'maxHp'>): Price {
+  const damage = maxHp.gt(0) ? Math.min(1, Math.max(0, 1 - hp.div(maxHp).toNumber())) : 0;
+  return scalePrice(SHIP_DEFINITIONS[type].buildCost as Price, SHIP_REPAIR_SHARE.get() * damage);
+}
 
 export interface CostLine {
   id: string;

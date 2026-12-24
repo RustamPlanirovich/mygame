@@ -6,7 +6,7 @@ import { producersOf } from '../plans/planChain';
 import { D } from '../math/format';
 import type { ShipType, TechnologyId } from '../gameTypes';
 import { useGameStore } from '../../features/gameStore';
-import { canPay, costLines, shipRepairCost, shipUpgradeGain, shortageLines, sourceHint } from './shipCost';
+import { SHIP_REPAIR_SHARE, canPay, costLines, shipRepairCost, shipUpgradeGain, shortageLines, sourceHint } from './shipCost';
 
 const nothing = {} as Record<TechnologyId, boolean>;
 
@@ -72,12 +72,21 @@ describe('показанное совпадает с тем, что сделае
     expect(gain.dps.to.gt(gain.dps.from)).toBe(true);
   });
 
+  it('цена ремонта — по доле урона, а не одна на царапину и на пробоину (bigplan 73)', () => {
+    const credits = (hp: number) => D(shipRepairCost({ type: 'fighter', hp: D(hp), maxHp: D(100) }).credits!).toNumber();
+    const full = SHIP_REPAIR_SHARE.get() * D(SHIP_DEFINITIONS.fighter.buildCost.credits!).toNumber();
+    expect(credits(0)).toBeCloseTo(full, 6);
+    expect(credits(50)).toBeCloseTo(full / 2, 6);
+    expect(credits(92)).toBeCloseTo(full * 0.08, 6);
+    expect(credits(100)).toBe(0);
+  });
+
   it('ремонт списывает показанную цену', () => {
-    giveShip(0.3);
+    const hurt = giveShip(0.3);
     const before = useGameStore.getState().currency.credits;
     useGameStore.getState().repairShip('s1');
     const s = useGameStore.getState();
     expect(s.fleet.ships[0].hp.eq(s.fleet.ships[0].maxHp)).toBe(true);
-    expect(before.sub(s.currency.credits).toNumber()).toBe(D(shipRepairCost('fighter').credits!).toNumber());
+    expect(before.sub(s.currency.credits).toNumber()).toBeCloseTo(D(shipRepairCost(hurt).credits!).toNumber(), 6);
   });
 });
