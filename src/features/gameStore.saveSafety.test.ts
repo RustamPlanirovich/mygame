@@ -49,6 +49,14 @@ describe('до загрузки сейва не пишется ничего', ()
     expect(creditsOf(server.state.rows[0])).toBe(5000);
   });
 
+  it('новая игра без сохранений открывается и по обычному ответу, и по 404 прежнего сервера', async () => {
+    for (const old of [false, true]) {
+      server.state.old = old;
+      const tab = await openTab();
+      expect(await tab.load()).toMatchObject({ ok: true });
+    }
+  });
+
   it('вкладку скрыли, пока сейв едет: запись не уходит, база цела', async () => {
     server.addRow({ data: saved });
     const release = server.hold('GET /api/saves/latest/manual');

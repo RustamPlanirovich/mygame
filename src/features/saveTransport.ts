@@ -90,7 +90,8 @@ export async function putSave(payload: PutSaveBody, playerWaits = false): Promis
 /** Последнее сохранение слота. Без номера — текущего слота аккаунта; старый сервер номер не читает. */
 export const getLatestSave = (slotId: number | null = null): Promise<Reply> =>
   request(
-    `/api/saves/latest/manual${slotId === null ? '' : `?slotId=${slotId}`}`,
+    // `empty=ok` — «сохранений нет» обычным ответом, а не 404: у новичка это не сбой (bigplan 71).
+    `/api/saves/latest/manual?empty=ok${slotId === null ? '' : `&slotId=${slotId}`}`,
     { headers: getAuthHeaders() },
     LOAD_TIMEOUT_MS,
   );

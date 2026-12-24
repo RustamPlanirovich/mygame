@@ -45,6 +45,18 @@ describe('тело запроса', () => {
   });
 });
 
+it('за последним сейвом идём с просьбой «пусто — не ошибка»: у новичка в консоли не должно быть 404', async () => {
+  const urls: string[] = [];
+  vi.stubGlobal('fetch', async (url: string) => {
+    urls.push(url);
+    return new Response('{"ok":false,"error":"NO_SAVES_FOR_SLOT"}');
+  });
+  await getLatestSave();
+  await getLatestSave(7);
+  const asked = urls.map((url) => Object.fromEntries(new URL(url, 'http://game').searchParams));
+  expect(asked).toEqual([{ empty: 'ok' }, { empty: 'ok', slotId: '7' }]);
+});
+
 it('зависший запрос заканчивается по сроку, а не держит запись вечно', async () => {
   vi.useFakeTimers();
   vi.stubGlobal(
