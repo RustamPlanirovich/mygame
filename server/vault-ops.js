@@ -98,6 +98,24 @@ export function refuseSandboxDeposit(data, { kind }) {
   });
 }
 
+/**
+ * Заёмное в сейф не вносят (bigplan 71): сейф переживает престиж, а долг банку сгорает, и круг «взял
+ * кредит — внёс — начал заново» печатал кредиты. Игра проверяет то же сама (borrowedDeposit.ts), здесь —
+ * для вкладок прежней сборки. Долг — как `outstandingDebt` на клиенте: действующие кредиты и непогашенный
+ * остаток после дефолта (у старых дефолтов отметки `defaultedAt` нет, и взыскивать по ним нечего).
+ */
+export function refuseBorrowedDeposit(data, { kind, resource, amountU }) {
+  if (kind !== 'deposit' || resource !== VAULT_CREDITS || !Array.isArray(data.finance?.loans)) return;
+  const debt = data.finance.loans
+    .filter((loan) => loan?.status === 'active' || (loan?.status === 'defaulted' && loan.defaultedAt != null))
+    .reduce((sum, loan) => sum.add(stockOf(loan.remainingBalance).max(0)), new Decimal(0));
+  if (!debt.gt(0)) return;
+  if (stockOf(data.currency?.credits).sub(debt).gte(new Decimal(fromUnits(amountU)))) return;
+  throw new Refusal(400, 'BORROWED_DEPOSIT', {
+    message: 'Внести столько нельзя: часть кредитов — заёмные, их нужно вернуть банку. Погасите кредит или внесите меньше. Ничего не изменилось.',
+  });
+}
+
 const unreadable = () =>
   new Refusal(400, 'VAULT_SAVE_UNREADABLE', { message: 'Этого ресурса нет в сохранении. Обновите страницу.' });
 
