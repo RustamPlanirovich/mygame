@@ -58,12 +58,15 @@ function DealCard({
         <span className="text-sm font-semibold text-content-primary">{title}</span> по{' '}
         <span className="font-mono tabular-nums text-content-secondary">{formatNumber(price)} ₡</span>
       </h3>
-      <p className="text-xs text-content-muted">
-        {sumLabel}{' '}
-        <span className={`font-mono text-sm font-semibold tabular-nums ${tone === 'primary' ? 'text-accent' : 'text-info'}`}>
-          {formatNumber(sum)} ₡
-        </span>
-      </p>
+      {/* Рынок товар не продаёт — «заплатите 0.00 ₡» обещало его даром. */}
+      {sum.gt(0) && (
+        <p className="text-xs text-content-muted">
+          {sumLabel}{' '}
+          <span className={`font-mono text-sm font-semibold tabular-nums ${tone === 'primary' ? 'text-accent' : 'text-info'}`}>
+            {formatNumber(sum)} ₡
+          </span>
+        </p>
+      )}
       <ActionButton block tone={tone} reason={deal.refusal} onClick={onDeal}>
         {deal.refusal ? verb : `${verb} ${pieces(deal.amount)}`}
       </ActionButton>
