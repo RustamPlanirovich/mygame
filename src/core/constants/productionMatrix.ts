@@ -5,17 +5,17 @@ export const PRODUCTION_MATRIX_UPGRADE_DEFS: Record<
   { name: string; description: string; maxLevel: number }
 > = {
   cold_fusion: {
-    name: 'Cold Fusion',
+    name: 'Холодный синтез',
     description: 'Снижает потребление энергии у производственных зданий.',
     maxLevel: 10,
   },
   molecular_stability: {
-    name: 'Molecular Stability',
+    name: 'Стабильность молекул',
     description: 'Даёт шанс удвоить выпуск (кроме энергии).',
     maxLevel: 12,
   },
   auto_sort: {
-    name: 'Auto-Sort',
+    name: 'Автосортировка',
     description: 'Если полный склад одного продукта глушит завод с несколькими продуктами, списывает его излишек.',
     maxLevel: 10,
   },

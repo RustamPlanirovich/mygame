@@ -424,7 +424,7 @@ export const SettingsPanel: React.FC = () => {
 
                 <VolumeSlider
                   label="Звуки интерфейса"
-                  hint="Клик по клетке, постройка, снос, завершение работ"
+                  hint="Нажатие на клетку, постройка, снос, завершение работ"
                   value={settings.audio.sfxVolume}
                   disabled={settings.audio.muteAll || loadState !== 'ready'}
                   onChange={(v) => changeAudio({ sfxVolume: v })}

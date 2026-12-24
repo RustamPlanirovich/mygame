@@ -12,6 +12,7 @@ import { useGameStore } from '../../../features/gameStore';
 import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
 import { formatNumber } from '../../../core/math/format';
 import { depositLabel, resourceLabel } from '../../../core/i18n/label';
+import { plural } from '../../../core/i18n/plural';
 import { Badge, EmptyState } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 import {
@@ -127,12 +128,12 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         )}
 
         {facts.powerGridRadius !== null && (
-          <StatRow label="Радиус энергосети" value={`${facts.powerGridRadius} клеток`} />
+          <StatRow label="Радиус энергосети" value={`${facts.powerGridRadius} ${plural(facts.powerGridRadius, 'клетка', 'клетки', 'клеток')}`} />
         )}
         {facts.logisticsRadius !== null && (
           <StatRow
             label="Логистическая зона"
-            value={`${facts.logisticsRadius} клеток — внутри штрафа дальности нет`}
+            value={`${facts.logisticsRadius} ${plural(facts.logisticsRadius, 'клетка', 'клетки', 'клеток')} — внутри штрафа дальности нет`}
           />
         )}
 

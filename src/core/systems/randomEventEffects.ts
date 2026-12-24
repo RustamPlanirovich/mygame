@@ -13,6 +13,8 @@ import { checkStorageRoom } from './storageRoom';
 import { addBoost } from './activeBoosts';
 import { formatRemaining } from './jobs';
 import { D } from '../math/format';
+import { resourceLabel } from '../i18n/label';
+import { wholeNumber } from '../i18n/rewardLabel';
 import { pickFreeTechnology } from './freeTechnology';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { EVENT_CONFIGS, EVENT_EFFECTS } from '../constants/randomEvents';
@@ -406,27 +408,27 @@ function formatEventDescription(config: import('../constants/randomEvents').Even
   // Заменяем плейсхолдеры на реальные значения
   if (effects?.resourceGain) {
     const resources = Object.entries(effects.resourceGain)
-      .map(([type, amount]) => `${amount?.toFixed(0)} ${RESOURCE_NAMES_RU[type] || type}`)
+      .map(([type, amount]) => `${wholeNumber(amount)} ${RESOURCE_NAMES_RU[type] || resourceLabel(type)}`)
       .join(', ');
     description = description.replace('{resources}', resources);
-    description = description.replace('{oreGain}', (effects.resourceGain as any).ore?.toFixed(0) || '0');
-    description = description.replace('{carbonGain}', (effects.resourceGain as any).carbon?.toFixed(0) || '0');
+    description = description.replace('{oreGain}', wholeNumber((effects.resourceGain as any).ore));
+    description = description.replace('{carbonGain}', wholeNumber((effects.resourceGain as any).carbon));
   }
   
   if (effects?.resourceLoss) {
     const resources = Object.entries(effects.resourceLoss)
       .filter(([_, amount]) => amount && amount.gt(0))
-      .map(([type, amount]) => `${amount?.toFixed(0)} ${RESOURCE_NAMES_RU[type] || type}`)
+      .map(([type, amount]) => `${wholeNumber(amount)} ${RESOURCE_NAMES_RU[type] || resourceLabel(type)}`)
       .join(', ');
-    description = description.replace('{resourcesLost}', resources || 'ресурсов');
+    description = description.replace('{resourcesLost}', resources || 'ничего');
   }
   
   if (effects?.researchPointsGain) {
-    description = description.replace('{rpGain}', effects.researchPointsGain.toFixed(0));
+    description = description.replace('{rpGain}', wholeNumber(effects.researchPointsGain));
   }
   
   if (effects?.energyLoss) {
-    description = description.replace('{energyLoss}', effects.energyLoss.toFixed(0));
+    description = description.replace('{energyLoss}', wholeNumber(effects.energyLoss));
   }
   
   if (effects?.productionMultiplier) {

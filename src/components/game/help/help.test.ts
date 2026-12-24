@@ -23,6 +23,7 @@ import { BUILDINGS_WITH_PROXIMITY } from '../../../core/constants/buildings';
 import { evolutionSteps } from '../../../core/constants/buildingEvolutions';
 import { galaxyBonusLimits } from '../../../core/systems/galaxyBonuses';
 import { INITIAL_RESOURCES } from '../../../core/constants/initialState';
+import { CULTURE_BUILDINGS } from '../../../core/constants/cultureBuildings';
 import { POLICIES } from '../../../core/constants/policies';
 import { tradeTerms } from '../../../core/systems/marketPrice';
 import { INFLUENCE_PER_SECOND } from '../../../core/production/currencyRates';
@@ -364,6 +365,26 @@ function catalog(): Building[] {
     },
   ];
 }
+
+describe('справка о культуре сходится с замками зданий (bigplan 73)', () => {
+  const text = HELP_ARTICLES.map((article) => article.body).find((body) => body.includes('## Уровни культуры'))!;
+  const level = (id: keyof typeof CULTURE_BUILDINGS) => CULTURE_BUILDINGS[id].requiredCultureLevel ?? 1;
+
+  it('парк и библиотека — с начала, остальное — на названных уровнях', () => {
+    expect(text).toContain('Парк и библиотеку можно строить с самого начала');
+    expect([level('park_mk1'), level('library_mk1')]).toEqual([1, 1]);
+    const named: Array<[RegExp, Array<keyof typeof CULTURE_BUILDINGS>]> = [
+      [/(\d+)-й — музеи,\s+театры и университеты/, ['museum_mk1', 'theater_mk1', 'university_mk1']],
+      [/(\d+)-й — стадионы, обсерватории и телебашни/, ['stadium_mk1', 'observatory_mk1', 'broadcast_tower_mk1']],
+      [/(\d+)-й — «Монумент»/, ['monument_mk1', 'museum_mk2', 'theater_mk2']],
+      [/(\d+)-й — «Вечный Маяк»/, ['monument_mk3']],
+    ];
+    for (const [pattern, ids] of named) {
+      const said = Number(text.match(pattern)?.[1]);
+      expect(ids.map(level)).toEqual(ids.map(() => said));
+    }
+  });
+});
 
 describe('справочник зданий', () => {
   it('раскладывает здания по группам по данным, а не по названию', () => {

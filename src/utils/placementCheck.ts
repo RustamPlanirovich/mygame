@@ -5,6 +5,8 @@
 
 import { hexDistance } from '../core/math/hexGeometry';
 import type { Building } from '../core/gameTypes';
+import { plural } from '../core/i18n/plural';
+import { ruleText } from '../core/math/proximity';
 import { evaluatePlacementQuality, getBuildingsWithCoordinates } from './proximityHelpers';
 import { isLocationPowered, getNearestPowerSource } from './powerGridHelpers';
 import type { ProximityWarning } from '../components/game/ProximityWarningModal';
@@ -57,7 +59,7 @@ export function checkBuildingPlacement(
         level: 'warning',
         icon: UNPOWERED_ICON,
         message: nearest 
-          ? `Здание вне зоны энергопокрытия: работать не будет, пока рядом нет источника. До ближайшего клеток: ${distance}.`
+          ? `Здание вне зоны энергопокрытия: работать не будет, пока рядом нет источника. До ближайшего — ${distance} ${plural(distance, 'клетка', 'клетки', 'клеток')}.`
           : 'Здание вне зоны энергопокрытия: работать не будет. Поставьте рядом генератор или подстанцию.',
       });
     }
@@ -108,7 +110,7 @@ export function checkBuildingPlacement(
         warnings.push({
           level: 'critical',
           icon: '🚫',
-          message: rule.description,
+          message: ruleText(rule),
         });
       }
     }
@@ -136,7 +138,7 @@ export function checkBuildingPlacement(
         warnings.push({
           level: 'critical',
           icon: '⚠️',
-          message: rule.description,
+          message: ruleText(rule),
         });
       }
     }
@@ -146,7 +148,7 @@ export function checkBuildingPlacement(
       warnings.push({
         level: 'info',
         icon: '✨',
-        message: rule.description.replace('{count}', '1+'),
+        message: ruleText(rule),
       });
     }
 
@@ -155,7 +157,7 @@ export function checkBuildingPlacement(
       warnings.push({
         level: 'warning',
         icon: '⚠️',
-        message: rule.description.replace('{count}', '1+'),
+        message: ruleText(rule),
       });
     }
   }

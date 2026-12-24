@@ -75,9 +75,14 @@ export interface IcarusLine {
   cooldownSec?: number;
   /**
    * Текст, зависящий от состояния. Если задан — побеждает `text`.
-   * Нужен ровно одной реплике: ответ на «Покажись!» меняется с каждым престижем.
+   * `fresh` — предметы, о которых реплика ещё не говорила (см. `subjects`).
    */
-  dynamicText?: (state: GameState) => string;
+  dynamicText?: (state: GameState, fresh?: readonly string[]) => string;
+  /**
+   * О чём именно реплика: о каждом предмете она говорит один раз (bigplan 73). «Жила на исходе» звучала
+   * пять раз подряд об одной и той же клетке, а о соседней могла промолчать: таймер у них был общий.
+   */
+  subjects?: (state: GameState) => string[];
   /** Условие: пора ли это говорить. */
   when: (state: GameState) => boolean;
   /**
@@ -111,6 +116,9 @@ function lowDeposits(state: GameState): string[] {
     return depositLeft(reserves, key) > 0 && depositRatio(reserves, key) < DEPOSIT_LOW_RATIO;
   }).map(([key]) => key);
 }
+
+/** Сколько клеток назвать в одной реплике: остальные — числом. */
+const NAMED_DEPOSITS = 3;
 
 /** Доля заполнения накопителя энергии, 0..1. `max = 0` считаем пустым баком. */
 function energyFraction(state: GameState): number {
@@ -310,7 +318,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'energy_starving',
     channel: 'critical',
-    cooldownSec: 180,
+    cooldownSec: 900,
     // Не «всё встанет»: при нуле здания работают на долю выработки, и именно поэтому
     // накопитель сам не наполнится (Scens/18, §1). Выход — выработка, и генератор ставится при нуле.
     text: 'Накопитель пуст. Здания работают на долю выработки, и сам он не наполнится. Генератор ставится и при нуле — добавьте выработку или выключите потребителя.',
@@ -321,7 +329,13 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'base_under_fire',
     channel: 'critical',
-    cooldownSec: 90,
+    /*
+     * Волны идут каждые две минуты, и слабая база слышала это на каждой (bigplan 73). Теперь — раз за беду:
+     * снова только после того, как корпус починился, и не чаще раза в четверть часа. О каждой опасной
+     * волне говорит плашка поверх карты.
+     */
+    cooldownSec: 900,
+    rearm: (state) => state.combat.baseHp.gte(state.combat.baseMaxHp.mul(0.7)),
     text: 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
     // С работающей турелью «ничего нет» — неправда, а совет другой: её одной мало.
     dynamicText: (state) =>
@@ -329,7 +343,10 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
         ? withStorageHint(state, 'По станции работают. Прочность падает: обороны не хватает или ей не хватает энергии. Нужна ещё турель или щит.')
         : 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
     when: (state) =>
-      state.combat.enemies.length > 0 && state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7)),
+      // «Падает» — это потеря в нынешней волне, а не след прошлой.
+      state.combat.enemies.length > 0 &&
+      (state.combat.wave?.hullLost ?? 0) > 0 &&
+      state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7)),
   },
   {
     /*
@@ -353,20 +370,26 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     /*
      * Жила на исходе (Scens/19, этап 2.4): выработанная жила — разрушенный добытчик
      * (deposits.ts, bigplan 38), и узнать об этом постфактум значит потерять здание молча.
-     * Говорим при 15 % остатка, повторяем не чаще получаса: за это время игрок либо нашёл
-     * новую жилу, либо решил, что ему всё равно.
+     * Говорим при 15 % остатка, о каждой клетке один раз и называем её: искать одну тощую жилу
+     * среди сорока добытчиков игроку было нечем (bigplan 73). Пауза собирает соседние в одну реплику.
      */
     id: 'deposit_running_low',
     channel: 'critical',
-    cooldownSec: 1800,
+    cooldownSec: 600,
+    subjects: lowDeposits,
     text: 'Жила под добытчиком почти выработана. Когда она кончится, здание разрушится — ставьте следующее на свежую жилу заранее.',
-    dynamicText: (state) => {
-      const low = lowDeposits(state);
-      const type = state.grid.deposits?.[low[0]];
-      // depositLabel, а не сырой id в запасном варианте (CLAUDE.md, «Подписи»).
-      const name = type ? depositLabel(type) : 'ресурса';
-      const pct = Math.round(depositRatio(state.grid.depositReserves, low[0]) * 100);
-      return `Жила ${name} под добытчиком выработана: осталось ${pct} %. Когда она кончится, здание разрушится — ставьте следующее на свежую жилу заранее.`;
+    dynamicText: (state, fresh = lowDeposits(state)) => {
+      const cells = fresh.slice(0, NAMED_DEPOSITS).map((key) => {
+        const type = state.grid.deposits?.[key];
+        const pct = Math.max(1, Math.round(depositRatio(state.grid.depositReserves, key) * 100));
+        // depositLabel, а не сырой id в запасном варианте (CLAUDE.md, «Подписи»).
+        return `${type ? `${depositLabel(type)}, ` : ''}клетка (${key.replace(',', ', ')}) — ${pct} %`;
+      });
+      const rest = fresh.length - cells.length;
+      const list = `${cells.join('; ')}${rest > 0 ? `; и ещё ${rest}` : ''}`;
+      return fresh.length === 1
+        ? `Жила на исходе: ${list}. Когда она кончится, здание разрушится — ставьте следующее на свежую жилу заранее.`
+        : `Жилы на исходе: ${list}. Когда они кончатся, здания разрушатся — ставьте следующие на свежие жилы заранее.`;
     },
     when: (state) => lowDeposits(state).length > 0,
   },

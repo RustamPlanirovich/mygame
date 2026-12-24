@@ -37,7 +37,7 @@ type RosterState = Pick<GameState, 'buildings' | 'resources' | 'grid'>;
 const SEVERITY: readonly RosterProblem['kind'][] = ['ruined', 'unpowered', 'no_deposit', 'input', 'full', 'off'];
 
 const problemKey = (problem: RosterProblem): string =>
-  'resource' in problem && problem.resource ? `${problem.kind}:${problem.resource}` : problem.kind;
+  'resource' in problem && problem.resource ? [problem.kind, problem.resource].join(':') : problem.kind;
 
 const PLATFORM_PROBLEM: Partial<Record<PlatformTileState, RosterProblem>> = {
   no_deposit: { kind: 'no_deposit' },

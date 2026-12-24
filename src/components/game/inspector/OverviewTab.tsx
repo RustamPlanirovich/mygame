@@ -48,7 +48,7 @@ import { planDemolition } from '../../../core/systems/demolition';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { activeGridOf } from '../../../core/systems/activeGrid';
 import { downgradeRefund } from '../../../core/systems/baseStock';
-import { demolishMessage, formatRefundRange } from '../../../core/systems/confirmTexts';
+import { demolishMessage, downgradeMessage, formatRefundRange } from '../../../core/systems/confirmTexts';
 import { askDestruction } from '../../../features/confirmStore';
 import { expandWarehouseProductionMultipliers, isStorageBuilding } from '../../../core/systems/storageNetwork';
 import { GameIcon, IconText } from '../../ui/icons';
@@ -172,6 +172,19 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   const downgradeRate = DOWNGRADE_REFUND_RATE.get();
   // Понижение отдаёт ₡ только из уплаченных за улучшения этой клетки (bigplan 71, А1).
   const paidUpgradeCredits = useGameStore((s) => activeGridOf(s).grid.tileUpgradeCredits?.[tileKey]);
+  // Кредиты не вернутся — спрашиваем: уровень за триллионы снимался одним нажатием (bigplan 73).
+  const askDowngrade = async () => {
+    const loss = downgradeMessage(building, buildingLevel, paidUpgradeCredits);
+    const agreed =
+      loss === null ||
+      (await askDestruction({
+        title: `Понизить «${building.name}» до уровня ${buildingLevel - 1}?`,
+        message: loss,
+        confirmText: 'Понизить',
+        type: 'alert',
+      }));
+    if (agreed) downgradeBuildingAt(coord);
+  };
 
   /*
    * Часы для прогресс-бара. Тикают ТОЛЬКО когда на выбранной клетке идёт работа: панель и без
@@ -628,7 +641,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                 {/* У первого уровня понижать некуда: кнопка «Понизить (Ур. 0)» стояла серой у каждого нового здания. */}
                 {buildingLevel > 1 && <button
                   className="flex-1 bg-orange-600/80 hover:bg-orange-600 text-white text-xs py-2 px-3 rounded flex items-center justify-center gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
-                  onClick={() => downgradeBuildingAt(coord)}
+                  onClick={() => void askDowngrade()}
                   disabled={!!activeJob}
                 >
                   <ArrowDown size={14} />

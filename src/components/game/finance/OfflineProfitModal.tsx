@@ -7,6 +7,7 @@ import React from 'react';
 import { useAdvisorStore } from '../../../features/advisorStore';
 import { useFinanceStore } from '../../../features/financeStore';
 import { D, formatNumber } from '../../../core/math/format';
+import { plural } from '../../../core/i18n/plural';
 import { Alert, Modal } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 
@@ -91,7 +92,7 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose 
             {formatNumber(D(offlineProfit.totalProfit || '0'))} ¤
           </div>
           <div className="mt-1 text-xs text-content-faint">
-            <span className="font-mono tabular-nums">{offlineProfit.tradesExecuted}</span> сделок
+            <span className="font-mono tabular-nums">{offlineProfit.tradesExecuted}</span> {plural(offlineProfit.tradesExecuted ?? 0, 'сделка', 'сделки', 'сделок')}
             выполнено
           </div>
         </div>
@@ -138,7 +139,7 @@ export const OfflineProfitModal: React.FC<OfflineProfitModalProps> = ({ onClose 
               ))}
               {offlineProfit.trades.length > 5 && (
                 <div className="text-center text-xs text-content-faint">
-                  ... и ещё {offlineProfit.trades.length - 5} сделок
+                  … и ещё {offlineProfit.trades.length - 5} {plural(offlineProfit.trades.length - 5, 'сделка', 'сделки', 'сделок')}
                 </div>
               )}
             </div>

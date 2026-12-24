@@ -175,12 +175,17 @@ describe('волны находят уровень обороны', () => {
 });
 
 describe('сила волны и флот', () => {
-  it('враг сильной волны бьёт по кораблям больнее', () => {
+  /*
+   * Два флагмана за восемью турелями получали за волну от нуля до четырёх попаданий: проверка держалась на
+   * удачном зерне и упала, когда шаг стал брать на одно случайное число меньше (bigplan 73). Крейсеры за
+   * четырьмя турелями дают втрое и больше на любом зерне.
+   */
+  it.each([1, 2, 72])('враг сильной волны бьёт по кораблям больнее (зерно %i)', (seed) => {
     const wear = (power: number) => {
       now = START;
-      seedRandom(72);
-      const ships = [ship('flagship'), ship('flagship')];
-      base({ chapter: 7, turrets: 8, threat: threatFor(7, power), ships });
+      seedRandom(seed);
+      const ships = [ship('cruiser'), ship('cruiser')];
+      base({ chapter: 7, turrets: 4, threat: threatFor(7, power), ships });
       waves(1);
       // Прочность растёт и с уровнем корабля, поэтому сравниваем долю.
       return S().fleet.ships.reduce((sum, x) => sum + 1 - x.hp.div(x.maxHp).toNumber(), 0);
