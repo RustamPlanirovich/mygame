@@ -36,6 +36,17 @@ describe('список достижений', () => {
     expect(ids(nearestAchievements(rows, 1))).toEqual(['over']);
   });
 
+  it('держит второе условие — полной полосы нет и в «Ближе всего» не стоит', () => {
+    const eco = [make('full', 50), make('part', 50), make('free', 50)];
+    const [full, part, free] = achievementRows(eco, {}, (a) => (a.id === 'full' ? 53 : 45), (a) =>
+      a.id === 'free' ? null : 'мусора 1.2K — нужно 0',
+    );
+    expect(full).toMatchObject({ progress: null, unmet: 'мусора 1.2K — нужно 0' });
+    // И то, и другое не выполнено: видны оба.
+    expect(part).toMatchObject({ progress: { current: 45, target: 50 }, unmet: 'мусора 1.2K — нужно 0' });
+    expect(ids(nearestAchievements([full, part, free]))).toEqual(['free']);
+  });
+
   it('больше ста процентов не бывает', () => {
     expect(shareOf(rows[3])).toBe(1);
     expect(shareOf(rows[1])).toBe(0.9);
