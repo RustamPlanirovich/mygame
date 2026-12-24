@@ -62,21 +62,38 @@ export async function grantGuildExperience(client, guildId, amount) {
  *
  * Фиксированная величина за сделку, а не доля от объёма: объём инфлирует вместе с
  * экономикой, число сделок — нет. Иначе один поздний ордер закрывал бы гильдию целиком.
+ *
+ * НО СДЕЛКИ С САМИМ СОБОЙ НЕ СЧИТАЮТСЯ (bigplan 69). Два своих аккаунта гоняли десяток руды за
+ * копейки и за вечер поднимали гильдию до десятого уровня. Поэтому:
+ *   - внутри одной гильдии опыта нет: ей эта торговля ничего не приносит;
+ *   - с одним партнёром за сутки засчитываются только первые GUILD_XP.PARTNER_TRADES сделок —
+ *     иначе второй аккаунт просто держали бы вне гильдии.
+ *
+ * Вызывать под локом биржи и после записи сделки в market_trades: она входит в счёт.
  */
-export async function grantTradeExperience(client, playerIds) {
-  const unique = [...new Set(playerIds.filter(Boolean))];
-  if (unique.length === 0) return;
-
+export async function grantTradeExperience(client, { buyerId, sellerId }) {
   /*
    * `traders.player_id` — INTEGER (ссылка на users.id), а НЕ uuid: uuid здесь только у
    * guilds.id. Неверное приведение массива уронило бы запрос, а вместе с ним и всю
    * транзакцию расчёта сделки — то есть биржа перестала бы исполнять ордера вообще.
    */
-  const guilds = await client.query(
-    'SELECT DISTINCT guild_id FROM traders WHERE player_id = ANY($1::int[]) AND guild_id IS NOT NULL',
-    [unique]
+  const { rows: sides } = await client.query(
+    'SELECT guild_id FROM traders WHERE player_id = ANY($1::int[]) AND guild_id IS NOT NULL',
+    [[buyerId, sellerId]]
   );
-  for (const row of guilds.rows) {
-    await grantGuildExperience(client, row.guild_id, GUILD_XP.PER_TRADE);
-  }
+  if (sides.length === 0 || sides[0].guild_id === sides[1]?.guild_id) return;
+
+  const limit = GUILD_XP.PARTNER_TRADES.get();
+  // LIMIT — чтобы у пары с тысячами сделок не пересчитывать их все.
+  const { rows: [{ n }] } = await client.query(
+    `SELECT COUNT(*)::int AS n FROM (
+       SELECT 1 FROM market_trades
+        WHERE executed_at > NOW() - INTERVAL '24 hours'
+          AND ((buyer_id = $1 AND seller_id = $2) OR (buyer_id = $2 AND seller_id = $1))
+        LIMIT $3) AS lately`,
+    [buyerId, sellerId, limit + 1]
+  );
+  if (n > limit) return;
+
+  for (const { guild_id: guildId } of sides) await grantGuildExperience(client, guildId, GUILD_XP.PER_TRADE);
 }

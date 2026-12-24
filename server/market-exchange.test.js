@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import express from 'express';
+import { setServerTuning } from './game-params.js';
 import { initMarketTables, createMarketRoutes } from './market.js';
 import { beginTx, acquireMarketLock, createVaultRoutes, lockVaultRows, vaultCredit, dbUnits, VAULT_CREDITS } from './market-vault.js';
 
@@ -154,21 +155,78 @@ describe.skipIf(!url)('Биржа — PostgreSQL', () => {
     expect(trades.rows).toEqual([{ resource: 'copper', price: 9 }, { resource: 'steel', price: 100 }]);
   });
 
+  const place = async (id, type, quantity, pricePerUnit) => {
+    await pool.query('UPDATE traders SET last_order_time = NULL WHERE player_id = $1', [id]); // пауза между ордерами здесь ни при чём
+    const answer = await call('/api/market/orders', id, { type, resource: 'steel', quantity: String(quantity), pricePerUnit: String(pricePerUnit) });
+    expect(answer.body.ok, JSON.stringify(answer.body)).toBe(true);
+    return answer.body;
+  };
+  /** Продавец ставит, покупатель забирает. */
+  const trade = async (seller, buyer, quantity, price) => {
+    await place(seller, 'sell', quantity, price);
+    await place(buyer, 'buy', quantity, price);
+  };
+
+  describe('опыт гильдии за сделки (bigplan 69)', () => {
+    /** Гильдия и её участники; сколько у неё опыта. */
+    const guild = async (tag, ...members) => {
+      const { rows: [{ id }] } = await pool.query('INSERT INTO guilds (name, tag, leader_id) VALUES ($1, $1, $2) RETURNING id', [tag, members[0]]);
+      for (const player of members) {
+        await pool.query('INSERT INTO traders (player_id, player_name, guild_id) VALUES ($1, $2, $3)', [player, `p${player}`, id]);
+      }
+      return async () => (await pool.query('SELECT experience::float AS n FROM guilds WHERE id = $1', [id])).rows[0].n;
+    };
+    beforeEach(async () => {
+      for (const id of players.slice(0, 4)) {
+        await fund(id, 'steel', '1000');
+        await fund(id, VAULT_CREDITS, '1000');
+      }
+    });
+    afterEach(() => setServerTuning(null));
+
+    it('внутри одной гильдии опыта нет, между разными получают обе', async () => {
+      const [a, b, c] = players;
+      const [ours, theirs] = [await guild('AA', a, b), await guild('BB', c)];
+      await trade(a, b, 10, 1);
+      expect([await ours(), await theirs()]).toEqual([0, 0]);
+      await trade(a, c, 10, 1);
+      expect([await ours(), await theirs()]).toEqual([5, 5]);
+    });
+
+    it('второй аккаунт вне гильдии даёт опыт только за первые сделки суток, кто бы ни продавал', async () => {
+      const [a, b, c] = players;
+      const ours = await guild('AA', a);
+      for (let i = 0; i < 7; i += 1) {
+        await trade(a, b, 10, 1);
+        await trade(b, a, 10, 1);
+      }
+      expect(await ours()).toBe(10 * 5);
+      // Другой партнёр считается отдельно, а сделки старше суток не мешают.
+      await trade(c, a, 10, 1);
+      expect(await ours()).toBe(11 * 5);
+      await pool.query("UPDATE market_trades SET executed_at = executed_at - INTERVAL '25 hours'");
+      await trade(a, b, 10, 1);
+      expect(await ours()).toBe(12 * 5);
+      await ledgerMatches();
+    }, 20000);
+
+    it('предел меняется в «Редакторе игры», ноль выключает опыт за сделки', async () => {
+      const [a, b] = players;
+      const ours = await guild('AA', a);
+      setServerTuning({ 'guild.trade_xp_partner_daily': 0 });
+      await trade(a, b, 10, 1);
+      expect(await ours()).toBe(0);
+      setServerTuning({ 'guild.trade_xp_partner_daily': 2 });
+      await trade(a, b, 10, 1);
+      await trade(a, b, 10, 1);
+      expect(await ours()).toBe(5);
+    });
+  });
+
   describe('оборот для VIP (аудит 12.2026, п. 136)', () => {
     const volumes = async (id) => {
       const { rows } = await pool.query('SELECT total_volume::float AS total, vip_volume::float AS vip FROM traders WHERE player_id = $1', [id]);
       return rows[0] ? [rows[0].total, rows[0].vip] : null;
-    };
-    const place = async (id, type, quantity, pricePerUnit) => {
-      await pool.query('UPDATE traders SET last_order_time = NULL WHERE player_id = $1', [id]); // пауза между ордерами здесь ни при чём
-      const answer = await call('/api/market/orders', id, { type, resource: 'steel', quantity: String(quantity), pricePerUnit: String(pricePerUnit) });
-      expect(answer.body.ok, JSON.stringify(answer.body)).toBe(true);
-      return answer.body;
-    };
-    /** Продавец ставит, покупатель забирает. */
-    const trade = async (seller, buyer, quantity, price) => {
-      await place(seller, 'sell', quantity, price);
-      await place(buyer, 'buy', quantity, price);
     };
     beforeEach(async () => {
       await pool.query("INSERT INTO market_sim_resource_quotes VALUES ('steel', 100, 0)");

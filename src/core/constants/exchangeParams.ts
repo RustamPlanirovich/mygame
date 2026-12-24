@@ -49,6 +49,19 @@ export const GUILD_DEPOSIT_XP = defineNumber({
   step: 1,
 });
 
+/** bigplan 69: два своих аккаунта за вечер поднимали гильдию до десятого уровня сделками по копейке. */
+export const GUILD_TRADE_XP_PARTNER = defineNumber({
+  key: 'guild.trade_xp_partner_daily',
+  group: GROUP,
+  section: 'Гильдии',
+  label: 'Сделки с одним игроком, за которые гильдия получает опыт',
+  hint: 'За сутки. Дальше сделки с ним опыта не дают, нужны другие партнёры. Сделки внутри одной гильдии опыта не дают никогда. 0 — сделки опыта не дают вовсе.',
+  default: 10,
+  min: 0,
+  max: 1000,
+  step: 1,
+});
+
 /*
  * УСИЛЕНИЯ ЗА КАЗНУ ГИЛЬДИИ (docs/GUILD_TREASURY_PLAN.md). Покупку считает server/guild-boosts.js.
  * Имена здесь не нужны никому: числа приходят в игру с сервера уже посчитанными.

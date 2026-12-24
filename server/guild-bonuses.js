@@ -114,6 +114,8 @@ export function orderPriorityRank(guildLevel) {
 export const GUILD_XP = {
   /** Опыт за одну закрытую сделку каждой стороне, состоящей в гильдии. */
   PER_TRADE: 5,
+  /** Сколько сделок с одним партнёром за сутки дают опыт: дальше это уже перекладывание между своими. */
+  PARTNER_TRADES: serverNumber('guild.trade_xp_partner_daily', { default: 10, min: 0, max: 1000 }),
   /** Множитель логарифма казны: log10(1 + сумма) × это. Правится в «Редакторе игры». */
   DEPOSIT: serverNumber('guild.deposit_xp', { default: 2, min: 0, max: 1000 }),
 };

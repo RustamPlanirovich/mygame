@@ -234,7 +234,8 @@ ADD COLUMN IF NOT EXISTS`) при старте сервера. Файлы `serve
 
 **Усиления за казну гильдии** (bigplan 64, [docs/GUILD_TREASURY_PLAN.md](docs/GUILD_TREASURY_PLAN.md)) — `guild-boosts.js`:
 цена, сила и сроки считаются на сервере, шаг игры берёт готовый список из `core/systems/guildBoosts.ts`. Опыт гильдии — от
-`guilds.treasury_total` (внесено за всё время), а не от остатка казны.
+`guilds.treasury_total` (внесено за всё время), а не от остатка казны; за сделки — только с чужими и не больше десяти в сутки с одним
+партнёром (`guild-progress.js`, bigplan 69).
 
 **Персонаж в «Связи»** (bigplan 66, [docs/CHARACTERS_PLAN.md](docs/CHARACTERS_PLAN.md)) — `contact-character.js` решает, чья очередь
 отвечать, `ai-character.js` — что ответить (чистый модуль, проверяет каждое число и название). Состояние диалога меняют только под

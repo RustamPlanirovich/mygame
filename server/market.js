@@ -1872,7 +1872,7 @@ async function matchOrder(client, takerOrder, playerId) {
      */
     const participants = await client.query(
       'SELECT ai_character FROM users WHERE id = ANY($1::int[]) AND service_account', [[buyerId, sellerId]]);
-    if (participants.rowCount === 0) await grantTradeExperience(client, [buyerId, sellerId]);
+    if (participants.rowCount === 0) await grantTradeExperience(client, { buyerId, sellerId });
 
     // --- Ордера -------------------------------------------------------------
     const makerSpentResourceU = takerIsBuy ? tradeQuantityU : 0n;

@@ -10,7 +10,7 @@ import { grantGuildExperience, grantTradeExperience } from './guild-progress.js'
 import { GUILD_XP, guildLevelExperience } from './guild-bonuses.js';
 
 /** Заглушка pg-клиента: отдаёт заранее заданный уровень и опыт после начисления. */
-function fakeClient({ level, experience, guildRows = [] }) {
+function fakeClient({ level, experience, guildRows = [], tradesToday = 1 }) {
   const queries = [];
   return {
     queries,
@@ -22,6 +22,7 @@ function fakeClient({ level, experience, guildRows = [] }) {
       if (sql.includes('FROM traders')) {
         return { rowCount: guildRows.length, rows: guildRows };
       }
+      if (sql.includes('FROM market_trades')) return { rowCount: 1, rows: [{ n: tradesToday }] };
       return { rowCount: 1, rows: [] };
     },
   };
@@ -78,35 +79,38 @@ describe('начисление опыта', () => {
 });
 
 describe('опыт за сделку', () => {
-  it('обеим сторонам, но каждой гильдии по одному разу', async () => {
-    const client = fakeClient({
-      level: 1,
-      experience: 0,
-      guildRows: [{ guild_id: 'g1' }, { guild_id: 'g2' }],
-    });
-    await grantTradeExperience(client, [10, 20]);
+  const grants = (client) => client.queries.filter((q) => q.sql.includes('SET experience'));
+  const trade = async (guildRows, tradesToday = 1) => {
+    const client = fakeClient({ level: 1, experience: 0, guildRows, tradesToday });
+    await grantTradeExperience(client, { buyerId: 10, sellerId: 20 });
+    return client;
+  };
 
-    const grants = client.queries.filter((q) => q.sql.includes('UPDATE guilds SET experience'));
-    expect(grants).toHaveLength(2);
-    expect(grants[0].params[0]).toBe(GUILD_XP.PER_TRADE);
+  it('обеим сторонам из разных гильдий — каждой своей', async () => {
+    const client = await trade([{ guild_id: 'g1' }, { guild_id: 'g2' }]);
+    expect(grants(client).map((q) => q.params)).toEqual([[GUILD_XP.PER_TRADE, 'g1'], [GUILD_XP.PER_TRADE, 'g2']]);
   });
 
-  it('игроки вне гильдий — ни одного начисления', async () => {
-    const client = fakeClient({ level: 1, experience: 0, guildRows: [] });
-    await grantTradeExperience(client, [10, 20]);
-    expect(client.queries.filter((q) => q.sql.includes('SET experience'))).toHaveLength(0);
+  it('в гильдии только один из двоих — опыт ей', async () => {
+    expect(grants(await trade([{ guild_id: 'g1' }])).map((q) => q.params)).toEqual([[GUILD_XP.PER_TRADE, 'g1']]);
   });
 
-  it('пустой список сторон не идёт в базу вообще', async () => {
-    const client = fakeClient({ level: 1, experience: 0 });
-    await grantTradeExperience(client, [null, undefined]);
-    expect(client.queries).toHaveLength(0);
+  it('внутри одной гильдии опыта нет', async () => {
+    expect(grants(await trade([{ guild_id: 'g1' }, { guild_id: 'g1' }]))).toEqual([]);
+  });
+
+  it('с одним партнёром — только до предела за сутки', async () => {
+    const limit = GUILD_XP.PARTNER_TRADES.get();
+    expect(grants(await trade([{ guild_id: 'g1' }], limit))).toHaveLength(1);
+    expect(grants(await trade([{ guild_id: 'g1' }], limit + 1))).toEqual([]);
+  });
+
+  it('игроки вне гильдий — ни начислений, ни подсчёта сделок', async () => {
+    expect((await trade([])).queries).toHaveLength(1);
   });
 
   it('id игроков уходят как int[], а не uuid[] — traders.player_id это INTEGER', async () => {
-    const client = fakeClient({ level: 1, experience: 0, guildRows: [] });
-    await grantTradeExperience(client, [10, 20]);
-    const lookup = client.queries.find((q) => q.sql.includes('FROM traders'));
+    const lookup = (await trade([])).queries.find((q) => q.sql.includes('FROM traders'));
     expect(lookup.sql).toContain('$1::int[]');
     expect(lookup.params[0]).toEqual([10, 20]);
   });
