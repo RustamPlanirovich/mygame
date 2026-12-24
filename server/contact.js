@@ -1,5 +1,5 @@
 /**
- * СВЯЗЬ С РАЗРАБОТЧИКОМ (docs/CHARACTERS_PLAN.md, этап 1).
+ * СВЯЗЬ С РАЗРАБОТЧИКОМ (docs/CHARACTERS_PLAN.md, этапы 1 и 2).
  *
  * Чат, биржа и гильдии открываются со второй главы, и новичку, который застрял в первой, было не у
  * кого спросить. Здесь у каждого игрока один личный диалог: он пишет, персонал отвечает прямо в игре.
@@ -7,6 +7,9 @@
  * ОТВЕЧЕНО ИЛИ НЕТ — НЕ ФЛАГ, А НОМЕР. `handled_id` — последнее сообщение игрока, которое персонал
  * видел, когда отвечал. Флаг «ждёт ответа» ответ снимал бы и с вопроса, пришедшего секундой раньше
  * него, — и тот терялся бы молча.
+ *
+ * Первым может отвечать персонаж — contact-character.js. Диалог, который он ведёт, в очередь персонала не
+ * попадает, пока он не передаст его сам (`with_staff`) или не выйдет срок `ai_until`.
  */
 
 import { checkRateLimit, displayNameFromEmail, normalizeMessage } from './chat.js';
@@ -40,6 +43,15 @@ export async function initContactTables(pool) {
     );
   `);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_contact_messages_player ON contact_messages (player_id, id DESC)');
+  await pool.query(`
+    ALTER TABLE contact_threads
+      ADD COLUMN IF NOT EXISTS with_staff BOOLEAN NOT NULL DEFAULT FALSE,
+      ADD COLUMN IF NOT EXISTS ai_until TIMESTAMPTZ,
+      ADD COLUMN IF NOT EXISTS handoff_reason TEXT,
+      ADD COLUMN IF NOT EXISTS handoff_draft TEXT;
+  `);
+  // Сообщение персонажа: author у него 'staff' — для игрока это тоже ответ.
+  await pool.query('ALTER TABLE contact_messages ADD COLUMN IF NOT EXISTS character_id TEXT;');
 }
 
 /** Где был игрок, когда спросил. Приходит от клиента, поэтому берём только известное и короткое. */
@@ -50,12 +62,34 @@ export function readContext(raw) {
   return context;
 }
 
-const rowToMessage = (row) => ({
+/** Поля сообщения для rowToMessage; таблица в запросе — `m`. */
+export const MESSAGE_FIELDS = `m.id, m.author, m.message, m.created_at, m.character_id,
+  (SELECT name FROM ai_characters WHERE id = m.character_id) AS character_name`;
+
+export const rowToMessage = (row) => ({
   id: String(row.id),
-  author: row.author,
+  author: row.character_id ? 'character' : row.author,
+  ...(row.character_id && { name: row.character_name ?? 'Соседняя станция' }),
   message: row.message,
   createdAt: new Date(row.created_at).getTime(),
 });
+
+/** Всё, что решает, чья очередь отвечать, — под замком диалога. null — диалога нет. */
+export async function withThread(pool, playerId, action) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const { rows } = await client.query('SELECT * FROM contact_threads WHERE player_id = $1 FOR UPDATE', [playerId]);
+    const result = rows[0] ? await action(client, rows[0]) : null;
+    await client.query('COMMIT');
+    return result;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
+}
 
 /** Номер сообщения из запроса; null — мусор. */
 function parseMessageId(value) {
@@ -65,7 +99,7 @@ function parseMessageId(value) {
 
 async function readMessages(pool, playerId) {
   const { rows } = await pool.query(
-    'SELECT id, author, message, created_at FROM contact_messages WHERE player_id = $1 ORDER BY id DESC LIMIT $2',
+    `SELECT ${MESSAGE_FIELDS} FROM contact_messages m WHERE player_id = $1 ORDER BY id DESC LIMIT $2`,
     [playerId, HISTORY_LIMIT]
   );
   return rows.reverse().map(rowToMessage);
@@ -75,7 +109,7 @@ async function readMessages(pool, playerId) {
  * Персонал берём из базы, а не из роли при подключении: разжалованный модератор с открытой вкладкой
  * иначе продолжал бы получать чужую личную переписку.
  */
-async function notifyStaff(pool, payload) {
+export async function notifyStaff(pool, payload) {
   try {
     const { rows } = await pool.query("SELECT id FROM users WHERE role IN ('moderator', 'admin')");
     for (const { id } of rows) realtimeHub.sendToUser(id, 'contact.staff', payload);
@@ -96,14 +130,25 @@ const handle = (action) => async (req, res) => {
   }
 };
 
-/** @param {(role: string) => import('express').RequestHandler} guard проверка роли из admin.js */
-export function createContactRoutes(app, pool, authMiddleware, guard) {
+/**
+ * @param {(role: string) => import('express').RequestHandler} guard проверка роли из admin.js
+ * @param {ReturnType<typeof import('./contact-character.js').createContactCharacter>} character кто отвечает первым
+ */
+export function createContactRoutes(app, pool, authMiddleware, guard, character) {
   const tellStaff = (payload) => notifyStaff(pool, payload);
 
   app.get('/api/contact', authMiddleware, handle(async (req, res) => {
-    const thread = await pool.query('SELECT player_read_id FROM contact_threads WHERE player_id = $1', [req.userId]);
-    if (thread.rowCount === 0) return void res.json({ ok: true, messages: [], readId: '0' });
-    res.json({ ok: true, messages: await readMessages(pool, req.userId), readId: String(thread.rows[0].player_read_id) });
+    const [{ rows: [thread] }, name] = await Promise.all([
+      pool.query('SELECT player_read_id, ai_until > NOW() AS answering FROM contact_threads WHERE player_id = $1', [req.userId]),
+      character.active(),
+    ]);
+    res.json({
+      ok: true,
+      messages: thread ? await readMessages(pool, req.userId) : [],
+      readId: String(thread?.player_read_id ?? 0),
+      character: name,
+      answering: thread?.answering === true,
+    });
   }));
 
   app.post('/api/contact', authMiddleware, handle(async (req, res) => {
@@ -120,26 +165,25 @@ export function createContactRoutes(app, pool, authMiddleware, guard) {
       return void refuse(res, 429, 'DAILY_LIMIT', `Не больше ${DAILY_LIMIT} сообщений в сутки. Ответ придёт сюда.`);
     }
 
-    const { rows } = await pool.query(
-      `WITH thread AS (
-         INSERT INTO contact_threads (player_id, context) VALUES ($1, $3::jsonb)
-         ON CONFLICT (player_id) DO UPDATE SET context = EXCLUDED.context, updated_at = NOW()
-         RETURNING player_id
-       )
-       INSERT INTO contact_messages (player_id, author, message)
-       SELECT player_id, 'player', $2 FROM thread
-       RETURNING id, author, message, created_at`,
-      [req.userId, message, JSON.stringify(readContext(req.body?.context))]
+    const name = await character.active();
+    await pool.query(
+      `INSERT INTO contact_threads (player_id, context) VALUES ($1, $2::jsonb)
+       ON CONFLICT (player_id) DO UPDATE SET context = EXCLUDED.context, updated_at = NOW()`,
+      [req.userId, JSON.stringify(readContext(req.body?.context))]
     );
-    const saved = rowToMessage(rows[0]);
-    // Соседние вкладки игрока и весь персонал.
-    realtimeHub.sendToUser(req.userId, 'contact.message', saved);
-    await tellStaff({
-      playerId: String(req.userId),
-      playerName: displayNameFromEmail(req.userEmail),
-      message: saved,
+    const { saved, who } = await withThread(pool, req.userId, async (client, thread) => {
+      const { rows } = await client.query(
+        `INSERT INTO contact_messages AS m (player_id, author, message) VALUES ($1, 'player', $2) RETURNING ${MESSAGE_FIELDS}`,
+        [req.userId, message]
+      );
+      return { saved: rowToMessage(rows[0]), who: await character.claim(client, thread, rows[0].id, name) };
     });
-    res.json({ ok: true, message: saved });
+    const playerName = displayNameFromEmail(req.userEmail);
+    // Соседние вкладки игрока и весь персонал. Пока отвечает персонаж, персонал не отвлекаем.
+    realtimeHub.sendToUser(req.userId, 'contact.message', saved);
+    await tellStaff({ playerId: String(req.userId), playerName, message: who === 'staff' ? saved : null });
+    res.json({ ok: true, message: saved, answering: who !== 'staff' });
+    if (who === 'character') void character.answer(req.userId, playerName, name);
   }));
 
   app.post('/api/contact/read', authMiddleware, handle(async (req, res) => {
@@ -159,20 +203,23 @@ export function createContactRoutes(app, pool, authMiddleware, guard) {
   /** Сначала те, кто ждёт, и среди них — кто ждёт дольше; потом недавние. */
   app.get('/api/admin/contact', authMiddleware, guard('moderator'), handle(async (_req, res) => {
     const { rows } = await pool.query(
-      `SELECT t.player_id, u.email, t.context, t.player_read_id, w.since, w.n::int AS waiting,
-              l.id, l.author, l.message, l.created_at
+      `SELECT t.player_id, u.email, t.context, t.player_read_id, t.with_staff, t.handoff_reason, t.handoff_draft,
+              w.since, w.n::int AS waiting, l.*
          FROM contact_threads t
          JOIN users u ON u.id = t.player_id
-         JOIN LATERAL (SELECT id, author, message, created_at FROM contact_messages
-                        WHERE player_id = t.player_id ORDER BY id DESC LIMIT 1) l ON TRUE
          JOIN LATERAL (SELECT MIN(created_at) AS since, COUNT(*) AS n FROM contact_messages
-                        WHERE player_id = t.player_id AND author = 'player' AND id > t.handled_id) w ON TRUE
+                        WHERE player_id = t.player_id AND author = 'player' AND id > t.handled_id
+                          AND (t.ai_until IS NULL OR t.ai_until < NOW())) w ON TRUE
+         -- Ждут ответа — показываем сам вопрос, а не «передаю разработчику» после него.
+         JOIN LATERAL (SELECT ${MESSAGE_FIELDS} FROM contact_messages m WHERE player_id = t.player_id
+                        ORDER BY (w.n > 0 AND author = 'player') DESC, id DESC LIMIT 1) l ON TRUE
         ORDER BY w.since ASC NULLS LAST, l.id DESC
         LIMIT $1`,
       [THREADS_LIMIT]
     );
     res.json({
       ok: true,
+      character: await character.active(),
       threads: rows.map((r) => ({
         playerId: String(r.player_id),
         playerName: displayNameFromEmail(r.email),
@@ -181,6 +228,8 @@ export function createContactRoutes(app, pool, authMiddleware, guard) {
         waiting: r.waiting,
         waitingSince: r.since ? new Date(r.since).getTime() : null,
         readId: String(r.player_read_id),
+        withStaff: r.with_staff,
+        handoff: r.handoff_reason && { reason: r.handoff_reason, draft: r.handoff_draft },
         last: rowToMessage(r),
       })),
     });
@@ -196,19 +245,23 @@ export function createContactRoutes(app, pool, authMiddleware, guard) {
     res.json({ ok: true, messages: id === null ? [] : await readMessages(pool, id) });
   }));
 
-  /** Ответ. `seenId` — последнее сообщение на экране отвечающего: всё, что новее, продолжает ждать. */
+  /**
+   * Ответ. `seenId` — последнее сообщение на экране отвечающего: всё, что новее, продолжает ждать.
+   * Дальше диалог ведёт человек: ответ персонажа поверх его слов сбил бы игрока с толку.
+   */
   app.post('/api/admin/contact/:playerId', authMiddleware, guard('moderator'), handle(async (req, res) => {
     const [id, seenId] = [threadId(req), parseMessageId(req.body?.seenId)];
     const message = normalizeMessage(req.body?.message, MAX_CONTACT_LENGTH);
     if (!message || seenId === null) return void refuse(res, 400, 'INVALID_MESSAGE', 'Сообщение пустое или слишком длинное.');
     const { rows } = await pool.query(
       `WITH thread AS (
-         UPDATE contact_threads SET handled_id = GREATEST(handled_id, $3), updated_at = NOW()
+         UPDATE contact_threads SET handled_id = GREATEST(handled_id, $3), updated_at = NOW(),
+                with_staff = TRUE, ai_until = NULL, handoff_reason = NULL, handoff_draft = NULL
           WHERE player_id = $1 RETURNING player_id
        )
-       INSERT INTO contact_messages (player_id, author, staff_id, message)
+       INSERT INTO contact_messages AS m (player_id, author, staff_id, message)
        SELECT player_id, 'staff', $4, $2 FROM thread
-       RETURNING id, author, message, created_at`,
+       RETURNING ${MESSAGE_FIELDS}`,
       [id, message, seenId, req.userId]
     );
     if (rows.length === 0) return void refuse(res, 404, 'THREAD_NOT_FOUND', 'Диалога больше нет: игрок удалён.');
@@ -218,11 +271,13 @@ export function createContactRoutes(app, pool, authMiddleware, guard) {
     res.json({ ok: true, message: saved });
   }));
 
-  /** Убрать из очереди без ответа: «спасибо» ответа не требует. */
+  /** Убрать из очереди без ответа: «спасибо» ответа не требует. Следующий вопрос снова возьмёт персонаж. */
   app.post('/api/admin/contact/:playerId/handled', authMiddleware, guard('moderator'), handle(async (req, res) => {
     const [id, seenId] = [threadId(req), parseMessageId(req.body?.seenId)];
     if (id === null || seenId === null) return void refuse(res, 400, 'INVALID_ID', 'Некорректный номер.');
-    await pool.query('UPDATE contact_threads SET handled_id = GREATEST(handled_id, $2) WHERE player_id = $1', [id, seenId]);
+    await pool.query(
+      `UPDATE contact_threads SET handled_id = GREATEST(handled_id, $2), with_staff = FALSE, handoff_reason = NULL, handoff_draft = NULL
+        WHERE player_id = $1`, [id, seenId]);
     await tellStaff({ playerId: String(id), message: null });
     res.json({ ok: true });
   }));

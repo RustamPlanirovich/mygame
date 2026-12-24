@@ -8,7 +8,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import pg from 'pg';
 import express from 'express';
 import { createRoleGuard } from './admin.js';
+import { initAiConnectionTable } from './ai-connection.js';
 import { DAILY_LIMIT, MAX_CONTACT_LENGTH, createContactRoutes, initContactTables } from './contact.js';
+import { createContactCharacter, initCharacterTables } from './contact-character.js';
 import { realtimeHub } from './realtime.js';
 
 const url = process.env.TEST_GUILD_DATABASE_URL;
@@ -22,8 +24,8 @@ describe.skipIf(!url)('Связь с разработчиком — PostgreSQL',
     await admin.query(`CREATE SCHEMA ${schema}`);
     pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 6 });
     await pool.query("CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, role TEXT NOT NULL DEFAULT 'player')");
-    await initContactTables(pool);
-    await initContactTables(pool); // Второй старт сервера ничего не ломает.
+    // Второй старт сервера ничего не ломает.
+    for (const init of [initContactTables, initAiConnectionTable, initCharacterTables]) { await init(pool); await init(pool); }
     const app = express();
     app.use(express.json());
     const auth = async (req, _res, next) => {
@@ -31,7 +33,8 @@ describe.skipIf(!url)('Связь с разработчиком — PostgreSQL',
       req.userEmail = (await pool.query('SELECT email FROM users WHERE id = $1', [req.userId])).rows[0]?.email;
       next();
     };
-    createContactRoutes(app, pool, auth, createRoleGuard(pool));
+    // Персонаж выключен: он проверяется в contact-character-integration.test.js.
+    createContactRoutes(app, pool, auth, createRoleGuard(pool), createContactCharacter(pool));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
     vi.spyOn(realtimeHub, 'sendToUser').mockImplementation((userId, event, payload) => { sent.push({ userId, event, payload }); });

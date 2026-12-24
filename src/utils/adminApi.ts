@@ -891,3 +891,45 @@ export function saveAiConnection(patch: { baseUrl: string; model: string; apiKey
 export function testAiConnection(): Promise<AiTestResponse> {
   return request<AiTestResponse>('/api/admin/ai-connection/test', { method: 'POST' });
 }
+
+// ── Персонажи сети ──────────────────────────────────────────────────────────
+
+export interface AiUsage {
+  requests: number;
+  tokens: number;
+  answers: number;
+  handoffs: number;
+}
+
+export interface CharactersResponse extends OkResponse {
+  characters: { id: string; name: string; enabled: boolean }[];
+  /** `month` — последние 30 дней. */
+  usage: { today: AiUsage; month: AiUsage; dailyTokens: number };
+  answers: { id: number; question: string; answer: string; chapter: number; createdAt: number }[];
+}
+
+export interface CharacterTryResponse extends OkResponse {
+  action: 'answer' | 'handoff';
+  text?: string;
+  reason?: string;
+  draft?: string;
+  tokens: number;
+  ms: number;
+}
+
+export function getCharacters(): Promise<CharactersResponse> {
+  return request<CharactersResponse>('/api/admin/characters');
+}
+
+export function saveCharacter(id: string, patch: { name: string; enabled: boolean }): Promise<CharactersResponse> {
+  return request<CharactersResponse>(`/api/admin/characters/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+}
+
+/** Вопрос для пробы: игроки его не видят, но токены он тратит. */
+export function tryCharacter(id: string, question: string, context: { chapter: number; step: string }): Promise<CharacterTryResponse> {
+  return request<CharacterTryResponse>(`/api/admin/characters/${id}/try`, { method: 'POST', body: JSON.stringify({ question, context }) });
+}
+
+export function forgetAnswer(id: number): Promise<CharactersResponse> {
+  return request<CharactersResponse>(`/api/admin/character-answers/${id}`, { method: 'DELETE' });
+}

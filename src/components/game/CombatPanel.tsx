@@ -5,6 +5,7 @@ import { useNowTicker } from '../../hooks/useNowTicker';
 import { formatNumber, formatPercent, D } from '../../core/math/format.ts';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { baseGuard } from '../../core/systems/fleetStatus';
+import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_REPAIR_HP } from '../../core/constants/combatParams';
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import { ShieldAlert } from 'lucide-react';
 import { BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
@@ -28,10 +29,10 @@ export function CombatPanel() {
   // Отсчёт до волны ведут часы, а не combat: в тишине шаг игры его не меняет (аудит 12.2026, п. 173).
   const now = useNowTicker(1000);
 
-  // Emergency repair costs
-  const REPAIR_COST_ENERGY = D(500);
-  const REPAIR_COST_STEEL = D(50);
-  const REPAIR_HP = D(50);
+  // Те же параметры, что спишет стор: с числами в коде правка из редактора меняла цену, но не подпись.
+  const REPAIR_COST_ENERGY = EMERGENCY_REPAIR_COST_ENERGY.dec();
+  const REPAIR_COST_STEEL = EMERGENCY_REPAIR_COST_STEEL.dec();
+  const REPAIR_HP = EMERGENCY_REPAIR_HP.dec();
 
   /*
    * Турели считаем по клеткам базы, а не по счётчику каталога: постройка на орбитальной

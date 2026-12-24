@@ -4,7 +4,7 @@
  * когда глава открывает чат — ещё и вкладкой в нём.
  */
 
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, Check, Send } from 'lucide-react';
 import { useChatStore } from '../../features/chatStore';
 import { MAX_CONTACT_LENGTH, useContactStore, type ContactThread } from '../../features/contactStore';
@@ -30,21 +30,31 @@ function contextText({ chapter, step }: ContactThread['context']): string {
   return [chapter && `глава ${chapter}`, title && `шаг «${title}»`].filter(Boolean).join(', ');
 }
 
-function Dialog({ messages, mine, names, onSend, placeholder, empty }: {
+function Dialog({ messages, side, playerName, above, status, onSend, placeholder, empty }: {
   messages: ContactMessagePayload[];
-  mine: ContactMessagePayload['author'];
-  names: Record<ContactMessagePayload['author'], string>;
+  side: 'player' | 'staff';
+  playerName: string;
+  /** Что показать над полем ввода; `insert` кладёт в него текст. */
+  above?: (insert: (text: string) => void) => ReactNode;
+  status?: string;
   onSend: (text: string) => Promise<boolean>;
   placeholder: string;
   empty: string;
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
+  const isMine = (m: ContactMessagePayload) => (m.author === 'player') === (side === 'player');
+  // Метка «ИИ» — только персоналу: игроку о нейросети говорит справка.
+  const authorName = (m: ContactMessagePayload) => {
+    if (m.author === 'player') return playerName;
+    if (m.author === 'staff') return 'Разработчик';
+    return side === 'staff' ? `${m.name} · ИИ` : m.name;
+  };
   const listRef = useRef<HTMLDivElement | null>(null);
 
   useLayoutEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
-  }, [messages.length]);
+  }, [messages.length, status]);
 
   const submit = async () => {
     const value = text.trim();
@@ -61,16 +71,18 @@ function Dialog({ messages, mine, names, onSend, placeholder, empty }: {
       <div ref={listRef} className="min-h-0 flex-1 space-y-2 overflow-y-auto rounded border border-cyber-border bg-cyber-black/40 p-2">
         {messages.length === 0 && <EmptyState title="Сообщений пока нет" hint={empty} />}
         {messages.map((m) => (
-          <div key={m.id} className={`flex ${m.author === mine ? 'justify-end' : 'justify-start'}`}>
+          <div key={m.id} className={`flex ${isMine(m) ? 'justify-end' : 'justify-start'}`}>
             <div className={`max-w-[85%] rounded border px-2 py-1.5 text-xs leading-snug ${
-              m.author === mine ? 'border-cyber-border bg-cyber-bg-dark' : 'border-cyber-green/40 bg-cyber-green/10'
+              isMine(m) ? 'border-cyber-border bg-cyber-bg-dark' : 'border-cyber-green/40 bg-cyber-green/10'
             }`}>
-              <div className="mb-0.5 text-[10px] text-cyber-text-dim">{names[m.author]} · {formatWhen(m.createdAt)}</div>
+              <div className="mb-0.5 text-[10px] text-cyber-text-dim">{authorName(m)} · {formatWhen(m.createdAt)}</div>
               <div className="whitespace-pre-wrap break-words text-cyber-text">{m.message}</div>
             </div>
           </div>
         ))}
+        {status && <p className="text-[11px] text-cyber-text-dim" role="status">{status}</p>}
       </div>
+      {above?.(setText)}
       <div className="flex items-end gap-2">
         <textarea
           value={text}
@@ -105,6 +117,8 @@ function PlayerContact() {
   const load = useContactStore((s) => s.load);
   const send = useContactStore((s) => s.send);
   const markRead = useContactStore((s) => s.markRead);
+  const character = useContactStore((s) => s.character);
+  const answering = useContactStore((s) => s.answering);
 
   useEffect(() => { void load(); }, [load]);
   // Диалог на экране — ответ прочитан.
@@ -113,13 +127,17 @@ function PlayerContact() {
   return (
     <>
       <p className="text-[11px] leading-snug text-cyber-text-dim">
-        Не получается, непонятно или сломалось — напишите. Отвечает человек, который делает игру; ответ
-        придёт сюда, даже если вы закроете вкладку. Диалог видят только вы и команда игры.
+        Не получается, непонятно или сломалось — напишите. {character
+          ? `Сначала отвечает ${character} с соседней станции, а чего не знает, передаёт разработчику.`
+          : 'Отвечает человек, который делает игру.'}{' '}
+        Ответ придёт сюда, даже если вы закроете вкладку. Диалог видят только вы и команда игры.
+        {character && ' Подробнее — в справке, статья «„Связь“: кто отвечает на вопросы».'}
       </p>
       <Dialog
         messages={messages}
-        mine="player"
-        names={{ player: 'Вы', staff: 'Разработчик' }}
+        side="player"
+        playerName="Вы"
+        status={answering ? `${character ?? 'Соседняя станция'} ищет ответ…` : undefined}
         onSend={(text) => send(text, playerContext())}
         placeholder="Ваш вопрос…"
         empty="Задайте любой вопрос: что делать дальше, где что находится, что не работает."
@@ -134,7 +152,7 @@ function ThreadRow({ thread, onOpen }: { thread: ContactThread; onOpen: () => vo
       type="button"
       onClick={onOpen}
       className={`w-full rounded border px-2 py-1.5 text-left hover:bg-white/[0.06] ${
-        thread.waiting > 0 ? 'border-cyber-orange/60 bg-cyber-orange/10' : 'border-cyber-border'
+        thread.waiting > 0 ? 'border-warning/60 bg-warning/10' : 'border-cyber-border'
       }`}
     >
       <div className="flex items-center gap-1.5 text-xs">
@@ -145,10 +163,52 @@ function ThreadRow({ thread, onOpen }: { thread: ContactThread; onOpen: () => vo
         </span>
       </div>
       <div className="truncate text-[11px] text-cyber-text">
-        {thread.last.author === 'staff' && <span className="text-cyber-text-dim">Ответ: </span>}
+        {thread.last.author !== 'player' && (
+          <span className="text-cyber-text-dim">{thread.last.author === 'character' ? `${thread.last.name} · ИИ` : 'Ответ'}: </span>
+        )}
         {thread.last.message}
       </div>
+      {thread.waiting > 0 && thread.handoff && (
+        <div className="truncate text-[10px] text-warning">Передал персонаж: {thread.handoff.reason}</div>
+      )}
     </button>
+  );
+}
+
+/** Ответ разработчика, который персонаж в следующий раз даст сам. Личное из вопроса убирает тот, кто сохраняет. */
+function RememberAnswer({ question, answer }: { question: string; answer: string }) {
+  const remember = useContactStore((s) => s.remember);
+  const [draft, setDraft] = useState<{ question: string; answer: string } | null>(null);
+  const [saved, setSaved] = useState(false);
+
+  if (saved) return <p className="text-right text-[10px] text-cyber-green">Запомнил: такой вопрос персонаж ответит сам</p>;
+  if (!draft) {
+    return (
+      <button type="button" className="btn btn-xs self-end" onClick={() => setDraft({ question: question.slice(0, 500), answer })}>
+        Запомнить ответ
+      </button>
+    );
+  }
+  const field = 'w-full resize-none rounded border border-cyber-border bg-cyber-bg-dark px-2 py-1 text-xs text-cyber-text';
+  return (
+    <div className="space-y-1.5 rounded border border-cyber-border p-2">
+      <p className="text-[11px] text-cyber-text-dim">Ответ получат и другие игроки: уберите личное, оставьте общее.</p>
+      <textarea className={field} rows={2} maxLength={500} aria-label="Вопрос" value={draft.question}
+        onChange={(e) => setDraft({ ...draft, question: e.target.value })} />
+      <textarea className={field} rows={3} maxLength={MAX_CONTACT_LENGTH} aria-label="Ответ" value={draft.answer}
+        onChange={(e) => setDraft({ ...draft, answer: e.target.value })} />
+      <div className="flex justify-end gap-2">
+        <button type="button" className="btn btn-xs" onClick={() => setDraft(null)}>Отмена</button>
+        <button
+          type="button"
+          className="btn-primary btn-xs"
+          disabled={!draft.question.trim() || !draft.answer.trim()}
+          onClick={() => void remember(draft.question, draft.answer).then(setSaved)}
+        >
+          Запомнить
+        </button>
+      </div>
+    </div>
   );
 }
 
@@ -160,6 +220,7 @@ function StaffContact() {
   const openThread = useContactStore((s) => s.openThread);
   const reply = useContactStore((s) => s.reply);
   const markHandled = useContactStore((s) => s.markHandled);
+  const character = useContactStore((s) => s.character);
 
   useEffect(() => { void loadThreads(); }, [loadThreads]);
 
@@ -179,6 +240,8 @@ function StaffContact() {
   const thread = threads.find((t) => t.playerId === openedId);
   const where = thread ? contextText(thread.context) : '';
   const last = opened[opened.length - 1];
+  const question = opened.filter((m) => m.author === 'player').at(-1);
+  const waiting = thread !== undefined && thread.waiting > 0;
   return (
     <>
       <div className="flex items-center gap-2">
@@ -186,14 +249,14 @@ function StaffContact() {
           <ArrowLeft size={11} /> Все вопросы
         </button>
         <span className="min-w-0 flex-1 truncate text-xs text-cyber-blue">{thread?.playerName ?? 'Игрок'}</span>
-        {thread && thread.waiting > 0 && (
+        {(waiting || (thread?.withStaff && character)) && (
           <button
             type="button"
             className="btn btn-xs flex shrink-0 items-center gap-1"
-            title="Убрать из очереди, не отвечая"
+            title={waiting ? 'Убрать из очереди, не отвечая' : 'На следующий вопрос ответит персонаж, а не вы'}
             onClick={() => void markHandled()}
           >
-            <Check size={11} /> Без ответа
+            <Check size={11} /> {waiting ? 'Без ответа' : 'Вернуть персонажу'}
           </button>
         )}
       </div>
@@ -202,16 +265,30 @@ function StaffContact() {
         // Черновик ответа принадлежит диалогу: в чужом он ушёл бы не тому игроку.
         key={openedId}
         messages={opened}
-        mine="staff"
-        names={{ player: thread?.playerName ?? 'Игрок', staff: 'Разработчик' }}
+        side="staff"
+        playerName={thread?.playerName ?? 'Игрок'}
+        above={(insert) => waiting && thread.handoff && (
+          <div className="rounded border border-warning/60 bg-warning/10 px-2 py-1.5 text-[11px] text-cyber-text">
+            Передал персонаж: {thread.handoff.reason}
+            {thread.handoff.draft && (
+              <div className="mt-1 flex items-start gap-2">
+                <span className="min-w-0 flex-1 text-cyber-text-dim">Его черновик: {thread.handoff.draft}</span>
+                <button type="button" className="btn btn-xs shrink-0" onClick={() => insert(thread.handoff?.draft ?? '')}>Вставить</button>
+              </div>
+            )}
+          </div>
+        )}
         onSend={reply}
         placeholder="Ответ игроку…"
         empty="Загрузка…"
       />
-      {last?.author === 'staff' && thread && (
+      {last && last.author !== 'player' && thread && (
         <p className="text-right text-[10px] text-cyber-text-dim">
           {Number(thread.readId) >= Number(last.id) ? 'Игрок прочитал ответ' : 'Игрок ответ ещё не видел'}
         </p>
+      )}
+      {last?.author === 'staff' && question && character && (
+        <RememberAnswer key={last.id} question={question.message} answer={last.message} />
       )}
     </>
   );

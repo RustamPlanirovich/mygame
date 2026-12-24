@@ -6,9 +6,10 @@ import type { ContactMessagePayload } from '../utils/serverStream';
 
 vi.mock('../utils/settingsApi', () => ({ getAuthHeaders: () => ({}) }));
 
-const msg = (id: number, author: 'player' | 'staff'): ContactMessagePayload => ({ id: String(id), author, message: `#${id}`, createdAt: id });
+const msg = (id: number, author: ContactMessagePayload['author']): ContactMessagePayload => ({ id: String(id), author, message: `#${id}`, createdAt: id });
 const thread = (playerId: string, waiting: number): ContactThread => ({
-  playerId, playerName: playerId, online: false, context: {}, waiting, waitingSince: waiting ? 1 : null, readId: '0', last: msg(1, 'player'),
+  playerId, playerName: playerId, online: false, context: {}, waiting, waitingSince: waiting ? 1 : null, readId: '0',
+  withStaff: false, handoff: null, last: msg(1, 'player'),
 });
 const initial = useContactStore.getState();
 
@@ -66,6 +67,41 @@ describe('сообщения', () => {
     await useContactStore.getState().markRead();
     await useContactStore.getState().markRead();
     expect(calls).toEqual([{ path: '/api/contact/read', body: { id: 10 } }]);
+  });
+});
+
+describe('персонаж', () => {
+  const answering = () => useContactStore.getState().answering;
+
+  it('его ответ — непрочитанное, как и ответ разработчика', () => {
+    expect(countUnread([msg(9, 'player'), msg(10, 'character'), msg(11, 'staff')], '9')).toBe(2);
+  });
+
+  it('«ищет ответ» горит от вопроса до ответа, а при двух вопросах — до второго', async () => {
+    answers['/api/contact'] = () => ({ ok: true, message: msg(10, 'player'), answering: true });
+    await useContactStore.getState().send('вопрос', {});
+    expect(answering()).toBe(true);
+    useContactStore.getState().receive(msg(11, 'player')); // Своё из соседней вкладки ничего не гасит.
+    expect(answering()).toBe(true);
+    useContactStore.getState().receive({ ...msg(12, 'character'), answering: true });
+    expect(answering()).toBe(true);
+    useContactStore.getState().receive(msg(13, 'character'));
+    expect(answering()).toBe(false);
+  });
+
+  it('передача, обогнавшая ответ на запрос, не оставляет вечное «ищет ответ»', async () => {
+    answers['/api/contact'] = () => {
+      useContactStore.getState().receive(msg(11, 'character'));
+      return { ok: true, message: msg(10, 'player'), answering: true };
+    };
+    await useContactStore.getState().send('ты бот?', {});
+    expect(answering()).toBe(false);
+  });
+
+  it('запомненный ответ уходит с главой, на которой спросили', async () => {
+    useContactStore.setState({ openedId: '7', threads: [{ ...thread('7', 0), context: { chapter: 3 } }] });
+    expect(await useContactStore.getState().remember('в', 'о')).toBe(true);
+    expect(calls).toEqual([{ path: '/api/admin/character-answers', body: { question: 'в', answer: 'о', chapter: 3 } }]);
   });
 });
 

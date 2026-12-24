@@ -26,6 +26,7 @@ import { createTileVisualRoutes, initTileVisualTables } from './tile-visuals.js'
 import { realtimeHub } from './realtime.js';
 import { createChatRoutes, initChatTables } from './chat.js';
 import { createContactRoutes, initContactTables } from './contact.js';
+import { createCharacterRoutes, createContactCharacter, initCharacterTables } from './contact-character.js';
 import { createPlansRoutes, initPlansTables } from './plans.js';
 import { createDailyRoutes, initDailyTables } from './daily.js';
 import { createSaveRoutes, ensureCurrentSlot } from './saves.js';
@@ -785,6 +786,7 @@ await startStep('таблицы чата', () => initChatTables(schemaPool));
 // Личная связь игрока с разработчиком и подключение нейросети (bigplan 65)
 await startStep('таблицы связи', () => initContactTables(schemaPool));
 await startStep('таблица подключения нейросети', () => initAiConnectionTable(schemaPool));
+await startStep('таблицы персонажей', () => initCharacterTables(schemaPool));
 
 // Списки производства: «что мне нужно построить» + заметки игрока (bigplan.md, пункт 37)
 await startStep('таблицы списков производства', () => initPlansTables(schemaPool));
@@ -830,8 +832,12 @@ createP2PLendingRoutes(app, pool, authMiddleware);
 
 // Чат: общий и гильдейский (bigplan.md, пункты 12, 13)
 createChatRoutes(app, pool, authMiddleware);
-// Связь с разработчиком (/api/contact, /api/admin/contact) — bigplan.md, пункт 65
-createContactRoutes(app, pool, authMiddleware, createRoleGuard(pool));
+// Связь с разработчиком (/api/contact, /api/admin/contact) и персонаж, который отвечает первым, — bigplan.md, пункты 65 и 66
+const contactCharacter = createContactCharacter(pool);
+createContactRoutes(app, pool, authMiddleware, createRoleGuard(pool), contactCharacter);
+createCharacterRoutes(app, pool, authMiddleware, {
+  guard: createRoleGuard(pool), audit: createAuditLog(pool), character: contactCharacter,
+});
 
 // Списки производства (/api/plans) — bigplan.md, пункт 37
 createPlansRoutes(app, pool, authMiddleware);

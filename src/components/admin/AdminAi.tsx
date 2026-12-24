@@ -15,6 +15,7 @@ import {
   type AiConnection,
 } from '../../utils/adminApi';
 import { formatWhen } from '../../utils/adminFormat';
+import { AdminCharacters } from './AdminCharacters';
 
 type Notice = { tone: 'accent' | 'danger'; title: string; text: string };
 
@@ -76,11 +77,6 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
 
   return (
     <div className="max-w-xl space-y-3">
-      <Alert tone="info" title="Пока ключ использует только проверка">
-        Персонажи, которые будут отвечать игрокам через это подключение, ещё не сделаны. AI-оракул биржи
-        берёт свой ключ из настроек сервера и отсюда не меняется.
-      </Alert>
-
       {notice && <Alert tone={notice.tone} title={notice.title}>{notice.text}</Alert>}
 
       <Panel title="Провайдер" icon={<BrainCircuit size={14} />}>
@@ -153,7 +149,12 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
             )}
           </div>
         </form>
+        <p className="mt-3 text-2xs text-content-faint">
+          Ключ нужен персонажам. AI-оракул биржи берёт свой из настроек сервера и отсюда не меняется.
+        </p>
       </Panel>
+
+      <AdminCharacters canEnable={saved?.hasKey === true} />
     </div>
   );
 }

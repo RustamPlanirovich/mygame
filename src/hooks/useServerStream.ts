@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { connectServerStream, type MarketOrderPayload } from '../utils/serverStream';
+import { connectServerStream, type ContactMessagePayload, type MarketOrderPayload } from '../utils/serverStream';
 import { useChatStore } from '../features/chatStore';
 import { countUnread, useContactStore } from '../features/contactStore';
 import { useUiStore } from '../features/uiStore';
@@ -74,10 +74,11 @@ async function loadContact(canModerate: boolean, isFirstConnect: boolean): Promi
   await Promise.all([contact.load(), canModerate ? contact.loadThreads() : undefined]);
   const { messages, readId, visible } = useContactStore.getState();
   // Ответили, пока игрока не было: бейдж в меню легко пропустить.
-  if (isFirstConnect && !visible && countUnread(messages, readId) > 0) notify.info(ANSWER_TEXT, 6_000);
+  if (isFirstConnect && !visible && countUnread(messages, readId) > 0) notify.info(answerText(messages.at(-1)), 6_000);
 }
 
-const ANSWER_TEXT = 'Разработчик ответил вам. Меню → «Связь»';
+const answerText = (last?: ContactMessagePayload) =>
+  `Новый ответ для вас — ${last?.author === 'character' ? last.name : 'разработчик'}. Меню → «Связь»`;
 
 /**
  * Догнать пропущенное за разрыв связи (аудит 12.2026, п. 97).
@@ -162,7 +163,7 @@ export function useServerStream(): StreamStatus {
           case 'contact.message': {
             const contact = useContactStore.getState();
             contact.receive(event.payload);
-            if (event.payload.author === 'staff' && !contact.visible) notify.info(ANSWER_TEXT, 6_000);
+            if (event.payload.author !== 'player' && !contact.visible) notify.info(answerText(event.payload), 6_000);
             break;
           }
 

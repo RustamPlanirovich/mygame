@@ -80,9 +80,13 @@ export interface PendingGrantPayload {
 
 export interface ContactMessagePayload {
   id: string;
-  author: 'player' | 'staff';
+  /** `character` — персонаж сети (docs/CHARACTERS_PLAN.md), `name` — его имя. */
+  author: 'player' | 'staff' | 'character';
+  name?: string;
   message: string;
   createdAt: number;
+  /** Только в событии с ответом персонажа: он пишет ещё один. */
+  answering?: boolean;
 }
 
 export interface ChatMessagePayload {

@@ -9,6 +9,7 @@
 import { create } from 'zustand';
 import type { ContactMessagePayload } from '../utils/serverStream';
 import { getAuthHeaders } from '../utils/settingsApi';
+import '../core/constants/characterParams';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -24,6 +25,10 @@ export interface ContactThread {
   waitingSince: number | null;
   /** До какого сообщения игрок дочитал. */
   readId: string;
+  /** Диалог ведёт человек: персонаж в него не вмешивается. */
+  withStaff: boolean;
+  /** Почему персонаж передал вопрос и что ответил бы сам. */
+  handoff: { reason: string; draft: string | null } | null;
   last: ContactMessagePayload;
 }
 
@@ -31,6 +36,10 @@ interface ContactState {
   /** Свой диалог игрока. */
   messages: ContactMessagePayload[];
   readId: string;
+  /** Имя персонажа, который отвечает первым; null — отвечает только разработчик. */
+  character: string | null;
+  /** Персонаж сейчас пишет этому игроку. */
+  answering: boolean;
   /** Очередь персонала; у игрока всегда пустая. */
   threads: ContactThread[];
   /** Какой диалог персонал открыл и что в нём. */
@@ -49,6 +58,8 @@ interface ContactState {
   openThread: (playerId: string | null) => Promise<void>;
   reply: (text: string) => Promise<boolean>;
   markHandled: () => Promise<void>;
+  /** Запомнить ответ для персонажа. */
+  remember: (question: string, answer: string) => Promise<boolean>;
 }
 
 /** Своё сообщение приходит дважды: ответом на запрос и по потоку. */
@@ -59,7 +70,7 @@ export function appendMessage(list: ContactMessagePayload[], message: ContactMes
 
 /** Ответы, которых игрок ещё не видел. */
 export function countUnread(messages: readonly ContactMessagePayload[], readId: string): number {
-  return messages.filter((m) => m.author === 'staff' && Number(m.id) > Number(readId)).length;
+  return messages.filter((m) => m.author !== 'player' && Number(m.id) > Number(readId)).length;
 }
 
 /** Число на бейдже: игроку — непрочитанные ответы, персоналу — ещё и диалоги, где ждут ответа. */
@@ -100,6 +111,8 @@ export const useContactStore = create<ContactState>((set, get) => {
   return {
     messages: [],
     readId: '0',
+    character: null,
+    answering: false,
     threads: [],
     openedId: null,
     opened: [],
@@ -108,21 +121,28 @@ export const useContactStore = create<ContactState>((set, get) => {
 
     load: async () => {
       await attempt(async () => {
-        const data = await request<{ messages: ContactMessagePayload[]; readId: string }>('/api/contact');
+        const data = await request<Pick<ContactState, 'messages' | 'readId' | 'character' | 'answering'>>('/api/contact');
         // Пришедшее по потоку, пока ехал ответ, не теряем.
         set((s) => ({
           messages: s.messages.reduce(appendMessage, data.messages),
           readId: Number(s.readId) > Number(data.readId) ? s.readId : data.readId,
+          character: data.character,
+          answering: data.answering,
         }));
       });
     },
 
     send: (text, context) => attempt(async () => {
-      const { message } = await request<{ message: ContactMessagePayload }>('/api/contact', { message: text, context });
+      const { message, answering } = await request<{ message: ContactMessagePayload; answering: boolean }>('/api/contact', { message: text, context });
       get().receive(message);
+      // Передача без раздумий приходит по потоку раньше ответа на сам запрос.
+      set((s) => ({ answering: answering && !s.messages.some((m) => m.author !== 'player' && Number(m.id) > Number(message.id)) }));
     }),
 
-    receive: (message) => set((s) => ({ messages: appendMessage(s.messages, message) })),
+    receive: (message) => set((s) => ({
+      messages: appendMessage(s.messages, message),
+      answering: message.author === 'player' ? s.answering : message.answering === true,
+    })),
 
     markRead: async () => {
       const { messages, readId } = get();
@@ -135,8 +155,8 @@ export const useContactStore = create<ContactState>((set, get) => {
 
     loadThreads: async () => {
       await attempt(async () => {
-        const { threads } = await request<{ threads: ContactThread[] }>('/api/admin/contact');
-        set({ threads });
+        const { threads, character } = await request<{ threads: ContactThread[]; character: string | null }>('/api/admin/contact');
+        set({ threads, character });
       });
       const { openedId } = get();
       if (openedId) await get().openThread(openedId);
@@ -173,5 +193,10 @@ export const useContactStore = create<ContactState>((set, get) => {
       });
       if (done) await get().loadThreads();
     },
+
+    remember: (question, answer) => attempt(async () => {
+      const chapter = get().threads.find((t) => t.playerId === get().openedId)?.context.chapter;
+      await request('/api/admin/character-answers', { question, answer, chapter });
+    }),
   };
 });

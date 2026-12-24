@@ -9,6 +9,7 @@
     "dev:api": "node server/index.js",
     "build": "node tools/build.mjs",
     "start": "NODE_ENV=production node server/index.js",
+    "gen:knowledge": "vite-node tools/gen-ai-knowledge.ts",
     "deploy:pm2": "npm run build && npm run deploy:restart",
     "deploy:restart": "pm2 startOrReload ecosystem.config.cjs --env production && npm run deploy:check",
     "deploy:rollback": "node tools/rollback-dist.mjs",
