@@ -652,6 +652,12 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                   </div>
                 </div>
               )}
+              {/* Уровни, поднятые до записи уплаченного (bigplan 71): молча не вернуть кредиты — хуже, чем сказать. */}
+              {buildingLevel > 1 && building.creditCost && !refundLines.some((line) => line.resource === 'credits') && (
+                <div className="text-[10px] mt-2 text-cyber-text-dim">
+                  Кредиты за понижение не вернутся: игра не знает, сколько за этот уровень заплачено.
+                </div>
+              )}
 
               <div className="text-[10px] text-cyber-gray-light mt-2 space-y-0.5">
                 {upgradeUseful && <div><GameIcon icon="💡" /> Каждый уровень умножает производство и потребление</div>}
