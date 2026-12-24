@@ -133,6 +133,8 @@ interface UiState {
   /** Технология, к которой «Исследования» обязаны прокрутить дерево: ссылка из каталога, шапки и советов. */
   techFocus: { technologyId: string; at: number } | null;
   openTechnology: (technologyId: string) => void;
+  /** Дерево показало технологию: иначе следующий вход в раздел снова прыгал бы к ней. */
+  clearTechFocus: () => void;
 
   /**
    * Окно «Склад». Жило в useState шапки, и открыть его могла только она: ни меню, ни нижняя полоса
@@ -248,6 +250,7 @@ export const useUiStore = create<UiState>((set) => ({
   techFocus: null,
   openTechnology: (technologyId) =>
     set({ section: 'research', researchTab: 'tree', techFocus: { technologyId, at: Date.now() } }),
+  clearTechFocus: () => set({ techFocus: null }),
 
   warehouseOpen: false,
   setWarehouseOpen: (warehouseOpen) => set((state) => (state.warehouseOpen === warehouseOpen ? state : { warehouseOpen })),
