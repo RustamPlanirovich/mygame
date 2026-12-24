@@ -199,6 +199,7 @@ import { isSpotBuyOpen } from '../core/systems/spotMarket';
 import { buyOrderCollateral, returnSaleCollateral, settleLimitOrders, type SoldOverflow } from '../core/systems/marketOrders';
 import {
   contractCredits,
+  speedBonusText,
   createContract,
   hasSpeedBonus,
   lateGoodsOutput,
@@ -1866,11 +1867,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         // `state.eventLog` is not a GameState field — this used to spread `undefined`, which
         // threw and aborted the whole contract completion after the reward was computed but
         // before it was committed. The notification system is the real channel for this.
-        queuedNotification = {
-          type: 'success' as const,
-          title: 'Бонус за скорость',
-          message: `🚀 +${formatNumber(pay.bonus)} кредитов за досрочную сдачу`,
-        };
+        const gained = speedBonusText(contract, pay.bonus, now);
+        if (gained) {
+          queuedNotification = { type: 'success' as const, title: 'Бонус за скорость', message: `🚀 ${gained} за досрочную сдачу` };
+        }
 
         return {
           resources: syncResourcesFromBase({ ...state.resources }, buffers),
