@@ -246,15 +246,13 @@ export function resolveRunMap(state: GameState, target: MapId | undefined): MapI
   if (!isFeatureUnlocked('maps', chapterPrestigeOf(state))) return STARTER_MAP_ID;
   const def = getMapDefinition(target);
   if (!def) return STARTER_MAP_ID;
-  const unlocked =
-    state.maps.unlockedMaps.includes(target) || isMapUnlocked(def, mapUnlockProgressOf(state));
-  return unlocked ? target : STARTER_MAP_ID;
+  return isMapUnlocked(def, mapUnlockProgressOf(state)) ? target : STARTER_MAP_ID;
 }
 
 /**
  * Прогресс игрока в том виде, в каком его читают требования карт.
  *
- * Считается ровно так же, как в App.tsx для экрана выбора карты: наигранное время — это
+ * Его же берёт экран выбора планеты (PrestigeMapPicker). Наигранное время — это
  * сохранённое плюс текущая сессия, иначе после перезапуска игры карта «за час игры» снова
  * оказалась бы закрытой.
  */
@@ -272,5 +270,6 @@ export function mapUnlockProgressOf(state: GameState): MapUnlockProgress {
     ),
     ascensionLevel: state.ascension?.ascensionCount ?? 0,
     playtimeHours: playtimeSeconds / 3600,
+    openedMaps: state.maps.unlockedMaps,
   };
 }

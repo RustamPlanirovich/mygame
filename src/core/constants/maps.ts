@@ -473,6 +473,8 @@ export interface MapUnlockProgress {
   unlockedTechnologies: Set<string>;
   ascensionLevel: number;
   playtimeHours: number;
+  /** Карты, открытые событием или прошлым забегом на них (`maps.unlockedMaps`). */
+  openedMaps: readonly string[];
 }
 
 /**
@@ -484,8 +486,12 @@ export interface MapUnlockProgress {
  * можно было выбрать, а запустить нельзя: startMap молча возвращал состояние без изменений.
  * Все четыре тогдашние гексагональные карты были закрыты требованиями (технологии и
  * вознесение) — из-за этого гексагональная сетка была недостижима в игре в принципе.
+ *
+ * Планета, где игрок уже был, открыта всегда (bigplan 73). Стор это знал и пускал, а экран выбора смотрел
+ * только на требование: технологии сбрасывает каждый престиж, и вчерашняя планета значилась «заблокированной».
  */
 export function isMapUnlocked(map: MapDefinition, progress: MapUnlockProgress): boolean {
+  if (progress.openedMaps.includes(map.id)) return true;
   const req = map.unlockRequirement;
   switch (req.type) {
     case 'none':
@@ -504,14 +510,8 @@ export function isMapUnlocked(map: MapDefinition, progress: MapUnlockProgress): 
 /**
  * Получить список разблокированных карт
  */
-export function getUnlockedMaps(
-  unlockedTechnologies: Set<string>,
-  ascensionLevel: number,
-  playtimeHours: number
-): MapDefinition[] {
-  return MAP_DEFINITIONS.filter(map =>
-    isMapUnlocked(map, { unlockedTechnologies, ascensionLevel, playtimeHours })
-  );
+export function getUnlockedMaps(progress: MapUnlockProgress): MapDefinition[] {
+  return MAP_DEFINITIONS.filter((map) => isMapUnlocked(map, progress));
 }
 
 /**

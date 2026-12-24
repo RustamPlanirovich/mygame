@@ -6,7 +6,8 @@
  * безусловно добавлялось в список недостающих, и met был false при любом состоянии.
  */
 import { describe, it, expect } from 'vitest';
-import { checkEndingRequirements, type EndingCheckState } from './megastructures';
+import { MEGASTRUCTURES, checkEndingRequirements, megastructureSwitchNote, type EndingCheckState } from './megastructures';
+import { formatNumber } from '../math/format';
 import { ANCIENT_ARTIFACTS, ANCIENT_ARTIFACT_COUNT, countAncientArtifacts } from './ancientArtifacts';
 import { TECHNOLOGIES } from './technologies';
 import type { TechnologyId } from '../gameTypes';
@@ -164,6 +165,54 @@ describe('Цикл Возрождения', () => {
     });
     expect(result.missingRequirements).toEqual([]);
     expect(result.met).toBe(true);
+  });
+});
+
+describe('прогресс концовки (bigplan 73)', () => {
+  const progress = (id: Parameters<typeof checkEndingRequirements>[0], state: Partial<EndingCheckState>) =>
+    checkEndingRequirements(id, { ...emptyState(), ...state }).progress;
+
+  it('растёт с каждым шагом, а не только с выполненным требованием целиком', () => {
+    expect(progress('liberator', { contracts: 0 })).toBe(0);
+    expect(progress('liberator', { contracts: 250 })).toBe(50);
+    expect(progress('liberator', { contracts: 5 })).toBe(1);
+    const one = progress('digital_god', { megastructures: { built: { dyson_sphere: { active: true } } } });
+    const two = progress('digital_god', { megastructures: { built: { dyson_sphere: { active: true }, ring_world: { active: true } } } });
+    expect(one).toBeGreaterThan(0);
+    expect(two).toBeGreaterThan(one);
+    // Семь галактик из семи — половина дела, двадцать пять платформ из пятидесяти — ещё восьмая.
+    const galaxies = Array.from({ length: 7 }, () => ({ explored: true }));
+    expect(progress('galactic_emperor', { galaxies })).toBe(50);
+    expect(progress('galactic_emperor', { galaxies, platforms: Array(25).fill({}) })).toBe(62);
+    expect(progress('rebirth_cycle', { technologies: { ai_restoration: true } })).toBe(50);
+  });
+
+  it('100 % — только у выполненной: без одного контракта и при военной политике — 99', () => {
+    expect(progress('liberator', { contracts: 499 })).toBe(99);
+    expect(progress('liberator', { contracts: 500, activePolicies: ['aggressive_expansion'] })).toBe(99);
+    expect(progress('liberator', { contracts: 500 })).toBe(100);
+  });
+
+  it('построенная, но выключенная мегаструктура названа, а не «постройте»', () => {
+    const { missingRequirements } = checkEndingRequirements('digital_god', {
+      ...emptyState(),
+      megastructures: { built: { dyson_sphere: { active: true }, ring_world: { active: false } } },
+    });
+    expect(missingRequirements[0]).toContain('(1/4), выключенные не в счёт: 1');
+  });
+});
+
+describe('переключатель «Работает» у мегаструктуры (bigplan 73)', () => {
+  it('называет, что пропадёт, — по каталогу, у каждой', () => {
+    for (const { id, effects } of Object.values(MEGASTRUCTURES)) {
+      const on = megastructureSwitchNote(id, true);
+      expect(on, id).toContain('Если выключить, пропадёт: ');
+      expect(on, id).toContain('Постройка останется');
+      if (effects.influenceBonus) expect(on, id).toContain(`влияние +${formatNumber(effects.influenceBonus)}/с`);
+      expect(on, id).not.toContain('пропадёт: .');
+      expect(on, id).toContain('«Цифровой Бог»');
+      expect(megastructureSwitchNote(id, false), id).toContain('сейчас не действует');
+    }
   });
 });
 
