@@ -19,6 +19,10 @@ import { HELP_SECTIONS, isReference, searchableText } from './helpTypes';
 import { parseHelpMarkup } from './HelpArticle';
 import { buildBuildingReference, buildingFacts, groupBuildings } from './buildingReference';
 import { buildResourceReference, groupResources } from './resourceReference';
+import { BUILDINGS_WITH_PROXIMITY } from '../../../core/constants/buildings';
+import { INITIAL_RESOURCES } from '../../../core/constants/initialState';
+import { POLICIES } from '../../../core/constants/policies';
+import { tradeTerms } from '../../../core/systems/marketPrice';
 
 // ─────────────────────────────────────────────────────────── оглавление
 
@@ -177,6 +181,50 @@ describe('разметка статей', () => {
   });
 });
 
+// ─────────────────────────────────────────────── числа статей и каталог (bigplan 71)
+
+describe('числа в статьях сходятся с игрой', () => {
+  const body = (id: string) => HELP_ARTICLES.find((a) => a.id === id)!.body;
+  const building = (id: string) => BUILDINGS_WITH_PROXIMITY.find((b) => b.id === id)!;
+
+  it.each(['turret_mk1', 'shield_mk1'])('цена обороны %s — из каталога', (id) => {
+    const { name, baseCost, creditCost } = building(id);
+    const price = `${baseCost.energy} ⚡ + ${baseCost.steel} стали + ${creditCost} ₡`;
+    expect(body('combat-defense').split('\n').find((line) => line.includes(`${name} |`))).toContain(price);
+  });
+
+  it('щит не советуют раньше накопителя, в который влезет его цена', () => {
+    const start = INITIAL_RESOURCES.energy.max;
+    expect(building('turret_mk1').baseCost.energy!.lte(start)).toBe(true);
+    const missing = building('shield_mk1').baseCost.energy!.sub(start);
+    const batteries = missing.div(building('battery_mk1').productionMultipliers!.energy!).ceil().toNumber();
+    expect(batteries).toBe(3);
+    for (const id of ['quickstart', 'combat-defense']) {
+      const text = body(id).replace(/\s+/g, ' ');
+      expect(text, id).toMatch(/тр(и|ёх) «Малых Конденсатор/);
+    }
+    // В порядке приоритетов турель идёт первой: на неё стартового накопителя хватает.
+    expect(body('combat-defense')).toMatch(/\n1\. [^\n]*турел/i);
+  });
+
+  it('«Свободный рынок» не обещает дешёвую покупку, раз её нет', () => {
+    const plain = tradeTerms({ policyTradePrice: 1, sellCredits: 1, tradeMargin: 1 });
+    const policy = tradeTerms({
+      policyTradePrice: POLICIES.free_market.effects.tradePriceMultiplier!, sellCredits: 1, tradeMargin: 1,
+    });
+    expect(policy.buy).toBeGreaterThanOrEqual(plain.buy);
+    expect(body('market')).not.toMatch(/÷ множитель_политик|покупку дешевле/);
+    expect(body('market')).toMatch(/покупку не удешевля/);
+  });
+
+  it('частота шага названа одинаково во всех статьях', () => {
+    const rates = HELP_ARTICLES.flatMap((a) =>
+      [...a.body.replace(/\*/g, '').matchAll(/шаг[^.]{0,40}?(\d+) раз в секунду/gi)].map((m) => m[1]));
+    expect(rates.length).toBeGreaterThan(1);
+    expect(new Set(rates)).toEqual(new Set(['5']));
+  });
+});
+
 // ────────────────────────────────────────────────── справочник зданий
 
 /** Минимальный каталог: ровно те поля, по которым справочник делает выводы. */
@@ -219,7 +267,7 @@ function catalog(): Building[] {
       id: 'turret_mk1',
       name: 'Турель Mk.I',
       description: 'Стреляет по Глитчам.',
-      baseCost: { energy: D(550), steel: D(12) },
+      baseCost: { energy: D(450), steel: D(12) },
       creditCost: D(1200),
       costFactor: 1.18,
       production: {},
