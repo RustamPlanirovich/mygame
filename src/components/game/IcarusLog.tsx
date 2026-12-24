@@ -214,14 +214,14 @@ export function IcarusLog() {
             <div className="flex items-center justify-between border-t border-cyber-blue/20 px-2.5 py-1">
               <button
                 type="button"
-                className="text-[10px] text-cyber-text-dim hover:text-cyber-text"
+                className="text-2xs text-cyber-text-dim hover:text-cyber-text"
                 onClick={() => useUiStore.getState().openJournal('lines')}
               >
                 Все реплики — в «Журнале» ▸
               </button>
               <button
                 type="button"
-                className="text-[10px] text-cyber-text-dim hover:text-cyber-text"
+                className="text-2xs text-cyber-text-dim hover:text-cyber-text"
                 onClick={() => openSection('settings')}
                 title="Плотность речи ИКАРа"
               >

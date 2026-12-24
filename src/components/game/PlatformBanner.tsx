@@ -183,7 +183,7 @@ export function PlatformBanner() {
 
         {/* Корпус и срок: главное, чего плашке не хватало */}
         <div className="border-t border-cyber-gray/30 px-4 py-1.5">
-          <div className="flex items-baseline justify-between gap-2 text-[10px] text-cyber-text-dim">
+          <div className="flex items-baseline justify-between gap-2 text-2xs text-cyber-text-dim">
             <span>Корпус</span>
             <span className="font-mono tabular-nums">
               {formatNumber(platform.hp)} / {formatNumber(platform.maxHp)}
@@ -198,12 +198,12 @@ export function PlatformBanner() {
             {status.text}
           </div>
           {status.hint && (
-            <div className="text-[10px] leading-snug text-cyber-text-dim">{status.hint}</div>
+            <div className="text-2xs leading-snug text-cyber-text-dim">{status.hint}</div>
           )}
         </div>
 
         {/* Из чего сложился срок: сколько стволов бьёт и сколько врагов бьёт по платформе */}
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-cyber-gray/30 px-4 py-1 text-[10px] text-cyber-text-dim">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-cyber-gray/30 px-4 py-1 text-2xs text-cyber-text-dim">
           <span>
             Турели: <span className="font-mono tabular-nums text-cyber-text">{defense.turretCount}</span>
           </span>

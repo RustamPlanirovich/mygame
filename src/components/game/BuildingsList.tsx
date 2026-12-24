@@ -210,7 +210,7 @@ export function BuildingsList() {
       )}
 
       <p className="mt-2 text-[12px] leading-snug text-content-muted">
-        или нажмите здание на карте
+        Можно и нажать здание на карте
         <span className="hidden [@media(hover:hover)]:inline">
           . Несколько сразу — Shift + нажатие или рамка с Alt, снять выделение — Esc
         </span>

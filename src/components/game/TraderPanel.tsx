@@ -84,25 +84,25 @@ export function TraderPanel() {
                   <span className="text-[11px] text-cyber-text">
                     {formatNumber(D(deal.givesAmount))} {resourceLabel(deal.gives)}
                   </span>
-                  <span className="text-[10px] text-cyber-text-dim">за</span>
+                  <span className="text-2xs text-cyber-text-dim">за</span>
                   <span className="text-[11px] text-cyber-text">
                     {formatNumber(D(deal.wantsAmount))} {resourceLabel(deal.wants)}
                   </span>
                 </div>
 
                 {deal.tutorial && (
-                  <p className="mt-1 text-[10px] text-cyber-yellow">Один к одному — срочная нужда</p>
+                  <p className="mt-1 text-2xs text-cyber-yellow">Один к одному — срочная нужда</p>
                 )}
 
                 {affordable && !fits && (
-                  <p className="mt-1 text-[10px] text-cyber-red">
+                  <p className="mt-1 text-2xs text-cyber-red">
                     Склад {resourceLabel(deal.gives)} не вместит груз — нужен ещё один
                   </p>
                 )}
 
                 <div className="mt-1.5 flex items-center justify-between gap-2">
                   {/* Показываем запас всегда: «почему кнопка не нажимается» не должно быть вопросом. */}
-                  <span className="font-mono text-[10px] tabular-nums text-cyber-text-dim">
+                  <span className="font-mono text-2xs tabular-nums text-cyber-text-dim">
                     у вас: {formatNumber(stock)}
                   </span>
                   <button
@@ -135,7 +135,7 @@ export function TraderPanel() {
       */}
       {trader.firstDealDone && (
         <div className="mt-3">
-          <div className="mb-1 px-1 text-[10px] uppercase tracking-wider text-cyber-text-dim">
+          <div className="mb-1 px-1 text-2xs uppercase tracking-wider text-cyber-text-dim">
             Покупаю за кредиты
           </div>
           <div className="flex flex-col gap-1">
@@ -149,7 +149,7 @@ export function TraderPanel() {
                     <div className="text-[11px] text-cyber-text">
                       {resourceLabel(resource)} · {formatNumber(D(traderBuyPrice(resource)))} ₡/ед.
                     </div>
-                    <div className="font-mono text-[10px] tabular-nums text-cyber-text-dim">
+                    <div className="font-mono text-2xs tabular-nums text-cyber-text-dim">
                       возьмёт ещё {formatNumber(D(left))} из {formatNumber(D(TRADER_BUY_DEMAND))} · у вас: {formatNumber(stock)}
                     </div>
                   </div>

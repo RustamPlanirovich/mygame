@@ -235,7 +235,7 @@ const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { la
               <div className="font-medium" style={{ color: getEfficiencyColor(node.efficiency) }}>
                 {resourceLabel(node.resource)}
               </div>
-              <div className="text-[10px] text-cyber-text-dim mt-0.5">
+              <div className="text-2xs text-cyber-text-dim mt-0.5">
                 {/* Раньше здесь было просто «+1.2/с» без указания, что это остаток. */}
                 остаток {formatBalance(node.balance)}
               </div>
@@ -291,7 +291,7 @@ const ResourceGraph = ({ graph, energyEfficiency }: { graph: ProductionGraph; en
 const FlowList = ({ title, rows, sign, icon }: { title: string; rows: FlowSource[]; sign: '+' | '−'; icon: 'up' | 'down' }) => {
   if (rows.length === 0) return null;
   return (
-    <div className="text-[10px] text-cyber-text-dim">
+    <div className="text-2xs text-cyber-text-dim">
       {icon === 'up' ? <TrendingUp className="w-3 h-3 inline mr-1" /> : <Activity className="w-3 h-3 inline mr-1" />}
       <span>{title}: </span>
       {rows.map((row, i) => (
@@ -423,7 +423,7 @@ const ResourceNode = ({
         <FlowList title={isEnergy ? 'Куда идёт' : 'Потребляют'} rows={node.consumers} sign="−" icon="down" />
         {node.unpowered.length > 0 && (
           <div
-            className="text-[10px] text-amber-300"
+            className="text-2xs text-amber-300"
             title="Здание за пределами зоны энергосети не работает вовсе: поставьте рядом генератор или подстанцию"
           >
             <AlertTriangle className="w-3 h-3 inline mr-1" />
@@ -432,7 +432,7 @@ const ResourceNode = ({
         )}
         {/* У энергии outputs пуст по построению (getRelatedResources), inputs — топливо станций. */}
         {(related.inputs.length > 0 || related.outputs.length > 0) && (
-          <div className="flex gap-4 text-[10px]">
+          <div className="flex gap-4 text-2xs">
             {related.inputs.length > 0 && (
               <div>
                 <span className="text-cyber-text-dim">Из чего делается: </span>

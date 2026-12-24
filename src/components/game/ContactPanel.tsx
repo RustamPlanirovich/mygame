@@ -82,7 +82,7 @@ function Dialog({ draftKey, messages, side, playerName, above, status, onSend, p
             <div className={`max-w-[85%] rounded border px-2 py-1.5 text-xs leading-snug ${
               isMine(m) ? 'border-cyber-border bg-cyber-bg-dark' : 'border-cyber-green/40 bg-cyber-green/10'
             }`}>
-              <div className="mb-0.5 text-[10px] text-cyber-text-dim">{authorName(m)} · {formatWhen(m.createdAt)}</div>
+              <div className="mb-0.5 text-2xs text-cyber-text-dim">{authorName(m)} · {formatWhen(m.createdAt)}</div>
               <div className="whitespace-pre-wrap break-words text-cyber-text">{m.message}</div>
             </div>
           </div>
@@ -167,8 +167,8 @@ function ThreadRow({ thread, onOpen }: { thread: ContactThread; onOpen: () => vo
         <span className="truncate font-medium text-cyber-blue">
           {thread.playerName} <span className="font-normal text-cyber-text-dim">{thread.email}</span>
         </span>
-        {thread.online && <span className="shrink-0 text-[10px] text-cyber-green">в игре</span>}
-        <span className="ml-auto shrink-0 text-[10px] text-cyber-text-dim">
+        {thread.online && <span className="shrink-0 text-2xs text-cyber-green">в игре</span>}
+        <span className="ml-auto shrink-0 text-2xs text-cyber-text-dim">
           {thread.waitingSince ? `вопрос: ${formatWhen(thread.waitingSince)}` : formatWhen(thread.last.createdAt)}
         </span>
       </div>
@@ -179,7 +179,7 @@ function ThreadRow({ thread, onOpen }: { thread: ContactThread; onOpen: () => vo
         {thread.last.message}
       </div>
       {thread.waiting > 0 && thread.handoff && (
-        <div className="truncate text-[10px] text-warning">Передал персонаж: {thread.handoff.reason}</div>
+        <div className="truncate text-2xs text-warning">Передал персонаж: {thread.handoff.reason}</div>
       )}
     </button>
   );
@@ -191,7 +191,7 @@ function RememberAnswer({ question, answer }: { question: string; answer: string
   const [draft, setDraft] = useState<{ question: string; answer: string } | null>(null);
   const [saved, setSaved] = useState(false);
 
-  if (saved) return <p className="text-right text-[10px] text-cyber-green">Запомнил: такой вопрос персонаж ответит сам</p>;
+  if (saved) return <p className="text-right text-2xs text-cyber-green">Запомнил: такой вопрос персонаж ответит сам</p>;
   if (!draft) {
     return (
       <button type="button" className="btn btn-xs self-end" onClick={() => setDraft({ question: question.slice(0, 500), answer })}>
@@ -296,7 +296,7 @@ function StaffContact() {
         empty="Загрузка…"
       />
       {last && last.author !== 'player' && thread && (
-        <p className="text-right text-[10px] text-cyber-text-dim">
+        <p className="text-right text-2xs text-cyber-text-dim">
           {Number(thread.readId) >= Number(last.id) ? 'Игрок прочитал ответ' : 'Игрок ответ ещё не видел'}
         </p>
       )}

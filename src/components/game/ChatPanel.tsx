@@ -151,7 +151,7 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
     <div className="flex h-full min-h-0 flex-col gap-2 p-3">
       {/* Состояние канала: без этого молчащий чат не отличить от отсутствия сообщений. */}
       {!streamOnline && (
-        <div className="flex items-center gap-1.5 rounded border border-cyber-orange/40 bg-cyber-orange/10 px-2 py-1 text-[10px] text-cyber-orange">
+        <div className="flex items-center gap-1.5 rounded border border-cyber-orange/40 bg-cyber-orange/10 px-2 py-1 text-2xs text-cyber-orange">
           <WifiOff size={11} />
           Нет связи с сервером — новые сообщения не приходят. Переподключаемся…
         </div>
@@ -190,7 +190,7 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
         ) : (
           messages.map((m) => (
             <div key={m.id} className="group text-xs leading-snug">
-              <span className="font-mono text-[10px] text-cyber-text-dim">
+              <span className="font-mono text-2xs text-cyber-text-dim">
                 {formatTime(m.createdAt)}
               </span>{' '}
               <span className="font-medium text-cyber-blue">{m.playerName}</span>
@@ -242,7 +242,7 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
         </button>
       </div>
 
-      <div className="flex justify-between gap-2 text-[10px] text-cyber-text-dim">
+      <div className="flex justify-between gap-2 text-2xs text-cyber-text-dim">
         <span>{channel === 'global' && 'Кто отвечает в чате — в справке, статья «„Связь“: кто отвечает на вопросы».'}</span>
         <span className="shrink-0">{text.length}/{MAX_LENGTH}</span>
       </div>

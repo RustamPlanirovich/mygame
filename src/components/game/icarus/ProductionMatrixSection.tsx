@@ -39,7 +39,7 @@ export function ProductionMatrixSection() {
     <section className="space-y-1.5 pt-2">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-content-primary">Производственная матрица</h3>
-        <span className="text-2xs text-content-muted">
+        <span className="text-xs text-content-muted">
           чертежей: <span className="font-mono text-content-primary">{formatExact(blueprints)}</span> ·{' '}
           <PlaceLink target={{ to: 'section', section: 'expedition' }}>Экспедиция</PlaceLink>
         </span>

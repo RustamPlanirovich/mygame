@@ -321,7 +321,7 @@ export function Toasts() {
         (eventsOpen ? (
           <button
             type="button"
-            className="pointer-events-auto self-end rounded px-2 py-0.5 text-[10px] text-content-muted hover:text-content-primary"
+            className="pointer-events-auto self-end rounded px-2 py-0.5 text-2xs text-content-muted hover:text-content-primary"
             style={{ background: 'var(--surface-2)' }}
             onClick={() => openJournal('events')}
           >
@@ -329,7 +329,7 @@ export function Toasts() {
           </button>
         ) : (
           <span
-            className="self-end rounded px-2 py-0.5 text-[10px] text-content-muted"
+            className="self-end rounded px-2 py-0.5 text-2xs text-content-muted"
             style={{ background: 'var(--surface-2)' }}
           >
             ещё {overflow}
@@ -347,7 +347,7 @@ export function Toasts() {
           <span className="min-w-0 flex-1 truncate text-[11px] text-content-secondary">
             {boostLabel(boost)}
           </span>
-          <span className="shrink-0 font-mono text-[10px] tabular-nums text-accent">
+          <span className="shrink-0 font-mono text-2xs tabular-nums text-accent">
             {formatBoostTimeRemaining(boost)}
           </span>
           <button

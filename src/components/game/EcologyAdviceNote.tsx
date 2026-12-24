@@ -17,7 +17,7 @@ export function EcologyAdviceNote({ below }: { below: number }) {
   if (!text) return null;
   const cures = actions.split(' ').filter(Boolean).map((action) => ecologyCure(action as EcologyAction));
   return (
-    <div className="rounded border border-red-700/40 bg-red-900/20 p-2 text-xs leading-relaxed text-cyber-text">
+    <div className="rounded border border-danger/40 bg-danger/10 p-2 text-[0.8125rem] leading-relaxed text-content-primary">
       <GameIcon icon="⚠️" /> {text}
       {cures.length > 0 && (
         <div className="mt-1.5 flex flex-wrap gap-2">

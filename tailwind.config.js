@@ -229,11 +229,12 @@ export default {
       },
 
       fontSize: {
-        // 227 uses of text-[10px] and 40 of text-[9px] exist; these give them names and
-        // a readable line-height instead of inheriting a cramped one.
-        '3xs': ['0.5625rem', { lineHeight: '0.875rem', letterSpacing: '0.01em' }], // 9px
-        '2xs': ['0.625rem', { lineHeight: '0.9375rem', letterSpacing: '0.01em' }], // 10px
-        xs: ['0.6875rem', { lineHeight: '1rem' }], // 11px
+        // Мельче 11 px в игре не пишем (bigplan 73): девять и десять пикселей не читались ни на
+        // телефоне, ни на обычном мониторе. Имена остались — их больше двухсот, — а размер у них
+        // теперь один: `3xs` и `2xs` — подписи в плотных рядах, `xs` — самый мелкий связный текст.
+        '3xs': ['0.6875rem', { lineHeight: '0.9375rem' }], // 11px
+        '2xs': ['0.6875rem', { lineHeight: '1rem' }], // 11px
+        xs: ['0.75rem', { lineHeight: '1.0625rem' }], // 12px
         sm: ['0.8125rem', { lineHeight: '1.25rem' }], // 13px
         base: ['0.9375rem', { lineHeight: '1.5rem' }], // 15px
       },

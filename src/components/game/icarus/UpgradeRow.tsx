@@ -64,19 +64,19 @@ export function UpgradeRow({
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-baseline gap-x-2">
           <span className="text-xs font-semibold text-content-primary">{name}</span>
-          <span className="text-2xs text-content-faint">
+          <span className="text-xs text-content-faint">
             {maxLevel === 1 ? (level > 0 ? 'включено' : 'не куплено') : `ур. ${level} из ${maxLevel}`}
           </span>
         </div>
-        <div className="mt-0.5 text-2xs text-content-secondary">{children}</div>
+        <div className="mt-0.5 text-xs text-content-secondary">{children}</div>
         {!atMax && reason && (
-          <div className="mt-0.5 text-2xs text-warning">
+          <div className="mt-0.5 text-xs text-warning">
             <IconText>{reason}</IconText>
           </div>
         )}
       </div>
       {atMax ? (
-        maxLevel > 1 && <span className="shrink-0 text-2xs text-content-faint">предел</span>
+        maxLevel > 1 && <span className="shrink-0 text-xs text-content-faint">предел</span>
       ) : (
         <button
           type="button"
@@ -85,7 +85,7 @@ export function UpgradeRow({
           onClick={onBuy}
         >
           <span>{maxLevel === 1 ? 'Купить' : 'Улучшить'}</span>
-          <span className="text-2xs opacity-80">
+          <span className="text-xs opacity-80">
             <IconText>{price}</IconText>
           </span>
         </button>

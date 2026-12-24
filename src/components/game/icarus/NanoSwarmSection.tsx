@@ -46,7 +46,7 @@ export function NanoSwarmSection() {
     <section className="space-y-1.5">
       <div>
         <h3 className="text-xs font-semibold text-content-primary">Нано-рой</h3>
-        <p className="text-2xs text-content-muted">
+        <p className="text-xs text-content-muted">
           {formatNumber(total)} ботов на три дела. Прибавите одному — остальным достанется меньше.
         </p>
       </div>
@@ -55,7 +55,7 @@ export function NanoSwarmSection() {
           const percent = Math.round((allocation[id] ?? 0) * 100);
           return (
             <label key={id} className="block">
-              <span className="flex items-baseline justify-between gap-2 text-2xs">
+              <span className="flex items-baseline justify-between gap-2 text-xs">
                 <span className="font-semibold text-content-primary">
                   {label} <span className="font-mono font-normal text-content-muted">{percent}%</span>
                 </span>

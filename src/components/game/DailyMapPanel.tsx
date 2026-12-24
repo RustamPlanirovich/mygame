@@ -133,7 +133,7 @@ export function DailyMapPanel() {
           <GameIcon icon="event" size={16} />
           <span>Карта дня{info?.day ? ` · ${dailyDateText(info.day)}` : ''}</span>
         </h2>
-        <div className="text-[10px] text-cyber-text-dim mt-1">
+        <div className="text-2xs text-cyber-text-dim mt-1">
           Одна раскладка на всех на сутки. Зачёт — пик производства (₡/с) за первые{' '}
           {info?.minutes ?? DAILY_RUN_MINUTES} минут забега; дальше можно играть, но в таблицу идёт только этот пик.
           Забег живёт в отдельном слоте — основная партия не трогается.
@@ -230,7 +230,7 @@ export function DailyMapPanel() {
             </tbody>
           </table>
         ) : (
-          <div className="text-[10px] text-cyber-text-dim">Пока никто не отправил результат. Первый — ваш.</div>
+          <div className="text-2xs text-cyber-text-dim">Пока никто не отправил результат. Первый — ваш.</div>
         )}
       </div>
     </div>

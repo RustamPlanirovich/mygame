@@ -66,5 +66,5 @@ function Interference() {
   const level = useGameStore((s) => s.aegis.levels.encryption ?? 0);
   if (enemies === 0) return null;
   const slowdown = Math.round((1 - computeAegisInterferenceMultiplier(enemies, level, true)) * 100);
-  return <div className="text-2xs text-warning">Идёт волна: помехи замедляют заводы на {slowdown}%.</div>;
+  return <div className="text-xs text-warning">Идёт волна: помехи замедляют заводы на {slowdown}%.</div>;
 }

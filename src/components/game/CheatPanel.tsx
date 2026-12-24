@@ -422,12 +422,12 @@ export const CheatPanel: React.FC<CheatPanelProps> = ({ onClose }) => {
                     <span className="text-lg"><GameIcon icon={map.emoji} /></span>
                     <div className="min-w-0">
                       <div className="font-medium truncate">{map.name}</div>
-                      <div className="text-[10px] text-gray-400">
+                      <div className="text-2xs text-gray-400">
                         {map.gridDimensions.width}×{map.gridDimensions.height} • {map.difficulty}
                       </div>
                     </div>
                   </div>
-                  {!isUnlocked && <span className="text-[10px] text-yellow-500"><GameIcon icon="🔒" /></span>}
+                  {!isUnlocked && <span className="text-2xs text-yellow-500"><GameIcon icon="🔒" /></span>}
                 </button>
               );
             })}

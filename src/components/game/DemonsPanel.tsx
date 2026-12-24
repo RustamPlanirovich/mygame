@@ -45,9 +45,9 @@ export function DemonsPanel() {
   }, [demons.oracleRecommendationId, demons.oracleRecommendationRoiSeconds, buildings]);
 
   return (
-    <div className="p-3 border-b border-cyber-gray">
+    <div className="p-3 border-b border-edge">
       {/* Без своего заголовка: «Ядро ИКАРа» и вкладка «Автоматика» уже сказали, что здесь (bigplan 73). */}
-      <div className="mb-2 text-[11px] text-content-secondary">
+      <div className="mb-2 text-xs text-content-secondary">
         Работают за вас, пока хватает энергии.{' '}
         {rentNow.gt(0) ? (
           <>
@@ -76,17 +76,17 @@ export function DemonsPanel() {
            */
           if (!mastery.done && !active) {
             return (
-              <div key={id} className="cyber-panel p-2 opacity-70">
+              <div key={id} className="cyber-panel p-2 opacity-80">
                 <div className="flex items-center gap-1.5">
-                  <div className="text-sm text-cyber-gray-light font-semibold truncate">{def.name}</div>
-                  <span className="text-[9px] px-1 py-0.5 rounded bg-cyber-dark border border-cyber-gray text-cyber-text-dim shrink-0">
+                  <div className="text-sm text-content-secondary font-semibold truncate">{def.name}</div>
+                  <span className="text-2xs px-1 py-0.5 rounded bg-surface-1 border border-edge text-content-secondary shrink-0">
                     <GameIcon icon="🔒" /> {mastery.have}/{mastery.need}
                   </span>
                 </div>
-                <div className="text-[10px] text-cyber-text-dim mt-0.5">
+                <div className="text-xs text-content-secondary mt-0.5">
                   <IconText>{def.description}</IconText>
                 </div>
-                <div className="text-[10px] text-cyber-yellow/80 mt-0.5">
+                <div className="text-xs text-warning mt-0.5">
                   Откроется после: {mastery.label}
                 </div>
               </div>
@@ -94,17 +94,17 @@ export function DemonsPanel() {
           }
 
           return (
-            <div key={id} className={`cyber-panel p-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:border-cyber-blue transition-colors ${active ? (paid ? 'border-cyber-green' : 'border-cyber-red') : ''}`}>
+            <div key={id} className={`cyber-panel p-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:border-edge-strong transition-colors ${active ? (paid ? 'border-accent/60' : 'border-danger/60') : ''}`}>
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-1.5">
-                  <div className="text-sm text-cyber-blue font-semibold truncate">{def.name}</div>
+                  <div className="text-sm text-content-primary font-semibold truncate">{def.name}</div>
                   {active && (
-                    <span className={`shrink-0 text-[10px] ${effective ? 'text-accent' : 'text-danger'}`}>
+                    <span className={`shrink-0 text-2xs ${effective ? 'text-accent' : 'text-danger'}`}>
                       {effective ? 'работает' : 'стоит: не хватает энергии'}
                     </span>
                   )}
                 </div>
-                <div className="text-[10px] text-cyber-text-dim mt-0.5">
+                <div className="text-xs text-content-secondary mt-0.5">
                   <IconText>{def.description}</IconText>
                 </div>
                 {/*
@@ -113,33 +113,33 @@ export function DemonsPanel() {
                   что-то показывает.
                 */}
                 {id === 'oracle' && effective && (
-                  <div className="text-[11px] mt-1 px-1.5 py-1 rounded border border-cyber-green/40 bg-cyber-green/10">
+                  <div className="text-xs mt-1 px-1.5 py-1 rounded border border-accent/40 bg-accent/10">
                     {oracleHint ? (
                       <>
-                        <GameIcon icon="🔮" /> Строить: <span className="text-cyber-text font-semibold">{oracleHint.name}</span>
+                        <GameIcon icon="🔮" /> Строить: <span className="text-content-primary font-semibold">{oracleHint.name}</span>
                         {/* Не «окупится»: в первой главе продукцию некому продать, и кредитов за неё не придёт (bigplan 71). */}
-                        <span className="text-cyber-text-dim"> · вернёт свою цену продукцией за {formatDuration(oracleHint.roi)}</span>
+                        <span className="text-content-secondary"> · вернёт свою цену продукцией за {formatDuration(oracleHint.roi)}</span>
                       </>
                     ) : (
-                      <span className="text-cyber-text-dim">
+                      <span className="text-content-secondary">
                         <GameIcon icon="🔮" /> Советовать нечего: у доступных зданий выпуск дешевле сырья или им уже полон склад
                       </span>
                     )}
                   </div>
                 )}
                 {def.variableCost && (
-                  <div className="text-[10px] text-cyber-yellow/80 mt-0.5">
+                  <div className="text-xs text-warning mt-0.5">
                     <GameIcon icon="🧾" /> сдельно: <IconText>{def.variableCost}</IconText>
                   </div>
                 )}
-                <div className="text-[10px] text-cyber-text-dim mt-0.5">
+                <div className="text-xs text-content-secondary mt-0.5">
                   аренда {formatNumber(def.energyPerSecond)}<GameIcon icon="⚡" />/с
                 </div>
                 {id === 'smart_broker' && active && <BrokerSettings />}
               </div>
 
               <button
-                className="cyber-button text-[11px] py-1.5 px-3 w-full sm:w-auto sm:min-w-[100px] shrink-0"
+                className="cyber-button text-xs py-1.5 px-3 w-full sm:w-auto sm:min-w-[100px] shrink-0"
                 onClick={() => toggleDemon(id)}
               >
                 {active ? 'Выключить' : 'Включить'}
@@ -149,7 +149,7 @@ export function DemonsPanel() {
         })}
       </div>
 
-      <div className="text-[10px] text-cyber-text-dim mt-2">
+      <div className="text-xs text-content-secondary mt-2">
         <GameIcon icon="💡" /> Аренда списывается с накопителя каждую секунду, пока подпрограмма включена. При
         полном накопителе генераторы сразу доливают списанное, поэтому запас на складе может не
         меняться — сама аренда видна в энергобалансе вверху. Не хватило <GameIcon icon="⚡" /> — подпрограмма в эту
@@ -166,7 +166,7 @@ function BrokerSettings() {
   const kept = MARKET_RESOURCES.filter((res) => excluded[res]);
   return (
     <details className="mt-1.5">
-      <summary className="cursor-pointer text-[11px] text-info">
+      <summary className="cursor-pointer text-xs text-info">
         {kept.length > 0
           ? `Не продаёт: ${kept.map((res) => TRADE_LABEL[res]).join(', ')}`
           : 'Выбрать, что не продавать'}
@@ -178,12 +178,12 @@ function BrokerSettings() {
             type="button"
             aria-pressed={!excluded[res]}
             onClick={() => toggle(res)}
-            className={`rounded border px-2 py-1.5 text-left text-[11px] transition-colors ${
+            className={`rounded border px-2 py-1.5 text-left text-xs transition-colors ${
               excluded[res] ? 'border-edge text-content-faint' : 'border-accent/50 bg-accent/10 text-accent'
             }`}
           >
             {TRADE_LABEL[res]}
-            <span className="block text-[10px] opacity-80">{excluded[res] ? 'не продавать' : 'продаёт'}</span>
+            <span className="block text-2xs">{excluded[res] ? 'не продавать' : 'продаёт'}</span>
           </button>
         ))}
       </div>

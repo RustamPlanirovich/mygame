@@ -134,7 +134,7 @@ export function BaseAttackOverlay() {
             <span className={`text-xs font-bold ${tone.text}`}>
               {undefended ? 'БАЗА БЕЗ ОБОРОНЫ' : 'ОБОРОНА НЕ ДЕРЖИТ'}
             </span>
-            <span className="font-mono text-[10px] tabular-nums text-cyber-text-dim">
+            <span className="font-mono text-2xs tabular-nums text-cyber-text-dim">
               врагов: {defense.enemies}
               {combat.wave && ` · сила ${formatMultiplier(combat.wave.power)}`}
               {defense.secondsLeft > 0 && ` · до конца волны ${defense.secondsLeft} с`}
@@ -142,7 +142,7 @@ export function BaseAttackOverlay() {
             </span>
             <button
               type="button"
-              className="ml-auto shrink-0 rounded border border-cyber-gray/60 px-2 py-0.5 text-[10px] text-cyber-text-dim hover:text-cyber-text"
+              className="ml-auto shrink-0 rounded border border-cyber-gray/60 px-2 py-0.5 text-2xs text-cyber-text-dim hover:text-cyber-text"
               onClick={() => openPanel('combat')}
             >
               Оборона
@@ -152,7 +152,7 @@ export function BaseAttackOverlay() {
           {/* Полосы: корпус базы и щит. Их падение — это и есть «база страдает». */}
           <div className="grid grid-cols-2 gap-3 border-t border-cyber-gray/30 px-3 py-1.5">
             <div>
-              <div className="flex items-baseline justify-between text-[10px] text-cyber-text-dim">
+              <div className="flex items-baseline justify-between text-2xs text-cyber-text-dim">
                 <span>Корпус базы</span>
                 <span className="font-mono tabular-nums">
                   {formatNumber(combat.baseHp)} / {formatNumber(combat.baseMaxHp)}
@@ -161,7 +161,7 @@ export function BaseAttackOverlay() {
               <Meter value={basePct} max={100} tone={basePct < 40 ? 'danger' : basePct < 75 ? 'warning' : 'accent'} />
             </div>
             <div>
-              <div className="flex items-baseline justify-between text-[10px] text-cyber-text-dim">
+              <div className="flex items-baseline justify-between text-2xs text-cyber-text-dim">
                 <span>Щит</span>
                 <span className="font-mono tabular-nums">
                   {defense.shieldCount > 0
@@ -184,7 +184,7 @@ export function BaseAttackOverlay() {
                 </span>
                 <button
                   type="button"
-                  className="shrink-0 rounded border border-danger/60 px-2 py-0.5 text-[10px] text-danger hover:bg-danger/10"
+                  className="shrink-0 rounded border border-danger/60 px-2 py-0.5 text-2xs text-danger hover:bg-danger/10"
                   onClick={() => openPanel('build')}
                 >
                   Строительство
@@ -236,7 +236,7 @@ export function BaseAttackOverlay() {
                 {(defense.turretsStarved || defense.shieldDown) && (
                   <button
                     type="button"
-                    className="ml-auto inline-flex shrink-0 items-center gap-1 rounded border border-warning/60 px-2 py-0.5 text-[10px] text-warning hover:bg-warning/10"
+                    className="ml-auto inline-flex shrink-0 items-center gap-1 rounded border border-warning/60 px-2 py-0.5 text-2xs text-warning hover:bg-warning/10"
                     onClick={() => openPanel('power')}
                     title="Во время волны турели и щиты едят энергию: при её нехватке они не работают"
                   >

@@ -52,12 +52,12 @@ export function FlowLegend() {
         </button>
       </div>
       {onPlatform ? (
-        <p className="text-[10px] text-cyber-text-dim">На платформе потоков нет — вернитесь на базу.</p>
+        <p className="text-2xs text-cyber-text-dim">На платформе потоков нет — вернитесь на базу.</p>
       ) : (
         <>
           <ul className="space-y-0.5">
             {ROWS.map((row) => (
-              <li key={row.label} className="flex items-center gap-1.5 text-[10px] text-cyber-text-dim">
+              <li key={row.label} className="flex items-center gap-1.5 text-2xs text-cyber-text-dim">
                 <span
                   className="inline-block h-1 w-4 shrink-0 rounded-full"
                   style={{ background: row.color }}
@@ -66,17 +66,17 @@ export function FlowLegend() {
               </li>
             ))}
           </ul>
-          <p className="mt-1 text-[10px] text-cyber-gray-light">
+          <p className="mt-1 text-2xs text-cyber-gray-light">
             Толщина — объём в секунду за последние 3 с. Стрелка показывает, куда едет груз.
             Склад — база или складской модуль, в зоне которого стоит здание: запас у них общий.
           </p>
           {hidden > 0 && (
-            <p className="mt-1 text-[10px] text-cyber-yellow">
+            <p className="mt-1 text-2xs text-cyber-yellow">
               Показаны самые крупные потоки, ещё {hidden} не поместились. Приблизьте карту.
             </p>
           )}
           {!hasTransports && (
-            <p className="mt-1 text-[10px] text-cyber-yellow">
+            <p className="mt-1 text-2xs text-cyber-yellow">
               Сейчас ничего не перевозится: стрелки появятся, когда здания начнут выпускать продукцию.
             </p>
           )}
