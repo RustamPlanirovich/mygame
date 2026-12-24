@@ -43,6 +43,10 @@ export const isPaidUp = (lines: readonly FundingLine[]): boolean => lines.every(
 export const paidShare = (lines: readonly FundingLine[]): number =>
   lines.reduce((sum, line) => sum + line.share, 0) / lines.length;
 
+/** Позиция, которая держит всё остальное; при равенстве — первая по цене. */
+export const laggingLine = <K extends string>(lines: readonly FundingLine<K>[]): FundingLine<K> =>
+  lines.reduce((worst, line) => (line.share < worst.share ? line : worst));
+
 export const hasFunds = <K extends string>(funds?: Funds<K>): boolean =>
   entriesOf(funds ?? {}).some(([, amount]) => !!amount && amount.gt(0));
 

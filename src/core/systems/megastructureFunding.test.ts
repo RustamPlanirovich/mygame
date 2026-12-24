@@ -7,7 +7,7 @@ import type { MegastructureFundKey, MegastructureId } from '../gameTypes';
 import {
   addFunds,
   fundingLines,
-  fundingShare,
+  fundingProgress,
   isFullyFunded,
   megastructurePrice,
   planContribution,
@@ -68,7 +68,7 @@ describe('взнос', () => {
       funds = addFunds(funds, planContribution('dyson_sphere', funds, plenty, want));
     }
     expect(isFullyFunded('dyson_sphere', funds)).toBe(true);
-    expect(fundingShare('dyson_sphere', funds)).toBe(1);
+    expect(fundingProgress('dyson_sphere', { built: {}, constructionQueue: [], funds: { dyson_sphere: funds } })).toBe(1);
   });
 
   it('цену снизили — внесённое засчитано целиком и не меняется; подняли — просит разницу', () => {

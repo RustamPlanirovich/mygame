@@ -124,12 +124,10 @@ describe('задание шага', () => {
     }));
     expect(task('mega_blueprint')).toBe('Изучите «Мегаструктуры» — очков хватает');
     const price = megastructurePrice('dyson_sphere');
-    const lines = Object.keys(price).length;
-    // Две позиции из восьми закрыты без одного кредита: до четверти не хватает, и «25 %» писать нельзя.
-    const funds = { credits: price.credits!.sub(1_000), influence: price.influence };
+    // Всё внесено, а сталь — без тонны четверть: веху держит она, и «25 %» писать нельзя (bigplan 73).
+    const funds = { ...price, steel: price.steel!.mul(0.25).sub(100) };
     set((s) => ({ megastructures: { ...s.megastructures, funds: { dyson_sphere: funds } } }));
-    expect(lines).toBe(8);
-    expect(task('mega_quarter')).toMatch(/внесено 24[.,]9\s?%$/);
+    expect(task('mega_quarter')).toMatch(/ 24[.,]9\s?%$/);
     set((s) => ({ megastructures: { ...s.megastructures, constructionQueue: [{ megastructureId: 'ring_world' }] as never } }));
     expect(task('megastructure')).toMatch(/^Внесите всё на Сферу Дайсона/);
     set((s) => ({ megastructures: { ...s.megastructures, constructionQueue: [{ megastructureId: 'dyson_sphere' }] as never } }));

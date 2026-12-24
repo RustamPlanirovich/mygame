@@ -7,7 +7,7 @@ import { useState } from 'react';
 import type Decimal from 'break_eternity.js';
 import { D, formatNumber } from '../../core/math/format';
 import { costLabel } from '../../core/i18n/costLabel';
-import { paidShare, type FundingLine, type Funds } from '../../core/systems/funding';
+import { laggingLine, paidShare, type FundingLine, type Funds } from '../../core/systems/funding';
 
 const SHARES = [
   { value: 0.1, label: '10 %' },
@@ -39,13 +39,19 @@ export function FundingForm<K extends string>({ lines, stockOf, plan, onFund, lo
   const one = (key: K) => ({ [key]: wantOf(key) }) as Funds<K>;
   const open = lines.filter((line) => line.left.gt(0));
   const everything = Object.assign({}, ...open.map(({ key }) => one(key))) as Funds<K>;
+  // Что держит остальное: по нему считаются вехи седьмой главы, а среднее об этом молчит (bigplan 73).
+  const worst = laggingLine(lines);
+  const uneven = worst.share < paidShare(lines);
   const canGive = (want: Funds<K>) => !locked && Object.keys(plan(want)).length > 0;
 
   return (
     <>
       <div className="flex justify-between text-[10px] mb-1">
         <span className="font-semibold text-gray-300 uppercase">Взносы</span>
-        <span className="text-gray-300">внесено {Math.floor(paidShare(lines) * 100)} %</span>
+        <span className="text-gray-300">
+          внесено {Math.floor(paidShare(lines) * 100)} %
+          {uneven && ` · отстаёт ${costLabel(worst.key)}, ${Math.floor(worst.share * 100)} %`}
+        </span>
       </div>
 
       <div className="space-y-1">

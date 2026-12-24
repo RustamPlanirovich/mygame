@@ -44,8 +44,28 @@ describe('седьмая глава', () => {
     // Ветка технологий: веха посреди неё платит меньше, чем стоит вторая половина.
     expect(reward('mega_orbit')).toBeLessThan(pathCost('megastructures') - pathCost('space_stations'));
     // Взнос: всё, что приходит после чертежа, — меньше половины его цены.
-    const afterBlueprint = ['mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half'].reduce((sum, id) => sum + reward(id), 0);
+    const afterBlueprint = ['mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half', 'mega_three_quarters'].reduce((sum, id) => sum + reward(id), 0);
     expect(afterBlueprint).toBeLessThan(deposit / 2);
+  });
+
+  it('вехи взноса идут ровно: между ними не больше полусуток работы лабораторий (bigplan 73)', () => {
+    // Очки исследований — самая долгая позиция: четверть цены за вычетом уже полученных наград.
+    const quarter = deposit / 4;
+    const legs = [
+      quarter - reward('mega_blueprint') - reward('mega_first'),
+      quarter - reward('mega_quarter'),
+      quarter - reward('mega_half'),
+      quarter - reward('mega_three_quarters'),
+    ].map(hours);
+    for (const leg of legs) {
+      expect(leg).toBeGreaterThan(5);
+      expect(leg).toBeLessThan(12);
+    }
+  });
+
+  it('три вехи платят столько же, сколько раньше две: срок главы прежний (bigplan 73)', () => {
+    expect(reward('mega_quarter') + reward('mega_half') + reward('mega_three_quarters')).toBe(1_500_000);
+    expect(beforeSphere).toBe(2_400_000);
   });
 
   it('первая награда приходит в первые часы, а не через четверо суток', () => {

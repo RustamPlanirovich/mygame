@@ -76,7 +76,7 @@ describe('шаги, добавленные в идущую партию (bigplan
   };
   const left = (story: number, next: ScenarioState) => chapterStepsRemaining(story, next.completedIds).map((s) => s.id);
   const SIXTH = ['fleet', 'fleet_battle', 'fleet_escort'];
-  const MILESTONES = ['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half'];
+  const MILESTONES = ['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half', 'mega_three_quarters'];
 
   it('шестая глава пройдена, «Престиж» ещё не нажат — кнопка остаётся открытой', () => {
     expect(left(5, settle(5, oldUpTo(5)))).toEqual([]);
@@ -104,6 +104,27 @@ describe('шаги, добавленные в идущую партию (bigplan
     expect(left(5, settle(5, oldUpTo(5), 2))).toEqual([]);
     expect(left(5, settle(6, oldUpTo(5), 2))).toEqual([]);
     expect(left(6, settle(6, oldUpTo(5), 2))).toEqual([...MILESTONES, 'megastructure']);
+  });
+
+  describe('веха «три четверти», выделенная из «Половины» (bigplan 73)', () => {
+    /** Седьмая глава идёт: сейв прошлого набора знает все вехи, кроме новой. */
+    const known = (last: string) => {
+      const chapter = [...MILESTONES.filter((id) => id !== 'mega_three_quarters'), 'megastructure'];
+      return [...SCENARIO.filter((s) => (s.prestigeRequired ?? 0) < 6).map((s) => s.id), ...chapter.slice(0, chapter.indexOf(last) + 1)];
+    };
+    const reopened = (last: string) => settle(6, known(last), 0, { stepSet: 1 });
+
+    it('«Половина» закрыта — новая веха засчитана: за обе уже заплачено', () => {
+      expect(left(6, reopened('mega_half'))).toEqual(['megastructure']);
+    });
+
+    it('«Половина» впереди — впереди и новая', () => {
+      expect(left(6, reopened('mega_quarter'))).toEqual(['mega_half', 'mega_three_quarters', 'megastructure']);
+    });
+
+    it('Сфера построена — глава пройдена, «Престиж» открыт', () => {
+      expect(left(6, reopened('megastructure'))).toEqual([]);
+    });
   });
 
   it('сверка — один раз: корабль, построенный после неё, остальную главу не закрывает', () => {
