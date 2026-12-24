@@ -80,7 +80,8 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
   const myGuild = useMarketStore((s) => s.myGuild);
   const fetchMyGuild = useMarketStore((s) => s.fetchMyGuild);
 
-  const [text, setText] = useState('');
+  const text = useChatStore((s) => s.drafts[s.channel]);
+  const setDraft = useChatStore((s) => s.setDraft);
   const [sending, setSending] = useState(false);
   const [toDelete, setToDelete] = useState<ChatMessagePayload | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -136,8 +137,14 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
           : { ok: false as const };
     setSending(false);
 
-    // Текст очищаем только при успехе: иначе игрок теряет написанное из-за антиспама.
-    if (result.ok) setText('');
+    /*
+     * Текст очищаем только при успехе: иначе игрок теряет написанное из-за антиспама. Очищаем в том канале, куда
+     * отправляли, и только отправленное: пока сервер отвечал, могли сменить вкладку или дописать следующее.
+     */
+    if (result.ok) {
+      const now = useChatStore.getState().drafts[channel];
+      if (now.startsWith(text)) setDraft(channel, now.slice(text.length));
+    }
   };
 
   return (
@@ -211,7 +218,7 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
       <div className="flex items-end gap-2">
         <textarea
           value={text}
-          onChange={(e) => setText(e.target.value.slice(0, MAX_LENGTH))}
+          onChange={(e) => setDraft(channel, e.target.value.slice(0, MAX_LENGTH))}
           onKeyDown={(e) => {
             // Enter отправляет, Shift+Enter — перенос строки (сервер его всё равно вырежет,
             // но привычное поведение поля важнее).

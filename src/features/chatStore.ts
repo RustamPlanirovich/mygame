@@ -9,6 +9,9 @@
 import { create } from 'zustand';
 import type { ChatMessagePayload } from '../utils/serverStream';
 import { getAuthHeaders } from '../utils/settingsApi';
+import { serverErrorText, type ServerRefusal } from '../core/i18n/serverError';
+// Объявление «паузы между сменами имени»: без импорта из игры её не было бы в редакторе.
+import '../core/constants/playerParams';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -35,10 +38,16 @@ interface ChatState {
    * общем чате сообщение гильдии считалось прочитанным, хотя игрок его не видел.
    */
   unreadBy: Record<ChatChannel, number>;
+  /**
+   * Набранное, но не отправленное — по каналам (bigplan 73). Панель закрыли посмотреть на карту, и сообщение пропадало;
+   * в «Связи» так же (`contactDrafts`). По каналам — чтобы написанное своим не ушло в общий чат после смены вкладки.
+   */
+  drafts: Record<ChatChannel, string>;
   /** Модератор или администратор: показывать кнопку удаления. Право проверяет сервер. */
   canModerate: boolean;
 
   setChannel: (channel: ChatChannel) => void;
+  setDraft: (channel: ChatChannel, text: string) => void;
   /** Принять сообщение из SSE. */
   receive: (message: ChatMessagePayload, isChatOpen: boolean) => void;
   /** Игрок видит открытый канал — непрочитанного в нём нет. */
@@ -62,24 +71,18 @@ interface ChatState {
 }
 
 /** Понятный текст вместо кода ошибки сервера. Чат гильдии на бирже (marketStore) берёт его же. */
-export function humanizeError(code: string | undefined): string {
-  switch (code) {
-    case 'TOO_FAST':
-      return 'Слишком часто — подождите секунду';
-    case 'TOO_MANY_MESSAGES':
-      return 'Слишком много сообщений подряд, подождите немного';
-    case 'INVALID_MESSAGE':
-      return 'Сообщение пустое или слишком длинное';
-    case 'NOT_IN_GUILD':
-      return 'Вы не состоите в гильдии';
-    case 'MESSAGE_NOT_FOUND':
-      return 'Сообщение уже удалено';
-    case 'MODERATOR_REQUIRED':
-      return 'Недостаточно прав, чтобы удалить сообщение';
-    default:
-      return code ? `Ошибка: ${code}` : 'Не удалось отправить сообщение';
-  }
+export function humanizeError(refusal: ServerRefusal | string | undefined, fallback = 'Не удалось отправить сообщение'): string {
+  return serverErrorText(refusal, fallback, CHAT_ERROR_TEXT);
 }
+
+const CHAT_ERROR_TEXT: Record<string, string> = {
+  TOO_FAST: 'Слишком часто — подождите секунду',
+  TOO_MANY_MESSAGES: 'Слишком много сообщений подряд, подождите немного',
+  INVALID_MESSAGE: 'Сообщение пустое или слишком длинное',
+  NOT_IN_GUILD: 'Вы не состоите в гильдии',
+  MESSAGE_NOT_FOUND: 'Сообщение уже удалено',
+  MODERATOR_REQUIRED: 'Недостаточно прав, чтобы удалить сообщение',
+};
 
 /**
  * Добавить сообщение, не допустив дубликата.
@@ -143,6 +146,7 @@ function applyHistory(
 }
 
 const NO_UNREAD: Record<ChatChannel, number> = { global: 0, guild: 0 };
+const NO_DRAFTS: Record<ChatChannel, string> = { global: '', guild: '' };
 
 export const useChatStore = create<ChatState>((set, get) => ({
   channel: 'global',
@@ -152,9 +156,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   error: null,
   unread: 0,
   unreadBy: NO_UNREAD,
+  drafts: NO_DRAFTS,
   canModerate: false,
 
   setChannel: (channel) => set({ channel, error: null }),
+  setDraft: (channel, text) => set((state) => ({ drafts: { ...state.drafts, [channel]: text } })),
 
   receive: (message, isChatOpen) => {
     set((state) => {
@@ -188,7 +194,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
       const data = await response.json();
       if (data.ok || data.error === 'MESSAGE_NOT_FOUND') get().remove(channel, id);
-      set({ error: data.ok ? null : humanizeError(data.error) });
+      set({ error: data.ok ? null : humanizeError(data, 'Не удалось удалить сообщение') });
     } catch {
       set({ error: 'Нет связи с сервером' });
     }
@@ -202,7 +208,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const response = await fetch(`${API_URL}/api/chat/global`, { headers: getAuthHeaders() });
       const data = await response.json();
       if (!data.ok) {
-        if (!catchUp) set({ loading: false, error: humanizeError(data.error) });
+        if (!catchUp) set({ loading: false, error: humanizeError(data, 'Не удалось загрузить сообщения') });
         return;
       }
       set((state) => applyHistory(state, 'global', data.messages ?? [], catchUp));
@@ -220,7 +226,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
       const data = await response.json();
       if (!data.ok) {
-        if (!catchUp) set({ loading: false, error: humanizeError(data.error) });
+        if (!catchUp) set({ loading: false, error: humanizeError(data, 'Не удалось загрузить сообщения') });
         return;
       }
       // Гильдейский эндпоинт существовал до этой работы и channel не проставляет.
@@ -251,7 +257,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
       const data = await response.json();
       if (!data.ok) {
-        const error = humanizeError(data.error);
+        const error = humanizeError(data);
         set({ error });
         return { ok: false, error };
       }
@@ -278,7 +284,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       });
       const data = await response.json();
       if (!data.ok) {
-        const error = humanizeError(data.error);
+        const error = humanizeError(data);
         set({ error });
         return { ok: false, error };
       }
@@ -294,7 +300,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  reset: () => set({ global: [], guild: [], unread: 0, unreadBy: NO_UNREAD, error: null, loading: false }),
+  reset: () => set({ global: [], guild: [], unread: 0, unreadBy: NO_UNREAD, drafts: NO_DRAFTS, error: null, loading: false }),
 }));
 
 /** Текущий список сообщений выбранного канала. */
