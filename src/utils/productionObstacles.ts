@@ -16,6 +16,9 @@ import type { SupplyPlace } from '../core/systems/supplyAdvice';
 import { formatRate } from '../core/math/format';
 import { detectBottlenecks } from './bottleneckDetector';
 
+/** Начало ключа строки списка (не подпись). */
+const RESOURCE_KEY = 'resource_';
+
 export interface Obstacle {
   key: string;
   tone: 'bad' | 'warn';
@@ -92,22 +95,17 @@ function goFor(node: GraphNode): Obstacle['go'] {
 
 function scarce(graph: ProductionGraph): Obstacle[] {
   return detectBottlenecks(graph).map(({ resource, node, recommendation, timeToDepletion }) => ({
-    key: resourceKey(resource),
+    key: RESOURCE_KEY + resource,
     tone: timeToDepletion === null ? 'bad' : 'warn',
     go: goFor(node),
     text: `${recommendation}${timeToDepletion === null ? '' : ` Запаса хватит на ${formatDuration(timeToDepletion)}.`}`,
   }));
 }
 
-/** Ключ строки списка, а не подпись. */
-function resourceKey(resource: string): string {
-  return `resource_${resource}`;
-}
-
 const isSaid = (obstacle: Obstacle, hold: ProductionHold | null): boolean => {
   if (!hold) return false;
   if (hold.kind === 'storage' || hold.kind === 'energy') return obstacle.key === hold.kind;
-  return hold.kind === 'resource' && obstacle.key === resourceKey(hold.resource);
+  return hold.kind === 'resource' && obstacle.key === RESOURCE_KEY + hold.resource;
 };
 
 /** Всё, что держит выпуск, кроме уже названной главной причины. */
