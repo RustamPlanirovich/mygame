@@ -1,13 +1,11 @@
 /**
- * КАРТОЧКА ПОВТОРЯЕМОГО ИССЛЕДОВАНИЯ: уровень, что он даёт и взносы на следующий (bigplan 72).
+ * ПОВТОРЯЕМОЕ ИССЛЕДОВАНИЕ: строкой — уровень, что он даёт и сколько внесено; по нажатию — взнос (bigplan 72, 73).
  * Правила — core/systems/repeatableFunding.ts, списание — стор.
  */
-import React from 'react';
-import type Decimal from 'break_eternity.js';
-import { useShallow } from 'zustand/react/shallow';
+import { useState } from 'react';
 import type { RepeatableFundKey, RepeatableResearch } from '../../core/gameTypes';
-import { D } from '../../core/math/format';
-import { isPaidUp } from '../../core/systems/funding';
+import { isPaidUp, paidShare } from '../../core/systems/funding';
+import { fundingOutlook, slowestText } from '../../core/systems/fundingOutlook';
 import {
   canFundRepeatable,
   emptiedBy,
@@ -23,23 +21,19 @@ import { useGameStore } from '../../features/gameStore';
 import { GameIcon, IconText } from '../ui/icons';
 import { FundingForm } from './FundingForm';
 
-export const RepeatableResearchItem: React.FC<{ research: RepeatableResearch }> = ({ research }) => {
+export function RepeatableResearchItem({ research }: { research: RepeatableResearch }) {
   const { id } = research;
-  const repeatable = useGameStore((s) => s.repeatableResearch);
-  const credits = useGameStore((s) => s.currency.credits);
-  const resources = useGameStore((s) => s.resources);
-  const quantumPoints = useGameStore((s) => s.prestige.availableQuantumPoints);
-  const access = useGameStore(useShallow((s) => canFundRepeatable(id, s)));
   const fund = useGameStore((s) => s.fundRepeatableResearch);
+  const [open, setOpen] = useState(false);
 
-  const level = repeatableLevel(repeatable, id);
-  const lines = repeatableLines(repeatable, id);
-  const stockOf = (key: RepeatableFundKey): Decimal => {
-    if (key === 'credits') return credits;
-    if (key === 'quantumPoints') return D(quantumPoints);
-    return resources[key]?.amount ?? D(0);
-  };
+  const state = useGameStore.getState();
+  const level = repeatableLevel(state.repeatableResearch, id);
+  const lines = fundingOutlook(repeatableLines(state.repeatableResearch, id), state);
+  const access = canFundRepeatable(id, state);
+  const stockOf = (key: RepeatableFundKey) => lines.find((line) => line.key === key)!.stock;
   const plan = (want: RepeatableFunds) => planRepeatablePayment(lines, stockOf, want);
+  const slowest = slowestText(lines);
+  const canFinish = access.ok && lines.every(({ left, stock }) => stock.gte(left));
 
   // Взнос назад не отдаётся, поэтому о пустом складе спрашиваем до него.
   const give = async (want: RepeatableFunds) => {
@@ -57,50 +51,48 @@ export const RepeatableResearchItem: React.FC<{ research: RepeatableResearch }> 
   };
 
   return (
-    <div className="repeatable-research-item bg-gray-800/50 border border-gray-700 rounded-lg p-3 space-y-2">
-      <div className="flex items-center gap-3">
-        <span className="text-2xl"><GameIcon icon={research.icon} /></span>
-        <div className="min-w-0">
-          <h4 className="text-white font-semibold">{research.name}</h4>
-          <span className="text-gray-400 text-xs">Уровень {level}</span>
+    <article className="rounded border border-edge text-[0.75rem] leading-snug">
+      <button type="button" className="hud-touch flex w-full items-center gap-2.5 p-2.5 text-left hover:bg-white/[0.03]" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <GameIcon icon={research.icon} size={18} className="shrink-0 text-info" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[0.8125rem] font-semibold text-content-primary">
+            {research.name} · ур. {level}
+          </span>
+          <span className="block text-content-secondary">
+            {level > 0 && <>{repeatableEffectText(research, level)} → </>}
+            {repeatableEffectText(research, level + 1)}
+          </span>
+        </span>
+        <span className={`shrink-0 text-right ${canFinish ? 'text-accent' : 'text-content-muted'}`}>
+          {canFinish ? 'хватает' : `внесено ${Math.floor(paidShare(lines) * 100)} %`}
+        </span>
+        <GameIcon icon={open ? 'expand_less' : 'expand_more'} size={18} className="shrink-0 text-content-muted" />
+      </button>
+
+      {open && (
+        <div className="space-y-2 border-t border-edge p-2.5">
+          <p className="text-content-secondary">
+            <IconText>{research.description}</IconText>
+          </p>
+          {!access.ok && <p className="text-warning">{access.reason}</p>}
+          {access.ok && slowest && <p className="text-content-primary">До уровня {level + 1}: {slowest}</p>}
+          {isPaidUp(lines) ? (
+            // Бывает, когда цену снизили уже после взноса.
+            <button type="button" className="btn-primary hud-touch w-full" disabled={!access.ok} onClick={() => fund(id, {})}>
+              Внесено всё — поднять уровень
+            </button>
+          ) : (
+            <FundingForm
+              lines={lines}
+              plan={plan}
+              onFund={(want) => void give(want)}
+              locked={!access.ok}
+              defaultShare={0.5}
+              finish={`Добить до уровня ${level + 1}`}
+            />
+          )}
         </div>
-      </div>
-
-      <p className="text-gray-300 text-xs"><IconText>{research.description}</IconText></p>
-
-      <div className="text-xs">
-        {level > 0 && (
-          <div className="text-gray-400">
-            Сейчас: <span className="text-green-400 font-semibold">{repeatableEffectText(research, level)}</span>
-          </div>
-        )}
-        <div className="text-gray-400">
-          Со следующим уровнем: <span className="text-cyan-400">{repeatableEffectText(research, level + 1)}</span>
-        </div>
-      </div>
-
-      <div className="pt-2 border-t border-gray-700">
-        {!access.ok && <p className="text-[11px] text-yellow-300 mb-1">{access.reason}</p>}
-        <FundingForm
-          lines={lines}
-          stockOf={stockOf}
-          plan={plan}
-          onFund={(want) => void give(want)}
-          locked={!access.ok}
-          defaultShare={0.5}
-          note="Внесено всё — уровень поднимется сам. Взносы переживают престиж, но назад не отдаются, а при вознесении сгорают вместе с уровнями."
-        />
-        {isPaidUp(lines) && (
-          // Бывает, когда цену снизили уже после взноса.
-          <button
-            onClick={() => fund(id, {})}
-            disabled={!access.ok}
-            className="w-full mt-2 px-3 py-1.5 rounded-lg font-bold text-[11px] bg-blue-600 hover:bg-blue-700 text-white disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed"
-          >
-            Внесено всё — поднять уровень
-          </button>
-        )}
-      </div>
-    </div>
+      )}
+    </article>
   );
-};
+}

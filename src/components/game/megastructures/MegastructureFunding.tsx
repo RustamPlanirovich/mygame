@@ -1,59 +1,70 @@
 /**
- * ВЗНОСЫ НА МЕГАСТРУКТУРУ (аудит 12.2026, п. 44): форма взносов, запуск стройки и кнопка «забрать».
+ * ВЗНОСЫ НА МЕГАСТРУКТУРУ (аудит 12.2026, п. 44): готовность, форма взносов, запуск стройки и «Забрать внесённое».
  * Правила — core/systems/megastructureFunding.ts, списание — стор.
  */
-import type Decimal from 'break_eternity.js';
-import { useGameStore } from '../../features/gameStore';
-import type { MegastructureFundKey, MegastructureId } from '../../core/gameTypes';
-import { D } from '../../core/math/format';
-import { fundingLines, hasFunds, isFullyFunded, planContribution } from '../../core/systems/megastructureFunding';
-import { GameIcon } from '../ui/icons';
-import { FundingForm } from './FundingForm';
+import { useGameStore } from '../../../features/gameStore';
+import { askConfirm } from '../../../features/confirmStore';
+import { MEGASTRUCTURES } from '../../../core/constants/megastructures';
+import type { MegastructureId } from '../../../core/gameTypes';
+import { roughTime } from '../../../core/i18n/roughTime';
+import { withdrawQuestion } from '../../../core/systems/confirmTexts';
+import { isPaidUp, paidShare } from '../../../core/systems/funding';
+import { fundingOutlook, slowestText, type FundingOutlook } from '../../../core/systems/fundingOutlook';
+import { fundingLines, hasFunds, planContribution } from '../../../core/systems/megastructureFunding';
+import { Fold } from '../../ui';
+import { FundingForm } from '../FundingForm';
 
-export function MegastructureFunding({ id, locked }: { id: MegastructureId; locked: boolean }) {
-  const funds = useGameStore((s) => s.megastructures.funds[id]);
-  const currency = useGameStore((s) => s.currency);
-  const resources = useGameStore((s) => s.resources);
-  const fundMegastructure = useGameStore((s) => s.fundMegastructure);
+export function MegastructureFunding({ id, locked, open }: { id: MegastructureId; locked: boolean; open: boolean }) {
+  const fund = useGameStore((s) => s.fundMegastructure);
   const withdraw = useGameStore((s) => s.withdrawMegastructureFunds);
   const start = useGameStore((s) => s.startMegastructure);
 
-  const stockOf = (key: MegastructureFundKey): Decimal =>
-    key === 'credits' || key === 'researchPoints' || key === 'influence'
-      ? currency[key]
-      : resources[key]?.amount ?? D(0);
+  // Панель перерисовывает карточки раз в секунду и сразу после взноса: подписка на склад дёргала бы их пять раз.
+  const state = useGameStore.getState();
+  const funds = state.megastructures.funds[id];
+  const lines = fundingOutlook(fundingLines(id, funds), state);
+  const stockOf = (key: FundingOutlook['key']) => lines.find((line) => line.key === key)!.stock;
+  const paid = Math.floor(paidShare(lines) * 100);
+  const slowest = locked ? '' : slowestText(lines);
+
+  const takeBack = async () => {
+    if (await askConfirm({ ...withdrawQuestion(id, useGameStore.getState()), confirmText: 'Забрать', type: 'warning' })) withdraw(id);
+  };
 
   return (
-    <div className="mt-2 pt-2 border-t border-gray-600">
-      <FundingForm
-        lines={fundingLines(id, funds)}
-        stockOf={stockOf}
-        plan={(want) => planContribution(id, funds, stockOf, want)}
-        onFund={(want) => fundMegastructure(id, want)}
-        locked={locked}
-        defaultShare={1}
-        note="Стройка начнётся сама, как только внесено всё."
-      />
+    <div className="space-y-2 border-t border-edge pt-2 text-[0.75rem] leading-snug">
+      <div className="flex items-baseline justify-between gap-2">
+        <p className="min-w-0 text-content-secondary">
+          <b className="text-content-primary">Внесено {paid} %</b>
+          {slowest && ` · ${slowest}`}
+        </p>
+        {/* В стороне и с вопросом: рядом с «Внести» её нажимали по ошибке, и часы копления уезжали на склад. */}
+        {hasFunds(funds) && (
+          <button type="button" className="place-link shrink-0 text-content-muted" onClick={() => void takeBack()}>
+            Забрать внесённое…
+          </button>
+        )}
+      </div>
 
-      {isFullyFunded(id, funds) && (
-        <button
-          onClick={() => start(id)}
-          disabled={locked}
-          className="w-full mt-2 px-3 py-1.5 rounded-lg font-bold text-[11px] bg-blue-600 hover:bg-blue-700 text-white disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed"
-        >
-          <GameIcon icon="🚀" /> Внесено всё — начать строительство
+      {isPaidUp(lines) ? (
+        <button type="button" className="btn-primary hud-touch w-full" disabled={locked} onClick={() => start(id)}>
+          Внесено всё — начать строительство
         </button>
+      ) : (
+        <Fold title={locked ? 'Цена' : 'Взносы'} note={`${lines.filter((line) => line.left.gt(0)).length} из ${lines.length} не закрыто`} defaultOpen={open}>
+          <FundingForm
+            lines={lines}
+            plan={(want) => planContribution(id, funds, stockOf, want)}
+            onFund={(want) => fund(id, want)}
+            locked={locked}
+            defaultShare={1}
+            finish="Внести остаток — стройка начнётся"
+          />
+        </Fold>
       )}
-
-      {hasFunds(funds) && (
-        <button
-          onClick={() => withdraw(id)}
-          className="w-full mt-1 px-3 py-1 rounded-lg text-[11px] bg-gray-700 hover:bg-gray-600 text-gray-200"
-          title="Вернётся ровно внесённое. Что не влезет на склад, останется во взносах"
-        >
-          Забрать внесённое
-        </button>
-      )}
+      <p className="text-content-muted">
+        Стройка начнётся сама после последнего взноса и займёт {roughTime(MEGASTRUCTURES[id].buildTime)}.
+      </p>
     </div>
   );
 }

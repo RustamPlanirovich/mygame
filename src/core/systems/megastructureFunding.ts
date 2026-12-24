@@ -18,11 +18,12 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { MegastructureFunds, MegastructureFundKey, MegastructureId, MegastructuresState, ResourceType } from '../gameTypes';
+import type { GameState, MegastructureFunds, MegastructureFundKey, MegastructureId, MegastructuresState, ResourceType } from '../gameTypes';
 import { MEGASTRUCTURES, megastructureAmount } from '../constants/megastructures';
 import { D } from '../math/format';
 import { technologyLabel } from '../i18n/label';
-import { isPaidUp, laggingLine, linesOf, planPayment, type FundingLine } from './funding';
+import { getBuf } from './baseStock';
+import { isPaidUp, laggingLine, linesOf, paidShare, planPayment, type FundingLine } from './funding';
 
 export { addFunds, hasFunds } from './funding';
 
@@ -92,6 +93,13 @@ export function splitWithdrawal(
   return { back, stay };
 }
 
+/** Что вернётся, если забрать взносы сейчас. Одно на вопрос игроку и на само действие: иначе вопрос соврал бы. */
+export const withdrawalOf = (id: MegastructureId, state: Pick<GameState, 'megastructures' | 'resources' | 'grid'>) =>
+  splitWithdrawal(state.megastructures.funds[id] ?? {}, (key) => {
+    if (key === 'credits' || key === 'researchPoints' || key === 'influence') return null;
+    return (state.resources[key]?.max ?? ZERO).sub(getBuf(state.grid.buffers, 'base', key));
+  });
+
 /** Можно ли вносить: чертёж открыт, мегаструктура не построена и не строится. */
 export function canFundMegastructure(
   id: MegastructureId,
@@ -115,4 +123,21 @@ export function canStartMegastructure(
   state: { technologies: Record<string, boolean>; megastructures: MegastructuresState },
 ): boolean {
   return canFundMegastructure(id, state).ok && isFullyFunded(id, state.megastructures.funds[id]);
+}
+
+/**
+ * Мегаструктура, которой игрок занят: из доступных — та, куда внесено больше всего, без взносов — первая.
+ * У неё взносы раскрыты, у остальных — строкой: четыре цены подряд занимали четыре экрана (bigplan 73).
+ */
+export function currentMegastructure(
+  megastructures: MegastructuresState,
+  technologiesOf: (id: MegastructureId) => Record<string, boolean>,
+): MegastructureId | null {
+  let best: { id: MegastructureId; paid: number } | null = null;
+  for (const id of Object.keys(MEGASTRUCTURES) as MegastructureId[]) {
+    if (!canFundMegastructure(id, { technologies: technologiesOf(id), megastructures }).ok) continue;
+    const paid = paidShare(fundingLines(id, megastructures.funds[id]));
+    if (!best || paid > best.paid) best = { id, paid };
+  }
+  return best?.id ?? null;
 }
