@@ -166,6 +166,26 @@ describe('база с флотом', () => {
       expect(Math.abs(other.xp - twenty.xp), `${perSecond}/с`).toBeLessThanOrEqual(3);
     }
   }, 30_000);
+
+  it('волна, которую корабль пережил, засчитана один раз — при любом шаге игры (bigplan 72)', () => {
+    for (const dt of [1, 0.2, 0.1]) {
+      now += 1e6;
+      S().resetGame();
+      resetTickSchedule();
+      seedRandom(72);
+      // Один на посту, другой вылетает из резерва: бой у обоих один и тот же.
+      fleet([ship('cruiser', { assignedTo: BASE_POST }), ship('cruiser')], { autoDefend: true });
+      set((s) => ({ ...fullWave(s), randomEvents: { ...s.randomEvents, eventsEnabled: false } }));
+      run(3, dt);
+      expect(S().fleet.battlesSurvived, `шаг ${dt}`).toBe(0);
+      expect(S().fleet.ships.some((x) => x.inBattle)).toBe(true);
+      const called = S().fleet.ships.filter((x) => x.inBattle).length;
+      set((s) => ({ combat: { ...s.combat, nextWaveAt: now + 1e12 } }));
+      run(100, dt);
+      expect(S().fleet.battlesSurvived, `шаг ${dt}`).toBe(called);
+      expect(S().fleet.ships.some((x) => x.inBattle)).toBe(false);
+    }
+  });
 });
 
 describe('«Автозащита» и платформа', () => {
@@ -431,7 +451,7 @@ describe('сигналы (п. 61)', () => {
     return ore() - before;
   };
   const signal = (type: ActiveSignal['type'], over: Partial<ActiveSignal> = {}): ActiveSignal =>
-    ({ id: `sig_${type}`, type, position: { x: 0.5, y: 0.5 }, spawnedAt: now, expiresAt: now + 15_000, duration: 15_000, reward: generateSignalReward(type, {}), claimed: false, ...over }) as ActiveSignal;
+    ({ id: `sig_${type}`, type, position: { x: 0.5, y: 0.5 }, spawnedAt: now, expiresAt: now + 15_000, duration: 15_000, reward: generateSignalReward(type, {}, 1), claimed: false, ...over }) as ActiveSignal;
   const put = (activeSignal: ActiveSignal) => set((s) => ({ signalInterception: { ...s.signalInterception, activeSignal } }));
 
   it('«Производство ×7» действует семь раз и проходит', () => {

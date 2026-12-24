@@ -50,6 +50,17 @@ export const isFullyFunded = (id: MegastructureId, funds?: MegastructureFunds): 
 
 export const fundingShare = (id: MegastructureId, funds?: MegastructureFunds): number => paidShare(fundingLines(id, funds));
 
+/** Стройка идёт или закончена: внесено было всё, даже если запись о взносах уже стёрта. */
+export const isMegastructureStarted = (id: MegastructureId, { built, constructionQueue }: MegastructuresState): boolean =>
+  !!built[id] || constructionQueue.some((job) => job.megastructureId === id);
+
+/**
+ * Готовность для вех седьмой главы, 0..1 (bigplan 72). Не `fundingShare`: постройка стирает взносы, и
+ * по ним готовая Сфера выглядела бы нетронутой, а веха «внести четверть» — невыполнимой.
+ */
+export const fundingProgress = (id: MegastructureId, state: MegastructuresState): number =>
+  isMegastructureStarted(id, state) ? 1 : fundingShare(id, state.funds[id]);
+
 /** Что спишется при таком взносе — `planPayment` по цене этой мегаструктуры. */
 export const planContribution = (
   id: MegastructureId,

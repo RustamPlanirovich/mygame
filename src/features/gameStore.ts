@@ -5621,7 +5621,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           }),
         );
       }
-      let nextFleet = fleet.ships === state.fleet.ships ? state.fleet : { ...state.fleet, ships: fleet.ships };
+      let nextFleet =
+        fleet.ships === state.fleet.ships
+          ? state.fleet
+          : { ...state.fleet, ships: fleet.ships, battlesSurvived: state.fleet.battlesSurvived + fleet.survived };
       let shipsBuiltThisTick = 0;
       if (shipSplit.done.length > 0) {
         const builtShips: import('../core/gameTypes').Ship[] = [];
@@ -9642,7 +9645,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         currentProduction[type as ResourceType] = resState.production.div(boosted);
       }
 
-      let signal: ReturnType<typeof spawnSignal> | null = spawnSignal(currentProduction);
+      let signal: ReturnType<typeof spawnSignal> | null = spawnSignal(currentProduction, currentChapter(storyPrestigeOf(s)).number);
       if (signal.reward.resources) {
         // Энергии — не больше, чем примет накопитель; остальному остаток возместят кредитами.
         const resources = energyWithinRoom(signal.reward.resources, {

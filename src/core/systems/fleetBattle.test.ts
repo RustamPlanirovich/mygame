@@ -299,3 +299,66 @@ describe('что видит игрок', () => {
     expect(notices[0].message).toContain('7м 00с');
   });
 });
+
+describe('бой, который корабль пережил (bigplan 72)', () => {
+  const NOWHERE = [[]];
+  /** Один шаг игры: бой на этих постах, урон, конец шага. */
+  const step = (ships: Ship[], posts: string[], damage = 0, over: { autoDefend?: boolean; autoRetreat?: boolean } = {}) => {
+    const fleet = session(ships, over);
+    for (const post of posts) {
+      fleet.engage(post, () => 100);
+      if (damage > 0) fleet.hit(post, damage, 1);
+    }
+    fleet.standDown([[{ id: 'a' }], [{ id: 'c' }]]);
+    return fleet;
+  };
+
+  it('засчитан, когда бой кончился, и один раз — сколько бы шагов он ни шёл', () => {
+    let ships = [ship('fighter', { assignedTo: BASE_POST })];
+    let survived = 0;
+    for (const posts of [[], [BASE_POST], [BASE_POST], [BASE_POST], [], [], []]) {
+      const fleet = step(ships, posts);
+      ships = fleet.ships;
+      survived += fleet.survived;
+    }
+    expect(survived).toBe(1);
+    expect(ships[0].inBattle).toBeUndefined();
+  });
+
+  it('у базы, у платформы и при караване — одинаково; вызванный из резерва тоже участник', () => {
+    for (const post of [BASE_POST, 'a', 'c']) {
+      const on = step([ship('fighter', { assignedTo: post })], [post]);
+      expect(step(on.ships, []).survived, post).toBe(1);
+      const called = step([ship('fighter')], [post]);
+      expect(called.ships[0].onCall, post).toBe(true);
+      expect(step(called.ships, []).survived, post).toBe(1);
+    }
+  });
+
+  it('ушедший в док бой пережил, погибший — нет', () => {
+    const docked = step([ship('fighter', { assignedTo: BASE_POST })], [BASE_POST], 1e6);
+    expect(docked.ships[0].status).toBe('repairing');
+    expect(docked.survived).toBe(1);
+    const lost = step([ship('fighter', { assignedTo: BASE_POST })], [BASE_POST], 1e6, { autoRetreat: false });
+    expect(lost.ships).toEqual([]);
+    expect(lost.survived + step(lost.ships, []).survived).toBe(0);
+  });
+
+  it('пост пропал посреди боя — корабль вернулся, бой засчитан', () => {
+    const fleet = session([ship('fighter', { assignedTo: 'gone', inBattle: true })]);
+    fleet.standDown(NOWHERE);
+    expect(fleet.survived).toBe(1);
+    expect(fleet.ships[0].assignedTo).toBeUndefined();
+  });
+
+  it('кто в бою не был, того не считают, и в тишине список кораблей не меняется', () => {
+    const idle = [ship('fighter'), ship('fighter', { assignedTo: 'a' })];
+    const off = step(idle, [BASE_POST], 0, { autoDefend: false });
+    expect(off.survived).toBe(0);
+    expect(off.ships).toBe(idle);
+    expect(step(idle, []).ships).toBe(idle);
+    // Во время боя список меняется один раз — при отметке, а не каждый шаг.
+    const once = step([ship('fighter', { assignedTo: 'a' })], ['a']).ships;
+    expect(step(once, ['a']).ships).toBe(once);
+  });
+});

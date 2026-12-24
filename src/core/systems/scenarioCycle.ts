@@ -9,8 +9,8 @@
 
 import type { GameState, PrestigeState } from '../gameTypes';
 import type { ScenarioState } from '../gameTypes.tutorial';
-import { currentChapter, storyPrestigeOf } from '../constants/chapters';
-import { CHAPTER_FINAL_STEP_ID, SCENARIO, chapterCountersNow } from '../constants/scenario';
+import { currentChapter, storyPrestigeOf, type StoryState } from '../constants/chapters';
+import { CHAPTER_FINAL_STEP_ID, SCENARIO, SCENARIO_STEP_SET, chapterCountersNow } from '../constants/scenario';
 
 type CycleState = Pick<GameState, 'scenario' | 'stats' | 'culture' | 'ascension'>;
 
@@ -71,4 +71,38 @@ export function reviveScenarioCycle(
     return (requiredOf.get(id) ?? 0) < cycle.prestigeCount;
   });
   return { ...scenario, completedIds, currentIndex: completedIds.length, unlockedAll: true };
+}
+
+/**
+ * Сейв, начатый до того, как в главы добавили шаги (bigplan 72).
+ *
+ * Ворота престижа требуют все шаги главы, поэтому новый шаг закрыл бы кнопку тому, кто главу уже прошёл
+ * и собирался её нажать, а ушедшего дальше вернул бы к целям прошлой главы. Правило: глава пройдена —
+ * пройдены и её новые шаги. Без награды: она за работу, а этой работы игрок не делал.
+ *
+ * Глава ещё идёт — новые шаги открыты, как у всех. Что из них уже выполнено, ближайшая проверка засчитает
+ * сама и заплатит один раз. Номер набора пишется в сейв, поэтому второй раз сверка не сработает: иначе
+ * новая партия, построившая корабль, перезагрузкой страницы проходила бы остаток шестой главы.
+ */
+export function settleAddedSteps(scenario: ScenarioState, state: StoryState): ScenarioState {
+  const known = scenario.stepSet ?? 0;
+  if (known >= SCENARIO_STEP_SET) return scenario;
+  const chapter = currentChapter(storyPrestigeOf(state)).prestigeRequired;
+  const done = new Set(scenario.completedIds);
+  const requiredOf = (step: (typeof SCENARIO)[number]) => step.prestigeRequired ?? 0;
+  const isAdded = (step: (typeof SCENARIO)[number]) => (step.addedIn ?? 0) > known;
+  const before = SCENARIO.filter(
+    (step) => requiredOf(step) === chapter && step.id !== CHAPTER_FINAL_STEP_ID && !isAdded(step),
+  );
+  const chapterPassed = before.length > 0 && before.every((step) => done.has(step.id));
+  const passed = SCENARIO.filter(
+    (step) =>
+      isAdded(step) &&
+      !done.has(step.id) &&
+      (requiredOf(step) < chapter || (requiredOf(step) === chapter && chapterPassed)),
+  ).map((step) => step.id);
+  const settled = { ...scenario, stepSet: SCENARIO_STEP_SET };
+  if (passed.length === 0) return settled;
+  const completedIds = [...scenario.completedIds, ...passed];
+  return { ...settled, completedIds, currentIndex: completedIds.length };
 }

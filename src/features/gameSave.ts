@@ -153,7 +153,7 @@ import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import type { JobKind } from '../core/systems/jobs';
 import { migrateLegacyConditions } from '../core/systems/buildingRules';
-import { reviveScenarioCycle } from '../core/systems/scenarioCycle';
+import { reviveScenarioCycle, settleAddedSteps } from '../core/systems/scenarioCycle';
 import { ASCENSION_UPGRADES, BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 import { prestigeUpgradeCost } from '../core/constants/prestige';
 import { CHAPTERS } from '../core/constants/chapters';
@@ -1722,6 +1722,7 @@ interface SavedShipUnit {
   speed: number;
   assignedTo: string | null;
   onCall: boolean;
+  inBattle?: boolean;
   status: Ship['status'];
   experience: number;
   upgradeLevel: number;
@@ -1739,6 +1740,8 @@ const encShipUnit = (s: Ship): SavedShipUnit => ({
   speed: num(s.speed, 0),
   assignedTo: strOrNull(s.assignedTo),
   onCall: bool(s.onCall, false),
+  // Вкладку закрыли посреди боя: после загрузки корабль его либо продолжит, либо уже пережил.
+  ...(s.inBattle ? { inBattle: true } : {}),
   status: oneOf(s.status, SHIP_STATUSES, 'idle'),
   // Не целое: опыт за врага делится на всю линию, и округление при записи съедало бы его.
   experience: Math.max(0, num(s.experience, 0)),
@@ -1765,6 +1768,7 @@ const decShipUnit = (raw: AnyRec): Ship => {
     out.assignedTo = assignedTo;
     if (raw.onCall === true) out.onCall = true;
   }
+  if (raw.inBattle === true) out.inBattle = true;
   return out;
 };
 
@@ -1772,6 +1776,7 @@ interface SavedFleet {
   ships: SavedShipUnit[];
   autoDefend: boolean;
   autoRetreat: boolean;
+  battlesSurvived: number;
   /** Очередь постройки кораблей — обычные задачи движка (bigplan.md, пункт 25). */
   buildQueue: Array<{ id: string; kind: JobKind; target: ShipType; startedAt: number; duration: number; pausedAt?: number }>;
 }
@@ -1780,6 +1785,7 @@ const encFleet = (src: FleetState): SavedFleet => ({
   ships: encArray(src.ships, encShipUnit),
   autoDefend: bool(src.autoDefend, INITIAL_FLEET.autoDefend),
   autoRetreat: bool(src.autoRetreat, true),
+  battlesSurvived: nonNegInt(src.battlesSurvived, 0),
   buildQueue: encArray(src.buildQueue, (q) => ({
     id: str(q.id, ''),
     kind: 'ship' as JobKind,
@@ -1798,6 +1804,7 @@ const decFleet = (raw: unknown): FleetState => {
     autoDefend: bool(r.autoDefend, INITIAL_FLEET.autoDefend),
     // В старом сейве поля нет: корабли раньше не гибли вовсе, и начинать со смертности нечестно.
     autoRetreat: bool(r.autoRetreat, true),
+    battlesSurvived: nonNegInt(r.battlesSurvived, 0),
     /*
      * Старый сейв содержит `productionQueue` с полями progress/timeRemaining — очередь,
      * которую НИКТО никогда не заполнял (buildShip создавал корабль мгновенно). Читать
@@ -2737,6 +2744,7 @@ const encScenario = (src: import('../core/gameTypes.tutorial').ScenarioState) =>
   collapsed: src?.collapsed === true,
   dismissed: src?.dismissed === true,
   unlockedAll: src?.unlockedAll === true,
+  stepSet: nonNegInt(src?.stepSet, 0),
   // Начало главы (аудит 12.2026, п. 144). waveNear не пишем: тик выведет его из расписания волн.
   chapterStart: src?.chapterStart
     ? { deals: nonNegInt(src.chapterStart.deals, 0), contracts: nonNegInt(src.chapterStart.contracts, 0) }
@@ -2762,6 +2770,7 @@ const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').Scenari
      * его цепочка и так на нужном шаге, разделы до него открыты.
      */
     unlockedAll: r.unlockedAll === true || r.dismissed === true,
+    stepSet: nonNegInt(r.stepSet, 0),
     // Сейв без отметки: глава началась до неё, и засчитывается всё, что игрок уже сделал.
     ...(r.chapterStart && typeof r.chapterStart === 'object'
       ? {
@@ -3820,7 +3829,7 @@ export function deserializeGame(raw: unknown): LoadedGameState {
   const save = rec(raw);
   const resources = decResources(save.resources);
 
-  return {
+  const loaded: LoadedGameState = {
     resources,
     buildings: decBuildings(save.buildings),
     currency: decCurrency(save.currency),
@@ -3871,6 +3880,8 @@ export function deserializeGame(raw: unknown): LoadedGameState {
     // Поля нет — база строилась под бесплатные склады и лаборатории и подключается с нуля.
     energySupportShare: Math.min(1, Math.max(0, num(rec(save.energy).supportShare, 0))),
   };
+  // Глава считается по всей партии, поэтому после того, как прочитаны все секции (bigplan 72).
+  return { ...loaded, scenario: settleAddedSteps(loaded.scenario, loaded) };
 }
 
 /**

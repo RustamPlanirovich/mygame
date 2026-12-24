@@ -2,12 +2,12 @@
 import { describe, expect, it } from 'vitest';
 import type { GameState } from '../gameTypes';
 import type { ScenarioState } from '../gameTypes.tutorial';
-import { CHAPTERS, SECTION_CHAPTER, chapterPrestigeOf, chapterReward, sectionsClosedByAscension, storyPrestigeOf } from '../constants/chapters';
-import { SCENARIO_IDS, currentScenarioStep, getScenarioStep } from '../constants/scenario';
+import { CHAPTERS, SECTION_CHAPTER, chapterPrestigeOf, chapterReward, chapterStepsRemaining, sectionsClosedByAscension, storyPrestigeOf } from '../constants/chapters';
+import { SCENARIO, SCENARIO_IDS, SCENARIO_STEP_SET, currentScenarioStep, getScenarioStep } from '../constants/scenario';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
 import { D } from '../math/format';
 import { ascensionMessage } from './confirmTexts';
-import { reviveScenarioCycle } from './scenarioCycle';
+import { reviveScenarioCycle, settleAddedSteps } from './scenarioCycle';
 
 const scenario = (completedIds: string[]): ScenarioState => ({
   currentIndex: completedIds.length, completedIds, collapsed: true, dismissed: false, unlockedAll: false,
@@ -63,6 +63,55 @@ describe('сейв, вознёсшийся до правки', () => {
   it('без вознесения не трогает ничего: ветеран по уликам прошёл шаги честно', () => {
     const ids = scenario(SCENARIO_IDS);
     expect(reviveScenarioCycle(ids, { prestigeCount: 0, ascensionCount: 0 })).toBe(ids);
+  });
+});
+
+describe('шаги, добавленные в идущую партию (bigplan 72)', () => {
+  const old = SCENARIO.filter((s) => !s.addedIn);
+  /** Шаги, которые были в сейве до правки: все до главы с этим престижем включительно. */
+  const oldUpTo = (prestige: number) => old.filter((s) => (s.prestigeRequired ?? 0) <= prestige).map((s) => s.id);
+  const settle = (prestigeCount: number, completedIds: string[], ascensionCount = 0, over: Partial<ScenarioState> = {}) => {
+    const state = veteran(prestigeCount, ascensionCount, completedIds);
+    return settleAddedSteps({ ...state.scenario, ...over }, state);
+  };
+  const left = (story: number, next: ScenarioState) => chapterStepsRemaining(story, next.completedIds).map((s) => s.id);
+  const SIXTH = ['fleet', 'fleet_battle', 'fleet_escort'];
+  const MILESTONES = ['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half'];
+
+  it('шестая глава пройдена, «Престиж» ещё не нажат — кнопка остаётся открытой', () => {
+    expect(left(5, settle(5, oldUpTo(5)))).toEqual([]);
+  });
+
+  it('шестая глава ещё идёт — новые шаги видны, как у всех', () => {
+    expect(left(5, settle(5, oldUpTo(4)))).toEqual(SIXTH);
+  });
+
+  it('седьмая глава: к шагам шестой не возвращает, вехи Сферы остаются открытыми', () => {
+    const next = settle(6, oldUpTo(5));
+    expect(left(5, next)).toEqual([]);
+    expect(currentScenarioStep(6, next.completedIds)?.id).toBe('mega_orbit');
+    expect(left(6, next)).toEqual([...MILESTONES, 'megastructure']);
+  });
+
+  it('Сфера уже построена и засчитана — вехи пройдены, и на любом следующем престиже тоже', () => {
+    for (const prestige of [6, 7, 12]) expect(left(prestige, settle(prestige, oldUpTo(6)))).toEqual([]);
+  });
+
+  it('вознёсшаяся партия: глава — по престижам круга', () => {
+    // Круг дошёл до четвёртой главы: шаги шестой и седьмой впереди и подарены не будут.
+    const fourth = settle(3, oldUpTo(2), 2);
+    expect(fourth.completedIds).toEqual(oldUpTo(2));
+    expect(left(5, settle(5, oldUpTo(5), 2))).toEqual([]);
+    expect(left(5, settle(6, oldUpTo(5), 2))).toEqual([]);
+    expect(left(6, settle(6, oldUpTo(5), 2))).toEqual([...MILESTONES, 'megastructure']);
+  });
+
+  it('сверка — один раз: корабль, построенный после неё, остальную главу не закрывает', () => {
+    const met = settle(5, oldUpTo(4));
+    expect(met.stepSet).toBe(SCENARIO_STEP_SET);
+    const later = veteran(5, 0, [...met.completedIds, 'fleet']);
+    const reopened = settleAddedSteps({ ...later.scenario, stepSet: met.stepSet }, later);
+    expect(left(5, reopened)).toEqual(['fleet_battle', 'fleet_escort']);
   });
 });
 

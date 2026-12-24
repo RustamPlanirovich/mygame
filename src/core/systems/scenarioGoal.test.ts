@@ -8,8 +8,10 @@ import { CHAPTERS, chapterStepsRemaining } from '../constants/chapters';
 import { CHAPTER_FINAL_STEP_ID, SCENARIO, SCENARIO_IDS, getScenarioStep } from '../constants/scenario';
 import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import { TECHNOLOGIES } from '../constants/technologies';
-import type { GameState, TechnologyId } from '../gameTypes';
+import type { GameState, Ship, TechnologyId } from '../gameTypes';
+import { MAP_DEFINITIONS } from '../constants/maps';
 import { D } from '../math/format';
+import { megastructurePrice } from './megastructureFunding';
 import { STEPS_WITH_TASK, chapterIntro, chapterOpens, restartOpens, scenarioGoal, stepTask } from './scenarioGoal';
 
 const S = () => useGameStore.getState();
@@ -64,6 +66,74 @@ describe('задание шага', () => {
     set((s) => ({ currency: { ...s.currency, credits: D(2000) } }));
     stock({ steel: 100 });
     expect(task('fleet')).toBe('Постройте корабль «Истребитель»: не хватает — Кредиты 3 000, Оружие 5, Реактивный двигатель 2');
+  });
+
+  describe('глава 6: бой и охрана (bigplan 72)', () => {
+    const fighter = (over: Partial<Ship> = {}) =>
+      ({ id: 's1', type: 'fighter', name: 'Истребитель', status: 'idle', hp: D(100), maxHp: D(100), dps: D(15), ...over }) as Ship;
+    const fleet = (ships: Ship[], autoDefend = true) => set((s) => ({ fleet: { ...s.fleet, ships, autoDefend } }));
+    const planet = (currentMapId: string) => set((s) => ({ maps: { ...s.maps, currentMapId: currentMapId as never } }));
+    const learn = (...ids: TechnologyId[]) =>
+      set((s) => ({ research: { ...s.research, technologies: { ...s.research.technologies, ...Object.fromEntries(ids.map((id) => [id, true])) } } }));
+
+    it('бой: говорит, чего ждать или что включить', () => {
+      planet('map_crash_site');
+      fleet([]);
+      expect(task('fleet_battle')).toMatch(/^Постройте корабль/);
+      fleet([fighter()]);
+      expect(task('fleet_battle')).toBe('Дождитесь волны: корабль встретит её сам');
+      fleet([fighter()], false);
+      expect(task('fleet_battle')).toBe('Включите «Автозащиту» или приставьте корабль к базе');
+      fleet([fighter({ assignedTo: 'main_base', status: 'defending' })], false);
+      expect(task('fleet_battle')).toBe('Дождитесь волны: корабль встретит её сам');
+      fleet([fighter({ status: 'repairing' })]);
+      expect(task('fleet_battle')).toMatch(/^Корабль в доке/);
+      fleet([fighter({ inBattle: true })]);
+      expect(task('fleet_battle')).toMatch(/^Идёт бой/);
+    });
+
+    it('на мирной планете волн у базы нет — ведёт к платформе', () => {
+      planet(MAP_DEFINITIONS.find((m) => m.modifiers.includes('peaceful'))!.id);
+      fleet([fighter()]);
+      done(stepsUpTo(4).concat('fleet'), 5);
+      expect(scenarioGoal(S())).toMatchObject({ stepId: 'fleet_battle', section: 'research' });
+      learn('defense_systems');
+      expect(scenarioGoal(S()).section).toBe('platforms');
+    });
+
+    it('охрана: технология, платформа с её ценой, потом караван', () => {
+      planet('map_crash_site');
+      fleet([fighter()]);
+      set(() => ({ currency: { credits: D(20_000), influence: D(300), researchPoints: D(40_000) } }));
+      expect(task('fleet_escort')).toMatch(/^Изучите «Защитные системы» для платформы, до неё ещё \d технолог\S+: очков исследований 40 000 из 113 050$/);
+      learn('defense_systems');
+      expect(task('fleet_escort')).toBe('Постройте платформу: не хватает — Кредиты 30 000, Влияние 700');
+      set((s) => ({ galaxies: { ...s.galaxies, platforms: [{ id: 'p1' }] as never } }));
+      expect(task('fleet_escort')).toBe('Отправьте караван с кораблём охраны');
+      fleet([]);
+      expect(task('fleet_escort')).toMatch(/^Постройте корабль/);
+    });
+  });
+
+  it('глава 7: путь до технологии считает всю ветку, взносы — вниз (bigplan 72)', () => {
+    set((s) => ({ currency: { ...s.currency, researchPoints: D(1_000) } }));
+    expect(task('mega_orbit')).toMatch(/^Изучите «Космические станции», до неё ещё \d+ технолог\S+: очков исследований 1 000 из 953 050$/);
+    set((s) => ({
+      research: { ...s.research, technologies: Object.fromEntries(Object.keys(s.research.technologies).map((id) => [id, id !== 'megastructures'])) as never },
+      currency: { ...s.currency, researchPoints: D(TECHNOLOGIES.megastructures.cost) },
+    }));
+    expect(task('mega_blueprint')).toBe('Изучите «Мегаструктуры» — очков хватает');
+    const price = megastructurePrice('dyson_sphere');
+    const lines = Object.keys(price).length;
+    // Две позиции из восьми закрыты без одного кредита: до четверти не хватает, и «25 %» писать нельзя.
+    const funds = { credits: price.credits!.sub(1_000), influence: price.influence };
+    set((s) => ({ megastructures: { ...s.megastructures, funds: { dyson_sphere: funds } } }));
+    expect(lines).toBe(8);
+    expect(task('mega_quarter')).toMatch(/внесено 24[.,]9\s?%$/);
+    set((s) => ({ megastructures: { ...s.megastructures, constructionQueue: [{ megastructureId: 'ring_world' }] as never } }));
+    expect(task('megastructure')).toMatch(/^Внесите всё на Сферу Дайсона/);
+    set((s) => ({ megastructures: { ...s.megastructures, constructionQueue: [{ megastructureId: 'dyson_sphere' }] as never } }));
+    expect(task('megastructure')).toBe('Дождитесь Сферы Дайсона: она строится');
   });
 
   it('глава 3: пока культуры нет — что надо на библиотеку, потом счётчик', () => {

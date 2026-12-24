@@ -29,10 +29,12 @@
 | Валюты: до порога — по тарифу, выше — `порог × (2√(очки / порог) − 1)`. Пороги в QP: кредиты и очки исследований 1 000, влияние 50 000 (bigplan 72) | `prestige.ts` — `softenedPoints`, параметры `prestige.qp.*_knee` |
 | Галактика платит за первое открытие, раз за цикл вознесения: `prestige.paidGalaxies` | `core/systems/galaxyReward.ts` |
 | Ворота: невыполненные шаги текущей главы | `chapters.ts` — `chapterStepsRemaining`; `performPrestige` без них — пустой вызов |
+| Новый шаг в главе, которую уже проходят: `addedIn` у шага и `SCENARIO_STEP_SET` — иначе у прошедших главу закроется «Престиж» (bigplan 72) | `scenario.ts`; сверка при чтении сейва — `scenarioCycle.ts`, `settleAddedSteps` |
+| Вехи Сферы Дайсона в главе 7: доля взносов, награды и счёт часов | `megastructureFunding.ts` — `fundingProgress`; `chapterSeven.test.ts` |
 | Экран «останется / уйдёт / получишь», прогноз через 30 мин / 2 ч | `src/components/game/PrestigeRunSummary.tsx` |
 
 Тесты: `runPeak.test.ts`, `prestige.test.ts`, `prestigeBreakdown.test.ts`, `galaxyReward.test.ts`, `gameStore.runPeak.test.ts`,
-`gameStore.chapterGate.test.ts`.
+`gameStore.chapterGate.test.ts`, `gameStore.chapterSteps.test.ts` (шаги глав 6–7 и сейвы, начатые до них).
 
 ## Улучшения престижа действуют в забеге (bigplan 59)
 

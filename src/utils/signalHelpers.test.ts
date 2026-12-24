@@ -10,10 +10,11 @@ import {
 } from './signalHelpers';
 import Decimal from 'break_eternity.js';
 import type { ActiveSignal, SignalType } from '../core/gameTypes';
+import { setTuningOverrides } from '../core/tuning/tuning';
 
 afterEach(() => vi.restoreAllMocks());
 
-const signal = (type: SignalType, reward = generateSignalReward(type, {})): ActiveSignal =>
+const signal = (type: SignalType, reward = generateSignalReward(type, {}, 7)): ActiveSignal =>
   ({ id: 's', type, position: { x: 0, y: 0 }, spawnedAt: 0, expiresAt: 0, duration: 0, reward, claimed: false }) as ActiveSignal;
 
 describe('бусты сигналов', () => {
@@ -25,8 +26,8 @@ describe('бусты сигналов', () => {
     }
     expect(boostLabel(createBoostFromReward(signal('production_boost'))!)).toBe('Производство ×7');
     expect(boostLabel(createBoostFromReward(signal('energy_surge'))!)).toBe('Здания не тратят энергию');
-    expect(getSignalRewardDescription(generateSignalReward('production_boost', {}))).toContain('×7 на 30с');
-    expect(getSignalRewardDescription(generateSignalReward('energy_surge', {}))).toContain('не тратят энергию');
+    expect(getSignalRewardDescription(generateSignalReward('production_boost', {}, 7))).toContain('×7 на 30с');
+    expect(getSignalRewardDescription(generateSignalReward('energy_surge', {}, 7))).toContain('не тратят энергию');
   });
 
   it('«скачок» из старого сейва, где про энергию не записано, тоже действует', () => {
@@ -57,6 +58,38 @@ describe('описание награды сигнала (bigplan 71)', () => {
   });
 
   it('крупные числа — как во всей игре, а не по языку браузера', () => {
-    expect(getSignalRewardDescription(generateSignalReward('lucky_find', {}))).toBe('4 вида ресурсов, 10.00K ₡');
+    expect(getSignalRewardDescription(generateSignalReward('lucky_find', {}, 7))).toBe('4 вида ресурсов, 10.00K ₡');
+  });
+});
+
+describe('награды по главам (bigplan 72)', () => {
+  const perChapter = (type: SignalType, pick: (r: ReturnType<typeof generateSignalReward>) => Decimal | undefined) =>
+    [1, 2, 3, 4, 5, 6, 7, 8].map((chapter) => pick(generateSignalReward(type, {}, chapter))?.toNumber());
+
+  it('комета растёт от главы к главе и после последней не меняется', () => {
+    expect(perChapter('golden_comet', (r) => r.credits)).toEqual([2040, 8163, 18367, 32653, 51020, 73469, 100_000, 100_000]);
+    expect(perChapter('golden_comet', (r) => r.researchPoints)).toEqual([2, 8, 18, 32, 51, 73, 100, 100]);
+    expect(perChapter('golden_comet', (r) => r.darkMatter)).toEqual([0, 0, 1, 3, 5, 7, 10, 10]);
+  });
+
+  it('«Удачная находка» — той же долей: частый сигнал не дороже редкой кометы', () => {
+    const find = perChapter('lucky_find', (r) => r.credits);
+    expect(find).toEqual([204, 816, 1836, 3265, 5102, 7346, 10_000, 10_000]);
+    expect(perChapter('lucky_find', (r) => r.resources?.ore)?.[0]).toBe(102);
+    const comet = perChapter('golden_comet', (r) => r.credits);
+    for (const [i, credits] of find.entries()) expect(credits!).toBeLessThan(comet[i]!);
+  });
+
+  it('нуля тёмной материи на плашке нет', () => {
+    expect(getSignalRewardDescription(generateSignalReward('golden_comet', {}, 1))).toBe('2.04K ₡, 2 очка исследований');
+    expect(getSignalRewardDescription(generateSignalReward('golden_comet', {}, 7))).toContain('10 тёмной материи');
+  });
+
+  it('база и рост — в редакторе', () => {
+    setTuningOverrides({ 'signals.comet_credits': 49_000, 'signals.chapter_power': 1 });
+    expect(generateSignalReward('golden_comet', {}, 1).credits?.toNumber()).toBe(7_000);
+    setTuningOverrides({ 'signals.chapter_power': 0 });
+    expect(generateSignalReward('golden_comet', {}, 1).credits?.toNumber()).toBe(100_000);
+    setTuningOverrides({});
   });
 });

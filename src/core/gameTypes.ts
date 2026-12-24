@@ -818,6 +818,8 @@ export interface Ship {
   assignedTo?: string;
   /** Вызван из резерва «Автозащитой»: после боя вернётся. У приписанного игроком поля нет. */
   onCall?: boolean;
+  /** Стоит на посту, где идёт бой: кончится — корабль его пережил (FleetState.battlesSurvived). */
+  inBattle?: boolean;
   status: 'idle' | 'defending' | 'attacking' | 'damaged' | 'repairing';
   // Experience and upgrades
   experience: number;
@@ -830,6 +832,11 @@ export interface FleetState {
   autoDefend: boolean;
   /** Уходить на ремонт у порога прочности, а не гибнуть. Нет поля — включено. */
   autoRetreat?: boolean;
+  /**
+   * Сколько раз корабль вышел из боя живым — у базы, у платформы или при караване (bigplan 72).
+   * Считается с начала забега: престиж начинает флот заново, а забег и есть глава.
+   */
+  battlesSurvived: number;
   /**
    * Очередь постройки кораблей (bigplan.md, пункт 25).
    *
