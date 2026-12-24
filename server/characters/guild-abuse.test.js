@@ -472,9 +472,11 @@ describe.skipIf(!url)('накрутка гильдии персонажей — 
       expect(await bought(id)).toHaveLength(1);
       expect((await mine(ann)).myRole).toBe('member');
 
+      // Считаем внесённое, а не остаток: накопленное Старшая тут же потратит.
+      const paid = await donated(id, 100_000);
       await pool.query('UPDATE ai_characters SET enabled = TRUE WHERE id = $1', [FOREMAN]);
-      for (let i = 0; i < 5; i += 1) await stations.step(FOREMAN, { now: now + i });
-      expect((await guildRow(id)).treasury - before.treasury).toBeLessThanOrEqual(DAILY);
+      for (let i = 0; i < 5; i += 1) { await stations.step(FOREMAN, { now }); await setTime(now + 5 * 60_000); }
+      expect(await donated(id, 100_000) - paid).toBe(DAILY);
       expect(await listed(id)).toBeDefined();
       await join(id, stranger);
       await assertLedger();
