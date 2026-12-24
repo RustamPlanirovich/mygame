@@ -195,7 +195,8 @@ export function PoliticsPanel() {
           </ul>
         )}
 
-        <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Какие политики показать">
+        {/* На телефоне — одной прокручиваемой строкой: три ряда кнопок по 44 px отнимали у списка первую карточку. */}
+        <div className="flex gap-1.5 max-md:overflow-x-auto md:flex-wrap" role="tablist" aria-label="Какие политики показать">
           {POLICY_TABS.map(({ id, label }) => (
             <button
               key={id}
@@ -203,7 +204,7 @@ export function PoliticsPanel() {
               role="tab"
               aria-selected={tab === id}
               onClick={() => setTab(id)}
-              className={`rounded border px-2 py-1 text-[0.75rem] font-semibold ${
+              className={`shrink-0 whitespace-nowrap rounded border px-2 py-1 text-[0.75rem] font-semibold ${
                 tab === id ? 'border-accent text-accent' : 'border-edge text-content-secondary hover:text-content-primary'
               }`}
             >
