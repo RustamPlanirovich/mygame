@@ -10,9 +10,10 @@ import { formatNumber, D } from '../../../core/math/format';
 import { ADVISOR_PRICES } from '../../../core/gameTypes.ai';
 import { dividendHourlyRate } from '../../../core/systems/investmentIncome';
 import type { FinancialAdvisorTier, AdvisorRecommendation } from '../../../core/gameTypes.ai';
-import { Badge, EmptyState, Field, Panel, Stat } from '../../ui';
+import { Badge, EmptyState, Field, Fold, Panel, Stat } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 import { notify } from '../../../utils/notifications';
+import { AdvisorPayButton } from './AdvisorPayButton';
 
 // memo: родительская FinancePanel рендерится на каждый тик, пропсов у компонента нет.
 export const AIAdvisor = memo(AIAdvisorImpl);
@@ -41,9 +42,8 @@ function AIAdvisorImpl() {
 
   // Точечные подписки на finance-стор: раньше `useFinanceStore()` будил советника
   // на каждое изменение банка, кредитов и портфеля.
-  const bankBalance = useFinanceStore((s) => s.bank.balance);
   const stocks = useFinanceStore((s) => s.stocks);
-  const withdrawFromBank = useFinanceStore((s) => s.withdrawFromBank);
+  const payFromAccount = useFinanceStore((s) => s.payFromAccount);
 
   // Функция сброса stop-loss: результат сделок и отложенное на вклад остаются
   const resetStopLoss = () => {
@@ -107,28 +107,31 @@ function AIAdvisorImpl() {
     }
   }, [advisor.tier, marketAnalysis, fetchRecommendations]);
 
+  // Платят со счёта в банке, недостающее добирается из кассы — как у фондов и акций (bigplan 73).
+  let refusal = '';
+  const pay = (amount: Parameters<typeof payFromAccount>[0]) => {
+    const result = payFromAccount(amount);
+    refusal = result.error ?? '';
+    return result.success;
+  };
+
   const handlePurchase = (tier: FinancialAdvisorTier) => {
-    const success = purchaseAdvisor(tier, (amount) => {
-      return withdrawFromBank(amount);
-    });
+    const success = purchaseAdvisor(tier, pay);
 
     if (success) {
       notify.success(`${tier === 'basic' ? 'Базовый' : 'Премиум'} советник подключён`);
     } else {
-      notify.error('Недостаточно средств на банковском счёте');
+      notify.error(refusal || 'Подключить не удалось');
     }
   };
 
   const handleUpgrade = () => {
-    const upgradeCost = D(ADVISOR_PRICES.premium.credits).sub(D(ADVISOR_PRICES.basic.credits));
-    const success = upgradeToPremiun((amount) => {
-      return withdrawFromBank(amount);
-    });
+    const success = upgradeToPremiun(pay);
 
     if (success) {
       notify.success('Советник улучшен до премиум-версии');
     } else {
-      notify.error(`Недостаточно средств на банковском счёте: нужно ${formatNumber(upgradeCost)} ₡`);
+      notify.error(refusal || 'Улучшить не удалось');
     }
   };
 
@@ -204,88 +207,64 @@ function AIAdvisorImpl() {
   if (advisor.tier === 'none') {
     return (
       <div className="space-y-4">
-        <Panel title="🤖 AI Финансовый советник">
-          <p className="text-slate-400 text-sm mb-4">
-            Советы по торговле акциями, фондами и управлению кредитами. Прогноз считает модель рынка — та же,
-            что двигает цены.
-          </p>
-
-        </Panel>
+        <p className="text-sm text-content-secondary">
+          Советник подсказывает, что купить и продать, и следит за займами. Прогноз считает модель рынка — та же, что двигает
+          цены.
+        </p>
 
         {/* Тарифы в столбик: в половине панели пункты вроде «Рекомендации по
             покупке/продаже» рассыпались на три строки */}
         <div className="grid grid-cols-1 gap-2">
           {/* Базовый */}
-          <div className="card border border-blue-500">
+          <div className="rounded-md border border-edge p-2">
             <div className="flex items-center gap-2 mb-2">
               <span className="text-2xl"><GameIcon icon="📊" /></span>
               <h4 className="font-bold">Базовый</h4>
             </div>
-            <p className="mb-2 text-xs text-slate-400"><IconText>{ADVISOR_PRICES.basic.description}</IconText></p>
+            <p className="mb-2 text-xs text-content-muted"><IconText>{ADVISOR_PRICES.basic.description}</IconText></p>
             <ul className="mb-3 space-y-1 text-xs">
               <li className="flex items-center gap-2">
-                <span className="text-green-400"><GameIcon icon="✓" /></span> Прогнозы рынка
+                <span className="text-accent"><GameIcon icon="✓" /></span> Прогнозы рынка
               </li>
               <li className="flex items-center gap-2">
-                <span className="text-green-400"><GameIcon icon="✓" /></span> Рекомендации по покупке/продаже
+                <span className="text-accent"><GameIcon icon="✓" /></span> Рекомендации по покупке/продаже
               </li>
               <li className="flex items-center gap-2">
-                <span className="text-green-400"><GameIcon icon="✓" /></span> Анализ кредитных ставок
+                <span className="text-accent"><GameIcon icon="✓" /></span> Анализ кредитных ставок
               </li>
-              <li className="flex items-center gap-2 text-slate-500">
+              <li className="flex items-center gap-2 text-content-muted">
                 <span><GameIcon icon="✗" /></span> Автоматическая торговля
               </li>
             </ul>
-            <div className="font-mono text-lg font-bold tabular-nums text-blue-400 mb-2">
-              {formatNumber(D(ADVISOR_PRICES.basic.credits))} ₡
-            </div>
-            <button
-              type="button"
-              onClick={() => handlePurchase('basic')}
-              className="btn-info btn-block"
-            >
-              Купить
-            </button>
+            <AdvisorPayButton verb="Подключить" price={ADVISOR_PRICES.basic.credits} onClick={() => handlePurchase('basic')} />
           </div>
 
           {/* Премиум */}
-          <div className="card border border-purple-500">
+          <div className="rounded-md border border-edge-strong p-2">
             <div className="flex items-center gap-2 mb-2">
               <span className="text-2xl"><GameIcon icon="🚀" /></span>
               <h4 className="font-bold">Премиум</h4>
-              <Badge className="text-purple-400">РЕКОМЕНДУЕМ</Badge>
             </div>
-            <p className="mb-2 text-xs text-slate-400"><IconText>{ADVISOR_PRICES.premium.description}</IconText></p>
+            <p className="mb-2 text-xs text-content-muted"><IconText>{ADVISOR_PRICES.premium.description}</IconText></p>
             <ul className="mb-3 space-y-1 text-xs">
               <li className="flex items-center gap-2">
-                <span className="text-green-400"><GameIcon icon="✓" /></span> Всё из базового
+                <span className="text-accent"><GameIcon icon="✓" /></span> Всё из базового
               </li>
               <li className="flex items-center gap-2">
-                <span className="text-green-400"><GameIcon icon="✓" /></span> Автоматическая торговля
+                <span className="text-accent"><GameIcon icon="✓" /></span> Автоматическая торговля
               </li>
               <li className="flex items-center gap-2">
-                <span className="text-green-400"><GameIcon icon="✓" /></span> Арбитражные стратегии
+                <span className="text-accent"><GameIcon icon="✓" /></span> Арбитражные стратегии
               </li>
               <li className="flex items-center gap-2">
-                <span className="text-green-400"><GameIcon icon="✓" /></span> Управление кредитами
+                <span className="text-accent"><GameIcon icon="✓" /></span> Управление кредитами
               </li>
             </ul>
-            <div className="font-mono text-lg font-bold tabular-nums text-purple-400 mb-2">
-              {formatNumber(D(ADVISOR_PRICES.premium.credits))} ₡
-            </div>
-            <button
-              type="button"
-              onClick={() => handlePurchase('premium')}
-              className="btn-block bg-purple-600 hover:bg-purple-700 btn"
-            >
-              Купить
-            </button>
+            <AdvisorPayButton verb="Подключить" price={ADVISOR_PRICES.premium.credits} onClick={() => handlePurchase('premium')} />
           </div>
         </div>
 
-        <div className="text-center text-slate-500 text-sm">
-          Баланс банковского счёта: <span className="font-mono tabular-nums">{formatNumber(D(bankBalance))}</span> ₡
-        </div>
+        <p className="text-xs text-content-muted">Оплата — со счёта в банке, недостающее спишется из кассы базы.</p>
       </div>
     );
   }
@@ -297,7 +276,7 @@ function AIAdvisorImpl() {
       <Panel
         title={
           <span className="flex items-center gap-2">
-            <GameIcon icon="🤖" /> AI Советник
+            Советник
             <Badge tone={advisor.tier === 'premium' ? 'accent' : 'info'}>
               {advisor.tier === 'premium' ? 'ПРЕМИУМ' : 'БАЗОВЫЙ'}
             </Badge>
@@ -306,8 +285,8 @@ function AIAdvisorImpl() {
         actions={
           <>
             {advisor.tier === 'basic' && (
-              <button type="button" onClick={handleUpgrade} className="btn btn-xs">
-                <GameIcon icon="⬆️" /> Апгрейд до Премиум ({formatNumber(D(ADVISOR_PRICES.premium.credits).sub(D(ADVISOR_PRICES.basic.credits)))} ₡)
+              <button type="button" onClick={handleUpgrade} className="btn hud-touch text-xs">
+                Премиум за {formatNumber(D(ADVISOR_PRICES.premium.credits).sub(D(ADVISOR_PRICES.basic.credits)))} ₡
               </button>
             )}
             {advisor.tier === 'premium' && (
@@ -315,7 +294,7 @@ function AIAdvisorImpl() {
                 type="button"
                 onClick={() => setShowSettings(!showSettings)}
                 aria-expanded={showSettings}
-                className="btn btn-xs"
+                className="btn hud-touch text-xs"
               >
                 <GameIcon icon="⚙️" /> Настройки
               </button>
@@ -324,13 +303,13 @@ function AIAdvisorImpl() {
         }
       >
         {aiEnabled ? (
-          <div className="text-sm text-green-400 flex items-center gap-1">
-            <span className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
+          <div className="text-sm text-accent flex items-center gap-1">
+            <span className="w-2 h-2 bg-accent rounded-full animate-pulse" />
             Прогноз считает модель рынка, пояснения к нему пишет ИИ
           </div>
         ) : (
-          <div className="text-sm text-yellow-400 flex items-center gap-1">
-            <span className="w-2 h-2 bg-yellow-400 rounded-full" />
+          <div className="text-sm text-warning flex items-center gap-1">
+            <span className="w-2 h-2 bg-warning rounded-full" />
             Прогноз и пояснения — от модели рынка
           </div>
         )}
@@ -338,14 +317,14 @@ function AIAdvisorImpl() {
         {/* Статус автотрейдера для премиум */}
         {advisor.tier === 'premium' && (
           <div className="mt-2 space-y-2">
-            <div className={`text-sm flex items-center gap-2 ${autoTraderStats?.isPaused ? 'text-red-400' : advisor.autoTrading.enabled ? 'text-green-400' : 'text-slate-400'}`}>
-              <span className={`w-2 h-2 rounded-full ${autoTraderStats?.isPaused ? 'bg-red-400' : advisor.autoTrading.enabled ? 'bg-green-400 animate-pulse' : 'bg-slate-500'}`} />
+            <div className={`text-sm flex items-center gap-2 ${autoTraderStats?.isPaused ? 'text-danger' : advisor.autoTrading.enabled ? 'text-accent' : 'text-content-muted'}`}>
+              <span className={`w-2 h-2 rounded-full ${autoTraderStats?.isPaused ? 'bg-danger' : advisor.autoTrading.enabled ? 'bg-accent animate-pulse' : 'bg-content-faint'}`} />
               {autoTraderStats?.isPaused ? (
                 <><GameIcon icon="🛑" /> {autoTraderStats.pauseReason}</>
               ) : advisor.autoTrading.enabled ? (
-                '🤖 Автотрейдер активен'
+                'Автоторговля включена'
               ) : (
-                '⏸️ Автотрейдер выключен'
+                'Автоторговля выключена'
               )}
             </div>
 
@@ -355,14 +334,14 @@ function AIAdvisorImpl() {
                 <div className="grid grid-cols-3 gap-2">
                   <div className="card">
                     <Stat
-                      label="Сделок/час"
+                      label="Сделок за час"
                       value={`${autoTraderStats.tradesThisHour}/10`}
                       align="center"
                     />
                   </div>
                   <div className="card">
                     <Stat
-                      label="P/L"
+                      label="Прибыль"
                       value={`${D(autoTraderStats.totalProfitLoss || '0').gte(0) ? '+' : ''}${formatNumber(D(autoTraderStats.totalProfitLoss || '0'))}`}
                       tone={D(autoTraderStats.totalProfitLoss || '0').gte(0) ? 'accent' : 'danger'}
                       align="center"
@@ -370,7 +349,7 @@ function AIAdvisorImpl() {
                   </div>
                   <div className="card">
                     <Stat
-                      label="Торг. капитал"
+                      label="В торговле"
                       value={formatNumber(D(autoTraderStats.tradingCapital || '0'))}
                       align="center"
                     />
@@ -385,22 +364,22 @@ function AIAdvisorImpl() {
                     </div>
                     <div className="grid grid-cols-2 gap-2 text-xs">
                       <div>
-                        <span className="text-slate-400">Заморожено: </span>
-                        <span className="font-mono tabular-nums text-cyan-400 font-medium">{formatNumber(D(autoTraderStats.frozenProfit || '0'))}</span>
+                        <span className="text-content-muted">Заморожено: </span>
+                        <span className="font-mono tabular-nums text-info font-medium">{formatNumber(D(autoTraderStats.frozenProfit || '0'))}</span>
                       </div>
                       <div>
-                        <span className="text-slate-400">До разморозки: </span>
-                        <span className="font-mono tabular-nums text-amber-400 font-medium">
+                        <span className="text-content-muted">До разморозки: </span>
+                        <span className="font-mono tabular-nums text-warning font-medium">
                           {formatNumber(D(autoTraderStats.tradingCapital || '0').mul(3).sub(D(autoTraderStats.frozenProfit || '0')).max(0))}
                         </span>
                       </div>
                       <div>
-                        <span className="text-slate-400">Убытки: </span>
-                        <span className="font-mono tabular-nums text-red-400 font-medium">{formatNumber(D(autoTraderStats.accumulatedLoss || '0'))}</span>
+                        <span className="text-content-muted">Убытки: </span>
+                        <span className="font-mono tabular-nums text-danger font-medium">{formatNumber(D(autoTraderStats.accumulatedLoss || '0'))}</span>
                       </div>
                       <div>
-                        <span className="text-slate-400">На сбер.: </span>
-                        <span className="font-mono tabular-nums text-green-400 font-medium">{formatNumber(D(autoTraderStats.totalSavedToSavings || '0'))}</span>
+                        <span className="text-content-muted">На вкладе: </span>
+                        <span className="font-mono tabular-nums text-accent font-medium">{formatNumber(D(autoTraderStats.totalSavedToSavings || '0'))}</span>
                       </div>
                     </div>
                     {/* Прогресс-бар до разморозки. Дорожка .meter, но заливка —
@@ -415,8 +394,8 @@ function AIAdvisorImpl() {
                             }}
                           />
                         </div>
-                        <div className="font-mono text-xs tabular-nums text-slate-500 text-right mt-0.5">
-                          {D(autoTraderStats.frozenProfit || '0').div(D(autoTraderStats.tradingCapital || '1').mul(3)).mul(100).toFixed(1)}% до 3x
+                        <div className="font-mono text-xs tabular-nums text-content-muted text-right mt-0.5">
+                          {D(autoTraderStats.frozenProfit || '0').div(D(autoTraderStats.tradingCapital || '1').mul(3)).mul(100).toFixed(1)}% до тройного запаса
                         </div>
                       </div>
                     )}
@@ -428,16 +407,71 @@ function AIAdvisorImpl() {
             {/* Кнопка сброса stop-loss */}
             {autoTraderStats?.isPaused && (
               <button type="button" onClick={resetStopLoss} className="btn btn-block">
-                <GameIcon icon="🔄" /> Сбросить Stop-Loss и продолжить
+                <GameIcon icon="🔄" /> Снять защиту и продолжить
               </button>
             )}
           </div>
         )}
       </Panel>
 
+      {/* Рекомендации */}
+      <Panel title="Советы">
+        {recommendations.length === 0 ? (
+          <EmptyState title="Анализируем рынок..." icon={<span className="animate-spin text-lg"><GameIcon icon="⏳" /></span>} />
+        ) : (
+          <div className="space-y-2">
+            {recommendations.slice(0, 5).map((rec) => (
+              <div
+                key={rec.id}
+                className={`card ${rec.executed ? 'opacity-50' : ''}`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center gap-2">
+                    <span><GameIcon icon={getRecommendationIcon(rec.type)} /></span>
+                    <span className="font-medium">{getRecommendationText(rec.type)}</span>
+                    <span className="font-mono text-info">{rec.targetId.toUpperCase()}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`font-mono text-sm tabular-nums ${
+                        rec.confidence >= 0.8
+                          ? 'text-accent'
+                          : rec.confidence >= 0.6
+                            ? 'text-warning'
+                            : 'text-warning'
+                      }`}
+                    >
+                      {Math.round(rec.confidence * 100)}%
+                    </span>
+                    {!rec.executed && (
+                      <button
+                        type="button"
+                        onClick={() => handleExecute(rec)}
+                        className="btn btn-info hud-touch text-xs"
+                      >
+                        Выполнить
+                      </button>
+                    )}
+                    {rec.executed && (
+                      <span className="text-accent text-xs"><GameIcon icon="✓" /> Выполнено</span>
+                    )}
+                  </div>
+                </div>
+                <p className="text-sm text-content-muted">{rec.reasoning}</p>
+                {rec.amount && (
+                  <div className="text-sm text-content-secondary mt-1">
+                    Сумма: <span className="font-mono tabular-nums">{formatNumber(D(rec.amount))}</span> ₡
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Panel>
+
       {/* Настройки автотрейдинга (premium) */}
       {showSettings && advisor.tier === 'premium' && (
-        <Panel title="⚙️ Настройки автоматической торговли">
+        <Panel title="Настройки автоторговли">
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <span>Автоторговля</span>
@@ -445,14 +479,14 @@ function AIAdvisorImpl() {
                 type="button"
                 onClick={() => updateAdvisorSettings({ enabled: !advisor.autoTrading.enabled })}
                 aria-pressed={advisor.autoTrading.enabled}
-                className={advisor.autoTrading.enabled ? 'btn-primary btn-xs' : 'btn btn-xs'}
+                className={advisor.autoTrading.enabled ? 'btn btn-primary hud-touch text-xs' : 'btn hud-touch text-xs'}
               >
                 {advisor.autoTrading.enabled ? 'ВКЛ' : 'ВЫКЛ'}
               </button>
             </div>
 
             <Field
-              label="Макс. инвестиция (% от баланса, макс 20K₡)"
+              label="Одна покупка, % счёта (не больше 20K ₡)"
               hint={<span className="font-mono tabular-nums">{advisor.autoTrading.maxInvestmentPercent}%</span>}
             >
               <input
@@ -466,7 +500,7 @@ function AIAdvisorImpl() {
             </Field>
 
             <Field
-              label="Мин. уверенность AI"
+              label="Покупать при уверенности от"
               hint={<span className="font-mono tabular-nums">{Math.round(advisor.autoTrading.minConfidence * 100)}%</span>}
             >
               <input
@@ -488,13 +522,13 @@ function AIAdvisorImpl() {
                     type="button"
                     onClick={() => updateAdvisorSettings({ riskTolerance: risk })}
                     aria-pressed={advisor.autoTrading.riskTolerance === risk}
-                    className={`flex-1 btn btn-xs ${
+                    className={`flex-1 btn hud-touch text-xs ${
                       advisor.autoTrading.riskTolerance === risk
                         ? risk === 'low'
-                          ? 'bg-green-600 border-green-600'
+                          ? 'btn-primary'
                           : risk === 'medium'
-                            ? 'bg-yellow-600 border-yellow-600'
-                            : 'bg-red-600 border-red-600'
+                            ? 'btn-info'
+                            : 'btn-danger'
                         : ''
                     }`}
                   >
@@ -531,7 +565,7 @@ function AIAdvisorImpl() {
               <h5 className="text-sm font-medium mb-2"><GameIcon icon="📈" /> Автоматическая фиксация</h5>
 
               <div className="grid grid-cols-1 gap-2">
-                <Field label="Take-Profit (фиксация прибыли)">
+                <Field label="Продать при прибыли">
                   <div className="flex items-center gap-2">
                     <input
                       type="range"
@@ -541,11 +575,11 @@ function AIAdvisorImpl() {
                       onChange={(e) => updateAdvisorSettings({ takeProfitPercent: parseInt(e.target.value) })}
                       className="flex-1"
                     />
-                    <span className="font-mono tabular-nums text-green-400 font-bold w-12 text-right">+{advisor.autoTrading.takeProfitPercent || 10}%</span>
+                    <span className="font-mono tabular-nums text-accent font-bold w-12 text-right">+{advisor.autoTrading.takeProfitPercent || 10}%</span>
                   </div>
                 </Field>
 
-                <Field label="Stop-Loss (ограничение убытка)">
+                <Field label="Продать при убытке">
                   <div className="flex items-center gap-2">
                     <input
                       type="range"
@@ -555,13 +589,13 @@ function AIAdvisorImpl() {
                       onChange={(e) => updateAdvisorSettings({ stopLossPercent: parseInt(e.target.value) })}
                       className="flex-1"
                     />
-                    <span className="font-mono tabular-nums text-red-400 font-bold w-12 text-right">-{advisor.autoTrading.stopLossPercent || 5}%</span>
+                    <span className="font-mono tabular-nums text-danger font-bold w-12 text-right">-{advisor.autoTrading.stopLossPercent || 5}%</span>
                   </div>
                 </Field>
               </div>
 
-              <p className="text-xs text-slate-500 mt-2">
-                Бот автоматически продаст акции/фонды при достижении указанного % прибыли или убытка
+              <p className="text-xs text-content-muted mt-2">
+                Советник сам продаст бумаги и фонды, когда прибыль или убыток дойдут до этого процента
               </p>
             </div>
           </div>
@@ -570,14 +604,7 @@ function AIAdvisorImpl() {
 
       {/* Анализ рынка */}
       {marketAnalysis && (
-        <Panel
-          title={
-            <span className="flex items-center gap-2">
-              <GameIcon icon="📊" /> Анализ рынка
-              {isLoadingAnalysis && <span className="animate-spin"><GameIcon icon="⏳" /></span>}
-            </span>
-          }
-        >
+        <Fold title="Анализ рынка" note={isLoadingAnalysis ? "обновляем…" : getSentimentText(marketAnalysis.overallSentiment).toLowerCase()}>
           <div className="mb-3 grid grid-cols-3 gap-1.5">
             <div className="card text-center">
               <div className="mb-1 text-lg"><GameIcon icon={getSentimentEmoji(marketAnalysis.overallSentiment)} /></div>
@@ -613,45 +640,36 @@ function AIAdvisorImpl() {
             </div>
           </div>
 
-          <p className="card text-sm text-slate-300">{marketAnalysis.marketNarrative}</p>
+          <p className="card text-sm text-content-secondary">{marketAnalysis.marketNarrative}</p>
 
           {/* Топ рекомендации */}
           <div className="grid grid-cols-2 gap-3 mt-3">
             <div>
-              <div className="text-sm text-green-400 font-medium mb-2"><GameIcon icon="📈" /> Купить</div>
+              <div className="text-sm text-accent font-medium mb-2"><GameIcon icon="📈" /> Купить</div>
               {marketAnalysis.topBuyRecommendations.slice(0, 3).map((rec) => (
                 <div key={rec.stockId} className="flex items-center justify-between text-sm py-1">
                   <span className="font-mono">{rec.symbol}</span>
-                  <span className="font-mono tabular-nums text-green-400">+{rec.predictedChange.toFixed(1)}%</span>
+                  <span className="font-mono tabular-nums text-accent">+{rec.predictedChange.toFixed(1)}%</span>
                 </div>
               ))}
             </div>
             <div>
-              <div className="text-sm text-red-400 font-medium mb-2"><GameIcon icon="📉" /> Продать</div>
+              <div className="text-sm text-danger font-medium mb-2"><GameIcon icon="📉" /> Продать</div>
               {marketAnalysis.topSellRecommendations.slice(0, 3).map((rec) => (
                 <div key={rec.stockId} className="flex items-center justify-between text-sm py-1">
                   <span className="font-mono">{rec.symbol}</span>
-                  <span className="font-mono tabular-nums text-red-400">{rec.predictedChange.toFixed(1)}%</span>
+                  <span className="font-mono tabular-nums text-danger">{rec.predictedChange.toFixed(1)}%</span>
                 </div>
               ))}
             </div>
           </div>
-        </Panel>
+        </Fold>
       )}
 
-      {/* AI Дивиденды */}
+      {/* Прогноз дивидендов */}
       {dividendPrediction && dividendPrediction.dividendUpdates.length > 0 && (
-        <Panel
-          title={
-            <span className="flex items-center gap-2">
-              <GameIcon icon="💰" /> AI Дивиденды, % в час
-              <Badge tone={dividendPrediction.source === 'ai' ? 'accent' : 'neutral'}>
-                {dividendPrediction.source === 'ai' ? 'AI' : 'Базовые'}
-              </Badge>
-            </span>
-          }
-        >
-          <p className="text-sm text-slate-400 mb-3">{dividendPrediction.marketConditions}</p>
+        <Fold title="Прогноз дивидендов, % в час">
+          <p className="text-sm text-content-muted mb-3">{dividendPrediction.marketConditions}</p>
 
           <div className="space-y-2 max-h-48 overflow-y-auto">
             {dividendPrediction.dividendUpdates
@@ -665,23 +683,23 @@ function AIAdvisorImpl() {
                     className="flex items-center justify-between card py-2"
                   >
                     <div className="flex items-center gap-2">
-                      <span className="font-mono text-blue-400">{stock?.symbol || dividend.stockId}</span>
-                      {dividend.change === 'increased' && <span className="text-green-400"><GameIcon icon="↑" /></span>}
-                      {dividend.change === 'decreased' && <span className="text-red-400"><GameIcon icon="↓" /></span>}
+                      <span className="font-mono text-info">{stock?.symbol || dividend.stockId}</span>
+                      {dividend.change === 'increased' && <span className="text-accent"><GameIcon icon="↑" /></span>}
+                      {dividend.change === 'decreased' && <span className="text-danger"><GameIcon icon="↓" /></span>}
                     </div>
                     <div className="flex items-center gap-3">
                       <span
                         className={`font-mono font-bold tabular-nums ${
                           dividend.newYield >= 0.03
-                            ? 'text-green-400'
+                            ? 'text-accent'
                             : dividend.newYield >= 0.01
-                              ? 'text-yellow-400'
-                              : 'text-slate-400'
+                              ? 'text-warning'
+                              : 'text-content-muted'
                         }`}
                       >
                         {(dividendHourlyRate(dividend.newYield) * 100).toFixed(2)}%
                       </span>
-                      <span className="text-xs text-slate-500 max-w-32 truncate" title={dividend.reason}>
+                      <span className="text-xs text-content-muted max-w-32 truncate" title={dividend.reason}>
                         <IconText>{dividend.reason}</IconText>
                       </span>
                     </div>
@@ -690,66 +708,11 @@ function AIAdvisorImpl() {
               })}
           </div>
 
-          <div className="text-xs text-slate-500 mt-2 text-right">
+          <div className="text-xs text-content-muted mt-2 text-right">
             Обновлено: <span className="font-mono tabular-nums">{new Date(dividendPrediction.generatedAt).toLocaleTimeString('ru-RU')}</span>
           </div>
-        </Panel>
+        </Fold>
       )}
-
-      {/* Рекомендации */}
-      <Panel title="💡 Рекомендации">
-        {recommendations.length === 0 ? (
-          <EmptyState title="Анализируем рынок..." icon={<span className="animate-spin text-lg"><GameIcon icon="⏳" /></span>} />
-        ) : (
-          <div className="space-y-2">
-            {recommendations.slice(0, 5).map((rec) => (
-              <div
-                key={rec.id}
-                className={`card ${rec.executed ? 'opacity-50' : ''}`}
-              >
-                <div className="flex items-center justify-between mb-1">
-                  <div className="flex items-center gap-2">
-                    <span><GameIcon icon={getRecommendationIcon(rec.type)} /></span>
-                    <span className="font-medium">{getRecommendationText(rec.type)}</span>
-                    <span className="font-mono text-blue-400">{rec.targetId.toUpperCase()}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`font-mono text-sm tabular-nums ${
-                        rec.confidence >= 0.8
-                          ? 'text-green-400'
-                          : rec.confidence >= 0.6
-                            ? 'text-yellow-400'
-                            : 'text-orange-400'
-                      }`}
-                    >
-                      {Math.round(rec.confidence * 100)}%
-                    </span>
-                    {!rec.executed && (
-                      <button
-                        type="button"
-                        onClick={() => handleExecute(rec)}
-                        className="btn-info btn-xs"
-                      >
-                        Выполнить
-                      </button>
-                    )}
-                    {rec.executed && (
-                      <span className="text-green-400 text-xs"><GameIcon icon="✓" /> Выполнено</span>
-                    )}
-                  </div>
-                </div>
-                <p className="text-sm text-slate-400">{rec.reasoning}</p>
-                {rec.amount && (
-                  <div className="text-sm text-slate-300 mt-1">
-                    Сумма: <span className="font-mono tabular-nums">{formatNumber(D(rec.amount))}</span> ₡
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-      </Panel>
     </div>
   );
 }

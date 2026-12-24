@@ -264,7 +264,7 @@ function executeTrade(rec: AdvisorRecommendation, maxAmount?: Decimal): TradeRes
   switch (rec.type) {
     case 'buy_stock': {
       if (!stock) return { success: false, error: 'Акция не найдена' };
-      if (amount.lte(0)) return { success: false, error: 'На расчётном счёте банка нет денег' };
+      if (amount.lte(0)) return { success: false, error: 'На счёте в банке нет денег' };
       // Комиссия входит в сумму; хвост 1e-9 — запас на округление, чтобы не попросить больше баланса.
       const spend = amount
         .min(balance)
@@ -272,7 +272,7 @@ function executeTrade(rec: AdvisorRecommendation, maxAmount?: Decimal): TradeRes
         .min(finance.getStockBuyAllowance().left)
         .mul(1 - 1e-9);
       if (spend.lte(0)) {
-        return { success: false, error: balance.lte(0) ? 'На расчётном счёте банка нет денег' : 'Дневной лимит покупки акций исчерпан' };
+        return { success: false, error: balance.lte(0) ? 'На счёте в банке нет денег' : 'Дневной лимит покупки акций исчерпан' };
       }
       const result = finance.buyStock(stock.id, spend.div(D(stock.currentPrice)));
       return { ...result, message: `Куплены акции ${stock.symbol} на ${formatNumber(spend)} ₡` };
@@ -295,13 +295,13 @@ function executeTrade(rec: AdvisorRecommendation, maxAmount?: Decimal): TradeRes
       return { ...result, message: 'Паи фонда проданы' };
     }
     case 'take_loan':
-      if (amount.lte(0)) return { success: false, error: 'Советник не назвал сумму: оформите кредит на вкладке «Кредиты»' };
+      if (amount.lte(0)) return { success: false, error: 'Советник не назвал сумму: оформите кредит на вкладке «Займы»' };
       return { ...finance.takeLoan(rec.targetId, amount), message: `Взят кредит на ${formatNumber(amount)} ₡` };
     case 'pay_loan':
-      if (amount.lte(0)) return { success: false, error: 'Советник не назвал сумму: погасите кредит на вкладке «Кредиты»' };
+      if (amount.lte(0)) return { success: false, error: 'Советник не назвал сумму: погасите кредит на вкладке «Займы»' };
       return { ...finance.makePayment(rec.targetId, amount), message: 'Платёж по кредиту внесён' };
     default:
-      return { success: false, error: 'Этот совет выполняется вручную на вкладке «P2P»' };
+      return { success: false, error: 'Этот совет выполняется вручную: «Займы», «Я дал в долг»' };
   }
 }
 

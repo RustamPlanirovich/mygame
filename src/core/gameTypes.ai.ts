@@ -219,11 +219,11 @@ export interface P2PLoanDTO {
 export const ADVISOR_PRICES = {
   basic: {
     credits: '50000',
-    description: 'Базовый советник - подсказки о выгодных моментах покупки/продажи',
+    description: 'Подсказывает, когда купить и когда продать.',
   },
   premium: {
     credits: '500000',
-    description: 'Премиум советник - автоматическая торговля и управление кредитами',
+    description: 'Торгует сам и следит за займами.',
   },
 } as const;
 
