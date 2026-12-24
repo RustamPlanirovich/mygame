@@ -387,7 +387,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     <div className="space-y-3">
       <section className="space-y-1.5">
         {status()}
-        {!isRuined && takes && <Hint>Берёт: {takes}</Hint>}
+        {/* Строящееся и выключенное не тратит — строка выше так и говорит. */}
+        {!isRuined && !activeJob && !isDisabled && takes && <Hint>Берёт: {takes}</Hint>}
         {/*
           Правило сильнее ручного нажатия: оно перещёлкнет обратно на ближайшей проверке. Молча
           возвращающаяся кнопка читается как поломка, поэтому называем виновника (bigplan 42).
