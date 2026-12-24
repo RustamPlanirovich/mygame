@@ -117,11 +117,12 @@ export function DemonsPanel() {
                     {oracleHint ? (
                       <>
                         <GameIcon icon="🔮" /> Строить: <span className="text-cyber-text font-semibold">{oracleHint.name}</span>
-                        <span className="text-cyber-text-dim"> · окупится за {formatDuration(oracleHint.roi)}</span>
+                        {/* Не «окупится»: в первой главе продукцию некому продать, и кредитов за неё не придёт (bigplan 71). */}
+                        <span className="text-cyber-text-dim"> · вернёт свою цену продукцией за {formatDuration(oracleHint.roi)}</span>
                       </>
                     ) : (
                       <span className="text-cyber-text-dim">
-                        <GameIcon icon="🔮" /> Советовать нечего: ни одно доступное здание не окупается по ценам биржи
+                        <GameIcon icon="🔮" /> Советовать нечего: по ценам биржи ни одно доступное здание не вернёт свою цену продукцией
                       </span>
                     )}
                   </div>

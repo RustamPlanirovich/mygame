@@ -88,21 +88,35 @@ export function isOracleCandidate(b: Building, gate: OracleGate): boolean {
 }
 
 /**
+ * Энергия пропадает: накопитель полон, а баланс всё равно в плюсе. Новая станция в эту минуту не
+ * даёт ничего, а Аналитик оценивал её выработку по цене и советовал бензиновую станцию базе, где
+ * «излишек теряется» (bigplan 71).
+ */
+export function energyIsWasted(stock: { amount: Decimal; max: Decimal }, net: Decimal): boolean {
+  return stock.max.gt(0) && stock.amount.gte(stock.max.mul(0.99)) && net.gt(0);
+}
+
+/**
  * Здание с самой быстрой окупаемостью среди кандидатов; null — ни одно не окупается.
  *
  * `priceOf` переводит единицу ресурса в ⚡ (для самой энергии — 1) и возвращает null для
  * ресурса без цены. Здание, у которого чистая выработка не положительна или цена в ⚡ нулевая,
  * пропускается: окупаемость у него бесконечна или не определена.
+ *
+ * `energyWasted` — лишняя энергия ничего не стоит: ни выработанная, ни съеденная заводом. В цене
+ * постройки она остаётся: эту энергию отдают из накопителя.
  */
 export function pickFastestPayback(
   buildings: readonly Building[],
   isCandidate: (b: Building) => boolean,
   costOf: (b: Building) => Partial<Record<string, Decimal>>,
   priceOf: (resource: string) => Decimal | null,
+  energyWasted = false,
 ): OracleAdvice | null {
-  const inEnergy = (amounts: Partial<Record<string, Decimal>> | undefined): number => {
+  const inEnergy = (amounts: Partial<Record<string, Decimal>> | undefined, isFlow = false): number => {
     let sum = 0;
     for (const [res, amount] of Object.entries(amounts ?? {})) {
+      if (isFlow && energyWasted && res === 'energy') continue;
       const price = priceOf(res);
       if (price && amount) sum += price.mul(amount).toNumber();
     }
@@ -113,7 +127,7 @@ export function pickFastestPayback(
   for (const b of buildings) {
     if (!isCandidate(b)) continue;
     const cost = inEnergy(costOf(b));
-    const valuePerSec = inEnergy(b.production) - inEnergy(b.consumption);
+    const valuePerSec = inEnergy(b.production, true) - inEnergy(b.consumption, true);
     if (!(valuePerSec > 0) || !(cost > 0)) continue;
     const roiSeconds = cost / valuePerSec;
     if (!Number.isFinite(roiSeconds)) continue;

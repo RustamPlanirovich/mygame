@@ -18,6 +18,7 @@ import { isCultureBuilding } from '../constants/cultureBuildings';
 import { canPlaceOnGrid } from './defensePlacement';
 import { BUILDING_DEPOSIT_REQUIREMENT } from './deposits';
 import {
+  energyIsWasted,
   freeDepositTypes,
   isOracleCandidate,
   pickFastestPayback,
@@ -175,5 +176,27 @@ describe('pickFastestPayback', () => {
     const best = make('best', { energy: 1 }, { energy: 100 });
     const ok = make('ok', { energy: 100 }, { energy: 1 });
     expect(pickFastestPayback([best, ok], (b) => b.id !== 'best', costOf, priceOf)?.buildingId).toBe('ok');
+  });
+
+  it('энергия пропадает — станция ничего не приносит, а завод, который её ест, ест даром (bigplan 71)', () => {
+    const station = make('station', { ore: 10 }, { energy: 100 });
+    const miner = make('miner', { energy: 100 }, { ore: 1 }, { consumption: { energy: D(1) } });
+    expect(pickFastestPayback([station, miner], all, costOf, priceOf)?.buildingId).toBe('station');
+    const wasted = pickFastestPayback([station, miner], all, costOf, priceOf, true);
+    // Цена постройки остаётся ценой: 100 ⚡ / 2 ⚡/с = 50 с.
+    expect(wasted).toEqual({ buildingId: 'miner', roiSeconds: 50 });
+    expect(pickFastestPayback([station], all, costOf, priceOf, true)).toBeNull();
+  });
+});
+
+describe('energyIsWasted', () => {
+  const stock = (amount: number, max = 500) => ({ amount: D(amount), max: D(max) });
+  it('только при полном накопителе и плюсовом балансе', () => {
+    expect(energyIsWasted(stock(500), D(69))).toBe(true);
+    expect(energyIsWasted(stock(499), D(69))).toBe(true);
+    expect(energyIsWasted(stock(300), D(69))).toBe(false);
+    expect(energyIsWasted(stock(500), D(0))).toBe(false);
+    expect(energyIsWasted(stock(500), D(-3))).toBe(false);
+    expect(energyIsWasted(stock(0, 0), D(5))).toBe(false);
   });
 });

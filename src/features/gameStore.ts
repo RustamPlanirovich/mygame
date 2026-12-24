@@ -272,7 +272,7 @@ import {
 import { addBoost, boostEffects } from '../core/systems/activeBoosts';
 import { pickFreeTechnology } from '../core/systems/freeTechnology';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
-import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
+import { energyIsWasted, freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
@@ -4026,6 +4026,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 : TRADEABLE.includes(res as TradeResourceType)
                   ? nextMarket.prices[res as TradeResourceType] ?? null
                   : null,
+            energyIsWasted(state.resources.energy, energyNet(state)),
           );
           nextDemons = {
             ...nextDemons,
