@@ -28,7 +28,7 @@ export function SelectionActionBar() {
   const clearSelectedTiles = useUiStore((s) => s.clearSelectedTiles);
 
   // Выделяют клетки той сетки, что на экране: на платформе панель считала здания базы (п. 49).
-  const { grid: { tiles, tileDisabled, tileJobs }, platformId } = useActiveGrid();
+  const { grid: { tiles, tileDisabled, tileJobs, tileLevels }, platformId } = useActiveGrid();
   const buildings = useGameStore((s) => s.buildings);
   const removeBuildingsAt = useGameStore((s) => s.removeBuildingsAt);
   const setBuildingsDisabled = useGameStore((s) => s.setBuildingsDisabled);
@@ -50,9 +50,10 @@ export function SelectionActionBar() {
    */
   const plan = useMemo(
     () => planDemolition(selectedTiles, tiles, buildings, demolitionCostOf, demolitionOptionsOf(useGameStore.getState())),
-    // tileJobs — не аргумент, а повод пересчитать: опции читают работы из стора сами.
+    // tileJobs и tileLevels — не аргументы, а повод пересчитать: опции читают их из стора сами. Уровень
+    // входит в возврат (bigplan 72), и понижение выделенной клетки меняет сумму.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [selectedTiles, tiles, buildings, tileJobs, platformId],
+    [selectedTiles, tiles, buildings, tileJobs, tileLevels, platformId],
   );
 
   // Сколько из выделенного реально можно выключить: склады и оборона не отключаются.
@@ -136,7 +137,8 @@ export function SelectionActionBar() {
                 </div>
                 {/* Сумма возврата до подтверждения: это и есть цена ошибки. */}
                 <div className="mt-0.5 text-[10px] text-cyber-text-dim">
-                  Вернётся ({Math.round(plan.rate * 100)}% стоимости):{' '}
+                  Вернётся ({Math.round(plan.rate * 100)}% постройки
+                  {plan.upgraded.count > 0 && ` и ${Math.round(plan.upgraded.rate * 100)}% улучшений`}):{' '}
                   {refundEntries.length === 0 ? (
                     'ничего'
                   ) : (

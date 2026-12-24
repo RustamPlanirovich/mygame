@@ -1,256 +1,114 @@
-import type { RepeatableResearch, RepeatableResearchId } from '../gameTypes';
-
 /**
- * Повторяемые исследования (Repeatable Research)
- * Разблокируются после первого Ascension
- * Могут быть улучшены бесконечно, но есть лимит за одно прохождение
+ * ПОВТОРЯЕМЫЕ («БЕСКОНЕЧНЫЕ») ИССЛЕДОВАНИЯ — главная награда первого вознесения.
+ *
+ * ЦЕНЫ (bigplan 72). Стояло 10 млн руды при складе в тысячи, 50 млн энергии при накопителе в сотни и
+ * 500 000 Quantum Points, когда весь магазин престижа стоит 835. К тому же кнопка искала кредиты и QP среди
+ * ресурсов склада, не находила и отвечала «не хватает» при любом запасе: три исследования из шести не
+ * покупались вовсе. Теперь платят взносами (`systems/repeatableFunding.ts`), а первый уровень стоит до трёх
+ * часов работы базы, которая эти ресурсы уже делает. Каждый следующий — в полтора раза дороже, поэтому
+ * уровни не кончаются, но и множители не печатают: двадцатый стоит как две тысячи первых.
+ *
+ * Все числа — параметры редактора.
  */
+import type { RepeatableFundKey, RepeatableResearch, RepeatableResearchId } from '../gameTypes';
+import { costLabel } from '../i18n/costLabel';
+import { tuneFields } from '../tuning/balance';
 
 export const REPEATABLE_RESEARCHES: Record<RepeatableResearchId, RepeatableResearch> = {
   automation_efficiency: {
     id: 'automation_efficiency',
     name: 'Эффективность Автоматизации',
-    description: 'Улучшает эффективность всех автоматических процессов',
+    description: 'Автоторговля зданий и Брокер пропускают больше товара в секунду',
     icon: '⚡',
-    currentLevel: 0,
-    maxLevelPerAscension: 100,
-    baseCost: {
-      credits: 1_000_000,
-    },
+    baseCost: { credits: 200_000 },
     costScaling: 1.5,
-    effect: {
-      type: 'production',
-      valuePerLevel: 0.02,
-    },
-    effectType: 'percentage',
     valuePerLevel: 0.02,
+    effect: { label: 'Линия автоторговли' },
   },
 
   quantum_computing: {
     id: 'quantum_computing',
     name: 'Квантовые Вычисления',
-    description: 'Увеличивает получение Quantum Points при престиже',
+    description: 'Увеличивает Quantum Points за каждый престиж',
     icon: '💎',
-    currentLevel: 0,
-    maxLevelPerAscension: 100,
-    baseCost: {
-      quantumPoints: 500_000,
-    },
+    /*
+     * До мегаструктур забег даёт 15–135 QP, с ними — десятки тысяч. Двести набираются за несколько первых
+     * забегов круга, а возвращаются с 6 700 заработанных — то есть в забеге с мегаструктурами.
+     */
+    baseCost: { quantumPoints: 200 },
     costScaling: 1.5,
-    effect: {
-      type: 'speed',
-      valuePerLevel: 0.03,
-    },
-    effectType: 'percentage',
     valuePerLevel: 0.03,
+    effect: { label: 'Quantum Points за престиж' },
   },
 
   matter_compression: {
     id: 'matter_compression',
     name: 'Сжатие Материи',
-    description: 'Увеличивает производство всех базовых ресурсов',
+    description: 'Ускоряет все здания базы: растёт и выпуск, и расход сырья',
     icon: '🗜️',
-    currentLevel: 0,
-    maxLevelPerAscension: 100,
-    /*
-     * Было `iron` и `silicon` — ресурсов с такими id в игре НЕТ (в игре `ore` и цепочка
-     * sand → semiconductors, см. комментарий в constants/policies.ts). Обработчик покупки
-     * берёт всё, кроме credits и quantumPoints, из state.resources, а при отсутствии
-     * ключа молча выходит — то есть исследование не покупалось ни при каком запасе
-     * (Scens/14, разрыв №6).
-     */
-    baseCost: {
-      ore: 10_000_000,
-      copper: 5_000_000,
-      semiconductors: 1_000_000,
-    },
+    baseCost: { ore: 100_000, copper: 50_000, semiconductors: 10_000 },
     costScaling: 1.5,
-    effect: {
-      type: 'capacity',
-      valuePerLevel: 0.01,
-    },
-    effectType: 'percentage',
     valuePerLevel: 0.01,
+    effect: { label: 'Скорость зданий базы' },
   },
 
   energy_optimization: {
     id: 'energy_optimization',
     name: 'Оптимизация Энергии',
-    description: 'Снижает потребление энергии всеми зданиями',
+    description: 'Снижает расход энергии всеми зданиями',
     icon: '⚙️',
-    currentLevel: 0,
-    maxLevelPerAscension: 100,
-    baseCost: {
-      energy: 50_000_000,
-    },
+    // Дешевле остальных: энергию вносят порциями не больше накопителя, и каждая — отдельное нажатие.
+    baseCost: { energy: 100_000 },
     costScaling: 1.5,
-    effect: {
-      type: 'efficiency',
-      valuePerLevel: 0.01,
-    },
-    effectType: 'percentage',
     valuePerLevel: 0.01,
+    effect: { label: 'Расход энергии', less: true },
   },
 
-  // Повторяемое исследование #5
   neural_networks: {
     id: 'neural_networks',
     name: 'Нейронные Сети',
-    description: 'Увеличивает скорость обычных исследований из дерева',
+    description: 'Увеличивает приход очков исследований',
     icon: '🧠',
-    currentLevel: 0,
-    maxLevelPerAscension: 100,
-    /*
-     * Было `data` — такого ресурса в игре нет вовсе. Ближайшее по смыслу и уже
-     * существующее — вычислительная цепочка: интегральные схемы и компьютеры. Они же
-     * тематически совпадают с «нейронными сетями», а `data` было просто выдумкой.
-     */
-    baseCost: {
-      integrated_circuit: 100_000,
-      computer: 10_000,
-      credits: 1_000_000,
-    },
+    baseCost: { integrated_circuit: 5_000, computer: 1_000, credits: 250_000 },
     costScaling: 1.5,
-    effect: {
-      type: 'speed',
-      valuePerLevel: 0.02,
-    },
-    effectType: 'percentage',
     valuePerLevel: 0.02,
+    effect: { label: 'Очки исследований' },
   },
 
   dark_matter_manipulation: {
     id: 'dark_matter_manipulation',
-    name: 'Манипуляция Темной Материей',
-    description: 'Увеличивает производство экзотических ресурсов',
+    name: 'Манипуляция Тёмной Материей',
+    description: 'Увеличивает выпуск тёмной материи и антиматерии',
     icon: '🌌',
-    currentLevel: 0,
-    maxLevelPerAscension: 100,
-    /*
-     * Было `darkMatter` в camelCase, а ресурс называется `dark_matter`. Ключ не совпадал,
-     * значит state.resources[key] === undefined, значит покупка не проходила никогда.
-     */
-    baseCost: {
-      dark_matter: 10_000,
-      antimatter: 1_000_000,
-    },
+    // Антиматерию реактор делает по одной за четверть часа: миллион просил бы тысячу лет.
+    baseCost: { dark_matter: 2_000, antimatter: 20 },
     costScaling: 1.5,
-    effect: {
-      type: 'production',
-      valuePerLevel: 0.015,
-    },
-    effectType: 'percentage',
     valuePerLevel: 0.015,
+    effect: { label: 'Выпуск тёмной материи и антиматерии' },
   },
 };
 
-/**
- * Рассчитывает стоимость следующего уровня повторяемого исследования
- */
-export function calculateRepeatableResearchCost(
-  researchId: RepeatableResearchId,
-  currentLevel: number
-): Record<string, number> {
-  const research = REPEATABLE_RESEARCHES[researchId];
-  const cost: Record<string, number> = {};
-
-  for (const [resource, baseAmount] of Object.entries(research.baseCost)) {
-    const scaledCost = baseAmount * Math.pow(research.costScaling, currentLevel);
-    cost[resource] = Math.floor(scaledCost);
-  }
-
-  return cost;
-}
-
-/**
- * Рассчитывает общий бонус от всех уровней повторяемого исследования
- */
-export function getRepeatableResearchBonus(
-  researchId: RepeatableResearchId,
-  currentLevel: number
-): number {
-  const research = REPEATABLE_RESEARCHES[researchId];
-  return research.effect.valuePerLevel * currentLevel;
-}
-
-/**
- * Проверяет, может ли игрок купить следующий уровень повторяемого исследования
- */
-export function canResearchRepeatable(
-  researchId: RepeatableResearchId,
-  currentLevel: number,
-  resources: Record<string, any>,
-  unlocked: boolean
-): { canResearch: boolean; reason?: string } {
-  if (!unlocked) {
-    return {
-      canResearch: false,
-      reason: 'Разблокируется после первого Ascension',
-    };
-  }
-
-  const research = REPEATABLE_RESEARCHES[researchId];
-
-  // Проверка максимального уровня за одно прохождение
-  if (currentLevel >= research.maxLevelPerAscension) {
-    return {
-      canResearch: false,
-      reason: `Максимум ${research.maxLevelPerAscension} уровней за одно Ascension`,
-    };
-  }
-
-  // Проверка стоимости
-  const cost = calculateRepeatableResearchCost(researchId, currentLevel);
-  for (const [resource, amount] of Object.entries(cost)) {
-    if (!resources[resource] || resources[resource].amount < amount) {
-      return {
-        canResearch: false,
-        reason: `Недостаточно ресурсов`,
-      };
-    }
-  }
-
-  return { canResearch: true };
-}
-
-/**
- * Возвращает общие бонусы от всех повторяемых исследований
- */
-export function getTotalRepeatableBonuses(researches: Partial<Record<RepeatableResearchId, number>>): {
-  productionMultiplier: number;
-  researchSpeedMultiplier: number;
-  capacityMultiplier: number;
-  efficiencyMultiplier: number;
-} {
-  let productionBonus = 0;
-  let researchSpeedBonus = 0;
-  let capacityBonus = 0;
-  let efficiencyBonus = 0;
-
-  for (const [researchId, level] of Object.entries(researches) as [RepeatableResearchId, number][]) {
-    const research = REPEATABLE_RESEARCHES[researchId];
-    const bonus = getRepeatableResearchBonus(researchId, level);
-
-    switch (research.effect.type) {
-      case 'production':
-        productionBonus += bonus;
-        break;
-      case 'speed':
-        researchSpeedBonus += bonus;
-        break;
-      case 'capacity':
-        capacityBonus += bonus;
-        break;
-      case 'efficiency':
-        efficiencyBonus += bonus;
-        break;
-    }
-  }
-
-  return {
-    productionMultiplier: 1 + productionBonus,
-    researchSpeedMultiplier: 1 + researchSpeedBonus,
-    capacityMultiplier: 1 + capacityBonus,
-    efficiencyMultiplier: 1 + efficiencyBonus,
-  };
+for (const research of Object.values(REPEATABLE_RESEARCHES)) {
+  tuneFields(research, {
+    prefix: `repeatable.${research.id}`,
+    group: 'Повторяемые исследования',
+    section: research.name,
+    fields: {
+      // Не меньше единицы: дешевеющая цена сделала бы «бесконечное» бесплатным.
+      costScaling: { label: 'Во сколько раз дороже следующий уровень', min: 1, max: 100, step: 0.05 },
+      valuePerLevel: { label: 'Прибавка за уровень', hint: '0.02 — это 2 %', min: 0, max: 1, step: 0.005 },
+    },
+  });
+  const cost = research.baseCost as Partial<Record<RepeatableFundKey, number>>;
+  tuneFields(cost, {
+    prefix: `repeatable.${research.id}.cost`,
+    group: 'Повторяемые исследования',
+    section: research.name,
+    fields: Object.fromEntries(
+      Object.keys(cost).map((key) => [
+        key,
+        { label: `Цена первого уровня: ${costLabel(key)}`, hint: 'Платится взносами', min: 1, max: 1e12, step: 1 },
+      ]),
+    ),
+  });
 }

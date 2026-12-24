@@ -520,6 +520,7 @@ export function getRunStartCurrency(
 // ============================================================================
 export const INITIAL_REPEATABLE_RESEARCH: import('../gameTypes').RepeatableResearchState = {
   researches: {},
+  funds: {},
   totalLevelsThisAscension: 0,
   stats: {},
   history: [],

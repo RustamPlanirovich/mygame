@@ -7,11 +7,13 @@
  */
 
 import Decimal from 'break_eternity.js';
-import type { ResourceType } from '../gameTypes';
+import type { RepeatableFundKey, ResourceType } from '../gameTypes';
 import type { PanelSectionId } from '../../features/uiStore';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
+import { costLabel } from '../i18n/costLabel';
 import { resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
+import { DOWNGRADE_REFUND_RATE } from './construction';
 
 /** «Сталь 750, Медь 30» — пустые и нулевые позиции пропускаются. */
 export function formatRefund(
@@ -36,17 +38,22 @@ export interface DemolishFacts {
   refundCredits?: Decimal;
 }
 
+const upgradeShare = (): string => `${Math.round(DOWNGRADE_REFUND_RATE.get() * 100)}%`;
+
 export function demolishMessage(facts: DemolishFacts): string {
   const lines: string[] = [];
-  const lost: string[] = [];
-  if (facts.level > 1) lost.push(`улучшения до ${facts.level} уровня`);
-  if (facts.evolution > 0) lost.push('эволюция');
-  if (lost.length > 0) lines.push(`Пропадут без возврата: ${lost.join(' и ')}.`);
+  if (facts.evolution > 0) lines.push('Эволюция пропадёт без возврата.');
   if (facts.refund) {
     const text = formatRefund(facts.refund, facts.refundCredits);
+    /*
+     * Доля улучшений — та же, что у «Понизить» (bigplan 72): раньше окно честно писало «улучшения
+     * пропадут без возврата», и знающий игрок сначала понижал здание до первого уровня.
+     */
+    const upgrades =
+      facts.level > 1 ? ` Это вместе с улучшениями до ${facts.level} уровня: за них — ${upgradeShare()}, как при понижении.` : '';
     lines.push(
       text
-        ? `Вернётся: ${text}. Излишек сверх вместимости склада пропадёт.`
+        ? `Вернётся: ${text}.${upgrades} Излишек сверх вместимости склада пропадёт.`
         : 'Ресурсы за постройку не вернутся.',
     );
   }
@@ -107,12 +114,21 @@ export function ascensionMessage(
 ): string {
   return [
     `Вы получите ${formatPoints(ascensionGain)} Ascension Points.`,
-    'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points и все улучшения престижа.',
+    'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points, все улучшения престижа, уровни повторяемых исследований и взносы на них.',
     ...alsoLost(losses),
     'История начнётся с первой главы: её цели и награды придут снова.',
     ...(closing.length > 0 ? [`Разделы закроются до своих глав: ${closedUntil(closing)}.`] : []),
     'Останутся Ascension Points, бонусы вознесения, достижения, культура, артефакты, сейф биржи и займы между игроками.',
     'Отменить нельзя.',
+  ].join('\n');
+}
+
+/** Взнос на повторяемое исследование, после которого запас почти пуст (bigplan 72). */
+export function repeatableEmptyMessage(emptied: readonly RepeatableFundKey[]): string {
+  return [
+    `Запас опустеет: ${emptied.map(costLabel).join(', ')}.`,
+    ...(emptied.includes('energy') ? ['Пока накопитель не наполнится, база живёт только на том, что вырабатывает.'] : []),
+    'Назад взнос не отдаётся.',
   ].join('\n');
 }
 

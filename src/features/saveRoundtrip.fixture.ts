@@ -356,6 +356,7 @@ export function fullGameState(now: number): LoadedGameState {
     },
     repeatableResearch: {
       researches: { neural_networks: 3 },
+      funds: { matter_compression: { ore: D('12345.5') }, quantum_computing: { quantumPoints: D(7) } },
       totalLevelsThisAscension: 3,
       stats: { neural_networks: { totalLevels: 3, highestLevel: 3, totalSpent: { credits: 10 } } },
       history: [{ ascensionNumber: 1, timestamp: now - 1, researches: { neural_networks: 2 }, totalLevels: 2 }],

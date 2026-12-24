@@ -1617,7 +1617,8 @@ export interface GameState {
   calculateAscensionGain: () => number;
   performAscension: () => void;
   // Repeatable research system (Phase 3 - infinitely.md)
-  researchRepeatable: (researchId: RepeatableResearchId) => void;
+  /** Внести часть цены следующего уровня; внесено всё — уровень поднимается этим же действием. */
+  fundRepeatableResearch: (researchId: RepeatableResearchId, want: Partial<Record<RepeatableFundKey, Decimal>>) => void;
   // Building evolution system (Phase 4 - infinitely.md)
   evolveBuildingAt: (coord: GridCoord) => void;
   // Procedural galaxies (Phase 5 - infinitely.md)
@@ -2068,29 +2069,31 @@ export type RepeatableResearchId =
   | 'neural_networks'
   | 'dark_matter_manipulation';
 
+/** Чем платят за уровень: валюта или ресурс склада. Ключ не из этого списка — ошибка типа, а не мёртвая ветка. */
+export type RepeatableFundKey = 'credits' | 'quantumPoints' | ResourceType;
+
 export interface RepeatableResearch {
   id: RepeatableResearchId;
   name: string;
   description: string;
-  icon?: string;                    // Icon emoji
-  currentLevel: number;             // Infinite level
-  maxLevelPerAscension: number;     // Cap per ascension (e.g., 100)
-  
-  baseCost: Record<string, number>; // Base resource costs
-  costScaling: number;              // Cost multiplier per level (e.g., 1.5)
-  
-  effect: {
-    type: 'production' | 'efficiency' | 'speed' | 'capacity';
-    valuePerLevel: number;          // Bonus per level (e.g., 0.02 = +2%)
-  };
-  
-  // Convenience properties (from effect)
-  effectType?: 'percentage' | 'multiplier';
-  valuePerLevel?: number;
+  icon: string;
+  /** Цена первого уровня. */
+  baseCost: Partial<Record<RepeatableFundKey, number>>;
+  /** Во сколько раз дороже каждый следующий уровень. */
+  costScaling: number;
+  /** Прибавка за уровень: 0.02 = 2 %. */
+  valuePerLevel: number;
+  /** Что именно меняется — для карточки; `less` — уровень уменьшает, а не прибавляет. */
+  effect: { label: string; less?: boolean };
 }
 
 export interface RepeatableResearchState {
   researches: Partial<Record<RepeatableResearchId, number>>; // level per research
+  /**
+   * Взносы на следующий уровень (bigplan 72): лежат отдельно от склада и переживают престиж, как и сами
+   * уровни. Назад не отдаются, при вознесении сгорают вместе с уровнями.
+   */
+  funds: Partial<Record<RepeatableResearchId, Partial<Record<RepeatableFundKey, Decimal>>>>;
   totalLevelsThisAscension: number; // Track total levels gained this run
   // Statistics for each research
   stats: Partial<Record<RepeatableResearchId, {

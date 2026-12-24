@@ -13,6 +13,8 @@
  * возвращает ровно то, что лежит в записи. Забрать можно столько, сколько влезет на склад;
  * остальное остаётся во взносах, а не сгорает. Если администратор снизил цену и внесено уже
  * больше неё, позиция считается закрытой, а сама запись не меняется.
+ *
+ * Сам счёт взносов — общий с бесконечными исследованиями: `funding.ts`.
  */
 
 import type Decimal from 'break_eternity.js';
@@ -20,18 +22,11 @@ import type { MegastructureFunds, MegastructureFundKey, MegastructureId, Megastr
 import { MEGASTRUCTURES, megastructureAmount } from '../constants/megastructures';
 import { D } from '../math/format';
 import { technologyLabel } from '../i18n/label';
+import { isPaidUp, linesOf, paidShare, planPayment, type FundingLine } from './funding';
+
+export { addFunds, hasFunds } from './funding';
 
 const ZERO = D(0);
-
-export interface FundingLine {
-  key: MegastructureFundKey;
-  price: Decimal;
-  paid: Decimal;
-  /** Сколько ещё внести; 0 — позиция закрыта. */
-  left: Decimal;
-  /** Доля внесённого, 0..1. */
-  share: number;
-}
 
 /** Цена с учётом делителей редактора. Каталог хранит полную, до делителей. */
 export function megastructurePrice(id: MegastructureId): MegastructureFunds {
@@ -48,55 +43,20 @@ export function megastructurePrice(id: MegastructureId): MegastructureFunds {
 }
 
 /** Цена и внесённое по позициям — в порядке каталога: валюты, потом ресурсы. */
-export function fundingLines(id: MegastructureId, funds: MegastructureFunds = {}): FundingLine[] {
-  return (Object.entries(megastructurePrice(id)) as Array<[MegastructureFundKey, Decimal]>).map(([key, price]) => {
-    const paid = funds[key] ?? ZERO;
-    const rest = price.sub(paid);
-    // Хвост двоичного округления (внесли 0,1 десять раз) не должен держать стройку вечно.
-    const left = rest.lte(price.mul(1e-9)) ? ZERO : rest;
-    return { key, price, paid, left, share: left.lte(0) ? 1 : paid.div(price).toNumber() };
-  });
-}
+export const fundingLines = (id: MegastructureId, funds?: MegastructureFunds): FundingLine<MegastructureFundKey>[] =>
+  linesOf(megastructurePrice(id), funds);
 
-export const isFullyFunded = (id: MegastructureId, funds?: MegastructureFunds): boolean =>
-  fundingLines(id, funds).every((line) => line.left.lte(0));
+export const isFullyFunded = (id: MegastructureId, funds?: MegastructureFunds): boolean => isPaidUp(fundingLines(id, funds));
 
-/** Общая готовность: среднее по позициям — цены у них разного масштаба, складывать их нельзя. */
-export function fundingShare(id: MegastructureId, funds?: MegastructureFunds): number {
-  const lines = fundingLines(id, funds);
-  return lines.reduce((sum, line) => sum + line.share, 0) / lines.length;
-}
+export const fundingShare = (id: MegastructureId, funds?: MegastructureFunds): number => paidShare(fundingLines(id, funds));
 
-export const hasFunds = (funds?: MegastructureFunds): boolean =>
-  Object.values(funds ?? {}).some((amount) => !!amount && amount.gt(0));
-
-/**
- * Что спишется, если игрок хочет внести `want`: не больше имеющегося и не больше недостающего.
- * Пустой результат — вносить нечего.
- */
-export function planContribution(
+/** Что спишется при таком взносе — `planPayment` по цене этой мегаструктуры. */
+export const planContribution = (
   id: MegastructureId,
   funds: MegastructureFunds | undefined,
   stockOf: (key: MegastructureFundKey) => Decimal,
   want: MegastructureFunds,
-): MegastructureFunds {
-  const payment: MegastructureFunds = {};
-  for (const { key, left } of fundingLines(id, funds)) {
-    const wanted = want[key];
-    if (!wanted) continue;
-    const amount = wanted.min(left).min(stockOf(key));
-    if (amount.gt(0)) payment[key] = amount;
-  }
-  return payment;
-}
-
-export function addFunds(funds: MegastructureFunds | undefined, payment: MegastructureFunds): MegastructureFunds {
-  const next: MegastructureFunds = { ...funds };
-  for (const [key, amount] of Object.entries(payment) as Array<[MegastructureFundKey, Decimal]>) {
-    next[key] = (next[key] ?? ZERO).add(amount);
-  }
-  return next;
-}
+): MegastructureFunds => planPayment(fundingLines(id, funds), stockOf, want);
 
 /**
  * Возврат взносов: `back` — уходит игроку, `stay` — не влезло и осталось во взносах.

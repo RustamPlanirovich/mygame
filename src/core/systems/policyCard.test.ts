@@ -35,8 +35,8 @@ describe('строки эффектов', () => {
 
 describe('цена', () => {
   it('включение, содержание и то, что повторное включение стоит столько же', () => {
-    expect(policyPriceText(POLICIES.overtime)).toBe('100 влияния сразу и 2/с, пока работает');
-    expect(policyPriceText(POLICIES.production_efficiency)).toContain('1.5/с');
+    expect(policyPriceText(POLICIES.overtime)).toBe('100 влияния сразу и 0.2/с, пока работает');
+    expect(policyPriceText(POLICIES.production_efficiency)).toContain('0.15/с');
     expect(policyOffHint(POLICIES.overtime)).toContain('ещё раз 100');
   });
 });

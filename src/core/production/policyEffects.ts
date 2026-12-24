@@ -137,7 +137,7 @@ export interface PolicySpecials {
   eventFrequency: number;
   /** Шанс в секунду получить разовый бонус к исследованиям. */
   researchBonusChancePerSecond: number;
-  /** Шанс в секунду открыть случайную доступную технологию бесплатно. */
+  /** Шанс в секунду получить подарок «Инноваций» (freeTechnology.ts). */
   freeTechChancePerSecond: number;
   /** Множитель влияния в секунду. */
   influence: number;
@@ -265,7 +265,7 @@ export const SPECIAL_EFFECT_LABELS_RU: Record<string, string> = {
   reduce_demon_attacks: 'Волны вдвое реже, военное производство −30%',
   reduce_random_events: 'Случайные события вдвое реже',
   random_research_bonus: `Бонус очков исследований в среднем раз в ${RESEARCH_BONUS_EVERY_SECONDS / 60} минуты`,
-  random_tech_unlock: `Бесплатная технология в среднем раз в ${FREE_TECH_EVERY_SECONDS / 60} минут`,
+  random_tech_unlock: `Технология или очки в подарок в среднем раз в ${FREE_TECH_EVERY_SECONDS / 60} минут`,
   divine_machine_all_bonus: 'Небольшая прибавка к доходу и влиянию',
   auto_stop_unprofitable: 'Убыточные производства останавливаются сами',
   gas_power_produces_gasoline: 'Газовые станции дают бензин побочным продуктом',

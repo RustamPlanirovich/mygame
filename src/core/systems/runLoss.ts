@@ -7,15 +7,15 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { GameState, MegastructureFundKey, MegastructureFunds, MegastructureId } from '../gameTypes';
+import type { GameState, MegastructureFunds, MegastructureId } from '../gameTypes';
 import { INITIAL_GALAXIES } from '../constants/initialState';
 import { MEGASTRUCTURES } from '../constants/megastructures';
 import { quantumPointBreakdown, type QuantumPointsInput } from '../constants/prestige';
 import { formatNumber } from '../math/format';
-import { resourceLabel } from '../i18n/label';
+import { costLabel } from '../i18n/costLabel';
 import { plural } from '../i18n/plural';
 import { formatPoints } from './confirmTexts';
-import { hasFunds } from './megastructureFunding';
+import { hasFunds, type Funds } from './funding';
 
 /** Банк игрока: то, что лежит вне кредитов базы. */
 export interface BankFacts {
@@ -29,19 +29,10 @@ export interface BankFacts {
   debt: Decimal;
 }
 
-const CURRENCY_LABEL: Partial<Record<MegastructureFundKey, string>> = {
-  credits: 'Кредиты',
-  researchPoints: 'Очки исследований',
-  influence: 'Влияние',
-};
-
-/** Подпись позиции взноса: ресурс склада или валюта. */
-export const fundLabel = (key: MegastructureFundKey): string => CURRENCY_LABEL[key] ?? resourceLabel(key);
-
-export function formatFunds(funds: MegastructureFunds): string {
-  return (Object.entries(funds) as Array<[MegastructureFundKey, Decimal]>)
+export function formatFunds(funds: Funds<string>): string {
+  return (Object.entries(funds) as Array<[string, Decimal]>)
     .filter(([, amount]) => amount?.gt(0))
-    .map(([key, amount]) => `${fundLabel(key)} ${formatNumber(amount)}`)
+    .map(([key, amount]) => `${costLabel(key)} ${formatNumber(amount)}`)
     .join(', ');
 }
 
