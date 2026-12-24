@@ -11,7 +11,7 @@ import { buildSavePayload, useGameStore, writeSaveCopy } from './gameStore';
 import { useMarketStore } from './marketStore';
 import { agoText, parseSaveFile, saveProblemText, vaultSeqOfFile } from './savePolicy';
 import { adoptWorkingRow, closeSaveSession, getSaveSession, isPartyOnScreen, patchSaveSession } from './saveRevision';
-import { dropSnapshot, getWorkingSave } from './saveTransport';
+import { dropSnapshot, getWorkingSave, restoreSaveVersion } from './saveTransport';
 import { verifyWorkingSave } from './saveWriter';
 import { vaultRollbackText, vaultShortText } from './vaultBridge';
 
@@ -109,6 +109,24 @@ export async function openSaveCopy(
   }
   const { error, changes } = result;
   return { ok: false, error, ...(error === 'VAULT_ROLLBACK_SHORT' && changes ? { message: vaultShortText(changes) } : {}) };
+}
+
+/**
+ * Открыть прежнюю версию партии. Сервер умеет только «версию — в копию» и «копию — в партию»; оба шага здесь, а
+ * копия между ними — служебная: открылась — её убираем, иначе каждый возврат назад оставлял бы в «Моих копиях» по
+ * строке, которой игрок не создавал. Не открылась — остаётся, и её имя возвращаем: доставать версию второй раз незачем.
+ */
+export async function openSaveVersion(
+  historyId: number,
+  confirm: Confirm,
+): Promise<{ ok: true } | { ok: false; error: string; message?: string; keptAs?: string }> {
+  const copy = await restoreSaveVersion(historyId);
+  if (!copy.ok) return copy;
+  const result = await openSaveCopy(copy.saveId, confirm);
+  if (!result.ok) return { ...result, keptAs: copy.name };
+  // Партию на экране не удаляем ни при каком ответе сервера.
+  if (!isPartyOnScreen(getSaveSession(), copy.saveId)) await useGameStore.getState().deleteSave(copy.saveId);
+  return { ok: true };
 }
 
 /** «Играть здесь»: пишем поверх чужой версии, сервер складывает её в историю. */
