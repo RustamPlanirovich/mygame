@@ -174,25 +174,6 @@ describe('фонды (п. 26)', () => {
   });
 });
 
-describe('дивиденды (п. 40)', () => {
-  it('таймер переживает перезагрузку, и недельная выплата приходит', async () => {
-    setBank({ balance: '100000' });
-    await sync();
-    store().buyStock(STOCK.id, D(10_000).div(STOCK.basePrice));
-    // Заходы раз в 2 дня: прежде каждый обнулял таймер, и выплата не наступала никогда.
-    for (let i = 0; i < 4; i++) {
-      const saved = JSON.parse(JSON.stringify(fin.serializeFinance()));
-      vi.resetModules();
-      vi.setSystemTime(Date.now() + 2 * DAY);
-      fin = await import('./financeStore');
-      fin.hydrateFinance(saved);
-      await sync();
-      store().processDividends();
-    }
-    expect(Number(store().stats.totalDividends)).toBeCloseTo(300, 6);
-  });
-});
-
 describe('чистая стоимость (п. 42, 194)', () => {
   it('перевод в банк её не меняет', () => {
     credits = D(1000);

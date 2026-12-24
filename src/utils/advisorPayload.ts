@@ -13,7 +13,7 @@ import type {
   AIMarketPrediction,
   FinancialAdvisorConfig,
 } from '../core/gameTypes.ai';
-import { clampDividendYield } from '../core/systems/dividends';
+import { clampDividendYield } from '../core/systems/investmentIncome';
 
 /**
  * Риск в настройках → профиль советов на сервере. Клиент посылал своё `low/medium/high`, сервер

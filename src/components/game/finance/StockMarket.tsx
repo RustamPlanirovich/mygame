@@ -5,7 +5,8 @@
 
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { getEffectiveDividendYield, useFinanceStore } from '../../../features/financeStore';
-import { DIVIDEND_PRINCIPAL_CAP } from '../../../core/constants/financeParams';
+import { DIVIDEND_PRINCIPAL_CAP, INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
+import { dividendHourlyRate } from '../../../core/systems/investmentIncome';
 import { formatNumber, D } from '../../../core/math/format';
 import { getStockSectorName, getVolatilityName, FINANCE_CONFIG } from '../../../core/gameTypes.finance';
 import type { StockSector } from '../../../core/gameTypes.finance';
@@ -18,8 +19,8 @@ type SortOrder = 'asc' | 'desc';
 
 /** Та же ставка, по которой придёт выплата: у владельца советника она отличается от биржевой. */
 const dividendPercent = (stock: Parameters<typeof getEffectiveDividendYield>[0]) => {
-  const weekly = getEffectiveDividendYield(stock);
-  return weekly > 0 ? `${(weekly * 100).toFixed(1)}%` : '-';
+  const hourly = dividendHourlyRate(getEffectiveDividendYield(stock));
+  return hourly > 0 ? `${(hourly * 100).toFixed(2)}%` : '-';
 };
 
 /*
@@ -206,7 +207,7 @@ function StockMarketImpl() {
                   className="text-right cursor-pointer whitespace-nowrap"
                   onClick={() => handleSort('dividend')}
                 >
-                  Див./нед. {sortBy === 'dividend' && (sortOrder === 'asc' ? '↑' : '↓')}
+                  Див./час {sortBy === 'dividend' && (sortOrder === 'asc' ? '↑' : '↓')}
                 </th>
                 <th className="text-right whitespace-nowrap">Ваши</th>
               </tr>
@@ -318,9 +319,9 @@ function StockMarketImpl() {
             </div>
             <div className="card">
               <Stat
-                label="Дивиденды в неделю"
+                label="Дивиденды в час"
                 value={dividendPercent(selectedStock)}
-                hint={`с первых ${formatNumber(D(DIVIDEND_PRINCIPAL_CAP.get()))} ₡ портфеля`}
+                hint={`раз в ${INCOME_PAYOUT_MINUTES.get()} мин, с первых ${formatNumber(D(DIVIDEND_PRINCIPAL_CAP.get()))} ₡ акций`}
                 tone="accent"
               />
             </div>

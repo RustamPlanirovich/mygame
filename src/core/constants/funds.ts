@@ -10,6 +10,7 @@ import type {
   RiskLevel,
   LoanProduct
 } from '../gameTypes.finance';
+import { tuneFields } from '../tuning/balance';
 
 /**
  * Определение инвестиционного фонда (без динамических данных)
@@ -19,8 +20,8 @@ export interface FundDefinition {
   name: string;
   type: FundType;
   riskLevel: RiskLevel;
-  annualReturn: number;
-  managementFee: number;
+  /** Обычный доход за час, доля; сколько выйдет сейчас — fundHourlyRate. */
+  hourlyIncome: number;
   composition: FundComposition[];
   description: string;
   minInvestment: number;
@@ -36,15 +37,14 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
     name: 'Stable Index Fund',
     type: 'index',
     riskLevel: 1,
-    annualReturn: 0.05, // 5% годовых
-    managementFee: 0.002, // 0.2%
+    hourlyIncome: 0.009,
     composition: [
       { stockId: 'ores', weight: 0.25 },
       { stockId: 'enrg', weight: 0.25 },
       { stockId: 'mech', weight: 0.25 },
       { stockId: 'arms', weight: 0.25 },
     ],
-    description: 'Консервативный индексный фонд с низким риском. Инвестирует в стабильные компании с высокими дивидендами.',
+    description: 'Самый спокойный фонд: стабильные компании с высокими дивидендами. Выплаты почти не скачут.',
     minInvestment: 1000,
     emoji: '🏦',
   },
@@ -53,15 +53,14 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
     name: 'Growth Leaders Fund',
     type: 'growth',
     riskLevel: 3,
-    annualReturn: 0.12, // 12% годовых
-    managementFee: 0.01, // 1%
+    hourlyIncome: 0.016,
     composition: [
       { stockId: 'chip', weight: 0.30 },
       { stockId: 'slrs', weight: 0.25 },
       { stockId: 'aero', weight: 0.25 },
       { stockId: 'game', weight: 0.20 },
     ],
-    description: 'Фонд роста с умеренным риском. Инвестирует в быстрорастущие технологические компании.',
+    description: 'Фонд роста: быстрорастущие технологические компании. Платит больше, но выплаты заметно скачут.',
     minInvestment: 5000,
     emoji: '📈',
   },
@@ -70,15 +69,14 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
     name: 'Tech Innovation Fund',
     type: 'sector',
     riskLevel: 4,
-    annualReturn: 0.18, // 18% годовых
-    managementFee: 0.015, // 1.5%
+    hourlyIncome: 0.022,
     composition: [
       { stockId: 'chip', weight: 0.25 },
       { stockId: 'qntm', weight: 0.30 },
       { stockId: 'medi', weight: 0.25 },
       { stockId: 'cryo', weight: 0.20 },
     ],
-    description: 'Высокорисковый секторный фонд. Инвестирует в передовые технологии и биотехнологии.',
+    description: 'Высокий риск: передовые технологии и биотехнологии. В удачный день платит вдвое, в плохой — почти ничего.',
     minInvestment: 10000,
     emoji: '🔬',
   },
@@ -87,15 +85,14 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
     name: 'High Dividend Income Fund',
     type: 'income',
     riskLevel: 2,
-    annualReturn: 0.08, // 8% годовых
-    managementFee: 0.005, // 0.5%
+    hourlyIncome: 0.012,
     composition: [
       { stockId: 'arms', weight: 0.30 },
       { stockId: 'enrg', weight: 0.30 },
       { stockId: 'ores', weight: 0.25 },
       { stockId: 'mech', weight: 0.15 },
     ],
-    description: 'Доходный фонд с фокусом на компании с высокими дивидендами. Стабильный пассивный доход.',
+    description: 'Доходный фонд: компании с высокими дивидендами. Ровные выплаты чуть выше индексного.',
     minInvestment: 2500,
     emoji: '💰',
   },
@@ -104,8 +101,7 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
     name: 'Balanced Portfolio Fund',
     type: 'balanced',
     riskLevel: 2,
-    annualReturn: 0.07, // 7% годовых
-    managementFee: 0.008, // 0.8%
+    hourlyIncome: 0.011,
     composition: [
       { stockId: 'ores', weight: 0.15 },
       { stockId: 'enrg', weight: 0.15 },
@@ -115,11 +111,32 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
       { stockId: 'arms', weight: 0.15 },
       { stockId: 'game', weight: 0.10 },
     ],
-    description: 'Сбалансированный фонд с диверсификацией по секторам. Оптимальное соотношение риска и доходности.',
+    description: 'Семь компаний из разных секторов. Середина между спокойным и рискованным.',
     minInvestment: 3000,
     emoji: '⚖️',
   },
 ];
+
+/*
+ * Доход фонда — за час (bigplan 72): было 5–18% ГОДОВЫХ при забеге в несколько часов. Вклад даёт
+ * 0,6% в час и ничем не рискует, поэтому самый спокойный фонд обязан платить больше.
+ */
+for (const fund of FUND_DEFINITIONS) {
+  tuneFields(fund, {
+    prefix: `finance.fund.${fund.id}`,
+    group: 'Финансы',
+    section: 'Фонды',
+    fields: {
+      hourlyIncome: {
+        label: `Доход за час: ${fund.name}`,
+        hint: 'Доля: 0.01 — 1% от стоимости паёв в час. У вклада 0.006.',
+        min: 0,
+        max: 1,
+        step: 0.001,
+      },
+    },
+  });
+}
 
 /**
  * Кредитные продукты
@@ -235,13 +252,26 @@ export function calculateMaxLoanAmount(product: LoanProduct, creditScore: number
 /** Начальная стоимость пая: от неё, а не от вчерашней, считается любая последующая (п. 26). */
 export const INITIAL_FUND_NAV = 100;
 
-/**
- * От какого момента пай набирает «годовую» доходность — 23.12.2026, один для всех игроков.
- *
- * Фиксированная дата, а не «когда фонд создан в этой вкладке»: каталог фондов в сейв не
- * пишется, и доходность, считавшаяся от создания, обнулялась бы при каждой загрузке.
+/*
+ * Как рос пай до bigplan 72: линейно от 23.12.2026, ставка — годовая за вычетом комиссии. Нужно
+ * только сейвам той поры: стоимость их паёв включает этот рост, и без него вложенное похудело бы.
  */
-export const FUND_EPOCH_MS = Date.UTC(2026, 11, 23);
+const OLD_GROWTH_EPOCH_MS = Date.UTC(2026, 11, 23);
+/** Позже прежней формулы уже не было. Граница нужна потому, что дата в сейве — по часам игрока. */
+const OLD_GROWTH_END_MS = Date.UTC(2027, 0, 15);
+const OLD_YEARLY_GROWTH: Record<string, number> = {
+  stable_index: 0.048,
+  growth_leaders: 0.11,
+  tech_innovation: 0.165,
+  high_dividend: 0.075,
+  balanced_portfolio: 0.062,
+};
+
+/** Во сколько раз пай старого сейва дороже нынешнего к моменту `savedAt`. */
+export function oldFundGrowth(fundId: string, savedAt: number): number {
+  const at = Math.min(Math.max(savedAt, OLD_GROWTH_EPOCH_MS), OLD_GROWTH_END_MS);
+  return 1 + ((OLD_YEARLY_GROWTH[fundId] ?? 0) * (at - OLD_GROWTH_EPOCH_MS)) / (365 * 24 * 60 * 60 * 1000);
+}
 
 /**
  * Создать инвестиционный фонд из определения
@@ -255,8 +285,6 @@ export function createFundFromDefinition(def: FundDefinition): InvestmentFund {
     name: def.name,
     type: def.type,
     riskLevel: def.riskLevel,
-    annualReturn: def.annualReturn,
-    managementFee: def.managementFee,
     composition: def.composition,
     navPerShare: initialNav.toString(),
     navHistory: [{ timestamp: now, value: initialNav.toString() }],

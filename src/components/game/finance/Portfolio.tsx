@@ -4,10 +4,12 @@
  */
 
 import { memo, useState } from 'react';
-import { useFinanceStore } from '../../../features/financeStore';
+import { incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { formatNumber, D } from '../../../core/math/format';
 import { getFundTypeName, getRiskLevelDescription, getRiskLevelColor } from '../../../core/gameTypes.finance';
 import { FUND_DEFINITIONS } from '../../../core/constants/funds';
+import { FUND_PRINCIPAL_CAP, INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
+import { fundHourlyRate } from '../../../core/systems/investmentIncome';
 import { Alert, EmptyState, Panel, Stat, Tabs, type TabItem } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 import { notify } from '../../../utils/notifications';
@@ -32,6 +34,11 @@ function PortfolioImpl() {
   const getTotalPortfolioValue = useFinanceStore((s) => s.getTotalPortfolioValue);
   const pricesLive = useFinanceStore((s) => s.stockPricesLive);
 
+  // Подписка ради свежести сводки: начисление и долги меняются без смены портфеля.
+  useFinanceStore((s) => s.incomeAccrual);
+  useFinanceStore((s) => s.netWorth);
+  const income = incomeSummary();
+
   const totalValue = getTotalPortfolioValue();
 
   // Расчёт общих показателей акций
@@ -40,13 +47,11 @@ function PortfolioImpl() {
       totalInvested: acc.totalInvested.add(D(pos.totalInvested)),
       currentValue: acc.currentValue.add(D(pos.currentValue)),
       unrealizedPnL: acc.unrealizedPnL.add(D(pos.unrealizedPnL)),
-      dividends: acc.dividends.add(D(pos.dividendsReceived)),
     };
   }, {
     totalInvested: D(0),
     currentValue: D(0),
     unrealizedPnL: D(0),
-    dividends: D(0),
   });
 
   // Расчёт общих показателей фондов
@@ -137,14 +142,29 @@ function PortfolioImpl() {
           </div>
           <div className="card">
             <Stat
-              label="Дивиденды"
-              value={`+${formatNumber(stocksStats.dividends)}`}
+              label="Доход в час"
+              value={`+${formatNumber(income.investmentsPerHour)}`}
               hint="₡"
               tone="accent"
               align="center"
             />
           </div>
         </div>
+
+        {(positions.length > 0 || fundInvestments.length > 0) && (
+          <div className="mt-2 text-xs text-slate-400">
+            Накоплено <span className="font-mono tabular-nums text-emerald-400">{formatNumber(income.pending)}</span> ₡,
+            выплата на расчётный счёт через{' '}
+            <span className="font-mono tabular-nums">{income.minutesToPayout}</span> мин.
+            {income.debtCostPerHour.gt(0) && (
+              <span className="text-orange-400">
+                {' '}Долги отнимают{' '}
+                <span className="font-mono tabular-nums">{formatNumber(income.debtCostPerHour)}</span> ₡ дохода
+                в час: доход идёт только со своих денег.
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Распределение */}
         <div className="mt-3">
@@ -239,9 +259,15 @@ function PortfolioImpl() {
           {!pricesLive && (
             <Alert tone="warning">Ждём цены с сервера: вложить и вывести пока нельзя</Alert>
           )}
+          <p className="text-xs text-slate-400">
+            Фонд платит доход раз в <span className="font-mono tabular-nums">{INCOME_PAYOUT_MINUTES.get()}</span> мин
+            с первых <span className="font-mono tabular-nums">{formatNumber(D(FUND_PRINCIPAL_CAP.get()))}</span> ₡
+            (один предел на все фонды). Бумаги фонда за сутки выросли — выплата больше, упали — меньше.
+          </p>
           {/* Доступные фонды */}
           {FUND_DEFINITIONS.map(fundDef => {
             const investment = fundInvestments.find(i => i.fundId === fundDef.id);
+            const rateNow = fundHourlyRate(fundDef, stocks);
 
             return (
               <div key={fundDef.id} className="card">
@@ -259,10 +285,10 @@ function PortfolioImpl() {
                   </div>
                   <div className="text-right">
                     <div className="font-mono text-emerald-400 font-bold text-sm tabular-nums">
-                      {(fundDef.annualReturn * 100).toFixed(0)}%/год
+                      {(rateNow * 100).toFixed(2)}% в час
                     </div>
                     <div className="text-2xs text-slate-400">
-                      Комиссия: <span className="font-mono tabular-nums">{(fundDef.managementFee * 100).toFixed(1)}%</span>
+                      обычно <span className="font-mono tabular-nums">{(fundDef.hourlyIncome * 100).toFixed(1)}%</span>
                     </div>
                   </div>
                 </div>
@@ -273,7 +299,7 @@ function PortfolioImpl() {
 
                 {/* Ваша инвестиция */}
                 {investment && (
-                  <div className="card mb-2 grid grid-cols-3 gap-2">
+                  <div className="card mb-2 grid grid-cols-2 gap-2">
                     <Stat label="Паёв:" value={formatNumber(D(investment.shares))} />
                     <Stat label="Стоимость:" value={`${formatNumber(D(investment.currentValue))} ₡`} />
                     <Stat
@@ -286,6 +312,11 @@ function PortfolioImpl() {
                             ? 'danger'
                             : 'neutral'
                       }
+                    />
+                    <Stat
+                      label="Выплачено:"
+                      value={`+${formatNumber(D(investment.incomeReceived ?? '0'))} ₡`}
+                      tone="accent"
                     />
                   </div>
                 )}

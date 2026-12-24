@@ -4,7 +4,7 @@
  */
 
 import { memo, useState, useEffect } from 'react';
-import { useFinanceStore } from '../../../features/financeStore';
+import { incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { useAdvisorStore } from '../../../features/advisorStore';
 import { useMarketStore } from '../../../features/marketStore';
 import { formatNumber, D } from '../../../core/math/format';
@@ -16,6 +16,7 @@ import {
   formatLoanSummary,
   generatePaymentSchedule,
   isOwedDefault,
+  loanOverpaymentPercent,
   maxLoanForProduct,
   outstandingDebt,
   pledgedSavings,
@@ -82,6 +83,10 @@ function LoanManagerImpl() {
     .reduce((max, p) => max.max(maxFor(p)), D(0));
   const freeSavings = D(savingsBalance).sub(pledgedSavings(loans)).max(0);
   const chosenProduct = LOAN_PRODUCTS.find(p => p.id === selectedProduct);
+  const newDebt = D(loanAmount || '0').max(0);
+  const incomeLoss = newDebt.gt(0)
+    ? incomeSummary(newDebt).debtCostPerHour.sub(incomeSummary().debtCostPerHour)
+    : D(0);
 
   // P2P кредиты (где я заёмщик)
   const activeP2PLoans = myLoansAsBorrower.filter(l => l.status === 'active');
@@ -236,7 +241,7 @@ function LoanManagerImpl() {
                   >
                     <div className="font-medium">{product.name}</div>
                     <div className="text-sm text-slate-300 mt-1 font-mono tabular-nums">
-                      {(effectiveRate * 100).toFixed(1)}% годовых
+                      переплата {loanOverpaymentPercent(effectiveRate, product.termDays).toFixed(1)}%
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
                       <span className="font-mono tabular-nums">{product.termDays}</span> {plural(product.termDays, 'день', 'дня', 'дней')}
@@ -298,7 +303,18 @@ function LoanManagerImpl() {
                     расчётный счёт, и это читалось как «кредит не зачислился». */}
                 <div className="text-xs text-slate-400">
                   Сумма придёт сразу в кредиты колонии (баланс в верхней панели). Платежи
-                  списываются оттуда же.
+                  списываются оттуда же. Срок идёт в настоящих днях, а не в игровых.
+                </div>
+                {/* Без этой строки кредит незаметно уменьшал бы проценты по вкладу (bigplan 72). */}
+                <div className="text-xs text-orange-400">
+                  Пока долг не погашен, он вычитается из вклада, акций и фондов, с которых идёт
+                  доход, — вкладывать заёмное невыгодно.
+                  {incomeLoss.gt(0) && (
+                    <>
+                      {' '}С этим кредитом вы будете получать на{' '}
+                      <span className="font-mono tabular-nums">{formatNumber(incomeLoss)}</span> ₡ в час меньше.
+                    </>
+                  )}
                 </div>
               </div>
             )}
@@ -340,7 +356,7 @@ function LoanManagerImpl() {
                         Кредит #<span className="font-mono">{loan.id.slice(-6)}</span>
                       </div>
                       <div className="text-sm text-slate-400 font-mono tabular-nums">
-                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} {plural(loan.termDays, 'день', 'дня', 'дней')}
+                        переплата {loanOverpaymentPercent(loan.interestRate, loan.termDays).toFixed(1)}% за {loan.termDays} {plural(loan.termDays, 'день', 'дня', 'дней')}
                       </div>
                     </div>
                     <div className="text-right">
@@ -364,7 +380,7 @@ function LoanManagerImpl() {
 
                   <div className="grid grid-cols-3 gap-2 mb-3">
                     <Stat
-                      label="Платёж/мес"
+                      label={loan.termDays > 30 ? 'Раз в 30 дней' : 'Платёж'}
                       value={`${formatNumber(D(loan.monthlyPayment))} ₡`}
                       align="center"
                     />
@@ -412,7 +428,7 @@ function LoanManagerImpl() {
                       onClick={() => setPaymentAmount(prev => ({ ...prev, [loan.id]: loan.monthlyPayment }))}
                       className="btn flex-1"
                     >
-                      Ежемесячный платёж
+                      Очередной платёж
                     </button>
                     <button
                       type="button"

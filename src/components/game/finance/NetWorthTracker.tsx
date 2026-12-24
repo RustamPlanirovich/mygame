@@ -21,6 +21,7 @@ function NetWorthTrackerImpl() {
   const netWorthHistory = useFinanceStore((s) => s.netWorthHistory);
   const totalStockProfits = useFinanceStore((s) => s.stats.totalStockProfits);
   const totalDividends = useFinanceStore((s) => s.stats.totalDividends);
+  const totalFundIncome = useFinanceStore((s) => s.stats.totalFundIncome);
 
   // Рассчитываем статистику
   const historyStats = useMemo(() => {
@@ -135,8 +136,8 @@ function NetWorthTrackerImpl() {
         </div>
         <div className="card">
           <Stat
-            label="Дивиденды"
-            value={`+${formatNumber(D(totalDividends))}`}
+            label="Дивиденды и фонды"
+            value={`+${formatNumber(D(totalDividends).add(D(totalFundIncome)))}`}
             tone="accent"
             align="center"
           />

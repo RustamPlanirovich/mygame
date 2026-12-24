@@ -21,13 +21,33 @@ import {
   INITIAL_FINANCE_STATE,
 } from '../core/gameTypes.finance';
 import { computeSavingsInterest } from '../core/systems/savingsInterest';
-import { clampDividendYield, computeDividends, dividendTimer } from '../core/systems/dividends';
+import {
+  addPending,
+  clampDividendYield,
+  creditedHours,
+  dividendHourlyRate,
+  fundHourlyRate,
+  incomePerHour,
+  pendingTotal,
+  withoutDebt,
+  type IncomeSource,
+  type PendingIncome,
+} from '../core/systems/investmentIncome';
 import { stockBuyAllowance, type StockBuyAllowance } from '../core/systems/stockBuyLimit';
 import { OFFLINE_MAX_SECONDS } from '../core/systems/offlineProgress';
 import { createAllStocks } from '../core/constants/stocks';
-import { createAllFunds, LOAN_PRODUCTS, calculateInterestRate, INITIAL_FUND_NAV } from '../core/constants/funds';
+import {
+  createAllFunds,
+  getFundDefinition,
+  LOAN_PRODUCTS,
+  calculateInterestRate,
+  INITIAL_FUND_NAV,
+  oldFundGrowth,
+} from '../core/constants/funds';
 import {
   DIVIDEND_PRINCIPAL_CAP,
+  FUND_PRINCIPAL_CAP,
+  INCOME_PAYOUT_MINUTES,
   LOAN_MISSED_PENALTY_PERCENT,
   STOCK_DAILY_BUY_FLOOR,
   STOCK_DAILY_BUY_PERCENT,
@@ -107,7 +127,8 @@ interface FinanceStore extends FinanceState {
   updateStockPrices: () => void;
   /** Забрать авторитетные цены акций с сервера (единые для всех игроков) */
   syncStockPricesFromServer: () => Promise<boolean>;
-  processDividends: () => void;
+  /** Доход с вложений: начислить дивиденды и доход фондов, раз в полчаса — выплатить. */
+  processInvestmentIncome: () => void;
   
   // Фонды
   investInFund: (fundId: string, amount: Decimal) => { success: boolean; error?: string };
@@ -234,6 +255,8 @@ export interface AdvisorBridge {
   reset: () => void;
   /** Прогноз ставки дивидендов; null — прогноза нет. */
   dividendYield: (stockId: string) => number | null;
+  /** Сколько игрок должен другим игрокам сверх залога; null — сервер ещё не ответил. */
+  playerDebt: () => Decimal | null;
 }
 
 let advisorBridge: AdvisorBridge | null = null;
@@ -246,7 +269,7 @@ export function registerAdvisorBridge(bridge: AdvisorBridge): void {
   pendingAdvisor = undefined;
 }
 
-/** Недельная ставка, по которой бумага заплатит: прогноз советника, иначе ставка биржи. */
+/** Ставка, по которой бумага заплатит: прогноз советника, иначе ставка биржи. За час — dividendHourlyRate. */
 export function getEffectiveDividendYield(stock: Pick<Stock, 'id' | 'dividendYield'>): number {
   return clampDividendYield(advisorBridge?.dividendYield(stock.id) ?? stock.dividendYield);
 }
@@ -270,6 +293,87 @@ function valuate(state: FinanceState, creditsBalance: Decimal) {
     .add(portfolio);
   const totalDebt = outstandingDebt(state.loans);
   return { liquidAssets, totalDebt, netWorth: liquidAssets.sub(totalDebt) };
+}
+
+// ==========================================
+// ДОХОД ВКЛАДА И ВЛОЖЕНИЙ
+// ==========================================
+
+type Investment = IncomeSource & { kind: 'vault' | 'stock' | 'fund' };
+
+const VAULT_HOURLY_RATE = FINANCE_CONFIG.SAVINGS_INTEREST_RATE * (3_600_000 / FINANCE_CONFIG.INTEREST_INTERVAL_MS);
+
+/** Вклад, акции и паи с их ставками за час. */
+function investmentsOf(state: Pick<FinanceStore, 'bank' | 'positions' | 'fundInvestments' | 'stocks'>): Investment[] {
+  return [
+    { kind: 'vault', id: 'vault', value: D(state.bank.savingsBalance), hourlyRate: VAULT_HOURLY_RATE },
+    ...state.positions.flatMap((position): Investment[] => {
+      const stock = state.stocks.find((s) => s.id === position.stockId);
+      if (!stock) return [];
+      return [{ kind: 'stock', id: stock.id, value: D(position.currentValue), hourlyRate: dividendHourlyRate(getEffectiveDividendYield(stock)) }];
+    }),
+    ...state.fundInvestments.flatMap((investment): Investment[] => {
+      const fund = getFundDefinition(investment.fundId);
+      if (!fund) return [];
+      return [{ kind: 'fund', id: fund.id, value: D(investment.currentValue), hourlyRate: fundHourlyRate(fund, state.stocks) }];
+    }),
+  ];
+}
+
+/**
+ * Вложения, с которых идёт доход: за вычетом долгов банку и другим игрокам (правило 2 в
+ * core/systems/investmentIncome.ts). null — неизвестно: сервер ещё не сказал, должны ли вы
+ * игрокам. Тогда начисление ждёт ответа, а не считает, что долгов нет.
+ */
+function ownInvestments(state: FinanceStore): Investment[] | null {
+  const investments = investmentsOf(state);
+  if (!investments.some((i) => i.value.gt(0))) return investments;
+  const owed = advisorBridge ? advisorBridge.playerDebt() : D(0);
+  return owed && withoutDebt(investments, outstandingDebt(state.loans).add(owed));
+}
+
+function hourlyIncomeOf(investments: readonly Investment[]) {
+  const only = (kind: Investment['kind']) => investments.filter((i) => i.kind === kind);
+  return {
+    vault: incomePerHour(only('vault'), D(FINANCE_CONFIG.SAVINGS_INTEREST_PRINCIPAL_CAP)),
+    dividends: incomePerHour(only('stock'), D(DIVIDEND_PRINCIPAL_CAP.get())),
+    funds: incomePerHour(only('fund'), D(FUND_PRINCIPAL_CAP.get())),
+  };
+}
+
+const sumOf = (income: ReturnType<typeof hourlyIncomeOf>) =>
+  income.vault.total.add(income.dividends.total).add(income.funds.total);
+
+export interface IncomeSummary {
+  /** Доход вклада за час. */
+  vaultPerHour: Decimal;
+  /** Дивиденды и доход фондов за час. */
+  investmentsPerHour: Decimal;
+  /** Сколько дохода в час отнимают долги. */
+  debtCostPerHour: Decimal;
+  /** Начислено по акциям и фондам, но ещё не выплачено. */
+  pending: Decimal;
+  minutesToPayout: number;
+}
+
+/**
+ * Сводка для панелей: те же функции, которыми считается начисление.
+ * @param extraDebt «а если взять ещё столько» — подпись под формой кредита
+ */
+export function incomeSummary(extraDebt: Decimal = D(0)): IncomeSummary {
+  const state = useFinanceStore.getState();
+  // Долг игрокам ещё не известен — вычитаем хотя бы известный, банку.
+  const own = ownInvestments(state) ?? withoutDebt(investmentsOf(state), outstandingDebt(state.loans));
+  const income = hourlyIncomeOf(extraDebt.gt(0) ? withoutDebt(own, extraDebt) : own);
+  const period = INCOME_PAYOUT_MINUTES.get();
+  const left = state.lastDividendPayout + period * 60_000 - (serverTimeMs || Date.now());
+  return {
+    vaultPerHour: income.vault.total,
+    investmentsPerHour: income.dividends.total.add(income.funds.total),
+    debtCostPerHour: sumOf(hourlyIncomeOf(investmentsOf(state))).sub(sumOf(income)).max(0),
+    pending: pendingTotal(state.incomeAccrual.stocks).add(pendingTotal(state.incomeAccrual.funds)),
+    minutesToPayout: Math.min(period, Math.max(0, Math.ceil(left / 60_000))),
+  };
 }
 
 /** Последние события рейтинга и сделки: списки росли без конца (аудит 12.2026, п. 174). */
@@ -309,7 +413,7 @@ export const useFinanceStore = create<FinanceStore>()(
         
         distrustPrices();
         // lastDividendPayout не трогаем: это вызывается при каждой загрузке, и обнулённый
-        // здесь таймер не давал недельным дивидендам наступить никогда (аудит 12.2026, п. 40).
+        // здесь таймер не давал выплате наступить никогда (аудит 12.2026, п. 40).
         set({
           stocks,
           funds,
@@ -417,11 +521,25 @@ export const useFinanceStore = create<FinanceStore>()(
        * с ограниченного тела вклада и с потолком отсутствия. Здесь только состояние.
        */
       processInterest: () => {
+        // По часам биржи, а не игрока: часы, переведённые на полсуток вперёд, приносили проценты
+        // за полсуток — и так сколько угодно раз (bigplan 72). Пока сервер молчит, время копится.
+        if (!isStockPriceSourceServer()) return;
+
         const state = get();
-        const now = Date.now();
+        const now = serverTimeMs;
+        // Таймер из будущего — след часов игрока; без сброса вклад молчал бы, пока время не догонит.
+        if (state.bank.lastInterestPaid > now) {
+          set({ bank: { ...state.bank, lastInterestPaid: now, interestBase: state.bank.savingsBalance } });
+          return;
+        }
+
+        const savings = D(state.bank.savingsBalance);
+        const own = savings.gt(0) ? ownInvestments(state) : [];
+        if (own === null) return;
 
         const result = computeSavingsInterest({
-          savings: D(state.bank.savingsBalance),
+          savings: (own.find((i) => i.kind === 'vault')?.value ?? D(0))
+            .min(D(state.bank.interestBase ?? state.bank.savingsBalance)),
           ratePerPeriod: state.bank.interestRate,
           principalCap: D(FINANCE_CONFIG.SAVINGS_INTEREST_PRINCIPAL_CAP),
           elapsedMs: now - state.bank.lastInterestPaid,
@@ -434,17 +552,15 @@ export const useFinanceStore = create<FinanceStore>()(
         // и лишний set() гонял бы перерисовку всей финансовой панели впустую.
         if (result.consumedMs === 0) return;
 
-        // Часы игрока могли уехать назад (перевод времени, сон машины): `lastInterestPaid`
-        // из будущего дал бы elapsedMs < 0 и мёртвый счёт, поэтому не даём уйти вперёд now.
-        const nextPaid = Math.min(state.bank.lastInterestPaid + result.consumedMs, now);
-        const newSavings = D(state.bank.savingsBalance).add(result.interest);
+        const newSavings = savings.add(result.interest).toString();
         const newTotalInterest = D(state.bank.stats.totalInterestEarned).add(result.interest);
 
         set({
           bank: {
             ...state.bank,
-            savingsBalance: newSavings.toString(),
-            lastInterestPaid: nextPaid,
+            savingsBalance: newSavings,
+            interestBase: newSavings,
+            lastInterestPaid: state.bank.lastInterestPaid + result.consumedMs,
             stats: {
               ...state.bank.stats,
               totalInterestEarned: newTotalInterest.toString(),
@@ -1074,46 +1190,63 @@ export const useFinanceStore = create<FinanceStore>()(
         }
       },
       
-      processDividends: () => {
-        // По ценам и часам сервера: иначе недельная выплата добывалась бы переводом часов.
+      processInvestmentIncome: () => {
+        // По ценам и часам сервера: иначе выплаты добывались бы переводом часов.
         if (!isStockPriceSourceServer()) return;
 
         const state = get();
-        const { due, nextLastPayout } = dividendTimer(
-          state.lastDividendPayout,
-          serverTimeMs,
-          FINANCE_CONFIG.DIVIDEND_INTERVAL_MS,
-        );
-        if (nextLastPayout === null) return;
-        if (!due) {
-          set({ lastDividendPayout: nextLastPayout });
+        const now = serverTimeMs;
+        const payoutMs = INCOME_PAYOUT_MINUTES.get() * 60_000;
+
+        // Время сервера шагает раз в 5 минут, а сюда заходим раз в 5 секунд.
+        let accrual = state.incomeAccrual;
+        if (accrual.at !== now) {
+          const own = ownInvestments(state);
+          if (own === null) return;
+          const perHour = hourlyIncomeOf(own);
+          const hours = creditedHours(accrual.at, now, payoutMs);
+          accrual = {
+            at: now,
+            stocks: addPending(accrual.stocks, perHour.dividends.byId, hours),
+            funds: addPending(accrual.funds, perHour.funds.byId, hours),
+          };
+        }
+
+        const sincePayout = now - state.lastDividendPayout;
+        // Меньше нуля — таймер ставили по часам игрока, а они спешат: отсчёт заново, без выплаты.
+        if (sincePayout < payoutMs) {
+          if (accrual !== state.incomeAccrual || sincePayout < 0) {
+            set({ incomeAccrual: accrual, lastDividendPayout: Math.min(state.lastDividendPayout, now) });
+          }
           return;
         }
 
-        const { total, byStock } = computeDividends(
-          state.positions.flatMap(position => {
-            const stock = state.stocks.find(s => s.id === position.stockId);
-            if (!stock) return [];
-            return [{
-              stockId: stock.id,
-              value: D(position.shares).mul(D(stock.currentPrice)),
-              weeklyYield: getEffectiveDividendYield(stock),
-            }];
-          }),
-          D(DIVIDEND_PRINCIPAL_CAP.get()),
-        );
-
+        const dividends = pendingTotal(accrual.stocks);
+        const fundIncome = pendingTotal(accrual.funds);
+        const total = dividends.add(fundIncome);
         set({
           bank: { ...state.bank, balance: D(state.bank.balance).add(total).toString() },
           positions: state.positions.map(position => {
-            const paid = byStock.get(position.stockId);
+            const paid = accrual.stocks[position.stockId];
             return paid
-              ? { ...position, dividendsReceived: D(position.dividendsReceived).add(paid).toString() }
+              ? { ...position, dividendsReceived: D(position.dividendsReceived).add(D(paid)).toString() }
               : position;
           }),
-          lastDividendPayout: nextLastPayout,
-          stats: { ...state.stats, totalDividends: D(state.stats.totalDividends).add(total).toString() },
+          fundInvestments: state.fundInvestments.map(investment => {
+            const paid = accrual.funds[investment.fundId];
+            return paid
+              ? { ...investment, incomeReceived: D(investment.incomeReceived ?? '0').add(D(paid)).toString() }
+              : investment;
+          }),
+          incomeAccrual: { at: accrual.at, stocks: {}, funds: {} },
+          lastDividendPayout: now,
+          stats: {
+            ...state.stats,
+            totalDividends: D(state.stats.totalDividends).add(dividends).toString(),
+            totalFundIncome: D(state.stats.totalFundIncome).add(fundIncome).toString(),
+          },
         });
+        if (total.gte(1)) notify.success(`Доход с вложений: +${formatNumber(total)} ₡ на расчётный счёт банка`);
       },
       
       // ========================================
@@ -1320,8 +1453,8 @@ export const useFinanceStore = create<FinanceStore>()(
         // Проверка кредитов
         state.checkAllLoans();
         
-        // Дивиденды
-        state.processDividends();
+        // Дивиденды и доход фондов
+        state.processInvestmentIncome();
         
         // Чистая стоимость. Раньше её считала только открытая панель, и график «за 24 ч» состоял
         // из минут, когда панель держали открытой (аудит 12.2026, п. 42 и 194).
@@ -1393,7 +1526,8 @@ export const useFinanceStore = create<FinanceStore>()(
       
       resetFinance: (options) => {
         const { stocks, funds } = get();
-        const now = Date.now();
+        // Проценты и выплаты идут по часам биржи; часы игрока — пока она ещё не ответила.
+        const now = serverTimeMs || Date.now();
         // Цены общие для всех игроков, к партии они не относятся: каталог с ценами сервера
         // оставляем, иначе новая игра начиналась бы с базовых цен (аудит 12.2026, п. 36).
         const keepPrices = stocks.length > 0;
@@ -1402,8 +1536,9 @@ export const useFinanceStore = create<FinanceStore>()(
           ...INITIAL_FINANCE_STATE,
           // В константе — время загрузки страницы, а не начала партии.
           bank: { ...INITIAL_FINANCE_STATE.bank, lastInterestPaid: now },
-          lastStockUpdate: now,
+          lastStockUpdate: Date.now(),
           lastDividendPayout: now,
+          incomeAccrual: { at: now, stocks: {}, funds: {} },
           stocks: keepPrices ? stocks : createAllStocks(),
           funds: keepPrices ? funds : createAllFunds(),
           marketEvents: [],
@@ -1481,6 +1616,7 @@ export function serializeFinance(): Record<string, unknown> {
     netWorthHistory: s.netWorthHistory,
     lastStockUpdate: s.lastStockUpdate,
     lastDividendPayout: s.lastDividendPayout,
+    incomeAccrual: s.incomeAccrual,
     stockBuyDay: s.stockBuyDay,
     fundModel: FUND_MODEL,
     stats: s.stats,
@@ -1510,11 +1646,29 @@ function convertLegacyFunds(investments: FundInvestment[], funds: InvestmentFund
     const value = D(inv.shares).mul(INITIAL_FUND_NAV).max(invested).min(invested.mul(LEGACY_FUND_MAX_GAIN));
     return {
       ...inv,
-      shares: value.div(fundNavAt(fund, stocks, serverTimeMs || Date.now())).toString(),
+      shares: value.div(fundNavAt(fund, stocks)).toString(),
       currentValue: value.toString(),
       unrealizedPnL: value.sub(invested).toString(),
     };
   });
+}
+
+/**
+ * Паи сейва до bigplan 72, когда рост сидел в самой стоимости пая: добавляем паёв ровно на него,
+ * и вложенное стоит столько же, сколько стоило. Признак такого сейва — в нём нет `incomeAccrual`.
+ */
+function keepOldFundGrowth(investments: FundInvestment[], savedAt: number): FundInvestment[] {
+  return investments.map(inv => ({ ...inv, shares: D(inv.shares).mul(oldFundGrowth(inv.fundId, savedAt)).toString() }));
+}
+
+/** Начисленное из сейва: всё, что не похоже на сумму, пропускаем — выплата не должна стать NaN. */
+function readPending(raw: unknown): PendingIncome {
+  if (!raw || typeof raw !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(raw as Record<string, unknown>).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string' && D(entry[1]).gt(0) && D(entry[1]).isFinite(),
+    ),
+  );
 }
 
 /**
@@ -1550,6 +1704,11 @@ export function hydrateFinance(raw: unknown): void {
   const num = (v: unknown, fallback: number) =>
     typeof v === 'number' && Number.isFinite(v) ? v : fallback;
 
+  const bank = (isObj(r.bank) ? r.bank : {}) as Partial<FinanceState['bank']>;
+  const savedFunds = arr(r.fundInvestments, INITIAL_FINANCE_STATE.fundInvestments);
+  const lastDividendPayout = num(r.lastDividendPayout, Date.now());
+  const accrual = isObj(r.incomeAccrual) ? (r.incomeAccrual as Record<string, unknown>) : null;
+
   useFinanceStore.setState({
     /*
      * Ставка НЕ берётся из сейва (см. BankAccount.interestRate): это параметр баланса.
@@ -1559,8 +1718,10 @@ export function hydrateFinance(raw: unknown): void {
     bank: isObj(r.bank)
       ? {
           ...INITIAL_FINANCE_STATE.bank,
-          ...(r.bank as object),
+          ...bank,
           interestRate: FINANCE_CONFIG.SAVINGS_INTEREST_RATE,
+          // Сейв до bigplan 72: на вкладе лежало то, что в нём записано.
+          interestBase: str(bank.interestBase, str(bank.savingsBalance, '0')),
         }
       : INITIAL_FINANCE_STATE.bank,
     loans: trimLoans(arr(r.loans, INITIAL_FINANCE_STATE.loans)),
@@ -1569,15 +1730,24 @@ export function hydrateFinance(raw: unknown): void {
     creditScoreHistory: lastEvents(arr(r.creditScoreHistory, INITIAL_FINANCE_STATE.creditScoreHistory)),
     positions: arr(r.positions, INITIAL_FINANCE_STATE.positions),
     stockTransactions: lastTransactions(arr(r.stockTransactions, INITIAL_FINANCE_STATE.stockTransactions)),
-    fundInvestments: r.fundModel === FUND_MODEL
-      ? arr(r.fundInvestments, INITIAL_FINANCE_STATE.fundInvestments)
-      : convertLegacyFunds(arr(r.fundInvestments, INITIAL_FINANCE_STATE.fundInvestments), funds, stocks),
+    fundInvestments: r.fundModel !== FUND_MODEL
+      ? convertLegacyFunds(savedFunds, funds, stocks)
+      : accrual
+        ? savedFunds
+        : keepOldFundGrowth(savedFunds, num(r.lastStockUpdate, 0)),
     netWorth: str(r.netWorth, INITIAL_FINANCE_STATE.netWorth),
     liquidAssets: str(r.liquidAssets, INITIAL_FINANCE_STATE.liquidAssets),
     totalDebt: str(r.totalDebt, INITIAL_FINANCE_STATE.totalDebt),
     netWorthHistory: arr(r.netWorthHistory, INITIAL_FINANCE_STATE.netWorthHistory),
     lastStockUpdate: num(r.lastStockUpdate, INITIAL_FINANCE_STATE.lastStockUpdate),
-    lastDividendPayout: num(r.lastDividendPayout, Date.now()),
+    lastDividendPayout,
+    // Нет поля — сейв до bigplan 72: начисление продолжается с прошлой выплаты, а за один раз
+    // зачитывается не больше одного периода, так что разовой огромной выплаты не будет.
+    incomeAccrual: {
+      at: num(accrual?.at, lastDividendPayout),
+      stocks: readPending(accrual?.stocks),
+      funds: readPending(accrual?.funds),
+    },
     stockBuyDay: isStockBuyDay(r.stockBuyDay) ? r.stockBuyDay : INITIAL_FINANCE_STATE.stockBuyDay,
     stats: isObj(r.stats)
       ? { ...INITIAL_FINANCE_STATE.stats, ...(r.stats as object) }
