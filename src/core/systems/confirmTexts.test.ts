@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
-import { ascensionMessage, demolishMessage, formatRefund, prestigeMessage, sandboxExitMessage, scrapShipMessage } from './confirmTexts';
+import type { Building } from '../gameTypes';
+import { upgradePrice } from './baseStock';
+import { ascensionMessage, demolishMessage, downgradeMessage, formatRefund, prestigeMessage, sandboxExitMessage, scrapShipMessage } from './confirmTexts';
 import { SHIP_DEFINITIONS } from '../constants/ships';
 
 const D = (n: number) => new Decimal(n);
@@ -33,6 +35,27 @@ describe('demolishMessage', () => {
     const text = demolishMessage({ name: 'Турель', level: 1, evolution: 0, refund: null });
     expect(text).not.toContain('Вернётся');
     expect(text.length).toBeGreaterThan(0);
+  });
+});
+
+describe('downgradeMessage (bigplan 73)', () => {
+  const building = { baseCost: { steel: D(10) }, creditCost: D(100) } as unknown as Building;
+  const price = upgradePrice(building, 4).credits!;
+
+  it('₡ не записаны — называет, что не вернётся, и во что обойдётся поднять обратно', () => {
+    const text = downgradeMessage(building, 5, undefined)!;
+    expect(text).toContain('Кредиты за уровень 5 не вернутся');
+    expect(text).toContain(`Поднять обратно: ${formatRefund({ steel: upgradePrice(building, 4).steel }, price)}`);
+    expect(text).toMatch(/Вернётся: Сталь [\d.]+\.$/);
+  });
+
+  it('записано с запасом — вопроса нет; записано меньше цены — есть', () => {
+    expect(downgradeMessage(building, 5, price.mul(3).toString())).toBeNull();
+    expect(downgradeMessage(building, 5, price.div(2).toString())).toContain('вернутся не все');
+  });
+
+  it('здание без цены в кредитах терять их не может', () => {
+    expect(downgradeMessage({ baseCost: { steel: D(10) } } as unknown as Building, 5, undefined)).toBeNull();
   });
 });
 

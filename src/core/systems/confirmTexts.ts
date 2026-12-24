@@ -7,12 +7,13 @@
  */
 
 import Decimal from 'break_eternity.js';
-import type { RepeatableFundKey, ResourceType } from '../gameTypes';
+import type { Building, RepeatableFundKey, ResourceType } from '../gameTypes';
 import type { PanelSectionId } from '../../features/uiStore';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
 import { costLabel } from '../i18n/costLabel';
 import { resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
+import { downgradeRefund, upgradePrice } from './baseStock';
 import { DOWNGRADE_REFUND_RATE } from './construction';
 
 /** «Сталь 750, Медь 30» — пустые и нулевые позиции пропускаются. */
@@ -59,6 +60,29 @@ export function demolishMessage(facts: DemolishFacts): string {
   }
   if (lines.length === 0) lines.push('Вернуть здание можно будет только новой постройкой.');
   return lines.join('\n');
+}
+
+/**
+ * Вопрос перед понижением, если уплаченные ₡ не вернутся; `null` — вернутся, и спрашивать не о чем (bigplan 73).
+ *
+ * Уровни, поднятые до того, как игра стала записывать уплаченное, возвращают одни ресурсы. На 205-м уровне
+ * это стоило 138 трлн ₡ и снималось одним нажатием — рядом с «Улучшить».
+ */
+export function downgradeMessage(building: Building, level: number, paidCredits: string | undefined): string | null {
+  const rate = DOWNGRADE_REFUND_RATE.get();
+  const { credits, ...price } = upgradePrice(building, level - 1);
+  if (!credits?.gt(0)) return null;
+  const { credits: back = new Decimal(0), ...refund } = downgradeRefund(building, level, rate, paidCredits).refund;
+  // Меньше обычной доли — значит, за часть цены запись не отвечает, и она пропадёт.
+  if (back.gt(0) && back.gte(credits.mul(rate).mul(0.999))) return null;
+  const returned = formatRefund(refund, back);
+  return [
+    back.gt(0)
+      ? `Кредиты вернутся не все: записано меньше, чем стоил уровень ${level}.`
+      : `Кредиты за уровень ${level} не вернутся: игра не знает, сколько за него заплачено.`,
+    `Поднять обратно: ${formatRefund(price, credits)}.`,
+    ...(returned ? [`Вернётся: ${returned}.`] : []),
+  ].join('\n');
 }
 
 /**
