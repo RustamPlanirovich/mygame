@@ -4720,6 +4720,8 @@ export const useGameStore = create<GameState>((set, get) => ({
               ...nextCurrency,
               researchPoints: nextCurrency.researchPoints.add(rp),
             };
+            // Наука из энергии — тоже приход: шапка писала «+22.1», а очки росли на 25.2 (bigplan 73).
+            if (samplingOutput && dt > 0) baseOutputMeter.research += rp.toNumber() / dt;
           }
         }
       }

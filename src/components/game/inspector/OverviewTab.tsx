@@ -39,6 +39,7 @@ import { scaleCounts } from '../../../core/systems/supportUpkeep';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { isStorageFull } from '../../../core/systems/storageAlarm';
 import { supplyAdvice } from '../../../core/systems/supplyAdvice';
 import { followIcarusLink, type IcarusLink } from '../../../features/icarusLinks';
 import { supplyLink } from '../../../features/supplyLinks';
@@ -208,7 +209,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     for (const res of Object.keys(building.production ?? {})) {
       if (res === 'energy') continue;
       const r = resources[res as ResourceType];
-      if (r && r.max.gt(0) && r.amount.gte(r.max.mul(0.99))) return res as ResourceType;
+      if (r && isStorageFull(r)) return res as ResourceType;
     }
     return null;
   }, [platformId, isDisabled, activeJob, isRuined, building.production, resources]);

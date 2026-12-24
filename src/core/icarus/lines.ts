@@ -53,6 +53,7 @@ import { defenseStorageHint, waveVerdict } from '../systems/defenseAdvice';
 import { nextWave } from '../systems/waveForecast';
 import { outOfFuelLine, platformOutOfFuel } from '../systems/platformFuel';
 import { ECOLOGY_ALARM, ecologyAlarmLine } from '../systems/ecologyAdvice';
+import { STOCK_FULL_RATIO, fullStorages } from '../systems/storageAlarm';
 import { formatMultiplier } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
@@ -169,7 +170,7 @@ function defenseWorking(state: GameState): boolean {
  * Прежнее условие требовало «полон И прирост больше нуля», а прирост полного склада по
  * определению ноль, — реплика не звучала никогда. Энергия не в счёт: про неё есть «Архивариус».
  */
-function producedStorageFull(state: GameState, fullShare = 0.99): boolean {
+function producedStorageFull(state: GameState, fullShare = STOCK_FULL_RATIO): boolean {
   const placed = new Set(Object.values(state.grid.tiles));
   return (state.buildings ?? []).some(
     (building) =>
@@ -187,9 +188,7 @@ const ecologyShare = (state: GameState): number => state.pollution?.efficiencyMu
 
 /** Полон хоть один склад, свой или нет. Накопитель не в счёт: при запасе хода он полон всегда. */
 function anyStorageFull(state: GameState): boolean {
-  return Object.entries(state.resources).some(
-    ([res, stock]) => res !== 'energy' && stock.max.gt(0) && stock.amount.gte(stock.max.mul(0.99)),
-  );
+  return fullStorages(state.resources).length > 0;
 }
 
 /** Все технологии, видимые в этой главе, уже исследованы. */
