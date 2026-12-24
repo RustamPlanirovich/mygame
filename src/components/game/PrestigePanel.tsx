@@ -1,4 +1,5 @@
 import { useGameStore } from '../../features/gameStore';
+import { useUiStore } from '../../features/uiStore';
 import { D, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
 import { CHAPTER_CLEAR_QP, PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, getUpgradeEffect, prestigeUpgradeCost } from '../../core/constants/prestige';
 import { ENDING_COUNT, achievedEndingIds } from '../../core/constants/megastructures';
@@ -23,8 +24,6 @@ import { givesStartBonus, isRunEmpty } from '../../core/systems/runStart';
 import { bankFacts } from '../../features/financeStore';
 import { GameIcon, IconText } from '../ui/icons';
 
-type TabType = 'prestige' | 'ascension';
-
 export function PrestigePanel() {
   const store = useGameStore();
   const { 
@@ -40,7 +39,9 @@ export function PrestigePanel() {
     performAscension,
   } = store;
 
-  const [activeTab, setActiveTab] = useState<TabType>('prestige');
+  // Вкладка — в uiStore: цель «Вознесение» открывает сразу её (bigplan 73).
+  const activeTab = useUiStore((s) => s.prestigeTab);
+  const setActiveTab = useUiStore((s) => s.setPrestigeTab);
   const [selectedUpgrade, setSelectedUpgrade] = useState<PrestigeUpgradeId | null>(null);
 
   // Планета следующего забега (Scens/17, §4.7): по умолчанию та же, что сейчас.

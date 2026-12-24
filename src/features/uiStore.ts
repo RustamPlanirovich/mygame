@@ -44,6 +44,8 @@ export type PanelSectionId =
   | 'contact'
   | 'expedition'
   | 'power'
+  // Своя гильдия была восьмой вкладкой внутри «Глобальной» биржи: четыре нажатия (bigplan 73).
+  | 'guild'
   | 'settings'
   | 'menu';
 
@@ -60,6 +62,9 @@ export type MarketTabId = 'spot' | 'contracts' | 'trading' | 'global';
  */
 export type IcarusTabId = 'automation' | 'defense' | 'production' | 'recon';
 
+/** Вкладки «Престижа»: цель «Вознесение» обязана открыть вознесение, а не красную кнопку сброса (bigplan 73). */
+export type PrestigeTabId = 'prestige' | 'ascension';
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
@@ -75,6 +80,20 @@ interface UiState {
   /** Какая вкладка открыта внутри раздела «Рынок». */
   marketTab: MarketTabId;
   setMarketTab: (tab: MarketTabId) => void;
+  /** Открыть «Рынок» на нужной вкладке: ссылка обязана вести на названное ею место (bigplan 73). */
+  openMarket: (tab: MarketTabId) => void;
+
+  /** Какая вкладка открыта в «Престиже». */
+  prestigeTab: PrestigeTabId;
+  setPrestigeTab: (tab: PrestigeTabId) => void;
+  openPrestige: (tab: PrestigeTabId) => void;
+
+  /**
+   * Окно «Склад». Жило в useState шапки, и открыть его могла только она: ни меню, ни нижняя полоса
+   * телефона, ни совет «освободите склад» дотянуться до него не могли (bigplan 73).
+   */
+  warehouseOpen: boolean;
+  setWarehouseOpen: (open: boolean) => void;
 
   /**
    * Слой «Потоки» на карте (Scens/17, §4.6): стрелки между зданиями. Не в сейве: это взгляд
@@ -156,6 +175,14 @@ export const useUiStore = create<UiState>((set) => ({
 
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),
+  openMarket: (marketTab) => set({ section: 'market', marketTab }),
+
+  prestigeTab: 'prestige',
+  setPrestigeTab: (prestigeTab) => set((state) => (state.prestigeTab === prestigeTab ? state : { prestigeTab })),
+  openPrestige: (prestigeTab) => set({ section: 'prestige', prestigeTab }),
+
+  warehouseOpen: false,
+  setWarehouseOpen: (warehouseOpen) => set((state) => (state.warehouseOpen === warehouseOpen ? state : { warehouseOpen })),
 
   showFlows: false,
   toggleFlows: () => set((state) => ({ showFlows: !state.showFlows })),
