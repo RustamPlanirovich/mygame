@@ -10,6 +10,11 @@
  * цена берётся из marketPrice.ts. Целевая цена сравнивается с котировкой (её игрок видит как
  * «Текущая цена»), а расчёт идёт по цене покупки или продажи на этот момент: покупателю
  * возвращается неизрасходованный залог, продавец получает не цель, а рынок.
+ *
+ * ПОЛНЫЙ СКЛАД (bigplan 71, А4). Товар клали в буфер базы целиком, а следующий шаг срезал его по
+ * вместимости: истёкшая продажа и исполненная покупка молча сжигали груз. Теперь покупка берёт, сколько
+ * помещается, а остаток ордера ждёт; возвращённый с продажи излишек продаётся по рынку. Доля базовой
+ * цены, как у наград, здесь не годится: в кризис она выше рынка, и круг «купил — отменил» печатал бы ₡.
  */
 
 import type Decimal from 'break_eternity.js';
@@ -26,8 +31,27 @@ export interface OrdersSettlement {
   orders: TradingOrder[];
   /** Кредиты к начислению: выручка, возвращённые залоги и сдача с покупок. */
   credits: Decimal;
-  /** Товар на склад базы: купленное и возвращённый залог продаж. */
+  /** Товар на склад базы: купленное и возвращённый залог продаж. Всё это помещается. */
   goods: Partial<Record<TradeResourceType, Decimal>>;
+  /** Не поместившееся при возврате — уже продано, выручка внутри `credits`. */
+  sold: SoldOverflow[];
+}
+
+export interface SoldOverflow {
+  resource: TradeResourceType;
+  amount: Decimal;
+  credits: Decimal;
+}
+
+/** Возврат товара с закрытой продажи: сколько ляжет на склад, а что не влезло — по цене рынка. */
+export function returnSaleCollateral(order: TradingOrder, room: Decimal, quote: Decimal, terms: TradeTerms) {
+  const collateral = D(order.collateral);
+  const back = collateral.min(room.max(D(0)));
+  const amount = collateral.sub(back);
+  const sold: SoldOverflow | null = amount.gt(0)
+    ? { resource: order.resource, amount, credits: sellUnitPrice(quote, terms).mul(amount) }
+    : null;
+  return { back, sold };
 }
 
 export function settleLimitOrders(input: {
@@ -36,26 +60,49 @@ export function settleLimitOrders(input: {
   /** Котировка ресурса: цена × событие рынка. */
   quoteOf: (resource: TradeResourceType) => Decimal;
   terms: TradeTerms;
+  /** Сколько ещё помещается на склад базы. */
+  roomOf: (resource: TradeResourceType) => Decimal;
 }): OrdersSettlement {
-  const { orders, now, quoteOf, terms } = input;
+  const { orders, now, quoteOf, terms, roomOf } = input;
   let credits = D(0);
   const goods: OrdersSettlement['goods'] = {};
   const addGoods = (resource: TradeResourceType, amount: Decimal) => {
-    goods[resource] = (goods[resource] ?? D(0)).add(amount);
+    if (amount.gt(0)) goods[resource] = (goods[resource] ?? D(0)).add(amount);
   };
+  const roomLeft = (resource: TradeResourceType) => roomOf(resource).sub(goods[resource] ?? D(0)).max(D(0));
+  const sold: SoldOverflow[] = [];
 
-  const left = orders.filter((order) => {
+  const left: TradingOrder[] = [];
+  let changed = false;
+  for (const order of orders) {
+    const next = settle(order);
+    if (next) left.push(next);
+    if (next !== order) changed = true;
+  }
+
+  return { orders: changed ? left : orders, credits, goods, sold };
+
+  /** Что осталось от ордера: он сам, его неисполненная часть или null. */
+  function settle(order: TradingOrder): TradingOrder | null {
     if (order.expiresAt <= now) {
-      if (order.type === 'buy') credits = credits.add(order.collateral);
-      else addGoods(order.resource, D(order.collateral));
-      return false;
+      if (order.type === 'buy') {
+        credits = credits.add(order.collateral);
+        return null;
+      }
+      const returned = returnSaleCollateral(order, roomLeft(order.resource), quoteOf(order.resource), terms);
+      addGoods(order.resource, returned.back);
+      if (returned.sold) {
+        sold.push(returned.sold);
+        credits = credits.add(returned.sold.credits);
+      }
+      return null;
     }
 
     const quote = quoteOf(order.resource);
     if (order.type === 'sell') {
-      if (quote.lt(order.targetPrice)) return true;
+      if (quote.lt(order.targetPrice)) return order;
       credits = credits.add(sellUnitPrice(quote, terms).mul(order.amount));
-      return false;
+      return null;
     }
 
     /*
@@ -64,12 +111,20 @@ export function settleLimitOrders(input: {
      * Допуск — на округление: залог старых ордеров умножали в другом порядке.
      */
     const collateral = D(order.collateral);
-    const cost = buyUnitPrice(quote, terms).mul(order.amount);
-    if (quote.gt(order.targetPrice) || cost.gt(collateral.mul(1 + 1e-9))) return true;
-    addGoods(order.resource, D(order.amount));
-    credits = credits.add(collateral.sub(cost).max(D(0)));
-    return false;
-  });
-
-  return { orders: left.length === orders.length ? orders : left, credits, goods };
+    const amount = D(order.amount);
+    const unit = buyUnitPrice(quote, terms);
+    if (quote.gt(order.targetPrice) || unit.mul(amount).gt(collateral.mul(1 + 1e-9))) return order;
+    const room = roomLeft(order.resource);
+    if (room.gte(amount)) {
+      addGoods(order.resource, amount);
+      credits = credits.add(collateral.sub(unit.mul(amount)).max(D(0)));
+      return null;
+    }
+    // Крохи не выкупаем: иначе почти полный склад дробил бы ордер на каждом обновлении цен.
+    if (room.lt(1)) return order;
+    const share = collateral.mul(room.div(amount));
+    addGoods(order.resource, room);
+    credits = credits.add(share.sub(unit.mul(room)).max(D(0)));
+    return { ...order, amount: amount.sub(room), collateral: collateral.sub(share) };
+  }
 }

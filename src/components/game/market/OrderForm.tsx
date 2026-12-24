@@ -153,7 +153,11 @@ export function OrderForm() {
         </button>
       </div>
 
-      <form onSubmit={handleSubmit} className="space-y-2.5">
+      {/*
+        * noValidate и step="any": браузер отсчитывает шаг от min и молча отклонял обычные цены — 1,50 и 150
+        * (bigplan 71, А2). Числа проверяет createOrder, по-русски и теми же правилами, что сервер.
+        */}
+      <form onSubmit={handleSubmit} noValidate className="space-y-2.5">
         <Field label="Ресурс">
           <select
             value={orderFormResource || ''}
@@ -193,7 +197,7 @@ export function OrderForm() {
             <input
               type="number"
               min={MARKET_CONSTANTS.MIN_ORDER_QUANTITY}
-              step="1"
+              step="any"
               value={orderFormQuantity}
               onChange={(e) => setOrderFormQuantity(e.target.value)}
               placeholder="100"
@@ -203,8 +207,8 @@ export function OrderForm() {
           <Field label="Цена за ед." hint="₡">
             <input
               type="number"
-              min="0.000001"
-              step="0.01"
+              min="0"
+              step="any"
               value={orderFormPrice}
               onChange={(e) => setOrderFormPrice(e.target.value)}
               placeholder="1.50"

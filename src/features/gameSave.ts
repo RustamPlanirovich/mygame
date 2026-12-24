@@ -899,6 +899,8 @@ interface SavedGrid {
   tileJobs: Record<string, SavedTileJob>;
   /** Уплаченные за постройку кредиты; клеток из сейвов до этого поля здесь нет — за них не платили. */
   tilePaidCredits: Record<string, DecStr>;
+  /** Уплаченные за улучшения кредиты; по той же причине у старых клеток записи нет. */
+  tileUpgradeCredits: Record<string, DecStr>;
   deposits: Record<string, string>;
   /*
    * Остатки месторождений (bigplan.md, пункт 38). Отсутствие секции — законный случай:
@@ -1090,6 +1092,7 @@ const encGrid = (src: GridState): SavedGrid => ({
   tileDisabled: encBoolRecord(src.tileDisabled),
   tileJobs: encTileJobs(src.tileJobs),
   tilePaidCredits: encPaidCredits(src.tilePaidCredits),
+  tileUpgradeCredits: encPaidCredits(src.tileUpgradeCredits),
   deposits: cloneJson(src.deposits as Record<string, string>, {}),
   depositReserves: encDepositReserves(src.depositReserves),
   buffers: encBuffers(src.buffers),
@@ -1160,6 +1163,7 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     tileDisabled: decBoolRecord<string>(r.tileDisabled) as Record<string, boolean>,
     tileJobs: decTileJobs(r.tileJobs),
     tilePaidCredits: encPaidCredits(r.tilePaidCredits),
+    tileUpgradeCredits: encPaidCredits(r.tileUpgradeCredits),
     deposits: isRec(r.deposits)
       ? (decStrRecord(r.deposits) as Record<string, DepositType>)
       : { ...(base.deposits ?? {}) },

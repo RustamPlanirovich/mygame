@@ -6,10 +6,10 @@
  * проверяется на прибыль при любых политиках, скидках и множителе редактора.
  */
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { calculateCreditCost, useGameStore } from './gameStore';
+import { DOWNGRADE_REFUND_RATE, calculateCreditCost, useGameStore } from './gameStore';
 import { loadSavePayload, serializeGame } from './gameSave';
 import { D } from '../core/math/format';
-import { BUILD_CREDIT_MULTIPLIER } from '../core/systems/construction';
+import { BUILD_CREDIT_MULTIPLIER, UPGRADE_COST_GROWTH } from '../core/systems/construction';
 import { availableScenarioSteps } from '../core/constants/scenario';
 import { seededRng } from '../core/math/seededRng';
 import { setTuningOverrides } from '../core/tuning/tuning';
@@ -187,6 +187,69 @@ describe('возврат — только уплаченное', () => {
 
     saved.grid.tilePaidCredits = { a: 'много', b: -5, c: 'Infinity', d: null, [KEY]: '800' };
     expect(loadSavePayload(saved).grid!.tilePaidCredits).toEqual({ [KEY]: String(PRICE) });
+  });
+});
+
+/*
+ * Уровни старых партий поднимали без записи об оплате, и цена с тех пор менялась: понижение генератора
+ * уровня 174 отдавало долю СЕГОДНЯШНЕЙ цены — 792 миллиарда ₡, а с ними миллион QP (bigplan 71, А1).
+ */
+describe('понижение уровня возвращает кредиты только из уплаченных за улучшения', () => {
+  const upgradePriceAt = (level: number) =>
+    building(SMELTER).creditCost!.mul(Math.pow(UPGRADE_COST_GROWTH.get(), level)).toNumber();
+
+  it('старая клетка высокого уровня не отдаёт ни кредита', () => {
+    patchGrid({ tiles: { [KEY]: SMELTER }, tileLevels: { [KEY]: 174 }, tileUpgradeCredits: undefined });
+    const start = credits();
+    S().downgradeBuildingAt(AT);
+    expect(S().grid.tileLevels?.[KEY]).toBe(173);
+    expect(credits()).toBe(start);
+  });
+
+  it('улучшил — понизил: доля уплаченного, и второй раз ту же оплату не вернуть', () => {
+    patchGrid({ tiles: { [KEY]: SMELTER }, tileLevels: { [KEY]: 5 }, tileUpgradeCredits: undefined });
+    S().upgradeBuildingAt(AT);
+    finishJobs();
+    expect(S().grid.tileLevels?.[KEY]).toBe(6);
+    const start = credits();
+    S().downgradeBuildingAt(AT);
+    expect(credits() - start).toBeCloseTo(upgradePriceAt(5) * DOWNGRADE_REFUND_RATE.get(), 4);
+    const after = credits();
+    S().downgradeBuildingAt(AT);
+    expect(S().grid.tileLevels?.[KEY]).toBe(4);
+    expect(credits()).toBe(after);
+  });
+
+  it('на платформе — та же запись', () => {
+    S().createPlatform(S().galaxies.currentGalaxyId, 'Первая');
+    S().setActivePlatform(S().galaxies.platforms[0].id);
+    build(SMELTER, AT);
+    finishJobs();
+    S().upgradeBuildingAt(AT);
+    finishJobs();
+    const start = credits();
+    S().downgradeBuildingAt(AT);
+    expect(credits() - start).toBeCloseTo(upgradePriceAt(1) * DOWNGRADE_REFUND_RATE.get(), 4);
+  });
+
+  it('снесли и поставили заново — прежняя оплата забыта', () => {
+    build(SMELTER, AT);
+    finishJobs();
+    S().upgradeBuildingAt(AT);
+    finishJobs();
+    S().removeBuildingAt(AT);
+    expect(S().grid.tileUpgradeCredits?.[KEY]).toBeUndefined();
+  });
+
+  it('запись переживает сохранение', () => {
+    build(SMELTER, AT);
+    finishJobs();
+    S().upgradeBuildingAt(AT);
+    finishJobs();
+    const paid = S().grid.tileUpgradeCredits?.[KEY];
+    expect(Number(paid)).toBeCloseTo(upgradePriceAt(1), 4);
+    const saved = JSON.parse(JSON.stringify(serializeGame(S())));
+    expect(loadSavePayload(saved).grid!.tileUpgradeCredits).toEqual({ [KEY]: paid });
   });
 });
 

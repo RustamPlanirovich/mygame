@@ -207,6 +207,7 @@ export function mapRunPatch(
        */
       tileJobs: {},
       tilePaidCredits: {},
+      tileUpgradeCredits: {},
       buffers: newBuffers,
     },
     resources: newResources,

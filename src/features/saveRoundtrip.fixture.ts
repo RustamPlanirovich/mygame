@@ -120,6 +120,7 @@ export function fullGameState(now: number): LoadedGameState {
         }),
       },
       tilePaidCredits: { '3,3': '250' },
+      tileUpgradeCredits: { '3,3': '125' },
       deposits: { '3,3': 'ore', '7,7': 'uranium' },
       depositReserves: { '3,3': { left: '123', total: '456' }, '7,7': { left: '0', total: '999' } },
       buffers: { base: { ...baseBuffer }, '3,3': { ore: '8' } },

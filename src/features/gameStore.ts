@@ -135,7 +135,6 @@ import {
   buildDurationSeconds,
   collectCompletedJobs,
   effectiveDisabledTiles,
-  upgradeDurationSeconds,
   type TileJob,
 } from '../core/systems/construction';
 import { createJob, splitCompleted, type Job } from '../core/systems/jobs';
@@ -188,7 +187,7 @@ import {
   tradeTermsFrom,
   tradeTermsOf,
 } from '../core/systems/marketPrice';
-import { buyOrderCollateral, settleLimitOrders } from '../core/systems/marketOrders';
+import { buyOrderCollateral, returnSaleCollateral, settleLimitOrders, type SoldOverflow } from '../core/systems/marketOrders';
 import {
   contractCredits,
   createContract,
@@ -700,6 +699,7 @@ import {
   D_ZERO,
   canAffordFromBase,
   clampBaseBufferToCaps,
+  downgradeRefund,
   getBuf,
   grantResourceReward,
   keyOf,
@@ -714,9 +714,10 @@ import {
   setBuf,
   spendCostFromBase,
   syncResourcesFromBase,
-  upgradePrice,
   withPaidCredits,
+  withUpgradePaid,
 } from '../core/systems/baseStock';
+import { MAX_BUILDING_LEVEL, planUpgrade } from '../core/systems/upgradePlan';
 import { applyEventEffects, generateRandomEvent } from '../core/systems/randomEventEffects';
 import { STARTER_MAP_ID, mapRunPatch, mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
 
@@ -1087,10 +1088,6 @@ const allTileJobsOf = (state: GameState) => [
   ...state.galaxies.platforms.map((p) => p.grid.tileJobs),
 ];
 
-const MAX_BUILDING_LEVEL = 500;
-/** Потолок времени «МАКС»: на 400 уровней работа встала бы на часы. */
-const MAX_TOTAL_UPGRADE_SECONDS = 300;
-
 /**
  * Поставить улучшение клетки активной сетки: не больше `maxSteps` уровней и пока хватает склада.
  *
@@ -1110,32 +1107,17 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
 
   const from = grid.tileLevels?.[k] || 1;
   const start = purseOf(state);
-  let purse = start;
-  let level = from;
-  let seconds = 0;
-  const total: Price = {};
-
-  while (level < MAX_BUILDING_LEVEL && level - from < maxSteps) {
-    const price = upgradePrice(building, level);
-    const paid = payFromBase(purse, price);
-    if (!paid) break;
-    purse = paid;
-    for (const [res, amount] of Object.entries(price) as Array<[ResourceType | 'credits', Decimal]>) {
-      total[res] = (total[res] ?? D(0)).add(amount);
-    }
-    // Время каждого уровня складывается: «МАКС» — длинная работа, а не мгновенный прыжок.
-    seconds += upgradeDurationSeconds(building, level);
-    level++;
-  }
-  if (level === from) return state;
+  const plan = planUpgrade(building, from, (res) => getBuf(start.buffers, 'base', res), start.credits, maxSteps);
+  const purse = plan && payFromBase(start, plan.price);
+  if (!plan || !purse) return state;
 
   const job: TileJob = {
     kind: 'upgrade',
     buildingId: building.id,
     startedAt: Date.now(),
-    duration: Math.round((maxSteps === 1 ? seconds : Math.min(seconds, MAX_TOTAL_UPGRADE_SECONDS)) * 1000),
-    targetLevel: level,
-    ...paidOf(total),
+    duration: Math.round(plan.seconds * 1000),
+    targetLevel: plan.level,
+    ...paidOf(plan.price),
   };
   return {
     resources: purse.resources,
@@ -1157,6 +1139,13 @@ const withoutDisabledTiles = ({ tiles, tileDisabled }: GridState): Record<string
   if (!tileDisabled || !Object.values(tileDisabled).some(Boolean)) return tiles;
   return Object.fromEntries(Object.entries(tiles).filter(([key]) => !tileDisabled[key]));
 };
+
+/** Сообщение о товаре с закрытой продажи, которому не хватило места на складе. */
+const orderOverflowNotice = (closed: 'истёк' | 'отменён', sold: SoldOverflow) => ({
+  type: 'warning' as const,
+  title: `Ордер ${closed}, а склад полон`,
+  message: `${resourceLabel(sold.resource)}: ${formatNumber(sold.amount)} не поместилось и продано по рынку за ${formatNumber(sold.credits)} ₡.`,
+});
 
 /** Причина последнего отказа в постройке: повторные клики не должны засыпать экран уведомлениями. */
 let lastPlacementRefusal = { message: '', at: 0 };
@@ -1439,6 +1428,7 @@ export const useGameStore = create<GameState>((set, get) => ({
          * готового здания — долю по клетке, когда работы уже нет (аудит 12.2026, п. 72).
          */
         tilePaidCredits: withPaidCredits(grid.tilePaidCredits, k, credits),
+        tileUpgradeCredits: withPaidCredits(grid.tileUpgradeCredits, k, D(0)),
         tileJobs: {
           ...(grid.tileJobs ?? {}),
           [k]: {
@@ -1938,32 +1928,35 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Cancel a trading order
   cancelTradingOrder: (orderId: string) => {
+    let notice: ReturnType<typeof orderOverflowNotice> | null = null;
     set((state) => {
       const orders = state.market.orders ?? [];
       const order = orders.find(o => o.id === orderId);
       if (!order) return state;
-      
-      // Return collateral
-      let buffers = state.grid.buffers;
-      const nextCurrency = { ...state.currency };
-      
+
+      const market = { ...state.market, orders: orders.filter(o => o.id !== orderId) };
       if (order.type === 'buy') {
-        nextCurrency.credits = nextCurrency.credits.add(order.collateral);
-      } else {
-        const cur = getBuf(buffers, 'base', order.resource);
-        buffers = setBuf(buffers, 'base', order.resource, cur.add(order.collateral));
+        return { market, currency: { ...state.currency, credits: state.currency.credits.add(order.collateral) } };
       }
-      
-      const nextOrders = orders.filter(o => o.id !== orderId);
-      const nextResources = syncResourcesFromBase({ ...state.resources }, buffers);
-      
+
+      // Что не поместилось, продаётся по рынку: положенное сверх лимита срезал бы ближайший шаг (bigplan 71, А4).
+      const held = getBuf(state.grid.buffers, 'base', order.resource);
+      const { back, sold } = returnSaleCollateral(
+        order,
+        state.resources[order.resource].max.sub(held),
+        marketQuote(state.market.prices[order.resource], state.market.event?.multiplier),
+        tradeTermsOf(state.politics.activePolicies, state.research.levels),
+      );
+      const buffers = back.gt(0) ? setBuf(state.grid.buffers, 'base', order.resource, held.add(back)) : state.grid.buffers;
+      if (sold) notice = orderOverflowNotice('отменён', sold);
       return {
-        resources: nextResources,
+        resources: syncResourcesFromBase({ ...state.resources }, buffers),
         grid: { ...state.grid, buffers },
-        currency: nextCurrency,
-        market: { ...state.market, orders: nextOrders }
+        currency: { ...state.currency, credits: state.currency.credits.add(sold?.credits ?? D(0)) },
+        market,
       };
     });
+    if (notice) get().addNotification(notice);
   },
 
   buyUpgrade: (id) => {
@@ -3866,6 +3859,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Market update
       let nextMarket = state.market;
       let orderCredits = D_ZERO;
+      let soldOrderOverflow: SoldOverflow[] = [];
       if (now >= state.market.nextUpdateAt) {
         const event = rollEvent();
         const prices = updateMarketPrices(state.market.prices);
@@ -3885,7 +3879,9 @@ export const useGameStore = create<GameState>((set, get) => ({
           now,
           quoteOf: (r) => marketQuote(prices[r], event?.multiplier),
           terms,
+          roomOf: (r) => newResources[r].max.sub(getBuf(buffers, baseKey, r)),
         });
+        soldOrderOverflow = settled.sold;
         orderCredits = settled.credits;
         for (const [res, amount] of Object.entries(settled.goods) as Array<[TradeResourceType, Decimal]>) {
           buffers = setBuf(buffers, baseKey, res, getBuf(buffers, baseKey, res).add(amount));
@@ -4682,6 +4678,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Update platforms (autonomous mining and combat)
       const newNotifications: Array<Omit<import('../core/gameTypes').Notification, 'id' | 'timestamp' | 'read'>> = [];
+      newNotifications.push(...soldOrderOverflow.map((sold) => orderOverflowNotice('истёк', sold)));
       // Оповещения об атаке на базу собраны выше, в боевом блоке (bigplan 39).
       if (baseWaveNotices.length > 0) newNotifications.push(...baseWaveNotices);
 
@@ -4754,12 +4751,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (platformCompleted.length > 0) {
           const jobsCopy = { ...platform.grid.tileJobs };
           let platformLevels = platform.grid.tileLevels;
+          let platformUpgradeCredits = platform.grid.tileUpgradeCredits;
 
           for (const key of platformCompleted) {
             const job = jobsCopy[key];
             delete jobsCopy[key];
             if (job.kind === 'upgrade' && job.targetLevel !== undefined) {
               platformLevels = { ...(platformLevels ?? {}), [key]: job.targetLevel };
+              platformUpgradeCredits = withUpgradePaid(platformUpgradeCredits, key, job);
             }
             newNotifications.push({
               type: 'success' as const,
@@ -4770,7 +4769,12 @@ export const useGameStore = create<GameState>((set, get) => ({
 
           updatedPlatform = {
             ...updatedPlatform,
-            grid: { ...updatedPlatform.grid, tileJobs: jobsCopy, tileLevels: platformLevels },
+            grid: {
+              ...updatedPlatform.grid,
+              tileJobs: jobsCopy,
+              tileLevels: platformLevels,
+              tileUpgradeCredits: platformUpgradeCredits,
+            },
           };
         }
 
@@ -5888,6 +5892,7 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       let nextTileJobs = state.grid.tileJobs;
       let nextTileLevelsAfterJobs = state.grid.tileLevels;
+      let nextUpgradeCredits = state.grid.tileUpgradeCredits;
       let questsAfterJobs = nextQuests;
       /*
        * Квест «построить корабль» закрывается по ФАКТУ готовности (bigplan.md, пункт 25),
@@ -5913,6 +5918,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
           if (job.kind === 'upgrade' && job.targetLevel !== undefined) {
             levels = { ...(levels ?? {}), [key]: job.targetLevel };
+            nextUpgradeCredits = withUpgradePaid(nextUpgradeCredits, key, job);
           } else if (job.kind === 'build') {
             // Квест на постройку закрывается по факту готовности, а не по клику.
             questsAfterJobs = advanceQuests(
@@ -6117,6 +6123,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           // иначе остаются прежними — от этого зависит кэш ставок производства.
           tileJobs: nextTileJobs,
           tileLevels: nextTileLevelsAfterJobs,
+          tileUpgradeCredits: nextUpgradeCredits,
           // Запасы месторождений: ссылка меняется только когда добыча реально что-то списала.
           depositReserves,
           lastDtSeconds: dt
@@ -7918,11 +7925,8 @@ export const useGameStore = create<GameState>((set, get) => ({
        */
       if (grid.tileJobs?.[k]) return state;
 
-      // Возвращается доля цены последнего улучшения — с предыдущего уровня на нынешний.
-      const purse = refundToBase(
-        purseOf(state),
-        scalePrice(upgradePrice(building, level - 1), DOWNGRADE_REFUND_RATE.get()),
-      );
+      const { refund, paidLeft } = downgradeRefund(building, level, DOWNGRADE_REFUND_RATE.get(), grid.tileUpgradeCredits?.[k]);
+      const purse = refundToBase(purseOf(state), refund);
       const tileLevels = { ...(grid.tileLevels ?? {}), [k]: level - 1 };
       const baseLevels = kind === 'base' ? tileLevels : (state.grid.tileLevels ?? {});
       const capsMult = baseCapsMultiplier(state);
@@ -7931,7 +7935,12 @@ export const useGameStore = create<GameState>((set, get) => ({
         // ФАЗА 8.5: пониженный склад держит меньше — вместимость пересчитываем сразу.
         resources: recomputeCaps(purse.resources, state.buildings, capsMult, baseLevels, state.grid.tiles),
         currency: { ...state.currency, credits: purse.credits },
-        ...patchActiveGrid(state, target, { tileLevels }, purse.buffers),
+        ...patchActiveGrid(
+          state,
+          target,
+          { tileLevels, tileUpgradeCredits: withPaidCredits(grid.tileUpgradeCredits, k, paidLeft) },
+          purse.buffers,
+        ),
       };
     });
   },
@@ -10446,6 +10455,7 @@ export function demolitionOptionsOf(
     allTileJobs: allTileJobsOf(state),
     tileLevels: grid.tileLevels,
     tilePaidCredits: grid.tilePaidCredits,
+    tileUpgradeCredits: grid.tileUpgradeCredits,
     isRuined: (key) =>
       requiredDepositForBuilding(grid.tiles[key]) !== null && isDepositExhausted(grid.depositReserves, key),
     maxRate: cheapestPolicyBuildingCost(),

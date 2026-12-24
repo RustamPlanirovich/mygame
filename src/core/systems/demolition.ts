@@ -140,6 +140,8 @@ export function planDemolition(
      * кредитов не стоили, а множитель цены и скидки с тех пор могли измениться (аудит, п. 72).
      */
     tilePaidCredits?: Record<string, string>;
+    /** Сколько кредитов заплачено за улучшения клетки: из них берётся доля за руину (bigplan 71, А1). */
+    tileUpgradeCredits?: Record<string, string>;
     /**
      * Доля возврата за руину, 0.25–0.5 (rollRuinRefundRate). Бросок делает вызывающий:
      * план обязан оставаться чистой функцией, иначе его нельзя проверить тестом.
@@ -239,10 +241,12 @@ export function planDemolition(
     for (const [res, amount] of Object.entries(building.baseCost ?? {})) {
       if (amount) addRefund(res, amount.mul(upgrades).mul(ruinRate));
     }
-    // Кредиты за улучшения тоже вложены в клетку: на высоком уровне это основная трата.
-    if (building.creditCost) {
-      plan.refundCredits = plan.refundCredits.add(building.creditCost.mul(upgrades).mul(ruinRate));
-    }
+    /*
+     * Кредиты за улучшения — тоже вложенное, но только уплаченное по записи: уровни старых партий
+     * поднимали по другим ценам, и доля сегодняшней цены на уровне 174 печатала миллиарды.
+     */
+    const paidUpgrades = options.tileUpgradeCredits?.[key];
+    if (paidUpgrades) plan.refundCredits = plan.refundCredits.add(new Decimal(paidUpgrades).mul(ruinRate));
   }
 
   const unfinished = countUnfinished(options.allTileJobs ?? [options.tileJobs]);

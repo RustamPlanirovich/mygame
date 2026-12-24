@@ -206,6 +206,24 @@ describe('лимитные ордера в шаге', () => {
     S().cancelTradingOrder(S().market.orders![0].id);
     expect(credits().toNumber()).toBeCloseTo(1000, 9);
   });
+
+  // Возврат клали поверх лимита, и ближайший шаг его срезал: товар пропадал молча (bigplan 71, А4).
+  it.each(['отмена', 'истечение'])('%s продажи при полном складе: излишек продан, игроку сказано', (how) => {
+    const cap = S().resources.steel.max;
+    setBase({ steel: cap.toString() });
+    S().placeTradingOrder('steel', 'sell', D(1e6), D(10));
+    setBase({ steel: cap.sub(4).toString() });
+    set((s) => ({ currency: { ...s.currency, credits: D(1000) }, galaxies: { ...s.galaxies, notifications: [] } }));
+    if (how === 'отмена') S().cancelTradingOrder(S().market.orders![0].id);
+    else {
+      set((s) => ({ market: { ...s.market, nextUpdateAt: 0, orders: s.market.orders!.map((o) => ({ ...o, expiresAt: 1 })) } }));
+      step(1);
+    }
+    expect(S().market.orders).toHaveLength(0);
+    expect(base('steel').toNumber()).toBe(cap.toNumber());
+    expect(credits().gt(1000)).toBe(true);
+    expect(S().galaxies.notifications.map((n) => n.message).join()).toContain('Сталь: 6.00 не поместилось');
+  });
 });
 
 describe('шаг игры', () => {

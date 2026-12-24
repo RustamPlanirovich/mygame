@@ -205,15 +205,26 @@ describe('разбор руин (bigplan 38)', () => {
     const plan = planDemolition(['1,1'], { '1,1': 'miner_mk1' }, CATALOG, flatCost, {
       isRuined: () => true,
       tileLevels: { '1,1': 3 },
+      tileUpgradeCredits: { '1,1': '600' },
       ruinRefundRate: 0.5,
     });
 
     // Улучшения до 3-го уровня: baseCost × (1.15¹ + 1.15²) = 100 × 2.4725.
     const upgrades = Math.pow(1.15, 1) + Math.pow(1.15, 2);
     expect(plan.refund.energy?.toNumber()).toBeCloseTo((100 + 100 * upgrades) * 0.5, 6);
-    expect(plan.refundCredits.toNumber()).toBeCloseTo(250 * upgrades * 0.5, 6);
+    // Кредиты — от уплаченного по записи, а не от сегодняшней цены улучшений (bigplan 71, А1).
+    expect(plan.refundCredits.toNumber()).toBeCloseTo(600 * 0.5, 6);
     expect(plan.ruined.keys).toEqual(['1,1']);
     expect(plan.ruined.rate).toBe(0.5);
+  });
+
+  it('у старой руины без записи об оплате кредитов не возвращается', () => {
+    const plan = planDemolition(['1,1'], { '1,1': 'miner_mk1' }, CATALOG, flatCost, {
+      isRuined: () => true,
+      tileLevels: { '1,1': 174 },
+      ruinRefundRate: 0.5,
+    });
+    expect(plan.refundCredits.toNumber()).toBe(0);
   });
 
   it('руина первого уровня возвращает долю одной только постройки', () => {

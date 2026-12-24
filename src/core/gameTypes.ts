@@ -918,6 +918,11 @@ export interface GridState {
    * печатал бы деньги. Нет записи — не платили ничего.
    */
   tilePaidCredits?: Record<string, string>;
+  /*
+   * Сколько кредитов заплачено за УЛУЧШЕНИЯ здания на клетке. Понижение и разбор руины отдают ₡ только
+   * отсюда: доля сегодняшней цены на уровне 174 печатала миллиарды (bigplan 71, А1).
+   */
+  tileUpgradeCredits?: Record<string, string>;
   // key = "x,y"; value = deposit type (where extraction buildings can be placed)
   deposits?: Record<string, DepositType>;
   /*

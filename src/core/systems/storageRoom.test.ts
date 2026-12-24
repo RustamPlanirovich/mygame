@@ -73,10 +73,10 @@ describe('storageRoomNotice', () => {
     expect(notice?.text).not.toContain('пропад');
   });
 
-  it('burn: прямо говорит, что излишек пропадёт, а платить придётся за всё', () => {
-    const notice = storageRoomNotice(checkStorageRoom(D(100), D(90), D(100)), 'Сталь', 'burn');
-    expect(notice?.text).toContain('пропадут');
-    expect(notice?.text).toContain('весь объём');
+  it('wait: покупается, сколько влезет, остаток ждёт — и ничего не пропадает (bigplan 71, А4)', () => {
+    const notice = storageRoomNotice(checkStorageRoom(D(100), D(90), D(100)), 'Сталь', 'wait');
+    expect(notice?.text).toContain('купится 10.0 из 100');
+    expect(notice?.text).not.toContain('пропад');
   });
 
   it('stuck: излишек не теряется, а ждёт в сейфе', () => {
@@ -95,11 +95,11 @@ describe('storageRoomNotice', () => {
   it('полный склад получает свой заголовок', () => {
     const full = checkStorageRoom(D(1), D(100), D(100));
     expect(storageRoomNotice(full, 'Руда', 'clamp')?.title).toBe('Склад «Руда» заполнен');
-    expect(storageRoomNotice(full, 'Руда', 'burn')?.title).toBe('Склад «Руда» заполнен');
+    expect(storageRoomNotice(full, 'Руда', 'wait')?.title).toBe('Склад «Руда» заполнен');
   });
 
   it('подставляет подпись ресурса, а не его id', () => {
-    const notice = storageRoomNotice(checkStorageRoom(D(100), D(90), D(100)), 'Природный газ', 'burn');
+    const notice = storageRoomNotice(checkStorageRoom(D(100), D(90), D(100)), 'Природный газ', 'wait');
     expect(notice?.title).toContain('Природный газ');
     expect(notice?.title).not.toContain('natural_gas');
   });

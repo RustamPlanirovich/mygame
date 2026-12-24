@@ -14,7 +14,7 @@ import {
   DOWNGRADE_REFUND_RATE,
 } from '../../../features/gameStore';
 import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
-import { D, formatNumber, formatPercent } from '../../../core/math/format';
+import { D, formatNumber, formatPercent, formatTime } from '../../../core/math/format';
 import type { BuildPanelCategory, ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
@@ -29,6 +29,7 @@ import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/b
 // Рост цены — параметр редактора игры: панель обязана показать ту же цену, что спишет стор.
 import { UPGRADE_COST_GROWTH, jobProgress } from '../../../core/systems/construction';
 import { isUpgradeUseful } from '../../../core/systems/upgradeUse';
+import { MAX_BUILDING_LEVEL, planUpgrade } from '../../../core/systems/upgradePlan';
 import { outputMultiplier } from '../../../core/systems/productionOutput';
 import { defenseGridOf } from '../../../core/systems/defensePlacement';
 import { aggregateCultureEffects, countCultureBuildings } from '../../../core/constants/cultureBuildings';
@@ -40,6 +41,7 @@ import { isInputMissing } from '../../../core/systems/inputShortage';
 import { planDemolition } from '../../../core/systems/demolition';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { activeGridOf } from '../../../core/systems/activeGrid';
+import { downgradeRefund } from '../../../core/systems/baseStock';
 import { demolishMessage } from '../../../core/systems/confirmTexts';
 import { askDestruction } from '../../../features/confirmStore';
 import { useUiStore } from '../../../features/uiStore';
@@ -153,6 +155,8 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
   // Обороне, броне и инфраструктуре уровень ничего не даёт — цену за него не предлагаем (п. 151).
   const upgradeUseful = isUpgradeUseful(building);
   const downgradeRate = DOWNGRADE_REFUND_RATE.get();
+  // Понижение отдаёт ₡ только из уплаченных за улучшения этой клетки (bigplan 71, А1).
+  const paidUpgradeCredits = useGameStore((s) => activeGridOf(s).grid.tileUpgradeCredits?.[tileKey]);
 
   /*
    * Часы для прогресс-бара. Тикают ТОЛЬКО когда на выбранной клетке идёт работа: панель и без
@@ -556,7 +560,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           const upgradeCostFactor = Math.pow(UPGRADE_COST_GROWTH.get(), buildingLevel);
           const upgradeCost: Array<{resource: string, amount: Decimal, available: Decimal, canAfford: boolean}> = [];
           // Пока на клетке идёт работа, новое улучшение в очередь не ставим.
-          let canAffordUpgrade = buildingLevel < 500 && !activeJob;
+          let canAffordUpgrade = buildingLevel < MAX_BUILDING_LEVEL && !activeJob;
 
           Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
             const cost = D(baseCost).mul(upgradeCostFactor);
@@ -573,19 +577,15 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
             upgradeCost.push({ resource: 'credits', amount: creditCost, available: currency.credits, canAfford });
           }
 
+          // «МАКС» — одна работа до уровня, на который хватит склада: показываем её до нажатия (Б7).
+          const maxPlan = activeJob
+            ? null
+            : planUpgrade(building, buildingLevel, (r) => resources[r]?.amount ?? D(0), currency.credits, MAX_BUILDING_LEVEL);
+
           // Рассчитываем возврат за понижение
-          const downgradeCostFactor = Math.pow(UPGRADE_COST_GROWTH.get(), buildingLevel - 1);
-          const downgradeRefund: Array<{resource: string, amount: Decimal}> = [];
-
-          Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
-            const refund = D(baseCost).mul(downgradeCostFactor).mul(downgradeRate);
-            downgradeRefund.push({ resource, amount: refund });
-          });
-
-          if (building.creditCost) {
-            const creditRefund = building.creditCost.mul(downgradeCostFactor).mul(downgradeRate);
-            downgradeRefund.push({ resource: 'credits', amount: creditRefund });
-          }
+          const refundLines = Object.entries(
+            downgradeRefund(building, buildingLevel, downgradeRate, paidUpgradeCredits).refund,
+          ).map(([resource, amount]) => ({ resource, amount: D(amount) }));
 
           return (
             <>
@@ -608,7 +608,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                   className="bg-cyan-600/80 hover:bg-cyan-600 text-white text-xs py-2 px-2 rounded flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed"
                   onClick={() => useGameStore.getState().maxUpgradeBuildingAt(coord)}
                   disabled={!canAffordUpgrade}
-                  title="Улучшить на максимум"
+                  title={maxPlan ? `Улучшить сразу до ур. ${maxPlan.level}: займёт ${formatTime(maxPlan.seconds)}` : 'Улучшить, насколько хватит склада'}
                 >
                   <span className="font-bold">МАКС</span>
                 </button>
@@ -624,7 +624,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               </div>
 
               {/* Стоимость улучшения */}
-              {upgradeUseful && buildingLevel < 500 && upgradeCost.length > 0 && (
+              {upgradeUseful && buildingLevel < MAX_BUILDING_LEVEL && upgradeCost.length > 0 && (
                 <div className="text-[10px] mt-2 p-1.5 bg-green-900/20 rounded border border-green-500/30">
                   <div className="text-green-400 font-semibold mb-1"><GameIcon icon="📈" /> Стоимость улучшения:</div>
                   <div className="flex flex-wrap gap-2">
@@ -634,15 +634,25 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                       </span>
                     ))}
                   </div>
+                  {maxPlan && maxPlan.level > buildingLevel + 1 && (
+                    <div className="mt-1 pt-1 border-t border-green-500/20 text-green-200/80">
+                      «МАКС» — сразу до ур. {maxPlan.level}, займёт {formatTime(maxPlan.seconds)}:{' '}
+                      {Object.entries(maxPlan.price).map(([res, amount]) => (
+                        <span key={res} className="mr-2 whitespace-nowrap">
+                          <IconText>{res === 'credits' ? '💰' : RESOURCE_LABEL[res as ResourceType]}</IconText> {formatNumber(amount)}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
               {/* Возврат за понижение */}
-              {buildingLevel > 1 && downgradeRefund.length > 0 && (
+              {buildingLevel > 1 && refundLines.length > 0 && (
                 <div className="text-[10px] mt-2 p-1.5 bg-orange-900/20 rounded border border-orange-500/30">
                   <div className="text-orange-400 font-semibold mb-1"><GameIcon icon="📉" /> Возврат за понижение ({Math.round(downgradeRate * 100)}%):</div>
                   <div className="flex flex-wrap gap-2">
-                    {downgradeRefund.map(({ resource, amount }) => (
+                    {refundLines.map(({ resource, amount }) => (
                       <span key={resource} className="text-orange-300">
                         <IconText>{resource === 'credits' ? '💰' : RESOURCE_LABEL[resource as ResourceType]}</IconText> {formatNumber(amount)}
                       </span>
@@ -660,7 +670,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                     <div><GameIcon icon="🎯" /> Производство на уровне {buildingLevel}: {Object.entries(building.production).map(([res, amt]) =>
                       `${RESOURCE_LABEL[res as ResourceType]} ${formatNumber(D(amt).mul(buildingLevel))}/с`
                     ).join(', ')}</div>
-                    {buildingLevel < 500 && (
+                    {buildingLevel < MAX_BUILDING_LEVEL && (
                       <div><GameIcon icon="🔮" /> На уровне {buildingLevel + 1}: {Object.entries(building.production).map(([res, amt]) =>
                         `${RESOURCE_LABEL[res as ResourceType]} ${formatNumber(D(amt).mul(buildingLevel + 1))}/с`
                       ).join(', ')}</div>
@@ -692,7 +702,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
                       {/* Здесь печатался сам номер уровня вместо разбивки по ресурсам:
                           fmt() собран как раз для этого, но его забыли вызвать. */}
                       <div className="text-purple-300"><GameIcon icon="📦" /> Вместимость на уровне {buildingLevel}: {fmt(buildingLevel)}</div>
-                      {buildingLevel < 500 && (
+                      {buildingLevel < MAX_BUILDING_LEVEL && (
                         <div className="text-purple-400"><GameIcon icon="🔮" /> На уровне {buildingLevel + 1}: {fmt(buildingLevel + 1)}</div>
                       )}
                     </>

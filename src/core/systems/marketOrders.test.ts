@@ -22,8 +22,8 @@ const order = (patch: Partial<TradingOrder>): TradingOrder => ({
 });
 const buy = (target: number, amount: number, terms = PLAIN) =>
   order({ type: 'buy', targetPrice: D(target), amount: D(amount), collateral: buyOrderCollateral(D(target), D(amount), terms) });
-const settle = (orders: TradingOrder[], quote: number, terms = PLAIN) =>
-  settleLimitOrders({ orders, now: NOW, quoteOf: () => D(quote), terms });
+const settle = (orders: TradingOrder[], quote: number, terms = PLAIN, room = 1e9) =>
+  settleLimitOrders({ orders, now: NOW, quoteOf: () => D(quote), terms, roomOf: () => D(room) });
 
 describe('лимитные ордера', () => {
   it('ничего не закрылось — та же ссылка на список', () => {
@@ -64,6 +64,37 @@ describe('лимитные ордера', () => {
     const old = buy(10, 1, PLAIN);
     expect(settle([old], 10, RICH).orders).toHaveLength(1);
     expect(settle([old], 1, RICH).goods.steel?.toNumber()).toBe(1);
+  });
+
+  it('истёкшая продажа при полном складе: излишек продан по рынку, а не сожжён (bigplan 71, А4)', () => {
+    const expired = order({ expiresAt: NOW, amount: D(7), collateral: D(7) });
+    const out = settle([expired], 10, PLAIN, 3);
+    expect(out.goods.steel?.toNumber()).toBe(3);
+    expect(out.credits.toNumber()).toBeCloseTo(40, 9);
+    expect(out.sold).toHaveLength(1);
+    expect(out.sold[0].amount.toNumber()).toBe(4);
+    // Два ордера на один ресурс делят одно свободное место.
+    expect(settle([expired, expired], 10, PLAIN, 10).sold[0].amount.toNumber()).toBe(4);
+  });
+
+  it('покупка берёт, сколько помещается; остаток ждёт со своей частью залога', () => {
+    const out = settle([buy(10, 4)], 8, PLAIN, 1);
+    expect(out.goods.steel?.toNumber()).toBe(1);
+    expect(out.orders).toHaveLength(1);
+    expect(D(out.orders[0].amount).toNumber()).toBe(3);
+    expect(D(out.orders[0].collateral).toNumber()).toBeCloseTo(13 * 3, 9);
+    expect(out.credits.toNumber()).toBeCloseTo(13 - 8 * 1.3, 9);
+    const full = [buy(10, 4)];
+    expect(settle(full, 8, PLAIN, 0).orders).toBe(full);
+  });
+
+  it('купить в кризис и вернуть излишек с продажи — всегда убыток', () => {
+    for (const quote of [1, 4, 10]) {
+      const purchase = buy(quote, 5);
+      const spent = D(purchase.collateral).sub(settle([purchase], quote).credits);
+      const back = settle([order({ expiresAt: NOW, amount: D(5), collateral: D(5) })], quote, PLAIN, 0);
+      expect(back.credits.lt(spent)).toBe(true);
+    }
   });
 
   it('встречные ордера при одной цене — убыток при любых бонусах', () => {

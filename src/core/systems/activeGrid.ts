@@ -62,6 +62,7 @@ const TILE_MAPS = [
   'tileDisabled',
   'tileJobs',
   'tilePaidCredits',
+  'tileUpgradeCredits',
   'tileSettings',
   'marketPolicy',
 ] as const;

@@ -194,6 +194,32 @@ export const upgradePrice = (building: Building, level: number): Price => {
   return scalePrice(price, Math.pow(UPGRADE_COST_GROWTH.get(), level));
 };
 
+/**
+ * Возврат за понижение с уровня `level`: доля цены последнего улучшения, но ₡ — не больше, чем записано
+ * уплаченным за улучшения этой клетки (bigplan 71, А1). Инспектор показывает это же число.
+ */
+export const downgradeRefund = (
+  building: Building,
+  level: number,
+  rate: number,
+  paidCredits: string | undefined,
+): { refund: Price; paidLeft: Decimal } => {
+  const { credits: price = D_ZERO, ...cost } = upgradePrice(building, level - 1);
+  const paid = D(paidCredits ?? 0);
+  const covered = price.min(paid);
+  const refund = scalePrice(cost, rate);
+  if (covered.gt(0)) refund.credits = covered.mul(rate);
+  return { refund, paidLeft: paid.sub(covered) };
+};
+
+/** Завершённое улучшение дописывает уплаченные за него ₡ к записи клетки. */
+export const withUpgradePaid = (
+  paid: Record<string, string> | undefined,
+  key: string,
+  job: Pick<TileJob, 'paidCredits'>,
+): Record<string, string> | undefined =>
+  job.paidCredits ? withPaidCredits(paid, key, D(paid?.[key] ?? 0).add(D(job.paidCredits))) : paid;
+
 /** Записи «сколько ₡ заплачено за клетку» с новой постройкой: бесплатная стирает чужую запись. */
 export const withPaidCredits = (
   paid: Record<string, string> | undefined,

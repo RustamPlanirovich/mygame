@@ -44,15 +44,13 @@ export function TradingPanel() {
     : resources[selected].amount.gte(collateral) && targetPriceDec.gt(0) && amountDec.gt(0);
 
   /*
-   * Замечание про склад. Исполнение ордера на покупку кладёт в base-буфер ВЕСЬ объём, а
-   * следующий тик обрезает буфер по вместимости — то, что не влезло, исчезает. Залог при
-   * этом списан заранее, так что молчащая форма означала бы оплаченный и потерянный товар.
-   * Ордер не блокируем: цена может сойтись через минуты, и к тому времени склад успеют
+   * Замечание про склад. Ордер купит, сколько поместится, а остаток подождёт места или вернёт
+   * залог (bigplan 71, А4). Ордер не блокируем: цена может сойтись через минуты, и к тому времени склад успеют
    * достроить, — поэтому предупреждаем и отдельно оговариваем, что место считается «на сейчас».
    */
   const orderRoom = checkStorageRoom(amountDec, resources[selected].amount, resources[selected].max);
   const orderRoomNotice =
-    orderType === 'buy' ? storageRoomNotice(orderRoom, TRADE_LABEL[selected], 'burn') : null;
+    orderType === 'buy' ? storageRoomNotice(orderRoom, TRADE_LABEL[selected], 'wait') : null;
 
   const getTimeLeft = (expiresAt: number) => {
     const ms = Math.max(0, expiresAt - Date.now());
