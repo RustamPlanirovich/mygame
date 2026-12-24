@@ -225,6 +225,25 @@ describe('предупреждение', () => {
     expect(stationsFor(1000, [...stations, { ...fuel, count: 1 }], tech, 1)!.id).toBe('generator_mk1');
   });
 
+  /*
+   * bigplan 71: склад полон газа, газовая станция открыта, а панель звала ставить 29 солнечных панелей —
+   * потому что газовой на базе ещё не было.
+   */
+  it('топливо на складе есть — советует и ещё не построенную станцию; нет топлива — не советует и построенную', () => {
+    const gas = byId('gas_power_plant_mk1');
+    const all = Object.fromEntries(Object.keys(TECHNOLOGIES).map((id) => [id, true])) as Record<TechnologyId, boolean>;
+    const hint = (count: number, amount: number, production = 0) =>
+      stationsFor(96, [...stations, { ...gas, count }], all, 1, {}, {
+        natural_gas: { amount: D(amount), production: D(production) },
+      })!;
+    expect(hint(0, 40_000)).toMatchObject({ id: gas.id, count: 4 });
+    // Четырём станциям нужно 4 газа в секунду: на полчаса — 7200.
+    expect(hint(0, 5000).id).toBe('generator_mk1');
+    expect(hint(0, 0, 4).id).toBe(gas.id);
+    expect(hint(1, 0, -1).id).toBe('generator_mk1');
+    expect(hint(1, 100).id).toBe(gas.id);
+  });
+
   it('говорит не сразу, один раз на ступень и молчит, когда энергии хватает', () => {
     const memo = createSupportNoticeMemo();
     expect(supportNotice(memo, input({ dt: 1 }))).toBeNull();

@@ -133,6 +133,8 @@ function SupportShare({ net }: { net: number }) {
 
   const stations = stationsFor(
     shortage, buildings, technologies, outputBoost, aggregatePolicyEffects(activePolicies).buildingTypeMultipliers,
+    // Снимок, а не подписка: склад меняется каждый шаг, а блок и так перерисовывает баланс.
+    useGameStore.getState().resources,
   );
   const lack = shortage < 0.01 ? null : shortageText(shortage, stations);
 

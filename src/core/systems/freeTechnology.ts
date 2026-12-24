@@ -7,7 +7,7 @@
  * будущей эры — это ещё и улика (chapterEvidencePrestige): она перенесла бы его через главы разом.
  */
 
-import type { GameState, TechnologyId } from '../gameTypes';
+import type { GameState, Technology, TechnologyId } from '../gameTypes';
 import { isTechnologyBlueprintOwned } from '../constants/blueprints';
 import { chapterPrestigeOf, maxEraForPrestige } from '../constants/chapters';
 import { TECHNOLOGIES, canResearchTechnology } from '../constants/technologies';
@@ -26,4 +26,18 @@ export function freeTechnologyChoices(state: GameState): TechnologyId[] {
 export function pickFreeTechnology(state: GameState): TechnologyId | null {
   const choices = freeTechnologyChoices(state);
   return choices.length > 0 ? choices[Math.floor(Math.random() * choices.length)] : null;
+}
+
+/**
+ * Ближайшая технология — самая дешёвая из тех, что можно открыть, как только хватит очков. Шапка
+ * выбирала её сама и без чертежей: «До „Артиллерия“: 57K / 28K» — очков вдвое больше, а изучить
+ * нельзя (bigplan 71).
+ */
+export function nextTechnology(state: GameState): Technology | null {
+  let best: Technology | null = null;
+  for (const id of freeTechnologyChoices(state)) {
+    const tech = TECHNOLOGIES[id];
+    if (tech.cost > 0 && (!best || tech.cost < best.cost)) best = tech;
+  }
+  return best;
 }

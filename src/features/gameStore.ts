@@ -6067,6 +6067,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         technologies: state.research.technologies,
         outputBoost: energyBalance.outputBoost,
         typeMultipliers: policyEffects.buildingTypeMultipliers,
+        fuel: newResources,
       });
       if (supportWarning) newNotifications.push(supportWarning);
 
