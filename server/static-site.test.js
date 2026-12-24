@@ -63,6 +63,29 @@ describe('раздача', () => {
     expect((await get('/assets/index-A.js.map')).status).toBe(404);
   });
 
+  it('файл сборки сжат по просьбе браузера, без неё — как есть, а убранный с диска из памяти не отдаётся', async () => {
+    build('A');
+    const code = `// A\n${'const x = 1;\n'.repeat(500)}`;
+    write('dist.next/assets/index-A.js', code);
+    publish();
+    const ask = async (encoding) => {
+      const r = await fetch(`${base}/assets/index-A.js`, { headers: { 'Accept-Encoding': encoding } });
+      return { status: r.status, encoding: r.headers.get('content-encoding'), vary: r.headers.get('vary'), size: Number(r.headers.get('content-length')),
+        cache: r.headers.get('cache-control'), type: r.headers.get('content-type'), same: (await r.text()) === code };
+    };
+    const cache = 'public, max-age=31536000, immutable';
+    for (const [asked, encoding] of [['gzip, deflate, br, zstd', 'br'], ['gzip', 'gzip'], ['gzip, deflate, br, zstd', 'br']]) {
+      const answer = await ask(asked);
+      expect(answer).toMatchObject({ status: 200, encoding, cache, vary: 'Accept-Encoding', same: true });
+      expect(answer.type).toMatch(/javascript/);
+      expect(answer.size).toBeLessThan(code.length / 5);
+    }
+    expect(await ask('identity')).toMatchObject({ status: 200, encoding: null, cache, same: true });
+
+    rmSync(join(dist, 'assets', 'index-A.js'));
+    expect((await ask('br')).status).toBe(404);
+  });
+
   it('пока сборки нет — 503 со страницей обновления', async () => {
     expect(await get('/')).toMatchObject({ status: 503, text: 'обновляем сервер' });
   });

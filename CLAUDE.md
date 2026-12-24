@@ -26,6 +26,8 @@ npm start              # NODE_ENV=production node server/index.js
 npm run deploy:pm2     # build + pm2 startOrReload + deploy:check (падает, если сервер не ожил с новой сборкой)
 npm run deploy:rollback  # вернуть dist.prev без пересборки; при другом формате сейва требует -- --force
 node tools/gen-glyphs.mjs   # регенерация src/components/ui/icons/glyphs.ts
+# сто виртуальных игроков против настоящего сервера; только на копии базы, в названии которой есть load
+LOAD_DATABASE_URL=postgres://…/mygame_load node tools/load-test/run.mjs --players=100 --seconds=60 [--restart|--storm]
 ```
 
 Один тест / фильтр по имени:
@@ -230,7 +232,8 @@ ADD COLUMN IF NOT EXISTS`) при старте сервера. Файлы `serve
 В production express раздаёт `dist/`, отдаёт SPA-fallback на все не-`/api` пути и отвечает 404
 на любой `*.map`; сами карты кода после сборки лежат в `sourcemaps/` вне раздаваемой папки
 (`sourcemap: 'hidden'` в `vite.config.ts`). Отсутствующий `/assets/*` — тоже 404, а не index.html;
-файлы прошлых сборок лежат рядом неделю, чтобы открытые вкладки пережили выкатку.
+файлы прошлых сборок лежат рядом неделю, чтобы открытые вкладки пережили выкатку. Сжимаются они один раз
+и отдаются из памяти (`packedAssets`, bigplan 70).
 
 **Усиления за казну гильдии** (bigplan 64, [docs/GUILD_TREASURY_PLAN.md](docs/GUILD_TREASURY_PLAN.md)) — `guild-boosts.js`:
 цена, сила и сроки считаются на сервере, шаг игры берёт готовый список из `core/systems/guildBoosts.ts`. Опыт гильдии — от

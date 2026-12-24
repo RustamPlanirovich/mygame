@@ -145,6 +145,16 @@ type Handler = (event: ServerStreamEvent) => void;
  * дальше растём до минуты, чтобы упавший сервер не получил шторм реконнектов от всех клиентов.
  */
 const RECONNECT_DELAYS_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000];
+/*
+ * К паузе добавляется случайная доля (bigplan 70). Перезапуск сервера рвёт потоки у всех в один миг, и с одинаковой
+ * паузой все вкладки в один миг и возвращались: сто игроков — это семьсот запросов разом, потому что каждая ещё
+ * перечитывает пропущенное (catchUpAfterReconnect). Поэтому несколько лишних секунд ничего игроку не стоят.
+ */
+const RECONNECT_SPREAD_MS = 3_000;
+
+/** Сколько ждать перед очередным переподключением; `attempt` — сколько попыток подряд уже не удалось. */
+export const reconnectDelay = (attempt: number, random = Math.random()): number =>
+  RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)] + Math.round(random * RECONNECT_SPREAD_MS);
 
 export interface StreamConnection {
   /** Закрыть поток и прекратить попытки переподключения. */
@@ -267,9 +277,8 @@ export function connectServerStream(
 
   const scheduleRetry = () => {
     if (closed) return;
-    const delay = RECONNECT_DELAYS_MS[Math.min(attempt, RECONNECT_DELAYS_MS.length - 1)];
+    retryTimer = setTimeout(run, reconnectDelay(attempt));
     attempt += 1;
-    retryTimer = setTimeout(run, delay);
   };
 
   void run();
