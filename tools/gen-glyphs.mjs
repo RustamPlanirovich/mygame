@@ -195,6 +195,7 @@ const MAP = {
   // comms / ui
   phone: 'smartphone',
   chat: 'chat',
+  support: 'support_agent',
   cloud: 'cloud',
   lock: 'lock',
   unlock: 'lock_open',

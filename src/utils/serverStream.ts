@@ -28,6 +28,10 @@ export type ServerStreamEvent =
   | { type: 'chat.message'; payload: ChatMessagePayload }
   /** Модератор удалил сообщение: убираем его и с открытых экранов. */
   | { type: 'chat.deleted'; payload: { channel: 'global' | 'guild'; id: string } }
+  /** Сообщение в личном диалоге игрока с разработчиком: ответ или своё — из соседней вкладки. */
+  | { type: 'contact.message'; payload: ContactMessagePayload }
+  /** Только персоналу: в одном из диалогов что-то изменилось (`message` пуст — прочитано или разобрано). */
+  | { type: 'contact.staff'; payload: { playerId: string; playerName?: string; message: ContactMessagePayload | null } }
   /**
    * Гильдия игрока изменилась: купили усиление (`boost`) или поменялся он сам — вступил, вышел,
    * исключён. Подробности — обычным запросом.
@@ -72,6 +76,13 @@ export interface PendingGrantPayload {
   grantId: string;
   slotId: number | null;
   deltas: Record<string, string>;
+}
+
+export interface ContactMessagePayload {
+  id: string;
+  author: 'player' | 'staff';
+  message: string;
+  createdAt: number;
 }
 
 export interface ChatMessagePayload {

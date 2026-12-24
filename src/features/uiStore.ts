@@ -40,6 +40,8 @@ export type PanelSectionId =
   // Карта дня (Scens/19, этап 7): общая раскладка на сутки и таблица результатов.
   | 'daily'
   | 'chat'
+  // Личный диалог с разработчиком (bigplan 65): открыт с первой минуты, в отличие от чата.
+  | 'contact'
   | 'expedition'
   | 'power'
   | 'settings'

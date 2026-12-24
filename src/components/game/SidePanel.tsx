@@ -16,6 +16,7 @@ import { ChevronLeft, X } from 'lucide-react';
 import { BuildPanel } from './BuildPanel';
 import { TileInspector } from './TileInspector';
 import { useChatStore } from '../../features/chatStore';
+import { selectContactBadge, useContactStore } from '../../features/contactStore';
 import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
 
 /*
@@ -41,6 +42,7 @@ const DailyRewardsPanel = lazyWithRetry(() => import('./DailyRewardsPanel').then
 const DailyMapPanel = lazyWithRetry(() => import('./DailyMapPanel').then((m) => ({ default: m.DailyMapPanel })));
 const ProductionChainVisualizer = lazyWithRetry(() => import('./ProductionChainVisualizer').then((m) => ({ default: m.ProductionChainVisualizer })));
 const ChatPanel = lazyWithRetry(() => import('./ChatPanel').then((m) => ({ default: m.ChatPanel })));
+const ContactPanel = lazyWithRetry(() => import('./ContactPanel').then((m) => ({ default: m.ContactPanel })));
 const ExpeditionPanel = lazyWithRetry(() => import('./ExpeditionPanel').then((m) => ({ default: m.ExpeditionPanel })));
 const PoliticsPanel = lazyWithRetry(() => import('./PoliticsPanel').then((m) => ({ default: m.PoliticsPanel })));
 const GalaxyMap = lazyWithRetry(() => import('./GalaxyMap').then((m) => ({ default: m.GalaxyMap })));
@@ -147,6 +149,7 @@ const GROUPS: SectionGroup[] = [
       // Карта дня (Scens/19, этап 7): общая раскладка на сутки, зачёт — пик производства за 30 минут.
       { id: 'daily', label: 'Карта дня', icon: 'event', Component: DailyMapPanel },
       { id: 'chat', label: 'Чат', icon: 'chat' },
+      { id: 'contact', label: 'Связь', icon: 'support', Component: ContactPanel },
       // Архив — рядом со справкой: это чтение, а не механика.
       { id: 'archive', label: 'Архив', icon: 'book', Component: ArchivePanel },
       { id: 'help', label: 'Справка', icon: 'question', Component: HelpPanel },
@@ -214,6 +217,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     (s) => s.quests.activeQuests.filter((q) => q.isCompleted && q.isActive).length,
   );
   const chatUnread = useChatStore((s) => s.unread);
+  const contactBadge = useContactStore(selectContactBadge);
   // Закреплённые и ещё не сделанные пункты планов (пункт 37): игрок закрепил их именно затем,
   // чтобы не забыть, поэтому счётчик виден и с закрытой панелью.
   const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
@@ -296,9 +300,10 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
       // Новые сообщения чата, пришедшие пока панель закрыта (пункты 12, 13):
       // иначе чат в меню разделов ничем не отличается от пустого.
       chat: chatUnread,
+      contact: contactBadge,
       plans: pinnedPlanItems,
     }),
-    [activeEventsCount, recentAchievements, claimableQuests, chatUnread, pinnedPlanItems],
+    [activeEventsCount, recentAchievements, claimableQuests, chatUnread, contactBadge, pinnedPlanItems],
   );
 
   /*

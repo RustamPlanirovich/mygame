@@ -15,7 +15,7 @@ import type { GameState } from '../gameTypes';
 const KNOWN_SECTIONS = new Set([
   'build', 'inspector', 'quests', 'combat', 'market', 'finance', 'analytics', 'research',
   'culture', 'politics', 'galaxies', 'platforms', 'fleet', 'logistics', 'events', 'achievements',
-  'megastructures', 'help', 'demons', 'prestige', 'artifacts', 'rewards', 'chains', 'chat',
+  'megastructures', 'help', 'demons', 'prestige', 'artifacts', 'rewards', 'chains', 'chat', 'contact',
   'expedition', 'power', 'settings', 'menu',
 ]);
 

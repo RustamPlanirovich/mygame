@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { connectServerStream, type MarketOrderPayload } from '../utils/serverStream';
 import { useChatStore } from '../features/chatStore';
+import { countUnread, useContactStore } from '../features/contactStore';
 import { useUiStore } from '../features/uiStore';
 import { useGameStore } from '../features/gameStore';
 import { useMarketAlertStore } from '../features/marketAlertStore';
@@ -64,8 +65,19 @@ export function shouldNotifyAboutOrder(
   return order.type === 'buy';
 }
 
-/** Видит ли игрок чат прямо сейчас. */
-const isChatOpen = () => useUiStore.getState().section === 'chat';
+/** Видит ли игрок чат прямо сейчас. Вкладка «Связь» занимает его место: общий канал под ней не виден. */
+const isChatOpen = () => useUiStore.getState().section === 'chat' && !useContactStore.getState().visible;
+
+/** Личный диалог и очередь персонала: при каждом подключении, иначе бейджа не было бы до открытия панели. */
+async function loadContact(canModerate: boolean, isFirstConnect: boolean): Promise<void> {
+  const contact = useContactStore.getState();
+  await Promise.all([contact.load(), canModerate ? contact.loadThreads() : undefined]);
+  const { messages, readId, visible } = useContactStore.getState();
+  // Ответили, пока игрока не было: бейдж в меню легко пропустить.
+  if (isFirstConnect && !visible && countUnread(messages, readId) > 0) notify.info(ANSWER_TEXT, 6_000);
+}
+
+const ANSWER_TEXT = 'Разработчик ответил вам. Меню → «Связь»';
 
 /**
  * Догнать пропущенное за разрыв связи (аудит 12.2026, п. 97).
@@ -124,6 +136,7 @@ export function useServerStream(): StreamStatus {
             useChatStore.getState().setCanModerate(event.payload.canModerate === true);
             // Поток снова пускает — значит блокировку сняли.
             useServerNoticeStore.getState().setBan(null);
+            void loadContact(event.payload.canModerate === true, !wasConnectedRef.current);
             if (shouldCatchUp(wasConnectedRef.current, Date.now() - startedAt)) catchUpAfterReconnect();
             wasConnectedRef.current = true;
             break;
@@ -145,6 +158,23 @@ export function useServerStream(): StreamStatus {
           case 'announcement.changed':
             useServerNoticeStore.getState().refreshAnnouncements();
             break;
+
+          case 'contact.message': {
+            const contact = useContactStore.getState();
+            contact.receive(event.payload);
+            if (event.payload.author === 'staff' && !contact.visible) notify.info(ANSWER_TEXT, 6_000);
+            break;
+          }
+
+          case 'contact.staff': {
+            const contact = useContactStore.getState();
+            void contact.loadThreads();
+            const { message, playerName } = event.payload;
+            if (message?.author === 'player' && !contact.visible) {
+              notify.info(`Вопрос от игрока ${playerName}: ${message.message.slice(0, 80)}`, 6_000);
+            }
+            break;
+          }
 
           case 'chat.deleted':
             useChatStore.getState().remove(event.payload.channel, event.payload.id);

@@ -20,10 +20,12 @@ import { startAIOracle, stopAIOracle } from './ai-oracle.js';
 import { startMarketSim, stopMarketSim, createMarketSimRoutes, getSnapshot, TICK_MS } from './market-sim/index.js';
 import { createP2PLendingRoutes, initP2PLendingTables, startP2PMaintenance, stopP2PMaintenance } from './p2p-lending.js';
 import { createOfflineTradingRoutes, initOfflineTradingTables } from './offline-trading.js';
-import { createAdminRoutes, createRoleGuard, initAdminTables, bootstrapRoleForEmail } from './admin.js';
+import { createAdminRoutes, createAuditLog, createRoleGuard, initAdminTables, bootstrapRoleForEmail } from './admin.js';
+import { createAiConnectionRoutes, initAiConnectionTable } from './ai-connection.js';
 import { createTileVisualRoutes, initTileVisualTables } from './tile-visuals.js';
 import { realtimeHub } from './realtime.js';
 import { createChatRoutes, initChatTables } from './chat.js';
+import { createContactRoutes, initContactTables } from './contact.js';
 import { createPlansRoutes, initPlansTables } from './plans.js';
 import { createDailyRoutes, initDailyTables } from './daily.js';
 import { createSaveRoutes, ensureCurrentSlot } from './saves.js';
@@ -780,6 +782,9 @@ await startStep('гильдия торговцев', () => startTradingGuild(sch
 
 // Чат: общий канал (гильдейский живёт в market.js вместе с таблицами гильдий)
 await startStep('таблицы чата', () => initChatTables(schemaPool));
+// Личная связь игрока с разработчиком и подключение нейросети (bigplan 65)
+await startStep('таблицы связи', () => initContactTables(schemaPool));
+await startStep('таблица подключения нейросети', () => initAiConnectionTable(schemaPool));
 
 // Списки производства: «что мне нужно построить» + заметки игрока (bigplan.md, пункт 37)
 await startStep('таблицы списков производства', () => initPlansTables(schemaPool));
@@ -825,6 +830,8 @@ createP2PLendingRoutes(app, pool, authMiddleware);
 
 // Чат: общий и гильдейский (bigplan.md, пункты 12, 13)
 createChatRoutes(app, pool, authMiddleware);
+// Связь с разработчиком (/api/contact, /api/admin/contact) — bigplan.md, пункт 65
+createContactRoutes(app, pool, authMiddleware, createRoleGuard(pool));
 
 // Списки производства (/api/plans) — bigplan.md, пункт 37
 createPlansRoutes(app, pool, authMiddleware);
@@ -832,6 +839,7 @@ createDailyRoutes(app, pool, authMiddleware);
 
 // Админ-панель (/api/admin/*) и публичные объявления (/api/announcements)
 createAdminRoutes(app, pool, authMiddleware);
+createAiConnectionRoutes(app, pool, authMiddleware, { guard: createRoleGuard(pool), audit: createAuditLog(pool) });
 
 /*
  * Восстановление доступа, смена пароля, список сессий (bigplan 55). SUPPORT_CONTACT — куда

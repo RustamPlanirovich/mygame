@@ -8,12 +8,14 @@
  * открытии панели: поток ничего не хранит и пропущенное за время разрыва не досылает.
  */
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Send, Trash2, Users, Globe, WifiOff } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { LifeBuoy, Send, Trash2, Users, Globe, WifiOff } from 'lucide-react';
 import { selectActiveMessages, useChatStore, type ChatChannel } from '../../features/chatStore';
+import { selectContactBadge, useContactStore } from '../../features/contactStore';
 import { useMarketStore } from '../../features/marketStore';
 import { EmptyState, Tabs, type TabItem } from '../ui';
 import { ConfirmDialog } from './ConfirmDialog';
+import { ContactPanel } from './ContactPanel';
 import type { ChatMessagePayload } from '../../utils/serverStream';
 
 const MAX_LENGTH = 500;
@@ -27,6 +29,39 @@ function formatTime(ts: number): string {
 export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const channel = useChatStore((s) => s.channel);
   const setChannel = useChatStore((s) => s.setChannel);
+  const unreadBy = useChatStore((s) => s.unreadBy);
+  const contactBadge = useContactStore(selectContactBadge);
+  // Ждёт ответ или вопрос — открываемся сразу на нём.
+  const [showContact, setShowContact] = useState(contactBadge > 0);
+
+  const tabs: TabItem<ChatChannel | 'contact'>[] = [
+    { id: 'global', label: 'Общий', icon: <Globe size={12} />, badge: unreadBy.global || undefined },
+    { id: 'guild', label: 'Гильдия', icon: <Users size={12} />, badge: unreadBy.guild || undefined },
+    { id: 'contact', label: 'Связь', icon: <LifeBuoy size={12} />, badge: contactBadge || undefined },
+  ];
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="px-3 pt-3">
+        <Tabs
+          items={tabs}
+          value={showContact ? 'contact' : channel}
+          onChange={(next) => {
+            setShowContact(next === 'contact');
+            if (next !== 'contact') setChannel(next);
+          }}
+          size="sm"
+        />
+      </div>
+      <div className="min-h-0 flex-1">
+        {showContact ? <ContactPanel /> : <ChannelView streamOnline={streamOnline} />}
+      </div>
+    </div>
+  );
+}
+
+function ChannelView({ streamOnline }: { streamOnline: boolean }) {
+  const channel = useChatStore((s) => s.channel);
   const messages = useChatStore(selectActiveMessages);
   const loading = useChatStore((s) => s.loading);
   const error = useChatStore((s) => s.error);
@@ -35,7 +70,6 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const sendGlobal = useChatStore((s) => s.sendGlobal);
   const sendGuild = useChatStore((s) => s.sendGuild);
   const clearUnread = useChatStore((s) => s.clearUnread);
-  const unreadBy = useChatStore((s) => s.unreadBy);
   const canModerate = useChatStore((s) => s.canModerate);
   const moderate = useChatStore((s) => s.moderate);
 
@@ -74,22 +108,12 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
    * сообщениях (аудит 12.2026, п. 99).
    */
   useLayoutEffect(() => {
+    stickRef.current = true;
+  }, [channel]);
+  useLayoutEffect(() => {
     const el = listRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
-
-  const openChannel = (next: ChatChannel) => {
-    stickRef.current = true;
-    setChannel(next);
-  };
-
-  const tabs: TabItem<ChatChannel>[] = useMemo(
-    () => [
-      { id: 'global', label: 'Общий', icon: <Globe size={12} />, badge: unreadBy.global || undefined },
-      { id: 'guild', label: 'Гильдия', icon: <Users size={12} />, badge: unreadBy.guild || undefined },
-    ],
-    [unreadBy],
-  );
 
   const canSend = channel === 'global' || Boolean(myGuild?.id);
 
@@ -114,8 +138,6 @@ export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2 p-3">
-      <Tabs items={tabs} value={channel} onChange={openChannel} size="sm" />
-
       {/* Состояние канала: без этого молчащий чат не отличить от отсутствия сообщений. */}
       {!streamOnline && (
         <div className="flex items-center gap-1.5 rounded border border-cyber-orange/40 bg-cyber-orange/10 px-2 py-1 text-[10px] text-cyber-orange">

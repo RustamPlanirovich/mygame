@@ -1,5 +1,5 @@
 /**
- * Оболочка админ-панели: одно модальное окно на весь экран и пять вкладок.
+ * Оболочка админ-панели: одно модальное окно на весь экран и вкладки.
  *
  * Данные каждой вкладки грузятся лениво — при первом переходе на неё. Загрузчики
  * стора сами ничего не делают, если раздел уже загружен и не помечен устаревшим,
@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from 'react';
 import {
+  BrainCircuit,
   History,
   LayoutDashboard,
   LogIn,
@@ -31,6 +32,7 @@ import {
   type AdminAuthLostReason,
   type AdminRole,
 } from '../../utils/adminApi';
+import { AdminAi } from './AdminAi';
 import { AdminOverview } from './AdminOverview';
 import { AdminPlayers } from './AdminPlayers';
 import { AdminPlayerDetail } from './AdminPlayerDetail';
@@ -41,7 +43,7 @@ import { AdminTiles } from './AdminTiles';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { RoleBadge } from './parts';
 
-type TabId = 'overview' | 'players' | 'audit' | 'announcements' | 'tiles' | 'maintenance';
+type TabId = 'overview' | 'players' | 'audit' | 'announcements' | 'tiles' | 'ai' | 'maintenance';
 
 const TAB_LABELS: Record<TabId, string> = {
   overview: 'Обзор',
@@ -49,6 +51,7 @@ const TAB_LABELS: Record<TabId, string> = {
   audit: 'Аудит',
   announcements: 'Объявления',
   tiles: 'Редактор игры',
+  ai: 'Нейросеть',
   maintenance: 'Обслуживание',
 };
 
@@ -103,6 +106,7 @@ export function AdminPanel({
       case 'tiles':
         // Конфигурацию тайлов грузит сам редактор: она нужна и игре, а не только панели.
         break;
+      case 'ai':
       case 'maintenance':
         break;
     }
@@ -143,6 +147,7 @@ export function AdminPanel({
       badge: announcementCount > 0 ? announcementCount : undefined,
     },
     { id: 'tiles', label: TAB_LABELS.tiles, icon: <MapIcon size={13} /> },
+    { id: 'ai', label: TAB_LABELS.ai, icon: <BrainCircuit size={13} /> },
     { id: 'maintenance', label: TAB_LABELS.maintenance, icon: <Wrench size={13} /> },
   ];
 
@@ -222,6 +227,7 @@ export function AdminPanel({
                   }}
                 />
               )}
+              {tab === 'ai' && <AdminAi viewerRole={role} />}
               {tab === 'maintenance' && <AdminMaintenance viewerRole={role} />}
             </ErrorBoundary>
           </div>

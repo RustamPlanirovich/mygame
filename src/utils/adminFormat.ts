@@ -207,6 +207,7 @@ const ACTION_LABELS: Record<string, string> = {
   'announcement.create': 'создание объявления',
   'announcement.delete': 'удаление объявления',
   'chat.delete': 'удаление сообщения чата',
+  'ai.connection': 'настройка нейросети',
   'maintenance.expire_orders': 'истечение ордеров',
   'maintenance.cleanup_sessions': 'уборка сессий',
   'maintenance.oracle_refresh': 'обновление оракула',

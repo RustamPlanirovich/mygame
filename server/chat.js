@@ -58,7 +58,7 @@ export function displayNameFromEmail(email) {
  * Нормализация текста сообщения.
  * Возвращает null, если сообщение непригодно (пустое или слишком длинное после обрезки).
  */
-export function normalizeMessage(raw) {
+export function normalizeMessage(raw, maxLength = MAX_MESSAGE_LENGTH) {
   if (typeof raw !== 'string') return null;
   /*
    * Управляющие символы заменяем пробелом. Дело не только в вёрстке: перевод строки ломает
@@ -67,7 +67,7 @@ export function normalizeMessage(raw) {
    */
   const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').trim();
   if (cleaned.length === 0) return null;
-  if (cleaned.length > MAX_MESSAGE_LENGTH) return null;
+  if (cleaned.length > maxLength) return null;
   return cleaned;
 }
 

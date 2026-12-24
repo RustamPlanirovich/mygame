@@ -541,6 +541,28 @@ export function createRoleGuard(pool) {
   };
 }
 
+/** Запись в журнал администратора. Никогда не бросает исключение наружу. */
+export function createAuditLog(pool) {
+  return async function audit(req, action, targetUserId, details) {
+    try {
+      await pool.query(
+        `INSERT INTO admin_audit_log (admin_id, admin_email, action, target_user_id, details, ip_address)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
+        [
+          req.userId ?? null,
+          req.actor?.email ?? req.userEmail ?? null,
+          action,
+          targetUserId ?? null,
+          JSON.stringify(redact(details ?? {})),
+          clientIp(req),
+        ]
+      );
+    } catch (e) {
+      console.error(`[admin] не удалось записать аудит (${action}):`, e?.message ?? e);
+    }
+  };
+}
+
 /** Что ответить администратору про выдачу, поставленную в очередь. */
 export function queuedGrantMessage({ otherSlot, streamConnected }) {
   // Клиент начисляет только в ту партию, для которой выдача: обещать «несколько секунд» нельзя.
@@ -566,25 +588,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
   const requireRole = createRoleGuard(pool);
   const guard = requireRole;
 
-  /** Запись в журнал администратора. Никогда не бросает исключение наружу. */
-  async function audit(req, action, targetUserId, details) {
-    try {
-      await pool.query(
-        `INSERT INTO admin_audit_log (admin_id, admin_email, action, target_user_id, details, ip_address)
-         VALUES ($1, $2, $3, $4, $5::jsonb, $6)`,
-        [
-          req.userId ?? null,
-          req.actor?.email ?? req.userEmail ?? null,
-          action,
-          targetUserId ?? null,
-          JSON.stringify(redact(details ?? {})),
-          clientIp(req),
-        ]
-      );
-    } catch (e) {
-      console.error(`[admin] не удалось записать аудит (${action}):`, e?.message ?? e);
-    }
-  }
+  const audit = createAuditLog(pool);
 
   /** Целевой игрок + проверки «нельзя трогать себя / персонал». */
   async function loadTarget(req, res, { forbidSelf = false, moderatorSafeOnly = false } = {}) {

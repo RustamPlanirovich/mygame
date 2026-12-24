@@ -855,3 +855,39 @@ export function maintenanceOracleRefresh(): Promise<OracleRefreshResponse> {
     method: 'POST',
   });
 }
+
+// ============================================================================
+// Подключение нейросети
+// ============================================================================
+
+export interface AiConnection {
+  baseUrl: string;
+  model: string;
+  hasKey: boolean;
+  /** Последние знаки ключа: сам ключ сервер не отдаёт. */
+  keyTail: string | null;
+  updatedAt: number | null;
+}
+
+export interface AiConnectionResponse extends OkResponse {
+  connection: AiConnection;
+}
+
+export interface AiTestResponse extends OkResponse {
+  answer: string;
+  tokens: number;
+  ms: number;
+}
+
+export function getAiConnection(): Promise<AiConnectionResponse> {
+  return request<AiConnectionResponse>('/api/admin/ai-connection');
+}
+
+/** `apiKey` не задан — прежний остаётся, пустая строка — удалить. */
+export function saveAiConnection(patch: { baseUrl: string; model: string; apiKey?: string }): Promise<AiConnectionResponse> {
+  return request<AiConnectionResponse>('/api/admin/ai-connection', { method: 'PUT', body: JSON.stringify(patch) });
+}
+
+export function testAiConnection(): Promise<AiTestResponse> {
+  return request<AiTestResponse>('/api/admin/ai-connection/test', { method: 'POST' });
+}

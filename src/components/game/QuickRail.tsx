@@ -1,5 +1,6 @@
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { useGameStore } from '../../features/gameStore';
+import { selectContactBadge, useContactStore } from '../../features/contactStore';
 import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
@@ -52,6 +53,8 @@ export function QuickRail({
   );
   // Закреплённые незакрытые пункты планов (пункт 37) — то, что игрок сам попросил не забыть.
   const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
+  // Ответ разработчика, а у персонала — вопросы игроков: на телефоне меню закрыто, и другого знака нет.
+  const contactBadge = useContactStore(selectContactBadge);
 
   // Замок первого забега (Scens/19, этап 1.1): исследования и цепочки появляются на рельсе
   // своим шагом, а не с первой секунды.
@@ -60,7 +63,7 @@ export function QuickRail({
   const rail = [...RAIL, ...(last ? [last] : [])].filter((item) => isSectionOpen(item.id, prestigeCount, scenario));
 
   const badgeFor = (id: PanelSectionId) => {
-    if (id === 'menu') return claimableQuests + pinnedPlanItems;
+    if (id === 'menu') return claimableQuests + pinnedPlanItems + contactBadge;
     if (id === 'combat') return enemies;
     return 0;
   };

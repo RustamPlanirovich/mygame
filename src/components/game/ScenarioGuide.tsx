@@ -178,6 +178,10 @@ export function ScenarioGuide() {
                       Показать где
                     </button>
                   )}
+                  {/* Застрявшему в первой главе спросить больше негде: чат открывает вторая (bigplan 65). */}
+                  <button type="button" className="btn btn-xs" onClick={() => openSection('contact')}>
+                    Спросить
+                  </button>
                   <button
                     type="button"
                     className="btn btn-xs flex items-center gap-1"
