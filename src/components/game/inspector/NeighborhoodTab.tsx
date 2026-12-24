@@ -199,12 +199,12 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
         )}
       </div>
 
-      {/* Что тик реально применяет: у множителя соседства одна цифра на весь тип здания. */}
+      {/* У множителя соседства одна цифра на весь вид здания — иначе «×1.10» здесь спорило бы с выпуском. */}
       {!platformId && (
-        <div className="text-[12px] text-content-muted">
-          Тик применяет к выпуску этого здания множитель соседства {formatMultiplier(appliedProximity)} —
-          среднее по всем клеткам, где оно стоит (бонус района входит сюда же).
-        </div>
+        <p className="text-[12px] text-content-muted">
+          Выпуск умножается на {formatMultiplier(appliedProximity)}: это среднее по всем клеткам, где стоит такое
+          здание, вместе с районом.
+        </p>
       )}
 
       {/* ── Кто рядом ── */}

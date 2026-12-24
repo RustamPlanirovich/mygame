@@ -45,7 +45,7 @@ export function ProblemText({
 }) {
   switch (problem.kind) {
     case 'ruined':
-      return <>жила выработана — здание можно только разобрать</>;
+      return <>жила выработана, остаётся разобрать</>;
     case 'unpowered':
       // У платформы сеть общая: дело не в расстоянии до генератора, а в нехватке.
       if (onPlatform) return <>нет энергии</>;
