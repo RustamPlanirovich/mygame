@@ -4,7 +4,8 @@
 
 import { memo, useMemo } from 'react';
 import { useFinanceStore } from '../../../features/financeStore';
-import { formatNumber, formatTime, D } from '../../../core/math/format';
+import { formatNumber, D } from '../../../core/math/format';
+import { formatTimeLeft } from '../../../features/marketEscrow';
 import { Sparkline, Stat } from '../../ui';
 import { IconText } from '../../ui/icons';
 
@@ -70,7 +71,7 @@ function NetWorthTrackerImpl() {
     // Пишем столько, сколько данных есть на самом деле: сразу после старта это минуты, а
     // подпись обещала сутки (аудит 12.2026, п. 194).
     const span = now - last24h[0].timestamp;
-    const period = span >= 23 * 60 * 60 * 1000 ? 'за 24 ч' : `за ${formatTime(Math.round(span / 60_000) * 60)}`;
+    const period = span >= 23 * 60 * 60 * 1000 ? 'за 24 ч' : `за ${formatTimeLeft(Math.max(span, 60_000), 0)}`;
 
     return { change24h, changePercent24h, high, low, trend, period };
   }, [netWorth, netWorthHistory]);

@@ -95,11 +95,14 @@ function FinancePanelImpl({ creditsBalance, onTransfer }: FinancePanelProps) {
 
   const loansBadge = activeLoans + activeP2PLoans.length;
 
-  const tabs: TabItem<FinanceTab>[] = [
+  // Две строки, как у общей биржи: в одной прокручиваемой вкладка P2P обрывалась на полуслове (bigplan 71).
+  const moneyTabs: TabItem<FinanceTab>[] = [
     { id: 'overview', label: 'Обзор', icon: <span aria-hidden="true"><GameIcon icon="📊" /></span> },
     { id: 'bank', label: 'Банк', icon: <span aria-hidden="true"><GameIcon icon="🏦" /></span> },
     { id: 'stocks', label: 'Акции', icon: <span aria-hidden="true"><GameIcon icon="📈" /></span> },
     { id: 'funds', label: 'Фонды', icon: <span aria-hidden="true"><GameIcon icon="💼" /></span> },
+  ];
+  const debtTabs: TabItem<FinanceTab>[] = [
     {
       id: 'loans',
       label: 'Кредиты',
@@ -160,9 +163,9 @@ function FinancePanelImpl({ creditsBalance, onTransfer }: FinancePanelProps) {
         </div>
       </div>
 
-      {/* Табы: семь штук в 400px не влезают — ряд прокручивается */}
-      <div className="shrink-0 overflow-x-auto px-3 pt-2">
-        <Tabs items={tabs} value={activeTab} onChange={setActiveTab} size="sm" scroll />
+      <div className="shrink-0 space-y-1 px-3 pt-2">
+        <Tabs items={moneyTabs} value={activeTab} onChange={setActiveTab} size="sm" />
+        <Tabs items={debtTabs} value={activeTab} onChange={setActiveTab} size="sm" />
       </div>
 
       {/* Контент */}

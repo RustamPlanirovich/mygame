@@ -11,6 +11,7 @@ import { ADVISOR_PRICES } from '../../../core/gameTypes.ai';
 import type { FinancialAdvisorTier, AdvisorRecommendation } from '../../../core/gameTypes.ai';
 import { Badge, EmptyState, Field, Panel, Stat } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
+import { notify } from '../../../utils/notifications';
 
 // memo: родительская FinancePanel рендерится на каждый тик, пропсов у компонента нет.
 export const AIAdvisor = memo(AIAdvisorImpl);
@@ -56,7 +57,7 @@ function AIAdvisorImpl() {
         accumulatedLoss: '0',
       },
     }));
-    alert('✅ Stop-loss сброшен. Автотрейдер возобновит работу.');
+    notify.success('Защита от убытков сброшена: автотрейдер возобновит работу.');
   };
 
   // Проверяем статус AI при загрузке
@@ -111,9 +112,9 @@ function AIAdvisorImpl() {
     });
 
     if (success) {
-      alert(`✅ ${tier === 'basic' ? 'Базовый' : 'Премиум'} советник активирован!`);
+      notify.success(`${tier === 'basic' ? 'Базовый' : 'Премиум'} советник подключён`);
     } else {
-      alert('❌ Недостаточно средств на банковском счёте');
+      notify.error('Недостаточно средств на банковском счёте');
     }
   };
 
@@ -124,15 +125,16 @@ function AIAdvisorImpl() {
     });
 
     if (success) {
-      alert(`✅ Апгрейд до Премиум советника выполнен!`);
+      notify.success('Советник улучшен до премиум-версии');
     } else {
-      alert(`❌ Недостаточно средств. Нужно ${formatNumber(upgradeCost)} ₡`);
+      notify.error(`Недостаточно средств на банковском счёте: нужно ${formatNumber(upgradeCost)} ₡`);
     }
   };
 
   const handleExecute = async (rec: AdvisorRecommendation) => {
     const { success, message, error } = await executeRecommendation(rec.id);
-    alert(success ? `✅ ${message}` : `❌ Совет не выполнен. ${error}`);
+    if (success) notify.success(message ?? 'Совет выполнен');
+    else notify.error(`Совет не выполнен. ${error}`);
   };
 
   const getSentimentEmoji = (sentiment: string) => {

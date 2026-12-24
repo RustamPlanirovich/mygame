@@ -38,6 +38,8 @@ function CreditScoreImpl({ score, compact = false }: CreditScoreProps) {
           className="w-3 h-3 rounded-full"
           style={{ backgroundColor: color }}
         />
+        {/* Без подписи число рядом с монеткой читалось как «600 кредитов» (bigplan 71). */}
+        <span className="text-xs text-slate-400">Рейтинг</span>
         <span className="font-mono font-bold tabular-nums" style={{ color }}>
           {score}
         </span>

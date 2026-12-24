@@ -3,7 +3,7 @@
  * Просмотр акций, покупка и продажа
  */
 
-import { memo, useState, useMemo } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { getEffectiveDividendYield, useFinanceStore } from '../../../features/financeStore';
 import { DIVIDEND_PRINCIPAL_CAP } from '../../../core/constants/financeParams';
 import { formatNumber, D } from '../../../core/math/format';
@@ -11,6 +11,7 @@ import { getStockSectorName, getVolatilityName, FINANCE_CONFIG } from '../../../
 import type { StockSector } from '../../../core/gameTypes.finance';
 import { Alert, EmptyState, Panel, Stat } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
+import { notify } from '../../../utils/notifications';
 
 type SortBy = 'symbol' | 'price' | 'change' | 'volume' | 'dividend';
 type SortOrder = 'asc' | 'desc';
@@ -51,6 +52,12 @@ function StockMarketImpl() {
   // Бумагу берём из каталога по id. Раньше здесь лежал её снимок на момент клика, и окно часами
   // показывало старую цену, а сделка шла по новой (аудит 12.2026, п. 194).
   const selectedStock = stocks.find((s) => s.id === selectedId) ?? null;
+
+  // Карточка сделки стоит под таблицей, ниже края панели: без прокрутки нажатие выглядело пустым (bigplan 71).
+  const dealRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (selectedId) dealRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [selectedId]);
 
   // Фильтрация и сортировка
   const filteredStocks = useMemo(() => {
@@ -96,7 +103,7 @@ function StockMarketImpl() {
     if (result.success) {
       setBuyAmount('');
     } else {
-      alert(result.error);
+      notify.error(result.error ?? 'Сделка не прошла');
     }
   };
 
@@ -109,7 +116,7 @@ function StockMarketImpl() {
     if (result.success) {
       setSellAmount('');
     } else {
-      alert(result.error);
+      notify.error(result.error ?? 'Сделка не прошла');
     }
   };
 
@@ -264,6 +271,7 @@ function StockMarketImpl() {
 
       {/* Панель торговли */}
       {selectedStock && (
+        <div ref={dealRef} className="scroll-mt-2">
         <Panel
           icon={<span className="text-2xl"><GameIcon icon={selectedStock.emoji} /></span>}
           title={selectedStock.symbol}
@@ -328,7 +336,7 @@ function StockMarketImpl() {
                 <Stat label="Ваши акции:" value={`${formatNumber(D(position.shares))} шт.`} />
                 <Stat label="Ср. цена:" value={`${formatNumber(D(position.avgBuyPrice))} ₡`} />
                 <Stat
-                  label="P&L:"
+                  label="Прибыль/убыток:"
                   value={`${D(position.unrealizedPnL).gt(0) ? '+' : ''}${formatNumber(D(position.unrealizedPnL))} ₡`}
                   tone={
                     D(position.unrealizedPnL).gt(0)
@@ -423,6 +431,7 @@ function StockMarketImpl() {
             </div>
           </div>
         </Panel>
+        </div>
       )}
     </div>
   );

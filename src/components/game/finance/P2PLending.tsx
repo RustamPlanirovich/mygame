@@ -12,6 +12,9 @@ import { P2P_LENDING_CONFIG } from '../../../core/gameTypes.ai';
 import type { P2PLoanOffer, P2PLoan } from '../../../core/gameTypes.ai';
 import { EmptyState, Field, Panel, Stat, Tabs, type TabItem } from '../../ui';
 import { GameIcon } from '../../ui/icons';
+import { p2pBorrowMessage, p2pBorrowTerms } from '../../../core/systems/p2pTerms';
+import { askConfirm } from '../../../features/confirmStore';
+import { notify } from '../../../utils/notifications';
 
 type P2PTab = 'market' | 'my-offers' | 'as-lender' | 'as-borrower' | 'create' | 'requests';
 
@@ -77,7 +80,7 @@ function P2PLendingImpl() {
     // Проверяем баланс
     const amount = D(createForm.amount);
     if (amount.gt(availableCredits)) {
-      alert('❌ Недостаточно кредитов в сейфе');
+      notify.error('Недостаточно кредитов в сейфе');
       return;
     }
 
@@ -90,51 +93,61 @@ function P2PLendingImpl() {
     );
 
     if (result.success) {
-      alert(`✅ Оффер создан! ${formatNumber(amount)} ₡ заблокировано до взятия кредита или отмены.`);
+      notify.success(`Предложение создано: ${formatNumber(amount)} ₡ заморожено, пока заём не возьмут или вы не отмените.`);
       setActiveTab('my-offers');
     } else {
-      alert(`❌ Ошибка: ${result.error}`);
+      notify.error(result.error ?? 'Не удалось создать предложение');
     }
   };
 
   const handleCancelOffer = async (offer: P2PLoanOffer) => {
     const success = await cancelP2POffer(offer.id);
     if (success) {
-      alert(`✅ Оффер отменён. ${formatNumber(D(offer.amount))} ₡ возвращено в сейф биржи.`);
+      notify.success(`Предложение отменено: ${formatNumber(D(offer.amount))} ₡ вернулось в сейф биржи.`);
     } else {
-      alert('❌ Не удалось отменить оффер');
+      notify.error('Не удалось отменить предложение');
     }
   };
 
   const handleBorrow = async (offer: P2PLoanOffer) => {
     if (creditScore < offer.minCreditScore) {
-      alert(`❌ Ваш кредитный рейтинг (${creditScore}) ниже требуемого (${offer.minCreditScore})`);
+      notify.error(`Кредитору нужна репутация от ${offer.minCreditScore}, у вас ${creditScore}`);
       return;
     }
+    const { collateral } = p2pBorrowTerms(offer, Date.now());
+    if (collateral.gt(availableCredits)) {
+      notify.error(`Для залога нужно ${formatNumber(collateral)} ₡ в сейфе, а в нём ${formatNumber(availableCredits)} ₡`);
+      return;
+    }
+    // Раньше деньги брались с одного касания, без суммы возврата, срока и залога (bigplan 71).
+    const agreed = await askConfirm({
+      title: `Взять ${formatNumber(D(offer.amount))} ₡ в долг?`,
+      message: p2pBorrowMessage(offer, Date.now()),
+      confirmText: 'Взять заём',
+    });
+    if (!agreed) return;
 
     const result = await borrowP2P(offer.id, creditScore);
     if (result.success) {
-      alert(
-        `✅ Кредит получен! ${formatNumber(D(result.amountReceived || '0'))} ₡ зачислено в сейф биржи.`
-      );
+      notify.success(`Заём получен: ${formatNumber(D(result.amountReceived || '0'))} ₡ в сейфе биржи.`);
       setActiveTab('as-borrower');
     } else {
-      alert(`❌ Ошибка: ${result.error}`);
+      notify.error(result.error ?? 'Не удалось взять заём');
     }
   };
 
   const handlePayLoan = async (loan: P2PLoan, amount: string) => {
     const payAmount = D(amount);
     if (payAmount.gt(availableCredits)) {
-      alert('❌ Недостаточно кредитов в сейфе');
+      notify.error('Недостаточно кредитов в сейфе');
       return;
     }
 
     const result = await payP2PLoan(loan.id, amount);
     if (result.success) {
-      alert(`✅ Платёж ${formatNumber(payAmount)} ₡ проведён успешно!`);
+      notify.success(`Платёж ${formatNumber(payAmount)} ₡ проведён`);
     } else {
-      alert(`❌ Ошибка: ${result.error}`);
+      notify.error(result.error ?? 'Платёж не прошёл');
     }
   };
 
@@ -142,10 +155,13 @@ function P2PLendingImpl() {
   const activeAsLenderCount = myLoansAsLender.filter((l) => l.status === 'active').length;
   const activeAsBorrowerCount = myLoansAsBorrower.filter((l) => l.status === 'active').length;
 
-  const tabs: TabItem<P2PTab>[] = [
+  // Две строки, а не одна с прокруткой: «Я кредитор» и «Я заёмщик» прятались за краем (bigplan 71).
+  const marketTabs: TabItem<P2PTab>[] = [
     { id: 'market', label: 'Рынок', icon: <span aria-hidden="true"><GameIcon icon="🏪" /></span> },
     { id: 'requests', label: 'Запросы финансирования' },
     { id: 'create', label: 'Создать', icon: <span aria-hidden="true"><GameIcon icon="➕" /></span> },
+  ];
+  const myTabs: TabItem<P2PTab>[] = [
     {
       id: 'my-offers',
       label: 'Мои офферы',
@@ -219,13 +235,13 @@ function P2PLendingImpl() {
           <input aria-label="Сумма перевода" type="number" min="0.000001" step="0.000001" value={transferAmount} onChange={e => setTransferAmount(e.target.value)} />
           <button className="btn-primary" disabled={busy} onClick={() => perform(async () => {
             const result = await depositToVault(VAULT_CREDITS, transferAmount);
-            if (!result.ok) alert(result.message);
-            else if (result.warning) alert(result.warning);
+            if (!result.ok) notify.error(result.message ?? 'Операция с сейфом не прошла');
+            else if (result.warning) notify.warning(result.warning);
           })}>Пополнить из колонии</button>
           <button className="btn" disabled={busy} onClick={() => perform(async () => {
             const result = await withdrawFromVault(VAULT_CREDITS, transferAmount);
-            if (!result.ok) alert(result.message);
-            else if (result.warning) alert(result.warning);
+            if (!result.ok) notify.error(result.message ?? 'Операция с сейфом не прошла');
+            else if (result.warning) notify.warning(result.warning);
           })}>Вывести в колонию</button>
         </div>
         <p className="text-xs text-slate-400 mt-2">Комиссия выдачи — 1% суммы займа. По новым займам комиссия возврата — 1% процентов; основной долг возвращается полностью. Старые займы сохраняют прежнюю комиссию 1% платежа.</p>
@@ -261,9 +277,9 @@ function P2PLendingImpl() {
         </Panel>
       )}
 
-      {/* Табы: пять штук с подписями — ряд прокручивается, а не распирает панель */}
-      <div className="overflow-x-auto">
-        <Tabs items={tabs} value={activeTab} onChange={setActiveTab} size="sm" scroll />
+      <div className="space-y-1">
+        <Tabs items={marketTabs} value={activeTab} onChange={setActiveTab} size="sm" />
+        <Tabs items={myTabs} value={activeTab} onChange={setActiveTab} size="sm" />
       </div>
 
       {/* Контент */}
@@ -274,9 +290,14 @@ function P2PLendingImpl() {
             <div className="flex items-center justify-between mb-2">
               <h4 className="font-bold">Доступные кредиты</h4>
               <div className="text-sm text-slate-400">
-                Ваш рейтинг: <span className="font-mono tabular-nums">{creditScore}</span>
+                Ваша репутация заёмщика: <span className="font-mono tabular-nums">{creditScore}</span>
               </div>
             </div>
+            {/* Рядом, в «Кредитах», стоит банковский рейтинг: два разных числа звались одинаково (bigplan 71). */}
+            <p className="text-xs text-slate-400">
+              Репутация — у игроков, банковский рейтинг на неё не влияет. Начинается с 500, каждый возвращённый заём — +10,
+              просрочка снижает.
+            </p>
 
             {p2pOffers.length === 0 ? (
               <EmptyState title="Нет доступных офферов" />
@@ -302,7 +323,7 @@ function P2PLendingImpl() {
                     <div className="flex items-center gap-4 text-sm text-slate-400">
                       <span>Кредитор: {offer.lenderName}</span>
                       {offer.requiresCollateral && <span>Залог кредитами на всю сумму долга</span>}
-                      <span>Мин. рейтинг: <span className="font-mono tabular-nums">{offer.minCreditScore}</span></span>
+                      <span>Репутация от: <span className="font-mono tabular-nums">{offer.minCreditScore}</span></span>
                       <span>До: <span className="font-mono tabular-nums">{formatDate(offer.expiresAt)}</span></span>
                     </div>
                   </div>
@@ -323,7 +344,7 @@ function P2PLendingImpl() {
                 <p className="text-xs text-slate-400">Возврат обеспечен резервом гильдии. Предложение до {formatDate(request.expiresAt)}.</p>
                 <button className="btn-primary" disabled={busy || D(request.amount).gt(availableCredits)} onClick={() => perform(async () => {
                   const result = await fundP2PRequest(request.id);
-                  if (!result.success) alert(result.error);
+                  if (!result.success) notify.error(result.error ?? 'Не удалось выдать заём');
                   else setActiveTab('as-lender');
                 })}>Предоставить заём</button>
               </div>
@@ -374,7 +395,7 @@ function P2PLendingImpl() {
                 />
               </Field>
 
-              <Field label="Мин. рейтинг заёмщика">
+              <Field label="Мин. репутация заёмщика">
                 <input
                   type="number"
                   value={createForm.minCreditScore}
