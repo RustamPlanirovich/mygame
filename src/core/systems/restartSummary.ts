@@ -26,6 +26,7 @@ import {
   getTotalPrestigeBonuses,
   qpPerEnding,
   quantumPointBreakdown,
+  quantumPointSources,
   type QuantumPointsInput,
 } from '../constants/prestige';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
@@ -37,6 +38,22 @@ import { formatPoints } from './confirmTexts';
 import { hasFunds } from './funding';
 import { resolveRunMap } from './mapRun';
 
+/** Строка «Получите»: что, сколько его и по какому тарифу, сколько это очков. */
+export interface RestartRow {
+  label: string;
+  note: string;
+  value: string;
+  /** Источник пока не платит — строка серая, но на месте. */
+  idle?: boolean;
+}
+
+/** Блок для вопроса и вкладки: рисует components/game/OutcomeBlocks.tsx. */
+export interface OutcomeBlock {
+  tone: 'gain' | 'lose' | 'keep';
+  title: string;
+  items: string[];
+}
+
 export interface RestartSummary {
   /** Почему сейчас, может быть, не стоит; `null` — предупреждать не о чем. */
   warning: string | null;
@@ -46,14 +63,16 @@ export interface RestartSummary {
   sandbox: string | null;
   keep: string[];
   lose: string[];
-  /** Колонка «Получите»: из чего сложилось. */
-  gain: string[];
-  /** То же для вопроса — коротко: разложение на слагаемые там читать некогда. */
+  /** «Получите» престижа таблицей: из чего сложились очки. У остальных перезапусков — пусто, говорит `prize`. */
+  rows: RestartRow[];
+  /** «Получите» коротко: в вопросе разложение на слагаемые читать некогда. */
   prize: string[];
 }
 
 const count = (n: number, one: string, few: string, many: string): string => `${formatPoints(n)} ${plural(n, one, few, many)}`;
 const times = (value: number): string => formatMultiplier(value);
+const plus = (qp: number): string => (qp > 0 ? `+${formatPoints(qp)}` : '0');
+const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 /**
  * Престиж сносит мегаструктуры, а вознесению нужны все в одном забеге. `null` — предупреждать не о чем.
@@ -139,6 +158,8 @@ export interface PrestigeFacts {
 
 export function prestigeSummary({ state, target, losses, points, multiplier, hasAdvisor }: PrestigeFacts): RestartSummary {
   const breakdown = quantumPointBreakdown(points);
+  const sources = quantumPointSources(points);
+  const sourceIds = new Set<string>(sources.map((source) => source.id));
   const gain = Math.floor(breakdown.total * multiplier);
   const upgrades = Object.values(state.prestige.upgrades).filter((level) => (level ?? 0) > 0).length;
   const blueprints = state.prestige.blueprints?.length ?? 0;
@@ -160,15 +181,23 @@ export function prestigeSummary({ state, target, losses, points, multiplier, has
       ...keptByAnyRestart(state, hasAdvisor),
     ],
     lose: lostByAnyRestart(state, losses, retainedByUpgrades(state)),
-    gain: [
-      ...breakdown.terms.map((term) => `${term.label}: +${formatPoints(term.qp)}`),
-      ...(paidGalaxies > 0 ? [`галактики, оплаченные раньше: ${paidGalaxies} — платят один раз до вознесения`] : []),
-      ...(state.prestige.prestigeCount > 0 ? [`штраф за повторы: ×${breakdown.penalty.toFixed(2)}`] : []),
-      ...(breakdown.chapterBonus > 0 ? [`глава пройдена: +${formatPoints(breakdown.chapterBonus)}`] : []),
-      ...(multiplier !== 1
-        ? [`множители артефактов, вознесения, повторяемых исследований и галактик: ×${multiplier.toFixed(2)}`]
+    rows: [
+      // Пять источников, которые растит сам игрок, — всегда: ноль тоже ответ, чем поднять число (bigplan 73).
+      ...sources.map(({ label, amount, tariff, qp }) => ({ label: `${label} ${amount}`, note: tariff, value: plus(qp), idle: qp === 0 })),
+      ...breakdown.terms
+        .filter((term) => !sourceIds.has(term.id))
+        .map((term) => ({ label: upperFirst(term.label), note: '', value: plus(term.qp) })),
+      ...(paidGalaxies > 0
+        ? [{ label: `Галактики, оплаченные раньше: ${paidGalaxies}`, note: 'платят один раз до вознесения', value: '0', idle: true }]
         : []),
-      `итого: ${formatPoints(gain)} QP`,
+      ...(state.prestige.prestigeCount > 0
+        ? [{ label: 'Штраф за повторы', note: count(state.prestige.prestigeCount, 'престиж', 'престижа', 'престижей'), value: `×${breakdown.penalty.toFixed(2)}` }]
+        : []),
+      ...(breakdown.chapterBonus > 0 ? [{ label: 'Глава пройдена', note: 'вне штрафа', value: plus(breakdown.chapterBonus) }] : []),
+      ...(multiplier !== 1
+        ? [{ label: 'Множители', note: 'артефакты, вознесение, повторяемые исследования, галактики', value: `×${multiplier.toFixed(2)}` }]
+        : []),
+      { label: 'Итого', note: '', value: `${formatPoints(gain)} QP` },
     ],
     prize: [`${formatPoints(gain)} Quantum Points`],
   };
@@ -262,7 +291,7 @@ export function ascensionSummary({ state, losses, gain, hasAdvisor }: AscensionF
       ...(closing.length > 0 ? [`разделы закроются до своих глав: ${closedSectionsText(closing)}`] : []),
       ...lostByAnyRestart(state, losses, NOTHING_RETAINED),
     ],
-    gain: reward,
+    rows: [],
     prize: reward,
   };
 }
@@ -286,7 +315,7 @@ export function sandboxExitSummary({ state, target, losses, hasAdvisor }: Sandbo
       ...keptByAnyRestart(state, hasAdvisor),
     ],
     lose: lostByAnyRestart(state, losses, { ...retainedByUpgrades(state), stockPercent: 0 }),
-    gain: nothing,
+    rows: [],
     prize: nothing,
   };
 }
@@ -303,7 +332,27 @@ export function waitAdvice({ now, inHour, inTwoHours }: { now: number; inHour: n
   return `примерно ${formatPoints(inHour - now)} QP за ближайший час при нынешних ставках валют.`;
 }
 
-/** Тот же список — текстом для окна вопроса. */
+/**
+ * Окно вопроса: сверху то, что меняет решение (снос мегаструктур, планета), ниже — те же три блока, что на
+ * вкладке. Сплошным текстом на двадцать строк их никто не дочитывал (bigplan 73).
+ */
+export function restartQuestion(
+  { warning, planet, sandbox, prize, lose, keep }: RestartSummary,
+  note = 'Отменить нельзя.',
+): { warning?: string; message: string; blocks: OutcomeBlock[]; note: string } {
+  return {
+    warning: warning ?? undefined,
+    message: [planet, sandbox].filter((line) => line !== null).join('\n\n'),
+    blocks: [
+      { tone: 'gain', title: 'Получите', items: prize },
+      { tone: 'lose', title: 'Уйдёт', items: lose },
+      { tone: 'keep', title: 'Останется', items: keep },
+    ],
+    note,
+  };
+}
+
+/** Тот же список — сплошным текстом: им пользуется выход из песочницы. */
 export function restartMessage({ warning, planet, sandbox, prize, lose, keep }: RestartSummary): string {
   return [
     ...[warning, planet, sandbox].filter((line) => line !== null),

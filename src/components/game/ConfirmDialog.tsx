@@ -1,6 +1,8 @@
 import { useEffect } from 'react';
 import { AlertTriangle, Info, CheckCircle } from 'lucide-react';
+import type { OutcomeBlock } from '../../core/systems/restartSummary';
 import { Modal } from '../ui';
+import { OutcomeBlocks } from './OutcomeBlocks';
 
 type DialogType = 'confirm' | 'alert' | 'warning' | 'success';
 
@@ -8,6 +10,10 @@ interface ConfirmDialogProps {
   isOpen: boolean;
   title: string;
   message: string;
+  /** Предупреждение над сообщением, последствия списками под ним и строка после них (features/confirmStore.ts). */
+  warning?: string;
+  blocks?: OutcomeBlock[];
+  note?: string;
   type?: DialogType;
   confirmText?: string;
   cancelText?: string;
@@ -26,6 +32,9 @@ export const ConfirmDialog = ({
   isOpen,
   title,
   message,
+  warning,
+  blocks,
+  note,
   type = 'confirm',
   confirmText = 'Подтвердить',
   cancelText = 'Отмена',
@@ -121,7 +130,10 @@ export const ConfirmDialog = ({
       }
     >
       <div className="p-4">
+        {warning && <p className="mb-2 text-sm font-semibold text-warning">{warning}</p>}
         <p className="text-gray-300 whitespace-pre-wrap">{message}</p>
+        {blocks && <OutcomeBlocks blocks={blocks} className="mt-3" />}
+        {note && <p className="mt-3 text-sm text-gray-300">{note}</p>}
       </div>
     </Modal>
   );

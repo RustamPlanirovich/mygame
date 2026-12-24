@@ -11,11 +11,18 @@
  */
 
 import { create } from 'zustand';
+import type { OutcomeBlock } from '../core/systems/restartSummary';
 import { getCachedSettings } from '../utils/settingsApi';
 
 export interface ConfirmRequest {
   title: string;
   message: string;
+  /** Жёлтая строка над сообщением: почему, может быть, не стоит (bigplan 73). */
+  warning?: string;
+  /** Что получите, что уйдёт и что останется — тремя блоками под сообщением (bigplan 73). */
+  blocks?: OutcomeBlock[];
+  /** Последняя строка под блоками: «Отменить нельзя». */
+  note?: string;
   /** Подпись кнопки согласия: глагол того, что произойдёт, а не «ОК». */
   confirmText: string;
   /** Подпись отказа, по умолчанию «Отмена». Нужна, когда сам вопрос об отмене: «Отмена / Отменить» — загадка. */

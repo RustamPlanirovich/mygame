@@ -412,7 +412,7 @@ export function scenarioGoal(state: GameState): ScenarioGoal {
     kind: next ? 'restart' : 'ascension',
     stepId: null,
     ...(next ? restartGoal(state, chapter, next) : ascensionGoal(state)),
-    where: next ? 'Панель «Престиж»' : 'Панель «Престиж», вкладка «Вознесение»',
+    where: next ? 'Панель «Престиж», вкладка «Перезапуск»' : 'Панель «Престиж», вкладка «Вознесение»',
     section: 'prestige',
     buildCategory: undefined,
     button: 'Открыть «Престиж»',

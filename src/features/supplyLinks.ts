@@ -13,7 +13,8 @@ export function supplyLink(place: SupplyPlace | null): IcarusLink | null {
     case 'research':
       return { label: 'Исследования', target: { kind: 'section', section: 'research' } };
     case 'prestige':
-      return { label: 'Престиж', target: { kind: 'section', section: 'prestige' } };
+      // Здание закрыто чертежом: чертежи — своя вкладка (bigplan 73).
+      return { label: 'Чертежи', target: { kind: 'section', section: 'prestige', prestigeTab: 'blueprints' } };
     case 'spot':
       return { label: 'Рынок базы', target: { kind: 'section', section: 'market', marketTab: 'spot' } };
     case 'exchange':

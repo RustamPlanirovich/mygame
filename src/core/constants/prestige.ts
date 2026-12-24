@@ -3,6 +3,7 @@ import type { EndingId, PrestigeUpgrade, PrestigeUpgradeId, PrestigeState } from
 import { quantumPointsForPeak } from '../systems/runPeak';
 import { balanceNumber, tuneFields, type BalanceSpec } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
+import { formatNumber } from '../math/format';
 import { GAME_ENDINGS } from './megastructures';
 
 const CHAPTER_CLEAR_QP_PARAM = balanceNumber({
@@ -219,7 +220,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
     prerequisites: ['quantum_production', 'quantum_research'],
     effects: {
       gameSpeedMultiplier: 2.0,
-      special: 'Переключатель — в шапке вкладки «Престиж»',
+      special: 'Переключатель — на вкладке «Улучшения»',
     },
     tier: 2,
     category: 'special',
@@ -508,6 +509,61 @@ function currencyTerm(
     label: softened ? `${label}, выше ${knee.get().toLocaleString('ru-RU')} QP — медленнее` : label,
     qp: softenedPoints(amount, perPoint.get(), knee.get()),
   };
+}
+
+/** Источник очков, который растит сам забег: сколько есть, по какому тарифу и сколько это QP. */
+export interface QuantumPointSource {
+  id: 'peak' | 'technologies' | 'credits' | 'research' | 'influence';
+  label: string;
+  /** Сколько набрано, вместе с единицей: «136K ₡». */
+  amount: string;
+  /** «1 QP за 500K ₡»; за порогом — ещё и о том, что отдача упала. */
+  tariff: string;
+  qp: number;
+}
+
+/**
+ * Все пять источников, и с нулём тоже (bigplan 73). Разложение ниже нули опускает, и экран перезапуска молчал
+ * о том, что кредиты и влияние вообще платят: «Получите» состояло из двух строк, а чем поднять число, было не узнать.
+ */
+export function quantumPointSources(state: QuantumPointsInput): QuantumPointSource[] {
+  const currency = (
+    id: 'credits' | 'research' | 'influence',
+    label: string,
+    amount: Decimal,
+    unit: string,
+    perPoint: { get(): number },
+    knee: { get(): number },
+  ): QuantumPointSource => ({
+    id,
+    label,
+    amount: `${formatNumber(Decimal.max(amount, 0))}${unit}`,
+    // «500K», а не «500.00K»: тариф — круглое число, сотые в нём ничего не значат.
+    tariff: `1 QP за ${formatNumber(perPoint.get()).replace(/\.0+(?=\D|$)/, '')}${unit}${
+      amount.div(perPoint.get()).gt(knee.get()) ? `, выше ${knee.get().toLocaleString('ru-RU')} QP — медленнее` : ''
+    }`,
+    qp: softenedPoints(amount, perPoint.get(), knee.get()),
+  });
+  const technologies = state.technologiesResearched ?? 0;
+  return [
+    {
+      id: 'peak',
+      label: 'Пик производства',
+      amount: `${formatNumber(state.peakValuePerSec ?? 0)} ₡/с`,
+      tariff: 'корень из этого числа',
+      qp: quantumPointsForPeak(state.peakValuePerSec),
+    },
+    {
+      id: 'technologies',
+      label: 'Технологии',
+      amount: String(technologies),
+      tariff: `1 QP за ${QP_TECHNOLOGIES_PER_POINT.get()}`,
+      qp: Math.floor(technologies / QP_TECHNOLOGIES_PER_POINT.get()),
+    },
+    currency('credits', 'Кредиты забега', state.runCredits, ' ₡', QP_CREDITS_PER_POINT, QP_CREDITS_KNEE),
+    currency('research', 'Остаток очков исследований', state.researchPoints, ' ОИ', QP_RESEARCH_PER_POINT, QP_RESEARCH_KNEE),
+    currency('influence', 'Влияние', state.influence, '', QP_INFLUENCE_PER_POINT, QP_INFLUENCE_KNEE),
+  ];
 }
 
 /**

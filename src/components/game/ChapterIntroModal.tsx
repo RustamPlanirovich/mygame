@@ -11,13 +11,28 @@
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../../features/gameStore';
 import { followGoalLink } from '../../features/goalNavigation';
+import { useUiStore, type PrestigeTabId } from '../../features/uiStore';
 import { goalLinks } from '../../core/systems/goalLinks';
+import { canOpenSection } from '../../core/systems/sectionAccess';
 import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
 import { formatPoints } from '../../core/systems/confirmTexts';
 import { ascensionRewardLines } from '../../core/systems/restartSummary';
 import { chapterIntro, scenarioGoal } from '../../core/systems/scenarioGoal';
 import { Modal } from '../ui';
 import { IconText } from '../ui/icons';
+
+function Spend({ have, onSpend }: { have: string; onSpend: () => void }) {
+  return (
+    <div className="flex items-center justify-between gap-3 rounded border border-edge px-3 py-2">
+      <span className="text-sm text-content-primary">
+        У вас <b className="text-info">{have}</b>
+      </span>
+      <button type="button" className="btn hud-touch" onClick={onSpend}>
+        Потратить ▸
+      </button>
+    </div>
+  );
+}
 
 export function ChapterIntroModal() {
   const intro = useGameStore(useShallow(chapterIntro));
@@ -27,8 +42,15 @@ export function ChapterIntroModal() {
   const ascension = useGameStore((s) => s.ascension);
   // Круг начинается с первой главы — других поводов показать её окно нет (scenarioAfterAscension).
   const newCycle = useGameStore((s) => s.scenario.introChapter === 1 && s.ascension.ascensionCount > 0);
+  const quantumPoints = useGameStore((s) => s.prestige.availableQuantumPoints);
+  const prestigeOpen = useGameStore((s) => canOpenSection(s, 'prestige'));
   const dismiss = useGameStore((s) => s.dismissChapterIntro);
   if (!intro) return null;
+
+  const spend = (tab: PrestigeTabId) => {
+    dismiss();
+    useUiStore.getState().openPrestige(tab);
+  };
 
   const link = goal ? goalLinks(useGameStore.getState(), goal)[0] : undefined;
 
@@ -73,10 +95,14 @@ export function ChapterIntroModal() {
                 <li key={line}>{line}</li>
               ))}
             </ul>
-            <p className="mt-1.5 text-xs text-cyber-text-dim">
-              Ascension Points: {formatPoints(ascension.ascensionPoints)}. Их тратят в «Престиже», на вкладке «Вознесение».
-            </p>
           </div>
+        )}
+        {/* Очки только что пришли, а где их тратить, окно говорило словами — и о QP молчало вовсе (bigplan 73). */}
+        {newCycle && ascension.ascensionPoints > 0 && (
+          <Spend have={`${formatPoints(ascension.ascensionPoints)} AP`} onSpend={() => spend('ascension')} />
+        )}
+        {quantumPoints > 0 && prestigeOpen && (
+          <Spend have={`${formatPoints(quantumPoints)} QP`} onSpend={() => spend('upgrades')} />
         )}
         {inSandbox && <p className="text-xs text-cyber-yellow">{SANDBOX_RULES}</p>}
         {goal && (
