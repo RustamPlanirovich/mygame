@@ -254,6 +254,7 @@ import {
   spawnPlatformWave,
 } from '../core/systems/platformWaves';
 import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost } from '../core/systems/platformCost';
+import { shipRepairCost } from '../core/systems/shipCost';
 import { platformLossMessage, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
   BASE_POST,
@@ -6877,8 +6878,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       const ship = state.fleet.ships[shipIndex];
       
-      // Ремонт стоит 20% постройки.
-      const purse = payFromBase(purseOf(state), scalePrice(SHIP_DEFINITIONS[ship.type].buildCost, 0.2));
+      // Та же цена, что на карточке корабля (bigplan 71, Б19).
+      const purse = payFromBase(purseOf(state), shipRepairCost(ship.type));
       if (!purse) return state;
 
       // Чинится на месте и остаётся на своём посту: раньше ремонт молча снимал корабль с защиты.

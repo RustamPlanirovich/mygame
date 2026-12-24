@@ -1,15 +1,16 @@
 import { useGameStore } from '../../features/gameStore';
 import { SHIP_DEFINITIONS, calculateShipUpgradeCost, getExperienceForLevel } from '../../core/constants/ships';
 import { D, formatNumber, formatPercent } from '../../core/math/format';
-import type { Ship, ShipType } from '../../core/gameTypes';
+import type { ResourceType, Ship, ShipType } from '../../core/gameTypes';
 import { Anchor, Award, Heart, LifeBuoy, Shield, Sword, Settings, Trash2, Wrench } from 'lucide-react';
-import { notify } from '../../utils/notifications';
 import { GameIcon, IconText, hasGlyph } from '../ui/icons';
 import { costIcon, costLabel } from '../../core/i18n/costLabel';
 import { formatRemaining, progressOf, remainingMs } from '../../core/systems/jobs';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { askDestruction } from '../../features/confirmStore';
 import { scrapShipMessage } from '../../core/systems/confirmTexts';
+import type { Price } from '../../core/systems/baseStock';
+import { canPay, costLines, shipRepairCost, shipUpgradeGain, shortageLines, type CostLine } from '../../core/systems/shipCost';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import {
   FLEET_BASE_SHARE,
@@ -71,42 +72,15 @@ export function FleetPanel() {
     if (agreed) scrapShip(ship.id);
   };
 
-  const canAffordShip = (type: ShipType): boolean => {
-    const def = SHIP_DEFINITIONS[type];
-    return Object.entries(def.buildCost).every(([resource, cost]) => {
-      if (resource === 'credits') {
-        return credits.gte(cost as any);
-      }
-      return resources[resource as keyof typeof resources]?.amount.gte(cost as any) ?? false;
-    });
-  };
-
-  const canAffordUpgrade = (ship: Ship): boolean => {
-    const cost = calculateShipUpgradeCost(ship.type, ship.upgradeLevel);
-    return Object.entries(cost).every(([resource, costAmount]) => {
-      if (resource === 'credits') {
-        return credits.gte(costAmount as any);
-      }
-      return resources[resource as keyof typeof resources]?.amount.gte(costAmount as any) ?? false;
-    });
-  };
-
-  const handleBuildShip = (type: ShipType) => {
-    if (!canAffordShip(type)) {
-      notify.warning('Недостаточно ресурсов для постройки корабля!');
-      return;
-    }
-    buildShip(type);
-  };
-
-  const handleUpgradeShip = (shipId: string) => {
-    const ship = ships.find(s => s.id === shipId);
-    if (!ship || !canAffordUpgrade(ship)) {
-      notify.warning('Недостаточно ресурсов для улучшения корабля!');
-      return;
-    }
-    upgradeShip(shipId);
-  };
+  /*
+   * Цена с тем, что есть на складе, — одна на постройку, улучшение и ремонт: серая карточка без
+   * объяснений отправляла игрока искать нехватку по складу самому (bigplan 71, Б19).
+   */
+  const buildings = useGameStore((s) => s.buildings);
+  const researched = useGameStore((s) => s.research.technologies);
+  const linesOf = (price: Price): CostLine[] =>
+    costLines(price, (id) => (id === 'credits' ? credits : resources[id as ResourceType]?.amount));
+  const shortageOf = (lines: readonly CostLine[]) => shortageLines(lines, { buildings, researched });
 
   const shipsByType = ships.reduce((acc, ship) => {
     if (!acc[ship.type]) acc[ship.type] = [];
@@ -193,19 +167,20 @@ export function FleetPanel() {
         <div className="space-y-1.5">
           {(Object.keys(SHIP_DEFINITIONS) as ShipType[]).map((type) => {
             const def = SHIP_DEFINITIONS[type];
-            const canAfford = canAffordShip(type);
+            const lines = linesOf(def.buildCost as Price);
+            const canAfford = canPay(lines);
             const count = shipsByType[type]?.length || 0;
             
             return (
               <button
                 key={type}
-                onClick={() => handleBuildShip(type)}
+                onClick={() => buildShip(type)}
                 disabled={!canAfford}
                 className={`
                   w-full p-2 rounded-lg border transition-all flex items-center gap-2
                   ${canAfford
                     ? 'border-cyan-600/50 hover:border-cyan-400 bg-cyan-900/20 hover:bg-cyan-800/30'
-                    : 'border-gray-700 bg-gray-800/30 opacity-50 cursor-not-allowed'
+                    : 'border-gray-700 bg-gray-800/30 cursor-not-allowed'
                   }
                 `}
               >
@@ -217,24 +192,13 @@ export function FleetPanel() {
                   </div>
                   <div className="text-[10px] text-gray-400 truncate"><IconText>{def.description}</IconText></div>
                   <div className="flex gap-2 mt-1 text-[10px] text-gray-300 flex-wrap">
-                    {Object.entries(def.buildCost).map(([res, cost]) => {
-                      const icon = costIcon(res);
-                      return (
-                        <span key={res} className="whitespace-nowrap">
-                          {hasGlyph(icon) ? (
-                            <>
-                              <GameIcon icon={icon} />{' '}
-                            </>
-                          ) : null}
-                          {costLabel(res)}: {formatNumber(cost)}
-                        </span>
-                      );
-                    })}
+                    <CostRow lines={lines} />
                     {/* Время постройки видно ДО клика: раньше buildTime вообще не работал. */}
                     <span className="whitespace-nowrap text-cyan-300">
                       ⏱ {formatRemaining(def.buildTime)}
                     </span>
                   </div>
+                  {!canAfford && <Shortage lines={shortageOf(lines)} />}
                 </div>
               </button>
             );
@@ -284,7 +248,8 @@ export function FleetPanel() {
       )}
 
       {/* Ships List */}
-      {ships.length === 0 ? (
+      {/* Первый корабль уже на верфи — «Флот пуст, постройте корабль» рядом с его полосой сбивало с толку. */}
+      {ships.length === 0 && buildQueue.length === 0 && (
         <div className="bg-gray-800/30 rounded-lg p-6 text-center border border-gray-700">
           <div className="text-3xl mb-2"><GameIcon icon="🛸" /></div>
           <div className="text-gray-400 text-sm mb-1">Флот пуст</div>
@@ -292,7 +257,8 @@ export function FleetPanel() {
             Постройте первый корабль: он прикроет базу, платформу или караван
           </div>
         </div>
-      ) : (
+      )}
+      {ships.length > 0 && (
         <div className="space-y-2">
           <h3 className="text-base font-bold text-white flex items-center gap-1.5">
             <Anchor size={14} className="text-cyan-400" />
@@ -302,8 +268,10 @@ export function FleetPanel() {
             <ShipCard
               key={ship.id}
               ship={ship}
-              canAffordUpgrade={canAffordUpgrade(ship)}
-              onUpgrade={() => handleUpgradeShip(ship.id)}
+              upgradeLines={linesOf(calculateShipUpgradeCost(ship.type, ship.upgradeLevel) as Price)}
+              repairLines={linesOf(shipRepairCost(ship.type))}
+              shortageOf={shortageOf}
+              onUpgrade={() => upgradeShip(ship.id)}
               onAssign={(targetId) => assignShip(ship.id, targetId)}
               onRepair={() => repairShip(ship.id)}
               onRetreat={() => retreatShip(ship.id)}
@@ -333,9 +301,43 @@ export function FleetPanel() {
   );
 }
 
+/** Строки цены: чего не хватает — красным и с тем, сколько есть. */
+function CostRow({ lines }: { lines: readonly CostLine[] }) {
+  return (
+    <>
+      {lines.map(({ id, need, have, short }) => {
+        const icon = costIcon(id);
+        return (
+          <span key={id} className={`whitespace-nowrap ${short ? 'text-red-400' : ''}`}>
+            {hasGlyph(icon) ? (
+              <>
+                <GameIcon icon={icon} />{' '}
+              </>
+            ) : null}
+            {costLabel(id)}: {short ? `${formatNumber(have)} из ` : ''}{formatNumber(need)}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function Shortage({ lines }: { lines: readonly string[] }) {
+  return (
+    <div className="mt-1 text-[10px] leading-snug text-amber-300">
+      <div>Не хватает:</div>
+      {lines.map((line) => (
+        <div key={line}>• {line}</div>
+      ))}
+    </div>
+  );
+}
+
 interface ShipCardProps {
   ship: Ship;
-  canAffordUpgrade: boolean;
+  upgradeLines: CostLine[];
+  repairLines: CostLine[];
+  shortageOf: (lines: readonly CostLine[]) => string[];
   onUpgrade: () => void;
   onAssign: (targetId: string) => void;
   onRepair: () => void;
@@ -345,12 +347,15 @@ interface ShipCardProps {
   status: ShipStatusLine;
 }
 
-function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onRetreat, onScrap, posts, status }: ShipCardProps) {
+function ShipCard({ ship, upgradeLines, repairLines, shortageOf, onUpgrade, onAssign, onRepair, onRetreat, onScrap, posts, status }: ShipCardProps) {
   const def = SHIP_DEFINITIONS[ship.type];
   const hpPercent = ship.hp.div(ship.maxHp).mul(100).toNumber();
   const damaged = isDamaged(ship);
   const maxed = ship.level >= SHIP_MAX_LEVEL;
   const nextLevel = getExperienceForLevel(ship.level);
+  const canAffordUpgrade = canPay(upgradeLines);
+  const canAffordRepair = canPay(repairLines);
+  const gain = shipUpgradeGain(ship);
 
   return (
     <div className="bg-gradient-to-br from-gray-800/80 to-gray-900/80 rounded-lg p-2.5 border border-gray-700 hover:border-gray-600 transition-all">
@@ -374,15 +379,6 @@ function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onRet
               title="Отвести в док: бесплатный ремонт, потом корабль вернётся на свой пост"
             >
               <LifeBuoy size={12} />
-            </button>
-          )}
-          {damaged && (
-            <button
-              onClick={onRepair}
-              className="p-1.5 bg-green-700 hover:bg-green-600 text-white rounded transition-all"
-              title="Отремонтировать за ресурсы — сразу"
-            >
-              <Wrench size={12} />
             </button>
           )}
           <button
@@ -469,6 +465,37 @@ function ShipCard({ ship, canAffordUpgrade, onUpgrade, onAssign, onRepair, onRet
           ))}
         </select>
       </div>
+
+      {/* Цена и «было → станет» — до нажатия, а не после (bigplan 71, Б19). */}
+      <div className="mt-1.5 text-[10px] text-gray-300">
+        <div className="text-gray-400">
+          Улучшение: прочность {formatNumber(gain.maxHp.from)} → {formatNumber(gain.maxHp.to)}, урон{' '}
+          {formatNumber(gain.dps.from)} → {formatNumber(gain.dps.to)}, броня {formatNumber(gain.armor.from)} →{' '}
+          {formatNumber(gain.armor.to)}
+        </div>
+        <div className="flex flex-wrap gap-x-2"><CostRow lines={upgradeLines} /></div>
+        {!canAffordUpgrade && <Shortage lines={shortageOf(upgradeLines)} />}
+      </div>
+
+      {damaged && (
+        <div className="mt-2 border-t border-gray-700 pt-1.5 text-[10px] text-gray-300">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-gray-400">
+              Ремонт сразу: прочность {formatNumber(ship.hp)} → {formatNumber(ship.maxHp)}
+            </span>
+            <button
+              onClick={onRepair}
+              disabled={!canAffordRepair}
+              className="flex-shrink-0 rounded bg-green-700 px-2 py-1 text-[11px] font-semibold text-white transition-all hover:bg-green-600 disabled:cursor-not-allowed disabled:bg-gray-700 disabled:text-gray-500"
+            >
+              <Wrench className="inline mr-0.5" size={11} />
+              Отремонтировать
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-x-2"><CostRow lines={repairLines} /></div>
+          {!canAffordRepair && <Shortage lines={shortageOf(repairLines)} />}
+        </div>
+      )}
     </div>
   );
 }
