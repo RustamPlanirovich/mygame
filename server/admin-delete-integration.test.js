@@ -1,5 +1,5 @@
 /**
- * Удаление игрока из админки на настоящей PostgreSQL (аудит 12.2026, п. 175).
+ * Удаление игрока из админки и сводка на настоящей PostgreSQL (аудит 12.2026, п. 175).
  *
  * Правила расчёта с биржей проверяет player-exchange-cleanup.test.js; здесь — сам маршрут:
  * удаление проходит у игрока с историей займов, чужой залог возвращается, а любой отказ
@@ -14,6 +14,7 @@ import { borrowLoan, createLoanOffer, p2pTransaction } from './p2p-service.js';
 import { dbUnits, lockVaultRows, vaultCredit, VAULT_CREDITS } from './market-vault.js';
 import { initTradingGuild } from './trading-guild/index.js';
 import { createAdminRoutes, initAdminTables } from './admin.js';
+import { lockGuild } from './guilds.js';
 
 const url = process.env.TEST_GUILD_DATABASE_URL;
 
@@ -27,10 +28,14 @@ describe.skipIf(!url)('Удаление игрока из админки — Pos
     pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 12 });
     await pool.query(`
       CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL DEFAULT '',
-                          role TEXT NOT NULL DEFAULT 'player', current_slot_id INTEGER);
+                          role TEXT NOT NULL DEFAULT 'player', current_slot_id INTEGER,
+                          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW());
       CREATE TABLE sessions (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
                              token TEXT, expires_at TIMESTAMPTZ, last_activity_at TIMESTAMPTZ);
-      CREATE TABLE game_slots (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, name TEXT);
+      CREATE TABLE game_slots (id SERIAL PRIMARY KEY, user_id INTEGER REFERENCES users(id) ON DELETE CASCADE, name TEXT,
+                               play_time_seconds INTEGER);
+      CREATE TABLE game_save (id SERIAL PRIMARY KEY, user_id INTEGER, slot_id INTEGER, data JSONB, updated_at TIMESTAMPTZ);
+      CREATE TABLE ai_oracle_data (data_type TEXT, generated_at TIMESTAMPTZ, expires_at TIMESTAMPTZ, request_count INTEGER);
     `);
     await initMarketTables(pool);
     await initP2PLendingTables(pool);
@@ -100,6 +105,50 @@ describe.skipIf(!url)('Удаление игрока из админки — Pos
     const log = await pool.query("SELECT details FROM admin_audit_log WHERE action = 'player.delete'");
     expect(log.rows[0].details.cascade.exchange).toMatchObject({ closedLoans: 1 });
   });
+
+  /** Гильдия с составом; первый в списке — лидер. */
+  const guildOf = async (name, ...ids) => {
+    const { rows } = await pool.query('INSERT INTO guilds (name, tag, leader_id) VALUES ($1, $1, $2) RETURNING id', [name, ids[0]]);
+    for (const id of ids) {
+      await pool.query('INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, $3)', [rows[0].id, id, id === ids[0] ? 'leader' : 'member']);
+    }
+    return rows[0].id;
+  };
+
+  it('наследник вышел, пока удаляли лидера: гильдия достаётся тому, кто в ней остался', async () => {
+    const guildId = await guildOf('A1', leaving, friend, boss);
+    await pool.query('UPDATE guild_members SET contribution = 100 WHERE player_id = $1', [friend]);
+    const client = await pool.connect();
+    let answer;
+    try {
+      // То же, что делает выход из гильдии: замок, удаление из состава.
+      await client.query('BEGIN');
+      await lockGuild(client, guildId);
+      await client.query('DELETE FROM guild_members WHERE player_id = $1', [friend]);
+      answer = remove(leaving);
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await client.query('COMMIT');
+    } finally {
+      client.release();
+    }
+    expect((await answer).cascade.guilds).toEqual([{ guildId, name: 'A1', action: 'leadership_transferred', to: boss }]);
+    expect((await pool.query('SELECT leader_id FROM guilds')).rows).toEqual([{ leader_id: boss }]);
+  });
+
+  it('сводка: гильдии и участники — живые, персонажи и гильдия торговцев числа не растят', async () => {
+    const [foreman, supplier] = (await pool.query(
+      `INSERT INTO users (email, service_account, ai_character)
+       VALUES ('a@character.invalid', TRUE, 'foreman'), ('b@character.invalid', TRUE, 'supplier') RETURNING id`)).rows.map((r) => r.id);
+    await pool.query("INSERT INTO guilds (name, tag, leader_id, organization_key) VALUES ('Торговцы', 'TT', $1, 'key')", [supplier]);
+    await guildOf('S1', supplier);
+    await guildOf('S2', foreman, friend);
+    await guildOf('A1', leaving, boss);
+    const response = await fetch(`${base}/api/admin/overview`, { headers: { 'Test-User': String(boss) } });
+    const { content } = await response.json();
+    // Две гильдии, где есть живые, и трое живых в них.
+    expect([content.guilds, content.guildMembers]).toEqual([2, 3]);
+    // Сводка считает и размер базы: на занятой машине это секунды.
+  }, 20_000);
 
   it('служебный счёт биржи: понятный отказ 409, а не ошибка сервера', async () => {
     await pool.query('UPDATE users SET service_account = true WHERE id = $1', [leaving]);

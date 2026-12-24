@@ -124,10 +124,11 @@ export async function guildFeeDiscount(client, playerId) {
   return rows[0]?.strength ?? 0;
 }
 
+/** Кто заходил недавно. Персонажи не в счёт: ими накручивали бы силу усилений. */
 async function countActiveMembers(db, guildId) {
   const { rows } = await db.query(
     `SELECT COUNT(*)::int AS n FROM guild_members m JOIN users u ON u.id = m.player_id
-      WHERE m.guild_id = $1 AND u.last_seen_at > NOW() - make_interval(secs => $2)`,
+      WHERE m.guild_id = $1 AND u.ai_character IS NULL AND u.last_seen_at > NOW() - make_interval(secs => $2)`,
     [guildId, BOOST_PARAMS.ACTIVE_DAYS.get() * 86_400]
   );
   return rows[0].n;
