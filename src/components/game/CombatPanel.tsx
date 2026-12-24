@@ -3,7 +3,7 @@ import { useGameStore } from '../../features/gameStore';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useUiStore } from '../../features/uiStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
-import { formatMultiplier, formatNumber, formatPercent, D } from '../../core/math/format.ts';
+import { formatCountdown, formatMultiplier, formatNumber, formatPercent, D } from '../../core/math/format.ts';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { baseGuard } from '../../core/systems/fleetStatus';
 import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_REPAIR_HP } from '../../core/constants/combatParams';
@@ -11,8 +11,9 @@ import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import { ShieldAlert } from 'lucide-react';
 import { BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
-import { defenseStorageHint, lastWaveLine, threatReason, waveVerdict } from '../../core/systems/defenseAdvice';
-import { heldPower, nextWave } from '../../core/systems/waveForecast';
+import { currentWaveVerdict, defenseStorageHint, lastWaveLine, threatReason, waveVerdict } from '../../core/systems/defenseAdvice';
+import { currentWave, heldPower, nextWave } from '../../core/systems/waveForecast';
+import { chapterPrestigeOf, isBuildCategoryOpen } from '../../core/constants/chapters';
 import { GameIcon, IconText } from '../ui/icons';
 
 const FORECAST_TONE = { holds: 'text-cyber-green', leaks: 'text-yellow-400', breaks: 'text-cyber-red' } as const;
@@ -44,7 +45,7 @@ export function CombatPanel() {
   const forecast = useMemo(() => {
     const state = useGameStore.getState();
     const next = nextWave(state);
-    return next && { next, held: heldPower(state) };
+    return next && { next, held: heldPower(state), current: currentWave(state, Date.now()) };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
   }, [now]);
 
@@ -85,13 +86,31 @@ export function CombatPanel() {
     return { basePct, secondsToNextWave, secondsToWaveEnd, waveActive, baseRegen, baseDamagePenalty, canRepair, needsRepair };
   }, [combat.baseHp, combat.baseMaxHp, combat.nextWaveAt, combat.waveEndsAt, combat.enemies.length, combat.baseRegenPerSecond, energy, steel, now]);
 
-  const status = combat.baseHp.lte(0)
-    ? 'ОФФЛАЙН'
-    : combat.enemies.length > 0
-      ? 'АТАКА'
-      : 'ТИШИНА';
+  // Между врагами карта пустеет на секунды, а волна идёт: «ТИШИНА» посреди атаки была неправдой (bigplan 73).
+  const underAttack = waveActive || combat.enemies.length > 0;
+  const status = combat.baseHp.lte(0) ? 'ОФФЛАЙН' : underAttack ? 'АТАКА' : 'ТИШИНА';
+  const statusTime = waveActive
+    ? `ещё ${formatCountdown(secondsToWaveEnd * 1000)}`
+    : underAttack
+      ? 'летят последние'
+      : forecast
+        ? `волна через ${formatCountdown(secondsToNextWave * 1000)}`
+        : 'на этой карте волн нет';
 
-  const firing = turretCount > 0 && combat.enemies.length > 0 && energy.gt(0) && combat.baseHp.gt(0);
+  const turretState =
+    turretCount === 0
+      ? 'нечем стрелять'
+      : combat.enemies.length === 0 || combat.baseHp.lte(0)
+        ? 'ждут врага'
+        : energy.gt(0)
+          ? 'ведут огонь'
+          : 'молчат без энергии';
+
+  const setUiPrefs = useGameStore((s) => s.setUiPrefs);
+  const openPanel = useUiStore((s) => s.open);
+  // Пока вкладка «Оборона» закрыта целями главы, кнопка вела бы в каталог без турели.
+  const turretsOpen = useGameStore((s) => isBuildCategoryOpen('defense', chapterPrestigeOf(s), s.scenario));
+  const wantsTurret = turretsOpen && forecast !== null && forecast.next.verdict !== 'holds';
 
   const defenseNeed = combat.defenseEnergyNeedPerSecond;
   const defenseUsed = combat.defenseEnergyUsedPerSecond;
@@ -121,11 +140,7 @@ export function CombatPanel() {
         </h2>
         <div className="text-[10px] text-cyber-text-dim">
           <span className="text-cyber-text font-semibold">{status}</span>
-          {waveActive ? (
-            <span className="text-cyber-text-dim"> · {secondsToWaveEnd}с</span>
-          ) : (
-            <span className="text-cyber-text-dim"> · {secondsToNextWave}с</span>
-          )}
+          <span className="tabular-nums text-cyber-text-dim"> · {statusTime}</span>
         </div>
       </div>
 
@@ -141,7 +156,7 @@ export function CombatPanel() {
           </div>
           <div className="text-[10px] text-cyber-text-dim text-right">
             <div>Враги: <span className="text-cyber-text">{combat.enemies.length}</span></div>
-            <div>Турели: <span className="text-cyber-text">{turretCount}</span> · {firing ? '🔥' : '⏸️'}</div>
+            <div>Турели: <span className="text-cyber-text">{turretCount}</span> · {turretState}</div>
             {guard && (
               <div title="Какую часть врагов волны корабли на посту у базы берут на себя">
                 Флот: <span className="text-cyber-text">{guard.count}</span> · {formatPercent(guard.share, 0)} волны
@@ -155,16 +170,36 @@ export function CombatPanel() {
           <div className="mt-2 rounded border border-cyber-gray/40 px-2 py-1.5 text-[10px] text-cyber-text-dim">
             <div className="flex items-baseline justify-between gap-2">
               <span>
-                Следующая волна:{' '}
+                {forecast.current ? 'Эта волна' : 'Следующая волна'}:{' '}
                 <span className="font-semibold text-cyber-text">сила {formatMultiplier(forecast.next.power)}</span>
               </span>
               <span title="Самая сильная волна, которую база отобьёт без потерь при нынешнем накопителе и заряде щита">
                 оборона держит до <span className="text-cyber-text">{formatMultiplier(forecast.held)}</span>
               </span>
             </div>
-            <div className={FORECAST_TONE[forecast.next.verdict]}>{waveVerdict(forecast.next)}</div>
-            <div className="mt-0.5">{threatReason(forecast.next)}</div>
+            {forecast.current ? (
+              <div className={FORECAST_TONE[forecast.current.holds ? 'holds' : 'breaks']}>
+                {currentWaveVerdict(forecast.current)}
+              </div>
+            ) : (
+              <>
+                <div className={FORECAST_TONE[forecast.next.verdict]}>{waveVerdict(forecast.next)}</div>
+                <div className="mt-0.5">{threatReason(forecast.next)}</div>
+              </>
+            )}
             {combat.lastWave && <div className="mt-0.5">{lastWaveLine(combat.lastWave)}</div>}
+            {wantsTurret && (
+              <button
+                type="button"
+                className="btn-primary btn-xs mt-1.5 w-full"
+                onClick={() => {
+                  setUiPrefs({ buildPanel: { category: 'defense' } });
+                  openPanel('build');
+                }}
+              >
+                Поставить турель
+              </button>
+            )}
           </div>
         )}
 
@@ -324,7 +359,7 @@ export function CombatPanel() {
           </div>
         ) : (
           <div className="text-[10px] text-cyber-text-dim mt-2">
-            Угроз не обнаружено.
+            {waveActive ? 'Враги на подлёте.' : 'Врагов нет.'}
           </div>
         )}
 

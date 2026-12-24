@@ -5,7 +5,7 @@
  * раздела «Бой» не расходится с боем и что исход не зависит от длины шага.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { heldPower, nextWave } from '../core/systems/waveForecast';
+import { currentWave, heldPower, nextWave } from '../core/systems/waveForecast';
 import { wavePower } from '../core/systems/waveThreat';
 import { calculateShipStats } from '../core/constants/ships';
 import { BASE_POST } from '../core/systems/fleetBattle';
@@ -221,6 +221,47 @@ describe('расчёт раздела «Бой» и настоящий бой', 
     expect(nextWave(S())!.verdict).toBe('breaks');
     expect(waves(1).reports[0].lostShare).toBeGreaterThan(0.5);
   }, 30_000);
+});
+
+describe('прогноз идущей волны (bigplan 73)', () => {
+  /** Сыграть волну, спрашивая прогноз каждые пять секунд, и вернуть его ответы вместе с исходом. */
+  const watch = (setup: Setup) => {
+    base(setup);
+    while (!S().combat.wave) step(0.2);
+    const said: { hullLost: number; holds: boolean }[] = [];
+    for (let i = 0; S().combat.wave; i++) {
+      if (i % 25 === 0) said.push(currentWave(S(), now)!);
+      step(0.2);
+    }
+    return { said, lost: S().combat.lastWave!.lostShare * 100 };
+  };
+
+  it('держит — ни разу за волну не пугает, и корпус цел', () => {
+    for (let i = 0; i < 4; i++) {
+      const { said, lost } = watch({ chapter: 4, turrets: 6, threat: 4 });
+      expect(lost).toBeLessThan(3);
+      expect(said.length).toBeGreaterThan(3);
+      for (const one of said) expect(one.holds).toBe(true);
+    }
+  });
+
+  it('тост об атаке приходит, только когда оборона не держит', () => {
+    const alarms = () => S().galaxies.notifications.filter((n) => n.type === 'attack').length;
+    base({ chapter: 4, turrets: 6, threat: 4 });
+    waves(2);
+    expect(alarms()).toBe(0);
+    base({ chapter: 1, turrets: 1 });
+    waves(1);
+    expect(alarms()).toBe(1);
+  }, 20_000);
+
+  it('не держит — говорит с первых секунд, а к концу называет потерю точно', () => {
+    const { said, lost } = watch({ chapter: 1, turrets: 1 });
+    expect(lost).toBeGreaterThan(30);
+    for (const one of said) expect(one.holds).toBe(false);
+    expect(Math.abs(said[0].hullLost - lost)).toBeLessThan(35);
+    expect(Math.abs(said.at(-1)!.hullLost - lost)).toBeLessThan(8);
+  });
 });
 
 describe('исход не зависит от длины шага', () => {

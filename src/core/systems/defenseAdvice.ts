@@ -16,7 +16,8 @@ import { plural } from '../i18n/plural';
 import { formatMultiplier, formatNumber, formatPercent } from '../math/format';
 import { BASE_SHIELD_ID, BASE_TURRET_ID } from './baseDefenseStatus';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
-import type { NextWave } from './waveForecast';
+import { formatPoints } from './confirmTexts';
+import type { CurrentWave, NextWave } from './waveForecast';
 import { isCleanWave, type WaveReport } from './waveThreat';
 
 /** Здание, которое поднимает накопитель и доступно с первой минуты. */
@@ -54,15 +55,22 @@ export function defenseStorageHint(state: DefenseAdviceInput): string | null {
   return `Накопитель держит ${formatNumber(capacity)} ⚡: ${needs.join(', ')}.`;
 }
 
-/** Чем кончится следующая волна. Расчёт — по средней волне, поэтому «примерно». */
+/**
+ * Чем кончится следующая волна. Расчёт — по средней волне, поэтому «около». Сколько врагов долетит, не
+ * говорим: «прорвутся 10 из 10» при потере в один процент пугало впустую (bigplan 73).
+ */
 export function waveVerdict({ verdict, outcome, armed }: NextWave): string {
   if (verdict === 'holds') return armed ? 'Обороны хватает: отобьётся без потерь.' : 'Эту волну база переживёт и без обороны.';
-  const through = `прорвутся примерно ${outcome.leaked} из ${outcome.total}`;
-  const lost = `корпус потеряет около ${formatNumber(Math.ceil(outcome.hullLost))}`;
-  if (!armed) return `Обороны нет: ${through}, ${lost}. Нужны турель или щит.`;
+  const lost = `корпус потеряет около ${formatPoints(Math.ceil(outcome.hullLost))}`;
+  if (!armed) return `Обороны нет: ${lost}. Нужны турель или щит.`;
   return verdict === 'leaks'
-    ? `Обороны впритык: ${through}, ${lost}.`
-    : `Обороны не хватит: ${through}, ${lost}. Нужно больше турелей и щитов.`;
+    ? `Обороны впритык: ${lost}.`
+    : `Обороны не хватит: ${lost}. Нужно больше турелей и щитов.`;
+}
+
+/** Чем кончится волна, которая идёт сейчас (bigplan 73). */
+export function currentWaveVerdict({ holds, hullLost }: CurrentWave): string {
+  return holds ? 'Оборона держит.' : `Оборона не держит: корпус потеряет за волну около ${formatPoints(Math.ceil(hullLost))}.`;
 }
 
 /** Почему волна такая, а не другая. */

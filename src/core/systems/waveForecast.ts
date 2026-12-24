@@ -85,16 +85,26 @@ interface Foe {
   order: number;
 }
 
-/** Сыграть одну волну. `share` — какая часть врагов придёт (первые волны первого забега). */
-export function playWave(defense: WaveDefense, power: number, share = 1): WaveOutcome {
+/** Где волна сейчас: сколько секунд идёт, на какой выпустит следующего врага и кто уже в полёте. */
+interface WaveProgress {
+  time: number;
+  nextSpawn: number;
+  foes: Foe[];
+}
+
+/**
+ * Сыграть одну волну. `share` — какая часть врагов придёт (первые волны первого забега), `from` — доиграть
+ * идущую с того места, где она сейчас.
+ */
+export function playWave(defense: WaveDefense, power: number, share = 1, from?: WaveProgress): WaveOutcome {
   const duration = WAVE_DURATION_SECONDS.get();
   const interval = SPAWN_INTERVAL_SECONDS.get();
   const damage = waveDamageFactor(power);
   const impact = ENEMY_IMPACT_DAMAGE.dec().toNumber() * damage;
   const fleetShare = fleetWaveShare(defense.fleetDps);
   let { hull, shieldHp } = defense;
-  let foes: Foe[] = [];
-  let nextSpawn = 0;
+  let foes = from?.foes ?? [];
+  let nextSpawn = from?.nextSpawn ?? 0;
   let total = 0;
   let leaked = 0;
   let hullLost = 0;
@@ -117,7 +127,7 @@ export function playWave(defense: WaveDefense, power: number, share = 1): WaveOu
     }
   };
 
-  for (let time = 0; time < duration + FLIGHT_LIMIT_SECONDS; time += STEP) {
+  for (let time = from?.time ?? 0; time < duration + FLIGHT_LIMIT_SECONDS; time += STEP) {
     const active = time < duration;
     if (!active && foes.length === 0) break;
     if (active) shieldHp = Math.min(defense.shieldMax, shieldHp + defense.shieldRegen * STEP);
@@ -165,7 +175,7 @@ export function playWave(defense: WaveDefense, power: number, share = 1): WaveOu
 const FIGHT_TAIL_SECONDS = 9;
 
 /** Какую часть боя турели и щиты проработают при нынешнем накопителе и приходе энергии. */
-function energyShare(state: DefenseInput, turrets: number, shields: number): number {
+function energyShare(state: DefenseInput, turrets: number, shields: number, seconds: number): number {
   const building = (id: string) => state.buildings.find((b) => b.id === id);
   const perSecond =
     ((building(BASE_TURRET_ID)?.combat?.energyPerSecond.toNumber() ?? 0) * turrets +
@@ -173,7 +183,6 @@ function energyShare(state: DefenseInput, turrets: number, shields: number): num
     prestigeRunMultipliers(state.prestige).energyConsumption *
     megastructureEffects(state.megastructures.built).energyConsumption;
   if (!(perSecond > 0)) return 1;
-  const seconds = WAVE_DURATION_SECONDS.get() + FIGHT_TAIL_SECONDS;
   const income = Math.max(0, energyNet(state).toNumber());
   return Math.min(1, state.resources.energy.amount.toNumber() / (perSecond * seconds) + income / perSecond);
 }
@@ -185,8 +194,14 @@ export type DefenseInput = Pick<
   | 'resources'
 >;
 
-/** Оборона, которая встретит следующую волну: с резервом флота и с поправкой на накопитель. */
-export function waveDefenseOf(state: DefenseInput): WaveDefense {
+/**
+ * Оборона, которая встретит волну: с резервом флота и с поправкой на накопитель. `seconds` — сколько ей ещё
+ * работать: в середине боя энергии нужно меньше, чем на целую волну.
+ */
+export function waveDefenseOf(
+  state: DefenseInput,
+  seconds = WAVE_DURATION_SECONDS.get() + FIGHT_TAIL_SECONDS,
+): WaveDefense {
   const counts = countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs);
   const countOf = (id: string) => counts.find((c) => c.id === id)?.count ?? 0;
   const turret = state.buildings.find((b) => b.id === BASE_TURRET_ID);
@@ -212,7 +227,7 @@ export function waveDefenseOf(state: DefenseInput): WaveDefense {
   const fleet = new FleetSession(state.fleet, specials.damage);
   fleet.engage(BASE_POST, baseNeedDps);
 
-  const fed = energyShare(state, turrets, shields);
+  const fed = energyShare(state, turrets, shields, seconds);
   const shieldMax = shields === 0 ? 0 : shield!.shieldMaxHp.mul(shields).mul(specials.defense).toNumber();
   const moduleRegen = shields === 0 ? 0 : shield!.shieldRegenPerSecond
     .mul(combat).mul(computeAegisShieldBoostMultiplier(levels.shield_boost ?? 0)).mul(shields).toNumber();
@@ -245,9 +260,49 @@ export interface NextWave {
   verdict: 'holds' | 'leaks' | 'breaks';
 }
 
+const isPeaceful = (state: Pick<GameState, 'maps'>): boolean =>
+  getMapDefinition(state.maps.currentMapId ?? '')?.modifiers.includes('peaceful') === true;
+
+export interface CurrentWave {
+  /** До конца выпуска врагов; ноль — летят последние. */
+  secondsLeft: number;
+  /** Сколько прочности корпус потеряет за всю волну: потерянное и то, что ещё потеряет. */
+  hullLost: number;
+  /** Волна будет отбита без потерь — по тому же правилу, по которому считают угрозу. */
+  holds: boolean;
+}
+
+/**
+ * Чем кончится волна, которая идёт сейчас (bigplan 73): доигрываем её с нынешнего места — с этими врагами,
+ * этим щитом и этим накопителем. `null` — волны нет.
+ */
+export function currentWave(state: NextWaveInput, now: number): CurrentWave | null {
+  const { combat } = state;
+  const left = Math.max(0, combat.waveEndsAt - now) / 1000;
+  if ((left === 0 && combat.enemies.length === 0) || isPeaceful(state)) return null;
+
+  const hullMax = combat.baseMaxHp.toNumber();
+  const lost = combat.wave?.hullLost ?? 0;
+  const time = Math.max(0, WAVE_DURATION_SECONDS.get() - left);
+  const rest = combat.baseHp.lte(0)
+    ? hullMax
+    : playWave(
+        waveDefenseOf(state, left + FIGHT_TAIL_SECONDS),
+        combat.wave?.power ?? 1,
+        softWaveShare(isFirstRun(state), state.stats.attacksDefended),
+        {
+          time,
+          nextSpawn: time + Math.max(0, combat.nextSpawnAt - now) / 1000,
+          foes: combat.enemies.map(({ type, hp, speed, distance, order }) => ({ type, hp: hp.toNumber(), speed, distance, order: order ?? 0 })),
+        },
+      ).hullLost;
+  const hullLost = Math.min(hullMax, lost + rest);
+  return { secondsLeft: Math.ceil(left), hullLost, holds: isCleanWave(hullLost / Math.max(1, hullMax)) };
+}
+
 /** Следующая волна и чем она кончится. `null` — на мирной карте волн нет. */
 export function nextWave(state: NextWaveInput): NextWave | null {
-  if (getMapDefinition(state.maps.currentMapId ?? '')?.modifiers.includes('peaceful')) return null;
+  if (isPeaceful(state)) return null;
   const chapter = threatChapter(state);
   const { threat } = state.combat;
   const power = wavePower(chapter, threat);

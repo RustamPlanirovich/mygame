@@ -6,7 +6,7 @@ import { getTunedBuildingCatalog } from '../constants/buildings';
 import { INITIAL_POLITICS, INITIAL_PRESTIGE, INITIAL_RESOURCES } from '../constants/initialState';
 import { D } from '../math/format';
 import { BASE_TURRET_ID } from './baseDefenseStatus';
-import { defenseStorageHint, lastWaveLine, threatReason, waveVerdict, type DefenseAdviceInput } from './defenseAdvice';
+import { currentWaveVerdict, defenseStorageHint, lastWaveLine, threatReason, waveVerdict, type DefenseAdviceInput } from './defenseAdvice';
 import type { NextWave } from './waveForecast';
 
 function state(turrets: number, capacity: number): DefenseAdviceInput {
@@ -48,8 +48,8 @@ describe('совет про следующую волну (bigplan 72)', () => {
     for (const verdict of ['leaks', 'breaks'] as const) {
       const text = waveVerdict(next({ verdict, outcome: { leaked: 4, total: 10, hullLost: 61.2 } }));
       expect(text).not.toContain('хватает');
-      expect(text).toContain('примерно 4 из 10');
-      expect(text).toContain('около 62');
+      expect(text).toMatch(/корпус потеряет около 62\./);
+      expect(text).not.toContain('прорвутся');
     }
   });
 
@@ -57,6 +57,11 @@ describe('совет про следующую волну (bigplan 72)', () => {
     const bare = waveVerdict(next({ armed: false, verdict: 'leaks', outcome: { leaked: 2, total: 3, hullLost: 26 } }));
     expect(bare).toContain('Обороны нет');
     expect(bare).not.toContain('впритык');
+  });
+
+  it('идущая волна: держит или сколько потеряет (bigplan 73)', () => {
+    expect(currentWaveVerdict({ secondsLeft: 9, hullLost: 1, holds: true })).toBe('Оборона держит.');
+    expect(currentWaveVerdict({ secondsLeft: 9, hullLost: 41.2, holds: false })).toContain('около 42.');
   });
 
   it('причина названа: глава и угроза, послабление, учебная волна', () => {

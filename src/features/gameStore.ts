@@ -19,7 +19,7 @@ import type {
   MegastructureId,
   EndingId,
 } from '../core/gameTypes';
-import { D, formatMultiplier, formatNumber, formatPercent } from '../core/math/format.ts';
+import { D, formatNumber, formatPercent } from '../core/math/format.ts';
 import { RESOURCE_LABEL } from '../core/constants/labels';
 import { SAVE_VERSION, serializeGame, deserializeGame, migrateSave, type LoadedGameState } from './gameSave';
 // Финансы — отдельный store, поэтому их снимок добавляется к payload здесь, а не внутри
@@ -247,6 +247,7 @@ import {
 import {
   applyPlatformDamage,
   computePlatformDefense,
+  computePlatformThreat,
   platformBuildLock,
   platformDefenseDps,
   platformShieldMax,
@@ -635,12 +636,14 @@ import {
   SPAWN_INTERVAL_SECONDS,
   firstWaveDelaySeconds,
   isFirstRun,
+  softWaveShare,
   spawnIntervalSeconds,
   WAVE_DURATION_SECONDS,
   WAVE_INTERVAL_SECONDS,
 } from '../core/constants/combatParams';
 import { ENEMY_TRAITS, createEnemy, enemyDamageFactor, pickMaxHpEnemyIndex } from '../core/systems/waveEnemies';
-import { baseTurretDps } from '../core/systems/waveForecast';
+import { baseTurretDps, nextWave } from '../core/systems/waveForecast';
+import { baseWaveNotice, firstWaveNotice, platformWaveNotice } from '../core/systems/waveNotices';
 import { closeWave, startWave, waveDamageFactor } from '../core/systems/waveThreat';
 import {
   INITIAL_MARKET,
@@ -4167,6 +4170,14 @@ export const useGameStore = create<GameState>((set, get) => ({
             nextWaveAt > now + WAVE_INTERVAL_SECONDS.get() * 1000
           ) {
             nextWaveAt = now + WAVE_INTERVAL_SECONDS.get() * 1000;
+            // Отсчёт только что прыгнул с десяти минут на две: без слов это выглядит поломкой (bigplan 73).
+            baseWaveNotices.push(
+              firstWaveNotice({
+                turrets: turretCount,
+                seconds: WAVE_INTERVAL_SECONDS.get(),
+                share: softWaveShare(isFirstRun(state), state.stats.attacksDefended),
+              }),
+            );
           }
           // Start a new wave
           if (now >= nextWaveAt && enemies.length === 0) {
@@ -4185,7 +4196,8 @@ export const useGameStore = create<GameState>((set, get) => ({
          * Оповещение ровно на переходе «волны не было -> волна идёт» (bigplan 39). Границу
          * ловим тем же способом, что и счётчик отбитых атак: waveEndsAt меняется один раз за
          * волну, поэтому отдельного «уже предупредили» в состоянии держать не нужно — а
-         * значит нечему и разъезжаться с сейвом.
+         * значит нечему и разъезжаться с сейвом. Волну, которую оборона держит, тостом не
+         * объявляем: о ней говорит строка в шапке (bigplan 73).
          */
         if (!waveWasActiveBefore && waveActive && baseHp.gt(0)) {
           const guards = fleet.force(BASE_POST);
@@ -4194,23 +4206,8 @@ export const useGameStore = create<GameState>((set, get) => ({
             : fleet.hasReserve
               ? 'Резерв флота вылетает на помощь. '
               : '';
-          if (turretCount === 0 && shieldCount === 0 && !fleetLine) {
-            baseWaveNotices.push({
-              type: 'warning',
-              title: '☠️ База без обороны',
-              message:
-                'Началась атака, а на базе нет ни турелей, ни щитов — весь урон идёт прямо по базе. ' +
-                'Постройте «Турель Mk.I» (стреляет) или «Щитовой Модуль Mk.I» (принимает урон на себя).',
-            });
-          } else {
-            baseWaveNotices.push({
-              type: 'attack',
-              title: '⚔️ Атака на базу',
-              message:
-                `Сила волны ${formatMultiplier(wave?.power ?? 1)}. Оборона: турелей ${turretCount}, щитов ${shieldCount}. ${fleetLine}` +
-                'Во время волны турели и щиты едят энергию — чем сильнее её не хватает, тем слабее они работают; при пустом накопителе молчат.',
-            });
-          }
+          const alarm = baseWaveNotice(nextWave(state), { turrets: turretCount, shields: shieldCount, fleetLine });
+          if (alarm) baseWaveNotices.push(alarm);
         }
 
         // Shield regen (only during active wave to create an energy conflict)
@@ -4897,28 +4894,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
 
         // Check if it's time to spawn new enemy
+        let arrived: { count: number; boss: boolean } | null = null;
         if (galaxy && galaxy.enemyLevelRange && now >= platform.combat.nextWaveAt) {
           const wave = spawnPlatformWave(galaxy, platform.combat.enemies.length);
           const newEnemies = [...platform.combat.enemies, ...wave];
-          const hasBoss = wave.some((e) => e.isBoss);
-          
-          // Add notification about the attack
-          if (newEnemies.length > platform.combat.enemies.length) {
-            const enemyCount = newEnemies.length - platform.combat.enemies.length;
-            const message = hasBoss 
-              ? `⚠️ БОСС атакует платформу "${platform.name}"! Защищайтесь!`
-              : `Обнаружено ${enemyCount} врагов у платформы "${platform.name}"`;
-            
-            nextCurrency = { ...nextCurrency }; // Will be updated below with notifications
-            // Store notification to add later
-            newNotifications.push({
-              type: hasBoss ? 'warning' : 'attack',
-              title: hasBoss ? '☠️ Босс атакует!' : '⚔️ Атака на платформу',
-              message,
-              platformId: platform.id,
-            });
-          }
-          
+          arrived = { count: wave.length, boss: wave.some((e) => e.isBoss) };
           updatedPlatform = {
             ...updatedPlatform,
             combat: {
@@ -4950,7 +4930,24 @@ export const useGameStore = create<GameState>((set, get) => ({
           const guards = fleet.force(platform.id);
           const totalDefenseDPS = turretsDps.add(fleet.dps(platform.id));
           const damageDealt = totalDefenseDPS.mul(dt);
-          
+
+          // Тревога — только когда оборона не успевает; считает её та же функция, что и плашка платформы (bigplan 73).
+          if (arrived && arrived.count > 0) {
+            const shield = updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp);
+            const threat = computePlatformThreat({
+              hp: updatedPlatform.hp,
+              maxHp: updatedPlatform.maxHp,
+              armor: updatedPlatform.armor,
+              shieldHp: updatedPlatform.shieldHp,
+              enemies: updatedPlatform.combat.enemies,
+              defenseDps: totalDefenseDPS,
+              damageTakenMultiplier: platformDefense.damageTakenMultiplier * (1 - fleetFireShare(guards, shield.toNumber())),
+              now,
+            });
+            const alarm = platformWaveNotice(threat, { name: platform.name, ...arrived, turrets: platformDefense.turretCount });
+            if (alarm) newNotifications.push({ ...alarm, platformId: platform.id });
+          }
+
           // Calculate enemy damage to platform
           let totalEnemyDamage = D(0);
           const updatedEnemies = updatedPlatform.combat.enemies.map(enemy => {
