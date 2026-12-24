@@ -1,15 +1,15 @@
 /**
- * СДЕЛКИ С ИГРОКАМИ (прямые предложения).
+ * «Адресные» — прямые предложения игрокам.
  *
- * Книга ордеров анонимна и сводит только «ресурс за кредиты». Здесь — адресные
- * сделки: продажа за кредиты И барт «ресурс на ресурс», с сообщением и сроком.
- * Обе ноги проходят через сейф: товар продавца уходит в эскроу при создании
+ * Книга заявок анонимна и сводит только «ресурс за кредиты». Здесь — адресные
+ * сделки: продажа за кредиты И обмен «ресурс на ресурс», с сообщением и сроком.
+ * Обе ноги проходят через сейф: товар продавца замораживается при создании
  * предложения, а обмен выполняется одной серверной транзакцией — поэтому
  * «принял и не заплатил» здесь невозможно.
  */
 
 import { useEffect, useMemo, useState } from 'react';
-import { Alert, Badge, EmptyState, Modal, Panel, SkeletonRows, Tabs } from '../../ui';
+import { ActionButton, Alert, Badge, EmptyState, Modal, SkeletonRows, Tabs } from '../../ui';
 import type { TabItem } from '../../ui';
 import { useMarketStore } from '../../../features/marketStore';
 import { formatAmount, formatExactAmount, formatTimeLeft } from '../../../features/marketEscrow';
@@ -24,13 +24,21 @@ import type {
   TradeResourceType,
   VaultResource,
 } from '../../../core/gameTypes.market';
+import { vaultShortfall } from '../../../core/systems/vaultGoods';
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultResourceName } from './resourceLabels';
-import { GameIcon, IconText } from '../../ui/icons';
+import { shortDateTime } from './shortDate';
+import { VaultTopUp } from './VaultTopUp';
+import { IconText } from '../../ui/icons';
 
 type OffersTab = 'incoming' | 'public' | 'mine' | 'create';
 
 /** Как часто перечитывать предложения, пока вкладка открыта. */
 const OFFERS_POLL_MS = 30_000;
+
+const KINDS = [
+  { id: 'sale', label: 'Продать за кредиты' },
+  { id: 'barter', label: 'Обменять на товар' },
+] as const;
 
 const DURATIONS = [
   { hours: 1, label: '1 час' },
@@ -135,120 +143,106 @@ export function DirectOffers() {
   };
 
   const confirmingPay = confirming?.action === 'accept' ? payLeg(confirming.offer) : null;
-  const confirmingShort =
-    confirmingPay !== null && D(availableOf(confirmingPay.resource)).lt(D(confirmingPay.amount));
+  const confirmingShortfall = confirmingPay ? vaultShortfall(D(confirmingPay.amount), D(availableOf(confirmingPay.resource))) : D(0);
+  const confirmingShort = confirmingShortfall.gt(0);
+  const shortHint = (offer: DirectOfferDTO) => {
+    const pay = payLeg(offer);
+    const lack = vaultShortfall(D(pay.amount), D(availableOf(pay.resource)));
+    return lack.gt(0) ? `В сейфе не хватает: ${vaultResourceName(pay.resource)}, ${formatAmount(lack)}. Внести можно, нажав «Принять».` : null;
+  };
+
+  const create = (
+    <button type="button" className="btn btn-primary hud-touch text-xs" onClick={() => setTab('create')}>
+      Создать предложение
+    </button>
+  );
 
   return (
     <div className="space-y-2">
-      <Panel
-        title="Сделки с игроками"
-        subtitle="Адресные продажи и обмен ресурс на ресурс"
-        icon={<span><GameIcon icon="🤝" /></span>}
-        actions={
-          <button
-            type="button"
-            className="btn btn-ghost btn-xs"
-            onClick={() => {
-              fetchOffers();
-              fetchVault();
-            }}
-            disabled={offersLoading}
-          >
-            {offersLoading ? '...' : 'Обновить'}
-          </button>
-        }
-        bodyClassName="space-y-2"
-      >
-        <Tabs items={tabs} value={tab} onChange={setTab} size="sm" />
+      <Tabs items={tabs} value={tab} onChange={setTab} />
 
-        {offersError && <Alert tone="danger" title="Ошибка">{offersError}</Alert>}
-        {note && (
-          <Alert tone={note.tone} onDismiss={() => setNote(null)}>
-            <IconText>{note.text}</IconText>
-          </Alert>
-        )}
+      {offersError && <Alert tone="danger" title="Ошибка">{offersError}</Alert>}
+      {note && (
+        <Alert tone={note.tone} onDismiss={() => setNote(null)}>
+          <IconText>{note.text}</IconText>
+        </Alert>
+      )}
 
-        {offersLoading && offersPublic.length === 0 && offersIncoming.length === 0 ? (
-          <SkeletonRows rows={3} />
-        ) : tab === 'create' ? (
-          <CreateOfferForm onCreated={() => setTab('mine')} />
-        ) : tab === 'incoming' ? (
-          <OfferList
-            offers={offersIncoming}
-            now={now}
-            emptyTitle="Вам пока ничего не предлагали"
-            emptyHint="Здесь появятся предложения, адресованные лично вам."
-            renderActions={(offer) =>
-              offer.status !== 'open' ? null : (
-                <div className="flex gap-1.5">
-                  <button
-                    type="button"
-                    className="btn btn-primary btn-xs"
-                    disabled={offerBusyId === offer.id}
-                    onClick={() => setConfirming({ action: 'accept', offer })}
-                  >
-                    Принять
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs"
-                    disabled={offerBusyId === offer.id}
-                    onClick={() => setConfirming({ action: 'decline', offer })}
-                  >
-                    Отклонить
-                  </button>
-                </div>
-              )
-            }
-            payHint={(offer) => {
-              const pay = payLeg(offer);
-              const short = D(availableOf(pay.resource)).lt(D(pay.amount));
-              return short ? 'В сейфе не хватает средств, чтобы принять' : null;
-            }}
-          />
-        ) : tab === 'public' ? (
-          <OfferList
-            offers={offersPublic}
-            now={now}
-            emptyTitle="Публичных предложений нет"
-            emptyHint="Любой игрок может выставить предложение — оно появится здесь."
-            renderActions={(offer) => (
-              <button
-                type="button"
-                className="btn btn-primary btn-xs"
-                disabled={offerBusyId === offer.id}
-                onClick={() => setConfirming({ action: 'accept', offer })}
-              >
-                Принять
-              </button>
-            )}
-            payHint={(offer) => {
-              const pay = payLeg(offer);
-              const short = D(availableOf(pay.resource)).lt(D(pay.amount));
-              return short ? 'В сейфе не хватает средств, чтобы принять' : null;
-            }}
-          />
-        ) : (
-          <OfferList
-            offers={offersOutgoing}
-            now={now}
-            emptyTitle="Вы ещё не создавали предложений"
-            emptyHint="Вкладка «Создать» — продать конкретному игроку или обменять ресурс на ресурс."
-            renderActions={(offer) =>
-              offer.status !== 'open' ? null : (
+      {offersLoading && offersPublic.length === 0 && offersIncoming.length === 0 ? (
+        <SkeletonRows rows={3} />
+      ) : tab === 'create' ? (
+        <CreateOfferForm onCreated={() => setTab('mine')} />
+      ) : tab === 'incoming' ? (
+        <OfferList
+          offers={offersIncoming}
+          now={now}
+          emptyTitle="Вам пока ничего не предлагали"
+          emptyHint="Здесь появятся предложения, адресованные лично вам."
+          emptyAction={create}
+          renderActions={(offer) =>
+            offer.status !== 'open' ? null : (
+              <div className="flex gap-1.5">
                 <button
                   type="button"
-                  className="btn btn-danger btn-xs"
+                  className="btn btn-primary hud-touch text-xs"
                   disabled={offerBusyId === offer.id}
-                  onClick={() => setConfirming({ action: 'cancel', offer })}
+                  onClick={() => setConfirming({ action: 'accept', offer })}
                 >
-                  Отменить
+                  Принять
                 </button>
-              )
-            }
-          />
-        )}
-      </Panel>
+                <button
+                  type="button"
+                  className="btn btn-ghost hud-touch text-xs"
+                  disabled={offerBusyId === offer.id}
+                  onClick={() => setConfirming({ action: 'decline', offer })}
+                >
+                  Отклонить
+                </button>
+              </div>
+            )
+          }
+          payHint={shortHint}
+        />
+      ) : tab === 'public' ? (
+        <OfferList
+          offers={offersPublic}
+          now={now}
+          emptyTitle="Публичных предложений нет"
+          emptyHint="Любой игрок может выставить предложение — оно появится здесь."
+          emptyAction={create}
+          renderActions={(offer) => (
+            <button
+              type="button"
+              className="btn btn-primary hud-touch text-xs"
+              disabled={offerBusyId === offer.id}
+              onClick={() => setConfirming({ action: 'accept', offer })}
+            >
+              Принять
+            </button>
+          )}
+          payHint={shortHint}
+        />
+      ) : (
+        <OfferList
+          offers={offersOutgoing}
+          now={now}
+          emptyTitle="Вы ещё не создавали предложений"
+          emptyHint="Продайте товар конкретному игроку или обменяйте на другой."
+          emptyAction={create}
+          renderActions={(offer) =>
+            offer.status !== 'open' ? null : (
+              <button
+                type="button"
+                className="btn btn-danger hud-touch text-xs"
+                disabled={offerBusyId === offer.id}
+                onClick={() => setConfirming({ action: 'cancel', offer })}
+              >
+                Отменить
+              </button>
+            )
+          }
+        />
+      )}
 
       {/* Подтверждение действия */}
       <Modal
@@ -265,12 +259,12 @@ export function DirectOffers() {
         dismissOnBackdrop={false}
         footer={
           <div className="flex justify-end gap-2">
-            <button type="button" className="btn btn-ghost btn-xs" onClick={() => setConfirming(null)}>
+            <button type="button" className="btn btn-ghost hud-touch text-xs" onClick={() => setConfirming(null)}>
               Не сейчас
             </button>
             <button
               type="button"
-              className={`btn btn-xs ${confirming?.action === 'accept' ? 'btn-primary' : 'btn-danger'}`}
+              className={`btn hud-touch text-xs ${confirming?.action === 'accept' ? 'btn-primary' : 'btn-danger'}`}
               onClick={runAction}
               disabled={confirming?.action === 'accept' && confirmingShort}
             >
@@ -293,25 +287,18 @@ export function DirectOffers() {
                     {formatAmount(confirmingPay.amount)} {vaultResourceName(confirmingPay.resource)}
                   </span>
                 </p>
-                <p className="text-3xs text-content-faint">
-                  Списание и зачисление происходят внутри сейфа биржи. Чтобы пользоваться товаром в
-                  игре, выведите его во вкладке «Кошелёк».
+                <p className="text-xs text-content-muted">
+                  Оплата и товар проходят через сейф биржи. На базу купленное заберёте на вкладке «Сейф».
                 </p>
-                {confirmingShort && (
-                  <Alert tone="danger" title="В сейфе не хватает средств">
-                    Нужно {formatAmount(confirmingPay.amount)}{' '}
-                    {vaultResourceName(confirmingPay.resource)}, свободно{' '}
-                    {formatAmount(availableOf(confirmingPay.resource))}.
-                  </Alert>
-                )}
+                {confirmingShort && <VaultTopUp resource={confirmingPay.resource} shortfall={confirmingShortfall} />}
               </>
             )}
             {confirming.action === 'decline' && (
-              <p className="text-3xs text-content-faint">Товар вернётся в сейф продавца.</p>
+              <p className="text-xs text-content-muted">Товар вернётся в сейф продавца.</p>
             )}
             {confirming.action === 'cancel' && (
-              <p className="text-3xs text-content-faint">
-                Товар из эскроу вернётся в свободный остаток вашего сейфа.
+              <p className="text-xs text-content-muted">
+                Замороженный товар снова станет свободным в вашем сейфе.
               </p>
             )}
           </div>
@@ -330,6 +317,7 @@ function OfferList({
   now,
   emptyTitle,
   emptyHint,
+  emptyAction,
   renderActions,
   payHint,
 }: {
@@ -337,11 +325,12 @@ function OfferList({
   now: number;
   emptyTitle: string;
   emptyHint: string;
+  emptyAction: React.ReactNode;
   renderActions: (offer: DirectOfferDTO) => React.ReactNode;
   payHint?: (offer: DirectOfferDTO) => string | null;
 }) {
   if (offers.length === 0) {
-    return <EmptyState title={emptyTitle} hint={emptyHint} />;
+    return <EmptyState title={emptyTitle} hint={emptyHint} action={emptyAction} />;
   }
 
   return (
@@ -357,24 +346,19 @@ function OfferList({
               </Badge>
               <Badge tone={status.tone === 'neutral' ? 'neutral' : status.tone}><IconText>{status.text}</IconText></Badge>
               {offer.isPublic && <Badge>Публичное</Badge>}
-              <span className="ml-auto text-3xs text-content-faint">
+              <span className="ml-auto text-xs text-content-muted">
                 {offer.status === 'open'
                   ? `истекает через ${formatTimeLeft(offer.expiresAt, now)}`
-                  : new Date(offer.createdAt).toLocaleString('ru-RU', {
-                      day: '2-digit',
-                      month: '2-digit',
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
+                  : shortDateTime(offer.createdAt)}
               </span>
             </div>
 
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-xs">
-              <span className="text-content-faint">Отдаёт</span>
+              <span className="text-content-muted">Отдаёт</span>
               <span className="font-mono tabular-nums text-accent" title={formatExactAmount(offer.offerAmount)}>
                 {formatAmount(offer.offerAmount)} {vaultResourceName(offer.offerResource)}
               </span>
-              <span className="text-content-faint">за</span>
+              <span className="text-content-muted">за</span>
               <span className="font-mono tabular-nums text-warning">
                 {offer.kind === 'sale'
                   ? `${formatAmount(offer.wantCredits ?? '0')} ₡`
@@ -383,7 +367,7 @@ function OfferList({
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span className="text-3xs text-content-faint">
+              <span className="text-xs text-content-muted">
                 {offer.isMine
                   ? offer.isPublic
                     ? 'Ваше предложение · любому игроку'
@@ -394,11 +378,11 @@ function OfferList({
             </div>
 
             {offer.message && (
-              <p className="rounded-md bg-surface-3 px-2 py-1 text-3xs italic text-content-muted">
+              <p className="rounded-md bg-surface-3 px-2 py-1 text-xs italic text-content-muted">
                 «{offer.message}»
               </p>
             )}
-            {hint && <p className="text-3xs text-danger">{hint}</p>}
+            {hint && <p className="text-xs text-danger">{hint}</p>}
           </div>
         );
       })}
@@ -411,7 +395,6 @@ function OfferList({
    ========================================================================== */
 
 function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
-  const vaultCredits = useMarketStore((s) => s.vaultCredits);
   const vaultBalances = useMarketStore((s) => s.vaultBalances);
   const createDirectOffer = useMarketStore((s) => s.createDirectOffer);
   const offersLoading = useMarketStore((s) => s.offersLoading);
@@ -518,14 +501,26 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
     }
   };
 
+  const submitReason = offersLoading
+    ? 'Отправляем…'
+    : !offerResource
+      ? 'Выберите, что отдаёте.'
+      : !offerAmount
+        ? 'Укажите, сколько отдаёте.'
+        : tooMuch
+          ? 'В сейфе столько нет.'
+          : !(kind === 'sale' ? wantCredits : wantAmount)
+            ? 'Укажите, что хотите получить.'
+            : null;
+
   if (sellable.length === 0) {
     return (
       <EmptyState
-        title="В сейфе нет свободных ресурсов"
-        hint="Предложение сразу отправляет товар в эскроу, поэтому сначала внесите ресурс в сейф биржи."
+        title="В сейфе нет свободного товара"
+        hint="Предложить можно только то, что лежит в сейфе: сначала внесите товар со склада."
         action={
-          <button type="button" className="btn btn-primary btn-xs" onClick={() => setActiveTab('vault')}>
-            Открыть «Кошелёк»
+          <button type="button" className="btn btn-primary hud-touch text-xs" onClick={() => setActiveTab('vault')}>
+            Открыть «Сейф»
           </button>
         }
       />
@@ -539,27 +534,16 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
         а панель всегда ~400px: в половине ширины списки ресурсов и поля ввода
         обрезались на середине подписи.
       */}
-      <div className="tabs">
-        <button type="button" className={`tab ${kind === 'sale' ? 'tab-active' : ''}`} onClick={() => setKind('sale')}>
-          <GameIcon icon="💰" /> Продать за кредиты
-        </button>
-        <button
-          type="button"
-          className={`tab ${kind === 'barter' ? 'tab-active' : ''}`}
-          onClick={() => setKind('barter')}
-        >
-          <GameIcon icon="🔄" /> Обмен ресурс на ресурс
-        </button>
-      </div>
+      <Tabs items={KINDS} value={kind} onChange={setKind} />
 
       <div className="grid grid-cols-1 gap-2">
         {/* Отдаю */}
         <div className="card space-y-2 p-2.5">
-          <h4 className="text-2xs font-semibold uppercase tracking-wider text-content-faint">Отдаю</h4>
+          <h4 className="text-xs font-semibold text-content-primary">Отдаю</h4>
           <select
             value={offerResource}
             onChange={(e) => setOfferResource(e.target.value as TradeResourceType)}
-            className="w-full px-2 py-1.5 text-sm"
+            className="hud-touch w-full px-2 py-1.5 text-sm"
           >
             <option value="">Ресурс из сейфа...</option>
             {sellable.map((resource) => (
@@ -575,11 +559,11 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
               value={offerAmount}
               onChange={(e) => setOfferAmount(e.target.value)}
               placeholder="Количество"
-              className="w-full min-w-0 px-2 py-1.5 text-sm"
+              className="hud-touch w-full min-w-0 px-2 py-1.5 text-sm"
             />
             <button
               type="button"
-              className="btn btn-ghost btn-xs shrink-0"
+              className="btn btn-ghost hud-touch text-xs shrink-0"
               disabled={!offerResource}
               onClick={() => setOfferAmount(available)}
             >
@@ -587,19 +571,19 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
             </button>
           </div>
           {offerResource && (
-            <p className="text-3xs text-content-faint">
+            <p className="text-xs text-content-muted">
               Свободно в сейфе: {formatAmount(available)}
             </p>
           )}
           {parsedOffer && 'error' in parsedOffer && (
-            <p className="text-3xs text-danger">{parsedOffer.error}</p>
+            <p className="text-xs text-danger">{parsedOffer.error}</p>
           )}
-          {tooMuch && <p className="text-3xs text-danger">Больше, чем свободно в сейфе.</p>}
+          {tooMuch && <p className="text-xs text-danger">Больше, чем свободно в сейфе.</p>}
         </div>
 
         {/* Хочу */}
         <div className="card space-y-2 p-2.5">
-          <h4 className="text-2xs font-semibold uppercase tracking-wider text-content-faint">Хочу получить</h4>
+          <h4 className="text-xs font-semibold text-content-primary">Хочу получить</h4>
           {kind === 'sale' ? (
             <>
               <input
@@ -608,9 +592,9 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
                 value={wantCredits}
                 onChange={(e) => setWantCredits(e.target.value)}
                 placeholder="Цена в кредитах"
-                className="w-full px-2 py-1.5 text-sm"
+                className="hud-touch w-full px-2 py-1.5 text-sm"
               />
-              <p className="text-3xs text-content-faint">
+              <p className="text-xs text-content-muted">
                 Покупатель заплатит ровно эту сумму; комиссию биржи платите вы, из полученных
                 кредитов.
               </p>
@@ -620,7 +604,7 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
               <select
                 value={wantResource}
                 onChange={(e) => setWantResource(e.target.value as TradeResourceType)}
-                className="w-full px-2 py-1.5 text-sm"
+                className="hud-touch w-full px-2 py-1.5 text-sm"
               >
                 <option value="">Ресурс...</option>
                 {TRADEABLE_RESOURCES.filter((r) => r !== offerResource).map((resource) => (
@@ -635,9 +619,9 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
                 value={wantAmount}
                 onChange={(e) => setWantAmount(e.target.value)}
                 placeholder="Количество"
-                className="w-full px-2 py-1.5 text-sm"
+                className="hud-touch w-full px-2 py-1.5 text-sm"
               />
-              <p className="text-3xs text-content-faint">Барт комиссией не облагается.</p>
+              <p className="text-xs text-content-muted">С обмена комиссии нет.</p>
             </>
           )}
         </div>
@@ -645,11 +629,11 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
 
       <div className="grid grid-cols-1 gap-2">
         <label className="flex flex-col gap-1">
-          <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">Кому</span>
+          <span className="text-xs text-content-muted">Кому</span>
           <select
             value={buyerId}
             onChange={(e) => setBuyerId(e.target.value)}
-            className="w-full px-2 py-1.5 text-sm"
+            className="hud-touch w-full px-2 py-1.5 text-sm"
           >
             <option value="">Публично — любому игроку</option>
             {recipients.map((trader) => (
@@ -661,11 +645,11 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
         </label>
 
         <label className="flex flex-col gap-1">
-          <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">Срок</span>
+          <span className="text-xs text-content-muted">Срок</span>
           <select
             value={durationHours}
             onChange={(e) => setDurationHours(Number(e.target.value))}
-            className="w-full px-2 py-1.5 text-sm"
+            className="hud-touch w-full px-2 py-1.5 text-sm"
           >
             {DURATIONS.map((d) => (
               <option key={d.hours} value={d.hours}>
@@ -677,7 +661,7 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
       </div>
 
       <label className="flex flex-col gap-1">
-        <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">
+        <span className="text-xs text-content-muted">
           Сообщение (необязательно)
         </span>
         <textarea
@@ -692,19 +676,13 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
 
       {error && <Alert tone="danger">{error}</Alert>}
 
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-3xs text-content-faint">
-          Товар уйдёт в эскроу сейфа сразу и вернётся при отмене или истечении срока. Свободных
-          кредитов в сейфе: {formatAmount(vaultCredits.available)}.
+      <div className="space-y-2">
+        <ActionButton block tone="primary" reason={submitReason} onClick={() => void submit()}>
+          Создать предложение
+        </ActionButton>
+        <p className="text-xs text-content-muted">
+          Товар заморозится в сейфе сразу и вернётся, если отменить или выйдет срок.
         </p>
-        <button
-          type="button"
-          className="btn btn-primary btn-xs shrink-0"
-          onClick={submit}
-          disabled={offersLoading || !offerResource || !offerAmount || !!tooMuch}
-        >
-          {offersLoading ? '...' : 'Создать предложение'}
-        </button>
       </div>
     </div>
   );

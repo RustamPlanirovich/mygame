@@ -285,7 +285,7 @@ export function vaultShortText(changes: readonly VaultChange[]): string {
   const missing = changes.flatMap(({ resource, short }) => (short ? [`${vaultName(resource)}: ${formatNumber(D(short))}`] : []));
   return (
     'Это сохранение пока не открыть. После него в сейф биржи внесено то, чего там уже нет: продано, отложено под ' +
-    `ордера или выведено в другую игру. Не хватает:\n${lines(missing)}\n` +
+    `заявки или забрано в другую игру. Не хватает:\n${lines(missing)}\n` +
     'Верните это в сейф или выберите сохранение новее.'
   );
 }

@@ -46,15 +46,15 @@ export function PriceHistoryChart({ resource: id }: { resource: TradeResourceTyp
   if (!points || points.length < 2) return null;
 
   return (
-    <div className="mb-2 rounded-lg bg-gray-800 p-2">
+    <div className="rounded-md border border-edge p-2">
       {/* Заголовок снаружи: LineChart вкладывает свой в фиксированную высоту, и линия уходила под него. */}
-      <div className="mb-1 text-sm font-medium text-cyber-gray-300">
+      <div className="mb-1 text-xs text-content-secondary">
         {resourceLabel(resource)}: цена за {HOURS} ч
       </div>
       <LineChart data={data} height={150} formatValue={(v) => formatPrice(String(v))} yDomain={['auto', 'auto']} />
       {synthetic && (
-        <div className="text-2xs text-gray-400 mt-1">
-          Реальных сделок за сутки не было — это котировки биржи. Первая сделка появится здесь точкой.
+        <div className="mt-1 text-xs text-content-muted">
+          Сделок за сутки не было — это расчётная цена. Первая сделка появится здесь точкой.
         </div>
       )}
     </div>

@@ -7,7 +7,7 @@ import { useUiStore } from './uiStore';
 describe('переход в биржу и гильдию', () => {
   beforeEach(() => {
     useUiStore.setState({ section: null, marketTab: 'spot', guildTab: 'leaders' });
-    useMarketStore.setState({ activeTab: 'prices' });
+    useMarketStore.setState({ activeTab: 'history' });
   });
 
   it('с названной вкладкой открывает её', () => {

@@ -1,41 +1,45 @@
 /**
- * Форма создания ордера.
+ * Форма заявки другим игрокам.
  *
- * Главное отличие от прежней версии: торговать можно только тем, что лежит в
- * СЕЙФЕ БИРЖИ. Поэтому форма показывает покрытие и не даёт отправить ордер,
- * который сервер всё равно отклонит — раньше игрок узнавал об этом только по
- * красной ошибке после нажатия кнопки и не понимал, при чём тут сейф.
+ * Торговать можно только тем, что лежит в СЕЙФЕ БИРЖИ. Поэтому форма показывает покрытие и не даёт отправить
+ * заявку, которую сервер всё равно отклонит, — а недостающее довозит со склада сама (VaultTopUp, bigplan 73).
  */
 
 import { useEffect, useMemo } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
-import { orderEscrowRequirement, formatAmount, formatExactAmount } from '../../../features/marketEscrow';
+import { useUiStore } from '../../../features/uiStore';
+import { orderEscrowRequirement, formatAmount } from '../../../features/marketEscrow';
 import { D } from '../../../core/math/format';
-import { Alert, Field } from '../../ui';
+import { amountFromText } from '../../../core/math/amountDraft';
+import { ActionButton, Alert, Tabs } from '../../ui';
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES } from './resourceLabels';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
-import { MARKET_CONSTANTS } from '../../../core/gameTypes.market';
+import { MARKET_CONSTANTS, VAULT_CREDITS } from '../../../core/gameTypes.market';
 import { VIP_PARTNER_SHARE, VIP_PRICE_TOLERANCE } from '../../../core/constants/exchangeParams';
-import { GameIcon, IconText } from '../../ui/icons';
 import { useStorageRoom } from '../../../hooks/useStorageRoom';
 import { checkStorageRoom, storageRoomNotice } from '../../../core/systems/storageRoom';
-import type { ResourceType } from '../../../core/gameTypes';
+import { vaultShortfall } from '../../../core/systems/vaultGoods';
+import { VaultTopUp } from './VaultTopUp';
 
 const EMPTY_ROW = { available: '0', locked: '0' };
 
+const SIDES = [
+  { id: 'buy', label: 'Купить' },
+  { id: 'sell', label: 'Продать' },
+] as const;
+
 export function OrderForm() {
   // Узкие селекторы: форма перерисовывается только на своих полях, а не на
-  // каждой загрузке книги ордеров, истории и лидерборда.
-  const orderFormType = useMarketStore((s) => s.orderFormType);
-  const orderFormResource = useMarketStore((s) => s.orderFormResource);
-  const orderFormQuantity = useMarketStore((s) => s.orderFormQuantity);
-  const orderFormPrice = useMarketStore((s) => s.orderFormPrice);
+  // каждой загрузке книги заявок, истории и лидерборда.
+  const type = useMarketStore((s) => s.orderFormType);
+  const resource = useMarketStore((s) => s.orderFormResource);
+  const quantityText = useMarketStore((s) => s.orderFormQuantity);
+  const priceText = useMarketStore((s) => s.orderFormPrice);
   const setOrderFormType = useMarketStore((s) => s.setOrderFormType);
   const setOrderFormResource = useMarketStore((s) => s.setOrderFormResource);
   const setOrderFormQuantity = useMarketStore((s) => s.setOrderFormQuantity);
   const setOrderFormPrice = useMarketStore((s) => s.setOrderFormPrice);
   const setSelectedResource = useMarketStore((s) => s.setSelectedResource);
-  const setActiveTab = useMarketStore((s) => s.setActiveTab);
   const createOrder = useMarketStore((s) => s.createOrder);
   const isLoading = useMarketStore((s) => s.isLoading);
   const orderPlaced = useMarketStore((s) => s.orderPlaced);
@@ -45,279 +49,162 @@ export function OrderForm() {
   const vaultLoadedAt = useMarketStore((s) => s.vaultLoadedAt);
   const fetchVault = useMarketStore((s) => s.fetchVault);
   const vaultCredits = useMarketStore((s) => s.vaultCredits);
-  const vaultResourceRow = useMarketStore((s) =>
-    s.orderFormResource ? s.vaultBalances[s.orderFormResource] : undefined,
-  );
+  const vaultRow = useMarketStore((s) => (s.orderFormResource ? s.vaultBalances[s.orderFormResource] : undefined)) ?? EMPTY_ROW;
 
   useEffect(() => {
     if (vaultLoadedAt === 0) fetchVault();
   }, [vaultLoadedAt, fetchVault]);
 
-  const isSell = orderFormType === 'sell';
-  const resourceRow = vaultResourceRow ?? EMPTY_ROW;
+  // Форма открывается с товаром: тот, что выбран на «Споте», а не пустой список, за которым и книги заявок нет.
+  useEffect(() => {
+    const store = useMarketStore.getState();
+    if (store.orderFormResource) return;
+    const first = useUiStore.getState().spotGood ?? 'ore';
+    store.setOrderFormResource(first);
+    store.setSelectedResource(first);
+  }, []);
 
-  /** Покрытие: что удерживается, сколько нужно и хватает ли. */
+  const selling = type === 'sell';
+  const quantity = amountFromText(quantityText);
+  const price = amountFromText(priceText);
+  const own = selling ? vaultRow : vaultCredits;
+
+  /** Покрытие: что удерживается, сколько нужно и сколько не хватает. */
   const coverage = useMemo(() => {
-    if (!orderFormResource) return null;
-    const quantity = D(orderFormQuantity || '0');
-    const price = D(orderFormPrice || '0');
-    if (quantity.lte(0) || price.lte(0)) return null;
-
-    const requirement = orderEscrowRequirement(
-      orderFormType,
-      orderFormResource,
-      orderFormQuantity || '0',
-      orderFormPrice || '0',
-      myFeePercent,
-    );
-    const available = D(isSell ? resourceRow.available : vaultCredits.available);
-    const enough = available.gte(requirement.required);
+    const amount = amountFromText(quantityText);
+    const unit = amountFromText(priceText);
+    if (!resource || amount.lte(0) || unit.lte(0)) return null;
+    const requirement = orderEscrowRequirement(type, resource, amount.toString(), unit.toString(), myFeePercent);
     // Оборот в кредитах одинаков для обеих сторон; отличается только, кто платит
-    // комиссию из чего: покупатель добавляет к эскроу, продавец теряет из выручки.
-    const turnover = quantity.mul(price);
-    const sideFee = isSell ? turnover.mul(D(myFeePercent)).div(100) : requirement.fee;
-    return {
-      ...requirement,
-      available,
-      enough,
-      shortfall: enough ? D(0) : requirement.required.sub(available),
-      turnover,
-      sideFee,
-      net: turnover.sub(sideFee),
-    };
-  }, [
-    orderFormResource,
-    orderFormType,
-    orderFormQuantity,
-    orderFormPrice,
-    myFeePercent,
-    isSell,
-    resourceRow.available,
-    vaultCredits.available,
-  ]);
+    // комиссию из чего: покупатель добавляет к залогу, продавец теряет из выручки.
+    const turnover = amount.mul(unit);
+    const fee = selling ? turnover.mul(D(myFeePercent)).div(100) : requirement.fee;
+    return { ...requirement, shortfall: vaultShortfall(D(requirement.required), D(own.available)), fee, net: turnover.sub(fee) };
+  }, [resource, type, quantityText, priceText, myFeePercent, selling, own.available]);
 
   /*
-   * Замечание про склад. Купленное на глобальной бирже падает в СЕЙФ, у которого потолка
-   * нет, — потерять товар нельзя. Но забрать его в игру можно только в пределах склада,
-   * и узнавать об этом на вкладке «Кошелёк биржи» уже поздно: кредиты потрачены, а объём
-   * выбран под несуществующее место. Поэтому предупреждаем на этапе ордера — мягко
-   * ('stuck': излишек подождёт в сейфе) и только на покупке.
+   * Замечание про склад. Купленное на бирже падает в СЕЙФ, у которого потолка нет, — потерять товар нельзя. Но
+   * забрать его на базу можно только в пределах склада, и узнавать об этом после покупки поздно.
    */
-  const storage = useStorageRoom(
-    !isSell && orderFormResource ? (orderFormResource as ResourceType) : null,
-  );
-  const storageNotice = useMemo(() => {
-    if (isSell || !orderFormResource || !storage.known) return null;
-    const check = checkStorageRoom(orderFormQuantity || '0', storage.held, storage.cap);
-    const notice = storageRoomNotice(check, RESOURCE_NAMES[orderFormResource], 'stuck');
-    return notice ? { ...notice, isFull: check.isFull } : null;
-  }, [isSell, orderFormResource, orderFormQuantity, storage]);
+  const storage = useStorageRoom(!selling && resource ? resource : null);
+  const room =
+    selling || !resource || !storage.known
+      ? null
+      : storageRoomNotice(checkStorageRoom(quantity, storage.held, storage.cap), RESOURCE_NAMES[resource], 'stuck');
 
-  const belowMinimum =
-    orderFormQuantity !== '' && D(orderFormQuantity || '0').lt(MARKET_CONSTANTS.MIN_ORDER_QUANTITY);
+  const reason = isLoading
+    ? 'Отправляем…'
+    : !resource
+      ? 'Выберите товар.'
+      : quantity.lte(0)
+        ? 'Укажите количество.'
+        : quantity.lt(MARKET_CONSTANTS.MIN_ORDER_QUANTITY)
+          ? `Не меньше ${MARKET_CONSTANTS.MIN_ORDER_QUANTITY} за заявку.`
+          : price.lte(0)
+            ? 'Укажите цену — или нажмите на чужую заявку ниже.'
+            : coverage?.shortfall.gt(0)
+              ? 'Сначала внесите недостающее в сейф.'
+              : null;
 
-  const blocked =
-    !orderFormResource ||
-    !orderFormQuantity ||
-    !orderFormPrice ||
-    belowMinimum ||
-    coverage?.enough === false;
-
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (blocked) return;
-    await createOrder();
-  };
-
-  const handleResourceChange = (resource: TradeResourceType | null) => {
-    setOrderFormResource(resource);
-    if (resource) setSelectedResource(resource);
+  const chooseResource = (next: TradeResourceType) => {
+    setOrderFormResource(next);
+    setSelectedResource(next);
   };
 
   return (
-    <div className="card space-y-2.5 p-3">
-      {/* Тип ордера */}
-      <div className="tabs">
-        <button
-          type="button"
-          onClick={() => setOrderFormType('buy')}
-          className={`tab ${!isSell ? 'tab-active' : ''}`}
+    <section className="space-y-2.5 rounded-md border border-edge p-2">
+      <Tabs items={SIDES} value={type} onChange={setOrderFormType} />
+
+      <label className="block space-y-1 text-xs text-content-muted">
+        <span className="flex flex-wrap justify-between gap-x-2">
+          <span>Товар</span>
+          <span>
+            в сейфе {selling ? 'его' : ''}{' '}
+            <span className="font-mono tabular-nums text-content-primary">
+              {formatAmount(own.available)}
+              {!selling && ' ₡'}
+            </span>
+            {D(own.locked).gt(0) && ` · заморожено ${formatAmount(own.locked)}`}
+          </span>
+        </span>
+        <select
+          value={resource ?? ''}
+          onChange={(e) => chooseResource(e.target.value as TradeResourceType)}
+          className="hud-touch w-full px-2 py-1.5 text-sm"
         >
-          <GameIcon icon="🛒" /> Купить
-        </button>
-        <button
-          type="button"
-          onClick={() => setOrderFormType('sell')}
-          className={`tab ${isSell ? 'tab-active' : ''}`}
-        >
-          <GameIcon icon="💰" /> Продать
-        </button>
+          {!resource && <option value="">Выберите товар…</option>}
+          {TRADEABLE_RESOURCES.map((id) => (
+            <option key={id} value={id}>
+              {RESOURCE_NAMES[id]}
+            </option>
+          ))}
+        </select>
+      </label>
+
+      <div className="grid grid-cols-2 gap-2">
+        <label className="min-w-0 space-y-1 text-xs text-content-muted">
+          <span className="block">Сколько</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={quantityText}
+            onChange={(e) => setOrderFormQuantity(e.target.value)}
+            placeholder={`от ${MARKET_CONSTANTS.MIN_ORDER_QUANTITY}`}
+            className="hud-touch w-full px-2 py-1.5 font-mono text-sm tabular-nums"
+          />
+        </label>
+        <label className="min-w-0 space-y-1 text-xs text-content-muted">
+          <span className="block">Цена за единицу, ₡</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            value={priceText}
+            onChange={(e) => setOrderFormPrice(e.target.value)}
+            placeholder="1.50"
+            className="hud-touch w-full px-2 py-1.5 font-mono text-sm tabular-nums"
+          />
+        </label>
       </div>
 
-      {/*
-        * noValidate и step="any": браузер отсчитывает шаг от min и молча отклонял обычные цены — 1,50 и 150
-        * (bigplan 71, А2). Числа проверяет createOrder, по-русски и теми же правилами, что сервер.
-        */}
-      <form onSubmit={handleSubmit} noValidate className="space-y-2.5">
-        <Field label="Ресурс">
-          <select
-            value={orderFormResource || ''}
-            onChange={(e) => handleResourceChange((e.target.value as TradeResourceType) || null)}
-            className="w-full px-3 py-2 text-sm"
-          >
-            <option value="">Выберите ресурс...</option>
-            {TRADEABLE_RESOURCES.map((resource) => (
-              <option key={resource} value={resource}>
-                {RESOURCE_NAMES[resource]}
-              </option>
-            ))}
-          </select>
-        </Field>
-
-        {/* Покрытие из сейфа: то, чем реально можно торговать */}
-        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-md border border-edge-subtle bg-surface-3 px-2.5 py-1.5 text-2xs">
-          <span className="text-content-faint">
-            {isSell ? 'В сейфе (ресурс)' : 'В сейфе (кредиты)'}
-          </span>
-          <span className="font-mono tabular-nums">
-            <span
-              className="text-content-primary"
-              title={formatExactAmount(isSell ? resourceRow.available : vaultCredits.available)}
-            >
-              {formatAmount(isSell ? resourceRow.available : vaultCredits.available)}
+      {/* Итог: сколько заморозится и что получится на выходе */}
+      {coverage && (
+        <p className="text-xs text-content-muted">
+          {selling ? (
+            <>
+              Получите ≈ <span className="font-mono text-accent">{formatAmount(coverage.net)} ₡</span>: комиссия {myFeePercent} % —{' '}
+              {formatAmount(coverage.fee)} ₡.
+            </>
+          ) : (
+            <>
+              Заморозится <span className="font-mono text-content-primary">{formatAmount(coverage.required)} ₡</span>, из них комиссия{' '}
+              {myFeePercent} % — {formatAmount(coverage.fee)} ₡. Купите дешевле — разница вернётся.
+            </>
+          )}
+          {/* Что именно засчитывается, игрок должен узнать до сделки, а не по стоящему счётчику (аудит 12.2026, п. 136) */}
+          {myVipVolume !== null && myVipVolume < MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD && (
+            <span className="mt-1 block">
+              Комиссия {MARKET_CONSTANTS.VIP_FEE_PERCENT} % — после оборота {formatAmount(MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD)} ₡, у вас{' '}
+              {formatAmount(myVipVolume)}. Засчитываются сделки не дальше {VIP_PRICE_TOLERANCE.get()} % от рыночной цены
+              {VIP_PARTNER_SHARE.get() < 100 &&
+                `, с одним игроком — до ${formatAmount((MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD * VIP_PARTNER_SHARE.get()) / 100)} ₡`}
+              ; адресные — нет.
             </span>
-            <span className="text-content-faint">
-              {' '}
-              · в эскроу {formatAmount(isSell ? resourceRow.locked : vaultCredits.locked)}
-            </span>
-          </span>
-        </div>
+          )}
+        </p>
+      )}
+      {room && (
+        <p className="text-xs text-warning">
+          {room.title}. {room.text}
+        </p>
+      )}
+      {resource && coverage?.shortfall.gt(0) && (
+        <VaultTopUp resource={selling ? resource : VAULT_CREDITS} shortfall={coverage.shortfall} />
+      )}
 
-        <div className="grid grid-cols-2 gap-2">
-          <Field label="Кол-во" hint={`мин. ${MARKET_CONSTANTS.MIN_ORDER_QUANTITY}`}>
-            <input
-              type="number"
-              min={MARKET_CONSTANTS.MIN_ORDER_QUANTITY}
-              step="any"
-              value={orderFormQuantity}
-              onChange={(e) => setOrderFormQuantity(e.target.value)}
-              placeholder="100"
-              className="w-full px-2 py-1.5 text-sm"
-            />
-          </Field>
-          <Field label="Цена за ед." hint="₡">
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={orderFormPrice}
-              onChange={(e) => setOrderFormPrice(e.target.value)}
-              placeholder="1.50"
-              className="w-full px-2 py-1.5 text-sm"
-            />
-          </Field>
-        </div>
-
-        {belowMinimum && (
-          <p className="text-3xs text-warning">
-            Минимальный объём ордера — {MARKET_CONSTANTS.MIN_ORDER_QUANTITY} ед.
-          </p>
-        )}
-
-        {/* Итог: сколько уйдёт в эскроу и что получится на выходе */}
-        {coverage && (
-          <div className="space-y-1 rounded-md border border-edge-subtle bg-surface-3 px-2.5 py-2 text-2xs">
-            <div className="flex items-center justify-between">
-              <span className="text-content-faint">{isSell ? 'Выручка до комиссии' : 'Стоимость'}</span>
-              <span className="font-mono tabular-nums text-content-secondary">
-                {formatAmount(coverage.turnover)} ₡
-              </span>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-content-faint">Комиссия {myFeePercent}%</span>
-              <span className="font-mono tabular-nums text-content-secondary">
-                {isSell ? '−' : '+'}
-                {formatAmount(coverage.sideFee)} ₡
-              </span>
-            </div>
-            {/* Что именно засчитывается, игрок должен узнать до сделки, а не по стоящему счётчику (аудит 12.2026, п. 136) */}
-            {myVipVolume !== null && myVipVolume < MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD && (
-              <p className="text-3xs text-content-faint">
-                VIP, комиссия {MARKET_CONSTANTS.VIP_FEE_PERCENT}%: набрано {formatAmount(myVipVolume)} из{' '}
-                {formatAmount(MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD)} ₡. Засчитываются сделки по цене не дальше{' '}
-                {VIP_PRICE_TOLERANCE.get()}% от рыночной
-                {VIP_PARTNER_SHARE.get() < 100 && (
-                  <>, с одним игроком — не больше {formatAmount((MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD * VIP_PARTNER_SHARE.get()) / 100)} ₡</>
-                )}
-                . Прямые предложения не засчитываются.
-              </p>
-            )}
-            <div className="flex items-center justify-between border-t border-edge-subtle pt-1">
-              <span className="text-content-muted">
-                {isSell ? 'Уйдёт в эскроу (ресурс)' : 'Уйдёт в эскроу (кредиты)'}
-              </span>
-              <span
-                className={`font-mono font-semibold tabular-nums ${
-                  coverage.enough ? 'text-accent' : 'text-danger'
-                }`}
-                title={formatExactAmount(coverage.required)}
-              >
-                {formatAmount(coverage.required)} {isSell ? '' : '₡'}
-              </span>
-            </div>
-            <p className="text-3xs text-content-faint">
-              {isSell
-                ? `При полном исполнении в сейф придёт ≈ ${formatAmount(coverage.net)} ₡ (комиссия из выручки).`
-                : 'Исполнение по цене лучше вашей — разница вернётся из эскроу.'}
-            </p>
-          </div>
-        )}
-
-        {storageNotice && (
-          <Alert tone={storageNotice.isFull ? 'danger' : 'warning'} title={storageNotice.title}>
-            {storageNotice.text}
-          </Alert>
-        )}
-
-        {coverage && !coverage.enough && (
-          <Alert tone="danger" title="В сейфе биржи не хватает средств">
-            Не хватает {formatAmount(coverage.shortfall)}{' '}
-            {isSell ? RESOURCE_NAMES[orderFormResource as TradeResourceType] : '₡'}. Биржа торгует
-            только тем, что внесено в сейф.{' '}
-            <button
-              type="button"
-              className="underline underline-offset-2 hover:text-accent"
-              onClick={() => setActiveTab('vault')}
-            >
-              Открыть «Кошелёк биржи»
-            </button>
-          </Alert>
-        )}
-
-        <button
-          type="submit"
-          disabled={isLoading || blocked}
-          className={`btn btn-block ${isSell ? 'btn-danger' : 'btn-primary'}`}
-        >
-          <IconText>{isLoading ? 'Отправка...' : isSell ? '💰 Выставить продажу' : '🛒 Выставить покупку'}</IconText>
-        </button>
-
-        {orderPlaced && (
-          <Alert tone="accent">
-            {orderPlaced}{' '}
-            <button
-              type="button"
-              className="min-h-11 underline underline-offset-2 md:min-h-0"
-              onClick={() => setActiveTab('myOrders')}
-            >
-              Мои ордера
-            </button>
-          </Alert>
-        )}
-      </form>
-    </div>
+      <ActionButton block tone="primary" reason={reason} onClick={() => void createOrder()}>
+        {selling ? 'Выставить продажу' : 'Выставить покупку'}
+      </ActionButton>
+      {orderPlaced && <Alert tone="accent">{orderPlaced}</Alert>}
+    </section>
   );
 }
-
-// Реэкспорт для панелей, которые исторически брали словарь из формы.
-export { RESOURCE_NAMES, TRADEABLE_RESOURCES };
