@@ -7,7 +7,7 @@
  * нельзя ничего — говорит, что именно мешает.
  */
 
-import type { Building, DepositType, GameState, ResourceType } from '../gameTypes';
+import type { BuildPanelCategory, Building, DepositType, GameState, ResourceType } from '../gameTypes';
 import { blueprintForBuilding, blueprintForTechnology, isBlueprintOwned } from '../constants/blueprints';
 import { buildingCategory, isBuildingPanelVisible } from '../constants/buildCategories';
 import { chapterPrestigeOf, isBuildCategoryOpen, isFeatureUnlocked, isSectionOpen } from '../constants/chapters';
@@ -24,10 +24,20 @@ export type SupplyState = Pick<
   'grid' | 'buildings' | 'research' | 'prestige' | 'scenario' | 'culture' | 'npcTrader' | 'galaxies'
 > & Parameters<typeof chapterPrestigeOf>[0];
 
-/** Чего не хватает зданию, чтобы его поставить. Меньше ранг — ближе к делу. */
-interface Way {
-  rank: number;
+/** Куда идти за названным в совете: кнопка обязана вести туда же, куда зовёт текст (bigplan 73). */
+export type SupplyPlace =
+  | { kind: 'build'; category: BuildPanelCategory }
+  | { kind: 'research' | 'prestige' | 'spot' | 'exchange' | 'trader' | 'platforms' };
+
+export interface SupplyAdvice {
   text: string;
+  /** Место первого из названных предложений; null — идти некуда. */
+  place: SupplyPlace | null;
+}
+
+/** Чего не хватает зданию, чтобы его поставить. Меньше ранг — ближе к делу. */
+interface Way extends SupplyAdvice {
+  rank: number;
 }
 
 function wayTo(b: Building, state: SupplyState, prestige: number): Way | null {
@@ -38,27 +48,39 @@ function wayTo(b: Building, state: SupplyState, prestige: number): Way | null {
   const missingTech = tech && !state.research.technologies[tech.id] ? tech : null;
   const blueprint = [blueprintForBuilding(b.id), missingTech ? blueprintForTechnology(missingTech.id) : undefined]
     .find((bp) => bp && !isBlueprintOwned(bp, state));
-  if (blueprint) return { rank: 3, text: `«${b.name}» закрыт квантовым чертежом «${blueprint.name}» — он в разделе «Престиж».` };
-  if (missingTech) return { rank: 2, text: `Изучите «${missingTech.name}» — откроется «${b.name}».` };
+  if (blueprint) {
+    return {
+      rank: 3,
+      text: `«${b.name}» закрыт квантовым чертежом «${blueprint.name}» — он в разделе «Престиж».`,
+      place: isSectionOpen('prestige', prestige, state.scenario) ? { kind: 'prestige' } : null,
+    };
+  }
+  if (missingTech) return { rank: 2, text: `Изучите «${missingTech.name}» — откроется «${b.name}».`, place: { kind: 'research' } };
   return null;
 }
 
 /** Откуда привезти то, что здесь не добыть и не сделать. */
-function outsideSources(resource: ResourceType, state: SupplyState, prestige: number, absent: boolean): string[] {
-  const sources: string[] = [];
+function outsideSources(resource: ResourceType, state: SupplyState, prestige: number, absent: boolean): SupplyAdvice[] {
+  const sources: SupplyAdvice[] = [];
   if (isSectionOpen('market', prestige, state.scenario)) {
-    if ((SPOT_RESOURCES as readonly ResourceType[]).includes(resource)) sources.push('купите на рынке базы');
-    else if (TRADEABLE_RESOURCES.includes(resource)) sources.push('поищите предложения на бирже');
+    if ((SPOT_RESOURCES as readonly ResourceType[]).includes(resource)) {
+      sources.push({ text: 'купите на рынке базы', place: { kind: 'spot' } });
+    } else if (TRADEABLE_RESOURCES.includes(resource)) {
+      sources.push({ text: 'поищите предложения на бирже', place: { kind: 'exchange' } });
+    }
   }
   // Торговец возит только то, чего нет под ногами (generateDeals).
-  if (absent && state.npcTrader?.met) sources.push('дождитесь его в предложениях Торговца');
-  if (absent && isSectionOpen('platforms', prestige, state.scenario)) sources.push('поставьте добычу на платформе');
-  if (absent && isFeatureUnlocked('maps', prestige)) sources.push('смените планету при перезапуске');
+  if (absent && state.npcTrader?.met) sources.push({ text: 'дождитесь его в предложениях Торговца', place: { kind: 'trader' } });
+  if (absent && isSectionOpen('platforms', prestige, state.scenario)) {
+    sources.push({ text: 'поставьте добычу на платформе', place: { kind: 'platforms' } });
+  }
+  // Планету выбирают на экране перезапуска: кнопкой туда не зовут.
+  if (absent && isFeatureUnlocked('maps', prestige)) sources.push({ text: 'смените планету при перезапуске', place: null });
   return sources;
 }
 
 /** Одно-два предложения: чем закрыть нехватку ресурса, который на базе никто не производит. */
-export function supplyHint(resource: ResourceType, state: SupplyState): string {
+export function supplyAdvice(resource: ResourceType, state: SupplyState): SupplyAdvice {
   const prestige = chapterPrestigeOf(state);
   const makers = state.buildings.filter((b) => b.production?.[resource]?.gt(0) && canPlaceOnGrid(b.id, 'base'));
   const freeDeposits = freeDepositTypes(state.grid);
@@ -71,7 +93,7 @@ export function supplyHint(resource: ResourceType, state: SupplyState): string {
     freeDeposits,
   };
   const ready = makers.find((b) => isOracleCandidate(b, gate));
-  if (ready) return `Постройте «${ready.name}».`;
+  if (ready) return { text: `Постройте «${ready.name}».`, place: { kind: 'build', category: buildingCategory(ready) } };
 
   // Добытчик без жилы не поможет ни технологией, ни чертежом: сначала — есть ли куда его ставить.
   const placeable = makers.filter((b) => {
@@ -82,7 +104,7 @@ export function supplyHint(resource: ResourceType, state: SupplyState): string {
     .map((b) => wayTo(b, state, prestige))
     .filter((w): w is Way => w !== null)
     .sort((a, b) => a.rank - b.rank)[0];
-  if (way) return way.text;
+  if (way) return { text: way.text, place: way.place };
 
   const deposit = makers.map((b) => BUILDING_DEPOSIT_REQUIREMENT[b.id]).find(Boolean) as DepositType | undefined;
   const absent = deposit !== undefined && absentOnGrid(state.grid.deposits ?? {}).includes(deposit);
@@ -92,7 +114,15 @@ export function supplyHint(resource: ResourceType, state: SupplyState): string {
       ? `Свободных жил «${depositLabel(deposit)}» не осталось.`
       : 'Здание, которое его выпускает, пока не открыто.';
   const sources = outsideSources(resource, state, prestige, absent);
-  if (sources.length === 0) return `${why} Пока его взять негде — остановите здания, которым он нужен.`;
-  const list = sources.join(', или ');
-  return `${why} ${list[0].toUpperCase()}${list.slice(1)}.`;
+  if (sources.length === 0) {
+    return { text: `${why} Пока его взять негде — остановите здания, которым он нужен.`, place: null };
+  }
+  const list = sources.map((source) => source.text).join(', или ');
+  return {
+    text: `${why} ${list[0].toUpperCase()}${list.slice(1)}.`,
+    place: sources.find((source) => source.place)?.place ?? null,
+  };
 }
+
+/** Только текст — для подписей, где кнопки нет. */
+export const supplyHint = (resource: ResourceType, state: SupplyState): string => supplyAdvice(resource, state).text;

@@ -15,7 +15,7 @@ import {
 } from '../../../features/gameStore';
 import { BASE_RESOURCE_MAX, baseCapsMultiplier, energyStorageFrom } from '../../../core/systems/baseStorage';
 import { D, formatNumber, formatPercent, formatTime } from '../../../core/math/format';
-import type { BuildPanelCategory, ResourceType } from '../../../core/gameTypes';
+import type { ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
 import {
@@ -38,7 +38,10 @@ import { aggregateCultureEffects, countCultureBuildings } from '../../../core/co
 import { scaleCounts } from '../../../core/systems/supportUpkeep';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
-import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { supplyAdvice } from '../../../core/systems/supplyAdvice';
+import { followIcarusLink, type IcarusLink } from '../../../features/icarusLinks';
+import { supplyLink } from '../../../features/supplyLinks';
 import { isInputMissing } from '../../../core/systems/inputShortage';
 import { planDemolition } from '../../../core/systems/demolition';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
@@ -46,7 +49,6 @@ import { activeGridOf } from '../../../core/systems/activeGrid';
 import { downgradeRefund } from '../../../core/systems/baseStock';
 import { demolishMessage, formatRefundRange } from '../../../core/systems/confirmTexts';
 import { askDestruction } from '../../../features/confirmStore';
-import { useUiStore } from '../../../features/uiStore';
 import { expandWarehouseProductionMultipliers, isStorageBuilding } from '../../../core/systems/storageNetwork';
 import { GameIcon, IconText } from '../../ui/icons';
 import { formatJobRemaining, type BuildingTileContext, type TilePlacement } from './model';
@@ -210,8 +212,15 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     }
     return null;
   }, [platformId, isDisabled, activeJob, isRuined, building.production, resources]);
-  const openSection = useUiStore((s) => s.open);
-  const setUiPrefs = useGameStore((s) => s.setUiPrefs);
+  /*
+   * Где взять недостающее — тем же советом, что в «Цепочках»: кнопка вела к шахте и там, где жил этого
+   * ресурса на планете нет (bigplan 73). Пересчёт — когда меняется карта, а не каждый шаг.
+   */
+  const baseTiles = useGameStore((s) => s.grid.tiles);
+  const supply = useMemo(
+    () => (starvedInput && baseTiles ? supplyAdvice(starvedInput, useGameStore.getState()) : null),
+    [starvedInput, baseTiles],
+  );
 
   /*
    * Эффективность — доля паспортной выработки, которую клетка реально получает от условий
@@ -248,7 +257,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
    * «ЗДАНИЕ ОТКЛЮЧЕНО» и «ВНЕ ЗОНЫ ЭНЕРГОПОКРЫТИЯ» были отдельными блоками в разных концах
    * прокрутки и могли одновременно говорить «работает» и «не работает».
    */
-  const status: { tone: Tone; title: string; hint: string; action?: { label: string; category: BuildPanelCategory } } = activeJob
+  const status: { tone: Tone; title: string; hint: string; action?: IcarusLink | null } = activeJob
     ? {
         tone: 'info',
         title: activeJob.kind === 'build' ? '🏗️ Не работает: идёт постройка' : '🏗️ Не работает: идёт улучшение',
@@ -283,25 +292,21 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
          */
         tone: 'bad',
         title: `⏸️ Не хватает ресурса «${RESOURCE_LABEL[starvedInput]}»`,
-        hint: 'На складе пусто: здание стоит или работает урывками. Нужен добытчик или переработчик этого ресурса рядом — или подвоз со склада.',
-        action: {
-          label: 'Где взять',
-          // Сырьё добывают на жиле, остальное — переработка: открываем нужную вкладку каталога.
-          category: (EXTRACTABLE_DEPOSITS as readonly string[]).includes(starvedInput) ? 'mining' : 'processing',
-        },
+        hint: `На складе пусто: здание стоит или работает урывками. ${supply?.text ?? ''}`,
+        action: supplyLink(supply?.place ?? null),
       }
     : outputFull
     ? {
         tone: 'bad',
         title: `⏸️ Стоит: склад полон — «${RESOURCE_LABEL[outputFull]}»`,
         hint: 'Некуда складывать выпуск. Поставьте склад, потребителя этого ресурса или продайте излишек.',
-        action: { label: 'Склад', category: 'storage' },
+        action: { label: 'Поставить склад', target: { kind: 'section', section: 'build', buildCategory: 'storage' } },
       }
     : {
         tone: 'ok',
         title: '▶️ Здание работает',
         hint: canDisable
-          ? 'Производство идёт автоматически, если хватает входных ресурсов. Кликни, чтобы остановить.'
+          ? 'Производство идёт автоматически, если хватает входных ресурсов. Остановить можно кнопкой справа.'
           : 'Производство идёт автоматически, если хватает входных ресурсов.',
       };
 
@@ -394,11 +399,8 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               {status.action && (
                 <button
                   type="button"
-                  className="btn btn-xs mt-1"
-                  onClick={() => {
-                    setUiPrefs({ buildPanel: { category: status.action!.category } });
-                    openSection('build');
-                  }}
+                  className="btn btn-xs mt-1 min-h-[44px] md:min-h-0"
+                  onClick={() => followIcarusLink(status.action!.target)}
                 >
                   {status.action.label}
                 </button>
