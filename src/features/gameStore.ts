@@ -5618,7 +5618,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           }),
         );
       }
-      let nextFleet = fleet.ships === state.fleet.ships ? state.fleet : { ...state.fleet, ships: fleet.ships };
+      let nextFleet =
+        fleet.ships === state.fleet.ships
+          ? state.fleet
+          : { ...state.fleet, ships: fleet.ships, battlesSurvived: state.fleet.battlesSurvived + fleet.survived };
       let shipsBuiltThisTick = 0;
       if (shipSplit.done.length > 0) {
         const builtShips: import('../core/gameTypes').Ship[] = [];

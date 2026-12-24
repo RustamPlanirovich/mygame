@@ -273,11 +273,12 @@ export function fullGameState(now: number): LoadedGameState {
       ships: [
         full<Ship>({
           id: 's1', type: 'cruiser', name: 'Крейсер', level: 3, maxHp: D(400), hp: D(350), dps: D(20), armor: D(5),
-          speed: 6, assignedTo: PLATFORM_ID, onCall: true, status: 'defending', experience: 17.5, upgradeLevel: 2,
+          speed: 6, assignedTo: PLATFORM_ID, onCall: true, inBattle: true, status: 'defending', experience: 17.5, upgradeLevel: 2,
         }),
       ],
       autoDefend: false,
       autoRetreat: false,
+      battlesSurvived: 4,
       buildQueue: [full<Job>({ id: 'j1', kind: 'ship', target: 'fighter', startedAt: now, duration: 9_000_000, pausedAt: now })],
     },
     pollution: {
@@ -408,7 +409,7 @@ export function fullGameState(now: number): LoadedGameState {
       ],
       completedQuests: ['q_done'],
     },
-    scenario: { currentIndex: 2, completedIds: ['a', 'b'], collapsed: true, dismissed: true, unlockedAll: true },
+    scenario: { currentIndex: 2, completedIds: ['a', 'b'], collapsed: true, dismissed: true, unlockedAll: true, stepSet: 7 },
     daily: { day: '2026-12-22', seed: 4242, startedAt: now - 1000, submittedScore: 17.5 },
     icarus: {
       said: { prologue_1: now - 100 },

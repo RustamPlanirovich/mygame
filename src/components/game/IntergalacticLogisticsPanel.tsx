@@ -24,6 +24,7 @@ import {
 } from '../../core/systems/caravanBattle';
 import { megastructureEffects } from '../../core/constants/megastructures';
 import { fleetRoster } from '../../core/systems/fleetBattle';
+import { fleetPosts } from '../../core/systems/fleetStatus';
 import { formatRemaining } from '../../core/systems/jobs';
 import { D } from '../../utils/bigNumber';
 import { notify } from '../../utils/notifications';
@@ -53,6 +54,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
     politics,
     fleet,
     sendCaravan,
+    assignShip,
     upgradeCaravanSystem,
   } = useGameStore();
 
@@ -61,6 +63,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
   const [cargoInput, setCargoInput] = useState<Record<string, string>>({});
   const [resourceQuery, setResourceQuery] = useState('');
   const [showEmpty, setShowEmpty] = useState(false);
+  const [escortId, setEscortId] = useState('');
 
   const noPlatforms = galaxies.platforms.length === 0;
   const availableDestinations = [
@@ -203,6 +206,13 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
       });
   }, [allSourceTypes, sourceResources, destResources, resourceQuery, showEmpty]);
 
+  /*
+   * Охрану выбирают до отправки (bigplan 72): рейс внутри галактики длится полминуты, и приписать корабль
+   * через панель «Флот» игрок не успевал. Чинящийся в доке не полетит, поэтому выбрать его нельзя.
+   */
+  const escortPosts = fleetPosts(galaxies.platforms, intergalacticLogistics.caravans);
+  const escort = fleet.ships.find((ship) => ship.id === escortId && ship.status !== 'repairing');
+
   /** Свести каждое поле к тому, что реально влезет получателю. */
   const handleTrimToDestination = () => {
     setCargoInput(prev => {
@@ -266,9 +276,12 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
     // sendCaravan синхронный (zustand), поэтому результат видно сразу: караван либо добавился,
     // либо стор отказал по своей проверке.
     const currentState = useGameStore.getState();
-    if (currentState.intergalacticLogistics.caravans.length > caravanCountBefore) {
+    const sent = currentState.intergalacticLogistics.caravans;
+    if (sent.length > caravanCountBefore) {
+      if (escort) assignShip(escort.id, sent[sent.length - 1].id);
       setCargoInput({});
-      notify.success('Караван отправлен!');
+      setEscortId('');
+      notify.success(escort ? `Караван отправлен, охрана — «${escort.name}»` : 'Караван отправлен!');
     } else {
       notify.error('Не удалось отправить караван');
     }
@@ -541,8 +554,30 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
             <span className={arrival >= 0.8 ? 'text-green-400' : arrival >= 0.5 ? 'text-yellow-400' : 'text-red-400'}>
               {formatPercent(arrival, 0)}
             </span>
-            {arrival < 0.8 && ' — поднимите «Защиту» или приставьте корабли флота'}
+            {arrival < 0.8 && (fleet.ships.length > 0 ? ' — поднимите «Защиту» или выберите охрану' : ' — поднимите «Защиту» или постройте корабль охраны')}
           </div>
+        )}
+        {fleet.ships.length > 0 && (
+          <label className="flex items-center gap-1 mb-1 text-[10px] text-gray-400">
+            Охрана:
+            <select
+              value={escort?.id ?? ''}
+              onChange={(e) => setEscortId(e.target.value)}
+              title="Корабль оставит свой пост, проводит караван и после рейса встанет в резерв"
+              className="flex-1 min-w-0 bg-gray-600 text-white p-1 rounded text-[11px]"
+            >
+              <option value="">Без охраны</option>
+              {fleet.ships.map((ship) => {
+                const post = escortPosts.find((p) => p.id === ship.assignedTo)?.name;
+                const docked = ship.status === 'repairing';
+                return (
+                  <option key={ship.id} value={ship.id} disabled={docked}>
+                    {ship.name}, ур. {ship.level} — {docked ? 'в доке' : post && !ship.onCall ? `пост: ${post}` : 'в резерве'}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
         )}
         {overloaded && (
           <div className="text-[10px] bg-red-900/25 border border-red-700/40 rounded p-1.5 mb-1 text-red-200">
@@ -624,7 +659,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
             {intergalacticLogistics.caravans.map((caravan) => {
               const status = CARAVAN_STATUS[caravan.status];
               const hull = caravan.maxDefense ?? caravan.defense;
-              const escort = fleetRoster(fleet.ships).posts.get(caravan.id);
+              const guards = fleetRoster(fleet.ships).posts.get(caravan.id);
 
               return (
                 <div key={caravan.id} className="bg-gray-600 p-1.5 rounded">
@@ -650,7 +685,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
                       <span className="text-red-400 ml-1"><GameIcon icon="⚠️" /> Под атакой!</span>
                     )}
                     {' · '}прочность {formatNumber(caravan.defense)} / {formatNumber(hull)}
-                    {' · '}{escort ? `охрана: ${escort.count} (${formatNumber(escort.dps)}/с)` : 'без охраны'}
+                    {' · '}{guards ? `охрана: ${guards.count} (${formatNumber(guards.dps)}/с)` : 'без охраны'}
                   </div>
                   
                   <div className="text-[10px] text-gray-400 mt-0.5 truncate">
@@ -674,7 +709,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
           <li>Колонка «→» — свободное место на складе получателя; «Всё» подставляет столько, сколько влезет туда и в караван</li>
           <li>Груз сверх вместимости склада получателя пропадает при разгрузке, а топливо за него всё равно списывается</li>
           <li>В пути нападают пираты: чем опаснее галактика, тем чаще и сильнее. Засада снимает прочность, пока караван не оторвётся или охрана её не добьёт</li>
-          <li>«Защита» поднимает прочность, «Скорость» сокращает время под засадами, корабли флота добивают пиратов и принимают часть огня</li>
+          <li>«Защита» поднимает прочность, «Скорость» сокращает время под засадами, корабль из строки «Охрана» добивает пиратов и принимает часть огня</li>
           <li>Прочность в пути не восстанавливается: погибший караван теряет весь груз</li>
         </ul>
       </div>

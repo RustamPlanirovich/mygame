@@ -30,6 +30,7 @@ import { EMPTY_MASTERY } from '../systems/demonMastery';
 import { BASE_ASCENSION_REQUIREMENTS } from './ascension';
 import { getTotalPrestigeBonuses } from './prestige';
 import { STARTER_QUESTS } from './quests';
+import { SCENARIO_STEP_SET } from './scenario';
 import { BASE_MAX_HP, firstWaveDelaySeconds } from './combatParams';
 
 export const INITIAL_RESEARCH: ResearchState = {
@@ -273,6 +274,7 @@ export const INITIAL_GALAXIES: import('../gameTypes').GalaxiesState = {
 export const INITIAL_FLEET: import('../gameTypes').FleetState = {
   ships: [],
   autoDefend: true,
+  battlesSurvived: 0,
   buildQueue: [],
 };
 
@@ -333,6 +335,7 @@ export const INITIAL_SCENARIO: import('../gameTypes.tutorial').ScenarioState = {
   collapsed: false,
   dismissed: false,
   unlockedAll: false,
+  stepSet: SCENARIO_STEP_SET,
 };
 
 /** Обычная партия: карты дня нет (Scens/19, этап 7). */

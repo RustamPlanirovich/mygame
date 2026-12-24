@@ -27,10 +27,12 @@
 | Разложение формулы, награда за главу `CHAPTER_CLEAR_QP`, прогноз по ставкам валют | `src/core/constants/prestige.ts` — `quantumPointBreakdown`, `forecastQuantumPointsInput` |
 | Вход формулы и множители — одни на кнопку и экран | `gameStore.ts` — `quantumPointsInputOf`, `prestigeGainMultiplier` |
 | Ворота: невыполненные шаги текущей главы | `chapters.ts` — `chapterStepsRemaining`; `performPrestige` без них — пустой вызов |
+| Новый шаг в главе, которую уже проходят: `addedIn` у шага и `SCENARIO_STEP_SET` — иначе у прошедших главу закроется «Престиж» (bigplan 72) | `scenario.ts`; сверка при чтении сейва — `scenarioCycle.ts`, `settleAddedSteps` |
+| Вехи Сферы Дайсона в главе 7: доля взносов, награды и счёт часов | `megastructureFunding.ts` — `fundingProgress`; `chapterSeven.test.ts` |
 | Экран «останется / уйдёт / получишь», прогноз через 30 мин / 2 ч | `src/components/game/PrestigeRunSummary.tsx` |
 
 Тесты: `runPeak.test.ts`, `prestige.test.ts`, `prestigeBreakdown.test.ts`, `gameStore.runPeak.test.ts`,
-`gameStore.chapterGate.test.ts`.
+`gameStore.chapterGate.test.ts`, `gameStore.chapterSteps.test.ts` (шаги глав 6–7 и сейвы, начатые до них).
 
 ## Улучшения престижа действуют в забеге (bigplan 59)
 

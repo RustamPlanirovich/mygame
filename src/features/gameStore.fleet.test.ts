@@ -166,6 +166,26 @@ describe('база с флотом', () => {
       expect(Math.abs(other.xp - twenty.xp), `${perSecond}/с`).toBeLessThanOrEqual(3);
     }
   }, 30_000);
+
+  it('волна, которую корабль пережил, засчитана один раз — при любом шаге игры (bigplan 72)', () => {
+    for (const dt of [1, 0.2, 0.1]) {
+      now += 1e6;
+      S().resetGame();
+      resetTickSchedule();
+      seedRandom(72);
+      // Один на посту, другой вылетает из резерва: бой у обоих один и тот же.
+      fleet([ship('cruiser', { assignedTo: BASE_POST }), ship('cruiser')], { autoDefend: true });
+      set((s) => ({ ...fullWave(s), randomEvents: { ...s.randomEvents, eventsEnabled: false } }));
+      run(3, dt);
+      expect(S().fleet.battlesSurvived, `шаг ${dt}`).toBe(0);
+      expect(S().fleet.ships.some((x) => x.inBattle)).toBe(true);
+      const called = S().fleet.ships.filter((x) => x.inBattle).length;
+      set((s) => ({ combat: { ...s.combat, nextWaveAt: now + 1e12 } }));
+      run(100, dt);
+      expect(S().fleet.battlesSurvived, `шаг ${dt}`).toBe(called);
+      expect(S().fleet.ships.some((x) => x.inBattle)).toBe(false);
+    }
+  });
 });
 
 describe('«Автозащита» и платформа', () => {

@@ -154,6 +154,8 @@ export interface PostForce {
   dps: number;
   maxHp: number;
   flagship: boolean;
+  /** Сколько из них ещё не отмечены участниками боя. */
+  fresh: number;
 }
 
 export interface FleetRoster {
@@ -164,6 +166,8 @@ export interface FleetRoster {
   reserve: readonly Ship[];
   /** Сколько вызвано из резерва прямо сейчас. */
   onCall: number;
+  /** Сколько отмечено участниками боя. */
+  inBattle: number;
   /** Сколько кораблей не с полной прочностью. */
   damaged: number;
 }
@@ -188,11 +192,13 @@ export function fleetRoster(ships: Ship[]): FleetRoster {
   const homes = new Set<string>();
   const reserve: Ship[] = [];
   let onCall = 0;
+  let inBattle = 0;
   let damaged = 0;
   for (const ship of ships) {
     const health = healthOf(ship);
     if (health < 1) damaged++;
     if (ship.onCall) onCall++;
+    if (ship.inBattle) inBattle++;
     if (ship.assignedTo) homes.add(ship.assignedTo);
     if (ship.status === 'repairing') continue;
     const post = ship.assignedTo;
@@ -200,8 +206,9 @@ export function fleetRoster(ships: Ship[]): FleetRoster {
       if (health >= FLEET_CALL_SHARE.get()) reserve.push(ship);
       continue;
     }
-    const force = posts.get(post) ?? { count: 0, dps: 0, maxHp: 0, flagship: false };
+    const force = posts.get(post) ?? { count: 0, dps: 0, maxHp: 0, flagship: false, fresh: 0 };
     force.count++;
+    if (!ship.inBattle) force.fresh++;
     force.dps += ship.dps.toNumber();
     force.maxHp += ship.maxHp.toNumber();
     if (ship.type === 'flagship') force.flagship = true;
@@ -210,7 +217,7 @@ export function fleetRoster(ships: Ship[]): FleetRoster {
   for (const force of posts.values()) if (force.flagship) force.dps *= 1 + FLEET_FLAGSHIP_BONUS.get();
   reserve.sort((a, b) => b.dps.toNumber() - a.dps.toNumber());
 
-  const roster: FleetRoster = { posts, homes, reserve, onCall, damaged };
+  const roster: FleetRoster = { posts, homes, reserve, onCall, inBattle, damaged };
   rosters.set(ships, { version, roster });
   return roster;
 }
@@ -318,6 +325,8 @@ export class FleetSession {
   /** Перешли порог при выключенном отступлении: ещё можно спасти. */
   readonly endangered: Ship[] = [];
   readonly promoted: Ship[] = [];
+  /** Сколько кораблей на этом шаге вышли из боя живыми (bigplan 72). */
+  survived = 0;
 
   private readonly autoDefend: boolean;
   private readonly autoRetreat: boolean;
@@ -348,6 +357,11 @@ export class FleetSession {
   engage(post: string, needDps: () => number): void {
     if (this.ships.length === 0) return;
     this.engaged.add(post);
+    this.callReserve(post, needDps);
+    this.enlist(post);
+  }
+
+  private callReserve(post: string, needDps: () => number): void {
     if (!this.hasReserve) return;
     let missing = needDps() - this.dps(post);
     if (!(missing > 0)) return;
@@ -359,6 +373,17 @@ export class FleetSession {
     }
     this.ships = this.ships.map((s) =>
       called.has(s.id) ? { ...s, assignedTo: post, onCall: true, status: 'defending' as const } : s,
+    );
+  }
+
+  /**
+   * Отметить участников боя — всех, кто стоит на этом посту. Отметку снимает standDown, поэтому список
+   * меняется дважды за бой, а не каждый шаг: `fresh` в сводке говорит, что отмечать больше некого.
+   */
+  private enlist(post: string): void {
+    if (!this.force(post)?.fresh) return;
+    this.ships = this.ships.map((s) =>
+      s.assignedTo === post && s.status !== 'repairing' && !s.inBattle ? { ...s, inBattle: true } : s,
     );
   }
 
@@ -413,16 +438,26 @@ export class FleetSession {
     if (changed) this.ships = next;
   }
 
-  /** Конец шага: вызванные, чей бой кончился, летят в резерв; пропавшие посты освобождаются. */
+  /**
+   * Конец шага: вызванные, чей бой кончился, летят в резерв; пропавшие посты освобождаются, а
+   * уцелевшие участники законченного боя сосчитаны. Ушедший в док бой тоже пережил; погибшего в
+   * списке уже нет.
+   */
   standDown(posts: ReadonlyArray<ReadonlyArray<{ id: string }>>): void {
     if (this.ships.length === 0) return;
-    const { homes, onCall } = fleetRoster(this.ships);
+    const { homes, onCall, inBattle } = fleetRoster(this.ships);
     const missing = (post: string) => post !== BASE_POST && !posts.some((list) => list.some((p) => p.id === post));
     let orphans = false;
     for (const post of homes) if (missing(post)) orphans = true;
-    if (!orphans && onCall === 0) return;
+    if (!orphans && onCall === 0 && inBattle === 0) return;
     let changed = false;
-    const next = this.ships.map((s) => {
+    const next = this.ships.map((ship) => {
+      let s = ship;
+      if (s.inBattle && (!s.assignedTo || s.status === 'repairing' || !this.engaged.has(s.assignedTo))) {
+        this.survived++;
+        changed = true;
+        s = { ...s, inBattle: undefined };
+      }
       if (!s.assignedTo) return s;
       const recalled = s.onCall && (!this.autoDefend || !this.engaged.has(s.assignedTo));
       if (!recalled && !missing(s.assignedTo)) return s;

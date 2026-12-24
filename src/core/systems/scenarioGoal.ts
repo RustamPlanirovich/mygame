@@ -14,7 +14,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { BuildPanelCategory, GameState } from '../gameTypes';
+import type { BuildPanelCategory, GameState, TechnologyId } from '../gameTypes';
 import type { PanelSectionId } from '../../features/uiStore';
 import { ascensionStatus } from '../constants/ascension';
 import { CHAPTERS, chapterStepsRemaining, currentChapter, nextChapter, storyPrestigeOf, type Chapter } from '../constants/chapters';
@@ -24,6 +24,7 @@ import {
   OWN_PRODUCTION_MIN,
   SCENARIO,
   getScenarioStep,
+  caravanEscort,
   hasOwnProduction,
   placedCount,
   totalPlaced,
@@ -31,13 +32,17 @@ import {
 } from '../constants/scenario';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
 import { SHIP_DEFINITIONS } from '../constants/ships';
+import { getMapDefinition } from '../constants/maps';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { costLabel } from '../i18n/costLabel';
 import { plural } from '../i18n/plural';
-import { D, formatNumber } from '../math/format';
+import { D, formatNumber, formatPercent } from '../math/format';
 import { formatPoints } from './confirmTexts';
 import { buildCreditCost } from './construction';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
+import { fundingProgress } from './megastructureFunding';
+import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST } from './platformCost';
+import { platformBuildLock } from './platformDefense';
 
 // ── Задание шага ────────────────────────────────────────────────────────────
 
@@ -48,7 +53,8 @@ const whole = (n: Decimal): string => (n.lt(1e6) ? formatPoints(n.toNumber()) : 
 function lacking(state: GameState, cost: Partial<Record<string, Decimal>>): string {
   return Object.entries(cost)
     .flatMap(([id, need]) => {
-      const have = id === 'credits' ? state.currency.credits : state.resources[id as keyof GameState['resources']]?.amount;
+      const have =
+        id === 'credits' || id === 'influence' ? state.currency[id] : state.resources[id as keyof GameState['resources']]?.amount;
       const lack = (need ?? D(0)).sub(have ?? D(0));
       return lack.gt(0) ? [`${costLabel(id)} ${whole(lack.ceil())}`] : [];
     })
@@ -71,6 +77,92 @@ const productionTask = (state: GameState): string =>
 
 const maxLevel = (state: GameState): number =>
   Object.values(state.grid.tileLevels ?? {}).reduce((max, level) => Math.max(max, level), 1);
+
+/**
+ * Технология в конце ветки: сколько технологий и очков осталось до неё, считая её саму. Одна её цена
+ * обманывала бы — до «Мегаструктур» она лишь пятая часть пути (bigplan 72).
+ */
+function techTask(state: GameState, id: TechnologyId, purpose = ''): string {
+  const left = new Set<TechnologyId>();
+  const visit = (techId: TechnologyId) => {
+    if (state.research.technologies[techId] || left.has(techId)) return;
+    left.add(techId);
+    TECHNOLOGIES[techId].prerequisites.forEach(visit);
+  };
+  visit(id);
+  const cost = D([...left].reduce((sum, techId) => sum + TECHNOLOGIES[techId].cost, 0));
+  const points = state.currency.researchPoints;
+  const before = left.size - 1;
+  const path = before > 0 ? `, до неё ещё ${before} ${plural(before, 'технология', 'технологии', 'технологий')}` : '';
+  const task = `Изучите «${TECHNOLOGIES[id].name}»${purpose}${path}`;
+  return points.gte(cost)
+    ? `${task} — очков хватает`
+    : `${task}: очков исследований ${whole(points.floor())} из ${whole(cost)}`;
+}
+
+/** Задание и место, где его делать, — когда до панели самого шага игроку ещё рано. */
+interface StepLead {
+  task: string;
+  where: string;
+  section: PanelSectionId;
+}
+
+const inResearch = (id: TechnologyId) => ({
+  where: `Панель «Исследования», «${TECHNOLOGIES[id].name}»`,
+  section: 'research' as const,
+});
+
+/** Каравану и бою на мирной планете нужна платформа. Что сделать, чтобы она появилась; `null` — уже есть. */
+function platformLead(state: GameState): StepLead | null {
+  if (state.galaxies.platforms.length > 0) return null;
+  const lock = platformBuildLock(state.research.technologies);
+  if (lock) return { task: techTask(state, lock, ' для платформы'), ...inResearch(lock) };
+  return {
+    task: withLack(
+      'Постройте платформу',
+      lacking(state, { credits: D(PLATFORM_CREDIT_COST.get()), influence: D(PLATFORM_INFLUENCE_COST.get()) }),
+    ),
+    where: 'Панель «Платформы»',
+    section: 'platforms',
+  };
+}
+
+/** Корабль погиб или разобран — шаги о флоте начинаются с нового. */
+function shipLead(state: GameState): StepLead | null {
+  if (state.fleet.ships.length > 0) return null;
+  return { task: STEP_TASKS.fleet(state), where: 'Панель «Флот»', section: 'fleet' };
+}
+
+/** Волны ходят и к базе — на мирной планете только к платформе. */
+const isPeacefulPlanet = (state: GameState): boolean =>
+  !!state.maps.currentMapId && getMapDefinition(state.maps.currentMapId)?.modifiers.includes('peaceful') === true;
+
+const battleLead = (state: GameState): StepLead | null =>
+  shipLead(state) ?? (isPeacefulPlanet(state) ? platformLead(state) : null);
+
+const escortLead = (state: GameState): StepLead | null => platformLead(state) ?? shipLead(state);
+
+/** Шаг → с чего начать, если его условие пока недостижимо. */
+const STEP_LEADS: Record<string, (state: GameState) => StepLead | null> = {
+  fleet_battle: battleLead,
+  fleet_escort: escortLead,
+};
+
+function battleTask(state: GameState): string {
+  const { ships, autoDefend } = state.fleet;
+  if (ships.some((ship) => ship.inBattle)) return 'Идёт бой: корабль должен из него вернуться';
+  if (ships.every((ship) => ship.status === 'repairing')) return 'Корабль в доке: почините его или дождитесь конца ремонта';
+  const guard = isPeacefulPlanet(state) ? 'платформе: у базы на этой планете волн нет' : 'базе';
+  return autoDefend || ships.some((ship) => ship.assignedTo && ship.status !== 'repairing')
+    ? 'Дождитесь волны: корабль встретит её сам'
+    : `Включите «Автозащиту» или приставьте корабль к ${guard}`;
+}
+
+/** «Внесите четверть Сферы Дайсона: внесено 12.4 %» — вниз: иначе «25 %» стояло бы у невыполненной цели. */
+function sphereTask(state: GameState, task: string): string {
+  const share = fundingProgress('dyson_sphere', state.megastructures);
+  return `${task}: внесено ${formatPercent(Math.floor(share * 1000) / 1000, 1)}`;
+}
 
 /** Шаг → что сделать, одной строкой. Полноту сторожит scenarioGoal.test.ts. */
 const STEP_TASKS: Record<string, (state: GameState) => string> = {
@@ -113,15 +205,24 @@ const STEP_TASKS: Record<string, (state: GameState) => string> = {
       ? 'Дождитесь первого корабля: он строится'
       : withLack(`Постройте корабль «${ship.name}»`, lacking(s, ship.buildCost));
   },
+  fleet_battle: battleTask,
+  fleet_escort: (s) =>
+    caravanEscort(s) ? 'Караван идёт под охраной' : 'Отправьте караван с кораблём охраны',
+  mega_orbit: (s) => techTask(s, 'space_stations'),
+  mega_blueprint: (s) => techTask(s, 'megastructures'),
+  mega_first: () => 'Внесите первый взнос на Сферу Дайсона: любой ресурс, сколько есть',
+  mega_quarter: (s) => sphereTask(s, 'Внесите четверть Сферы Дайсона'),
+  mega_half: (s) => sphereTask(s, 'Внесите половину Сферы Дайсона'),
   megastructure: (s) =>
-    s.megastructures.constructionQueue.length > 0
-      ? 'Дождитесь мегаструктуры: она строится'
-      : 'Постройте Сферу Дайсона: вносите взносы',
+    // Именно Сфера: другая мегаструктура в очереди главу не закроет.
+    s.megastructures.constructionQueue.some((job) => job.megastructureId === 'dyson_sphere')
+      ? 'Дождитесь Сферы Дайсона: она строится'
+      : sphereTask(s, 'Внесите всё на Сферу Дайсона'),
 };
 
 /** Что сделать, чтобы закрыть шаг. У шага без задания — его заголовок. */
 export function stepTask(step: ScenarioStep, state: GameState): string {
-  return STEP_TASKS[step.id]?.(state) ?? step.title;
+  return STEP_LEADS[step.id]?.(state)?.task ?? STEP_TASKS[step.id]?.(state) ?? step.title;
 }
 
 /** Шаги с заданием — для теста. */
@@ -272,6 +373,7 @@ export function scenarioGoal(state: GameState): ScenarioGoal {
 
   const step = remaining[0];
   if (step) {
+    const lead = STEP_LEADS[step.id]?.(state);
     return {
       ...counters,
       kind: 'step',
@@ -279,8 +381,8 @@ export function scenarioGoal(state: GameState): ScenarioGoal {
       task: stepTask(step, state),
       title: step.title,
       why: step.why,
-      where: step.where ?? '',
-      section: step.section,
+      where: lead?.where ?? step.where ?? '',
+      section: lead?.section ?? step.section,
       buildCategory: step.buildCategory,
       button: 'Показать где',
       reward: rewardText(step.reward),
