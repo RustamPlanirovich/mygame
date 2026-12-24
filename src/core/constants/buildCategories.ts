@@ -34,15 +34,18 @@ export type BuildingPassport = Pick<
   'id' | 'production' | 'productionMultipliers' | 'powerGridRadius' | 'logisticsRadius' | 'combat' | 'defense'
 >;
 
-/** Вкладки в порядке показа. «Прочее» — последней: туда попадает то, что не подошло никуда. */
+/**
+ * Вкладки в порядке показа: первой строкой — хозяйство, второй — остальное (bigplan 73). «Прочее» —
+ * последней: туда попадает то, что не подошло никуда.
+ */
 export const BUILD_CATEGORY_TABS: readonly { id: BuildPanelCategory; label: string }[] = [
   { id: 'all', label: 'Все' },
   { id: 'energy', label: 'Энергия' },
   { id: 'mining', label: 'Добыча' },
   { id: 'processing', label: 'Переработка' },
+  { id: 'storage', label: 'Склады' },
   { id: 'defense', label: 'Оборона' },
   { id: 'science', label: 'Наука' },
-  { id: 'storage', label: 'Склады' },
   { id: 'culture', label: 'Культура' },
   { id: 'other', label: 'Прочее' },
 ];

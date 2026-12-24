@@ -28,7 +28,7 @@ describe('checkBuildingPlacement', () => {
   it('расстояние — в шагах по клеткам, заголовок окна не успокаивает (bigplan 71, Б34)', () => {
     // Шесть столбцов вправо и три строки вниз на шестиугольниках — шесть шагов, а не девять.
     const check = checkBuildingPlacement(16, 13, byId('miner_mk1'), catalog, { '10,10': 'generator_mk1' });
-    expect(check.warnings[0].message).toContain('До ближайшего — 6 клеток.');
+    expect(check.warnings[0].message).toContain('6 клеток, нужно не больше 3.');
     expect(check.quality).toBe('unpowered');
   });
 

@@ -1525,8 +1525,11 @@ export const useGameStore = create<GameState>((set, get) => ({
             ...paidOf(price),
           },
         },
-        selected: pos,
-        selectedBuildId: null, // Сбрасываем режим строительства после установки
+        /*
+         * Здание остаётся в руке (bigplan 73): десять одинаковых ставят десятью нажатиями, а не двадцатью.
+         * Клетку отпускаем: она больше не «куда поставить», и открывать на ней нечего.
+         */
+        selected: grid.selected && keyOf(grid.selected) === k ? null : grid.selected,
       };
 
       // Лимиты складов считаются по клеткам БАЗЫ, где бы ни шла стройка.

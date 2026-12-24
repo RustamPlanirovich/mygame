@@ -33,10 +33,10 @@ function Switch({
       aria-checked={checked}
       onClick={() => onChange(!checked)}
       title={title}
-      className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-white/[0.04]"
+      className="hud-touch flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-white/[0.04]"
     >
       {icon && <GameIcon icon={icon} size={14} className="text-warning" />}
-      <span className="flex-1 text-3xs font-semibold uppercase tracking-wider text-content-muted">
+      <span className="flex-1 text-[12px] text-content-secondary">
         {label}
       </span>
       <span
@@ -68,40 +68,36 @@ export function BuildOptions({
         checked={filters.onlyPositive}
         onChange={(v) => onChange({ onlyPositive: v })}
         icon="bulb"
-        label="только положительные модификаторы клетки"
+        label="Только с бонусом соседей на выбранной клетке"
         title="Оставить в списке только здания, которые на выбранной клетке получают бонус от соседей"
       />
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pb-2 text-3xs">
-        {/*
-          «Свернуть закрытые» — бывший фильтр «открытые». Закрытые технологией здания больше
-          не пропадают совсем: они собираются в строку «ещё N за технологиями ▸» в конце
-          категории, и этот флажок — то же состояние, что и клик по ней.
-        */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-3 pb-2 text-[12px]">
+        {/* То же состояние, что у строки «Откроются позже»: закрытые не пропадают, а сворачиваются. */}
         <label
-          className="flex cursor-pointer items-center gap-1.5 text-content-muted"
-          title="Здания, закрытые технологией, собираются в одну свёрнутую строку в конце списка"
+          className="hud-touch flex cursor-pointer items-center gap-1.5 text-content-secondary"
+          title="Свернуть «Откроются позже» в конце списка"
         >
           <input
             type="checkbox"
             checked={filters.onlyUnlocked}
             onChange={(e) => onChange({ onlyUnlocked: e.target.checked })}
-            className="h-3 w-3 accent-[var(--accent)]"
+            className="h-4 w-4 accent-[var(--accent)]"
           />
           свернуть закрытые
         </label>
-        <label className="flex cursor-pointer items-center gap-1.5 text-content-muted">
+        <label className="hud-touch flex cursor-pointer items-center gap-1.5 text-content-secondary">
           <input
             type="checkbox"
             checked={filters.onlyAffordable}
             onChange={(e) => onChange({ onlyAffordable: e.target.checked })}
-            className="h-3 w-3 accent-[var(--accent)]"
+            className="h-4 w-4 accent-[var(--accent)]"
           />
           по карману
         </label>
         <select
           value={filters.sortBy}
           onChange={(e) => onChange({ sortBy: e.target.value as BuildPanelSort })}
-          className="ml-auto rounded py-0.5 pl-1.5 pr-5 text-3xs"
+          className="hud-touch ml-auto rounded py-1 pl-1.5 pr-5 text-[12px]"
           title="Порядок списка"
         >
           <option value="name">по названию</option>
