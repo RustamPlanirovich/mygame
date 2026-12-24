@@ -5,7 +5,8 @@
  * попадает, опыта гильдиям его сделки не дают. Имя в игре — часть адреса до «@», как у всех игроков.
  *
  * Шаг — одна транзакция под локом биржи, как у гильдии торговцев: заявка, оплата и состояние либо
- * записаны вместе, либо не записаны вовсе. Что и почём делать, решает economy.js.
+ * записаны вместе, либо не записаны вовсе. Что и почём делать, решает economy.js. У Старшей вместо
+ * хозяйства — гильдия, её шаг в guild.js.
  */
 
 import crypto from 'node:crypto';
@@ -17,9 +18,9 @@ import { acquireMarketLock, beginTx, dbUnits, lockVaultRows, vaultCredit, vaultD
 import { closePlayerExchange } from '../player-exchange-cleanup.js';
 import { realtimeHub } from '../realtime.js';
 import { initialState, STEP_MS, stepHousehold } from './economy.js';
-import './guild.js';
+import { describeGuild, guildFacts, handOverGuild, initialShift, leadGuild, shiftMemory } from './guild.js';
 import { stepLending, stopLending } from './lender.js';
-import { CAPITAL, FOREMAN, GOODS, phrase, ROSTER, say } from './roster.js';
+import { BOOSTS, CAPITAL, FOREMAN, GOODS, phrase, ROSTER, say } from './roster.js';
 
 export const TRADE_DAILY = serverNumber('character.trade_daily', { default: 10_000, min: 0, max: 1_000_000_000 });
 export const CHAT_MINUTES = serverNumber('character.chat_minutes', { default: 60, min: 0, max: 1440 });
@@ -60,8 +61,8 @@ export function createStations(pool) {
     const { rows: [{ id: playerId }] } = await client.query(
       "INSERT INTO users (email, password, service_account, ai_character) VALUES ($1, '', TRUE, $2) RETURNING id",
       [`${row.name}@${DOMAIN}`, row.id]);
-    const { trade } = ROSTER[row.id];
-    let state = null;
+    const { trade, guild } = ROSTER[row.id];
+    let state = guild ? { ...initialShift(now), ...row.state } : null;
     if (trade) {
       await client.query('INSERT INTO traders (player_id, player_name) VALUES ($1, $2)', [playerId, row.name]);
       const start = { ...trade.stock, credits: CAPITAL };
@@ -74,6 +75,16 @@ export function createStations(pool) {
     await client.query('UPDATE ai_characters SET player_id = $2, state = $3::jsonb WHERE id = $1', [row.id, playerId, state && JSON.stringify(state)]);
     return { ...row, player_id: playerId, state };
   }
+
+  /** Строка персонажа под замком, при нужде — с новым счётом. null — выключен или шаг ещё не пора делать. */
+  async function wake(client, id, now, want) {
+    let row = await lockRow(client, id);
+    if (!row?.enabled) return null;
+    if (!row.player_id) row = await openAccount(client, row, now);
+    return want || now >= row.state.lastAt + STEP_MS ? row : null;
+  }
+
+  const saveState = (client, id, state) => client.query('UPDATE ai_characters SET state = $2::jsonb WHERE id = $1', [id, JSON.stringify(state)]);
 
   /** Всё, от чего зависит решение хозяйства, — одним снимком под локом. */
   async function readMarket(client, playerId, profile, now) {
@@ -139,17 +150,43 @@ export function createStations(pool) {
     return { news: { kind, peer: order.peer, resource: order.resource, q, p: sum / q, sum: Math.round(sum) } };
   }
 
+  /** Шаг Старшей. О сделанном игроки узнают после записи: сначала состав и усиление, потом её слова. */
+  async function leadStep(id, now, want) {
+    const done = await transaction(async (client) => {
+      const row = await wake(client, id, now, want);
+      if (!row) return null;
+      const result = await leadGuild(client, row, { now, want });
+      await saveState(client, id, result.state);
+      return { ...result, playerId: row.player_id };
+    });
+    if (!done) return false;
+    const { guildId, bought, welcome, kick, playerId } = done;
+    if (kick) realtimeHub.setUserGuild(kick, null);
+    if (bought) {
+      realtimeHub.broadcastToGuild(guildId, 'guild.changed', {
+        boost: { kind: bought.kind, strength: bought.strength, buyerId: String(playerId) },
+      });
+    }
+    if (welcome.length > 0) await speak(id, phrase(id, 'welcome', { names: new Intl.ListFormat('ru').format(welcome) }), { now, guildId });
+    if (bought) {
+      const { title, gives } = BOOSTS[bought.kind];
+      await speak(id, phrase(id, 'boost', { ...bought, title, gives: gives(bought.strength) }), { now, guildId });
+    }
+    return true;
+  }
+
   /**
-   * Шаг одной станции. `want` — игрок спросил о ресурсе: заявку на него ставим сразу, если она возможна.
+   * Шаг одной станции. `want` — игрок спросил о ресурсе: заявку на него ставим сразу, если она возможна. Для
+   * Старшей `want` — усиление, о котором попросили.
    * @returns {Promise<boolean>} сделан ли шаг
    */
   async function step(id, { now = Date.now(), want } = {}) {
+    const { trade: profile, lends, guild } = ROSTER[id] ?? {};
+    if (guild) return leadStep(id, now, want);
+    if (!profile) return false;
     const posted = await transaction(async (client) => {
-      let row = await lockRow(client, id);
-      const { trade: profile, lends } = ROSTER[id] ?? {};
-      if (!row?.enabled || !profile) return null;
-      if (!row.player_id) row = await openAccount(client, row, now);
-      if (!want && now < row.state.lastAt + STEP_MS) return null;
+      const row = await wake(client, id, now, want);
+      if (!row) return null;
       const playerId = row.player_id;
       const dailyLimit = TRADE_DAILY.get();
 
@@ -182,7 +219,7 @@ export function createStations(pool) {
         else await stopLending(client, playerId);
       }
       if (news) next.state.news = { ...news, at: now };
-      await client.query('UPDATE ai_characters SET state = $2::jsonb WHERE id = $1', [id, JSON.stringify(next.state)]);
+      await saveState(client, id, next.state);
       return resting;
     });
     // Тост о новой заявке — как у игроков, и тоже только после записи.
@@ -241,6 +278,10 @@ export function createStations(pool) {
       const { rowCount } = await pool.query(`SELECT 1 FROM ${table} WHERE id = $1 AND status = 'open'`, [news.loanId]);
       return rowCount > 0 ? news : null;
     }
+    if (news.kind === 'invite') {
+      const guild = await describeGuild(pool, row.player_id, row.state, now);
+      return guild && guild.players < guild.seats ? { ...news, guild: guild.name, tag: guild.tag, seats: guild.seats - guild.players } : null;
+    }
     return news;
   }
 
@@ -252,7 +293,7 @@ export function createStations(pool) {
     const minutes = CHAT_MINUTES.get();
     if (minutes === 0) return null;
     const { rows } = await pool.query(
-      'SELECT id, name, state FROM ai_characters WHERE enabled AND NOT removed AND state IS NOT NULL ORDER BY id');
+      'SELECT id, name, player_id, state FROM ai_characters WHERE enabled AND NOT removed AND state IS NOT NULL ORDER BY id');
 
     const answering = rows.find((r) => r.state.reply && r.state.reply.at <= now);
     if (answering) {
@@ -277,9 +318,10 @@ export function createStations(pool) {
 
   /** Что сейчас на станции: для ответа в чате и для админки. null — хозяйства ещё нет. */
   async function overview(id, now = Date.now()) {
-    const { trade: profile } = ROSTER[id] ?? {};
-    const { rows: [row] } = await pool.query('SELECT player_id FROM ai_characters WHERE id = $1 AND NOT removed', [id]);
-    if (!profile || !row?.player_id) return null;
+    const { trade, guild } = ROSTER[id] ?? {};
+    const { rows: [row] } = await pool.query('SELECT player_id, state FROM ai_characters WHERE id = $1 AND NOT removed', [id]);
+    if (!(trade || guild) || !row?.player_id) return null;
+    if (guild) return { credits: 0, stock: {}, orders: [], loans: [], traded: 0, guild: await describeGuild(pool, row.player_id, row.state, now) };
     const [vault, orders, loans, traded] = await Promise.all([
       pool.query('SELECT resource, (available + locked)::float8 AS total FROM market_vault WHERE player_id = $1', [row.player_id]),
       pool.query(
@@ -308,13 +350,19 @@ export function createStations(pool) {
     announce,
     overview,
 
-    /** Выключить: заявки сняты, всё вложенное возвращается на счёт станции. */
+    /**
+     * Выключить: заявки сняты, всё вложенное возвращается на счёт станции, торговец выходит из гильдии. Гильдия
+     * Старшей остаётся: на паузу её ставит сам выключатель (guilds.js).
+     */
     async pause(id) {
       await transaction(async (client) => {
         const row = await lockRow(client, id);
-        if (!row?.player_id || !ROSTER[id].trade) return;
-        await closeOrders(client, row.player_id, 'cancelled');
-        await stopLending(client, row.player_id);
+        if (!row?.player_id) return;
+        if (ROSTER[id].trade) {
+          await closeOrders(client, row.player_id, 'cancelled');
+          await stopLending(client, row.player_id);
+          await client.query('DELETE FROM guild_members WHERE player_id = $1', [row.player_id]);
+        }
         await client.query("UPDATE ai_characters SET state = state || '{\"news\": null, \"reply\": null}'::jsonb WHERE id = $1", [id]);
       });
     },
@@ -325,26 +373,34 @@ export function createStations(pool) {
       await client.query('UPDATE traders SET player_name = $2 WHERE player_id = (SELECT player_id FROM ai_characters WHERE id = $1)', [id, name]);
     },
 
-    /** Удалить вместе со счётом: сделки закрыты, долги игрокам выплачены из резерва и остатка. */
+    /** Удалить вместе со счётом: сделки закрыты, долги игрокам выплачены, гильдия Старшей передана живым. */
     async remove(id) {
-      return transaction(async (client) => {
+      const removed = await transaction(async (client) => {
         const row = await lockRow(client, id);
         if (!row) return null;
+        const leads = Boolean(ROSTER[id]?.guild);
         let exchange = null;
+        let guild = null;
         if (row.player_id) {
           exchange = await closePlayerExchange(client, row.player_id, { character: true });
+          if (leads) guild = await handOverGuild(client, row.player_id);
           await client.query('DELETE FROM users WHERE id = $1', [row.player_id]);
         }
-        await client.query('UPDATE ai_characters SET removed = TRUE, enabled = FALSE, player_id = NULL, state = NULL WHERE id = $1', [id]);
-        return { name: row.name, exchange };
+        await client.query('UPDATE ai_characters SET removed = TRUE, enabled = FALSE, player_id = NULL, state = $2::jsonb WHERE id = $1',
+          [id, leads && row.state ? JSON.stringify(shiftMemory(row.state)) : null]);
+        return { name: row.name, exchange, ...(guild && { guild }) };
       });
+      // Новый лидер видит свои права сразу, а не после перезагрузки.
+      if (removed?.guild?.heirId) realtimeHub.broadcastToGuild(removed.guild.id, 'guild.changed', {});
+      return removed;
     },
   };
 }
 
-/** Состояние станции словами — единственный источник чисел о торговле для нейросети. */
-export function stationFacts(id, state) {
+/** Состояние станции словами — единственный источник чисел о торговле и о гильдии для нейросети. */
+export function stationFacts(id, state, now = Date.now()) {
   if (!state) return '';
+  if (ROSTER[id].guild) return guildFacts(state.guild, now);
   const lines = [];
   for (const o of state.orders) {
     lines.push(`Твоя заявка на бирже: ${o.type === 'buy' ? 'покупаешь' : 'продаёшь'} ${say(o.q)} ${GOODS[o.resource].gen} по ${say(o.p)} ₡ за штуку, стоит ещё ${Math.max(1, Math.round(o.h))} ч.`);
@@ -368,10 +424,11 @@ let running;
 /** Один проход: хозяйства, которым пора, ответы в чате и реплика о деле. Сбой одного не мешает остальным. */
 export async function runCharacters(pool, stations, chat, now = Date.now()) {
   const attempt = (name, action) => action().catch((e) => console.error(`[characters] ${name}:`, e?.message ?? e));
+  // Порядок списка: Старшая последней — к её шагу у торговцев уже есть счета, и в гильдию они входят сразу.
   const { rows } = await pool.query(
     `SELECT id FROM ai_characters WHERE enabled AND NOT removed AND id = ANY($1::text[])
-        AND (state IS NULL OR (state->>'lastAt')::float8 <= $2) ORDER BY id`,
-    [Object.keys(ROSTER).filter((id) => ROSTER[id].trade), now - STEP_MS]);
+        AND (player_id IS NULL OR (state->>'lastAt')::float8 <= $2) ORDER BY array_position($1::text[], id)`,
+    [Object.keys(ROSTER).filter((id) => ROSTER[id].trade || ROSTER[id].guild), now - STEP_MS]);
   for (const { id } of rows) await attempt(`шаг станции ${id}`, () => stations.step(id, { now }));
   await attempt('чат', () => chat.tick(now));
   await attempt('реплика', () => stations.announce(now));
