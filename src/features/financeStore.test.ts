@@ -121,6 +121,136 @@ describe('торги только по ценам сервера (п. 36)', () =
   });
 });
 
+describe('покупка добирает недостающее из кассы (bigplan 73)', () => {
+  const FEE = 0.001;
+  const total = () =>
+    credits
+      .add(store().bank.balance)
+      .add(store().bank.savingsBalance)
+      .add(store().positions.reduce((sum, p) => sum.add(p.currentValue), D(0)))
+      .add(store().fundInvestments.reduce((sum, i) => sum.add(i.currentValue), D(0)));
+
+  it('фонд: сначала счёт, остальное из кассы, вместе денег столько же', async () => {
+    await sync();
+    setBank({ balance: '750' });
+    credits = D(9000);
+    const before = total();
+    expect(store().investInFund('stable_index', D(5000))).toEqual({ success: true });
+    expect(store().bank.balance).toBe('0');
+    expect(credits.toNumber()).toBe(9000 - 4250);
+    expect(D(store().fundInvestments[0].currentValue).toNumber()).toBe(5000);
+    expect(total().sub(before).abs().toNumber()).toBeLessThan(1e-6);
+  });
+
+  it('хватает счёта — касса не тронута', async () => {
+    await sync();
+    setBank({ balance: '6000' });
+    credits = D(9000);
+    store().investInFund('stable_index', D(5000));
+    expect(credits.toNumber()).toBe(9000);
+    expect(store().bank.balance).toBe('1000');
+  });
+
+  it('акции: из кассы берётся и комиссия, теряется только она', async () => {
+    await sync();
+    setBank({ balance: '100' });
+    credits = D(50_000);
+    const before = total();
+    const cost = STOCK.basePrice * 3;
+    expect(store().buyStock(STOCK.id, D(3))).toEqual({ success: true });
+    expect(store().bank.balance).toBe('0');
+    expect(credits.toNumber()).toBeCloseTo(50_000 + 100 - cost * (1 + FEE), 6);
+    expect(before.sub(total()).toNumber()).toBeCloseTo(cost * FEE, 6);
+  });
+
+  it('не хватает даже вместе — не меняется ничего, а отказ говорит о деньгах целиком', async () => {
+    await sync();
+    setBank({ balance: '1000' });
+    credits = D(2000);
+    const refused = store().investInFund('stable_index', D(5000));
+    expect(refused.success).toBe(false);
+    expect(refused.error).toContain('в кассе базы вместе');
+    expect(store().buyStock(STOCK.id, D(1000)).success).toBe(false);
+    expect([credits.toNumber(), store().bank.balance]).toEqual([2000, '1000']);
+    expect(store().fundInvestments).toHaveLength(0);
+    expect(store().positions).toHaveLength(0);
+  });
+
+  it('услуги банка оплачиваются тем же порядком', () => {
+    setBank({ balance: '100' });
+    credits = D(400);
+    expect(store().payFromAccount(D(501)).success).toBe(false);
+    expect([credits.toNumber(), store().bank.balance]).toEqual([400, '100']);
+    expect(store().payFromAccount(D(300)).success).toBe(true);
+    expect([credits.toNumber(), store().bank.balance]).toEqual([200, '0']);
+  });
+
+  it('отказ сделки по другой причине кассу не трогает', async () => {
+    setBank({ balance: '0' });
+    credits = D(1_000_000);
+    // Цен сервера ещё нет.
+    expect(store().investInFund('stable_index', D(5000)).success).toBe(false);
+    expect(store().buyStock(STOCK.id, D(1)).success).toBe(false);
+    await sync();
+    // Меньше минимума и сверх дневного лимита.
+    expect(store().investInFund('stable_index', D(1)).success).toBe(false);
+    expect(store().buyStock(STOCK.id, D(900_000).div(STOCK.basePrice)).success).toBe(false);
+    expect(credits.toNumber()).toBe(1_000_000);
+  });
+
+  it('касса отказала между проверкой и списанием — покупки нет, деньги на месте', async () => {
+    await sync();
+    setBank({ balance: '1000' });
+    credits = D(9000);
+    fin.registerGameCreditsAdapter({ read: () => credits, add: () => {}, spend: () => false });
+    expect(store().investInFund('stable_index', D(5000)).success).toBe(false);
+    expect(store().buyStock(STOCK.id, D(3000).div(STOCK.basePrice)).success).toBe(false);
+    expect([credits.toNumber(), store().bank.balance]).toEqual([9000, '1000']);
+    expect(store().fundInvestments).toHaveLength(0);
+    expect(store().positions).toHaveLength(0);
+  });
+});
+
+describe('перевод между кассой, счётом и вкладом (bigplan 73)', () => {
+  const money = () => [credits.toNumber(), Number(store().bank.balance), Number(store().bank.savingsBalance)];
+
+  it('любой перевод — один шаг, сумма трёх мест не меняется', () => {
+    credits = D(1000);
+    setBank({ balance: '500', savingsBalance: '200' });
+    expect(store().transferMoney('cash', 'savings', D(300)).success).toBe(true);
+    expect(money()).toEqual([700, 500, 500]);
+    expect(store().transferMoney('savings', 'cash', D(500)).success).toBe(true);
+    expect(money()).toEqual([1200, 500, 0]);
+    expect(store().transferMoney('account', 'savings', D(500)).success).toBe(true);
+    expect(money()).toEqual([1200, 0, 500]);
+    expect(store().transferMoney('cash', 'account', D(200)).success).toBe(true);
+    expect(money()).toEqual([1000, 200, 500]);
+    expect(store().bank.stats.totalDeposited).toBe('800');
+    expect(store().bank.stats.totalWithdrawn).toBe('500');
+  });
+
+  it('больше, чем есть, и залог по кредиту не переводятся', () => {
+    credits = D(100);
+    setBank({ balance: '0', savingsBalance: '1000' });
+    fin.useFinanceStore.setState({
+      loans: [{ id: 'l', status: 'active', remainingBalance: '900', collateral: { type: 'savings', value: '800', description: '' } } as never],
+    });
+    expect(store().transferMoney('cash', 'savings', D(101)).success).toBe(false);
+    expect(store().transferMoney('savings', 'cash', D(201)).error).toContain('залог по кредиту');
+    expect(store().transferMoney('account', 'cash', D(1)).success).toBe(false);
+    expect(money()).toEqual([100, 0, 1000]);
+    expect(store().transferMoney('savings', 'cash', D(200)).success).toBe(true);
+    expect(money()).toEqual([300, 0, 800]);
+  });
+
+  it('касса отказала — на вклад ничего не пришло', () => {
+    credits = D(1000);
+    fin.registerGameCreditsAdapter({ read: () => credits, add: () => {}, spend: () => false });
+    expect(store().transferMoney('cash', 'savings', D(300)).success).toBe(false);
+    expect(money()).toEqual([1000, 0, 0]);
+  });
+});
+
 describe('дневной лимит покупок (п. 129)', () => {
   it('пятая часть чистой стоимости в сутки, продажа лимит не возвращает', async () => {
     setBank({ balance: '1000000' });

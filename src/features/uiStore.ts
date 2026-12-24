@@ -49,7 +49,7 @@ export type PanelSectionId =
   | 'menu';
 
 /**
- * Вкладки раздела «Рынок». Живут здесь, а не в useState внутри MarketPanel, по той же
+ * Вкладки раздела «Рынок»: «Спот», «Контракты», «Отложенные» (trading), «Игроки» (global). Живут здесь, а не в useState внутри MarketPanel, по той же
  * причине, что и сам раздел: открыть биржу должен уметь кто угодно — в частности плашка
  * «кто-то покупает ваш материал» (см. features/marketNavigation.ts).
  */
@@ -81,6 +81,11 @@ export type GuildTabId = 'mine' | 'find' | 'leaders';
 
 /** Окна поверх игры, которые открывают из нескольких мест: меню, «Профиль», «Настройки», справка. */
 export type AppWindowId = 'saves' | 'profile';
+
+/** Вкладки «Финансов» и две развилки внутри них: ссылка «заём у игроков» ведёт на займы у игроков (bigplan 73). */
+export type FinanceTabId = 'savings' | 'invest' | 'loans' | 'advisor';
+export type InvestTabId = 'funds' | 'stocks';
+export type LoansTabId = 'bank' | 'players' | 'lent';
 
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
@@ -120,6 +125,14 @@ interface UiState {
   journalTab: JournalTabId | null;
   setJournalTab: (tab: JournalTabId) => void;
   openJournal: (tab: JournalTabId) => void;
+
+  financeTab: FinanceTabId;
+  setFinanceTab: (tab: FinanceTabId) => void;
+  openFinance: (tab: FinanceTabId) => void;
+  investTab: InvestTabId;
+  setInvestTab: (tab: InvestTabId) => void;
+  loansTab: LoansTabId;
+  setLoansTab: (tab: LoansTabId) => void;
 
   guildTab: GuildTabId;
   setGuildTab: (tab: GuildTabId) => void;
@@ -248,6 +261,14 @@ export const useUiStore = create<UiState>((set) => ({
   journalTab: null,
   setJournalTab: (journalTab) => set({ journalTab }),
   openJournal: (journalTab) => set({ section: 'archive', journalTab }),
+
+  financeTab: 'savings',
+  setFinanceTab: (financeTab) => set((state) => (state.financeTab === financeTab ? state : { financeTab })),
+  openFinance: (financeTab) => set({ section: 'finance', financeTab }),
+  investTab: 'funds',
+  setInvestTab: (investTab) => set((state) => (state.investTab === investTab ? state : { investTab })),
+  loansTab: 'bank',
+  setLoansTab: (loansTab) => set((state) => (state.loansTab === loansTab ? state : { loansTab })),
 
   guildTab: 'mine',
   setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),

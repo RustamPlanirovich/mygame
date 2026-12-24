@@ -79,6 +79,8 @@ import {
 } from '../utils/loanCalculator';
 import { D, formatNumber } from '../core/math/format';
 import type { BankFacts } from '../core/systems/runLoss';
+import { shortageText, topUpPlan } from '../core/systems/bankTopUp';
+import { moveBetween, transferRefusal, type BankPlace, type MoneyFacts } from '../core/systems/moneyTransfer';
 import { addNetWorthPoint, netWorthRows, netWorthTotal, type NetWorthRow, type OutsideMoney, type OwnMoney } from '../core/systems/netWorth';
 import { getServerStockPrices } from '../utils/marketApi';
 import { notify } from '../utils/notifications';
@@ -108,6 +110,10 @@ interface FinanceStore extends FinanceState {
   withdrawFromSavings: (amount: Decimal) => boolean;
   depositToBank: (amount: Decimal) => void;  // Перевод кредитов игры -> bank.balance
   withdrawFromBank: (amount: Decimal) => boolean;  // Перевод bank.balance -> кредиты игры
+  /** Списать со счёта, добрав недостающее из кассы базы. */
+  payFromAccount: (cost: Decimal) => { success: boolean; error?: string };
+  /** Перевод между кассой базы, счётом и вкладом одним шагом. Сейф биржи — features/moneyTransfer.ts. */
+  transferMoney: (from: BankPlace, to: BankPlace, amount: Decimal) => { success: boolean; error?: string };
   processInterest: () => void;
   
   // Кредиты
@@ -415,11 +421,55 @@ export function incomeSummary(extraDebt: Decimal = D(0)): IncomeSummary {
 }
 
 /**
- * Акции и фонды оплачивают со счёта в банке, а не из кредитов в шапке. «Недостаточно средств» при полной
- * кассе звучало ошибкой игры, поэтому отказ говорит, сколько на счёте и где его пополнить (bigplan 72).
+ * Сколько принесёт за час ещё одна сумма во вкладе или фонде — теми же функциями, что начисление: с потолком и
+ * долгами. «0.6 % от суммы» рядом с формой соврало бы всем, у кого вклад уже выше потолка (bigplan 73).
  */
-const bankShortage = (balance: Decimal): string =>
-  `На банковском счёте ${formatNumber(balance)} ₡. Пополните его: «Финансы» → «Банк»`;
+export function extraIncomePerHour(target: { kind: 'vault' } | { kind: 'fund'; id: string }, amount: Decimal): Decimal {
+  const state = useFinanceStore.getState();
+  const after: FinanceStore =
+    target.kind === 'vault'
+      ? { ...state, bank: { ...state.bank, savingsBalance: D(state.bank.savingsBalance).add(amount).toString() } }
+      : {
+          ...state,
+          fundInvestments: [
+            ...state.fundInvestments,
+            { fundId: target.id, shares: '0', investedAmount: '0', currentValue: amount.toString(), unrealizedPnL: '0', investmentDate: 0 },
+          ],
+        };
+  const incomeOf = (s: FinanceStore) => sumOf(hourlyIncomeOf(ownInvestments(s) ?? withoutDebt(investmentsOf(s), outstandingDebt(s.loans))));
+  return incomeOf(after).sub(incomeOf(state)).max(0);
+}
+
+/**
+ * Деньги на покупку акций и паёв: со счёта в банке, недостающее — из кассы базы (bigplan 73).
+ *
+ * Зовётся ПОСЛЕДНЕЙ проверкой сделки, сразу перед `set` с позицией: после неё отказать уже нечему, поэтому
+ * деньги из кассы не могут уйти, а бумаги не появиться. Возвращает счёт после покупки — его пишет тот же `set`.
+ */
+function takeForPurchase(balance: Decimal, cost: Decimal): { ok: true; balance: Decimal } | { ok: false; error: string } {
+  const wallet = creditsWallet();
+  const cash = wallet ? wallet.read() : null;
+  const plan = topUpPlan(cost, balance, cash ?? D(0));
+  const refused = { ok: false, error: shortageText(cost, balance, cash) } as const;
+  if (plan.shortage.gt(0)) return refused;
+  // Касса — первой: её списание может отказать, и тогда не меняется ничего. Счёт спишет сама покупка.
+  if (plan.fromCash.gt(0) && !wallet?.spend(plan.fromCash)) return refused;
+  return { ok: true, balance: balance.sub(plan.fromAccount) };
+}
+
+/** Деньги партии для перевода. Сейф здесь не участвует: о нём знает только `features/moneyTransfer.ts`. */
+export function bankMoneyFacts(state: Pick<FinanceState, 'bank' | 'loans'> = useFinanceStore.getState()): MoneyFacts {
+  return {
+    cash: creditsWallet()?.read() ?? D(0),
+    account: D(state.bank.balance),
+    savings: D(state.bank.savingsBalance),
+    pledged: pledgedSavings(state.loans),
+    vault: null,
+    debt: outstandingDebt(state.loans),
+    sandbox: false,
+    vaultWaiting: false,
+  };
+}
 
 /** Последние события рейтинга и сделки: списки росли без конца (аудит 12.2026, п. 174). */
 const lastEvents = (list: CreditScoreEvent[]) => list.slice(-FINANCE_CONFIG.MAX_CREDIT_EVENTS);
@@ -526,7 +576,47 @@ export const useFinanceStore = create<FinanceStore>()(
         return true;
       },
       
-      // Перевод кредитов игры -> расчётный счёт банка
+      /*
+       * Окно «Перевести» и кнопки вклада (bigplan 73). «Из кассы на вклад» — тоже один шаг: раньше это были два
+       * перевода на разных вкладках, и деньги застревали на счёте, где не приносят ничего.
+       */
+      transferMoney: (from, to, amount) => {
+        const wallet = creditsWallet();
+        const state = get();
+        const facts = bankMoneyFacts(state);
+        const refusal = transferRefusal(from, to, amount, facts);
+        if (refusal) return { success: false, error: refusal };
+        const next = moveBetween(facts, from, to, amount);
+
+        // Списание из кассы может отказать — тогда не меняется ничего; начисление отказать не может.
+        if (from === 'cash' && !wallet?.spend(amount)) return { success: false, error: 'В кассе базы столько уже нет.' };
+        const stats = state.bank.stats;
+        set({
+          bank: {
+            ...state.bank,
+            balance: next.account.toString(),
+            savingsBalance: next.savings.toString(),
+            stats: {
+              ...stats,
+              totalDeposited: to === 'savings' ? D(stats.totalDeposited).add(amount).toString() : stats.totalDeposited,
+              totalWithdrawn: from === 'savings' ? D(stats.totalWithdrawn).add(amount).toString() : stats.totalWithdrawn,
+            },
+          },
+        });
+        if (to === 'cash') wallet?.add(amount);
+        return { success: true };
+      },
+      
+      /** Заплатить за услугу банка (советник): тем же порядком, что и за бумаги, — счёт, потом касса. */
+      payFromAccount: (cost) => {
+        const bank = get().bank;
+        const payment = takeForPurchase(D(bank.balance), cost);
+        if (!payment.ok) return { success: false, error: payment.error };
+        set({ bank: { ...bank, balance: payment.balance.toString() } });
+        return { success: true };
+      },
+      
+      // Перевод кредитов игры -> счёт в банке
       depositToBank: (amount: Decimal) => {
         const state = get();
         const newBalance = D(state.bank.balance).add(amount);
@@ -539,7 +629,7 @@ export const useFinanceStore = create<FinanceStore>()(
         });
       },
       
-      // Перевод с расчётного счёта банка -> кредиты игры
+      // Перевод со счёта в банке -> кредиты игры
       withdrawFromBank: (amount: Decimal) => {
         const state = get();
         const currentBalance = D(state.bank.balance);
@@ -675,11 +765,11 @@ export const useFinanceStore = create<FinanceStore>()(
         if (pledge.gt(freeSavings)) {
           return {
             success: false,
-            error: `Нужен залог ${formatNumber(pledge)} ₡ на сберегательном счёте (свободно ${formatNumber(freeSavings.max(0))} ₡)`,
+            error: `Нужен залог ${formatNumber(pledge)} ₡ на вкладе (свободно ${formatNumber(freeSavings.max(0))} ₡)`,
           };
         }
         const collateral = pledge.gt(0)
-          ? { type: 'savings' as const, value: pledge.toString(), description: 'Заморожено на сберегательном счёте' }
+          ? { type: 'savings' as const, value: pledge.toString(), description: 'Заморожено на вкладе' }
           : undefined;
         
         // Рассчитываем эффективную ставку
@@ -941,10 +1031,8 @@ export const useFinanceStore = create<FinanceStore>()(
         const fee = totalCost.mul(FINANCE_CONFIG.STOCK_TRADING_FEE);
         const totalWithFee = totalCost.add(fee);
         
-        const balance = D(state.bank.balance);
-        if (totalWithFee.gt(balance)) {
-          return { success: false, error: bankShortage(balance) };
-        }
+        const payment = takeForPurchase(D(state.bank.balance), totalWithFee);
+        if (!payment.ok) return { success: false, error: payment.error };
         
         // Обновляем или создаём позицию
         const existingPosition = state.positions.find(p => p.stockId === stockId);
@@ -997,12 +1085,10 @@ export const useFinanceStore = create<FinanceStore>()(
           timestamp: Date.now(),
         };
         
-        const newBalance = balance.sub(totalWithFee);
-        
         set({
           bank: {
             ...state.bank,
-            balance: newBalance.toString(),
+            balance: payment.balance.toString(),
           },
           positions: newPositions,
           stockTransactions: lastTransactions([...state.stockTransactions, transaction]),
@@ -1291,7 +1377,7 @@ export const useFinanceStore = create<FinanceStore>()(
             totalFundIncome: D(state.stats.totalFundIncome).add(fundIncome).toString(),
           },
         });
-        if (total.gte(1)) notify.success(`Доход с вложений: +${formatNumber(total)} ₡ на расчётный счёт банка`);
+        if (total.gte(1)) notify.success(`Доход с вложений: +${formatNumber(total)} ₡ на счёт в банке`);
       },
       
       // ========================================
@@ -1315,10 +1401,8 @@ export const useFinanceStore = create<FinanceStore>()(
           return { success: false, error: `Минимальная инвестиция: ${formatNumber(minInvestment)} ₡` };
         }
         
-        const balance = D(state.bank.balance);
-        if (amount.gt(balance)) {
-          return { success: false, error: bankShortage(balance) };
-        }
+        const payment = takeForPurchase(D(state.bank.balance), amount);
+        if (!payment.ok) return { success: false, error: payment.error };
         
         const navPerShare = D(fund.navPerShare);
         const shares = amount.div(navPerShare);
@@ -1357,12 +1441,10 @@ export const useFinanceStore = create<FinanceStore>()(
           newInvestments = [...state.fundInvestments, newInvestment];
         }
         
-        const newBalance = balance.sub(amount);
-        
         set({
           bank: {
             ...state.bank,
-            balance: newBalance.toString(),
+            balance: payment.balance.toString(),
           },
           fundInvestments: newInvestments,
         });
