@@ -73,6 +73,23 @@ export function settleResourceReward(
   return { lines, overflowCredits };
 }
 
+/**
+ * Награда, в которой энергии не больше, чем примет накопитель (bigplan 71).
+ *
+ * У остальных ресурсов остаток меняется на кредиты, а у энергии цены нет: «Тайник» обещал 33 060
+ * энергии при накопителе на 850, и вся она пропадала. Обещать лишнее незачем — его убирают, пока
+ * награда ещё не показана.
+ */
+export function energyWithinRoom(
+  resources: Partial<Record<ResourceType, Decimal>>,
+  stock: { held: Decimal; cap: Decimal },
+): Partial<Record<ResourceType, Decimal>> {
+  const { energy, ...rest } = resources;
+  if (!energy) return resources;
+  const fits = checkStorageRoom(energy, stock.held, stock.cap).fits.floor();
+  return fits.gt(0) ? { ...rest, energy: fits } : rest;
+}
+
 /** Сколько ресурсов назвать поимённо: сигнал развитой базы несёт десятки. */
 const NAMED_LINES = 4;
 

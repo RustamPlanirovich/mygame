@@ -122,7 +122,7 @@ import {
   updateDailyLogin,
   updateTimeBasedRewards,
 } from '../utils/dailyRewardsHelpers';
-import { describeGrantedReward, describeOverflow, settleResourceReward } from '../core/systems/rewardGrant';
+import { describeGrantedReward, describeOverflow, energyWithinRoom, settleResourceReward } from '../core/systems/rewardGrant';
 import { STARTER_QUESTS, questReward } from '../core/constants/quests';
 import { getTotalRepeatableBonuses, getMaxLevelPerAscension, calculateRepeatableCost } from '../utils/repeatableResearchHelpers';
 import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredBoosts, isSignalExpired, getSignalRewardDescription, createBoostFromReward } from '../utils/signalHelpers';
@@ -9735,10 +9735,22 @@ export const useGameStore = create<GameState>((set, get) => ({
         currentProduction[type as ResourceType] = resState.production.div(boosted);
       }
 
+      let signal: ReturnType<typeof spawnSignal> | null = spawnSignal(currentProduction);
+      if (signal.reward.resources) {
+        // Энергии — не больше, чем примет накопитель; остальному остаток возместят кредитами.
+        const resources = energyWithinRoom(signal.reward.resources, {
+          held: getBuf(s.grid.buffers, 'base', 'energy'),
+          cap: s.resources.energy.max,
+        });
+        signal = { ...signal, reward: { ...signal.reward, resources } };
+        // «Тайник», в котором ничего не осталось, не показываем: клик по нему не дал бы ничего.
+        if (signal.type === 'resource_cache' && Object.keys(resources).length === 0) signal = null;
+      }
+
       return {
         signalInterception: {
           ...s.signalInterception,
-          activeSignal: spawnSignal(currentProduction),
+          activeSignal: signal,
           nextSignalAt: calculateNextSignalTime(),
         },
       };
