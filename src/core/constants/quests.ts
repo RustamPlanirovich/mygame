@@ -93,7 +93,7 @@ export const STARTER_QUESTS: Quest[] = [
   {
     id: 'quest_ten_buildings',
     title: 'Десять модулей — уже станция',
-    description: 'Десять зданий любого типа. С этого размера начинают работать районы и соседство.',
+    description: 'Десять зданий любого типа. Ставьте родственные рядом: соседи прибавляют друг другу выпуск, а тесная группа складывается в район.',
     type: 'build',
     target: 'any',
     targetAmount: 10,
@@ -200,6 +200,13 @@ export const QUEST_DEFS: Readonly<Record<string, Quest>> = Object.fromEntries(
  */
 export function questReward(quest: Quest): Quest['reward'] {
   return QUEST_DEFS[quest.id]?.reward ?? quest.reward;
+}
+
+/** Награды, которые уже заработаны и ждут кнопки «Забрать» (bigplan 71). */
+export function readyQuestRewards(quests: readonly Quest[]): { count: number; credits: number; researchPoints: number; influence: number } {
+  const ready = quests.filter((q) => q.isActive && q.isCompleted);
+  const sum = (of: 'credits' | 'researchPoints' | 'influence') => ready.reduce((total, q) => total + (questReward(q)[of] ?? 0), 0);
+  return { count: ready.length, credits: sum('credits'), researchPoints: sum('researchPoints'), influence: sum('influence') };
 }
 
 /** Поручения, которые видны при таком числе престижей. */

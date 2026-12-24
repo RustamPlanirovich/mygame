@@ -58,7 +58,7 @@ export function demolishMessage(facts: DemolishFacts): string {
  * Очки целиком, как в самой панели: `formatExact` с миллиона переходит на «5.87e+6», и сверить окно
  * с панелью становится нельзя. За пределами точных целых цифры уже ничего не значат.
  */
-function formatPoints(points: number): string {
+export function formatPoints(points: number): string {
   return Number.isSafeInteger(points) ? points.toLocaleString('ru-RU') : formatNumber(points);
 }
 

@@ -45,6 +45,9 @@ import { TECHNOLOGIES } from '../constants/technologies';
 import { FIRST_DEAL_AMOUNT, TRADER_WANTS, pickTraderWants } from '../constants/npcTrader';
 import { RESOURCE_LABEL } from '../constants/labels';
 import { depositLabel } from '../i18n/label';
+import { plural } from '../i18n/plural';
+import { readyQuestRewards } from '../constants/quests';
+import { formatPoints } from '../systems/confirmTexts';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/baseDefenseStatus';
 import { defenseStorageHint } from '../systems/defenseAdvice';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
@@ -412,6 +415,24 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // Подсветки «зелёное — бонус, красное — штраф» на карте нет: зелёным отмечена энергосеть.
     text: 'Размещение имеет значение: соседи поднимают выпуск друг друга или снижают его. Выберите клетку — в «Строительстве» рядом со зданием виден его процент именно для неё.',
     when: (state) => placedBuildings(state) >= 3,
+  },
+  {
+    /*
+     * Деньги первой главы лежат в «Поручениях» — к девятому шагу до 17 800 ₡, — а напоминал о них
+     * только значок с числом в меню (bigplan 71). Две награды, а не одна: кто забирает сразу, тому
+     * напоминать не о чем.
+     */
+    id: 'quests_ready',
+    channel: 'system',
+    cooldownSec: 600,
+    text: 'Вы сделали больше, чем забрали. Награды лежат в «Поручениях» — без кнопки «Забрать» они там и останутся.',
+    dynamicText: (state) => {
+      const { count, credits } = readyQuestRewards(state.quests.activeQuests);
+      const sum = credits > 0 ? `, вместе ${formatPoints(credits)} ₡` : '';
+      return `Вы сделали больше, чем забрали. В «Поручениях» ${plural(count, 'лежит', 'лежат', 'лежат')} ${count} ${plural(count, 'награда', 'награды', 'наград')}${sum} — без кнопки «Забрать» они там и останутся.`;
+    },
+    when: (state) =>
+      !!state.quests && readyQuestRewards(state.quests.activeQuests).count >= 2 && placeOpen.section(state, 'quests'),
   },
   {
     id: 'research_points',

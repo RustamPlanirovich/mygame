@@ -46,6 +46,7 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   prestige_offer: section('Престиж', 'prestige'),
   archive_exhausted: section('Престиж', 'prestige'),
   proximity_rules: section('Строительство', 'build'),
+  quests_ready: section('Забрать награды', 'quests'),
   research_points: section('Исследования', 'research'),
   storage_caps: section('Построить склад', 'build', { buildCategory: 'storage' }),
   archivist_hint: { label: 'Ядро ИКАРа → Автоматика', target: { kind: 'icarus', tab: 'automation' } },
