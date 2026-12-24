@@ -98,7 +98,7 @@ import { getAchievementById } from '../core/constants/achievements';
 import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, getMegastructureRewards, megastructureEffects, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
 import { ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
-import { markPrologueSeen, obsoleteLines, rearmedKeys, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
+import { freshSubjects, markPrologueSeen, obsoleteLines, rearmedKeys, saidKeys, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
 import { newArchiveFragments } from '../core/icarus/archive';
 import {
   DEAL_REFRESH_MS,
@@ -7333,8 +7333,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       let log = s.icarus.log;
       let lastSpokeAt = s.icarus.lastSpokeAt;
       if (selection) {
-        const text = selection.line.dynamicText?.(s) ?? selection.line.text;
-        said[selection.line.id] = nowMs;
+        const fresh = freshSubjects(selection.line, s, said);
+        const text = selection.line.dynamicText?.(s, fresh) ?? selection.line.text;
+        for (const key of saidKeys(selection.line, fresh)) said[key] = nowMs;
         // Лог обрезается: сейв слота и так пишется целиком при каждом автосохранении.
         log = [...s.icarus.log, { id: selection.line.id, text, at: nowMs }].slice(-ICARUS_LOG_LIMIT);
         lastSpokeAt = nowMs;

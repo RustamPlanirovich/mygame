@@ -69,6 +69,24 @@ function safe(predicate: ((state: GameState) => boolean) | undefined, state: Gam
 /** Под этим ключом в `said` лежит, когда состояние реплики сменилось и её снова можно сказать. */
 const rearmKey = (lineId: string): string => `${lineId}:rearm`;
 
+const subjectKey = (lineId: string, subject: string): string => `${lineId}:${subject}`;
+
+/** О чём реплика ещё не говорила. Реплика без предметов — пустой список. */
+export function freshSubjects(line: IcarusLine, state: GameState, said: Readonly<Record<string, number>>): string[] {
+  try {
+    return (line.subjects?.(state) ?? []).filter((subject) => said[subjectKey(line.id, subject)] === undefined);
+  } catch (e) {
+    console.warn('[icarus] предмет реплики не определён:', e);
+    return [];
+  }
+}
+
+/** Ключи `said` прозвучавшей реплики: она сама и всё, о чём она сказала. */
+export const saidKeys = (line: IcarusLine, subjects: readonly string[]): string[] => [
+  line.id,
+  ...subjects.map((subject) => subjectKey(line.id, subject)),
+];
+
 /** Прозвучит ли реплика ещё раз: либо не звучала, либо кулдаун истёк — и состояние успело смениться. */
 function isReady(line: IcarusLine, said: Readonly<Record<string, number>>, nowMs: number): boolean {
   const saidAt = said[line.id];
@@ -135,7 +153,8 @@ export function selectIcarusLine(input: IcarusSelectInput): IcarusSelection | nu
       allowed.includes(line.channel) &&
       isReady(line, said, nowMs) &&
       !safe(line.obsolete, state) &&
-      safe(line.when, state)
+      safe(line.when, state) &&
+      (!line.subjects || freshSubjects(line, state, said).length > 0)
   );
   if (candidates.length === 0) return null;
 
