@@ -64,7 +64,7 @@ function LockLine({ lock }: { lock: BuildingLock }) {
       return (
         <>
           нужен чертёж «{lock.blueprint.name}» за {lock.blueprint.cost} QP:{' '}
-          <PlaceLink target={{ to: 'prestige', tab: 'prestige' }}>Престиж</PlaceLink>
+          <PlaceLink target={{ to: 'prestige', tab: 'blueprints' }}>Чертежи</PlaceLink>
         </>
       );
     case 'culture':

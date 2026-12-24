@@ -15,7 +15,7 @@ import { CHAPTERS } from '../core/constants/chapters';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import { SANDBOX_MAP_ID, SANDBOX_RULES } from '../core/constants/maps';
 import { ascensionMultipliersFor, ascensionUnlocksFor } from '../core/constants/ascension';
-import { ascensionRewardLines, megastructureWarning, restartMessage, restartQuestion, waitAdvice } from '../core/systems/restartSummary';
+import { ascensionRewardLines, megastructureWarning, restartQuestion, waitAdvice } from '../core/systems/restartSummary';
 import type { MegastructureId } from '../core/gameTypes';
 import type { MapId } from '../core/gameTypes.maps';
 
@@ -54,8 +54,7 @@ describe('вопрос «Начать новый забег?»', () => {
   it('первой строкой — планета, на которой он и начнётся', () => {
     veteran([]);
     const target: MapId = 'map_barren_moon';
-    const text = restartMessage(prestigeSummaryNow(target));
-    expect(text.split('\n')[0]).toContain('Луна');
+    expect(restartQuestion(prestigeSummaryNow(target)).message.split('\n')[0]).toContain('Луна');
     S().performPrestige(target);
     expect(S().maps.currentMapId).toBe(target);
   });
@@ -63,10 +62,10 @@ describe('вопрос «Начать новый забег?»', () => {
   it('песочница — с её правилами, обычная планета — без них', () => {
     veteran([]);
     useGameStore.setState((s) => ({ maps: { ...s.maps, unlockedMaps: [...s.maps.unlockedMaps, SANDBOX_MAP_ID] } }));
-    const sandbox = restartMessage(prestigeSummaryNow(SANDBOX_MAP_ID)).split('\n').filter(Boolean);
+    const sandbox = restartQuestion(prestigeSummaryNow(SANDBOX_MAP_ID)).message.split('\n').filter(Boolean);
     expect(sandbox[0]).toContain('песочница');
     expect(sandbox[1]).toBe(SANDBOX_RULES);
-    expect(restartMessage(prestigeSummaryNow('map_barren_moon'))).not.toContain(SANDBOX_RULES);
+    expect(restartQuestion(prestigeSummaryNow('map_barren_moon')).message).not.toContain(SANDBOX_RULES);
   });
 
   it('планету называет ту, что решит стор, а не ту, что попросили', () => {
@@ -74,9 +73,9 @@ describe('вопрос «Начать новый забег?»', () => {
     expect(prestigeSummaryNow('map_barren_moon').planet).toBe(prestigeSummaryNow(undefined).planet);
   });
 
-  it('построенные мегаструктуры — самой первой строкой, с числом', () => {
+  it('построенные мегаструктуры — предупреждением над всем остальным, с числом', () => {
     veteran(IDS.slice(0, 2));
-    const first = restartMessage(prestigeSummaryNow(undefined)).split('\n')[0];
+    const first = restartQuestion(prestigeSummaryNow(undefined)).warning;
     expect(first).toContain('снесёт мегаструктуры');
     expect(first).toContain(`построено 2 из ${IDS.length}`);
     expect(first).toContain(`нужны все ${IDS.length}`);
@@ -224,11 +223,12 @@ describe('выход из песочницы', () => {
   it('Quantum Points не обещает, планету и прежние очки называет', () => {
     veteran([]);
     useGameStore.setState((s) => ({ maps: { ...s.maps, currentMapId: SANDBOX_MAP_ID } }));
-    const text = restartMessage(sandboxExitSummaryNow('map_crash_site'));
-    expect(text).toContain('не начисляются');
-    expect(text.split('\n')[0]).toContain('планета «');
-    expect(text.replace(/\s/g, '')).toContain('1234QP');
-    expect(text).toContain('Отменить нельзя');
+    const { message, blocks, note } = restartQuestion(sandboxExitSummaryNow('map_crash_site'));
+    const [gain, , keep] = blocks.map((block) => block.items.join('\n'));
+    expect(gain).toContain('не начисляются');
+    expect(message).toContain('планета «');
+    expect(keep.replace(/\s/g, '')).toContain('1234QP');
+    expect(note).toContain('Отменить нельзя');
   });
 });
 

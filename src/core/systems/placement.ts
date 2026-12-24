@@ -119,7 +119,7 @@ export function placementRefusal(input: PlacementInput): string | null {
     return `Месторождение «${depositLabel(deposit)}» здесь выработано.`;
   }
 
-  if (!input.blueprintOwned) return `${building.name}: нужен квантовый чертёж — он покупается в панели «Престиж».`;
+  if (!input.blueprintOwned) return `${building.name}: нужен квантовый чертёж — их покупают в «Престиже», на вкладке «Чертежи».`;
   if (!input.cultureOpen) return `${building.name}: нужен более высокий уровень культуры.`;
 
   const lack = describeShortage(input);

@@ -351,15 +351,3 @@ export function restartQuestion(
     note,
   };
 }
-
-/** Тот же список — сплошным текстом: им пользуется выход из песочницы. */
-export function restartMessage({ warning, planet, sandbox, prize, lose, keep }: RestartSummary): string {
-  return [
-    ...[warning, planet, sandbox].filter((line) => line !== null),
-    `Получите — ${prize.join('; ')}.`,
-    `Уйдёт — ${lose.join('; ')}.`,
-    `Останется — ${keep.join('; ')}.`,
-    'Отменить нельзя.',
-  ].join('\n\n');
-}
-
