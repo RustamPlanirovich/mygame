@@ -148,7 +148,7 @@ interface MarketState {
   myVipVolume: number | null;
 
   // UI состояние
-  activeTab: 'orders' | 'myOrders' | 'history' | 'prices' | 'leaderboard' | 'guild' | 'vault' | 'offers';
+  activeTab: 'orders' | 'myOrders' | 'history' | 'prices' | 'vault' | 'offers';
   orderFormType: OrderType;
   orderFormResource: TradeResourceType | null;
   orderFormQuantity: string;

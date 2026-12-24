@@ -20,6 +20,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Radio } from 'lucide-react';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { followIcarusLink, icarusLineLink, type IcarusLink } from '../../features/icarusLinks';
@@ -96,7 +98,7 @@ function LogLine({ entry, isFirst, isLast }: { entry: LogEntry; isFirst: boolean
   );
 }
 
-/** Сколько реплик показывает развёрнутая плашка. Остальное — во вкладке «Реплики» архива. */
+/** Сколько реплик показывает развёрнутая плашка. Остальное — в «Журнале», вкладка «Реплики». */
 const VISIBLE_LINES = 10;
 
 export function IcarusLog() {
@@ -120,6 +122,10 @@ export function IcarusLog() {
   useEffect(() => {
     if (expanded) bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [log.length, expanded]);
+
+  const small = useMediaQuery('(max-width: 767px), (max-height: 500px)');
+  // «Назад» сворачивает лог, а не уводит из игры: на телефоне он закрывает половину поля (bigplan 73).
+  useBackLayer(expanded && small, () => setUiPrefs({ layout: { icarusLogExpanded: false } }));
 
   const last: LogEntry | undefined = log[log.length - 1];
   const lastLink = useAdviceLink(last?.id);
@@ -184,9 +190,9 @@ export function IcarusLog() {
               <button
                 type="button"
                 className="text-[10px] text-cyber-text-dim hover:text-cyber-text"
-                onClick={() => openSection('archive')}
+                onClick={() => useUiStore.getState().openJournal('lines')}
               >
-                Все реплики и архив ▸
+                Все реплики — в «Журнале» ▸
               </button>
               <button
                 type="button"

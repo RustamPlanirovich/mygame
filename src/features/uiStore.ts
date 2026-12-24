@@ -100,6 +100,7 @@ interface UiState {
 
   guildTab: GuildTabId;
   setGuildTab: (tab: GuildTabId) => void;
+  openGuild: (tab: GuildTabId) => void;
 
   /**
    * Здание, которое каталог обязан показать первой строкой и в рамке (bigplan 73). Цель «поставьте
@@ -203,6 +204,7 @@ export const useUiStore = create<UiState>((set) => ({
 
   guildTab: 'guild',
   setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),
+  openGuild: (guildTab) => set({ section: 'guild', guildTab }),
 
   buildFocus: null,
   setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),

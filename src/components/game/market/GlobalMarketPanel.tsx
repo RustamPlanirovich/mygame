@@ -15,8 +15,6 @@ import { OrderForm } from './OrderForm';
 import { MyOrders } from './MyOrders';
 import { TradeHistory } from './TradeHistory';
 import { PriceList } from './PriceList';
-import { TraderLeaderboard } from './TraderLeaderboard';
-import { GuildPanel } from './GuildPanel';
 import { VaultPanel } from './VaultPanel';
 import { DirectOffers } from './DirectOffers';
 import { GameIcon } from '../../ui/icons';
@@ -33,8 +31,6 @@ const PRIMARY_TABS: TabItem<MarketTab>[] = [
 
 const SECONDARY_TABS: TabItem<MarketTab>[] = [
   { id: 'prices', label: '💹 Цены' },
-  { id: 'leaderboard', label: '🏆 Лидеры' },
-  { id: 'guild', label: '🏰 Гильдия' },
 ];
 
 export function GlobalMarketPanel() {
@@ -121,8 +117,6 @@ export function GlobalMarketPanel() {
         {activeTab === 'myOrders' && <MyOrders />}
         {activeTab === 'history' && <TradeHistory />}
         {activeTab === 'prices' && <PriceList />}
-        {activeTab === 'leaderboard' && <TraderLeaderboard />}
-        {activeTab === 'guild' && <GuildPanel />}
       </div>
     </div>
   );
