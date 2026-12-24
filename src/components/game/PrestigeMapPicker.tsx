@@ -36,16 +36,20 @@ export function PrestigeMapPicker({
   const target = getMapDefinition(value);
 
   return (
-    <div className="mb-2 flex items-center gap-2 rounded border px-2 py-1.5" style={{ borderColor: 'var(--edge)' }}>
-      <GameIcon icon="globe" size={14} className="shrink-0 text-info" />
+    <div className="mb-2 flex items-center gap-2 rounded border border-edge px-3 py-2 text-[0.75rem]">
+      <GameIcon icon="globe" size={16} className="shrink-0 text-info" />
       <div className="min-w-0 flex-1">
-        <div className="text-[10px] text-content-faint">Планета следующего запуска</div>
-        <div className="truncate text-[11px] text-content-primary">
+        <div className="text-content-muted">Планета следующего запуска</div>
+        <div className="text-sm text-content-primary">
           {target?.name ?? 'Место крушения'}
-          {value === currentMapId && <span className="text-content-faint"> · та же, что сейчас</span>}
+          {value === currentMapId && <span className="text-[0.75rem] text-content-muted"> · та же, что сейчас</span>}
         </div>
       </div>
-      <button type="button" className="btn btn-xs shrink-0" onClick={() => setProgress(mapUnlockProgressOf(useGameStore.getState()))}>
+      <button
+        type="button"
+        className="btn hud-touch shrink-0 text-[0.75rem]"
+        onClick={() => setProgress(mapUnlockProgressOf(useGameStore.getState()))}
+      >
         Сменить
       </button>
 
@@ -53,10 +57,9 @@ export function PrestigeMapPicker({
         <WindowBoundary label="Выбор планеты" onClose={close}>
           <Suspense fallback={null}>
             <MapSelector
-              title="Где перезапустить протокол"
-              confirmLabel="Выбрать планету"
               progress={progress}
-              currentMapId={value}
+              value={value}
+              currentMapId={currentMapId}
               onSelectMap={(mapId) => {
                 onChange(mapId as MapId);
                 close();

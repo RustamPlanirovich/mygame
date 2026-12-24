@@ -12,7 +12,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../../features/gameStore';
 import { followGoalLink } from '../../features/goalNavigation';
 import { goalLinks } from '../../core/systems/goalLinks';
-import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
+import { isSandboxMap } from '../../core/constants/maps';
 import { formatPoints } from '../../core/systems/confirmTexts';
 import { ascensionRewardLines } from '../../core/systems/restartSummary';
 import { chapterIntro, scenarioGoal } from '../../core/systems/scenarioGoal';
@@ -28,7 +28,8 @@ export function ChapterIntroModal() {
   // Круг начинается с первой главы — других поводов показать её окно нет (scenarioAfterAscension).
   const newCycle = useGameStore((s) => s.scenario.introChapter === 1 && s.ascension.ascensionCount > 0);
   const dismiss = useGameStore((s) => s.dismissChapterIntro);
-  if (!intro) return null;
+  // В песочнице встречает своё окно — с правилами и выходом (SandboxIntro).
+  if (!intro || inSandbox) return null;
 
   const link = goal ? goalLinks(useGameStore.getState(), goal)[0] : undefined;
 
@@ -78,7 +79,6 @@ export function ChapterIntroModal() {
             </p>
           </div>
         )}
-        {inSandbox && <p className="text-xs text-cyber-yellow">{SANDBOX_RULES}</p>}
         {goal && (
           <div className="rounded border border-cyber-green/40 p-3">
             <p className="text-sm text-cyber-green">Первая цель: {goal.task}</p>
