@@ -6,6 +6,7 @@ import { formatNumber, formatPercent, D } from '../../core/math/format.ts';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { baseGuard } from '../../core/systems/fleetStatus';
 import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_REPAIR_HP } from '../../core/constants/combatParams';
+import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import { ShieldAlert } from 'lucide-react';
 import { BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
@@ -56,8 +57,8 @@ export function CombatPanel() {
     // Base regen info
     const baseRegen = combat.baseRegenPerSecond ?? D(0);
     
-    // Production penalty from damage: 0-50% based on missing HP
-    const baseDamagePenalty = Math.round((1 - basePct) * 50);
+    // Та же потеря выпуска, что берёт шаг: предел стоит в редакторе игры, а не «50» (bigplan 71).
+    const baseDamagePenalty = Math.round((1 - hullOutputMultiplier(combat)) * 100);
     
     // Can afford repair?
     const canRepair = energy.gte(REPAIR_COST_ENERGY) && steel.gte(REPAIR_COST_STEEL);
