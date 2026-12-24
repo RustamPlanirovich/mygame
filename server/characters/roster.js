@@ -7,6 +7,8 @@
 
 /** Кто отвечает новичкам в «Связи» (contact-character.js) и на вопросы об игре в общем чате. */
 export const SIGNALMAN = 'signalman';
+/** Кто ведёт гильдию персонажей (guild.js). Состоят в ней он и все, у кого есть хозяйство (`trade`). */
+export const FOREMAN = 'foreman';
 
 /**
  * Хозяйство. Количества — в ЧАС, запас и `target` — в штуках.
@@ -57,6 +59,13 @@ export const ROSTER = {
     temper: 'Ты даёшь в долг: вежлив, осторожен, никого не торопишь.',
     lends: true,
     trade: { stock: {}, buys: {}, peer: {}, sells: {}, maxOrders: 0 },
+  },
+  [FOREMAN]: {
+    name: 'Старшая смены',
+    about: 'Ведёт гильдию станций: встречает новых, копит казну и включает усиления.',
+    temper: 'Ты старшая смены и говоришь о себе в женском роде: собранная, прямая, помнишь каждого в своей смене.',
+    // Название занято игроком — к нему и к тегу добавится номер (guild.js).
+    guild: { name: 'Третья смена', tag: 'SM' },
   },
 };
 
@@ -127,6 +136,9 @@ const PHRASES = {
     ],
     greeting: ['Рад новой станции в сети. Я {name}: займы, спокойно и без спешки.'],
   },
+  [FOREMAN]: {
+    greeting: ['Новая станция — хорошо. Я {name}, собираю гильдию: вместе здесь проще. Ищите её на «Рынке»: «Глобальная», вкладка «Гильдия».'],
+  },
   [SIGNALMAN]: {
     greeting: ['Слышу новую станцию. Я {name}. Будут вопросы по игре — спрашивайте здесь или в «Связи».'],
   },
@@ -146,13 +158,23 @@ export function phrase(character, kind, fields, pick = Math.random()) {
 /** О чём из торговли персонажа сказал игрок. */
 export const goodsIn = (text) => Object.keys(GOODS).filter((resource) => GOODS[resource].said.test(text));
 
-/** Имя в любом падеже: «Литейщику», «Снабженца». */
+/** Усиления гильдии: как они называются в игре (src/core/systems/guildBoosts.ts) и как их просят. */
+export const BOOSTS = {
+  production: { title: 'Общая смена', said: /(?<![а-яё])(общ(ая|ую|ей) смен[а-я]*|выпуск[а-я]*|производств[а-я]*)(?![а-яё])/i },
+  research: { title: 'Общий архив', said: /(?<![а-яё])(архив[а-я]*|исследовани[а-я]*|наук[а-я]*)(?![а-яё])/i },
+  fee: { title: 'Торговая сеть', said: /(?<![а-яё])(торгов(ая|ую|ой) сет[а-я]*|комисси[а-я]*)(?![а-яё])/i },
+};
+
+/** Какое усиление назвал игрок; null — никакое. */
+export const boostIn = (text) => Object.keys(BOOSTS).find((kind) => BOOSTS[kind].said.test(text)) ?? null;
+
+/** Имя в любом падеже: «Литейщику», «Снабженца». Из двух слов хватает первого: «Старшая, включи архив». */
 export function mentions(text, name) {
   const plain = (s) => s.toLowerCase().replace(/ё/g, 'е');
-  const forms = plain(name).split(' ').map((word) => {
-    const safe = word.replace(/[^a-zа-я\d]/g, '\\$&');
-    if (/ец$/.test(word)) return `${safe.slice(0, -2)}(ец|ц[а-я]{1,3})`;
-    return /[аяйь]$/.test(word) ? `${safe.slice(0, -1)}[а-я]{1,3}` : `${safe}[а-я]{0,3}`;
-  });
-  return new RegExp(`(?<![a-zа-я\\d])${forms.join('\\s+')}(?![a-zа-я\\d])`).test(plain(text));
+  const [word] = plain(name).split(' ');
+  const safe = word.replace(/[^a-zа-я\d]/g, '\\$&');
+  const form = /ец$/.test(word) ? `${safe.slice(0, -2)}(ец|ц[а-я]{1,3})`
+    : /ая$/.test(word) ? `${safe.slice(0, -2)}(ая|ей|ой|ую|ою|ею)`
+    : /[аяйь]$/.test(word) ? `${safe.slice(0, -1)}[а-я]{1,3}` : `${safe}[а-я]{0,3}`;
+  return new RegExp(`(?<![a-zа-я\\d])${form}(?![a-zа-я\\d])`).test(plain(text));
 }

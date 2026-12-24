@@ -71,6 +71,9 @@ export function normalizeMessage(raw, maxLength = MAX_MESSAGE_LENGTH) {
   return cleaned;
 }
 
+/** Глава из тела запроса; null — не прислали или негодная. */
+export const readChapter = (chapter) => (Number.isInteger(chapter) && chapter >= 1 && chapter <= 99 ? chapter : null);
+
 export async function initChatTables(pool) {
   await pool.query(`
     CREATE TABLE IF NOT EXISTS global_chat (
@@ -154,10 +157,9 @@ export function createChatRoutes(app, pool, authMiddleware) {
         return;
       }
 
-      const { chapter } = req.body;
       const saved = await postGlobalMessage(pool, {
         playerId: req.userId, playerName: displayNameFromEmail(req.userEmail), message,
-        chapter: Number.isInteger(chapter) && chapter >= 1 && chapter <= 99 ? chapter : null,
+        chapter: readChapter(req.body.chapter),
       });
       res.json({ ok: true, message: saved });
     } catch (e) {

@@ -10,7 +10,7 @@ import { realtimeHub } from './realtime.js';
 import { depositExperience, getGuildBonuses, guildLevelExperience } from './guild-bonuses.js';
 import { buyGuildBoost, describeGuildBoosts } from './guild-boosts.js';
 import { grantGuildExperience } from './guild-progress.js';
-import { checkRateLimit, displayNameFromEmail, normalizeMessage } from './chat.js';
+import { checkRateLimit, displayNameFromEmail, normalizeMessage, readChapter } from './chat.js';
 import {
   VAULT_CREDITS,
   beginTx,
@@ -176,24 +176,47 @@ export async function replaceLeader(client, guildId, formerLeaderId) {
 }
 
 /**
+ * Состав одной гильдии меняется строго по очереди (вступление, выход, роли, исключение,
+ * роспуск): без этого «мест ещё хватает» и «он ещё офицер» проверялись по снимку, который
+ * параллельный запрос уже менял. Возвращает строку гильдии или null.
+ *
+ * Именно advisory-лок, а не FOR UPDATE на строке guilds: её же обновляет сделка на бирже
+ * (опыт гильдии), причём уже держа строку traders, а здесь порядок обратный — вступление в
+ * момент сделки могло бы закольцеваться и сорвать чужой ордер.
+ */
+export async function lockGuild(client, guildId) {
+  await client.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [GUILD_LOCK_CLASS, String(guildId)]);
+  const result = await client.query('SELECT * FROM guilds WHERE id = $1', [guildId]);
+  return result.rows[0] ?? null;
+}
+
+/**
+ * Записать сообщение в чат гильдии и разослать участникам (bigplan.md, пункты 13, 24). Рассылка — ПОСЛЕ
+ * записи: иначе игроки увидели бы сообщение, которого нет в истории.
+ */
+export async function postGuildMessage(pool, { guildId, playerId, playerName, message, chapter = null }) {
+  const { rows: [row] } = await pool.query(
+    `INSERT INTO guild_chat (guild_id, player_id, player_name, message, chapter)
+     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
+    [guildId, playerId, playerName, message, chapter]
+  );
+  const saved = {
+    id: row.id.toString(),
+    channel: 'guild',
+    guildId: row.guild_id,
+    playerId: row.player_id.toString(),
+    playerName: row.player_name,
+    message: row.message,
+    createdAt: new Date(row.created_at).getTime(),
+  };
+  realtimeHub.broadcastToGuild(row.guild_id, 'chat.message', saved);
+  return saved;
+}
+
+/**
  * Создание роутов для гильдий
  */
 export function createGuildRoutes(app, pool, authMiddleware) {
-  /*
-   * Состав одной гильдии меняется строго по очереди (вступление, выход, роли, исключение,
-   * роспуск): без этого «мест ещё хватает» и «он ещё офицер» проверялись по снимку, который
-   * параллельный запрос уже менял. Возвращает строку гильдии или null.
-   *
-   * Именно advisory-лок, а не FOR UPDATE на строке guilds: её же обновляет сделка на бирже
-   * (опыт гильдии), причём уже держа строку traders, а здесь порядок обратный — вступление в
-   * момент сделки могло бы закольцеваться и сорвать чужой ордер.
-   */
-  async function lockGuild(client, guildId) {
-    await client.query('SELECT pg_advisory_xact_lock($1::int, hashtext($2))', [GUILD_LOCK_CLASS, String(guildId)]);
-    const result = await client.query('SELECT * FROM guilds WHERE id = $1', [guildId]);
-    return result.rows[0] ?? null;
-  }
-
   app.use('/api/guilds/:id', async (req, res, next) => {
     // Не-uuid уронил бы запрос в 500 с текстом ошибки Postgres вместо «не найдено».
     if (!isUuid(req.params.id) && !(req.method === 'GET' && req.params.id === 'my')) {
@@ -1202,32 +1225,10 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         return;
       }
       
-      const playerName = displayNameFromEmail(memberResult.rows[0].player_name);
-      
-      const result = await pool.query(`
-        INSERT INTO guild_chat (guild_id, player_id, player_name, message)
-        VALUES ($1, $2, $3, $4)
-        RETURNING *
-      `, [id, playerId, playerName, message]);
-      
-      const saved = {
-        id: result.rows[0].id.toString(),
-        channel: 'guild',
-        guildId: result.rows[0].guild_id,
-        playerId: result.rows[0].player_id.toString(),
-        playerName: result.rows[0].player_name,
-        message: result.rows[0].message,
-        createdAt: new Date(result.rows[0].created_at).getTime()
-      };
-
-      /*
-       * Рассылаем участникам гильдии по SSE (bigplan.md, пункты 13, 24). Раньше сообщение
-       * просто ложилось в таблицу: увидеть его можно было только следующим GET, то есть
-       * переоткрыв панель. Рассылка идёт ПОСЛЕ успешного INSERT — иначе игроки увидели бы
-       * сообщение, которого нет в истории.
-       */
-      realtimeHub.broadcastToGuild(result.rows[0].guild_id, 'chat.message', saved);
-
+      const saved = await postGuildMessage(pool, {
+        guildId: id, playerId, playerName: displayNameFromEmail(memberResult.rows[0].player_name), message,
+        chapter: readChapter(req.body.chapter),
+      });
       res.json({ ok: true, message: saved });
     } catch (e) {
       console.error('Error sending guild message:', e);

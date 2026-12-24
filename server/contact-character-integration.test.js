@@ -297,7 +297,7 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     const put = (id, name, enabled) => call(boss, 'PUT', `/api/admin/characters/${id}`, { name, enabled });
     const before = await call(boss, 'GET', '/api/admin/characters');
     expect(before.characters.map((c) => [c.id, c.enabled, c.trades, c.station])).toEqual([
-      ['signalman', true, false, null], ['supplier', false, true, null], ['smelter', false, true, null], ['lender', false, true, null]]);
+      ['signalman', true, false, null], ['supplier', false, true, null], ['smelter', false, true, null], ['lender', false, true, null], ['foreman', false, false, null]]);
     expect(before).toMatchObject({ removed: [], tradeDaily: 10_000 });
 
     const on = find(await put('smelter', 'Литейщик', true), 'smelter');

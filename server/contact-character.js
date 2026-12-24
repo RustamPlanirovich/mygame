@@ -59,6 +59,12 @@ export async function initCharacterTables(pool) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  // Номера сообщений в общем чате и в чате гильдии свои, поэтому ключ — канал и номер, а не один номер.
+  await pool.query("ALTER TABLE ai_chat_replies ADD COLUMN IF NOT EXISTS channel TEXT NOT NULL DEFAULT 'global'");
+  if (!(await pool.query("SELECT to_regclass('uq_ai_chat_replies_message') AS idx")).rows[0].idx) {
+    await pool.query('CREATE UNIQUE INDEX uq_ai_chat_replies_message ON ai_chat_replies (channel, message_id)');
+    await pool.query('ALTER TABLE ai_chat_replies DROP CONSTRAINT IF EXISTS ai_chat_replies_pkey');
+  }
   await pool.query('CREATE INDEX IF NOT EXISTS idx_ai_chat_replies_player ON ai_chat_replies (player_id, created_at)');
   await pool.query('CREATE INDEX IF NOT EXISTS idx_ai_chat_replies_reply ON ai_chat_replies (reply_id)');
   await pool.query(`
@@ -326,7 +332,7 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
     return {
       ok: true,
       characters: await Promise.all(present.map(async ({ id, name, enabled }) => ({
-        id, name, enabled, about: ROSTER[id].about, trades: Boolean(ROSTER[id].trade), station: await stations.overview(id),
+        id, name, enabled, about: ROSTER[id].about, trades: Boolean(ROSTER[id].trade), leads: Boolean(ROSTER[id].guild), station: await stations.overview(id),
       }))),
       removed: characters.rows.filter((c) => c.removed && ROSTER[c.id]).map(({ id, name }) => ({ id, name })),
       tradeDaily: TRADE_DAILY.get(),

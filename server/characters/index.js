@@ -11,13 +11,15 @@
 import crypto from 'node:crypto';
 import { postGlobalMessage } from '../chat.js';
 import { serverNumber } from '../game-params.js';
+import { postGuildMessage } from '../guilds.js';
 import { closeOrderAndRefund, placeMarketOrder } from '../market.js';
 import { acquireMarketLock, beginTx, dbUnits, lockVaultRows, vaultCredit, vaultDebit, VAULT_CREDITS } from '../market-vault.js';
 import { closePlayerExchange } from '../player-exchange-cleanup.js';
 import { realtimeHub } from '../realtime.js';
 import { initialState, STEP_MS, stepHousehold } from './economy.js';
+import './guild.js';
 import { stepLending, stopLending } from './lender.js';
-import { CAPITAL, GOODS, phrase, ROSTER, say } from './roster.js';
+import { CAPITAL, FOREMAN, GOODS, phrase, ROSTER, say } from './roster.js';
 
 export const TRADE_DAILY = serverNumber('character.trade_daily', { default: 10_000, min: 0, max: 1_000_000_000 });
 export const CHAT_MINUTES = serverNumber('character.chat_minutes', { default: 60, min: 0, max: 1440 });
@@ -193,8 +195,21 @@ export function createStations(pool) {
     return posted !== null;
   }
 
-  /** Сказать в общий чат. Счёт заводится при первой реплике: у Связиста хозяйства нет. */
-  async function speak(id, message, now = Date.now()) {
+  /** Гильдия персонажей: её номер и кто из включённых персонажей в ней состоит. null — её нет. */
+  async function guildOf() {
+    const { rows } = await pool.query(
+      `SELECT g.id, c.id AS character
+         FROM ai_characters f JOIN guilds g ON g.leader_id = f.player_id
+         JOIN guild_members m ON m.guild_id = g.id JOIN ai_characters c ON c.player_id = m.player_id AND c.enabled
+        WHERE f.id = $1 AND NOT f.removed`, [FOREMAN]);
+    return rows[0] ? { id: rows[0].id, characters: rows.map((r) => r.character) } : null;
+  }
+
+  /**
+   * Сказать в общий чат или, если указана гильдия, в её чат. Счёт заводится при первой реплике: у Связиста
+   * хозяйства нет.
+   */
+  async function speak(id, message, { now = Date.now(), guildId = null } = {}) {
     let row = (await pool.query('SELECT id, name, enabled, player_id FROM ai_characters WHERE id = $1 AND NOT removed', [id])).rows[0];
     if (!row?.enabled) return null;
     if (!row.player_id) {
@@ -204,7 +219,8 @@ export function createStations(pool) {
       });
       if (!row) return null;
     }
-    return postGlobalMessage(pool, { playerId: row.player_id, playerName: row.name, message });
+    const said = { playerId: row.player_id, playerName: row.name, message };
+    return guildId ? postGuildMessage(pool, { guildId, ...said }) : postGlobalMessage(pool, said);
   }
 
   const remember = (id, patch) => pool.query('UPDATE ai_characters SET state = state || $2::jsonb WHERE id = $1', [id, JSON.stringify(patch)]);
@@ -242,7 +258,7 @@ export function createStations(pool) {
     if (answering) {
       await remember(answering.id, { reply: null });
       const text = now - answering.state.reply.at < HOUR && phrase(answering.id, 'reply', {});
-      return text ? speak(answering.id, text, now) : null;
+      return text ? speak(answering.id, text, { now }) : null;
     }
 
     const quietMs = minutes * 60_000 * (realtimeHub.connectionCount > 0 ? 1 : EMPTY_FACTOR);
@@ -254,7 +270,7 @@ export function createStations(pool) {
       if (!text) continue;
       await remember(row.id, { news: null, saidAt: now });
       if (peer) await remember(peer.id, { reply: { at: now + 60_000 + Math.floor(Math.random() * 120_000) } });
-      return speak(row.id, text, now);
+      return speak(row.id, text, { now });
     }
     return null;
   }
@@ -288,6 +304,7 @@ export function createStations(pool) {
   return {
     step,
     speak,
+    guildOf,
     announce,
     overview,
 

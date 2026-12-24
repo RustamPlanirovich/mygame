@@ -308,6 +308,8 @@ export async function initMarketTables(rawPool) {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
   `);
+  // Глава автора — как в общем чате: персонаж гильдии не должен раскрыть будущее.
+  await pool.query('ALTER TABLE guild_chat ADD COLUMN IF NOT EXISTS chapter INTEGER');
   await pool.query(`CREATE INDEX IF NOT EXISTS idx_guild_chat_guild ON guild_chat(guild_id);`);
   await pool.query(
     `CREATE INDEX IF NOT EXISTS idx_guild_chat_guild_time ON guild_chat(guild_id, created_at DESC);`

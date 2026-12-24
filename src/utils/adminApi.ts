@@ -14,6 +14,7 @@
  * панель и предложить вход заново — см. блок «Мёртвый токен».
  */
 
+import type { GuildBoostKind } from '../core/gameTypes.market';
 import { getAuthHeaders, isAuthenticated, removeAuthToken } from './settingsApi';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -911,11 +912,31 @@ export interface CharacterStation {
   loans: { q: number; rate: number; days: number; collateral: boolean; score: number }[];
   /** Оборот с игроками за сутки, ₡. */
   traded: number;
+  /** Только у Старшей смены; null — гильдии ещё нет. */
+  guild?: CharacterGuild | null;
+}
+
+/** Гильдия, которую ведёт Старшая смены (server/characters/guild.js). */
+export interface CharacterGuild {
+  id: string;
+  name: string;
+  tag: string;
+  level: number;
+  /** Живых участников, из них заходивших недавно, мест для живых. */
+  players: number;
+  active: number;
+  seats: number;
+  /** Персонажей в составе: мест они не занимают. */
+  characters: number;
+  treasury: number;
+  /** На что копит; null — усиления выключены. */
+  next: { kind: GuildBoostKind; price: number } | null;
+  boosts: { kind: GuildBoostKind; strength: number; endsAt: number }[];
 }
 
 export interface CharactersResponse extends OkResponse {
   /** `station` — null, пока персонажа ни разу не включали или он не торгует. */
-  characters: { id: string; name: string; enabled: boolean; about: string; trades: boolean; station: CharacterStation | null }[];
+  characters: { id: string; name: string; enabled: boolean; about: string; trades: boolean; leads: boolean; station: CharacterStation | null }[];
   removed: { id: string; name: string }[];
   /** Предел оборота одной станции с игроками, ₡ в сутки. */
   tradeDaily: number;
