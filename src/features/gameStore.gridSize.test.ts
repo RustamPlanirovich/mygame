@@ -17,7 +17,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getBasePos, gridSizeForLoadedMap, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getBasePos, gridSizeForLoadedMap } from '../core/systems/baseGrid';
 import { serializeGame } from './gameSave';
 import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
 

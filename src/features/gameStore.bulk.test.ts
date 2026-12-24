@@ -7,7 +7,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { useGameStore, getBasePos } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getBasePos } from '../core/systems/baseGrid';
 import { D } from '../core/math/format';
 import type { GridCoord, ResourceType } from '../core/gameTypes';
 

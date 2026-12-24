@@ -13,7 +13,9 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDINGS_WITH_PROXIMITY, calculateCost, getBasePos, useGameStore } from './gameStore';
+import { calculateCost, useGameStore } from './gameStore';
+import { BUILDINGS_WITH_PROXIMITY } from '../core/constants/buildings';
+import { getBasePos } from '../core/systems/baseGrid';
 import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
 import { SCENARIO } from '../core/constants/scenario';
 

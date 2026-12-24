@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDING_PROXIMITY, CATEGORY_PROXIMITY } from '../core/constants/proximityRules';
 import type { ProximityRule } from '../core/gameTypes';
-import { getTunedBuildingCatalog } from './gameStore';
+import { getTunedBuildingCatalog } from '../core/constants/buildings';
 
 const describeOf = (id: string) => getTunedBuildingCatalog().find((b) => b.id === id)!.description;
 

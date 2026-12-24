@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
 import { D } from '../core/math/format';
 import { setTuningOverrides } from '../core/tuning/tuning';
-import { getTunedBuildingCatalog, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getTunedBuildingCatalog } from '../core/constants/buildings';
 
 const S = () => useGameStore.getState();
 

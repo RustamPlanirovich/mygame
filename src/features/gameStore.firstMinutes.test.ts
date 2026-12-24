@@ -6,7 +6,8 @@
  * (генератор стоил 5 ⚡, буфер при дефиците не растёт) — проверено выключением.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getBasePos, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getBasePos } from '../core/systems/baseGrid';
 
 // Шаг 0,1 с вместо 0,05: 210 игровых секунд за ~2 000 тиков, иначе тест не укладывается в лимит
 // времени, когда набор идёт параллельно. На выводы шаг не влияет: энергия считается по dt.

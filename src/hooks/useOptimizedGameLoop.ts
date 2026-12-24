@@ -12,7 +12,7 @@ import { submitDailyScore } from '../utils/dailyApi';
 import { getMapDefinition, mapCompletionGoal } from '../core/constants/maps';
 import type { GameState } from '../core/gameTypes';
 import { createLoopErrorGate, runGuardedFrame } from '../core/systems/loopGuard';
-import { createStepClock, runDueSteps, stepLengthMs } from '../core/systems/stepClock';
+import { createStepClock, isBattleOn, runDueSteps, stepLengthMs } from '../core/systems/stepClock';
 import { OFFLINE_MIN_SECONDS } from '../core/systems/offlineProgress';
 
 /**
@@ -96,7 +96,7 @@ function reportLoopError(where: 'tick' | 'frame', error: unknown): void {
  * СУПЕР-ОПТИМИЗИРОВАННЫЙ игровой цикл
  * 
  * Ключевые оптимизации для достижения 120 FPS:
- * 1. РАЗДЕЛЕНИЕ логики и рендеринга: tick() вызывается реже (10 раз/сек, см. stepClock.ts)
+ * 1. РАЗДЕЛЕНИЕ логики и рендеринга: tick() вызывается реже (5 раз/сек, в бою 10, см. stepClock.ts)
  * 2. requestAnimationFrame работает на полной скорости для плавного UI
  * 3. Тяжёлые операции (achievements, signals) вынесены в отдельные интервалы
  * 4. Батчинг обновлений состояния
@@ -317,7 +317,7 @@ export const useOptimizedGameLoop = () => {
 
     runDueSteps(stepClockRef.current, {
       elapsedMs: gap > 0 ? 0 : deltaTime,
-      stepMs: stepLengthMs(),
+      stepMs: stepLengthMs(isBattleOn(useGameStore.getState(), wall)),
       now: () => performance.now(),
       step,
     });

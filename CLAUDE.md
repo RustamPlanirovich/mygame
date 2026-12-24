@@ -43,10 +43,15 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 
 ## Архитектура клиента
 
-**`src/features/gameStore.ts` (~14 500 строк) — один Zustand-стор со всем игровым состоянием**
+**`src/features/gameStore.ts` (~10 700 строк) — один Zustand-стор со всем игровым состоянием**
 (`GameState` из `src/core/gameTypes*.ts`). Ориентироваться в нём по grep, а не чтением целиком:
-`tick: (dt) => {` на строке ~4675 — весь игровой шаг, внутри крупные фазы помечены капсом
+`tick: (dt) => {` на строке ~2450 — весь игровой шаг, внутри крупные фазы помечены капсом
 (`ЭНЕРГОБАЛАНС`, `ГЕНЕРАЦИЯ ВАЛЮТ`, `ЗАГРЯЗНЕНИЕ`, `КУЛЬТУРА И СЧАСТЬЕ`, …).
+
+Каталоги и начальное состояние — в ядре, а не в сторе: здания — `core/constants/buildings.ts`, секции новой
+игры — `constants/initialState.ts`, бой базы — `constants/combatParams.ts` и `systems/waveEnemies.ts`, рынок —
+`systems/baseMarket.ts`, сетка и жилы — `systems/baseGrid.ts`, вместимость — `systems/baseStorage.ts`, оплата и
+возврат — `systems/baseStock.ts`. Ядро не берёт значений из `features/`: сторожит `features/layers.test.ts`.
 
 Подсистемы тика вынесены в чистые модули `src/core/systems/` (`gridScan`, `energyBalance`,
 `productionOutput`, `currencyGeneration`, `pollution`, `construction`, `jobs`, `demolition`,
@@ -81,7 +86,7 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 форме входа весь мегабайт игры; сторожит `App.imports.test.ts`.
 
 **Игровой цикл** — `useOptimizedGameLoop`: rAF на полной частоте для UI, `tick()` с фиксированным
-шагом 10 раз/с (параметр редактора). Непосчитанное время догоняется, но не больше 3 с и не больше половины
+шагом 5 раз/с, а пока идёт бой у базы или платформы — 10 (оба числа в редакторе). Непосчитанное время догоняется, но не больше 3 с и не больше половины
 кадра — `core/systems/stepClock.ts`. Формула в тике не должна зависеть от длины шага: проверяет
 `gameStore.stepRate.test.ts` на 20, 10 и 5 шагах/с. Редкие проверки (достижения,
 финансы, завершение карты, автосейв) идут по своим интервалам.
@@ -90,9 +95,8 @@ TEST_GUILD_DATABASE_URL=postgres://… npx vitest run --no-file-parallelism serv
 Все Decimal пишутся через `encD` / читаются через `decD` (у `Decimal.toJSON` есть `toString`,
 поэтому «сырой» спред даёт валидный JSON и ломается позже как `x.sub is not a function`).
 `deserializeGame` тотальна: у каждой секции есть fallback на `INITIAL_*`, она не бросает и не
-пишет `undefined`. Схема версионируется (`SAVE_VERSION`, таблица `MIGRATIONS`). Между `gameSave`
-и `gameStore` — сознательный цикл модулей: обращения к биндингам другого модуля допустимы только
-внутри тел функций, никаких `const X = INITIAL_FOO` на верхнем уровне.
+пишет `undefined`. Схема версионируется (`SAVE_VERSION`, таблица `MIGRATIONS`). `gameSave` не
+ссылается на `gameStore`: начальные значения он берёт из ядра.
 
 Снимок финансов подмешивается к payload в `gameStore` (`serializeFinance`/`hydrateFinance`),
 потому что `serializeGame` работает только с `GameState`.

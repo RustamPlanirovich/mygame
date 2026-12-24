@@ -1,0 +1,428 @@
+/**
+ * СЛУЧАЙНОЕ СОБЫТИЕ: может ли прийти, чем кончится, что о нём написано.
+ *
+ * Вынесено из `gameStore.ts` (аудит 12.2026, п. 112). Когда приходит следующее — `randomEventSchedule.ts`,
+ * список событий — `constants/randomEvents.ts`.
+ */
+
+import type Decimal from 'break_eternity.js';
+import type { GameState, RandomEvent, ResourceType } from '../gameTypes';
+import { getBuf, grantResourceReward, setBuf, syncResourcesFromBase } from './baseStock';
+import { describeOverflow } from './rewardGrant';
+import { addBoost } from './activeBoosts';
+import { formatRemaining } from './jobs';
+import { D } from '../math/format';
+import { pickFreeTechnology } from './freeTechnology';
+import { TECHNOLOGIES } from '../constants/technologies';
+import { EVENT_CONFIGS, EVENT_EFFECTS } from '../constants/randomEvents';
+
+/**
+ * Применить событие. `note` — что произошло на самом деле, если это видно только после применения:
+ * какая технология открылась и что не поместилось на склад.
+ */
+export function applyEventEffects(state: GameState, event: RandomEvent): { state: GameState; note: string } {
+  if (!event.effects) return { state, note: '' };
+  const notes: string[] = [];
+  
+  let newState = { ...state };
+  const effects = event.effects;
+  
+  // Бонус к ресурсам
+  if (effects.resourceGain) {
+    // Излишек сверх склада — кредитами, как у остальных наград, а не молча в никуда (п. 64).
+    const { grid, settled } = grantResourceReward(newState, effects.resourceGain);
+    newState = {
+      ...newState,
+      grid,
+      resources: syncResourcesFromBase({ ...newState.resources }, grid.buffers),
+      currency: { ...newState.currency, credits: newState.currency.credits.add(settled.overflowCredits) },
+    };
+    const overflow = describeOverflow(settled);
+    if (overflow) notes.push(overflow);
+  }
+  
+  // Временный множитель производства (аномалия) — тем же списком, что и бусты сигналов.
+  if (effects.productionMultiplier) {
+    const { multiplier, duration } = effects.productionMultiplier;
+    const now = Date.now();
+    newState = {
+      ...newState,
+      signalInterception: {
+        ...newState.signalInterception,
+        activeBoosts: addBoost(
+          newState.signalInterception.activeBoosts,
+          { id: `boost_${event.id}`, type: event.title, startedAt: now, expiresAt: now + duration, multiplier },
+          now,
+        ),
+      },
+    };
+    notes.push(`Производство базы ×${multiplier} на ${formatRemaining(duration)}.`);
+  }
+  
+  // Потеря ресурсов
+  if (effects.resourceLoss) {
+    for (const [resType, amount] of Object.entries(effects.resourceLoss)) {
+      const type = resType as ResourceType;
+      const res = newState.resources[type];
+      const cur = getBuf(newState.grid.buffers, 'base', type);
+      const newAmount = cur.sub(amount).max(D(0));
+      const nextBuffers = setBuf(newState.grid.buffers, 'base', type, newAmount);
+      
+      newState = {
+        ...newState,
+        grid: { ...newState.grid, buffers: nextBuffers },
+        resources: {
+          ...newState.resources,
+          [type]: { ...res, amount: newAmount },
+        },
+      };
+    }
+  }
+  
+  // Бонус к очкам исследований
+  if (effects.researchPointsGain) {
+    const newRp = newState.currency.researchPoints.add(effects.researchPointsGain);
+    newState = {
+      ...newState,
+      currency: {
+        ...newState.currency,
+        researchPoints: newRp,
+      },
+    };
+  }
+  
+  // Потеря энергии
+  if (effects.energyLoss) {
+    const cur = getBuf(newState.grid.buffers, 'base', 'energy');
+    const newAmount = cur.sub(effects.energyLoss).max(D(0));
+    const nextBuffers = setBuf(newState.grid.buffers, 'base', 'energy', newAmount);
+    
+    newState = {
+      ...newState,
+      grid: { ...newState.grid, buffers: nextBuffers },
+      resources: {
+        ...newState.resources,
+        energy: { ...newState.resources.energy, amount: newAmount },
+      },
+    };
+  }
+  
+  // Разблокировка случайной технологии
+  if (effects.unlockRandomTechnology) {
+    const technology = pickFreeTechnology(newState);
+    if (technology) {
+      newState = {
+        ...newState,
+        research: {
+          ...newState.research,
+          technologies: { ...newState.research.technologies, [technology]: true },
+        },
+      };
+      notes.push(`Это «${TECHNOLOGIES[technology].name}».`);
+    }
+  }
+  
+  return { state: newState, note: notes.join(' ') };
+}
+
+// Счетчик для уникальности ID событий
+let eventIdCounter = 0;
+
+// Проверка условий для события
+function canGenerateEvent(eventType: import('../gameTypes').RandomEventType, state: GameState): boolean {
+  switch (eventType) {
+    case 'pirate_raid':
+      // Пиратский рейд только если есть платформы
+      return state.galaxies.platforms.length > 0;
+    case 'synergy_discovery': {
+      // Синергетическое открытие — только если есть что открыть: условия хоть одной выполнены.
+      return pickFreeTechnology(state) !== null;
+    }
+    case 'power_outage': {
+      // Перегрузка сети только если есть энергия
+      const currentEnergy = getBuf(state.grid.buffers, 'base', 'energy');
+      return currentEnergy.gt(0);
+    }
+    case 'solar_flare': {
+      // Солнечная вспышка только если есть электроника
+      const hasSemiconductors = getBuf(state.grid.buffers, 'base', 'semiconductors').gt(0);
+      const hasComputers = getBuf(state.grid.buffers, 'base', 'computer').gt(0);
+      const hasDisplays = getBuf(state.grid.buffers, 'base', 'display').gt(0);
+      return hasSemiconductors || hasComputers || hasDisplays;
+    }
+    default:
+      return true;
+  }
+}
+
+// Генератор случайных событий
+export function generateRandomEvent(state: GameState): RandomEvent | null {
+  const now = Date.now();
+  
+  // Фильтруем события по условиям
+  const availableEvents = Object.values(EVENT_CONFIGS).filter(cfg => canGenerateEvent(cfg.type, state));
+  
+  if (availableEvents.length === 0) {
+    return null;
+  }
+  
+  // Выбираем тип события на основе весов
+  const totalWeight = availableEvents.reduce((sum, cfg) => sum + cfg.weight, 0);
+  let random = Math.random() * totalWeight;
+  let selectedConfig = availableEvents[0];
+  
+  for (const config of availableEvents) {
+    random -= config.weight;
+    if (random <= 0) {
+      selectedConfig = config;
+      break;
+    }
+  }
+  
+  // Используем счетчик для гарантии уникальности
+  const eventId = `event_${now}_${(eventIdCounter++).toString(36)}_${Math.random().toString(36).substr(2, 6)}`;
+  
+  // Генерируем эффекты на основе типа события и текущего состояния
+  const effects = generateEventEffects(selectedConfig.type, state);
+  
+  // Генерируем описание
+  const description = formatEventDescription(selectedConfig, effects);
+  
+  return {
+    id: eventId,
+    type: selectedConfig.type,
+    title: selectedConfig.title,
+    description,
+    icon: selectedConfig.icon,
+    timestamp: now,
+    effects,
+    status: 'pending',
+  };
+}
+
+// Генерация эффектов для события
+function generateEventEffects(eventType: import('../gameTypes').RandomEventType, state: GameState): RandomEvent['effects'] {
+  const config = EVENT_EFFECTS[eventType] as any;
+  
+  switch (eventType) {
+    case 'meteor_shower': {
+      const oreGain = D(Math.floor(Math.random() * (config.oreGain.max - config.oreGain.min + 1) + config.oreGain.min));
+      const carbonGain = D(Math.floor(Math.random() * (config.carbonGain.max - config.carbonGain.min + 1) + config.carbonGain.min));
+      return {
+        resourceGain: {
+          ore: oreGain,
+          carbon: carbonGain,
+        },
+      };
+    }
+    
+    case 'scientific_breakthrough': {
+      const baseGain = Math.floor(Math.random() * (config.baserpGain.max - config.baserpGain.min + 1) + config.baserpGain.min);
+      return {
+        researchPointsGain: D(baseGain),
+      };
+    }
+    
+    case 'pirate_raid': {
+      // Пиратский рейд наносит урон ресурсам на случайной платформе
+      if (state.galaxies.platforms.length === 0) {
+        return {};
+      }
+      /*
+       * ВНИМАНИЕ: событие заявлено как «налёт на случайную платформу», но потери снимаются
+       * с буфера БАЗЫ — resourceLoss применяется только к нему, адресации по платформе в
+       * applyEventEffects нет. Выбор случайной платформы здесь раньше вычислялся и тут же
+       * выбрасывался. Оставляю поведение как есть (это баланс, а не тип), но условие
+       * «есть хотя бы одна платформа» сохраняю: без платформ налёта быть не должно.
+       */
+      // Пираты крадут 5-15% руды и меди
+      const lossPercent = (Math.random() * 10 + 5) / 100;
+      const oreCurrent = getBuf(state.grid.buffers, 'base', 'ore');
+      const copperCurrent = getBuf(state.grid.buffers, 'base', 'copper');
+      return {
+        resourceLoss: {
+          ore: oreCurrent.mul(lossPercent).floor(),
+          copper: copperCurrent.mul(lossPercent).floor(),
+        },
+      };
+    }
+    
+    case 'cosmic_anomaly': {
+      // Случайный эффект
+      const totalWeight = config.effects.reduce((sum: number, e: { weight: number }) => sum + e.weight, 0);
+      let random = Math.random() * totalWeight;
+      let selectedEffect = config.effects[0].type;
+      
+      for (const effect of config.effects) {
+        random -= effect.weight;
+        if (random <= 0) {
+          selectedEffect = effect.type;
+          break;
+        }
+      }
+      
+      switch (selectedEffect) {
+        case 'resource_bonus':
+          return {
+            resourceGain: {
+              ore: D(100),
+              copper: D(80),
+              steel: D(60),
+            },
+          };
+        case 'resource_loss':
+          return {
+            resourceLoss: {
+              ore: D(50),
+              copper: D(40),
+            },
+          };
+        case 'production_boost':
+          return {
+            productionMultiplier: {
+              duration: 60000,
+              multiplier: 1.5,
+            },
+          };
+        case 'rp_bonus':
+          return {
+            researchPointsGain: D(200),
+          };
+        default:
+          return {};
+      }
+    }
+    
+    case 'chain_reaction': {
+      // Цепная реакция наносит урон производству энергии (теряется 10-20%)
+      const energyCurrent = getBuf(state.grid.buffers, 'base', 'energy');
+      const lossPercent = (Math.random() * 10 + 10) / 100;
+      return {
+        energyLoss: energyCurrent.mul(lossPercent).floor(),
+      };
+    }
+    
+    case 'synergy_discovery': {
+      return {
+        unlockRandomTechnology: true,
+      };
+    }
+    
+    case 'power_surge': {
+      // Скачок энергии — добавляем бонус энергии вместо множителя
+      const energyBonus = D(Math.floor(Math.random() * 500 + 200)); // 200-700 энергии
+      return {
+        resourceGain: {
+          energy: energyBonus,
+        },
+      };
+    }
+    
+    case 'power_outage': {
+      const energyCurrent = getBuf(state.grid.buffers, 'base', 'energy');
+      const energyLoss = energyCurrent.mul(0.3).floor().max(D(100)); // Теряем 30% или минимум 100
+      return {
+        energyLoss,
+      };
+    }
+    
+    case 'resource_cache': {
+      const resources: Partial<Record<ResourceType, Decimal>> = {};
+      const randomCount = Math.floor(Math.random() * 3) + 2; // 2-4 ресурса
+      const shuffled = [...config.resourceTypes].sort(() => Math.random() - 0.5);
+      
+      for (let i = 0; i < randomCount && i < shuffled.length; i++) {
+        const resType = shuffled[i] as ResourceType;
+        const amount = Math.floor(Math.random() * (config.amountMultiplier.max - config.amountMultiplier.min + 1) + config.amountMultiplier.min);
+        resources[resType] = D(amount);
+      }
+      
+      return {
+        resourceGain: resources,
+      };
+    }
+    
+    case 'solar_flare': {
+      // Солнечная вспышка — теряем электронику (процент от текущих запасов)
+      const lossPercent = (Math.random() * 10 + 5) / 100; // 5-15%
+      const resourceLoss: Partial<Record<ResourceType, Decimal>> = {};
+      
+      const semiconductorsCurrent = getBuf(state.grid.buffers, 'base', 'semiconductors');
+      const computerCurrent = getBuf(state.grid.buffers, 'base', 'computer');
+      const displayCurrent = getBuf(state.grid.buffers, 'base', 'display');
+      
+      if (semiconductorsCurrent.gt(0)) {
+        resourceLoss.semiconductors = semiconductorsCurrent.mul(lossPercent).floor();
+      }
+      if (computerCurrent.gt(0)) {
+        resourceLoss.computer = computerCurrent.mul(lossPercent).floor();
+      }
+      if (displayCurrent.gt(0)) {
+        resourceLoss.display = displayCurrent.mul(lossPercent).floor();
+      }
+      
+      return { resourceLoss };
+    }
+    
+    default:
+      return {};
+  }
+}
+
+// Названия ресурсов на русском
+const RESOURCE_NAMES_RU: Record<string, string> = {
+  ore: 'руды',
+  copper: 'меди',
+  steel: 'стали',
+  carbon: 'углерода',
+  titanium: 'титана',
+  uranium: 'урана',
+  energy: 'энергии',
+  semiconductors: 'полупроводников',
+  computer: 'компьютеров',
+  display: 'дисплеев',
+  silicon: 'кремния',
+  glass: 'стекла',
+  plastic: 'пластика',
+  fuel: 'топлива',
+  alloy: 'сплава',
+};
+
+// Форматирование описания события
+function formatEventDescription(config: import('../constants/randomEvents').EventConfig, effects: RandomEvent['effects']): string {
+  let description = config.descriptionTemplate;
+  
+  // Заменяем плейсхолдеры на реальные значения
+  if (effects?.resourceGain) {
+    const resources = Object.entries(effects.resourceGain)
+      .map(([type, amount]) => `${amount?.toFixed(0)} ${RESOURCE_NAMES_RU[type] || type}`)
+      .join(', ');
+    description = description.replace('{resources}', resources);
+    description = description.replace('{oreGain}', (effects.resourceGain as any).ore?.toFixed(0) || '0');
+    description = description.replace('{carbonGain}', (effects.resourceGain as any).carbon?.toFixed(0) || '0');
+  }
+  
+  if (effects?.resourceLoss) {
+    const resources = Object.entries(effects.resourceLoss)
+      .filter(([_, amount]) => amount && amount.gt(0))
+      .map(([type, amount]) => `${amount?.toFixed(0)} ${RESOURCE_NAMES_RU[type] || type}`)
+      .join(', ');
+    description = description.replace('{resourcesLost}', resources || 'ресурсов');
+  }
+  
+  if (effects?.researchPointsGain) {
+    description = description.replace('{rpGain}', effects.researchPointsGain.toFixed(0));
+  }
+  
+  if (effects?.energyLoss) {
+    description = description.replace('{energyLoss}', effects.energyLoss.toFixed(0));
+  }
+  
+  if (effects?.productionMultiplier) {
+    const multiplierPercent = Math.round((effects.productionMultiplier.multiplier - 1) * 100);
+    description = description.replace('{multiplier}', multiplierPercent.toString());
+    description = description.replace('{duration}', (effects.productionMultiplier.duration / 1000).toString());
+  }
+  
+  return description;
+}

@@ -11,7 +11,7 @@ import { TECHNOLOGIES, canResearchTechnology, isBuildingUnlocked } from './techn
 import { BUILDING_CHAPTER, maxEraForPrestige } from './chapters';
 import { SCENARIO } from './scenario';
 import { isCultureBuilding } from './cultureBuildings';
-import { getTunedBuildingCatalog } from '../../features/gameStore';
+import { getTunedBuildingCatalog } from './buildings';
 import type { Building, Technology, TechnologyId } from '../gameTypes';
 
 const CATALOG = getTunedBuildingCatalog();

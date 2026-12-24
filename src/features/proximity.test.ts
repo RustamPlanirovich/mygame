@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS_WITH_PROXIMITY } from './gameStore';
+import { BUILDINGS_WITH_PROXIMITY } from '../core/constants/buildings';
 import { referencedBuildingIds } from '../core/constants/proximityRules';
 import { getBuildingCategory } from '../core/math/proximity';
 import { detectDistricts } from '../core/math/districts';

@@ -6,7 +6,8 @@
  */
 
 import { useMemo } from 'react';
-import { useGameStore, runGridSize } from '../../../features/gameStore';
+import { useGameStore } from '../../../features/gameStore';
+import { runGridSize } from '../../../core/systems/baseGrid';
 import { formatNumber } from '../../../core/math/format';
 import type { UpgradeId } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';

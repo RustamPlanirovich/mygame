@@ -10,7 +10,8 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getBasePos, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getBasePos } from '../core/systems/baseGrid';
 
 const FRAME = 1 / 20;
 

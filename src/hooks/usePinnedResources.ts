@@ -20,7 +20,8 @@
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { ResourceType } from '../core/gameTypes';
 import { RESOURCE_LABEL } from '../core/constants/labels';
-import { useGameStore, MAX_PINNED_RESOURCES } from '../features/gameStore';
+import { useGameStore } from '../features/gameStore';
+import { MAX_PINNED_RESOURCES } from '../core/constants/initialState';
 import { loadPinnedResourcesFromServer } from '../utils/settingsApi';
 
 /** Сохранён для совместимости с местами, которые показывают лимит игроку. */

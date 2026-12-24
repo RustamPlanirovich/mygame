@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { INITIAL_REPEATABLE_RESEARCH } from '../features/gameStore';
+import { INITIAL_REPEATABLE_RESEARCH } from '../core/constants/initialState';
 import { sumRepeatableLevels } from './repeatableResearchHelpers';
 
 describe('sumRepeatableLevels', () => {

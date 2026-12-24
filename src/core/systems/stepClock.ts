@@ -6,11 +6,11 @@
  * процессоре кадр длился дольше — и время терялось в КАЖДОМ кадре: база на 400 зданий шла со
  * скоростью ×0,58, игрок получал чуть больше половины ресурсов.
  *
- * Теперь шагов десять (с п. 59 выпуск при 10 и 20 шагах совпадает), а непосчитанное остаётся в
+ * Теперь шагов десять в бою и пять в покое (выпуск от этого не зависит), а непосчитанное остаётся в
  * запасе и догоняется в следующих кадрах. От лавины — «чем больше отстали, тем длиннее кадр, тем
  * больше отстали» — защищают два предела:
  *
- * 1. НА ШАГИ — НЕ БОЛЬШЕ ПОЛОВИНЫ КАДРА (и не меньше длины шага, и не больше полусекунды; первый
+ * 1. НА ШАГИ — НЕ БОЛЬШЕ ПОЛОВИНЫ КАДРА (и не меньше 0,1 с, и не больше полусекунды; первый
  *    шаг идёт всегда). Доля, а не постоянные 100 мс: замер в браузере с процессором ×4 медленнее
  *    дал кадр в 300 мс — почти весь на отрисовку, — и при постоянном пределе игра снова шла со
  *    скоростью ×0,56. С половиной кадр от догоняния вырастает самое большее вдвое, а полной
@@ -23,18 +23,34 @@
  *    игрок увидел бы как зависание и перемотку боя. С минуты его оплачивает офлайн-добыча.
  */
 
+import type { GameState } from '../gameTypes';
 import { defineInt, defineNumber } from '../tuning/tuning';
 
 const STEPS_PER_SECOND = defineInt({
   key: 'loop.steps_per_second',
   group: 'Игровой шаг',
-  label: 'Шагов игры в секунду',
+  label: 'Шагов игры в секунду во время боя',
   hint: 'Выпуск от этого не зависит, только плавность чисел и боя. Больше — тяжелее слабым телефонам',
   unit: '/с',
   default: 10,
   min: 5,
   max: 20,
   step: 1,
+});
+
+/**
+ * Производству хватает пяти шагов: выпуск, энергия и урон при 20, 10 и 5 шагах совпадают — сторожит
+ * gameStore.stepRate.test.ts. Десять нужны глазу, когда по карте идут враги (аудит 12.2026, п. 172).
+ */
+const QUIET_STEPS_PER_SECOND = defineInt({
+  key: 'loop.quiet_steps_per_second',
+  group: 'Игровой шаг',
+  label: 'Шагов игры в секунду, пока боя нет',
+  hint: 'Меньше — легче процессору и батарее, но числа в шапке меняются реже. Чаще, чем в бою, шаг не идёт',
+  unit: '/с',
+  default: 5,
+  min: 5,
+  max: 20,
 });
 
 const CATCH_UP_SECONDS = defineNumber({
@@ -49,13 +65,26 @@ const CATCH_UP_SECONDS = defineNumber({
   step: 0.5,
 });
 
-/** Длительность шага, мс. */
-export function stepLengthMs(): number {
-  return 1000 / STEPS_PER_SECOND.get();
+/**
+ * Идёт ли бой — у базы или у любой платформы. Враги важнее часов волны: последние доходят до базы,
+ * когда волна по времени уже кончилась.
+ */
+export function isBattleOn(state: Pick<GameState, 'combat' | 'galaxies'>, now: number): boolean {
+  if (state.combat.enemies.length > 0 || state.combat.waveEndsAt > now) return true;
+  return state.galaxies.platforms.some((p) => p.combat?.enemies.length > 0 || p.combat?.waveEndsAt > now);
+}
+
+/** Длительность шага, мс. Менять её между кадрами можно: запас часов хранится во времени, а не в шагах. */
+export function stepLengthMs(battle: boolean): number {
+  const full = STEPS_PER_SECOND.get();
+  return 1000 / (battle ? full : Math.min(full, QUIET_STEPS_PER_SECOND.get()));
 }
 
 /** Потолок на шаги одного кадра, мс: после долгой заминки игрок не должен ждать ещё одну. */
 const MAX_FRAME_WORK_MS = 500;
+
+/** Нижняя граница предела 1: длинный шаг спокойной базы не повод держать кадр вдвое дольше боевого. */
+const MIN_FRAME_WORK_MS = 100;
 
 export interface StepClock {
   /** Настоящее время, которое игра ещё не посчитала, мс. */
@@ -80,7 +109,7 @@ export function runDueSteps(
   // Два шага — нижняя граница: запас меньше шага не дал бы игре шагнуть вовсе.
   clock.backlogMs = Math.min(clock.backlogMs, Math.max(CATCH_UP_SECONDS.get() * 1000, stepMs * 2));
 
-  const budgetMs = Math.max(stepMs, Math.min(elapsedMs / 2, MAX_FRAME_WORK_MS));
+  const budgetMs = Math.max(Math.min(stepMs, MIN_FRAME_WORK_MS), Math.min(elapsedMs / 2, MAX_FRAME_WORK_MS));
   const startedAt = now();
   let steps = 0;
   while (clock.backlogMs >= stepMs && (steps === 0 || now() - startedAt < budgetMs)) {

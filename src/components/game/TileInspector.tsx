@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
-import { useGameStore, getBasePos } from '../../features/gameStore';
+import { useGameStore } from '../../features/gameStore';
+import { getBasePos } from '../../core/systems/baseGrid';
 import { getBuildingIcon } from '../../core/constants/buildingIcons';
 import {
   depositLeft,

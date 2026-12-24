@@ -2,13 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { hexDistance } from '../../core/math/hexGeometry';
 import type Decimal from 'break_eternity.js';
 import { useShallow } from 'zustand/react/shallow';
-import {
-  useGameStore,
-  buildingCostMultiplierOf,
-  calculateCost,
-  calculateCreditCost,
-  getBasePos,
-} from '../../features/gameStore';
+import { useGameStore, buildingCostMultiplierOf, calculateCost, calculateCreditCost } from '../../features/gameStore';
+import { getBasePos } from '../../core/systems/baseGrid';
 import { formatNumber } from '../../core/math/format';
 import { formatDuration } from '../../core/gameTypes.analytics';
 import type {

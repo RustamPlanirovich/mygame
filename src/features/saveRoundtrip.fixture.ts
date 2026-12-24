@@ -10,7 +10,8 @@
  */
 import { D } from '../core/math/format';
 import { SPOT_RESOURCES } from '../core/systems/marketHistory';
-import { TRADEABLE, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { TRADEABLE } from '../core/systems/baseMarket';
 import type { LoadedGameState } from './gameSave';
 import type {
   ActiveBoost,

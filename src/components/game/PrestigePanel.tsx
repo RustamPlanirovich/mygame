@@ -440,7 +440,7 @@ export function PrestigePanel() {
               {(
                 [
                   ['Престижей', ascensionNeeds.prestiges],
-                  ['Quantum Points за всё время', ascensionNeeds.quantumPoints],
+                  ['Quantum Points с прошлого вознесения', ascensionNeeds.quantumPoints],
                   ['Мегаструктур в этом забеге', ascensionNeeds.megastructures],
                 ] as const
               ).map(([label, { have, need, met }]) => (

@@ -7,7 +7,13 @@
 import { useEffect, useMemo, useState } from 'react';
 import type Decimal from 'break_eternity.js';
 import { ArrowUp, ArrowDown, Sparkles, Power, PowerOff } from 'lucide-react';
-import { useGameStore, demolitionCostOf, demolitionOptionsOf, BASE_RESOURCE_MAX, DOWNGRADE_REFUND_RATE } from '../../../features/gameStore';
+import {
+  useGameStore,
+  demolitionCostOf,
+  demolitionOptionsOf,
+  DOWNGRADE_REFUND_RATE,
+} from '../../../features/gameStore';
+import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
 import { D, formatNumber, formatPercent } from '../../../core/math/format';
 import type { BuildPanelCategory, ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';

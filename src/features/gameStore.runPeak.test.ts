@@ -6,7 +6,8 @@
  * настоящем сторе и обязано давать ноль; майнер на жиле, наоборот, — больше нуля.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getBasePos, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getBasePos } from '../core/systems/baseGrid';
 import { deserializeGame, serializeGame } from './gameSave';
 import { D } from '../core/math/format';
 import { availableScenarioSteps } from '../core/constants/scenario';

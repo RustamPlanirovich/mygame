@@ -3,7 +3,8 @@
  * раньше она глушила 40 перерабатывающих зданий из 47 при обычных ценах.
  */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { getTunedBuildingCatalog, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getTunedBuildingCatalog } from '../core/constants/buildings';
 import { autoStoppedBuildings } from '../core/systems/autoStop';
 import { isBuildingDisableable } from '../core/constants/buildingCategories';
 import { D } from '../core/math/format';

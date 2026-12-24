@@ -4,7 +4,8 @@ import { THEME_COLORS } from '../../core/constants/themeColors';
 import { MAP_COLOR, cssColor } from '../../core/tuning/colorParams';
 import { MAP_FLOW_LIMIT, MAP_FX_FPS, MAP_MAX_DENSITY, MAP_STATUS_MS } from '../../core/tuning/mapParams';
 import { getTuningVersion } from '../../core/tuning/tuning';
-import { useGameStore, getBasePos } from '../../features/gameStore';
+import { useGameStore } from '../../features/gameStore';
+import { getBasePos } from '../../core/systems/baseGrid';
 import { useUiStore } from '../../features/uiStore';
 import {
   BUILDING_EMOJI,

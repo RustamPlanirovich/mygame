@@ -12,7 +12,8 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setTuningOverrides } from '../core/tuning/tuning';
-import { calculateCost, getTunedBuildingCatalog, useGameStore } from './gameStore';
+import { calculateCost, useGameStore } from './gameStore';
+import { getTunedBuildingCatalog } from '../core/constants/buildings';
 import { loadSavePayload } from './gameSave';
 
 const S = () => useGameStore.getState();

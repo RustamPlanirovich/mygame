@@ -1,7 +1,8 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import Decimal from 'break_eternity.js';
-import { useGameStore, getBasePos } from '../../features/gameStore';
+import { useGameStore } from '../../features/gameStore';
+import { getBasePos } from '../../core/systems/baseGrid';
 import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
 import { ArchivePanel } from './ArchivePanel';

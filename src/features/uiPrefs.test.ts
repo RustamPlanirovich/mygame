@@ -10,7 +10,8 @@
  */
 
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useGameStore, INITIAL_UI_PREFS, MAX_PINNED_RESOURCES } from './gameStore';
+import { useGameStore } from './gameStore';
+import { INITIAL_UI_PREFS, MAX_PINNED_RESOURCES } from '../core/constants/initialState';
 import { serializeGame } from './gameSave';
 import { loadSavePayload } from './gameSave';
 import type { ResourceType } from '../core/gameTypes';

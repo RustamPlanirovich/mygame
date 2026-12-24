@@ -7,7 +7,8 @@
 
 import React, { useDeferredValue, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Search } from 'lucide-react';
-import { BASE_RESOURCE_MAX, useGameStore } from '../../../features/gameStore';
+import { useGameStore } from '../../../features/gameStore';
+import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
 import { formatNumber } from '../../../core/math/format';
 import { Badge, EmptyState } from '../../ui';
 import { IconText } from '../../ui/icons';

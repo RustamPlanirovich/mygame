@@ -9,7 +9,8 @@
 
 import { useMemo } from 'react';
 import type Decimal from 'break_eternity.js';
-import { useGameStore, BASE_RESOURCE_MAX } from '../../../features/gameStore';
+import { useGameStore } from '../../../features/gameStore';
+import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
 import type { ResourceType } from '../../../core/gameTypes';
 import { D, formatNumber, formatPercent } from '../../../core/math/format';
 import { resourceLabel } from '../../../core/i18n/label';

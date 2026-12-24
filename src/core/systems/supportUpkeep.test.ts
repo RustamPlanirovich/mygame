@@ -9,7 +9,7 @@ import { setTuningOverrides } from '../tuning/tuning';
 import { TECHNOLOGIES } from '../constants/technologies';
 import type { Building, TechnologyId } from '../gameTypes';
 import { baseResearchPointsPerSecond, poweredMultipliers } from '../production/currencyRates';
-import { getTunedBuildingCatalog } from '../../features/gameStore';
+import { getTunedBuildingCatalog } from '../constants/buildings';
 import {
   advanceSupportShare,
   computeSupportWork,

@@ -9,7 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import type { Building, ProximityRule } from '../core/gameTypes';
-import { BUILDINGS_WITH_PROXIMITY } from '../features/gameStore';
+import { BUILDINGS_WITH_PROXIMITY } from '../core/constants/buildings';
 import { hexDistance } from '../core/math/hexGeometry';
 import { createHexCellIndex } from '../core/math/hexCellIndex';
 import { getBuildingCategory } from '../core/math/proximity';

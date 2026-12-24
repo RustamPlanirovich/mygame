@@ -8,7 +8,8 @@
  *    здания и при любой длине шага (п. 4, 59, 139, 153, 154, 157).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getBasePos, useGameStore } from './gameStore';
+import { useGameStore } from './gameStore';
+import { getBasePos } from '../core/systems/baseGrid';
 import { D } from '../core/math/format';
 import { POLICIES } from '../core/constants/policies';
 import { upgradeCost } from '../core/constants/progression';

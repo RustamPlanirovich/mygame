@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GameState, TradeResourceType } from '../gameTypes';
 import { D } from '../math/format';
 import { setTuningOverrides } from '../tuning/tuning';
-import { TRADEABLE, useGameStore } from '../../features/gameStore';
+import { useGameStore } from '../../features/gameStore';
+import { TRADEABLE } from './baseMarket';
 import { deserializeGame, serializeGame } from '../../features/gameSave';
 import { MARKET_HISTORY_POINTS, SPOT_RESOURCES, compactHistory, recordPrices, type PricePoint } from './marketHistory';
 

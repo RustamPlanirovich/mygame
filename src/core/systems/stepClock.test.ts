@@ -7,12 +7,13 @@
 
 import { afterEach, describe, expect, it } from 'vitest';
 import { setTuningOverrides } from '../tuning/tuning';
-import { createStepClock, runDueSteps, stepLengthMs } from './stepClock';
+import type { GameState } from '../gameTypes';
+import { createStepClock, isBattleOn, runDueSteps, stepLengthMs } from './stepClock';
 
 afterEach(() => setTuningOverrides({}));
 
 /** Игра на машине, где отрисовка кадра стоит `renderMs`, а шаг — `stepCostMs`. */
-function machine(renderMs: number, stepCostMs: number) {
+function machine(renderMs: number, stepCostMs: number, battle = true) {
   const clock = createStepClock();
   let time = 0;
   let previous = 0;
@@ -35,7 +36,7 @@ function machine(renderMs: number, stepCostMs: number) {
       previous = time;
       const steps = runDueSteps(clock, {
         elapsedMs,
-        stepMs: stepLengthMs(),
+        stepMs: stepLengthMs(battle),
         now: () => time,
         step: (dt) => {
           time += stepCostMs;
@@ -83,11 +84,69 @@ describe('скорость игры', () => {
   it('частота шагов — из админки, скорость игры от неё не зависит', () => {
     for (const perSecond of [5, 20]) {
       setTuningOverrides({ 'loop.steps_per_second': perSecond });
-      expect(stepLengthMs()).toBe(1000 / perSecond);
+      expect(stepLengthMs(true)).toBe(1000 / perSecond);
       const m = machine(16, 2);
       m.run(10_000);
       expect(m.gameMs / m.time).toBeCloseTo(1, 1);
     }
+  });
+});
+
+describe('в покое шаги реже, чем в бою (п. 172)', () => {
+  type Battle = Pick<GameState, 'combat' | 'galaxies'>;
+  const scene = (base: object, platforms: object[] = []) =>
+    ({ combat: { enemies: [], waveEndsAt: 0, ...base }, galaxies: { platforms } }) as unknown as Battle;
+  const platform = (combat: object) => ({ combat: { enemies: [], waveEndsAt: 0, ...combat } });
+
+  it('бой — это враги или волна у базы и у любой платформы', () => {
+    expect(isBattleOn(scene({}), 1000)).toBe(false);
+    expect(isBattleOn(scene({ waveEndsAt: 999 }, [platform({ waveEndsAt: 999 })]), 1000)).toBe(false);
+    expect(isBattleOn(scene({ waveEndsAt: 1001 }), 1000)).toBe(true);
+    // Волна по часам кончилась, а последние враги ещё идут.
+    expect(isBattleOn(scene({ enemies: [{}], waveEndsAt: 999 }), 1000)).toBe(true);
+    expect(isBattleOn(scene({}, [platform({}), platform({ enemies: [{}] })]), 1000)).toBe(true);
+    expect(isBattleOn(scene({}, [platform({}), platform({ waveEndsAt: 1001 })]), 1000)).toBe(true);
+  });
+
+  it('спокойная база шагает пять раз в секунду с той же скоростью игры', () => {
+    let steps = 0;
+    const m = machine(16, 1, false);
+    while (m.time < 10_000) {
+      const before = m.gameMs;
+      m.frame();
+      if (m.gameMs > before) steps++;
+    }
+    expect(steps).toBeGreaterThanOrEqual(49);
+    expect(steps).toBeLessThanOrEqual(50);
+    expect(m.gameMs / m.time).toBeCloseTo(1, 1);
+  });
+
+  it('чаще, чем в бою, шаг в покое не идёт', () => {
+    setTuningOverrides({ 'loop.steps_per_second': 8, 'loop.quiet_steps_per_second': 20 });
+    expect(stepLengthMs(false)).toBe(1000 / 8);
+  });
+
+  it('начало и конец боя не теряют и не дарят времени', () => {
+    const clock = createStepClock();
+    let game = 0;
+    for (let i = 0; i < 600; i++) {
+      const stepMs = stepLengthMs(Math.floor(i / 37) % 2 === 0);
+      runDueSteps(clock, { elapsedMs: 17, stepMs, now: () => 0, step: (dt) => (game += dt * 1000) });
+    }
+    expect(game + clock.backlogMs).toBeCloseTo(600 * 17, 3);
+  });
+
+  it('догоняя после заминки, спокойная база держит кадр не дольше боевой', () => {
+    // Шаг длиннее вдвое, а терпеть застывший экран игрок готов столько же.
+    const work = (battle: boolean) => {
+      const clock = createStepClock();
+      clock.backlogMs = 3000;
+      let time = 0;
+      runDueSteps(clock, { elapsedMs: 16, stepMs: stepLengthMs(battle), now: () => time, step: () => (time += 30) });
+      return time;
+    };
+    expect(work(true)).toBe(120);
+    expect(work(false)).toBe(120);
   });
 });
 

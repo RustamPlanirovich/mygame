@@ -50,7 +50,7 @@ tuneFields(BASE_ASCENSION_REQUIREMENTS, {
   section: 'Требования',
   fields: {
     minPrestigeCount: { label: 'Престижей до вознесения', min: 0, max: 1000, int: true },
-    minQuantumPoints: { label: 'Quantum Points за всё время', unit: 'QP', min: 0, max: 1e12, step: 1000 },
+    minQuantumPoints: { label: 'Quantum Points с прошлого вознесения', unit: 'QP', min: 0, max: 1e12, step: 1000 },
   },
 });
 

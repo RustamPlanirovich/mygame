@@ -27,13 +27,12 @@
  *   4. The payload contains no `undefined` and no Decimal instances — optional Decimals are
  *      encoded as `string | null`.
  *
- * Module-cycle contract
- * ---------------------
- * This module imports the INITIAL_* baselines from gameStore (which owns them) while
- * gameStore imports the codecs from here. That is a deliberate ES-module cycle. It is safe
- * because NOTHING in this module's top-level body dereferences a gameStore binding — the
- * baselines are only read inside function bodies, long after both modules have finished
- * evaluating. Do not introduce a module-level `const X = INITIAL_FOO` here.
+ * Откуда берутся начальные значения
+ * ---------------------------------
+ * INITIAL_* живут в core/constants/initialState и соседних модулях ядра, а не в gameStore. Раньше
+ * владельцем был стор, и два файла ссылались друг на друга по кругу: любая константа верхнего
+ * уровня, взятая отсюда, роняла загрузку (аудит 12.2026, п. 112). Импорт из gameStore вернёт круг —
+ * сторожит layers.test.ts.
  */
 
 import type Decimal from 'break_eternity.js';
@@ -116,9 +115,9 @@ import type { CultureState } from '../core/gameTypes.culture';
 import type { ActiveMapState } from '../core/gameTypes.maps';
 import type { QuestState } from '../core/gameTypes.tutorial';
 import { BUILDING_MODES, DEFAULT_BUILDING_SETTINGS, type TileBuildingSettings } from '../core/gameTypes.buildings';
+import { getTunedBuildingCatalog } from '../core/constants/buildings';
+import { DEFAULT_GRID } from '../core/systems/baseGrid';
 import {
-  getTunedBuildingCatalog,
-  DEFAULT_GRID,
   INITIAL_AEGIS,
   INITIAL_ARTIFACTS,
   INITIAL_ASCENSION,
@@ -131,7 +130,6 @@ import {
   INITIAL_GALAXIES,
   INITIAL_INTERGALACTIC_LOGISTICS,
   INITIAL_MAPS,
-  INITIAL_MARKET,
   INITIAL_POLITICS,
   INITIAL_POLLUTION,
   INITIAL_PRESTIGE,
@@ -145,8 +143,8 @@ import {
   INITIAL_SHIP,
   INITIAL_SIGNAL_INTERCEPTION,
   INITIAL_STAR_CHART,
-  TRADEABLE,
-} from './gameStore';
+} from '../core/constants/initialState';
+import { INITIAL_MARKET, TRADEABLE } from '../core/systems/baseMarket';
 import { INITIAL_NANO_SWARM } from '../core/constants/nanoSwarm';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import type { JobKind } from '../core/systems/jobs';
@@ -459,8 +457,7 @@ const encBuildingCounts = (src: Building[]): SavedBuildingCount[] =>
  *
  * Каталог — С ПРАВКАМИ администратора (core/tuning/buildingTuning.ts): сейв хранит только
  * счётчики, а цены и выработка приходят из того же каталога, что у стора, иначе загруженная
- * база жила бы по коду до следующей правки. Обращение к биндингу gameStore — только внутри
- * тела функции: модули связаны сознательным циклом (см. шапку импорта в gameStore).
+ * база жила бы по коду до следующей правки.
  */
 const decBuildings = (raw: unknown): Building[] => {
   const counts = new Map<string, number>();

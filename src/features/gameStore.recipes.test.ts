@@ -7,7 +7,7 @@
  * его выпуск не с чем сравнить, его надо вписать в NOT_PRICED с причиной — молча оно не пройдёт.
  */
 import { describe, expect, it } from 'vitest';
-import { getTunedBuildingCatalog } from './gameStore';
+import { getTunedBuildingCatalog } from '../core/constants/buildings';
 import { MARKET_BASE_PRICES_BY_RESOURCE } from '../core/constants/market';
 import { CULTURE_BUILDINGS, scienceToResearchRate } from '../core/constants/cultureBuildings';
 import { AUTO_STOP_ENERGY_PRICE } from '../core/systems/autoStop';

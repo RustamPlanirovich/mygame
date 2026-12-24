@@ -9,7 +9,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { BUILDINGS_WITH_PROXIMITY } from '../features/gameStore';
+import { BUILDINGS_WITH_PROXIMITY } from '../core/constants/buildings';
 import { checkBuildingPlacement } from './useProximityWarnings';
 
 const catalog = BUILDINGS_WITH_PROXIMITY;
