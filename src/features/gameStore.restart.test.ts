@@ -1,0 +1,202 @@
+/**
+ * ОБЕЩАННОЕ ДО ПЕРЕЗАПУСКА И СЛУЧИВШЕЕСЯ ПОСЛЕ (bigplan 73).
+ *
+ * Вознесение молча сжигало квантовые чертежи и концовки, а «Начать новый забег?» не называл планету и не
+ * предупреждал, что снесёт мегаструктуры, нужные вознесению. Списки сверяются с самим сбросом: строка
+ * «уйдёт», которой сброс не подтверждает, — такая же ошибка, как и умолчание.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { useGameStore } from './gameStore';
+import { resetRunFinance } from './financeStore';
+import { ascensionSummaryNow, prestigeSummaryNow, sandboxExitSummaryNow } from './restartFacts';
+import { D } from '../core/math/format';
+import { SCENARIO_IDS } from '../core/constants/scenario';
+import { CHAPTERS } from '../core/constants/chapters';
+import { MEGASTRUCTURES } from '../core/constants/megastructures';
+import { SANDBOX_MAP_ID, SANDBOX_RULES } from '../core/constants/maps';
+import { ascensionMultipliersFor, ascensionUnlocksFor } from '../core/constants/ascension';
+import { ascensionRewardLines, megastructureWarning, restartMessage, waitAdvice } from '../core/systems/restartSummary';
+import type { MegastructureId } from '../core/gameTypes';
+import type { MapId } from '../core/gameTypes.maps';
+
+const S = () => useGameStore.getState();
+const IDS = Object.keys(MEGASTRUCTURES) as MegastructureId[];
+const built = (ids: MegastructureId[]) =>
+  Object.fromEntries(ids.map((id) => [id, { completedAt: 1, buildProgress: 100, active: true }]));
+
+/** Седьмая глава пройдена: куплены чертежи и улучшение, достигнута концовка. */
+const veteran = (structures: MegastructureId[], ascensionCount = 0) =>
+  useGameStore.setState((s) => ({
+    scenario: { ...s.scenario, completedIds: [...SCENARIO_IDS] },
+    currency: { credits: D(5e6), researchPoints: D(1e6), influence: D(5e3) },
+    megastructures: { ...s.megastructures, built: built(structures) },
+    ascension: { ...s.ascension, ascensionCount, multipliers: ascensionMultipliersFor(ascensionCount), unlocks: ascensionUnlocksFor(ascensionCount) },
+    prestige: {
+      ...s.prestige,
+      prestigeCount: 6,
+      paidChapters: [1, 2, 3, 4, 5, 6],
+      lifetimeQuantumPoints: 200_000,
+      availableQuantumPoints: 1_234,
+      upgrades: { quantum_production: 1 },
+      blueprints: ['bp_logistics_hub', 'bp_bitcoin_farm'],
+      stats: { ...s.prestige.stats, endingsAchieved: ['digital_god'] },
+    },
+  }));
+
+beforeEach(() => {
+  vi.spyOn(console, 'warn').mockImplementation(() => {});
+  S().resetGame();
+  resetRunFinance();
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('вопрос «Начать новый забег?»', () => {
+  it('первой строкой — планета, на которой он и начнётся', () => {
+    veteran([]);
+    const target: MapId = 'map_barren_moon';
+    const text = restartMessage(prestigeSummaryNow(target));
+    expect(text.split('\n')[0]).toContain('Луна');
+    S().performPrestige(target);
+    expect(S().maps.currentMapId).toBe(target);
+  });
+
+  it('песочница — с её правилами, обычная планета — без них', () => {
+    veteran([]);
+    useGameStore.setState((s) => ({ maps: { ...s.maps, unlockedMaps: [...s.maps.unlockedMaps, SANDBOX_MAP_ID] } }));
+    const sandbox = restartMessage(prestigeSummaryNow(SANDBOX_MAP_ID)).split('\n').filter(Boolean);
+    expect(sandbox[0]).toContain('песочница');
+    expect(sandbox[1]).toBe(SANDBOX_RULES);
+    expect(restartMessage(prestigeSummaryNow('map_barren_moon'))).not.toContain(SANDBOX_RULES);
+  });
+
+  it('планету называет ту, что решит стор, а не ту, что попросили', () => {
+    // Первая глава: выбор планеты ещё не открыт, и сброс вернёт на стартовую.
+    expect(prestigeSummaryNow('map_barren_moon').planet).toBe(prestigeSummaryNow(undefined).planet);
+  });
+
+  it('построенные мегаструктуры — самой первой строкой, с числом', () => {
+    veteran(IDS.slice(0, 2));
+    const first = restartMessage(prestigeSummaryNow(undefined)).split('\n')[0];
+    expect(first).toContain('снесёт мегаструктуры');
+    expect(first).toContain(`построено 2 из ${IDS.length}`);
+    expect(first).toContain(`нужны все ${IDS.length}`);
+    veteran([]);
+    expect(megastructureWarning(S())).toBeNull();
+  });
+
+  it('готовому к вознесению говорит, что вознестись можно сейчас', () => {
+    veteran(IDS);
+    expect(S().checkAscensionRequirements()).toBe(true);
+    expect(megastructureWarning(S())).toContain('Вознестись можно уже сейчас');
+  });
+
+  it('обещанные QP, чертежи и концовки остаются', () => {
+    veteran(IDS.slice(0, 1));
+    const { keep, gain } = prestigeSummaryNow(undefined);
+    const expected = S().calculatePrestigeGain();
+    expect(gain.at(-1)!.replace(/\s/g, '')).toBe(`итого:${expected}QP`);
+    expect(prestigeSummaryNow(undefined).prize[0].replace(/\s/g, '')).toBe(`${expected}QuantumPoints`);
+    expect(keep).toContain('квантовые чертежи: 2');
+    expect(keep.join()).toContain('концовки: 1');
+    S().performPrestige();
+    expect(S().prestige.availableQuantumPoints).toBe(1_234 + expected);
+    expect(S().prestige.blueprints).toHaveLength(2);
+    expect(S().prestige.stats.endingsAchieved).toEqual(['digital_god']);
+  });
+});
+
+describe('вопрос «Вознестись?»', () => {
+  it('называет чертежи, концовки и улучшения — и сброс их действительно сжигает', () => {
+    veteran(IDS);
+    const { lose } = ascensionSummaryNow();
+    const text = lose.join('\n');
+    expect(text).toContain('квантовые чертежи: 2');
+    expect(text).toContain('концовки: «Цифровой Бог»');
+    expect(text).toContain('улучшения престижа: 1 купленное');
+    expect(text.replace(/\s/g, '')).toContain('QuantumPoints:1234');
+    expect(text).toContain('Сфера Дайсона');
+    expect(text).toContain('разделы закроются до своих глав');
+
+    S().performAscension();
+    expect(S().ascension.ascensionCount).toBe(1);
+    expect(S().prestige.blueprints ?? []).toEqual([]);
+    expect(S().prestige.stats.endingsAchieved).toEqual([]);
+    expect(S().prestige.upgrades).toEqual({});
+    expect(S().prestige.availableQuantumPoints).toBe(0);
+  });
+
+  it('без чертежей и концовок о них молчит', () => {
+    veteran(IDS);
+    useGameStore.setState((s) => ({ prestige: { ...s.prestige, blueprints: [], stats: { ...s.prestige.stats, endingsAchieved: [] } } }));
+    expect(ascensionSummaryNow().lose.join()).not.toMatch(/чертежи: 0|концовки|повторяемые/);
+  });
+
+  it('повторяемые исследования и взносы на них — если они есть', () => {
+    veteran(IDS, 1);
+    useGameStore.setState((s) => ({
+      repeatableResearch: { ...s.repeatableResearch, funds: { quantum_computing: { credits: D(5) } } },
+    }));
+    expect(ascensionSummaryNow().lose.join()).toContain('повторяемые исследования: взносы на них');
+  });
+
+  it('прибавки «было → стало» — те же, что получит игрок, и до нажатия, и в окне нового круга', () => {
+    for (const before of [0, 1, 2]) {
+      S().resetGame();
+      veteran(IDS, before);
+      const promised = ascensionSummaryNow().gain;
+      const points = S().calculateAscensionGain();
+      S().performAscension();
+      const { ascension } = S();
+      expect(ascension.ascensionCount).toBe(before + 1);
+      expect(promised[0]).toContain(`Ascension Points: ${points}`);
+      const m = ascension.multipliers;
+      const text = promised.join('\n');
+      expect(text).toContain(`производство: x${(1 + before * 0.1).toFixed(2)} → x${m.globalProduction.toFixed(2)}`);
+      expect(text).toContain(`получение QP: x${(1 + before * 0.5).toFixed(2)} → x${m.qpGain.toFixed(2)}`);
+      expect(text).toContain(`скорость исследований: x${(1 + before * 0.2).toFixed(2)} → x${m.researchSpeed.toFixed(2)}`);
+      expect(text.replace(/\s/g, '')).toContain(`→${m.startingCredits}₡`);
+      // Открывается ровно одна система, и названа именно она.
+      const system = ['повторяемые исследования', 'эволюция зданий', 'процедурные галактики'][before];
+      expect(promised.filter((line) => line.startsWith('откроется'))).toHaveLength(1);
+      expect(text).toContain(`откроется: ${system}`);
+      expect(Object.values(ascension.unlocks).filter(Boolean)).toHaveLength(before + 1);
+      const after = ascensionRewardLines(before + 1, ascension.upgrades, 'открылось');
+      expect(after[0]).toContain(`открылось: ${system}`);
+      expect(after.slice(1)).toEqual(promised.slice(2, 1 + after.length));
+    }
+  });
+
+  it('раздел «Галактики» новый круг закрывает — награда третьего вознесения говорит, до какой главы', () => {
+    const chapter = CHAPTERS.find((c) => c.sections.includes('galaxies'))!.number;
+    expect(ascensionRewardLines(3, {})[0]).toContain(`с главы ${chapter}`);
+  });
+
+  it('четвёртое вознесение ничего нового не открывает и не обещает', () => {
+    expect(ascensionRewardLines(4, {}).join()).not.toContain('откроется');
+    // Слоты артефактов растут раз в пять вознесений — и строка появляется только тогда.
+    expect(ascensionRewardLines(4, {}).join()).not.toContain('слоты');
+    expect(ascensionRewardLines(5, {}).join()).toContain('слоты артефактов: 2 → 3');
+  });
+});
+
+describe('выход из песочницы', () => {
+  it('Quantum Points не обещает, планету и прежние очки называет', () => {
+    veteran([]);
+    useGameStore.setState((s) => ({ maps: { ...s.maps, currentMapId: SANDBOX_MAP_ID } }));
+    const text = restartMessage(sandboxExitSummaryNow('map_crash_site'));
+    expect(text).toContain('не начисляются');
+    expect(text.split('\n')[0]).toContain('планета «');
+    expect(text.replace(/\s/g, '')).toContain('1234QP');
+    expect(text).toContain('Отменить нельзя');
+  });
+});
+
+describe('совет ждать', () => {
+  it('«больше не станет» — только когда не прибавляют и два часа', () => {
+    expect(waitAdvice({ now: 7, inHour: 7, inTwoHours: 7 })).toContain('больше не станет');
+    const slow = waitAdvice({ now: 7, inHour: 7, inTwoHours: 8 });
+    expect(slow).not.toContain('больше не станет');
+    expect(slow).toContain('прибавится 1 QP');
+    expect(waitAdvice({ now: 7, inHour: 10, inTwoHours: 12 })).toContain('примерно 3 QP');
+  });
+});

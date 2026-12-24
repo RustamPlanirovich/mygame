@@ -6,7 +6,7 @@ import { CHAPTERS, SECTION_CHAPTER, chapterPrestigeOf, chapterReward, chapterSte
 import { SCENARIO, SCENARIO_IDS, SCENARIO_STEP_SET, currentScenarioStep, getScenarioStep } from '../constants/scenario';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
 import { D } from '../math/format';
-import { ascensionMessage } from './confirmTexts';
+import { closedSectionsText } from './restartSummary';
 import { reviveScenarioCycle, settleAddedSteps } from './scenarioCycle';
 
 const scenario = (completedIds: string[]): ScenarioState => ({
@@ -119,7 +119,7 @@ describe('что закроется при вознесении', () => {
   it('названы разделы глав, следов которых не останется', () => {
     const closing = sectionsClosedByAscension(veteran(6, 0));
     expect(closing.map((c) => c.chapter)).toEqual([4, 5, 6, 7]);
-    const text = ascensionMessage(1, [], closing);
+    const text = closedSectionsText(closing);
     expect(text).toContain('глава 5 — Галактики, Платформы, Логистика, Артефакты');
     expect(text).toContain('глава 6 — Флот');
     // Биржа и культура остаются открытыми — обещать их закрытие нечестно.

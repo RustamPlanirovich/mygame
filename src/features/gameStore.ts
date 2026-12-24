@@ -96,7 +96,7 @@ import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
 import { BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, countEvent } from '../core/constants/randomEvents';
 import { getAchievementById } from '../core/constants/achievements';
 import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, getMegastructureRewards, megastructureEffects, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
-import { ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../core/constants/ascension';
+import { ASCENSION_UPGRADES, ascensionMultipliersFor, ascensionRunMultipliers, ascensionStatus, ascensionUnlocksFor } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
 import { markPrologueSeen, obsoleteLines, rearmedKeys, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
 import { newArchiveFragments } from '../core/icarus/archive';
@@ -8899,20 +8899,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         ascensionPoints: state.ascension.ascensionPoints + apGain,
         lifetimeAscensionPoints: state.ascension.lifetimeAscensionPoints + apGain,
         
-        // Обновляем множители (+50% QP gain, +10% production, +20% research per ascension)
-        multipliers: {
-          qpGain: 1 + (newAscensionCount * 0.5),
-          globalProduction: 1 + (newAscensionCount * 0.1),
-          researchSpeed: 1 + (newAscensionCount * 0.2),
-          startingCredits: newAscensionCount * 10000,
-        },
-        
-        // Разблокировки
-        unlocks: {
-          infiniteResearch: newAscensionCount >= 1,
-          buildingEvolution: newAscensionCount >= 2,
-          proceduralGalaxies: newAscensionCount >= 3,
-        },
+        // Прибавки и открытия — из каталога: их же называют окно вопроса, вкладка и окно нового круга (bigplan 73).
+        multipliers: ascensionMultipliersFor(newAscensionCount),
+        unlocks: ascensionUnlocksFor(newAscensionCount),
         
         stats: {
           totalAscensionTime: state.ascension.stats.totalAscensionTime + state.prestige.stats.totalPlaytime,
@@ -9967,12 +9956,10 @@ export const useGameStore = create<GameState>((set, get) => ({
        * возвращал состояние. Все гексагональные карты закрыты требованиями, поэтому гексы
        * нельзя было увидеть вообще.
        *
-       * Массив остаётся: он хранит карты, открытые не требованием, а событием (отладочный
-       * переход, будущая награда). Запущенную карту дописываем в него, чтобы две системы
-       * сходились, а не расходились дальше.
+       * Массив остаётся: он хранит карты, открытые не требованием, а событием или прошлым забегом.
+       * Его читает само правило (isMapUnlocked), поэтому запущенная однажды карта открыта и дальше.
        */
-      const alreadyUnlocked = state.maps.unlockedMaps.includes(mapId);
-      if (!alreadyUnlocked && !isMapUnlocked(mapDef, mapUnlockProgressOf(state))) {
+      if (!isMapUnlocked(mapDef, mapUnlockProgressOf(state))) {
         return state;
       }
 

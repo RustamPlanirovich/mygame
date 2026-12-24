@@ -3,13 +3,12 @@
  *
  * Вопрос «вы уверены?» без цены ошибки ничему не помогает: игрок привыкает жать «да». Поэтому
  * каждый текст называет, что пропадёт и что вернётся. Отдельным чистым модулем — чтобы тест держал
- * суммы: показать одну, а вернуть другую хуже, чем не показать.
+ * суммы: показать одну, а вернуть другую хуже, чем не показать. Престиж, вознесение и выход из песочницы —
+ * в `restartSummary.ts`: их список общий с экраном.
  */
 
 import Decimal from 'break_eternity.js';
 import type { RepeatableFundKey, ResourceType } from '../gameTypes';
-import type { PanelSectionId } from '../../features/uiStore';
-import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
 import { costLabel } from '../i18n/costLabel';
 import { resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
@@ -68,59 +67,6 @@ export function demolishMessage(facts: DemolishFacts): string {
  */
 export function formatPoints(points: number): string {
   return Number.isSafeInteger(points) ? points.toLocaleString('ru-RU') : formatNumber(points);
-}
-
-/** «Сгорит и это: …» — строки runLossLines; без них текст не меняется. */
-const alsoLost = (losses: readonly string[]): string[] =>
-  losses.length > 0 ? [`Сгорит и это — ${losses.join('; ')}.`] : [];
-
-/** Перед престижем: забег закончится. Что переживает сброс — по `performPrestige`. */
-export function prestigeMessage(quantumGain: number, losses: readonly string[] = []): string {
-  return [
-    `Вы получите ${formatPoints(quantumGain)} Quantum Points.`,
-    'Забег закончится: здания, склад, кредиты, влияние, технологии, политики, галактики, платформы, флот и мегаструктуры начнутся с нуля — кроме того, что сохраняют улучшения престижа. Банк, бумаги и долги банку обнулятся.',
-    ...alsoLost(losses),
-    'Останутся Quantum Points, улучшения престижа, достижения, культура, артефакты, сейф биржи и займы между игроками.',
-    'Отменить нельзя.',
-  ].join('\n');
-}
-
-/** Перед выходом из «Творческого режима»: тот же сброс, но без QP (аудит 12.2026, п. 68). */
-export function sandboxExitMessage(losses: readonly string[] = []): string {
-  return [
-    'Забег закончится: здания, склад, кредиты, влияние, технологии, политики, галактики, платформы, флот и мегаструктуры начнутся с нуля. «Квантовая Память» склад песочницы не сохраняет. Банк, бумаги и долги банку обнулятся.',
-    ...alsoLost(losses),
-    'Quantum Points за песочницу не начисляются, счётчик престижей не вырастет.',
-    'Останутся прежние Quantum Points, улучшения престижа и достижения.',
-    'Отменить нельзя.',
-  ].join('\n');
-}
-
-/** «глава 5 — Галактики, Платформы; глава 6 — Флот»: что закроется и когда вернётся. */
-const closedUntil = (closing: readonly { chapter: number; sections: readonly PanelSectionId[] }[]): string =>
-  closing
-    .map(({ chapter, sections }) => `глава ${chapter} — ${sections.map((id) => CHAPTER_SECTION_LABEL[id] ?? '').filter(Boolean).join(', ')}`)
-    .join('; ');
-
-/**
- * Перед вознесением: сбрасывается ещё и сам престиж. Что остаётся — по `performAscension`.
- * `closing` — разделы, которых не будет до своих глав (sectionsClosedByAscension): игрок обнаруживал
- * их пропажу уже на пустом поле (bigplan 71).
- */
-export function ascensionMessage(
-  ascensionGain: number,
-  losses: readonly string[] = [],
-  closing: readonly { chapter: number; sections: readonly PanelSectionId[] }[] = [],
-): string {
-  return [
-    `Вы получите ${formatPoints(ascensionGain)} Ascension Points.`,
-    'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points, все улучшения престижа, уровни повторяемых исследований и взносы на них.',
-    ...alsoLost(losses),
-    'История начнётся с первой главы: её цели и награды придут снова.',
-    ...(closing.length > 0 ? [`Разделы закроются до своих глав: ${closedUntil(closing)}.`] : []),
-    'Останутся Ascension Points, бонусы вознесения, достижения, культура, артефакты, сейф биржи и займы между игроками.',
-    'Отменить нельзя.',
-  ].join('\n');
 }
 
 /** Взнос на повторяемое исследование, после которого запас почти пуст (bigplan 72). */

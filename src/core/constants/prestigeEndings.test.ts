@@ -11,6 +11,7 @@ import {
   canBuyPrestigeUpgrade,
   endingRewardUpgrade,
   prestigeRunMultipliers,
+  shownPrestigeUpgrades,
 } from './prestige';
 import { ENDING_COUNT, GAME_ENDINGS, achievedEndingIds } from './megastructures';
 import type { EndingId, PrestigeState, PrestigeUpgradeId } from '../gameTypes';
@@ -69,6 +70,11 @@ describe('улучшения без механики', () => {
       [],
     );
     expect(check.canBuy).toBe(false);
+  });
+
+  it('закрытое навсегда на вкладке не показывается, всё остальное — показывается (bigplan 73)', () => {
+    const hidden = Object.keys(PRESTIGE_UPGRADES).filter((id) => !(shownPrestigeUpgrades() as string[]).includes(id));
+    expect(hidden).toEqual(['quantum_auto_policies']);
   });
 
   it('ни одно улучшение не требует закрытого — иначе закрылось бы и оно', () => {

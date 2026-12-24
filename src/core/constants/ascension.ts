@@ -3,12 +3,15 @@
  *
  * Здесь лежали ещё расчёты очков, множителей и разблокировок, которых никто не вызывал и которые
  * расходились с настоящими (стор выдаёт +10 000 стартовых кредитов, а здесь стоял миллион), —
- * удалены (аудит 12.2026, п. 74). Начисление — `performAscension` и `calculateAscensionGain`.
+ * удалены (аудит 12.2026, п. 74). Начисление — `performAscension` и `calculateAscensionGain`. Прибавки за
+ * само вознесение и список того, что оно открывает, вернулись сюда (bigplan 73): стор считал их внутри
+ * действия, и ни окно вопроса, ни окно нового круга назвать их не могли.
  */
 import type {
   AscensionMultipliers,
   AscensionRequirements,
   AscensionState,
+  AscensionUnlocks,
   AscensionUpgradeId,
   GameState,
   MegastructureId,
@@ -148,6 +151,27 @@ for (const upgrade of Object.values(ASCENSION_UPGRADES)) {
     },
   });
 }
+
+/** Прибавка одного вознесения к каждому множителю: складываются, а не перемножаются. */
+const PER_ASCENSION = { qpGain: 0.5, globalProduction: 0.1, researchSpeed: 0.2, startingCredits: 10_000 } as const;
+
+/** Множители после `count` вознесений, без улучшений за AP. */
+export const ascensionMultipliersFor = (count: number): AscensionMultipliers => ({
+  qpGain: 1 + count * PER_ASCENSION.qpGain,
+  globalProduction: 1 + count * PER_ASCENSION.globalProduction,
+  researchSpeed: 1 + count * PER_ASCENSION.researchSpeed,
+  startingCredits: count * PER_ASCENSION.startingCredits,
+});
+
+/** Что открывает каждое вознесение и где это искать. Порядок — порядок открытия. */
+export const ASCENSION_UNLOCKS: readonly { id: keyof AscensionUnlocks; count: number; label: string; where: string }[] = [
+  { id: 'infiniteResearch', count: 1, label: 'повторяемые исследования', where: 'раздел «Исследования»' },
+  { id: 'buildingEvolution', count: 2, label: 'эволюция зданий', where: 'карточка здания максимального уровня' },
+  { id: 'proceduralGalaxies', count: 3, label: 'процедурные галактики', where: 'раздел «Галактики»' },
+];
+
+export const ascensionUnlocksFor = (count: number): AscensionUnlocks =>
+  Object.fromEntries(ASCENSION_UNLOCKS.map((u) => [u.id, count >= u.count])) as unknown as AscensionUnlocks;
 
 /** Множители вознесения вместе с купленными улучшениями — их читают тик, формула QP и панель. */
 export function ascensionRunMultipliers(
