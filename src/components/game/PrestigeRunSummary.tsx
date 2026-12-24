@@ -23,7 +23,6 @@ import { megastructureEffects } from '../../core/constants/megastructures';
 import { bankPoints } from '../../core/systems/runLoss';
 import { waitAdvice, type RestartSummary } from '../../core/systems/restartSummary';
 import { formatPoints } from '../../core/systems/confirmTexts';
-import type { MapId } from '../../core/gameTypes.maps';
 import { bankFacts } from '../../features/financeStore';
 import { ascensionSummaryNow, prestigeSummaryNow } from '../../features/restartFacts';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
@@ -86,8 +85,7 @@ export function AscensionRunSummary() {
   );
 }
 
-/** `target` — выбранная планета: в песочнице следующего забега другие правила. */
-export function PrestigeRunSummary({ target }: { target: MapId | undefined }) {
+export function PrestigeRunSummary() {
   const state = useGameStore();
   const second = useSecond();
 
@@ -137,11 +135,12 @@ export function PrestigeRunSummary({ target }: { target: MapId | undefined }) {
       at30,
       at120,
       wait: waitAdvice({ now: gainNow, inHour: at(HOUR), inTwoHours: at120 }),
-      blocks: prestigeSummaryNow(target),
+      // Планету называют выбор рядом и сам вопрос: на списки она не влияет.
+      blocks: prestigeSummaryNow(undefined),
     };
     // Покупка улучшения — сразу, иначе «Останется» ещё секунду показывает прежние QP (bigplan 71).
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
-  }, [second, target, state.prestige.upgrades]);
+  }, [second, state.prestige.upgrades]);
 
   return (
     <div className="mt-2 p-2 rounded-lg border border-gray-700 bg-black/20">

@@ -62,8 +62,9 @@ const times = (value: number): string => formatMultiplier(value);
 export function megastructureWarning(
   state: Pick<GameState, 'prestige' | 'megastructures' | 'calculatePrestigeGain'>,
 ): string | null {
+  // Сначала дешёвая проверка: вкладка спрашивает на каждой перерисовке, а готовность считает всю формулу QP.
+  if (Object.keys(state.megastructures.built).length === 0) return null;
   const { megastructures, met } = ascensionStatus(state);
-  if (megastructures.have === 0) return null;
   const total = Object.keys(MEGASTRUCTURES).length;
   if (met) {
     return 'Вознестись можно уже сейчас — на вкладке «Вознесение». Престиж снесёт мегаструктуры, и для вознесения их придётся строить заново.';

@@ -316,7 +316,7 @@ export function MegastructuresPanel() {
         <h2 className="text-lg font-bold text-white mb-1"><GameIcon icon="🎯" /> Концовки Игры</h2>
         <p className="text-[10px] text-gray-400 mb-2">
           Концовка не завершает игру. Каждая открывает своё улучшение в «Престиже» и даёт QP при
-          следующем престиже; разные концовки собираются в разных забегах.
+          следующем престиже; разные концовки собираются в разных забегах. Вознесение сжигает и концовки, и их улучшения.
         </p>
 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-2">

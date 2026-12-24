@@ -294,7 +294,7 @@ export function PrestigePanel() {
         </div>
 
         {/* Что останется, что уйдёт, за что платят — до кнопки, а не после (Scens/19, этап 4.2). */}
-        {inSandbox ? <SandboxExit onExit={setRunMapId} /> : <PrestigeRunSummary target={targetMap} />}
+        {inSandbox ? <SandboxExit onExit={setRunMapId} /> : <PrestigeRunSummary />}
 
         {/* Кнопка престижа */}
         {/* Градиент на панели — только у кнопки престижа (Scens/17, §5.4): карточка вокруг плоская. */}
