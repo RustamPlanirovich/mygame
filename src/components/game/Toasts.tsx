@@ -7,17 +7,21 @@
  * биржи (правый низ). А внутриигровые уведомления тика — «цель выполнена», волны, пройденная
  * карта, престиж — писались в `galaxies.notifications` и не показывались НИГДЕ.
  *
- * Теперь сообщения — один компонент в одном углу: правый верх, у края карты (с открытой панелью
- * — левее неё, чтобы не перекрывать её кнопки). На экране не больше трёх; что не поместилось —
- * счётчиком со ссылкой на «События». Приоритет: сигнал (на него 15 секунд) → ошибка/тревога →
- * событие → предупреждение → остальное. Предложение биржи осталось внизу справа: это действие
- * с кнопкой, а не сообщение.
+ * Теперь сообщения — один компонент в одном углу: правый верх свободной части карты (`.hud-free`
+ * в hud.css — без открытой панели), ниже плашек, которые на ней уже стоят. На экране не больше
+ * трёх; что не поместилось — счётчиком со ссылкой на «События». Приоритет: сигнал (на него 15
+ * секунд) → ошибка/тревога → событие → предупреждение → остальное → предложение биржи.
+ *
+ * ПЛАШКА НЕ ЛОЖИТСЯ НА КНОПКИ (bigplan 71). Она накрывала крестик и вкладки панели, «← На базу» и
+ * «ПРЕСТИЖ». На телефоне панель занимает весь экран, поэтому сообщение там одно и стоит отдельной
+ * строкой ПОД разделом, а не поверх него.
  *
  * Сигнал перехвата — ещё и кнопка с таймером (§4.8): точку на карте не видно на телефоне и под
  * открытой панелью, и 15 секунд уходили на её поиски.
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Info, CheckCircle, AlertTriangle, XCircle, Radio, Sparkles } from 'lucide-react';
 import { useNotificationStore } from '../../utils/notifications';
 import { useGameStore } from '../../features/gameStore';
@@ -31,9 +35,16 @@ import {
 } from '../../utils/signalHelpers';
 import { GameIcon, IconText } from '../ui/icons';
 import { useDevice } from '../../hooks/useDevice';
+import { canOpenSection } from '../../core/systems/sectionAccess';
+import { useClearTop } from '../../hooks/useClearTop';
+import { useSectionOpen } from '../../hooks/useSectionOpen';
+import { useMarketAlertStore } from '../../features/marketAlertStore';
+import { offerText, openOffer } from '../../features/marketNavigation';
 
 /** Сколько сообщений одновременно на экране. Остальные ждут или уходят в счётчик. */
 const MAX_VISIBLE = 3;
+/** Телефон боком: три карточки закрыли бы всё поле. */
+const LOW_SCREEN_PX = 480;
 /** Сколько живёт внутриигровое уведомление тика. */
 const GAME_NOTICE_MS = 5000;
 /** Сколько живёт карточка случайного события (само событие ждёт решения дольше). */
@@ -68,6 +79,9 @@ function useNow(active: boolean, intervalMs = 250) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!active) return;
+    // Сразу, а не через первый интервал: часы стояли с прошлого раза, и сигнал на 15 секунд
+    // первую четверть секунды показывал минуты (bigplan 71).
+    setNow(Date.now());
     const id = setInterval(() => setNow(Date.now()), intervalMs);
     return () => clearInterval(id);
   }, [active, intervalMs]);
@@ -75,9 +89,15 @@ function useNow(active: boolean, intervalMs = 250) {
 }
 
 export function Toasts() {
-  const section = useUiStore((s) => s.section);
   const openSection = useUiStore((s) => s.open);
-  const { isMobile } = useDevice();
+  const eventsOpen = useSectionOpen('events');
+  const { isDesktop, screenHeight } = useDevice();
+  // Телефон с открытой панелью: место под сообщение даёт сама панель.
+  const panelSlot = useUiStore((s) => s.noticeSlot);
+
+  // Предложение биржи на большом экране живёт своей карточкой внизу справа (MarketOfferToast).
+  const offers = useMarketAlertStore((s) => s.alerts);
+  const dismissOffer = useMarketAlertStore((s) => s.dismiss);
 
   // ——— 1. Уведомления интерфейса (notify.*) ———
   const uiNotices = useNotificationStore((s) => s.notifications);
@@ -167,7 +187,7 @@ export function Toasts() {
         priority: 2,
         at: e.at,
         onDismiss: () => setEventToasts((prev) => prev.filter((t) => t.id !== e.id)),
-        onClick: () => openSection('events'),
+        ...(eventsOpen ? { onClick: () => openSection('events') } : {}),
       });
     }
 
@@ -185,83 +205,124 @@ export function Toasts() {
         at: n.timestamp,
         onDismiss: () => setDismissedGame((prev) => new Set(prev).add(n.id)),
         // Уведомление со ссылкой (новый уровень культуры) ведёт в свой раздел.
-        ...(n.section ? { onClick: () => openSection(n.section!) } : {}),
+        ...(n.section && canOpenSection(useGameStore.getState(), n.section)
+          ? { onClick: () => openSection(n.section!) }
+          : {}),
       });
+    }
+
+    if (!isDesktop) {
+      for (const offer of offers) {
+        list.push({
+          key: `offer_${offer.id}`,
+          tone: 'success',
+          title: 'Заявка на бирже',
+          message: offerText(offer),
+          priority: 5,
+          at: offer.shownAt,
+          onDismiss: () => dismissOffer(offer.id),
+          onClick: () => openOffer(offer),
+        });
+      }
     }
 
     // Важнее — выше; при равной важности — новее выше.
     return list.sort((a, b) => a.priority - b.priority || b.at - a.at);
-  }, [liveSignal, now, uiNotices, eventToasts, gameNotices, dismissedGame, scenarioVisible, claimSignal, removeUiNotice, openSection]);
+  }, [liveSignal, now, uiNotices, eventToasts, gameNotices, dismissedGame, scenarioVisible, claimSignal, removeUiNotice, openSection, eventsOpen, isDesktop, offers, dismissOffer]);
 
-  const visible = items.slice(0, MAX_VISIBLE);
+  const lowScreen = screenHeight < LOW_SCREEN_PX;
+  const visible = items.slice(0, panelSlot || lowScreen ? 1 : MAX_VISIBLE);
   const overflow = items.length - visible.length;
   const shownBoosts = boosts.filter((b) => !hiddenBoosts.includes(b.id) && b.expiresAt > now).slice(0, 2);
 
-  if (visible.length === 0 && shownBoosts.length === 0) return null;
+  const empty = visible.length === 0 && shownBoosts.length === 0;
+  const { ref: columnRef, top } = useClearTop(!empty && !panelSlot);
 
-  /*
-   * С открытой правой панелью колонка встаёт левее неё: иначе карточки лежали поверх кнопок
-   * панели и перехватывали клики (так было с плашкой буста). На телефоне панель на весь экран,
-   * там колонка — поверх, у верхнего края.
-   */
-  const right = !isMobile && section !== null ? 'right-3 sm:right-[412px] xl:right-[432px]' : 'right-3';
+  const cards = visible.map((item) => {
+    const style = TONE_STYLE[item.tone];
+    const Tag = item.onClick ? 'button' : 'div';
+    return (
+      <div
+        key={item.key}
+        className="pointer-events-auto flex animate-slide-in-right items-start gap-2 rounded-md border-y border-r border-l-2 p-2 shadow-elev-3"
+        style={{ background: 'var(--surface-2)', borderColor: 'var(--edge)', borderLeftColor: style.border }}
+        role="status"
+      >
+        <span className="mt-0.5 shrink-0">
+          {item.icon ? <GameIcon icon={item.icon} size={16} /> : style.icon}
+        </span>
+        <Tag
+          type={item.onClick ? 'button' : undefined}
+          onClick={item.onClick}
+          className={`min-w-0 flex-1 text-left ${item.onClick ? 'cursor-pointer' : ''}`}
+        >
+          {item.title && (
+            <div className="truncate text-xs font-semibold text-content-primary">
+              <IconText>{item.title}</IconText>
+            </div>
+          )}
+          <div className="line-clamp-3 text-[11px] leading-snug text-content-secondary">
+            <IconText>{item.message}</IconText>
+          </div>
+          {item.tone === 'signal' && (
+            <div className="mt-1 text-[10px] font-semibold text-accent">Перехватить ▸</div>
+          )}
+        </Tag>
+        {item.tone !== 'signal' && (
+          <button
+            type="button"
+            onClick={item.onDismiss}
+            className="shrink-0 text-content-faint transition-colors hover:text-content-primary"
+            aria-label="Скрыть"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        )}
+      </div>
+    );
+  });
+
+  if (empty) return null;
+  if (panelSlot) {
+    return cards.length > 0
+      ? createPortal(
+          <div className="border-t p-2" style={{ borderColor: 'var(--edge)' }}>
+            {cards}
+          </div>,
+          panelSlot,
+        )
+      : null;
+  }
 
   return (
-    <div className={`pointer-events-none fixed top-12 z-50 flex w-[min(20rem,calc(100vw-1.5rem))] flex-col gap-1.5 ${right}`}>
-      {visible.map((item) => {
-        const style = TONE_STYLE[item.tone];
-        const Tag = item.onClick ? 'button' : 'div';
-        return (
-          <div
-            key={item.key}
-            className="pointer-events-auto flex animate-slide-in-right items-start gap-2 rounded-md border-y border-r border-l-2 p-2 shadow-elev-3"
-            style={{ background: 'var(--surface-2)', borderColor: 'var(--edge)', borderLeftColor: style.border }}
-            role="status"
-          >
-            <span className="mt-0.5 shrink-0">
-              {item.icon ? <GameIcon icon={item.icon} size={16} /> : style.icon}
-            </span>
-            <Tag
-              type={item.onClick ? 'button' : undefined}
-              onClick={item.onClick}
-              className={`min-w-0 flex-1 text-left ${item.onClick ? 'cursor-pointer' : ''}`}
-            >
-              {item.title && (
-                <div className="truncate text-xs font-semibold text-content-primary">
-                  <IconText>{item.title}</IconText>
-                </div>
-              )}
-              <div className="line-clamp-3 text-[11px] leading-snug text-content-secondary">
-                <IconText>{item.message}</IconText>
-              </div>
-              {item.tone === 'signal' && (
-                <div className="mt-1 text-[10px] font-semibold text-accent">Перехватить ▸</div>
-              )}
-            </Tag>
-            {item.tone !== 'signal' && (
-              <button
-                type="button"
-                onClick={item.onDismiss}
-                className="shrink-0 text-content-faint transition-colors hover:text-content-primary"
-                aria-label="Скрыть"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
-        );
-      })}
+    <div
+      ref={columnRef}
+      // Телефон боком: карточка опускалась до кнопки «К базе» у правого края — встаём левее неё.
+      className={`pointer-events-none absolute z-50 flex flex-col gap-1.5 ${
+        lowScreen ? 'right-16 w-[min(20rem,calc(100%-4.75rem))]' : 'right-3 w-[min(20rem,calc(100%-1.5rem))]'
+      }`}
+      style={{ top }}
+    >
+      {cards}
 
-      {overflow > 0 && (
-        <button
-          type="button"
-          className="pointer-events-auto self-end rounded px-2 py-0.5 text-[10px] text-content-muted hover:text-content-primary"
-          style={{ background: 'var(--surface-2)' }}
-          onClick={() => openSection('events')}
-        >
-          ещё {overflow} ▸ События
-        </button>
-      )}
+      {overflow > 0 &&
+        (eventsOpen ? (
+          <button
+            type="button"
+            className="pointer-events-auto self-end rounded px-2 py-0.5 text-[10px] text-content-muted hover:text-content-primary"
+            style={{ background: 'var(--surface-2)' }}
+            onClick={() => openSection('events')}
+          >
+            ещё {overflow} ▸ События
+          </button>
+        ) : (
+          <span
+            className="self-end rounded px-2 py-0.5 text-[10px] text-content-muted"
+            style={{ background: 'var(--surface-2)' }}
+          >
+            ещё {overflow}
+          </span>
+        ))}
 
       {/* Бусты — не сообщения, а состояние: компактная строка с таймером, крестик прячет строку, а не буст. */}
       {shownBoosts.map((boost) => (

@@ -28,6 +28,7 @@ import { useAutosave } from './hooks/useAutosave';
 import { useGameHotkeys } from './hooks/useHotkeys';
 import { useMarketTransactions } from './hooks/useMarketTransactions';
 import { useDevice } from './hooks/useDevice';
+import { useGuideBelowNotices } from './hooks/useClearTop';
 import { closeSaveSession, useSaveSession } from './features/saveRevision';
 import { isTemporaryLoadError, loadProblemText } from './features/saveLoader';
 import { BootScreen } from './components/game/save/BootScreen';
@@ -94,6 +95,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
 
   // Определяем устройство
   const device = useDevice();
+  useGuideBelowNotices();
   
   // Help modal state
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -299,6 +301,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
     () => () => {
       usePlansStore.getState().reset();
       useShowcaseStore.getState().close();
+      useUiStore.getState().clearContactDrafts();
     },
     [],
   );
@@ -418,10 +421,30 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
         <QuietBoundary label="Массовые действия">
           <SelectionActionBar />
         </QuietBoundary>
+        {/*
+          Всё, что всплывает над картой, живёт в её свободной части — без открытой панели (.hud-free,
+          hud.css) — и внутри <main>, а не поверх страницы: плашки накрывали крестик и вкладки
+          панели, «← На базу» и шапку (bigplan 71).
+        */}
         {/* Тревога «на базу напали» (пункт 39): живёт только во время волны */}
-        <QuietBoundary label="Тревога">
-          <BaseAttackOverlay />
-        </QuietBoundary>
+        <div className="hud-free" data-map-notice="">
+          <QuietBoundary label="Тревога">
+            <BaseAttackOverlay />
+          </QuietBoundary>
+        </div>
+        <div className="hud-free">
+          <QuietBoundary label="Перехват сигнала">
+            <SignalOverlay />
+          </QuietBoundary>
+          {/* Одна очередь сообщений: уведомления, события, сигнал перехвата, бусты (Scens/17, §3.6) */}
+          <QuietBoundary label="Сообщения">
+            <Toasts />
+          </QuietBoundary>
+          {/* Предложения продать по чужой заявке на бирже (пункт 17): клик ведёт в раздел биржи */}
+          <QuietBoundary label="Предложения биржи">
+            <MarketOfferToast />
+          </QuietBoundary>
+        </div>
         <QuietBoundary label="Правая панель">
           <SidePanel streamOnline={streamStatus === 'open'} />
         </QuietBoundary>
@@ -430,24 +453,9 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       {/* Чужая вкладка, истёкший вход, старая сборка: вопросы о сохранении */}
       <SaveGuard email={user.email} />
 
-      {/* Одна очередь сообщений: уведомления, события, сигнал перехвата, бусты (Scens/17, §3.6) */}
-      <QuietBoundary label="Сообщения">
-        <Toasts />
-      </QuietBoundary>
-
-      {/* Предложения продать по чужой заявке на бирже (пункт 17): клик ведёт в раздел биржи */}
-      <QuietBoundary label="Предложения биржи">
-        <MarketOfferToast />
-      </QuietBoundary>
-
       {/* Сцена концовки (Scens/16, §6): одна из шести модалок за игру */}
       <QuietBoundary label="Сцена концовки">
         <EndingSceneModal />
-      </QuietBoundary>
-      
-      {/* Signal Interception Overlay */}
-      <QuietBoundary label="Перехват сигнала">
-        <SignalOverlay />
       </QuietBoundary>
       
       {/* Help Modal - открывается по F1 */}

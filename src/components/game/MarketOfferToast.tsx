@@ -10,25 +10,30 @@
  * NotificationToast и EventNotificationToast. Здесь нужна кликабельная карточка с цифрами
  * (сколько покупают, почём, сколько есть у нас) и явным призывом к действию, поэтому она
  * живёт в правом нижнем углу и не конкурирует с ними за место.
+ *
+ * Только на большом экране: на телефоне и планшете внизу справа — кнопка «к базе», и предложение
+ * приходит последним в общей очереди (Toasts, bigplan 71).
  */
 
 import { ShoppingCart, ArrowRight, X } from 'lucide-react';
 import { useMarketAlertStore } from '../../features/marketAlertStore';
-import { openGlobalMarket } from '../../features/marketNavigation';
+import { openOffer } from '../../features/marketNavigation';
 import { tradeResourceLabel } from '../../core/i18n/label';
 import { formatNumber } from '../../core/math/format';
 import { formatAmount } from '../../features/marketEscrow';
+import { useDevice } from '../../hooks/useDevice';
 import { GameIcon } from '../ui/icons';
 
 export function MarketOfferToast() {
   const alerts = useMarketAlertStore((s) => s.alerts);
   const dismiss = useMarketAlertStore((s) => s.dismiss);
 
-  if (alerts.length === 0) return null;
+  const { isDesktop } = useDevice();
+
+  if (alerts.length === 0 || !isDesktop) return null;
 
   return (
-    // На телефоне внизу — полоса быстрых кнопок (Scens/17, §3.10): карточка встаёт над ней.
-    <div className="pointer-events-none fixed bottom-14 right-4 z-[190] flex w-[min(22rem,calc(100vw-2rem))] flex-col gap-2 md:bottom-4">
+    <div className="pointer-events-none absolute bottom-4 right-4 z-40 flex w-[min(22rem,calc(100%-2rem))] flex-col gap-2">
       {alerts.map((alert) => (
         <div
           key={alert.id}
@@ -43,14 +48,7 @@ export function MarketOfferToast() {
           <div className="flex items-start gap-2 p-3">
             <button
               type="button"
-              onClick={() => {
-                openGlobalMarket({
-                  resource: alert.resource,
-                  price: alert.pricePerUnit,
-                  side: 'sell',
-                });
-                dismiss(alert.id);
-              }}
+              onClick={() => openOffer(alert)}
               className="flex flex-1 flex-col items-start gap-1.5 text-left"
             >
               <div className="flex items-center gap-2 text-cyber-green">
