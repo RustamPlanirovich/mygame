@@ -100,7 +100,7 @@ export const TechBrowser: React.FC = () => {
         />
       </div>
 
-      <p className="text-3xs text-content-faint">
+      <p className="text-xs text-content-faint">
         Открыто {openCount} из {rows.length}. Здание закрыто только если его явно упоминает
         какая-то технология — всё остальное доступно с начала партии.
       </p>
@@ -111,17 +111,17 @@ export const TechBrowser: React.FC = () => {
         byEra.map(([era, items]) => (
           <div key={era} className="overflow-hidden rounded border border-edge-subtle">
             <div className="flex items-center gap-2 border-b border-edge-subtle bg-white/5 px-3 py-1.5">
-              <span className="text-2xs font-bold uppercase tracking-wider text-content-secondary">
+              <span className="text-xs font-semibold text-content-secondary">
                 {ERA_NAMES[era] ?? `Эра ${era}`}
               </span>
-              <span className="ml-auto font-mono text-3xs text-content-faint">{items.length}</span>
+              <span className="ml-auto font-mono text-xs text-content-faint">{items.length}</span>
             </div>
-            <table className="w-full text-2xs">
+            <table className="w-full text-xs">
               <tbody>
                 {items.map((row) => {
                   const isOpen = Boolean(unlocked?.[row.id as keyof typeof unlocked]);
                   return (
-                    <tr key={row.id} className="border-b border-edge-subtle/60 align-top last:border-0">
+                    <tr key={row.id} className="border-b border-edge-subtle align-top last:border-0">
                       <td className="w-6 px-2 py-1.5">
                         {isOpen ? (
                           <Check size={12} className="text-accent" />
@@ -157,7 +157,7 @@ export const TechBrowser: React.FC = () => {
                         )}
                       </td>
                       <td className="w-20 px-2 py-1.5 text-right font-mono text-content-secondary">
-                        {row.cost > 0 ? `${formatNumber(row.cost)} 🔬` : 'стартовая'}
+                        {row.cost > 0 ? `${formatNumber(row.cost)} ОИ` : 'стартовая'}
                       </td>
                     </tr>
                   );

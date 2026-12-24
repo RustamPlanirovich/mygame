@@ -81,7 +81,7 @@ export const PolicyBrowser: React.FC = () => {
         />
       </div>
 
-      <p className="text-3xs text-content-faint">
+      <p className="text-xs text-content-faint">
         Всего политик: {rows.length}. Активно {active.length} из {maxActive}. Содержание списывается
         каждую секунду; при нулевом влиянии все политики отключаются автоматически.
       </p>
@@ -92,10 +92,10 @@ export const PolicyBrowser: React.FC = () => {
         byCategory.map(({ category, items }) => (
           <div key={category} className="overflow-hidden rounded border border-edge-subtle">
             <div className="flex items-center gap-2 border-b border-edge-subtle bg-white/5 px-3 py-1.5">
-              <span className="text-2xs font-bold uppercase tracking-wider text-content-secondary">
+              <span className="text-xs font-semibold text-content-secondary">
                 {CATEGORY_TITLE[category]}
               </span>
-              <span className="ml-auto font-mono text-3xs text-content-faint">{items.length}</span>
+              <span className="ml-auto font-mono text-xs text-content-faint">{items.length}</span>
             </div>
             <div className="divide-y divide-edge-subtle/60">
               {items.map(({ policy, effects }) => (
@@ -109,12 +109,12 @@ export const PolicyBrowser: React.FC = () => {
                       <IconText>{policy.name}</IconText>
                     </span>
                     {activeSet.has(policy.id) && <Badge tone="accent">активна</Badge>}
-                    <span className="ml-auto shrink-0 font-mono text-3xs text-content-faint">
-                      {policy.influenceCost} 👑 · {policy.influenceUpkeep} 👑/с
+                    <span className="ml-auto shrink-0 font-mono text-xs text-content-faint">
+                      влияние {policy.influenceCost} · {policy.influenceUpkeep}/с
                     </span>
                   </div>
 
-                  <p className="mt-0.5 text-2xs text-content-muted">
+                  <p className="mt-0.5 text-xs text-content-muted">
                     <IconText>{policy.description}</IconText>
                   </p>
 
@@ -123,7 +123,7 @@ export const PolicyBrowser: React.FC = () => {
                       {effects.map((line, n) => (
                         <span
                           key={n}
-                          className={`rounded px-1.5 py-0.5 text-3xs ${
+                          className={`rounded px-1.5 py-0.5 text-xs ${
                             line.good ? 'bg-accent/12 text-accent' : 'bg-warning/12 text-warning'
                           }`}
                         >
@@ -134,13 +134,13 @@ export const PolicyBrowser: React.FC = () => {
                   )}
 
                   {policy.prerequisites && policy.prerequisites.length > 0 && (
-                    <p className="mt-1 text-3xs text-content-faint">
+                    <p className="mt-1 text-xs text-content-faint">
                       Требует технологию: {policy.prerequisites.map((id) => technologyLabel(id)).join(', ')}
                     </p>
                   )}
 
                   {policy.risks && policy.risks.length > 0 && (
-                    <p className="mt-0.5 text-3xs text-danger">Риски: {policy.risks.join('; ')}</p>
+                    <p className="mt-0.5 text-xs text-danger">Риски: {policy.risks.join('; ')}</p>
                   )}
                 </div>
               ))}

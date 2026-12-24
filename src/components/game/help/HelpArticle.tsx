@@ -58,7 +58,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
       out.push(
         <code
           key={`${keyPrefix}-c${i++}`}
-          className="rounded bg-white/5 px-1 py-px font-mono text-2xs text-info"
+          className="rounded bg-white/5 px-1 py-px font-mono text-xs text-info"
         >
           {match[2]}
         </code>,
@@ -296,7 +296,7 @@ function renderBlock(block: Block, index: number): ReactNode {
         <ol key={key} className="space-y-1">
           {block.items.map((item, n) => (
             <li key={n} className="flex gap-2 text-sm leading-relaxed text-content-secondary">
-              <span className="shrink-0 font-mono text-2xs font-semibold text-accent">{n + 1}.</span>
+              <span className="shrink-0 font-mono text-xs font-semibold text-accent">{n + 1}.</span>
               <span className="min-w-0">{inline(item, `${key}-${n}`)}</span>
             </li>
           ))}
@@ -327,7 +327,7 @@ function renderBlock(block: Block, index: number): ReactNode {
                   {row.map((cell, c) => (
                     <td
                       key={c}
-                      className={`border-b border-edge-subtle/60 px-2 py-1.5 align-top ${
+                      className={`border-b border-edge-subtle px-2 py-1.5 align-top ${
                         c === 0 ? 'text-content-primary' : 'text-content-secondary'
                       }`}
                     >
@@ -346,7 +346,7 @@ function renderBlock(block: Block, index: number): ReactNode {
       const style = NOTE_STYLE[block.tone];
       return (
         <div key={key} className={`rounded border-l-2 px-3 py-2 ${style.box}`}>
-          <div className={`mb-0.5 text-3xs font-bold uppercase tracking-wider ${style.labelClass}`}>
+          <div className={`mb-0.5 text-xs font-semibold ${style.labelClass}`}>
             {style.label}
           </div>
           <p className="text-xs leading-relaxed text-content-secondary">
@@ -360,7 +360,7 @@ function renderBlock(block: Block, index: number): ReactNode {
       return (
         <pre
           key={key}
-          className="overflow-x-auto rounded border border-edge-subtle bg-surface-base/60 px-3 py-2 font-mono text-2xs leading-relaxed text-accent"
+          className="overflow-x-auto rounded border border-edge-subtle bg-surface-base/60 px-3 py-2 font-mono text-xs leading-relaxed text-accent"
         >
           {block.lines.join('\n')}
         </pre>
