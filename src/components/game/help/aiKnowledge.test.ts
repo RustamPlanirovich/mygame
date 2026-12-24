@@ -28,7 +28,7 @@ it('внутренних id и пустых кусков в знаниях не�
 it('чужие главы помечены: культура — с третьей, биржа — со второй, сюжет не пересказан', () => {
   const at = (title: string) => knowledge.chunks.find((c) => c.title.startsWith(title))?.prestige;
   expect(at('Здание «Парк»')).toBe(2);
-  expect(at('Биржа и сейф')).toBe(1);
+  expect(at('Отложенные, игроки и сейф')).toBe(1);
   expect(at('Здание «Авто-Майнер')).toBe(0);
   expect(knowledge.chunks.some((c) => /^(Концовки|История)/.test(c.title))).toBe(false);
 });

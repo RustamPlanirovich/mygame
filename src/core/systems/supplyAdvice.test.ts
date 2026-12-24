@@ -41,7 +41,7 @@ describe('где взять ресурс, который база не дела�
     expect(supplyHint('titanium', state())).toContain('Купите на «Рынке» во вкладке «Спот»');
     const locked = supplyHint('titanium', state({ tech: {} }));
     expect(locked).not.toContain('Спот');
-    expect(locked).toContain('«Глобальная»');
+    expect(locked).toContain('«Игроки»');
     // Завод открыт — его товар продаёт и рынок, но пока раздел закрыт, о нём ни слова.
     expect(supplyHint('titanium', state({ deposits: ['titanium'] }))).toContain('или купите партию на «Рынке»');
     expect(supplyHint('steel', state({ prestige: 0 }))).not.toContain('Рынке');

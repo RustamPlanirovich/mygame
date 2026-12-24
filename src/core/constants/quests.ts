@@ -109,7 +109,7 @@ export const STARTER_QUESTS: Quest[] = [
     id: 'quest_sell_resources',
     prestigeRequired: 1,
     title: 'Проверить, чего стоят наши излишки',
-    description: 'Продайте что-нибудь на бирже. Цену назначают другие выжившие, и она меняется.',
+    description: 'Продайте что-нибудь на «Рынке», вкладка «Спот». Цена всё время меняется.',
     type: 'produce',
     target: 'market_sale',
     targetAmount: 1,

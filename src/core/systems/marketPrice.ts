@@ -98,7 +98,7 @@ export interface TradeTermsInput {
   policyTradePrice: number;
   /** Множитель кредитов от продажи («Экспортная экономика»). */
   sellCredits: number;
-  /** Множитель улучшения «Биржа: Маржа». */
+  /** Множитель улучшения «Рынок: Маржа». */
   tradeMargin: number;
 }
 

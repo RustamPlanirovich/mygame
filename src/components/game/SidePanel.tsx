@@ -1,9 +1,7 @@
-import { Suspense, useCallback, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { getBasePos } from '../../core/systems/baseGrid';
-import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
 import { dropBuilding } from '../../features/placement';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
@@ -166,20 +164,6 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const quests = useGameStore((s) => s.quests.activeQuests);
   const claimQuestReward = useGameStore((s) => s.claimQuestReward);
   const creditsBalance = useGameStore((s) => s.currency.credits);
-  const addCredits = useGameStore((s) => s.addCredits);
-  const spendCredits = useGameStore((s) => s.spendCredits);
-
-  const handleFinanceTransfer = useCallback(
-    (amount: Decimal, direction: 'toBank' | 'fromBank') => {
-      if (direction === 'toBank') {
-        spendCredits(amount);
-        useFinanceStore.getState().depositToBank(amount);
-      } else if (useFinanceStore.getState().withdrawFromBank(amount)) {
-        addCredits(amount);
-      }
-    },
-    [spendCredits, addCredits],
-  );
 
   const selectedKey = grid.selected ? `${grid.selected.x},${grid.selected.y}` : null;
   const buildingOnTile = selectedKey ? grid.tiles[selectedKey] : null;
@@ -335,7 +319,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
     if (guardedSection === 'power') return <PowerSection />;
     if (guardedSection === 'finance') {
-      return <FinancePanel creditsBalance={creditsBalance} onTransfer={handleFinanceTransfer} />;
+      return <FinancePanel creditsBalance={creditsBalance} />;
     }
     if (guardedSection === 'quests') {
       return <QuestsPanel quests={quests} onClaimReward={claimQuestReward} />;

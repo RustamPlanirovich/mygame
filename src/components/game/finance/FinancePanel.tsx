@@ -22,8 +22,6 @@ import { TransferModal, type TransferPreset } from './TransferModal';
 
 interface FinancePanelProps {
   creditsBalance: Decimal;
-  /** Больше не нужен: деньги двигает окно «Перевести». Остался, пока его передаёт SidePanel. */
-  onTransfer?: unknown;
 }
 
 /*

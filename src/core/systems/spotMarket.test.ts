@@ -11,7 +11,7 @@ import { TECHNOLOGIES, getTechnologyForBuilding } from '../constants/technologie
 import type { ResourceType, TechnologyId, TradeResourceType } from '../gameTypes';
 import { D } from '../math/format';
 import { buildingGateOf, type BuildingAccessState } from './buildingAccess';
-import { isSpotBuyOpen, openSpotGoods, spotBuyLock, spotGoods } from './spotMarket';
+import { isSpotBuyOpen, isStockFull, openSpotGoods, spotBuyLock, spotChips, spotGoods } from './spotMarket';
 
 const ALL_TECH = Object.fromEntries(Object.keys(TECHNOLOGIES).map((id) => [id, true]));
 const state = (over: { tech?: Record<string, boolean>; prestige?: number; blueprints?: string[]; culture?: number } = {}) =>
@@ -90,5 +90,14 @@ describe('списки «Спота»', () => {
     const stock: Partial<Record<TradeResourceType, number>> = { ore: 5, gasoline: 300, weapon: 0.001 };
     const goods = spotGoods((r) => D(stock[r] ?? 0), new Set<TradeResourceType>(['ore', 'ice', 'plastic']));
     expect(goods).toEqual({ held: ['ore', 'gasoline'], buyable: ['ice', 'plastic'] });
+  });
+
+  it('короткая строка: полные первыми, выбранный на виду, даже если его нет на складе (bigplan 73)', () => {
+    const held: TradeResourceType[] = ['ore', 'ice', 'carbon', 'steel', 'gasoline'];
+    const isFull = (r: TradeResourceType) => r === 'gasoline' || r === 'steel';
+    expect(spotChips(held, { isFull, selected: 'ore', limit: 4 })).toEqual(['steel', 'gasoline', 'ore', 'ice']);
+    expect(spotChips(held, { isFull, selected: 'plastic', limit: 4 })).toEqual(['plastic', 'steel', 'gasoline', 'ore']);
+    expect(spotChips([], { isFull, selected: 'ore', limit: 4 })).toEqual(['ore']);
+    expect([isStockFull(D(996), D(1000)), isStockFull(D(900), D(1000)), isStockFull(D(0), D(0))]).toEqual([true, false, false]);
   });
 });

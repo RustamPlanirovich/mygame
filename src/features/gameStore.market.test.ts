@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from './gameStore';
 import { getBasePos } from '../core/systems/baseGrid';
 import { MARKET_EVENTS } from '../core/systems/baseMarket';
+import { baseBrokerMeter, brokerSales } from '../core/systems/broker';
 import { D } from '../core/math/format';
 import { POLICIES } from '../core/constants/policies';
 import { upgradeCost } from '../core/constants/progression';
@@ -426,5 +427,31 @@ describe('пик производства — по фактическому вы
     set((s) => ({ prestige: { ...s.prestige, runPeakValuePerSec: D(0) } }));
     step(1);
     expect(peak()).toBe(0);
+  });
+});
+
+describe('выручка Брокера на карточке «Рынка» (bigplan 73)', () => {
+  it('показано столько, сколько пришло: сначала ⚡ до полного накопителя, потом ₡', () => {
+    enableDemon('smart_broker');
+    setBase({ energy: 0 });
+    const cap = S().resources.steel.max;
+    setBase({ steel: cap.toString() });
+    set((s) => ({ currency: { ...s.currency, credits: D(0) } }));
+    step(100, 0.2, () => setBase({ steel: cap.toString(), energy: base('energy').max(10).toString() }));
+
+    const sales = brokerSales(baseBrokerMeter);
+    expect(sales.energy.gt(0)).toBe(true);
+    expect(sales.credits.gt(0)).toBe(true);
+    expect(credits().toNumber()).toBeCloseTo(sales.credits.toNumber(), 6);
+    expect(sales.minutes).toBe(1);
+  });
+
+  it('новая партия начинает счёт заново', () => {
+    enableDemon('smart_broker');
+    setBase({ energy: 1000, steel: S().resources.steel.max.toString() });
+    step(5, 0.2);
+    expect(brokerSales(baseBrokerMeter).credits.gt(0)).toBe(true);
+    S().resetGame();
+    expect(brokerSales(baseBrokerMeter).credits.toNumber()).toBe(0);
   });
 });

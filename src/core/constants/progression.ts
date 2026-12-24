@@ -35,7 +35,7 @@ export const UPGRADE_DEFS: Record<
     costFactor: 1.55,
   },
   trade_margin: {
-    name: 'Биржа: Маржа',
+    name: 'Рынок: Маржа',
     description: 'Любая продажа ресурсов на рынке базы приносит больше.',
     maxLevel: 10,
     baseCost: { energy: D(180), steel: D(6) },
@@ -137,7 +137,7 @@ export const DEMON_DEFS: Record<
   supplier: {
     name: 'Снабженец',
     description:
-      'Докупает на бирже недостающие входы для ВСЕХ заводов сразу — вручную это настраивается по клетке и ресурсу.',
+      'Докупает на рынке недостающие входы для ВСЕХ заводов сразу — вручную это настраивается по клетке и ресурсу.',
     energyPerSecond: D(5.0),
     variableCost: 'закупка по цене ×1.75 к рынку («Торговля за энергию» у здания дешевле)',
   },
@@ -276,7 +276,7 @@ const TRADE_MARGIN_PER_LEVEL = balanceNumber({
   key: 'research.trade_margin.per_level',
   group: 'Исследования',
   section: UPGRADE_DEFS.trade_margin.name,
-  label: 'Прибавка к выручке биржи за уровень',
+  label: 'Прибавка к выручке рынка за уровень',
   hint: 'Доля: 0.05 — +5% за уровень',
   default: 0.05,
   min: 0,

@@ -658,15 +658,6 @@ export function formatVolume(volume: string | number): string {
 }
 
 /**
- * Получить цвет для изменения цены
- */
-export function getPriceChangeColor(change: number): string {
-  if (change > 0) return 'text-green-400';
-  if (change < 0) return 'text-red-400';
-  return 'text-gray-400';
-}
-
-/**
  * Форматирование процента изменения
  */
 export function formatPriceChange(change: number): string {

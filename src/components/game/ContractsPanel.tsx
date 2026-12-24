@@ -1,227 +1,220 @@
-import { contractMarketOf, useGameStore } from '../../features/gameStore';
-import { CONTRACT_CREDIT_SHARE, CONTRACT_SPEED_BONUS_SHARE, contractCredits, speedBonusText } from '../../core/systems/contracts';
-import { formatNumber, formatPercent } from '../../core/math/format';
-// Статусы контрактов рисуются эмодзи из getStatusIcon, отдельные иконки lucide не нужны.
-import { Clock, Gift, Award, Zap } from 'lucide-react';
-import type { ResourceType, Contract, GameState } from '../../core/gameTypes';
-import { 
-  analyzeContract, 
-  formatTimeRemaining, 
-  getStatusIcon, 
-  getStatusColor 
-} from '../../utils/contractHelpers';
-import { useMemo } from 'react';
-import Decimal from 'break_eternity.js';
-import { GameIcon, IconText } from '../ui/icons';
+/**
+ * Контракты: готовые к сдаче первыми, выполнимые за ними, остальные — одной строкой каждый (bigplan 73).
+ *
+ * Карточки стояли в порядке выдачи и все в полный рост: ради готовой листали мимо тех, к которым не успеть. А
+ * за двадцатью недостающими единицами стали уходили на «Спот» с числом в голове — теперь кнопка стоит у строки.
+ */
+import { useEffect, useReducer } from 'react';
+import type { Contract, ContractAnalysis, ContractResourceAnalysis, GameState } from '../../core/gameTypes';
+import { MAX_ACTIVE_CONTRACTS, contractMarketOf, useGameStore } from '../../features/gameStore';
+import {
+  CONTRACT_CREDIT_SHARE,
+  CONTRACT_SPEED_BONUS_SHARE,
+  contractCredits,
+  contractTitle,
+  speedBonusText,
+} from '../../core/systems/contracts';
+import { byContractStage, contractStage, contractTopUp, topUpVerdict, type ContractTopUp } from '../../core/systems/contractOrder';
+import { buyUnitPrice, marketQuote } from '../../core/systems/marketPrice';
+import { pieces } from '../../core/systems/spotDeal';
+import { isTradeable } from '../../core/systems/spotMarket';
 import { resourceLabel } from '../../core/i18n/label';
 import { rewardLabel } from '../../core/i18n/rewardLabel';
+import { formatNumber, formatPercent } from '../../core/math/format';
+import { analyzeContract, formatTimeRemaining } from '../../utils/contractHelpers';
+import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
+import { ActionButton, EmptyState, Fold, Meter } from '../ui';
 
-const getTierColor = (tier: string) => {
-  switch (tier) {
-    case 'easy': return 'text-green-400 border-green-500/30 bg-green-900/10';
-    case 'medium': return 'text-blue-400 border-blue-500/30 bg-blue-900/10';
-    case 'hard': return 'text-purple-400 border-purple-500/30 bg-purple-900/10';
-    case 'epic': return 'text-orange-400 border-orange-500/30 bg-orange-900/10';
-    default: return 'text-gray-400 border-gray-500/30 bg-gray-900/10';
-  }
-};
-
-interface ContractCardProps {
+interface Card {
   contract: Contract;
-  state: GameState;
-  affordable: boolean;
-  onComplete: (id: string) => void;
+  analysis: ContractAnalysis;
+  topUp: ContractTopUp;
+  /** Ровно то, что начислит сдача прямо сейчас: сумма зависит от рынка и от срока. */
+  reward: string;
+  verdict: string | null;
+  /** Надбавка за скорость и сколько на неё осталось. */
+  speed: { text: string; seconds: number } | null;
 }
 
-function ContractCard({ contract, state, affordable, onComplete }: ContractCardProps) {
-  const tierColor = getTierColor(contract.tier);
-  const timeLeftMs = Math.max(0, contract.expiresAt - Date.now());
-  const timeLeftSec = timeLeftMs / 1000;
-  
-  // useMemo теперь вызывается на верхнем уровне компонента
-  const analysis = useMemo(() => analyzeContract(contract, state), [contract, state]);
+/** Склад и срок меняются постоянно; раз в секунду — достаточно, чтобы решить, и не перерисовывать на каждый шаг. */
+function useEverySecond() {
+  const [, tick] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return tick;
+}
 
-  // Ровно то, что начислит сдача прямо сейчас: сумма зависит от рынка и от срока.
-  const now = Date.now();
-  const pay = contractCredits(contract, contractMarketOf(state), now);
-  const speedBonus = speedBonusText(contract, pay.bonus, now);
+function readCard(contract: Contract, state: GameState, openToBuy: ReadonlySet<string>, now: number): Card {
+  const market = contractMarketOf(state);
+  const analysis = analyzeContract(contract, state);
+  const topUp = contractTopUp(analysis.perResource, {
+    credits: state.currency.credits,
+    capacityOf: (r) => state.resources[r].max,
+    buyPriceOf: (r) =>
+      isTradeable(r) && openToBuy.has(r) ? buyUnitPrice(marketQuote(state.market.prices[r], market.eventMultiplier), market.terms, r) : null,
+  });
+  const pay = contractCredits(contract, market, now);
+  const speedText = speedBonusText(contract, pay.bonus, now);
+  const half = contract.acceptedAt + (contract.expiresAt - contract.acceptedAt) / 2;
+  return {
+    contract,
+    analysis,
+    topUp,
+    reward: rewardLabel({ ...contract.rewards, credits: contract.rewards.credits && pay.reward }),
+    verdict: topUpVerdict(topUp.total, pay.reward.add(pay.bonus)),
+    speed: speedText ? { text: speedText, seconds: (half - now) / 1000 } : null,
+  };
+}
 
+const cargoText = (contract: Contract): string =>
+  Object.entries(contract.requirements).map(([id, amount]) => `${resourceLabel(id)} ${pieces(amount)}`).join(', ');
+
+/** Когда соберётся само. Готовое молчит: у него полная полоса и кнопка «Сдать». */
+function supplyText(row: ContractResourceAnalysis): string {
+  if (row.remaining.lte(0)) return 'есть';
+  if (row.production.lte(0)) return 'не производится';
+  return `+${formatNumber(row.production)}/с, ещё ${formatTimeRemaining(row.etaSeconds)}`;
+}
+
+function CargoRow({ row, card, onBuy }: { row: ContractResourceAnalysis; card: Card; onBuy: (card: Card, row: ContractResourceAnalysis) => void }) {
+  const offer = card.topUp.offers.find((o) => o.resource === row.resource);
+  const enough = row.remaining.lte(0);
   return (
-    <div
-      className={`cyber-panel border-l-4 ${tierColor}`}
-    >
-      {/* Header */}
-      <div className="flex items-start justify-between mb-2">
-        <div className="flex-1">
-          <h4 className="font-semibold text-white text-sm"><IconText>{contract.title}</IconText></h4>
-          <p className="text-xs text-cyber-text-dim"><IconText>{contract.description}</IconText></p>
-        </div>
-        <div className="flex flex-col items-end gap-1">
-          <div className="flex items-center gap-1 text-xs text-cyber-text-dim">
-            <Clock className="w-3 h-3" />
-            <span>{formatTimeRemaining(timeLeftSec)}</span>
-          </div>
-          {contract.speedBonus && analysis.speedBonus && (
-            <div className="flex items-center gap-1 text-xs text-yellow-400">
-              <Zap className="w-3 h-3" />
-              <span>Бонус</span>
-            </div>
-          )}
-        </div>
+    <div className="space-y-1">
+      <div className="flex items-baseline justify-between gap-2 text-xs">
+        <span className="min-w-0">
+          <span className="font-semibold text-content-primary">{resourceLabel(row.resource)}</span>{' '}
+          <span className="text-content-muted">{supplyText(row)}</span>
+        </span>
+        <span className={`shrink-0 font-mono tabular-nums ${enough ? 'text-accent' : 'text-content-secondary'}`}>
+          {pieces(row.current)} / {pieces(row.needed)}
+        </span>
       </div>
+      <Meter
+        value={row.needed.gt(0) ? row.current.div(row.needed).toNumber() : 1}
+        tone={enough || row.willComplete ? 'accent' : 'warning'}
+      />
+      {offer && (
+        <ActionButton tone="info" reason={offer.refusal} onClick={() => onBuy(card, row)}>
+          Докупить {pieces(offer.amount)} за {formatNumber(offer.cost)} ₡
+        </ActionButton>
+      )}
+    </div>
+  );
+}
 
-      {/* Analysis Panel */}
-      <div className="mb-3 p-2 bg-cyber-bg-dark/50 rounded border border-cyber-border">
-        <div className="flex items-center gap-2 mb-2">
-          <span className={`text-lg ${getStatusColor(analysis.overallStatus)}`}>
-            <GameIcon icon={getStatusIcon(analysis.overallStatus)} />
-          </span>
-          <span className={`text-xs font-semibold ${getStatusColor(analysis.overallStatus)}`}>
-            {analysis.overallStatus === 'ready' && 'ГОТОВО К СДАЧЕ'}
-            {analysis.overallStatus === 'on_track' && 'ВСЁ ПО ПЛАНУ'}
-            {analysis.overallStatus === 'at_risk' && 'НУЖНО УСКОРИТЬСЯ'}
-            {analysis.overallStatus === 'will_fail' && 'НЕ УСПЕЕТЕ!'}
-            {analysis.overallStatus === 'no_room' && 'НЕ ПОМЕСТИТСЯ НА СКЛАД'}
-          </span>
-        </div>
-
-        {/* Resource Analysis Table */}
-        <div className="text-xs space-y-1">
-          {analysis.perResource.map((res) => {
-            const progress = res.needed.gt(0) 
-              ? res.current.div(res.needed).times(100).toNumber() 
-              : 100;
-            const progressClamped = Math.min(100, Math.max(0, progress));
-
-            return (
-              <div key={res.resource} className="space-y-1">
-                <div className="flex justify-between items-center">
-                  <span className="text-cyber-text-dim">{resourceLabel(res.resource)}</span>
-                  <div className="flex items-center gap-2">
-                    <span className={res.willComplete ? 'text-green-400' : 'text-red-400'}>
-                      {formatNumber(res.current)} / {formatNumber(res.needed)}
-                    </span>
-                    {res.production.gt(0) && (
-                      <span className="text-xs text-cyber-text-dim">
-                        ({formatNumber(res.production)}/с)
-                      </span>
-                    )}
-                    {res.etaSeconds !== Infinity && res.etaSeconds > 0 && (
-                      <span className={`text-xs ${res.willComplete ? 'text-blue-400' : 'text-red-400'}`}>
-                        через {formatTimeRemaining(res.etaSeconds)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                {/* Progress bar */}
-                <div className="w-full h-1 bg-cyber-bg-dark rounded-full overflow-hidden">
-                  <div 
-                    className={`h-full transition-all ${
-                      res.willComplete ? 'bg-green-500' : 'bg-red-500'
-                    }`}
-                    style={{ width: `${progressClamped}%` }}
-                  />
-                </div>
-              </div>
-            );
-          })}
-        </div>
-
-        {/* Suggestion */}
-        {analysis.suggestion && (
-          <div className="mt-2 text-xs text-cyber-text-dim italic border-t border-cyber-border pt-2">
-            <IconText>{analysis.suggestion}</IconText>
-          </div>
+function CardBody({ card, onBuy, onComplete }: { card: Card; onBuy: (card: Card, row: ContractResourceAnalysis) => void; onComplete: (id: string) => void }) {
+  const { contract, analysis, speed, verdict } = card;
+  const missing = analysis.perResource.filter((row) => row.remaining.gt(0));
+  return (
+    <div className="space-y-2">
+      {analysis.perResource.map((row) => (
+        <CargoRow key={row.resource} row={row} card={card} onBuy={onBuy} />
+      ))}
+      {verdict && <p className="text-xs text-content-muted">{verdict}</p>}
+      <p className="text-xs text-content-muted">
+        Награда: <span className="font-semibold text-content-primary">{card.reward || 'нет'}</span>
+        {speed && (
+          <>
+            {' '}
+            и <span className="text-accent">{speed.text}</span> за скорость — ещё {formatTimeRemaining(speed.seconds)}
+          </>
         )}
-      </div>
-
-      {/* Rewards */}
-      <div className="mb-3">
-        <div className="text-xs text-cyber-text-dim mb-1 flex items-center gap-1">
-          <Award className="w-3 h-3" />
-          Награды:
-        </div>
-        <div className="flex gap-3 text-xs flex-wrap">
-          <span className="text-cyber-text">
-            {rewardLabel({ ...contract.rewards, credits: contract.rewards.credits && pay.reward })}
-          </span>
-          {speedBonus && (
-            <span className="text-yellow-300 flex items-center gap-1">
-              <Zap className="w-3 h-3" />
-              {speedBonus} за скорость
-            </span>
-          )}
-        </div>
-      </div>
-
-      {/* Complete Button */}
-      <button
+      </p>
+      <ActionButton
+        block
+        tone="primary"
+        reason={missing.length > 0 ? `Не хватает: ${missing.map((r) => `${resourceLabel(r.resource)} ${pieces(r.remaining)}`).join(', ')}.` : null}
         onClick={() => onComplete(contract.id)}
-        disabled={!affordable}
-        className={`w-full py-2 rounded-lg text-sm font-semibold transition-all ${
-          affordable
-            ? 'bg-cyber-green hover:bg-cyber-green/90 text-white shadow-elev-3 shadow-cyber-green/20'
-            : 'bg-cyber-gray/20 text-cyber-gray-light cursor-not-allowed'
-        }`}
       >
-        {affordable ? 'ВЫПОЛНИТЬ' : 'НЕДОСТАТОЧНО РЕСУРСОВ'}
-      </button>
+        Сдать
+      </ActionButton>
     </div>
   );
 }
 
 export function ContractsPanel() {
-  const state = useGameStore();
-  const contracts = state.market.contracts ?? [];
-  const completeContract = state.completeContract;
+  const contracts = useGameStore((s) => s.market.contracts);
+  const completeContract = useGameStore((s) => s.completeContract);
+  const buyResource = useGameStore((s) => s.buyResource);
+  const openToBuy = useOpenSpotGoods();
+  const refresh = useEverySecond();
 
-  const canComplete = (contractId: string) => {
-    const contract = contracts.find(c => c.id === contractId);
-    if (!contract) return false;
-    
-    for (const [resType, amount] of Object.entries(contract.requirements)) {
-      const rType = resType as ResourceType;
-      const rawValue = state.grid.buffers.base?.[rType];
-      const have = rawValue != null ? new Decimal(rawValue) : new Decimal(0);
-      if (have.lt(amount)) return false;
-    }
-    return true;
+  const now = Date.now();
+  const state = useGameStore.getState();
+  const cards = (contracts ?? [])
+    .filter((c) => c.expiresAt > now)
+    .map((contract) => {
+      const card = readCard(contract, state, openToBuy, now);
+      return { ...card, stage: contractStage(card.analysis, card.topUp), expiresAt: contract.expiresAt };
+    })
+    .sort(byContractStage);
+  const late = cards.filter((c) => c.stage === 'late');
+
+  const buy = (card: Card, row: ContractResourceAnalysis) => {
+    const offer = card.topUp.offers.find((o) => o.resource === row.resource);
+    if (!offer) return;
+    buyResource(offer.resource, offer.amount);
+    refresh();
   };
-
-  if (contracts.length === 0) {
-    return (
-      <div className="p-4 text-center text-cyber-text-dim">
-        <Gift className="w-12 h-12 mx-auto mb-2 opacity-30" />
-        <p>Нет доступных контрактов</p>
-        <p className="text-xs mt-1">Новые контракты появляются автоматически</p>
-      </div>
-    );
-  }
+  const complete = (id: string) => {
+    completeContract(id);
+    refresh();
+  };
+  const timeLeft = (contract: Contract) => formatTimeRemaining((contract.expiresAt - now) / 1000);
 
   return (
-    <div className="p-4 space-y-4">
-      <div className="flex items-center gap-2 mb-3">
-        <Gift className="w-5 h-5 text-cyber-green" />
-        <h3 className="text-lg font-semibold text-cyber-green">Контракты</h3>
-        <span className="text-xs text-cyber-text-dim">({contracts.length}/5)</span>
-      </div>
-      {/* Кредитами заказ платит меньше рынка намеренно (contracts.ts), и сказать об этом надо до сдачи (bigplan 71). */}
-      <p className="text-xs text-cyber-text-dim">
-        Кредитами контракт платит {formatPercent(CONTRACT_CREDIT_SHARE.get(), 0)} рыночной цены груза. Сдадите в
-        первую половину срока — вся награда больше на {formatPercent(CONTRACT_SPEED_BONUS_SHARE.get(), 0)}: и кредиты
-        ({formatPercent(CONTRACT_CREDIT_SHARE.get() * (1 + CONTRACT_SPEED_BONUS_SHARE.get()), 0)} цены груза), и очки
-        исследований, и влияние. Выгода — во влиянии и очках исследований.
-      </p>
-
-      {contracts.map((contract) => (
-        <ContractCard
-          key={contract.id}
-          contract={contract}
-          state={state}
-          affordable={canComplete(contract.id)}
-          onComplete={completeContract}
-        />
+    <div className="space-y-2">
+      {cards.length === 0 && (
+        <EmptyState title="Сейчас контрактов нет" hint="Новый придёт сам в ближайшие минуты. Соберите груз — и сдайте его здесь." />
+      )}
+      {cards.filter((c) => c.stage !== 'late').map((card) => (
+        <section key={card.contract.id} className={`rounded-md border p-2 ${card.stage === 'ready' ? 'border-accent' : 'border-edge'}`}>
+          <div className="mb-2 flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-semibold text-content-primary">
+              {contractTitle(card.contract.tier)}
+              {card.stage === 'ready' && <span className="ml-1.5 text-xs text-accent">готов к сдаче</span>}
+            </h3>
+            <span className="shrink-0 text-xs text-content-muted">осталось {timeLeft(card.contract)}</span>
+          </div>
+          <CardBody card={card} onBuy={buy} onComplete={complete} />
+        </section>
       ))}
+
+      {late.length > 0 && (
+        <div>
+          <h3 className="pt-1 text-xs text-content-muted">Не успеете при нынешнем выпуске</h3>
+          {late.map((card) => (
+            <Fold
+              key={card.contract.id}
+              title={
+                <>
+                  <span className="block text-content-primary">{cargoText(card.contract)}</span>
+                  <span className="block font-normal text-content-muted">{card.reward}</span>
+                </>
+              }
+              note={timeLeft(card.contract)}
+            >
+              {card.analysis.overallStatus === 'no_room' && (
+                <p className="mb-2 text-xs text-warning">Груз не поместится на склад: его вместимость меньше заказа.</p>
+              )}
+              <CardBody card={card} onBuy={buy} onComplete={complete} />
+            </Fold>
+          ))}
+        </div>
+      )}
+
+      {/* Кредитами заказ платит меньше рынка намеренно (contracts.ts), и сказать об этом надо до сдачи (bigplan 71). */}
+      <Fold title="Чем выгодны контракты" note={`${cards.length} из ${MAX_ACTIVE_CONTRACTS.get()}`}>
+        <p className="text-xs text-content-muted">
+          Влиянием и очками исследований. Кредитами контракт платит {formatPercent(CONTRACT_CREDIT_SHARE.get(), 0)}{' '}
+          рыночной цены груза. Сдадите в первую половину срока — вся награда больше на{' '}
+          {formatPercent(CONTRACT_SPEED_BONUS_SHARE.get(), 0)}, и кредитами выйдет{' '}
+          {formatPercent(CONTRACT_CREDIT_SHARE.get() * (1 + CONTRACT_SPEED_BONUS_SHARE.get()), 0)} цены.
+        </p>
+      </Fold>
     </div>
   );
 }

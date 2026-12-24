@@ -196,7 +196,7 @@ export function isStockPriceSourceServer(): boolean {
   return serverAuthoritative && age >= 0 && age < SERVER_TRUST_MS;
 }
 
-const TRADING_CLOSED = 'Биржа закрыта: ждём цены с сервера';
+const TRADING_CLOSED = 'Торги закрыты: ждём цены с сервера';
 
 /** Каталог только что пересоздан с базовыми ценами — прежний ответ сервера к нему не относится. */
 function distrustPrices(): void {

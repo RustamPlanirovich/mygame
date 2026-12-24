@@ -416,7 +416,7 @@ export function stationFacts(id, state, now = Date.now()) {
   const sells = Object.keys(trade.sells).map((r) => GOODS[r].acc).join(', ');
   if (sells) lines.push(`Продаёшь ${sells}, на складе ${Object.keys(trade.sells).map((r) => say(state.stock[r] ?? 0)).join(', ')}. Остального не продаёшь.`);
   if (buys) lines.push(`Покупаешь ${buys}. Остального не покупаешь.`);
-  if (lends) lines.push('Ресурсами не торгуешь, только займы. Их берут не на бирже: раздел «Финансы», вкладка «P2P», кнопка «Взять» у твоего предложения.');
+  if (lends) lines.push('Ресурсами не торгуешь, только займы. Их берут не на рынке: раздел «Финансы», вкладка «Займы», «У игроков», кнопка «Взять» у твоего предложения.');
   if (state.orders.length + state.loans.length === 0) lines.push('Открытых заявок сейчас нет.');
   return lines.join('\n');
 }

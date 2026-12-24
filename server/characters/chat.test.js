@@ -295,7 +295,7 @@ describe('ответ нейросети в общем чате', () => {
   });
 
   it('без нейросети о товаре говорит сама заявка', () => {
-    expect(offerLine(state, 'steel')).toBe('Продаю 120 стали по 17,2 ₡. Заявка на бирже.');
+    expect(offerLine(state, 'steel')).toBe('Продаю 120 стали по 17,2 ₡. Заявка: «Рынок», «Игроки».');
     expect(offerLine(state, 'ore')).toMatch(/Заявки сейчас нет/);
     expect(offerLine(null, 'ore')).toMatch(/Заявки сейчас нет/);
   });

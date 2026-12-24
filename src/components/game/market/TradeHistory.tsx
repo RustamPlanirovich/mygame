@@ -1,6 +1,4 @@
-/**
- * История сделок
- */
+/** «История»: сколько биржа принесла или забрала и сами сделки строками, без прокрутки вбок (bigplan 73). */
 
 import { useEffect, useMemo } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
@@ -8,13 +6,35 @@ import { tradeMargin } from '../../../core/market/tradeMargin';
 import { getUserId } from '../../../utils/settingsApi';
 import { formatPrice, formatVolume } from '../../../utils/marketApi';
 import { vaultResourceName } from './resourceLabels';
+import { shortDateTime } from './shortDate';
 import { myTradeFee } from './tradeFee';
-import { GameIcon } from '../../ui/icons';
+
+/** Столько сделок сервер отдаёт страницей; больше — суточная маржа становится нижней оценкой. */
+const PAGE = 50;
+
+type Margin = ReturnType<typeof tradeMargin>;
+
+const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatVolume(Math.abs(v))} ₡`;
+const marginTone = (v: number) => (v > 0 ? 'text-accent' : v < 0 ? 'text-danger' : 'text-content-primary');
+
+function MarginCell({ title, margin }: { title: string; margin: Margin }) {
+  return (
+    <div className="min-w-0 rounded-md border border-edge p-2 text-xs text-content-muted">
+      <div>{title}</div>
+      <div className={`truncate font-mono text-sm font-semibold tabular-nums ${marginTone(margin.margin)}`}>{signed(margin.margin)}</div>
+      {margin.count > 0 && (
+        <div>
+          продано на {formatVolume(margin.sold)}, куплено на {formatVolume(margin.bought)}, комиссии {formatVolume(margin.fees)}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function TradeHistory() {
   // Узкие селекторы вместо подписки на весь стор.
-  const tradeHistory = useMarketStore((s) => s.tradeHistory);
-  const tradeHistoryTotal = useMarketStore((s) => s.tradeHistoryTotal);
+  const trades = useMarketStore((s) => s.tradeHistory);
+  const total = useMarketStore((s) => s.tradeHistoryTotal);
   const fetchTradeHistory = useMarketStore((s) => s.fetchTradeHistory);
   const isLoading = useMarketStore((s) => s.isLoading);
 
@@ -22,146 +42,62 @@ export function TradeHistory() {
     fetchTradeHistory();
   }, [fetchTradeHistory]);
 
-  const formatTime = (timestamp: number) => {
-    const date = new Date(timestamp);
-    return date.toLocaleString('ru-RU', {
-      day: '2-digit',
-      month: '2-digit',
-      year: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
   const myId = getUserId();
-  // Подсчёт статистики. Комиссия — только своя: в trade.fee лежит сумма обеих сторон.
-  const stats = {
-    totalTrades: tradeHistory.length,
-    totalVolume: tradeHistory.reduce((sum, t) => sum + parseFloat(t.totalAmount), 0),
-    totalFees: tradeHistory.reduce((sum, t) => sum + myTradeFee(t, myId), 0),
-  };
-
-  /*
-   * «Моя маржа» за час и за сутки (Scens/19, этап 6): денежный поток биржи по моим сделкам.
-   * Считается по загруженной странице истории (последние 50): для часа этого хватает с
-   * запасом, для суток у активного трейдера — нижняя оценка, и подпись это говорит.
-   */
   const margin = useMemo(
-    () => ({
-      hour: tradeMargin(tradeHistory, myId, 3_600_000),
-      day: tradeMargin(tradeHistory, myId, 24 * 3_600_000),
-    }),
-    [tradeHistory, myId],
+    () => ({ hour: tradeMargin(trades, myId, 3_600_000), day: tradeMargin(trades, myId, 24 * 3_600_000) }),
+    [trades, myId],
   );
-  const signed = (v: number) => `${v > 0 ? '+' : v < 0 ? '−' : ''}${formatVolume(Math.abs(v))}`;
-  const marginTone = (v: number) => (v > 0 ? 'text-green-400' : v < 0 ? 'text-red-400' : 'text-gray-300');
+  const volume = trades.reduce((sum, t) => sum + parseFloat(t.totalAmount), 0);
+  // Комиссия — только своя: в trade.fee лежит сумма обеих сторон.
+  const fees = trades.reduce((sum, t) => sum + myTradeFee(t, myId), 0);
 
   return (
-    <div className="space-y-4">
-      {/* Статистика: три плитки по ~120px — крупный шрифт и «Уплачено комиссий» туда не влезали */}
-      <div className="grid grid-cols-3 gap-2">
-        <div className="min-w-0 rounded-lg bg-gray-800 p-2 text-center">
-          <div className="truncate text-lg font-bold tabular-nums text-blue-400">{stats.totalTrades}</div>
-          <div className="truncate text-2xs text-gray-400">Всего сделок</div>
-        </div>
-        <div className="min-w-0 rounded-lg bg-gray-800 p-2 text-center">
-          <div className="truncate text-lg font-bold tabular-nums text-yellow-400">
-            {formatVolume(stats.totalVolume)}
+    <section className="space-y-2">
+      <h3 className="flex flex-wrap items-baseline justify-between gap-x-2 text-xs text-content-muted">
+        <span className="text-sm font-semibold text-content-primary">Мои сделки</span>
+        {trades.length > 0 && <span>продажи минус покупки и комиссии</span>}
+      </h3>
+      {trades.length === 0 && (
+        <p className="text-xs text-content-muted">
+          {isLoading ? 'Загружаем…' : 'Сделок ещё не было. Выставьте заявку на вкладке «Торговать».'}
+        </p>
+      )}
+      {trades.length > 0 && (
+        <>
+          <div className="grid grid-cols-2 gap-2">
+            <MarginCell title="За час" margin={margin.hour} />
+            <MarginCell title={`За сутки${trades.length >= PAGE ? ` (последние ${PAGE} сделок)` : ''}`} margin={margin.day} />
           </div>
-          <div className="truncate text-2xs text-gray-400">Объём <GameIcon icon="💳" /></div>
-        </div>
-        <div className="min-w-0 rounded-lg bg-gray-800 p-2 text-center">
-          <div className="truncate text-lg font-bold tabular-nums text-red-400">
-            {formatVolume(stats.totalFees)}
-          </div>
-          <div className="truncate text-2xs text-gray-400">Мои комиссии <GameIcon icon="💳" /></div>
-        </div>
-      </div>
-
-      {/* Моя маржа: сколько биржа принесла или забрала (Scens/19, этап 6). */}
-      <div className="grid grid-cols-2 gap-2">
-        <div className="min-w-0 rounded-lg bg-gray-800 p-2 text-center" title={`Продано: ${formatVolume(margin.hour.sold)} · куплено: ${formatVolume(margin.hour.bought)} · комиссии: ${formatVolume(margin.hour.fees)} · сделок: ${margin.hour.count}`}>
-          <div className={`truncate text-lg font-bold tabular-nums ${marginTone(margin.hour.margin)}`}>
-            {signed(margin.hour.margin)}
-          </div>
-          <div className="truncate text-2xs text-gray-400">Моя маржа за час <GameIcon icon="💳" /></div>
-        </div>
-        <div className="min-w-0 rounded-lg bg-gray-800 p-2 text-center" title={`Продано: ${formatVolume(margin.day.sold)} · куплено: ${formatVolume(margin.day.bought)} · комиссии: ${formatVolume(margin.day.fees)} · сделок: ${margin.day.count}${tradeHistory.length >= 50 ? ' (по последним 50 сделкам)' : ''}`}>
-          <div className={`truncate text-lg font-bold tabular-nums ${marginTone(margin.day.margin)}`}>
-            {signed(margin.day.margin)}
-          </div>
-          <div className="truncate text-2xs text-gray-400">За сутки <GameIcon icon="💳" /></div>
-        </div>
-      </div>
-
-      {/* Таблица сделок */}
-      <div className="bg-gray-800 rounded-lg p-3">
-        <h3 className="mb-2 flex flex-wrap items-baseline gap-x-2 text-sm font-bold">
-          <span><GameIcon icon="📜" /></span>
-          <span>История сделок</span>
-          <span className="text-2xs font-normal text-gray-400">
-            показано {tradeHistory.length} из {tradeHistoryTotal}
-          </span>
-        </h3>
-
-        {isLoading && (
-          <div className="py-4 text-center text-xs text-gray-400">Загрузка...</div>
-        )}
-
-        {!isLoading && tradeHistory.length === 0 && (
-          <div className="py-4 text-center text-xs text-gray-400">
-            У вас пока нет завершённых сделок
-          </div>
-        )}
-
-        {!isLoading && tradeHistory.length > 0 && (
-          <div className="-mx-1 overflow-x-auto px-1">
-            <table className="w-full min-w-[580px] text-xs">
-              <thead>
-                <tr className="text-gray-400 border-b border-gray-700">
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-left">Дата</th>
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-left">Сделка</th>
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-left">Ресурс</th>
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Кол-во</th>
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Цена</th>
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Сумма</th>
-                  <th className="whitespace-nowrap py-1.5 px-1.5 text-right">Моя комиссия</th>
-                </tr>
-              </thead>
-              <tbody className="tabular-nums">
-                {tradeHistory.map(trade => (
-                  <tr 
-                    key={trade.id} 
-                    className="border-b border-gray-700/50 hover:bg-gray-700/30"
-                  >
-                    <td className="whitespace-nowrap py-1.5 px-1.5 text-gray-400">
-                      {formatTime(trade.executedAt)}
-                    </td>
-                    <td className={`whitespace-nowrap py-1.5 px-1.5 ${trade.sellerId === myId ? 'text-green-400' : 'text-blue-400'}`}>
-                      {trade.sellerId === myId ? 'Продажа' : 'Покупка'}
-                    </td>
-                    <td className="whitespace-nowrap py-1.5 px-1.5 font-medium">
-                      {vaultResourceName(trade.resource)}
-                    </td>
-                    <td className="whitespace-nowrap py-1.5 px-1.5 text-right">
-                      {formatVolume(trade.quantity)}
-                    </td>
-                    <td className="whitespace-nowrap py-1.5 px-1.5 text-right text-yellow-400">
-                      {formatPrice(trade.pricePerUnit)}
-                    </td>
-                    <td className="whitespace-nowrap py-1.5 px-1.5 text-right font-bold text-green-400">
-                      {formatPrice(trade.totalAmount)} <GameIcon icon="💳" />
-                    </td>
-                    <td className="whitespace-nowrap py-1.5 px-1.5 text-right text-red-400">
-                      −{formatPrice(myTradeFee(trade, myId))}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
+          <p className="text-xs text-content-muted">
+            Показано {trades.length} из {total} · оборот {formatVolume(volume)} ₡ · мои комиссии {formatVolume(fees)} ₡
+          </p>
+          <ul className="max-h-80 overflow-auto">
+            {trades.map((trade) => {
+              const sold = trade.sellerId === myId;
+              return (
+                <li key={trade.id} className="border-b border-edge py-1.5 text-xs text-content-muted last:border-0">
+                  <div className="flex justify-between gap-2">
+                    <span className="min-w-0 text-content-primary">
+                      <span className={sold ? 'text-accent' : 'text-info'}>{sold ? 'Продажа' : 'Покупка'}</span>{' '}
+                      {vaultResourceName(trade.resource)}, {formatVolume(trade.quantity)}
+                    </span>
+                    <span className="shrink-0 font-mono tabular-nums text-content-primary">
+                      {sold ? '+' : '−'}
+                      {formatPrice(trade.totalAmount)} ₡
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span>
+                      {shortDateTime(trade.executedAt)} · по {formatPrice(trade.pricePerUnit)} ₡
+                    </span>
+                    <span className="shrink-0">комиссия {formatPrice(myTradeFee(trade, myId))}</span>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </section>
   );
 }

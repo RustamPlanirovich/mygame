@@ -20,11 +20,13 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import { D, formatNumber } from '../math/format';
+import { D } from '../math/format';
 import { balanceNumber, resourceName, tuneFields, tuneRecord } from '../tuning/balance';
 import type { Building, Contract, ResourceType } from '../gameTypes';
 import type { TradeResourceType } from '../gameTypes.market';
 import { buyUnitPrice, marketQuote, type TradeTerms } from './marketPrice';
+import { pieces } from './spotDeal';
+import { RESEARCH_POINTS_SHORT } from '../i18n/rewardLabel';
 
 type ContractTier = Contract['tier'];
 
@@ -34,6 +36,9 @@ const CONTRACT_TIER_LABEL: Record<ContractTier, string> = {
   hard: 'Сложный',
   epic: 'Эпический',
 };
+
+/** Заголовок карточки: «Сложный контракт», а не «Контракт уровня Сложный» (bigplan 73). */
+export const contractTitle = (tier: ContractTier): string => `${CONTRACT_TIER_LABEL[tier] ?? 'Обычный'} контракт`;
 
 interface ContractTierSpec {
   requirementScale: number;
@@ -297,7 +302,7 @@ export function createContract(input: ContractInput): Contract {
 
   return {
     id: `contract_${input.now}_${Math.random().toString(36).slice(2, 11)}`,
-    title: `Контракт уровня ${CONTRACT_TIER_LABEL[tier]}`,
+    title: contractTitle(tier),
     description: isLate ? 'Заказ на продукцию ваших заводов' : 'Сдайте груз со склада базы. Главное в награде — влияние и очки исследований',
     requirements,
     rewards: {
@@ -364,8 +369,8 @@ export function speedBonusText(contract: Contract, credits: Decimal, now: number
   if (!hasSpeedBonus(contract, now)) return null;
   const parts = [
     { amount: credits, unit: '₡' },
-    { amount: contract.speedBonus?.researchPoints ?? D(0), unit: 'очков исследований' },
+    { amount: contract.speedBonus?.researchPoints ?? D(0), unit: RESEARCH_POINTS_SHORT },
     { amount: contract.speedBonus?.influence ?? D(0), unit: 'влияния' },
   ].filter((part) => part.amount.gt(0));
-  return parts.length > 0 ? parts.map((part) => `+${formatNumber(part.amount)} ${part.unit}`).join(', ') : null;
+  return parts.length > 0 ? parts.map((part) => `+${pieces(part.amount)} ${part.unit}`).join(', ') : null;
 }

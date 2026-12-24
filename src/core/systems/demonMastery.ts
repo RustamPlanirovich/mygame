@@ -34,7 +34,7 @@ export interface DemonMasteryRequirement {
 
 export const DEMON_MASTERY: Record<DemonId, DemonMasteryRequirement> = {
   smart_broker: { stat: 'manualSales', need: 3, label: 'три ручные продажи' },
-  supplier: { stat: 'manualPurchases', need: 3, label: 'три ручные покупки на бирже' },
+  supplier: { stat: 'manualPurchases', need: 3, label: 'три ручные покупки на рынке' },
   overclocker: { stat: 'manualUpgrades', need: 3, label: 'три улучшения зданий' },
   // Десять зданий — первое, что закрывается в первой главе: к шагу «автоматика» уже есть, что включить.
   oracle: { stat: 'buildingsPlaced', need: 10, label: 'десять поставленных зданий' },

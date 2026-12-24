@@ -184,7 +184,7 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
         )}
         {outsidePoints > 0 && (
           <p className="mt-1 text-warning">
-            Деньги в банке и бумагах сгорят и в QP не считаются. Выведите {formatNumber(outsideWallet)} ₡ в кредиты колонии до
+            Деньги в банке и бумагах сгорят и в QP не считаются. Верните {formatNumber(outsideWallet)} ₡ в кассу базы до
             перезапуска — это ещё +{formatPoints(outsidePoints)} QP.
           </p>
         )}

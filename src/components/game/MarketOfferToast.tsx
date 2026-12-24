@@ -54,7 +54,7 @@ export function MarketOfferToast() {
               <div className="flex items-center gap-2 text-cyber-green">
                 <ShoppingCart className="h-4 w-4 shrink-0" />
                 <span className="text-xs font-semibold uppercase tracking-wider">
-                  Заявка на бирже
+                  Игрок покупает
                 </span>
               </div>
 
@@ -84,7 +84,7 @@ export function MarketOfferToast() {
               </p>
 
               <span className="mt-0.5 flex items-center gap-1 text-xs font-semibold text-cyber-green">
-                Открыть биржу
+                Продать
                 <ArrowRight className="h-3.5 w-3.5" />
               </span>
             </button>

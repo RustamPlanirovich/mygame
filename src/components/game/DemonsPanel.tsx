@@ -3,12 +3,12 @@ import { useGameStore } from '../../features/gameStore';
 import { formatNumber } from '../../core/math/format.ts';
 import { formatDuration } from '../../core/gameTypes.analytics';
 import type { DemonId } from '../../core/gameTypes';
-import { MARKET_RESOURCES } from '../../core/constants/market';
 import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { demonMasteryProgress } from '../../core/systems/demonMastery';
-import { TRADE_LABEL } from '../../core/constants/labels';
 import { GameIcon, IconText } from '../ui/icons';
+import { BrokerIncome } from './market/BrokerCard';
+import { BrokerExclusions } from './market/BrokerExclusions';
 
 /*
  * Порядок ручной, а не по Object.keys: сверху три демона с одной только арендой (их можно
@@ -127,6 +127,13 @@ export function DemonsPanel() {
                     )}
                   </div>
                 )}
+                {/* Настройка Брокера — в его карточке, а не под всем списком; та же, что на «Рынке» (bigplan 73). */}
+                {id === 'smart_broker' && active && (
+                  <div className="mt-1.5 space-y-1.5">
+                    <BrokerIncome />
+                    <BrokerExclusions />
+                  </div>
+                )}
                 {def.variableCost && (
                   <div className="text-xs text-warning mt-0.5">
                     <GameIcon icon="🧾" /> сдельно: <IconText>{def.variableCost}</IconText>
@@ -135,7 +142,6 @@ export function DemonsPanel() {
                 <div className="text-xs text-content-secondary mt-0.5">
                   аренда {formatNumber(def.energyPerSecond)}<GameIcon icon="⚡" />/с
                 </div>
-                {id === 'smart_broker' && active && <BrokerSettings />}
               </div>
 
               <button
@@ -156,37 +162,5 @@ export function DemonsPanel() {
         секунду не работает.
       </div>
     </div>
-  );
-}
-
-/** Что Брокеру не продавать. В его карточке: под восемью подпрограммами эту настройку не находили (bigplan 73). */
-function BrokerSettings() {
-  const excluded = useGameStore((s) => s.demons.brokerExcludeFromAutoSell);
-  const toggle = useGameStore((s) => s.toggleBrokerAutoSell);
-  const kept = MARKET_RESOURCES.filter((res) => excluded[res]);
-  return (
-    <details className="mt-1.5">
-      <summary className="cursor-pointer text-xs text-info">
-        {kept.length > 0
-          ? `Не продаёт: ${kept.map((res) => TRADE_LABEL[res]).join(', ')}`
-          : 'Выбрать, что не продавать'}
-      </summary>
-      <div className="cyber-scrollbar mt-1.5 grid max-h-48 grid-cols-2 gap-1.5 overflow-y-auto sm:grid-cols-3">
-        {MARKET_RESOURCES.map((res) => (
-          <button
-            key={res}
-            type="button"
-            aria-pressed={!excluded[res]}
-            onClick={() => toggle(res)}
-            className={`rounded border px-2 py-1.5 text-left text-xs transition-colors ${
-              excluded[res] ? 'border-edge text-content-faint' : 'border-accent/50 bg-accent/10 text-accent'
-            }`}
-          >
-            {TRADE_LABEL[res]}
-            <span className="block text-2xs">{excluded[res] ? 'не продавать' : 'продаёт'}</span>
-          </button>
-        ))}
-      </div>
-    </details>
   );
 }

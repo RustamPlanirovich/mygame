@@ -150,7 +150,8 @@ interface MarketState {
   myVipVolume: number | null;
 
   // UI состояние
-  activeTab: 'orders' | 'myOrders' | 'history' | 'prices' | 'vault' | 'offers';
+  /** «Игроки»: торговать (со своими заявками), сейф, адресные предложения, история с ценами (bigplan 73). */
+  activeTab: 'orders' | 'vault' | 'offers' | 'history';
   orderFormType: OrderType;
   orderFormResource: TradeResourceType | null;
   orderFormQuantity: string;
@@ -351,7 +352,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ orders: result.orders, ordersTotal: result.total });
       } else {
-        set({ error: errorText(result, 'Ошибка загрузки ордеров') });
+        set({ error: errorText(result, 'Не удалось загрузить заявки') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -367,7 +368,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ myOrders: result.orders });
       } else {
-        set({ error: errorText(result, 'Ошибка загрузки ваших ордеров') });
+        set({ error: errorText(result, 'Не удалось загрузить ваши заявки') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -383,7 +384,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       if (result.ok) {
         set({ orderBook: result.orderBook });
       } else {
-        set({ error: errorText(result, 'Ошибка загрузки книги ордеров') });
+        set({ error: errorText(result, 'Не удалось загрузить заявки игроков') });
       }
     } catch (e) {
       set({ error: String(e) });
@@ -524,9 +525,9 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
             requirement.resource === VAULT_CREDITS
               ? `В сейфе биржи недостаточно кредитов: нужно ${formatAmount(requirement.required)} ` +
                 `(включая комиссию ${formatAmount(requirement.fee)}), свободно ${formatAmount(balance.available)}. ` +
-                'Пополните сейф во вкладке «Кошелёк биржи».'
+                'Пополните его кнопкой «Внести в сейф».'
               : `В сейфе биржи недостаточно ресурса: нужно ${formatAmount(requirement.required)}, ` +
-                `свободно ${formatAmount(balance.available)}. Внесите ресурс во вкладке «Кошелёк биржи».`,
+                `свободно ${formatAmount(balance.available)}. Внесите его во вкладке «Сейф».`,
         });
         return false;
       }
@@ -561,7 +562,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         });
         return true;
       } else {
-        set({ error: errorText(result, 'Ошибка создания ордера') });
+        set({ error: errorText(result, 'Не удалось выставить заявку') });
         return false;
       }
     } catch (e) {
@@ -582,7 +583,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         get().fetchVault();
         return true;
       } else {
-        set({ error: errorText(result, 'Ошибка отмены ордера') });
+        set({ error: errorText(result, 'Не удалось отменить заявку') });
         return false;
       }
     } catch (e) {
@@ -912,7 +913,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     if (held.lt(D(parsed.amount))) {
       return {
         ok: false,
-        message: `У вас в игре только ${formatAmount(held)} — внести ${formatAmount(parsed.amount)} нельзя.`,
+        message: `На базе только ${formatAmount(held)} — внести ${formatAmount(parsed.amount)} нельзя.`,
       };
     }
     const { debt } = bankFacts();
@@ -945,7 +946,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     const left = D(parsed.amount).sub(fits);
     return {
       ok: true,
-      warning: `Начислено в игру: ${name}, ${formatAmount(fits)}. Ещё ${formatAmount(left)} осталось в сейфе: на складе нет места.`,
+      warning: `На склад базы: ${name}, ${formatAmount(fits)}. Ещё ${formatAmount(left)} осталось в сейфе: на складе нет места.`,
     };
   },
 
@@ -1019,7 +1020,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       useGameStore.getState().addNotification({
         type: 'info',
         title: 'Есть незавершённые выводы из сейфа',
-        message: 'Откройте игру, в которую их забрать, и нажмите «Забрать» в кошельке биржи.',
+        message: 'Откройте игру, в которую их забрать, и нажмите «Забрать»: «Рынок» → «Игроки» → «Сейф».',
       });
     }
     const left = settled > 0 ? await get().fetchPendingWithdrawals() : pending;
@@ -1104,7 +1105,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         ok: true,
         // Обмен произошёл ВНУТРИ сейфа: в игровое состояние товар попадёт
         // только после вывода, и игрок должен это понимать.
-        warning: 'Товар зачислен в сейф биржи. Чтобы использовать его в игре, выведите его во вкладке «Кошелёк биржи».',
+        warning: 'Товар зачислен в сейф биржи. Чтобы пустить его в дело, заберите на базу во вкладке «Сейф».',
       };
     } catch (e) {
       set({ offersError: String(e) });

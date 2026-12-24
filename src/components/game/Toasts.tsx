@@ -227,7 +227,7 @@ export function Toasts() {
         list.push({
           key: `offer_${offer.id}`,
           tone: 'success',
-          title: 'Заявка на бирже',
+          title: 'Игрок покупает',
           message: offerText(offer),
           priority: 5,
           at: offer.shownAt,

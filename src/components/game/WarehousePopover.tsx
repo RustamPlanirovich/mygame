@@ -241,7 +241,7 @@ export function WarehousePopover(props: {
               {full.map(({ key, ...stock }) => (
                 <StockRow key={key} id={key} stock={stock} pin={pinButton(key)}>
                   {marketOpen && isTradeable(key) && (
-                    <button type="button" className="btn btn-xs hud-touch w-20" onClick={goTo(() => openMarket('spot'))}>
+                    <button type="button" className="btn btn-xs hud-touch w-20" onClick={goTo(() => openMarket('spot', key))}>
                       Продать
                     </button>
                   )}

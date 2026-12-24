@@ -14,8 +14,9 @@ import {
 } from './contracts';
 import { buyUnitPrice, marketQuote, tradeTerms } from './marketPrice';
 import { MARKET_BASE_PRICES_BY_RESOURCE } from '../constants/market';
-import { D, formatNumber } from '../math/format';
+import { D } from '../math/format';
 import { seededRng } from '../math/seededRng';
+import { pieces } from './spotDeal';
 import { setTuningOverrides } from '../tuning/tuning';
 import type { Building, Contract, ResourceType } from '../gameTypes';
 
@@ -117,12 +118,11 @@ describe('надбавка за скорость словами (bigplan 73)', (
     const { bonus } = contractCredits(contract, market(), contract.acceptedAt);
     const text = speedBonusText(contract, bonus, contract.acceptedAt);
     expect(text).toBe(
-      `+${formatNumber(bonus)} ₡, +${formatNumber(contract.speedBonus!.researchPoints!)} очков исследований, ` +
-      `+${formatNumber(contract.speedBonus!.influence!)} влияния`,
+      `+${pieces(bonus)} ₡, +${pieces(contract.speedBonus!.researchPoints!)} ОИ, +${pieces(contract.speedBonus!.influence!)} влияния`,
     );
     expect(speedBonusText(contract, D(0), contract.acceptedAt + half)).toBeNull();
     // Кредиты упёрлись в потолок — остальное всё равно прибавится.
-    expect(speedBonusText(contract, D(0), contract.acceptedAt)).toMatch(/^\+[^₡]+ очков исследований, /);
+    expect(speedBonusText(contract, D(0), contract.acceptedAt)).toMatch(/^\+[^₡]+ ОИ, /);
   });
 });
 

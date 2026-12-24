@@ -21,7 +21,7 @@ export interface OutsideBadges {
 }
 
 /** Готов к сдаче — тем же правилом, что completeContract: всё лежит на складе базы. */
-function contractsReady(state: Pick<GameState, 'market' | 'grid'>): number {
+export function contractsReady(state: Pick<GameState, 'market' | 'grid'>): number {
   const stock = state.grid.buffers.base ?? {};
   return (state.market.contracts ?? []).filter((contract) =>
     Object.entries(contract.requirements).every(([id, need]) => D(stock[id as ResourceType] ?? 0).gte(need)),

@@ -662,7 +662,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'market_prices',
     channel: 'system',
-    text: 'Биржа общая для всех, кто выжил, и цены на ней двигают они же. Излишек лучше продать, чем потерять при переполнении склада.',
+    text: 'Излишек лучше продать, чем потерять при переполнении склада: «Рынок», вкладка «Спот». Соседняя «Игроки» — для тех, кто готов подождать цену повыше.',
     when: (state) => state.prestige.prestigeCount >= 1 && placedBuildings(state) >= 4,
   },
   {
