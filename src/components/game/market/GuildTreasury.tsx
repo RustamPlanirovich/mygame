@@ -81,12 +81,12 @@ function Boosts({
   const chosen = cards.find((c) => c.kind === pending);
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4 space-y-3">
+    <div className="space-y-3 rounded-md border border-edge bg-surface-3 p-3">
       <div>
-        <h4 className="font-bold flex items-center gap-2">
-          <GameIcon icon="⚡" /> Усиления за казну
+        <h4 className="text-sm font-semibold text-content-primary">
+          Усиления за казну
         </h4>
-        <p className="mt-1 text-xs text-gray-400">
+        <p className="mt-1 text-xs text-content-muted">
           Действуют на всех участников {boosts.hours} ч. Одновременно — {boosts.slots} из {GUILD_BOOST_KINDS.length}, больше
           откроет уровень гильдии. Активных участников: {boosts.activeMembers}. Каждая покупка поднимает цены, сутки без
           покупок — опускают.
@@ -100,33 +100,33 @@ function Boosts({
         {cards.map(({ kind, offer, until, running, blocked, shortage, info }) => (
           <div
             key={kind}
-            className={`flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-700 p-3 ${running ? 'ring-1 ring-green-500' : ''}`}
+            className={`flex flex-wrap items-center justify-between gap-3 rounded bg-surface-2 p-2 ${running ? 'ring-1 ring-success' : ''}`}
           >
             <div className="min-w-0 flex-1 basis-48">
-              <div className="font-medium flex items-center gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-content-primary">
                 <GameIcon icon={info.icon} /> {info.title}
               </div>
-              <p className="mt-1 text-sm text-gray-200">{info.effect(guildBoostStrengthText(offer.strength))}</p>
-              <p className="text-xs text-gray-400">{info.about}</p>
+              <p className="mt-1 text-sm text-content-primary">{info.effect(guildBoostStrengthText(offer.strength))}</p>
+              <p className="text-xs text-content-muted">{info.about}</p>
               {until !== null && (
-                <p className="mt-1 text-xs text-green-400">
+                <p className="mt-1 text-xs text-success">
                   Действует ещё {formatTimeLeft(until, now)}
                   {running && running.strength !== offer.strength && `, сила ${guildBoostStrengthText(running.strength)}`}
                 </p>
               )}
               {/* Видно всем, а не только офицеру: столько гильдии и осталось внести. */}
-              {shortage && <p className="mt-1 text-xs text-yellow-400">{shortage}</p>}
+              {shortage && <p className="mt-1 text-xs text-warning">{shortage}</p>}
               {running && !running.forMe && (
-                <p className="mt-1 text-xs text-yellow-400">Куплено до вашего вступления — на вас не действует</p>
+                <p className="mt-1 text-xs text-warning">Куплено до вашего вступления — на вас не действует</p>
               )}
             </div>
             <div className="text-right">
-              <div className="text-sm text-gray-300">{formatVolume(offer.price)} ₡</div>
+              <div className="text-sm text-content-secondary">{formatVolume(offer.price)} ₡</div>
               {canSpend && (
                 <button
                   onClick={() => setPending(kind)}
                   disabled={busy || blocked !== null}
-                  className="mt-1 rounded-lg bg-purple-600 px-3 py-2 text-sm font-medium hover:bg-purple-500 disabled:bg-gray-600 disabled:text-gray-300"
+                  className="btn hud-touch mt-1"
                 >
                   {blocked ?? (until === null ? 'Включить' : 'Продлить')}
                 </button>
@@ -136,18 +136,18 @@ function Boosts({
         ))}
       </div>
       {!canSpend && (
-        <p className="text-xs text-gray-400">
+        <p className="text-xs text-content-muted">
           Включить усиление может лидер или офицер. Нужно какое-то из них — попросите в чате гильдии.
         </p>
       )}
 
       {boosts.log.length > 0 && (
-        <details className="border-t border-gray-700 pt-2 text-sm">
-          <summary className="cursor-pointer text-gray-400">Журнал трат казны</summary>
+        <details className="border-t border-edge pt-2 text-sm">
+          <summary className="cursor-pointer text-content-muted">Журнал трат казны</summary>
           <ul className="mt-2 space-y-1">
             {boosts.log.map((entry, index) => (
-              <li key={`${entry.at}-${index}`} className="text-gray-300">
-                <span className="text-xs text-gray-500">{dateText(entry.at)} · </span>
+              <li key={`${entry.at}-${index}`} className="text-content-secondary">
+                <span className="text-xs text-content-muted">{dateText(entry.at)} · </span>
                 {entry.buyerName}: «{GUILD_BOOST_INFO[entry.kind]?.title ?? 'Усиление'}» за {formatVolume(entry.price)} ₡
               </li>
             ))}

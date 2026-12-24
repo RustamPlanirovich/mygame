@@ -12,11 +12,7 @@ import {
   getSignalColor,
   getBoostTypeName,
   getSignalRewardDescription,
-  SIGNAL_CONFIG,
 } from '../../utils/signalHelpers';
-import { formatRemaining } from '../../core/systems/jobs';
-import { Sparkles } from 'lucide-react';
-import { GameIcon } from '../ui/icons';
 import { useUiStore } from '../../features/uiStore';
 import { useClearTop } from '../../hooks/useClearTop';
 import { useDevice } from '../../hooks/useDevice';
@@ -132,71 +128,5 @@ export const SignalOverlay = () => {
       </div>
 
     </>
-  );
-};
-
-// Индикатор статистики сигналов (опционально, для настроек)
-export const SignalStats = () => {
-  const signalInterception = useGameStore(state => state.signalInterception);
-  const toggleSignals = useGameStore(state => state.toggleSignals);
-  const { totalSignalsCaught, totalSignalsMissed, signalsEnabled } = signalInterception;
-
-  const totalSignals = totalSignalsCaught + totalSignalsMissed;
-  const catchRate = totalSignals > 0 
-    ? Math.round((totalSignalsCaught / totalSignals) * 100) 
-    : 0;
-
-  return (
-    <div className="p-4 bg-cyber-bg-dark rounded-lg border border-cyber-border">
-      <div className="flex items-center justify-between mb-4">
-        <h3 className="text-lg font-bold text-cyber-text flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-cyber-accent" />
-          Статистика Сигналов
-        </h3>
-        <button
-          onClick={() => toggleSignals(!signalsEnabled)}
-          className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
-            signalsEnabled
-              ? 'bg-cyber-green/20 text-cyber-green hover:bg-cyber-green/30'
-              : 'bg-gray-600/20 text-gray-400 hover:bg-gray-600/30'
-          }`}
-        >
-          {signalsEnabled ? 'Включено' : 'Выключено'}
-        </button>
-      </div>
-
-      <div className="grid grid-cols-2 gap-4">
-        <div className="bg-cyber-bg-darker p-3 rounded">
-          <div className="text-2xl font-bold text-cyber-green">{totalSignalsCaught}</div>
-          <div className="text-xs text-cyber-text-dim">Перехвачено</div>
-        </div>
-
-        <div className="bg-cyber-bg-darker p-3 rounded">
-          <div className="text-2xl font-bold text-red-400">{totalSignalsMissed}</div>
-          <div className="text-xs text-cyber-text-dim">Пропущено</div>
-        </div>
-
-        <div className="col-span-2 bg-cyber-bg-darker p-3 rounded">
-          <div className="flex items-center justify-between mb-2">
-            <span className="text-sm text-cyber-text-dim">Процент перехвата</span>
-            <span className="text-lg font-bold text-cyber-accent">{catchRate}%</span>
-          </div>
-          <div className="w-full h-2 bg-cyber-bg rounded-full overflow-hidden">
-            <div 
-              className="h-full bg-gradient-to-r from-cyber-green to-cyber-accent transition-all"
-              style={{ width: `${catchRate}%` }}
-            />
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-4 p-3 bg-cyber-accent/10 rounded border border-cyber-accent/30">
-        <p className="text-xs text-cyber-text-dim leading-relaxed">
-          <GameIcon icon="💡" /> <span className="text-cyber-text font-medium">Подсказка:</span> Сигнал приходит раз
-          в {formatRemaining(SIGNAL_CONFIG.BASE_FREQUENCY_MIN)} – {formatRemaining(SIGNAL_CONFIG.BASE_FREQUENCY_MAX)} и ждёт клика{' '}
-          {formatRemaining(SIGNAL_CONFIG.SIGNAL_DURATION)}. Бусты действуют на производство базы.
-        </p>
-      </div>
-    </div>
   );
 };

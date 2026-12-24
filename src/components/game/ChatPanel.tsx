@@ -165,7 +165,7 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
           <button
             type="button"
             className="btn btn-primary btn-xs shrink-0"
-            onClick={() => useUiStore.getState().openGuild('guild')}
+            onClick={() => useUiStore.getState().openGuild('find')}
           >
             К гильдиям
           </button>
