@@ -21,19 +21,6 @@ import { limitPrice } from './economy.js';
 import { createStations, runCharacters } from './index.js';
 import { CAPITAL, ROSTER } from './roster.js';
 
-// Состояние гильдии словами пишет часть A этапа 4 (guild.js). Пока её нет, слова — отсюда; появится — блок не нужен.
-vi.mock('./index.js', async (load) => {
-  const real = await load();
-  try {
-    real.stationFacts('foreman', { guild: null });
-    return real;
-  } catch {
-    const lack = ({ next, treasury }) => (next.price - treasury).toLocaleString('ru');
-    return { ...real, stationFacts: (id, state) => (id !== 'foreman' ? real.stationFacts(id, state)
-      : state?.guild ? `Ты ведёшь гильдию «${state.guild.name}». Не хватает ${lack(state.guild)} ₡.` : '') };
-  }
-});
-
 const url = process.env.TEST_GUILD_DATABASE_URL;
 const MIN = 60_000;
 const HOUR = 60 * MIN;

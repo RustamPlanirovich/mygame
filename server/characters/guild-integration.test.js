@@ -428,6 +428,16 @@ describe.skipIf(!url)('Гильдия персонажей — PostgreSQL', () =
       expect(await said('global_chat')).toHaveLength(2);
     });
 
+    it('в игре никого — не зовёт, а ждёт первого, кто войдёт', async () => {
+      await crew();
+      const online = vi.spyOn(realtimeHub, 'connectionCount', 'get').mockReturnValue(0);
+      for (let i = 0; i < 48; i += 1) { now += HOUR; await step(); await stations.announce(now); }
+      expect(await said('global_chat')).toEqual([]);
+      online.mockReturnValue(1);
+      await stations.announce(now);
+      expect(await said('global_chat')).toHaveLength(1);
+    });
+
     it('выключили до реплики — не зовёт', async () => {
       await crew();
       await disable(FOREMAN);
@@ -445,16 +455,18 @@ describe.skipIf(!url)('Гильдия персонажей — PostgreSQL', () =
     now += 6 * MIN;
     await step();
     expect(await members(id)).toHaveLength(7);
+    // Вносил — уходит вторым, хотя его не было дольше.
+    await pool.query('UPDATE guild_members SET contribution = 10 WHERE player_id = $1', [older]);
     // Персонажи мест не занимают: из трёх мест заняты все три.
     await pool.query('UPDATE guilds SET max_members = 3');
     now += 6 * MIN;
     await step();
-    expect(await members(id)).toEqual([FOREMAN, ...TRADERS, 'ann', 'old'].sort());
-    expect(casts).toContainEqual([older, 'guild', null]);
-    expect((await one('SELECT guild_id FROM traders WHERE player_id = $1', [older])).guild_id).toBeNull();
+    expect(await members(id)).toEqual([FOREMAN, ...TRADERS, 'ann', 'older'].sort());
+    expect(casts).toContainEqual([old, 'guild', null]);
+    expect((await one('SELECT guild_id FROM traders WHERE player_id = $1', [old])).guild_id).toBeNull();
     now += 6 * MIN;
     await step();
-    expect(await members(id)).toContain('old');
+    expect(await members(id)).toContain('older');
   });
 
   describe('выключение и удаление', () => {

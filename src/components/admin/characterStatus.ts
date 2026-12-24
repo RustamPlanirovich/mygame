@@ -69,7 +69,7 @@ export function offWarning({ name, station }: Pick<Character, 'name' | 'station'
   const guild = station?.guild;
   if (!guild) return null;
   return `Выключить персонажа «${name}»? Гильдия «${guild.name}» встанет на паузу: новых не примет, усиления не включит, взносы ` +
-    'закроются. Участники, чат и купленные усиления останутся.';
+    `закроются. Участники, чат и купленные усиления останутся.${guild.players > 0 ? ' Если надолго, лучше удалить: гильдия перейдёт игрокам.' : ''}`;
 }
 
 export function removalWarning({ name, leads, station }: Pick<Character, 'name' | 'leads' | 'station'>): string {

@@ -279,6 +279,8 @@ export function createStations(pool) {
       return rowCount > 0 ? news : null;
     }
     if (news.kind === 'invite') {
+      // Звать некого — ждём первого, кто войдёт: иначе за пустой месяц в чате копятся тридцать одинаковых зазываний.
+      if (realtimeHub.connectionCount === 0) return null;
       const guild = await describeGuild(pool, row.player_id, row.state, now);
       return guild && guild.players < guild.seats ? { ...news, guild: guild.name, tag: guild.tag, seats: guild.seats - guild.players } : null;
     }

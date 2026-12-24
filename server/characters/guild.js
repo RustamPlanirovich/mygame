@@ -52,7 +52,7 @@ export function nextBoost(goal, { prices, boosts }) {
  * @param {{ treasury: number, seats: number, slots: number, prices: Record<string, number> | null, active: number,
  *   boosts: { kind: string, strength: number, boughtAt: number, endsAt: number }[],
  *   characters: { id: string, playerId: number }[],
- *   players: { id: number, name: string, joinedAt: number, seenAt: number | null }[],
+ *   players: { id: number, name: string, joinedAt: number, seenAt: number | null, gave: number }[],
  *   daily: number, absentDays: number, now: number, want?: string }} input
  *   seats — мест для живых; boosts — последняя покупка каждого вида; players — живые, по порядку вступления;
  *   want — игрок попросил это усиление; действующее просить незачем, такая просьба пропускается.
@@ -93,10 +93,10 @@ export function planShift(previous, input) {
     state.greetedAt = now;
   }
 
-  // 4. Мест нет — уступает тот, кого нет дольше всех.
+  // 4. Мест нет — уступает отсутствующий: сначала тот, кто ничего не внёс в казну, из равных — кого нет дольше.
   const seen = (p) => p.seenAt ?? p.joinedAt;
   const absent = players.length >= seats && input.absentDays > 0
-    ? players.filter((p) => seen(p) < now - input.absentDays * DAY).sort((a, b) => seen(a) - seen(b)) : [];
+    ? players.filter((p) => seen(p) < now - input.absentDays * DAY).sort((a, b) => (a.gave > 0) - (b.gave > 0) || seen(a) - seen(b)) : [];
   const kick = absent[0]?.id ?? null;
 
   // 5. Приглашение — новость, как заявка у торговцев. Отметку «сказано» ставит announce(), до тех пор она свежая:
@@ -110,13 +110,14 @@ export function planShift(previous, input) {
 /** Всё, от чего зависит решение; `guild` — строка guilds. */
 async function readShift(db, guild, now) {
   const members = await db.query(
-    `SELECT m.player_id, m.joined_at, u.email, u.last_seen_at, u.ai_character
+    `SELECT m.player_id, m.joined_at, m.contribution, u.email, u.last_seen_at, u.ai_character
        FROM guild_members m JOIN users u ON u.id = m.player_id WHERE m.guild_id = $1 ORDER BY m.joined_at, m.id`, [guild.id]);
   const boosts = await db.query(
     `SELECT DISTINCT ON (kind) kind, strength::float8 AS strength, created_at, ends_at
        FROM guild_boosts WHERE guild_id = $1 ORDER BY kind, ends_at DESC`, [guild.id]);
   const players = members.rows.filter((m) => !m.ai_character).map((m) => ({
     id: m.player_id, name: displayNameFromEmail(m.email), joinedAt: m.joined_at.getTime(), seenAt: m.last_seen_at?.getTime() ?? null,
+    gave: Number(m.contribution),
   }));
   const step = currentStep(guild.boost_step, guild.boost_bought_at, now);
   return {

@@ -21,6 +21,7 @@ import { createGuildRoutes, initGuildTables } from '../guilds.js';
 import { initMarketTables } from '../market.js';
 import { acquireMarketLock, beginTx, dbUnits, lockVaultRows, vaultCredit, VAULT_CREDITS } from '../market-vault.js';
 import { initP2PLendingTables } from '../p2p-lending.js';
+import { realtimeHub } from '../realtime.js';
 import { initTradingGuild } from '../trading-guild/index.js';
 import { createStations } from './index.js';
 import { FOREMAN, ROSTER } from './roster.js';
@@ -93,6 +94,8 @@ describe.skipIf(!url)('накрутка гильдии персонажей — 
     await pool.query('TRUNCATE users, guilds, market_vault_ledger, ai_characters CASCADE');
     await initCharacterTables(pool);
     vi.spyOn(Date, 'now').mockImplementation(() => now);
+    // В игре кто-то есть, пусть и не в гильдии: в пустую Старшая не зовёт.
+    vi.spyOn(realtimeHub, 'connectionCount', 'get').mockReturnValue(1);
     await setTime(START);
   });
   afterEach(() => vi.restoreAllMocks());

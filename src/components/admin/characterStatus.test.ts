@@ -84,6 +84,8 @@ describe('гильдия Старшей смены', () => {
 
   it('о выключении предупреждаем, только если есть кого задеть', () => {
     expect(offWarning(foreman())).toMatch(/новых не примет, усиления не включит, взносы закроются/);
+    expect(offWarning(foreman())).toMatch(/лучше удалить: гильдия перейдёт игрокам/);
+    expect(offWarning(foreman({ players: 0 }))).not.toMatch(/удалить/);
     expect(offWarning(foreman(null))).toBeNull();
     expect(offWarning(trader)).toBeNull();
   });

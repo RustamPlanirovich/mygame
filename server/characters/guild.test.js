@@ -14,7 +14,7 @@ const NOW = Date.UTC(2026, 11, 24, 12);
 
 const CREW = [FOREMAN, 'supplier', 'smelter', 'lender'].map((id, i) => ({ id, playerId: 100 + i }));
 const PRICES = { production: 100_000, research: 100_000, fee: 50_000 };
-const player = (id, patch = {}) => ({ id, name: `p${id}`, joinedAt: NOW - DAY, seenAt: NOW - HOUR, ...patch });
+const player = (id, patch = {}) => ({ id, name: `p${id}`, joinedAt: NOW - DAY, seenAt: NOW - HOUR, gave: 0, ...patch });
 const bought = (kind, ago, patch = {}) => ({ kind, strength: 2, boughtAt: NOW - ago, endsAt: NOW - ago + DAY, ...patch });
 const input = (patch = {}) => ({
   treasury: 0, seats: 10, slots: 1, prices: PRICES, active: 1, boosts: [], characters: CREW, players: [player(1)],
@@ -169,6 +169,12 @@ describe('места', () => {
     expect(plan({ players: [absent(3, 29)], seats: 1 }).kick).toBeNull();
   });
 
+  it('кто вносил в казну, уступает место последним', () => {
+    const players = [absent(1, 90, { gave: 0.5 }), absent(2, 40), absent(3, 60, { gave: 5000 }), absent(4, 31)];
+    expect(plan({ players, seats: 4 }).kick).toBe(2);
+    expect(plan({ players: players.filter((p) => p.gave > 0), seats: 2 }).kick).toBe(1);
+  });
+
   it('ни разу не замеченного считает от вступления', () => {
     expect(plan({ players: [absent(1, 0, { seenAt: null })], seats: 1 }).kick).toBe(1);
     expect(plan({ players: [player(1, { seenAt: null })], seats: 1 }).kick).toBeNull();
@@ -215,6 +221,8 @@ describe('слова', () => {
       expect(texts.size).toBeGreaterThanOrEqual(2);
       for (const text of texts) {
         expect(text).not.toMatch(/undefined|[{}]|\.\./);
+        // Действующее усиление вступившего не касается, и об этом он узнаёт сразу, а не по нулям в панели.
+        if (kind === 'welcome') expect(text).toMatch(/следующее усиление/i);
         for (const value of kind === 'invite' ? ['Третья смена', 'SM', '9'] : kind === 'welcome' ? ['ann, bob и carl'] : ['Торговая сеть', '0,5 п. п.', '24 ч']) {
           expect(text).toContain(value);
         }
