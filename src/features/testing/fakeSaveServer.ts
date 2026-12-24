@@ -241,6 +241,14 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     }
     const opened = path.match(/^\/api\/saves\/(\d+)\/open$/);
     if (opened && method === 'POST') return open(Number(opened[1]), body);
+    // Версии истории узнаются здесь по порядковому номеру с единицы.
+    const restored = path.match(/^\/api\/saves\/history\/(\d+)\/restore$/);
+    if (restored && method === 'POST') {
+      const version = state.history[Number(restored[1]) - 1];
+      if (!version) return reply({ ok: false, error: 'HISTORY_NOT_FOUND' }, 404);
+      const row = addRow({ ...version, id: nextId++, type: 'manual', name: 'Из истории' });
+      return reply({ ok: true, save: { id: row.id, name: row.name }, slotId: row.slotId });
+    }
     const one = path.match(/^\/api\/saves\/(\d+)$/);
     if (one && method === 'GET') {
       const row = state.rows.find((r) => r.id === Number(one[1]));

@@ -7,16 +7,21 @@ import { useMarketStore } from '../../../features/marketStore';
 import { formatVolume } from '../../../utils/marketApi';
 import { plural } from '../../../core/i18n/plural';
 import type { TraderBadge } from '../../../core/gameTypes.market';
-import { GameIcon, IconText } from '../../ui/icons';
+import { Tabs } from '../../ui';
 
-const BADGE_INFO: Record<TraderBadge, { emoji: string; title: string }> = {
-  newcomer: { emoji: '🌱', title: 'Новичок' },
-  active_trader: { emoji: '📈', title: 'Активный трейдер' },
-  whale: { emoji: '🐋', title: 'Кит' },
-  reliable: { emoji: '✅', title: 'Надёжный' },
-  guild_master: { emoji: '👑', title: 'Глава гильдии' },
-  market_maker: { emoji: '💎', title: 'Маркет-мейкер' },
+const BADGE_TITLE: Record<TraderBadge, string> = {
+  newcomer: 'новичок',
+  active_trader: 'активный трейдер',
+  whale: 'кит',
+  reliable: 'надёжный',
+  guild_master: 'глава гильдии',
+  market_maker: 'маркет-мейкер',
 };
+
+const SORT = [
+  { id: 'volume' as const, label: 'По объёму' },
+  { id: 'trades' as const, label: 'По сделкам' },
+];
 
 export function TraderLeaderboard() {
   // Узкие селекторы вместо подписки на весь стор.
@@ -31,118 +36,47 @@ export function TraderLeaderboard() {
     fetchLeaderboard(sortBy);
   }, [fetchLeaderboard, sortBy]);
 
-  const getRankEmoji = (index: number) => {
-    switch (index) {
-      case 0: return '🥇';
-      case 1: return '🥈';
-      case 2: return '🥉';
-      default: return `#${index + 1}`;
-    }
-  };
-
   return (
-    <div className="bg-gray-800 rounded-lg p-3">
-      {/* Заголовок и переключатель сортировки — в столбик: в строку они не помещались */}
-      <div className="mb-3 space-y-2">
-        <h3 className="flex items-center gap-2 text-sm font-bold">
-          <span><GameIcon icon="🏆" /></span>
-          <span>Лидерборд трейдеров</span>
-        </h3>
+    <div className="space-y-2">
+      <Tabs items={SORT} value={sortBy} onChange={setSortBy} size="sm" />
 
-        {/* Сортировка */}
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            onClick={() => setSortBy('volume')}
-            className={`rounded px-2 py-1 text-xs transition-colors ${
-              sortBy === 'volume'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-            }`}
-          >
-            По объёму
-          </button>
-          <button
-            onClick={() => setSortBy('trades')}
-            className={`rounded px-2 py-1 text-xs transition-colors ${
-              sortBy === 'trades'
-                ? 'bg-blue-600 text-white'
-                : 'bg-gray-700 text-gray-300 hover:bg-gray-600'
-            }`}
-          >
-            По сделкам
-          </button>
-        </div>
-      </div>
-
-      {isLoading && (
-        <div className="py-4 text-center text-xs text-gray-400">Загрузка...</div>
+      {leaderboard.length === 0 && (
+        <p className="px-1 text-xs text-content-muted">{isLoading ? 'Загрузка…' : 'Сделок пока не было.'}</p>
       )}
 
-      {!isLoading && leaderboard.length === 0 && (
-        <div className="py-4 text-center text-xs text-gray-400">
-          Пока нет данных о трейдерах
-        </div>
-      )}
-
-      {!isLoading && leaderboard.length > 0 && (
-        <div className="space-y-2">
-          {leaderboard.map((trader, index) => (
-            <div
-              key={trader.playerId}
-              className={`rounded-lg bg-gray-700 p-2.5 ${
-                index < 3 ? 'border border-yellow-500/30' : ''
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                {/* Ранг */}
-                <div className="w-7 shrink-0 text-center text-lg">
-                  <GameIcon icon={getRankEmoji(index)} />
+      <ol className="space-y-1.5">
+        {leaderboard.map((trader, index) => (
+          <li
+            key={trader.playerId}
+            className="flex items-center gap-2 rounded-md border border-edge bg-surface-3 px-3 py-2"
+          >
+            <span className={`w-6 shrink-0 text-sm font-semibold tabular-nums ${index < 3 ? 'text-warning' : 'text-content-muted'}`}>
+              {index + 1}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-1.5 text-sm text-content-primary">
+                <span className="truncate font-semibold">{trader.playerName}</span>
+                {trader.guildId && <span className="shrink-0 text-xs text-content-muted">[{(trader as any).guildTag}]</span>}
+              </div>
+              {/* Словами: что значит кит или росток, знала только подсказка по наведению. */}
+              {trader.badges.length > 0 && (
+                <div className="text-xs text-content-muted">
+                  {trader.badges.map((badge) => BADGE_TITLE[badge]).filter(Boolean).join(', ')}
                 </div>
-
-                {/* Информация о трейдере */}
-                <div className="min-w-0 flex-1">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-xs font-bold">{trader.playerName}</span>
-                    {trader.guildId && (
-                      <span className="shrink-0 rounded bg-purple-600/30 px-1.5 py-0.5 text-3xs text-purple-300">
-                        [{(trader as any).guildTag}]
-                      </span>
-                    )}
-                  </div>
-
-                  {/* Бейджи */}
-                  <div className="mt-0.5 flex flex-wrap gap-1">
-                    {trader.badges.map(badge => (
-                      <span
-                        key={badge}
-                        title={BADGE_INFO[badge]?.title || badge}
-                        className="text-xs"
-                      >
-                        <IconText>{BADGE_INFO[badge]?.emoji || '🏷️'}</IconText>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Статистика */}
-                <div className="shrink-0 text-right tabular-nums">
-                  <div className="whitespace-nowrap text-xs font-bold text-yellow-400">
-                    {formatVolume(trader.totalVolume)} <GameIcon icon="💳" />
-                  </div>
-                  <div className="whitespace-nowrap text-2xs text-gray-400">
-                    {trader.totalTrades} {plural(trader.totalTrades, 'сделка', 'сделки', 'сделок')}
-                  </div>
-                </div>
+              )}
+            </div>
+            <div className="shrink-0 text-right tabular-nums">
+              <div className="whitespace-nowrap text-sm font-semibold text-content-primary">{formatVolume(trader.totalVolume)} ₡</div>
+              <div className="whitespace-nowrap text-xs text-content-muted">
+                {trader.totalTrades} {plural(trader.totalTrades, 'сделка', 'сделки', 'сделок')}
               </div>
             </div>
-          ))}
-        </div>
-      )}
+          </li>
+        ))}
+      </ol>
 
       {leaderboardTotal > leaderboard.length && (
-        <div className="mt-3 text-center text-2xs text-gray-400">
-          Показано {leaderboard.length} из {leaderboardTotal} трейдеров
-        </div>
+        <p className="px-1 text-xs text-content-muted">Показаны первые {leaderboard.length} из {leaderboardTotal}.</p>
       )}
     </div>
   );

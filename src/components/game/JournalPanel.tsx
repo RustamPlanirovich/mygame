@@ -13,6 +13,7 @@
 
 import { useGameStore } from '../../features/gameStore';
 import { ARCHIVE_FRAGMENTS, archiveFragment } from '../../core/icarus/archive';
+import { clockText } from '../../core/i18n/saveTexts';
 import { Tabs } from '../ui';
 import { useUiStore, type JournalTabId } from '../../features/uiStore';
 import { IcarusAdvice } from './IcarusLog';
@@ -28,11 +29,6 @@ function speakerOf(entry: { text: string; speaker?: string }): string {
   return entry.text.trimStart().startsWith('—') ? 'Вы' : 'ИКАР';
 }
 
-function formatTime(at: number): string {
-  if (!at) return '';
-  return new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
-}
-
 export function JournalPanel() {
   const unlocked = useGameStore((s) => s.icarus.archive);
   const log = useGameStore((s) => s.icarus.log);
@@ -42,6 +38,8 @@ export function JournalPanel() {
   const setTab = useUiStore((s) => s.setJournalTab);
   const tab: JournalTabId = asked ?? (hasEvents ? 'events' : 'lines');
 
+  const now = Date.now();
+
   const tabs = [
     { id: 'events' as const, label: 'События' },
     { id: 'lines' as const, label: 'Реплики' },
@@ -50,27 +48,27 @@ export function JournalPanel() {
 
   return (
     <div className="p-2">
-      <Tabs items={tabs} value={tab} onChange={setTab} size="sm" className="mb-2" />
+      <Tabs items={tabs} value={tab} onChange={setTab} className="mb-2" />
 
       {tab === 'events' ? (
         <RandomEventsPanel />
       ) : tab === 'lines' ? (
         <div className="flex flex-col gap-1">
           {log.length === 0 && (
-            <p className="px-1 text-[11px] text-cyber-text-dim">ИКАР ещё ничего не сказал.</p>
+            <p className="px-1 text-xs text-content-muted">ИКАР ещё ничего не сказал.</p>
           )}
           {/* Свежие — сверху: сюда приходят за тем, что только что пропустили. */}
           {[...log].reverse().map((entry) => (
-            <div key={`${entry.id}_${entry.at}`} className="rounded border border-cyber-border bg-cyber-darker px-2 py-1.5">
+            <div key={`${entry.id}_${entry.at}`} className="rounded-md border border-edge bg-surface-3 px-2 py-1.5">
               <div className="flex items-baseline gap-2">
-                <span className={`text-[10px] ${speakerOf(entry) === 'ИКАР' ? 'text-cyber-blue' : 'text-cyber-yellow'}`}>
+                <span className={`text-xs font-semibold ${speakerOf(entry) === 'ИКАР' ? 'text-info' : 'text-warning'}`}>
                   {speakerOf(entry)}
                 </span>
-                <span className="ml-auto font-mono text-[10px] tabular-nums text-cyber-text-dim">
-                  {formatTime(entry.at)}
+                <span className="ml-auto text-xs tabular-nums text-content-muted">
+                  {entry.at ? clockText(entry.at, now) : ''}
                 </span>
               </div>
-              <p className="mt-0.5 text-[11px] leading-snug text-cyber-text">{entry.text}</p>
+              <p className="mt-0.5 text-sm leading-snug text-content-primary">{entry.text}</p>
               {/* Та же ссылка «туда, о чём речь», что и в логе на карте. */}
               <div className="mt-1 empty:hidden">
                 <IcarusAdvice lineId={entry.id} />
@@ -81,7 +79,7 @@ export function JournalPanel() {
       ) : (
         <div className="flex flex-col gap-1.5">
           {unlocked.length === 0 && (
-            <p className="px-1 text-[11px] text-cyber-text-dim">
+            <p className="px-1 text-xs text-content-muted">
               Ни одного фрагмента пока не восстановлено: архив читается по мере того, как растёт станция.
             </p>
           )}
@@ -93,9 +91,9 @@ export function JournalPanel() {
             const fragment = archiveFragment(id);
             if (!fragment) return null;
             return (
-              <div key={id} className="rounded border border-cyber-border bg-cyber-darker p-2">
-                <div className="text-[11px] text-cyber-blue">{fragment.title}</div>
-                <p className="mt-1 text-[11px] leading-snug text-cyber-text-dim">{fragment.text}</p>
+              <div key={id} className="rounded-md border border-edge bg-surface-3 p-2">
+                <div className="text-sm font-semibold text-info">{fragment.title}</div>
+                <p className="mt-1 text-sm leading-snug text-content-secondary">{fragment.text}</p>
               </div>
             );
           })}

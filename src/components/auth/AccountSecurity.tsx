@@ -108,10 +108,10 @@ export const AccountSecurity = ({ email }: { email?: string }) => {
   const others = sessions?.filter((s) => !s.current).length ?? 0;
 
   return (
-    <div className="bg-cyber-darker border border-cyber-gray rounded-lg p-4 space-y-3">
-      <h3 className="text-base font-bold text-cyber-green flex items-center gap-2">
-        <KeyRound className="w-4 h-4" />
-        Безопасность
+    <div className="space-y-3 rounded-md border border-edge bg-surface-3 p-3">
+      <h3 className="flex items-center gap-2 text-sm font-semibold text-content-primary">
+        <KeyRound className="h-4 w-4" />
+        Пароль и вход
       </h3>
 
       {notice && (
@@ -129,7 +129,7 @@ export const AccountSecurity = ({ email }: { email?: string }) => {
           <label className="block">
             <span className="stat-label mb-1 flex items-baseline justify-between">
               <span>Новый пароль</span>
-              <span className="text-3xs normal-case tracking-normal text-content-faint">
+              <span className="text-xs normal-case tracking-normal text-content-muted">
                 не короче {PASSWORD_MIN_LENGTH} символов
               </span>
             </span>
@@ -140,7 +140,7 @@ export const AccountSecurity = ({ email }: { email?: string }) => {
             <PasswordInput value={repeat} onChange={setRepeat} autoComplete="new-password" />
           </label>
           {error && <Alert tone="danger">{error}</Alert>}
-          <p className="text-3xs text-content-faint">
+          <p className="text-xs text-content-muted">
             Это устройство останется в игре, на остальных вход завершится.
           </p>
           <div className="flex gap-2">
@@ -153,18 +153,18 @@ export const AccountSecurity = ({ email }: { email?: string }) => {
           </div>
         </form>
       ) : (
-        <button type="button" className="btn flex items-center gap-1.5" onClick={() => setFormOpen(true)}>
+        <button type="button" className="btn hud-touch" onClick={() => setFormOpen(true)}>
           <KeyRound className="h-3.5 w-3.5" /> Сменить пароль
         </button>
       )}
 
-      <div className="space-y-2 border-t border-cyber-gray pt-3">
+      <div className="space-y-2 border-t border-edge pt-3">
         <div className="flex items-center justify-between gap-2">
-          <span className="flex items-center gap-1.5 text-sm text-cyber-text">
+          <span className="flex items-center gap-1.5 text-sm text-content-primary">
             <MonitorSmartphone className="h-4 w-4" /> Где выполнен вход
           </span>
           {others > 0 && (
-            <button type="button" className="btn btn-xs" disabled={busy} onClick={() => void handleLogoutOthers()}>
+            <button type="button" className="btn hud-touch" disabled={busy} onClick={() => void handleLogoutOthers()}>
               Выйти на других устройствах
             </button>
           )}
@@ -172,30 +172,30 @@ export const AccountSecurity = ({ email }: { email?: string }) => {
 
         {sessionsError && <Alert tone="danger">{sessionsError}</Alert>}
         {sessions === null && !sessionsError && (
-          <p className="text-xs text-cyber-text-dim">Загрузка…</p>
+          <p className="text-xs text-content-muted">Загрузка…</p>
         )}
         {sessions?.map((session) => (
           <div
             key={session.id}
-            className="flex items-center justify-between gap-2 rounded border border-cyber-gray/60 bg-cyber-dark px-3 py-2"
+            className="flex items-center justify-between gap-2 rounded border border-edge bg-surface-2 px-3 py-2"
           >
             <div className="min-w-0 text-xs">
-              <div className="flex items-center gap-2 text-cyber-text">
+              <div className="flex items-center gap-2 text-content-primary">
                 <span className="truncate">{describeUserAgent(session.user_agent)}</span>
                 {session.current && (
-                  <span className="shrink-0 rounded bg-cyan-600 px-1.5 py-0.5 text-[10px] text-white">
+                  <span className="badge shrink-0">
                     это устройство
                   </span>
                 )}
               </div>
-              <div className="text-cyber-text-dim">
+              <div className="text-content-muted">
                 {session.ip_address ? `${session.ip_address} · ` : ''}активность {formatWhen(session.last_activity_at)}
               </div>
             </div>
             {!session.current && (
               <button
                 type="button"
-                className="btn-ghost btn-xs shrink-0"
+                className="btn btn-ghost hud-touch shrink-0"
                 disabled={busy}
                 onClick={() => void handleEndSession(session.id)}
               >

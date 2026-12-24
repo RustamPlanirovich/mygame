@@ -189,14 +189,16 @@ export async function getSaveHistory(saveId: number): Promise<{ ok: true; histor
 }
 
 /** Вернуть версию отдельной ручной копией. Рабочая партия остаётся как была. */
-export async function restoreSaveVersion(historyId: number): Promise<{ ok: true; name: string } | { ok: false; error: string }> {
+export async function restoreSaveVersion(
+  historyId: number,
+): Promise<{ ok: true; saveId: number; name: string } | { ok: false; error: string }> {
   const reply = await request(
     `/api/saves/history/${historyId}/restore`,
     { method: 'POST', headers: getAuthHeaders() },
     SAVE_TIMEOUT_MS,
   );
   if ('error' in reply || reply.body?.ok !== true) return refusal(reply);
-  return { ok: true, name: String(reply.body.save?.name ?? '') };
+  return { ok: true, saveId: Number(reply.body.save?.id), name: String(reply.body.save?.name ?? '') };
 }
 
 // ============================================================================

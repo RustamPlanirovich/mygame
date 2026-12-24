@@ -1,13 +1,43 @@
-import { useState, useEffect } from 'react';
+/**
+ * ОКНО «СОХРАНЕНИЯ» — одно на всё, что записано (bigplan 73).
+ *
+ * Копии, прежние версии, другие игры и файл лежали в трёх местах, и два из них назывались одинаково: вернуть партию на
+ * час назад стоило семи нажатий, а «сохранить в файл» искали там, где его не было. Порядок здесь — по тому, зачем
+ * приходят: что записано сейчас → вернуться назад → мои копии → другие игры → файл.
+ *
+ * Это только экран. Кто и когда имеет право записать строку, решают savePolicy, saveWriter и сервер
+ * (docs/MULTIPLE_SAVES_SYSTEM.md); действия над партией — features/saveActions.ts.
+ */
+import { useCallback, useEffect, useState } from 'react';
+import { FolderOpen, Plus, Save } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
-import { Save, Trash2, Download, Plus, RefreshCw } from 'lucide-react';
-import { Alert, EmptyState, Modal, SkeletonRows } from '../ui';
-import { useConfirmDialog } from './ConfirmDialog';
-import { SaveHistory } from './save/SaveHistory';
-import { openSaveCopy } from '../../features/saveActions';
-import { saveProblemText } from '../../features/savePolicy';
-import { getSaveSession, isPartyOnScreen, useSaveSession } from '../../features/saveRevision';
+import {
+  deleteGame,
+  deleteManualCopies,
+  exportSaveText,
+  importSaveText,
+  keepProgressBeforeLeaving,
+  leaveForAnotherGame,
+  openSaveCopy,
+  openSaveVersion,
+} from '../../features/saveActions';
+import { agoText, saveProblemText } from '../../features/savePolicy';
+import { isPartyOnScreen, useSaveSession } from '../../features/saveRevision';
+import { getSlotSummary } from '../../features/saveSummary';
+import { restoreSaveVersion, type SaveVersion } from '../../features/saveTransport';
+import { createGameSlot, getGameSlots, switchGameSlot, updateGameSlot, type GameSlot } from '../../utils/settingsApi';
 import { notify } from '../../utils/notifications';
+import { currentChapter, storyPrestigeOf } from '../../core/constants/chapters';
+import { isSandboxMap } from '../../core/constants/maps';
+import { SLOT_ERROR_TEXT, serverErrorText } from '../../core/i18n/serverError';
+import { formatTime } from '../../core/math/format';
+import { plural } from '../../core/i18n/plural';
+import { copyName, gameTitle, partyLine, whenText, type PartySummary } from '../../core/i18n/saveTexts';
+import { Alert, Modal, SkeletonRows } from '../ui';
+import { useNowTicker } from '../../hooks/useNowTicker';
+import { useConfirmDialog } from './ConfirmDialog';
+import { SaveRow, SaveSection } from './save/SaveRow';
+import { SaveVersions } from './save/SaveVersions';
 
 interface SaveInfo {
   id: number;
@@ -23,366 +53,700 @@ interface SaveManagerProps {
   onClose: () => void;
 }
 
+/** Открытая форма: Escape закрывает сначала её, а не всё окно. */
+type Form = { kind: 'copy' } | { kind: 'game' } | { kind: 'rename'; slotId: number } | null;
+
+type Summaries = { games: Record<number, PartySummary>; copies: Record<number, PartySummary> };
+
+/** Партия на экране — теми же словами, что и записанные: сервер о ней ещё ничего нового не знает. */
+function useCurrentParty(): PartySummary {
+  const chapter = useGameStore((s) => currentChapter(storyPrestigeOf(s)).number);
+  const buildings = useGameStore((s) => Object.keys(s.grid.tiles).length);
+  const sandbox = useGameStore((s) => isSandboxMap(s.maps.currentMapId));
+  return { chapter, buildings, credits: null, qp: null, sandbox };
+}
+
+/** Поле имени с кнопками. Одно на новую копию, новую игру и переименование. */
+function NameRow({
+  initial,
+  label,
+  submit,
+  busy,
+  onSubmit,
+  onCancel,
+}: {
+  initial: string;
+  label: string;
+  submit: string;
+  busy: boolean;
+  onSubmit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(initial);
+  return (
+    <form
+      className="mt-1 flex flex-wrap items-center gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (name.trim()) onSubmit(name.trim());
+      }}
+    >
+      <input
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onFocus={(e) => e.target.select()}
+        autoFocus
+        maxLength={80}
+        aria-label={label}
+        placeholder={label}
+        className="hud-touch min-w-0 flex-1 basis-48 px-3 py-1.5 text-sm"
+      />
+      <button type="submit" className="btn btn-primary hud-touch" disabled={busy || !name.trim()}>
+        {submit}
+      </button>
+      <button type="button" className="btn hud-touch" onClick={onCancel}>
+        Отмена
+      </button>
+    </form>
+  );
+}
+
 export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
-  const [saves, setSaves] = useState<SaveInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [showNewSaveDialog, setShowNewSaveDialog] = useState(false);
-  const [newSaveName, setNewSaveName] = useState('');
+  const [saves, setSaves] = useState<SaveInfo[] | null>(null);
+  const [slots, setSlots] = useState<GameSlot[] | null>(null);
+  const [currentSlotId, setCurrentSlotId] = useState<number | null>(null);
+  const [summaries, setSummaries] = useState<Summaries>({ games: {}, copies: {} });
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  
-  const {
-    confirm: showConfirm,
-    DialogComponent: ConfirmDialogComponent,
-    isConfirmOpen,
-  } = useConfirmDialog();
+  const [done, setDone] = useState('');
+  const [form, setForm] = useState<Form>(null);
+  /** Копия, у которой раскрыты прежние версии. */
+  const [versionsOf, setVersionsOf] = useState<number | null>(null);
+  /** Растёт с каждым перечитыванием списков: вместе с ними перечитываются и версии. */
+  const [revision, setRevision] = useState(0);
+  const now = useNowTicker(1000);
 
-  const getSavesList = useGameStore(state => state.getSavesList);
-  const saveGameManual = useGameStore(state => state.saveGameManual);
-  const deleteSave = useGameStore(state => state.deleteSave);
-  const overwriteSave = useGameStore(state => state.overwriteSave);
+  const { confirm, DialogComponent: ConfirmDialogComponent, isConfirmOpen } = useConfirmDialog();
   const session = useSaveSession();
+  const party = useCurrentParty();
+
+  const getSavesList = useGameStore((state) => state.getSavesList);
+  const saveGame = useGameStore((state) => state.saveGame);
+  const saveGameManual = useGameStore((state) => state.saveGameManual);
+  const deleteSave = useGameStore((state) => state.deleteSave);
+  const overwriteSave = useGameStore((state) => state.overwriteSave);
+
+  const { slotId } = session;
+  const load = useCallback(async () => {
+    // База не открылась и слот неизвестен — остаются только другие игры.
+    const [list, games] = await Promise.all([slotId === null ? null : getSavesList(), getGameSlots()]);
+    setSaves(list?.ok && list.saves ? list.saves : []);
+    // «Сейчас» — игра этой вкладки. Сервер помнит последнюю открытую, а её могли открыть рядом.
+    const mine = slotId ?? games.currentSlotId ?? null;
+    setCurrentSlotId(mine);
+    setSlots(games.ok && games.slots ? games.slots : []);
+    setRevision((n) => n + 1);
+    if (list && !list.ok) setError(`Список копий не загрузился. ${saveProblemText(list.error ?? 'NETWORK')}`);
+    if (!games.ok) setError(serverErrorText(games, 'Не удалось загрузить список игр', SLOT_ERROR_TEXT));
+    if (mine !== null) setSummaries(await getSlotSummary(mine));
+  }, [getSavesList, slotId]);
 
   useEffect(() => {
-    if (isOpen) {
-      loadSaves();
-    }
-  }, [isOpen]);
+    if (isOpen) void load();
+  }, [isOpen, load]);
 
-  // Escape внутри окна: сначала закрывается форма «Новое сохранение», и только
-  // потом — сам менеджер (этим уже занимается Modal). Перехват на window в фазе
-  // capture не даёт нажатию дойти до слушателя Modal на document; тот же приём,
-  // что в components/admin/AdminPlayerDetail.tsx. Пока открыт диалог
-  // подтверждения, Escape принадлежит ему — он перехватывает нажатие сам.
+  // Перехват на window в фазе capture не даёт нажатию дойти до слушателя Modal на document; тот же приём, что в
+  // components/admin/AdminPlayerDetail.tsx. Пока открыт вопрос, Escape принадлежит ему.
   useEffect(() => {
-    if (!isOpen || isConfirmOpen || !showNewSaveDialog) return;
+    if (!isOpen || isConfirmOpen || form === null) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       event.stopImmediatePropagation();
       event.preventDefault();
-      setShowNewSaveDialog(false);
-      setNewSaveName('');
-      setError('');
+      setForm(null);
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [isOpen, isConfirmOpen, showNewSaveDialog]);
+  }, [isOpen, isConfirmOpen, form]);
 
-  const loadSaves = async () => {
-    setLoading(true);
-    const result = await getSavesList();
-    if (result.ok && result.saves) {
-      setSaves(result.saves);
+  /** Одно действие за раз: вторая кнопка, нажатая до ответа сервера, работала бы с уже устаревшим списком. */
+  const act = async (work: () => Promise<void>) => {
+    if (busy) return;
+    setBusy(true);
+    setError('');
+    setDone('');
+    try {
+      await work();
+    } catch (e) {
+      console.error('[saves] действие не выполнено:', e);
+      setError('Не получилось. Обновите страницу и попробуйте ещё раз.');
+    } finally {
+      setBusy(false);
     }
-    setLoading(false);
   };
 
-  /*
-   * Открыть копию — значит уйти из нынешней партии, а кнопка стоит в списке рядом с «Перезаписать»:
-   * одно случайное касание переносило на месяц назад без единого слова (bigplan 71).
-   */
-  const handleLoadSave = async (save: SaveInfo) => {
-    const copy = `«${save.name}» от ${formatDate(save.updated_at)}`;
-    const agreed = await showConfirm({
-      title: 'Открыть эту копию?',
-      message: getSaveSession().loaded
-        ? `Игра вернётся к копии ${copy}.\n\nНынешняя партия (зданий на карте: ${
-            Object.keys(useGameStore.getState().grid.tiles).length
-          }) сначала запишется и останется в «Прежних версиях».`
-        : `Игра откроется с копии ${copy}.`,
+  // ---------- Сейчас ----------
+
+  const saveNow = () =>
+    act(async () => {
+      const result = await saveGame();
+      if (result.ok) setDone('Партия записана.');
+      else setError(saveProblemText(result.error));
+    });
+
+  // ---------- Открыть копию или версию ----------
+
+  /** Уйти из нынешней партии — всегда вопрос: одно касание переносило на месяц назад без единого слова (bigplan 71). */
+  const askOpen = (what: string) =>
+    confirm({
+      title: 'Открыть эту партию?',
+      message: session.loaded
+        ? `Игра вернётся к партии: ${what}.\n\nНынешняя (${partyLine(party)}) сначала запишется и останется в этом же окне, в «Вернуться назад».`
+        : `Игра откроется с партии: ${what}.`,
       type: 'warning',
-      confirmText: 'Открыть копию',
+      confirmText: 'Открыть',
       cancelText: 'Остаться',
     });
-    if (!agreed) return;
 
-    setLoading(true);
-    setError('');
-    try {
-      const result = await openSaveCopy(save.id, showConfirm);
-      if (result.ok) {
-        notify.success(`Открыта копия ${copy}`);
-        onClose();
-        // Не перезагружаем страницу - состояние уже применено через set()
-      } else if (result.error !== 'CANCELLED') {
-        setError(result.message ?? `Сохранение не открылось. ${saveProblemText(result.error)}`);
+  type Opened = Awaited<ReturnType<typeof openSaveVersion>>;
+  const showOpened = (result: Opened, what: string) => {
+    if (result.ok) {
+      // Перезагрузки страницы нет: состояние уже применено.
+      notify.success(`Открыта партия: ${what}`);
+      onClose();
+      return;
+    }
+    if (result.error === 'SAVE_ON_SCREEN') setError('Это и есть партия на экране. Выберите версию в «Вернуться назад».');
+    else if (result.error !== 'CANCELLED') setError(result.message ?? `Партия не открылась. ${saveProblemText(result.error)}`);
+    if (result.keptAs) {
+      setDone(`Версия осталась в «Моих копиях»: «${result.keptAs}».`);
+      void load();
+    }
+  };
+
+  const openSave = (save: SaveInfo, what: string) =>
+    act(async () => {
+      if (await askOpen(what)) showOpened(await openSaveCopy(save.id, confirm), what);
+    });
+
+  const openVersion = (version: SaveVersion, what: string) =>
+    act(async () => {
+      if (await askOpen(what)) showOpened(await openSaveVersion(version.id, confirm), what);
+    });
+
+  const keepVersion = (version: SaveVersion) =>
+    act(async () => {
+      const copy = await restoreSaveVersion(version.id);
+      if (copy.ok) setDone(`Добавлено в «Мои копии»: «${copy.name}».`);
+      else setError(saveProblemText(copy.error));
+      await load();
+    });
+
+  // ---------- Копии ----------
+
+  const createCopy = (name: string) =>
+    act(async () => {
+      const result = await saveGameManual(name);
+      if (!result.ok) {
+        setError(result.error === 'SAVE_NAME_EXISTS' ? 'Копия с таким названием уже есть.' : `Копия не создана. ${saveProblemText(result.error ?? 'NETWORK')}`);
+        return;
       }
-    } catch (e) {
-      console.error('💥 Исключение при загрузке:', e);
-      setError('Сохранение не открылось. Обновите страницу и попробуйте ещё раз.');
-    }
-    setLoading(false);
-  };
+      setForm(null);
+      setDone(`Копия «${name}» создана.`);
+      await load();
+    });
 
-  const handleCreateSave = async () => {
-    if (!newSaveName.trim()) {
-      setError('Введите название сохранения');
-      return;
-    }
-
-    setLoading(true);
-    setError('');
-    const result = await saveGameManual(newSaveName);
-    if (result.ok) {
-      setShowNewSaveDialog(false);
-      setNewSaveName('');
-      await loadSaves();
-    } else {
-      if (result.error === 'SAVE_NAME_EXISTS') {
-        setError('Сохранение с таким именем уже существует');
-      } else {
-        setError(`Сохранение не создано. ${saveProblemText(result.error ?? 'NETWORK')}`);
+  const overwriteCopy = (save: SaveInfo) =>
+    act(async () => {
+      const agreed = await confirm({
+        title: 'Записать сюда нынешнюю партию?',
+        message: `В копии «${save.name}» будет то, что сейчас на экране. Прежнее её содержимое останется в «Прежних версиях» этой копии.`,
+        type: 'warning',
+        confirmText: 'Записать',
+        cancelText: 'Отмена',
+      });
+      if (!agreed) return;
+      const result = await overwriteSave(save.id, save.name, save.revision);
+      if (result.ok) setDone(`Копия «${save.name}» обновлена.`);
+      else {
+        setError(
+          result.error === 'SAVE_OUTDATED'
+            ? 'Эту копию изменили в другом месте. Список обновлён — проверьте дату и повторите.'
+            : `Копия не записана. ${saveProblemText(result.error ?? 'NETWORK')}`,
+        );
       }
-    }
-    setLoading(false);
-  };
-
-  const handleDeleteSave = async (saveId: number) => {
-    const confirmed = await showConfirm({
-      title: 'Удаление сохранения',
-      message: 'Вы уверены, что хотите удалить это сохранение?',
-      type: 'warning',
-      confirmText: 'Удалить',
-      cancelText: 'Отмена',
+      await load();
     });
-    if (!confirmed) {
-      return;
-    }
 
-    setLoading(true);
-    const result = await deleteSave(saveId);
-    if (result.ok) {
-      await loadSaves();
-    } else {
-      setError('Ошибка удаления сохранения');
-    }
-    setLoading(false);
-  };
-
-  const handleOverwriteSave = async (saveId: number, saveName: string, revision?: number) => {
-    const confirmed = await showConfirm({
-      title: 'Перезапись сохранения',
-      message: `Вы уверены, что хотите перезаписать сохранение "${saveName}"? Текущий прогресс запишется вместо него; прежнее содержимое останется в «Прежних версиях».`,
-      type: 'warning',
-      confirmText: 'Перезаписать',
-      cancelText: 'Отмена',
+  const deleteCopy = (save: SaveInfo) =>
+    act(async () => {
+      const agreed = await confirm({
+        title: 'Удалить копию?',
+        message: `Копия «${save.name}» удалится вместе со своими прежними версиями. Вернуть её нельзя. Партия на экране не изменится.`,
+        type: 'alert',
+        confirmText: 'Удалить',
+        cancelText: 'Отмена',
+      });
+      if (!agreed) return;
+      const result = await deleteSave(save.id);
+      if (!result.ok) setError(`Копия не удалена. ${saveProblemText(result.error ?? 'NETWORK')}`);
+      await load();
     });
-    if (!confirmed) {
-      return;
-    }
 
-    setLoading(true);
+  const deleteAllCopies = (count: number) =>
+    act(async () => {
+      const agreed = await confirm({
+        title: `Удалить все копии (${count})?`,
+        message: 'Удалятся все копии этой игры вместе с их прежними версиями. Вернуть их нельзя. Сама партия и «Вернуться назад» останутся.',
+        type: 'alert',
+        confirmText: 'Удалить все',
+        cancelText: 'Отмена',
+      });
+      if (!agreed) return;
+      const result = await deleteManualCopies();
+      const deleted = `Удалено ${result.deleted} ${plural(result.deleted, 'копия', 'копии', 'копий')}.`;
+      if (result.ok) setDone(deleted);
+      else setError(`${saveProblemText(result.error ?? 'NETWORK')} ${deleted}`);
+      await load();
+    });
+
+  // ---------- Игры ----------
+
+  const createGame = (name: string) =>
+    act(async () => {
+      // Новая игра сразу становится текущей — нынешнюю записываем до этого, а не теряем (п. 22 аудита).
+      if (!(await keepProgressBeforeLeaving(confirm))) return;
+      const result = await createGameSlot(name);
+      if (result.ok && result.slot) leaveForAnotherGame();
+      else setError(serverErrorText(result, 'Игра не создана', SLOT_ERROR_TEXT));
+    });
+
+  const switchGame = (slot: GameSlot) =>
+    act(async () => {
+      const agreed = await confirm({
+        title: `Перейти в игру «${gameTitle(slot.name)}»?`,
+        message: 'Нынешняя партия запишется — к ней можно вернуться из этого же окна.',
+        type: 'warning',
+        confirmText: 'Перейти',
+        cancelText: 'Остаться',
+      });
+      if (!agreed || !(await keepProgressBeforeLeaving(confirm))) return;
+      const result = await switchGameSlot(slot.id);
+      if (result.ok) leaveForAnotherGame();
+      else setError(serverErrorText(result, 'Не удалось открыть игру', SLOT_ERROR_TEXT));
+    });
+
+  const renameGame = (id: number, name: string) =>
+    act(async () => {
+      const result = await updateGameSlot(id, name);
+      if (!result.ok) {
+        setError(serverErrorText(result, 'Название не изменено', SLOT_ERROR_TEXT));
+        return;
+      }
+      setForm(null);
+      await load();
+    });
+
+  const removeGame = (slot: GameSlot) =>
+    act(async () => {
+      const agreed = await confirm({
+        title: `Удалить игру «${gameTitle(slot.name)}»?`,
+        message:
+          'Партия, все её копии и прежние версии исчезнут навсегда.' +
+          (slot.id === currentSlotId ? '\n\nВы сейчас играете в неё: откроется другая ваша игра, а если других нет, начнётся новая.' : ''),
+        type: 'alert',
+        confirmText: 'Удалить игру',
+        cancelText: 'Отмена',
+      });
+      if (!agreed) return;
+      // Удалили игру этой вкладки — страница перезагрузится в ту, на которую переключил сервер.
+      const result = await deleteGame(slot.id);
+      if (!result.ok) setError(serverErrorText(result, 'Игра не удалена', SLOT_ERROR_TEXT));
+      await load();
+    });
+
+  // ---------- Файл ----------
+
+  const toFile = () => {
     setError('');
-    const result = await overwriteSave(saveId, saveName, revision);
-    if (result.ok) {
-      await loadSaves();
-      setError('');
-    } else {
-      setError(
-        result.error === 'SAVE_OUTDATED'
-          ? 'Это сохранение изменили в другом месте. Список обновлён — проверьте дату и повторите.'
-          : `Сохранение не перезаписано. ${saveProblemText(result.error ?? 'NETWORK')}`,
-      );
-      if (result.error === 'SAVE_OUTDATED') await loadSaves();
+    const save = exportSaveText();
+    if (!save) {
+      setError('База ещё не загружена — сохранять в файл нечего.');
+      return;
     }
-    setLoading(false);
+    const url = URL.createObjectURL(new Blob([save], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    // Двоеточия из ISO-даты в именах файлов Windows не принимает.
+    link.download = `yggdrasil_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setDone(`Файл «${link.download}» — в загрузках браузера.`);
   };
 
-  const formatDate = (dateStr: string) => {
-    const date = new Date(dateStr);
-    return date.toLocaleString('ru-RU', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
+  const fromFile = () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = '.json';
+    input.onchange = () => {
+      const file = input.files?.[0];
+      if (file) void act(() => importFile(file));
+    };
+    input.click();
+  };
+
+  const importFile = async (file: File) => {
+    const imported = await importSaveText(await file.text());
+    if (!imported.ok) {
+      setError(`Файл не прочитан. ${saveProblemText(imported.error)}`);
+      return;
+    }
+    await load();
+    const open = await confirm({
+      title: 'Партия из файла добавлена',
+      message:
+        `Она лежит в «Моих копиях» под именем «${imported.name}».\n\n` +
+        'Открыть её сейчас? Нынешняя партия запишется и останется в «Вернуться назад».',
+      type: 'warning',
+      confirmText: 'Открыть',
+      cancelText: 'Позже',
     });
+    if (open) showOpened(await openSaveCopy(imported.saveId, confirm), 'из файла');
+    else setDone(`Добавлено в «Мои копии»: «${imported.name}».`);
   };
-
-  /** Правка позже создания: у части строк отметка создания новее на доли секунды, и это не правка. */
-  const isEdited = (save: SaveInfo) => Date.parse(save.updated_at) - Date.parse(save.created_at) >= 60_000;
 
   if (!isOpen) return null;
 
-  const manualSaves = saves.filter(s => s.save_type === 'manual' && !isPartyOnScreen(session, s.id));
+  const slot = slots?.find((s) => s.id === currentSlotId);
+  const otherGames = slots?.filter((s) => s.id !== currentSlotId) ?? [];
+  const copies = saves?.filter((s) => s.save_type === 'manual') ?? [];
   /*
-   * Партия на экране — отдельно и без «Загрузить» (bigplan 73): перед открытием игра дописывает в эту же строку последние
-   * секунды, и кнопка возвращала ровно то, что уже перед глазами. Откат — «Прежние версии» под ней.
+   * Рабочую строку «открыть» нельзя (isPartyOnScreen): перед открытием игра дописывает в неё последние секунды, и
+   * кнопка вернула бы ровно то, что уже перед глазами. Остальные автосохранения — база не открылась или строку держит
+   * другая вкладка — это путь назад, и открыть их есть смысл.
    */
-  const current = saves.find(s => isPartyOnScreen(session, s.id));
-  const autoSaves = saves.filter(s => s.save_type === 'auto' && s !== current);
+  const working = saves?.find((s) => isPartyOnScreen(session, s.id));
+  const autoSaves = saves?.filter((s) => s.save_type === 'auto' && s !== working) ?? [];
+  const historyOf = working ?? autoSaves[0];
+
+  const savedText =
+    session.lastSavedAt === null ? 'ещё не записана' : `записана ${agoText(now - session.lastSavedAt)}`;
+
+  const gameMenu = (game: GameSlot) => (close: () => void) => (
+    <>
+      <button
+        type="button"
+        className="btn hud-touch"
+        disabled={busy}
+        onClick={() => {
+          close();
+          setForm({ kind: 'rename', slotId: game.id });
+        }}
+      >
+        Переименовать
+      </button>
+      <button
+        type="button"
+        className="btn btn-danger hud-touch"
+        disabled={busy}
+        onClick={() => {
+          close();
+          void removeGame(game);
+        }}
+      >
+        Удалить игру
+      </button>
+      <span className="text-xs text-content-muted">
+        Начата {whenText(game.created_at, now)}
+        {game.play_time_seconds >= 60 && ` · наиграно ${formatTime(game.play_time_seconds)}`}
+      </span>
+    </>
+  );
+
+  const renameForm = (game: GameSlot) =>
+    form?.kind === 'rename' &&
+    form.slotId === game.id && (
+      <NameRow
+        initial={game.name}
+        label="Название игры"
+        submit="Переименовать"
+        busy={busy}
+        onSubmit={(name) => void renameGame(game.id, name)}
+        onCancel={() => setForm(null)}
+      />
+    );
 
   return (
     <>
-    <Modal
-      open
-      onClose={onClose}
-      title="Управление сохранениями"
-      icon={<Save className="w-5 h-5" />}
-      size="lg"
-    >
-        {/* Content */}
-        <div className="p-4 space-y-4">
-          {error && <Alert tone="danger"><span className="whitespace-pre-line">{error}</span></Alert>}
+      <Modal
+        open
+        onClose={onClose}
+        title="Сохранения"
+        icon={<Save className="h-5 w-5" />}
+        size="lg"
+        footer={
+          <p className="text-center text-xs text-content-muted">Сейф биржи, гильдия и чат — общие для всех игр.</p>
+        }
+      >
+        {/* Липкая: ответ на кнопку внизу списка иначе появлялся бы выше края экрана. */}
+        {(error || done) && (
+          <div className="sticky top-0 z-10 bg-surface-1 p-2">
+            <Alert tone={error ? 'danger' : 'accent'} onDismiss={() => (setError(''), setDone(''))}>
+              <span className="whitespace-pre-line">{[error, done].filter(Boolean).join('\n')}</span>
+            </Alert>
+          </div>
+        )}
 
-          {/* New Save Button */}
-          <button
-            onClick={() => setShowNewSaveDialog(true)}
-            disabled={loading}
-            className="w-full bg-cyan-600 hover:bg-cyan-700 disabled:bg-gray-600 text-white font-bold py-3 px-4 rounded flex items-center justify-center gap-2 transition-colors"
-          >
-            <Plus className="w-5 h-5" />
-            Создать новое сохранение
-          </button>
+        {session.loaded ? (
+          <SaveSection title="Сейчас">
+            <SaveRow
+              title={slot ? gameTitle(slot.name) : 'Эта партия'}
+              meta={
+                <>
+                  {partyLine(party)} ·{' '}
+                  <span className={session.failingSince === null ? '' : 'text-warning'}>
+                    {session.saving ? 'записывается…' : savedText}
+                  </span>
+                </>
+              }
+              action={
+                <button type="button" className="btn btn-primary hud-touch shrink-0" disabled={busy} onClick={() => void saveNow()}>
+                  Сохранить
+                </button>
+              }
+              more={slot && gameMenu(slot)}
+            >
+              {slot && renameForm(slot)}
+              {session.failingSince !== null && (
+                <p className="mt-1 text-xs text-warning">{saveProblemText(session.lastError ?? 'NETWORK')}</p>
+              )}
+            </SaveRow>
+            <p className="text-xs text-content-muted">
+              Записывается сама каждые 30 секунд и хранится на сервере: продолжить можно с любого устройства.
+            </p>
+          </SaveSection>
+        ) : (
+          <SaveSection title="Сейчас">
+            <p className="text-sm text-warning">База не открылась. Откройте одну из записанных партий или другую игру.</p>
+          </SaveSection>
+        )}
 
-          {/* New Save Dialog */}
-          {showNewSaveDialog && (
-            <div className="bg-gray-800 border border-cyan-500/30 rounded p-4 space-y-3">
-              <h3 className="text-cyan-400 font-bold">Новое сохранение</h3>
-              <input
-                type="text"
-                value={newSaveName}
-                onChange={(e) => setNewSaveName(e.target.value)}
-                placeholder="Название сохранения"
-                className="w-full bg-gray-900 border border-gray-700 rounded px-3 py-2 text-white focus:border-cyan-500 focus:outline-none"
-                autoFocus
+        {slotId !== null && (
+          <SaveSection title="Вернуться назад">
+            {saves === null && <SkeletonRows rows={2} />}
+            {autoSaves.map((save) => {
+              const when = whenText(save.updated_at, now);
+              return (
+                <SaveRow
+                  key={save.id}
+                  title={when}
+                  meta="последняя запись этой игры"
+                  action={
+                    <button type="button" className="btn hud-touch shrink-0" disabled={busy} onClick={() => void openSave(save, when)}>
+                      Открыть
+                    </button>
+                  }
+                />
+              );
+            })}
+            {historyOf ? (
+              <SaveVersions
+                key={historyOf.id}
+                saveId={historyOf.id}
+                revision={revision}
+                now={now}
+                busy={busy}
+                onOpen={(version, label) => void openVersion(version, label)}
+                onKeep={(version) => void keepVersion(version)}
               />
-              <div className="flex gap-2">
-                <button
-                  onClick={handleCreateSave}
-                  disabled={loading}
-                  className="flex-1 bg-cyan-600 hover:bg-cyan-700 disabled:bg-gray-600 text-white font-bold py-2 px-4 rounded"
-                >
-                  Создать
-                </button>
-                <button
-                  onClick={() => {
-                    setShowNewSaveDialog(false);
-                    setNewSaveName('');
-                    setError('');
-                  }}
-                  className="flex-1 bg-gray-700 hover:bg-gray-600 text-white font-bold py-2 px-4 rounded"
-                >
-                  Отмена
-                </button>
-              </div>
-            </div>
-          )}
+            ) : (
+              saves !== null && <p className="text-xs text-content-muted">Пока некуда: партия ещё ни разу не записана.</p>
+            )}
+          </SaveSection>
+        )}
 
-          {/* Партия на экране */}
-          {current && (
-            <div className="space-y-2">
-              <h3 className="text-lg font-bold text-cyan-400">Партия на экране</h3>
-              <div className="bg-gray-800 border border-cyan-500/50 rounded p-3">
-                <div className="text-sm text-gray-300">
-                  Записывается сама. Последняя запись:{' '}
-                  {formatDate(session.lastSavedAt === null ? current.updated_at : new Date(session.lastSavedAt).toISOString())}
-                </div>
-                <p className="mt-1 text-sm text-gray-400">
-                  Вернуться назад: выберите версию в «Прежних версиях» — она появится копией в «Ваших сохранениях», и её
-                  можно загрузить.
-                </p>
-                <SaveHistory saveId={current.id} onRestored={() => void loadSaves()} />
-              </div>
-            </div>
-          )}
-
-          {/* Manual Saves */}
-          {manualSaves.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-lg font-bold text-cyan-400">Ваши сохранения</h3>
-              {manualSaves.map(save => (
-                <div
+        {slotId !== null && (
+          <SaveSection
+            title="Мои копии"
+            action={
+              session.loaded && form?.kind !== 'copy' && (
+                <button type="button" className="btn hud-touch" disabled={busy} onClick={() => setForm({ kind: 'copy' })}>
+                  <Plus size={14} /> Создать копию
+                </button>
+              )
+            }
+          >
+            {form?.kind === 'copy' && (
+              <NameRow
+                initial={copyName(party.chapter ?? 1, now)}
+                label="Название копии"
+                submit="Создать"
+                busy={busy}
+                onSubmit={(name) => void createCopy(name)}
+                onCancel={() => setForm(null)}
+              />
+            )}
+            {saves === null && <SkeletonRows rows={2} />}
+            {saves !== null && copies.length === 0 && (
+              <p className="text-xs text-content-muted">
+                Копий нет. Копия — это закладка: партия идёт дальше, а к ней можно вернуться и через месяц.
+              </p>
+            )}
+            {copies.map((save) => {
+              const line = [whenText(save.updated_at, now), partyLine(summaries.copies[save.id])].filter(Boolean).join(' · ');
+              return (
+                <SaveRow
                   key={save.id}
-                  className="bg-gray-800 border border-gray-700 rounded p-3 flex items-center justify-between hover:border-cyan-500/50 transition-colors"
-                >
-                  <div className="flex-1">
-                    <div className="font-bold text-white">{save.name}</div>
-                    <div className="text-sm text-gray-400">
-                      Создано: {formatDate(save.created_at)}
-                      {isEdited(save) && (
-                        <> • Изменено: {formatDate(save.updated_at)}</>
+                  title={save.name}
+                  meta={line}
+                  action={
+                    <button
+                      type="button"
+                      className="btn hud-touch shrink-0"
+                      disabled={busy}
+                      aria-label={`Открыть копию «${save.name}»`}
+                      onClick={() => void openSave(save, `«${save.name}» · ${line}`)}
+                    >
+                      Открыть
+                    </button>
+                  }
+                  more={(close) => (
+                    <>
+                      {session.loaded && (
+                        <button
+                          type="button"
+                          className="btn hud-touch"
+                          disabled={busy}
+                          onClick={() => {
+                            close();
+                            void overwriteCopy(save);
+                          }}
+                        >
+                          Записать сюда нынешнюю партию
+                        </button>
                       )}
-                    </div>
-                    <SaveHistory saveId={save.id} onRestored={() => void loadSaves()} />
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => void handleLoadSave(save)}
-                      disabled={loading}
-                      className="bg-green-600 hover:bg-green-700 disabled:bg-gray-600 text-white p-2 rounded transition-colors"
-                      title="Загрузить"
-                      aria-label={`Загрузить сохранение «${save.name}»`}
-                    >
-                      <Download className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleOverwriteSave(save.id, save.name, save.revision)}
-                      disabled={loading}
-                      className="bg-blue-600 hover:bg-blue-700 disabled:bg-gray-600 text-white p-2 rounded transition-colors"
-                      title="Перезаписать текущим прогрессом"
-                      aria-label={`Перезаписать сохранение «${save.name}» текущим прогрессом`}
-                    >
-                      <RefreshCw className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => handleDeleteSave(save.id)}
-                      disabled={loading}
-                      className="bg-red-600 hover:bg-red-700 disabled:bg-gray-600 text-white p-2 rounded transition-colors"
-                      title="Удалить"
-                      aria-label={`Удалить сохранение «${save.name}»`}
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Auto Saves */}
-          {autoSaves.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-lg font-bold text-cyan-400">Прежние автосохранения</h3>
-              {autoSaves.map(save => (
-                <div
-                  key={save.id}
-                  className="bg-gray-800 border border-gray-700 rounded p-3 flex items-center justify-between hover:border-cyan-500/50 transition-colors opacity-75"
+                      <button
+                        type="button"
+                        className="btn hud-touch"
+                        aria-expanded={versionsOf === save.id}
+                        onClick={() => {
+                          close();
+                          setVersionsOf(versionsOf === save.id ? null : save.id);
+                        }}
+                      >
+                        {versionsOf === save.id ? 'Скрыть прежние версии' : 'Прежние версии'}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger hud-touch"
+                        disabled={busy}
+                        onClick={() => {
+                          close();
+                          void deleteCopy(save);
+                        }}
+                      >
+                        Удалить копию
+                      </button>
+                    </>
+                  )}
                 >
-                  <div className="flex-1">
-                    <div className="font-bold text-gray-300">{save.name}</div>
-                    <div className="text-sm text-gray-500">
-                      {formatDate(save.created_at)}
-                      {isEdited(save) && <> • Изменено: {formatDate(save.updated_at)}</>}
+                  {versionsOf === save.id && (
+                    <div className="mt-2 border-t border-edge pt-2">
+                      <SaveVersions
+                        saveId={save.id}
+                        revision={revision}
+                        now={now}
+                        busy={busy}
+                        onOpen={(version, label) => void openVersion(version, label)}
+                        onKeep={(version) => void keepVersion(version)}
+                      />
                     </div>
-                    <SaveHistory saveId={save.id} onRestored={() => void loadSaves()} />
-                  </div>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={() => void handleLoadSave(save)}
-                      disabled={loading}
-                      className="bg-green-600 hover:bg-green-700 disabled:bg-gray-600 text-white p-2 rounded transition-colors"
-                      title="Загрузить"
-                      aria-label={`Загрузить автосохранение «${save.name}»`}
-                    >
-                      <Download className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
+                  )}
+                </SaveRow>
+              );
+            })}
+            {copies.length > 1 && (
+              <button type="button" className="btn btn-ghost hud-touch" disabled={busy} onClick={() => void deleteAllCopies(copies.length)}>
+                Удалить все копии ({copies.length})…
+              </button>
+            )}
+          </SaveSection>
+        )}
 
-          {!loading && manualSaves.length === 0 && (
-            <EmptyState title="Ручных копий ещё нет" hint="Партия записывается сама. Копия нужна, чтобы вернуться к этому моменту." icon={<Save className="w-6 h-6" />} />
+        <SaveSection
+          title="Другие игры"
+          action={
+            form?.kind !== 'game' && (
+              <button type="button" className="btn hud-touch" disabled={busy} onClick={() => setForm({ kind: 'game' })}>
+                <Plus size={14} /> Новая игра
+              </button>
+            )
+          }
+        >
+          {form?.kind === 'game' && (
+            <>
+              <NameRow
+                initial=""
+                label="Название новой игры"
+                submit="Начать"
+                busy={busy}
+                onSubmit={(name) => void createGame(name)}
+                onCancel={() => setForm(null)}
+              />
+              <p className="text-xs text-content-muted">Начнётся с первой главы. Нынешняя партия запишется и останется в этом списке.</p>
+            </>
           )}
+          {slots === null && <SkeletonRows rows={2} />}
+          {slots !== null && otherGames.length === 0 && (
+            <p className="text-xs text-content-muted">Других игр нет. Новая начинается с первой главы, а эта никуда не денется.</p>
+          )}
+          {otherGames.map((game) => (
+            <SaveRow
+              key={game.id}
+              title={gameTitle(game.name)}
+              meta={
+                <>
+                  {[
+                    partyLine(summaries.games[game.id], { money: false }),
+                    game.last_played_at && `играли ${whenText(game.last_played_at, now)}`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                  {game.description && <span className="block break-words">{game.description}</span>}
+                </>
+              }
+              action={
+                <button
+                  type="button"
+                  className="btn hud-touch shrink-0"
+                  disabled={busy}
+                  aria-label={`Перейти в игру «${gameTitle(game.name)}»`}
+                  onClick={() => void switchGame(game)}
+                >
+                  Перейти
+                </button>
+              }
+              more={gameMenu(game)}
+            >
+              {renameForm(game)}
+            </SaveRow>
+          ))}
+        </SaveSection>
 
-          {loading && <SkeletonRows rows={3} />}
-        </div>
-    </Modal>
-    {/* После <Modal>: подтверждение — вложенное окно, и его слой в стеке Modal
-        назначается по порядку монтирования. Порядок в JSX держим тем же, чтобы слой
-        оставался верным даже если оба окна смонтируются в одном коммите. */}
-    <ConfirmDialogComponent />
+        <SaveSection title="Файл">
+          <div className="flex flex-wrap gap-2">
+            <button type="button" className="btn hud-touch" disabled={busy || !session.loaded} onClick={toFile}>
+              <Save size={14} /> Сохранить в файл
+            </button>
+            <button type="button" className="btn hud-touch" disabled={busy || !session.loaded} onClick={fromFile}>
+              <FolderOpen size={14} /> Открыть из файла
+            </button>
+          </div>
+          <p className="text-xs text-content-muted">Файл — запасная копия этой партии на вашем устройстве.</p>
+        </SaveSection>
+      </Modal>
+      {/* После <Modal>: подтверждение — вложенное окно, и его слой в стеке Modal назначается по порядку монтирования. */}
+      <ConfirmDialogComponent />
     </>
   );
 };

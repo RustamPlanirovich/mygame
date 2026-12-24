@@ -22,8 +22,8 @@ describe('переход в биржу и гильдию', () => {
   });
 
   it('гильдия — свой раздел, а не вкладка биржи', () => {
-    useUiStore.getState().openGuild('guild');
-    expect(useUiStore.getState()).toMatchObject({ section: 'guild', guildTab: 'guild' });
+    useUiStore.getState().openGuild('find');
+    expect(useUiStore.getState()).toMatchObject({ section: 'guild', guildTab: 'find' });
     expect(useUiStore.getState().marketTab).toBe('spot');
   });
 });

@@ -1,40 +1,22 @@
 import { useState, useEffect } from 'react';
-import {
-  getCurrentSession,
-  logout,
-  getGameSlots,
-} from '../../utils/settingsApi';
+import { getCurrentSession, logout } from '../../utils/settingsApi';
 import { useGameStore } from '../../features/gameStore';
-import { Save, LogOut, User, Mail, Shield, Clock, Gamepad2, Settings, HelpCircle } from 'lucide-react';
+import { Save, LogOut, Shield, Settings, HelpCircle } from 'lucide-react';
 import { Tabs } from '../ui';
 import { useUiStore } from '../../features/uiStore';
-import { getSaveSession, useSaveSession } from '../../features/saveRevision';
+import { useSaveSession } from '../../features/saveRevision';
+import { agoText } from '../../features/savePolicy';
+import { useNowTicker } from '../../hooks/useNowTicker';
 import { ProfileStats } from './ProfileStats';
 import { AccountSecurity } from '../auth/AccountSecurity';
 import { NameForm } from '../auth/NameForm';
 import { nextChangeLabel } from '../../core/auth/playerName';
 import { useOwnNameStore } from '../../features/ownNameStore';
 
-/**
- * Куда сейчас пишется прогресс. Игрок видел только кнопку «Управление сохранениями»
- * и не мог ответить на простой вопрос «в каком сохранении я нахожусь» — а сейвов на
- * слот несколько (ручные + до трёх автосохранений), и после загрузки чужого сейва
- * активным становится он.
- */
-interface ActiveSaveInfo {
-  slotName: string | null;
-  save: {
-    id: number;
-    name: string;
-    save_type: 'manual' | 'auto';
-    updated_at: string;
-  } | null;
-  savesCount: number;
-}
-
 interface ProfilePanelProps {
   onShowSaveManager: () => void;
-  onShowGameSlots: () => void;
+  /** Не нужен: «Мои игры» — часть «Сохранений». Уйдёт вместе с окном в GameApp. */
+  onShowGameSlots?: () => void;
   onClose: () => void;
   /** Справка — модалка уровня App (F1); профиль лишь зовёт её. */
   onShowHelp: () => void;
@@ -73,8 +55,7 @@ function OwnNameRow() {
   return (
     <div className="text-sm">
       <div className="flex items-center gap-2">
-        <User className="h-4 w-4 shrink-0 text-cyber-green" />
-        <span className="text-cyber-text-dim">Имя в игре:</span>
+        <span className="text-content-muted">Имя в игре:</span>
         <span className="min-w-0 break-words font-semibold text-content-primary">{own?.name ?? '…'}</span>
         <button
           type="button"
@@ -86,16 +67,37 @@ function OwnNameRow() {
         </button>
       </div>
       {/* Причина серой кнопки — рядом с ней, а не отказом после нажатия. */}
-      <p className="text-xs text-cyber-text-dim">
+      <p className="text-xs text-content-muted">
         Его видят другие игроки.{own?.nextChangeAt && ` Сменить снова можно ${nextChangeLabel(own.nextChangeAt)}.`}
       </p>
     </div>
   );
 }
 
+/** Отдельным компонентом: «N с назад» перерисовывает раз в секунду только эту строку. */
+function SavesRow({ onOpen }: { onOpen: () => void }) {
+  const now = useNowTicker(1000);
+  const savedAt = useSaveSession((s) => s.lastSavedAt);
+  const failing = useSaveSession((s) => s.failingSince !== null);
+  return (
+    <section className="flex items-center gap-3 rounded-md border border-edge bg-surface-3 p-3">
+      <div className="min-w-0 flex-1 text-sm">
+        <div className="text-content-primary">
+          {savedAt === null ? 'Партия ещё не записана' : `Партия записана ${agoText(now - savedAt)}`}
+        </div>
+        <p className={`text-xs ${failing ? 'text-warning' : 'text-content-muted'}`}>
+          {failing ? 'Последняя запись не прошла — откройте «Сохранения».' : 'Вернуться назад, копии, другие игры, файл.'}
+        </p>
+      </div>
+      <button type="button" className="btn btn-primary hud-touch shrink-0" onClick={onOpen}>
+        <Save className="h-4 w-4" /> Сохранения
+      </button>
+    </section>
+  );
+}
+
 export const ProfilePanel = ({
   onShowSaveManager,
-  onShowGameSlots,
   onClose,
   onShowHelp,
   onOpenAdmin,
@@ -107,14 +109,7 @@ export const ProfilePanel = ({
     createdAt: string;
     lastActivityAt: string;
   } | null>(null);
-  // null — ещё грузим; сама панель монтируется заново на каждое открытие профиля,
-  // так что отдельного обновления по событию не нужно.
-  const [activeSave, setActiveSave] = useState<ActiveSaveInfo | null>(null);
-
-  const getSavesList = useGameStore(state => state.getSavesList);
   const saveGame = useGameStore(state => state.saveGame);
-  // Первая запись новой игры приходит уже при открытом профиле: без этого в нём так и стояло бы «ещё нет».
-  const savedId = useSaveSession(state => state.saveId);
 
   useEffect(() => {
     const loadData = async () => {
@@ -134,46 +129,6 @@ export const ProfilePanel = ({
 
     loadData();
   }, []);
-
-  /*
-   * Слот и рабочая строка — из памяти ЭТОЙ вкладки (аудит 12.2026, п. 12). Указатели на сервере
-   * одни на весь аккаунт: после переключения игры в соседней вкладке профиль показывал бы её.
-   */
-  useEffect(() => {
-    let cancelled = false;
-
-    const loadActiveSave = async () => {
-      try {
-        const { saveId, slotId } = getSaveSession();
-        const [savesResult, slotsResult] = await Promise.all([
-          getSavesList(),
-          getGameSlots(),
-        ]);
-        if (cancelled) return;
-
-        const saves: ActiveSaveInfo['save'][] = savesResult.ok && Array.isArray(savesResult.saves)
-          ? savesResult.saves
-          : [];
-        const slotName = slotsResult.ok
-          ? slotsResult.slots?.find(slot => slot.id === slotId)?.name ?? null
-          : null;
-
-        setActiveSave({
-          slotName,
-          save: saves.find(save => save?.id === saveId) ?? null,
-          savesCount: saves.length,
-        });
-      } catch (error) {
-        console.error('Ошибка определения активного сохранения:', error);
-        if (!cancelled) setActiveSave({ slotName: null, save: null, savesCount: 0 });
-      }
-    };
-
-    loadActiveSave();
-    return () => {
-      cancelled = true;
-    };
-  }, [getSavesList, savedId]);
 
   const handleLogout = async () => {
     /*
@@ -201,17 +156,6 @@ export const ProfilePanel = ({
     }
   };
 
-  const formatDate = (dateString: string) => {
-    const date = new Date(dateString);
-    return date.toLocaleString('ru-RU', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
-  };
-
   return (
     <div>
       <div className="px-4 pt-3">
@@ -220,166 +164,70 @@ export const ProfilePanel = ({
       {tab === 'stats' ? (
         <ProfileStats onNavigate={onClose} />
       ) : (
-    <div className="p-4 space-y-6">
-      {/*
-        Настройки и справка продублированы здесь (Scens/17, §3.7): в профиль идут, когда
-        «что-то не так», и искать их в меню разделов в этот момент — лишний круг.
-      */}
-      <div className="flex flex-wrap gap-2">
-        <button
-          type="button"
-          className="btn flex items-center gap-1.5"
-          onClick={() => {
-            openSection('settings');
-            onClose();
-          }}
-        >
-          <Settings className="h-3.5 w-3.5" /> Настройки
-        </button>
-        <button
-          type="button"
-          className="btn flex items-center gap-1.5"
-          onClick={() => {
-            onClose();
-            onShowHelp();
-          }}
-        >
-          <HelpCircle className="h-3.5 w-3.5" /> Справка
-        </button>
-        {onOpenAdmin && (
-          <button
-            type="button"
-            className="btn flex items-center gap-1.5 text-warning"
-            onClick={() => {
-              onClose();
-              onOpenAdmin();
-            }}
-          >
-            <Shield className="h-3.5 w-3.5" /> Админ-панель
-          </button>
-        )}
-      </div>
+        <div className="space-y-3 p-4">
+          <section className="space-y-2 rounded-md border border-edge bg-surface-3 p-3">
+            <OwnNameRow />
+            {sessionInfo && (
+              <div className="text-sm">
+                <span className="text-content-muted">Почта: </span>
+                <span className="break-words text-content-primary">{sessionInfo.email}</span>
+                {/* Не «только вы»: её видит и администрация — по почте она находит счёт. */}
+                <p className="text-xs text-content-muted">
+                  Другие игроки не видят. Вы с нами с {new Date(sessionInfo.createdAt).toLocaleDateString('ru-RU')}.
+                </p>
+              </div>
+            )}
+          </section>
 
-      {/* Информация о пользователе */}
-      <div className="bg-cyber-darker border border-cyber-gray rounded-lg p-4 space-y-3">
-        <h3 className="text-lg font-bold text-cyber-green flex items-center gap-2">
-          <User className="w-5 h-5" />
-          Профиль пользователя
-        </h3>
+          {/* «Мои игры» и «Управление сохранениями» были двумя блоками и двумя окнами про одно (bigplan 73). */}
+          <SavesRow onOpen={onShowSaveManager} />
 
-        <OwnNameRow />
+          {/* Смена пароля и устройства со входом (bigplan 55) */}
+          <AccountSecurity email={sessionInfo?.email} />
 
-        {sessionInfo && (
-          <div className="space-y-2 text-sm">
-            <div className="flex items-center gap-2 text-cyan-400">
-              <Mail className="w-4 h-4" />
-              <span className="text-cyber-text-dim">Email:</span>
-              <span className="min-w-0 break-words font-mono">{sessionInfo.email}</span>
-              {/* Не «только вы»: её видит и администрация — по почте она находит счёт. */}
-              <span className="text-xs text-cyber-text-dim">другие игроки не видят</span>
-            </div>
-            
-            <div className="flex items-center gap-2 text-green-400">
-              <Shield className="w-4 h-4" />
-              <span className="text-cyber-text-dim">Создано:</span>
-              <span className="font-mono text-xs">{formatDate(sessionInfo.createdAt)}</span>
-            </div>
-            
-            <div className="flex items-center gap-2 text-yellow-400">
-              <Clock className="w-4 h-4" />
-              <span className="text-cyber-text-dim">Активность:</span>
-              <span className="font-mono text-xs">{formatDate(sessionInfo.lastActivityAt)}</span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Смена пароля и устройства со входом (bigplan 55) */}
-      <AccountSecurity email={sessionInfo?.email} />
-
-      {/* Мои игры */}
-      <div className="bg-cyber-darker border border-green-500/30 rounded-lg p-4 space-y-3">
-        <h3 className="text-base font-bold text-green-400 flex items-center gap-2">
-          <Gamepad2 className="w-4 h-4" />
-          Мои игры
-        </h3>
-        <p className="text-xs text-cyber-text-dim">
-          Создавайте несколько игр для тестирования различных стратегий.
-        </p>
-        <button
-          onClick={onShowGameSlots}
-          className="w-full bg-green-600 hover:bg-green-700 text-white font-semibold py-2 px-4 rounded transition-colors flex items-center justify-center gap-2"
-        >
-          <Gamepad2 className="w-4 h-4" />
-          Управление играми
-        </button>
-      </div>
-
-      {/* Управление сохранениями */}
-      <div className="bg-cyber-darker border border-cyber-gray rounded-lg p-4 space-y-3">
-        <h3 className="text-base font-bold text-cyber-green">Сохранения</h3>
-
-        {/* Где именно сейчас идёт игра: слот + конкретный сейв, в который пишет автосохранение */}
-        {activeSave === null ? (
-          <div className="bg-cyber-dark border border-cyber-gray rounded p-3 text-xs text-cyber-text-dim">
-            Определяем текущее сохранение…
-          </div>
-        ) : activeSave.save ? (
-          <div className="bg-cyber-dark border border-cyan-500/30 rounded p-3 space-y-1">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-cyber-text-dim">Сейчас играете в:</span>
-              <span
-                className={`text-[10px] px-2 py-0.5 rounded ${
-                  activeSave.save.save_type === 'auto'
-                    ? 'bg-gray-700 text-gray-300'
-                    : 'bg-cyan-600 text-white'
-                }`}
+          {/*
+            Настройки и справка продублированы здесь (Scens/17, §3.7): в профиль идут, когда
+            «что-то не так», и искать их в меню разделов в этот момент — лишний круг.
+          */}
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className="btn hud-touch"
+              onClick={() => {
+                openSection('settings');
+                onClose();
+              }}
+            >
+              <Settings className="h-4 w-4" /> Настройки
+            </button>
+            <button
+              type="button"
+              className="btn hud-touch"
+              onClick={() => {
+                onClose();
+                onShowHelp();
+              }}
+            >
+              <HelpCircle className="h-4 w-4" /> Справка
+            </button>
+            {onOpenAdmin && (
+              <button
+                type="button"
+                className="btn hud-touch text-warning"
+                onClick={() => {
+                  onClose();
+                  onOpenAdmin();
+                }}
               >
-                {activeSave.save.save_type === 'auto' ? 'Автосохранение' : 'Ручное'}
-              </span>
-            </div>
-            <div className="font-bold text-white text-sm truncate" title={activeSave.save.name}>
-              {activeSave.save.name}
-            </div>
-            <div className="text-xs text-cyber-text-dim">
-              {activeSave.slotName && <>Игра: {activeSave.slotName} • </>}
-              Записано: {formatDate(activeSave.save.updated_at)}
-            </div>
-          </div>
-        ) : (
-          <div className="bg-cyber-dark border border-cyber-gray rounded p-3 space-y-1">
-            <div className="text-xs text-cyber-text-dim">Сейчас играете в:</div>
-            <div className="text-sm text-yellow-400">
-              {activeSave.savesCount === 0
-                ? 'Новая игра: ручных копий ещё нет, автосохранение включено'
-                : 'Сохранение не выбрано — прогресс уйдёт в новое'}
-            </div>
-            {activeSave.slotName && (
-              <div className="text-xs text-cyber-text-dim">Игра: {activeSave.slotName}</div>
+                <Shield className="h-4 w-4" /> Админ-панель
+              </button>
             )}
           </div>
-        )}
 
-        <button
-          onClick={onShowSaveManager}
-          className="w-full bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded transition-colors flex items-center justify-center gap-2"
-        >
-          <Save className="w-4 h-4" />
-          Управление сохранениями
-        </button>
-      </div>
-
-      {/* Выход */}
-      <div className="bg-cyber-darker border border-red-500/30 rounded-lg p-4">
-        <button
-          onClick={handleLogout}
-          className="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-2 px-4 rounded transition-colors flex items-center justify-center gap-2"
-        >
-          <LogOut className="w-4 h-4" />
-          Выйти из аккаунта
-        </button>
-      </div>
-    </div>
+          <button type="button" onClick={() => void handleLogout()} className="btn hud-touch">
+            <LogOut className="h-4 w-4" /> Выйти из аккаунта
+          </button>
+        </div>
       )}
     </div>
   );

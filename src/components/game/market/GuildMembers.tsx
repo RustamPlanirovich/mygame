@@ -97,11 +97,10 @@ export function GuildMembers({
   const isLeader = guild.myRole === 'leader';
 
   return (
-    <div className="bg-gray-800 rounded-lg p-4">
-      <h4 className="font-bold mb-3 flex items-center gap-2">
-        <GameIcon icon="👥" />
+    <div className="rounded-md border border-edge bg-surface-3 p-3">
+      <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold text-content-primary">
         <span>Участники</span>
-        <span className="text-sm font-normal text-gray-400">{guildRoom(guild).text}</span>
+        <span className="font-normal text-content-muted">{guildRoom(guild).text}</span>
       </h4>
 
       {error && (
@@ -111,27 +110,27 @@ export function GuildMembers({
       )}
 
       {members === null ? (
-        <div className="py-4 text-center text-sm text-gray-400">{error ? 'Список не загрузился' : 'Загрузка…'}</div>
+        <div className="py-4 text-center text-sm text-content-muted">{error ? 'Список не загрузился' : 'Загрузка…'}</div>
       ) : (
         <ul className="space-y-2">
           {members.map((m) => {
             const can = memberActions(guild.myRole, m.role, m.playerId === myId);
             return (
-              <li key={m.playerId} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-gray-700 p-2">
+              <li key={m.playerId} className="flex flex-wrap items-center justify-between gap-2 rounded bg-surface-2 p-2">
                 <div className="min-w-0">
-                  <div className="truncate font-medium">
+                  <div className="truncate text-sm font-semibold text-content-primary">
                     {m.playerName}
-                    {m.playerId === myId && <span className="text-gray-400"> (вы)</span>}
+                    {m.playerId === myId && <span className="text-content-muted"> (вы)</span>}
                   </div>
-                  <div className="text-xs text-gray-400">
-                    <GuildRoleLabel role={m.role} /> • вклад {formatVolume(m.contribution)} ₡
+                  <div className="text-xs text-content-muted">
+                    <GuildRoleLabel role={m.role} /> · вклад {formatVolume(m.contribution)} ₡
                   </div>
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {can.promote && (
                     <button
                       type="button"
-                      className="btn btn-xs"
+                      className="btn hud-touch"
                       disabled={busy}
                       onClick={() => setPending({
                         title: 'Сделать офицером?',
@@ -146,7 +145,7 @@ export function GuildMembers({
                   {can.transfer && (
                     <button
                       type="button"
-                      className="btn btn-xs"
+                      className="btn hud-touch"
                       disabled={busy}
                       onClick={() => setPending({
                         title: 'Передать лидерство?',
@@ -161,7 +160,7 @@ export function GuildMembers({
                   {can.demote && (
                     <button
                       type="button"
-                      className="btn btn-xs"
+                      className="btn hud-touch"
                       disabled={busy}
                       onClick={() => setPending({
                         title: 'Понизить до участника?',
@@ -176,7 +175,7 @@ export function GuildMembers({
                   {can.kick && (
                     <button
                       type="button"
-                      className="btn btn-danger btn-xs"
+                      className="btn btn-danger hud-touch"
                       disabled={busy}
                       onClick={() => setPending({
                         title: 'Исключить из гильдии?',
@@ -196,13 +195,13 @@ export function GuildMembers({
       )}
 
       {isLeader && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-gray-700 pt-3">
-          <span className="text-xs text-gray-400">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-edge pt-3">
+          <span className="text-xs text-content-muted">
             Чтобы уйти самому, передайте лидерство офицеру.
           </span>
           <button
             type="button"
-            className="btn btn-danger btn-xs"
+            className="btn btn-danger hud-touch"
             disabled={busy}
             onClick={() => setPending({
               title: `Распустить «${guild.name}»?`,

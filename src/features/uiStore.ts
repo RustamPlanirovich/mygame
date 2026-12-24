@@ -76,8 +76,11 @@ export type MegaTabId = 'build' | 'endings';
 /** Вкладки «Журнала»: что случилось, что сказал ИКАР, что восстановлено из архива. */
 export type JournalTabId = 'events' | 'lines' | 'fragments';
 
-/** Вкладки «Гильдии». */
-export type GuildTabId = 'guild' | 'leaders';
+/** Вкладки «Гильдии»: своя, список остальных, таблица лидеров торговли. */
+export type GuildTabId = 'mine' | 'find' | 'leaders';
+
+/** Окна поверх игры, которые открывают из нескольких мест: меню, «Профиль», «Настройки», справка. */
+export type AppWindowId = 'saves' | 'profile';
 
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
@@ -133,6 +136,14 @@ interface UiState {
   /** Технология, к которой «Исследования» обязаны прокрутить дерево: ссылка из каталога, шапки и советов. */
   techFocus: { technologyId: string; at: number } | null;
   openTechnology: (technologyId: string) => void;
+
+  /**
+   * «Сохранения» или «Профиль». Жили в useState GameApp, и «Настройки» могли только написать словами, где их
+   * искать (bigplan 73). Окно одно: из «Профиля» переходят в «Сохранения», а не складывают их стопкой.
+   */
+  appWindow: AppWindowId | null;
+  openWindow: (window: AppWindowId) => void;
+  closeWindow: () => void;
 
   /**
    * Окно «Склад». Жило в useState шапки, и открыть его могла только она: ни меню, ни нижняя полоса
@@ -238,7 +249,7 @@ export const useUiStore = create<UiState>((set) => ({
   setJournalTab: (journalTab) => set({ journalTab }),
   openJournal: (journalTab) => set({ section: 'archive', journalTab }),
 
-  guildTab: 'guild',
+  guildTab: 'mine',
   setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),
   openGuild: (guildTab) => set({ section: 'guild', guildTab }),
 
@@ -248,6 +259,10 @@ export const useUiStore = create<UiState>((set) => ({
   techFocus: null,
   openTechnology: (technologyId) =>
     set({ section: 'research', researchTab: 'tree', techFocus: { technologyId, at: Date.now() } }),
+
+  appWindow: null,
+  openWindow: (appWindow) => set({ appWindow }),
+  closeWindow: () => set((state) => (state.appWindow === null ? state : { appWindow: null })),
 
   warehouseOpen: false,
   setWarehouseOpen: (warehouseOpen) => set((state) => (state.warehouseOpen === warehouseOpen ? state : { warehouseOpen })),

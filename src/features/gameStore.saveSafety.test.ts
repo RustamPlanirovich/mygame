@@ -291,6 +291,30 @@ describe('ручные сохранения — отдельные копии (�
     expect(tab.credits()).toBe(9000);
   });
 
+  it('прежняя версия открывается одним шагом: партия возвращается, нынешняя — в истории, лишней копии нет', async () => {
+    const working = server.addRow({ data: saved });
+    server.state.history.push({ ...working, data: { ...saved, currency: { ...saved.currency, credits: '100' } } });
+    const tab = await openTab();
+    await tab.load();
+    tab.setCredits(6000);
+    expect(await tab.actions.openSaveVersion(1, yes)).toEqual({ ok: true });
+    expect(tab.credits()).toBe(100);
+    expect(server.state.rows).toEqual([working]);
+    expect(creditsOf(working)).toBe(100);
+    expect(creditsOf(server.state.history.at(-1))).toBe(6000);
+  });
+
+  it('версия не открылась — партия на экране прежняя, а версия осталась копией, и её имя названо', async () => {
+    const working = server.addRow({ data: saved });
+    server.state.history.push({ ...working, data: { ...saved, saveVersion: 99_999 } });
+    const tab = await openTab();
+    await tab.load();
+    expect(await tab.actions.openSaveVersion(1, yes)).toMatchObject({ ok: false, keptAs: 'Из истории' });
+    expect(tab.credits()).toBe(5000);
+    expect(server.state.rows.filter((r) => r.type === 'manual')).toHaveLength(1);
+    expect(await tab.actions.openSaveVersion(77, yes)).toMatchObject({ ok: false, error: 'HISTORY_NOT_FOUND' });
+  });
+
   it('импортировали и отложили — при следующем входе открывается своя партия, а не файл', async () => {
     server.addRow({ data: saved });
     const tab = await openTab();

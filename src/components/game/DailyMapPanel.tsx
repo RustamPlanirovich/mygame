@@ -6,7 +6,7 @@
  * раскладку базы, а не кошельки.
  *
  * Забег идёт в отдельном слоте «Карта дня YYYY-MM-DD», чтобы основной сейв не пострадал:
- * создаём (или находим) слот → переключаемся → перезагрузка (как в GameSlotsManager) → после
+ * создаём (или находим) слот → переключаемся → перезагрузка (как в SaveManager) → после
  * загрузки App.tsx читает метку и запускает startDailyRun с seed дня.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -85,7 +85,7 @@ export function DailyMapPanel() {
         return;
       }
       setDailyHandoff({ day: info.day, seed: info.seed });
-      // Как GameSlotsManager: слот сменился — страница перезагружается, забег стартует после загрузки.
+      // Как SaveManager: слот сменился — страница перезагружается, забег стартует после загрузки.
       leaveForAnotherGame();
     } finally {
       setBusy(false);
@@ -94,7 +94,7 @@ export function DailyMapPanel() {
 
   /*
    * Обратный путь из забега. Раньше его не было: «Ещё попытка» перезапускает забег в том же
-   * слоте, и вернуться к своей базе можно было только через Профиль → «Управление играми».
+   * слоте, и вернуться к своей базе можно было только через «Мои игры» в профиле.
    */
   const backToMain = async () => {
     setBusy(true);
@@ -107,7 +107,7 @@ export function DailyMapPanel() {
       }
       const main = pickMainSlot(res.slots, getSaveSlotId() ?? res.currentSlotId);
       if (!main) {
-        setError('Обычной игры нет — создайте её: Профиль → «Управление играми»');
+        setError('Обычной игры нет — начните её: «Сохранения» → «Новая игра»');
         return;
       }
       // До переключения: без записи отметка «результат отправлен» могла не дожить до автосейва,
@@ -118,7 +118,7 @@ export function DailyMapPanel() {
         setError(serverErrorText(switched, 'Не удалось открыть игру', SLOT_ERROR_TEXT));
         return;
       }
-      // Как GameSlotsManager: после смены слота состояние собирается заново перезагрузкой.
+      // Как SaveManager: после смены слота состояние собирается заново перезагрузкой.
       leaveForAnotherGame();
     } finally {
       setBusy(false);
@@ -202,8 +202,8 @@ export function DailyMapPanel() {
           <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-cyber-gray/40">
             <div className="text-cyber-text-dim">
               {phase === 'running'
-                ? 'Часы забега идут и без вас. Он останется в «Мои игры»: вернётесь сегодня — отправим лучший пик.'
-                : 'Забег останется в «Мои игры» — к нему можно вернуться.'}
+                ? 'Часы забега идут и без вас. Он останется в «Сохранениях»: вернётесь сегодня — отправим лучший пик.'
+                : 'Забег останется в «Сохранениях» — к нему можно вернуться.'}
             </div>
             <button type="button" className="cyber-button text-[11px] py-1.5 px-3 shrink-0" disabled={busy} onClick={() => void backToMain()}>
               {busy ? '…' : 'В основную игру'}
