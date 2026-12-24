@@ -8,12 +8,16 @@
  */
 
 import Decimal from 'break_eternity.js';
-import type { Building, RepeatableFundKey, ResourceType } from '../gameTypes';
+import type { Building, GameState, MegastructureFunds, MegastructureId, RepeatableFundKey, ResourceType } from '../gameTypes';
+import { MEGASTRUCTURES } from '../constants/megastructures';
 import { costLabel } from '../i18n/costLabel';
 import { resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
 import { downgradeRefund, upgradePrice } from './baseStock';
 import { DOWNGRADE_REFUND_RATE } from './construction';
+import { paidShare } from './funding';
+import { fundingLines, withdrawalOf } from './megastructureFunding';
+import type { OutcomeBlock } from './restartSummary';
 
 /** «Сталь 750, Медь 30» — пустые и нулевые позиции пропускаются. */
 export function formatRefund(
@@ -139,4 +143,24 @@ export function scrapShipMessage(
   const lost = level > 1 ? 'Корабль и все его улучшения пропадут.' : 'Корабль пропадёт.';
   const text = formatRefund(refund);
   return text ? `${lost}\nВернётся: ${text}. Кредиты не возвращаются.` : `${lost}\nНичего не вернётся.`;
+}
+
+/**
+ * «Забрать внесённое?» — кнопка возвращала взносы сразу, и часы копления исчезали с полосы от одного промаха
+ * (bigplan 73). Что вернётся, считает то же правило, что и само действие.
+ */
+export function withdrawQuestion(
+  id: MegastructureId,
+  state: Pick<GameState, 'megastructures' | 'resources' | 'grid'>,
+): { title: string; message: string; blocks: OutcomeBlock[] } {
+  const { back, stay } = withdrawalOf(id, state);
+  const percent = (funds: MegastructureFunds | undefined) => Math.floor(paidShare(fundingLines(id, funds)) * 100);
+  const list = (funds: MegastructureFunds) => Object.entries(funds).map(([key, amount]) => `${costLabel(key)} ${formatNumber(amount!)}`);
+  const blocks: OutcomeBlock[] = [{ tone: 'gain', title: 'Вернётся', items: list(back) }];
+  if (Object.keys(stay).length > 0) blocks.push({ tone: 'keep', title: 'Не поместится на склад и останется во взносах', items: list(stay) });
+  return {
+    title: `Забрать внесённое: ${MEGASTRUCTURES[id].name}?`,
+    message: `Внесено станет ${percent(stay)} % вместо ${percent(state.megastructures.funds[id])} %.`,
+    blocks,
+  };
 }

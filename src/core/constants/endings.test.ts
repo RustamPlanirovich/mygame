@@ -6,11 +6,19 @@
  * безусловно добавлялось в список недостающих, и met был false при любом состоянии.
  */
 import { describe, it, expect } from 'vitest';
-import { MEGASTRUCTURES, checkEndingRequirements, megastructureSwitchNote, type EndingCheckState } from './megastructures';
+import {
+  GAME_ENDINGS,
+  MEGASTRUCTURES,
+  checkEndingRequirements,
+  endingConditions,
+  isConditionMet,
+  megastructureSwitchNote,
+  type EndingCheckState,
+} from './megastructures';
 import { formatNumber } from '../math/format';
 import { ANCIENT_ARTIFACTS, ANCIENT_ARTIFACT_COUNT, countAncientArtifacts } from './ancientArtifacts';
 import { TECHNOLOGIES } from './technologies';
-import type { TechnologyId } from '../gameTypes';
+import type { EndingId, TechnologyId } from '../gameTypes';
 
 function emptyState(): EndingCheckState {
   return {
@@ -199,6 +207,28 @@ describe('прогресс концовки (bigplan 73)', () => {
       megastructures: { built: { dyson_sphere: { active: true }, ring_world: { active: false } } },
     });
     expect(missingRequirements[0]).toContain('(1/4), выключенные не в счёт: 1');
+  });
+});
+
+describe('условия концовки по одному (bigplan 73)', () => {
+  it('у каждой концовки они есть, со счётом, и проверка из них и складывается', () => {
+    for (const id of Object.keys(GAME_ENDINGS) as EndingId[]) {
+      const conditions = endingConditions(id, emptyState()).flat();
+      expect(conditions.length, id).toBeGreaterThan(0);
+      const { missingRequirements } = checkEndingRequirements(id, emptyState());
+      expect(missingRequirements, id).toHaveLength(conditions.filter((c) => !isConditionMet(c)).length);
+      for (const { need } of conditions) expect(need, id).toBeGreaterThan(0);
+    }
+  });
+
+  it('у «Освободителя» политика — своя строка со ссылкой в «Политику», и видна, только когда мешает', () => {
+    const policy = (activePolicies: string[]) =>
+      endingConditions('liberator', { ...emptyState(), activePolicies }).flat().find((c) => c.blocker)!;
+    expect(isConditionMet(policy([]))).toBe(true);
+    const blocked = policy(['aggressive_expansion', 'military_economy']);
+    expect(isConditionMet(blocked)).toBe(false);
+    expect(blocked.note).toBe('включено: 2');
+    expect(blocked.target).toEqual({ to: 'section', section: 'politics' });
   });
 });
 

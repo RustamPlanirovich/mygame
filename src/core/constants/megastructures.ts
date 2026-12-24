@@ -2,6 +2,7 @@ import Decimal from 'break_eternity.js';
 import type { Megastructure, MegastructureId, GameEnding, EndingId, TechnologyId, GameState, MegastructuresState } from '../gameTypes';
 import { D, formatNumber, formatPercent } from '../math/format';
 import { balanceNumber, tuneFields } from '../tuning/balance';
+import type { GoalTarget } from '../systems/goalLinks';
 import { TECHNOLOGIES } from './technologies';
 import { ANCIENT_ARTIFACT_COUNT, countAncientArtifacts } from './ancientArtifacts';
 
@@ -281,76 +282,109 @@ const part = (have: number, need: number): number => (need > 0 ? Math.min(1, hav
 const mean = (shares: readonly number[]): number =>
   shares.length > 0 ? shares.reduce((sum, share) => sum + share, 0) / shares.length : 0;
 
-/**
- * Проверка специального условия концовки.
- *
- * ПОЧЕМУ ЭТО ОТДЕЛЬНАЯ ФУНКЦИЯ, А НЕ КОММЕНТАРИЙ «TODO»
- * Раньше здесь стояло: `missing.push(ending.requirements.specialCondition)` —
- * безусловно, с пояснением «для простоты добавляем как не выполнено». specialCondition
- * задан у ВСЕХ четырёх концовок, значит missing.length >= 1 всегда, значит met === false
- * всегда. Ни одна концовка не была достижима ни при каком состоянии игры, а вместе с
- * ними были недоступны четыре престиж-улучшения тира 4 (Scens/14, разрыв №1).
- *
- * `unmet` — `null`, если условие выполнено, иначе текст недостающего С ЦИФРАМИ: «50 платформ» без «(12/50)»
- * не говорит игроку, близок он или нет. `share` — та же близость числом, 0..1: полоса показывала только 0, 50
- * и 100 %, и 499 контрактов из 500 выглядели как ноль (bigplan 73).
- */
-function checkSpecialCondition(endingId: EndingId, state: EndingCheckState): { unmet: string | null; share: number } {
-  const done = { unmet: null, share: 1 };
-  switch (endingId) {
-    case 'galactic_emperor': {
-      const platforms = state.platforms?.length ?? 0;
-      const ships = state.ships?.length ?? 0;
-      if (platforms >= EMPEROR_PLATFORMS && ships >= EMPEROR_SHIPS) return done;
-      return {
-        unmet: `Постройте ${EMPEROR_PLATFORMS} платформ (${platforms}/${EMPEROR_PLATFORMS}) и флот из ${EMPEROR_SHIPS} кораблей (${ships}/${EMPEROR_SHIPS})`,
-        share: mean([part(platforms, EMPEROR_PLATFORMS), part(ships, EMPEROR_SHIPS)]),
-      };
-    }
+/** Одно условие концовки: счёт и место, где его выполняют. */
+export interface EndingCondition {
+  text: string;
+  have: number;
+  need: number;
+  /** Чего по счёту не видно: «выключенные не в счёт: 1». */
+  note?: string;
+  target: GoalTarget;
+  /** Нарушено то, что исправляют одним нажатием: в долю готовности не входит. */
+  blocker?: boolean;
+}
 
+/**
+ * УСЛОВИЯ КОНЦОВКИ ПО ОДНОМУ, СО СЧЁТОМ. Из них складываются и проверка, и полоса готовности, и список на экране:
+ * одна строка «50 платформ (12/50) и флот из 200 кораблей (3/200)» никуда не вела (bigplan 73).
+ *
+ * Группы — потому что общая готовность считается средним по группам: семь галактик — половина «Императора», а
+ * платформы и корабли делят вторую.
+ *
+ * Когда-то особое условие считалось невыполненным всегда (Scens/14, разрыв №1): ни одна концовка не была
+ * достижима. Новое условие добавляют сюда — мимо проверки оно не пройдёт.
+ */
+export function endingConditions(endingId: EndingId, state: EndingCheckState): EndingCondition[][] {
+  const { requirements } = GAME_ENDINGS[endingId];
+  const groups: EndingCondition[][] = [];
+
+  if (requirements.galaxiesControlled !== undefined) {
+    const have = state.galaxies.filter((g) => g.explored).length;
+    groups.push([{ text: 'Открыть галактики', have, need: requirements.galaxiesControlled, target: { to: 'section', section: 'galaxies' } }]);
+  }
+  if (requirements.megastructuresBuilt) {
+    const built = requirements.megastructuresBuilt.filter((id) => state.megastructures?.built?.[id]);
+    const active = built.filter((id) => state.megastructures?.built?.[id]?.active).length;
+    // Построенная, но выключенная в счёт не идёт: «постройте (3/4)» посылало строить уже стоящую.
+    const off = built.length - active;
+    groups.push([
+      {
+        text: 'Построить мегаструктуры',
+        have: active,
+        need: requirements.megastructuresBuilt.length,
+        note: off > 0 ? `выключенные не в счёт: ${off}` : undefined,
+        target: { to: 'megastructures', tab: 'build' },
+      },
+    ]);
+  }
+
+  switch (endingId) {
+    case 'galactic_emperor':
+      groups.push([
+        { text: 'Поставить платформы', have: state.platforms?.length ?? 0, need: EMPEROR_PLATFORMS, target: { to: 'section', section: 'platforms' } },
+        { text: 'Собрать флот, кораблей', have: state.ships?.length ?? 0, need: EMPEROR_SHIPS, target: { to: 'section', section: 'fleet' } },
+      ]);
+      break;
     case 'digital_god': {
       const required = technologyClosure(DIGITAL_GOD_TECH);
-      const researched = required.filter((id) => state.technologies?.[id]);
-      if (researched.length === required.length) return done;
-      return {
-        unmet: `Исследуйте всё до «${TECHNOLOGIES[DIGITAL_GOD_TECH]?.name ?? DIGITAL_GOD_TECH}» (${researched.length}/${required.length})`,
-        share: part(researched.length, required.length),
-      };
+      groups.push([
+        {
+          text: `Изучить всё до «${TECHNOLOGIES[DIGITAL_GOD_TECH].name}»`,
+          have: required.filter((id) => state.technologies?.[id]).length,
+          need: required.length,
+          target: { to: 'technology', technologyId: DIGITAL_GOD_TECH },
+        },
+      ]);
+      break;
     }
-
     case 'liberator': {
-      const active = state.activePolicies ?? [];
-      const militarist = active.filter((id) => MILITARIST_POLICIES.includes(id));
-      if (state.contracts >= LIBERATOR_CONTRACTS && militarist.length === 0) return done;
-      // Военная политика в долю не входит: она отключается одним нажатием, а «50 %» до первого контракта врало бы.
-      const share = part(state.contracts, LIBERATOR_CONTRACTS);
-      if (militarist.length > 0) {
-        return {
-          unmet: `Отключите военные политики (активно: ${militarist.length}) и завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`,
-          share,
-        };
-      }
-      return { unmet: `Завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`, share };
+      const militarist = (state.activePolicies ?? []).filter((id) => MILITARIST_POLICIES.includes(id)).length;
+      groups.push([
+        { text: 'Завершить контракты', have: state.contracts, need: LIBERATOR_CONTRACTS, target: { to: 'market', tab: 'contracts' } },
+        {
+          text: 'Отключить военные политики',
+          have: militarist > 0 ? 0 : 1,
+          need: 1,
+          note: militarist > 0 ? `включено: ${militarist}` : undefined,
+          target: { to: 'section', section: 'politics' },
+          // «50 %» до первого контракта врало бы: политика отключается одним нажатием.
+          blocker: true,
+        },
+      ]);
+      break;
     }
-
-    case 'rebirth_cycle': {
-      const found = countAncientArtifacts(state.artifacts ?? []);
-      const restored = Boolean(state.technologies?.[REBIRTH_TECH]);
-      if (found >= ANCIENT_ARTIFACT_COUNT && restored) return done;
-      const share = mean([part(found, ANCIENT_ARTIFACT_COUNT), restored ? 1 : 0]);
-      if (!restored) {
-        return {
-          unmet: `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT}) и исследуйте «${TECHNOLOGIES[REBIRTH_TECH]?.name ?? REBIRTH_TECH}»`,
-          share,
-        };
-      }
-      return { unmet: `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT})`, share };
-    }
-
-    default:
-      return done;
+    case 'rebirth_cycle':
+      groups.push([
+        {
+          text: 'Найти Древние Артефакты',
+          have: countAncientArtifacts(state.artifacts ?? []),
+          need: ANCIENT_ARTIFACT_COUNT,
+          note: 'по одному за аномалию в экспедиции, когда открыты «Древние Руины»',
+          target: { to: 'section', section: 'expedition' },
+        },
+        {
+          text: `Изучить «${TECHNOLOGIES[REBIRTH_TECH].name}»`,
+          have: state.technologies?.[REBIRTH_TECH] ? 1 : 0,
+          need: 1,
+          target: { to: 'technology', technologyId: REBIRTH_TECH },
+        },
+      ]);
+      break;
   }
+  return groups;
 }
+
+export const isConditionMet = ({ have, need }: EndingCondition): boolean => have >= need;
 
 /**
  * Сборка состояния для проверки концовок — ОДНА на всех.
@@ -391,41 +425,15 @@ export function checkEndingRequirements(
   endingId: EndingId,
   state: EndingCheckState
 ): { met: boolean; progress: number; missingRequirements: string[] } {
-  const { requirements } = GAME_ENDINGS[endingId];
-  const missing: string[] = [];
-  /** По доле на каждое требование: общий прогресс — их среднее. */
-  const shares: number[] = [];
-
-  if (requirements.galaxiesControlled !== undefined) {
-    const need = requirements.galaxiesControlled;
-    const controlled = state.galaxies.filter((g) => g.explored).length;
-    shares.push(part(controlled, need));
-    if (controlled < need) missing.push(`Контролируйте все ${need} галактик (${controlled}/${need})`);
-  }
-
-  if (requirements.megastructuresBuilt) {
-    const need = requirements.megastructuresBuilt.length;
-    const built = requirements.megastructuresBuilt.filter((id) => state.megastructures?.built?.[id]);
-    const active = built.filter((id) => state.megastructures?.built?.[id]?.active).length;
-    shares.push(part(active, need));
-    // Построенная, но выключенная в счёт не идёт: «постройте (3/4)» посылало строить уже стоящую.
-    const off = built.length - active;
-    if (active < need) missing.push(`Постройте все мегаструктуры (${active}/${need})${off > 0 ? `, выключенные не в счёт: ${off}` : ''}`);
-  }
-
-  // Специальное условие концовки — см. checkSpecialCondition.
-  if (requirements.specialCondition) {
-    const { unmet, share } = checkSpecialCondition(endingId, state);
-    shares.push(share);
-    if (unmet !== null) missing.push(unmet);
-  }
-
+  const groups = endingConditions(endingId, state);
+  const missing = groups.flat().filter((condition) => !isConditionMet(condition));
+  const shares = groups.map((group) => mean(group.filter((c) => !c.blocker).map((c) => part(c.have, c.need))));
   const met = missing.length === 0;
   return {
     met,
     // Вниз и не больше 99: «100 %» над невыполненным требованием — обещание кнопки, которой нет.
     progress: met ? 100 : Math.min(99, Math.floor(mean(shares) * 100)),
-    missingRequirements: missing,
+    missingRequirements: missing.map(({ text, have, need, note }) => `${text} (${have}/${need})${note ? `, ${note}` : ''}`),
   };
 }
 

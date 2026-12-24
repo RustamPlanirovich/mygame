@@ -76,7 +76,8 @@ export function BlueprintsTab() {
             <IconText>{bp.description}</IconText>
           </p>
           <p className="mt-1 text-[0.75rem] text-content-muted">
-            Цена {formatPoints(bp.cost)} QP · открывает: {nameOf(bp)}
+            {/* Хватает — цена уже на кнопке. */}
+            {block !== null && `Цена ${formatPoints(bp.cost)} QP · `}Открывает: {nameOf(bp)}
           </p>
         </article>
       ))}

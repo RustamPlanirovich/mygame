@@ -210,7 +210,7 @@ import { isInputStarved } from '../core/systems/flowMap';
 import { autoSellAmount } from '../core/systems/autoSell';
 import { autoSortVictims } from '../core/systems/autoSort';
 import { megastructureTechnologies } from '../core/systems/megastructureAccess';
-import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFullyFunded, planContribution, splitWithdrawal } from '../core/systems/megastructureFunding';
+import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFullyFunded, planContribution, withdrawalOf } from '../core/systems/megastructureFunding';
 import { bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
@@ -8364,10 +8364,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!funds || state.megastructures.constructionQueue.some((job) => job.megastructureId === megastructureId)) {
         return state;
       }
-      const { back, stay } = splitWithdrawal(funds, (key) => {
-        if (key === 'credits' || key === 'researchPoints' || key === 'influence') return null;
-        return (state.resources[key]?.max ?? D(0)).sub(getBuf(state.grid.buffers, 'base', key));
-      });
+      const { back, stay } = withdrawalOf(megastructureId, state);
       const { researchPoints = D(0), influence = D(0), ...refund } = back;
       const patch = pursePatch(state, refundToBase(purseOf(state), refund));
       const { [megastructureId]: _withdrawn, ...otherFunds } = state.megastructures.funds;

@@ -156,6 +156,8 @@ interface UiState {
   /** Технология, к которой «Исследования» обязаны прокрутить дерево: ссылка из каталога, шапки и советов. */
   techFocus: { technologyId: string; at: number } | null;
   openTechnology: (technologyId: string) => void;
+  /** Дерево показало технологию: иначе следующий вход в раздел снова прыгал бы к ней. */
+  clearTechFocus: () => void;
 
   /**
    * «Сохранения» или «Профиль». Жили в useState GameApp, и «Настройки» могли только написать словами, где их
@@ -290,6 +292,7 @@ export const useUiStore = create<UiState>((set) => ({
   techFocus: null,
   openTechnology: (technologyId) =>
     set({ section: 'research', researchTab: 'tree', techFocus: { technologyId, at: Date.now() } }),
+  clearTechFocus: () => set({ techFocus: null }),
 
   appWindow: null,
   openWindow: (appWindow) => set({ appWindow }),
