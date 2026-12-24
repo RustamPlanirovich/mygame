@@ -8,7 +8,7 @@
 
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
-import { checkStorageRoom, storageRoomNotice } from './storageRoom';
+import { buyPreview, checkStorageRoom, inputAmount, storageRoomNotice } from './storageRoom';
 
 const D = (v: number | string) => new Decimal(v);
 
@@ -61,7 +61,43 @@ describe('checkStorageRoom', () => {
   });
 });
 
+describe('форма покупки (bigplan 71)', () => {
+  it('стоимость — за то, что купится на самом деле, и названо, чего не хватило', () => {
+    // Просят 100 по 5 ₡: влезет 40, денег хватит на 60.
+    const byRoom = buyPreview({ want: D(100), room: D(40), credits: D(300), unitPrice: D(5) });
+    expect([byRoom.buys, byRoom.cost].map(Number)).toEqual([40, 200]);
+    expect(byRoom.limit).toBe('room');
+    const byCredits = buyPreview({ want: D(100), room: D(400), credits: D(300), unitPrice: D(5) });
+    expect([byCredits.buys, byCredits.cost].map(Number)).toEqual([60, 300]);
+    expect(byCredits.limit).toBe('credits');
+    const whole = buyPreview({ want: D(10), room: D(400), credits: D(300), unitPrice: D(5) });
+    expect([whole.buys, whole.cost].map(Number)).toEqual([10, 50]);
+    expect(whole.limit).toBeNull();
+  });
+
+  it('купить нельзя вовсе — показывается цена всего запроса: сколько не хватает, видно', () => {
+    const none = buyPreview({ want: D(10), room: D(0), credits: D(300), unitPrice: D(5) });
+    expect([none.buys, none.cost].map(Number)).toEqual([0, 50]);
+  });
+
+  it('в поле ввода — не больше двух знаков и никогда не больше, чем есть', () => {
+    expect(inputAmount(D('3.3828133783926924'))).toBe('3.38');
+    expect(inputAmount(D('1304.999'))).toBe('1304.99');
+    expect(inputAmount(D(10))).toBe('10');
+    expect(inputAmount(D('0.0042'))).toBe('0.0042');
+    expect(Number(inputAmount(D('2.5e18'))) / 2.5e18).toBeCloseTo(1, 9);
+  });
+});
+
 describe('storageRoomNotice', () => {
+  it('clamp: «купится только 1.30K из 1.30K» — не замечание (bigplan 71)', () => {
+    const almost = checkStorageRoom(D(1301), D(0), D(1300));
+    expect(almost.isOverflowing).toBe(true);
+    expect(storageRoomNotice(almost, 'Руда', 'clamp')).toBeNull();
+    // Там, где излишек сгорит, молчать нельзя и о единице.
+    expect(storageRoomNotice(almost, 'Руда', 'burn')).not.toBeNull();
+  });
+
   it('молчит, когда всё помещается', () => {
     expect(storageRoomNotice(checkStorageRoom(D(10), D(0), D(100)), 'Руда', 'clamp')).toBeNull();
   });
