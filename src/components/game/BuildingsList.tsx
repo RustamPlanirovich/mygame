@@ -3,13 +3,12 @@
  *
  * Раздел звался «Инспектор» и без клетки показывал одну строку «Выберите клетку на карте». Теперь это
  * список стоящих зданий по видам: сперва те, что простаивают, с причиной и ссылкой туда, где её
- * устраняют. «Показать» ведёт карту к зданиям по кругу, «Выделить все» отдаёт их полосе массовых
+ * устраняют. Название ведёт карту к зданиям по кругу, «Выделить все» отдаёт их полосе массовых
  * действий — раньше для этого нужны были Shift и Alt, а на телефоне их нет.
  */
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { openTile } from '../../features/goalNavigation';
 import { selectBuildings, showBuildingTile } from '../../features/mapNavigation';
 import { getBuildingEmoji } from '../../core/constants/buildingEmoji';
 import { formatTime } from '../../core/math/format';
@@ -56,13 +55,18 @@ type Filter = 'stuck' | 'busy' | 'all';
  */
 const shownIndex = new Map<string, number>();
 
-function ShowButton({ id, keys }: { id: string; keys: string[] }) {
+/**
+ * Название — ссылка на место, как все ссылки игры. Отдельной кнопки «Показать» нет: вдвоём с «Выделить все» они
+ * занимали половину панели, и причина простоя ломалась на пять строк.
+ */
+function ShowLink({ id, name, keys }: { id: string; name: string; keys: string[] }) {
   const [step, setStep] = useState<number | null>(null);
+  const many = keys.length > 1;
   return (
     <button
       type="button"
-      className="btn hud-touch shrink-0 px-2.5 py-1 text-[12px]"
-      title={keys.length > 1 ? 'Нажмите ещё раз — покажет следующее' : undefined}
+      className="hud-touch inline-flex min-w-0 flex-1 items-center gap-1.5 text-left text-sm font-semibold"
+      title={many ? 'Показать на карте. Нажмите ещё раз — покажет следующее' : 'Показать на карте'}
       onClick={() => {
         const next = ((shownIndex.get(id) ?? -1) + 1) % keys.length;
         shownIndex.set(id, next);
@@ -70,43 +74,34 @@ function ShowButton({ id, keys }: { id: string; keys: string[] }) {
         showBuildingTile(keys[next]);
       }}
     >
-      Показать
-      {step !== null && keys.length > 1 && (
-        <span className="ml-1 tabular-nums text-content-muted">
-          {Math.min(step, keys.length - 1) + 1}/{keys.length}
+      <span className="min-w-0">
+        <span className="place-link">
+          {name}
+          <span aria-hidden="true"> ▸</span>
         </span>
-      )}
+        {many && (
+          <span className="whitespace-nowrap text-[12px] font-normal tabular-nums text-content-muted">
+            {' '}
+            {step === null ? `×${keys.length}` : `${Math.min(step, keys.length - 1) + 1} из ${keys.length}`}
+          </span>
+        )}
+      </span>
     </button>
   );
 }
 
-const ROW = 'flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-edge-subtle py-2 last:border-0';
+const ROW = 'border-b border-edge-subtle py-1.5 text-[12px] leading-snug last:border-0';
+const HEAD = 'flex min-h-[30px] items-center gap-2';
+/** Под названием, а не под значком: причина — во всю остальную ширину. */
+const UNDER = 'pl-[26px]';
 
 function GroupRow({ group, filter, onPlatform }: { group: RosterGroup; filter: Filter; onPlatform: boolean }) {
   const keys = filter === 'stuck' ? group.stuck : group.keys;
   return (
     <li className={ROW}>
-      <div className="flex min-w-[160px] flex-1 items-start gap-2">
-        <GameIcon icon={getBuildingEmoji(group.buildingId)} size={18} className="mt-0.5 shrink-0 text-content-muted" />
-        <div className="min-w-0 flex-1 text-[12px] leading-snug">
-          <button
-            type="button"
-            className="text-left text-sm font-semibold text-content-primary hover:underline"
-            title="Открыть здание"
-            onClick={() => openTile(keys[0])}
-          >
-            {group.name} <span className="font-normal tabular-nums text-content-muted">×{keys.length}</span>
-          </button>
-          {group.issues.map(({ problem, keys: stuck }) => (
-            <p key={`${problem.kind}:${'resource' in problem ? problem.resource : ''}`} className={problem.kind === 'off' ? 'text-content-muted' : 'text-warning'}>
-              {stuck.length < keys.length && `${stuck.length} из ${keys.length}: `}
-              <ProblemText problem={problem} onPlatform={onPlatform} />
-            </p>
-          ))}
-        </div>
-      </div>
-      <div className="ml-auto flex shrink-0 gap-1.5">
-        <ShowButton id={`${filter}:${group.buildingId}`} keys={keys} />
+      <div className={HEAD}>
+        <GameIcon icon={getBuildingEmoji(group.buildingId)} size={18} className="shrink-0 text-content-muted" />
+        <ShowLink id={`${filter}:${group.buildingId}`} name={group.name} keys={keys} />
         {keys.length > 1 && (
           <button
             type="button"
@@ -118,6 +113,15 @@ function GroupRow({ group, filter, onPlatform }: { group: RosterGroup; filter: F
           </button>
         )}
       </div>
+      {group.issues.map(({ problem, keys: stuck }) => (
+        <p
+          key={`${problem.kind}:${'resource' in problem ? problem.resource : ''}`}
+          className={`${UNDER} ${problem.kind === 'off' ? 'text-content-muted' : 'text-warning'}`}
+        >
+          {stuck.length < keys.length && `${stuck.length} из ${keys.length}: `}
+          <ProblemText problem={problem} onPlatform={onPlatform} />
+        </p>
+      ))}
     </li>
   );
 }
@@ -125,28 +129,14 @@ function GroupRow({ group, filter, onPlatform }: { group: RosterGroup; filter: F
 function JobRow({ job, now }: { job: RosterJob; now: number }) {
   return (
     <li className={ROW}>
-      <GameIcon icon={getBuildingEmoji(job.buildingId)} size={18} className="shrink-0 text-content-muted" />
-      <div className="min-w-0 flex-1 text-[12px] leading-snug">
-        <button
-          type="button"
-          className="text-left text-sm font-semibold text-content-primary hover:underline"
-          title="Открыть здание"
-          onClick={() => openTile(job.key)}
-        >
-          {job.name}
-        </button>
-        <p className="tabular-nums text-content-muted">
-          {job.toLevel ? `улучшение до ур. ${job.toLevel}` : 'стройка'} ·{' '}
-          {job.finishAt > now ? `через ${formatTime(Math.ceil((job.finishAt - now) / 1000))}` : 'готово'}
-        </p>
+      <div className={HEAD}>
+        <GameIcon icon={getBuildingEmoji(job.buildingId)} size={18} className="shrink-0 text-content-muted" />
+        <ShowLink id={job.key} name={job.name} keys={[job.key]} />
       </div>
-      <button
-        type="button"
-        className="btn hud-touch shrink-0 px-2.5 py-1 text-[12px]"
-        onClick={() => showBuildingTile(job.key)}
-      >
-        Показать
-      </button>
+      <p className={`${UNDER} tabular-nums text-content-muted`}>
+        {job.toLevel ? `улучшение до ур. ${job.toLevel}` : 'стройка'} ·{' '}
+        {job.finishAt > now ? `через ${formatTime(Math.ceil((job.finishAt - now) / 1000))}` : 'готово'}
+      </p>
     </li>
   );
 }

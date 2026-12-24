@@ -25,6 +25,7 @@ describe('сколько ждать до нужного запаса (bigplan 73
     expect(secondsToAfford(lack(72), rates(-1))).toBeNull();
     // Не поместится никогда, сколько ни жди.
     expect(secondsToAfford(lack(72, 80), rates(5))).toBeNull();
+    expect(shortageNote(lack(72, 80), rates(5))).toMatch(/^Энергия 28(\.0)? — накопитель вмещает 80/);
     // Кредиты приходят рывками: сделками и наградами.
     expect(secondsToAfford(lack(72, 1000, 0), rates(5))).toBeNull();
     expect(shortageNote(lack(72, 1000, 0), rates(5))).not.toContain('через');

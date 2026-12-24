@@ -335,7 +335,7 @@ export function BuildPanel() {
   // Свёрнутый хвост — это флажок «свернуть закрытые» из меню «⋯», а не отдельное локальное
   // состояние: одно значение в сейве слота, и клик по строке меняет ровно его. Найденное поиском не прячем.
   const laterCollapsed = filters.onlyUnlocked && !searching;
-  const shownCount = open.length + (laterCollapsed ? 0 : later.length);
+  const aboutShips = searching && isShipQuery(debouncedQuery);
   // Фильтр, спрятанный в «⋯», иначе выглядит как «зданий нет», и не догадаться, где их вернуть.
   const filtersHideRows = filters.onlyPositive || filters.onlyAffordable;
   /** Такое здание в игре есть, но в этой главе его ещё не показывают: «ничего нет» было бы неправдой. */
@@ -362,7 +362,6 @@ export function BuildPanel() {
     else takeBuilding(id);
   };
 
-  const inHand = grid.selectedBuildId ? buildings.find((b) => b.id === grid.selectedBuildId) : undefined;
   const hover = (id: string | null) => setHighlightedBuilding(id ?? grid.selectedBuildId);
 
   const renderRow = (b: Building) => {
@@ -496,7 +495,7 @@ export function BuildPanel() {
 
       {/* ——— список ——— */}
       <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
-        {searching && isShipQuery(debouncedQuery) && (
+        {aboutShips && (
           <p className="border-b border-edge-subtle px-3 py-2 text-content-secondary">
             {fleetOpen ? (
               <>
@@ -527,7 +526,7 @@ export function BuildPanel() {
         )}
         {!laterCollapsed && later.map(renderRow)}
 
-        {open.length === 0 && later.length === 0 && (
+        {open.length === 0 && later.length === 0 && !aboutShips && (
           <div className="empty-state m-3 text-[12px]">
             {filtersHideRows
               ? 'Ничего не найдено. Снимите фильтры в меню «⋯» или измените запрос.'
@@ -539,22 +538,13 @@ export function BuildPanel() {
       </div>
 
       {/* ——— подвал: что делать дальше ——— */}
-      <div className="flex shrink-0 items-center gap-2 border-t border-edge bg-surface-2 px-3 py-1.5 leading-snug text-content-muted">
-        {inHand ? (
-          <>
-            <p className="min-w-0 flex-1 text-accent">В руке «{inHand.name}»: нажмите клетку на карте.</p>
-            <button type="button" className="btn hud-touch shrink-0 px-2.5 py-1 text-[12px]" onClick={() => dropBuilding()}>
-              Убрать
-            </button>
-          </>
-        ) : canBuildHere ? (
-          <p>«Поставить» — сразу на выбранную клетку. Нажатие на строку покажет подробности.</p>
-        ) : (
-          <p>
-            {shownCount} {plural(shownCount, 'здание', 'здания', 'зданий')}. «Взять» — и нажмите клетку на карте.
-          </p>
-        )}
-      </div>
+      {open.length > 0 && (
+        <p className="shrink-0 border-t border-edge bg-surface-2 px-3 py-1.5 leading-snug text-content-muted">
+          {canBuildHere
+            ? '«Поставить» — сразу на выбранную клетку. Нажатие на строку покажет подробности.'
+            : `${open.length} ${plural(open.length, 'здание', 'здания', 'зданий')}. «Взять» — и нажмите клетку на карте.`}
+        </p>
+      )}
     </div>
   );
 }
