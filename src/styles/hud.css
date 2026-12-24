@@ -337,11 +337,14 @@ body[data-hud] {
 }
 /* Высоты строк — здесь, а не в разметке: у каждого стиля они свои (bigplan 73). */
 .hud-topbar-row {
-  height: 36px;
+  height: 38px;
 }
 .hud-topbar-row--low {
-  height: 32px;
+  height: 36px;
   border-color: var(--edge);
+}
+.hud-topbar .badge {
+  font-size: 11px;
 }
 .hud-tools {
   border-color: var(--edge);
@@ -634,7 +637,7 @@ body[data-hud] {
   }
   [data-hud] .hud-topbar[data-rows='2'] .hud-topbar-row--low {
     height: 40px;
-    padding-bottom: 6px;
+    padding: 0 0 6px 2px;
   }
   [data-hud] .hud-topbar[data-rows='2'] :is(.hud-chip, .hud-tool) {
     height: 38px;
@@ -992,7 +995,9 @@ body[data-hud] {
 }
 @media (max-width: 767px) {
   .hud-menu-item {
-    min-height: 44px;
+    gap: 5px;
+    padding: 4px 5px;
+    letter-spacing: -0.01em;
   }
   .hud-menu-foot {
     height: 48px;
@@ -1019,10 +1024,22 @@ body[data-hud] {
     flex: none;
   }
 }
-/* Строки списков, которые нажимают пальцем. */
+/* Пункты меню и строки списков, которые нажимают пальцем. */
 @media (max-width: 767px), (pointer: coarse) {
-  .hud-touch {
+  :is(.hud-touch, .hud-menu-item) {
     min-height: 44px;
+  }
+}
+/*
+ * На телефоне index.css даёт каждой кнопке не меньше 40 px селектором весом в три класса. Здесь размер
+ * задан строкой: пунктам меню — больше, а кнопки шапки с этим минимумом вылезали из неё вниз.
+ */
+@media (max-width: 767px) {
+  button:is(.hud-touch, .hud-menu-item):not(.icon-btn):not(.tab) {
+    min-height: 44px;
+  }
+  .hud-topbar-row button:not(.icon-btn):not(.tab) {
+    min-height: 0;
   }
 }
 

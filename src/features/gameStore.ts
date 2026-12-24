@@ -7642,11 +7642,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         for (const id of patch.pinnedResources) {
           if (typeof id !== 'string') continue;
           if (!(id in RESOURCE_LABEL)) continue;
+          // Запас энергии стоит в первой строке шапки всегда: закреплённая, она занимала второе место (bigplan 73).
+          if (id === 'energy') continue;
           if (next.includes(id as ResourceType)) continue;
           next.push(id as ResourceType);
         }
-        // Энергия — единственный ресурс, нужный всегда: без неё не читается ни один дефицит.
-        if (!next.includes('energy')) next.unshift('energy');
         pinned = next.slice(0, MAX_PINNED_RESOURCES);
       }
 

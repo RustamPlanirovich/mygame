@@ -12,7 +12,8 @@ import { fullStorages } from '../../core/systems/storageAlarm';
 import { waveVerdict } from '../../core/systems/defenseAdvice';
 import { nextWave } from '../../core/systems/waveForecast';
 import { productionValuePerSec } from '../../core/systems/runPeak';
-import { detectBottlenecks, noBottleneckText } from '../../utils/bottleneckDetector';
+import { noBottleneckText } from '../../utils/bottleneckDetector';
+import { productionHold } from '../../core/systems/productionHold';
 import { liveProductionGraph } from '../../core/systems/liveProduction';
 import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { formatTimeRemaining } from '../../utils/contractHelpers';
@@ -113,7 +114,7 @@ function Chip({
         {hasGlyph(icon) ? (
           <GameIcon icon={icon} size={14} className={iconTone} />
         ) : (
-          <span className={`text-2xs font-bold uppercase tracking-wide ${iconTone}`}>{icon}</span>
+          <span className={`text-[0.6875rem] font-bold uppercase ${iconTone}`}>{icon}</span>
         )}
       </span>
       {/* В классическом стиле обёртки «растворяются» (display: contents) — ряд как был. */}
@@ -123,7 +124,7 @@ function Chip({
             {value}
           </span>
           {delta !== undefined && (
-            <span className={`hud-chip-delta font-mono text-3xs tabular-nums ${deltaTone ?? 'text-content-faint'}`}>
+            <span className={`hud-chip-delta font-mono text-[0.6875rem] tabular-nums ${deltaTone ?? 'text-content-faint'}`}>
               {delta}
             </span>
           )}
@@ -147,6 +148,9 @@ function PinnedRow({ children, onMore }: { children: ReactNode; onMore: () => vo
   const items = Children.toArray(children);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const [fit, setFit] = useState({ shown: items.length, edge: 0 });
+  // Прошлый замер — в ref: сеттер, позванный после каждой отрисовки «на всякий случай», при частых
+  // шагах игры React считал бесконечным циклом и ронял всю шапку.
+  const last = useRef(fit);
 
   const measure = () => {
     const box = boxRef.current;
@@ -157,7 +161,9 @@ function PinnedRow({ children, onMore }: { children: ReactNode; onMore: () => vo
     const all = rights.length === 0 || rights[rights.length - 1] <= width;
     const shown = all ? rights.length : rights.filter((right) => right <= width - MORE_WIDTH).length;
     const edge = shown > 0 ? rights[shown - 1] : 0;
-    setFit((old) => (old.shown === shown && old.edge === edge ? old : { shown, edge }));
+    if (last.current.shown === shown && last.current.edge === edge) return;
+    last.current = { shown, edge };
+    setFit(last.current);
   };
   // Числа меняют ширину раз в секунду, окно — когда угодно: меряем и после отрисовки, и по размеру.
   useLayoutEffect(measure);
@@ -189,7 +195,7 @@ function PinnedRow({ children, onMore }: { children: ReactNode; onMore: () => vo
           data-warehouse-toggle=""
           onClick={onMore}
           title="Не поместились в строку. Клик: склад со всеми ресурсами"
-          className="hud-more absolute top-0 flex h-full items-center px-2 text-2xs font-semibold text-content-muted transition-colors hover:text-content-primary"
+          className="hud-more absolute top-0 flex h-full items-center px-2 text-[0.6875rem] font-semibold text-content-muted transition-colors hover:text-content-primary"
           style={{ left: fit.edge }}
         >
           ещё {hidden} ▾
@@ -281,15 +287,19 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     for (const [key, r] of Object.entries(resources)) rates[key as ResourceType] = r.production;
     // `production` — уже фактическая ставка: просадка энергии в ней учтена, второй раз не множим.
     const value = productionValuePerSec(rates, 1);
-    // Граф и узкие места — про базу: на платформе их ответ был бы чужим.
-    if (platform) return { value, worst: null, calm: 'Причину простоя называет плашка платформы.' };
-    const graph = liveProductionGraph(useGameStore.getState());
-    const worst = detectBottlenecks(graph)[0] ?? null;
-    return { value, worst, calm: worst ? '' : noBottleneckText(graph) };
+    // Причина — про базу: на платформе она была бы чужой.
+    if (platform) return { value, hold: null, calm: 'Причину простоя называет плашка платформы.' };
+    /*
+     * Причина — самая дорогая в ₡/с, а не первое узкое место по сырью (bigplan 73): при полных складах
+     * здесь стоял «Хром», и игрок чинил не то. Считает productionHold, те же множители, что у шага.
+     */
+    const state = useGameStore.getState();
+    const hold = productionHold(state);
+    return { value, hold, calm: hold ? '' : noBottleneckText(liveProductionGraph(state)) };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
   }, [now]);
 
-  // Энергия закреплена всегда, но у неё есть своё место в первой строке: второй чип был повтором.
+  // Энергия — в первой строке всегда; в старом сейве она ещё может стоять среди закреплённых.
   const pinned = useMemo(
     () => pins.filter((k) => k !== 'energy' && Boolean(resources[k])).map((k) => k as ResourceType),
     [pins, resources],
@@ -348,7 +358,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
       icon="bolt"
       iconTone={powerDeficit ? 'text-danger' : 'text-accent'}
       value={battery ? formatNumber(battery.amount) : '0'}
-      delta={`${signed(energyBalance)}/с`}
+      // На телефоне без «/с»: из-за него за край уходило число ₡/с — вход в «почему упала добыча».
+      delta={compact ? signed(energyBalance) : `${signed(energyBalance)}/с`}
       deltaTone={tone(energyBalance)}
       meter={battery?.max.gt(0) ? battery.amount.div(battery.max).toNumber() : undefined}
       meterTone={powerDeficit ? 'bg-danger' : 'bg-accent'}
@@ -370,12 +381,12 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
       onClick={platform ? undefined : () => openPanel('power')}
     >
       {powerDeficit && (
-        <span className="ml-0.5 font-mono text-3xs font-bold tabular-nums text-danger">
+        <span className="ml-0.5 font-mono text-[0.6875rem] font-bold tabular-nums text-danger">
           сеть {Math.round(Math.min(gridShare, shedShare) * 100)}%
         </span>
       )}
       {wastePenalty && (
-        <span className="ml-0.5 flex items-center gap-0.5 font-mono text-3xs tabular-nums text-warning">
+        <span className="ml-0.5 flex items-center gap-0.5 font-mono text-[0.6875rem] tabular-nums text-warning">
           <GameIcon icon="waste" size={11} />
           {(wasteMultiplier * 100).toFixed(0)}%
         </span>
@@ -398,21 +409,26 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     />
   );
   // Число-герой: производство и что его держит (Scens/19, этап 3.1). Клик — «Цепочки», когда они открыты.
+  const heroClick =
+    hero.hold?.kind === 'storage' ? () => setWarehouseOpen(true) : chainsOpen ? () => openPanel('chains') : undefined;
   const heroChip = (
     <Chip
       key="hero"
       icon="precision_manufacturing"
-      iconTone={hero.worst ? 'text-warning' : 'text-success'}
+      iconTone={hero.hold ? 'text-warning' : 'text-success'}
       value={`${formatNumber(hero.value)} ₡/с`}
       title={`${platform ? 'Производство платформы' : 'Производство станции'}: стоимость выпуска в секунду по базовым ценам, с учётом энергии.${
         platform ? '' : '\nПо пику этого числа считается престиж.'
-      }${hero.worst ? `\nДержит. ${hero.worst.recommendation}` : `\n${hero.calm}`}${chainsOpen ? '\nКлик: цепочки' : ''}`}
-      onClick={chainsOpen ? () => openPanel('chains') : undefined}
+      }${
+          hero.hold
+            ? `\nДержит: ${hero.hold.label}, теряется ${formatNumber(hero.hold.lossPerSec)} ₡/с. ${hero.hold.advice}`
+            : `\n${hero.calm}`
+        }${heroClick ? `\nКлик: ${hero.hold?.kind === 'storage' ? 'склад' : 'цепочки'}` : ''}`}
+      onClick={heroClick}
     >
-      {hero.worst && (
-        // Имя, а не RESOURCE_SHORT: там у большинства ресурсов эмодзи, и «держит: ⚪» не читалось.
-        <span className="hud-hold ml-0.5 truncate font-mono text-3xs text-warning">
-          держит: {RESOURCE_LABEL[hero.worst.resource]}
+      {hero.hold && (
+        <span className="hud-hold ml-0.5 truncate text-[0.6875rem] text-warning">
+          держит: {hero.hold.label}
         </span>
       )}
     </Chip>
@@ -612,7 +628,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     </div>
   );
 
-  const pinnedRow = <PinnedRow onMore={() => setWarehouseOpen(true)}>{pinnedChips}</PinnedRow>;
+  const pinnedRow = <PinnedRow onMore={() => setWarehouseOpen(!warehouseOpen)}>{pinnedChips}</PinnedRow>;
   // Тревоги — вне ленты: на узком окне закреплённые уводили отсчёт волны за край, и о ней узнавали по взрывам.
   const alarmRow = <div className="hud-alarms flex shrink-0 items-stretch">{alarms}</div>;
 

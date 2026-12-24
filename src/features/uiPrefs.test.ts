@@ -43,12 +43,12 @@ describe('setUiPrefs', () => {
     useGameStore.getState().setUiPrefs({
       pinnedResources: ['ore', 'ore', 'нет_такого' as ResourceType, 'ice'],
     });
-    expect(prefs().pinnedResources).toEqual(['energy', 'ore', 'ice']);
+    expect(prefs().pinnedResources).toEqual(['ore', 'ice']);
   });
 
-  it('энергия добавляется всегда: без неё не читается ни один дефицит', () => {
-    useGameStore.getState().setUiPrefs({ pinnedResources: ['ore'] });
-    expect(prefs().pinnedResources[0]).toBe('energy');
+  it('энергия не закрепляется: её запас и так первым в шапке', () => {
+    useGameStore.getState().setUiPrefs({ pinnedResources: ['energy', 'ore'] });
+    expect(prefs().pinnedResources).toEqual(['ore']);
   });
 
   it('режет по лимиту', () => {
@@ -80,7 +80,7 @@ describe('сохранение настроек в сейв слота', () => {
 
     const restored = loadSavePayload(serializeGame(useGameStore.getState()));
 
-    expect(restored.uiPrefs?.pinnedResources).toEqual(['energy', 'ore', 'ice', 'steel']);
+    expect(restored.uiPrefs?.pinnedResources).toEqual(['ore', 'ice', 'steel']);
     expect(restored.uiPrefs?.buildPanel).toMatchObject({ onlyAffordable: true, sortBy: 'placed' });
     expect(restored.uiPrefs?.accountPinsImported).toBe(true);
   });

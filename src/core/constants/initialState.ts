@@ -382,8 +382,8 @@ export const INITIAL_NPC_TRADER: import('./npcTrader').NpcTraderState = {
  * Настройки интерфейса по умолчанию (bigplan.md, пункт 30.2).
  *
  * Шесть стартовых пинов — те же, что раньше стояли умолчанием в колонке
- * `users.pinned_resources`: список выбран так, чтобы новичок сразу видел энергию и
- * базовое сырьё, а не пустую строку.
+ * `users.pinned_resources`: список выбран так, чтобы новичок сразу видел базовое
+ * сырьё, а не пустую строку. Энергии в нём нет: её запас шапка показывает всегда.
  */
 /**
  * Сколько ресурсов имеет смысл держать в строке TopBar. Ограничение визуальное:
@@ -393,7 +393,7 @@ export const MAX_PINNED_RESOURCES = 14;
 
 export const INITIAL_UI_PREFS: import('../gameTypes').UiPrefsState = {
   // Без тёмной материи: экзотика восьмой эры на первом экране новичка ни о чём не говорит.
-  pinnedResources: ['energy', 'ore', 'ice', 'carbon', 'steel'],
+  pinnedResources: ['ore', 'ice', 'carbon', 'steel'],
   accountPinsImported: false,
   buildPanel: {
     onlyPositive: false,

@@ -2987,7 +2987,7 @@ const decNpcTrader = (raw: unknown): import('../core/constants/npcTrader').NpcTr
  * картами вместе с игроком.
  *
  * Нормализация СПИСКА пинов здесь намеренно минимальна (только «это строки»): полное
- * правило — известный ресурс, без дублей, энергия всегда, лимит — живёт в setUiPrefs,
+ * правило — известный ресурс, без дублей, без энергии, лимит — живёт в setUiPrefs,
  * и дублировать его тут значило бы завести второе место, где оно может разойтись.
  */
 const encUiPrefs = (src: import('../core/gameTypes').UiPrefsState | undefined) => ({
@@ -3027,7 +3027,7 @@ const decUiPrefs = (raw: unknown): import('../core/gameTypes').UiPrefsState | un
   const category = str(panel.category, 'all');
   return {
     pinnedResources: Array.isArray(r.pinnedResources)
-      ? r.pinnedResources.filter((id): id is ResourceType => typeof id === 'string')
+      ? r.pinnedResources.filter((id): id is ResourceType => typeof id === 'string' && id !== 'energy')
       : [],
     accountPinsImported: bool(r.accountPinsImported, false),
     buildPanel: {

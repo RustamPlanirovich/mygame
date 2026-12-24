@@ -425,7 +425,7 @@ export function fullGameState(now: number): LoadedGameState {
       deals: [full<TraderDeal>({ id: 'd1', gives: 'uranium', givesAmount: 2, wants: 'steel', wantsAmount: 30, tutorial: true })],
     },
     uiPrefs: {
-      pinnedResources: ['energy', 'uranium'],
+      pinnedResources: ['ore', 'uranium'],
       accountPinsImported: true,
       buildPanel: { onlyPositive: true, onlyAffordable: true, onlyUnlocked: false, sortBy: 'cost', category: 'mining' },
       layout: { icarusLogExpanded: true, minimapOpen: true },

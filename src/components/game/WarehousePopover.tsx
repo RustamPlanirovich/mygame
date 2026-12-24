@@ -212,8 +212,8 @@ export function WarehousePopover(props: {
                   </div>
                 </div>
 
-                {/* Кнопка закрепления - только иконка */}
-                <button
+                {/* Кнопка закрепления. У энергии её нет: запас и так всегда в шапке. */}
+                {key !== 'energy' && <button
                   type="button"
                   // Без disabled на достигнутом лимите клик просто ничего не делал: normalizePins
                   // отрезает всё за пределами MAX_PINS, и это читалось как «кнопка не работает».
@@ -235,7 +235,7 @@ export function WarehousePopover(props: {
                   }
                 >
                   <Pin size={12} className={pinned ? 'fill-current' : ''} />
-                </button>
+                </button>}
               </div>
             </div>
           );
@@ -252,7 +252,7 @@ export function WarehousePopover(props: {
       {/* Footer */}
       <div className="text-[11px] text-cyber-text-dim mt-3 pt-2 border-t border-cyber-gray/30 flex-shrink-0 flex items-center gap-2">
         <Pin size={10} className="text-cyber-green" />
-        <span>Закреплённые ресурсы показываются в верхней панели</span>
+        <span>Закреплённые ресурсы стоят в нижней строке шапки</span>
       </div>
     </div>
   );
