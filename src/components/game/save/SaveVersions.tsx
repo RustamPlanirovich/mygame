@@ -6,7 +6,7 @@
  * нажатий до партии часовой давности. Порядок на сервере прежний, просто оба шага теперь за одной кнопкой.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { partyLine, versionNote, whenText, type PartySummary } from '../../../core/i18n/saveTexts';
+import { NO_VERSIONS_TEXT, partyLine, versionNote, whenText, type PartySummary } from '../../../core/i18n/saveTexts';
 import { saveProblemText } from '../../../features/savePolicy';
 import { getVersionsSummary } from '../../../features/saveSummary';
 import { getSaveHistory, type SaveVersion } from '../../../features/saveTransport';
@@ -67,7 +67,7 @@ export function SaveVersions({
   if (versions.length === 0) {
     return (
       <p className="text-xs text-content-muted">
-        Пока некуда: версия откладывается раз в час игры. Перед рискованным шагом сделайте копию сами.
+        {NO_VERSIONS_TEXT}
       </p>
     );
   }

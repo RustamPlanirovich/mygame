@@ -171,8 +171,8 @@ describe('composeReply', () => {
   const answer = (text) => JSON.stringify({ action: 'answer', text });
 
   it('отвечает по знаниям; модель видит цель игрока и не видит его почты', async () => {
-    const fake = model(answer('Нажмите на здание, в «Инспекторе» — «СНЕСТИ».'));
-    expect(await compose(fake, { question: 'как снести здание? мой ящик a@b.ru' })).toEqual({ action: 'answer', text: 'Нажмите на здание, в «Инспекторе» — «СНЕСТИ».' });
+    const fake = model(answer('Нажмите на здание на карте и внизу — красную «Снести».'));
+    expect(await compose(fake, { question: 'как снести здание? мой ящик a@b.ru' })).toEqual({ action: 'answer', text: 'Нажмите на здание на карте и внизу — красную «Снести».' });
     const prompt = fake.asked[0].at(-1).content;
     expect(prompt).toContain('Как снести здание');
     expect(prompt).toContain('Поставить «Авто-Майнер» на клетку с рудой');
