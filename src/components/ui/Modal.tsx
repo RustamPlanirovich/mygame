@@ -183,7 +183,7 @@ export function Modal({
         role="dialog"
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
-        className={`modal-shell ${WIDTHS[size]} ${fixedHeight ? 'md:h-[90vh]' : ''}`}
+        className={`modal-shell ${size === 'sm' ? 'modal-shell--sheet' : ''} ${WIDTHS[size]} ${fixedHeight ? 'md:h-[90vh]' : ''}`}
         style={{ zIndex: 50 + layer * LAYER_STEP }}
       >
         {(title || actions) && (

@@ -26,7 +26,7 @@ function openTile(key: string): void {
   showBuildingTile(key, { keepPanel: true });
 }
 
-export function followGoalLink({ target }: GoalLink): void {
+export function followGoalLink({ target }: Pick<GoalLink, 'target'>): void {
   const ui = useUiStore.getState();
   // Цели — про базу: на платформе каталог другой, и турели базы в нём нет.
   const onMap = ['building', 'catalog', 'deposit', 'placed', 'upgrade'].includes(target.to);
@@ -57,6 +57,15 @@ export function followGoalLink({ target }: GoalLink): void {
       else openCatalog(null, 'all');
       return;
     }
+    case 'technology':
+      ui.openTechnology(target.technologyId);
+      return;
+    case 'icarus':
+      ui.openIcarus(target.tab);
+      return;
+    case 'warehouse':
+      ui.setWarehouseOpen(true);
+      return;
     case 'market':
       ui.openMarket(target.tab);
       return;

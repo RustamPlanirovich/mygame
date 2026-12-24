@@ -467,3 +467,82 @@ export function Alert({
     </div>
   );
 }
+
+/* ==========================================================================
+   Fold — подробности, которые нужны не каждому и не всегда
+   ========================================================================== */
+
+/** Свёрнутый блок. Заголовок называет, что внутри, а `note` — главное число: раскрывать ради него не нужно. */
+export function Fold({
+  title,
+  note,
+  defaultOpen = false,
+  className = '',
+  children,
+}: {
+  title: ReactNode;
+  note?: ReactNode;
+  defaultOpen?: boolean;
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <details className={`fold ${className}`} open={defaultOpen || undefined}>
+      <summary className="fold-title">
+        <span className="min-w-0 flex-1">{withIcons(title)}</span>
+        {note != null && <span className="shrink-0 font-normal text-content-muted">{note}</span>}
+      </summary>
+      <div className="pt-2">{children}</div>
+    </details>
+  );
+}
+
+/* ==========================================================================
+   ActionButton — серая кнопка обязана сказать, почему она серая
+   ========================================================================== */
+
+/**
+ * Кнопка с причиной отказа под ней (bigplan 73). Причина жила в подсказке по наведению: на телефоне
+ * наведения нет, и кнопка просто «не работала». Есть `reason` — кнопка выключена, и причина видна.
+ */
+export function ActionButton({
+  tone = 'default',
+  reason,
+  block = false,
+  small = false,
+  className = '',
+  onClick,
+  title,
+  children,
+}: {
+  tone?: 'default' | 'primary' | 'info' | 'danger' | 'ghost';
+  reason?: string | null;
+  block?: boolean;
+  small?: boolean;
+  className?: string;
+  onClick: () => void;
+  title?: string;
+  children: ReactNode;
+}) {
+  const reasonId = useId();
+  const toneClass = { default: '', primary: 'btn-primary', info: 'btn-info', danger: 'btn-danger', ghost: 'btn-ghost' }[tone];
+  return (
+    <div className={`${block ? 'w-full' : 'inline-flex flex-col items-start'} ${className}`}>
+      <button
+        type="button"
+        disabled={Boolean(reason)}
+        aria-describedby={reason ? reasonId : undefined}
+        title={title}
+        onClick={onClick}
+        className={`btn hud-touch ${toneClass} ${block ? 'btn-block' : ''} ${small ? 'btn-xs' : ''}`}
+      >
+        {children}
+      </button>
+      {reason && (
+        <p id={reasonId} className="mt-0.5 text-2xs text-warning">
+          {reason}
+        </p>
+      )}
+    </div>
+  );
+}

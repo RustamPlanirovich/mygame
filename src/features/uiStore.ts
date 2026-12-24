@@ -110,6 +110,10 @@ interface UiState {
   buildFocus: { buildingId: string; at: number } | null;
   setBuildFocus: (buildingId: string | null) => void;
 
+  /** Технология, к которой «Исследования» обязаны прокрутить дерево: ссылка из каталога, шапки и советов. */
+  techFocus: { technologyId: string; at: number } | null;
+  openTechnology: (technologyId: string) => void;
+
   /**
    * Окно «Склад». Жило в useState шапки, и открыть его могла только она: ни меню, ни нижняя полоса
    * телефона, ни совет «освободите склад» дотянуться до него не могли (bigplan 73).
@@ -208,6 +212,9 @@ export const useUiStore = create<UiState>((set) => ({
 
   buildFocus: null,
   setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),
+
+  techFocus: null,
+  openTechnology: (technologyId) => set({ section: 'research', techFocus: { technologyId, at: Date.now() } }),
 
   warehouseOpen: false,
   setWarehouseOpen: (warehouseOpen) => set((state) => (state.warehouseOpen === warehouseOpen ? state : { warehouseOpen })),

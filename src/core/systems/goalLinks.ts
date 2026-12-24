@@ -9,7 +9,7 @@
  * Здесь решается только «куда»; открывает — features/goalNavigation.ts.
  */
 import type { BuildPanelCategory, DepositType, GameState } from '../gameTypes';
-import type { MarketTabId, PanelSectionId, PrestigeTabId } from '../../features/uiStore';
+import type { IcarusTabId, MarketTabId, PanelSectionId, PrestigeTabId } from '../../features/uiStore';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
 import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
 
@@ -24,6 +24,11 @@ export type GoalTarget =
   | { to: 'placed'; buildingId: string }
   /** Здание, которое дешевле всего поднять до уровня. */
   | { to: 'upgrade'; level: number }
+  /** Дерево исследований, прокрученное к технологии. */
+  | { to: 'technology'; technologyId: string }
+  | { to: 'icarus'; tab: IcarusTabId }
+  /** Окно «Склад» поверх любого раздела. */
+  | { to: 'warehouse' }
   | { to: 'market'; tab: MarketTabId }
   | { to: 'prestige'; tab: PrestigeTabId }
   | { to: 'section'; section: PanelSectionId };
@@ -84,4 +89,26 @@ export function goalLinks(state: GameState, goal: Pick<ScenarioGoal, 'kind' | 's
   const own = goal.stepId ? STEP_LINKS[goal.stepId]?.(state) : undefined;
   if (own) return own;
   return goal.section ? show({ to: 'section', section: goal.section }) : [];
+}
+
+/** Раздел, который откроет ссылка: закрытый не предлагают (sectionAccess.ts). null — окно, а не раздел. */
+export function targetSection(target: GoalTarget): PanelSectionId | null {
+  switch (target.to) {
+    case 'section':
+      return target.section;
+    case 'market':
+    case 'prestige':
+      return target.to;
+    case 'technology':
+      return 'research';
+    case 'icarus':
+      return 'demons';
+    case 'warehouse':
+      return null;
+    case 'placed':
+    case 'upgrade':
+      return 'inspector';
+    default:
+      return 'build';
+  }
 }

@@ -1,10 +1,12 @@
 export { Modal, type ModalProps } from './Modal';
 export {
+  ActionButton,
   Alert,
   Badge,
   Delta,
   EmptyState,
   Field,
+  Fold,
   Meter,
   Panel,
   Skeleton,

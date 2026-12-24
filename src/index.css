@@ -392,6 +392,37 @@
     @apply w-full;
   }
 
+  /* Ссылка на место в игре (PlaceLink) — внутри строки текста, поэтому без рамки и отступов. */
+  .place-link {
+    @apply inline text-left font-semibold underline decoration-dotted underline-offset-2;
+    min-height: 0;
+    color: var(--info);
+  }
+  .place-link:hover {
+    color: var(--text-primary);
+  }
+
+  /* Свёрнутый блок (Fold). */
+  .fold {
+    @apply border-t pt-1;
+    border-color: var(--edge);
+  }
+  .fold-title {
+    @apply flex cursor-pointer items-center gap-2 py-1.5 text-xs font-semibold;
+    color: var(--text-secondary);
+    list-style: none;
+  }
+  .fold-title::-webkit-details-marker {
+    display: none;
+  }
+  .fold-title::before {
+    content: '▸';
+    color: var(--text-faint);
+  }
+  .fold[open] > .fold-title::before {
+    content: '▾';
+  }
+
   /* Legacy class, kept because 37 components use it. Restyled, not removed. */
   .cyber-button {
     @apply btn-outline-accent;
@@ -737,10 +768,22 @@
     /* На мобильном окно на весь экран — центрующий сдвиг снимаем тем же свойством. */
     translate: 0 0;
   }
+  /* Вопрос — листом снизу по высоте текста (bigplan 73): две строки на пустом экране прятали то, о чём
+     спрашивают, а кнопки стояли в дальнем от пальца углу. */
+  .modal-shell--sheet {
+    top: auto;
+    max-height: 85dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+    border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+  }
+  .modal-shell--sheet button:not(.icon-btn),
+  .tab {
+    min-height: 44px;
+  }
   /* Touch targets, scoped to real buttons. The previous rule applied
      min-height/min-width: 44px to EVERY `button`, which stretched icon-only
      buttons inside dense rows and broke those layouts. */
-  button:not(.icon-btn):not(.tab):not(.btn-xs),
+  button:not(.icon-btn):not(.tab):not(.btn-xs):not(.place-link),
   [role='button'] {
     min-height: 40px;
   }
