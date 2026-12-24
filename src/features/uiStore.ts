@@ -61,8 +61,17 @@ export type MarketTabId = 'spot' | 'contracts' | 'trading' | 'global';
  */
 export type IcarusTabId = 'automation' | 'defense' | 'production' | 'recon';
 
-/** Вкладки «Престижа»: цель «Вознесение» обязана открыть вознесение, а не красную кнопку сброса (bigplan 73). */
-export type PrestigeTabId = 'prestige' | 'ascension';
+/**
+ * Вкладки «Престижа»: цель «Вознесение» обязана открыть вознесение, а не красную кнопку сброса (bigplan 73).
+ * 'prestige' — «Перезапуск»: сама кнопка престижа и то, что он даёт и забирает.
+ */
+export type PrestigeTabId = 'upgrades' | 'blueprints' | 'prestige' | 'ascension';
+
+/** Вкладки «Исследований»: дерево и ветка, которую открывает первое вознесение. */
+export type ResearchTabId = 'tree' | 'repeatable';
+
+/** Вкладки «Мегаструктур»: награду концовки искали за четырьмя экранами стройки (bigplan 73). */
+export type MegaTabId = 'build' | 'endings';
 
 /** Вкладки «Журнала»: что случилось, что сказал ИКАР, что восстановлено из архива. */
 export type JournalTabId = 'events' | 'lines' | 'fragments';
@@ -88,10 +97,21 @@ interface UiState {
   /** Открыть «Рынок» на нужной вкладке: ссылка обязана вести на названное ею место (bigplan 73). */
   openMarket: (tab: MarketTabId) => void;
 
-  /** Какая вкладка открыта в «Престиже». */
-  prestigeTab: PrestigeTabId;
+  /**
+   * Какая вкладка открыта в «Престиже»; null — раздел выберет сам: улучшения, если на одно уже хватает,
+   * иначе перезапуск. Открыли из меню — выбор делается заново: вкладка прошлого раза прятала то, что нужно.
+   */
+  prestigeTab: PrestigeTabId | null;
   setPrestigeTab: (tab: PrestigeTabId) => void;
   openPrestige: (tab: PrestigeTabId) => void;
+
+  researchTab: ResearchTabId;
+  setResearchTab: (tab: ResearchTabId) => void;
+  openResearch: (tab: ResearchTabId) => void;
+
+  megaTab: MegaTabId;
+  setMegaTab: (tab: MegaTabId) => void;
+  openMegastructures: (tab: MegaTabId) => void;
 
   /** Вкладка «Журнала»; null — раздел выберет сам: события, если они были, иначе реплики. */
   journalTab: JournalTabId | null;
@@ -183,13 +203,17 @@ interface UiState {
   clearContactDrafts: () => void;
 }
 
+/** Раздел открыли без названной вкладки: «Престиж» выбирает её сам. */
+const opened = (section: PanelSectionId): Partial<UiState> =>
+  section === 'prestige' ? { section, prestigeTab: null } : { section };
+
 export const useUiStore = create<UiState>((set) => ({
   // Закрыта и на компьютере: меню само открывалось при каждом входе, и базу за ним искали (bigplan 73).
   section: null,
-  open: (section) => set({ section }),
+  open: (section) => set(opened(section)),
   close: () => set({ section: null }),
   toggle: (section) =>
-    set((state) => ({ section: state.section === section ? null : section })),
+    set((state) => (state.section === section ? { section: null } : opened(section))),
 
   pendingPlacement: null,
   setPendingPlacement: (pendingPlacement) => set({ pendingPlacement }),
@@ -198,9 +222,17 @@ export const useUiStore = create<UiState>((set) => ({
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),
   openMarket: (marketTab) => set({ section: 'market', marketTab }),
 
-  prestigeTab: 'prestige',
+  prestigeTab: null,
   setPrestigeTab: (prestigeTab) => set((state) => (state.prestigeTab === prestigeTab ? state : { prestigeTab })),
   openPrestige: (prestigeTab) => set({ section: 'prestige', prestigeTab }),
+
+  researchTab: 'tree',
+  setResearchTab: (researchTab) => set((state) => (state.researchTab === researchTab ? state : { researchTab })),
+  openResearch: (researchTab) => set({ section: 'research', researchTab }),
+
+  megaTab: 'build',
+  setMegaTab: (megaTab) => set((state) => (state.megaTab === megaTab ? state : { megaTab })),
+  openMegastructures: (megaTab) => set({ section: 'megastructures', megaTab }),
 
   journalTab: null,
   setJournalTab: (journalTab) => set({ journalTab }),
@@ -214,7 +246,8 @@ export const useUiStore = create<UiState>((set) => ({
   setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),
 
   techFocus: null,
-  openTechnology: (technologyId) => set({ section: 'research', techFocus: { technologyId, at: Date.now() } }),
+  openTechnology: (technologyId) =>
+    set({ section: 'research', researchTab: 'tree', techFocus: { technologyId, at: Date.now() } }),
 
   warehouseOpen: false,
   setWarehouseOpen: (warehouseOpen) => set((state) => (state.warehouseOpen === warehouseOpen ? state : { warehouseOpen })),

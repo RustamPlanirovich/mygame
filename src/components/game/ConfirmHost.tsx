@@ -11,6 +11,9 @@ export function ConfirmHost() {
       isOpen
       title={request.title}
       message={request.message}
+      warning={request.warning}
+      blocks={request.blocks}
+      note={request.note}
       type={request.type}
       confirmText={request.confirmText}
       cancelText={request.cancelText}

@@ -73,6 +73,12 @@ export function followGoalLink({ target }: Pick<GoalLink, 'target'>): void {
     case 'prestige':
       ui.openPrestige(target.tab);
       return;
+    case 'research':
+      ui.openResearch(target.tab);
+      return;
+    case 'megastructures':
+      ui.openMegastructures(target.tab);
+      return;
     case 'section':
       ui.open(target.section);
   }

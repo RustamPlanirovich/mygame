@@ -8,6 +8,7 @@
 
 import { beforeEach, describe, expect, it } from 'vitest';
 import { followIcarusLink, icarusLineLink, linkedLineIds } from './icarusLinks';
+import { supplyLink } from './supplyLinks';
 import { useUiStore } from './uiStore';
 import { useGameStore } from './gameStore';
 import { ICARUS_LINES, PROLOGUE_LINES } from '../core/icarus/lines';
@@ -51,5 +52,25 @@ describe('ссылки реплик', () => {
     followIcarusLink(icarusLineLink('energy_starving')!.target);
     expect(useUiStore.getState().section).toBe('build');
     expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('energy');
+  });
+
+  it('реплики о перезапуске открывают «Перезапуск», а совет про чертёж — «Чертежи» (bigplan 73)', () => {
+    for (const id of ['prestige_offer', 'archive_exhausted', 'maps_differ']) {
+      useUiStore.setState({ section: null, prestigeTab: 'upgrades' });
+      followIcarusLink(icarusLineLink(id)!.target);
+      expect(useUiStore.getState(), id).toMatchObject({ section: 'prestige', prestigeTab: 'prestige' });
+    }
+    followIcarusLink(supplyLink({ kind: 'prestige' })!.target);
+    expect(useUiStore.getState()).toMatchObject({ section: 'prestige', prestigeTab: 'blueprints' });
+  });
+
+  it('раздел, открытый без названной вкладки, выбирает её сам; технология открывает дерево', () => {
+    const ui = useUiStore.getState();
+    ui.openPrestige('ascension');
+    ui.open('prestige');
+    expect(useUiStore.getState().prestigeTab).toBeNull();
+    ui.openResearch('repeatable');
+    ui.openTechnology('space_stations');
+    expect(useUiStore.getState()).toMatchObject({ section: 'research', researchTab: 'tree', techFocus: { technologyId: 'space_stations' } });
   });
 });
