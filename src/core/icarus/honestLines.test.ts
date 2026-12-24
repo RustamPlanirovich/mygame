@@ -55,6 +55,27 @@ describe('реплики боя', () => {
     expect(say('base_under_fire', S())).not.toContain('ничего нет');
   });
 
+  it('о слишком сильной волне говорит, только когда оборона её не выдержит (bigplan 72)', () => {
+    const warns = (turrets: number, threat: number) => {
+      const tiles = Object.fromEntries(Array.from({ length: turrets }, (_, i) => [`${i},1`, 'turret_mk1']));
+      patch({
+        grid: { ...S().grid, tiles },
+        stats: { ...S().stats, attacksDefended: 50 },
+        scenario: { ...S().scenario, unlockedAll: true },
+        combat: { ...S().combat, threat, nextWaveAt: Date.now() + 60_000, waveEndsAt: 1 },
+      });
+      return line('wave_outmatched').when(S());
+    };
+    expect(warns(4, 0)).toBe(false);
+    expect(warns(4, 400)).toBe(true);
+    expect(say('wave_outmatched', S())).toContain('Обороны не хватит');
+    // Без единой турели совет другой, и его уже дают реплики первой волны.
+    expect(warns(0, 400)).toBe(false);
+    expect(warns(4, 400)).toBe(true);
+    patch({ combat: { ...S().combat, nextWaveAt: Date.now() + 110_000 } });
+    expect(line('wave_outmatched').when(S())).toBe(false);
+  });
+
   it('строящаяся турель уже гасит предупреждение о первой волне', () => {
     patch({
       grid: { ...S().grid, tiles: { '1,1': 'turret_mk1' }, tileJobs: { '1,1': { kind: 'build' } as never } },

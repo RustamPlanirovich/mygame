@@ -3,7 +3,7 @@ import { useGameStore } from '../../features/gameStore';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useUiStore } from '../../features/uiStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
-import { formatNumber, formatPercent, D } from '../../core/math/format.ts';
+import { formatMultiplier, formatNumber, formatPercent, D } from '../../core/math/format.ts';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { baseGuard } from '../../core/systems/fleetStatus';
 import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_REPAIR_HP } from '../../core/constants/combatParams';
@@ -11,8 +11,11 @@ import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import { ShieldAlert } from 'lucide-react';
 import { BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
-import { defenseStorageHint } from '../../core/systems/defenseAdvice';
+import { defenseStorageHint, lastWaveLine, threatReason, waveVerdict } from '../../core/systems/defenseAdvice';
+import { heldPower, nextWave } from '../../core/systems/waveForecast';
 import { GameIcon, IconText } from '../ui/icons';
+
+const FORECAST_TONE = { holds: 'text-cyber-green', leaks: 'text-yellow-400', breaks: 'text-cyber-red' } as const;
 
 export function CombatPanel() {
   const combat = useGameStore((s) => s.combat);
@@ -34,6 +37,16 @@ export function CombatPanel() {
   );
   // Отсчёт до волны ведут часы, а не combat: в тишине шаг игры его не меняет (аудит 12.2026, п. 173).
   const now = useNowTicker(1000);
+  /*
+   * Следующая волна и предел обороны (bigplan 72). Раз в секунду по снимку стора: расчёт читает полсостояния,
+   * и подписка на каждое поле перерисовывала бы раздел на каждом шаге игры.
+   */
+  const forecast = useMemo(() => {
+    const state = useGameStore.getState();
+    const next = nextWave(state);
+    return next && { next, held: heldPower(state) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
+  }, [now]);
 
   // Те же параметры, что спишет стор: с числами в коде правка из редактора меняла цену, но не подпись.
   const REPAIR_COST_ENERGY = EMERGENCY_REPAIR_COST_ENERGY.dec();
@@ -136,6 +149,24 @@ export function CombatPanel() {
             )}
           </div>
         </div>
+
+        {/* Почему следующая волна такая и хватит ли на неё обороны — до атаки, а не после пробоины. */}
+        {forecast && (
+          <div className="mt-2 rounded border border-cyber-gray/40 px-2 py-1.5 text-[10px] text-cyber-text-dim">
+            <div className="flex items-baseline justify-between gap-2">
+              <span>
+                Следующая волна:{' '}
+                <span className="font-semibold text-cyber-text">сила {formatMultiplier(forecast.next.power)}</span>
+              </span>
+              <span title="Самая сильная волна, которую база отобьёт без потерь при нынешнем накопителе и заряде щита">
+                оборона держит до <span className="text-cyber-text">{formatMultiplier(forecast.held)}</span>
+              </span>
+            </div>
+            <div className={FORECAST_TONE[forecast.next.verdict]}>{waveVerdict(forecast.next)}</div>
+            <div className="mt-0.5">{threatReason(forecast.next)}</div>
+            {combat.lastWave && <div className="mt-0.5">{lastWaveLine(combat.lastWave)}</div>}
+          </div>
+        )}
 
         {/* Warning and penalties when base is damaged */}
         {baseDamagePenalty > 0 && (

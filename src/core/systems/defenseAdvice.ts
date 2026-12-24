@@ -1,5 +1,9 @@
 /**
- * «ПОСТАВЬТЕ ЕЩЁ ТУРЕЛЬ» — А ВЛЕЗАЕТ ЛИ ОНА В НАКОПИТЕЛЬ (bigplan 71).
+ * СОВЕТ ОБОРОНЫ: ВЫДЕРЖИТ ЛИ БАЗА СЛЕДУЮЩУЮ ВОЛНУ И ВЛЕЗАЕТ ЛИ ТУРЕЛЬ В НАКОПИТЕЛЬ.
+ *
+ * Волны растут вместе с угрозой (waveThreat.ts, bigplan 72), и «турели есть» больше не значит «хватит».
+ * Прогон следующей волны — в waveForecast.ts, здесь он превращается в слова: раздел «Бой», шапка и ИКАР
+ * говорят одно и то же. Ниже — вторая половина совета (bigplan 71).
  *
  * Энергией платят разом, поэтому цена выше вместимости — это «никогда», а не «подкопите». Первая
  * турель (450 ⚡) в стартовые 500 входит, вторая (531) и щит (650) — уже нет, и игрок, которому ИКАР
@@ -9,9 +13,11 @@
 
 import type { GameState } from '../gameTypes';
 import { plural } from '../i18n/plural';
-import { formatNumber } from '../math/format';
+import { formatMultiplier, formatNumber, formatPercent } from '../math/format';
 import { BASE_SHIELD_ID, BASE_TURRET_ID } from './baseDefenseStatus';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
+import type { NextWave } from './waveForecast';
+import { isCleanWave, type WaveReport } from './waveThreat';
 
 /** Здание, которое поднимает накопитель и доступно с первой минуты. */
 export const BATTERY_ID = 'battery_mk1';
@@ -46,4 +52,35 @@ export function defenseStorageHint(state: DefenseAdviceInput): string | null {
     }`,
   );
   return `Накопитель держит ${formatNumber(capacity)} ⚡: ${needs.join(', ')}.`;
+}
+
+/** Чем кончится следующая волна. Расчёт — по средней волне, поэтому «примерно». */
+export function waveVerdict({ verdict, outcome, armed }: NextWave): string {
+  if (verdict === 'holds') return armed ? 'Обороны хватает: отобьётся без потерь.' : 'Эту волну база переживёт и без обороны.';
+  const through = `прорвутся примерно ${outcome.leaked} из ${outcome.total}`;
+  const lost = `корпус потеряет около ${formatNumber(Math.ceil(outcome.hullLost))}`;
+  if (!armed) return `Обороны нет: ${through}, ${lost}. Нужны турель или щит.`;
+  return verdict === 'leaks'
+    ? `Обороны впритык: ${through}, ${lost}.`
+    : `Обороны не хватит: ${through}, ${lost}. Нужно больше турелей и щитов.`;
+}
+
+/** Почему волна такая, а не другая. */
+export function threatReason({ chapter, threat, share }: NextWave): string {
+  if (share < 1) return `Учебная волна: придёт ${formatPercent(share, 0)} врагов. Дальше — больше, до полной.`;
+  if (threat < 0) return `Угроза ${threat}: корпус задевали, и волны слабее обычных. Отобьёте чисто — вернутся к обычным.`;
+  if (threat === 0) return 'Угроза 0: обычная волна. Отобьёте без потерь — следующая будет сильнее.';
+  return `Глава ${chapter}, угроза ${threat}: +1 за каждую волну без потерь, вниз — если корпус задет.`;
+}
+
+/** Чем кончилась прошлая. */
+export function lastWaveLine({ power, lostShare, threatBefore, threatAfter, credits }: WaveReport): string {
+  const result = isCleanWave(lostShare)
+    ? 'отбита без потерь'
+    : lostShare >= 1
+      ? 'корпус разбит'
+      : `корпус потерял ${formatPercent(lostShare, 0)}`;
+  const reward = credits.gt(0) ? ` · +${formatNumber(credits)} ₡` : '';
+  const threat = threatAfter === threatBefore ? '' : ` · угроза ${threatBefore} → ${threatAfter}`;
+  return `Прошлая волна ${formatMultiplier(power)}: ${result}${reward}${threat}`;
 }

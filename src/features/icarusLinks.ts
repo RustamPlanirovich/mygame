@@ -43,6 +43,8 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   wave_in_three_minutes: section('Поставить турель', 'build', { buildCategory: 'defense' }),
   first_wave_incoming: section('Поставить турель', 'build', { buildCategory: 'defense' }),
   first_wave_repelled: section('Бой', 'combat'),
+  wave_outmatched: section('Бой', 'combat'),
+  threat_grows: section('Бой', 'combat'),
   prestige_offer: section('Престиж', 'prestige'),
   archive_exhausted: section('Престиж', 'prestige'),
   proximity_rules: section('Строительство', 'build'),

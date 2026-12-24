@@ -16,7 +16,7 @@ import { AlertTriangle, Crosshair, Rocket, ShieldAlert, ShieldCheck, Zap } from 
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { getMapDefinition } from '../../core/constants/maps';
-import { formatNumber, formatPercent } from '../../core/math/format';
+import { formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { baseGuard } from '../../core/systems/fleetStatus';
 import {
@@ -119,6 +119,7 @@ export function BaseAttackOverlay() {
             </span>
             <span className="font-mono text-[10px] tabular-nums text-cyber-text-dim">
               врагов: {defense.enemies}
+              {combat.wave && ` · сила ${formatMultiplier(combat.wave.power)}`}
               {defense.secondsLeft > 0 && ` · до конца волны ${defense.secondsLeft} с`}
             </span>
             <button
