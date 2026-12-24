@@ -5,14 +5,18 @@ import { useUiStore } from '../../features/uiStore';
 import { D, formatCountdown, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isSectionOpen, isSectionUnlocked, maxEraForPrestige, selectChapterPrestige } from '../../core/constants/chapters';
+import { dailyRunPhase } from '../../core/constants/daily';
 import { TECHNOLOGIES } from '../../core/constants/technologies';
 import { energyNet } from '../../core/systems/energyBalance';
+import { fullStorages } from '../../core/systems/storageAlarm';
 import { productionValuePerSec } from '../../core/systems/runPeak';
 import { detectBottlenecks } from '../../utils/bottleneckDetector';
 import { liveProductionGraph } from '../../core/systems/liveProduction';
 import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { formatTimeRemaining } from '../../utils/contractHelpers';
+import { useBackLayer } from '../../hooks/useBackLayer';
 import { usePinnedResources } from '../../hooks/usePinnedResources';
+import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useInfluenceFlow } from './useInfluenceFlow';
 import { WarehousePopover } from './WarehousePopover';
 import { SaveIndicator } from './save/SaveIndicator';
@@ -183,6 +187,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const { pins, isPinned, togglePin, isFull: pinsFull, maxPins } = usePinnedResources();
   const [warehouseOpen, setWarehouseOpen] = useState(false);
   const warehouseButtonRef = useRef<HTMLButtonElement | null>(null);
+  useBackLayer(warehouseOpen, () => setWarehouseOpen(false));
 
   /*
    * ТАЙМЕР ВОЛНЫ С ПЕРВОЙ МИНУТЫ (Scens/19, этап 2.1). Дедлайн, который виден заранее, — это
@@ -196,6 +201,9 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   }, []);
   const scenario = useGameStore((s) => s.scenario);
   const chainsOpen = isSectionOpen('chains', prestigeCount, scenario);
+  // Чип в закрытый раздел — просто число: нажатие открывало вместо раздела общее меню (bigplan 71).
+  const financeOpen = useSectionOpen('finance');
+  const researchOpen = useSectionOpen('research');
 
   /*
    * ЧИСЛО-ГЕРОЙ (Scens/19, этап 3.1): стоимость производства в секунду — то же число, по
@@ -219,10 +227,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     [pins, resources],
   );
 
-  const hasFullStorage = useMemo(
-    () => Object.values(resources).some((r) => r.max.gt(0) && r.amount.gte(r.max.mul(0.95))),
-    [resources],
-  );
+  const full = useMemo(() => fullStorages(resources), [resources]);
 
   /*
    * Аренда подпрограмм — такой же постоянный расход, как у зданий, только списывается с
@@ -256,8 +261,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         icon="credits"
         iconTone="text-warning"
         value={formatNumber(currency.credits)}
-        title="Кредиты — основная валюта строительства. Клик: финансы"
-        onClick={() => openPanel('finance')}
+        title={`Кредиты — основная валюта строительства${financeOpen ? '. Клик: финансы' : ''}`}
+        onClick={financeOpen ? () => openPanel('finance') : undefined}
       />
       <Chip
         icon="bolt"
@@ -301,8 +306,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           nextTech
             ? `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} / ${formatNumber(nextTech.cost)}`
             : ''
-        }\nКлик: исследования`}
-        onClick={() => openPanel('research')}
+        }${researchOpen ? '\nКлик: исследования' : ''}`}
+        onClick={researchOpen ? () => openPanel('research') : undefined}
         meter={nextTech ? currency.researchPoints.toNumber() / nextTech.cost : undefined}
       />
       {/* Число-герой: производство и что его держит (Scens/19, этап 3.1). Клик — «Цепочки», когда они открыты. */}
@@ -358,7 +363,8 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
     const r = resources[key];
     if (!r?.amount || !r.max) return null;
     const rate = r.production ?? D(0);
-    const full = r.max.gt(0) && r.amount.gte(r.max);
+    // Полный накопитель — норма, а не простой: красное «ПОЛНО» ему не положено (storageAlarm.ts).
+    const full = key !== 'energy' && r.max.gt(0) && r.amount.gte(r.max);
     return (
       <Chip
         key={key}
@@ -389,8 +395,22 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const combatOpen = isSectionOpen('combat', prestigeCount, scenario);
   const waveLabel = waveCountdown !== null ? formatCountdown(waveCountdown * 1000) : '';
 
+  // Забег карты дня: полчаса на счёт, и часы обязаны быть на виду, а не только в разделе (bigplan 71).
+  const daily = useGameStore((s) => s.daily);
+  const run = dailyRunPhase(daily, now);
+
   const alarms = (
     <>
+      {run.phase === 'running' && (
+        <button
+          type="button"
+          className="hud-alarm flex h-full items-center px-2"
+          title="Забег карты дня: сколько осталось до зачёта. Клик: пик, таблица и дорога в основную игру"
+          onClick={() => openPanel('daily')}
+        >
+          <span className="badge badge-info whitespace-nowrap tabular-nums">ЗАБЕГ {formatCountdown(run.leftMs)}</span>
+        </button>
+      )}
       {waveCountdown !== null && (
         <button
           type="button"
@@ -403,7 +423,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           onClick={combatOpen ? () => openPanel('combat') : undefined}
         >
           <span
-            className={`hud-wave ${waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : 'badge badge-warning'}`}
+            className={`hud-wave whitespace-nowrap ${waveCountdown <= 60 ? 'badge badge-danger animate-pulse' : 'badge badge-warning'}`}
           >
             <GameIcon icon="show_chart" size={14} className="hud-wave-icon" />
             ВОЛНА {waveLabel}
@@ -420,11 +440,11 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
           <span className={threat.cls}>{threat.label}</span>
         </button>
       )}
-      {hasFullStorage && (
+      {full.length > 0 && (
         <button
           type="button"
           className="hud-alarm flex h-full items-center px-1"
-          title="Часть складов заполнена — производство простаивает. Клик: склад"
+          title={`Некуда складывать: ${full.map((key) => RESOURCE_LABEL[key]).join(', ')} — их выпуск простаивает. Клик: склад`}
           onClick={() => setWarehouseOpen(true)}
         >
           <span className="badge badge-danger">СКЛАД ПОЛОН</span>

@@ -13,6 +13,7 @@ import { countUnread, useContactStore } from '../features/contactStore';
 import { useUiStore } from '../features/uiStore';
 import { useGameStore } from '../features/gameStore';
 import { useMarketAlertStore } from '../features/marketAlertStore';
+import { canOpenSection } from '../core/systems/sectionAccess';
 import { useTileVisualStore } from '../features/tileVisualStore';
 import type { TileVisual } from '../core/tiles/tileVisual';
 import type { TuningValue } from '../core/tuning/tuning';
@@ -261,6 +262,8 @@ export function useServerStream(): StreamStatus {
              */
             const now = Date.now();
             if (now - lastOrderToastAtRef.current < ORDER_TOAST_COOLDOWN_MS) break;
+            // Биржи для игрока ещё нет — предлагать на ней продать нечего (bigplan 71).
+            if (!canOpenSection(useGameStore.getState(), 'market')) break;
 
             const resources = useGameStore.getState().resources;
             const stock = (resource: ResourceType) => resources[resource]?.amount.toNumber() ?? 0;
