@@ -12,6 +12,7 @@ import { maxEraForPrestige, selectChapterPrestige } from '../../core/constants/c
 import { blueprintForTechnology, isBlueprintOwned } from '../../core/constants/blueprints';
 import { techTreeEras } from '../../core/research/techTreeEras';
 import { technologyLabel } from '../../core/i18n/label';
+import { techOpensText } from '../../core/research/techOpens';
 import type { Technology, TechnologyId } from '../../core/gameTypes';
 
 /** Значок эры в шапке карточки — по смыслу названия (ERA_NAMES). */
@@ -160,6 +161,7 @@ function TechRow({
   // Технология за квантовым чертежом: показывается, но не исследуется без него.
   const blueprint = blueprintForTechnology(tech.id);
   const blueprintLocked = Boolean(blueprint) && !isBlueprintOwned(blueprint!, useGameStore.getState());
+  const opensText = open ? techOpensText(tech, useGameStore.getState().buildings) : null;
   const missingPrereqs = tech.prerequisites.filter((prereq) => !unlockedTechs[prereq]);
   const blocked = !unlocked && (missingPrereqs.length > 0 || blueprintLocked);
   const canResearch = !unlocked && !blueprintLocked && canResearchTechnology(tech.id, unlockedTechs, rp);
@@ -241,9 +243,9 @@ function TechRow({
           <div className="text-content-muted">
             <IconText>{tech.description}</IconText>
           </div>
-          {tech.unlocks.buildings && tech.unlocks.buildings.length > 0 && (
+          {opensText && (
             <div className="text-2xs text-info">
-              <GameIcon icon="🏗️" /> Открывает: {tech.unlocks.buildings.length} зданий
+              <GameIcon icon="🏗️" /> {opensText}
             </div>
           )}
           {!unlocked && missingPrereqs.length > 0 && (

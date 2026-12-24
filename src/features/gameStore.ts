@@ -8380,7 +8380,8 @@ export const useGameStore = create<GameState>((set, get) => ({
   achieveEnding: (endingId: EndingId) => {
     set((state) => {
       const endingData = GAME_ENDINGS[endingId];
-      if (!endingData) return state;
+      // Достигнутая концовка не повторяется: второй клик снова показывал сцену и слал уведомление (bigplan 71).
+      if (!endingData || state.endgame.endings[endingId]?.unlocked) return state;
 
       // Проверить, выполнены ли требования
       /*
