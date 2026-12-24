@@ -41,6 +41,14 @@ describe('реплики боя', () => {
     expect(say('first_wave_repelled', S())).not.toContain('каждой волной');
   });
 
+  it('прочность на нуле — это «корпус разбит», а не «осталось 0 %» (bigplan 71)', () => {
+    for (const hp of [0, 0.4]) {
+      patch({ combat: { ...S().combat, baseHp: D(hp), baseMaxHp: D(100) } });
+      expect(say('first_wave_repelled', S())).toContain('Корпус разбит');
+      expect(say('first_wave_repelled', S())).not.toContain('0 %');
+    }
+  });
+
   it('с работающей турелью «ничего нет» не говорится', () => {
     expect(say('base_under_fire', S())).toContain('ничего нет');
     patch({ grid: { ...S().grid, tiles: { '1,1': 'turret_mk1' } } });
@@ -80,6 +88,25 @@ describe('реплики запасов', () => {
     // Прирост полного склада — ноль: на нём прежнее условие и молчало.
     expect(S().resources.ore.production.toNumber()).toBe(0);
     expect(line('storage_caps').when(S())).toBe(true);
+  });
+});
+
+describe('«Тихо» — только когда правда тихо (bigplan 71)', () => {
+  const quiet = () => line('flavor_quiet').when(S());
+  beforeEach(() => {
+    patch({ grid: { ...S().grid, tiles: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`${i},0`, 'miner_mk1'])) } });
+    fill('energy');
+  });
+
+  it('полный склад или минус по энергии — не говорит «склады не полны, энергия в плюсе»', () => {
+    expect(quiet()).toBe(true); // полный накопитель — норма, складом он не считается
+    fill('ice');
+    expect(quiet()).toBe(false);
+  });
+
+  it('энергия убывает — тоже', () => {
+    patch({ resources: { ...S().resources, energy: { ...S().resources.energy, production: D(-3) } } });
+    expect(quiet()).toBe(false);
   });
 });
 

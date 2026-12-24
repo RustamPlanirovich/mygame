@@ -98,7 +98,7 @@ import { getAchievementById } from '../core/constants/achievements';
 import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, getMegastructureRewards, megastructureEffects, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
 import { ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
-import { markPrologueSeen, obsoleteLines, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
+import { markPrologueSeen, obsoleteLines, rearmedKeys, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
 import { newArchiveFragments } from '../core/icarus/archive';
 import {
   DEAL_REFRESH_MS,
@@ -7298,6 +7298,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     // Реплики, которые объяснять уже нечего: помечаем сказанными МОЛЧА.
     const obsolete = obsoleteLines(state, state.icarus.said);
+    // Состояние повторяемых реплик сменилось — их снова можно сказать (rearm в lines.ts).
+    const rearmed = rearmedKeys(state, state.icarus.said);
     /*
      * Фрагменты архива (Scens/15, §2). Проверяются здесь же, а не своим таймером: условия
      * читают то же состояние, и второй проход по нему ради необязательного текста —
@@ -7312,11 +7314,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       verbosity,
       lastSpokeAt: state.icarus.lastSpokeAt,
     });
-    if (!selection && obsolete.length === 0 && fragments.length === 0) return;
+    if (!selection && obsolete.length === 0 && rearmed.length === 0 && fragments.length === 0) return;
 
     set((s) => {
       const said = { ...s.icarus.said };
       for (const line of obsolete) said[line.id] = nowMs;
+      for (const key of rearmed) said[key] = nowMs;
 
       let log = s.icarus.log;
       let lastSpokeAt = s.icarus.lastSpokeAt;
@@ -7409,6 +7412,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         { id: 'trader_signal', text: TRADER_LINES.signal(wants ?? TRADER_WANTS), speaker: undefined },
         { id: 'trader_offer', text: TRADER_LINES.offer(wants ?? TRADER_WANTS), speaker: TRADER_NAME },
       ];
+      // До биржи он — единственный покупатель: говорим последней строкой и плашкой (bigplan 71).
+      const onlyBuyer = !isSectionUnlocked('market', chapterPrestigeOf(state));
+      if (onlyBuyer) scene.push({ id: 'trader_income', text: TRADER_LINES.income(), speaker: undefined });
 
       set((s) => ({
         npcTrader: {
@@ -7425,6 +7431,20 @@ export const useGameStore = create<GameState>((set, get) => ({
           ),
           lastSpokeAt: now,
         },
+        ...(onlyBuyer
+          ? {
+              galaxies: {
+                ...s.galaxies,
+                notifications: [
+                  {
+                    id: `trader_met_${now}`, type: 'info' as const, title: 'На связи торговец',
+                    message: TRADER_LINES.income(), section: 'trader' as const, timestamp: now, read: false,
+                  },
+                  ...s.galaxies.notifications,
+                ].slice(0, 50),
+              },
+            }
+          : {}),
       }));
       return;
     }

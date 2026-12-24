@@ -14,7 +14,7 @@ import { ICARUS_LINES, PROLOGUE_LINES } from '../core/icarus/lines';
 import { CHAPTERS } from '../core/constants/chapters';
 
 /** Реплики сцены торговца живут в gameStore.updateNpcTrader, а не в lines.ts. */
-const TRADER_SCENE = ['trader_discovery', 'trader_signal', 'trader_offer', 'trader_thanks'];
+const TRADER_SCENE = ['trader_discovery', 'trader_signal', 'trader_offer', 'trader_income', 'trader_thanks'];
 
 beforeEach(() => {
   useGameStore.getState().resetGame();

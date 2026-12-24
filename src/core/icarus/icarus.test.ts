@@ -11,8 +11,10 @@ import { D } from '../math/format';
 import {
   MIN_GAP_MS,
   PROLOGUE_GAP_MS,
+  isAdviceSettled,
   markPrologueSeen,
   obsoleteLines,
+  rearmedKeys,
   selectIcarusLine,
 } from './icarus';
 import { ICARUS_LINES, PROLOGUE_ANSWERS, PROLOGUE_LINES, prologueAnswer } from './lines';
@@ -270,5 +272,64 @@ describe('устойчивость', () => {
       })
     ).not.toThrow();
     expect(() => obsoleteLines(broken, {})).not.toThrow();
+  });
+});
+
+/*
+ * bigplan 71: сорок одинаковых реплик «один из складов заполнен» за вечер — склад так и стоял полным,
+ * а говорил о нём таймер.
+ */
+describe('реплика о полном складе — одна, пока склад не разгрузили', () => {
+  const HOUR = 3_600_000;
+  const withOre = (amount: number) =>
+    stateWith({
+      grid: { tiles: { '1,1': 'miner_mk1' } },
+      buildings: [{ id: 'miner_mk1', production: { ore: D(1) } }],
+      resources: {
+        energy: { amount: D(100), max: D(500), production: D(5) },
+        ore: { amount: D(amount), max: D(1000), production: D(0) },
+      },
+    });
+  /** Часы игры: на каждом проходе — взвод, выбор и запись сказанного, как в сторе. */
+  const play = (amounts: number[]) => {
+    let said: Record<string, number> = { ...markPrologueSeen({}, 1) };
+    const spoken: number[] = [];
+    amounts.forEach((amount, i) => {
+      const now = (i + 1) * HOUR;
+      const state = withOre(amount);
+      said = { ...said, ...Object.fromEntries(rearmedKeys(state, said).map((key) => [key, now])) };
+      const picked = selectIcarusLine({ state, said, nowMs: now + 1, verbosity: 'new', lastSpokeAt: 0 });
+      if (picked) said[picked.line.id] = now + 1;
+      if (picked?.line.id === 'storage_caps') spoken.push(i);
+    });
+    return spoken;
+  };
+
+  it('полный час за часом — одна реплика; разгрузили и снова набрался — ещё одна', () => {
+    expect(play([1000, 1000, 1000, 1000])).toEqual([0]);
+    // 950 из 1000 — ещё не «разгрузили»: склад у потолка дышит, и это не новость.
+    expect(play([1000, 950, 1000, 1000])).toEqual([0]);
+    expect(play([1000, 300, 1000, 1000])).toEqual([0, 2]);
+  });
+});
+
+describe('совет исполнен — кнопка больше не зовёт (bigplan 71)', () => {
+  const buildings = [{ id: 'generator_mk1', production: { energy: D(5) } }, { id: 'miner_mk1', production: { ore: D(1) } }];
+  const at = (tiles: Record<string, string>, energy = 500, production = 0) =>
+    stateWith({ buildings, grid: { tiles }, resources: { energy: { amount: D(energy), max: D(500), production: D(production) } } });
+
+  it('«Поставить генератор» из пролога гаснет, когда станция стоит', () => {
+    expect(isAdviceSettled('prologue_8', at({ '0,0': 'miner_mk1' }))).toBe(false);
+    expect(isAdviceSettled('prologue_8', at({ '0,0': 'generator_mk1' }))).toBe(true);
+  });
+
+  it('при пустом накопителе — когда он снова наполняется, а не когда генератор просто есть', () => {
+    expect(isAdviceSettled('energy_starving', at({ '0,0': 'generator_mk1' }, 0, 0))).toBe(false);
+    expect(isAdviceSettled('energy_starving', at({ '0,0': 'generator_mk1' }, 0, 3))).toBe(true);
+  });
+
+  it('реплика без такого условия и незнакомая из старого сейва кнопку сохраняют', () => {
+    expect(isAdviceSettled('research_points', at({}))).toBe(false);
+    expect(isAdviceSettled('из_старого_сейва', at({}))).toBe(false);
   });
 });

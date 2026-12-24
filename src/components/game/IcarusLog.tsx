@@ -23,12 +23,28 @@ import { ChevronDown, ChevronUp, Radio } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { followIcarusLink, icarusLineLink, type IcarusLink } from '../../features/icarusLinks';
+import { isAdviceSettled } from '../../core/icarus/icarus';
+import type { GameState } from '../../core/gameTypes';
+
+type LogEntry = GameState['icarus']['log'][number];
+
+/** Куда зовёт реплика сейчас. Исполненный совет не зовёт: «Поставить генератор» висело при работающем (bigplan 71). */
+function useAdviceLink(lineId: string | undefined): IcarusLink | null {
+  const settled = useGameStore((s) => lineId !== undefined && isAdviceSettled(lineId, s));
+  return lineId === undefined || settled ? null : icarusLineLink(lineId);
+}
+
+/** Кнопка при реплике — или ничего, если вести некуда или уже незачем. */
+export function IcarusAdvice({ lineId }: { lineId: string }) {
+  const link = useAdviceLink(lineId);
+  return link ? <IcarusLinkButton link={link} /> : null;
+}
 
 /**
  * Ссылка «туда, о чём говорит ИКАР». Отдельная кнопка, а не вся строка: строка свёрнутого
  * лога — это ещё и кнопка «развернуть», и два действия на одном нажатии путали бы.
  */
-export function IcarusLinkButton({ link }: { link: IcarusLink }) {
+function IcarusLinkButton({ link }: { link: IcarusLink }) {
   return (
     <button
       type="button"
@@ -41,6 +57,33 @@ export function IcarusLinkButton({ link }: { link: IcarusLink }) {
     >
       {link.label} ▸
     </button>
+  );
+}
+
+/** Реплика развёрнутого лога: нажимается вся строка, если ей есть куда вести. */
+function LogLine({ entry, isFirst, isLast }: { entry: LogEntry; isFirst: boolean; isLast: boolean }) {
+  const link = useAdviceLink(entry.id);
+  return (
+    <p
+      className={`text-[11px] leading-snug ${isLast ? 'text-cyber-text' : 'text-cyber-text-dim'} ${
+        isFirst ? '' : 'mt-1.5'
+      } ${link ? 'cursor-pointer hover:text-cyber-text' : ''}`}
+      onClick={link ? () => followIcarusLink(link.target) : undefined}
+      title={link ? `Открыть: ${link.label}` : undefined}
+    >
+      {/*
+        Канал один на всё повествование, но говорить в нём может не только
+        ИКАР — сцену торговца нельзя приписывать ему. Реплика без автора
+        принадлежит ИКАРу и подписи не требует: он здесь по умолчанию.
+      */}
+      {entry.speaker && <span className="mr-1 text-cyber-yellow">{entry.speaker}:</span>}
+      {entry.text}
+      {link && (
+        <span className="ml-1.5 inline-block align-baseline">
+          <IcarusLinkButton link={link} />
+        </span>
+      )}
+    </p>
   );
 }
 
@@ -69,14 +112,14 @@ export function IcarusLog() {
     if (expanded) bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [log.length, expanded]);
 
-  if (log.length === 0) return null;
+  const last: LogEntry | undefined = log[log.length - 1];
+  const lastLink = useAdviceLink(last?.id);
+  if (!last) return null;
 
   const visible = log.slice(-VISIBLE_LINES);
-  const last = log[log.length - 1];
   const unread = expanded ? 0 : log.filter((entry) => entry.at > seenAt).length;
 
   const toggle = () => setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
-  const lastLink = icarusLineLink(last.id);
 
   return (
     /* Позицию задаёт левая нижняя колонка в App.tsx. */
@@ -118,34 +161,14 @@ export function IcarusLog() {
         {expanded && (
           <>
             <div className="max-h-48 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2">
-              {visible.map((entry, index) => {
-                const link = icarusLineLink(entry.id);
-                return (
-                <p
+              {visible.map((entry, index) => (
+                <LogLine
                   key={`${entry.id}_${entry.at}`}
-                  className={`text-[11px] leading-snug ${
-                    index === visible.length - 1 ? 'text-cyber-text' : 'text-cyber-text-dim'
-                  } ${index > 0 ? 'mt-1.5' : ''} ${link ? 'cursor-pointer hover:text-cyber-text' : ''}`}
-                  onClick={link ? () => followIcarusLink(link.target) : undefined}
-                  title={link ? `Открыть: ${link.label}` : undefined}
-                >
-                  {/*
-                    Канал один на всё повествование, но говорить в нём может не только
-                    ИКАР — сцену торговца нельзя приписывать ему. Реплика без автора
-                    принадлежит ИКАРу и подписи не требует: он здесь по умолчанию.
-                  */}
-                  {entry.speaker && (
-                    <span className="mr-1 text-cyber-yellow">{entry.speaker}:</span>
-                  )}
-                  {entry.text}
-                  {link && (
-                    <span className="ml-1.5 inline-block align-baseline">
-                      <IcarusLinkButton link={link} />
-                    </span>
-                  )}
-                </p>
-                );
-              })}
+                  entry={entry}
+                  isFirst={index === 0}
+                  isLast={index === visible.length - 1}
+                />
+              ))}
               <div ref={bottomRef} />
             </div>
             <div className="flex items-center justify-between border-t border-cyber-blue/20 px-2.5 py-1">
