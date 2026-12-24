@@ -1574,6 +1574,8 @@ export interface GameState {
   upgradeCaravanSystem: (upgradeType: 'speed' | 'capacity' | 'defense') => void;
   // Building level system (Фаза 8.5)
   upgradeBuildingAt: (coord: GridCoord) => void;
+  /** Поднять сразу несколько зданий на `steps` уровней; не хватает на все — сначала дешёвые (bigplan 73). */
+  upgradeBuildingsAt: (coords: readonly GridCoord[], steps: number) => void;
   downgradeBuildingAt: (coord: GridCoord) => void;
   maxUpgradeBuildingAt: (coord: GridCoord) => void;
   upgradeBuildingById: (buildingId: string, instanceId: string) => void;

@@ -752,7 +752,7 @@ import {
   withPaidCredits,
   withUpgradePaid,
 } from '../core/systems/baseStock';
-import { MAX_BUILDING_LEVEL, planUpgrade } from '../core/systems/upgradePlan';
+import { MAX_BUILDING_LEVEL, planBulkUpgrade, planUpgrade } from '../core/systems/upgradePlan';
 import { applyEventEffects, generateRandomEvent } from '../core/systems/randomEventEffects';
 import { STARTER_MAP_ID, lifetimeStatsOf, mapRunPatch, mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
 import { plural } from '../core/i18n/plural';
@@ -1154,6 +1154,48 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
     ...patchActiveGrid(state, target, { tileJobs: { ...(grid.tileJobs ?? {}), [k]: job } }, purse.buffers),
     // Улучшение руками — мастерство Разгона (Scens/19, этап 5). «МАКС» и платформа, как и раньше, не в счёт.
     ...(maxSteps === 1 && target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
+  };
+}
+
+/**
+ * Улучшить сразу несколько клеток (bigplan 73). Платим теми же `payFromBase` и ставим те же работы, что одиночное
+ * улучшение, но одним обновлением: двадцать отдельных пересобирали бы состояние двадцать раз.
+ */
+function queueUpgrades(state: GameState, coords: readonly GridCoord[], steps: number): GameState | Partial<GameState> {
+  const target = activeGridOf(state);
+  const { grid } = target;
+  const start = purseOf(state);
+  const plan = planBulkUpgrade(
+    grid,
+    state.buildings,
+    coords.map(keyOf),
+    (res) => getBuf(start.buffers, 'base', res),
+    start.credits,
+    steps,
+  );
+  const purse = plan.items.length > 0 ? payFromBase(start, plan.price) : null;
+  if (!purse) return state;
+
+  const startedAt = Date.now();
+  const tileJobs = { ...(grid.tileJobs ?? {}) };
+  for (const { key, plan: one } of plan.items) {
+    tileJobs[key] = {
+      kind: 'upgrade',
+      buildingId: grid.tiles[key],
+      startedAt,
+      duration: Math.round(one.seconds * 1000),
+      targetLevel: one.level,
+      ...paidOf(one.price),
+    };
+  }
+  return {
+    resources: purse.resources,
+    currency: { ...state.currency, credits: purse.credits },
+    ...patchActiveGrid(state, target, { tileJobs }, purse.buffers),
+    // Десять улучшений разом — те же десять, что по одному: и в мастерстве Разгона тоже.
+    ...(steps === 1 && target.kind === 'base'
+      ? { stats: bumpMastery(state.stats, 'manualUpgrades', plan.items.length) }
+      : {}),
   };
 }
 
@@ -7977,6 +8019,10 @@ export const useGameStore = create<GameState>((set, get) => ({
   upgradeBuildingAt: (coord) => {
     if (refuseUpgrade(get(), coord)) return;
     set((state) => queueUpgrade(state, coord, 1));
+  },
+
+  upgradeBuildingsAt: (coords, steps) => {
+    set((state) => queueUpgrades(state, coords, steps));
   },
 
   downgradeBuildingAt: (coord) => {
