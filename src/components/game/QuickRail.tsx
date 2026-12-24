@@ -1,9 +1,10 @@
-import type { ReactNode } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { useUiStore } from '../../features/uiStore';
 import { useGameStore } from '../../features/gameStore';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
+import { attackLine } from '../../core/systems/attackLine';
 import { canOpenSection } from '../../core/systems/sectionAccess';
 import { MENU_ICON, menuItemLabel, menuItemSection, type MenuItemId } from '../../core/constants/menu';
 import { useMenuBadges } from './useMenuBadges';
@@ -16,7 +17,7 @@ import { useMenuBadges } from './useMenuBadges';
  *
  * У КАЖДОГО РАЗДЕЛА СВОЁ МЕСТО (bigplan 73). Последняя кнопка менялась по обстановке: «Рынок» во
  * время волны превращался в «Бой», и нажатие по памяти открывало не то — на это наткнулись пятеро из
- * десяти. Теперь стоят обе, а в волну «Бой» краснеет. И у кнопок есть подписи: по одним значкам
+ * десяти. Теперь стоят обе, а «Бой» краснеет, когда оборона не держит. И у кнопок есть подписи: по одним значкам
  * грузовик принимали за караваны, а глаз — за настройки вида.
  */
 const RAIL: readonly MenuItemId[] = ['menu', 'build', 'inspector', 'research', 'chains', 'market', 'combat'];
@@ -90,6 +91,16 @@ export function QuickRail({
   const enemies = useGameStore((s) => s.combat.enemies.length);
   // Волна идёт, пока не кончилась по времени, или пока на поле остались враги.
   const waveActive = useGameStore((s) => s.combat.waveEndsAt > Date.now() || s.combat.enemies.length > 0);
+  const hullGone = useGameStore((s) => s.combat.baseHp.lte(0));
+  /*
+   * Красная — только когда оборона не держит, как и строка атаки в шапке: рядом с «Атака · держим»
+   * красная кнопка говорила обратное. Пересчёт — на смену числа врагов, а не на каждый шаг.
+   */
+  const losing = useMemo(
+    () => waveActive && (hullGone || attackLine(useGameStore.getState(), Date.now())?.tone === 'danger'),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- число врагов и есть повод пересчитать
+    [waveActive, hullGone, enemies],
+  );
 
   const bottom = variant === 'bottom';
   // Замок первого забега (Scens/19, этап 1.1): исследования и цепочки появляются своим шагом.
@@ -132,7 +143,7 @@ export function QuickRail({
      */
     <nav aria-label="Быстрая панель" className={bottom ? 'hud-rail hud-rail--bottom' : 'hud-rail'}>
       {items.map((id) => {
-        const fighting = id === 'combat' && waveActive;
+        const fighting = id === 'combat' && losing;
         return (
           <RailButton
             key={id}

@@ -36,6 +36,7 @@ import { BootScreen } from './components/game/save/BootScreen';
 import { SaveGuard } from './components/game/save/SaveGuard';
 // Напрямую, а не через components/admin: сборный файл тянул каждому игроку всю админку (аудит 12.2026, п. 84).
 import { AnnouncementBanner } from './components/admin/AnnouncementBanner';
+import { NameOffer } from './components/game/NameOffer';
 import { Modal, PanelBoundary, QuietBoundary, WindowBoundary, lazyWithRetry } from './components/ui';
 import { setReloadSave } from './utils/reloadPage';
 import type { AdminRole } from './utils/adminApi';
@@ -370,6 +371,9 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
         поверх карты баннер закрывал её верх и спорил с очередью сообщений за угол.
       */}
       <AnnouncementBanner />
+      <QuietBoundary label="Имя в игре">
+        <NameOffer />
+      </QuietBoundary>
 
       {/* Шапка: две строки, а с 1700 px — одна (bigplan 73) */}
       <QuietBoundary label="Верхняя строка">

@@ -32,7 +32,7 @@ export function NameOffer() {
 
   return (
     <section aria-label="Имя в игре" className="relative z-40 shrink-0 px-2 pt-1">
-      <div className="space-y-2 rounded-lg border border-info/40 bg-surface-2 px-3 py-2 text-xs text-content-secondary">
+      <div className={`rounded-lg border border-info/40 bg-surface-2 px-3 py-2 text-xs text-content-secondary ${choosing ? 'space-y-2' : 'space-y-2 md:flex md:items-center md:justify-between md:gap-3 md:space-y-0 md:py-1'}`}>
         <p className="flex items-start gap-1.5">
           <UserRound size={14} className="mt-px shrink-0 text-info" aria-hidden="true" />
           <span>

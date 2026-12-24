@@ -669,8 +669,8 @@ body[data-hud] {
   min-width: 170px;
   flex-shrink: 1;
 }
-/* Телефон стоймя: на причину места нет, остаются жёлтый значок и дорога по нажатию. */
-@media (max-width: 639px) {
+/* Телефон и узкий планшет: на причину места нет, остаются жёлтый значок и дорога по нажатию. */
+@media (max-width: 899px) {
   .hud-chip:has(.hud-hold) {
     min-width: 0;
     flex-shrink: 0;

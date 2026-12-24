@@ -273,7 +273,7 @@ describe('срочная цель: вторая турель до полной �
 describe('окно новой главы', () => {
   it('у каждой главы есть что сказать об открытом', () => {
     for (const chapter of CHAPTERS.slice(1)) expect(chapterOpens(chapter, S().buildings), chapter.title).toBeTruthy();
-    expect(chapterOpens(CHAPTERS[4], S().buildings)).toBe('Галактики, Платформы, Логистика, Артефакты, выбор планеты, новые технологии');
+    expect(chapterOpens(CHAPTERS[4], S().buildings)).toBe('Галактики, Платформы, Караваны, Артефакты, выбор планеты, новые технологии');
     expect(chapterOpens(CHAPTERS[3], S().buildings)).toBe('Политика, «Политический Центр v1»');
   });
 
