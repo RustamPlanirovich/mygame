@@ -87,10 +87,10 @@ describe('вспомогательное форматирование', () => {
   });
 
   it('formatTime переводит секунды в человеческий вид', () => {
-    expect(formatTime(30)).toBe('30s');
-    expect(formatTime(90)).toBe('1m 30s');
-    expect(formatTime(3600)).toBe('1h');
-    expect(formatTime(90_000)).toBe('1d 1h');
+    expect(formatTime(30)).toBe('30с');
+    expect(formatTime(90)).toBe('1м 30с');
+    expect(formatTime(3600)).toBe('1ч');
+    expect(formatTime(90_000)).toBe('1д 1ч');
   });
 });
 

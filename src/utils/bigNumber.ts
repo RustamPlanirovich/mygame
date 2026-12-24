@@ -105,28 +105,28 @@ export function formatRate(value: number | Decimal, decimals: number = 2): strin
 /**
  * Форматирует время
  * @param seconds - Количество секунд
- * @returns Отформатированное время (например, "2h 15m", "45s")
+ * @returns Отформатированное время (например, «2ч 15м», «45с»)
  */
 export function formatTime(seconds: number): string {
   if (seconds < 60) {
-    return Math.floor(seconds) + 's';
+    return `${Math.floor(seconds)}с`;
   }
   
   if (seconds < 3600) {
     const minutes = Math.floor(seconds / 60);
     const secs = Math.floor(seconds % 60);
-    return secs > 0 ? `${minutes}m ${secs}s` : `${minutes}m`;
+    return secs > 0 ? `${minutes}м ${secs}с` : `${minutes}м`;
   }
   
   if (seconds < 86400) {
     const hours = Math.floor(seconds / 3600);
     const minutes = Math.floor((seconds % 3600) / 60);
-    return minutes > 0 ? `${hours}h ${minutes}m` : `${hours}h`;
+    return minutes > 0 ? `${hours}ч ${minutes}м` : `${hours}ч`;
   }
   
   const days = Math.floor(seconds / 86400);
   const hours = Math.floor((seconds % 86400) / 3600);
-  return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
+  return hours > 0 ? `${days}д ${hours}ч` : `${days}д`;
 }
 
 /**

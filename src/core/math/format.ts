@@ -23,7 +23,7 @@ export {
   formatPercent,    // Формат процентов (50.5%)
   formatMultiplier, // Формат множителей (x2.5, x100K)
   formatRate,       // Формат производства (/с)
-  formatTime        // Формат времени (2h 15m, 45s)
+  formatTime        // Формат времени (2ч 15м, 45с)
 };
 
 /**
