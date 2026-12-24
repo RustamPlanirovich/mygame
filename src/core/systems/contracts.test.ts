@@ -108,6 +108,45 @@ describe('награда', () => {
   });
 });
 
+describe('груз по складу (bigplan 71)', () => {
+  const roomy = (seed: number) => createContract(input({ random: seededRng(seed) }));
+  const cramped = (seed: number, cap = 500) => createContract(input({ random: seededRng(seed), capOf: () => cap }));
+  const seeds = Array.from({ length: 200 }, (_, i) => i + 1);
+
+  it('обычный заказ просит не больше 80 % вместимости, и пустых заказов нет', () => {
+    let cut = 0;
+    for (const seed of seeds) {
+      const [small, big] = [cramped(seed), roomy(seed)];
+      const amounts = Object.values(small.requirements).map(Number);
+      expect(amounts.length).toBeGreaterThan(0);
+      for (const amount of amounts) {
+        expect(amount).toBeGreaterThan(0);
+        expect(amount).toBeLessThanOrEqual(400);
+      }
+      if (Object.values(big.requirements).some((amount) => amount.gt(400))) cut++;
+    }
+    expect(cut).toBeGreaterThan(50);
+  });
+
+  it('урезан груз — урезаны и очки с влиянием: иначе склад новичка превращал бы эпический заказ в подарок', () => {
+    for (const seed of seeds) {
+      const [small, big] = [cramped(seed), roomy(seed)];
+      const sum = (c: Contract) => Object.values(c.requirements).reduce((total, amount) => total + Number(amount), 0);
+      const share = sum(small) / sum(big);
+      const got = Number(small.rewards.influence);
+      expect(got).toBeLessThanOrEqual(Math.max(1, Math.ceil(Number(big.rewards.influence) * share)));
+      expect(got).toBeGreaterThanOrEqual(1);
+    }
+  });
+
+  it('просторный склад и неизвестная вместимость ничего не меняют', () => {
+    for (const seed of seeds.slice(0, 40)) {
+      expect(cramped(seed, 0).requirements).toEqual(roomy(seed).requirements);
+      expect(cramped(seed, 1e7).rewards).toEqual(roomy(seed).rewards);
+    }
+  });
+});
+
 const maker = (patch: Partial<Building> = {}): Building => ({
   id: 'streaming_center_mk1', name: '', description: '', count: 1, costFactor: 1.2, baseCost: {},
   production: { streaming_service: D(0.01) },

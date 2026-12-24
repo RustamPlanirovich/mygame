@@ -7,6 +7,7 @@ import type {
   GameState,
 } from '../core/gameTypes';
 import { resourceLabel } from '../core/i18n/label';
+import { formatNumber } from '../core/math/format';
 
 /**
  * Вычисляет детальный анализ контракта
@@ -23,6 +24,7 @@ export function analyzeContract(
   const perResource: ContractResourceAnalysis[] = [];
   let longestEta = 0;
   let criticalResource: ResourceType | null = null;
+  let noRoom: { resource: ResourceType; needed: Decimal; capacity: Decimal } | null = null;
 
   // Анализ каждого ресурса
   for (const [resType, required] of Object.entries(contract.requirements)) {
@@ -39,6 +41,9 @@ export function analyzeContract(
 
     const needed = required instanceof Decimal ? required : new Decimal(required);
     const remaining = Decimal.max(0, needed.minus(current));
+    // Больше склада не накопить, сколько ни жди. Лежащее сверх лимита уже лежит — оно в `current`.
+    const capacity = state.resources[resource]?.max ?? null;
+    if (remaining.gt(0) && capacity && needed.gt(capacity)) noRoom ??= { resource, needed, capacity };
     
     // Рассчитываем ETA (время до готовности)
     let etaSeconds = 0;
@@ -75,7 +80,9 @@ export function analyzeContract(
 
   // Определяем общий статус
   let overallStatus: ContractAnalysis['overallStatus'];
-  if (timeToComplete === 0) {
+  if (noRoom) {
+    overallStatus = 'no_room';
+  } else if (timeToComplete === 0) {
     overallStatus = 'ready'; // Можно сдавать прямо сейчас
   } else if (timeToComplete < timeLeft * 0.5) {
     overallStatus = 'on_track'; // Уверенно успеваем
@@ -89,7 +96,9 @@ export function analyzeContract(
   const speedBonus = totalTime - timeLeft + timeToComplete < totalTime * 0.5;
 
   // Генерируем подсказку
-  const suggestion = generateSuggestion(perResource, overallStatus, criticalResource, timeLeft);
+  const suggestion = noRoom
+    ? `📦 ${resourceLabel(noRoom.resource)} не поместится: склад вмещает ${formatNumber(noRoom.capacity)}, а нужно ${formatNumber(noRoom.needed)}. Расширьте склад или дождитесь другого заказа.`
+    : generateSuggestion(perResource, overallStatus, criticalResource, timeLeft);
 
   return {
     perResource,
@@ -177,6 +186,7 @@ export function getStatusIcon(status: ContractAnalysis['overallStatus']): string
     case 'on_track': return '🟢';
     case 'at_risk': return '⚠️';
     case 'will_fail': return '❌';
+    case 'no_room': return '📦';
     default: return '❓';
   }
 }
@@ -189,7 +199,8 @@ export function getStatusColor(status: ContractAnalysis['overallStatus']): strin
     case 'ready': return 'text-green-400';
     case 'on_track': return 'text-green-400';
     case 'at_risk': return 'text-yellow-400';
-    case 'will_fail': return 'text-red-400';
+    case 'will_fail':
+    case 'no_room': return 'text-red-400';
     default: return 'text-gray-400';
   }
 }

@@ -569,7 +569,8 @@ export interface ContractResourceAnalysis {
 
 export interface ContractAnalysis {
   perResource: ContractResourceAnalysis[];
-  overallStatus: 'on_track' | 'at_risk' | 'will_fail' | 'ready';
+  /** no_room — груз больше склада базы: ждать бесполезно (bigplan 71). */
+  overallStatus: 'on_track' | 'at_risk' | 'will_fail' | 'ready' | 'no_room';
   criticalResource: ResourceType | null; // Самый проблемный ресурс
   suggestion: string; // Подсказка игроку
   timeToComplete: number; // Секунд до полного выполнения

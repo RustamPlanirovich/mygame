@@ -1,6 +1,6 @@
 import { contractMarketOf, useGameStore } from '../../features/gameStore';
-import { contractCredits } from '../../core/systems/contracts';
-import { formatNumber } from '../../core/math/format';
+import { CONTRACT_CREDIT_SHARE, CONTRACT_SPEED_BONUS_SHARE, contractCredits } from '../../core/systems/contracts';
+import { formatNumber, formatPercent } from '../../core/math/format';
 // Статусы контрактов рисуются эмодзи из getStatusIcon, отдельные иконки lucide не нужны.
 import { Clock, Gift, Award, Zap } from 'lucide-react';
 import type { ResourceType, Contract, GameState } from '../../core/gameTypes';
@@ -78,6 +78,7 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
             {analysis.overallStatus === 'on_track' && 'ВСЁ ПО ПЛАНУ'}
             {analysis.overallStatus === 'at_risk' && 'НУЖНО УСКОРИТЬСЯ'}
             {analysis.overallStatus === 'will_fail' && 'НЕ УСПЕЕТЕ!'}
+            {analysis.overallStatus === 'no_room' && 'НЕ ПОМЕСТИТСЯ НА СКЛАД'}
           </span>
         </div>
 
@@ -104,7 +105,7 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
                     )}
                     {res.etaSeconds !== Infinity && res.etaSeconds > 0 && (
                       <span className={`text-xs ${res.willComplete ? 'text-blue-400' : 'text-red-400'}`}>
-                        ETA: {formatTimeRemaining(res.etaSeconds)}
+                        через {formatTimeRemaining(res.etaSeconds)}
                       </span>
                     )}
                   </div>
@@ -126,7 +127,7 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
         {/* Suggestion */}
         {analysis.suggestion && (
           <div className="mt-2 text-xs text-cyber-text-dim italic border-t border-cyber-border pt-2">
-            {analysis.suggestion}
+            <IconText>{analysis.suggestion}</IconText>
           </div>
         )}
       </div>
@@ -213,6 +214,12 @@ export function ContractsPanel() {
         <h3 className="text-lg font-semibold text-cyber-green">Контракты</h3>
         <span className="text-xs text-cyber-text-dim">({contracts.length}/5)</span>
       </div>
+      {/* Кредитами заказ платит меньше рынка намеренно (contracts.ts), и сказать об этом надо до сдачи (bigplan 71). */}
+      <p className="text-xs text-cyber-text-dim">
+        Кредитами контракт платит {formatPercent(CONTRACT_CREDIT_SHARE.get(), 0)} рыночной цены груза, а в первую
+        половину срока — {formatPercent(CONTRACT_CREDIT_SHARE.get() * (1 + CONTRACT_SPEED_BONUS_SHARE.get()), 0)}.
+        Выгода — во влиянии и очках исследований.
+      </p>
 
       {contracts.map((contract) => (
         <ContractCard
