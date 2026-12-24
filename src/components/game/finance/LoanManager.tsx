@@ -8,6 +8,7 @@ import { useFinanceStore } from '../../../features/financeStore';
 import { useAdvisorStore } from '../../../features/advisorStore';
 import { useMarketStore } from '../../../features/marketStore';
 import { formatNumber, D } from '../../../core/math/format';
+import { plural } from '../../../core/i18n/plural';
 import { LOAN_PRODUCTS, calculateInterestRate } from '../../../core/constants/funds';
 import {
   calculateEarlyPayoff,
@@ -238,7 +239,7 @@ function LoanManagerImpl() {
                       {(effectiveRate * 100).toFixed(1)}% годовых
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
-                      <span className="font-mono tabular-nums">{product.termDays}</span> дней
+                      <span className="font-mono tabular-nums">{product.termDays}</span> {plural(product.termDays, 'день', 'дня', 'дней')}
                       {!spent && (
                         <>
                           {' '}• до <span className="font-mono tabular-nums">{formatNumber(maxFor(product))}</span> ₡
@@ -339,7 +340,7 @@ function LoanManagerImpl() {
                         Кредит #<span className="font-mono">{loan.id.slice(-6)}</span>
                       </div>
                       <div className="text-sm text-slate-400 font-mono tabular-nums">
-                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} дней
+                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} {plural(loan.termDays, 'день', 'дня', 'дней')}
                       </div>
                     </div>
                     <div className="text-right">
@@ -497,7 +498,7 @@ function LoanManagerImpl() {
                         </span>
                       </div>
                       <div className="text-sm text-slate-400 font-mono tabular-nums">
-                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} дней
+                        {(loan.interestRate * 100).toFixed(1)}% годовых • {loan.termDays} {plural(loan.termDays, 'день', 'дня', 'дней')}
                       </div>
                     </div>
                     <div className="text-right">
@@ -542,7 +543,7 @@ function LoanManagerImpl() {
                   {/* Просрочка */}
                   {loan.daysOverdue > 0 && (
                     <div className="mb-3">
-                      <Alert tone="danger"><GameIcon icon="⚠️" /> Просрочено: {loan.daysOverdue} дней</Alert>
+                      <Alert tone="danger"><GameIcon icon="⚠️" /> Просрочено: {loan.daysOverdue} {plural(loan.daysOverdue, 'день', 'дня', 'дней')}</Alert>
                     </div>
                   )}
 

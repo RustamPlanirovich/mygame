@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
 import { formatVolume } from '../../../utils/marketApi';
+import { plural } from '../../../core/i18n/plural';
 import type { TraderBadge } from '../../../core/gameTypes.market';
 import { GameIcon, IconText } from '../../ui/icons';
 
@@ -129,7 +130,7 @@ export function TraderLeaderboard() {
                     {formatVolume(trader.totalVolume)} <GameIcon icon="💳" />
                   </div>
                   <div className="whitespace-nowrap text-2xs text-gray-400">
-                    {trader.totalTrades} сделок
+                    {trader.totalTrades} {plural(trader.totalTrades, 'сделка', 'сделки', 'сделок')}
                   </div>
                 </div>
               </div>

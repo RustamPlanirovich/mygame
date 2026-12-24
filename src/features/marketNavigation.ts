@@ -21,6 +21,11 @@ export interface MarketFocus {
   price?: string;
   /** Что игрок собирается сделать. По умолчанию — продать (плашка про это и есть). */
   side?: 'buy' | 'sell';
+  /**
+   * Вкладка внутри биржи, по умолчанию — книга заявок. Чат посылал вступать в гильдию «во вкладке
+   * «Биржа»», а гильдия — соседняя вкладка, и найти её по этим словам не выходило (bigplan 71).
+   */
+  tab?: ReturnType<typeof useMarketStore.getState>['activeTab'];
 }
 
 /**
@@ -35,7 +40,7 @@ export function openGlobalMarket(focus: MarketFocus = {}): void {
   ui.setMarketTab('global');
 
   const market = useMarketStore.getState();
-  market.setActiveTab('orders');
+  market.setActiveTab(focus.tab ?? 'orders');
 
   if (!focus.resource) return;
 

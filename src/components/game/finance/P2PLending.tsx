@@ -8,6 +8,7 @@ import { useAdvisorStore } from '../../../features/advisorStore';
 import { useMarketStore } from '../../../features/marketStore';
 import { VAULT_CREDITS } from '../../../core/gameTypes.market';
 import { formatNumber, D } from '../../../core/math/format';
+import { plural } from '../../../core/i18n/plural';
 import { P2P_LENDING_CONFIG } from '../../../core/gameTypes.ai';
 import type { P2PLoanOffer, P2PLoan } from '../../../core/gameTypes.ai';
 import { EmptyState, Field, Panel, Stat, Tabs, type TabItem } from '../../ui';
@@ -309,7 +310,7 @@ function P2PLendingImpl() {
                       <div className="flex items-center gap-3">
                         <div className="font-mono font-bold text-lg tabular-nums">{formatNumber(D(offer.amount))} ₡</div>
                         <div className="font-mono tabular-nums text-green-400">{(offer.interestRate * 100).toFixed(1)}% годовых</div>
-                        <div className="text-slate-400"><span className="font-mono tabular-nums">{offer.termDays}</span> дней</div>
+                        <div className="text-slate-400"><span className="font-mono tabular-nums">{offer.termDays}</span> {plural(offer.termDays, 'день', 'дня', 'дней')}</div>
                       </div>
                       <button
                         type="button"
@@ -340,7 +341,7 @@ function P2PLendingImpl() {
               <div className="card space-y-2" key={request.id}>
                 <p className="font-bold">{request.borrowerName}</p>
                 <p>{request.purpose}</p>
-                <p>{formatNumber(D(request.amount))} ₡ · {(request.interestRate * 100).toFixed(1)}% годовых · {request.termDays} дней</p>
+                <p>{formatNumber(D(request.amount))} ₡ · {(request.interestRate * 100).toFixed(1)}% годовых · {request.termDays} {plural(request.termDays, 'день', 'дня', 'дней')}</p>
                 <p className="text-xs text-slate-400">Возврат обеспечен резервом гильдии. Предложение до {formatDate(request.expiresAt)}.</p>
                 <button className="btn-primary" disabled={busy || D(request.amount).gt(availableCredits)} onClick={() => perform(async () => {
                   const result = await fundP2PRequest(request.id);
@@ -466,7 +467,7 @@ function P2PLendingImpl() {
                       <div className="flex items-center gap-3">
                         <div className="font-mono font-bold tabular-nums">{formatNumber(D(offer.amount))} ₡</div>
                         <div className="font-mono tabular-nums text-green-400">{(offer.interestRate * 100).toFixed(1)}%</div>
-                        <div className="text-slate-400"><span className="font-mono tabular-nums">{offer.termDays}</span> дн.</div>
+                        <div className="text-slate-400"><span className="font-mono tabular-nums">{offer.termDays}</span> {plural(offer.termDays, 'день', 'дня', 'дней')}</div>
                         <span className={`text-sm ${getStatusColor(offer.status)}`}>
                           {getStatusText(offer.status)}
                         </span>
