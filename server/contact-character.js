@@ -15,6 +15,7 @@ import { loadAiConnection, requestCompletion } from './ai-connection.js';
 import { normalizeMessage } from './chat.js';
 import { MAX_CONTACT_LENGTH, MESSAGE_FIELDS, notifyStaff, readContext, rowToMessage, withThread } from './contact.js';
 import { serverNumber } from './game-params.js';
+import { playerHasName } from './player-names.js';
 import { CHAT_CHAPTER, chatRole } from './characters/chat.js';
 import { TRADE_DAILY } from './characters/index.js';
 import { realtimeHub } from './realtime.js';
@@ -347,7 +348,9 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
   /** Сравниваем здесь, а не в базе: LOWER() с локалью C не понижает кириллицу. */
   const nameTaken = async (id, name) => {
     const { rows } = await pool.query('SELECT name FROM ai_characters WHERE id <> $1 AND NOT removed', [id]);
-    return rows.some((r) => r.name.toLowerCase() === name.toLowerCase());
+    if (rows.some((r) => r.name.toLowerCase() === name.toLowerCase())) return 'Так уже зовут другого персонажа.';
+    // Двух собеседников с одним именем в чате не различить.
+    return (await playerHasName(pool, name)) ? 'Так уже зовут одного из игроков.' : null;
   };
 
   app.get('/api/admin/characters', authMiddleware, guard('admin'), handle(async (_req, res) => {
@@ -364,7 +367,8 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
     if (enabled && id === ID && !(await loadAiConnection(pool))) {
       return void refuse(res, 400, 'NOT_CONFIGURED', 'Сначала сохраните адрес, модель и ключ провайдера.');
     }
-    if (await nameTaken(id, name)) return void refuse(res, 400, 'NAME_TAKEN', 'Так уже зовут другого персонажа.');
+    const taken = await nameTaken(id, name);
+    if (taken) return void refuse(res, 400, 'NAME_TAKEN', taken);
     const { rowCount } = await pool.query('UPDATE ai_characters SET name = $2, enabled = $3 WHERE id = $1 AND NOT removed', [id, name, enabled]);
     if (rowCount === 0) return void refuse(res, 404, 'NOT_FOUND', 'Такого персонажа нет.');
     await stations.rename(pool, id, name);

@@ -68,7 +68,7 @@ describe.skipIf(!url)('Станции персонажей — PostgreSQL', () =
   afterEach(() => vi.restoreAllMocks());
 
   const one = async (sql, args) => (await pool.query(sql, args)).rows[0];
-  const user = async (name) => (await one('INSERT INTO users (email) VALUES ($1) RETURNING id', [`${name}@test.invalid`])).id;
+  const user = async (name) => (await one('INSERT INTO users (email, game_name) VALUES ($1, $2) RETURNING id', [`${name}-mail@test.invalid`, name])).id;
   const enable = (...ids) => pool.query('UPDATE ai_characters SET enabled = TRUE WHERE id = ANY($1)', [ids]);
   const accountOf = async (id) => (await one('SELECT player_id FROM ai_characters WHERE id = $1', [id])).player_id;
   const stateOf = async (id) => (await one('SELECT state FROM ai_characters WHERE id = $1', [id])).state;
@@ -97,7 +97,7 @@ describe.skipIf(!url)('Станции персонажей — PostgreSQL', () =
   /** Игрок пишет в чат `ago` секунд назад. */
   const say = async (playerId, message, ago = 5) => (await one(
     `INSERT INTO global_chat (player_id, player_name, message, created_at)
-     SELECT id, split_part(email, '@', 1), $2, $3 FROM users WHERE id = $1 RETURNING id`, [playerId, message, new Date(now - ago * 1000)])).id;
+     SELECT id, COALESCE(game_name, split_part(email, '@', 1)), $2, $3 FROM users WHERE id = $1 RETURNING id`, [playerId, message, new Date(now - ago * 1000)])).id;
 
   describe('хозяйство', () => {
     it('счёт заводится один раз, даже если два шага пришли разом', async () => {
@@ -490,7 +490,7 @@ describe.skipIf(!url)('Станции персонажей — PostgreSQL', () =
     const join = (playerId, to = guildId) => pool.query('INSERT INTO guild_members (guild_id, player_id) VALUES ($1, $2)', [to, playerId]);
     const tell = async (playerId, message, ago = 5, to = guildId) => (await one(
       `INSERT INTO guild_chat (guild_id, player_id, player_name, message, created_at)
-       SELECT $4, id, split_part(email, '@', 1), $2, $3 FROM users WHERE id = $1 RETURNING id`, [playerId, message, new Date(now - ago * 1000), to])).id;
+       SELECT $4, id, COALESCE(game_name, split_part(email, '@', 1)), $2, $3 FROM users WHERE id = $1 RETURNING id`, [playerId, message, new Date(now - ago * 1000), to])).id;
     const told = async () => (await pool.query('SELECT player_name, message FROM guild_chat ORDER BY id')).rows.map((r) => [r.player_name, r.message]);
     const buy = () => { guild = { ...guild, treasury: 0, next: { kind: 'fee', price: 75_000 }, boosts: [{ kind: 'research', strength: 6, endsAt: Date.now() + DAY }] }; };
     const plain = (text) => text.replaceAll('\u00a0', ' ');

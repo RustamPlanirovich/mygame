@@ -10,7 +10,8 @@ import { realtimeHub } from './realtime.js';
 import { depositExperience, getGuildBonuses, guildLevelExperience } from './guild-bonuses.js';
 import { buyGuildBoost, describeGuildBoosts } from './guild-boosts.js';
 import { grantGuildExperience } from './guild-progress.js';
-import { checkRateLimit, displayNameFromEmail, normalizeMessage, readChapter } from './chat.js';
+import { checkRateLimit, normalizeMessage, readChapter } from './chat.js';
+import { playerNameSql } from './player-names.js';
 import {
   VAULT_CREDITS,
   beginTx,
@@ -208,11 +209,11 @@ export async function lockGuild(client, guildId) {
  * Записать сообщение в чат гильдии и разослать участникам (bigplan.md, пункты 13, 24). Рассылка — ПОСЛЕ
  * записи: иначе игроки увидели бы сообщение, которого нет в истории.
  */
-export async function postGuildMessage(pool, { guildId, playerId, playerName, message, chapter = null }) {
+export async function postGuildMessage(pool, { guildId, playerId, message, chapter = null }) {
   const { rows: [row] } = await pool.query(
     `INSERT INTO guild_chat (guild_id, player_id, player_name, message, chapter)
-     VALUES ($1, $2, $3, $4, $5) RETURNING *`,
-    [guildId, playerId, playerName, message, chapter]
+     SELECT $1::uuid, u.id, ${playerNameSql('u')}, $3, $4::int FROM users u WHERE u.id = $2 RETURNING *`,
+    [guildId, playerId, message, chapter]
   );
   const saved = {
     id: row.id.toString(),
@@ -276,7 +277,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       let query = `
         SELECT 
           g.*, n.*,
-          split_part(u.email, '@', 1) as leader_name
+          ${playerNameSql('u')} AS leader_name
         FROM guilds g
         LEFT JOIN users u ON g.leader_id = u.id
         ${HEADCOUNT}
@@ -341,7 +342,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           g.*, n.*,
           gm.role as my_role,
           gm.contribution as my_contribution,
-          split_part(u.email, '@', 1) as leader_name
+          ${playerNameSql('u')} AS leader_name
         FROM guild_members gm
         JOIN guilds g ON gm.guild_id = g.id
         LEFT JOIN users u ON g.leader_id = u.id
@@ -393,7 +394,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       const guildResult = await pool.query(`
         SELECT 
           g.*, n.*,
-          split_part(u.email, '@', 1) as leader_name
+          ${playerNameSql('u')} AS leader_name
         FROM guilds g
         LEFT JOIN users u ON g.leader_id = u.id
         ${HEADCOUNT}
@@ -412,7 +413,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       const membersResult = await pool.query(`
         SELECT 
           gm.*,
-          u.email as player_name,
+          ${playerNameSql('u')} AS player_name,
           t.total_volume
         FROM guild_members gm
         JOIN users u ON gm.player_id = u.id
@@ -440,8 +441,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           createdAt: new Date(guild.created_at).getTime(),
           members: membersResult.rows.map(m => ({
             playerId: m.player_id.toString(),
-            // Имя, а не адрес почты: ручка открыта без входа (аудит 12.2026, п. 95).
-            playerName: displayNameFromEmail(m.player_name),
+            playerName: m.player_name,
             role: m.role,
             contribution: m.contribution.toString(),
             joinedAt: new Date(m.joined_at).getTime(),
@@ -535,9 +535,9 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       // Обновляем трейдера
       await client.query(`
         INSERT INTO traders (player_id, player_name, guild_id)
-        VALUES ($1, $3, $2)
+        SELECT u.id, ${playerNameSql('u')}, $2::uuid FROM users u WHERE u.id = $1
         ON CONFLICT (player_id) DO UPDATE SET guild_id = $2
-      `, [playerId, guild.id, displayNameFromEmail(req.userEmail)]);
+      `, [playerId, guild.id]);
       
       await client.query('COMMIT');
 
@@ -632,9 +632,9 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       // Обновляем трейдера
       await client.query(`
         INSERT INTO traders (player_id, player_name, guild_id)
-        VALUES ($1, $3, $2)
+        SELECT u.id, ${playerNameSql('u')}, $2::uuid FROM users u WHERE u.id = $1
         ON CONFLICT (player_id) DO UPDATE SET guild_id = $2
-      `, [playerId, id, displayNameFromEmail(req.userEmail)]);
+      `, [playerId, id]);
       
       await client.query('COMMIT');
 
@@ -1139,7 +1139,6 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         ? await buyGuildBoost(client, {
             guild,
             playerId: req.userId,
-            playerName: displayNameFromEmail(req.userEmail),
             kind: req.body?.kind,
             expectedPrice: req.body?.expectedPrice,
           })
@@ -1188,9 +1187,10 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       }
       
       const result = await pool.query(`
-        SELECT * FROM guild_chat
-        WHERE guild_id = $1
-        ORDER BY created_at DESC
+        SELECT c.*, ${playerNameSql('u')} AS public_name
+        FROM guild_chat c JOIN users u ON u.id = c.player_id
+        WHERE c.guild_id = $1
+        ORDER BY c.created_at DESC
         LIMIT $2
       `, [id, GUILD_CONSTANTS.CHAT_MESSAGE_LIMIT]);
       
@@ -1200,8 +1200,8 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           id: row.id.toString(),
           guildId: row.guild_id,
           playerId: row.player_id.toString(),
-          // В старых строках лежит адрес почты целиком — обрезаем при чтении (аудит 12.2026, п. 95).
-          playerName: displayNameFromEmail(row.player_name),
+          // Нынешнее имя, а не копия из строки: в старых там лежала почта.
+          playerName: row.public_name,
           message: row.message,
           createdAt: new Date(row.created_at).getTime()
         }))
@@ -1228,12 +1228,10 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       }
       
       // Проверяем членство
-      const memberResult = await pool.query(`
-        SELECT gm.*, u.email as player_name
-        FROM guild_members gm
-        JOIN users u ON gm.player_id = u.id
-        WHERE gm.guild_id = $1 AND gm.player_id = $2
-      `, [id, playerId]);
+      const memberResult = await pool.query(
+        'SELECT 1 FROM guild_members WHERE guild_id = $1 AND player_id = $2',
+        [id, playerId]
+      );
       
       if (memberResult.rowCount === 0) {
         res.status(403).json({ ok: false, error: 'NOT_IN_GUILD' });
@@ -1247,8 +1245,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       }
       
       const saved = await postGuildMessage(pool, {
-        guildId: id, playerId, playerName: displayNameFromEmail(memberResult.rows[0].player_name), message,
-        chapter: readChapter(req.body.chapter),
+        guildId: id, playerId, message, chapter: readChapter(req.body.chapter),
       });
       res.json({ ok: true, message: saved });
     } catch (e) {

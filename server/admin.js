@@ -16,6 +16,7 @@ import { encodePasswordForStorage } from './auth-password.js';
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from './auth-policy.js';
 import { ADMIN_RESET_TTL_MS, issueResetToken, resetPathFor, resolvePublicUrl } from './account-security.js';
 import { runOracleUpdateGuarded } from './ai-oracle.js';
+import { playerNameSql } from './player-names.js';
 import { realtimeHub } from './realtime.js';
 import { lockGuild, replaceLeader } from './guilds.js';
 import { beginTx, isBusyError } from './market-vault.js';
@@ -184,6 +185,7 @@ const PLAYER_BASE_CTE = `
     SELECT
       u.id,
       u.email,
+      ${playerNameSql('u')} AS game_name,
       u.role,
       u.created_at,
       u.last_seen_at,
@@ -677,7 +679,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
           (SELECT COUNT(*)::int FROM traders) AS registered_traders
       `),
       pool.query(`
-        SELECT t.player_id, t.player_name, u.email, t.total_volume::text AS total_volume,
+        SELECT t.player_id, ${playerNameSql('u')} AS player_name, u.email, t.total_volume::text AS total_volume,
                t.total_trades, t.successful_trades
         FROM traders t
         LEFT JOIN users u ON u.id = t.player_id
@@ -804,7 +806,8 @@ export function createAdminRoutes(app, pool, authMiddleware) {
 
     if (search !== undefined && String(search).trim() !== '') {
       params.push(`%${likeEscape(String(search).trim())}%`);
-      where.push(`email ILIKE $${params.length}`);
+      // Жалуются на имя из чата, а не на почту: искать надо по обоим.
+      where.push(`(email ILIKE $${params.length} OR game_name ILIKE $${params.length})`);
     }
 
     const statusFilter = String(status);
@@ -849,6 +852,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     return {
       id: r.id,
       email: r.email,
+      name: r.game_name,
       role: r.role,
       createdAt: r.created_at,
       lastSeenAt: r.last_seen_at,

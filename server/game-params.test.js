@@ -7,6 +7,7 @@ import './characters/chat.js';
 import { VIP_PRICE_TOLERANCE } from './market-vip.js';
 import '../src/core/constants/characterParams.ts';
 import '../src/core/constants/exchangeParams.ts';
+import '../src/core/constants/playerParams.ts';
 import { listTuningParams } from '../src/core/tuning/tuning.ts';
 import { MARKET_CONSTANTS } from '../src/core/gameTypes.market.ts';
 
@@ -19,7 +20,7 @@ it('сервер и редактор знают одни и те же ключи
   for (const { key, default: value, min, max } of server) {
     expect(inEditor.get(key), key).toMatchObject({ default: value, min, max });
   }
-  const own = [...inEditor.values()].filter((p) => ['Общая биржа', 'Персонажи сети'].includes(p.group)).map((p) => p.key);
+  const own = [...inEditor.values()].filter((p) => ['Общая биржа', 'Персонажи сети', 'Игроки'].includes(p.group)).map((p) => p.key);
   expect(own.sort()).toEqual(server.map((p) => p.key).sort());
 });
 

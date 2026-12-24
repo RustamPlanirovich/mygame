@@ -46,6 +46,7 @@ import { grantTradeExperience } from './guild-progress.js';
 import { fetchMarketPrices } from './market-prices.js';
 import { countVipTurnover, initVipTables, readMarketPrice } from './market-vip.js';
 import { guildFeeDiscount, initGuildBoostTables } from './guild-boosts.js';
+import { addPlayerNameColumns, playerNameSql } from './player-names.js';
 import { startMarketRetention, stopMarketRetention } from './market-retention.js';
 
 /**
@@ -141,6 +142,7 @@ export async function initMarketTables(rawPool) {
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS service_account BOOLEAN NOT NULL DEFAULT FALSE`);
   // Чей это служебный счёт: id персонажа (server/characters) или NULL — гильдия торговцев.
   await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_character TEXT');
+  await addPlayerNameColumns(pool);
   await pool.query(`ALTER TABLE guilds ADD COLUMN IF NOT EXISTS organization_key TEXT UNIQUE`);
 
   // Таблица членов гильдий
@@ -228,7 +230,7 @@ export async function initMarketTables(rawPool) {
       END LOOP;
       -- Триггер успевал раньше кода и заводил новых трейдеров с пустым именем.
       IF FOUND THEN
-        UPDATE traders SET player_name = u.email FROM users u
+        UPDATE traders SET player_name = ${playerNameSql('u')} FROM users u
          WHERE u.id = traders.player_id AND traders.player_name = '';
       END IF;
     END $$;
@@ -452,22 +454,6 @@ export async function initMarketTables(rawPool) {
 }
 
 /**
- * Публичное имя игрока: только локальная часть адреса.
- *
- * traders.player_name исторически заполняется значением users.email (в том числе
- * из server/guilds.js, который править нельзя), а GET /api/traders/leaderboard и
- * GET /api/traders/:id НЕ требуют авторизации. Поэтому маскируем НА ЧТЕНИИ —
- * тогда легаси-строки и строки, записанные посторонними модулями, тоже прикрыты.
- * Клиентский displayPlayerName() обрезает по '@' сам, так что уже обрезанное имя
- * проходит через него без изменений.
- */
-function publicPlayerName(name) {
-  if (typeof name !== 'string' || name.length === 0) return null;
-  const at = name.indexOf('@');
-  return at > 0 ? name.slice(0, at) : name;
-}
-
-/**
  * Остаток по ордеру (quantity - quantity_filled) той же десятичной строкой.
  *
  * Считаем в bigint-юнитах, а не через Number: объёмы на бирже доходят до 1e18, и float
@@ -632,10 +618,8 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       let query = `
         SELECT 
           o.*,
-          -- PII: наружу уходит только локальная часть адреса, обрезанная в SQL.
-          -- Маршрут НЕАВТОРИЗОВАННЫЙ, а раньше отдавал полные email всех, кто
-          -- когда-либо выставлял ордер.
-          split_part(u.email, '@', 1) as player_name
+          -- Маршрут НЕАВТОРИЗОВАННЫЙ: почте и её части здесь не место (player-names.js).
+          ${playerNameSql('u')} AS player_name
         FROM market_orders o
         JOIN users u ON o.player_id = u.id
         WHERE 1=1
@@ -751,7 +735,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
                 o.status, o.created_at, o.expires_at, o.guild_id, trim_scale(o.fee_percent)::text AS fee_percent,
                 trim_scale(o.escrow_resource)::text AS escrow_resource,
                 trim_scale(o.escrow_credits)::text AS escrow_credits,
-                split_part(u.email, '@', 1) AS player_name
+                ${playerNameSql('u')} AS player_name
          FROM market_orders o
          JOIN users u ON o.player_id = u.id
          WHERE o.id = $1`,
@@ -955,7 +939,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
        * выпасть из списка, и отменить его было бы неоткуда (аудит 12.2026, п. 90).
        */
       const result = await pool.query(
-        `SELECT o.*, split_part(u.email, '@', 1) AS player_name
+        `SELECT o.*, ${playerNameSql('u')} AS player_name
            FROM market_orders o
            JOIN users u ON o.player_id = u.id
           WHERE o.player_id = $1 AND ($2::text IS NULL OR o.status = $2)
@@ -1181,6 +1165,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       const result = await pool.query(`
         SELECT 
           t.*,
+          ${playerNameSql('u')} AS public_name,
           g.leader_id,
           g.name as guild_name,
           g.tag as guild_tag
@@ -1204,7 +1189,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         
         return {
           playerId: row.player_id.toString(),
-          playerName: publicPlayerName(row.player_name),
+          playerName: row.public_name,
           totalTrades: row.total_trades,
           successfulTrades: row.successful_trades,
           totalVolume: row.total_volume.toString(),
@@ -1240,8 +1225,10 @@ export function createMarketRoutes(app, pool, authMiddleware) {
       const result = await pool.query(`
         SELECT 
           t.*,
+          ${playerNameSql('u')} AS public_name,
           g.leader_id
         FROM traders t
+        JOIN users u ON u.id = t.player_id
         LEFT JOIN guilds g ON t.guild_id = g.id
         WHERE t.player_id = $1
       `, [id]);
@@ -1266,7 +1253,7 @@ export function createMarketRoutes(app, pool, authMiddleware) {
         ok: true,
         trader: {
           playerId: row.player_id.toString(),
-          playerName: publicPlayerName(row.player_name),
+          playerName: row.public_name,
           totalTrades: row.total_trades,
           successfulTrades: row.successful_trades,
           totalVolume: row.total_volume.toString(),
@@ -1926,7 +1913,7 @@ async function matchOrder(client, takerOrder, playerId) {
     for (const traderId of [buyerId, sellerId]) {
       await client.query(
         `INSERT INTO traders (player_id, player_name, total_trades, successful_trades, total_volume, vip_volume)
-         VALUES ($1, (SELECT email FROM users WHERE id = $1), 1, 1, $2::numeric, $3::numeric)
+         VALUES ($1, (SELECT ${playerNameSql('u')} FROM users u WHERE u.id = $1), 1, 1, $2::numeric, $3::numeric)
          ON CONFLICT (player_id) DO UPDATE SET
            total_trades = traders.total_trades + 1,
            successful_trades = traders.successful_trades + 1,
@@ -2192,7 +2179,7 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
   // Обновляем время последнего ордера
   await client.query(
     `INSERT INTO traders (player_id, player_name, last_order_time)
-     VALUES ($1, (SELECT email FROM users WHERE id = $1), NOW())
+     VALUES ($1, (SELECT ${playerNameSql('u')} FROM users u WHERE u.id = $1), NOW())
      ON CONFLICT (player_id) DO UPDATE SET last_order_time = NOW()`,
     [playerId]
   );

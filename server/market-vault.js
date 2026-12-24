@@ -64,6 +64,7 @@ import { RESOURCE_UNIVERSE } from './market-sim/universe.js';
 // Ставки комиссии и пороги бонусов гильдии — один источник на весь сервер.
 import { GUILD_FEE, feePercentFor } from './guild-bonuses.js';
 import { guildFeeDiscount } from './guild-boosts.js';
+import { playerNameSql } from './player-names.js';
 
 // ============================================================================
 // КОНСТАНТЫ
@@ -734,16 +735,15 @@ async function feePercentUnitsFor(client, playerId, goodsU = 0n) {
  * так что перебор всей таблицы users стоил ноль. Эмпирически из одного
  * аккаунта с 0.000001 ore выгружались все 16 адресов тестовой базы.
  *
- * Теперь: имя продавца — только локальная часть адреса (split_part(email,'@',1)),
- * отрезанная В SQL, чтобы полный адрес вообще не покидал процесс; buyerName
- * не возвращается НИКОГДА — продавцу для управления своим предложением личность
- * получателя не нужна, а получателю своя личность не нужна тем более.
+ * Теперь наружу идёт только «Имя в игре» (player-names.js, bigplan 73), в запросе почты нет вовсе.
+ * Имя получателя отдаётся продавцу в /offers/mine: оно и так видно всем, а «Игрок #17» показывал порядковый номер.
  */
 const offerRow = (row, meId) => ({
   id: row.id,
   sellerId: String(row.seller_id),
   sellerName: row.seller_name ?? null,
   buyerId: row.buyer_id === null ? null : String(row.buyer_id),
+  buyerName: row.buyer_name ?? null,
   isPublic: row.buyer_id === null,
   isMine: meId !== undefined && row.seller_id === meId,
   offerResource: row.offer_resource,
@@ -1036,9 +1036,11 @@ export function createVaultRoutes(app, pool, authMiddleware) {
                 o.want_credits::text AS want_credits, o.want_resource, o.want_amount::text AS want_amount,
                 o.status, o.message, o.fee_percent::text AS fee_percent,
                 o.created_at, o.expires_at, o.accepted_at,
-                split_part(s.email, '@', 1) AS seller_name
+                ${playerNameSql('s')} AS seller_name,
+                CASE WHEN b.id IS NOT NULL THEN ${playerNameSql('b')} END AS buyer_name
            FROM market_direct_offers o
            JOIN users s ON s.id = o.seller_id
+           LEFT JOIN users b ON b.id = o.buyer_id
           WHERE o.seller_id = $1 OR o.buyer_id = $1
           ORDER BY o.created_at DESC
           LIMIT 200`,
@@ -1068,7 +1070,7 @@ export function createVaultRoutes(app, pool, authMiddleware) {
                 o.want_credits::text AS want_credits, o.want_resource, o.want_amount::text AS want_amount,
                 o.status, o.message, o.fee_percent::text AS fee_percent,
                 o.created_at, o.expires_at, o.accepted_at,
-                split_part(s.email, '@', 1) AS seller_name
+                ${playerNameSql('s')} AS seller_name
            FROM market_direct_offers o
            JOIN users s ON s.id = o.seller_id
           WHERE o.status = 'open' AND o.expires_at > NOW()

@@ -1,6 +1,7 @@
 import pg from 'pg';
 import dotenv from 'dotenv';
 import { onlyMissingColumns } from './db-startup.js';
+import { addPlayerNameColumns } from './player-names.js';
 dotenv.config();
 
 const { Pool } = pg;
@@ -108,6 +109,8 @@ async function createSchema(pool) {
     ALTER TABLE users ADD COLUMN IF NOT EXISTS pinned_resources JSONB DEFAULT '["energy", "ore", "ice", "carbon", "steel"]';
     ALTER TABLE users ADD COLUMN IF NOT EXISTS current_slot_id INTEGER;
   `);
+  // «Имя в игре» (bigplan 73). Имена тем, кто уже играет, раздаёт settlePlayerNames — когда готовы все таблицы.
+  await addPlayerNameColumns(pool);
 
   /*
    * ADD COLUMN IF NOT EXISTS не трогает умолчание у колонки, которая уже есть: база, созданная

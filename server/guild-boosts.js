@@ -15,6 +15,7 @@
  */
 
 import { serverNumber } from './game-params.js';
+import { playerNameSql } from './player-names.js';
 
 /** Числа из «Редактора игры»; объявления для редактора — src/core/constants/exchangeParams.ts. */
 export const BOOST_PARAMS = {
@@ -148,8 +149,11 @@ export async function describeGuildBoosts(db, guild, playerId) {
       [guild.id, playerId]
     ),
     db.query(
-      `SELECT kind, strength::float8 AS strength, price::text AS price, buyer_name, created_at
-         FROM guild_boosts WHERE guild_id = $1 ORDER BY id DESC LIMIT ${LOG_LIMIT}`,
+      // Имя — нынешнее. Удалившего аккаунт не называем: копия имени пережила бы его.
+      `SELECT b.kind, b.strength::float8 AS strength, b.price::text AS price, b.created_at,
+              CASE WHEN u.id IS NULL THEN 'Бывший участник' ELSE ${playerNameSql('u')} END AS buyer_name
+         FROM guild_boosts b LEFT JOIN users u ON u.id = b.bought_by
+        WHERE b.guild_id = $1 ORDER BY b.id DESC LIMIT ${LOG_LIMIT}`,
       [guild.id]
     ),
     countActiveMembers(db, guild.id),
@@ -193,7 +197,7 @@ const refuse = (status, error, message, extra = {}) => ({ ok: false, status, err
  * `expectedPrice` — цена, которую видел игрок: второй офицер мог купить секундой раньше, и списывать
  * молча в полтора раза больше нельзя.
  */
-export async function buyGuildBoost(client, { guild, playerId, playerName, kind, expectedPrice }) {
+export async function buyGuildBoost(client, { guild, playerId, kind, expectedPrice }) {
   if (!BOOST_PARAMS.ENABLED.get()) return refuse(403, 'BOOSTS_DISABLED', 'Усиления гильдии сейчас выключены.');
   if (!isBoostKind(kind)) return refuse(400, 'UNKNOWN_BOOST', 'Такого усиления нет.');
 
@@ -240,8 +244,8 @@ export async function buyGuildBoost(client, { guild, playerId, playerName, kind,
   const strength = boostStrength(kind, await countActiveMembers(client, guild.id));
   await client.query(
     `INSERT INTO guild_boosts (guild_id, kind, strength, price, bought_by, buyer_name, created_at, starts_at, ends_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [guild.id, kind, strength, String(cost), playerId, playerName, new Date(now), new Date(startsAt), new Date(endsAt)]
+     VALUES ($1, $2, $3, $4, $5, (SELECT ${playerNameSql('u')} FROM users u WHERE u.id = $5), $6, $7, $8)`,
+    [guild.id, kind, strength, String(cost), playerId, new Date(now), new Date(startsAt), new Date(endsAt)]
   );
   return { ok: true, kind, strength, price: String(cost), startsAt, endsAt, treasury: paid.rows[0].treasury };
 }

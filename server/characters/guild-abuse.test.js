@@ -115,11 +115,11 @@ describe.skipIf(!url)('накрутка гильдии персонажей — 
   let seq = 0;
   const player = async (credits = 0) => {
     seq += 1;
-    const { id } = await one('INSERT INTO users (email) VALUES ($1) RETURNING id', [`player${seq}x@test.invalid`]);
+    const { id } = await one('INSERT INTO users (email, game_name) VALUES ($1, $2) RETURNING id', [`mail${seq}@test.invalid`, `player${seq}x`]);
     if (credits > 0) await fund(id, credits);
     return id;
   };
-  const nameOf = async (id) => (await one("SELECT split_part(email, '@', 1) AS name FROM users WHERE id = $1", [id])).name;
+  const nameOf = async (id) => (await one('SELECT game_name AS name FROM users WHERE id = $1', [id])).name;
   const api = async (method, path, user, body) => {
     const response = await fetch(base + path, {
       method, headers: { 'Content-Type': 'application/json', 'Test-User': String(user) },
