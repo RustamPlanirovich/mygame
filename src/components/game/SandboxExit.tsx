@@ -21,7 +21,7 @@ export function SandboxExit({ onExit }: { onExit: (mapId: MapId) => void }) {
   const label = isSandboxMap(target) ? 'Начать песочницу заново' : 'Выйти из песочницы';
 
   const confirmExit = async () => {
-    const losses = runLossLines({ bank: bankFacts(), megastructures: useGameStore.getState().megastructures });
+    const losses = runLossLines({ bank: bankFacts(), run: useGameStore.getState() });
     const agreed = await askConfirm({ title: `${label}?`, message: sandboxExitMessage(losses), confirmText: label, type: 'alert' });
     if (!agreed) return;
     performPrestige(target);

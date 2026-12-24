@@ -260,11 +260,11 @@ describe('банк и долги при перезапуске (п. 135)', () =>
   it('экран называет суммы: банк, долг, мегаструктуры и взносы', () => {
     const lines = runLossLines({
       bank: { account: D(1_000), savings: D(0), investments: D(70), debt: D(30) },
-      megastructures: {
+      run: { ...S(), megastructures: {
         built: { dyson_sphere: { completedAt: 1, buildProgress: 100, active: true } },
         constructionQueue: [{ megastructureId: 'ring_world', startedAt: 1, duration: 2 }],
         funds: { ring_world: { steel: D(9) }, dimensional_gate: { influence: D(12) } },
-      },
+      } },
     });
     const text = lines.join('\n');
     expect(text).toContain('счёт 1');
@@ -276,7 +276,7 @@ describe('банк и долги при перезапуске (п. 135)', () =>
     expect(text).not.toContain('взносы, Кольцо-Мир');
     expect(runLossLines({
       bank: { account: D(0), savings: D(0), investments: D(0), debt: D(0) },
-      megastructures: { built: {}, constructionQueue: [], funds: {} },
+      run: { ...S(), megastructures: { built: {}, constructionQueue: [], funds: {} } },
     })).toEqual([]);
   });
 });
