@@ -10,6 +10,7 @@
 import type { BuildPanelCategory, Building, DepositType, GameState, ResourceType } from '../gameTypes';
 import { buildingCategory } from '../constants/buildCategories';
 import { isFeatureUnlocked, isSectionOpen } from '../constants/chapters';
+import { getTechnologyForBuilding } from '../constants/technologies';
 import { depositLabel } from '../i18n/label';
 import { buildingGateOf, buildingKey, type BuildingAccessState, type BuildingGate } from './buildingAccess';
 import { canPlaceOnGrid } from './defensePlacement';
@@ -28,6 +29,9 @@ export interface SupplyAdvice {
   text: string;
   /** Место первого из названных предложений; null — идти некуда. */
   place: SupplyPlace | null;
+  /** Что именно названо: по ним ссылка встаёт на само здание или технологию, а не на раздел (bigplan 73). */
+  buildingId?: string;
+  technologyId?: string;
 }
 
 /** Чего не хватает зданию, чтобы его поставить. Меньше ранг — ближе к делу. */
@@ -45,7 +49,12 @@ function wayTo(b: Building, gate: BuildingGate): Way | null {
       place: isSectionOpen('prestige', gate.prestigeCount, gate.scenario) ? { kind: 'prestige' } : null,
     };
   }
-  return { rank: key.rank, text: `Изучите «${key.name}» — откроется «${b.name}».`, place: { kind: 'research' } };
+  return {
+    rank: key.rank,
+    text: `Изучите «${key.name}» — откроется «${b.name}».`,
+    place: { kind: 'research' },
+    technologyId: getTechnologyForBuilding(b.id)?.id,
+  };
 }
 
 /** Откуда привезти то, что здесь не добыть и не сделать. */
@@ -100,6 +109,7 @@ export function supplyAdvice(resource: ResourceType, state: SupplyState): Supply
     return {
       text: `Постройте «${ready.name}»${onSale ? ' или купите партию на «Рынке» во вкладке «Спот»' : ''}.`,
       place: { kind: 'build', category: buildingCategory(ready) },
+      buildingId: ready.id,
     };
   }
 
@@ -112,7 +122,7 @@ export function supplyAdvice(resource: ResourceType, state: SupplyState): Supply
     .map((b) => wayTo(b, gate))
     .filter((w): w is Way => w !== null)
     .sort((a, b) => a.rank - b.rank)[0];
-  if (way) return { text: way.text, place: way.place };
+  if (way) return { text: way.text, place: way.place, technologyId: way.technologyId };
 
   const deposit = makers.map((b) => BUILDING_DEPOSIT_REQUIREMENT[b.id]).find(Boolean) as DepositType | undefined;
   const absent = deposit !== undefined && absentOnGrid(state.grid.deposits ?? {}).includes(deposit);

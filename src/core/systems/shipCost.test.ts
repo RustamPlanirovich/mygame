@@ -1,40 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import { SHIP_DEFINITIONS } from '../constants/ships';
-import { getTechnologyForBuilding, isBuildingUnlocked } from '../constants/technologies';
-import { producersOf } from '../plans/planChain';
 import { D } from '../math/format';
-import type { ShipType, TechnologyId } from '../gameTypes';
 import { useGameStore } from '../../features/gameStore';
-import { SHIP_REPAIR_SHARE, canPay, costLines, shipRepairCost, shipUpgradeGain, shortageLines, sourceHint } from './shipCost';
+import { SHIP_REPAIR_SHARE, canPay, costLines, shipRepairCost, shipUpgradeGain } from './shipCost';
 
-const nothing = {} as Record<TechnologyId, boolean>;
-
-describe('цена корабля и нехватка (bigplan 71, Б19)', () => {
-  it('нехватка — разница, а не вся цена', () => {
+describe('цена корабля (bigplan 71, Б19)', () => {
+  it('нехватка отмечена у каждой строки отдельно', () => {
     const lines = costLines({ steel: D(100), credits: D(5000) }, (id) => (id === 'steel' ? D(40) : D(5000)));
     expect(canPay(lines)).toBe(false);
-    expect(shortageLines(lines, { buildings: BUILDINGS_WITH_PROXIMITY, researched: nothing })[0]).toMatch(/^Сталь 60/);
-    expect(shortageLines(lines, { buildings: BUILDINGS_WITH_PROXIMITY, researched: nothing })).toHaveLength(1);
-  });
-
-  it('технология названа, пока ни один завод ресурса не открыт, а потом — сам завод', () => {
-    const locked = sourceHint('weapon', { buildings: BUILDINGS_WITH_PROXIMITY, researched: nothing });
-    expect(locked).toContain('нужна технология «');
-    const producer = producersOf('weapon', BUILDINGS_WITH_PROXIMITY)[0];
-    const researched = { [getTechnologyForBuilding(producer.id)!.id]: true } as Record<TechnologyId, boolean>;
-    expect(isBuildingUnlocked(producer.id, researched)).toBe(true);
-    expect(sourceHint('weapon', { buildings: BUILDINGS_WITH_PROXIMITY, researched })).toBe(`делает «${producer.name}»`);
-  });
-
-  it('у каждого ресурса каждого корабля есть подсказка, и в ней нет сырых id', () => {
-    for (const type of Object.keys(SHIP_DEFINITIONS) as ShipType[]) {
-      const lines = costLines(SHIP_DEFINITIONS[type].buildCost, () => D(0));
-      for (const text of shortageLines(lines, { buildings: BUILDINGS_WITH_PROXIMITY, researched: nothing })) {
-        expect(text, type).not.toMatch(/[a-z]_[a-z]/);
-        if (!text.startsWith('Кредиты')) expect(text, type).toContain(' — ');
-      }
-    }
+    expect(lines.map(({ id, short }) => [id, short])).toEqual([['steel', true], ['credits', false]]);
   });
 });
 

@@ -70,6 +70,9 @@ export type JournalTabId = 'events' | 'lines' | 'fragments';
 /** Вкладки «Гильдии». */
 export type GuildTabId = 'guild' | 'leaders';
 
+/** Вкладки «Флота» на телефоне; на компьютере корабли и верфь видны разом. */
+export type FleetTabId = 'ships' | 'build';
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
@@ -101,6 +104,10 @@ interface UiState {
   guildTab: GuildTabId;
   setGuildTab: (tab: GuildTabId) => void;
   openGuild: (tab: GuildTabId) => void;
+
+  /** Вкладка «Флота»; null — раздел выберет сам: корабли, если они есть, иначе верфь. */
+  fleetTab: FleetTabId | null;
+  setFleetTab: (tab: FleetTabId) => void;
 
   /**
    * Здание, которое каталог обязан показать первой строкой и в рамке (bigplan 73). Цель «поставьте
@@ -209,6 +216,9 @@ export const useUiStore = create<UiState>((set) => ({
   guildTab: 'guild',
   setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),
   openGuild: (guildTab) => set({ section: 'guild', guildTab }),
+
+  fleetTab: null,
+  setFleetTab: (fleetTab) => set({ fleetTab }),
 
   buildFocus: null,
   setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),

@@ -25,7 +25,11 @@ export interface NewPlatformFacts {
     missing: Partial<Record<ResourceType, Decimal>>;
     missingCredits: Decimal;
     buildSeconds: number;
+    /** Где взять то, чего не хватает: по строке на ресурс (supplyAdvice.ts). */
+    sources?: string[];
   };
+  /** Свободные корабли и прилетят ли они сами («Автозащита»). */
+  reserve?: { ships: number; autoDefend: boolean };
 }
 
 /** Хватит ли на первую турель сразу после покупки платформы. */
@@ -34,7 +38,7 @@ export const canAffordTurret = ({ turret }: NewPlatformFacts): boolean =>
 
 /** Вопрос перед постройкой: цена, срок первой волны и чем от неё отбиться. */
 export function newPlatformMessage(facts: NewPlatformFacts): string {
-  const { turret } = facts;
+  const { turret, reserve } = facts;
   return [
     `Цена: ${formatNumber(facts.credits)} ₡ и ${formatNumber(facts.influence)} влияния.`,
     `Первая волна врагов придёт через ${formatRemaining(facts.firstWaveSeconds * 1000)}, дальше — каждые ${formatRemaining(facts.waveIntervalSeconds * 1000)}. Без обороны платформа погибнет вместе со зданиями и складом.`,
@@ -42,7 +46,24 @@ export function newPlatformMessage(facts: NewPlatformFacts): string {
     canAffordTurret(facts)
       ? 'На турель сейчас хватает.'
       : `На турель не хватит: ${formatRefund(turret.missing, turret.missingCredits)}. Лучше сначала накопить.`,
+    ...(turret.sources ?? []),
+    ...(reserve && reserve.ships > 0
+      ? [
+          reserve.autoDefend
+            ? `В резерве флота кораблей: ${reserve.ships} — к первой волне они вылетят сами.`
+            : `В резерве флота кораблей: ${reserve.ships}. «Автозащита» выключена: пришлите их на платформу сами.`,
+        ]
+      : []),
   ].join('\n');
+}
+
+/**
+ * Имя новой платформы — следующее за самым большим номером, вместе с погибшими. Номер по числу стоящих после
+ * первой же потери давал две «Платформы 2», и в «Караванах» их было не различить (bigplan 73).
+ */
+export function nextPlatformName(platforms: ReadonlyArray<{ name: string }>, lost: ReadonlyArray<{ name: string }>): string {
+  const numbers = [...platforms, ...lost].map(({ name }) => Number(/^Платформа (\d+)$/.exec(name)?.[1] ?? 0));
+  return `Платформа ${Math.max(0, ...numbers) + 1}`;
 }
 
 /** Удаление платформы: возврата нет, поэтому называем всё, что пропадёт. */

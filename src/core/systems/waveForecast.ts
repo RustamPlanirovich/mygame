@@ -188,6 +188,13 @@ function energyShare(state: DefenseInput, turrets: number, shields: number, seco
   return Math.min(1, state.resources.energy.amount.toNumber() / (perSecond * seconds) + income / perSecond);
 }
 
+/** Хватит ли обороне энергии на целую волну: 1 — хватит, 0.4 — турели и щиты проработают 40 % боя (bigplan 73). */
+export function waveEnergyShare(state: DefenseInput): number {
+  const counts = countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs);
+  const countOf = (id: string) => counts.find((c) => c.id === id)?.count ?? 0;
+  return energyShare(state, countOf(BASE_TURRET_ID), countOf(BASE_SHIELD_ID), WAVE_DURATION_SECONDS.get() + FIGHT_TAIL_SECONDS);
+}
+
 export type DefenseInput = Pick<
   GameState,
   | 'aegis' | 'artifacts' | 'buildings' | 'combat' | 'energyConsumption' | 'energyDemonRent' | 'energyOther'

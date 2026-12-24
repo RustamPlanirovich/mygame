@@ -1,20 +1,12 @@
 /**
- * ЦЕНА КОРАБЛЯ, УЛУЧШЕНИЯ И РЕМОНТА — с ответом «чего не хватает и где взять» (bigplan 71, Б19).
- *
- * Глава 6 зовёт построить корабль, а карточка просто была серой: ни нехватки, ни технологии, без
- * которой ресурс вообще негде сделать. «Улучшить» и ремонт цены не называли совсем, а ремонт при
- * нехватке молча ничего не делал.
+ * ЦЕНА КОРАБЛЯ, УЛУЧШЕНИЯ И РЕМОНТА (bigplan 71, Б19). «Улучшить» и ремонт цены не называли совсем, а ремонт
+ * при нехватке молча ничего не делал. Чего не хватает и где это взять — shortage.ts.
  */
 
 import type Decimal from 'break_eternity.js';
-import { blueprintForTechnology } from '../constants/blueprints';
 import { SHIP_DEFINITIONS, calculateShipStats } from '../constants/ships';
-import { getTechnologyForBuilding, isBuildingUnlocked } from '../constants/technologies';
-import type { Building, Ship, TechnologyId } from '../gameTypes';
-import { costLabel } from '../i18n/costLabel';
-import { technologyLabel } from '../i18n/label';
-import { D, formatNumber } from '../math/format';
-import { rankProducers } from '../plans/planChain';
+import type { Ship } from '../gameTypes';
+import { D } from '../math/format';
 import { balanceNumber } from '../tuning/balance';
 import { scalePrice, type Price } from './baseStock';
 
@@ -57,37 +49,6 @@ export function costLines(price: Price, have: (id: string) => Decimal | undefine
 }
 
 export const canPay = (lines: readonly CostLine[]): boolean => lines.every((line) => !line.short);
-
-export interface ProductionFacts {
-  buildings: Building[];
-  researched: Record<TechnologyId, boolean>;
-}
-
-/**
- * Откуда взять ресурс: чем его делают, а если ни один завод ещё не открыт — какая технология его
- * откроет. Технология без чертежа вперёд: чертёж стоит Quantum Points, и до престижа это тупик.
- */
-export function sourceHint(resource: string, { buildings, researched }: ProductionFacts): string | null {
-  const producers = rankProducers(resource, buildings, researched);
-  if (producers.length === 0) return null;
-  if (isBuildingUnlocked(producers[0].id, researched)) return `делает «${producers[0].name}»`;
-
-  const technologies = producers.map((b) => getTechnologyForBuilding(b.id)).filter((t) => t !== null);
-  const technology = technologies.find((t) => !blueprintForTechnology(t.id)) ?? technologies[0];
-  if (!technology) return null;
-  const blueprint = blueprintForTechnology(technology.id) ? ' (открывается чертежом)' : '';
-  return `нужна технология «${technologyLabel(technology.id)}»${blueprint}`;
-}
-
-/** «Оружие 5 — нужна технология «…»» — по строке на каждую нехватку. */
-export function shortageLines(lines: readonly CostLine[], facts: ProductionFacts): string[] {
-  return lines
-    .filter((line) => line.short)
-    .map((line) => {
-      const hint = line.id === 'credits' ? null : sourceHint(line.id, facts);
-      return `${costLabel(line.id)} ${formatNumber(line.need.sub(line.have))}${hint ? ` — ${hint}` : ''}`;
-    });
-}
 
 export interface StatChange {
   from: Decimal;
