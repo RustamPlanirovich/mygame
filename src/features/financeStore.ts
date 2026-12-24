@@ -376,6 +376,13 @@ export function incomeSummary(extraDebt: Decimal = D(0)): IncomeSummary {
   };
 }
 
+/**
+ * Акции и фонды оплачивают со счёта в банке, а не из кредитов в шапке. «Недостаточно средств» при полной
+ * кассе звучало ошибкой игры, поэтому отказ говорит, сколько на счёте и где его пополнить (bigplan 72).
+ */
+const bankShortage = (balance: Decimal): string =>
+  `На банковском счёте ${formatNumber(balance)} ₡. Пополните его: «Финансы» → «Банк»`;
+
 /** Последние события рейтинга и сделки: списки росли без конца (аудит 12.2026, п. 174). */
 const lastEvents = (list: CreditScoreEvent[]) => list.slice(-FINANCE_CONFIG.MAX_CREDIT_EVENTS);
 const lastTransactions = (list: StockTransaction[]) => list.slice(-FINANCE_CONFIG.MAX_STOCK_TRANSACTIONS);
@@ -898,7 +905,7 @@ export const useFinanceStore = create<FinanceStore>()(
         
         const balance = D(state.bank.balance);
         if (totalWithFee.gt(balance)) {
-          return { success: false, error: 'Недостаточно средств' };
+          return { success: false, error: bankShortage(balance) };
         }
         
         // Обновляем или создаём позицию
@@ -1272,7 +1279,7 @@ export const useFinanceStore = create<FinanceStore>()(
         
         const balance = D(state.bank.balance);
         if (amount.gt(balance)) {
-          return { success: false, error: 'Недостаточно средств' };
+          return { success: false, error: bankShortage(balance) };
         }
         
         const navPerShare = D(fund.navPerShare);

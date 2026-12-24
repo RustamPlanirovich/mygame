@@ -33,6 +33,7 @@ function PortfolioImpl() {
   const withdrawFromFund = useFinanceStore((s) => s.withdrawFromFund);
   const getTotalPortfolioValue = useFinanceStore((s) => s.getTotalPortfolioValue);
   const pricesLive = useFinanceStore((s) => s.stockPricesLive);
+  const bankBalance = useFinanceStore((s) => s.bank.balance);
 
   // Подписка ради свежести сводки: начисление и долги меняются без смены портфеля.
   useFinanceStore((s) => s.incomeAccrual);
@@ -263,6 +264,8 @@ function PortfolioImpl() {
             Фонд платит доход раз в <span className="font-mono tabular-nums">{INCOME_PAYOUT_MINUTES.get()}</span> мин
             с первых <span className="font-mono tabular-nums">{formatNumber(D(FUND_PRINCIPAL_CAP.get()))}</span> ₡
             (один предел на все фонды). Бумаги фонда за сутки выросли — выплата больше, упали — меньше.
+            Вкладывают со счёта в банке, сейчас на нём{' '}
+            <span className="font-mono tabular-nums">{formatNumber(D(bankBalance))}</span> ₡.
           </p>
           {/* Доступные фонды */}
           {FUND_DEFINITIONS.map(fundDef => {
