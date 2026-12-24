@@ -335,7 +335,7 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
   });
 
   it('проба Старшей — как вопрос в чате её гильдии, и даже из первой главы: чат открыт со второй', async () => {
-    provider = () => answer('Раздел «Рынок», вкладка «Глобальная», в ней — «Гильдия».');
+    provider = () => answer('Раздел «Гильдия», вкладка «Найти», у гильдии с местами — «Вступить».');
     expect(await call(boss, 'POST', '/api/admin/characters/foreman/try', { question: 'как вступить в гильдию?', context: { chapter: 1 } }))
       .toMatchObject({ action: 'answer', tokens: 100 });
     expect(asked[0][0].content).toMatch(/Старшая смены[^]*чат ТВОЕЙ ГИЛЬДИИ[^]*Должностей не даёшь/);

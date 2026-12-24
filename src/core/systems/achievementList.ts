@@ -12,6 +12,8 @@ export interface AchievementRow {
   achievement: Achievement;
   /** null — шкалы у достижения нет: выполняется разом. */
   progress: { current: number; target: number } | null;
+  /** Второе условие, которого не хватает: «мусора 1.2K — нужно 0»; null — выполнено или его нет. */
+  unmet: string | null;
   /** Когда получено; null — ещё нет. */
   unlockedAt: number | null;
 }
@@ -24,20 +26,26 @@ export function achievementRows(
   all: readonly Achievement[],
   unlocked: Readonly<Record<string, number>>,
   measure: (achievement: Achievement) => number | null,
+  unmetOf: (achievement: Achievement) => string | null = () => null,
 ): AchievementRow[] {
   return all.map((achievement) => {
     const unlockedAt = unlocked[achievement.id] ?? null;
     const target = achievement.requirement.target ?? 0;
     // У взятых и скрытых не меряем: районы «Перфекциониста» считать дорого, а прогресс скрытого — подсказка.
     const current = unlockedAt !== null || achievement.hidden || target <= 0 ? null : measure(achievement);
-    return { achievement, unlockedAt, progress: current === null ? null : { current, target } };
+    const unmet = current === null ? null : unmetOf(achievement);
+    // Счёт набран, а держит другое: полная полоса «53 / 50» обещала бы награду, которой нет.
+    const counted = current === null || (unmet !== null && current >= target);
+    return { achievement, unlockedAt, unmet, progress: counted ? null : { current, target } };
   });
 }
 
 /** «Ближе всего»: начатые, по доле пути. Нетронутых здесь нет — «0 из 50» ничему не ближе. */
 export function nearestAchievements(rows: readonly AchievementRow[], limit = 3): AchievementRow[] {
   return rows
-    .filter((row) => row.unlockedAt === null && shareOf(row) > 0)
+    // У полученных прогресса нет вовсе (achievementRows), отдельно их не отсеиваем.
+    // Пока держит второе условие, доля пути ничего не говорит о том, близко ли награда.
+    .filter((row) => row.unmet === null && shareOf(row) > 0)
     .sort((a, b) => shareOf(b) - shareOf(a))
     .slice(0, limit);
 }

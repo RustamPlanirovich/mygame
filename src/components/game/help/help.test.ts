@@ -15,7 +15,8 @@ import Decimal from 'break_eternity.js';
 import { D } from '../../../core/math/format';
 import type { Building, ResourceType } from '../../../core/gameTypes';
 import { HELP_ENTRIES, HELP_ARTICLES, HELP_REFERENCES } from './articles';
-import { HELP_SECTIONS, isReference, searchableText } from './helpTypes';
+import { HELP_SECTIONS, isReference } from './helpTypes';
+import { searchHelp } from './helpSearch';
 import { parseHelpMarkup } from './HelpArticle';
 import { buildBuildingReference, buildingFacts, groupBuildings } from './buildingReference';
 import { buildResourceReference, groupResources } from './resourceReference';
@@ -76,10 +77,9 @@ describe('оглавление справки', () => {
   });
 
   it('поиск находит статью по слову из её текста, а не только из заголовка', () => {
-    const article = HELP_ARTICLES.find((a) => a.id === 'offline');
-    expect(article).toBeDefined();
-    // «ночная смена» упоминается в тексте статьи про офлайн, но не в заголовке.
-    expect(searchableText(article!)).toContain('ночная смена');
+    // «Decimal» и «округляется» стоят только в тексте статьи о множителях выпуска.
+    const { entries } = searchHelp({ query: 'как округляется Decimal', entries: HELP_ENTRIES, catalog: [], prestige: 0 });
+    expect(entries.map((entry) => entry.id)).toContain('production-chain');
   });
 });
 

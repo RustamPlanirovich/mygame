@@ -72,3 +72,6 @@ export function copyName(chapter: number, now: number): string {
   const day = at.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
   return `Глава ${chapter}, ${day} в ${at.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
 }
+
+/** Одно и то же и до первой записи, и после: списка сохранений может не быть, когда партия уже записана. */
+export const NO_VERSIONS_TEXT = 'Пока некуда: версия откладывается раз в час игры. Перед рискованным шагом сделайте копию сами.';

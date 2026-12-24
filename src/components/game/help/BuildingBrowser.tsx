@@ -108,14 +108,14 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
         {facts.researchPointsPerSecond !== null && (
           <StatRow
             label="Очки исследований"
-            value={`${facts.researchPointsPerSecond} 🔬/с за каждый уровень`}
+            value={`${facts.researchPointsPerSecond} ОИ/с за каждый уровень`}
             tone="text-info"
           />
         )}
         {facts.influencePerSecond !== null && (
           <StatRow
             label="Влияние"
-            value={`${facts.influencePerSecond} 👑/с за каждый уровень`}
+            value={`${facts.influencePerSecond}/с за каждый уровень`}
             tone="text-info"
           />
         )}
@@ -200,20 +200,20 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
 
       {facts.evolution.length > 0 && (
         <div className="rounded border border-edge-subtle">
-          <div className="border-b border-edge-subtle bg-white/5 px-2 py-1 text-3xs font-bold uppercase tracking-wider text-content-faint">
+          <div className="border-b border-edge-subtle bg-white/5 px-2 py-1 text-xs font-semibold text-content-faint">
             Эволюция (после 2-го вознесения)
           </div>
-          <table className="w-full text-2xs">
+          <table className="w-full text-xs">
             <tbody>
               {facts.evolution.map((tier) => (
-                <tr key={tier.level} className="border-b border-edge-subtle/60 last:border-0">
+                <tr key={tier.level} className="border-b border-edge-subtle last:border-0">
                   <td className="px-2 py-1 font-mono text-content-faint">ур. {tier.level}</td>
                   <td className="px-2 py-1 text-content-primary">
                     <IconText>{tier.name}</IconText>
                   </td>
                   <td className="px-2 py-1 font-mono text-accent">×{tier.multiplier}</td>
                   <td className="px-2 py-1 text-right font-mono text-content-secondary">
-                    {formatNumber(tier.credits)} ₡ + {formatNumber(tier.quantumPoints)} 💎
+                    {formatNumber(tier.credits)} ₡ + {formatNumber(tier.quantumPoints)} QP
                   </td>
                 </tr>
               ))}
@@ -230,7 +230,8 @@ const BuildingRow: React.FC<{
   facts: BuildingFacts;
   placed: number;
   open: boolean;
-  onToggle: () => void;
+  /** Нет — карточка одна и раскрыта: сворачивать её незачем. */
+  onToggle?: () => void;
 }> = ({ facts, placed, open, onToggle }) => {
   const summary = useMemo(() => {
     const parts: string[] = [];
@@ -240,18 +241,19 @@ const BuildingRow: React.FC<{
     if (other.length > 0) parts.push(rateList(other.slice(0, 2)));
     if (facts.combat) parts.push(`${formatNumber(facts.combat.dps)} DPS`);
     if (facts.defense) parts.push(`+${formatNumber(facts.defense.shieldMaxHp)} HP щита`);
-    if (facts.researchPointsPerSecond) parts.push(`${facts.researchPointsPerSecond} 🔬/с`);
-    if (facts.influencePerSecond) parts.push(`${facts.influencePerSecond} 👑/с`);
+    if (facts.researchPointsPerSecond) parts.push(`${facts.researchPointsPerSecond} ОИ/с`);
+    if (facts.influencePerSecond) parts.push(`влияние ${facts.influencePerSecond}/с`);
     if (facts.creditsPerSecond) parts.push(`${facts.creditsPerSecond} ₡/с`);
     if (parts.length === 0 && facts.logisticsRadius) parts.push(`зона ${facts.logisticsRadius}`);
     return parts.join(' · ');
   }, [facts]);
 
   return (
-    <div className="border-b border-edge-subtle/60 last:border-0">
+    <div className="border-b border-edge-subtle last:border-0">
       <button
         type="button"
         onClick={onToggle}
+        disabled={!onToggle}
         aria-expanded={open}
         className="flex w-full items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-white/5"
       >
@@ -263,7 +265,7 @@ const BuildingRow: React.FC<{
             <IconText>{facts.name}</IconText>
           </span>
           {summary && (
-            <span className="block truncate font-mono text-3xs text-content-faint">{summary}</span>
+            <span className="block truncate font-mono text-xs text-content-faint">{summary}</span>
           )}
         </span>
         {facts.requiredDeposit && (
@@ -272,7 +274,7 @@ const BuildingRow: React.FC<{
           </Badge>
         )}
         {placed > 0 && (
-          <span className="shrink-0 font-mono text-3xs text-accent">×{placed}</span>
+          <span className="shrink-0 font-mono text-xs text-accent">×{placed}</span>
         )}
       </button>
       {open && <BuildingCard facts={facts} />}
@@ -280,7 +282,8 @@ const BuildingRow: React.FC<{
   );
 };
 
-export const BuildingBrowser: React.FC = () => {
+/** `onlyId` — здание, найденное поиском справки: его карточка уже раскрыта, искать её в списке из сотни не нужно. */
+export const BuildingBrowser: React.FC<{ onlyId?: string; onShowAll?: () => void }> = ({ onlyId, onShowAll }) => {
   const buildings = useGameStore((s) => s.buildings);
   const [query, setQuery] = useState('');
   const [group, setGroup] = useState<BuildingGroupId | 'all'>('all');
@@ -306,6 +309,20 @@ export const BuildingBrowser: React.FC = () => {
 
   const grouped = useMemo(() => groupBuildings(filtered), [filtered]);
 
+  const only = onlyId ? facts.find((f) => f.id === onlyId) : undefined;
+  if (only) {
+    return (
+      <div className="space-y-3">
+        <div className="overflow-hidden rounded border border-edge">
+          <BuildingRow facts={only} placed={placedByBuilding.get(only.id) ?? 0} open />
+        </div>
+        <button type="button" onClick={onShowAll} className="btn hud-touch">
+          Все здания ({facts.length})
+        </button>
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-col gap-3">
       <div className="space-y-2">
@@ -327,7 +344,7 @@ export const BuildingBrowser: React.FC = () => {
           <button
             type="button"
             onClick={() => setGroup('all')}
-            className={`rounded px-2 py-1 text-2xs transition-colors ${
+            className={`rounded px-2 py-1 text-xs transition-colors ${
               group === 'all'
                 ? 'bg-accent text-content-inverse font-semibold'
                 : 'bg-white/5 text-content-secondary hover:bg-white/10'
@@ -344,7 +361,7 @@ export const BuildingBrowser: React.FC = () => {
                 type="button"
                 onClick={() => setGroup(g.id)}
                 title={g.hint}
-                className={`flex items-center gap-1 rounded px-2 py-1 text-2xs transition-colors ${
+                className={`flex items-center gap-1 rounded px-2 py-1 text-xs transition-colors ${
                   group === g.id
                     ? 'bg-accent text-content-inverse font-semibold'
                     : 'bg-white/5 text-content-secondary hover:bg-white/10'
@@ -370,11 +387,11 @@ export const BuildingBrowser: React.FC = () => {
             <div key={g.id} className="overflow-hidden rounded border border-edge-subtle">
               <div className="flex items-center gap-2 border-b border-edge-subtle bg-white/5 px-3 py-1.5">
                 <GameIcon icon={g.icon} size={13} className="text-accent" />
-                <span className="text-2xs font-bold uppercase tracking-wider text-content-secondary">
+                <span className="text-xs font-semibold text-content-secondary">
                   {g.title}
                 </span>
-                <span className="text-3xs text-content-faint">{g.hint}</span>
-                <span className="ml-auto font-mono text-3xs text-content-faint">{items.length}</span>
+                <span className="text-xs text-content-faint">{g.hint}</span>
+                <span className="ml-auto font-mono text-xs text-content-faint">{items.length}</span>
               </div>
               {items.map((f) => (
                 <BuildingRow
@@ -390,7 +407,7 @@ export const BuildingBrowser: React.FC = () => {
         </div>
       )}
 
-      <p className="text-3xs leading-relaxed text-content-faint">
+      <p className="text-xs leading-relaxed text-content-faint">
         Все ставки — за секунду на здании первого уровня. Уровень умножает выпуск, потребление и
         расход энергии линейно. Базовая вместимость складов — {formatNumber(BASE_RESOURCE_MAX.ore)}{' '}
         {resourceLabel('ore').toLowerCase()} без построек.

@@ -20,8 +20,6 @@
  *     следующий редактор знал, где проверять.
  */
 
-import type { ReactNode } from 'react';
-
 /** Раздел оглавления. Порядок здесь — порядок в боковом списке. */
 export type HelpSectionId =
   | 'start'
@@ -71,7 +69,7 @@ export interface HelpArticle {
   title: string;
   /** Одна строка над текстом: о чём статья. */
   summary: string;
-  /** Дополнительные слова для поиска — синонимы и английские названия механик. */
+  /** Дополнительные слова для поиска (helpSearch.ts): как об этом спросит игрок, а не как это названо в статье. */
   keywords?: string;
   body: string;
 }
@@ -97,11 +95,3 @@ export function isReference(entry: HelpEntry): entry is HelpReference {
   return (entry as HelpReference).kind !== undefined;
 }
 
-/** Текст, по которому ищет поиск. Для справочников — только заголовок и ключевые слова. */
-export function searchableText(entry: HelpEntry): string {
-  const base = `${entry.title} ${entry.summary} ${entry.keywords ?? ''}`;
-  return isReference(entry) ? base.toLowerCase() : `${base} ${entry.body}`.toLowerCase();
-}
-
-/** Подсветка совпадения в заголовке списка. Возвращает готовые узлы. */
-export type Highlighter = (text: string) => ReactNode;

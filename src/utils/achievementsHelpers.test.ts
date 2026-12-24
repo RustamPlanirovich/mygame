@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { checkAchievements, createAchievementMeter } from './achievementsHelpers';
+import { checkAchievements, createAchievementMeter, unmetCondition } from './achievementsHelpers';
 import { getAchievementById } from '../core/constants/achievements';
 import { D } from '../core/math/format';
 import { useGameStore } from '../features/gameStore';
@@ -244,6 +244,11 @@ describe('«Перфекционист» требует всех районов 
   it('четвёртый, недоведённый район держит награду', () => {
     const weak = cluster('research_center_mk1', 4, 30);
     expect(unlockedWith({ ...energy, ...mining, ...production, ...weak })).toBe(false);
+    const state = stateWith({});
+    const blocked = (tiles: Record<string, string>) =>
+      unmetCondition({ ...state, grid: { ...state.grid, tiles } }, getAchievementById('perfectionist')!);
+    expect(blocked({ ...energy, ...weak })).toBe('районов без наибольшего бонуса: 1 — нужно 0');
+    expect(blocked(energy)).toBeNull();
   });
 
   it('уже полученное не отбирается, хотя условие стало строже', () => {
@@ -262,6 +267,27 @@ describe('полоса прогресса меряет то же, что выд�
     expect(measure(getAchievementById('metropolis')!)).toBe(12);
     // Боевые достижения показывали ноль всегда: «Убийца демонов» 0/100 после семи убитых.
     expect(measure(getAchievementById('demon_slayer')!)).toBe(7);
+  });
+});
+
+describe('второе условие (bigplan 73)', () => {
+  it('«Эколог»: здания есть, мусор держит — не выдаётся, и сказано почему', () => {
+    const state = stateWith({});
+    const tiles = Object.fromEntries(Array.from({ length: 53 }, (_, i) => [`${i},0`, 'miner_mk1']));
+    const withWaste = (waste: number): GameState => ({
+      ...state,
+      grid: { ...state.grid, tiles },
+      pollution: { ...state.pollution, wasteAmount: D(waste) },
+    });
+    const ecologist = getAchievementById('ecologist')!;
+    expect(unmetCondition(withWaste(1200), ecologist)).toBe('мусора 1.20K — нужно 0');
+    expect(captureUnlocks(withWaste(1200))).not.toContain('ecologist');
+    expect(unmetCondition(withWaste(0), ecologist)).toBeNull();
+    expect(captureUnlocks(withWaste(0))).toContain('ecologist');
+  });
+
+  it('у обычного достижения второго условия нет', () => {
+    expect(unmetCondition(stateWith({}), getAchievementById('metropolis')!)).toBeNull();
   });
 });
 

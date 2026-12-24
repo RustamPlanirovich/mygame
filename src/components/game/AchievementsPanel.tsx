@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { ACHIEVEMENTS } from '../../core/constants/achievements';
 import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
-import { createAchievementMeter } from '../../utils/achievementsHelpers';
+import { createAchievementMeter, unmetCondition } from '../../utils/achievementsHelpers';
 import type { AchievementCategory } from '../../core/gameTypes';
 import { rewardLabel, wholeNumber } from '../../core/i18n/rewardLabel';
 import { D, formatNumber } from '../../core/math/format';
@@ -40,7 +40,7 @@ const count = (n: number): string => (n < 1000 ? wholeNumber(n) : formatNumber(D
 
 /** Невзятое: что сделать, сколько осталось и что за это дадут. */
 function ActiveRow({ row }: { row: AchievementRow }) {
-  const { achievement, progress } = row;
+  const { achievement, progress, unmet } = row;
   const reward = rewardLabel(achievement.reward);
   return (
     <div className="flex items-start gap-2 rounded-md border border-edge bg-surface-3 px-3 py-2">
@@ -60,6 +60,7 @@ function ActiveRow({ row }: { row: AchievementRow }) {
           <IconText>{achievement.description}</IconText>
         </p>
         {progress && <Meter value={shareOf(row)} />}
+        {unmet && <p className="text-xs text-warning">Мешает: {unmet}</p>}
         {reward && <p className="text-xs text-content-muted">Награда: {reward}</p>}
       </div>
     </div>
@@ -97,7 +98,8 @@ export default function AchievementsPanel() {
    * Полоса прогресса меряется тем же измерителем, что и выдача (аудит 12.2026, п. 195); снимок
    * стора — свежий на каждую перерисовку.
    */
-  const rows = achievementRows(ACHIEVEMENTS, unlocked, createAchievementMeter(useGameStore.getState()));
+  const state = useGameStore.getState();
+  const rows = achievementRows(ACHIEVEMENTS, unlocked, createAchievementMeter(state), (a) => unmetCondition(state, a));
   const nearest = nearestAchievements(rows);
   const done = doneAchievements(rows);
   const { groups, hidden } = activeByCategory(rows);

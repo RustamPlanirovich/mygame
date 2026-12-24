@@ -1,6 +1,7 @@
 import type { Achievement, GameState } from '../core/gameTypes';
 import { ACHIEVEMENTS, getAchievementById } from '../core/constants/achievements';
 import { DISABLEABLE_BUILDINGS } from '../core/constants/buildingCategories';
+import { formatNumber } from '../core/math/format';
 import { detectDistricts, isDistrictMaxed } from '../core/math/districts';
 import { BASE_TURRET_ID } from '../core/systems/baseDefenseStatus';
 import { PLATFORM_TURRET_IDS } from '../core/systems/platformDefense';
@@ -73,7 +74,7 @@ export function createAchievementMeter(state: GameState): (achievement: Achievem
         /*
          * DISABLEABLE_BUILDINGS — ровно набор добывающих и производственных зданий (энергетика,
          * склады, оборона и лаборатории туда не входят). Здесь был захардкоженный список из семи
-         * id, которых в каталоге нет. Условие «без отходов» проверяет выдача: шкалы у него нет.
+         * id, которых в каталоге нет. Второе условие, «без отходов», — в unmetCondition.
          */
         return countPlaced((id) => DISABLEABLE_BUILDINGS.has(id));
 
@@ -91,11 +92,29 @@ export function createAchievementMeter(state: GameState): (achievement: Achievem
 }
 
 /**
+ * Второе условие достижения, если оно не выполнено, — словами; null — выполнено или его нет.
+ *
+ * «Эколог» показывал полную полосу «53 / 50» и стоял в «Ближе всего» первым, а не выдавался: полоса знала только про
+ * здания, про мусор — одна выдача (bigplan 73). Условий теперь тоже одно место на показ и на выдачу.
+ */
+export function unmetCondition(state: GameState, { requirement }: Achievement): string | null {
+  if (requirement.type === 'zero_waste') {
+    const { wasteAmount } = state.pollution;
+    return wasteAmount.eq(0) ? null : `мусора ${formatNumber(wasteAmount)} — нужно 0`;
+  }
+  if (requirement.customCheck === 'perfect_districts') {
+    const rest = baseDistricts(state).filter((district) => !isDistrictMaxed(district)).length;
+    return rest === 0 ? null : `районов без наибольшего бонуса: ${rest} — нужно 0`;
+  }
+  return null;
+}
+
+/**
  * Проверяет все достижения и разблокирует те, что соответствуют условиям
  * Вызывается из игрового цикла
  */
 export function checkAchievements(state: GameState): void {
-  const { achievements, pollution } = state;
+  const { achievements } = state;
   const measure = createAchievementMeter(state);
 
   // Собираем всё выполненное за проход и выдаём одним вызовом — см. комментарий ниже.
@@ -117,7 +136,7 @@ export function checkAchievements(state: GameState): void {
 
     switch (type) {
       case 'zero_waste':
-        isUnlocked = (measure(achievement) ?? 0) >= target && pollution.wasteAmount.eq(0);
+        isUnlocked = (measure(achievement) ?? 0) >= target && unmetCondition(state, achievement) === null;
         break;
 
       case 'custom':
@@ -248,6 +267,9 @@ function measureSpecial(
   }
 }
 
+const baseDistricts = (state: GameState) =>
+  detectDistricts(getBuildingsWithCoordinates(state.buildings, state.grid.tiles));
+
 /**
  * Сколько разных типов районов доведено до потолка — при условии, что до него доведены ВСЕ
  * районы базы; иначе ноль (аудит 12.2026, п. 140).
@@ -257,7 +279,7 @@ function measureSpecial(
  * эр. Типы считаются отдельно, чтобы то же самое не сделали двенадцать генераторов в двух кучках.
  */
 function perfectDistrictTypes(state: GameState): number {
-  const districts = detectDistricts(getBuildingsWithCoordinates(state.buildings, state.grid.tiles));
+  const districts = baseDistricts(state);
   if (!districts.every(isDistrictMaxed)) return 0;
   return new Set(districts.map((d) => d.type)).size;
 }

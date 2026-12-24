@@ -32,7 +32,7 @@ import { isSandboxMap } from '../../core/constants/maps';
 import { SLOT_ERROR_TEXT, serverErrorText } from '../../core/i18n/serverError';
 import { formatTime } from '../../core/math/format';
 import { plural } from '../../core/i18n/plural';
-import { copyName, gameTitle, partyLine, whenText, type PartySummary } from '../../core/i18n/saveTexts';
+import { NO_VERSIONS_TEXT, copyName, gameTitle, partyLine, whenText, type PartySummary } from '../../core/i18n/saveTexts';
 import { Alert, Modal, SkeletonRows } from '../ui';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { useConfirmDialog } from './ConfirmDialog';
@@ -560,7 +560,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                 onKeep={(version) => void keepVersion(version)}
               />
             ) : (
-              saves !== null && <p className="text-xs text-content-muted">Пока некуда: партия ещё ни разу не записана.</p>
+              saves !== null && <p className="text-xs text-content-muted">{NO_VERSIONS_TEXT}</p>
             )}
           </SaveSection>
         )}

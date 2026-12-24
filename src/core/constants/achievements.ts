@@ -42,7 +42,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'metropolis',
     name: 'Мегаполис',
-    description: 'Постройте 100 зданий без единого предупреждения о размещении',
+    description: 'Постройте 100 зданий',
     category: 'construction',
     icon: '🌆',
     requirement: {

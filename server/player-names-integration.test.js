@@ -261,7 +261,7 @@ describe.skipIf(!url)('Имена игроков — PostgreSQL', () => {
     afterAll(() => stream.abort());
 
     it('ни одна ручка не отдаёт соседу почту — а имя отдают все, где оно нужно', async () => {
-      const fill = { '/api/guilds/:id': guildId, '/api/traders/:id': ivan.id, '/api/slots/:id': 1, '/api/saves/:id': 1, ':resource': 'steel', ':stockId': 'X', ':opId': randomUUID(), ':name': 'x.png', '/api/tiles/presets/:id': 1 };
+      const fill = { '/api/guilds/:id': guildId, '/api/traders/:id': ivan.id, '/api/slots/:id': 1, '/api/saves/:id': 1, '/api/save-summary/slots/:id': 1, '/api/save-summary/saves/:id': 1, ':resource': 'steel', ':stockId': 'X', ':opId': randomUUID(), ':name': 'x.png', '/api/tiles/presets/:id': 1 };
       const routes = publicRoutes();
       expect(routes.length).toBeGreaterThan(45);
       const byRoute = {};
