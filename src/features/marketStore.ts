@@ -43,7 +43,7 @@ import { tradeResourceLabel } from '../core/i18n/label';
 import {
   floorToDepositable, isKnownGameResource, legacyCreditedAt, parseAmountInput, readHeld, vaultName, withdrawRoom,
 } from './vaultBridge';
-import { bankFacts } from './financeStore';
+import { bankFacts, registerVaultBridge } from './financeStore';
 import { runVaultOp, useGameStore } from './gameStore';
 import { newVaultOpId, saveProblemText, type VaultOp } from './savePolicy';
 import { getSaveSession } from './saveRevision';
@@ -1229,3 +1229,25 @@ useMarketStore.subscribe((state, previous) => {
 
 // Экспортируем типы для использования в компонентах
 export type { MarketState, MarketActions };
+
+/*
+ * СЕЙФ — ЧАСТЬ «ЧИСТОЙ СТОИМОСТИ» (bigplan 73). Она пишется в историю и при закрытой бирже, поэтому сейф
+ * спрашиваем сами, раз в пять минут — по разу на точку истории: заявку мог исполнить, а долг вернуть другой игрок.
+ */
+const VAULT_RETRY_MS = 60_000;
+const VAULT_REFRESH_MS = 5 * 60_000;
+let vaultAskedAt = 0;
+
+registerVaultBridge({
+  credits: () => {
+    const { vaultLoadedAt, vaultCredits } = useMarketStore.getState();
+    return vaultLoadedAt === 0 ? null : D(vaultCredits.available).add(D(vaultCredits.locked));
+  },
+  refresh: () => {
+    const { vaultLoadedAt, fetchVault } = useMarketStore.getState();
+    const age = Date.now() - Math.max(vaultLoadedAt, vaultAskedAt);
+    if (age >= 0 && age < (vaultLoadedAt === 0 ? VAULT_RETRY_MS : VAULT_REFRESH_MS)) return;
+    vaultAskedAt = Date.now();
+    void fetchVault();
+  },
+});

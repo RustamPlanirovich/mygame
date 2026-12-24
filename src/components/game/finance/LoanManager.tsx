@@ -17,11 +17,11 @@ import {
   generatePaymentSchedule,
   isOwedDefault,
   loanOverpaymentPercent,
-  maxLoanForProduct,
   outstandingDebt,
   pledgedSavings,
   requiredCollateral,
 } from '../../../utils/loanCalculator';
+import { bankOfferText, loanAmountProblem, loanOffer } from '../../../utils/loanOffers';
 import { LOAN_COLLATERAL_PERCENT, LOAN_MISSED_PENALTY_PERCENT } from '../../../core/constants/financeParams';
 import { getCreditScoreCategory, getCreditScoreCategoryName, getCreditScoreColor } from '../../../core/gameTypes.finance';
 import { Alert, Badge, Meter, Panel, Stat } from '../../ui';
@@ -76,13 +76,18 @@ function LoanManagerImpl() {
   // Сумма, которую банк выдаст на самом деле: лимит карточки И общий лимит. Раньше под
   // карточками «до 300K» стояло «максимум 2.50T» (аудит 12.2026, п. 194).
   const bankDebt = outstandingDebt(loans);
-  const maxFor = (product: (typeof LOAN_PRODUCTS)[number]) =>
-    maxLoanForProduct(product, creditScore, D(maxLoanCapacity), bankDebt);
-  const maxAmount = LOAN_PRODUCTS
-    .filter(p => p.minCreditScore <= creditScore)
-    .reduce((max, p) => max.max(maxFor(p)), D(0));
   const freeSavings = D(savingsBalance).sub(pledgedSavings(loans)).max(0);
-  const chosenProduct = LOAN_PRODUCTS.find(p => p.id === selectedProduct);
+  const conditions = {
+    creditScore,
+    capacity: D(maxLoanCapacity),
+    debt: bankDebt,
+    freeSavings,
+    refusal: lockReason ?? (activeLoans.length >= 3 ? 'У вас уже три кредита — больше одновременно нельзя.' : null),
+  };
+  const offers = LOAN_PRODUCTS.map((product) => loanOffer(product, conditions));
+  const chosenOffer = offers.find((o) => o.product.id === selectedProduct);
+  const chosenProduct = chosenOffer?.product;
+  const amountProblem = chosenOffer ? loanAmountProblem(loanAmount, chosenOffer) : null;
   const newDebt = D(loanAmount || '0').max(0);
   const incomeLoss = newDebt.gt(0)
     ? incomeSummary(newDebt).debtCostPerHour.sub(incomeSummary().debtCostPerHour)
@@ -139,7 +144,7 @@ function LoanManagerImpl() {
   };
 
   // P2P платёж: деньги берёт сервер из сейфа биржи, кредиты колонии не участвуют.
-  const handleP2PPayment = async (loan: { id: string; remainingBalance: string }) => {
+  const handleP2PPayment = async (loan: { id: string; remainingBalance: string; collateralCredits?: string }) => {
     if (payingP2P) return;
     // Второй клик до ответа — это второй платёж с новым ключом запроса.
     setPayingP2P(true);
@@ -154,7 +159,7 @@ function LoanManagerImpl() {
       });
       if (result.ok) {
         setPaymentAmount(prev => ({ ...prev, [loan.id]: '' }));
-        notify.success(`Платёж ${formatNumber(result.paid)} ₡ проведён`);
+        notify.success(result.message);
       } else {
         notify.error(result.error);
       }
@@ -196,16 +201,7 @@ function LoanManagerImpl() {
           <span>850</span>
         </div>
         <div className="mt-2 text-sm text-slate-400">
-          Сейчас банк даст до <span className="text-white font-mono font-medium tabular-nums">
-            {formatNumber(maxAmount)} ₡
-          </span>
-          . Предел общий на все кредиты вместе
-          {bankDebt.gt(0) && (
-            <>
-              : вы уже должны <span className="font-mono tabular-nums">{formatNumber(bankDebt)}</span> ₡
-            </>
-          )}
-          .
+          {bankOfferText(offers, conditions)}
         </div>
       </Panel>
 
@@ -218,11 +214,8 @@ function LoanManagerImpl() {
         ) : (
           <>
             <div className="grid grid-cols-2 gap-3 mb-4">
-              {LOAN_PRODUCTS.map(product => {
-                const scoreOk = product.minCreditScore <= creditScore;
-                // Долг мог занять предел целиком: «до 0 ₡» не объясняет почему.
-                const spent = scoreOk && maxFor(product).lt(product.minAmount);
-                const isAvailable = scoreOk && !spent;
+              {offers.map(({ product, min, max, blocked }) => {
+                const isAvailable = !blocked;
                 const effectiveRate = calculateInterestRate(product.baseInterestRate, creditScore);
 
                 return (
@@ -245,25 +238,15 @@ function LoanManagerImpl() {
                     </div>
                     <div className="text-xs text-slate-400 mt-1">
                       <span className="font-mono tabular-nums">{product.termDays}</span> {plural(product.termDays, 'день', 'дня', 'дней')}
-                      {!spent && (
-                        <>
-                          {' '}• до <span className="font-mono tabular-nums">{formatNumber(maxFor(product))}</span> ₡
-                        </>
-                      )}
+                      {' '}• от <span className="font-mono tabular-nums">{formatNumber(min)}</span>
+                      {isAvailable && <> до <span className="font-mono tabular-nums">{formatNumber(max)}</span></>} ₡
                     </div>
                     {product.requiresCollateral && (
                       <div className="text-xs text-orange-400 mt-1">
                         Залог <span className="font-mono tabular-nums">{LOAN_COLLATERAL_PERCENT.get()}</span>% суммы на вкладе
                       </div>
                     )}
-                    {spent && (
-                      <div className="text-xs text-orange-400 mt-1">Предел занят долгом</div>
-                    )}
-                    {!scoreOk && (
-                      <div className="text-xs text-red-400 mt-1">
-                        Требуется рейтинг <span className="font-mono tabular-nums">{product.minCreditScore}</span>
-                      </div>
-                    )}
+                    {blocked && <div className="text-xs text-orange-400 mt-1">{blocked}</div>}
                   </button>
                 );
               })}
@@ -282,12 +265,13 @@ function LoanManagerImpl() {
                   <button
                     type="button"
                     onClick={handleTakeLoan}
-                    disabled={!loanAmount || D(loanAmount).lte(0)}
+                    disabled={!loanAmount || D(loanAmount).lte(0) || amountProblem !== null}
                     className="btn-primary"
                   >
                     Оформить
                   </button>
                 </div>
+                {amountProblem && <div className="text-xs text-red-400">{amountProblem}</div>}
                 {chosenProduct?.requiresCollateral && (
                   <div className="text-xs text-orange-400">
                     На сберегательном счёте заморозится{' '}
@@ -466,7 +450,7 @@ function LoanManagerImpl() {
                           {schedule.slice(0, 12).map((payment, idx) => (
                             <tr key={idx}>
                               <td className="font-mono tabular-nums">
-                                {new Date(payment.date).toLocaleDateString()}
+                                {new Date(payment.date).toLocaleDateString('ru-RU')}
                               </td>
                               <td className="text-right font-mono tabular-nums">{formatNumber(D(payment.amount))}</td>
                               <td className="text-right font-mono tabular-nums">{formatNumber(D(payment.principalPart))}</td>

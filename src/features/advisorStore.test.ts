@@ -308,9 +308,14 @@ describe('долг другим игрокам и доход вложений (b
   const deposit = () => fin.useFinanceStore.setState((s) => ({ bank: { ...s.bank, savingsBalance: '100000' } }));
   const settle = () => vi.advanceTimersByTimeAsync(0);
 
-  it('без вложений сервер о займах не спрашивают, с ними — не чаще раза в пять минут', async () => {
+  it('о займах спрашивают один раз при входе, а при вложениях — не чаще раза в пять минут', async () => {
+    // Один вопрос нужен «Чистой стоимости» (bigplan 73); займов нет — больше она не спрашивает.
     for (let i = 0; i < 20; i++) finance().updateFinance();
-    expect(askedLoans).toBe(0);
+    await settle();
+    vi.setSystemTime(Date.now() + 60 * 60_000);
+    for (let i = 0; i < 20; i++) finance().updateFinance();
+    expect(askedLoans).toBe(1);
+    askedLoans = 0;
     deposit();
     for (let i = 0; i < 20; i++) {
       income();

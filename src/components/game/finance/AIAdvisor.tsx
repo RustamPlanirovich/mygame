@@ -691,7 +691,7 @@ function AIAdvisorImpl() {
           </div>
 
           <div className="text-xs text-slate-500 mt-2 text-right">
-            Обновлено: <span className="font-mono tabular-nums">{new Date(dividendPrediction.generatedAt).toLocaleTimeString()}</span>
+            Обновлено: <span className="font-mono tabular-nums">{new Date(dividendPrediction.generatedAt).toLocaleTimeString('ru-RU')}</span>
           </div>
         </Panel>
       )}

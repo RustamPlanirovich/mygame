@@ -160,7 +160,7 @@ export const STOCK_PARAMS = Object.fromEntries(STOCK_IDS.map((id) => [id, stockP
 export const FUNDS = [
   {
     id: 'stable_index',
-    name: 'Stable Index Fund',
+    name: 'Стабильный индекс',
     riskLevel: 1,
     composition: [
       { stockId: 'ores', weight: 0.25 },
@@ -171,7 +171,7 @@ export const FUNDS = [
   },
   {
     id: 'growth_leaders',
-    name: 'Growth Leaders Fund',
+    name: 'Лидеры роста',
     riskLevel: 3,
     composition: [
       { stockId: 'chip', weight: 0.3 },
@@ -182,7 +182,7 @@ export const FUNDS = [
   },
   {
     id: 'tech_innovation',
-    name: 'Tech Innovation Fund',
+    name: 'Новые технологии',
     riskLevel: 4,
     composition: [
       { stockId: 'chip', weight: 0.25 },
@@ -193,7 +193,7 @@ export const FUNDS = [
   },
   {
     id: 'high_dividend',
-    name: 'High Dividend Income Fund',
+    name: 'Высокие дивиденды',
     riskLevel: 2,
     composition: [
       { stockId: 'arms', weight: 0.3 },
@@ -204,7 +204,7 @@ export const FUNDS = [
   },
   {
     id: 'balanced_portfolio',
-    name: 'Balanced Portfolio Fund',
+    name: 'Сбалансированный портфель',
     riskLevel: 2,
     composition: [
       { stockId: 'ores', weight: 0.15 },
