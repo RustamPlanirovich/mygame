@@ -39,6 +39,7 @@ import {
   pixelToHex,
 } from '../../core/math/hexLayout';
 import { clampCamera } from '../../core/math/cameraClamp';
+import { centerIn, isInside, revealShift, type ViewRect } from '../../core/math/mapView';
 import { DRAW_MARGIN, mapDetail, visibleCells, type CellRange, type MapDetail } from '../../core/math/mapWindow';
 import {
   isGhostClick,
@@ -114,6 +115,10 @@ const SHOWCASE_TOP_OFFSET_PX = 200;
 
 // Место под плашку платформы (PlatformBanner): имя, корпус, строка состояния и сводка обороны.
 const PLATFORM_TOP_OFFSET_PX = 170;
+
+/** «Показать где» (bigplan 71): ближе этого масштаба клетку не разглядеть, и сколько она мигает. */
+const HINT_ZOOM = 1;
+const HINT_MS = 8000;
 // Крупнее незачем: 10×10 на большом экране иначе раздувались бы до полукрана на клетку.
 const PLATFORM_FIT_ZOOM_MAX = 1.6;
 
@@ -1248,16 +1253,17 @@ export function FactoryGrid() {
         const key = `${x},${y}`;
         const depositType = currentGrid.deposits?.[key];
         const base = getBasePos(currentGrid);
+        const occupied =
+          Boolean(currentGrid.tiles[key]) ||
+          // На платформе ядра базы нет: её центральная клетка — обычная.
+          (!s.galaxies.activePlatformId && x === base.x && y === base.y);
 
         const action = resolveMapClick({
           x,
           y,
           width: currentGrid.width,
           height: currentGrid.height,
-          // На платформе ядра базы нет: её центральная клетка — обычная.
-          occupied:
-            Boolean(currentGrid.tiles[key]) ||
-            (!s.galaxies.activePlatformId && x === base.x && y === base.y),
+          occupied,
           armed: Boolean(currentGrid.selectedBuildId),
           // На выработанной жиле подсказывать шахту незачем: поставить её туда нельзя.
           liveDeposit: Boolean(depositType) && !isDepositExhausted(currentGrid.depositReserves, key),
@@ -1268,6 +1274,12 @@ export function FactoryGrid() {
         playSfx('click');
 
         selectTile(pos);
+
+        // Клетка уже выбрана, а панель закрыта: панель следит за сменой выбора и сама не откроется.
+        const again = currentGrid.selected?.x === x && currentGrid.selected?.y === y;
+        if (action === 'select' && again && useUiStore.getState().section === null) {
+          useUiStore.getState().open(occupied ? 'inspector' : 'build');
+        }
 
         // Нажатие на свободную жилу берёт в руку её добытчик; поставит его следующее нажатие.
         if (action === 'arm-miner') {
@@ -1392,6 +1404,82 @@ export function FactoryGrid() {
 
       updateCameraClampRef.current = updateCameraClamp;
       fitCameraRef.current = fitCamera;
+
+      /*
+       * СВОБОДНАЯ ЧАСТЬ КАРТЫ (bigplan 71): без открытой панели, рельса и карточки цели, если та во
+       * всю ширину. Меряем по экрану: ширины задаёт стиль интерфейса, и вторая их копия разошлась бы.
+       */
+      const freeArea = (): ViewRect => {
+        const free = { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
+        const origin = app.canvas.getBoundingClientRect();
+        const map = app.canvas.closest('.hud-map');
+        const rectOf = (selector: string) => map?.querySelector(selector)?.getBoundingClientRect();
+        const drawer = rectOf('.hud-drawer');
+        if (drawer) free.right = drawer.left - origin.left;
+        const rail = rectOf('.hud-rail');
+        if (rail && rail.width > rail.height) free.bottom = rail.top - origin.top;
+        else if (rail) free.left = rail.right - origin.left;
+        const guide = rectOf('.hud-guide');
+        if (guide && guide.width > (free.right - free.left) * 0.6) free.top = guide.bottom - origin.top;
+        return free;
+      };
+
+      /*
+       * ПАНЕЛЬ НЕ ПРЯЧЕТ ТО, РАДИ ЧЕГО ОТКРЫТА (bigplan 71). На планшете и на телефоне боком она
+       * занимает полэкрана: нажатая клетка и база оказывались под ней, и куда ставишь — не видно.
+       * Двигаем карту ровно настолько, чтобы клетка вышла; видна и так — карта стоит на месте.
+       */
+      const revealSelected = () => {
+        if (useShowcaseStore.getState().active || !document.querySelector('.hud-drawer')) return;
+        const { kind, grid: shownGrid } = activeGridOf(useGameStore.getState());
+        const target = shownGrid.selected ?? (kind === 'base' ? getBasePos(shownGrid) : null);
+        if (!target) return;
+        const cam = camRef.current;
+        const { px, py } = cellCenter(target.x, target.y);
+        const point = { x: px * cam.zoom + cam.x, y: py * cam.zoom + cam.y };
+        // Базу, которую игрок сам увёл за край экрана, не возвращаем.
+        const screen = { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
+        if (!shownGrid.selected && !isInside(point, screen)) return;
+        const { dx, dy } = revealShift(point, HEX_SIZE * cam.zoom, freeArea());
+        if (dx === 0 && dy === 0) return;
+        cam.x += dx;
+        cam.y += dy;
+        updateCameraClamp();
+        // У платформы своей сохранённой камеры нет: в сейве лежит камера базы. Камеру, которую игрок
+        // ещё не трогал, тоже не пишем: иначе следующий вход взял бы её вместо раскладки под экран.
+        if (kind === 'base' && cam.interacted) saveCameraThrottled(cam.x, cam.y, cam.zoom);
+      };
+
+      const showHint = () => {
+        const hint = useUiStore.getState().mapHint;
+        if (!hint) return;
+        const cam = camRef.current;
+        cam.zoom = Math.max(cam.zoom, HINT_ZOOM);
+        Object.assign(cam, centerIn(cellCenter(hint.x, hint.y), cam.zoom, freeArea()));
+        cam.interacted = true;
+        updateCameraClamp();
+        saveCameraThrottled(cam.x, cam.y, cam.zoom);
+      };
+
+      // В следующем кадре: панель к этому моменту уже встала на место или ушла.
+      let viewFrame = 0;
+      const nextFrame = (move: () => void) => {
+        cancelAnimationFrame(viewFrame);
+        viewFrame = requestAnimationFrame(move);
+      };
+      const unwatchPanel = useUiStore.subscribe((now, before) => {
+        if (now.mapHint !== before.mapHint) nextFrame(showHint);
+        else if (now.section !== null && before.section === null) nextFrame(revealSelected);
+      });
+      const unwatchSelected = useGameStore.subscribe((now, before) => {
+        if (now.grid === before.grid && now.galaxies === before.galaxies) return;
+        if (activeGridOf(now).grid.selected !== activeGridOf(before).grid.selected) nextFrame(revealSelected);
+      });
+      const unwatchView = () => {
+        cancelAnimationFrame(viewFrame);
+        unwatchPanel();
+        unwatchSelected();
+      };
 
       // Загружаем сохраненную позицию камеры из БД
       const savedCam = useGameStore.getState().grid;
@@ -1699,6 +1787,8 @@ export function FactoryGrid() {
         app.renderer.resize(Math.max(1, Math.floor(r.width)), Math.max(1, Math.floor(r.height)), canvasDensity());
         if (!camRef.current.interacted) fitCamera();
         else updateCameraClamp();
+        // Экран повернули — панель встала на другое место.
+        nextFrame(revealSelected);
       });
       ro.observe(containerEl);
 
@@ -1764,21 +1854,16 @@ export function FactoryGrid() {
           fitCameraRef.current?.();
           return;
         }
-        const r = app.renderer;
-        const vw = r.width;
-        const vh = r.height;
-        const currentGrid = useGameStore.getState().grid;
-        
-        // Вычисляем позицию базы в пиксельных координатах
-        const basePos = getBasePos(currentGrid);
-        const { px: baseCenterX, py: baseCenterY } = cellCenter(basePos.x, basePos.y);
+        const basePos = getBasePos(useGameStore.getState().grid);
 
         // Устанавливаем удобный zoom
         cam.zoom = clamp(1.2, ZOOM_MIN, ZOOM_MAX);
-        
-        // Позиционируем камеру так чтобы база была в центре экрана
-        cam.x = vw / 2 - baseCenterX * cam.zoom;
-        cam.y = vh / 2 - baseCenterY * cam.zoom;
+
+        // База — в середине свободной части карты: на планшете середина экрана лежит под панелью
+        // (bigplan 71). Панель во весь экран свободной части не оставляет — тогда по середине поля.
+        const free = freeArea();
+        const target = free.right > free.left ? free : { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
+        Object.assign(cam, centerIn(cellCenter(basePos.x, basePos.y), cam.zoom, target));
         cam.interacted = true;
         
         updateCameraClampRef.current?.();
@@ -1790,6 +1875,7 @@ export function FactoryGrid() {
       cleanupRef.current = () => {
         originalCleanup?.();
         unsubscribeGoToBase();
+        unwatchView();
       };
     })();
 
@@ -2525,12 +2611,26 @@ export function FactoryGrid() {
       cells.base.icon.tint = alarm && defense.takingDamage ? THEME_COLORS.cyberRed : cells.base.tint;
     }
 
-    const shown = alarm || cells.jobs.length > 0 || enemies.length > 0;
+    // Клетка из «Показать где»: мигает, пока на ней ничего не поставили.
+    const hint = showcase || onPlatform ? null : useUiStore.getState().mapHint;
+    const hinted = hint !== null && nowMs - hint.at < HINT_MS && !grid.tiles[`${hint.x},${hint.y}`];
+
+    const shown = alarm || cells.jobs.length > 0 || enemies.length > 0 || hinted;
     if (!shown && !liveShownRef.current) return;
     liveShownRef.current = shown;
     frameGate.sceneChanged();
     g.clear();
     layers.liveIcons.used = 0;
+
+    if (hinted) {
+      const { px, py } = cellCenter(hint.x, hint.y);
+      const wave = (nowMs % 900) / 900;
+      traceCell(g, px, py, -3);
+      g.stroke({ color: THEME_COLORS.cyberYellow, width: 3, alpha: 1 });
+      // Вторая рамка расходится от клетки: неподвижную среди цветных жил не заметить.
+      traceCell(g, px, py, -3 - wave * 22);
+      g.stroke({ color: THEME_COLORS.cyberYellow, width: 3, alpha: 1 - wave });
+    }
 
     if (alarm) {
       // Общий пульс тревоги: одна фаза на все индикаторы, иначе рамки мигают вразнобой и рябят.
@@ -2825,10 +2925,21 @@ export function FactoryGrid() {
         перерисовывала бы всю сцену 20 раз в секунду.
         На витрине администратора плашку платформы заменяет плашка витрины: под ней не платформа.
       */}
-      {showcase ? <ShowcaseBanner /> : <PlatformBanner />}
+      {showcase ? (
+        <ShowcaseBanner />
+      ) : (
+        // В свободной части карты: на планшете плашка наполовину уходила под панель (bigplan 71).
+        <div className="hud-free [&>*]:pointer-events-auto" data-map-notice="">
+          <PlatformBanner />
+        </div>
+      )}
 
       {/* Телефон и планшет: «к базе» и плашка «ставим здание» (аудит 12.2026, п. 100 и 159). */}
-      {!showcase && <MapControls />}
+      {!showcase && (
+        <div className="hud-free">
+          <MapControls />
+        </div>
+      )}
 
       {/* Модальное окно предупреждений */}
       {pendingPlacement && modalData && (

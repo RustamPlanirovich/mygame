@@ -7,7 +7,12 @@ import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
 import { ArchivePanel } from './ArchivePanel';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
-import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
+import { selectChapterPrestige } from '../../core/constants/chapters';
+import { activeGridOf } from '../../core/systems/activeGrid';
+import { canOpenSection } from '../../core/systems/sectionAccess';
+import { panelForTile } from '../../core/systems/tilePanel';
+import { useBackLayer } from '../../hooks/useBackLayer';
+import { isPanelFullscreen, usePanelFullscreen } from '../../hooks/usePanelFullscreen';
 import { GameIcon } from '../ui/icons';
 import { lazyWithRetry } from '../ui/lazyWithRetry';
 import { PanelBoundary } from '../ErrorBoundary';
@@ -160,8 +165,8 @@ const GROUPS: SectionGroup[] = [
 
 const SECTIONS: Section[] = GROUPS.flatMap((g) => g.items);
 
-/** Ширина, на которой панель занимает весь экран: ниже `sm` в её className. */
-const FULLSCREEN_PANEL = '(max-width: 639px)';
+/** Здание «в руке» на активной сетке — базе или платформе. */
+const armedBuild = (): string | null => activeGridOf(useGameStore.getState()).grid.selectedBuildId ?? null;
 
 /**
  * Заглушка на время загрузки чанка панели (bigplan.md, пункт 34).
@@ -186,23 +191,24 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const section = useUiStore((s) => s.section);
   const openSection = useUiStore((s) => s.open);
   const close = useUiStore((s) => s.close);
+  const setNoticeSlot = useUiStore((s) => s.setNoticeSlot);
+  const fullscreen = usePanelFullscreen();
 
   const selectTile = useGameStore((s) => s.selectTile);
   const selectBuild = useGameStore((s) => s.selectBuild);
 
   const grid = useGameStore(
     useShallow((s) => {
-      const platformId = s.galaxies.activePlatformId;
-      const active =
-        (platformId ? s.galaxies.platforms.find((p) => p.id === platformId)?.grid : null) ?? s.grid;
+      const { kind, grid: active } = activeGridOf(s);
       return {
         selected: active.selected,
+        armed: active.selectedBuildId ?? null,
         tiles: active.tiles,
         width: active.width,
         height: active.height,
         // Клетка базы закрепляется расширением сектора — центр поля ей больше не равен.
         basePos: active.basePos ?? null,
-        onPlatform: Boolean(platformId),
+        onPlatform: kind === 'platform',
       };
     }),
   );
@@ -222,11 +228,17 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   // чтобы не забыть, поэтому счётчик виден и с закрытой панелью.
   const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
 
-  // Число престижей решает, какие разделы вообще существуют (главы, Scens/15 §5).
-  const prestigeCount = useGameStore(selectChapterPrestige);
-  const traderMet = useGameStore((s) => s.npcTrader.met);
-  const archiveCount = useGameStore((s) => s.icarus.archive.length);
-  const icarusLines = useGameStore((s) => s.icarus.log.length);
+  /*
+   * Главы (Scens/15, §5): раздел, до которого игрок ещё не дошёл, НЕ показывается вовсе.
+   * Не серая кнопка — серая кнопка задаёт вопрос «почему нельзя?», а отсутствие раздела
+   * не задаёт. Правило одно на меню, сторожа ниже и ссылки по всему экрану — sectionAccess.ts.
+   */
+  const openIds = useGameStore(
+    useShallow((s) => {
+      const prestige = selectChapterPrestige(s);
+      return SECTIONS.filter((item) => canOpenSection(s, item.id, prestige)).map((item) => item.id);
+    }),
+  );
   const quests = useGameStore((s) => s.quests.activeQuests);
   const claimQuestReward = useGameStore((s) => s.claimQuestReward);
   const creditsBalance = useGameStore((s) => s.currency.credits);
@@ -258,16 +270,26 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
    * Клик по карте сам решает, что показать: занятая клетка — инспектор, пустая —
    * строительство именно для этой клетки (с её модификаторами). Раздел читаем через
    * getState(), а не из замыкания: иначе крестик закрывал панель, эффект видел старое
-   * значение section и открывал её обратно.
+   * значение section и открывал её обратно. Само правило — core/systems/tilePanel.ts.
    */
+  const before = useRef({ tiles: grid.tiles, armed: grid.armed });
   useEffect(() => {
-    const current = useUiStore.getState().section;
-    if (selectedKey) {
-      openSection(buildingOnTile || isBaseTile ? 'inspector' : 'build');
-    } else if (current === 'inspector') {
-      openSection('menu');
-    }
-  }, [selectedKey, buildingOnTile, isBaseTile, openSection]);
+    const panel = panelForTile({
+      selected: selectedKey !== null,
+      occupied: Boolean(buildingOnTile) || isBaseTile,
+      fullscreen: isPanelFullscreen(),
+      justBuilt: selectedKey !== null && Boolean(buildingOnTile) && !before.current.tiles[selectedKey],
+      stillInHand: before.current.armed !== null && armedBuild() !== null,
+      section: useUiStore.getState().section,
+    });
+    // Выбор снимаем: иначе повторное нажатие на ту же клетку ничего бы не меняло и не открывало.
+    if (panel === 'map') selectTile(null);
+    else if (panel) openSection(panel);
+  }, [selectedKey, buildingOnTile, isBaseTile, openSection, selectTile]);
+  // После эффекта выше: ему нужно то, что было до нажатия.
+  useEffect(() => {
+    before.current = { tiles: grid.tiles, armed: grid.armed };
+  }, [grid.tiles, grid.armed]);
 
   /*
    * Escape: сначала снимает режим строительства, потом закрывает панель. Модальные окна
@@ -279,7 +301,8 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
       if (e.key !== 'Escape') return;
       if (document.querySelector('.modal-shell')) return;
       const state = useGameStore.getState();
-      if (state.grid.selectedBuildId) {
+      // Рука — активной сетки: на платформе Escape её не видел и сразу закрывал панель.
+      if (armedBuild()) {
         state.selectBuild(null);
         return;
       }
@@ -306,30 +329,13 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     [activeEventsCount, recentAchievements, claimableQuests, chatUnread, contactBadge, pinnedPlanItems],
   );
 
-  /*
-   * Главы (Scens/15, §5): раздел, до которого игрок ещё не дошёл, НЕ показывается вовсе.
-   * Не серая кнопка — серая кнопка задаёт вопрос «почему нельзя?», а отсутствие раздела
-   * не задаёт. Пустая группа тоже исчезает: заголовок «Экономика» без единого пункта
-   * сообщал бы ровно то, что мы прячем.
-   */
-  // Замок первого забега: разделы открывает цепочка (Scens/19, этап 1.1). Объект сценария
-  // меняется только при продвижении, поэтому подписка на него панель не дёргает.
-  const scenario = useGameStore((s) => s.scenario);
+  // Пустая группа тоже исчезает: заголовок «Экономика» без единого пункта сообщал бы, что спрятано.
   const visibleGroups = useMemo(
     () =>
-      GROUPS.map((group) => ({
-        ...group,
-        items: group.items.filter(
-          (item) =>
-            isSectionOpen(item.id, prestigeCount, scenario) &&
-            // Торговца нет, пока не сыграна сцена знакомства: его открывает не глава,
-            // а событие, поэтому условие отдельное.
-            (item.id !== 'trader' || traderMet) &&
-            // Архив — пока в нём нечего читать (ни фрагмента, ни реплики), раздела нет.
-            (item.id !== 'archive' || archiveCount > 0 || icarusLines > 0),
-        ),
-      })).filter((group) => group.items.length > 0),
-    [prestigeCount, scenario, traderMet, archiveCount, icarusLines],
+      GROUPS.map((group) => ({ ...group, items: group.items.filter((item) => openIds.includes(item.id)) })).filter(
+        (group) => group.items.length > 0,
+      ),
+    [openIds],
   );
 
   const handleClose = () => {
@@ -337,6 +343,10 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     selectTile(null);
     selectBuild(null);
   };
+
+  // «Назад» закрывает панель, а на телефоне сначала убирает здание из руки: там оно держит карту.
+  useBackLayer(section !== null, handleClose);
+  useBackLayer(fullscreen && section === null && grid.armed !== null, () => selectBuild(null));
 
   /*
    * ТЕЛЕФОН: ВЫБРАЛ ЗДАНИЕ — ПОКАЖИ КАРТУ (аудит 12.2026, п. 159). Ниже `sm` панель занимает весь
@@ -348,15 +358,9 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
    * на жилу тоже берёт добытчик в руку, но там каталог с его ценой только открылся и нужен.
    */
   const armedBeforeClick = useRef<string | null>(null);
-  const armedBuild = (): string | null => {
-    const s = useGameStore.getState();
-    const platformId = s.galaxies.activePlatformId;
-    const active = platformId ? s.galaxies.platforms.find((p) => p.id === platformId)?.grid : s.grid;
-    return active?.selectedBuildId ?? null;
-  };
   const collapseAfterPick = () => {
     if (useUiStore.getState().section !== 'build') return;
-    if (!window.matchMedia(FULLSCREEN_PANEL).matches) return;
+    if (!isPanelFullscreen()) return;
     const armed = armedBuild();
     if (armed && armed !== armedBeforeClick.current) close();
   };
@@ -367,9 +371,11 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
    * Раздел из будущей главы не открывается и обходными путями: тост «кто-то покупает ваш
    * материал» (marketNavigation) и горячая клавиша «M» зовут `open('market')` напрямую, и
    * без этого сторожа биржа рисовалась бы в первом забеге, где её «не существует».
-   * Вместо запертого раздела — меню всех разделов: игрок видит, что у него есть.
+   * Вместо запертого раздела — меню всех разделов: игрок видит, что у него есть. И одной строкой
+   * — почему он здесь: молчаливая подмена выглядела сломанной ссылкой (bigplan 71).
    */
-  const guardedSection: PanelSectionId = isSectionOpen(section, prestigeCount, scenario) ? section : 'menu';
+  const locked = section !== 'menu' && !openIds.includes(section);
+  const guardedSection: PanelSectionId = locked ? 'menu' : section;
 
   const active = SECTIONS.find((s) => s.id === guardedSection);
   const title =
@@ -383,6 +389,11 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     if (guardedSection === 'menu') {
       return (
         <div className="p-2">
+          {locked && (
+            <p className="mb-2 rounded-md border px-2 py-1.5 text-xs text-content-secondary" style={{ borderColor: 'var(--edge)' }}>
+              Этот раздел ещё закрыт: он появится в меню по ходу игры.
+            </p>
+          )}
           {visibleGroups.map((group) => (
             <div key={group.title} className="mb-3">
               <div className="px-1 pb-1 text-3xs font-semibold uppercase tracking-wider text-content-faint">
@@ -487,6 +498,9 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
           </Suspense>
         </PanelBoundary>
       </div>
+
+      {/* Телефон: сообщение встаёт под разделом, а не поверх его крестика и вкладок (Toasts). */}
+      {fullscreen && <div ref={setNoticeSlot} className="hud-drawer-notice shrink-0" />}
     </aside>
   );
 }

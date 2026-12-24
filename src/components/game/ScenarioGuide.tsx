@@ -20,6 +20,7 @@ import { useEffect, useState } from 'react';
 import { Check, ChevronDown, ChevronUp, Target, X } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
+import { showDepositTile } from '../../features/mapNavigation';
 import {
   SCENARIO,
   SCENARIO_DONE_TITLE,
@@ -170,6 +171,7 @@ export function ScenarioGuide() {
                       type="button"
                       className="btn-primary btn-xs"
                       onClick={() => {
+                        if (step!.id === 'mining' && showDepositTile('ore')) return;
                         // Шаг про культуру ведёт сразу на нужную вкладку каталога, а не на «Все».
                         if (step!.buildCategory) setUiPrefs({ buildPanel: { category: step!.buildCategory } });
                         openSection(step!.section!);

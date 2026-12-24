@@ -108,6 +108,28 @@ interface UiState {
   addSelectedTiles: (keys: string[]) => void;
   clearSelectedTiles: () => void;
   setBoxSelecting: (active: boolean) => void;
+
+  /**
+   * Клетка, к которой надо привести карту: «Показать где» (bigplan 71). Карта встаёт на неё и
+   * несколько секунд подсвечивает. Время — в паре с клеткой: повторное нажатие ведёт туда же снова.
+   */
+  mapHint: { x: number; y: number; at: number } | null;
+  showTile: (coord: { x: number; y: number }) => void;
+
+  /**
+   * Место под одно сообщение внизу открытой на весь экран панели: поверх неё плашка закрывала
+   * крестик и вкладки (bigplan 71). Ставит сама панель, рисует туда очередь сообщений.
+   */
+  noticeSlot: HTMLElement | null;
+  setNoticeSlot: (slot: HTMLElement | null) => void;
+
+  /**
+   * Недописанные письма в «Связи», по диалогу (bigplan 71): панель закрывают, чтобы посмотреть на
+   * карту и дописать, а текст пропадал вместе с ней. Не в сейве: это черновик, а не партия.
+   */
+  contactDrafts: Record<string, string>;
+  setContactDraft: (dialog: string, text: string) => void;
+  clearContactDrafts: () => void;
 }
 
 /*
@@ -166,6 +188,20 @@ export const useUiStore = create<UiState>((set) => ({
 
   setBoxSelecting: (active) =>
     set((state) => (state.isBoxSelecting === active ? state : { isBoxSelecting: active })),
+
+  mapHint: null,
+  showTile: ({ x, y }) => set({ mapHint: { x, y, at: Date.now() } }),
+
+  noticeSlot: null,
+  setNoticeSlot: (noticeSlot) => set({ noticeSlot }),
+
+  contactDrafts: {},
+  setContactDraft: (dialog, text) =>
+    set((state) => {
+      const { [dialog]: _old, ...rest } = state.contactDrafts;
+      return { contactDrafts: text ? { ...rest, [dialog]: text } : rest };
+    }),
+  clearContactDrafts: () => set({ contactDrafts: {} }),
 }));
 
 function dedupe(keys: string[]): string[] {
