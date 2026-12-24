@@ -17,7 +17,7 @@ import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from './auth-policy.js';
 import { ADMIN_RESET_TTL_MS, issueResetToken, resetPathFor, resolvePublicUrl } from './account-security.js';
 import { runOracleUpdateGuarded } from './ai-oracle.js';
 import { realtimeHub } from './realtime.js';
-import { replaceLeader } from './guilds.js';
+import { lockGuild, replaceLeader } from './guilds.js';
 import { beginTx, isBusyError } from './market-vault.js';
 import { closePlayerExchange } from './player-exchange-cleanup.js';
 
@@ -650,8 +650,12 @@ export function createAdminRoutes(app, pool, authMiddleware) {
           (SELECT COUNT(*)::int FROM game_slots) AS slots_count,
           (SELECT COUNT(*)::int FROM game_save) AS saves_count,
           (SELECT COALESCE(SUM(play_time_seconds), 0)::bigint FROM game_slots) AS total_play_time_seconds,
-          (SELECT COUNT(*)::int FROM guilds) AS guilds_count,
-          (SELECT COUNT(*)::int FROM guild_members) AS guild_members_count,
+          -- Гильдии и участники — живые, как и «всего игроков»: гильдия торговцев и гильдия персонажей,
+          -- пока в неё никто не вступил, говорили бы о жизни, которой нет.
+          (SELECT COUNT(DISTINCT m.guild_id)::int FROM guild_members m JOIN users u ON u.id = m.player_id
+             WHERE u.ai_character IS NULL) AS guilds_count,
+          (SELECT COUNT(*)::int FROM guild_members m JOIN users u ON u.id = m.player_id
+             WHERE u.ai_character IS NULL) AS guild_members_count,
           (SELECT COUNT(*)::int FROM admin_announcements
              WHERE active AND (expires_at IS NULL OR expires_at > NOW())) AS active_announcements,
           (SELECT COUNT(*)::int FROM admin_audit_log WHERE created_at > NOW() - INTERVAL '24 hours') AS audit_entries_24h
@@ -1671,6 +1675,8 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       const ledGuilds = await client.query('SELECT id, name FROM guilds WHERE leader_id = $1', [target.id]);
       const guildActions = [];
       for (const guild of ledGuilds.rows) {
+        // Без замка наследник мог в эту же секунду выйти, и гильдия оставалась без лидера навсегда.
+        await lockGuild(client, guild.id);
         const heirId = await replaceLeader(client, guild.id, target.id);
         guildActions.push(heirId === null
           ? { guildId: guild.id, name: guild.name, action: 'guild_deleted' }

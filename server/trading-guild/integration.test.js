@@ -4,6 +4,8 @@ import pg from 'pg';
 import express from 'express';
 import { initMarketTables, placeMarketOrder, closeOrderAndRefund, createMarketRoutes } from '../market.js';
 import { createGuildRoutes } from '../guilds.js';
+import { initCharacterTables } from '../contact-character.js';
+import { initContactTables } from '../contact.js';
 import { initTradingGuild, stepTradingGuild } from './index.js';
 import { STEP_MS, RESOURCES } from './engine.js';
 import { beginTx, acquireMarketLock, lockVaultRows, vaultCredit, dbUnits, VAULT_CREDITS } from '../market-vault.js';
@@ -22,6 +24,9 @@ describe.skipIf(!url)('Торговая гильдия — транзакции 
     await initMarketTables(pool);
     await pool.query('CREATE TABLE market_sim_resource_quotes (resource TEXT PRIMARY KEY, price NUMERIC)');
     await initTradingGuild(pool);
+    // Список гильдий прячет гильдию выключенного персонажа — таблица персонажей должна быть.
+    await initContactTables(pool);
+    await initCharacterTables(pool);
     const app = express();
     app.use(express.json());
     const auth = (req, _res, next) => { req.userId = playerId; next(); };

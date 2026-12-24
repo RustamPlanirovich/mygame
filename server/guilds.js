@@ -151,14 +151,28 @@ export async function initGuildTables(pool) {
 }
 
 /**
+ * Сколько в гильдии `g` участников и сколько из них персонажей. Персонажи мест не занимают, и наружу
+ * предел больше ровно на них: «участников / мест» по-прежнему показывает, сколько мест свободно.
+ */
+const HEADCOUNT = `LEFT JOIN LATERAL (
+          SELECT COUNT(*)::int AS members, COUNT(mu.ai_character)::int AS characters
+            FROM guild_members m JOIN users mu ON mu.id = m.player_id WHERE m.guild_id = g.id
+        ) n ON TRUE`;
+const headcount = (row) => ({ memberCount: row.members, maxMembers: row.max_members + row.characters });
+
+/** Гильдия `g` на паузе: её лидер — выключенный персонаж (docs/CHARACTERS_PLAN.md, этап 4). */
+const PAUSED = 'EXISTS (SELECT 1 FROM ai_characters c WHERE c.player_id = g.leader_id AND NOT c.enabled)';
+
+/**
  * Лидер ушёл из гильдии помимо обычного выхода (аккаунт удалён, снято двойное членство):
- * передать её офицеру, затем самому вложившемуся; никого нет — удалить.
+ * передать её офицеру, затем самому вложившемуся; никого нет — удалить. Персонаж не наследует
+ * никогда: остались одни персонажи — значит, никого нет.
  */
 export async function replaceLeader(client, guildId, formerLeaderId) {
   const heir = await client.query(
-    `SELECT player_id FROM guild_members
-      WHERE guild_id = $1 AND player_id <> $2
-      ORDER BY (role = 'leader') DESC, (role = 'officer') DESC, contribution DESC, joined_at ASC
+    `SELECT m.player_id FROM guild_members m JOIN users u ON u.id = m.player_id
+      WHERE m.guild_id = $1 AND m.player_id <> $2 AND u.ai_character IS NULL
+      ORDER BY (m.role = 'leader') DESC, (m.role = 'officer') DESC, m.contribution DESC, m.joined_at ASC
       LIMIT 1`,
     [guildId, formerLeaderId]
   );
@@ -232,7 +246,17 @@ export function createGuildRoutes(app, pool, authMiddleware) {
     } catch (error) { next(error); }
   });
 
-  
+  /** Вступление и взнос на паузе: усиления покупать некому, и внесённое лежало бы без пользы. */
+  const notPaused = async (req, res, next) => {
+    const { rowCount } = await pool.query(`SELECT 1 FROM guilds g WHERE g.id = $1 AND ${PAUSED}`, [req.params.id]);
+    if (rowCount === 0) return next();
+    res.status(403).json({
+      ok: false,
+      error: 'GUILD_PAUSED',
+      message: 'Гильдия сейчас не принимает новых участников и взносы.',
+    });
+  };
+
   // ==========================================
   // ГИЛЬДИИ
   // ==========================================
@@ -251,36 +275,33 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       
       let query = `
         SELECT 
-          g.*,
-          COUNT(gm.player_id) as member_count,
+          g.*, n.*,
           split_part(u.email, '@', 1) as leader_name
         FROM guilds g
-        LEFT JOIN guild_members gm ON g.id = gm.guild_id
         LEFT JOIN users u ON g.leader_id = u.id
+        ${HEADCOUNT}
       `;
       
       const params = [];
       let paramIndex = 1;
       
+      let where = ` WHERE NOT ${PAUSED}`;
       if (search) {
-        query += ` WHERE g.name ILIKE $${paramIndex} OR g.tag ILIKE $${paramIndex}`;
+        where += ` AND (g.name ILIKE $${paramIndex} OR g.tag ILIKE $${paramIndex})`;
         params.push(`%${search}%`);
         paramIndex++;
       }
-      
-      query += ` GROUP BY g.id, u.email`;
-      query += ` ORDER BY g.level DESC, member_count DESC`;
+
+      query += where;
+      // Сравниваем живых: персонажи не поднимают гильдию выше чужих.
+      query += ` ORDER BY g.level DESC, n.members - n.characters DESC`;
       query += ` LIMIT $${paramIndex++} OFFSET $${paramIndex++}`;
       params.push(limit, offset);
       
       const result = await pool.query(query, params);
       
       const developments = await getTradingGuildDevelopments(pool);
-      const countQuery = search 
-        ? `SELECT COUNT(*) FROM guilds WHERE name ILIKE $1 OR tag ILIKE $1`
-        : 'SELECT COUNT(*) FROM guilds';
-      const countParams = search ? [`%${search}%`] : [];
-      const countResult = await pool.query(countQuery, countParams);
+      const countResult = await pool.query(`SELECT COUNT(*) FROM guilds g${where}`, search ? [`%${search}%`] : []);
       
       res.json({
         ok: true,
@@ -293,8 +314,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           level: row.level,
           experience: row.experience.toString(),
           treasury: row.treasury.toString(),
-          maxMembers: row.max_members,
-          memberCount: parseInt(row.member_count),
+          ...headcount(row),
           membershipClosed: Boolean(row.organization_key),
           development: developments.get(row.id) ?? null,
           bonuses: row.organization_key ? [] : getGuildBonuses(row.level),
@@ -318,14 +338,14 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       
       const result = await pool.query(`
         SELECT 
-          g.*,
+          g.*, n.*,
           gm.role as my_role,
           gm.contribution as my_contribution,
-          split_part(u.email, '@', 1) as leader_name,
-          (SELECT COUNT(*) FROM guild_members WHERE guild_id = g.id) as member_count
+          split_part(u.email, '@', 1) as leader_name
         FROM guild_members gm
         JOIN guilds g ON gm.guild_id = g.id
         LEFT JOIN users u ON g.leader_id = u.id
+        ${HEADCOUNT}
         WHERE gm.player_id = $1
       `, [playerId]);
       
@@ -348,8 +368,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           experience: row.experience.toString(),
           experienceForNextLevel: getGuildLevelExperience(row.level).toString(),
           treasury: row.treasury.toString(),
-          maxMembers: row.max_members,
-          memberCount: parseInt(row.member_count),
+          ...headcount(row),
           membershipClosed: Boolean(row.organization_key),
           bonuses: row.organization_key ? [] : getGuildBonuses(row.level),
           createdAt: new Date(row.created_at).getTime(),
@@ -373,10 +392,11 @@ export function createGuildRoutes(app, pool, authMiddleware) {
       
       const guildResult = await pool.query(`
         SELECT 
-          g.*,
+          g.*, n.*,
           split_part(u.email, '@', 1) as leader_name
         FROM guilds g
         LEFT JOIN users u ON g.leader_id = u.id
+        ${HEADCOUNT}
         WHERE g.id = $1
       `, [id]);
       
@@ -413,7 +433,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
           experience: guild.experience.toString(),
           experienceForNextLevel: getGuildLevelExperience(guild.level).toString(),
           treasury: guild.treasury.toString(),
-          maxMembers: guild.max_members,
+          ...headcount(guild),
           membershipClosed: Boolean(guild.organization_key),
           development: developments.get(guild.id) ?? null,
           bonuses: guild.organization_key ? [] : getGuildBonuses(guild.level),
@@ -560,7 +580,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
   /**
    * POST /api/guilds/:id/join - Вступить в гильдию
    */
-  app.post('/api/guilds/:id/join', authMiddleware, async (req, res) => {
+  app.post('/api/guilds/:id/join', authMiddleware, notPaused, async (req, res) => {
     const client = await pool.connect();
     
     try {
@@ -590,9 +610,10 @@ export function createGuildRoutes(app, pool, authMiddleware) {
         return;
       }
       
-      // Проверяем количество членов
+      // Проверяем количество членов. Места — для живых: персонажи их не занимают.
       const memberCountResult = await client.query(
-        'SELECT COUNT(*) FROM guild_members WHERE guild_id = $1',
+        `SELECT COUNT(*) FROM guild_members m JOIN users u ON u.id = m.player_id
+          WHERE m.guild_id = $1 AND u.ai_character IS NULL`,
         [id]
       );
       
@@ -1012,7 +1033,7 @@ export function createGuildRoutes(app, pool, authMiddleware) {
    * Порядок блокировок: сейф, затем гильдия. Так же идёт сделка на бирже (сейфы сторон, потом
    * опыт гильдии) — обратный порядок дал бы взаимную блокировку.
    */
-  app.post('/api/guilds/:id/treasury/deposit', authMiddleware, async (req, res) => {
+  app.post('/api/guilds/:id/treasury/deposit', authMiddleware, notPaused, async (req, res) => {
     const { id } = req.params;
     const playerId = req.userId;
     const amount = readPositiveAmount(req.body?.amount);
