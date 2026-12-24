@@ -36,7 +36,7 @@ export type ServerStreamEvent =
    * Гильдия игрока изменилась: купили усиление (`boost`) или поменялся он сам — вступил, вышел,
    * исключён. Подробности — обычным запросом.
    */
-  | { type: 'guild.changed'; payload: { boost?: { kind: GuildBoostKind; strength: number; buyerId: string } } }
+  | { type: 'guild.changed'; payload: GuildChangedPayload }
   /** Объявление создали или сняли — баннер перечитывает список. */
   | { type: 'announcement.changed'; payload: { id: number } }
   /** Аккаунт заблокировали во время игры. То же событие шлёт сам поток на ответ 403. */
@@ -55,6 +55,10 @@ export type ServerStreamEvent =
    * разъехался бы с сервером до перезагрузки страницы.
    */
   | { type: 'tiles.updated'; payload: TileVisualsPayload };
+
+export interface GuildChangedPayload {
+  boost?: { kind: GuildBoostKind; strength: number; buyerId: string };
+}
 
 export interface AccountBannedPayload {
   reason: string | null;

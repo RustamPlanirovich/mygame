@@ -12,6 +12,7 @@ import {
   demoteMember,
   disbandGuild,
   fetchGuildMembers,
+  guildRoom,
   kickMember,
   memberActions,
   promoteMember,
@@ -71,10 +72,10 @@ export function GuildMembers({
     else setMembers(result.members);
   }, [guild.id]);
 
-  // memberCount в зависимостях: кто-то вступил или вышел — список устарел.
+  // Кто-то вступил, вышел или внёс в казну — список и вклады устарели.
   useEffect(() => {
     void load();
-  }, [load, guild.memberCount, guild.myRole]);
+  }, [load, guild.memberCount, guild.maxMembers, guild.myRole, guild.treasury]);
 
   const run = async (action: Pending) => {
     if (busy) return;
@@ -99,9 +100,7 @@ export function GuildMembers({
       <h4 className="font-bold mb-3 flex items-center gap-2">
         <GameIcon icon="👥" />
         <span>Участники</span>
-        <span className="text-sm font-normal text-gray-400">
-          {members?.length ?? guild.memberCount ?? 0}/{guild.maxMembers}
-        </span>
+        <span className="text-sm font-normal text-gray-400">{guildRoom(guild).text}</span>
       </h4>
 
       {error && (

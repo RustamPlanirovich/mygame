@@ -4,7 +4,9 @@
 
 import { GuildDevelopmentCard } from './GuildDevelopmentCard';
 import { useEffect, useState } from 'react';
+import { useGameStore } from '../../../features/gameStore';
 import { useMarketStore } from '../../../features/marketStore';
+import { currentChapter, selectChapterPrestige } from '../../../core/constants/chapters';
 import { formatVolume } from '../../../utils/marketApi';
 import type { GuildBonus } from '../../../core/gameTypes.market';
 import { GameIcon, IconText } from '../../ui/icons';
@@ -52,13 +54,14 @@ export function GuildPanel() {
   const guilds = useMarketStore((s) => s.guilds);
   const guildChat = useMarketStore((s) => s.guildChat);
   const fetchMyGuild = useMarketStore((s) => s.fetchMyGuild);
+  const refreshMyGuild = useMarketStore((s) => s.refreshMyGuild);
   const fetchGuilds = useMarketStore((s) => s.fetchGuilds);
   const fetchGuildChat = useMarketStore((s) => s.fetchGuildChat);
   const fetchVault = useMarketStore((s) => s.fetchVault);
   const sendGuildMessage = useMarketStore((s) => s.sendGuildMessage);
   const isLoading = useMarketStore((s) => s.isLoading);
 
-  const [view, setView] = useState<'my' | 'search' | 'create'>('search');
+  const [view, setView] = useState<'search' | 'create'>('search');
   const [searchQuery, setSearchQuery] = useState('');
   const [newGuildName, setNewGuildName] = useState('');
   const [newGuildTag, setNewGuildTag] = useState('');
@@ -73,19 +76,24 @@ export function GuildPanel() {
     fetchGuilds();
   }, [fetchMyGuild, fetchGuilds]);
 
+  const myGuildId = myGuild?.id;
   useEffect(() => {
-    if (myGuild) {
+    if (myGuildId) {
       fetchGuildChat();
       // Обновляем чат каждые 10 секунд
       const interval = setInterval(fetchGuildChat, 10000);
       return () => clearInterval(interval);
     }
-  }, [myGuild, fetchGuildChat]);
+  }, [myGuildId, fetchGuildChat]);
 
   useEffect(() => {
-    const interval = setInterval(() => fetchGuilds(searchQuery), 30_000);
+    const interval = setInterval(() => {
+      void fetchGuilds(searchQuery);
+      // Об усилении гильдия узнаёт событием, а о чужом взносе и новом участнике — только так.
+      if (myGuildId) void refreshMyGuild();
+    }, 30_000);
     return () => clearInterval(interval);
-  }, [fetchGuilds, searchQuery]);
+  }, [fetchGuilds, refreshMyGuild, searchQuery, myGuildId]);
 
   const partners = guilds.filter(guild => guild.membershipClosed).map(guild => (
     <GuildDevelopmentCard key={guild.id} guild={guild} />
@@ -117,16 +125,15 @@ export function GuildPanel() {
     if (await act(guildApi.createGuild(newGuildName.trim(), newGuildTag))) {
       setNewGuildName('');
       setNewGuildTag('');
-      setView('my');
+      setView('search');
       void fetchMyGuild();
     }
   };
 
   const handleJoinGuild = async (guildId: string) => {
-    if (await act(guildApi.joinGuild(guildId))) {
-      setView('my');
-      void fetchMyGuild();
-    }
+    // Отказ значит, что список на экране устарел: места заняли или приём закрыли.
+    if (await act(guildApi.joinGuild(guildId))) void fetchMyGuild();
+    else void fetchGuilds(searchQuery);
   };
 
   const handleLeaveGuild = async () => {
@@ -149,7 +156,8 @@ export function GuildPanel() {
 
   const handleSendMessage = async () => {
     if (!chatMessage.trim()) return;
-    const success = await sendGuildMessage(chatMessage);
+    const { number: chapter } = currentChapter(selectChapterPrestige(useGameStore.getState()));
+    const success = await sendGuildMessage(chatMessage, chapter);
     if (success) {
       setChatMessage('');
     }
@@ -260,19 +268,21 @@ export function GuildPanel() {
             <span>Чат гильдии</span>
           </h4>
 
-          {/* Сообщения */}
-          <div className="h-48 overflow-y-auto bg-gray-900 rounded-lg p-2 mb-2 space-y-2">
-            {guildChat.length === 0 && (
-              <div className="text-center text-gray-500 py-8">
-                Нет сообщений
-              </div>
-            )}
-            {guildChat.map(msg => (
-              <div key={msg.id} className="text-sm">
-                <span className="text-purple-400 font-medium">{msg.playerName}:</span>
-                <span className="text-gray-300 ml-2"><IconText>{msg.message}</IconText></span>
-              </div>
-            ))}
+          {/* Сообщения. Обратная колонка держит список у низа: иначе чат открывался на самых старых. */}
+          <div className="h-48 overflow-y-auto bg-gray-900 rounded-lg p-2 mb-2 flex flex-col-reverse">
+            <div className="mb-auto space-y-2">
+              {guildChat.length === 0 && (
+                <div className="text-center text-gray-500 py-8">
+                  Нет сообщений
+                </div>
+              )}
+              {guildChat.map(msg => (
+                <div key={msg.id} className="text-sm break-words">
+                  <span className="text-purple-400 font-medium">{msg.playerName}:</span>
+                  <span className="text-gray-300 ml-2"><IconText>{msg.message}</IconText></span>
+                </div>
+              ))}
+            </div>
           </div>
 
           {/* Ввод сообщения */}
@@ -369,28 +379,31 @@ export function GuildPanel() {
           )}
 
           <div className="space-y-2">
-            {guilds.filter(guild => !guild.membershipClosed).map(guild => (
-              <div
-                key={guild.id}
-                className="bg-gray-700 rounded-lg p-3 flex items-center justify-between"
-              >
-                <div>
-                  <div className="font-bold">
-                    {guild.name} <span className="text-purple-400">[{guild.tag}]</span>
-                  </div>
-                  <div className="text-sm text-gray-400">
-                    Уровень {guild.level} • {guild.memberCount}/{guild.maxMembers} участников
-                  </div>
-                </div>
-                <button
-                  onClick={() => handleJoinGuild(guild.id)}
-                  disabled={busy || (guild.memberCount ?? 0) >= guild.maxMembers}
-                  className="px-3 py-1 bg-green-600 hover:bg-green-500 disabled:bg-gray-600 rounded text-sm font-medium"
+            {guilds.filter(guild => !guild.membershipClosed).map(guild => {
+              const room = guildApi.guildRoom(guild);
+              return (
+                <div
+                  key={guild.id}
+                  className="bg-gray-700 rounded-lg p-3 flex items-center justify-between gap-3"
                 >
-                  Вступить
-                </button>
-              </div>
-            ))}
+                  <div className="min-w-0">
+                    <div className="font-bold break-words">
+                      {guild.name} <span className="text-purple-400">[{guild.tag}]</span>
+                    </div>
+                    <div className="text-sm text-gray-400">
+                      Уровень {guild.level} • участников: {room.text}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleJoinGuild(guild.id)}
+                    disabled={busy || room.full}
+                    className="shrink-0 px-3 py-1 bg-green-600 hover:bg-green-500 disabled:bg-gray-600 rounded text-sm font-medium"
+                  >
+                    {room.full ? 'Заполнена' : 'Вступить'}
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}

@@ -130,7 +130,11 @@ function Boosts({
           </div>
         ))}
       </div>
-      {!canSpend && <p className="text-xs text-gray-400">Включить усиление может лидер или офицер.</p>}
+      {!canSpend && (
+        <p className="text-xs text-gray-400">
+          Включить усиление может лидер или офицер. Нужно какое-то из них — попросите в чате гильдии.
+        </p>
+      )}
 
       {boosts.log.length > 0 && (
         <details className="border-t border-gray-700 pt-2 text-sm">

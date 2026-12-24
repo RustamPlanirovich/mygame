@@ -57,12 +57,12 @@ interface ChatState {
   loadGuildHistory: (guildId: string, catchUp?: CatchUp) => Promise<void>;
   /** `chapter` — глава автора: по ней отвечающая станция знает, о чём ему ещё рано. */
   sendGlobal: (text: string, chapter?: number) => Promise<{ ok: boolean; error?: string }>;
-  sendGuild: (guildId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
+  sendGuild: (guildId: string, text: string, chapter?: number) => Promise<{ ok: boolean; error?: string }>;
   reset: () => void;
 }
 
-/** Понятный текст вместо кода ошибки сервера. */
-function humanizeError(code: string | undefined): string {
+/** Понятный текст вместо кода ошибки сервера. Чат гильдии на бирже (marketStore) берёт его же. */
+export function humanizeError(code: string | undefined): string {
   switch (code) {
     case 'TOO_FAST':
       return 'Слишком часто — подождите секунду';
@@ -269,12 +269,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  sendGuild: async (guildId, text) => {
+  sendGuild: async (guildId, text, chapter) => {
     try {
       const response = await fetch(`${API_URL}/api/guilds/${guildId}/chat`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, chapter }),
       });
       const data = await response.json();
       if (!data.ok) {

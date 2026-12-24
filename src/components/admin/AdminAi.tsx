@@ -10,14 +10,18 @@ import { Alert, Panel } from '../ui';
 import {
   getAiConnection,
   saveAiConnection,
+  saveCharacter,
   testAiConnection,
   type AdminRole,
   type AiConnection,
+  type CharactersResponse,
 } from '../../utils/adminApi';
 import { formatWhen } from '../../utils/adminFormat';
-import { AdminCharacters } from './AdminCharacters';
+import { AdminCharacters, SignalmanOff } from './AdminCharacters';
+import { silentSignalman, type Character } from './characterStatus';
 
-type Notice = { tone: 'accent' | 'danger'; title: string; text: string };
+/** `tested` — это ответ на «Проверить»: рядом с ним напоминаем о выключенном Связисте. */
+type Notice = { tone: 'accent' | 'danger'; title: string; text: string; tested?: boolean };
 
 export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
   const [saved, setSaved] = useState<AiConnection | null>(null);
@@ -26,6 +30,7 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
+  const [characters, setCharacters] = useState<CharactersResponse | null>(null);
   const isAdmin = viewerRole === 'admin';
 
   const run = useCallback(async (title: string, action: () => Promise<Notice | null>) => {
@@ -72,12 +77,22 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
   const test = () =>
     void run('Не работает', async () => {
       const { answer, tokens, ms } = await testAiConnection();
-      return { tone: 'accent', title: 'Работает', text: `Ответ: «${answer || 'пусто'}». ${(ms / 1000).toFixed(1)} с, токенов: ${tokens}.` };
+      // Не «Работает»: это легко прочесть как «персонаж включён».
+      return { tone: 'accent', tested: true, title: 'Провайдер отвечает', text: `Ответ: «${answer || 'пусто'}». ${(ms / 1000).toFixed(1)} с, токенов: ${tokens}.` };
     });
+
+  const enable = ({ id, name }: Character) =>
+    void run('Не включён', async () => {
+      setCharacters(await saveCharacter(id, { name, enabled: true }));
+      return { tone: 'accent', title: `${name} включён`, text: 'Вопросы в «Связи» теперь сначала получает персонаж, непонятое — вы.' };
+    });
+
+  const silent = silentSignalman(characters?.characters, saved?.hasKey);
 
   return (
     <div className="max-w-xl space-y-3">
       {notice && <Alert tone={notice.tone} title={notice.title}>{notice.text}</Alert>}
+      {notice?.tested && silent && <SignalmanOff character={silent} busy={busy} onEnable={() => enable(silent)} />}
 
       <Panel title="Провайдер" icon={<BrainCircuit size={14} />}>
         <form
@@ -150,11 +165,11 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
           </div>
         </form>
         <p className="mt-3 text-2xs text-content-faint">
-          Ключ нужен персонажам. AI-оракул биржи берёт свой из настроек сервера и отсюда не меняется.
+          Ключ никого не включает: персонажей включают ниже, по одному. AI-оракул биржи берёт свой из настроек сервера и отсюда не меняется.
         </p>
       </Panel>
 
-      <AdminCharacters canEnable={saved?.hasKey === true} />
+      <AdminCharacters data={characters} onChange={setCharacters} hasKey={saved?.hasKey} />
     </div>
   );
 }

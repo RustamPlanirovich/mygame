@@ -126,11 +126,12 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
     setSending(true);
     // Своё сообщение игрок хочет видеть, даже если до этого листал старые.
     stickRef.current = true;
+    const chapter = currentChapter(selectChapterPrestige(useGameStore.getState())).number;
     const result =
       channel === 'global'
-        ? await sendGlobal(value, currentChapter(selectChapterPrestige(useGameStore.getState())).number)
+        ? await sendGlobal(value, chapter)
         : myGuild?.id
-          ? await sendGuild(myGuild.id, value)
+          ? await sendGuild(myGuild.id, value, chapter)
           : { ok: false as const };
     setSending(false);
 

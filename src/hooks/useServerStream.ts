@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { connectServerStream, type ContactMessagePayload, type MarketOrderPayload } from '../utils/serverStream';
+import { connectServerStream, type ContactMessagePayload, type GuildChangedPayload, type MarketOrderPayload } from '../utils/serverStream';
 import { useChatStore } from '../features/chatStore';
 import { countUnread, useContactStore } from '../features/contactStore';
 import { useUiStore } from '../features/uiStore';
@@ -80,6 +80,17 @@ async function loadContact(canModerate: boolean, isFirstConnect: boolean): Promi
 const answerText = (last?: ContactMessagePayload) =>
   `Новый ответ для вас — ${last?.author === 'character' ? last.name : 'разработчик'}. Меню → «Связь»`;
 
+/** Гильдия или состав её усилений изменились: панель и шаг игры берут их из одного ответа (подписка в marketStore). */
+export async function applyGuildChange({ boost }: GuildChangedPayload): Promise<void> {
+  const refreshed = useMarketStore.getState().refreshMyGuild();
+  // Купивший видит результат в панели; вкладка старой сборки может не знать нового усиления.
+  if (boost && boost.buyerId !== getUserId() && Object.hasOwn(GUILD_BOOST_INFO, boost.kind)) {
+    const { title, effect } = GUILD_BOOST_INFO[boost.kind];
+    notify.success(`Гильдия включила «${title}»: ${effect(guildBoostStrengthText(boost.strength))}`, 8000);
+  }
+  await refreshed;
+}
+
 /**
  * Догнать пропущенное за разрыв связи (аудит 12.2026, п. 97).
  *
@@ -146,15 +157,9 @@ export function useServerStream(): StreamStatus {
             useServerNoticeStore.getState().setBan(event.payload);
             break;
 
-          case 'guild.changed': {
-            void useMarketStore.getState().refreshMyGuild();
-            const { boost } = event.payload;
-            // Купивший видит результат в панели; вкладка старой сборки может не знать нового усиления.
-            if (!boost || boost.buyerId === getUserId() || !Object.hasOwn(GUILD_BOOST_INFO, boost.kind)) break;
-            const { title, effect } = GUILD_BOOST_INFO[boost.kind];
-            notify.success(`Гильдия включила «${title}»: ${effect(guildBoostStrengthText(boost.strength))}`, 8000);
+          case 'guild.changed':
+            void applyGuildChange(event.payload);
             break;
-          }
 
           case 'announcement.changed':
             useServerNoticeStore.getState().refreshAnnouncements();

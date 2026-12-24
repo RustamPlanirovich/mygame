@@ -30,6 +30,7 @@ import {
 import '../core/constants/exchangeParams';
 import * as api from '../utils/marketApi';
 import type { GuildChatMessage, PendingTransaction } from '../utils/marketApi';
+import { humanizeError } from './chatStore';
 import { D } from '../core/math/format';
 import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
 import {
@@ -185,7 +186,7 @@ interface MarketActions {
   
   // Чат гильдии
   fetchGuildChat: () => Promise<void>;
-  sendGuildMessage: (message: string) => Promise<boolean>;
+  sendGuildMessage: (message: string, chapter?: number) => Promise<boolean>;
   
   /**
    * Pending-транзакции: ТОЛЬКО ЧТЕНИЕ (bigplan.md, пункт 33). Расчёт делает сервер,
@@ -807,19 +808,19 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
   },
   
-  sendGuildMessage: async (message) => {
+  sendGuildMessage: async (message, chapter) => {
     const { myGuild } = get();
     if (!myGuild) return false;
     
     try {
-      const result = await api.sendGuildMessage(myGuild.id, message);
+      const result = await api.sendGuildMessage(myGuild.id, message, chapter);
       if (result.ok && result.message) {
         set(state => ({
           guildChat: [...state.guildChat, result.message!]
         }));
         return true;
       } else {
-        set({ error: result.error || 'Ошибка отправки сообщения' });
+        set({ error: humanizeError(result.error) });
         return false;
       }
     } catch (e) {

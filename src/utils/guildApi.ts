@@ -6,7 +6,7 @@
  */
 
 import { getAuthHeaders } from './settingsApi';
-import type { GuildBoostKind, GuildMemberDTO } from '../core/gameTypes.market';
+import type { GuildBoostKind, GuildMemberDTO, TradeGuildDTO } from '../core/gameTypes.market';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -21,6 +21,7 @@ export interface GuildActionResult {
 const ERROR_TEXT: Record<string, string> = {
   GUILD_NOT_FOUND: 'Гильдия не найдена — возможно, её уже распустили.',
   GUILD_FULL: 'В гильдии нет свободных мест.',
+  GUILD_PAUSED: 'Гильдия сейчас не принимает новых участников и взносы.',
   GUILD_CLOSED: 'Это закрытая торговая гильдия, вступить в неё нельзя.',
   ALREADY_IN_GUILD: 'Вы уже состоите в гильдии.',
   NOT_IN_GUILD: 'Вы не состоите в этой гильдии.',
@@ -88,6 +89,11 @@ export async function fetchGuildMembers(guildId: string): Promise<{ members: Gui
   } catch {
     return { members: [], error: 'Нет связи с сервером.' };
   }
+}
+
+/** Сколько человек в гильдии и есть ли место: оба числа — из одного ответа сервера, он же и откажет вступить. */
+export function guildRoom({ memberCount = 0, maxMembers }: Pick<TradeGuildDTO, 'memberCount' | 'maxMembers'>) {
+  return { text: `${memberCount} из ${maxMembers}`, full: memberCount >= maxMembers };
 }
 
 /** Что игрок с ролью `mine` может сделать с участником. Те же правила, что в server/guilds.js. */

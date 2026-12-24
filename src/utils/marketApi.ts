@@ -439,16 +439,17 @@ export async function getGuildChat(
 }
 
 /**
- * Отправить сообщение в чат гильдии
+ * Отправить сообщение в чат гильдии. `chapter` — глава автора, как в общем чате (chatStore.sendGlobal)
  */
 export async function sendGuildMessage(
   guildId: string,
-  message: string
+  message: string,
+  chapter?: number
 ): Promise<{ ok: boolean; message?: GuildChatMessage; error?: string }> {
   const response = await fetch(`${API_URL}/api/guilds/${guildId}/chat`, {
     method: 'POST',
     headers: getAuthHeaders(),
-    body: JSON.stringify({ message }),
+    body: JSON.stringify({ message, chapter }),
   });
   return response.json();
 }
