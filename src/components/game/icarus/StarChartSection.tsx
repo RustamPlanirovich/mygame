@@ -7,6 +7,8 @@
 
 import { useGameStore } from '../../../features/gameStore';
 import { formatNumber } from '../../../core/math/format';
+import { expeditionChances } from '../../../core/systems/expeditionLoot';
+import { calculateArtifactBonuses } from '../../../utils/artifactHelpers';
 import {
   STAR_CHART_UPGRADE_DEFS,
   computeStarChartAnomalyChance,
@@ -21,10 +23,16 @@ export function StarChartSection() {
   const buyStarChartUpgrade = useGameStore((s) => s.buyStarChartUpgrade);
   const resources = useGameStore((s) => s.resources);
   const active = useGameStore((s) => s.expedition.active);
+  // Тот же шанс, что в «Экспедиции» и в самом вылете: с надетыми артефактами (аудит 12.2026, п. 166).
+  const success = useGameStore(
+    (s) => calculateArtifactBonuses(s.artifacts.discovered, s.artifacts.equipped).expeditionSuccess,
+  );
 
   const shipUi = {
     subspaceMult: computeStarChartDurationMultiplier(starChart.levels.subspace ?? 0),
-    anomalyChancePct: Math.round(computeStarChartAnomalyChance(starChart.levels.anomaly ?? 0) * 100),
+    anomalyChancePct: Math.round(
+      expeditionChances({ steel: 0, anomaly: computeStarChartAnomalyChance(starChart.levels.anomaly ?? 0) }, success).anomaly * 100,
+    ),
   };
 
   return (

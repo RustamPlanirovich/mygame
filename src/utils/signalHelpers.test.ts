@@ -2,13 +2,11 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  SIGNAL_CONFIG,
   boostLabel,
   calculateNextSignalTime,
   createBoostFromReward,
   generateSignalReward,
   getSignalRewardDescription,
-  signalIntervalRange,
 } from './signalHelpers';
 import type { ActiveSignal, SignalType } from '../core/gameTypes';
 
@@ -35,13 +33,11 @@ describe('бусты сигналов', () => {
     expect(createBoostFromReward(old)!.energyCost).toBe(0);
   });
 
-  it('обещанный интервал — тот, с которым сигнал приходит на самом деле', () => {
+  it('сигнал приходит раз в 2–5 минут, а не втрое чаще', () => {
     vi.spyOn(Date, 'now').mockReturnValue(0);
-    const { min, max } = signalIntervalRange(3.5);
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    expect(calculateNextSignalTime(3.5)).toBeCloseTo(min, 6);
+    expect(calculateNextSignalTime()).toBe(2 * 60_000);
     vi.spyOn(Math, 'random').mockReturnValue(1);
-    expect(calculateNextSignalTime(3.5)).toBeCloseTo(max, 6);
-    expect(signalIntervalRange(1)).toEqual({ min: SIGNAL_CONFIG.BASE_FREQUENCY_MIN, max: SIGNAL_CONFIG.BASE_FREQUENCY_MAX });
+    expect(calculateNextSignalTime()).toBe(5 * 60_000);
   });
 });

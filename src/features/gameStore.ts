@@ -1849,7 +1849,6 @@ const INITIAL_SIGNAL_INTERCEPTION: import('../core/gameTypes').SignalInterceptio
   nextSignalAt: Date.now() + (3 * 60 * 1000), // Первый сигнал через 3 минуты
   totalSignalsCaught: 0,
   totalSignalsMissed: 0,
-  signalFrequency: 3.5, // Среднее между 2 и 5 минутами
   signalsEnabled: true,
 };
 
@@ -13405,7 +13404,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         signalInterception: {
           ...s.signalInterception,
           activeSignal: spawnSignal(currentProduction),
-          nextSignalAt: calculateNextSignalTime(s.signalInterception.signalFrequency),
+          nextSignalAt: calculateNextSignalTime(),
         },
       };
     });

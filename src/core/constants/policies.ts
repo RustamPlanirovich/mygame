@@ -181,7 +181,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   atomic_boost: {
     id: 'atomic_boost',
     name: 'Атомный форсаж',
-    description: 'Атомные электростанции +200% производства, но повышенный риск аварий',
+    description: 'Атомные электростанции +200% производства',
     category: 'energy',
     influenceCost: 300,
     influenceUpkeep: 6,
@@ -189,7 +189,6 @@ export const POLICIES: Record<PolicyId, Policy> = {
     effects: {
       specialEffect: 'nuclear_boost_200',
     },
-    risks: ['Риск радиоактивных аварий'],
   },
 
   solar_grid: {
@@ -332,14 +331,13 @@ export const POLICIES: Record<PolicyId, Policy> = {
   experimental_science: {
     id: 'experimental_science',
     name: 'Экспериментальная наука',
-    description: '+100% производства RP, но есть риск неудач',
+    description: '+100% производства RP',
     category: 'science',
     influenceCost: 250,
     influenceUpkeep: 5,
     effects: {
       researchMultiplier: 2.0,
     },
-    risks: ['Случайные потери ресурсов при экспериментах'],
   },
 
   academic_freedom: {
@@ -384,14 +382,13 @@ export const POLICIES: Record<PolicyId, Policy> = {
   aggressive_expansion: {
     id: 'aggressive_expansion',
     name: 'Агрессивная экспансия',
-    description: '+50% урон по врагам, но -дипломатия с другими фракциями',
+    description: '+50% урона по врагам',
     category: 'military',
     influenceCost: 350,
     influenceUpkeep: 7,
     effects: {
       specialEffect: 'damage_boost_50',
     },
-    risks: ['Ухудшение отношений с другими цивилизациями'],
   },
 
   peaceful_coexistence: {

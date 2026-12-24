@@ -3116,7 +3116,6 @@ const encSignalInterception = (src: SignalInterceptionState) => ({
   nextSignalAt: num(src.nextSignalAt, 0),
   totalSignalsCaught: nonNegInt(src.totalSignalsCaught, 0),
   totalSignalsMissed: nonNegInt(src.totalSignalsMissed, 0),
-  signalFrequency: num(src.signalFrequency, 3.5),
   signalsEnabled: bool(src.signalsEnabled, true),
 });
 
@@ -3180,7 +3179,6 @@ const decSignalInterception = (raw: unknown): SignalInterceptionState => {
     nextSignalAt: num(r.nextSignalAt, defaults.nextSignalAt),
     totalSignalsCaught: nonNegInt(r.totalSignalsCaught, 0),
     totalSignalsMissed: nonNegInt(r.totalSignalsMissed, 0),
-    signalFrequency: num(r.signalFrequency, defaults.signalFrequency),
     signalsEnabled: bool(r.signalsEnabled, defaults.signalsEnabled),
   };
 };

@@ -296,7 +296,7 @@ export function ArtifactsPanel() {
         {unequippedArtifacts.length === 0 ? (
           <div className="text-center py-12 text-gray-500">
             {filter === 'all' 
-              ? 'У вас пока нет артефактов. Открывайте процедурные галактики для их получения!'
+              ? 'У вас пока нет артефактов.'
               : `Нет артефактов редкости "${getRarityName(filter)}"`
             }
           </div>
@@ -312,10 +312,8 @@ export function ArtifactsPanel() {
         <div className="p-4 bg-blue-900/30 border border-blue-500/50 rounded-lg">
           <h4 className="font-bold text-blue-400 mb-2"><GameIcon icon="💡" /> Как получить артефакты?</h4>
           <ul className="text-sm text-gray-300 space-y-1">
-            <li>• Открывайте процедурные галактики (5-10% шанс)</li>
-            <li>• Выполняйте сложные достижения</li>
-            <li>• Получайте награды за вознесения</li>
-            <li>• Участвуйте в случайных событиях</li>
+            <li>• Семь Древних Артефактов: аномалии в экспедициях, когда открыта галактика «Древние Руины»</li>
+            <li>• Остальные: исследуйте процедурные галактики — они открываются после третьего вознесения, шанс 5–20 %</li>
           </ul>
         </div>
       )}

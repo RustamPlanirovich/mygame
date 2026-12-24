@@ -388,7 +388,7 @@ export function fullGameState(now: number): LoadedGameState {
       activeBoosts: [
         full<ActiveBoost>({ id: 'b1', type: 'production', startedAt: now - 1, expiresAt: soon, multiplier: 1.5, energyCost: 0, affectedResources: ['ore'] }),
       ],
-      nextSignalAt: soon, totalSignalsCaught: 6, totalSignalsMissed: 7, signalFrequency: 4.4, signalsEnabled: false,
+      nextSignalAt: soon, totalSignalsCaught: 6, totalSignalsMissed: 7, signalsEnabled: false,
     },
     quests: {
       activeQuests: [

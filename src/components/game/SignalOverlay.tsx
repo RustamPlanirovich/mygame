@@ -12,7 +12,6 @@ import {
   getSignalColor,
   getBoostTypeName,
   getSignalRewardDescription,
-  signalIntervalRange,
   SIGNAL_CONFIG,
 } from '../../utils/signalHelpers';
 import { formatRemaining } from '../../core/systems/jobs';
@@ -129,9 +128,7 @@ export const SignalOverlay = () => {
 export const SignalStats = () => {
   const signalInterception = useGameStore(state => state.signalInterception);
   const toggleSignals = useGameStore(state => state.toggleSignals);
-  const { totalSignalsCaught, totalSignalsMissed, signalsEnabled, signalFrequency } = signalInterception;
-  // Числа — из тех же параметров, по которым сигнал появляется: текст обещал 2–5 минут при 34–86 с.
-  const interval = signalIntervalRange(signalFrequency);
+  const { totalSignalsCaught, totalSignalsMissed, signalsEnabled } = signalInterception;
 
   const totalSignals = totalSignalsCaught + totalSignalsMissed;
   const catchRate = totalSignals > 0 
@@ -185,7 +182,7 @@ export const SignalStats = () => {
       <div className="mt-4 p-3 bg-cyber-accent/10 rounded border border-cyber-accent/30">
         <p className="text-xs text-cyber-text-dim leading-relaxed">
           <GameIcon icon="💡" /> <span className="text-cyber-text font-medium">Подсказка:</span> Сигнал приходит раз
-          в {formatRemaining(interval.min)} – {formatRemaining(interval.max)} и ждёт клика{' '}
+          в {formatRemaining(SIGNAL_CONFIG.BASE_FREQUENCY_MIN)} – {formatRemaining(SIGNAL_CONFIG.BASE_FREQUENCY_MAX)} и ждёт клика{' '}
           {formatRemaining(SIGNAL_CONFIG.SIGNAL_DURATION)}. Бусты действуют на производство базы.
         </p>
       </div>

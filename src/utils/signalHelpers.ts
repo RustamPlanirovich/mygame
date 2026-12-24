@@ -40,8 +40,8 @@ tuneFields(SIGNAL_CONFIG, {
   group: 'Награды',
   section: 'Перехват сигналов',
   fields: {
-    BASE_FREQUENCY_MIN: { label: 'Интервал между сигналами: от', hint: 'Делится на частоту сигналов из сейва — сейчас 3.5', unit: 'мс', min: 1000, max: 86_400_000, step: 1000 },
-    BASE_FREQUENCY_MAX: { label: 'Интервал между сигналами: до', hint: 'Делится на ту же частоту', unit: 'мс', min: 1000, max: 86_400_000, step: 1000 },
+    BASE_FREQUENCY_MIN: { label: 'Интервал между сигналами: от', unit: 'мс', min: 1000, max: 86_400_000, step: 1000 },
+    BASE_FREQUENCY_MAX: { label: 'Интервал между сигналами: до', unit: 'мс', min: 1000, max: 86_400_000, step: 1000 },
     SIGNAL_DURATION: { label: 'Сколько сигнал ждёт клика', unit: 'мс', min: 1000, max: 600_000, step: 1000 },
     PRODUCTION_BOOST_MULTIPLIER: { label: 'Буст производства: множитель', hint: '7 — выпуск базы в семь раз выше', min: 1, max: 1000, step: 0.5 },
     PRODUCTION_BOOST_DURATION: { label: 'Буст производства: длительность', unit: 'мс', min: 1000, max: 86_400_000, step: 1000 },
@@ -221,28 +221,15 @@ export function spawnSignal(
 }
 
 /**
- * Рассчитывает время до следующего сигнала
+ * Когда придёт следующий сигнал.
+ *
+ * Раньше интервал делился на «частоту» 3,5 из сейва. Задумана она была как минуты, поэтому вместо
+ * 2–5 минут сигнал приходил раз в 34–86 секунд; пока бусты не действовали, это не мешало, а потом
+ * «×7» стал почти постоянным (решение владельца 24.12.2026 — вернуть 2–5 минут).
  */
-export function calculateNextSignalTime(
-  frequencyMultiplier: number = 1
-): number {
-  const { BASE_FREQUENCY_MIN, BASE_FREQUENCY_MAX } = SIGNAL_CONFIG;
-  
-  // Случайное время между мин и макс
-  const baseInterval = 
-    BASE_FREQUENCY_MIN + 
-    Math.random() * (BASE_FREQUENCY_MAX - BASE_FREQUENCY_MIN);
-  
-  // Применяем множитель частоты
-  const interval = baseInterval / frequencyMultiplier;
-  
-  return Date.now() + interval;
-}
-
-/** Границы интервала между сигналами, мс, с учётом частоты: то, что видит игрок, а не что в таблице. */
-export function signalIntervalRange(frequencyMultiplier: number): { min: number; max: number } {
-  const frequency = frequencyMultiplier > 0 ? frequencyMultiplier : 1;
-  return { min: SIGNAL_CONFIG.BASE_FREQUENCY_MIN / frequency, max: SIGNAL_CONFIG.BASE_FREQUENCY_MAX / frequency };
+export function calculateNextSignalTime(): number {
+  const { BASE_FREQUENCY_MIN: min, BASE_FREQUENCY_MAX: max } = SIGNAL_CONFIG;
+  return Date.now() + min + Math.random() * (max - min);
 }
 
 /**

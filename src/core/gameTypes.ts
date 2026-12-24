@@ -1226,7 +1226,6 @@ export interface SignalInterceptionState {
   nextSignalAt: number;             // Timestamp следующего сигнала
   totalSignalsCaught: number;
   totalSignalsMissed: number;
-  signalFrequency: number;          // Базовая частота в минутах (2-5)
   signalsEnabled: boolean;
 }
 
