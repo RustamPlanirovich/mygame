@@ -38,8 +38,8 @@ describe('панель по нажатию на клетку', () => {
     expect(panelForTile(tap({ section: 'inspector' }))).toBe('build');
   });
 
-  it('выбор снят: инспектору нечего показывать, остальное не трогаем', () => {
-    expect(panelForTile(tap({ selected: false, section: 'inspector' }))).toBe('menu');
+  it('выбор снят: «Здания» остаются со списком, остальное не трогаем', () => {
+    expect(panelForTile(tap({ selected: false, section: 'inspector' }))).toBeNull();
     expect(panelForTile(tap({ selected: false, section: 'market' }))).toBeNull();
     expect(panelForTile(tap({ selected: false }))).toBeNull();
   });

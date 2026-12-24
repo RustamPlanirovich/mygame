@@ -14,7 +14,7 @@ import type { GameState } from '../gameTypes';
 /** Разделы панели, которые реально существуют (список из SidePanel + uiStore). */
 const KNOWN_SECTIONS = new Set([
   'build', 'inspector', 'quests', 'combat', 'market', 'finance', 'analytics', 'research',
-  'culture', 'politics', 'galaxies', 'platforms', 'fleet', 'logistics', 'events', 'achievements',
+  'culture', 'politics', 'galaxies', 'platforms', 'fleet', 'logistics', 'guild', 'achievements',
   'megastructures', 'help', 'demons', 'prestige', 'artifacts', 'rewards', 'chains', 'chat', 'contact',
   'expedition', 'power', 'settings', 'menu',
 ]);

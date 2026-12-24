@@ -26,3 +26,15 @@ export function showDepositTile(deposit: DepositType): boolean {
   ui.showTile(spot);
   return true;
 }
+
+/**
+ * Привести карту к зданию на клетке и подсветить его. Клетку не выбираем: из списка «Здания» идут
+ * смотреть одно за другим, а выбор подменил бы список инспектором. На телефоне панель закрывает поле —
+ * её убираем, если не просили оставить.
+ */
+export function showBuildingTile(key: string, { keepPanel = false }: { keepPanel?: boolean } = {}): void {
+  const [x, y] = key.split(',').map(Number);
+  const ui = useUiStore.getState();
+  if (isPanelFullscreen() && !keepPanel) ui.close();
+  ui.showTile({ x, y, building: true });
+}

@@ -1,23 +1,22 @@
 /**
- * ЖУРНАЛ АРХИВА (Scens/15-Новый-сценарий.md, §2, канал 2; Scens/17, §3.4).
+ * ЖУРНАЛ: что случилось, что сказал ИКАР, что восстановлено из архива (Scens/15, §2; Scens/17, §3.4).
  *
- * Основной сюжет игры живёт здесь — и раздел НЕОБЯЗАТЕЛЬНЫЙ. Игрок, пришедший за цифрами,
- * никогда сюда не заходит и ничего не теряет в механике; игрок, пришедший за историей,
- * читает подряд. Именно это и есть замена одиннадцати блокирующих слайдов обучения,
- * которых не прочитал никто.
+ * Было два раздела — «События» и «Архив», и оба читали не так: в «Архиве» искали старое сохранение, в
+ * «Событиях» — журнал станции (bigplan 73). Теперь это один «Журнал» с тремя вкладками.
  *
- * Две вкладки. «Фрагменты» — восстановленная память ИКАРа. «Реплики» — всё, что он говорил:
- * плашка на карте теперь одна строка, и прозвучавшее, пока игрок смотрел в другую сторону,
- * раньше терялось за лимитом плашки. Раздел появляется с первой репликой.
+ * Основной сюжет игры живёт в «Архиве» — и раздел НЕОБЯЗАТЕЛЬНЫЙ. Игрок, пришедший за цифрами,
+ * никогда сюда не заходит и ничего не теряет в механике; игрок, пришедший за историей, читает
+ * подряд. Именно это и есть замена одиннадцати блокирующих слайдов обучения, которых не прочитал
+ * никто. «Реплики» — всё, что ИКАР говорил: плашка на карте — одна строка, и прозвучавшее, пока
+ * игрок смотрел в другую сторону, раньше терялось за её лимитом.
  */
 
-import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { ARCHIVE_FRAGMENTS, archiveFragment } from '../../core/icarus/archive';
 import { Tabs } from '../ui';
+import { useUiStore, type JournalTabId } from '../../features/uiStore';
 import { IcarusAdvice } from './IcarusLog';
-
-type ArchiveTab = 'lines' | 'fragments';
+import { RandomEventsPanel } from './RandomEventsPanel';
 
 /*
  * Кто говорит. В прологе есть реплики носителя — они записаны с тире («— Кто здесь?») и без
@@ -34,22 +33,28 @@ function formatTime(at: number): string {
   return new Date(at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 }
 
-export function ArchivePanel() {
+export function JournalPanel() {
   const unlocked = useGameStore((s) => s.icarus.archive);
   const log = useGameStore((s) => s.icarus.log);
-  // Есть что читать во фрагментах — открываем их: это то, ради чего сюда идут.
-  const [tab, setTab] = useState<ArchiveTab>(unlocked.length > 0 ? 'fragments' : 'lines');
+  const hasEvents = useGameStore((s) => s.randomEvents.eventHistory.length > 0);
+  // Ссылка называет вкладку сама; пришли из меню — открываем события, а пока их не было — реплики.
+  const asked = useUiStore((s) => s.journalTab);
+  const setTab = useUiStore((s) => s.setJournalTab);
+  const tab: JournalTabId = asked ?? (hasEvents ? 'events' : 'lines');
 
   const tabs = [
-    { id: 'lines' as const, label: 'Реплики', badge: log.length },
-    { id: 'fragments' as const, label: 'Фрагменты', badge: `${unlocked.length}/${ARCHIVE_FRAGMENTS.length}` },
+    { id: 'events' as const, label: 'События' },
+    { id: 'lines' as const, label: 'Реплики' },
+    { id: 'fragments' as const, label: 'Архив', badge: `${unlocked.length}/${ARCHIVE_FRAGMENTS.length}` },
   ];
 
   return (
     <div className="p-2">
       <Tabs items={tabs} value={tab} onChange={setTab} size="sm" className="mb-2" />
 
-      {tab === 'lines' ? (
+      {tab === 'events' ? (
+        <RandomEventsPanel />
+      ) : tab === 'lines' ? (
         <div className="flex flex-col gap-1">
           {log.length === 0 && (
             <p className="px-1 text-[11px] text-cyber-text-dim">ИКАР ещё ничего не сказал.</p>

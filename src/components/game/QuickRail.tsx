@@ -1,34 +1,75 @@
+import type { ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { useUiStore, type PanelSectionId } from '../../features/uiStore';
+import { useUiStore } from '../../features/uiStore';
 import { useGameStore } from '../../features/gameStore';
-import { selectContactBadge, useContactStore } from '../../features/contactStore';
-import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
 import { canOpenSection } from '../../core/systems/sectionAccess';
+import { MENU_ICON, menuItemLabel, menuItemSection, type MenuItemId } from '../../core/constants/menu';
+import { useMenuBadges } from './useMenuBadges';
 
 /*
- * Быстрая панель на левом краю карты. Раньше любой раздел открывался в два-три клика
- * (меню → длинный список → пункт), причём список ещё и скроллился.
+ * Быстрая панель: на компьютере — столбик у левого края карты, на телефоне — нижняя полоса.
  *
- * Scens/17, §3.2: здесь только то, что нажимают десятки раз за сессию. Было десять кнопок —
- * энергия, планы, аналитика и квесты открываются раз в полчаса и переехали в меню разделов,
- * а их счётчики «есть что забрать» (поручения, закреплённые планы) висят бейджем на кнопке
- * «Меню»: напоминание осталось, место — освободилось.
+ * Scens/17, §3.2: здесь только то, что нажимают десятки раз за сессию; остальное — в меню, а его
+ * счётчики «есть что забрать» складываются в значок на кнопке «Меню».
  *
- * Последняя кнопка меняется по обстановке: «Бой» — только пока идёт волна (с числом врагов),
- * в остальное время на его месте «Рынок» — со второй главы, когда рынок вообще существует.
+ * У КАЖДОГО РАЗДЕЛА СВОЁ МЕСТО (bigplan 73). Последняя кнопка менялась по обстановке: «Рынок» во
+ * время волны превращался в «Бой», и нажатие по памяти открывало не то — на это наткнулись пятеро из
+ * десяти. Теперь стоят обе, а в волну «Бой» краснеет. И у кнопок есть подписи: по одним значкам
+ * грузовик принимали за караваны, а глаз — за настройки вида.
  */
-const RAIL: Array<{ id: PanelSectionId; icon: string; label: string }> = [
-  { id: 'menu', icon: 'grid_view', label: 'Все разделы' },
-  { id: 'build', icon: 'crane', label: 'Строительство' },
-  { id: 'inspector', icon: 'eye', label: 'Инспектор клетки' },
-  { id: 'research', icon: 'research', label: 'Исследования' },
-  { id: 'chains', icon: 'network', label: 'Цепочки' },
-];
+const RAIL: readonly MenuItemId[] = ['menu', 'build', 'inspector', 'research', 'chains', 'market', 'combat'];
 
-const COMBAT = { id: 'combat' as const, icon: 'swords', label: 'Бой' };
-const MARKET = { id: 'market' as const, icon: 'market', label: 'Рынок' };
+/** Телефон: пять мест. «Бой» там — отсчёт волны в шапке, «Цепочки» — число ₡/с. */
+const BOTTOM: readonly MenuItemId[] = ['menu', 'build', 'warehouse', 'research', 'market'];
+
+function RailButton({
+  icon,
+  label,
+  title,
+  active,
+  tone,
+  badge = 0,
+  toggle = false,
+  warehouse = false,
+  onClick,
+}: {
+  icon: string;
+  label: string;
+  title?: string;
+  active: boolean;
+  tone?: 'danger' | 'flows' | 'showcase';
+  badge?: number;
+  /** Переключатель слоя карты, а не вход в раздел. */
+  toggle?: boolean;
+  /** Открывает «Склад»: окно не должно считать нажатие на неё нажатием мимо. */
+  warehouse?: boolean;
+  onClick: () => void;
+}): ReactNode {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={title ?? label}
+      aria-label={badge > 0 ? `${label}, ждёт: ${badge}` : label}
+      aria-pressed={active}
+      data-tone={tone}
+      data-warehouse-toggle={warehouse ? '' : undefined}
+      className={`hud-rail-btn ${toggle ? 'hud-rail-btn--toggle' : ''}`}
+    >
+      <GameIcon icon={icon} size={19} mono />
+      <span className="hud-rail-label" aria-hidden="true">
+        {label}
+      </span>
+      {badge > 0 && (
+        <span className="hud-rail-badge" data-tone={tone === 'danger' ? 'danger' : undefined}>
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
+    </button>
+  );
+}
 
 export function QuickRail({
   variant = 'rail',
@@ -39,75 +80,70 @@ export function QuickRail({
   showcaseAllowed?: boolean;
 }) {
   const section = useUiStore((s) => s.section);
+  const marketTab = useUiStore((s) => s.marketTab);
+  const warehouseOpen = useUiStore((s) => s.warehouseOpen);
   const showcaseActive = useShowcaseStore((s) => s.active);
-  const toggle = useUiStore((s) => s.toggle);
   const showFlows = useUiStore((s) => s.showFlows);
   const toggleFlows = useUiStore((s) => s.toggleFlows);
+  const { total } = useMenuBadges();
 
   const enemies = useGameStore((s) => s.combat.enemies.length);
   // Волна идёт, пока не кончилась по времени, или пока на поле остались враги.
   const waveActive = useGameStore((s) => s.combat.waveEndsAt > Date.now() || s.combat.enemies.length > 0);
-  const claimableQuests = useGameStore(
-    (s) => s.quests.activeQuests.filter((q) => q.isCompleted && q.isActive).length,
-  );
-  // Закреплённые незакрытые пункты планов (пункт 37) — то, что игрок сам попросил не забыть.
-  const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
-  // Ответ разработчика, а у персонала — вопросы игроков: на телефоне меню закрыто, и другого знака нет.
-  const contactBadge = useContactStore(selectContactBadge);
-
-  // Замок первого забега (Scens/19, этап 1.1): исследования и цепочки появляются на рельсе
-  // своим шагом, а не с первой секунды.
-  const openIds = useGameStore(
-    useShallow((s) => [...RAIL, COMBAT, MARKET].filter((item) => canOpenSection(s, item.id)).map((item) => item.id)),
-  );
-  const rail = [...RAIL, waveActive ? COMBAT : MARKET].filter((item) => openIds.includes(item.id));
-
-  const badgeFor = (id: PanelSectionId) => {
-    if (id === 'menu') return claimableQuests + pinnedPlanItems + contactBadge;
-    if (id === 'combat') return enemies;
-    return 0;
-  };
 
   const bottom = variant === 'bottom';
+  // Замок первого забега (Scens/19, этап 1.1): исследования и цепочки появляются своим шагом.
+  const items = useGameStore(
+    useShallow((s) =>
+      (bottom ? BOTTOM : RAIL).filter((id) => {
+        const needs = menuItemSection(id);
+        return needs === null || canOpenSection(s, needs);
+      }),
+    ),
+  );
+
+  const press = (id: MenuItemId) => {
+    const ui = useUiStore.getState();
+    if (id === 'warehouse') {
+      ui.setWarehouseOpen(!ui.warehouseOpen);
+      return;
+    }
+    const target = menuItemSection(id)!;
+    // Повторное нажатие закрывает раздел — кроме «Рынка» на другой вкладке: там просят «Спот».
+    if (id === 'market' && !(ui.section === 'market' && ui.marketTab === 'spot')) {
+      ui.openMarket('spot');
+      return;
+    }
+    // «Здания» — список стоящих. С выбранной клеткой раздел показывал бы её, поэтому клетку отпускаем.
+    if (id === 'inspector' && ui.section !== 'inspector') useGameStore.getState().selectTile(null);
+    ui.toggle(target);
+  };
+
+  const isActive = (id: MenuItemId): boolean => {
+    if (id === 'warehouse') return warehouseOpen;
+    if (id === 'market') return section === 'market' && (!bottom || marketTab !== 'contracts');
+    return section === menuItemSection(id);
+  };
 
   return (
     /*
-     * Цвета рельса и кнопок — в hud.css по `aria-pressed` и `data-tone`, а не инлайном: стиль
+     * Цвета, размеры и подписи — в hud.css по `aria-pressed` и `data-tone`, а не инлайном: стиль
      * интерфейса (командный центр, атлас) перекрашивает их, не перебивая инлайн через !important.
      */
-    <div
-      className={
-        bottom
-          ? 'hud-rail hud-rail--bottom absolute inset-x-0 bottom-0 z-20 flex border-t'
-          : 'hud-rail absolute left-2 top-2 z-20 flex flex-col overflow-hidden rounded-md border'
-      }
-    >
-      {rail.map((item) => {
-        const active = section === item.id;
-        const badge = badgeFor(item.id);
+    <nav aria-label="Быстрая панель" className={bottom ? 'hud-rail hud-rail--bottom' : 'hud-rail'}>
+      {items.map((id) => {
+        const fighting = id === 'combat' && waveActive;
         return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => toggle(item.id)}
-            title={item.label}
-            aria-label={item.label}
-            aria-pressed={active}
-            data-tone={item.id === 'combat' ? 'danger' : undefined}
-            className={`hud-rail-btn relative flex items-center justify-center transition-colors hover:bg-white/[0.08] ${
-              bottom ? 'h-11 flex-1' : 'h-9 w-9'
-            }`}
-          >
-            <GameIcon icon={item.icon} size={bottom ? 19 : 17} mono />
-            {badge > 0 && (
-              <span
-                className="absolute right-0.5 top-0.5 min-w-3 rounded-full px-0.5 text-3xs font-bold leading-3 text-ink-950"
-                style={{ background: item.id === 'menu' ? 'var(--warning)' : 'var(--danger)' }}
-              >
-                {badge}
-              </span>
-            )}
-          </button>
+          <RailButton
+            key={id}
+            icon={MENU_ICON[id]}
+            label={menuItemLabel(id)}
+            active={isActive(id)}
+            tone={fighting ? 'danger' : undefined}
+            badge={id === 'menu' ? total : fighting ? enemies : 0}
+            warehouse={id === 'warehouse'}
+            onClick={() => press(id)}
+          />
         );
       })}
 
@@ -117,17 +153,15 @@ export function QuickRail({
         стрелки на поле в 390px не читаются.
       */}
       {!bottom && (
-        <button
-          type="button"
-          onClick={toggleFlows}
+        <RailButton
+          icon="swap_horiz"
+          label="Потоки"
           title={showFlows ? 'Скрыть потоки на карте' : 'Показать потоки: куда едут ресурсы и энергия (стрелки на карте)'}
-          aria-label="Потоки на карте"
-          aria-pressed={showFlows}
-          data-tone="flows"
-          className="hud-rail-btn hud-rail-btn--toggle relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
-        >
-          <GameIcon icon="truck" size={17} mono />
-        </button>
+          active={showFlows}
+          tone="flows"
+          toggle
+          onClick={toggleFlows}
+        />
       )}
 
       {/*
@@ -136,22 +170,20 @@ export function QuickRail({
         иконки рисуют и проверяют за большим экраном.
       */}
       {!bottom && showcaseAllowed && (
-        <button
-          type="button"
+        <RailButton
+          icon="palette"
+          label="Витрина"
+          title={showcaseActive ? 'Закрыть витрину и вернуться к базе' : 'Витрина карты: все здания и жилы во всех состояниях'}
+          active={showcaseActive}
+          tone="showcase"
+          toggle
           onClick={() => {
             const sc = useShowcaseStore.getState();
             if (sc.active) sc.close();
             else sc.open();
           }}
-          title={showcaseActive ? 'Закрыть витрину и вернуться к базе' : 'Витрина карты: все здания и жилы во всех состояниях'}
-          aria-label="Витрина карты"
-          aria-pressed={showcaseActive}
-          data-tone="showcase"
-          className="hud-rail-btn hud-rail-btn--toggle relative flex h-9 w-9 items-center justify-center border-t transition-colors hover:bg-white/[0.08]"
-        >
-          <GameIcon icon="palette" size={17} mono />
-        </button>
+        />
       )}
-    </div>
+    </nav>
   );
 }

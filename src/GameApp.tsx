@@ -134,6 +134,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
   const closeCheatPanel = useCallback(() => setShowCheatPanel(false), []);
   const closeAdmin = useCallback(() => setShowAdmin(false), []);
   const openProfile = useCallback(() => setShowProfile(true), []);
+  const openSaveManager = useCallback(() => setShowSaveManager(true), []);
   const openHelpModal = useCallback(() => setShowHelpModal(true), []);
   const openAdmin = useCallback(() => setShowAdmin(true), []);
   const openSaveManagerFromProfile = useCallback(() => {
@@ -370,7 +371,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       */}
       <AnnouncementBanner />
 
-      {/* Одна строка ресурсов вместо четырёх ярусов панелей (на телефоне — две) */}
+      {/* Шапка: две строки, а с 1700 px — одна (bigplan 73) */}
       <QuietBoundary label="Верхняя строка">
         <TopBar onOpenProfile={openProfile} compact={device.isMobile} />
       </QuietBoundary>
@@ -403,9 +404,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           поэтому развести их фиксированным отступом было нельзя — разводит flex.
         */}
         <div
-          className={`hud-corner pointer-events-none absolute left-3 z-20 flex flex-col items-start gap-2 ${
-            device.isMobile ? 'bottom-14' : 'bottom-3'
-          }`}
+          className="hud-corner pointer-events-none absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2"
         >
           {/* Легенда слоя «Потоки»: кнопки слоя на телефоне нет, значит и легенды. */}
           {!device.isMobile && (
@@ -447,7 +446,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           </QuietBoundary>
         </div>
         <QuietBoundary label="Правая панель">
-          <SidePanel streamOnline={streamStatus === 'open'} />
+          <SidePanel streamOnline={streamStatus === 'open'} onOpenProfile={openProfile} onOpenSaves={openSaveManager} />
         </QuietBoundary>
       </main>
 

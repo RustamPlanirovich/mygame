@@ -16,7 +16,7 @@ export type PanelSectionId =
   | 'market'
   // Вольный торговец (Scens/15, §4): появляется только после сцены знакомства.
   | 'trader'
-  // Журнал фрагментов архива (Scens/15, §2): появляется с первым фрагментом.
+  // «Журнал»: события, реплики ИКАРа и фрагменты архива (Scens/15, §2); появляется с первой репликой.
   | 'archive'
   | 'finance'
   | 'analytics'
@@ -27,7 +27,6 @@ export type PanelSectionId =
   | 'platforms'
   | 'fleet'
   | 'logistics'
-  | 'events'
   | 'achievements'
   | 'megastructures'
   | 'help'
@@ -65,6 +64,12 @@ export type IcarusTabId = 'automation' | 'defense' | 'production' | 'recon';
 /** Вкладки «Престижа»: цель «Вознесение» обязана открыть вознесение, а не красную кнопку сброса (bigplan 73). */
 export type PrestigeTabId = 'prestige' | 'ascension';
 
+/** Вкладки «Журнала»: что случилось, что сказал ИКАР, что восстановлено из архива. */
+export type JournalTabId = 'events' | 'lines' | 'fragments';
+
+/** Вкладки «Гильдии». */
+export type GuildTabId = 'guild' | 'leaders';
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
@@ -87,6 +92,22 @@ interface UiState {
   prestigeTab: PrestigeTabId;
   setPrestigeTab: (tab: PrestigeTabId) => void;
   openPrestige: (tab: PrestigeTabId) => void;
+
+  /** Вкладка «Журнала»; null — раздел выберет сам: события, если они были, иначе реплики. */
+  journalTab: JournalTabId | null;
+  setJournalTab: (tab: JournalTabId) => void;
+  openJournal: (tab: JournalTabId) => void;
+
+  guildTab: GuildTabId;
+  setGuildTab: (tab: GuildTabId) => void;
+
+  /**
+   * Здание, которое каталог обязан показать первой строкой и в рамке (bigplan 73). Цель «поставьте
+   * плавильню» открывала каталог на вкладке прошлого раза, и плавильни в нём не было видно. Время —
+   * в паре со зданием: повторное нажатие «Показать где» снова прокручивает список к нему.
+   */
+  buildFocus: { buildingId: string; at: number } | null;
+  setBuildFocus: (buildingId: string | null) => void;
 
   /**
    * Окно «Склад». Жило в useState шапки, и открыть его могла только она: ни меню, ни нижняя полоса
@@ -135,9 +156,11 @@ interface UiState {
   /**
    * Клетка, к которой надо привести карту: «Показать где» (bigplan 71). Карта встаёт на неё и
    * несколько секунд подсвечивает. Время — в паре с клеткой: повторное нажатие ведёт туда же снова.
+   * `building` — показываем само здание; без него — место под постройку, и рамка гаснет, когда
+   * клетку заняли.
    */
-  mapHint: { x: number; y: number; at: number } | null;
-  showTile: (coord: { x: number; y: number }) => void;
+  mapHint: { x: number; y: number; at: number; building?: boolean } | null;
+  showTile: (coord: { x: number; y: number; building?: boolean }) => void;
 
   /**
    * Место под одно сообщение внизу открытой на весь экран панели: поверх неё плашка закрывала
@@ -155,16 +178,9 @@ interface UiState {
   clearContactDrafts: () => void;
 }
 
-/*
- * На телефоне панель разворачивается на весь экран, поэтому стартуем с закрытой:
- * первым делом игрок должен увидеть карту. На десктопе панель занимает 400px справа
- * и меню разделов при входе полезно.
- */
-const initialSection: PanelSectionId | null =
-  typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches ? null : 'menu';
-
 export const useUiStore = create<UiState>((set) => ({
-  section: initialSection,
+  // Закрыта и на компьютере: меню само открывалось при каждом входе, и базу за ним искали (bigplan 73).
+  section: null,
   open: (section) => set({ section }),
   close: () => set({ section: null }),
   toggle: (section) =>
@@ -180,6 +196,16 @@ export const useUiStore = create<UiState>((set) => ({
   prestigeTab: 'prestige',
   setPrestigeTab: (prestigeTab) => set((state) => (state.prestigeTab === prestigeTab ? state : { prestigeTab })),
   openPrestige: (prestigeTab) => set({ section: 'prestige', prestigeTab }),
+
+  journalTab: null,
+  setJournalTab: (journalTab) => set({ journalTab }),
+  openJournal: (journalTab) => set({ section: 'archive', journalTab }),
+
+  guildTab: 'guild',
+  setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),
+
+  buildFocus: null,
+  setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),
 
   warehouseOpen: false,
   setWarehouseOpen: (warehouseOpen) => set((state) => (state.warehouseOpen === warehouseOpen ? state : { warehouseOpen })),
@@ -224,7 +250,7 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => (state.isBoxSelecting === active ? state : { isBoxSelecting: active })),
 
   mapHint: null,
-  showTile: ({ x, y }) => set({ mapHint: { x, y, at: Date.now() } }),
+  showTile: ({ x, y, building }) => set({ mapHint: { x, y, at: Date.now(), building } }),
 
   noticeSlot: null,
   setNoticeSlot: (noticeSlot) => set({ noticeSlot }),

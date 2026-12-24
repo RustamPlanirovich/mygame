@@ -15,6 +15,7 @@ import { BaseTileView } from './inspector/BaseTileView';
 import { EmptyTileView } from './inspector/EmptyTileView';
 import { BuildingInspector } from './inspector/BuildingInspector';
 import type { BuildingTileContext, DepositInfo } from './inspector/model';
+import { BuildingsList } from './BuildingsList';
 
 /**
  * Инспектор выбранной клетки.
@@ -128,7 +129,7 @@ export function TileInspector() {
         ) : null}
 
         {!grid.selected ? (
-          <div className="text-sm text-cyber-text-dim">Выберите клетку на карте.</div>
+          <BuildingsList />
         ) : isBaseSelected ? (
           <BaseTileView grid={grid} basePos={basePos} />
         ) : ctx ? (

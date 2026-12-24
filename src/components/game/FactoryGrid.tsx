@@ -2590,8 +2590,12 @@ export function FactoryGrid() {
     }
 
     // Клетка из «Показать где»: мигает, пока на ней ничего не поставили.
-    const hint = showcase || onPlatform ? null : useUiStore.getState().mapHint;
-    const hinted = hint !== null && nowMs - hint.at < HINT_MS && !grid.tiles[`${hint.x},${hint.y}`];
+    const hint = showcase ? null : useUiStore.getState().mapHint;
+    const hinted =
+      hint !== null &&
+      nowMs - hint.at < HINT_MS &&
+      // Здание из списка «Здания» — рамка вокруг него; место под постройку — пока его не заняли.
+      (hint.building ? true : !onPlatform && !grid.tiles[`${hint.x},${hint.y}`]);
 
     const shown = alarm || cells.jobs.length > 0 || enemies.length > 0 || hinted;
     if (!shown && !liveShownRef.current) return;

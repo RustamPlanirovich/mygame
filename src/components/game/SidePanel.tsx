@@ -1,14 +1,15 @@
-import { Suspense, useCallback, useEffect, useMemo, useRef } from 'react';
+import { Suspense, useCallback, useEffect, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { getBasePos } from '../../core/systems/baseGrid';
 import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
-import { ArchivePanel } from './ArchivePanel';
 import { dropBuilding } from '../../features/placement';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { selectChapterPrestige } from '../../core/constants/chapters';
+import { MENU_ICON, type MenuItemId } from '../../core/constants/menu';
+import { SECTION_LABEL } from '../../core/constants/sectionLabels';
 import { activeGridOf } from '../../core/systems/activeGrid';
 import { canOpenSection } from '../../core/systems/sectionAccess';
 import { panelForTile } from '../../core/systems/tilePanel';
@@ -20,10 +21,8 @@ import { PanelBoundary } from '../ErrorBoundary';
 import { ChevronLeft, X } from 'lucide-react';
 
 import { BuildPanel } from './BuildPanel';
+import { MainMenu } from './MainMenu';
 import { TileInspector } from './TileInspector';
-import { useChatStore } from '../../features/chatStore';
-import { selectContactBadge, useContactStore } from '../../features/contactStore';
-import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
 
 /*
  * ЛЕНИВАЯ ЗАГРУЗКА ПАНЕЛЕЙ (bigplan.md, пункт 34)
@@ -55,7 +54,8 @@ const GalaxyMap = lazyWithRetry(() => import('./GalaxyMap').then((m) => ({ defau
 const PlatformsPanel = lazyWithRetry(() => import('./PlatformsPanel').then((m) => ({ default: m.PlatformsPanel })));
 const FleetPanel = lazyWithRetry(() => import('./FleetPanel').then((m) => ({ default: m.FleetPanel })));
 const IntergalacticLogisticsPanel = lazyWithRetry(() => import('./IntergalacticLogisticsPanel').then((m) => ({ default: m.IntergalacticLogisticsPanel })));
-const RandomEventsPanel = lazyWithRetry(() => import('./RandomEventsPanel').then((m) => ({ default: m.RandomEventsPanel })));
+const JournalPanel = lazyWithRetry(() => import('./JournalPanel').then((m) => ({ default: m.JournalPanel })));
+const GuildSection = lazyWithRetry(() => import('./GuildSection').then((m) => ({ default: m.GuildSection })));
 const AchievementsPanel = lazyWithRetry(() => import('./AchievementsPanel'));
 const MegastructuresPanel = lazyWithRetry(() => import('./MegastructuresPanel').then((m) => ({ default: m.MegastructuresPanel })));
 const QuestsPanel = lazyWithRetry(() => import('./QuestsPanel').then((m) => ({ default: m.QuestsPanel })));
@@ -70,101 +70,49 @@ const PlansPanel = lazyWithRetry(() => import('./plans').then((m) => ({ default:
 
 
 /*
- * Правая панель. Одна оболочка — заголовок с акцентной полосой, «назад» и крестик —
- * и один раздел внутри. Раньше оболочка и роутинг жили в SidePanelTabs вместе с
- * главным меню-списком в один столбец: до «Экспедиции» приходилось скроллить весь
- * список из 24 пунктов. Теперь меню — сетка из двух колонок по группам, а сама
- * панель лежит НАД картой (карта больше не сжимается при открытии, камера не прыгает).
+ * Правая панель. Одна оболочка — заголовок с акцентной полосой, «назад» и крестик — и один раздел
+ * внутри. Панель лежит НАД картой: карта не сжимается при открытии, камера не прыгает. Какие есть
+ * разделы и как они зовутся — core/constants/menu.ts и sectionLabels.ts; здесь только, что рисовать.
+ *
+ * Разделы с пропсами (энергия, финансы, поручения, чат) рендерятся отдельно в renderSection().
  */
+const SECTION_COMPONENT: Partial<Record<PanelSectionId, React.ComponentType>> = {
+  build: BuildPanel,
+  inspector: TileInspector,
+  chains: ProductionChainVisualizer,
+  plans: PlansPanel,
+  analytics: AnalyticsPanel,
+  research: ResearchPanel,
+  /*
+   * Ядро ИКАРа (Scens/17, §4.5): подпрограммы, Эгида, Нано-рой, апгрейды ядра, матрица,
+   * навигационная карта. id раздела — 'demons' по историческим причинам: на него
+   * завязаны горячие клавиши и ссылки.
+   */
+  demons: IcarusCorePanel,
+  prestige: PrestigePanel,
+  culture: CulturePanel,
+  politics: PoliticsPanel,
+  megastructures: MegastructuresPanel,
+  artifacts: ArtifactsPanel,
+  combat: CombatPanel,
+  expedition: ExpeditionPanel,
+  galaxies: GalaxyMap,
+  platforms: PlatformsPanel,
+  fleet: FleetPanel,
+  market: MarketPanel,
+  trader: TraderPanel,
+  logistics: IntergalacticLogisticsPanel,
+  achievements: AchievementsPanel,
+  rewards: DailyRewardsPanel,
+  daily: DailyMapPanel,
+  guild: GuildSection,
+  contact: ContactPanel,
+  archive: JournalPanel,
+  help: HelpPanel,
+  settings: SettingsPanel,
+};
 
-interface Section {
-  id: PanelSectionId;
-  label: string;
-  icon: string;
-  /** Разделы с пропсами рендерятся отдельно в renderSection(). */
-  Component?: React.ComponentType;
-}
-
-interface SectionGroup {
-  title: string;
-  items: Section[];
-}
-
-/*
- * Порядок групп и пунктов — по частоте (Scens/17, §3.7): сначала то, что нажимают десятки раз
- * за сессию, «Прочее» — внизу. Экономика ниже развития и космоса: в первой главе её нет вовсе,
- * а со второй она нужна реже, чем строительство и исследования.
- */
-const GROUPS: SectionGroup[] = [
-  {
-    title: 'Фабрика',
-    items: [
-      { id: 'build', label: 'Строительство', icon: 'crane', Component: BuildPanel },
-      { id: 'inspector', label: 'Инспектор', icon: 'eye', Component: TileInspector },
-      { id: 'chains', label: 'Цепочки', icon: 'network', Component: ProductionChainVisualizer },
-      { id: 'power', label: 'Энергия и экология', icon: 'bolt' },
-      // Планы (пункт 37) стоят рядом с цепочками: там игрок понимает, ЧТО нужно, здесь — записывает.
-      { id: 'plans', label: 'Планы', icon: 'clipboard', Component: PlansPanel },
-      { id: 'analytics', label: 'Аналитика', icon: 'chartBars', Component: AnalyticsPanel },
-    ],
-  },
-  {
-    title: 'Развитие',
-    items: [
-      { id: 'research', label: 'Исследования', icon: 'research', Component: ResearchPanel },
-      /*
-       * Ядро ИКАРа (Scens/17, §4.5): подпрограммы, Эгида, Нано-рой, апгрейды ядра, матрица,
-       * навигационная карта. id раздела — 'demons' по историческим причинам: на него
-       * завязаны горячие клавиши и ссылки.
-       */
-      { id: 'demons', label: 'Ядро ИКАРа', icon: 'memory', Component: IcarusCorePanel },
-      { id: 'prestige', label: 'Престиж', icon: 'starburst', Component: PrestigePanel },
-      { id: 'culture', label: 'Культура', icon: 'statue', Component: CulturePanel },
-      { id: 'politics', label: 'Политика', icon: 'crown', Component: PoliticsPanel },
-      { id: 'megastructures', label: 'Мегаструктуры', icon: 'megastructure', Component: MegastructuresPanel },
-      { id: 'artifacts', label: 'Артефакты', icon: 'gem', Component: ArtifactsPanel },
-    ],
-  },
-  {
-    title: 'Космос и бой',
-    items: [
-      { id: 'combat', label: 'Бой', icon: 'swords', Component: CombatPanel },
-      { id: 'expedition', label: 'Экспедиция', icon: 'telescope', Component: ExpeditionPanel },
-      { id: 'galaxies', label: 'Галактики', icon: 'galaxy', Component: GalaxyMap },
-      { id: 'platforms', label: 'Платформы', icon: 'platform', Component: PlatformsPanel },
-      { id: 'fleet', label: 'Флот', icon: 'rocket', Component: FleetPanel },
-    ],
-  },
-  {
-    title: 'Экономика',
-    items: [
-      { id: 'market', label: 'Рынок', icon: 'market', Component: MarketPanel },
-      // Торговец стоит рядом с рынком: это первое, что игрок про торговлю узнаёт.
-      { id: 'trader', label: 'Торговец', icon: 'handshake', Component: TraderPanel },
-      { id: 'finance', label: 'Финансы', icon: 'bank' },
-      { id: 'logistics', label: 'Логистика', icon: 'truck', Component: IntergalacticLogisticsPanel },
-    ],
-  },
-  {
-    title: 'Прочее',
-    items: [
-      { id: 'quests', label: 'Поручения', icon: 'quest' },
-      { id: 'achievements', label: 'Достижения', icon: 'trophy', Component: AchievementsPanel },
-      { id: 'events', label: 'События', icon: 'siren', Component: RandomEventsPanel },
-      { id: 'rewards', label: 'Награды', icon: 'gift', Component: DailyRewardsPanel },
-      // Карта дня (Scens/19, этап 7): общая раскладка на сутки, зачёт — пик производства за 30 минут.
-      { id: 'daily', label: 'Карта дня', icon: 'event', Component: DailyMapPanel },
-      { id: 'chat', label: 'Чат', icon: 'chat' },
-      { id: 'contact', label: 'Связь', icon: 'support', Component: ContactPanel },
-      // Архив — рядом со справкой: это чтение, а не механика.
-      { id: 'archive', label: 'Архив', icon: 'book', Component: ArchivePanel },
-      { id: 'help', label: 'Справка', icon: 'question', Component: HelpPanel },
-      { id: 'settings', label: 'Настройки', icon: 'gear', Component: SettingsPanel },
-    ],
-  },
-];
-
-const SECTIONS: Section[] = GROUPS.flatMap((g) => g.items);
+const SECTION_IDS = Object.keys(SECTION_LABEL) as PanelSectionId[];
 
 /** Здание «в руке» на активной сетке — базе или платформе. */
 const armedBuild = (): string | null => activeGridOf(useGameStore.getState()).grid.selectedBuildId ?? null;
@@ -188,7 +136,16 @@ function PowerSection() {
   );
 }
 
-export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
+export function SidePanel({
+  streamOnline = true,
+  onOpenProfile,
+  onOpenSaves,
+}: {
+  streamOnline?: boolean;
+  /** Профиль и сохранения — окна поверх игры, ими владеет GameApp; меню только зовёт их. */
+  onOpenProfile: () => void;
+  onOpenSaves: () => void;
+}) {
   const section = useUiStore((s) => s.section);
   const openSection = useUiStore((s) => s.open);
   const close = useUiStore((s) => s.close);
@@ -214,21 +171,6 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     }),
   );
 
-  const activeEventsCount = useGameStore(
-    (s) => s.randomEvents.activeEvents.filter((e) => e.status === 'pending').length,
-  );
-  const recentAchievements = useGameStore(
-    (s) => s.achievements.recentlyUnlocked.filter((a) => Date.now() - a.unlockedAt < 10000).length,
-  );
-  const claimableQuests = useGameStore(
-    (s) => s.quests.activeQuests.filter((q) => q.isCompleted && q.isActive).length,
-  );
-  const chatUnread = useChatStore((s) => s.unread);
-  const contactBadge = useContactStore(selectContactBadge);
-  // Закреплённые и ещё не сделанные пункты планов (пункт 37): игрок закрепил их именно затем,
-  // чтобы не забыть, поэтому счётчик виден и с закрытой панелью.
-  const pinnedPlanItems = usePlansStore(selectPinnedOpenCount);
-
   /*
    * Главы (Scens/15, §5): раздел, до которого игрок ещё не дошёл, НЕ показывается вовсе.
    * Не серая кнопка — серая кнопка задаёт вопрос «почему нельзя?», а отсутствие раздела
@@ -237,7 +179,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const openIds = useGameStore(
     useShallow((s) => {
       const prestige = selectChapterPrestige(s);
-      return SECTIONS.filter((item) => canOpenSection(s, item.id, prestige)).map((item) => item.id);
+      return SECTION_IDS.filter((id) => canOpenSection(s, id, prestige));
     }),
   );
   const quests = useGameStore((s) => s.quests.activeQuests);
@@ -260,6 +202,9 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
 
   const selectedKey = grid.selected ? `${grid.selected.x},${grid.selected.y}` : null;
   const buildingOnTile = selectedKey ? grid.tiles[selectedKey] : null;
+  const tileBuildingName = useGameStore((s) =>
+    buildingOnTile ? (s.buildings.find((b) => b.id === buildingOnTile)?.name ?? null) : null,
+  );
   const basePos = getBasePos(grid);
   const isBaseTile =
     !grid.onPlatform &&
@@ -293,14 +238,15 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   }, [grid.tiles, grid.armed]);
 
   /*
-   * Escape: сначала снимает режим строительства, потом закрывает панель. Модальные окна
-   * (профиль, карты, админка) ловят Escape сами, поэтому пока открыто окно — не мешаем:
-   * иначе один Escape закрывал бы и окно, и панель под ним.
+   * Escape: сначала снимает режим строительства, потом закрывает панель. Окна поверх (профиль,
+   * админка, «Склад» из шапки) ловят Escape сами, поэтому пока открыто окно — не мешаем: иначе один
+   * Escape закрывал бы и окно, и панель под ним. Смотрим на роль, а не на класс `.modal-shell`: у
+   * «Склада» его нет, и раздел под ним закрывался вместе с ним (bigplan 73).
    */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (document.querySelector('.modal-shell')) return;
+      if (document.querySelector('.modal-shell, [role="dialog"]')) return;
       // Рука — у активной сетки: на платформе Escape её не освобождал (bigplan 71).
       if (dropBuilding()) return;
       if (useUiStore.getState().section !== null) {
@@ -312,28 +258,24 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const badges = useMemo<Partial<Record<PanelSectionId, number>>>(
-    () => ({
-      events: activeEventsCount,
-      achievements: recentAchievements,
-      quests: claimableQuests,
-      // Новые сообщения чата, пришедшие пока панель закрыта (пункты 12, 13):
-      // иначе чат в меню разделов ничем не отличается от пустого.
-      chat: chatUnread,
-      contact: contactBadge,
-      plans: pinnedPlanItems,
-    }),
-    [activeEventsCount, recentAchievements, claimableQuests, chatUnread, contactBadge, pinnedPlanItems],
-  );
-
-  // Пустая группа тоже исчезает: заголовок «Экономика» без единого пункта сообщал бы, что спрятано.
-  const visibleGroups = useMemo(
-    () =>
-      GROUPS.map((group) => ({ ...group, items: group.items.filter((item) => openIds.includes(item.id)) })).filter(
-        (group) => group.items.length > 0,
-      ),
-    [openIds],
-  );
+  /*
+   * С клавиатуры: открыли раздел — фокус на его заголовке, закрыли — обратно на кнопке, с которой
+   * пришли (bigplan 73). Иначе Tab после открытия шёл дальше по полосе, а в панель не попадал.
+   */
+  const headerRef = useRef<HTMLDivElement | null>(null);
+  const cameFrom = useRef<HTMLElement | null>(null);
+  const isOpen = section !== null;
+  useEffect(() => {
+    if (!isOpen) return;
+    const focused = document.activeElement;
+    cameFrom.current = focused instanceof HTMLElement && focused !== document.body ? focused : null;
+    // Нажатие по карте фокуса не ставит, и забирать его у неё незачем.
+    if (cameFrom.current) headerRef.current?.focus({ preventScroll: true });
+    return () => {
+      const back = cameFrom.current;
+      if (back?.isConnected) back.focus({ preventScroll: true });
+    };
+  }, [isOpen]);
 
   const handleClose = () => {
     close();
@@ -374,53 +316,37 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const locked = section !== 'menu' && !openIds.includes(section);
   const guardedSection: PanelSectionId = locked ? 'menu' : section;
 
-  const active = SECTIONS.find((s) => s.id === guardedSection);
+  // Выбрана клетка — в заголовке то, что на ней стоит: «Плавильня Стали», а не «Инспектор — (10, 8)».
   const title =
-    guardedSection === 'menu'
-      ? 'Управление'
-      : guardedSection === 'inspector' && grid.selected
-        ? `Инспектор — (${grid.selected.x}, ${grid.selected.y})`
-        : (active?.label ?? 'Управление');
+    guardedSection === 'inspector' && grid.selected
+      ? isBaseTile
+        ? 'Центральная база'
+        : (tileBuildingName ?? `Клетка ${grid.selected.x}, ${grid.selected.y}`)
+      : SECTION_LABEL[guardedSection];
+
+  const pickFromMenu = (id: MenuItemId) => {
+    const ui = useUiStore.getState();
+    if (id === 'warehouse') ui.setWarehouseOpen(true);
+    else if (id === 'profile') onOpenProfile();
+    else if (id === 'saves') onOpenSaves();
+    // «Рынок» и «Контракты» — одна панель: пункт обязан открыть названную им вкладку, а не прошлую.
+    else if (id === 'contracts') ui.openMarket('contracts');
+    else if (id === 'market') ui.openMarket('spot');
+    else {
+      // «Здания» из меню — это список, а не клетка, которую смотрели в прошлый раз.
+      if (id === 'inspector') selectTile(null);
+      openSection(id);
+    }
+  };
 
   const renderSection = () => {
     if (guardedSection === 'menu') {
       return (
-        <div className="p-2">
-          {locked && (
-            <p className="mb-2 rounded-md border px-2 py-1.5 text-xs text-content-secondary" style={{ borderColor: 'var(--edge)' }}>
-              Этот раздел ещё закрыт: он появится в меню по ходу игры.
-            </p>
-          )}
-          {visibleGroups.map((group) => (
-            <div key={group.title} className="mb-3">
-              <div className="px-1 pb-1 text-3xs font-semibold uppercase tracking-wider text-content-faint">
-                {group.title}
-              </div>
-              <div className="grid grid-cols-2 gap-1">
-                {group.items.map((item) => {
-                  const badge = badges[item.id] ?? 0;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => openSection(item.id)}
-                      className="relative flex items-center gap-2 rounded-md border px-2 py-2 text-left transition-colors hover:bg-white/[0.06]"
-                      style={{ borderColor: 'var(--edge)', background: 'var(--surface-3)' }}
-                    >
-                      <GameIcon icon={item.icon} size={15} className="shrink-0 text-info" />
-                      <span className="truncate text-xs text-content-secondary">{item.label}</span>
-                      {badge > 0 && (
-                        <span className="absolute right-1 top-1 rounded-full px-1 text-3xs font-bold text-ink-950" style={{ background: 'var(--warning)' }}>
-                          {badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </div>
+        <MainMenu
+          openIds={openIds}
+          notice={locked ? 'Этот раздел ещё закрыт: он появится в меню по ходу игры.' : undefined}
+          onPick={pickFromMenu}
+        />
       );
     }
 
@@ -437,7 +363,7 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
       return <ChatPanel streamOnline={streamOnline} />;
     }
 
-    const Component = active?.Component;
+    const Component = SECTION_COMPONENT[guardedSection];
     return Component ? <Component /> : null;
   };
 
@@ -450,12 +376,17 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         Градиент по ступеням azure и цвет текста — в hud.css (.hud-drawer-header): так их
         перекрашивает и палитра редактора, и стиль интерфейса.
       */}
-      <div className="hud-drawer-header flex h-9 shrink-0 items-center gap-1 px-1">
+      <div
+        ref={headerRef}
+        tabIndex={-1}
+        className="hud-drawer-header flex h-9 shrink-0 items-center gap-1 px-1 focus:outline-none"
+      >
         {section !== 'menu' && (
           <button
             type="button"
             onClick={() => openSection('menu')}
-            title="Все разделы"
+            title="Меню"
+            aria-label="Меню"
             className="hud-drawer-btn flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
           >
             <ChevronLeft size={17} />
@@ -463,13 +394,14 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         )}
         {/* Единый заголовок (Scens/17, §5.4): иконка раздела + название + «назад/закрыть». */}
         <span className="hud-drawer-title flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-sm font-bold">
-          <GameIcon icon={guardedSection === 'menu' ? 'grid_view' : (active?.icon ?? 'grid_view')} size={15} mono />
+          <GameIcon icon={MENU_ICON[guardedSection]} size={15} mono />
           <span className="truncate">{title}</span>
         </span>
         <button
           type="button"
           onClick={handleClose}
           title="Закрыть панель (карта на весь экран)"
+          aria-label="Закрыть панель"
           className="hud-drawer-btn flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
         >
           <X size={17} />
@@ -479,10 +411,12 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
       {/*
         Suspense вокруг раздела, а не вокруг каждой панели: границы загрузки достаточно одной,
         а заглушка одинаковая. Ключ по разделу — чтобы при переключении показывалась заглушка
-        нового раздела, а не подвисал предыдущий.
+        нового раздела, а не подвисал предыдущий. Ключ на прокручиваемом блоке — ради прокрутки: раздел
+        открывался с того места, где остановился прошлый, и «Сфера Дайсона» — с низа страницы (bigplan 73).
       */}
       <div
-        className="hud-drawer-body min-h-0 flex-1 overflow-y-auto"
+        key={guardedSection}
+        className={`hud-drawer-body min-h-0 flex-1 ${guardedSection === 'menu' ? 'overflow-hidden' : 'overflow-y-auto'}`}
         onClickCapture={() => {
           armedBeforeClick.current = armedBuild();
         }}

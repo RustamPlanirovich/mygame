@@ -16,7 +16,7 @@ const open = (state: SectionAccessState, sections: PanelSectionId[]) => sections
 
 describe('открыт ли раздел', () => {
   it('новичку закрыто то, что ещё не пришло шагом или главой', () => {
-    expect(open(game(), ['build', 'inspector', 'contact', 'market', 'finance', 'demons', 'achievements', 'daily', 'events'])).toEqual([
+    expect(open(game(), ['build', 'inspector', 'contact', 'market', 'finance', 'demons', 'achievements', 'daily', 'guild'])).toEqual([
       'build', 'inspector', 'contact',
     ]);
   });
@@ -27,10 +27,10 @@ describe('открыт ли раздел', () => {
 
   it('в забеге карты дня её раздел открыт с первой секунды — и только он', () => {
     const run = game({ daily: { day: '2026-12-24', seed: 1, startedAt: 0, submittedScore: null } });
-    expect(open(run, ['daily', 'events', 'rewards'])).toEqual(['daily']);
+    expect(open(run, ['daily', 'achievements', 'rewards'])).toEqual(['daily']);
   });
 
-  it('торговец — после знакомства, архив — когда есть что читать', () => {
+  it('торговец — после знакомства, журнал — когда есть что читать', () => {
     const later = { prestige: { prestigeCount: 3 } };
     expect(open(game(later), ['trader', 'archive'])).toEqual([]);
     expect(open(game({ ...later, npcTrader: { met: true }, icarus: { archive: [], log: [{ id: 'x' }] } }), ['trader', 'archive'])).toEqual([

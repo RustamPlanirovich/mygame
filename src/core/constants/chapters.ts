@@ -106,7 +106,7 @@ export const CHAPTERS: readonly Chapter[] = [
      * Демоны-торговцы — тоже здесь: Smart-Broker продаёт на бирже, Снабженец на ней
      * покупает, и в первом забеге оба были дырой в стене, за которой биржи «нет».
      */
-    sections: ['market', 'finance', 'chat'],
+    sections: ['market', 'finance', 'chat', 'guild'],
     // Военная эра: оружие, радары, атом, турели Mk.II — второй забег, когда база уже стоит.
     maxEra: 4,
     demons: ['smart_broker', 'supplier'],

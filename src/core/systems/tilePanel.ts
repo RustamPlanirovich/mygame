@@ -25,7 +25,8 @@ export interface TilePanelInput {
 
 /** Раздел, который открыть; `map` — закрыть всё и остаться на карте; null — ничего не менять. */
 export function panelForTile(input: TilePanelInput): PanelSectionId | 'map' | null {
-  if (!input.selected) return input.section === 'inspector' ? 'menu' : null;
+  // Клетку отпустили, а «Здания» остаются: без клетки в них список стоящих (bigplan 73), не пустота.
+  if (!input.selected) return null;
   // Раздел уже открыт — значит, действие шло из него (снос в инспекторе), а не с карты.
   if (input.fullscreen && input.section === null && (input.justBuilt || input.stillInHand)) return 'map';
   return input.occupied ? 'inspector' : 'build';

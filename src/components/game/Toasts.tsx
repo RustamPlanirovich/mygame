@@ -90,7 +90,8 @@ function useNow(active: boolean, intervalMs = 250) {
 
 export function Toasts() {
   const openSection = useUiStore((s) => s.open);
-  const eventsOpen = useSectionOpen('events');
+  const openJournal = useUiStore((s) => s.openJournal);
+  const eventsOpen = useSectionOpen('archive');
   const { isDesktop, screenHeight } = useDevice();
   // Телефон с открытой панелью: место под сообщение даёт сама панель.
   const panelSlot = useUiStore((s) => s.noticeSlot);
@@ -187,7 +188,7 @@ export function Toasts() {
         priority: 2,
         at: e.at,
         onDismiss: () => setEventToasts((prev) => prev.filter((t) => t.id !== e.id)),
-        ...(eventsOpen ? { onClick: () => openSection('events') } : {}),
+        ...(eventsOpen ? { onClick: () => openJournal('events') } : {}),
       });
     }
 
@@ -228,7 +229,7 @@ export function Toasts() {
 
     // Важнее — выше; при равной важности — новее выше.
     return list.sort((a, b) => a.priority - b.priority || b.at - a.at);
-  }, [liveSignal, now, uiNotices, eventToasts, gameNotices, dismissedGame, scenarioVisible, claimSignal, removeUiNotice, openSection, eventsOpen, isDesktop, offers, dismissOffer]);
+  }, [liveSignal, now, uiNotices, eventToasts, gameNotices, dismissedGame, scenarioVisible, claimSignal, removeUiNotice, openSection, openJournal, eventsOpen, isDesktop, offers, dismissOffer]);
 
   const lowScreen = screenHeight < LOW_SCREEN_PX;
   const visible = items.slice(0, panelSlot || lowScreen ? 1 : MAX_VISIBLE);
@@ -311,9 +312,9 @@ export function Toasts() {
             type="button"
             className="pointer-events-auto self-end rounded px-2 py-0.5 text-[10px] text-content-muted hover:text-content-primary"
             style={{ background: 'var(--surface-2)' }}
-            onClick={() => openSection('events')}
+            onClick={() => openJournal('events')}
           >
-            ещё {overflow} ▸ События
+            ещё {overflow} ▸ Журнал
           </button>
         ) : (
           <span

@@ -310,7 +310,7 @@ export const SCENARIO: ScenarioStep[] = [
     id: 'scale',
     // Всё, чему цепочка не учит, приходит пакетом на масштабе — с репликой ИКАРа (icarus/lines.ts).
     opens: {
-      sections: ['analytics', 'expedition', 'events', 'rewards', 'achievements', 'daily'],
+      sections: ['analytics', 'expedition', 'rewards', 'achievements', 'daily'],
       buildCategories: ['other'],
     },
     title: 'Станция выросла, а работает как маленькая',

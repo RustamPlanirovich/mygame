@@ -28,7 +28,6 @@ function countProducingBuildings(buildings: Building[], resource: ResourceType):
 export function WarehousePopover(props: {
   open: boolean;
   onClose: () => void;
-  anchorRef: React.RefObject<HTMLButtonElement | null>;
   resources: Record<ResourceType, { amount: Decimal; max: Decimal; production: Decimal }>;
   // В сторе buildings — массив; раньше проп был объявлен как Record и совпадал только
   // потому, что Object.values() одинаково работает и с массивом.
@@ -39,7 +38,7 @@ export function WarehousePopover(props: {
   isFull?: boolean;
   maxPins?: number;
 }) {
-  const { open, onClose, anchorRef, resources, buildings, isPinned, togglePin } = props;
+  const { open, onClose, resources, buildings, isPinned, togglePin } = props;
   const pinLimitReached = props.isFull ?? false;
   const maxPins = props.maxPins ?? 0;
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -56,12 +55,12 @@ export function WarehousePopover(props: {
     // `pointerdown`, а не `mousedown`: касание карты гасит мышиные события (FactoryGrid, аудит
     // 12.2026, п. 114), и на телефоне окно склада осталось бы висеть поверх неё.
     const onDown = (e: PointerEvent) => {
-      const t = e.target as Node | null;
+      const t = e.target as Element | null;
       if (!t) return;
-      const panel = panelRef.current;
-      const anchor = anchorRef.current;
-      if (panel && panel.contains(t)) return;
-      if (anchor && anchor.contains(t)) return;
+      if (panelRef.current?.contains(t)) return;
+      // Кнопки, которые склад открывают (шапка, нижняя полоса), закрывают его сами: иначе нажатие
+      // закрыло бы окно здесь и тут же открыло снова.
+      if (t.closest?.('[data-warehouse-toggle]')) return;
       onClose();
     };
 
@@ -71,7 +70,7 @@ export function WarehousePopover(props: {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onDown);
     };
-  }, [open, onClose, anchorRef]);
+  }, [open, onClose]);
 
   const entries = useMemo(() => {
     const all = Object.keys(resources) as ResourceType[];
