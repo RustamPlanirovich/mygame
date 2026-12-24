@@ -334,6 +334,16 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
     expect((await call(p, 'DELETE', `/api/slots/${c}`)).status).toBe(404);
   });
 
+  it('новая игра без сохранений: 404 прежним вкладкам, обычный ответ — тем, кто о нём попросил', async () => {
+    const p = await newPlayer();
+    const old = await call(p, 'GET', `/api/saves/latest/manual?slotId=${p.slotId}`);
+    const now = await call(p, 'GET', `/api/saves/latest/manual?empty=ok&slotId=${p.slotId}`);
+    expect(old.status).toBe(404);
+    expect(now.status).toBe(200);
+    expect(now.body).toEqual(old.body);
+    expect(now.body).toMatchObject({ ok: false, error: 'NO_SAVES_FOR_SLOT' });
+  });
+
   it('последний слот удалён: сейв отклоняется, а не пишется в никуда', async () => {
     const p = await newPlayer();
     await auto(p, 1);

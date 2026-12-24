@@ -742,7 +742,14 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
         ORDER BY (save_type = 'manual' AND COALESCE(vault_seq < $2, FALSE)), updated_at DESC, id DESC LIMIT 1`,
       [slotId, vaultSeq]
     );
-    if (rows.length === 0) throw new Refusal(404, 'NO_SAVES_FOR_SLOT', { vaultSeq });
+    if (rows.length === 0) {
+      const nothing = new Refusal(404, 'NO_SAVES_FOR_SLOT', { vaultSeq });
+      // Новая игра — не ошибка, а 404 у каждого новичка краснел в консоли. Вкладки прежних сборок
+      // ждут именно 404, поэтому обычный ответ получает только тот, кто сам о нём попросил.
+      if (req.query.empty !== 'ok') throw nothing;
+      res.json(nothing.body);
+      return;
+    }
     res.json({
       ok: true,
       save: rows[0],

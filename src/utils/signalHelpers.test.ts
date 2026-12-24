@@ -8,6 +8,7 @@ import {
   generateSignalReward,
   getSignalRewardDescription,
 } from './signalHelpers';
+import Decimal from 'break_eternity.js';
 import type { ActiveSignal, SignalType } from '../core/gameTypes';
 
 afterEach(() => vi.restoreAllMocks());
@@ -39,5 +40,23 @@ describe('бусты сигналов', () => {
     expect(calculateNextSignalTime()).toBe(2 * 60_000);
     vi.spyOn(Math, 'random').mockReturnValue(1);
     expect(calculateNextSignalTime()).toBe(5 * 60_000);
+  });
+});
+
+describe('описание награды сигнала (bigplan 71)', () => {
+  const cache = (kinds: number) =>
+    getSignalRewardDescription({
+      type: 'resources',
+      resources: Object.fromEntries(['ore', 'ice', 'carbon', 'steel', 'copper'].slice(0, kinds).map((r) => [r, new Decimal(5)])),
+    });
+
+  it('число склоняется', () => {
+    expect([1, 2, 5].map(cache)).toEqual(['1 вид ресурсов', '2 вида ресурсов', '5 видов ресурсов']);
+    expect(getSignalRewardDescription({ type: 'instant', researchPoints: new Decimal(1) })).toBe('1 очко исследований');
+    expect(getSignalRewardDescription({ type: 'instant', researchPoints: new Decimal(30) })).toBe('30 очков исследований');
+  });
+
+  it('крупные числа — как во всей игре, а не по языку браузера', () => {
+    expect(getSignalRewardDescription(generateSignalReward('lucky_find', {}))).toBe('4 вида ресурсов, 10.00K ₡');
   });
 });

@@ -23,6 +23,7 @@ import {
   maxEraForPrestige,
   selectChapterPrestige,
 } from '../../core/constants/chapters';
+import { canOpenSection } from '../../core/systems/sectionAccess';
 import { GameIcon } from '../ui/icons';
 
 function formatPlaytime(totalSeconds: number): string {
@@ -57,6 +58,8 @@ export function ProfileStats({ onNavigate }: { onNavigate: () => void }) {
   const totalTech = Object.values(TECHNOLOGIES).filter((t) => t.era <= eraCap).length;
   const unlockedTech = Object.values(technologies).filter(Boolean).length;
   const map = mapId ? getMapDefinition(mapId) : null;
+  // Окно профиля открыто недолго, а раздел за это время не откроется: читаем один раз на отрисовку.
+  const isOpen = (section: PanelSectionId) => canOpenSection(useGameStore.getState(), section, prestigeCount);
 
   const playtimeSeconds =
     (stats?.totalPlayTime ?? 0) +
@@ -103,7 +106,7 @@ export function ProfileStats({ onNavigate }: { onNavigate: () => void }) {
         const cls =
           'flex w-full items-center gap-2 rounded-md border px-3 py-2 text-left';
         const style = { borderColor: 'var(--edge)', background: 'var(--surface-3)' };
-        return row.section ? (
+        return row.section && isOpen(row.section) ? (
           <button
             key={row.label}
             type="button"

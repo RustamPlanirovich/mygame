@@ -6,6 +6,7 @@
  * одинаковых плашек закрыли бы карту.
  */
 
+import { plural } from '../i18n/plural';
 import type { Ship } from '../gameTypes';
 import { SHIP_DEFINITIONS } from '../constants/ships';
 import { dockMsLeft } from './fleetBattle';
@@ -22,12 +23,6 @@ const NAMED = 3;
 const list = (ships: readonly Ship[], text = (s: Ship) => `${SHIP_DEFINITIONS[s.type].name} «${s.name}»`): string => {
   const named = ships.slice(0, NAMED).map(text).join(', ');
   return ships.length > NAMED ? `${named} и ещё ${ships.length - NAMED}` : named;
-};
-
-const plural = (n: number, one: string, few: string, many: string): string => {
-  const d = n % 100;
-  if (d >= 11 && d <= 14) return many;
-  return n % 10 === 1 ? one : n % 10 >= 2 && n % 10 <= 4 ? few : many;
 };
 
 export function fleetNotices(events: {

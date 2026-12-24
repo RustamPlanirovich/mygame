@@ -6,26 +6,52 @@
  * каталог закрывал всё поле. Теперь каталог сворачивается, и о здании в руке напоминает эта
  * плашка — она же единственное место, где выбор можно отменить, не открывая каталог.
  *
+ * После постройки плашка предлагает поставить ещё одно такое же (bigplan 71): карта больше не
+ * закрывается инспектором, и второе здание — два касания вместо похода в каталог.
+ *
  * Отдельным компонентом, а не внутри FactoryGrid: подписка на раздел и на выбранное здание
  * перерисовывала бы вместе с двумя кнопками всю сцену.
  */
 
+import { useEffect, useRef, useState } from 'react';
 import { Home, X } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { useDevice } from '../../hooks/useDevice';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
+import { activeGridOf } from '../../core/systems/activeGrid';
+
+/** Сколько держится «ещё одно такое же». */
+const AGAIN_MS = 8000;
+
+const buildingById = (id: string) => useGameStore.getState().buildings.find((b) => b.id === id);
+
+/** Здание, которое только что поставили и которое можно взять в руку ещё раз. */
+function useJustBuilt(armedId: string | null) {
+  const [built, setBuilt] = useState<{ id: string; name: string } | null>(null);
+  const before = useRef<{ id: string; count: number } | null>(null);
+  useEffect(() => {
+    const was = before.current;
+    before.current = armedId ? { id: armedId, count: buildingById(armedId)?.count ?? 0 } : null;
+    // Рука опустела сама или её освободили крестиком: отличает только прибавившееся здание.
+    const building = !armedId && was ? buildingById(was.id) : undefined;
+    setBuilt(building && was && building.count > was.count ? { id: building.id, name: building.name } : null);
+  }, [armedId]);
+  useEffect(() => {
+    if (!built) return;
+    const timer = setTimeout(() => setBuilt(null), AGAIN_MS);
+    return () => clearTimeout(timer);
+  }, [built]);
+  return built;
+}
 
 export function MapControls() {
   const { isDesktop } = useDevice();
   const panelOpen = useUiStore((s) => s.section !== null);
   const onPlatform = useGameStore((s) => Boolean(s.galaxies.activePlatformId));
-  const armedName = useGameStore((s) => {
-    const platformId = s.galaxies.activePlatformId;
-    const grid = platformId ? s.galaxies.platforms.find((p) => p.id === platformId)?.grid : s.grid;
-    const id = grid?.selectedBuildId;
-    return id ? (s.buildings.find((b) => b.id === id)?.name ?? null) : null;
-  });
+  const armedId = useGameStore((s) => activeGridOf(s).grid.selectedBuildId ?? null);
+  const armedName = armedId ? (buildingById(armedId)?.name ?? null) : null;
+  const built = useJustBuilt(armedId);
   const selectBuild = useGameStore((s) => s.selectBuild);
   const setHighlightedBuilding = useGameStore((s) => s.setHighlightedBuilding);
 
@@ -54,6 +80,16 @@ export function MapControls() {
             <X size={18} />
           </button>
         </div>
+      )}
+      {built && !panelOpen && (
+        <button
+          type="button"
+          onClick={() => selectBuild(built.id)}
+          className="pointer-events-auto flex h-11 min-w-0 items-center gap-2 rounded-md border border-accent/50 bg-surface-2/95 px-3 shadow-elev-3"
+        >
+          <span className="truncate text-xs text-content-secondary">{built.name}</span>
+          <span className="shrink-0 text-xs font-semibold text-accent">Ещё одно</span>
+        </button>
       )}
       <button
         type="button"

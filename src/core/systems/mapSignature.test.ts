@@ -18,6 +18,7 @@ const live = (patch: Partial<LiveMapState> = {}): LiveMapState => ({
   depositReserves: undefined,
   energyEfficiency: 1,
   pollutionEfficiency: 1,
+  hull: 1,
   ...patch,
 });
 
@@ -37,6 +38,10 @@ describe('подпись полос', () => {
     const cells = [cell()];
     const before = barsSignature(cells, live());
     expect(barsSignature(cells, live({ buffers: { '1,1': { ore: '9.37' } } }))).toBe(before);
+  });
+
+  it('корпус пробит — полосы перерисовываются', () => {
+    expect(barsSignature([cell()], live({ hull: 0.7 }))).not.toBe(barsSignature([cell()], live()));
   });
 
   it('буфер изменили на месте, ссылка прежняя — подпись это видит', () => {

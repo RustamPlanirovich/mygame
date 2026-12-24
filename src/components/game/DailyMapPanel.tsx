@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatCountdown, formatNumber } from '../../core/math/format';
-import { DAILY_RUN_MS, dailySlotName, pickMainSlot } from '../../core/constants/daily';
+import { DAILY_RUN_MINUTES, dailyDateText, dailyRunPhase, dailySlotName, pickMainSlot } from '../../core/constants/daily';
 import { getDaily, setDailyHandoff, type DailyResponse } from '../../utils/dailyApi';
 import { createGameSlot, getGameSlots, switchGameSlot } from '../../utils/settingsApi';
 import { GameIcon } from '../ui/icons';
@@ -51,11 +51,13 @@ export function DailyMapPanel() {
       clearInterval(id);
       clearInterval(reload);
     };
-  }, [load]);
+    // Счёт отправлен — таблицу перечитываем сразу: иначе в ней минуту нет своей же строки.
+  }, [load, daily.submittedScore]);
 
-  const onThisMap = info?.day !== undefined && daily.day === info.day;
-  const elapsed = onThisMap ? now - daily.startedAt : 0;
-  const left = DAILY_RUN_MS - elapsed;
+  // Забег — по самой партии: часы и пик видны и без ответа сервера.
+  const { phase, leftMs } = dailyRunPhase(daily, now);
+  // Забег прошлого дня: сегодняшняя карта уже другая.
+  const isToday = daily.day !== null && (info?.day === undefined || info.day === daily.day);
 
   const start = async () => {
     if (!info?.day || info.seed === undefined) return;
@@ -122,26 +124,17 @@ export function DailyMapPanel() {
     }
   };
 
-  /*
-   * Мы в слоте забега, и уходить из него уже не жалко: счёт отправлен, либо это забег прошлого
-   * дня, чьи 30 минут истекли. Пока день с сервера не пришёл, onThisMap ложно — без проверки
-   * info кнопка мелькала бы посреди идущего сегодняшнего забега.
-   */
-  const canLeave =
-    daily.day !== null &&
-    (daily.submittedScore !== null || (info?.day !== undefined && !onThisMap && now - daily.startedAt >= DAILY_RUN_MS));
-
   return (
     <div className="p-3 space-y-3">
       <ConfirmDialogComponent />
       <div>
         <h2 className="text-lg text-cyber-green uppercase tracking-wide flex items-center gap-1.5">
           <GameIcon icon="event" size={16} />
-          <span>Карта дня{info?.day ? ` · ${info.day}` : ''}</span>
+          <span>Карта дня{info?.day ? ` · ${dailyDateText(info.day)}` : ''}</span>
         </h2>
         <div className="text-[10px] text-cyber-text-dim mt-1">
           Одна раскладка на всех на сутки. Зачёт — пик производства (₡/с) за первые{' '}
-          {info?.minutes ?? 30} минут забега; дальше можно играть, но в таблицу идёт только этот пик.
+          {info?.minutes ?? DAILY_RUN_MINUTES} минут забега; дальше можно играть, но в таблицу идёт только этот пик.
           Забег живёт в отдельном слоте — основная партия не трогается.
         </div>
       </div>
@@ -150,43 +143,67 @@ export function DailyMapPanel() {
 
       {/* Мой забег */}
       <div className="cyber-panel p-2 text-xs">
-        {onThisMap ? (
-          daily.submittedScore !== null ? (
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <div className="text-cyber-green font-semibold">Результат отправлен: {formatNumber(D(daily.submittedScore))} ₡/с</div>
-                {info?.mine && <div className="text-cyber-text-dim mt-0.5">Место {info.mine.rank} из {info.participants ?? '—'}</div>}
-              </div>
-              {/* Мы уже в слоте карты дня — новая попытка без смены слота и перезагрузки. В таблицу пойдёт лучший. */}
-              <button
-                type="button"
-                className="cyber-button text-[11px] py-1.5 px-3 shrink-0"
-                onClick={() => info?.day && info.seed !== undefined && startDailyRun(info.day, info.seed)}
-              >
-                Ещё попытка
-              </button>
+        {phase === 'running' && (
+          <div>
+            <div className="text-cyber-blue font-semibold">Забег идёт · осталось {formatCountdown(leftMs)}</div>
+            <div className="text-cyber-text-dim mt-0.5">
+              Пик сейчас: <span className="text-cyber-text">{formatNumber(peak)} ₡/с</span> — он и уйдёт в таблицу.
             </div>
-          ) : (
+          </div>
+        )}
+        {phase === 'sending' && (
+          <div>
+            <div className="text-cyber-blue font-semibold">Время вышло · отправляем результат</div>
+            <div className="text-cyber-text-dim mt-0.5">
+              Пик забега: <span className="text-cyber-text">{formatNumber(peak)} ₡/с</span>. Нет связи — отправим, когда появится.
+            </div>
+          </div>
+        )}
+        {phase === 'done' && isToday && (
+          <div className="flex items-center justify-between gap-2">
             <div>
-              <div className="text-cyber-blue font-semibold">Забег идёт · осталось {formatCountdown(left)}</div>
-              <div className="text-cyber-text-dim mt-0.5">
-                Пик сейчас: <span className="text-cyber-text">{formatNumber(peak)} ₡/с</span> — он и уйдёт в таблицу.
-              </div>
+              <div className="text-cyber-green font-semibold">Забег окончен: пик {formatNumber(D(daily.submittedScore ?? 0))} ₡/с</div>
+              {info?.mine && (
+                <div className="text-cyber-text-dim mt-0.5">
+                  Лучший за день: {formatNumber(D(info.mine.score))} ₡/с, место {info.mine.rank} из {info.participants ?? '—'}
+                </div>
+              )}
             </div>
-          )
-        ) : (
+            {/* Мы уже в слоте карты дня — новая попытка без смены слота и перезагрузки. В таблицу пойдёт лучший. */}
+            <button
+              type="button"
+              className="cyber-button text-[11px] py-1.5 px-3 shrink-0"
+              disabled={busy || info?.seed === undefined}
+              onClick={() => info?.day && info.seed !== undefined && startDailyRun(info.day, info.seed)}
+            >
+              Ещё попытка
+            </button>
+          </div>
+        )}
+        {(phase === 'none' || (phase === 'done' && !isToday)) && (
           <div className="flex items-center justify-between gap-2">
             <div className="text-cyber-text-dim">
-              {info?.mine ? `Ваш результат сегодня: ${formatNumber(D(info.mine.score))} ₡/с, место ${info.mine.rank}` : 'Сегодня вы ещё не играли карту дня.'}
+              {daily.day !== null && `Это забег за ${dailyDateText(daily.day)}, он окончен. `}
+              {info?.mine
+                ? `Ваш результат сегодня: ${formatNumber(D(info.mine.score))} ₡/с, место ${info.mine.rank}`
+                : 'Сегодня вы ещё не играли карту дня.'}
             </div>
             <button type="button" className="cyber-button text-[11px] py-1.5 px-3 shrink-0" disabled={busy || !info?.ok} onClick={() => void start()}>
               {busy ? '…' : info?.mine ? 'Ещё попытка' : 'Играть'}
             </button>
           </div>
         )}
-        {canLeave && (
+        {/*
+          Дорога домой — с первой секунды забега (bigplan 71): она появлялась только после
+          отправленного счёта, и передумавший оставался в чужой игре на полчаса.
+        */}
+        {phase !== 'none' && (
           <div className="flex items-center justify-between gap-2 mt-2 pt-2 border-t border-cyber-gray/40">
-            <div className="text-cyber-text-dim">Забег останется в «Мои игры» — к нему можно вернуться.</div>
+            <div className="text-cyber-text-dim">
+              {phase === 'running'
+                ? 'Часы забега идут и без вас. Он останется в «Мои игры»: вернётесь сегодня — отправим лучший пик.'
+                : 'Забег останется в «Мои игры» — к нему можно вернуться.'}
+            </div>
             <button type="button" className="cyber-button text-[11px] py-1.5 px-3 shrink-0" disabled={busy} onClick={() => void backToMain()}>
               {busy ? '…' : 'В основную игру'}
             </button>

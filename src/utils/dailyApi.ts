@@ -7,6 +7,9 @@
  * а не localStorage: метка нужна ровно одной вкладке и ровно один раз, и не должна пережить
  * закрытие окна (cleanupLocalStorage.ts объясняет, почему localStorage здесь не место).
  */
+import { dailySubmitText } from '../core/constants/daily';
+import { D, formatNumber } from '../core/math/format';
+import { notify } from './notifications';
 import { getAuthHeaders } from './settingsApi';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -37,13 +40,18 @@ export async function getDaily(): Promise<DailyResponse> {
   return response.json();
 }
 
+/** Отправить счёт и сказать игроку, чем кончилось: раньше забег заканчивался молча (bigplan 71). */
 export async function submitDailyScore(day: string, score: number): Promise<DailyResponse> {
   const response = await fetch(`${API_URL}/api/daily/score`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
     body: JSON.stringify({ day, score }),
   });
-  return response.json();
+  const reply: DailyResponse = await response.json();
+  const said = dailySubmitText(day, formatNumber(D(score)), reply);
+  if (said?.ok) notify.success(said.text, 10_000);
+  else if (said) notify.warning(said.text, 10_000);
+  return reply;
 }
 
 export interface DailyHandoff {

@@ -1,0 +1,63 @@
+/**
+ * СВОБОДНАЯ ЧАСТЬ КАРТЫ И СДВИГ КАМЕРЫ ПОД НЕЁ (bigplan 71).
+ *
+ * Панель лежит НАД картой, и карта под неё не сжимается (иначе камера прыгала бы при каждом
+ * открытии). На планшете и на телефоне боком панель занимает полэкрана: нажатая клетка и база
+ * оказывались под ней. Сдвигаем карту ровно настолько, чтобы нужная клетка вышла из-под панели.
+ */
+
+export interface ViewRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Сдвиг по одной оси, чтобы отрезок [pos − half, pos + half] лёг в [from, to]. */
+function axisShift(pos: number, half: number, from: number, to: number): number {
+  // Свободной полосы не хватает даже на клетку (панель во весь экран) — двигать некуда.
+  if (to - from < half * 2) return 0;
+  if (pos - half < from) return from + half - pos;
+  if (pos + half > to) return to - half - pos;
+  return 0;
+}
+
+/** На сколько сдвинуть карту, чтобы точка экрана с полем `half` вокруг неё попала в свободную часть. */
+export function revealShift(point: { x: number; y: number }, half: number, free: ViewRect): { dx: number; dy: number } {
+  return {
+    dx: axisShift(point.x, half, free.left, free.right),
+    dy: axisShift(point.y, half, free.top, free.bottom),
+  };
+}
+
+/** Видна ли точка хотя бы где-то на экране: базу, которую игрок сам увёл за край, не возвращаем. */
+export const isInside = (point: { x: number; y: number }, rect: ViewRect): boolean =>
+  point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+
+/** Положение камеры, при котором точка мира стоит в середине свободной части. */
+export function centerIn(world: { px: number; py: number }, zoom: number, free: ViewRect): { x: number; y: number } {
+  return {
+    x: (free.left + free.right) / 2 - world.px * zoom,
+    y: (free.top + free.bottom) / 2 - world.py * zoom,
+  };
+}
+
+/**
+ * Верх колонки сообщений: ниже всего, что стоит на карте над ней (карточка цели, плашка платформы
+ * с «← На базу», тревога). Мешает только то, что пересекается с колонкой по ширине: на широком
+ * экране карточка цели слева, и опускать из-за неё сообщения незачем.
+ */
+export function clearTop(
+  column: { left: number; right: number },
+  obstacles: readonly ViewRect[],
+  start: number,
+  gap: number,
+): number {
+  let top = start;
+  for (const o of obstacles) {
+    if (o.right <= o.left || o.bottom <= o.top) continue;
+    if (o.right <= column.left || o.left >= column.right) continue;
+    top = Math.max(top, o.bottom + gap);
+  }
+  return top;
+}

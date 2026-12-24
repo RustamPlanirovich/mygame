@@ -24,14 +24,23 @@ import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { followIcarusLink, icarusLineLink, type IcarusLink } from '../../features/icarusLinks';
 import { isAdviceSettled } from '../../core/icarus/icarus';
+import { canOpenSection } from '../../core/systems/sectionAccess';
 import type { GameState } from '../../core/gameTypes';
 
 type LogEntry = GameState['icarus']['log'][number];
 
 /** Куда зовёт реплика сейчас. Исполненный совет не зовёт: «Поставить генератор» висело при работающем (bigplan 71). */
 function useAdviceLink(lineId: string | undefined): IcarusLink | null {
-  const settled = useGameStore((s) => lineId !== undefined && isAdviceSettled(lineId, s));
-  return lineId === undefined || settled ? null : icarusLineLink(lineId);
+  const link = lineId === undefined ? null : icarusLineLink(lineId);
+  // Ни исполненный совет, ни дорогу в ещё закрытый раздел не предлагаем.
+  const follows = useGameStore(
+    (s) =>
+      lineId !== undefined &&
+      link !== null &&
+      !isAdviceSettled(lineId, s) &&
+      canOpenSection(s, link.target.kind === 'icarus' ? 'demons' : link.target.section),
+  );
+  return follows ? link : null;
 }
 
 /** Кнопка при реплике — или ничего, если вести некуда или уже незачем. */

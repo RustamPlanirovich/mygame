@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
+import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useUiStore } from '../../features/uiStore';
 import { formatMultiplier, formatNumber, D } from '../../core/math/format.ts';
 import type { ShipModuleId, ShipSlot } from '../../core/gameTypes';
@@ -20,6 +21,8 @@ export function ExpeditionPanel() {
   const expedition = useGameStore((s) => s.expedition);
   const resources = useGameStore((s) => s.resources);
   const blueprints = useGameStore((s) => s.meta.blueprints);
+  // Ссылка в закрытое ядро открывала общее меню (bigplan 71).
+  const coreOpen = useSectionOpen('demons');
   const startExpedition = useGameStore((s) => s.startExpedition);
   const ship = useGameStore((s) => s.ship);
   const selectShipModule = useGameStore((s) => s.selectShipModule);
@@ -165,13 +168,15 @@ export function ExpeditionPanel() {
         </div>
 
         {/* Навигационная карта переехала в «Ядро ИКАРа» → «Разведка» (Scens/17, §4.5). */}
-        <button
-          type="button"
-          className="mt-3 w-full rounded border border-cyber-gray/40 px-2 py-1.5 text-left text-[10px] text-cyber-text-dim hover:text-cyber-text"
-          onClick={() => openIcarus('recon')}
-        >
-          <GameIcon icon="🧭" /> Навигационная карта: ИКАР → Разведка ▸
-        </button>
+        {coreOpen && (
+          <button
+            type="button"
+            className="mt-3 w-full rounded border border-cyber-gray/40 px-2 py-1.5 text-left text-[10px] text-cyber-text-dim hover:text-cyber-text"
+            onClick={() => openIcarus('recon')}
+          >
+            <GameIcon icon="🧭" /> Навигационная карта: ИКАР → Разведка ▸
+          </button>
+        )}
 
         <button
           className="cyber-button text-sm py-2 px-4 w-full mt-3"

@@ -6,6 +6,7 @@ const healthy = {
   energyOnly: false,
   energyEfficiency: 1,
   pollutionEfficiency: 1,
+  hull: 1,
   logisticsEfficiency: 1,
   starved: false,
 };
@@ -29,5 +30,10 @@ describe('эффективность клетки на карте', () => {
   it('у чисто энергетического здания множители сети и логистики не учитываются', () => {
     const generator = { ...healthy, energyOnly: true, energyEfficiency: 0.2, logisticsEfficiency: 0.3 };
     expect(tileEfficiency(generator)).toEqual({ ratio: 1, tone: 'ok' });
+  });
+
+  it('разбитый корпус режет всё — и завод, и электростанцию (bigplan 71)', () => {
+    expect(tileEfficiency({ ...healthy, hull: 0.6 })).toEqual({ ratio: 0.6, tone: 'warn' });
+    expect(tileEfficiency({ ...healthy, energyOnly: true, hull: 0.6 }).tone).toBe('warn');
   });
 });

@@ -65,6 +65,7 @@ function toneAt(grid: ShowcaseGrid, key: string) {
     energyOnly: produced.length > 0 && produced.every((r) => r === 'energy'),
     energyEfficiency: 1,
     pollutionEfficiency: 1,
+    hull: 1,
     logisticsEfficiency: grid.logistics[key] ?? 1,
     starved,
   }).tone;

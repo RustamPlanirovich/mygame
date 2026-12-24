@@ -1,10 +1,11 @@
+import { useShallow } from 'zustand/react/shallow';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { useGameStore } from '../../features/gameStore';
 import { selectContactBadge, useContactStore } from '../../features/contactStore';
 import { selectPinnedOpenCount, usePlansStore } from '../../features/plansStore';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
-import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
+import { canOpenSection } from '../../core/systems/sectionAccess';
 
 /*
  * Быстрая панель на левом краю карты. Раньше любой раздел открывался в два-три клика
@@ -43,8 +44,6 @@ export function QuickRail({
   const showFlows = useUiStore((s) => s.showFlows);
   const toggleFlows = useUiStore((s) => s.toggleFlows);
 
-  const prestigeCount = useGameStore(selectChapterPrestige);
-
   const enemies = useGameStore((s) => s.combat.enemies.length);
   // Волна идёт, пока не кончилась по времени, или пока на поле остались враги.
   const waveActive = useGameStore((s) => s.combat.waveEndsAt > Date.now() || s.combat.enemies.length > 0);
@@ -58,9 +57,10 @@ export function QuickRail({
 
   // Замок первого забега (Scens/19, этап 1.1): исследования и цепочки появляются на рельсе
   // своим шагом, а не с первой секунды.
-  const scenario = useGameStore((s) => s.scenario);
-  const last = waveActive ? COMBAT : isSectionOpen('market', prestigeCount, scenario) ? MARKET : null;
-  const rail = [...RAIL, ...(last ? [last] : [])].filter((item) => isSectionOpen(item.id, prestigeCount, scenario));
+  const openIds = useGameStore(
+    useShallow((s) => [...RAIL, COMBAT, MARKET].filter((item) => canOpenSection(s, item.id)).map((item) => item.id)),
+  );
+  const rail = [...RAIL, waveActive ? COMBAT : MARKET].filter((item) => openIds.includes(item.id));
 
   const badgeFor = (id: PanelSectionId) => {
     if (id === 'menu') return claimableQuests + pinnedPlanItems + contactBadge;

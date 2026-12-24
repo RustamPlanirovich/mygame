@@ -8,7 +8,7 @@ import { useGameStore } from '../../features/gameStore';
 import { Save, LogOut, User, Mail, Shield, Clock, Gamepad2, Settings, HelpCircle } from 'lucide-react';
 import { Tabs } from '../ui';
 import { useUiStore } from '../../features/uiStore';
-import { getSaveSession } from '../../features/saveRevision';
+import { getSaveSession, useSaveSession } from '../../features/saveRevision';
 import { ProfileStats } from './ProfileStats';
 import { AccountSecurity } from '../auth/AccountSecurity';
 
@@ -66,6 +66,8 @@ export const ProfilePanel = ({
 
   const getSavesList = useGameStore(state => state.getSavesList);
   const saveGame = useGameStore(state => state.saveGame);
+  // Первая запись новой игры приходит уже при открытом профиле: без этого в нём так и стояло бы «ещё нет».
+  const savedId = useSaveSession(state => state.saveId);
 
   useEffect(() => {
     const loadData = async () => {
@@ -124,7 +126,7 @@ export const ProfilePanel = ({
     return () => {
       cancelled = true;
     };
-  }, [getSavesList]);
+  }, [getSavesList, savedId]);
 
   const handleLogout = async () => {
     /*
@@ -298,7 +300,7 @@ export const ProfilePanel = ({
             <div className="text-xs text-cyber-text-dim">Сейчас играете в:</div>
             <div className="text-sm text-yellow-400">
               {activeSave.savesCount === 0
-                ? 'Новая игра — сохранений ещё нет'
+                ? 'Новая игра: ручных копий ещё нет, автосохранение включено'
                 : 'Сохранение не выбрано — прогресс уйдёт в новое'}
             </div>
             {activeSave.slotName && (

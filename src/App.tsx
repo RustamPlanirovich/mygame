@@ -3,6 +3,7 @@ import { AuthForm } from './components/auth/AuthForm';
 import { BootScreen } from './components/game/save/BootScreen';
 import { setSaveUser } from './features/saveRevision';
 import type { SignedInUser } from './GameApp';
+import { useBackButton } from './hooks/useBackButton';
 import { useGameModule } from './hooks/useGameModule';
 import { useHudTheme } from './hooks/useHudTheme';
 import type { AdminRole } from './utils/adminApi';
@@ -24,6 +25,7 @@ import { getCurrentSession, isAuthenticated, SESSION_UNREACHABLE } from './utils
 const UnderSplash = ({ children }: { children: ReactNode }) => <div data-under-splash>{children}</div>;
 
 function App() {
+  useBackButton();
   const [user, setUser] = useState<SignedInUser | null>(null);
   /*
    * offline — «не узнали»: сервер молчит, а токен цел. Это не «не вошёл» (аудит 12.2026, п. 116):

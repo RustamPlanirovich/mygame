@@ -17,6 +17,12 @@ import {
 import { formatRemaining } from '../../core/systems/jobs';
 import { Sparkles } from 'lucide-react';
 import { GameIcon } from '../ui/icons';
+import { useUiStore } from '../../features/uiStore';
+import { useClearTop } from '../../hooks/useClearTop';
+import { useDevice } from '../../hooks/useDevice';
+
+/** Половина кружка: его место на карте задаёт центр. */
+const SIGNAL_RADIUS_PX = 44;
 
 export const SignalOverlay = () => {
   const signalInterception = useGameStore(state => state.signalInterception);
@@ -54,7 +60,12 @@ export const SignalOverlay = () => {
    * Бусты и кнопка сигнала с таймером живут в общей очереди сообщений (Toasts, Scens/17,
    * §3.6, §4.8). Здесь осталась только точка на карте — «золотое печенье» как было.
    */
-  if (!activeSignal || activeSignal.claimed) return null;
+  // Панель закрыла карту целиком (телефон) — кружку негде лежать: сигнал остаётся строкой под панелью.
+  const mapHidden = useUiStore((s) => s.noticeSlot !== null);
+  const shown = Boolean(activeSignal && !activeSignal.claimed) && !mapHidden;
+  const { ref, top: clearTop } = useClearTop(shown);
+  const { isDesktop } = useDevice();
+  if (!activeSignal || !shown) return null;
 
   const progress = (timeRemaining / activeSignal.duration) * 100;
   const icon = getSignalIcon(activeSignal.type);
@@ -65,23 +76,20 @@ export const SignalOverlay = () => {
     <>
       {/* Активный сигнал на карте */}
       <div
-        className="fixed z-50 cursor-pointer transform -translate-x-1/2 -translate-y-1/2 animate-pulse"
+        // Доли — от свободной части карты (.hud-free), а не от окна: кружок ложился на панель. Поля
+        // по краям — чтобы подпись под ним не обрезалась, верх — ниже плашек с кнопками.
+        ref={ref}
+        className="pointer-events-auto absolute z-30 cursor-pointer transform -translate-x-1/2 -translate-y-1/2 animate-pulse"
         style={{
-          left: `${activeSignal.position.x * 100}%`,
-          top: `${activeSignal.position.y * 100}%`,
+          left: `clamp(5.5rem, ${activeSignal.position.x * 100}%, calc(100% - 5.5rem))`,
+          top: `max(${clearTop + SIGNAL_RADIUS_PX}px, min(${activeSignal.position.y * 100}%, 100% - 9rem))`,
         }}
         onClick={handleSignalClick}
       >
         {/* Пульсирующий круг */}
         <div 
-          className="absolute inset-0 rounded-full animate-ping opacity-75"
-          style={{ 
-            backgroundColor: color,
-            width: '80px',
-            height: '80px',
-            left: '-40px',
-            top: '-40px'
-          }}
+          className="pointer-events-none absolute inset-0 rounded-full animate-ping opacity-75"
+          style={{ backgroundColor: color }}
         />
         
         {/* Основной сигнал */}
@@ -109,15 +117,18 @@ export const SignalOverlay = () => {
           />
         </div>
 
-        {/* Подсказка */}
-        <div 
-          className="absolute top-24 left-1/2 transform -translate-x-1/2 bg-black/90 text-white px-3 py-2 rounded-lg text-sm whitespace-nowrap shadow-elev-3 border border-gray-600 pointer-events-none"
-        >
-          <div className="font-bold mb-1">{getBoostTypeName(activeSignal.type)}</div>
-          <div className="text-xs text-gray-300">
-            {getSignalRewardDescription(activeSignal.reward)}
+        {/* Подпись — только на большом экране: на малом она ложилась на «К базе» и строку ИКАРа, а то
+            же самое уже написано в общей очереди сообщений (bigplan 71). */}
+        {isDesktop && (
+          <div 
+            className="absolute top-24 left-1/2 transform -translate-x-1/2 bg-black/90 text-white px-3 py-2 rounded-lg text-sm w-max max-w-[11rem] text-center shadow-elev-3 border border-gray-600 pointer-events-none"
+          >
+            <div className="font-bold mb-1">{getBoostTypeName(activeSignal.type)}</div>
+            <div className="text-xs text-gray-300">
+              {getSignalRewardDescription(activeSignal.reward)}
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
     </>

@@ -288,7 +288,7 @@ body[data-hud] {
   /* Подсказка цепочки и левый нижний угол — внутри поля, правее рельса. */
   [data-hud] .hud-guide {
     left: calc(var(--hud-rail-right) + var(--hud-gap) + var(--s, 0px) + 10px);
-    top: calc(var(--hud-gap) + var(--s, 0px) + 10px);
+    top: max(calc(var(--hud-gap) + var(--s, 0px) + 10px), var(--hud-guide-top, 0px));
   }
   [data-hud] .hud-corner {
     left: calc(var(--hud-rail-right) + var(--hud-gap) + var(--s, 0px) + 10px);
@@ -780,6 +780,54 @@ body[data-hud] {
   color: var(--text-primary);
 }
 
+/* ——— СВОБОДНАЯ ЧАСТЬ КАРТЫ ———
+ * Слой для всего, что всплывает над картой: сообщения, сигнал, тревога, плашка платформы. С
+ * открытой панелью он уже карты на её ширину (bigplan 71): плашки ложились на крестик и вкладки
+ * панели, а плашка платформы наполовину уходила под неё. На телефоне панель закрывает карту
+ * целиком — там слой остаётся во всю ширину под ней. */
+.hud-free {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.hud-free > * {
+  max-width: 100%;
+}
+/* Плашки платформы и тревоги — с полем по краям, а не впритык к рельсу и панели. */
+.hud-free[data-map-notice] > :not(.inset-0) {
+  max-width: calc(100% - 1.5rem);
+}
+/* Карточка цели — под ними: на телефоне она закрывала «← На базу» (useGuideBelowNotices). */
+@media (max-width: 767px) {
+  [data-hud] .hud-guide {
+    top: max(0.75rem, var(--hud-guide-top, 0px));
+  }
+}
+/* Телефон боком с открытой панелью: на плашку и карточку вместе высоты нет, плашка важнее. */
+@media (max-height: 480px) {
+  .hud-map:has(> .hud-drawer):has([data-map-notice] > *) .hud-guide {
+    display: none;
+  }
+}
+@media (min-width: 640px) {
+  [data-hud] .hud-map:has(> .hud-drawer) .hud-free {
+    right: calc(var(--hud-drawer-w) + var(--hud-gap));
+  }
+  /* Карточка цели и строка ИКАРа — тоже в остатке карты: на планшете они уходили под панель. */
+  [data-hud] .hud-map:has(> .hud-drawer) :is(.hud-guide, .hud-corner) {
+    max-width: calc(100% - var(--hud-drawer-w) - var(--hud-rail-right, 0px) - 4 * var(--hud-gap));
+  }
+  [data-hud] .hud-corner > * {
+    max-width: 100%;
+  }
+}
+@media (min-width: 768px) {
+  /* Рельс — тоже не карта: по центру остатка плашка ложилась на его кнопки. */
+  [data-hud] .hud-free {
+    left: var(--hud-rail-right);
+  }
+}
+
 /* ——— Командный центр ——— */
 [data-hud='command'] .hud-drawer {
   border: 1px solid rgb(var(--hud-glow) / 0.42);
@@ -827,6 +875,11 @@ body[data-hud] {
 @media (max-width: 639px) {
   [data-hud] .hud-drawer {
     border-radius: 0;
+  }
+  /* Во весь экран стекло не нужно: сквозь панель читались соты и подписи карты (bigplan 71). */
+  [data-hud]:is([data-hud='command'], [data-hud='atlas']) .hud-drawer {
+    background: linear-gradient(180deg, rgb(var(--c-ink-850)), rgb(var(--c-ink-925)));
+    backdrop-filter: none;
   }
 }
 

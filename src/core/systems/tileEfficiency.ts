@@ -17,12 +17,14 @@ export interface TileEfficiencyInput {
   powered: boolean;
   /**
    * Здание производит только энергию. К энергии энергоэффективность, загрязнение и логистика
-   * не применяются (см. шапку productionOutput.ts) — её полоса зависит только от питания.
+   * не применяются (см. шапку productionOutput.ts) — её полоса зависит только от питания и корпуса базы.
    */
   energyOnly: boolean;
   energyEfficiency: number;
   pollutionEfficiency: number;
   logisticsEfficiency: number;
+  /** Потеря выпуска от разбитого корпуса базы (hullPenalty.ts): режет всё, и энергию тоже. */
+  hull: number;
   /** Хотя бы один вход почти пуст (меньше секунды работы в буфере, flowMap.isInputStarved). */
   starved: boolean;
 }
@@ -36,9 +38,11 @@ export function tileEfficiency(input: TileEfficiencyInput): { ratio: number; ton
   if (!input.powered) return { ratio: 0, tone: 'bad' };
 
   const clamp01 = (v: number) => (Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 1);
-  const ratio = input.energyOnly
+  const conditions = input.energyOnly
     ? 1
     : clamp01(input.energyEfficiency) * clamp01(input.pollutionEfficiency) * clamp01(input.logisticsEfficiency);
+  // Без корпуса карта оставалась зелёной, пока инспектор той же клетки писал «60 %» (bigplan 71).
+  const ratio = conditions * clamp01(input.hull);
 
   // Пустой вход — всегда красный: множители могут быть по 100 %, а выпуск стоит.
   if (input.starved) return { ratio, tone: 'bad' };

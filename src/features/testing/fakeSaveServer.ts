@@ -205,7 +205,11 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     if (path === '/api/saves/latest/manual') {
       if (slotId === null) return reply({ ok: false, error: 'NO_CURRENT_SLOT' }, 404);
       const last = state.rows.filter((r) => r.slotId === slotId).at(-1);
-      if (!last) return reply({ ok: false, error: 'NO_SAVES_FOR_SLOT', ...seqOf(slotId) }, 404);
+      // Прежний сервер про `empty` не знает и отвечает 404 — вкладка обязана понять оба ответа.
+      if (!last) {
+        const status = query.get('empty') === 'ok' && !state.old ? 200 : 404;
+        return reply({ ok: false, error: 'NO_SAVES_FOR_SLOT', ...seqOf(slotId) }, status);
+      }
       const w = working(slotId);
       return reply({
         ok: true,

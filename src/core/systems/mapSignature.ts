@@ -73,6 +73,8 @@ export interface LiveMapState {
   depositReserves: DepositReserves | undefined;
   energyEfficiency: number;
   pollutionEfficiency: number;
+  /** Множитель корпуса базы: он один на весь шаг, платформы тоже. */
+  hull: number;
 }
 
 export interface BarView {
@@ -89,6 +91,7 @@ export function barView(cell: BarCell, live: LiveMapState): BarView {
     energyEfficiency: live.energyEfficiency,
     pollutionEfficiency: live.pollutionEfficiency,
     logisticsEfficiency: cell.logistics,
+    hull: live.hull,
     starved: cell.info.inputs.some((i) => isInputStarved(Number(buffer?.[i.resource] ?? 0), i.perSecond)),
   });
   // Пустой вход при хороших множителях — полная красная полоса, а не почти полная зелёная длина.

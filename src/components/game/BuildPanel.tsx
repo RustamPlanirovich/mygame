@@ -48,6 +48,7 @@ import { ChevronDown, ChevronRight, Lock, MoreHorizontal, Search } from 'lucide-
 import { buildDurationSeconds } from '../../core/systems/construction';
 import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted } from '../../core/systems/deposits';
 import { canPlaceOnGrid } from '../../core/systems/defensePlacement';
+import { defenseText, outputText } from '../../core/systems/buildingOutput';
 import { shortageLine, shortageOf } from '../../core/systems/placement';
 import { requestPlacement } from '../../features/placement';
 import { BuildOptions } from './build/BuildOptions';
@@ -867,19 +868,25 @@ export function BuildPanel() {
       >
         {grid.selectedBuildId ? (
           <span className="text-accent">
-            Режим строительства: {buildings.find((b) => b.id === grid.selectedBuildId)?.name}. Клик
-            по клетке — поставить, клик по строке — отменить.
+            Режим строительства: {buildings.find((b) => b.id === grid.selectedBuildId)?.name}. Нажатие
+            на клетку — поставить, на строку — отменить.
           </span>
         ) : (
           <span>
             {searching
               ? `Найдено ${open.length + gated.length} по всему каталогу. `
               : `Показано ${shownCount} из ${panelCatalog.length}. `}
-            Наведение подсвечивает такие здания на карте.{' '}
-            {/* Массовое выделение (пункты 10, 28) иначе никак не обнаружить: жестам неоткуда
-                взяться в интерфейсе, а Alt+drag не угадывается. */}
-            <span className="text-content-muted">
-              Alt+рамка — выделить здания, Shift+клик — добавить, Esc — снять.
+            {/* Клавиш и наведения у пальца нет: на телефоне — что делать касанием (bigplan 71). */}
+            <span className="hidden [@media(hover:none)]:inline">
+              Коснитесь здания, затем клетки на карте.
+            </span>
+            <span className="[@media(hover:none)]:hidden">
+              Наведение подсвечивает такие здания на карте.{' '}
+              {/* Массовое выделение (пункты 10, 28) иначе никак не обнаружить: жестам неоткуда
+                  взяться в интерфейсе, а Alt+drag не угадывается. */}
+              <span className="text-content-muted">
+                Alt+рамка — выделить здания, Shift+клик — добавить, Esc — снять.
+              </span>
             </span>
           </span>
         )}
@@ -903,13 +910,17 @@ function buildTooltip(
     return `${label}: ${parts.join(', ')}`;
   };
 
+  const output = outputText(b, 1);
+
   return [
     b.name,
     b.description,
     [line('Стоимость', cost), creditCost.gt(0) ? `${formatNumber(creditCost)} ₡` : null]
       .filter(Boolean)
       .join(', ') || null,
-    line('Производит', b.production, '/с'),
+    // Очки, влияние, урон и щит — тоже: «сколько влияния даёт Политический Центр» узнавали, построив его.
+    output ? `Производит: ${output}` : null,
+    defenseText(b),
     line('Потребляет', b.consumption, '/с'),
     b.energyConsumption?.gt(0) ? `Энергия: ${formatNumber(b.energyConsumption)}/с` : null,
     requiredDeposit ? `Требует месторождение: ${DEPOSIT_LABEL[requiredDeposit]}` : null,

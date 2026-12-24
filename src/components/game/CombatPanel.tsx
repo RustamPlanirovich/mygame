@@ -1,5 +1,6 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
+import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useUiStore } from '../../features/uiStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { formatNumber, formatPercent, D } from '../../core/math/format.ts';
@@ -15,6 +16,8 @@ import { GameIcon, IconText } from '../ui/icons';
 
 export function CombatPanel() {
   const combat = useGameStore((s) => s.combat);
+  // Ссылка в закрытое ядро открывала общее меню (bigplan 71).
+  const coreOpen = useSectionOpen('demons');
   const tiles = useGameStore((s) => s.grid.tiles);
   const tileDisabled = useGameStore((s) => s.grid.tileDisabled);
   const tileJobs = useGameStore((s) => s.grid.tileJobs);
@@ -240,13 +243,15 @@ export function CombatPanel() {
           Нано-рой и Эгида переехали в «Ядро ИКАРа» → «Оборона» (Scens/17, §4.5): это прокачка,
           а не обстановка боя. Отсюда — одна ссылка, чтобы в разгар волны не искать их в меню.
         */}
-        <button
-          type="button"
-          className="mt-3 w-full rounded border border-cyber-gray/40 px-2 py-1.5 text-left text-[10px] text-cyber-text-dim hover:text-cyber-text"
-          onClick={() => openIcarus('defense')}
-        >
-          <GameIcon icon="🛡️" /> Нано-рой и Эгида: ИКАР → Оборона ▸
-        </button>
+        {coreOpen && (
+          <button
+            type="button"
+            className="mt-3 w-full rounded border border-cyber-gray/40 px-2 py-1.5 text-left text-[10px] text-cyber-text-dim hover:text-cyber-text"
+            onClick={() => openIcarus('defense')}
+          >
+            <GameIcon icon="🛡️" /> Нано-рой и Эгида: ИКАР → Оборона ▸
+          </button>
+        )}
 
         {combat.enemies.length > 0 ? (
           <div className="mt-3 space-y-1.5">

@@ -13,6 +13,10 @@
 import { useUiStore } from './uiStore';
 import { useMarketStore } from './marketStore';
 import type { TradeResourceType } from '../core/gameTypes.market';
+import { tradeResourceLabel } from '../core/i18n/label';
+import { formatNumber } from '../core/math/format';
+import { useMarketAlertStore, type MarketOfferAlert } from './marketAlertStore';
+import { formatAmount } from './marketEscrow';
 
 export interface MarketFocus {
   /** Ресурс, на который навести книгу ордеров и форму. */
@@ -49,4 +53,14 @@ export function openGlobalMarket(focus: MarketFocus = {}): void {
   if (focus.price) market.setOrderFormPrice(focus.price);
   // Ставим последним: сеттер сам дёргает загрузку книги ордеров по этому ресурсу.
   market.setSelectedResource(focus.resource);
+}
+
+/** Предложение одной строкой — для общей очереди сообщений. */
+export const offerText = (offer: MarketOfferAlert): string =>
+  `${offer.playerName} покупает ${tradeResourceLabel(offer.resource)} — ${formatAmount(offer.quantity)} по ${formatAmount(offer.pricePerUnit)} ₡. У вас ${formatNumber(offer.stock)}.`;
+
+/** Открыть биржу на этой заявке и убрать предложение. */
+export function openOffer(offer: MarketOfferAlert): void {
+  openGlobalMarket({ resource: offer.resource, price: offer.pricePerUnit, side: 'sell' });
+  useMarketAlertStore.getState().dismiss(offer.id);
 }

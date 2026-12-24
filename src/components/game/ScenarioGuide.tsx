@@ -22,6 +22,7 @@ import { useShallow } from 'zustand/react/shallow';
 import { Check, ChevronDown, ChevronUp, Gift, Target, X } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
+import { showDepositTile } from '../../features/mapNavigation';
 import { askConfirm } from '../../features/confirmStore';
 import { SCENARIO } from '../../core/constants/scenario';
 import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
@@ -179,6 +180,8 @@ export function ScenarioGuide() {
                   type="button"
                   className="btn-primary btn-xs"
                   onClick={() => {
+                    // Шаг про руду показывает саму жилу, а не каталог (bigplan 71).
+                    if (goal.stepId === 'mining' && showDepositTile('ore')) return;
                     // Шаг про культуру ведёт сразу на нужную вкладку каталога, а не на «Все».
                     if (goal.buildCategory) setUiPrefs({ buildPanel: { category: goal.buildCategory } });
                     openSection(goal.section!);
