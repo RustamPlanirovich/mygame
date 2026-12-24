@@ -63,6 +63,15 @@ describe('измеритель пика: среднее фактического
     expect(value.toNumber()).toBeCloseTo((0.02 / 0.05) * 15, 6);
   });
 
+  it('буст ×7 на 30 с не меняет среднее ни на одном шаге: ни в начале, ни в конце (bigplan 71)', () => {
+    const { meter, peak } = steady(120, 0.2, 3);
+    for (let i = 0; i < 300; i++) {
+      const boost = i < 150 ? 7 : 1;
+      const value = advancePeakMeter(meter, { runKey: RUN, peak: D(peak), net: { ore: D(3 * 0.2 * boost) }, dt: 0.2, boost });
+      expect(value.toNumber()).toBeCloseTo(6, 6);
+    }
+  });
+
   it('новый забег начинает среднее с нуля: сменилась карта или пик в состоянии стал меньше', () => {
     const { meter, peak } = steady(120, 0.05, 1000);
     const next = advancePeakMeter(meter, { runKey: RUN, peak: D(0), net: {}, dt: 0.05 });

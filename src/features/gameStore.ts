@@ -3839,7 +3839,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       let nextPrestige = state.prestige;
       {
         const peak = state.prestige.runPeakValuePerSec ?? D_ZERO;
-        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost: guildProductionMult });
+        // Временные бусты вычитаются так же, как усиление гильдии: пойманный «×7» удваивал QP (bigplan 71).
+        const boost = guildProductionMult * boosts.production;
+        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost });
         if (value.gt(peak)) {
           nextPrestige = { ...state.prestige, runPeakValuePerSec: value };
         }
