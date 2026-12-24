@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
-import { borrowedDepositRefusal, ownCredits } from './borrowedDeposit';
+import { borrowedDepositRefusal, borrowedGoodsRefusal, ownCredits } from './borrowedDeposit';
 
 describe('взнос заёмного в сейф биржи (bigplan 71)', () => {
   it('своё — кредиты минус долг банку, и не меньше нуля', () => {
@@ -23,5 +23,14 @@ describe('взнос заёмного в сейф биржи (bigplan 71)', () =
     expect(text).toContain('900');
     expect(text).toContain('20.10K');
     expect(borrowedDepositRefusal(D(5000), D(20_100), D(1))).toContain('пока нельзя');
+  });
+
+  it('товары не вносятся, пока долг больше кредитов на руках: их могли купить на заёмное (bigplan 73)', () => {
+    const text = borrowedGoodsRefusal(D(900), D(20_100))!;
+    expect(text).toContain('20.10K');
+    expect(text).toContain('900');
+    expect(borrowedGoodsRefusal(D(20_099), D(20_100))).not.toBeNull();
+    expect(borrowedGoodsRefusal(D(20_100), D(20_100))).toBeNull();
+    expect(borrowedGoodsRefusal(D(0), D(0))).toBeNull();
   });
 });

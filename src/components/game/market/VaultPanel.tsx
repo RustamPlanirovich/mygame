@@ -15,7 +15,7 @@ import { formatAmount, formatExactAmount } from '../../../features/marketEscrow'
 import { floorToDepositable, parseAmountInput } from '../../../features/vaultBridge';
 import { useFinanceStore } from '../../../features/financeStore';
 import { D } from '../../../core/math/format';
-import { borrowedDepositRefusal, ownCredits } from '../../../core/systems/borrowedDeposit';
+import { borrowedDepositRefusal, borrowedGoodsRefusal, ownCredits } from '../../../core/systems/borrowedDeposit';
 import { outstandingDebt } from '../../../utils/loanCalculator';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../../../core/gameTypes.market';
 import type { VaultResource, TradeResourceType } from '../../../core/gameTypes.market';
@@ -186,10 +186,13 @@ export function VaultPanel() {
 
   const depositTooMuch =
     depositPreview && 'amount' in depositPreview && D(depositPreview.amount).gt(D(heldForDeposit));
+  // Товарам отказ виден сразу, до количества: оно ничего не меняет (bigplan 73).
   const depositBorrowed =
-    inDebt && !depositTooMuch && depositPreview && 'amount' in depositPreview
-      ? borrowedDepositRefusal(D(heldForDeposit), D(bankDebt), D(depositPreview.amount))
-      : null;
+    depositResource !== VAULT_CREDITS
+      ? borrowedGoodsRefusal(D(held[VAULT_CREDITS] ?? '0'), D(bankDebt))
+      : inDebt && !depositTooMuch && depositPreview && 'amount' in depositPreview
+        ? borrowedDepositRefusal(D(heldForDeposit), D(bankDebt), D(depositPreview.amount))
+        : null;
   const withdrawTooMuch =
     withdrawPreview && 'amount' in withdrawPreview && D(withdrawPreview.amount).gt(D(availableForWithdraw));
 

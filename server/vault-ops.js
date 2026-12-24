@@ -103,16 +103,23 @@ export function refuseSandboxDeposit(data, { kind }) {
  * кредит — внёс — начал заново» печатал кредиты. Игра проверяет то же сама (borrowedDeposit.ts), здесь —
  * для вкладок прежней сборки. Долг — как `outstandingDebt` на клиенте: действующие кредиты и непогашенный
  * остаток после дефолта (у старых дефолтов отметки `defaultedAt` нет, и взыскивать по ним нечего).
+ *
+ * Товары — тот же круг в обход (bigplan 73): их покупали на заёмное и вносили вместо кредитов. Пока долг больше
+ * кредитов на руках, товары не вносятся; количество роли не играет.
  */
 export function refuseBorrowedDeposit(data, { kind, resource, amountU }) {
-  if (kind !== 'deposit' || resource !== VAULT_CREDITS || !Array.isArray(data.finance?.loans)) return;
+  if (kind !== 'deposit' || !Array.isArray(data.finance?.loans)) return;
   const debt = data.finance.loans
     .filter((loan) => loan?.status === 'active' || (loan?.status === 'defaulted' && loan.defaultedAt != null))
     .reduce((sum, loan) => sum.add(stockOf(loan.remainingBalance).max(0)), new Decimal(0));
   if (!debt.gt(0)) return;
-  if (stockOf(data.currency?.credits).sub(debt).gte(new Decimal(fromUnits(amountU)))) return;
+  const isCredits = resource === VAULT_CREDITS;
+  const own = stockOf(data.currency?.credits).sub(debt);
+  if (own.gte(isCredits ? new Decimal(fromUnits(amountU)) : 0)) return;
   throw new Refusal(400, 'BORROWED_DEPOSIT', {
-    message: 'Внести столько нельзя: часть кредитов — заёмные, их нужно вернуть банку. Погасите кредит или внесите меньше. Ничего не изменилось.',
+    message: !isCredits
+      ? 'Товары в сейф пока не вносятся: долг банку больше, чем кредитов на руках. Погасите кредит. Ничего не изменилось.'
+      : 'Внести столько нельзя: часть кредитов — заёмные, их нужно вернуть банку. Погасите кредит или внесите меньше. Ничего не изменилось.',
   });
 }
 

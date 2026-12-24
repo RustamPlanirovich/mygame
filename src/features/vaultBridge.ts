@@ -22,7 +22,7 @@ import { useGameStore } from './gameStore';
 import { D, formatNumber } from '../core/math/format';
 import { resourceLabel } from '../core/i18n/label';
 import { stockCeiling } from '../core/systems/stockCeiling';
-import { borrowedDepositRefusal } from '../core/systems/borrowedDeposit';
+import { borrowedDepositRefusal, borrowedGoodsRefusal } from '../core/systems/borrowedDeposit';
 import { isSandboxMap } from '../core/constants/maps';
 import { VAULT_CREDITS, MARKET_CONSTANTS } from '../core/gameTypes.market';
 import type { VaultResource } from '../core/gameTypes.market';
@@ -237,7 +237,12 @@ export function holdForVault(op: VaultOp): string | null {
   // Второй замок песочницы: объяснение игрок уже получил в depositToVault (аудит 12.2026, п. 68).
   if (isSandboxMap(useGameStore.getState().maps.currentMapId)) return null;
   // И второй замок банка: пока вопрос шёл до этой строки, игрок мог взять кредит (bigplan 71).
-  if (op.resource === VAULT_CREDITS && borrowedDepositRefusal(D(before), bankFacts().debt, D(op.amount))) return null;
+  const { debt } = bankFacts();
+  const borrowed =
+    op.resource === VAULT_CREDITS
+      ? borrowedDepositRefusal(D(before), debt, D(op.amount))
+      : borrowedGoodsRefusal(readHeld(VAULT_CREDITS), debt);
+  if (borrowed) return null;
   return debitGameState(op.resource, op.amount) ? before : null;
 }
 

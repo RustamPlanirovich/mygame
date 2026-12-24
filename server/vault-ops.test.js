@@ -24,9 +24,15 @@ describe('заёмное в сейф биржи не вносят (bigplan 71)',
     expect(() => refuseBorrowedDeposit(save(1000, settled), op('deposit', '1000'))).not.toThrow();
   });
 
-  it('вывод, ресурсы и сейв без банка не трогает', () => {
+  it('товары не вносятся, пока долг больше кредитов на руках: их могли купить на заёмное (bigplan 73)', () => {
+    expect(() => refuseBorrowedDeposit(save(20_099, [loan()]), op('deposit', '5', 'steel'))).toThrow('BORROWED_DEPOSIT');
+    expect(() => refuseBorrowedDeposit(save(20_100, [loan()]), op('deposit', '900000', 'steel'))).not.toThrow();
+    expect(() => refuseBorrowedDeposit(save(0, [loan({ status: 'paid' })]), op('deposit', '5', 'steel'))).not.toThrow();
+  });
+
+  it('вывод и сейв без банка не трогает', () => {
     expect(() => refuseBorrowedDeposit(save(0, [loan()]), op('withdraw', '5'))).not.toThrow();
-    expect(() => refuseBorrowedDeposit(save(0, [loan()]), op('deposit', '5', 'steel'))).not.toThrow();
+    expect(() => refuseBorrowedDeposit(save(0, [loan()]), op('withdraw', '5', 'steel'))).not.toThrow();
     for (const finance of [undefined, null, {}, { loans: 'x' }, { loans: [null, {}] }]) {
       expect(() => refuseBorrowedDeposit({ currency: { credits: '10' }, finance }, op('deposit', '10'))).not.toThrow();
     }

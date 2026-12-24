@@ -105,6 +105,25 @@ describe('обычная операция', () => {
     expect(await tab.market().depositToVault(CREDITS, String(left))).toEqual({ ok: true });
   });
 
+  it('купленное на заёмное — тоже: товары не вносятся, пока долг больше кредитов на руках (bigplan 73)', async () => {
+    const tab = await start(1000);
+    const { useFinanceStore } = await import('./financeStore');
+    const { creditGameState, holdForVault } = await import('./vaultBridge');
+    creditGameState('ore', '50');
+    expect(useFinanceStore.getState().takeLoan('standard_loan', D(20_000)).success).toBe(true);
+    tab.setCredits(5000);
+    const puts = server.state.puts.length;
+    const refused = await tab.market().depositToVault('ore', '10');
+    expect(refused).toMatchObject({ ok: false });
+    expect(refused.message).toContain('Товары');
+    expect(server.state.puts.length).toBe(puts);
+    // Второй замок: кредит взяли, пока игра ждала автосейв.
+    expect(holdForVault({ id: 'x', kind: 'deposit', resource: 'ore', amount: '10' })).toBeNull();
+    // Есть чем вернуть — вносите.
+    tab.setCredits(50_000);
+    expect(await tab.market().depositToVault('ore', '10')).toEqual({ ok: true });
+  });
+
   it('ждёт идущий автосейв, а не отказывает', async () => {
     const tab = await start(1000);
     const release = server.hold(PUT);

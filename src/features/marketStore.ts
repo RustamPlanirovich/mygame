@@ -34,7 +34,7 @@ import { humanizeError } from './chatStore';
 import { serverErrorText } from '../core/i18n/serverError';
 import { D } from '../core/math/format';
 import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
-import { borrowedDepositRefusal } from '../core/systems/borrowedDeposit';
+import { borrowedDepositRefusal, borrowedGoodsRefusal } from '../core/systems/borrowedDeposit';
 import {
   currentGuildBoosts, guildBoostsForMe, guildBoostStrength, nextGuildBoostChange, setGuildBoosts,
 } from '../core/systems/guildBoosts';
@@ -915,7 +915,11 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         message: `У вас в игре только ${formatAmount(held)} — внести ${formatAmount(parsed.amount)} нельзя.`,
       };
     }
-    const borrowed = resource === VAULT_CREDITS && borrowedDepositRefusal(held, bankFacts().debt, D(parsed.amount));
+    const { debt } = bankFacts();
+    const borrowed =
+      resource === VAULT_CREDITS
+        ? borrowedDepositRefusal(held, debt, D(parsed.amount))
+        : borrowedGoodsRefusal(readHeld(VAULT_CREDITS), debt);
     if (borrowed) return { ok: false, message: borrowed };
     return get().runVaultTransfer({ id: newVaultOpId(), kind: 'deposit', resource, amount: parsed.amount });
   },
