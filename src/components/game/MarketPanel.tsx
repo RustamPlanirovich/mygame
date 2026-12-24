@@ -142,7 +142,8 @@ export function MarketPanel() {
         <div className="mt-0.5 text-2xs text-cyber-text-dim">
           Обновление через: {secondsLeft}с · Событие: <span className="text-cyber-text">{market.event.name}</span>
           <span className={`ml-1 ${eventMult > 1 ? 'text-green-400' : eventMult < 1 ? 'text-red-400' : 'text-cyber-text'}`}>
-            ×{eventMult.toFixed(1)}
+            {/* Два знака: «×0,97» и «×0,95» с одним выглядели бы как «×1,0» (bigplan 72). */}
+            ×{eventMult.toFixed(2)}
           </span>
         </div>
       </div>

@@ -8,9 +8,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { D } from '../math/format';
 import { POLICIES } from '../constants/policies';
-import { MARKET_EVENT_MODIFIERS } from '../constants/market';
 import { setTuningOverrides } from '../tuning/tuning';
 import type { PolicyId, UpgradeId } from '../gameTypes';
+import { MARKET_EVENTS } from './baseMarket';
 import { buyUnitPrice, marketQuote, sellUnitPrice, tradeLinePerSecond, tradeTerms, tradeTermsOf } from './marketPrice';
 import { seededRng } from '../math/seededRng';
 
@@ -32,21 +32,27 @@ describe('условия сделок', () => {
     expect(tradeTermsOf(['free_market', 'export_economy'], levels({ trade_margin: 2 })).sell).toBeCloseTo(1.25 * 1.3 * 1.1, 12);
   });
 
-  it('торговая политика удешевляет покупку, пока есть что удешевлять', () => {
-    expect(tradeTerms({ ...NEUTRAL, policyTradePrice: 1.05 }).buy).toBeCloseTo(1.3 / 1.05, 12);
+  // До bigplan 72 разрыв с бонусами сжимался до 5%, и любое подорожание рынка окупало круг.
+  it('покупка дороже продажи на 30% при любых бонусах, а не только без них', () => {
+    for (const bonus of [1, 1.05, 1.25, 1.625, 2.7]) {
+      const terms = tradeTerms({ ...NEUTRAL, policyTradePrice: bonus });
+      expect(terms.buy / terms.sell, `бонус ×${bonus}`).toBeCloseTo(1.3, 9);
+    }
   });
 
-  it('круг «купил — продал» убыточен при случайных политиках, «Марже» и событии', () => {
+  // Купить можно при одном событии, а продать при другом: оно меняется раз в 30 с и подписано (bigplan 72).
+  it('круг «купил — продал» убыточен при случайных политиках, «Марже» и ЛЮБОЙ паре событий', () => {
     const rnd = seededRng(20261223);
     const ids = Object.keys(POLICIES) as PolicyId[];
-    const events = Object.values(MARKET_EVENT_MODIFIERS).map((e) => e.multiplier);
+    const events = MARKET_EVENTS.map((e) => e.multiplier);
+    const pickEvent = () => events[Math.floor(rnd() * events.length)];
     for (let i = 0; i < 3000; i++) {
       const active = ids.filter(() => rnd() < 0.25);
       const terms = tradeTermsOf(active, levels({ trade_margin: Math.floor(rnd() * 101) }));
-      const quote = marketQuote(D(0.05 + rnd() * 1000), events[Math.floor(rnd() * events.length)]);
-      const bought = buyUnitPrice(quote, terms);
-      const sold = sellUnitPrice(quote, terms);
-      expect(sold.lt(bought.mul(0.96)), `${active.join('+')} маржа ${JSON.stringify(terms)}`).toBe(true);
+      const price = D(0.05 + rnd() * 1000);
+      const bought = buyUnitPrice(marketQuote(price, pickEvent()), terms);
+      const sold = sellUnitPrice(marketQuote(price, pickEvent()), terms);
+      expect(sold.lt(bought), `${active.join('+')} ${JSON.stringify(terms)}`).toBe(true);
     }
   });
 

@@ -23,6 +23,7 @@ import { BUILDINGS_WITH_PROXIMITY } from '../../../core/constants/buildings';
 import { INITIAL_RESOURCES } from '../../../core/constants/initialState';
 import { POLICIES } from '../../../core/constants/policies';
 import { tradeTerms } from '../../../core/systems/marketPrice';
+import { MARKET_EVENTS } from '../../../core/systems/baseMarket';
 
 // ─────────────────────────────────────────────────────────── оглавление
 
@@ -215,6 +216,14 @@ describe('числа в статьях сходятся с игрой', () => {
     expect(policy.buy).toBeGreaterThanOrEqual(plain.buy);
     expect(body('market')).not.toMatch(/÷ множитель_политик|покупку дешевле/);
     expect(body('market')).toMatch(/покупку не удешевля/);
+  });
+
+  it('события рынка и наценка — те же, что в игре (bigplan 72)', () => {
+    const rows = [...body('market').matchAll(/^\| ([^|]+) \| ×([\d.]+) \|$/gm)].map((m) => [m[1], Number(m[2])]);
+    expect(new Map(rows as [string, number][])).toEqual(new Map(MARKET_EVENTS.map((e) => [e.name, e.multiplier])));
+    const { sell, buy } = tradeTerms({ policyTradePrice: 1.25, sellCredits: 1.3, tradeMargin: 1.5 });
+    expect(buy / sell).toBeCloseTo(1.3, 9);
+    expect(body('market')).toContain('цена продажи × 1.3');
   });
 
   it('частота шага названа одинаково во всех статьях', () => {

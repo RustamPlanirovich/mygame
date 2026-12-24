@@ -10,6 +10,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from './gameStore';
 import { getBasePos } from '../core/systems/baseGrid';
+import { MARKET_EVENTS } from '../core/systems/baseMarket';
 import { D } from '../core/math/format';
 import { POLICIES } from '../core/constants/policies';
 import { upgradeCost } from '../core/constants/progression';
@@ -96,7 +97,7 @@ describe('купить и продать из ничего нельзя', () => 
     for (let i = 0; i < 200; i++) {
       setPolicies(ids.filter(() => rnd() < 0.2));
       setLevels({ trade_margin: Math.floor(rnd() * 11) });
-      setEvent([0.5, 0.7, 1, 1.2, 1.5, 1.8][Math.floor(rnd() * 6)]);
+      setEvent(MARKET_EVENTS[Math.floor(rnd() * MARKET_EVENTS.length)].multiplier);
       setBase({ steel: 0 });
       set((s) => ({ currency: { ...s.currency, credits: D(1000) } }));
 
@@ -202,7 +203,7 @@ describe('лимитные ордера в шаге', () => {
     set((s) => ({ currency: { ...s.currency, credits: D(1000) } }));
     setLevels({ trade_margin: 10 });
     S().placeTradingOrder('steel', 'buy', D(10), D(3));
-    expect(credits().toNumber()).toBeCloseTo(1000 - 10 * 3 * 1.5 * 1.05, 9);
+    expect(credits().toNumber()).toBeCloseTo(1000 - 10 * 3 * 1.5 * 1.3, 9);
     S().cancelTradingOrder(S().market.orders![0].id);
     expect(credits().toNumber()).toBeCloseTo(1000, 9);
   });
