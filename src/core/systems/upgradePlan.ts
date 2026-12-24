@@ -58,6 +58,12 @@ export function planUpgrade(
   return { level, price, seconds: maxSteps === 1 ? seconds : Math.min(seconds, MAX_TOTAL_UPGRADE_SECONDS) };
 }
 
+const PLENTY = D(Infinity);
+
+/** Во что обойдутся ровно `steps` уровней и сколько ждать — хватает на них или нет. null — уровень предельный. */
+export const quoteUpgrade = (building: Building, from: number, steps: number): UpgradePlan | null =>
+  planUpgrade(building, from, () => PLENTY, PLENTY, steps);
+
 /**
  * Клетка, которую дешевле всего довести до уровня `level`: куда ведёт цель «улучшите любое здание до
  * третьего уровня» (bigplan 73). Сначала те, на чей ближайший уровень хватает запаса, — иначе ссылка
@@ -117,7 +123,6 @@ const addPrice = (a: Price, b: Price): Price => {
   return sum;
 };
 
-const PLENTY = D(Infinity);
 
 /**
  * Улучшить сразу несколько зданий на `steps` уровней (bigplan 73): поштучно это двадцать нажатий на десять
@@ -152,7 +157,7 @@ export function planBulkUpgrade(
       const name = `${building.id}:${from}`;
       let next = known.get(name);
       if (!next) {
-        const plan = planUpgrade(building, from, () => PLENTY, PLENTY, steps)!;
+        const plan = quoteUpgrade(building, from, steps)!;
         next = { plan, value: D(plan.price.credits ?? 0).add(productionValuePerSec(plan.price, 1)) };
         known.set(name, next);
       }

@@ -118,7 +118,7 @@ import type {
 import type { CultureState } from '../core/gameTypes.culture';
 import type { ActiveMapState } from '../core/gameTypes.maps';
 import type { QuestState } from '../core/gameTypes.tutorial';
-import { BUILDING_MODES, DEFAULT_BUILDING_SETTINGS, type TileBuildingSettings } from '../core/gameTypes.buildings';
+import { BUILDING_MODES, DEFAULT_BUILDING_SETTINGS, isRetiredMode, type TileBuildingSettings } from '../core/gameTypes.buildings';
 import { getTunedBuildingCatalog } from '../core/constants/buildings';
 import { DEFAULT_GRID } from '../core/systems/baseGrid';
 import {
@@ -153,7 +153,8 @@ import { INITIAL_NANO_SWARM } from '../core/constants/nanoSwarm';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import type { JobKind } from '../core/systems/jobs';
-import { migrateLegacyConditions } from '../core/systems/buildingRules';
+import { isBuildingDisableable } from '../core/constants/buildingCategories';
+import { migrateLegacyConditions, retireModes } from '../core/systems/buildingRules';
 import { reviveScenarioCycle, settleAddedSteps } from '../core/systems/scenarioCycle';
 import { ASCENSION_UPGRADES, BASE_ASCENSION_REQUIREMENTS } from '../core/constants/ascension';
 import { prestigeUpgradeCost } from '../core/constants/prestige';
@@ -1178,8 +1179,17 @@ const decTileSettings = (raw: unknown): Record<string, TileBuildingSettings> => 
       ...(typeof saved.enabled === 'boolean' ? { enabled: saved.enabled } : {}),
       ...(Array.isArray(saved.conditions) ? { conditions: saved.conditions } : {}),
       autoSell: Array.isArray(saved.autoSell) ? saved.autoSell.filter(isRec) : [],
-      rules: Array.isArray(saved.rules) ? saved.rules.filter(isRec) : [],
+      rules: Array.isArray(saved.rules) ? retireModes(saved.rules.filter(isRec)) : [],
     };
+  }
+  return out;
+};
+
+/** Выключатели клеток. Здание в режиме без выпуска стояло — выключенным оно и остаётся (bigplan 73). */
+const decTileDisabled = (raw: unknown, tileSettings: unknown, tiles: Record<string, string>): Record<string, boolean> => {
+  const out = decBoolRecord<string>(raw) as Record<string, boolean>;
+  for (const [key, value] of Object.entries(rec(tileSettings))) {
+    if (isRetiredMode(rec(value).mode) && isBuildingDisableable(tiles[key])) out[key] = true;
   }
   return out;
 };
@@ -1207,7 +1217,7 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     tiles: isRec(r.tiles) ? decStrRecord(r.tiles) : { ...base.tiles },
     tileLevels: decNumRecord<string>(r.tileLevels) as Record<string, number>,
     tileEvolutionLevels: decNumRecord<string>(r.tileEvolutionLevels) as Record<string, number>,
-    tileDisabled: decBoolRecord<string>(r.tileDisabled) as Record<string, boolean>,
+    tileDisabled: decTileDisabled(r.tileDisabled, r.tileSettings, decStrRecord(r.tiles)),
     tileJobs: decTileJobs(r.tileJobs),
     tilePaidCredits: encPaidCredits(r.tilePaidCredits),
     tileUpgradeCredits: encPaidCredits(r.tileUpgradeCredits),

@@ -3,7 +3,7 @@ import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import { isCurrencyBuilding } from '../production/currencyRates';
 import { isCultureBuilding } from '../constants/cultureBuildings';
 import { D } from '../math/format';
-import { defenseText, offerText, outputText, paceText } from './buildingOutput';
+import { capacityText, currencyText, defenseText, offerText, outputText, paceText } from './buildingOutput';
 
 const byId = (id: string) => BUILDINGS_WITH_PROXIMITY.find((b) => b.id === id)!;
 
@@ -56,5 +56,21 @@ describe('строка каталога (bigplan 73)', () => {
     expect(paceText(D(0.6))).toBe('0.60/с');
     expect(paceText(D(0.001))).toBe('3.60/ч');
     expect(paceText(D(0))).toBe('0.00/с');
+  });
+});
+
+describe('числа стоящего здания (bigplan 73)', () => {
+  it('валюты — с уровнем и долей, которую даёт энергосеть', () => {
+    expect(currencyText('research_center_mk1', 4)).toBe('Очки исследований 2.00/с');
+    expect(currencyText('research_center_mk1', 4, 0.5)).toBe('Очки исследований 1.00/с');
+    expect(currencyText('steel_smelter_mk1', 4)).toBeNull();
+  });
+
+  it('место — с уровнем и бонусами; что не поместилось в строку, посчитано', () => {
+    expect(capacityText(byId('battery_mk1'), 3, () => 2, 3)).toBe('Энергия +300');
+    const text = capacityText(byId('warehouse_mk1'), 1, () => 1, 3)!;
+    expect(text.split(', ')).toHaveLength(3);
+    expect(text).toMatch(/ и ещё \d+$/);
+    expect(capacityText(byId('turret_mk1'), 1, () => 1, 3)).toBeNull();
   });
 });

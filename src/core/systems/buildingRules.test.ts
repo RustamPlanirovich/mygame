@@ -18,6 +18,7 @@ import {
   evaluateTrigger,
   migrateLegacyConditions,
   readMetric,
+  retireModes,
   rulesControlling,
   rulesOf,
   validateRule,
@@ -305,6 +306,28 @@ describe('перенос старых условий', () => {
     ]);
     const out = evaluateTileRules('1,1', rules, subject(), readings(), tile(), undefined);
     expect(out.next.disabled).toBe(true);
+  });
+});
+
+describe('режимы без выпуска ушли в выключатель (bigplan 73)', () => {
+  const stop = rule({ id: 'stop', triggers: [trigger({ op: 'gt', value: 90 })], action: { type: 'switch_mode', mode: 'idle' as never } });
+  const go = rule({ id: 'go', triggers: [trigger({ op: 'lt', value: 60 })], action: { type: 'switch_mode', mode: 'normal' } });
+
+  it('правило «в ожидание» останавливает здание, а «в обычный режим» снова его запускает', () => {
+    const rules = retireModes([stop, go]);
+    const full = readings({ resources: { ore: { amount: 950, max: 1000, production: 0 } } });
+    const stopped = evaluateTileRules('1,1', rules, subject(), full, tile(), undefined);
+    expect(stopped.next).toMatchObject({ disabled: true, mode: 'normal' });
+
+    // Склад опустел до половины: без второго правила здание осталось бы выключенным навсегда.
+    const back = evaluateTileRules('1,1', rules, subject({ disabled: true }), readings(), tile(), undefined);
+    expect(back.next).toMatchObject({ disabled: false, mode: 'normal' });
+    expect(new Set(rules.map((r) => r.id)).size).toBe(rules.length);
+  });
+
+  it('правила без таких режимов не трогает: лишнее «включить» спорило бы с выключателем игрока', () => {
+    const rules = [go, rule()];
+    expect(retireModes(rules)).toBe(rules);
   });
 });
 
