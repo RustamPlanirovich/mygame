@@ -23,7 +23,7 @@ function node(resource: ResourceType, { makes = [], eats = [], amount = 0, actua
   const production = sum(makes);
   const consumption = sum(eats);
   return {
-    resource, production, consumption, balance: production.sub(consumption), producers: makes, consumers: eats,
+    resource, production, capacity: production, consumption, balance: production.sub(consumption), producers: makes, consumers: eats,
     efficiency: consumption.gt(0) ? Math.min(1, production.div(consumption).toNumber()) : 1,
     stock: { amount: D(amount), max: D(1e6), actual: D(actual) },
     unpowered,
@@ -81,7 +81,7 @@ describe('узкие места (аудит 12.2026, п. 168)', () => {
 
   it('производителя держит полный склад другого продукта — строить ещё один незачем (bigplan 71)', () => {
     const held = { ...node('plastic', { makes: [flow('Нефтезавод', 1, 0)], eats: [SMELTER] }) };
-    held.held = [{ key: 'Нефтезавод', label: 'Нефтезавод', tiles: 1, by: 'gasoline' }];
+    held.held = [{ key: 'Нефтезавод', label: 'Нефтезавод', tiles: 1, by: 'gasoline', share: 0 }];
     const text = bottleneckAdvice(held, D(5));
     expect(text).toContain('«Нефтезавод»');
     expect(text).toContain(`полон склад «${RESOURCE_LABEL.gasoline}»`);

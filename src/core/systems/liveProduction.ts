@@ -11,14 +11,15 @@
 
 import type { GameState } from '../gameTypes';
 import { isDepositExhausted, requiredDepositForBuilding } from './deposits';
-import { energyByBuilding } from './energyBalance';
+import { energyByBuilding, energyNet } from './energyBalance';
 import { baseOutputMeter } from './outputMeter';
 import { applyLiveData, buildFieldGraph, type ProductionGraph } from './productionGraph';
+import { isStorageFull } from './storageAlarm';
 import { supplyHint, type SupplyState } from './supplyAdvice';
 
 export type LiveProductionState = SupplyState & Pick<
   GameState,
-  'resources' | 'energyProduction' | 'energyConsumption' | 'energyDemonRent' | 'energyOther' | 'energyFlow'
+  'resources' | 'energyProduction' | 'energyConsumption' | 'energyDemonRent' | 'energyOther' | 'energyFlow' | 'energyEfficiency'
 >;
 
 /**
@@ -67,8 +68,39 @@ export function fieldProduction(state: LiveProductionState): ProductionGraph {
   return field;
 }
 
+export interface FieldPower {
+  /** Доля энергосети, 0..1. */
+  efficiency: number;
+  /** Здания, которые дают энергию. */
+  stations: ReadonlySet<string>;
+  /** Доля мощности каждого здания, если сеть работает на `efficiency`. */
+  powerOf: (efficiency: number) => (key: string) => number;
+}
+
+/**
+ * Какую долю мощности зданиям даёт энергосеть. Станцию нехватка не режет, зато полный накопитель
+ * убавляет её вместе с топливом (energyBalance.generation): без этого газ на складе считался бы
+ * съеденным целиком.
+ */
+export function fieldPower(state: LiveProductionState): FieldPower {
+  const stations = new Set(state.buildings.filter((b) => b.production?.energy?.gt(0)).map((b) => b.id));
+  const made = state.energyProduction.toNumber();
+  const stock = state.resources.energy;
+  let generation = 1;
+  if (made > 0 && stock && isStorageFull(stock)) {
+    const spare = energyNet(state).toNumber();
+    if (spare > 0) generation = Math.max(0, 1 - spare / made);
+  }
+  return {
+    efficiency: Math.max(0, Math.min(1, state.energyEfficiency)),
+    stations,
+    powerOf: (efficiency) => (key) => (stations.has(key) ? generation : efficiency),
+  };
+}
+
 /** Ставки поля, сверенные с тем, что сейчас на складе и в энергосети. */
 export function liveProductionGraph(state: LiveProductionState): ProductionGraph {
+  const { efficiency, powerOf } = fieldPower(state);
   const graph = applyLiveData(fieldProduction(state), {
     resources: state.resources,
     energyProduction: state.energyProduction,
@@ -76,6 +108,7 @@ export function liveProductionGraph(state: LiveProductionState): ProductionGraph
     energyDemonRent: state.energyDemonRent,
     energyOther: state.energyOther,
     energyRows: energyByBuilding(state.grid.tiles, state.energyFlow?.tiles ?? {}, state.buildings),
+    power: powerOf(efficiency),
   });
   // Совет ищут только для того, что тратят, но не делают: таких узлов единицы.
   for (const node of graph.values()) {

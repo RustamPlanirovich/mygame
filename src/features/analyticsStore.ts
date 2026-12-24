@@ -77,10 +77,11 @@ export const useAnalyticsStore = create<AnalyticsStoreState>()(
         for (const resource of new Set([...graph.keys(), ...(Object.keys(productionHistory) as ResourceType[])])) {
           const node = graph.get(resource);
           const points = productionHistory[resource];
-          if (!points && !node?.production.gt(0)) continue;
+          if (!points && !node?.capacity.gt(0)) continue;
           // Энергия в графе уже фактическая; остальным нехватка энергии режет выпуск на общую долю.
           const share = resource === 'energy' ? 1 : state.energyEfficiency;
-          productionHistory[resource] = appendPoint(points ?? [], (node?.production ?? D(0)).mul(share), now);
+          // Мощность, а не выпуск: иначе график повторял бы каждую заминку с сырьём.
+          productionHistory[resource] = appendPoint(points ?? [], (node?.capacity ?? D(0)).mul(share), now);
         }
 
         set({

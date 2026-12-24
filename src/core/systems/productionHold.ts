@@ -16,15 +16,13 @@ import { resourceLabel } from '../i18n/label';
 import { D, formatPercent, formatRate } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT } from './deposits';
 import { ecologyAdvice, type EcologyState } from './ecologyAdvice';
-import { energyNet } from './energyBalance';
-import { fieldProduction, type LiveProductionState } from './liveProduction';
+import { fieldPower, fieldProduction, type LiveProductionState } from './liveProduction';
 import { freeDepositTypes } from './oracleAdvice';
-import { activityPlan, solveActivity, stockLimits, type Activity, type ActivityPlan } from './productionActivity';
+import { activityPlan, solveActivity, stockLimits, type Activity } from './productionActivity';
 import type { ProductionGraph } from './productionGraph';
-import { isStorageFull } from './storageAlarm';
 import { supplyHint } from './supplyAdvice';
 
-export type HoldState = LiveProductionState & EcologyState & Pick<GameState, 'energyEfficiency' | 'pollution'>;
+export type HoldState = LiveProductionState & EcologyState & Pick<GameState, 'pollution'>;
 
 export type HoldKind = 'storage' | 'resource' | 'energy' | 'ecology';
 
@@ -47,30 +45,10 @@ const NOTICEABLE = 0.01;
 /** Сколько ресурсов назвать в совете поимённо. */
 const NAMED = 3;
 
-/** Поле меняется редко, а спрашивают раз в секунду: числа готовим один раз на граф. */
-const plans = new WeakMap<ProductionGraph, ActivityPlan>();
-function planOf(field: ProductionGraph): ActivityPlan {
-  let plan = plans.get(field);
-  if (!plan) plans.set(field, (plan = activityPlan(field)));
-  return plan;
-}
-
 const names = (resources: readonly ResourceType[]): string => {
   const list = resources.slice(0, NAMED).map(resourceLabel).join(', ');
   return resources.length > NAMED ? `${list} и ещё ${resources.length - NAMED}` : list;
 };
-
-/**
- * Какую часть мощности выдают станции. Полный накопитель убавляет их вместе с топливом
- * (energyBalance.generation), и без этого газ на складе считался бы съеденным целиком.
- */
-function generationShare(state: HoldState): number {
-  const made = state.energyProduction.toNumber();
-  const stock = state.resources.energy;
-  if (!(made > 0) || !stock || !isStorageFull(stock)) return 1;
-  const spare = energyNet(state).toNumber();
-  return spare > 0 ? Math.max(0, 1 - spare / made) : 1;
-}
 
 /** Что в расчёте заменить против настоящего: склады, доля энергии, поправка выпуска. */
 interface Change {
@@ -100,24 +78,20 @@ function resourceAdvice(resource: ResourceType, lacking: number, field: Producti
 
 export function productionHold(state: HoldState): ProductionHold | null {
   const field = fieldProduction(state);
-  const plan = planOf(field);
+  const plan = activityPlan(field);
   if (plan.makers.length === 0) return null;
 
   const { full, empty } = stockLimits(plan, (r) => state.resources[r]);
   const none = full.map(() => false);
-  const efficiency = Math.max(0, Math.min(1, state.energyEfficiency));
+  const { efficiency, stations, powerOf } = fieldPower(state);
   const ecology = Math.max(0.01, Math.min(1, state.pollution.efficiencyMultiplier));
-  const stations = new Set(state.buildings.filter((b) => b.production?.energy?.gt(0)).map((b) => b.id));
-  const generation = generationShare(state);
   const price = plan.resources.map((r) => BASE_RESOURCE_PRICES[r]?.toNumber() ?? 0);
 
   const run = (change: Change = {}): Run => {
-    const power = change.efficiency ?? efficiency;
     const solved = solveActivity(plan, {
       full: change.full ?? full,
       empty: change.empty ?? empty,
-      // Станцию нехватка энергии не режет — только полный накопитель.
-      power: (key) => (stations.has(key) ? generation : power),
+      power: powerOf(change.efficiency ?? efficiency),
       boost: change.boost,
     });
     let value = 0;

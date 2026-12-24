@@ -18,6 +18,7 @@ import {
   FLOW_KEY_ENERGY_COMBAT,
   FLOW_KEY_ENERGY_OTHER,
   isOverflowing,
+  starvedText,
   stockRunwaySeconds,
   type FieldInput,
   type LiveInput,
@@ -300,8 +301,24 @@ describe('полный побочный продукт останавливае�
   it('бензин некуда девать — пластика нет, и сказано из-за чего', () => {
     const plastic = at(500).get('plastic')!;
     expect(plastic.production.toNumber()).toBe(0);
-    expect(plastic.held).toEqual([{ key: 'refinery', label: 'Нефтезавод', tiles: 1, by: 'gasoline' }]);
+    expect(plastic.held).toEqual([{ key: 'refinery', label: 'Нефтезавод', tiles: 1, by: 'gasoline', share: 0 }]);
     expect(at(500).get('gasoline')!.held).toBeUndefined();
+  });
+
+  it('пусто сырьё — выпуска нет, причина названа, а мощность и нужда видны (bigplan 73)', () => {
+    const dry = (oil: number) => applyLiveData(buildFieldGraph({ tiles: { '0,0': 'refinery' }, buildings: [REFINERY] }), {
+      resources: { oil: { amount: D(oil), max: D(500), production: D(0) }, plastic: { amount: D(10), max: D(500), production: D(0) } },
+      energyProduction: D(0), energyConsumption: D(0), energyDemonRent: D(0), energyOther: D(0), energyRows: [],
+    });
+    const plastic = dry(0).get('plastic')!;
+    expect(plastic.production.toNumber()).toBe(0);
+    expect(plastic.capacity.toNumber()).toBe(0.2);
+    expect(plastic.efficiency).toBe(0);
+    expect(starvedText(plastic)).toBe('«Нефтезавод» простаивает: нет «Нефть»');
+    // Сколько сырья нужно, чтобы завод пошёл, — видно по-прежнему.
+    expect(dry(0).get('oil')!.consumption.toNumber()).toBe(1);
+    expect(dry(50).get('plastic')).toMatchObject({ efficiency: 1 });
+    expect(starvedText(dry(50).get('plastic')!)).toBeNull();
   });
 
   it('место есть — ставка по паспорту', () => {

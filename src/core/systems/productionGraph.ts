@@ -17,11 +17,12 @@
  *
  * ПОЛИТИКИ, ПРЕСТИЖ, АРТЕФАКТЫ, ЛОГИСТИКА считаются внутри тика из десятка подсистем; повторять их
  * здесь значило бы завести вторую копию тика. Он отдаёт готовые множители сам (`outputMeter.ts`).
- * Простоя из-за нехватки сырья в расчёте нет: рядом показывается ФАКТ — как реально менялся склад.
+ * Простой — без сырья и из-за полного склада — вычитает `markIdle`; рядом показывается ФАКТ: как реально
+ * менялся склад.
  */
 
 import type Decimal from 'break_eternity.js';
-import { D } from '../math/format';
+import { D, formatPercent } from '../math/format';
 import type { Building, DepositType, ResourceType } from '../gameTypes';
 import { BUILDING_MODES, type BuildingMode } from '../gameTypes.buildings';
 import { getEvolutionMultiplier } from '../constants/buildingEvolutions';
@@ -31,6 +32,7 @@ import type { EnergyRow } from './energyBalance';
 import { resourceLabel } from '../i18n/label';
 import { scanGrid } from './gridScan';
 import { outputGain, type OutputMeter } from './outputMeter';
+import { activityPlan, solveActivity, stockLimits } from './productionActivity';
 import { isStorageFull } from './storageAlarm';
 
 // ============================================================================
@@ -80,7 +82,7 @@ export interface GraphNode {
   consumers: FlowSource[];
   /**
    * Покрытие потребности 0..1: min(1, производство / потребление). Никто не потребляет —
-   * 1, если ресурс вообще производится, иначе 0.
+   * доля мощности, на которую работают производители: 1, если простоя нет, 0, если все стоят.
    */
   efficiency: number;
   /** null, пока не сверено со складом (шаг 1) или если ресурса нет в сторе. */
@@ -92,10 +94,15 @@ export interface GraphNode {
    */
   unpowered: IdleSource[];
   /**
-   * Производители, которых держит полный склад ДРУГОГО их продукта: тик останавливает здание
-   * целиком, когда некуда девать хотя бы один выход. Их ставка в узле уже урезана (bigplan 71).
+   * Сколько выпускали бы те же здания без простоя. `production` — уже за вычетом простоя: «Цепочки»
+   * обещали +0.54/с заводу, который стоял без хрома (bigplan 73).
    */
-  held?: HeldSource[];
+  capacity: Decimal;
+  /** Производители, которых держит полный склад: свой или другого их продукта (bigplan 71). */
+  held?: IdleShare[];
+  /** Производители, которым не хватает сырья, и сколько выпуска они из-за этого не дают. */
+  starved?: IdleShare[];
+  starvedLoss?: Decimal;
   /** Ресурс тратят, но на базе не делают: чем это закрыть прямо сейчас (supplyAdvice.ts). */
   supply?: string;
 }
@@ -103,9 +110,11 @@ export interface GraphNode {
 /** Здание без ставки: сколько его клеток стоит и почему — решает поле узла. */
 export type IdleSource = Omit<FlowSource, 'rate'>;
 
-/** Здание, вставшее из-за полного склада ресурса `by`. */
-export interface HeldSource extends IdleSource {
+/** Здание, которое работает не всё время, и ресурс `by`, из-за которого. */
+export interface IdleShare extends IdleSource {
   by: ResourceType;
+  /** Какую часть мощности оно выдаёт, 0..1. */
+  share: number;
 }
 
 export type ProductionGraph = Map<ResourceType, GraphNode>;
@@ -168,6 +177,8 @@ export interface LiveInput {
   energyOther: Decimal;
   /** Вклад зданий: energyByBuilding(grid.tiles, energyFlow.tiles, buildings). */
   energyRows: readonly EnergyRow[];
+  /** Доля мощности, которую зданию даёт энергосеть (liveProduction.buildingPower). Нет — вся. */
+  power?: (key: string) => number;
 }
 
 /** Служебные строки узла энергии: не здания, поэтому ключ не совпадает ни с одним id. */
@@ -261,6 +272,7 @@ function finishNode(
     production,
     consumption,
     balance: production.sub(consumption),
+    capacity: production,
     producers,
     consumers,
     efficiency: coverage(production, consumption),
@@ -448,45 +460,61 @@ export function applyLiveData(field: ProductionGraph, live: LiveInput): Producti
     graph.set(resource, { ...node, stock: stockOf(resource) });
   }
 
-  holdByFullOutputs(graph);
+  markIdle(field, graph, live.power);
 
   const energy = energyNode(live, stockOf('energy'));
   if (energy) graph.set('energy', energy);
   return graph;
 }
 
-/**
- * Полный склад одного продукта держит и остальные продукты того же здания (`outputsBlocked` в тике).
- *
- * «Цепочки» обещали пластик по паспорту, пока нефтезавод стоял из-за полного бензина (bigplan 71).
- * Здание работает ровно ту долю времени, за какую полный продукт успевают потратить.
- */
-function holdByFullOutputs(graph: ProductionGraph): void {
-  const holders = new Map<string, { by: ResourceType; share: number }>();
-  for (const node of graph.values()) {
-    if (!isOverflowing(node)) continue;
-    const share = Number(node.consumption.div(node.production).toString());
-    for (const maker of node.producers) {
-      const known = holders.get(maker.key);
-      if (!known || share < known.share) holders.set(maker.key, { by: node.resource, share });
-    }
-  }
-  if (holders.size === 0) return;
+/** Простой меньше процента — дрожь ставок, а не простой. */
+const IDLE_NOISE = 0.01;
 
-  for (const [resource, node] of graph) {
-    // Свой склад тоже полон — причина простоя уже видна на самом ресурсе.
-    if (isOverflowing(node)) continue;
-    const held: HeldSource[] = [];
-    const producers = node.producers.map((maker) => {
-      const holder = holders.get(maker.key);
-      if (!holder) return maker;
-      held.push({ key: maker.key, label: maker.label, tiles: maker.tiles, by: holder.by });
-      return { ...maker, rate: maker.rate.mul(holder.share) };
+/**
+ * Убрать из выпуска простой и назвать его причину. Считает тот же расчёт, по которому шапка решает,
+ * что держит выпуск (productionActivity.ts): раньше «Цепочки» обещали пластик, пока нефтезавод стоял
+ * из-за полного бензина (bigplan 71), и сплав заводу, у которого не было хрома (bigplan 73).
+ *
+ * РАСХОД не урезается: по нему видно, сколько сырья нужно, чтобы завод пошёл.
+ */
+function markIdle(field: ProductionGraph, graph: ProductionGraph, power?: (key: string) => number): void {
+  const plan = activityPlan(field);
+  const limits = stockLimits(plan, (resource) => graph.get(resource)?.stock);
+  if (!limits.full.some(Boolean) && !limits.empty.some(Boolean)) return;
+  const activity = solveActivity(plan, { ...limits, power });
+  const makerIndex = new Map(plan.makers.map((maker, i) => [maker.key, i]));
+
+  plan.resources.forEach((resource, r) => {
+    const node = graph.get(resource)!;
+    // Свой склад полон, а едят меньше, чем делают: излишек уже виден на самом ресурсе.
+    const overflow = isOverflowing(node);
+    const held: IdleShare[] = [];
+    const starved: IdleShare[] = [];
+    let starvedLoss = ZERO;
+    const producers = node.producers.map((source) => {
+      const i = makerIndex.get(source.key)!;
+      // Добытчик складывает каждый продукт сам по себе: его держит только склад этого ресурса.
+      const raw = plan.makers[i].ins.length === 0;
+      const share = raw ? activity.room[r] : activity.share[i];
+      const blocked = raw || activity.blocked[i];
+      if (share >= 1 - IDLE_NOISE || (blocked && overflow)) return source;
+      const by = raw ? resource : plan.resources[activity.by[i]];
+      (blocked ? held : starved).push({ key: source.key, label: source.label, tiles: source.tiles, by, share });
+      const rate = source.rate.mul(share);
+      if (!blocked) starvedLoss = starvedLoss.add(source.rate.sub(rate));
+      return { ...source, rate };
     });
-    if (held.length > 0) {
-      graph.set(resource, { ...finishNode(resource, producers, node.consumers, node.stock, node.unpowered), held });
-    }
-  }
+    if (held.length === 0 && starved.length === 0) return;
+    const next = finishNode(resource, producers, node.consumers, node.stock, node.unpowered);
+    graph.set(resource, {
+      ...next,
+      capacity: node.capacity,
+      // Без потребителей покрывать нечего: доля говорит, на сколько работают сами заводы.
+      efficiency: node.consumption.gt(0) ? next.efficiency : coverage(next.production, node.capacity),
+      ...(held.length > 0 ? { held } : {}),
+      ...(starved.length > 0 ? { starved, starvedLoss } : {}),
+    });
+  });
 }
 
 // ============================================================================
@@ -499,11 +527,29 @@ export function isOverflowing(node: GraphNode): boolean {
   return s !== null && isStorageFull(s) && node.balance.gt(0);
 }
 
+const idleRow = (row: IdleShare, stopped: string, slowed: string): string => {
+  const name = `«${row.label}»`;
+  const by = `«${resourceLabel(row.by)}»`;
+  return row.share < IDLE_NOISE ? `${name} простаивает: ${stopped} ${by}` : `${name} работает на ${formatPercent(row.share, 0)}: ${slowed} ${by}`;
+};
+
 /** Кто простаивает и из-за какого склада, без точки в конце; null — никого не держат. */
 export function heldText(node: GraphNode): string | null {
   if (!node.held?.length) return null;
-  return node.held.map((row) => `«${row.label}» простаивает: полон склад «${resourceLabel(row.by)}»`).join('; ');
+  return node.held.map((row) => idleRow(row, 'полон склад', 'полон склад')).join('; ');
 }
+
+/** Кто простаивает без сырья, без точки в конце; null — сырья всем хватает. */
+export function starvedText(node: GraphNode): string | null {
+  if (!node.starved?.length) return null;
+  return node.starved.map((row) => idleRow(row, 'нет', 'не хватает')).join('; ');
+}
+
+/**
+ * Сколько ресурса не хватает само по себе, а не потому, что его заводу не дали сырья: там не хватает
+ * сырья, и ещё один такой же завод встал бы рядом с первым.
+ */
+export const ownDeficit = (node: GraphNode): Decimal => node.consumption.sub(node.production).sub(node.starvedLoss ?? ZERO);
 
 /**
  * На сколько секунд хватит запаса при текущем минусе, или null, если склад не убывает.

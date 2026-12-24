@@ -12,7 +12,7 @@ import type Decimal from 'break_eternity.js';
 import type { Bottleneck, BottleneckSeverity } from '../core/gameTypes.analytics';
 import { resourceLabel } from '../core/i18n/label';
 import { formatRate } from '../core/math/format';
-import { heldText, isOverflowing, stockRunwaySeconds, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
+import { heldText, isOverflowing, ownDeficit, starvedText, stockRunwaySeconds, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
 
 /** На сколько секунд должно хватать запаса, чтобы беда считалась не такой срочной. */
 export const RUNWAY_HIGH_SECONDS = 5 * 60;
@@ -44,6 +44,8 @@ export function bottleneckAdvice(node: GraphNode, deficit: Decimal): string {
   // Ещё одно такое же здание встанет рядом по той же причине.
   const held = heldText(node);
   if (held) return `${name}: не хватает ${formatRate(deficit)}. ${held}. Освободите этот склад.${idleHint}`;
+  const starved = starvedText(node);
+  if (starved) return `${name}: не хватает ${formatRate(deficit)}. ${starved}. Сначала дайте ему сырьё.${idleHint}`;
   const perTile = maker.rate.div(Math.max(1, maker.tiles));
   const more = perTile.gt(0) ? deficit.div(perTile).ceil().toNumber() : 0;
   const build =
@@ -58,7 +60,8 @@ export function detectBottlenecks(graph: ProductionGraph): Bottleneck[] {
   const found: Bottleneck[] = [];
   for (const node of graph.values()) {
     if (node.resource === 'energy' || !node.stock) continue;
-    const deficit = node.consumption.sub(node.production);
+    // Завод без сырья — следствие: узкое место там, где сырья нет (ownDeficit).
+    const deficit = ownDeficit(node);
     if (deficit.lte(node.consumption.mul(DEFICIT_NOISE))) continue;
 
     // Пусто — это меньше секунды расхода: остаток у нуля дрожит, и сравнение с нулём мигало бы.

@@ -27,6 +27,8 @@ import {
   platformDefenseDps,
   type PlatformThreat,
 } from '../../core/systems/platformDefense';
+import { fuelAdvice, isFuelOut } from '../../core/systems/platformFuel';
+import type { PlatformFuel } from '../../core/gameTypes';
 import { GameIcon } from '../ui/icons';
 import { Meter } from '../ui';
 import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
@@ -34,7 +36,7 @@ import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/c
 /** Что писать в строке состояния и каким цветом. */
 function describe(
   threat: PlatformThreat,
-  ctx: { turretCount: number; guards: number; powered: boolean; fleetOpen: boolean },
+  ctx: { turretCount: number; guards: number; powered: boolean; fleetOpen: boolean; fuel: readonly PlatformFuel[] },
 ): {
   text: string;
   tone: 'danger' | 'warning' | 'accent' | 'dim';
@@ -43,6 +45,8 @@ function describe(
   const inTime = (seconds: number | null) => (seconds === null ? '—' : formatRemaining(seconds * 1000));
   // Турели построены, но обесточены — это другая беда и другое лекарство, чем «турелей нет».
   const starved = ctx.turretCount > 0 && !ctx.powered;
+  // Станция есть, а бак пуст: вторая станция не поможет (platformFuel.ts, bigplan 73).
+  const noFuel = ctx.fuel.length > 0 ? `У станций нет топлива. ${fuelAdvice(ctx.fuel)}` : null;
 
   switch (threat.level) {
     case 'destroyed':
@@ -55,7 +59,7 @@ function describe(
           : `Без обороны · разрушение через ${inTime(threat.secondsToDestruction)}`,
         tone: 'danger',
         hint: starved
-          ? 'Обесточенная турель не стреляет. Нужна электростанция на самой платформе.'
+          ? noFuel ?? 'Обесточенная турель не стреляет. Нужна электростанция на самой платформе.'
           : // Флот — глава 6: в пятой совет «пришлите флот» был невыполним (bigplan 58).
             `Врагов сбивать нечем. Постройте «Защитную Турель»${ctx.fleetOpen ? ' или пришлите флот' : ' на платформе'}.`,
       };
@@ -90,7 +94,7 @@ function describe(
         return {
           text: `Турели без энергии${wave}`,
           tone: 'warning',
-          hint: 'К началу волны платформе нужна своя электростанция.',
+          hint: noFuel ?? 'К началу волны платформе нужна своя электростанция.',
         };
       }
       const hull = platformHullWarning(threat.hullRatio);
@@ -182,6 +186,7 @@ export function PlatformBanner() {
         guards: guards?.count ?? 0,
         powered: (platform.status?.energyEfficiency ?? 1) > 0,
         fleetOpen,
+        fuel: (platform.status?.fuel ?? []).filter(isFuelOut),
       }),
     };
   }, [platform, buildingsById, ships, fleetOpen, activePolicies]);
