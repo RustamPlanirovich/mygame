@@ -296,7 +296,9 @@ export function ArtifactsPanel() {
         {unequippedArtifacts.length === 0 ? (
           <div className="text-center py-12 text-gray-500">
             {filter === 'all' 
-              ? 'У вас пока нет артефактов.'
+              ? artifacts.discovered.length > 0
+                ? 'Все найденные артефакты надеты.'
+                : 'У вас пока нет артефактов.'
               : `Нет артефактов редкости "${getRarityName(filter)}"`
             }
           </div>

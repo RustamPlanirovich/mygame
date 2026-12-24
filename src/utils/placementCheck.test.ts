@@ -28,7 +28,7 @@ describe('checkBuildingPlacement', () => {
   it('расстояние — в шагах по клеткам, заголовок окна не успокаивает (bigplan 71, Б34)', () => {
     // Шесть столбцов вправо и три строки вниз на шестиугольниках — шесть шагов, а не девять.
     const check = checkBuildingPlacement(16, 13, byId('miner_mk1'), catalog, { '10,10': 'generator_mk1' });
-    expect(check.warnings[0].message).toContain('клеток: 6.');
+    expect(check.warnings[0].message).toContain('До ближайшего — 6 клеток.');
     expect(check.quality).toBe('unpowered');
   });
 
@@ -44,5 +44,16 @@ describe('checkBuildingPlacement', () => {
     const check = checkBuildingPlacement(10, 10, byId('miner_mk1'), catalog, tiles);
     expect(check.multiplier).toBeCloseTo(1.5);
     expect(needsConfirm(check)).toBe(false);
+  });
+
+  it('место для числа в правиле не попадает на экран (bigplan 73)', () => {
+    // Рядом с каждым зданием по очереди стоят все остальные: так срабатывают все правила каталога.
+    const texts = catalog.flatMap((b) =>
+      catalog.flatMap((other) =>
+        checkBuildingPlacement(10, 10, b, catalog, { '9,10': other.id, '10,9': other.id }).warnings.map((w) => w.message),
+      ),
+    );
+    expect(texts.some((t) => t.includes('за каждую соседнюю электростанцию'))).toBe(true);
+    expect(texts.filter((t) => /count|[{}]|\(N\)/.test(t))).toEqual([]);
   });
 });

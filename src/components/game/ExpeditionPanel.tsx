@@ -157,9 +157,9 @@ export function ExpeditionPanel() {
                   disabled={active || !canBuy}
                   onClick={() => unlockShipModule(id)}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5">
                     <span>Собрать: {def.name}</span>
-                    <span className="text-cyber-text-dim">{formatNumber(e)}<GameIcon icon="⚡" />, {formatNumber(s)} сталь</span>
+                    <span className="text-cyber-text-dim">Энергия {formatNumber(e)}, сталь {formatNumber(s)}</span>
                   </div>
                 </button>
               );

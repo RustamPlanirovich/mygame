@@ -13,14 +13,14 @@ export const STAR_CHART_UPGRADE_DEFS: Record<
   }
 > = {
   subspace: {
-    name: 'Навигация: Subspace',
+    name: 'Навигация: Подпространство',
     description: 'Сокращает время экспедиций.',
     maxLevel: 10,
     baseCost: { energy: D(500), steel: D(20) },
     costFactor: 1.6,
   },
   anomaly: {
-    name: 'Сканеры: Anomaly',
+    name: 'Сканеры: Аномалии',
     description: 'Повышает шанс найти аномалию с бонусной добычей.',
     maxLevel: 10,
     baseCost: { energy: D(520), steel: D(22) },

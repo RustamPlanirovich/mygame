@@ -17,6 +17,7 @@ import type { MapDefinition, MapDifficulty, MapSize } from '../../core/gameTypes
 import { MODIFIER_LABEL } from '../../core/gameTypes.maps';
 import { describeMapBonus } from '../../core/systems/mapBonuses';
 import { depositLabel, resourceLabel, technologyLabel } from '../../core/i18n/label';
+import { plural } from '../../core/i18n/plural';
 import { GameIcon, IconText } from '../ui/icons';
 
 interface MapSelectorProps {
@@ -364,7 +365,7 @@ function getUnlockRequirementText(map: MapDefinition): string {
     case 'ascension':
       return `Требуется Вознесение уровня ${req.ascensionLevel}`;
     case 'playtime':
-      return `Требуется ${req.playtimeHours} часов игры`;
+      return `Нужно наиграть ${req.playtimeHours} ${plural(req.playtimeHours ?? 0, 'час', 'часа', 'часов')}`;
     default:
       return 'Доступна с начала игры';
   }

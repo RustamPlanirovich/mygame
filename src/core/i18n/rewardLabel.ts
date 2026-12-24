@@ -21,12 +21,14 @@ export interface RewardParts {
   resources?: Partial<Record<string, Amount>>;
 }
 
-const part = (amount: Amount, unit: (n: string) => string): string[] => {
+/** Число штук в предложении: «50», «14 159», «2.5M» — «50.0» из общего формата читалось бы как дробь. */
+export function wholeNumber(amount: Amount): string {
   const n = D(amount ?? 0).floor();
-  if (n.lte(0)) return [];
-  // Награды — целые: «50.0 ОИ» из общего формата читалось бы как дробь.
-  return [unit(n.lt(1e6) ? n.toNumber().toLocaleString('ru-RU') : formatNumber(n))];
-};
+  return n.lt(1e6) ? n.toNumber().toLocaleString('ru-RU') : formatNumber(n);
+}
+
+const part = (amount: Amount, unit: (n: string) => string): string[] =>
+  D(amount ?? 0).gte(1) ? [unit(wholeNumber(amount))] : [];
 
 /** Пустая строка — награды нет. */
 export function rewardLabel(reward: RewardParts | undefined): string {

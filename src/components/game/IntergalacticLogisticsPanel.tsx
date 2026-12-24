@@ -26,6 +26,7 @@ import { megastructureEffects } from '../../core/constants/megastructures';
 import { fleetRoster, orderShip } from '../../core/systems/fleetBattle';
 import { fleetPosts } from '../../core/systems/fleetStatus';
 import { formatRemaining } from '../../core/systems/jobs';
+import { plural } from '../../core/i18n/plural';
 import { D } from '../../utils/bigNumber';
 import { notify } from '../../utils/notifications';
 import { GameIcon, hasGlyph } from '../ui/icons';
@@ -546,7 +547,7 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
         </div>
 
         <div className="text-[10px] text-gray-300 mb-1">
-          В грузе: {cargoEntries.length} видов,{' '}
+          В грузе: {cargoEntries.length} {plural(cargoEntries.length, 'вид', 'вида', 'видов')},{' '}
           <span className={overloaded ? 'text-red-400' : undefined}>
             {formatNumber(totalCargo)} из {formatNumber(capacity)} ед.
           </span>{' '}

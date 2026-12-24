@@ -13,9 +13,10 @@ import { useMemo } from 'react';
 import { Zap } from 'lucide-react';
 import { useGameStore } from '../../../features/gameStore';
 import { formatMultiplier, formatPercent } from '../../../core/math/format';
-import { calculateProximityBonus, getAdjacentBuildings } from '../../../core/math/proximity';
+import { calculateProximityBonus, getAdjacentBuildings, ruleText } from '../../../core/math/proximity';
 import { detectDistricts, getDistrictBonusForBuilding } from '../../../core/math/districts';
 import { hexNeighbors } from '../../../core/math/hexGeometry';
+import { plural } from '../../../core/i18n/plural';
 import { getBuildingsWithCoordinates } from '../../../utils/proximityHelpers';
 import { GameIcon, IconText } from '../../ui/icons';
 import type { BuildingTileContext, TilePlacement } from './model';
@@ -103,7 +104,7 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
             <div className="flex items-center gap-2 font-bold">
               <Zap size={14} className={placement.power.isPowerSource ? 'text-cyan-400' : placement.power.isPowered ? 'text-green-400' : 'text-red-400'} />
               {placement.power.isPowerSource ? (
-                <span><GameIcon icon="⚡" /> Источник энергии (радиус: {placement.power.radius} клеток)</span>
+                <span><GameIcon icon="⚡" /> Источник энергии (радиус: {placement.power.radius} {plural(placement.power.radius, 'клетка', 'клетки', 'клеток')})</span>
               ) : placement.power.isPowered ? (
                 <span><GameIcon icon="✅" /> В зоне энергопокрытия</span>
               ) : (
@@ -189,7 +190,7 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
               ))
             )}
             <div className="text-[10px] text-cyber-gray-light pt-1 border-t border-cyber-gray/30">
-              Правила здания: {proximity.rules.map((r) => r.description.replace('{count}', 'N')).join('; ')}
+              Правила здания: {proximity.rules.map((r) => ruleText(r)).join('; ')}
             </div>
           </div>
         )}
@@ -204,7 +205,7 @@ export function NeighborhoodTab({ ctx, placement }: NeighborhoodTabProps) {
           <div className="text-xs p-2 rounded border bg-green-900/20 border-green-500/30 text-green-300">
             <IconText>{proximity.district.description}</IconText>
             <div className="text-[10px] text-cyber-gray-light mt-0.5">
-              В районе {proximity.district.buildings.length} зданий, множитель {formatMultiplier(proximity.district.bonus)}.
+              В районе {proximity.district.buildings.length} {plural(proximity.district.buildings.length, 'здание', 'здания', 'зданий')}, множитель {formatMultiplier(proximity.district.bonus)}.
             </div>
           </div>
         ) : (

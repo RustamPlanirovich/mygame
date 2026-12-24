@@ -50,3 +50,17 @@ describe('«Скачок энергии»', () => {
     }
   });
 });
+
+describe('текст события (bigplan 73)', () => {
+  it('большие числа — с разрядами, без заготовок и английских id', () => {
+    seeded();
+    const rich = base(5e5, 1e6);
+    for (const id of ['ore', 'carbon', 'steel', 'copper'] as const) {
+      rich.resources[id] = { ...INITIAL_RESOURCES[id], amount: D(3e5), max: D(1e6) };
+      rich.grid.buffers.base[id] = '300000';
+    }
+    const texts = Array.from({ length: 500 }, () => generateRandomEvent(rich)?.description ?? '');
+    expect(texts.some((t) => /Потеряно \d{1,3}\s\d{3} энергии/.test(t))).toBe(true);
+    expect(texts.filter((t) => /\d{5,}|[{}]|[a-z]_[a-z]|undefined|NaN/.test(t))).toEqual([]);
+  });
+});

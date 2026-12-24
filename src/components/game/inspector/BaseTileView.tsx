@@ -20,6 +20,7 @@ import {
 } from '../../../core/constants/progression';
 import { getMapDefinition } from '../../../core/constants/maps';
 import { describeMapBonus } from '../../../core/systems/mapBonuses';
+import { plural } from '../../../core/i18n/plural';
 import { GameIcon, IconText } from '../../ui/icons';
 import type { ActiveGrid } from './useActiveGrid';
 
@@ -45,6 +46,7 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
   const researchLevels = useGameStore((s) => s.research.levels);
   const meta = useGameStore((s) => s.meta);
   const demons = useGameStore((s) => s.demons);
+  const storedKinds = Object.keys(resources).filter((r) => D(grid.buffers.base?.[r as ResourceType] ?? 0).gt(0)).length;
 
   const defenseUi = useMemo(() => {
     const turretNeed = combat.defenseEnergyNeedPerSecond;
@@ -157,11 +159,7 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
         <div className="flex items-center justify-between mb-2">
           <div className="text-xs text-cyber-text-dim"><GameIcon icon="📦" /> Содержимое склада</div>
           <div className="text-[10px] text-cyber-gray-light">
-            {(Object.keys(resources) as ResourceType[]).filter(r => {
-              const raw = grid.buffers.base?.[r];
-              const amt = raw ? D(raw) : D(0);
-              return amt.gt(0);
-            }).length} ресурсов
+            {storedKinds} {plural(storedKinds, 'ресурс', 'ресурса', 'ресурсов')}
           </div>
         </div>
         <div className="max-h-48 overflow-y-auto space-y-1">

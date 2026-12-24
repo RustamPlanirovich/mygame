@@ -157,7 +157,7 @@ export const EVENT_CONFIGS: Record<RandomEventType, EventConfig> = {
     weight: 10,
     minInterval: 18 * 60 * 1000, // 18 минут
     title: '🌟 Солнечная вспышка',
-    descriptionTemplate: 'Мощная вспышка на ближайшей звезде! Электроника повреждена, {resourcesLost} ресурсов утеряно.',
+    descriptionTemplate: 'Мощная вспышка на ближайшей звезде! Электроника повреждена. Потеряно: {resourcesLost}.',
     icon: '🌟',
     soundEffect: 'flare',
   },

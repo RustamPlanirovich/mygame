@@ -13,35 +13,35 @@ export const AEGIS_UPGRADE_DEFS: Record<
   }
 > = {
   smart_targeting: {
-    name: 'Эгида: Smart Targeting',
+    name: 'Эгида: Наведение',
     description: 'Турели и рой фокусируют цель с максимальным HP (меньше оверкилла).',
     maxLevel: 1,
     baseCost: { energy: D(420), steel: D(18) },
     costFactor: 1.0,
   },
   encryption: {
-    name: 'Эгида: Encryption',
+    name: 'Эгида: Шифрование',
     description: 'Снижает влияние боевой интерференции на производство во время волны.',
     maxLevel: 20,
     baseCost: { energy: D(360), steel: D(16) },
     costFactor: 1.45,
   },
   shield_boost: {
-    name: 'Эгида: Shield Boost',
+    name: 'Эгида: Подпитка щита',
     description: 'Увеличивает скорость регенерации щита на +10% за уровень.',
     maxLevel: 15,
     baseCost: { energy: D(500), steel: D(25) },
     costFactor: 1.5,
   },
   turret_overdrive: {
-    name: 'Эгида: Turret Overdrive',
+    name: 'Эгида: Форсаж турелей',
     description: 'Увеличивает урон турелей на +8% за уровень.',
     maxLevel: 15,
     baseCost: { energy: D(600), steel: D(30) },
     costFactor: 1.55,
   },
   auto_repair: {
-    name: 'Эгида: Auto Repair',
+    name: 'Эгида: Саморемонт',
     description: 'База восстанавливает +0.2 HP/сек за уровень даже во время боя.',
     maxLevel: 10,
     baseCost: { energy: D(800), steel: D(40) },

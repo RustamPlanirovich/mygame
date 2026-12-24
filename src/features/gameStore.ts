@@ -131,7 +131,7 @@ import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
 import { generateGalaxy, getDiscoveryCost } from '../utils/galaxyGenerator';
 import { localizeGeneratedName, resourceLabel } from '../core/i18n/label';
-import { rewardLabel } from '../core/i18n/rewardLabel';
+import { rewardLabel, wholeNumber } from '../core/i18n/rewardLabel';
 import {
   DOWNGRADE_REFUND_RATE,
   buildCreditCost,
@@ -744,6 +744,7 @@ import {
 import { MAX_BUILDING_LEVEL, planUpgrade } from '../core/systems/upgradePlan';
 import { applyEventEffects, generateRandomEvent } from '../core/systems/randomEventEffects';
 import { STARTER_MAP_ID, mapRunPatch, mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
+import { plural } from '../core/i18n/plural';
 
 /*
  * Контракты — один из немногих повторяемых источников очков исследований на раннем этапе
@@ -5198,7 +5199,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         newNotifications.push({
           type: 'success',
           title: '🔬 Научный прорыв',
-          message: `Исследователи наткнулись на неожиданный результат: +${lump.toFixed(0)} очков исследований.`,
+          message: `Исследователи наткнулись на неожиданный результат: +${wholeNumber(lump)} очков исследований.`,
         });
       }
 
@@ -9363,7 +9364,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         // системе (utils/notifications), у неё свой набор типов.
         type: 'warning',
         title: 'Недостаточно слотов',
-        message: `Артефакт требует ${artifact.slotsRequired} слотов, доступно ${state.artifacts.maxSlots - currentUsed}`,
+        message: `Артефакту нужно ${artifact.slotsRequired} ${plural(artifact.slotsRequired, 'место', 'места', 'мест')}, свободно ${state.artifacts.maxSlots - currentUsed}`,
       });
       return;
     }

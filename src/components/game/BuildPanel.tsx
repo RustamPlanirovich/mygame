@@ -40,7 +40,7 @@ import { getBuildingsWithCoordinates } from '../../utils/proximityHelpers';
 import {
   calculateProximityBonus,
   getAdjacentBuildings,
-  getTotalProximityMultiplier,
+  getTotalProximityMultiplier, ruleText
 } from '../../core/math/proximity';
 import { GameIcon } from '../ui/icons';
 import { Tabs } from '../ui';
@@ -925,7 +925,7 @@ function buildTooltip(
     b.energyConsumption?.gt(0) ? `Энергия: ${formatNumber(b.energyConsumption)}/с` : null,
     requiredDeposit ? `Требует месторождение: ${DEPOSIT_LABEL[requiredDeposit]}` : null,
     modifier !== 0 ? `Модификатор клетки: ${modifier > 0 ? '+' : ''}${modifier}%` : null,
-    ...(b.proximityRules ?? []).map((rule) => `• ${rule.description}`),
+    ...(b.proximityRules ?? []).map((rule) => `• ${ruleText(rule)}`),
   ]
     .filter(Boolean)
     .join('\n');

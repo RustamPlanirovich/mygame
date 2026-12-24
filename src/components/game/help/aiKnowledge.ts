@@ -15,6 +15,7 @@ import { CHAPTERS, maxEraForPrestige } from '../../../core/constants/chapters';
 import { SCENARIO } from '../../../core/constants/scenario';
 import { TECHNOLOGIES } from '../../../core/constants/technologies';
 import { depositLabel, resourceLabel, technologyLabel } from '../../../core/i18n/label';
+import { plural } from '../../../core/i18n/plural';
 
 export interface KnowledgeChunk {
   title: string;
@@ -111,7 +112,7 @@ function buildingChunks(): KnowledgeChunk[] {
       b.creditsPerSecond && `Даёт кредиты: ${b.creditsPerSecond} ₡ в секунду.`,
       b.consumption.length > 0 && `Расходует: ${amounts(b.consumption, ' в секунду')}.`,
       (b.activeEnergy ?? b.passiveEnergy) && `Расход энергии: ${(b.activeEnergy ?? b.passiveEnergy)!.toString()} в секунду.`,
-      b.powerGridRadius && `Питает здания в радиусе ${b.powerGridRadius} клеток.`,
+      b.powerGridRadius && `Питает здания в радиусе ${b.powerGridRadius} ${plural(b.powerGridRadius, 'клетки', 'клеток', 'клеток')}.`,
       b.storageBonus.length > 0 && `Добавляет вместимость склада: ${amounts(b.storageBonus)}.`,
     ];
     return [{ title: `Здание «${b.name}»`, prestige, text: lines.filter(Boolean).join('\n') }];

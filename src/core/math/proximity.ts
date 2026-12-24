@@ -143,6 +143,13 @@ export function proximityRuleMultiplier(rule: ProximityRule, effectiveCount: num
 }
 
 /**
+ * Правило словами. Место для числа в описании — «({count})»: каталог и инспектор показывали его как есть
+ * или буквой «(N)» (bigplan 73). `count` — сколько соседей правило засчитало.
+ */
+export const ruleText = (rule: Pick<ProximityRule, 'description'>, count?: number): string =>
+  rule.description.replace(' ({count})', count === undefined ? '' : ` — засчитано: ${count}`);
+
+/**
  * Вычислить бонусы/штрафы от близости для конкретного здания
  */
 export function calculateProximityBonus(
@@ -174,7 +181,7 @@ export function calculateProximityBonus(
       bonuses.push({
         source: `proximity_rule_${rule.targetBuildingType || rule.targetCategory}`,
         multiplier: proximityRuleMultiplier(rule, effectiveCount),
-        description: rule.description.replace('{count}', effectiveCount.toString()),
+        description: ruleText(rule, effectiveCount),
       });
     }
   }
@@ -228,14 +235,14 @@ export function evaluatePlacementQuality(
     if (rule.type === 'required') {
       const matchingNeighbors = neighbors.filter(n => matchesProximityRule(n, rule));
       if (matchingNeighbors.length === 0) {
-        warnings.push(`⚠️ ${rule.description}`);
+        warnings.push(`⚠️ ${ruleText(rule)}`);
       }
     }
     
     if (rule.type === 'incompatible') {
       const matchingNeighbors = neighbors.filter(n => matchesProximityRule(n, rule));
       if (matchingNeighbors.length > 0) {
-        warnings.push(`🚫 ${rule.description}`);
+        warnings.push(`🚫 ${ruleText(rule)}`);
       }
     }
   }
