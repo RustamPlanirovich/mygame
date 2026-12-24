@@ -15,7 +15,7 @@ import {
   getChainStatus,
   getEfficiencyColor,
   getRelatedResources,
-  heldText,
+  idleText,
   isOverflowing,
   nodeVerdict,
   type ChainPath,
@@ -30,6 +30,7 @@ import { ArrowRight, AlertTriangle, CheckCircle, TrendingUp, Activity } from 'lu
 import { resourceLabel } from '../../core/i18n/label';
 import { formatNumber } from '../../core/math/format';
 import { GameIcon, IconText } from '../ui/icons';
+import { ProductionHoldNote } from './ProductionHoldNote';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
 
 // ============================================================================
@@ -42,7 +43,11 @@ import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
  * идёт словесная расшифровка: без неё вкладка читалась как набор процентов без единицы.
  */
 function efficiencyHint(efficiency: number, hasConsumption: boolean): string {
-  if (!hasConsumption) return 'Никто не потребляет — весь объём идёт на склад';
+  if (!hasConsumption) {
+    return efficiency >= 0.99
+      ? 'Никто не потребляет — весь объём идёт на склад'
+      : `Здания выдают ${(efficiency * 100).toFixed(0)}% своей мощности`;
+  }
   if (efficiency >= 0.99) return 'Производства хватает всем потребителям';
   return `Потребителям достаётся только ${(efficiency * 100).toFixed(0)}% от нужного объёма`;
 }
@@ -96,7 +101,7 @@ function sortNodes(nodes: GraphNode[]): GraphNode[] {
 // ============================================================================
 
 export const ProductionChainVisualizer = () => {
-  const { graph, state } = useLiveProduction();
+  const { graph, hold, state } = useLiveProduction();
   // Доля выпуска при нехватке энергии 0..1: на неё шаг игры умножает выпуск всех зданий.
   const { energyEfficiency } = state;
   const analysis = useMemo(() => analyzeProductionChains(graph), [graph]);
@@ -121,13 +126,16 @@ export const ProductionChainVisualizer = () => {
         </div>
       </div>
 
+      <ProductionHoldNote hold={hold} />
+
       {/* Как читать эту вкладку: без пояснения проценты и «+1.2/с» ни о чём не говорят */}
       <div className="p-3 rounded bg-cyber-bg-dark border border-cyber-border text-[11px] text-cyber-text-dim space-y-1">
         <div className="text-cyber-blue font-medium">Как читать</div>
         <div>
           <span className="text-cyber-text">Расчёт</span> — по зданиям на поле: паспортная ставка ×
           уровень клетки × режим работы, со всеми бонусами и штрафом за дальность от базы.
-          Выключенные и строящиеся клетки не считаются. Энергия — ровно как в верхней строке,
+          Выключенные и строящиеся клетки не считаются, а завод без сырья или с полным складом
+          считается за ту долю времени, что он работает. Энергия — ровно как в верхней строке,
           вместе с арендой подпрограмм.
         </div>
         <div>
@@ -222,7 +230,7 @@ export const ProductionChainVisualizer = () => {
 
 // Карточка цепочки производства
 const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { label: string; color: string } }) => {
-  const held = chain.nodes.map(heldText).find(Boolean);
+  const idle = chain.nodes.map(idleText).find(Boolean);
   return (
     <div className="p-3 rounded bg-cyber-bg-dark border border-cyber-border">
       {/* Header */}
@@ -276,7 +284,7 @@ const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { la
         <div className="mt-2 p-2 rounded bg-red-900/20 border border-red-500/30 flex items-center gap-2">
           <AlertTriangle className="w-3 h-3 text-red-400 shrink-0" />
           <span className="text-xs text-red-300">
-            {held ?? (
+            {idle ?? (
               <>
                 Узкое место: <span className="font-medium">{resourceLabel(chain.bottleneck)}</span>
                 {' '}— он ограничивает всю цепочку
@@ -292,7 +300,7 @@ const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { la
 // Список ресурсов с балансом
 const ResourceGraph = ({ graph, energyEfficiency }: { graph: ProductionGraph; energyEfficiency: number }) => {
   const sortedNodes = useMemo(
-    () => sortNodes(Array.from(graph.values()).filter((node) => node.production.gt(0) || node.consumption.gt(0) || node.held)),
+    () => sortNodes(Array.from(graph.values()).filter((node) => node.production.gt(0) || node.consumption.gt(0) || node.held || node.starved)),
     [graph],
   );
 

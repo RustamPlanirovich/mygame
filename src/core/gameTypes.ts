@@ -746,6 +746,8 @@ export type PlatformTileState =
   | 'no_power'
   /** Нет входного сырья на складе платформы. */
   | 'no_input'
+  /** Электростанция без топлива: энергии она не даёт (bigplan 73). */
+  | 'no_fuel'
   /** Склад платформы забит по всем выпускаемым ресурсам. */
   | 'storage_full'
   /** Здание без производства: турель, щит, радар. */
@@ -766,13 +768,27 @@ export interface PlatformStatus {
   building: number;
   noPower: number;
   noInput: number;
+  /** Электростанций без топлива. */
+  noFuel: number;
   noDeposit: number;
   storageFull: number;
   support: number;
   /** Каких входов не хватило: подсказка «привезите караваном». */
   missingInputs: ResourceType[];
+  /** Топливо электростанций платформы: чем они живут и надолго ли его хватит. */
+  fuel: PlatformFuel[];
   /** Состояние каждой занятой клетки — инспектор объясняет простой конкретного здания. */
   tileStates: Record<string, PlatformTileState>;
+}
+
+export interface PlatformFuel {
+  resource: ResourceType;
+  /** Какую часть нужного станции получили за шаг, 0..1. */
+  share: number;
+  /** На сколько секунд хватит; null — не убывает: платформа делает его сама или станции не жгут. */
+  left: number | null;
+  /** Станции живут на отсрочке, а не на топливе. */
+  grace: boolean;
 }
 
 export interface SpacePlatform {
@@ -807,6 +823,12 @@ export interface SpacePlatform {
    * состоянии появилось бы второе, устаревающее мнение о том, работает ли платформа.
    */
   status?: PlatformStatus;
+  /**
+   * Сколько секунд станции ещё проработают без топлива (bigplan 73). Раньше оно было не нужно, и у
+   * платформ из прежних сохранений бак пуст: без отсрочки они остались бы без турелей в ту же минуту,
+   * как игра обновилась. У новых платформ — ноль.
+   */
+  fuelGrace?: number;
 }
 
 export type ShipType = 'fighter' | 'corvette' | 'cruiser' | 'dreadnought' | 'flagship';

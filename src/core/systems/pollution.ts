@@ -188,11 +188,27 @@ export function pollutionEfficiencyMultiplier(waste: Decimal, radioactive: Decim
 }
 
 /**
- * Один шаг подсистемы загрязнения.
- *
- * @returns прежний объект, если ни одна величина не изменилась.
+ * Через сколько секунд экология упадёт до `target`, если отходы прибывают с такой скоростью.
+ * null — не упадёт: уборка справляется. 0 — уже там.
  */
-export function stepPollution(state: PollutionState, input: PollutionInput): PollutionState {
+export function secondsToEfficiency(state: PollutionState, wastePerSec: number, radioactivePerSec: number, target: number): number | null {
+  const perWaste = WASTE_PENALTY.get() / WASTE_PENALTY_STEP.get();
+  const perRadioactive = RADIOACTIVE_PENALTY.get() / RADIOACTIVE_PENALTY_STEP.get();
+  const left = 1 - target - D(state.wasteAmount).toNumber() * perWaste - D(state.radioactiveWasteAmount).toNumber() * perRadioactive;
+  if (!(left > 0)) return 0;
+  const drain = Math.max(0, wastePerSec) * perWaste + Math.max(0, radioactivePerSec) * perRadioactive;
+  return drain > 0 ? left / drain : null;
+}
+
+/** Отходы за `dt`: сколько прибыло и сколько снимут переработчики, если мусора им хватит. */
+export interface WasteFlow {
+  waste: Decimal;
+  radioactive: Decimal;
+  recycled: Decimal;
+}
+
+/** Сколько отходов даёт поле. Отдельно от шага: ставку показывают и там, где предупреждают о ней. */
+export function wasteFlow(input: PollutionInput): WasteFlow {
   const { buildings, tiles, tileEvolutionLevels, dt, autoRecycleWaste } = input;
   const cultureWaste = input.cultureWasteMultiplier ?? 1;
 
@@ -241,13 +257,31 @@ export function stepPollution(state: PollutionState, input: PollutionInput): Pol
     wasteGenerated = wasteGenerated.mul(cultureWaste);
   }
 
-  let waste = D(state.wasteAmount).add(wasteGenerated);
-  const radioactive = D(state.radioactiveWasteAmount).add(radioactiveGenerated);
-
-  // Переработчики: снимают мусор и рисуют зоны влияния.
-  let zones = state.pollutionZones;
+  let recycled = D(0);
   if ((placedByBuilding[RECYCLER_ID] ?? 0) > 0) {
     const basePower = D(RECYCLER_POWER.get()).mul(dt);
+    for (const tileKey in tiles) {
+      if (tiles[tileKey] !== RECYCLER_ID || !parseKey(tileKey)) continue;
+      const evolutionLevel = tileEvolutionLevels?.[tileKey] ?? 0;
+      recycled = recycled.add(basePower.mul(evolutionLevel > 0 ? getEvolutionMultiplier(RECYCLER_ID, evolutionLevel) : 1));
+    }
+  }
+  return { waste: wasteGenerated, radioactive: radioactiveGenerated, recycled };
+}
+
+/**
+ * Один шаг подсистемы загрязнения.
+ *
+ * @returns прежний объект, если ни одна величина не изменилась.
+ */
+export function stepPollution(state: PollutionState, input: PollutionInput, flow: WasteFlow = wasteFlow(input)): PollutionState {
+  const { tiles } = input;
+  const waste = D(state.wasteAmount).add(flow.waste).sub(flow.recycled).max(D(0));
+  const radioactive = D(state.radioactiveWasteAmount).add(flow.radioactive);
+
+  // Переработчики рисуют зоны влияния.
+  let zones = state.pollutionZones;
+  if (Object.values(tiles).includes(RECYCLER_ID)) {
     const radius = RECYCLER_RADIUS.get();
     const nextZones: PollutionState['pollutionZones'] = [];
     for (const tileKey in tiles) {
@@ -256,10 +290,6 @@ export function stepPollution(state: PollutionState, input: PollutionInput): Pol
       if (!pos) continue;
 
       nextZones.push({ x: pos.x, y: pos.y, radius, intensity: RECYCLER_INTENSITY });
-
-      const evolutionLevel = tileEvolutionLevels?.[tileKey] ?? 0;
-      const evolutionMult = evolutionLevel > 0 ? getEvolutionMultiplier(RECYCLER_ID, evolutionLevel) : 1;
-      waste = waste.sub(basePower.mul(evolutionMult)).max(D(0));
     }
     zones = nextZones;
   }

@@ -78,7 +78,7 @@ const finite = (value: Decimal): number => {
   return Number.isFinite(n) ? n : 1e300;
 };
 
-export function activityPlan(field: ProductionGraph): ActivityPlan {
+function buildPlan(field: ProductionGraph): ActivityPlan {
   const resources: ResourceType[] = [];
   const makers = new Map<string, MakerPlan>();
   const made: number[] = [];
@@ -97,6 +97,14 @@ export function activityPlan(field: ProductionGraph): ActivityPlan {
     for (const row of node.consumers) makerOf(row).ins.push({ res, rate: finite(row.rate) });
   }
   return { resources, makers: [...makers.values()], made, eaten };
+}
+
+/** Поле меняется редко, а спрашивают раз в секунду: числа готовим один раз на граф. */
+const plans = new WeakMap<ProductionGraph, ActivityPlan>();
+export function activityPlan(field: ProductionGraph): ActivityPlan {
+  let plan = plans.get(field);
+  if (!plan) plans.set(field, (plan = buildPlan(field)));
+  return plan;
 }
 
 /** Какие склады полны и какие пусты: пусто — это меньше секунды расхода, остаток у нуля дрожит. */

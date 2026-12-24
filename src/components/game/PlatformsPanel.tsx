@@ -2,15 +2,17 @@ import { useMemo } from 'react';
 import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { calculateCost, calculateCreditCost, useGameStore } from '../../features/gameStore';
 import { askConfirm } from '../../features/confirmStore';
+import { useUiStore } from '../../features/uiStore';
 import { GALAXIES } from '../../core/constants/galaxies';
 import { formatNumber, D } from '../../core/math/format';
-import type { LostPlatform, ResourceType, SpacePlatform } from '../../core/gameTypes';
+import type { LostPlatform, PlatformFuel, ResourceType, SpacePlatform } from '../../core/gameTypes';
 import { Shield, Zap, Package, TrendingUp, Trash2, Wrench, Settings } from 'lucide-react';
 import { notify } from '../../utils/notifications';
 import { GameIcon, IconText } from '../ui/icons';
 import { resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { totalTransportFuel } from '../../core/systems/transportFuel';
 import { PLATFORM_TURRET_IDS, computePlatformDefense, platformBuildLock } from '../../core/systems/platformDefense';
+import { fuelAdvice, platformFuelLine, type FuelTone } from '../../core/systems/platformFuel';
 import { fleetRoster } from '../../core/systems/fleetBattle';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { platformSafety } from '../../core/systems/platformSafety';
@@ -345,6 +347,7 @@ export function PlatformsPanel() {
             <li>• Платформа — маленькая база: у неё своя сетка, свой склад и <b>своя энергосеть</b></li>
             <li>• Стройматериалы берутся со склада ГЛАВНОЙ БАЗЫ, а сырьё для работы зданий — со склада платформы</li>
             <li>• Без электростанции на самой платформе её здания стоять будут: энергия с базы не передаётся</li>
+            <li>• Газовой и бензиновой станции нужно топливо со склада платформы: кончилось — встают и станция, и турели</li>
             <li>• Перерабатывающему заводу нужны входы — их привозят караваном или добывают тут же</li>
             <li>• Улучшение "Добыча" увеличивает скорость добычи на 50% за уровень</li>
             <li>• Улучшение "Защита" увеличивает HP (+50%), броню (+40%) и щиты (+50%, реген +30%) за уровень</li>
@@ -384,6 +387,42 @@ function LostPlatformsBlock({ lost, onDismiss }: { lost: readonly LostPlatform[]
   );
 }
 
+const FUEL_CLASS: Record<FuelTone, string> = {
+  ok: 'text-gray-300',
+  warning: 'text-amber-300',
+  danger: 'text-red-300 font-semibold',
+};
+
+/**
+ * Топливо станций: надолго ли его хватит и что делать, когда кончилось (bigplan 73). «Топливо
+ * перевозок» выше — о караванах, и станции платформы его не берут.
+ */
+function PlatformFuelBlock({ fuel }: { fuel: readonly PlatformFuel[] }) {
+  const openPanel = useUiStore((s) => s.open);
+  if (fuel.length === 0) return null;
+  const short = fuel.filter((f) => platformFuelLine(f).tone !== 'ok');
+  return (
+    <div className="space-y-1 text-xs">
+      {fuel.map((f) => {
+        const line = platformFuelLine(f);
+        return (
+          <div key={f.resource} className={FUEL_CLASS[line.tone]}>
+            <GameIcon icon="⛽" /> {line.text}
+          </div>
+        );
+      })}
+      {short.length > 0 && (
+        <div className="rounded border border-amber-700/40 bg-amber-900/20 p-2 text-amber-300">
+          <div>{fuelAdvice(short)}</div>
+          <button onClick={() => openPanel('logistics')} className="btn btn-sm mt-2 min-h-[44px] md:min-h-0">
+            Отправить караван
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Энергобаланс платформы и разбор простоя (bigplan.md, пункт 45).
  *
@@ -412,8 +451,12 @@ function PlatformStatusBlock({ platform }: { platform: SpacePlatform }) {
   const efficiencyPercent = Math.round(status.energyEfficiency * 100);
   const deficit = status.energyConsumption > status.energyProduction;
 
+  // О топливе говорит своя строка: «сырьё» — это про заводы.
+  const missingInputs = status.missingInputs.filter((r) => !status.fuel.some((f) => f.resource === r));
+
   const problems: string[] = [];
   if (status.noPower > 0) problems.push(`без энергии — ${status.noPower}`);
+  if (status.noFuel > 0) problems.push(`станций без топлива — ${status.noFuel}`);
   if (status.noInput > 0) problems.push(`без сырья — ${status.noInput}`);
   if (status.noDeposit > 0) problems.push(`не на своей жиле — ${status.noDeposit}`);
   if (status.storageFull > 0) problems.push(`склад полон — ${status.storageFull}`);
@@ -440,17 +483,20 @@ function PlatformStatusBlock({ platform }: { platform: SpacePlatform }) {
         <div className="text-xs text-gray-400">Простаивают: {problems.join(', ')}</div>
       )}
 
-      {status.noPower > 0 && (
+      <PlatformFuelBlock fuel={status.fuel} />
+
+      {/* Есть станция без топлива — вторая такая же не поможет: совет выше, у топлива (bigplan 73). */}
+      {status.noPower > 0 && status.noFuel === 0 && (
         <div className="text-xs text-amber-300 bg-amber-900/20 border border-amber-700/40 rounded p-2">
           Зданиям не хватает энергии. Постройте на платформе электростанцию — с базы энергия
           не передаётся.
         </div>
       )}
 
-      {status.missingInputs.length > 0 && (
+      {missingInputs.length > 0 && (
         <div className="text-xs text-amber-300 bg-amber-900/20 border border-amber-700/40 rounded p-2">
-          Не хватает сырья: {status.missingInputs.slice(0, 4).map(resourceLabel).join(', ')}
-          {status.missingInputs.length > 4 ? ' и др.' : ''}. Привезите его караваном в разделе
+          Не хватает сырья: {missingInputs.slice(0, 4).map(resourceLabel).join(', ')}
+          {missingInputs.length > 4 ? ' и др.' : ''}. Привезите его караваном в разделе
           «Логистика» или добывайте на самой платформе.
         </div>
       )}

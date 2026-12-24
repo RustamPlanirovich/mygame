@@ -149,7 +149,7 @@ describe('отказ в постройке объясняется (п. 145)', ()
       S().clearNotifications();
       S().selectBuild('steel_smelter_mk1');
 
-      expect(S().placeSelectedBuildAt(AT)).toBe('Клетка уже занята.');
+      expect(S().placeSelectedBuildAt(AT)).toContain('Клетка уже занята');
       S().placeSelectedBuildAt(AT);
       expect(titles()).toEqual(['Построить нельзя']);
 

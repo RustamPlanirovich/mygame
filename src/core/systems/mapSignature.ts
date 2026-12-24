@@ -35,6 +35,8 @@ export interface BuildingMapInfo {
   /** Есть ли у здания полоса эффективности: ничего не делает — нечего и показывать. */
   hasBar: boolean;
   energyOnly: boolean;
+  /** Выпускает ресурс, который везут на склад: только такой выпуск режет дальность до базы. */
+  delivers: boolean;
   /** Входы, кроме энергии: только они делают полосу красной «пусто на входе». */
   inputs: ReadonlyArray<{ resource: string; perSecond: number }>;
 }
@@ -46,6 +48,7 @@ export function describeBuilding(b: BuildingInput): BuildingMapInfo {
     isSource: (b.powerGridRadius ?? 0) > 0,
     hasBar: produced.length > 0 || consumed.length > 0,
     energyOnly: produced.length > 0 && produced.every((r) => r === 'energy'),
+    delivers: produced.some((r) => r !== 'energy'),
     inputs: consumed
       .filter(([resource]) => resource !== 'energy')
       .map(([resource, rate]) => ({ resource, perSecond: Number(rate?.toString() ?? 0) })),

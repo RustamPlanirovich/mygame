@@ -152,7 +152,7 @@ export function fullGameState(now: number): LoadedGameState {
     maxHp: D(2100), hp: D(1900), armor: D(55), maxArmor: D(66),
     shieldMaxHp: D(310), shieldHp: D(210), shieldRegenRate: D(8),
     upgrades: { defense: 1, mining: 2, storage: 3 },
-    combat: full<PlatformCombatState>({
+    fuelGrace: 123, combat: full<PlatformCombatState>({
       underAttack: true, waveEndsAt: soon, nextWaveAt: soon + 5, enemies: [enemy],
       damagePerSecond: D(9), shieldRegenPerSecond: D(4), turretCount: 2, radarCount: 1,
     }),

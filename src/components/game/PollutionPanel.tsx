@@ -1,6 +1,8 @@
 import { useGameStore } from '../../features/gameStore';
-import { formatNumber } from '../../core/math/format';
+import { D, formatNumber, formatRate } from '../../core/math/format';
 import { RESOURCE_SHORT } from '../../core/constants/labels';
+import { baseOutputMeter } from '../../core/systems/outputMeter';
+import { EcologyAdviceNote } from './EcologyAdviceNote';
 import { GameIcon } from '../ui';
 
 export const PollutionPanel = () => {
@@ -19,8 +21,7 @@ export const PollutionPanel = () => {
     return 'text-red-400';
   };
 
-  // Show warning if pollution is high
-  const showWarning = pollution.efficiencyMultiplier < 0.9;
+  const rates = baseOutputMeter.waste;
 
   return (
     <div className="bg-cyber-darker/50 border border-cyber-gray rounded p-2 space-y-1.5">
@@ -68,12 +69,14 @@ export const PollutionPanel = () => {
         </div>
       )}
 
-      {/* Warning Message - компактное */}
-      {showWarning && (
-        <div className="text-[10px] text-cyber-text-dim bg-red-900/10 border border-red-700/20 rounded p-1.5">
-          <GameIcon icon="💡" /> Постройте Переработчик для снижения загрязнения
-        </div>
+      {/* Прирост: без него не понять, упадёт ли экология дальше (bigplan 73). */}
+      {rates.waste > 0 && (
+        <p className="text-[10px] text-cyber-text-dim">
+          Отходов прибывает {formatRate(D(rates.waste))}, убирается {formatRate(D(rates.recycled + rates.burnsWaste))}
+        </p>
       )}
+
+      <EcologyAdviceNote below={0.9} />
 
       {/* Pollution Zones Info */}
       {pollution.pollutionZones.length > 0 && (

@@ -15,11 +15,10 @@ import { D, formatNumber } from '../../core/math/format';
 import { forecastQuantumPointsInput, quantumPointBreakdown } from '../../core/constants/prestige';
 import {
   baseCreditsPerSecond,
-  baseInfluencePerSecond,
   currencyProximityMultipliers,
   poweredMultipliers,
 } from '../../core/production/currencyRates';
-import { megastructureEffects } from '../../core/constants/megastructures';
+import { influenceIncome } from '../../core/systems/influenceIncome';
 import { bankPoints } from '../../core/systems/runLoss';
 import { waitAdvice, type RestartSummary } from '../../core/systems/restartSummary';
 import { formatPoints } from '../../core/systems/confirmTexts';
@@ -112,10 +111,8 @@ export function PrestigeRunSummary() {
       credits: baseCreditsPerSecond(state.grid.tiles, multipliers, placed),
       // Со всеми множителями — из шага игры, как в шапке.
       researchPoints: D(baseOutputMeter.research),
-      // Влияние мегаструктур — главный источник QP в седьмой главе, без него прогноз врал бы вниз.
-      influence: baseInfluencePerSecond(state.grid.tiles, multipliers, placed).add(
-        megastructureEffects(state.megastructures.built).influencePerSecond,
-      ),
+      // Вместе с мегаструктурами: в седьмой главе они главный источник QP, без них прогноз врал бы вниз.
+      influence: D(influenceIncome(state)),
     };
     const at = (seconds: number) =>
       Math.floor(quantumPointBreakdown(forecastQuantumPointsInput(input, rates, seconds)).total * mult);

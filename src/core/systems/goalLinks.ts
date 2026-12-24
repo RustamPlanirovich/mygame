@@ -11,7 +11,7 @@
 import type { BuildPanelCategory, DepositType, GameState } from '../gameTypes';
 import type { MarketTabId, PanelSectionId, PrestigeTabId } from '../../features/uiStore';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
-import type { ScenarioGoal } from './scenarioGoal';
+import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
 
 export type GoalTarget =
   /** Каталог: здание первой строкой и в рамке. */
@@ -48,7 +48,7 @@ const STEP_LINKS: Record<string, (state: GameState) => GoalLink[]> = {
       ? show({ to: 'placed', buildingId: 'steel_smelter_mk1' })
       : show({ to: 'building', buildingId: 'steel_smelter_mk1' }),
   defense: () => show({ to: 'building', buildingId: 'turret_mk1' }),
-  second_turret: () => show({ to: 'building', buildingId: 'turret_mk1' }),
+  second_turret: (s) => show({ to: 'building', buildingId: secondTurretBuilding(s) }),
   storage: () => show({ to: 'building', buildingId: 'warehouse_mk1' }),
   levels: () => show({ to: 'upgrade', level: 3 }),
   scale: () => catalogAll,

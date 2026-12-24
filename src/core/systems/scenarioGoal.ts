@@ -172,6 +172,14 @@ function sphereTask(state: GameState, task: string): string {
   return `${task}: отстаёт ${costLabel(worst.key)}, ${formatPercent(Math.floor(share * 1000) / 1000, 1)}`;
 }
 
+/** Что ставить ради второй турели: её саму или накопитель, в который поместится её цена. Туда же ведёт кнопка. */
+export function secondTurretBuilding(state: GameState): string {
+  const turret = state.buildings.find((b) => b.id === BASE_TURRET_ID);
+  const energy = turret && nextCopyCost(turret, buildingCostMultiplierOf(state)).energy;
+  const hasBattery = state.buildings.some((b) => b.id === BATTERY_ID);
+  return hasBattery && energy?.gt(state.resources.energy.max) ? BATTERY_ID : BASE_TURRET_ID;
+}
+
 /** Шаг → что сделать, одной строкой. Полноту сторожит scenarioGoal.test.ts. */
 const STEP_TASKS: Record<string, (state: GameState) => string> = {
   energy: (s) => buildTask(s, 'generator_mk1', 'Поставьте генератор рядом с рудой'),
@@ -195,12 +203,9 @@ const STEP_TASKS: Record<string, (state: GameState) => string> = {
   scale: (s) => `Доведите станцию до 30 зданий: сейчас ${totalPlaced(s)}`,
   // Вторая турель дороже стартового накопителя: пока он мал, копить на неё бесполезно (bigplan 73).
   second_turret: (s) => {
-    const turret = s.buildings.find((b) => b.id === BASE_TURRET_ID);
-    const battery = s.buildings.find((b) => b.id === BATTERY_ID)?.name;
-    const energy = turret && nextCopyCost(turret, buildingCostMultiplierOf(s)).energy;
-    return battery && energy?.gt(s.resources.energy.max)
-      ? buildTask(s, BATTERY_ID, `Для второй турели поставьте «${battery}»`)
-      : buildTask(s, BASE_TURRET_ID, 'Поставьте вторую турель');
+    const id = secondTurretBuilding(s);
+    const name = s.buildings.find((b) => b.id === id)?.name;
+    return buildTask(s, id, id === BATTERY_ID ? `Для второй турели поставьте «${name}»` : 'Поставьте вторую турель');
   },
   market: () => 'Продайте или купите что-нибудь на рынке',
   contracts: (s) => (hasOwnProduction(s) ? 'Сдайте один контракт' : productionTask(s)),

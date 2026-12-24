@@ -193,6 +193,40 @@ describe('добыча вычитает из жилы', () => {
 });
 
 describe('разбор руины', () => {
+  /*
+   * bigplan 73: «Улучшить» и «МАКС» работали на выработанной жиле и брали полную цену за уровень
+   * шахты, которая не добудет больше ничего.
+   */
+  it('руину не улучшить и не развить: ₡ и склад на месте, причина сказана', () => {
+    const { key, pos } = findOreTile();
+    powerUp(pos);
+    placeAndFinish('miner_mk1', pos);
+    fundBase();
+    useGameStore.setState((s) => ({
+      currency: { ...s.currency, credits: D(1e9) },
+      grid: { ...s.grid, tileLevels: { ...s.grid.tileLevels, [key]: 50 } },
+      ascension: { ...s.ascension, unlocks: { ...s.ascension.unlocks, buildingEvolution: true } },
+      prestige: { ...s.prestige, availableQuantumPoints: 1e6 },
+    }));
+    const store = () => useGameStore.getState();
+    const actions = [store().upgradeBuildingAt, store().maxUpgradeBuildingAt, store().evolveBuildingAt];
+    setReserve(key, 0);
+    for (const act of actions) {
+      const before = store();
+      const told = before.galaxies.notifications.length;
+      act(pos);
+      expect(store().currency).toBe(before.currency);
+      expect(store().grid).toBe(before.grid);
+      expect(store().galaxies.notifications.length).toBe(told + 1);
+      expect(store().galaxies.notifications[0]).toMatchObject({ title: 'Улучшить нельзя', message: expect.stringContaining('выработана') });
+    }
+    // На живой жиле то же нажатие работает.
+    setReserve(key, 1000);
+    useGameStore.setState((s) => ({ grid: { ...s.grid, tileLevels: { ...s.grid.tileLevels, [key]: 1 } } }));
+    store().upgradeBuildingAt(pos);
+    expect(store().grid.tileJobs?.[key]?.kind).toBe('upgrade');
+  });
+
   it('возвращает 25–50% вложенного и начисляет кредиты за улучшения', () => {
     const { key, pos } = findOreTile();
     powerUp(pos);

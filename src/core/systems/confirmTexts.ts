@@ -26,6 +26,27 @@ export function formatRefund(
   return parts.join(', ');
 }
 
+interface Refund {
+  refund: Partial<Record<ResourceType, Decimal>>;
+  refundCredits: Decimal;
+}
+
+/**
+ * Сколько вернёт руина: «Сталь 75–150, кредиты 300–600». Долю бросают кубиком при разборе, поэтому сумма —
+ * от и до (bigplan 73).
+ */
+export function formatRefundRange(least: Refund, most: Refund): string {
+  const range = (from: Decimal, to: Decimal): string => {
+    const [a, b] = [formatNumber(from), formatNumber(to)];
+    return a === b ? a : `${a}–${b}`;
+  };
+  const parts = Object.entries(most.refund)
+    .filter(([, amount]) => amount && amount.gt(0))
+    .map(([res, amount]) => `${resourceLabel(res)} ${range(least.refund[res as ResourceType] ?? new Decimal(0), amount!)}`);
+  if (most.refundCredits.gt(0)) parts.push(`кредиты ${range(least.refundCredits, most.refundCredits)}`);
+  return parts.join(', ');
+}
+
 export interface DemolishFacts {
   name: string;
   /** Уровень клетки, от 1. */

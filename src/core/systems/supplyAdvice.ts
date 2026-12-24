@@ -7,7 +7,8 @@
  * нельзя ничего — говорит, что именно мешает.
  */
 
-import type { Building, DepositType, GameState, ResourceType } from '../gameTypes';
+import type { BuildPanelCategory, Building, DepositType, GameState, ResourceType } from '../gameTypes';
+import { buildingCategory } from '../constants/buildCategories';
 import { isFeatureUnlocked, isSectionOpen } from '../constants/chapters';
 import { depositLabel } from '../i18n/label';
 import { buildingGateOf, buildingKey, type BuildingAccessState, type BuildingGate } from './buildingAccess';
@@ -18,47 +19,88 @@ import { isSpotBuyOpen, isTradeable } from './spotMarket';
 
 export type SupplyState = Pick<GameState, 'grid' | 'buildings' | 'npcTrader' | 'galaxies'> & BuildingAccessState;
 
-/** Чего не хватает зданию, чтобы его поставить. Меньше ранг — ближе к делу. */
-interface Way {
-  rank: number;
+/** Куда идти за названным в совете: кнопка обязана вести туда же, куда зовёт текст (bigplan 73). */
+export type SupplyPlace =
+  | { kind: 'build'; category: BuildPanelCategory }
+  | { kind: 'research' | 'prestige' | 'spot' | 'exchange' | 'trader' | 'platforms' };
+
+export interface SupplyAdvice {
   text: string;
+  /** Место первого из названных предложений; null — идти некуда. */
+  place: SupplyPlace | null;
+}
+
+/** Чего не хватает зданию, чтобы его поставить. Меньше ранг — ближе к делу. */
+interface Way extends SupplyAdvice {
+  rank: number;
 }
 
 function wayTo(b: Building, gate: BuildingGate): Way | null {
   const key = buildingKey(b, gate);
   if (!key) return null;
-  const text =
-    key.kind === 'blueprint'
-      ? `«${b.name}» закрыт квантовым чертежом «${key.name}» — он в разделе «Престиж».`
-      : `Изучите «${key.name}» — откроется «${b.name}».`;
-  return { rank: key.rank, text };
+  if (key.kind === 'blueprint') {
+    return {
+      rank: key.rank,
+      text: `«${b.name}» закрыт квантовым чертежом «${key.name}» — он в разделе «Престиж».`,
+      place: isSectionOpen('prestige', gate.prestigeCount, gate.scenario) ? { kind: 'prestige' } : null,
+    };
+  }
+  return { rank: key.rank, text: `Изучите «${key.name}» — откроется «${b.name}».`, place: { kind: 'research' } };
 }
 
 /** Откуда привезти то, что здесь не добыть и не сделать. */
-function outsideSources(resource: ResourceType, state: SupplyState, gate: BuildingGate, absent: boolean): string[] {
-  const sources: string[] = [];
+function outsideSources(resource: ResourceType, state: SupplyState, gate: BuildingGate, absent: boolean): SupplyAdvice[] {
+  const sources: SupplyAdvice[] = [];
   const isOpen = (section: 'market' | 'platforms') => isSectionOpen(section, gate.prestigeCount, gate.scenario);
   if (isOpen('market')) {
-    if (isSpotBuyOpen(resource, state.buildings, gate)) sources.push('купите на «Рынке» во вкладке «Спот»');
-    else if (isTradeable(resource)) sources.push('поищите у других игроков: «Рынок», вкладка «Глобальная»');
+    if (isSpotBuyOpen(resource, state.buildings, gate)) {
+      sources.push({ text: 'купите на «Рынке» во вкладке «Спот»', place: { kind: 'spot' } });
+    } else if (isTradeable(resource)) {
+      sources.push({ text: 'поищите у других игроков: «Рынок», вкладка «Глобальная»', place: { kind: 'exchange' } });
+    }
   }
   // Торговец возит только то, чего нет под ногами (generateDeals).
-  if (absent && state.npcTrader?.met) sources.push('дождитесь его в предложениях Торговца');
-  if (absent && isOpen('platforms')) sources.push('поставьте добычу на платформе');
-  if (absent && isFeatureUnlocked('maps', gate.prestigeCount)) sources.push('смените планету при перезапуске');
+  if (absent && state.npcTrader?.met) sources.push({ text: 'дождитесь его в предложениях Торговца', place: { kind: 'trader' } });
+  if (absent && isOpen('platforms')) sources.push({ text: 'поставьте добычу на платформе', place: { kind: 'platforms' } });
+  // Планету выбирают на экране перезапуска: кнопкой туда не зовут.
+  if (absent && isFeatureUnlocked('maps', gate.prestigeCount)) sources.push({ text: 'смените планету при перезапуске', place: null });
   return sources;
 }
 
+/**
+ * Нужное здание уже стоит, но не работает: «Постройте „Завод Полупроводников“» звучало, пока единственный
+ * такой завод улучшался (bigplan 73).
+ */
+function idleMaker(makers: readonly Building[], grid: SupplyState['grid']): string | null {
+  const names = new Map(makers.map((b) => [b.id, b.name]));
+  let idle: string | null = null;
+  for (const [key, id] of Object.entries(grid.tiles)) {
+    const name = names.get(id);
+    if (name === undefined) continue;
+    const job = grid.tileJobs?.[key];
+    if (job) idle = `«${name}» уже есть: идёт ${job.kind === 'build' ? 'постройка' : 'улучшение'}, выпуск пойдёт сразу после.`;
+    else if (grid.tileDisabled?.[key]) idle ??= `«${name}» уже есть, но остановлен — включите его на карте.`;
+    // Работает — значит, дело не в нём.
+    else return null;
+  }
+  return idle;
+}
+
 /** Одно-два предложения: чем закрыть нехватку ресурса, который на базе никто не производит. */
-export function supplyHint(resource: ResourceType, state: SupplyState): string {
+export function supplyAdvice(resource: ResourceType, state: SupplyState): SupplyAdvice {
   const makers = state.buildings.filter((b) => b.production?.[resource]?.gt(0) && canPlaceOnGrid(b.id, 'base'));
+  const idle = idleMaker(makers, state.grid);
+  if (idle) return { text: idle, place: null };
   const freeDeposits = freeDepositTypes(state.grid);
   const gate = { ...buildingGateOf(state), freeDeposits };
   const ready = makers.find((b) => isOracleCandidate(b, gate));
   if (ready) {
     // Здание открыто — значит, его продукцию уже продаёт и рынок: на одну партию завод ставить незачем.
     const onSale = isTradeable(resource) && isSectionOpen('market', gate.prestigeCount, gate.scenario);
-    return `Постройте «${ready.name}»${onSale ? ' или купите партию на «Рынке» во вкладке «Спот»' : ''}.`;
+    return {
+      text: `Постройте «${ready.name}»${onSale ? ' или купите партию на «Рынке» во вкладке «Спот»' : ''}.`,
+      place: { kind: 'build', category: buildingCategory(ready) },
+    };
   }
 
   // Добытчик без жилы не поможет ни технологией, ни чертежом: сначала — есть ли куда его ставить.
@@ -70,7 +112,7 @@ export function supplyHint(resource: ResourceType, state: SupplyState): string {
     .map((b) => wayTo(b, gate))
     .filter((w): w is Way => w !== null)
     .sort((a, b) => a.rank - b.rank)[0];
-  if (way) return way.text;
+  if (way) return { text: way.text, place: way.place };
 
   const deposit = makers.map((b) => BUILDING_DEPOSIT_REQUIREMENT[b.id]).find(Boolean) as DepositType | undefined;
   const absent = deposit !== undefined && absentOnGrid(state.grid.deposits ?? {}).includes(deposit);
@@ -80,7 +122,15 @@ export function supplyHint(resource: ResourceType, state: SupplyState): string {
       ? `Свободных жил «${depositLabel(deposit)}» не осталось.`
       : 'Здание, которое его выпускает, пока не открыто.';
   const sources = outsideSources(resource, state, gate, absent);
-  if (sources.length === 0) return `${why} Пока его взять негде — остановите здания, которым он нужен.`;
-  const list = sources.join(', или ');
-  return `${why} ${list[0].toUpperCase()}${list.slice(1)}.`;
+  if (sources.length === 0) {
+    return { text: `${why} Пока его взять негде — остановите здания, которым он нужен.`, place: null };
+  }
+  const list = sources.map((source) => source.text).join(', или ');
+  return {
+    text: `${why} ${list[0].toUpperCase()}${list.slice(1)}.`,
+    place: sources.find((source) => source.place)?.place ?? null,
+  };
 }
+
+/** Только текст — для подписей, где кнопки нет. */
+export const supplyHint = (resource: ResourceType, state: SupplyState): string => supplyAdvice(resource, state).text;

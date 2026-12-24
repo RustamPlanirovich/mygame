@@ -9,6 +9,7 @@ import { useGameStore } from './gameStore';
 import { D } from '../core/math/format';
 import { liveProductionGraph } from '../core/systems/liveProduction';
 import { baseOutputMeter } from '../core/systems/outputMeter';
+import { starvedText } from '../core/systems/productionGraph';
 import { productionHold } from '../core/systems/productionHold';
 import { productionValuePerSec } from '../core/systems/runPeak';
 import { detectBottlenecks } from '../utils/bottleneckDetector';
@@ -85,13 +86,16 @@ describe('мощность в панелях против факта', () => {
     expect(node('ore').consumption.toNumber() / real.eaten).toBeCloseTo(1, 2);
   });
 
-  it('завод стоит без сырья — мощность его всё равно известна', () => {
+  it('завод стоит без сырья — выпуск ноль и причина названа, а мощность всё равно известна', () => {
     scene(FAR);
     fact();
     const working = node('steel').production.toNumber();
     scene(FAR, 'map_crash_site', '0');
     expect(fact().made).toBe(0);
-    expect(node('steel').production.toNumber()).toBeCloseTo(working, 6);
+    // «Цепочки» обещали стоящему заводу полный выпуск (bigplan 73).
+    expect(node('steel').production.toNumber()).toBe(0);
+    expect(starvedText(node('steel'))).toContain('простаивает: нет');
+    expect(node('steel').capacity.toNumber()).toBeCloseTo(working, 6);
   });
 
   it('полный склад: шапка обещает ровно столько, сколько приходит, когда его освободили (bigplan 73)', () => {
@@ -148,6 +152,22 @@ describe('мощность в панелях против факта', () => {
       expect(real).toBeGreaterThan(0);
       expect(baseOutputMeter.research / real).toBeCloseTo(1, 2);
     }
+  });
+
+  it('«Архивариус» продаёт излишек энергии — его очки в шапке тоже есть (bigplan 73)', () => {
+    scene(NEAR);
+    step(1);
+    const full = () => useGameStore.setState((s) => ({
+      demons: { ...s.demons, active: { ...s.demons.active, archivist: true } },
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, energy: S().resources.energy.max.toString() } } },
+    }));
+    full();
+    step(5);
+    const before = S().currency.researchPoints;
+    step(10);
+    const real = S().currency.researchPoints.sub(before).toNumber();
+    expect(real).toBeGreaterThan(0);
+    expect(baseOutputMeter.research / real).toBeCloseTo(1, 2);
   });
 
   it('числа не меняются — граф не пересчитывается; новая партия начинает с чистого листа', () => {

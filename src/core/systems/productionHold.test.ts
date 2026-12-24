@@ -51,7 +51,7 @@ function scene({ base, stock = {}, efficiency = 1, ecology = 1, spareDeposits = 
     research: { technologies: {} }, prestige: { prestigeCount: 4, blueprints: QUANTUM_BLUEPRINTS.map((b) => b.id) },
     scenario: { completedIds: [], unlockedAll: true, waveNear: false },
     culture: { currentLevel: 1 }, npcTrader: { met: true }, galaxies: { platforms: [], unlockedGalaxies: [] },
-    demons: { active: {} },
+    demons: { active: {} }, stats: { mastery: { manualDemolitions: 3 } },
   } as unknown as HoldState;
 }
 

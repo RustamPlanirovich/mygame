@@ -105,6 +105,7 @@ export const EfficiencyScore = memo(function EfficiencyScore({ live, bottlenecks
 
   const efficiencyScore = score.total;
   const scoreColor = getScoreColor(efficiencyScore);
+  const critical = bottlenecks.some((b) => b.severity === 'critical');
 
   return (
     <Panel title="Эффективность" icon={<Gauge className="h-5 w-5" />}>
@@ -177,10 +178,11 @@ export const EfficiencyScore = memo(function EfficiencyScore({ live, bottlenecks
           {score.storage < 80 && (
             <li>• Часть складов полна, и выпуск пропадает: расширьте их, продайте излишек или пустите в дело</li>
           )}
-          {score.bottlenecks < 80 && (
+          {(score.bottlenecks < 80 || critical) && (
             <li>• Не хватает сырья — что именно и сколько, написано на вкладке «Узкие места»</li>
           )}
-          {efficiencyScore >= 90 && (
+          {/* Похвала рядом с «1 критично» выглядела насмешкой (bigplan 73). */}
+          {efficiencyScore >= 90 && !critical && (
             <li><GameIcon icon="✨" /> Отличная работа! Ваше производство работает эффективно!</li>
           )}
         </ul>

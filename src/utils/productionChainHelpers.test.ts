@@ -11,6 +11,7 @@ import { D } from '../core/math/format';
 import type { Building } from '../core/gameTypes';
 import { energyByBuilding } from '../core/systems/energyBalance';
 import type { FieldInput, GraphNode, LiveInput } from '../core/systems/productionGraph';
+import { detectBottlenecks } from './bottleneckDetector';
 import {
   analyzeProductionChains,
   buildProductionGraph,
@@ -192,5 +193,37 @@ describe('полный побочный продукт и худшее звен�
       expect(chain.bottleneck).toBe('carbon');
       expect(getChainStatus(chain).label).toBe('Плохо');
     }
+  });
+});
+
+/*
+ * bigplan 73: заводу без хрома «Цепочки» обещали полный выпуск, а всё, что делают из его сплава,
+ * краснело узкими местами вслед за хромом.
+ */
+describe('завод без сырья', () => {
+  const ALLOY = building('alloy', 'Завод сплава', { consumption: { chrome: D(1) }, production: { chrome_alloy: D(1) } });
+  const USER = building('user', 'Потребитель сплава', { consumption: { chrome_alloy: D(1) }, production: { titanium: D(1) } });
+  const at = (chrome: number, makesChrome = 0) => buildProductionGraph(
+    { tiles: { '0,0': 'alloy', '1,0': 'user', ...(makesChrome ? { '2,0': 'pit' } : {}) }, buildings: [ALLOY, USER, building('pit', 'Карьер', { production: { chrome: D(makesChrome) } })] },
+    live({ energyRows: [], resources: Object.fromEntries(['chrome', 'chrome_alloy', 'titanium'].map((r) => [r, { amount: D(r === 'chrome' ? chrome : 0), max: D(500), production: D(0) }])) }),
+  );
+
+  it('обещает ноль и говорит, чего нет; привезли сырьё — снова паспорт', () => {
+    const verdict = nodeVerdict(at(0).get('chrome_alloy')!);
+    expect(verdict).toMatchObject({ tone: 'bad', text: expect.stringContaining('«Завод сплава» простаивает: нет «Хром»') });
+    expect(at(0).get('titanium')).toMatchObject({ efficiency: 0 });
+    expect(at(100).get('chrome_alloy')!.production.toNumber()).toBe(1);
+  });
+
+  it('сырья на половину — половина выпуска, и доля названа', () => {
+    const alloy = at(0, 0.5).get('chrome_alloy')!;
+    expect(alloy.production.toNumber()).toBeCloseTo(0.5);
+    expect(nodeVerdict(alloy)).toMatchObject({ tone: 'warn', text: expect.stringContaining('работает на 50%: не хватает «Хром»') });
+  });
+
+  it('узкое место — хром, а не всё, что из-за него встало', () => {
+    expect(analyzeProductionChains(at(0)).bottlenecks).toEqual(['chrome']);
+    expect(detectBottlenecks(at(0)).map((b) => b.resource)).toEqual(['chrome']);
+    for (const chain of findProductionChains(at(0))) expect(chain).toMatchObject({ bottleneck: 'chrome', efficiency: 0 });
   });
 });

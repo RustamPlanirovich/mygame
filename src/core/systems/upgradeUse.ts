@@ -11,6 +11,7 @@
 
 import type { Building } from '../gameTypes';
 import { CREDITS_PER_SECOND, INFLUENCE_PER_SECOND, RP_PER_SECOND } from '../production/currencyRates';
+import { isTileRuined, requiredDepositForBuilding, type DepositReserves } from './deposits';
 
 const hasEntries = (map: object | undefined): boolean => !!map && Object.keys(map).length > 0;
 
@@ -24,4 +25,19 @@ export function isUpgradeUseful(
     building.id in INFLUENCE_PER_SECOND ||
     building.id in CREDITS_PER_SECOND
   );
+}
+
+/**
+ * Почему не улучшить именно эту клетку; null — можно. «Улучшить» и «МАКС» брали полную цену и за шахту
+ * на выработанной жиле, которая не заработает уже никогда (bigplan 73).
+ */
+export function upgradeRefusal(
+  building: Parameters<typeof isUpgradeUseful>[0],
+  reserves: DepositReserves | undefined,
+  key: string,
+): string | null {
+  if (isTileRuined(requiredDepositForBuilding(building.id), reserves, key)) {
+    return 'Жила под зданием выработана, работать оно больше не будет. Разберите его — часть вложенного вернётся.';
+  }
+  return isUpgradeUseful(building) ? null : 'Уровень этому зданию ничего не даёт: оно работает по паспортным числам.';
 }

@@ -57,7 +57,7 @@ describe('история производства', () => {
 
 describe('оценка базы (аудит 12.2026, п. 168)', () => {
   const node = (resource: ResourceType, production: number, fill: number): GraphNode => ({
-    resource, production: D(production), consumption: D(0), balance: D(production), producers: [], consumers: [],
+    resource, production: D(production), capacity: D(production), consumption: D(0), balance: D(production), producers: [], consumers: [],
     efficiency: 1, unpowered: [], stock: { amount: D(fill * 100), max: D(100), actual: D(0) },
   });
   const energy = { production: D(12), consumption: D(10) };

@@ -61,3 +61,13 @@ export function clearTop(
   }
   return top;
 }
+
+/**
+ * Камера после смены размера экрана: что было в середине, в середине и осталось. Положение камеры
+ * отсчитано от левого верхнего угла, и после поворота телефона база уезжала за край (bigplan 73).
+ */
+export const keepCenter = (
+  cam: { x: number; y: number },
+  before: { w: number; h: number },
+  after: { w: number; h: number },
+): { x: number; y: number } => ({ x: cam.x + (after.w - before.w) / 2, y: cam.y + (after.h - before.h) / 2 });

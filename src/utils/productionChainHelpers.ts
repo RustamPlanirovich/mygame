@@ -20,6 +20,8 @@ import {
   buildFieldGraph,
   heldText,
   isOverflowing,
+  ownDeficit,
+  starvedText,
   stockRunwaySeconds,
   type FieldInput,
   type GraphNode,
@@ -28,7 +30,7 @@ import {
 } from '../core/systems/productionGraph';
 
 export type { FieldInput, FlowSource, GraphNode, LiveInput, ProductionGraph, StockInfo } from '../core/systems/productionGraph';
-export { heldText, isOverflowing, stockRunwaySeconds } from '../core/systems/productionGraph';
+export { heldText, isOverflowing, starvedText, stockRunwaySeconds } from '../core/systems/productionGraph';
 
 // ============================================================================
 // ГРАФ
@@ -231,13 +233,20 @@ function isBalanced(node: GraphNode): boolean {
  *
  * Прежде список брался из цепочек, и энергия (она в цепочки не входит, см. materialEdges)
  * никогда не попадала в узкие места — хотя именно её дефицит режет выпуск всей базы.
+ *
+ * Чей завод сам стоит без сырья, тот не узкое место, а следствие: иначе один пропавший хром красил бы
+ * весь список до конца цепочки (bigplan 73).
  */
 function findBottlenecks(graph: ProductionGraph): ResourceType[] {
   return [...graph.values()]
-    .filter((n) => n.consumption.gt(0) && n.efficiency < BOTTLENECK_THRESHOLD)
+    .filter((n) => n.consumption.gt(0) && ownDeficit(n).gt(n.consumption.mul(1 - BOTTLENECK_THRESHOLD)))
     .sort((a, b) => a.efficiency - b.efficiency || a.resource.localeCompare(b.resource))
     .map((n) => n.resource);
 }
+
+/** Почему стоят производители этого ресурса, без точки в конце; null — работают. */
+export const idleText = (node: GraphNode): string | null =>
+  [heldText(node), starvedText(node)].filter(Boolean).join('; ') || null;
 
 function deficitSuggestion(node: GraphNode): ChainSuggestion {
   const need = node.consumption.sub(node.production);
@@ -253,8 +262,8 @@ function deficitSuggestion(node: GraphNode): ChainSuggestion {
   if (node.resource === 'energy') {
     text += ' Когда накопитель опустеет, упадёт выпуск всех зданий.';
   }
-  const held = heldText(node);
-  if (held) text += ` ${held}.`;
+  const idle = idleText(node);
+  if (idle) text += ` ${idle}.`;
   else if (node.supply) text += ` ${node.supply}`;
   return { tone: node.efficiency < 0.5 ? 'critical' : 'warning', text };
 }
@@ -370,10 +379,13 @@ export type VerdictTone = 'bad' | 'warn' | 'good' | 'info' | 'muted';
  */
 export function nodeVerdict(node: GraphNode): { tone: VerdictTone; text: string } {
   const hasConsumption = node.consumption.gt(0);
-  const held = heldText(node);
+  const idle = idleText(node);
 
-  // Причина известна точно — она важнее любых процентов (bigplan 71).
-  if (held && node.efficiency < 0.99) return { tone: 'warn', text: `${held}. Освободите место — выпуск пойдёт снова.` };
+  // Причина известна точно — она важнее любых процентов (bigplan 71, 73).
+  if (idle && node.efficiency < 0.99) {
+    const cure = !node.held ? 'Дайте сырьё — выпуск пойдёт снова.' : node.starved ? '' : 'Освободите место — выпуск пойдёт снова.';
+    return { tone: node.production.gt(0) ? 'warn' : 'bad', text: `${idle}. ${cure}`.trim() };
+  }
   if (hasConsumption && node.efficiency < 0.99) {
     const need = formatPerSecond(node.consumption.sub(node.production));
     const runway = stockRunwaySeconds(node);

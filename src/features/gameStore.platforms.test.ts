@@ -18,6 +18,7 @@ import { D } from '../core/math/format';
 import type { GridState, ResourceType, SpacePlatform } from '../core/gameTypes';
 import { createPlatformEnemy } from '../core/constants/enemies';
 import { platformRepairCost } from '../core/systems/platformCost';
+import { deserializeGame, serializeGame } from './gameSave';
 
 beforeEach(() => {
   useGameStore.getState().resetGame();
@@ -141,6 +142,30 @@ describe('платформа: производство', () => {
 
     const after = useGameStore.getState().galaxies.platforms[0];
     expect(after.resources.ore.max.toNumber()).toBeCloseTo(before.mul(1.5).toNumber());
+  });
+
+  it('бензиновая станция с пустым баком не питает платформу, с полным — питает (bigplan 73)', () => {
+    const platform = makePlatform();
+    const energyWith = (gasoline: number) => {
+      patchPlatform(platform.id, (p) => ({
+        ...platformGrid(p, { '0,0': 'fuel_power_plant_mk1' }),
+        resources: { ...p.resources, gasoline: { ...p.resources.gasoline, amount: D(gasoline) } },
+      }));
+      useGameStore.getState().tick(1);
+      return useGameStore.getState().galaxies.platforms[0].status!;
+    };
+    expect(energyWith(0)).toMatchObject({ energyProduction: 0, noFuel: 1 });
+    expect(energyWith(100).energyProduction).toBeGreaterThan(0);
+  });
+
+  it('платформа из прежнего сохранения получает отсрочку, из нового — ровно свой остаток', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, () => ({ fuelGrace: 42 }));
+    const saved = JSON.parse(JSON.stringify(serializeGame(useGameStore.getState())));
+    expect(deserializeGame(saved).galaxies.platforms[0].fuelGrace).toBe(42);
+
+    delete saved.galaxies.platforms[0].fuelGrace;
+    expect(deserializeGame(saved).galaxies.platforms[0].fuelGrace).toBe(15 * 60);
   });
 });
 

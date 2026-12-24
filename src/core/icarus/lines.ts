@@ -51,6 +51,9 @@ import { formatPoints } from '../systems/confirmTexts';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/baseDefenseStatus';
 import { defenseStorageHint, waveVerdict } from '../systems/defenseAdvice';
 import { nextWave } from '../systems/waveForecast';
+import { outOfFuelLine, platformOutOfFuel } from '../systems/platformFuel';
+import { ECOLOGY_ALARM, ecologyAlarmLine } from '../systems/ecologyAdvice';
+import { STOCK_FULL_RATIO, fullStorages } from '../systems/storageAlarm';
 import { formatMultiplier } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
@@ -167,7 +170,7 @@ function defenseWorking(state: GameState): boolean {
  * Прежнее условие требовало «полон И прирост больше нуля», а прирост полного склада по
  * определению ноль, — реплика не звучала никогда. Энергия не в счёт: про неё есть «Архивариус».
  */
-function producedStorageFull(state: GameState, fullShare = 0.99): boolean {
+function producedStorageFull(state: GameState, fullShare = STOCK_FULL_RATIO): boolean {
   const placed = new Set(Object.values(state.grid.tiles));
   return (state.buildings ?? []).some(
     (building) =>
@@ -180,11 +183,12 @@ function producedStorageFull(state: GameState, fullShare = 0.99): boolean {
   );
 }
 
+/** Доля экологии; без данных — чисто: реплика не должна звучать наугад. */
+const ecologyShare = (state: GameState): number => state.pollution?.efficiencyMultiplier ?? 1;
+
 /** Полон хоть один склад, свой или нет. Накопитель не в счёт: при запасе хода он полон всегда. */
 function anyStorageFull(state: GameState): boolean {
-  return Object.entries(state.resources).some(
-    ([res, stock]) => res !== 'energy' && stock.max.gt(0) && stock.amount.gte(stock.max.mul(0.99)),
-  );
+  return fullStorages(state.resources).length > 0;
 }
 
 /** Все технологии, видимые в этой главе, уже исследованы. */
@@ -535,6 +539,35 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // Склад у потолка дышит на проценты — это не новость; новость — когда его разгрузили и он набрался снова.
     rearm: (state) => !producedStorageFull(state, 0.9),
     settled: (state) => !producedStorageFull(state, 0.9),
+  },
+  {
+    /*
+     * Станции на платформе встают без топлива (bigplan 73), и вместе с ними замолкают турели, а игрок в
+     * это время смотрит на базу. Критическая: не узнав о ней сейчас, он узнает о погибшей платформе.
+     */
+    id: 'platform_out_of_fuel',
+    channel: 'critical',
+    cooldownSec: 600,
+    text: 'На платформе кончилось топливо: станции встали, и турели замолчат вместе с ними. Привезите топливо караваном.',
+    dynamicText: (state) => outOfFuelLine(state.galaxies.platforms) ?? 'Топливо на платформы доставлено.',
+    when: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) !== null && placeOpen.section(state, 'logistics'),
+    rearm: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
+    settled: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
+  },
+  {
+    /*
+     * Мегаструктуры умножают и отходы: экология падала с 82 % до 10 %, выпуск становился меньше, чем до
+     * стройки, а станция молчала (bigplan 73).
+     */
+    id: 'ecology_low',
+    channel: 'system',
+    cooldownSec: 1800,
+    text: 'Экология ниже половины, и выпуск ресурсов срезан до той же доли: его душат накопленные отходы. Чем их убрать, написано в «Энергии и экологии».',
+    dynamicText: ecologyAlarmLine,
+    when: (state) => ecologyShare(state) < ECOLOGY_ALARM && placeOpen.section(state, 'power'),
+    // Экология качается вокруг порога, пока «Санитар» то оплачен, то нет: это не новость.
+    rearm: (state) => ecologyShare(state) > ECOLOGY_ALARM + 0.15,
+    settled: (state) => ecologyShare(state) >= ECOLOGY_ALARM,
   },
 
   /*

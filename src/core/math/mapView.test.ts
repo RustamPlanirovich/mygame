@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centerIn, clearTop, isInside, revealShift } from './mapView';
+import { centerIn, clearTop, isInside, keepCenter, revealShift } from './mapView';
 
 // Планшет 768×966: панель 400 px справа, рельс слева.
 const FREE = { left: 80, top: 0, right: 356, bottom: 966 };
@@ -48,5 +48,19 @@ describe('сообщения встают ниже плашек карты', () 
 
   it('скрытая плашка (нулевой размер) не мешает', () => {
     expect(clearTop(column, [{ left: 0, right: 0, top: 0, bottom: 0 }], 12, 8)).toBe(12);
+  });
+});
+
+describe('поворот телефона (bigplan 73)', () => {
+  const portrait = { w: 390, h: 844 };
+  const landscape = { w: 844, h: 390 };
+
+  it('середина экрана остаётся серединой, поворот туда и обратно ничего не сдвигает', () => {
+    // База в мире на (900, 700) при масштабе 1 стоит точно в середине стоячего экрана.
+    const cam = { x: portrait.w / 2 - 900, y: portrait.h / 2 - 700 };
+    const turned = keepCenter(cam, portrait, landscape);
+    expect(turned.x + 900).toBe(landscape.w / 2);
+    expect(turned.y + 700).toBe(landscape.h / 2);
+    expect(keepCenter(turned, landscape, portrait)).toEqual(cam);
   });
 });

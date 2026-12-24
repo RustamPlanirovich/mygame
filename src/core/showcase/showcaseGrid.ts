@@ -20,6 +20,7 @@
 import type { DepositType, GridCoord } from '../gameTypes';
 import { D } from '../math/format';
 import type { TileJob } from '../systems/construction';
+import { describeBuilding } from '../systems/mapSignature';
 import { requiredDepositForBuilding, type DepositReserves } from '../systems/deposits';
 import {
   BASE_SHIELD_ID,
@@ -283,8 +284,9 @@ export function buildShowcaseGrid(opts: BuildShowcaseOptions): ShowcaseGrid {
         else refuse('у здания нет входов, кроме энергии');
         break;
       case 'logistics':
-        // Те же исключения, что в logisticsHelpers: добытчики и сами узлы штрафа не получают.
-        if (!dep && !isLogisticsHub(b)) g.logistics[k] = LOGISTICS_PENALTY;
+        // Те же исключения, что на карте: добытчики, сами узлы и здания, которым нечего везти.
+        if (!describeBuilding(b).delivers) refuse('штраф режет только выпуск ресурсов, а его у здания нет');
+        else if (!dep && !isLogisticsHub(b)) g.logistics[k] = LOGISTICS_PENALTY;
         else refuse(dep ? 'добытчики штрафа не получают' : 'логистический узел штрафа не получает');
         break;
       case 'highlighted':

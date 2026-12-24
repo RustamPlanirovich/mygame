@@ -31,3 +31,13 @@ export function panelForTile(input: TilePanelInput): PanelSectionId | 'map' | nu
   if (input.fullscreen && input.section === null && (input.justBuilt || input.stillInHand)) return 'map';
   return input.occupied ? 'inspector' : 'build';
 }
+
+/**
+ * Нажали на уже выбранную клетку: смены выбора нет, и панель сама не откроется. Каталог не закрываем:
+ * игрок строит, и его вкладку с поиском пришлось бы искать заново. Любой другой раздел клетке уступает —
+ * раньше нажатие при открытом «Рынке» не делало ничего (bigplan 73).
+ */
+export function panelOnRepeat(occupied: boolean, section: PanelSectionId | null): PanelSectionId | null {
+  const panel = occupied ? 'inspector' : 'build';
+  return section === 'build' || section === panel ? null : panel;
+}

@@ -104,7 +104,7 @@ export function placementRefusal(input: PlacementInput): string | null {
   if (pos.x === basePos.x && pos.y === basePos.y) {
     return kind === 'platform' ? 'В центре платформы строить нельзя.' : 'Эту клетку занимает ядро базы.';
   }
-  if (grid.tiles[key]) return 'Клетка уже занята.';
+  if (grid.tiles[key]) return `Клетка уже занята: «${building.name}» ставят на свободную.`;
 
   const deposit = requiredDepositForBuilding(building.id);
   if (deposit && grid.deposits?.[key] !== deposit) {

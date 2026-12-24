@@ -12,6 +12,8 @@ import { getSeverityColor, formatDuration } from '../../../core/gameTypes.analyt
 import { formatNumber, formatRate } from '../../../core/math/format';
 import { resourceLabel } from '../../../core/i18n/label';
 import { GameIcon } from '../../ui/icons';
+import { ProductionHoldNote } from '../ProductionHoldNote';
+import type { ProductionHold } from '../../../core/systems/productionHold';
 import type { FlowSource } from '../../../core/systems/productionGraph';
 
 const SEVERITY_ICON = {
@@ -123,8 +125,10 @@ const BottleneckCard = memo(function BottleneckCard({ bottleneck }: BottleneckCa
 });
 
 export const BottleneckAnalyzer = memo(function BottleneckAnalyzer({
+  hold,
   bottlenecks,
 }: {
+  hold: ProductionHold | null;
   bottlenecks: readonly Bottleneck[];
 }) {
   const criticalCount = bottlenecks.filter(b => b.severity === 'critical').length;
@@ -134,6 +138,9 @@ export const BottleneckAnalyzer = memo(function BottleneckAnalyzer({
 
   return (
     <div className="space-y-4">
+      {/* Сначала — главная причина, та же, что в шапке: ниже только сырьё (bigplan 73). */}
+      <ProductionHoldNote hold={hold} />
+
       {/* Summary */}
       <Panel
         title="Анализ узких мест"
@@ -142,7 +149,7 @@ export const BottleneckAnalyzer = memo(function BottleneckAnalyzer({
           <EmptyState
             icon={<span className="text-4xl"><GameIcon icon="✅" /></span>}
             title={<span className="text-green-400">Сырья хватает всем зданиям на поле</span>}
-            hint="Нехватку энергии и полные склады показывают «Цепочки»"
+            hint={hold ? 'Что держит выпуск, написано выше' : 'Ни сырьё, ни склады, ни энергия выпуск не держат'}
           />
         ) : (
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">

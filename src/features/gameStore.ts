@@ -180,6 +180,7 @@ import { chapterPrestigeOf, chapterReward, chapterStepsRemaining, currentChapter
 import { scenarioAfterAscension, scenarioAfterPrestige } from '../core/systems/scenarioCycle';
 import { blueprintPurchaseBlock, getBlueprint, isBuildingBlueprintOwned, isTechnologyBlueprintOwned } from '../core/constants/blueprints';
 import { generateCurrencies } from '../core/systems/currencyGeneration';
+import { megastructureInfluence } from '../core/systems/influenceIncome';
 import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
@@ -217,18 +218,19 @@ import { megastructureTechnologies } from '../core/systems/megastructureAccess';
 import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFullyFunded, planContribution, splitWithdrawal } from '../core/systems/megastructureFunding';
 import { bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
-import { runScrubber, stepPollution } from '../core/systems/pollution';
+import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
 import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
 import { placementRefusal, shortageOf } from '../core/systems/placement';
-import { isUpgradeUseful } from '../core/systems/upgradeUse';
+import { upgradeRefusal } from '../core/systems/upgradeUse';
 import {
   STARTER_MAP_DEPOSITS,
   absentOnGrid,
   drainDeposit,
   depositRatio,
   isDepositExhausted,
+  isTileRuined,
   requiredDepositForBuilding,
   rollRuinRefundRate,
   type DepositReserves,
@@ -245,6 +247,7 @@ import {
 import { computeOfflineMining } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
 import { computePlatformTick } from '../core/systems/platformProduction';
+import { fuelAdvice, isFuelOut } from '../core/systems/platformFuel';
 import { stepAutoTransport } from '../core/systems/platformExport';
 import {
   BASE_SHIELD_ID,
@@ -1128,7 +1131,7 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
   const k = keyOf(coord);
   const building = state.buildings.find((b) => b.id === grid.tiles[k]);
   // Второе улучшение на клетку с работой не ставим; где уровень ничего не даёт — деньги не берём (п. 151).
-  if (!building || grid.tileJobs?.[k] || !isUpgradeUseful(building)) return state;
+  if (!building || grid.tileJobs?.[k] || upgradeRefusal(building, grid.depositReserves, k)) return state;
 
   const from = grid.tileLevels?.[k] || 1;
   const start = purseOf(state);
@@ -1151,6 +1154,18 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
     // Улучшение руками — мастерство Разгона (Scens/19, этап 5). «МАКС» и платформа, как и раньше, не в счёт.
     ...(maxSteps === 1 && target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
   };
+}
+
+/** Сказать, почему улучшения не будет. true — отказано: молчаливый отказ выглядит поломкой (bigplan 73). */
+function refuseUpgrade(state: GameState, coord: GridCoord): boolean {
+  const { grid } = activeGridOf(state);
+  const k = keyOf(coord);
+  const building = state.buildings.find((b) => b.id === grid.tiles[k]);
+  const refusal = building && upgradeRefusal(building, grid.depositReserves, k);
+  if (!refusal) return false;
+  playSfx('error');
+  state.addNotification({ type: 'warning', title: 'Улучшить нельзя', message: refusal });
+  return true;
 }
 
 /** Клетки всех сеток — чтобы понять, осталось ли где-нибудь здание этого типа. */
@@ -2680,6 +2695,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       const planet = baseEffectsOf(state.maps.currentMapId, state.proceduralGalaxies.galaxies);
       // Работающие мегаструктуры (аудит 12.2026, п. 69): прежде в тик шли только влияние и энергия.
       const megaEffects = megastructureEffects(state.megastructures.built);
+      // С наградой «Освободителя»: «приток влияния удвоен» — это и о мегаструктурах (bigplan 73).
+      const megaInfluencePerSecond = megastructureInfluence(state.megastructures.built, state.prestige);
       
       /*
        * Спецэффекты политик. Разворачиваются один раз на тик: всё, что ниже читает `specials`
@@ -4707,6 +4724,8 @@ export const useGameStore = create<GameState>((set, get) => ({
               ...nextCurrency,
               researchPoints: nextCurrency.researchPoints.add(rp),
             };
+            // Наука из энергии — тоже приход: шапка писала «+22.1», а очки росли на 25.2 (bigplan 73).
+            if (samplingOutput && dt > 0) baseOutputMeter.research += rp.toNumber() / dt;
           }
         }
       }
@@ -4755,7 +4774,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const influenceWatch = watchInfluence(influenceMemo, {
         influence: nextCurrency.influence.toNumber(),
         // Мегаструктуры дают влияние ниже по шагу, но содержание политик покрывают и они.
-        income: currencyStep.influenceIncome + megaEffects.influencePerSecond,
+        income: currencyStep.influenceIncome + megaInfluencePerSecond,
         upkeep: currencyStep.influenceUpkeep,
         activePolicies: state.politics.activePolicies,
       });
@@ -4848,10 +4867,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           miningBonus: 1 + (platform.upgrades?.mining || 0) * 0.5, // +50% за уровень «Добычи»
           galaxyBonuses: galaxy?.resourceBonuses,
           underAttack: updatedPlatform.combat.underAttack,
+          fuelGrace: updatedPlatform.fuelGrace,
         });
 
         updatedPlatform.resources = platformTick.resources;
         updatedPlatform.status = platformTick.status;
+        updatedPlatform.fuelGrace = platformTick.fuelGrace;
         for (const [r, amount] of Object.entries(platformTick.produced)) noteProduced(producedMeter, r as ResourceType, amount);
 
         /*
@@ -4895,7 +4916,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: 'warning' as const,
             title: 'Платформе не хватает энергии',
-            message: `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}. Постройте на платформе электростанцию или снесите лишние заводы.`,
+            // У станций без топлива новая станция не поможет: она встанет рядом с ними (bigplan 73).
+            message: platformTick.status.noFuel > 0
+              ? `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}, у станций нет топлива. ${fuelAdvice(platformTick.status.fuel.filter(isFuelOut))}`
+              : `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}. Постройте на платформе электростанцию или снесите лишние заводы.`,
             platformId: platform.id,
           });
         }
@@ -5239,8 +5263,8 @@ export const useGameStore = create<GameState>((set, get) => ({
        * Когда не пора — берём предыдущее значение ПО ССЫЛКЕ. Раньше здесь безусловно
        * создавался новый объект, и каждый подписчик загрязнения перерисовывался всегда.
        */
-      let nextPollution = slowRuns.pollution.due
-        ? stepPollution(state.pollution, {
+      const pollutionInput = slowRuns.pollution.due
+        ? {
             buildings: buildingsWithProximity,
             tiles: state.grid.tiles,
             tileEvolutionLevels: state.grid.tileEvolutionLevels,
@@ -5248,8 +5272,20 @@ export const useGameStore = create<GameState>((set, get) => ({
             dt: slowRuns.pollution.dt * (dtFacilities / (dt || 1)),
             autoRecycleWaste: policyEffects.specialEffects.has('auto_recycle_waste'),
             cultureWasteMultiplier: cultureEffects.pollutionReduction,
-          })
-        : state.pollution;
+          }
+        : null;
+      const waste = pollutionInput && wasteFlow(pollutionInput);
+      let nextPollution = pollutionInput && waste ? stepPollution(state.pollution, pollutionInput, waste) : state.pollution;
+      if (waste && slowRuns.pollution.dt > 0) {
+        const perSecond = (amount: Decimal): number => amount.toNumber() / slowRuns.pollution.dt;
+        baseOutputMeter.waste = {
+          waste: perSecond(waste.waste),
+          radioactive: perSecond(waste.radioactive),
+          recycled: perSecond(waste.recycled),
+          burnsWaste: demonsPaid.scrubber ? DEMON_BALANCE.SCRUBBER_WASTE_PER_SECOND : 0,
+          burnsRadioactive: demonsPaid.scrubber ? DEMON_BALANCE.SCRUBBER_RADIOACTIVE_PER_SECOND : 0,
+        };
+      }
 
       /*
        * ДЕМОН-САНИТАР. Жжёт накопленные отходы за энергию — то, что иначе делают
@@ -5782,10 +5818,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         : null;
       
       // Влияние мегаструктур. Производство, исследования и энергию они дают выше — в своих блоках.
-      if (megaEffects.influencePerSecond > 0) {
+      if (megaInfluencePerSecond > 0) {
         nextCurrency = {
           ...nextCurrency,
-          influence: nextCurrency.influence.add(D(megaEffects.influencePerSecond).mul(dt)),
+          influence: nextCurrency.influence.add(D(megaInfluencePerSecond).mul(dt)),
         };
       }
 
@@ -6615,6 +6651,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           turretCount: 0,
           radarCount: 0,
         },
+        // Отсрочка без топлива — только платформам из прежних сохранений (platformFuel.ts).
+        fuelGrace: 0,
       };
       
       return {
@@ -7935,6 +7973,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Building level system (Фаза 8.5)
   upgradeBuildingAt: (coord) => {
+    if (refuseUpgrade(get(), coord)) return;
     set((state) => queueUpgrade(state, coord, 1));
   },
 
@@ -7983,6 +8022,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Максимальное улучшение здания
   maxUpgradeBuildingAt: (coord: import('../core/gameTypes').GridCoord) => {
+    if (refuseUpgrade(get(), coord)) return;
     set((state) => queueUpgrade(state, coord, MAX_BUILDING_LEVEL));
   },
 
@@ -9117,6 +9157,12 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     if (!buildingId) {
       console.error('No building at this coordinate');
+      return;
+    }
+
+    // Руину не развивают: она не заработает и после (bigplan 73).
+    if (isTileRuined(requiredDepositForBuilding(buildingId), state.grid.depositReserves, k)) {
+      refuseUpgrade(state, coord);
       return;
     }
 

@@ -76,7 +76,7 @@ export function RandomEventsPanel() {
                     <span className="text-gray-300"><IconText>{event.title}</IconText></span>
                   </div>
                   <span className="text-xs text-gray-500">
-                    {new Date(event.timestamp).toLocaleTimeString()}
+                    {new Date(event.timestamp).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
                   </span>
                 </div>
               </div>

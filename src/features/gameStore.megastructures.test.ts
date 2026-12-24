@@ -5,9 +5,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { applyLoadedSave, resetTickSchedule, useGameStore } from './gameStore';
 import { serializeGame } from './gameSave';
-import { D } from '../core/math/format';
+import { D, formatRate } from '../core/math/format';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
+import { megastructureWaste } from '../core/systems/ecologyOutlook';
+import { influenceIncome } from '../core/systems/influenceIncome';
 import { megastructurePrice } from '../core/systems/megastructureFunding';
+import { baseOutputMeter } from '../core/systems/outputMeter';
 import { setTuningOverrides } from '../core/tuning/tuning';
 import type { MegastructureFunds, MegastructureId, ResourceType } from '../core/gameTypes';
 
@@ -160,6 +163,8 @@ describe('эффекты в шаге игры (п. 69)', () => {
         built: Object.fromEntries(ids.map((id) => [id, { completedAt: 1, buildProgress: 100, active: true }])),
       },
     });
+  /** Улучшения престижа для прогона: `run` начинает с чистой партии. */
+  let upgrades: ReturnType<typeof S>['prestige']['upgrades'] = {};
   /** База с шахтой, лабораторией и запасом энергии; сколько набежало за десять секунд. */
   const run = (...ids: MegastructureId[]) => {
     S().resetGame();
@@ -176,6 +181,7 @@ describe('эффекты в шаге игры (п. 69)', () => {
       buildings: s.buildings.map((b) => ({ ...b, count: Object.values(tiles).filter((id) => id === b.id).length })),
       randomEvents: { ...s.randomEvents, eventsEnabled: false },
       combat: { ...s.combat, nextWaveAt: NOW + 1e12, waveEndsAt: 0 },
+      prestige: { ...s.prestige, upgrades },
     }));
     give({ energy: 1e6, ore: 0 }, 1e12);
     build(...ids);
@@ -209,6 +215,16 @@ describe('эффекты в шаге игры (п. 69)', () => {
     expect(sphere.consumption / plain.consumption).toBeCloseTo(0.15, 2);
   });
 
+  it('Сфера множит и отходы, а карточка называет ставку, которую потом даст шаг (bigplan 73)', () => {
+    run();
+    const before = { ...baseOutputMeter.waste };
+    expect(before.waste).toBeGreaterThan(0);
+    const promised = megastructureWaste(MEGASTRUCTURES.dyson_sphere.effects.productionBonus!, 1, false, S().pollution, before)!;
+    run('dyson_sphere');
+    expect(baseOutputMeter.waste.waste / before.waste).toBeCloseTo(1.5, 6);
+    expect(promised.text).toContain(formatRate(D(baseOutputMeter.waste.waste)));
+  });
+
   it('Врата: караван в чужую галактику идёт секунду, внутри своей — как прежде', () => {
     const trip = (galaxyId: 'galaxy_1_nebula_beginning' | 'galaxy_2_gas_giants', ...ids: MegastructureId[]) => {
       S().resetGame();
@@ -228,5 +244,16 @@ describe('эффекты в шаге игры (п. 69)', () => {
 
   it('влияние капает за секунду, а не за шаг', () => {
     expect(run('ring_world', 'quantum_supercomputer').influence).toBeCloseTo(60_000, 0);
+  });
+
+  it('«Освободитель» удваивает и влияние мегаструктур: шаг, шапка и «Политика» говорят одно (bigplan 73)', () => {
+    const plain = run('ring_world', 'quantum_supercomputer').influence;
+    upgrades = { enlightened_one: 1 };
+    try {
+      expect(run('ring_world', 'quantum_supercomputer').influence / plain).toBeCloseTo(2, 6);
+      expect(influenceIncome(S())).toBe(12_000);
+    } finally {
+      upgrades = {};
+    }
   });
 });

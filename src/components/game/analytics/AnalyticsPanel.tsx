@@ -14,6 +14,7 @@ import { useLiveProduction, type LiveProduction } from '../../../hooks/useLivePr
 import { resourceLabel } from '../../../core/i18n/label';
 import { detectBottlenecks } from '../../../utils/bottleneckDetector';
 import { Badge, Panel, Tabs, type TabItem } from '../../ui';
+import { ProductionHoldNote } from '../ProductionHoldNote';
 import { ProductionChartsGrid } from './ProductionChart';
 import { BottleneckAnalyzer } from './BottleneckAnalyzer';
 import { ROICalculator } from './ROICalculator';
@@ -76,7 +77,7 @@ export const AnalyticsPanel = memo(function AnalyticsPanel() {
         {activeTab === 'overview' && <OverviewTab live={live} bottlenecks={bottlenecks} />}
         {activeTab === 'production' && <ProductionTab />}
         {activeTab === 'energy' && <EnergyBreakdown />}
-        {activeTab === 'bottlenecks' && <BottleneckAnalyzer bottlenecks={bottlenecks} />}
+        {activeTab === 'bottlenecks' && <BottleneckAnalyzer hold={live.hold} bottlenecks={bottlenecks} />}
         {activeTab === 'roi' && <ROICalculator />}
         {activeTab === 'credits' && (
           <div className="space-y-3">
@@ -93,6 +94,7 @@ export const AnalyticsPanel = memo(function AnalyticsPanel() {
 function OverviewTab({ live, bottlenecks }: { live: LiveProduction; bottlenecks: readonly Bottleneck[] }) {
   return (
     <div className="space-y-3">
+      <ProductionHoldNote hold={live.hold} />
       <EfficiencyScore live={live} bottlenecks={bottlenecks} />
       <ResourceDistribution type="resources" />
       <ResourceDistribution type="energy" />
@@ -157,8 +159,8 @@ const ProductionTab = memo(function ProductionTab() {
         </Panel>
       )}
       <p className="text-2xs leading-relaxed text-cyber-gray-500">
-        Мощность базы: сколько здания выпускают с учётом уровней, режимов, бонусов и доли энергии. Простой из-за нехватки
-        сырья здесь не вычитается — его показывают «Узкие места».
+        Мощность базы: сколько здания выпускали бы с учётом уровней, режимов, бонусов и доли энергии. Простой без сырья и
+        из-за полных складов здесь не вычитается — его показывают «Узкие места» и «Цепочки».
       </p>
       <ProductionChartsGrid />
       {available.length > 0 && (

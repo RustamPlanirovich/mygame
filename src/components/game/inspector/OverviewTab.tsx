@@ -15,7 +15,7 @@ import {
 } from '../../../features/gameStore';
 import { BASE_RESOURCE_MAX, baseCapsMultiplier, energyStorageFrom } from '../../../core/systems/baseStorage';
 import { D, formatNumber, formatPercent, formatTime } from '../../../core/math/format';
-import type { BuildPanelCategory, ResourceType } from '../../../core/gameTypes';
+import type { ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
 import {
@@ -38,15 +38,18 @@ import { aggregateCultureEffects, countCultureBuildings } from '../../../core/co
 import { scaleCounts } from '../../../core/systems/supportUpkeep';
 // Те же пороги, что у полосы эффективности на карте: цвет в инспекторе и на клетке не должен расходиться.
 import { EFFICIENCY_OK, EFFICIENCY_WARN } from '../../../core/systems/tileEfficiency';
-import { EXTRACTABLE_DEPOSITS, RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { isStorageFull } from '../../../core/systems/storageAlarm';
+import { supplyAdvice } from '../../../core/systems/supplyAdvice';
+import { followIcarusLink, type IcarusLink } from '../../../features/icarusLinks';
+import { supplyLink } from '../../../features/supplyLinks';
 import { isInputMissing } from '../../../core/systems/inputShortage';
 import { planDemolition } from '../../../core/systems/demolition';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { activeGridOf } from '../../../core/systems/activeGrid';
 import { downgradeRefund } from '../../../core/systems/baseStock';
-import { demolishMessage } from '../../../core/systems/confirmTexts';
+import { demolishMessage, formatRefundRange } from '../../../core/systems/confirmTexts';
 import { askDestruction } from '../../../features/confirmStore';
-import { useUiStore } from '../../../features/uiStore';
 import { expandWarehouseProductionMultipliers, isStorageBuilding } from '../../../core/systems/storageNetwork';
 import { GameIcon, IconText } from '../../ui/icons';
 import { formatJobRemaining, type BuildingTileContext, type TilePlacement } from './model';
@@ -135,6 +138,16 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     }
     removeBuildingAt(coord);
   };
+  /** Что вернёт разбор руины. Долю бросает кубик при нажатии, поэтому сумма — от и до (bigplan 73). */
+  const ruinRefund = useMemo(() => {
+    if (!isRuined) return null;
+    const state = useGameStore.getState();
+    const plan = (ruinRefundRate: number) => planDemolition(
+      [tileKey], activeGridOf(state).grid.tiles, state.buildings, demolitionCostOf,
+      { ...demolitionOptionsOf(state), ruinRefundRate },
+    );
+    return formatRefundRange(plan(RUIN_REFUND_MIN), plan(RUIN_REFUND_MAX));
+  }, [isRuined, tileKey]);
   const upgradeBuildingAt = useGameStore((s) => s.upgradeBuildingAt);
   const downgradeBuildingAt = useGameStore((s) => s.downgradeBuildingAt);
   const evolveBuildingAt = useGameStore((s) => s.evolveBuildingAt);
@@ -196,12 +209,19 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     for (const res of Object.keys(building.production ?? {})) {
       if (res === 'energy') continue;
       const r = resources[res as ResourceType];
-      if (r && r.max.gt(0) && r.amount.gte(r.max.mul(0.99))) return res as ResourceType;
+      if (r && isStorageFull(r)) return res as ResourceType;
     }
     return null;
   }, [platformId, isDisabled, activeJob, isRuined, building.production, resources]);
-  const openSection = useUiStore((s) => s.open);
-  const setUiPrefs = useGameStore((s) => s.setUiPrefs);
+  /*
+   * Где взять недостающее — тем же советом, что в «Цепочках»: кнопка вела к шахте и там, где жил этого
+   * ресурса на планете нет (bigplan 73). Пересчёт — когда меняется карта, а не каждый шаг.
+   */
+  const baseTiles = useGameStore((s) => s.grid.tiles);
+  const supply = useMemo(
+    () => (starvedInput && baseTiles ? supplyAdvice(starvedInput, useGameStore.getState()) : null),
+    [starvedInput, baseTiles],
+  );
 
   /*
    * Эффективность — доля паспортной выработки, которую клетка реально получает от условий
@@ -233,12 +253,15 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     });
   }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, hull]);
 
+  const output = outputText(building, buildingLevel);
+  const defense = defenseText(building);
+
   /*
    * Одно состояние вместо трёх плашек. Раньше «здание работает» (кнопка отключения),
    * «ЗДАНИЕ ОТКЛЮЧЕНО» и «ВНЕ ЗОНЫ ЭНЕРГОПОКРЫТИЯ» были отдельными блоками в разных концах
    * прокрутки и могли одновременно говорить «работает» и «не работает».
    */
-  const status: { tone: Tone; title: string; hint: string; action?: { label: string; category: BuildPanelCategory } } = activeJob
+  const status: { tone: Tone; title: string; hint: string; action?: IcarusLink | null } = activeJob
     ? {
         tone: 'info',
         title: activeJob.kind === 'build' ? '🏗️ Не работает: идёт постройка' : '🏗️ Не работает: идёт улучшение',
@@ -273,30 +296,29 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
          */
         tone: 'bad',
         title: `⏸️ Не хватает ресурса «${RESOURCE_LABEL[starvedInput]}»`,
-        hint: 'На складе пусто: здание стоит или работает урывками. Нужен добытчик или переработчик этого ресурса рядом — или подвоз со склада.',
-        action: {
-          label: 'Где взять',
-          // Сырьё добывают на жиле, остальное — переработка: открываем нужную вкладку каталога.
-          category: (EXTRACTABLE_DEPOSITS as readonly string[]).includes(starvedInput) ? 'mining' : 'processing',
-        },
+        hint: `На складе пусто: здание стоит или работает урывками. ${supply?.text ?? ''}`,
+        action: supplyLink(supply?.place ?? null),
       }
     : outputFull
     ? {
         tone: 'bad',
         title: `⏸️ Стоит: склад полон — «${RESOURCE_LABEL[outputFull]}»`,
         hint: 'Некуда складывать выпуск. Поставьте склад, потребителя этого ресурса или продайте излишек.',
-        action: { label: 'Склад', category: 'storage' },
+        action: { label: 'Поставить склад', target: { kind: 'section', section: 'build', buildCategory: 'storage' } },
       }
     : {
         tone: 'ok',
         title: '▶️ Здание работает',
-        hint: canDisable
-          ? 'Производство идёт автоматически, если хватает входных ресурсов. Кликни, чтобы остановить.'
-          : 'Производство идёт автоматически, если хватает входных ресурсов.',
+        // Турель и склад ничего не производят: слова о сырье у них звали искать его (bigplan 73).
+        hint: `${
+          output
+            ? 'Производство идёт автоматически, если хватает входных ресурсов.'
+            : defense
+              ? 'Вступит в бой само, когда придёт волна: нужна только энергия.'
+              : 'Действует, пока стоит и включено.'
+        }${canDisable ? ' Остановить можно кнопкой справа.' : ''}`,
       };
 
-  const output = outputText(building, buildingLevel);
-  const defense = defenseText(building);
   /*
    * Прибавка склада — с исследованиями и бонусами батарей, как её считает шаг: панель обещала
    * «+500 за уровень», а лимит рос на тысячу (bigplan 71).
@@ -318,12 +340,11 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
         <div className="text-[10px] leading-relaxed text-cyber-gray-light">
           <IconText>{building.description}</IconText>
         </div>
-        <button
-          className="cyber-button shrink-0 text-xs py-2 px-3"
-          onClick={() => void demolish()}
-        >
-          {isRuined ? 'РАЗОБРАТЬ' : 'СНЕСТИ'}
-        </button>
+        {!isRuined && (
+          <button className="cyber-button shrink-0 text-xs py-2 px-3" onClick={() => void demolish()}>
+            СНЕСТИ
+          </button>
+        )}
       </div>
 
       {/*
@@ -338,10 +359,13 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
             Здание разрушено: месторождение выработано
           </div>
           <div className="text-[10px] text-cyber-gray-light mt-0.5">
-            Добыча остановлена навсегда — жила пуста. При разборе вернётся{' '}
-            {Math.round(RUIN_REFUND_MIN * 100)}–{Math.round(RUIN_REFUND_MAX * 100)}% всего
-            вложенного в клетку, включая улучшения и кредиты за них.
+            Добыча остановлена навсегда — жила пуста, и улучшать здание незачем. При разборе вернётся{' '}
+            {Math.round(RUIN_REFUND_MIN * 100)}–{Math.round(RUIN_REFUND_MAX * 100)}% всего вложенного в клетку,
+            включая улучшения.
           </div>
+          <button className="cyber-button mt-2 min-h-[44px] w-full px-3 py-2 text-xs md:min-h-0" onClick={() => void demolish()}>
+            РАЗОБРАТЬ{ruinRefund && <span className="text-cyber-green"> · вернётся {ruinRefund}</span>}
+          </button>
         </div>
       ) : null}
 
@@ -382,11 +406,8 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               {status.action && (
                 <button
                   type="button"
-                  className="btn btn-xs mt-1"
-                  onClick={() => {
-                    setUiPrefs({ buildPanel: { category: status.action!.category } });
-                    openSection('build');
-                  }}
+                  className="btn btn-xs mt-1 min-h-[44px] md:min-h-0"
+                  onClick={() => followIcarusLink(status.action!.target)}
                 >
                   {status.action.label}
                 </button>
@@ -542,8 +563,8 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
         </div>
       )}
 
-      {/* ФАЗА 8.5: Система уровней зданий */}
-      <div className="bg-cyber-dark/40 p-2 rounded border border-cyber-green/30">
+      {/* ФАЗА 8.5: Система уровней зданий. У руины её нет: за уровень здания, которое не заработает, брали полную цену. */}
+      {!isRuined && <div className="bg-cyber-dark/40 p-2 rounded border border-cyber-green/30">
         <div className="text-xs text-cyber-text-dim mb-2"><GameIcon icon="⬆️" /> Улучшение здания</div>
 
         {(() => {
@@ -660,7 +681,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               )}
 
               <div className="text-[10px] text-cyber-gray-light mt-2 space-y-0.5">
-                {upgradeUseful && <div><GameIcon icon="💡" /> Каждый уровень умножает производство и потребление</div>}
+                {upgradeUseful && <div><GameIcon icon="💡" /> Каждый уровень прибавляет столько же, сколько первый: и выпуск, и расход</div>}
 
                 {/* Что выпускает: ресурсы, очки, влияние, кредиты. */}
                 {output && (
@@ -707,13 +728,13 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
             </>
           );
         })()}
-      </div>
+      </div>}
 
       {/* PHASE 4: ЭВОЛЮЦИЯ ЗДАНИЙ */}
       {(() => {
         // Проверяем, разблокирована ли эволюция
         // На платформе её нет: эволюция меняет здание базы на клетке с теми же координатами.
-        if (!ascension.unlocks.buildingEvolution || platformId) return null;
+        if (!ascension.unlocks.buildingEvolution || platformId || isRuined) return null;
 
         const evolutionConfig = BUILDING_EVOLUTIONS[buildingId];
         if (!evolutionConfig || !evolutionConfig.tiers || evolutionConfig.tiers.length === 0) return null;

@@ -46,6 +46,18 @@ describe('куда ведёт цель', () => {
     expect(targets('processing')).toEqual([{ to: 'placed', buildingId: 'steel_smelter_mk1' }]);
   });
 
+  it('вторая турель не лезет в накопитель — кнопка ведёт к накопителю, как и текст задания', () => {
+    const placeTurret = (max: number) =>
+      set((st) => ({
+        buildings: st.buildings.map((b) => (b.id === 'turret_mk1' ? { ...b, count: 1 } : b)),
+        resources: { ...st.resources, energy: { ...st.resources.energy, max: D(max) } },
+      }));
+    placeTurret(50);
+    expect(targets('second_turret')).not.toEqual([{ to: 'building', buildingId: 'turret_mk1' }]);
+    placeTurret(1e6);
+    expect(targets('second_turret')).toEqual([{ to: 'building', buildingId: 'turret_mk1' }]);
+  });
+
   it('число зданий — в каталог, улучшение — к зданию, контракт — на вкладку контрактов', () => {
     expect(targets('scale')).toEqual([{ to: 'catalog', category: 'all' }]);
     expect(targets('levels')).toEqual([{ to: 'upgrade', level: 3 }]);
