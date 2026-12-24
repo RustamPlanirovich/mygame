@@ -9,7 +9,9 @@ import {
 } from '../../utils/galaxyGenerator';
 import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { notify } from '../../utils/notifications';
-import { dangerLabel, localizeGalaxyBonus, localizeGeneratedName, resourceLabel, specialFeatureLabel, technologyLabel } from '../../core/i18n/label';
+import { askConfirm } from '../../features/confirmStore';
+import { bonusLines, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
+import { dangerLabel, localizeGalaxyBonus, localizeGeneratedName, specialFeatureLabel, technologyLabel } from '../../core/i18n/label';
 import { GameIcon, IconText } from '../ui/icons';
 import { HEX_ALPHA_20, UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
 import type { ColorParam } from '../../core/tuning/tuning';
@@ -37,6 +39,14 @@ function dangerParam(level: string): ColorParam {
     case 'extreme': return UI_COLOR.rose[500];
     default: return UI_COLOR.ink[400];
   }
+}
+
+function BonusChip({ text, good }: { text: string; good: boolean }) {
+  return (
+    <span className={`px-1.5 py-0.5 rounded ${good ? 'bg-green-900/30 text-green-400' : 'bg-red-900/30 text-red-400'}`}>
+      {text}
+    </span>
+  );
 }
 
 export function GalaxyMap() {
@@ -67,7 +77,7 @@ export function GalaxyMap() {
     return acc;
   }, {} as Record<GalaxyId, number>);
 
-  const handleGalaxyClick = (galaxyId: GalaxyId) => {
+  const handleGalaxyClick = async (galaxyId: GalaxyId) => {
     const isUnlocked = unlockedGalaxies.includes(galaxyId);
     
     if (isUnlocked) {
@@ -83,7 +93,21 @@ export function GalaxyMap() {
         costMultiplier,
       });
       if (!block) {
+        // Тем же касанием по открытой карточке переходят, а здесь оно стоило 50 000 ₡ (bigplan 71, Б6).
+        const galaxy = GALAXIES[galaxyId];
+        const agreed = await askConfirm({
+          title: `Открыть галактику «${galaxy.name}»?`,
+          message: unlockGalaxyMessage(galaxy, galaxyUnlockCost(galaxyId, costMultiplier)),
+          confirmText: 'Открыть',
+        });
+        if (!agreed) return;
         unlockGalaxy(galaxyId);
+        // Пока окно было открыто, деньги могли уйти: стор проверяет сам, и об отказе не молчим.
+        if (useGameStore.getState().galaxies.unlockedGalaxies.includes(galaxyId)) {
+          notify.success(`Галактика «${galaxy.name}» открыта. Нажмите на карточку ещё раз, чтобы перейти в неё.`);
+        } else {
+          notify.warning('Не получилось: средств уже не хватает');
+        }
       } else if (block.kind === 'funds') {
         const parts = [
           block.missingCredits > 0 ? `${formatNumber(block.missingCredits)} ₡` : null,
@@ -136,7 +160,7 @@ export function GalaxyMap() {
           return (
             <button
               key={galaxyId}
-              onClick={() => handleGalaxyClick(galaxyId)}
+              onClick={() => void handleGalaxyClick(galaxyId)}
               disabled={!isUnlocked && !canUnlock}
               className={`
                 w-full p-3 rounded-lg border text-left transition-all
@@ -167,7 +191,7 @@ export function GalaxyMap() {
                     )}
                   </div>
                   
-                  <p className="text-xs text-gray-400 mb-2 line-clamp-1">
+                  <p className="text-xs text-gray-400 mb-2">
                     <IconText>{galaxy.description}</IconText>
                   </p>
 
@@ -191,18 +215,9 @@ export function GalaxyMap() {
                     )}
 
                     {/* Resource Bonuses */}
-                    {galaxy.resourceBonuses && Object.keys(galaxy.resourceBonuses).length > 0 && (
-                      <>
-                        {Object.entries(galaxy.resourceBonuses).slice(0, 2).map(([res, mult]) => (
-                          <span key={res} className="px-1.5 py-0.5 rounded bg-green-900/30 text-green-400">
-                            {resourceLabel(res)}: +{((mult - 1) * 100).toFixed(0)}%
-                          </span>
-                        ))}
-                        {Object.keys(galaxy.resourceBonuses).length > 2 && (
-                          <span className="text-gray-500">+{Object.keys(galaxy.resourceBonuses).length - 2}</span>
-                        )}
-                      </>
-                    )}
+                    {bonusLines(galaxy.resourceBonuses).map(({ resource, text, good }) => (
+                      <BonusChip key={resource} text={text} good={good} />
+                    ))}
 
                     {/* Unlock Requirement */}
                     {!isUnlocked && galaxy.unlockRequirement && (
@@ -371,27 +386,9 @@ export function GalaxyMap() {
                           </span>
 
                           {/* Resource Modifiers (only if discovered) */}
-                          {isDiscovered && Object.keys(galaxy.generated.resourceModifiers).length > 0 && (
-                            <>
-                              {Object.entries(galaxy.generated.resourceModifiers)
-                                .slice(0, 2)
-                                .map(([res, mult]) => (
-                                  <span 
-                                    key={res} 
-                                    className={`px-1.5 py-0.5 rounded ${
-                                      mult > 1 
-                                        ? 'bg-green-900/30 text-green-400' 
-                                        : 'bg-red-900/30 text-red-400'
-                                    }`}
-                                  >
-                                    {resourceLabel(res)}: {mult > 1 ? '+' : ''}{((mult - 1) * 100).toFixed(0)}%
-                                  </span>
-                                ))}
-                              {Object.keys(galaxy.generated.resourceModifiers).length > 2 && (
-                                <span className="text-gray-500">+{Object.keys(galaxy.generated.resourceModifiers).length - 2}</span>
-                              )}
-                            </>
-                          )}
+                          {isDiscovered && bonusLines(galaxy.generated.resourceModifiers).map(({ resource, text, good }) => (
+                            <BonusChip key={resource} text={text} good={good} />
+                          ))}
 
                           {/* Rewards (only if discovered) */}
                           {isDiscovered && galaxy.rewards.uniqueBonus && (

@@ -1,0 +1,49 @@
+/**
+ * ГАЛАКТИКА: БОНУСЫ И ВОПРОС ПЕРЕД ПОКУПКОЙ (bigplan 71, Б6).
+ *
+ * Закрытая галактика покупалась одним касанием по карточке — тем же, каким по открытой переходят, — и
+ * уносила 50 000 ₡ и 1 000 влияния без единого слова. Часть бонусов при этом пряталась за «+2».
+ */
+
+import type { ResourceType } from '../gameTypes';
+import { dangerLabel, resourceLabel } from '../i18n/label';
+import { formatNumber } from '../math/format';
+
+export interface BonusLine {
+  resource: string;
+  /** «Гелий-3: +50%» */
+  text: string;
+  good: boolean;
+}
+
+/** Все множители галактики, а не первые два. Единица ничего не меняет и строки не стоит. */
+export function bonusLines(multipliers: Partial<Record<ResourceType, number>> | undefined): BonusLine[] {
+  return Object.entries(multipliers ?? {})
+    .map(([resource, mult]) => ({ resource, percent: Math.round((mult - 1) * 100) }))
+    .filter(({ percent }) => percent !== 0)
+    .map(({ resource, percent }) => ({
+      resource,
+      text: `${resourceLabel(resource)}: ${percent > 0 ? '+' : '−'}${Math.abs(percent)}%`,
+      good: percent > 0,
+    }));
+}
+
+export interface GalaxyOffer {
+  description: string;
+  dangerLevel: string;
+  resourceBonuses?: Partial<Record<ResourceType, number>>;
+}
+
+export function unlockGalaxyMessage(galaxy: GalaxyOffer, cost: { credits: number; influence: number }): string {
+  const price = [
+    cost.credits > 0 ? `${formatNumber(cost.credits)} ₡` : null,
+    cost.influence > 0 ? `${formatNumber(cost.influence)} влияния` : null,
+  ].filter(Boolean);
+  const bonuses = bonusLines(galaxy.resourceBonuses).map((line) => line.text);
+  return [
+    galaxy.description,
+    `Цена: ${price.length > 0 ? price.join(' и ') : 'бесплатно'}. Возврата нет.`,
+    `Бонусы к выпуску: ${bonuses.length > 0 ? bonuses.join(', ') : 'нет'}.`,
+    `Опасность: ${dangerLabel(galaxy.dangerLevel).toLowerCase()}.`,
+  ].join('\n');
+}
