@@ -293,3 +293,60 @@ describe('караван: топливо и списание', () => {
     expect(baseBuffer('ore').toNumber()).toBe(100);
   });
 });
+
+/*
+ * Авто-транспортировка возила на базу всё подряд: сталь и бензин, которые караван привёз заводу
+ * платформы, уезжали обратно через три секунды, а топливо горело и у пустой платформы (bigplan 71, А9).
+ */
+describe('авто-транспортировка в живом сторе', () => {
+  const put = (id: string, amounts: Partial<Record<ResourceType, number>>) =>
+    patchPlatform(id, (p) => ({
+      resources: Object.fromEntries(
+        Object.entries(p.resources).map(([r, res]) => [r, { ...res, amount: D(amounts[r as ResourceType] ?? 0) }]),
+      ) as SpacePlatform['resources'],
+      combat: { ...p.combat, nextWaveAt: 9e15 },
+    }));
+  const onPlatform = (res: ResourceType) =>
+    useGameStore.getState().galaxies.platforms[0].resources[res].amount.toNumber();
+  const spin = (seconds: number) => {
+    for (let i = 0; i < seconds * 5; i++) useGameStore.getState().tick(0.2);
+  };
+  const reserve = () => useGameStore.getState().galaxies.fuelReserve.toNumber();
+  beforeEach(() => useGameStore.setState((s) => ({ galaxies: { ...s.galaxies, autoTransportEnabled: true, fuelReserve: D(100) } })));
+
+  it('сырьё завода остаётся на платформе, топливо без груза не тратится', () => {
+    const platform = makePlatform();
+    // Без энергии плавильня стоит: сырьё не тронет никто, кроме авто-транспорта.
+    patchPlatform(platform.id, (p) => platformGrid(p, { '3,3': 'steel_smelter_mk1' }));
+    put(platform.id, { ore: 100, carbon: 100, copper: 50 });
+    spin(10);
+    expect(onPlatform('ore')).toBe(100);
+    expect(onPlatform('carbon')).toBe(100);
+    expect(onPlatform('copper')).toBe(50);
+    expect(reserve()).toBe(100);
+  });
+
+  it('добытое платформой уезжает на базу за топливо', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => platformGrid(p, { '1,1': 'miner_mk1' }));
+    put(platform.id, { ore: 100 });
+    const before = baseBuffer('ore').toNumber();
+    spin(5);
+    expect(onPlatform('ore')).toBeLessThan(65);
+    expect(baseBuffer('ore').toNumber() - before).toBeCloseTo(100 - onPlatform('ore'), 6);
+    expect(reserve()).toBeCloseTo(99.5, 6);
+  });
+
+  it('привезённый бензин доезжает до склада, даже если рейс оплачен бензином с базы', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => platformGrid(p, { '1,1': 'oil_refinery_mk1' }));
+    put(platform.id, { gasoline: 100 });
+    useGameStore.setState((s) => ({
+      galaxies: { ...s.galaxies, fuelReserve: D(0) },
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, gasoline: '10' } } },
+    }));
+    useGameStore.getState().tick(0.2);
+    expect(onPlatform('gasoline')).toBeCloseTo(98, 6);
+    expect(baseBuffer('gasoline').toNumber()).toBeCloseTo(10 + 2 - 0.02, 6);
+  });
+});

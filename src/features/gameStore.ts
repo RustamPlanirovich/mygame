@@ -234,6 +234,7 @@ import {
 import { computeOfflineMining } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
 import { computePlatformTick } from '../core/systems/platformProduction';
+import { stepAutoTransport } from '../core/systems/platformExport';
 import {
   BASE_SHIELD_ID,
   BASE_TURRET_ID,
@@ -5056,78 +5057,24 @@ export const useGameStore = create<GameState>((set, get) => ({
       };
       
       /*
-       * ТОПЛИВО АВТО-ТРАНСПОРТА (bigplan.md, пункт 45).
-       *
-       * Две правки к тому, что было. Во-первых, топливо теперь одно и то же у караванов и у
-       * авто-транспорта — см. core/systems/transportFuel.ts. Во-вторых, остаток ведётся
-       * НАРАСТАЮЩИМ итогом: раньше каждая платформа сверялась с `state.galaxies.fuelReserve`,
-       * то есть со значением ДО списаний этого же тика, и десять платформ уводили резерв в
-       * минус, продолжая возить бесплатно.
+       * АВТО-ТРАНСПОРТ: что увозить, что оставить зданиям платформы и когда платить топливо, решает
+       * core/systems/platformExport.ts (bigplan 71, А9). Топливо одно с караванами (bigplan 45).
        */
-      const fuelAtTickStart = {
-        reserve: D(state.galaxies.fuelReserve),
-        liquidFuel: getBuf(buffers, baseKey, 'liquid_fuel'),
-        gasoline: getBuf(buffers, baseKey, 'gasoline'),
-      };
-      let transportFuel = fuelAtTickStart;
-      let autoTransportStalled = false;
+      const autoTransport = state.galaxies.autoTransportEnabled
+        ? stepAutoTransport({
+            platforms: survivingPlatforms,
+            buildingsById: buildingsMap,
+            base: (r) => ({ amount: getBuf(buffers, baseKey, r), max: newResources[r]?.max ?? D(0) }),
+            fuel: {
+              reserve: D(state.galaxies.fuelReserve),
+              liquidFuel: getBuf(buffers, baseKey, 'liquid_fuel'),
+              gasoline: getBuf(buffers, baseKey, 'gasoline'),
+            },
+            dt,
+          })
+        : null;
+      const finalPlatforms = autoTransport?.platforms ?? survivingPlatforms;
 
-      const finalPlatforms = survivingPlatforms.map(platform => {
-        const updatedPlatform = { ...platform };
-
-        if (state.galaxies.autoTransportEnabled) {
-          const transportCostPerPlatform = D(0.1); // 0.1 fuel per platform per second
-          const transportCost = transportCostPerPlatform.mul(dt);
-          const payment = payTransportFuel(transportFuel, transportCost);
-
-          if (!payment.paid) {
-            autoTransportStalled = true;
-          } else {
-            transportFuel = payment.next;
-            // Transfer resources from platform to main base
-            for (const r of Object.keys(newResources) as ResourceType[]) {
-              /*
-               * Энергия — не груз (bigplan.md, пункт 45). С тех пор как у платформы своя
-               * энергосеть, авто-вывоз «всего подряд» откачивал бы её запас на базу и гасил
-               * платформу ровно тем механизмом, который должен был ей помогать.
-               */
-              if (r === 'energy') continue;
-              const platformAmount = updatedPlatform.resources[r]?.amount || D(0);
-
-              if (platformAmount.gt(0)) {
-                // Transfer 10% of platform resources per second (capped by base capacity)
-                const transferRate = platformAmount.mul(0.1).mul(dt);
-                const baseAmount = getBuf(buffers, baseKey, r);
-                const baseCap = newResources[r].max;
-                
-                // Only transfer if base has space
-                if (baseCap.lte(0) || baseAmount.lt(baseCap)) {
-                  const spaceAvailable = baseCap.gt(0) ? baseCap.sub(baseAmount).max(D(0)) : transferRate;
-                  const actualTransfer = transferRate.min(spaceAvailable).min(platformAmount);
-                  
-                  if (actualTransfer.gt(0)) {
-                    // Remove from platform
-                    updatedPlatform.resources[r] = {
-                      ...updatedPlatform.resources[r]!,
-                      amount: platformAmount.sub(actualTransfer),
-                    };
-                    
-                    // Add to base buffer
-                    buffers = setBuf(buffers, baseKey, r, baseAmount.add(actualTransfer));
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        return updatedPlatform;
-      });
-
-      /*
-       * Раскладываем остатки обратно: резерв — в galaxies, физическое топливо — в буфер
-       * базы (он и есть источник правды по складу, см. syncResourcesFromBase).
-       */
       nextGalaxies = keepReference(state.galaxies, {
         ...nextGalaxies,
         /*
@@ -5137,27 +5084,32 @@ export const useGameStore = create<GameState>((set, get) => ({
         platforms: finalPlatforms.length === 0 && state.galaxies.platforms.length === 0
           ? state.galaxies.platforms
           : finalPlatforms,
-        fuelReserve: transportFuel.reserve,
+        fuelReserve: autoTransport ? nextGalaxies.fuelReserve.sub(autoTransport.fuelSpent.reserve) : nextGalaxies.fuelReserve,
       });
 
-      if (!transportFuel.liquidFuel.eq(fuelAtTickStart.liquidFuel)) {
-        buffers = setBuf(buffers, baseKey, 'liquid_fuel', transportFuel.liquidFuel);
-      }
-      if (!transportFuel.gasoline.eq(fuelAtTickStart.gasoline)) {
-        buffers = setBuf(buffers, baseKey, 'gasoline', transportFuel.gasoline);
-      }
-      if (
-        !transportFuel.liquidFuel.eq(fuelAtTickStart.liquidFuel) ||
-        !transportFuel.gasoline.eq(fuelAtTickStart.gasoline)
-      ) {
-        newResources = syncResourcesFromBase(newResources, buffers);
+      if (autoTransport) {
+        /*
+         * Привезённое прибавляем, сожжённое вычитаем — по отдельности. Раньше остаток топлива клался
+         * поверх склада целиком, и бензин, приехавший тем же рейсом, пропадал.
+         */
+        const { delivered, fuelSpent } = autoTransport;
+        const change = (r: ResourceType, delta: Decimal) => {
+          if (!delta.eq(0)) buffers = setBuf(buffers, baseKey, r, getBuf(buffers, baseKey, r).add(delta));
+        };
+        for (const [r, amount] of Object.entries(delivered)) change(r as ResourceType, amount);
+        change('liquid_fuel', fuelSpent.liquidFuel.neg());
+        change('gasoline', fuelSpent.gasoline.neg());
+        // Зеркало склада пересобираем, только если рейс трогал топливо, — как и раньше.
+        if (fuelSpent.liquidFuel.gt(0) || fuelSpent.gasoline.gt(0)) {
+          newResources = syncResourcesFromBase(newResources, buffers);
+        }
       }
 
       /*
        * Топливо кончилось — авто-транспорт стоит. Молчать здесь нельзя: снаружи это выглядит
        * как «платформа перестала присылать ресурсы», и найти причину игроку негде.
        */
-      if (autoTransportStalled && now - lastTransportFuelWarningAt > 120_000) {
+      if (autoTransport?.stalled && now - lastTransportFuelWarningAt > 120_000) {
         lastTransportFuelWarningAt = now;
         newNotifications.push({
           type: 'warning' as const,
