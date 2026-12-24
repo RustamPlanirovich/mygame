@@ -13,6 +13,7 @@ import { formatVolume } from '../../../utils/marketApi';
 import { Alert } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { treasuryShortage } from './guildTexts';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -74,7 +75,8 @@ function Boosts({
       : until !== null && until + boosts.hours * HOUR_MS > now + boosts.maxHours * HOUR_MS ? `Запас — до ${boosts.maxHours} ч`
       : D(guild.treasury).lt(offer.price) ? 'Не хватает казны'
       : null;
-    return [{ kind, offer, until, running, blocked, info: GUILD_BOOST_INFO[kind] }];
+    const shortage = treasuryShortage(guild.treasury, offer.price);
+    return [{ kind, offer, until, running, blocked, shortage, info: GUILD_BOOST_INFO[kind] }];
   });
   const chosen = cards.find((c) => c.kind === pending);
 
@@ -95,7 +97,7 @@ function Boosts({
 
       {/* В столбик и на ПК: ширину задаёт панель, а не экран, и в три колонки текст не помещался. */}
       <div className="space-y-2">
-        {cards.map(({ kind, offer, until, running, blocked, info }) => (
+        {cards.map(({ kind, offer, until, running, blocked, shortage, info }) => (
           <div
             key={kind}
             className={`flex flex-wrap items-center justify-between gap-3 rounded-lg bg-gray-700 p-3 ${running ? 'ring-1 ring-green-500' : ''}`}
@@ -112,6 +114,8 @@ function Boosts({
                   {running && running.strength !== offer.strength && `, сила ${guildBoostStrengthText(running.strength)}`}
                 </p>
               )}
+              {/* Видно всем, а не только офицеру: столько гильдии и осталось внести. */}
+              {shortage && <p className="mt-1 text-xs text-yellow-400">{shortage}</p>}
               {running && !running.forMe && (
                 <p className="mt-1 text-xs text-yellow-400">Куплено до вашего вступления — на вас не действует</p>
               )}

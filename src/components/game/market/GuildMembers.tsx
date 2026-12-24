@@ -23,6 +23,7 @@ import { formatVolume } from '../../../utils/marketApi';
 import { Alert } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { disbandMessage } from './guildTexts';
 
 const ROLE: Record<GuildRole, { icon: string; label: string }> = {
   leader: { icon: '👑', label: 'Лидер' },
@@ -205,7 +206,7 @@ export function GuildMembers({
             disabled={busy}
             onClick={() => setPending({
               title: `Распустить «${guild.name}»?`,
-              message: `Гильдия исчезнет для всех участников вместе с уровнем, чатом и казной (${formatVolume(guild.treasury)} ₡). Казна никому не возвращается. Отменить это нельзя.`,
+              message: disbandMessage(guild.treasury, guild.boosts, guild.boosts?.serverNow ?? 0),
               confirmText: 'Распустить навсегда',
               run: () => disbandGuild(guild.id),
               leaves: true,
@@ -220,7 +221,7 @@ export function GuildMembers({
         isOpen={pending !== null}
         title={pending?.title ?? ''}
         message={pending?.message ?? ''}
-        type="warning"
+        type={pending?.leaves ? 'alert' : 'warning'}
         confirmText={pending?.confirmText}
         onConfirm={() => {
           if (pending) void run(pending);
