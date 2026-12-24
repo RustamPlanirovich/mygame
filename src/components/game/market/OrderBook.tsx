@@ -26,6 +26,8 @@ export function OrderBook() {
     }
   }, [selectedResource, fetchOrderBook]);
 
+  const emptyBook = !!orderBook && !isLoading && orderBook.bids.length === 0 && orderBook.asks.length === 0;
+
   const maxBidQuantity = orderBook?.bids.reduce((max, b) => 
     Math.max(max, parseFloat(b.quantity)), 0) || 1;
   const maxAskQuantity = orderBook?.asks.reduce((max, a) => 
@@ -70,7 +72,15 @@ export function OrderBook() {
         <div className="text-center text-gray-400 py-4 text-sm">Загрузка...</div>
       )}
 
-      {selectedResource && orderBook && !isLoading && (
+      {/* Два «Нет» рядом не объясняли, биржа сломалась или заявок и правда нет (bigplan 71). */}
+      {selectedResource && emptyBook && (
+        <p className="py-3 text-center text-xs text-content-muted">
+          Заявок на «{RESOURCE_NAMES[selectedResource]}» сейчас нет. Выставьте свою в форме выше: её увидят все игроки, а
+          кредиты или товар подождут в эскроу.
+        </p>
+      )}
+
+      {selectedResource && orderBook && !isLoading && !emptyBook && (
         <div className="grid grid-cols-2 gap-2">
           {/* Bids (покупка) */}
           <div>
