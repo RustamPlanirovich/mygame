@@ -17,7 +17,7 @@ import { CHAPTER_CLEAR_QP, quantumPointBreakdown } from '../core/constants/prest
 import { BASE_EVENT_INTERVAL_MIN } from '../core/constants/randomEvents';
 import { SCENARIO } from '../core/constants/scenario';
 import { getTuningParam } from '../core/tuning/tuning';
-import type { GameState } from '../core/gameTypes';
+import type { GalaxyId, GameState } from '../core/gameTypes';
 import type { MapId } from '../core/gameTypes.maps';
 
 const S = () => useGameStore.getState();
@@ -111,7 +111,7 @@ describe('награда за главу (п. 45)', () => {
 
 describe('QP за галактики (п. 155)', () => {
   it('стартовая не считается, каждая открытая — по тарифу', () => {
-    expect(quantumPointsInputOf(S()).galaxiesUnlocked).toBe(0);
+    expect(quantumPointsInputOf(S()).newGalaxies).toBe(0);
     const before = quantumPointBreakdown(quantumPointsInputOf(S())).subtotal;
     useGameStore.setState((s) => ({
       galaxies: { ...s.galaxies, unlockedGalaxies: [...s.galaxies.unlockedGalaxies, 'galaxy_2_gas_giants', 'galaxy_3_crystal_belts'] },
@@ -119,6 +119,71 @@ describe('QP за галактики (п. 155)', () => {
     const after = quantumPointBreakdown(quantumPointsInputOf(S()));
     expect(after.subtotal - before).toBe(100);
     expect(after.terms.map((t) => t.id)).toContain('galaxies');
+  });
+
+  const OPENED: GalaxyId[] = ['galaxy_2_gas_giants', 'galaxy_3_crystal_belts'];
+  const open = (ids: GalaxyId[] = OPENED) =>
+    useGameStore.setState((s) => ({ galaxies: { ...s.galaxies, unlockedGalaxies: [...s.galaxies.unlockedGalaxies, ...ids] } }));
+  const galaxyQp = () => quantumPointBreakdown(quantumPointsInputOf(S())).terms.find((t) => t.id === 'galaxies')?.qp ?? 0;
+
+  it('платит только первое открытие: в следующих забегах те же галактики очков не дают (bigplan 72)', () => {
+    allSteps();
+    open();
+    expect(galaxyQp()).toBe(100);
+    S().performPrestige();
+    expect(S().prestige.paidGalaxies).toEqual(OPENED);
+
+    open([...OPENED, 'galaxy_4_uranium_depths']);
+    expect(galaxyQp()).toBe(50); // новая — только четвёртая
+    reload();
+    expect(galaxyQp()).toBe(50);
+    S().performPrestige();
+    expect(S().prestige.paidGalaxies).toEqual([...OPENED, 'galaxy_4_uranium_depths']);
+  });
+
+  it('несостоявшийся престиж галактику оплаченной не помечает', () => {
+    open();
+    S().performPrestige(); // шаги главы не пройдены
+    expect(S().prestige.prestigeCount).toBe(0);
+    expect(S().prestige.paidGalaxies).toEqual([]);
+    expect(galaxyQp()).toBe(100);
+  });
+
+  it('песочница не платит и запись не тратит: на обычной планете очки ещё впереди', () => {
+    allSteps();
+    useGameStore.setState((s) => ({ maps: { ...s.maps, currentMapId: 'map_creative' } }));
+    open();
+    S().performPrestige('map_crash_site');
+    expect(S().maps.currentMapId).toBe('map_crash_site');
+    expect(S().prestige.availableQuantumPoints).toBe(0);
+    expect(S().prestige.paidGalaxies).toEqual([]);
+  });
+
+  it('сейв без записи открывается: первая оплата ещё впереди, и она одна', () => {
+    allSteps();
+    open();
+    const old = JSON.parse(JSON.stringify(serializeGame(S())));
+    delete old.prestige.paidGalaxies;
+    applyLoadedSave(old);
+    expect(galaxyQp()).toBe(100);
+    S().performPrestige();
+    open();
+    expect(galaxyQp()).toBe(0);
+  });
+
+  it('процедурные галактики очков не приносят, сколько их ни открывай', () => {
+    const before = quantumPointBreakdown(quantumPointsInputOf(S())).subtotal;
+    useGameStore.setState((s) => ({
+      ascension: { ...s.ascension, unlocks: { ...s.ascension.unlocks, proceduralGalaxies: true } },
+      currency: { ...s.currency, credits: D(1e30) },
+    }));
+    for (let i = 0; i < 3; i++) {
+      S().generateProceduralGalaxy();
+      S().exploreProceduralGalaxy(8 + i);
+    }
+    expect(S().proceduralGalaxies.totalDiscovered).toBe(3);
+    useGameStore.setState((s) => ({ currency: { ...s.currency, credits: D(0) } }));
+    expect(quantumPointBreakdown(quantumPointsInputOf(S())).subtotal).toBe(before);
   });
 });
 
@@ -275,6 +340,10 @@ describe('вознесение начинает забег по тем же пр
 
   it('главы нового цикла снова не оплачены', () => {
     expect(S().prestige.paidChapters).toEqual([]);
+  });
+
+  it('и галактики тоже: первое открытие в новом цикле снова платит (bigplan 72)', () => {
+    expect(S().prestige.paidGalaxies).toEqual([]);
   });
 });
 

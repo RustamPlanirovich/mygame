@@ -43,6 +43,7 @@ import { freshTraderDemand } from '../core/constants/npcTrader';
 import { EMPTY_MASTERY } from '../core/systems/demonMastery';
 import { compactHistory, type PriceHistory } from '../core/systems/marketHistory';
 import { addProduced } from '../core/systems/producedTotals';
+import { isCatalogGalaxy } from '../core/systems/galaxyReward';
 import type {
   AegisState,
   AscensionState,
@@ -2270,6 +2271,8 @@ interface SavedPrestige {
   blueprints?: string[];
   /** Главы, за которые награда уже выдана (аудит 12.2026, п. 45). */
   paidChapters?: number[];
+  /** Галактики, за которые QP уже выданы (bigplan 72). Старые сейвы: нет поля → первая оплата ещё впереди. */
+  paidGalaxies?: string[];
   upgrades: Record<string, number>;
   /** Пик производства забега (Scens/19, этап 0.2). Старые сейвы: нет поля → ноль. */
   runPeakValuePerSec?: DecStr;
@@ -2290,6 +2293,7 @@ const encPrestige = (src: PrestigeState): SavedPrestige => ({
   upgrades: encNumRecord<PrestigeUpgradeId>(src.upgrades),
   blueprints: encArray(src.blueprints ?? [], (id) => String(id)),
   paidChapters: encArray(src.paidChapters ?? [], (n) => nonNegInt(n, 0)),
+  paidGalaxies: encArray(src.paidGalaxies ?? [], (id) => String(id)),
   runPeakValuePerSec: encD(src.runPeakValuePerSec),
   stats: {
     totalPlaytime: num(src.stats?.totalPlaytime, 0),
@@ -2323,6 +2327,7 @@ const decPrestige = (raw: unknown): PrestigeState => {
     paidChapters: Array.isArray(r.paidChapters)
       ? r.paidChapters.filter((n): n is number => typeof n === 'number' && Number.isInteger(n))
       : chaptersPaidBy(nonNegInt(r.prestigeCount, 0)),
+    paidGalaxies: Array.isArray(r.paidGalaxies) ? r.paidGalaxies.filter(isCatalogGalaxy) : [],
     runPeakValuePerSec: decD(r.runPeakValuePerSec, 0).max(0),
     stats: {
       totalPlaytime: Math.max(0, num(stats.totalPlaytime, 0)),

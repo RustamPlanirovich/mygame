@@ -16,7 +16,7 @@ const firstRun = {
   influence: D(0),
   megastructuresBuilt: 0,
   endingsAchieved: 0,
-  galaxiesUnlocked: 0,
+  newGalaxies: 0,
   prestigeCount: 0,
 };
 
@@ -41,7 +41,7 @@ describe('первый престиж достижим без биржи и вл
   });
 
   it('старые слагаемые не сломаны: галактики и мегаструктуры считаются', () => {
-    const qp = calculateQuantumPoints({ ...firstRun, galaxiesUnlocked: 2, megastructuresBuilt: 1 });
+    const qp = calculateQuantumPoints({ ...firstRun, newGalaxies: 2, megastructuresBuilt: 1 });
     expect(qp).toBe(200);
   });
 });

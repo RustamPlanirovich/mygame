@@ -49,11 +49,32 @@ const QP_TECHNOLOGIES_PER_POINT = qpParam('technologies_per_point', 'Техно�
 const QP_CREDITS_PER_POINT = qpParam('credits_per_point', 'Кредитов забега на одно очко', 500000, { unit: '₡', step: 10000 });
 const QP_RESEARCH_PER_POINT = qpParam('research_per_point', 'Остатка очков исследований на одно очко', 50000, { step: 1000 });
 const QP_INFLUENCE_PER_POINT = qpParam('influence_per_point', 'Влияния на одно очко', 1000, { step: 100 });
+/*
+ * С КАКОГО ОЧКА ВАЛЮТА ПЛАТИТ ПО КОРНЮ (bigplan 72).
+ *
+ * Валюты платили поровну с любого остатка: четыре мегаструктуры — 13 000 QP за каждый час простоя, 807 млрд ₡ —
+ * миллион QP при магазине в тысячи. Чистый корень, как у пика производства, закрыл бы вознесение: штраф за повторы
+ * ограничивает сумму, и 100 000 QP не набрались бы и за сотни часов. Поэтому до порога тариф прежний, а выше
+ * отдача падает (softenedPoints) — главы 1–6 до порогов не доходят.
+ *
+ * Порог у каждой валюты свой, потому что скорости разные в сотни раз. Влияние — главный источник седьмой главы
+ * (Кольцо-Мир и Суперкомпьютер, 6 000/с): с порогом 50 000 первое вознесение — около десяти часов работы четырёх
+ * мегаструктур, с 20 000 было бы девятнадцать. Кредитов и очков исследований честная база даёт десятки QP в час,
+ * и с тем же порогом корень их не коснулся бы никогда.
+ */
+const QP_KNEE_HINT = 'До порога тариф прежний, выше отдача падает по корню: вчетверо больше валюты — примерно вдвое больше очков';
+const QP_CREDITS_KNEE = qpParam('credits_knee', 'Кредиты: с какого очка отдача падает', 1_000, { unit: 'QP', step: 100, hint: QP_KNEE_HINT });
+const QP_RESEARCH_KNEE = qpParam('research_knee', 'Очки исследований: с какого очка отдача падает', 1_000, { unit: 'QP', step: 100, hint: QP_KNEE_HINT });
+const QP_INFLUENCE_KNEE = qpParam('influence_knee', 'Влияние: с какого очка отдача падает', 50_000, { unit: 'QP', step: 1000, hint: QP_KNEE_HINT });
 const QP_PER_MEGASTRUCTURE = qpParam('per_megastructure', 'Очков за каждую мегаструктуру', 100, { min: 0, max: 1e6 });
 const QP_PER_ENDING = qpParam('per_ending', 'Очков за каждую концовку', 200, { min: 0, max: 1e6 });
 /** Сколько QP даёт концовка при престиже — для текстов панели и сцены, с правками админа. */
 export const qpPerEnding = (): number => QP_PER_ENDING.get();
-const QP_PER_GALAXY = qpParam('per_galaxy', 'Очков за каждую галактику', 50, { min: 0, max: 1e6 });
+const QP_PER_GALAXY = qpParam('per_galaxy', 'Очков за первое открытие галактики', 50, {
+  hint: 'Каждая галактика платит один раз до вознесения',
+  min: 0,
+  max: 1e6,
+});
 const QP_REPEAT_PENALTY = qpParam('repeat_penalty', 'Штраф за каждый повторный престиж', 0.92, {
   hint: 'Множитель в степени числа престижей: 0.92 — каждый следующий на 8% скромнее',
   min: 0.01,
@@ -432,7 +453,8 @@ export interface QuantumPointsInput {
   influence: Decimal;
   megastructuresBuilt: number;
   endingsAchieved: number;
-  galaxiesUnlocked?: number;
+  /** Галактики, за открытие которых в этом цикле вознесения ещё не платили (galaxyReward.ts). */
+  newGalaxies?: number;
   /** Пик стоимости производства за забег, ₡/с (Scens/19, этап 0.2; core/systems/runPeak.ts). */
   peakValuePerSec?: Decimal;
   /** Исследованных технологий (Scens/18, §1). */
@@ -462,6 +484,32 @@ export interface QuantumPointBreakdown {
 }
 
 /**
+ * Очки за накопленную валюту: до порога — по тарифу, выше — `порог × (2√(очки / порог) − 1)`. В самом пороге
+ * обе части равны и растут с одной скоростью, поэтому лишний кредит никогда не уменьшает итог (bigplan 72).
+ */
+export function softenedPoints(amount: Decimal, perPoint: number, knee: number): number {
+  const linear = amount.div(perPoint);
+  if (linear.lte(knee)) return Math.max(0, Math.floor(linear.toNumber()));
+  return Math.floor(knee * (2 * linear.div(knee).sqrt().toNumber() - 1));
+}
+
+/** Слагаемое валюты. О пороге подпись говорит, только когда он пройден: в первых главах это лишний шум. */
+function currencyTerm(
+  id: 'credits' | 'research' | 'influence',
+  amount: Decimal,
+  perPoint: { get(): number },
+  knee: { get(): number },
+  label: string,
+): QuantumPointTerm {
+  const softened = amount.div(perPoint.get()).gt(knee.get());
+  return {
+    id,
+    label: softened ? `${label}, выше ${knee.get().toLocaleString('ru-RU')} QP — медленнее` : label,
+    qp: softenedPoints(amount, perPoint.get(), knee.get()),
+  };
+}
+
+/**
  * Разложение QP по слагаемым — одна формула на кнопку и на экран «получишь».
  *
  * ОЧКИ ЗА ТО, ЧТО ПЕРВЫЙ ЗАБЕГ УМЕЕТ ПРОИЗВОДИТЬ (Scens/18, §1; Scens/19, этап 0.2).
@@ -483,22 +531,19 @@ export function quantumPointBreakdown(state: QuantumPointsInput): QuantumPointBr
       label: perPointLabel('технологии', QP_TECHNOLOGIES_PER_POINT, 'технологии (1 за 3)'),
       qp: Math.floor((state.technologiesResearched ?? 0) / QP_TECHNOLOGIES_PER_POINT.get()),
     },
-    // Базовые очки от прогресса (удвоенные коэффициенты): 1 QP за 500k кредитов, 50k 🔬, 1k влияния.
-    {
-      id: 'credits',
-      label: perPointLabel('кредиты забега', QP_CREDITS_PER_POINT, 'кредиты забега (1 за 500 k)'),
-      qp: Math.floor(state.runCredits.div(QP_CREDITS_PER_POINT.get()).toNumber()),
-    },
-    {
-      id: 'research',
-      label: perPointLabel('остаток очков исследований', QP_RESEARCH_PER_POINT, 'остаток очков исследований (1 за 50 k)'),
-      qp: Math.floor(state.researchPoints.div(QP_RESEARCH_PER_POINT.get()).toNumber()),
-    },
-    {
-      id: 'influence',
-      label: perPointLabel('влияние', QP_INFLUENCE_PER_POINT, 'влияние (1 за 1 k)'),
-      qp: Math.floor(state.influence.div(QP_INFLUENCE_PER_POINT.get()).toNumber()),
-    },
+    // Валюты: 1 QP за 500k кредитов, 50k 🔬, 1k влияния, а выше порога — по корню.
+    currencyTerm(
+      'credits', state.runCredits, QP_CREDITS_PER_POINT, QP_CREDITS_KNEE,
+      perPointLabel('кредиты забега', QP_CREDITS_PER_POINT, 'кредиты забега (1 за 500 k)'),
+    ),
+    currencyTerm(
+      'research', state.researchPoints, QP_RESEARCH_PER_POINT, QP_RESEARCH_KNEE,
+      perPointLabel('остаток очков исследований', QP_RESEARCH_PER_POINT, 'остаток очков исследований (1 за 50 k)'),
+    ),
+    currencyTerm(
+      'influence', state.influence, QP_INFLUENCE_PER_POINT, QP_INFLUENCE_KNEE,
+      perPointLabel('влияние', QP_INFLUENCE_PER_POINT, 'влияние (1 за 1 k)'),
+    ),
     {
       id: 'megastructures',
       label: eachLabel('мегаструктуры', QP_PER_MEGASTRUCTURE, 'мегаструктуры (100 за каждую)'),
@@ -511,8 +556,8 @@ export function quantumPointBreakdown(state: QuantumPointsInput): QuantumPointBr
     },
     {
       id: 'galaxies',
-      label: eachLabel('галактики', QP_PER_GALAXY, 'галактики (50 за каждую)'),
-      qp: (state.galaxiesUnlocked || 0) * QP_PER_GALAXY.get(),
+      label: eachLabel('новые галактики', QP_PER_GALAXY, 'новые галактики (50 за каждую)'),
+      qp: (state.newGalaxies || 0) * QP_PER_GALAXY.get(),
     },
   ];
   const terms = raw.filter((t) => t.qp > 0);

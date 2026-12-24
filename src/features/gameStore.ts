@@ -145,6 +145,7 @@ import { createBufferAccess, deliveryBuffer } from '../core/systems/tickBuffers'
 import { createLogisticsRouteCache } from '../core/systems/logisticsRoutes';
 import { expeditionChances, expeditionLootLine } from '../core/systems/expeditionLoot';
 import { SHIP_SCRAP_REFUND_RATE, formatPoints } from '../core/systems/confirmTexts';
+import { unpaidGalaxies } from '../core/systems/galaxyReward';
 import {
   beginEnergyStep,
   computeEnergyBalance,
@@ -1001,9 +1002,9 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
     endingsAchieved: Object.values(state.endgame.endings).filter((e) => e.unlocked).length,
     /*
      * Галактики формула учитывала, а сюда их никто не передавал: обещанные «50 за каждую» не
-     * платились (аудит 12.2026, п. 155). Стартовая открыта всегда — она не прогресс забега.
+     * платились (аудит 12.2026, п. 155). Платит только первое открытие за цикл вознесения (bigplan 72).
      */
-    galaxiesUnlocked: Math.max(0, state.galaxies.unlockedGalaxies.length - INITIAL_GALAXIES.unlockedGalaxies.length),
+    newGalaxies: unpaidGalaxies(state).length,
     /*
      * Награда за главу — когда её шаги пройдены (те же ворота, что и у performPrestige) и пока
      * она не выдана. Глава с последним номером не сменяется следующей, и без второй проверки
@@ -1027,11 +1028,16 @@ export function prestigeGainMultiplier(state: GameState): number {
 /**
  * ВЫХОД ИЗ ПЕСОЧНИЦЫ (аудит 12.2026, п. 68). QP там не начисляются, а обычный престиж при нуле QP
  * закрыт — без отдельного выхода забег на «Творческом режиме» не кончился бы никогда. Забег
- * сбрасывается как при престиже, но престижем не считается: счётчик, оплаченные главы и
+ * сбрасывается как при престиже, но престижем не считается: счётчик, оплаченные главы, галактики и
  * статистика прошлых забегов (по ней открываются концовки) остаются как до входа.
  */
 function sandboxExitPrestige(before: GameState['prestige']): Partial<GameState['prestige']> {
-  return { prestigeCount: before.prestigeCount, paidChapters: before.paidChapters, stats: before.stats };
+  return {
+    prestigeCount: before.prestigeCount,
+    paidChapters: before.paidChapters,
+    paidGalaxies: before.paidGalaxies,
+    stats: before.stats,
+  };
 }
 
 /**
@@ -8534,6 +8540,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         paidChapters: chapterReward(state) === 'due'
           ? [...(state.prestige.paidChapters ?? []), currentChapter(storyPrestigeOf(state)).number]
           : state.prestige.paidChapters ?? [],
+        // Их QP тоже уже в quantumGain: престиж без QP сюда не доходит (выше ранний выход).
+        paidGalaxies: [...(state.prestige.paidGalaxies ?? []), ...unpaidGalaxies(state)],
         // Пик — прогресс ЭТОГО забега; следующий начинает с нуля (runPeak.ts).
         runPeakValuePerSec: D(0),
         stats: {

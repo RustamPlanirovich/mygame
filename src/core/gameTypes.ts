@@ -1981,6 +1981,8 @@ export interface PrestigeState {
    * главы заново — и список вместе с ними.
    */
   paidChapters?: number[];
+  /** Галактики, за открытие которых QP уже выданы (core/systems/galaxyReward.ts). Вознесение начинает список заново. */
+  paidGalaxies?: GalaxyId[];
   /**
    * Пик стоимости производства (₡/с) за ТЕКУЩИЙ забег — см. core/systems/runPeak.ts.
    * Обнуляется престижем; это и есть «прогресс забега», за который платит формула QP.

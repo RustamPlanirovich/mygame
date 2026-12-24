@@ -337,6 +337,7 @@ export function fullGameState(now: number): LoadedGameState {
     prestige: full<PrestigeState>({
       lifetimeQuantumPoints: 70, availableQuantumPoints: 20, prestigeCount: 4,
       upgrades: { quantum_production: 3 }, blueprints: ['steel_mill_mk2'], paidChapters: [1, 2, 3, 4],
+      paidGalaxies: ['galaxy_2_gas_giants'],
       runPeakValuePerSec: D(44),
       stats: {
         totalPlaytime: 100, totalCreditsEarned: D(200), totalResearchPoints: D(300), maxBuildingsBuilt: 40,

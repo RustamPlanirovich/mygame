@@ -447,6 +447,7 @@ export const INITIAL_PRESTIGE: import('../gameTypes').PrestigeState = {
   upgrades: {},
   blueprints: [],
   paidChapters: [],
+  paidGalaxies: [],
   runPeakValuePerSec: D(0),
   stats: {
     totalPlaytime: 0,

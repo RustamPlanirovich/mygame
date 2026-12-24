@@ -26,10 +26,12 @@
 | Пик стоимости производства за забег (`prestige.runPeakValuePerSec`), QP = ⌊√(₡/с)⌋ | `src/core/systems/runPeak.ts`, обновление в тике после ставок ресурсов |
 | Разложение формулы, награда за главу `CHAPTER_CLEAR_QP`, прогноз по ставкам валют | `src/core/constants/prestige.ts` — `quantumPointBreakdown`, `forecastQuantumPointsInput` |
 | Вход формулы и множители — одни на кнопку и экран | `gameStore.ts` — `quantumPointsInputOf`, `prestigeGainMultiplier` |
+| Валюты: до порога — по тарифу, выше — `порог × (2√(очки / порог) − 1)`. Пороги в QP: кредиты и очки исследований 1 000, влияние 50 000 (bigplan 72) | `prestige.ts` — `softenedPoints`, параметры `prestige.qp.*_knee` |
+| Галактика платит за первое открытие, раз за цикл вознесения: `prestige.paidGalaxies` | `core/systems/galaxyReward.ts` |
 | Ворота: невыполненные шаги текущей главы | `chapters.ts` — `chapterStepsRemaining`; `performPrestige` без них — пустой вызов |
 | Экран «останется / уйдёт / получишь», прогноз через 30 мин / 2 ч | `src/components/game/PrestigeRunSummary.tsx` |
 
-Тесты: `runPeak.test.ts`, `prestige.test.ts`, `prestigeBreakdown.test.ts`, `gameStore.runPeak.test.ts`,
+Тесты: `runPeak.test.ts`, `prestige.test.ts`, `prestigeBreakdown.test.ts`, `galaxyReward.test.ts`, `gameStore.runPeak.test.ts`,
 `gameStore.chapterGate.test.ts`.
 
 ## Улучшения престижа действуют в забеге (bigplan 59)

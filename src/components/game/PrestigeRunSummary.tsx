@@ -25,6 +25,7 @@ import {
   poweredMultipliers,
 } from '../../core/production/currencyRates';
 import { megastructureEffects } from '../../core/constants/megastructures';
+import { INITIAL_GALAXIES } from '../../core/constants/initialState';
 import { bankPoints, runLossLines } from '../../core/systems/runLoss';
 import { formatPoints } from '../../core/systems/confirmTexts';
 import { plural } from '../../core/i18n/plural';
@@ -111,6 +112,9 @@ export function PrestigeRunSummary() {
     const withBank = { ...state, currency: { ...state.currency, credits: state.currency.credits.add(outsideWallet) } };
     const outsidePoints = outsideWallet.gt(0) ? bankPoints(input, quantumPointsInputOf(withBank), mult) : 0;
     const technologies = input.technologiesResearched ?? 0;
+    // Открытые заново, но уже оплаченные: без строки игрок ждал бы за них очков, как в прошлый раз (bigplan 72).
+    const paidGalaxies =
+      state.galaxies.unlockedGalaxies.length - INITIAL_GALAXIES.unlockedGalaxies.length - (input.newGalaxies ?? 0);
 
     const keep = [
       `${formatPoints(state.prestige.availableQuantumPoints + gainNow)} QP и ${upgradesBought} ${plural(upgradesBought, 'купленное улучшение', 'купленных улучшения', 'купленных улучшений')}`,
@@ -137,6 +141,7 @@ export function PrestigeRunSummary() {
     ];
     const gain = [
       ...breakdown.terms.map((t) => `${t.label}: +${formatPoints(t.qp)}`),
+      ...(paidGalaxies > 0 ? [`галактики, оплаченные раньше: ${paidGalaxies} — платят один раз до вознесения`] : []),
       ...(state.prestige.prestigeCount > 0 ? [`штраф за повторы: ×${breakdown.penalty.toFixed(2)}`] : []),
       ...(breakdown.chapterBonus > 0 ? [`глава пройдена: +${formatPoints(breakdown.chapterBonus)}`] : []),
       ...(mult !== 1 ? [`множители артефактов и вознесения: ×${mult.toFixed(2)}`] : []),
@@ -176,7 +181,7 @@ export function PrestigeRunSummary() {
             остаток очков исследований.
           </span>
         ) : (
-          <span className="text-gray-400"> — примерно {formatPoints(summary.perHour)} QP в час при нынешних ставках валют.</span>
+          <span className="text-gray-400"> — примерно {formatPoints(summary.perHour)} QP за ближайший час при нынешних ставках валют.</span>
         )}
       </div>
     </div>
