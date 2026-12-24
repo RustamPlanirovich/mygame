@@ -387,8 +387,8 @@ function OfferList({
                 {offer.isMine
                   ? offer.isPublic
                     ? 'Ваше предложение · любому игроку'
-                    : `Ваше предложение · ${displayPlayerName(offer.buyerName, offer.buyerId)}`
-                  : `От ${displayPlayerName(offer.sellerName, offer.sellerId)}`}
+                    : `Ваше предложение · ${displayPlayerName(offer.buyerName)}`
+                  : `От ${displayPlayerName(offer.sellerName)}`}
               </span>
               {renderActions(offer)}
             </div>
@@ -654,7 +654,7 @@ function CreateOfferForm({ onCreated }: { onCreated: () => void }) {
             <option value="">Публично — любому игроку</option>
             {recipients.map((trader) => (
               <option key={trader.playerId} value={trader.playerId}>
-                {displayPlayerName(trader.playerName, trader.playerId)}
+                {displayPlayerName(trader.playerName)}
               </option>
             ))}
           </select>

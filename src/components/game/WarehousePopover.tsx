@@ -3,6 +3,10 @@ import type Decimal from 'break_eternity.js';
 import type { ResourceType, Building } from '../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../core/constants/labels';
 import { formatNumber } from '../../core/math/format';
+import { plural } from '../../core/i18n/plural';
+import { isTradeable } from '../../core/systems/spotMarket';
+import { useUiStore } from '../../features/uiStore';
+import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { Pin, X, Search, Factory } from 'lucide-react';
 
 function productionTone(p: Decimal | undefined) {
@@ -39,6 +43,8 @@ export function WarehousePopover(props: {
   maxPins?: number;
 }) {
   const { open, onClose, resources, buildings, isPinned, togglePin } = props;
+  const openMarket = useUiStore((s) => s.openMarket);
+  const marketOpen = useSectionOpen('market');
   const pinLimitReached = props.isFull ?? false;
   const maxPins = props.maxPins ?? 0;
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -196,7 +202,7 @@ export function WarehousePopover(props: {
                     {producingCount > 0 && (
                       <span 
                         className="flex items-center gap-0.5 text-[10px] text-cyber-text-dim shrink-0"
-                        title={`${producingCount} зданий производят этот ресурс`}
+                        title={`Этот ресурс ${producingCount === 1 ? 'делает' : 'делают'} ${producingCount} ${plural(producingCount, 'здание', 'здания', 'зданий')}`}
                       >
                         <Factory size={10} />
                         <span>{producingCount}</span>
@@ -210,6 +216,19 @@ export function WarehousePopover(props: {
                   <div className={`text-xs font-mono ${productionTone(production)}`}>
                     {production?.gt(0) ? '+' : ''}{formatNumber(production)}/с
                   </div>
+                  {/* Полный склад — повод продать, а не только узнать об этом (bigplan 73). */}
+                  {full && marketOpen && isTradeable(key) && (
+                    <button
+                      type="button"
+                      className="hud-touch mt-0.5 text-xs text-cyber-blue underline underline-offset-2 hover:text-cyber-text"
+                      onClick={() => {
+                        onClose();
+                        openMarket('spot');
+                      }}
+                    >
+                      Продать
+                    </button>
+                  )}
                 </div>
 
                 {/* Кнопка закрепления. У энергии её нет: запас и так всегда в шапке. */}

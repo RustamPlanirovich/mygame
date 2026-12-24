@@ -622,7 +622,7 @@ export async function cancelOffer(offerId: string): Promise<OfferActionResponse>
  * Имя игрока для показа. Имя есть у каждого и приходит с сервера готовым (`server/player-names.js`, bigplan 73). Номер
  * счёта вместо имени не показываем: по нему видно, сколько в игре людей и кто пришёл раньше.
  */
-export function displayPlayerName(name: string | null | undefined, _playerId?: string | null): string {
+export function displayPlayerName(name: string | null | undefined): string {
   return name || 'Игрок';
 }
 

@@ -98,7 +98,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_starter: {
     id: 'quantum_starter',
     name: 'Квантовый Стартер',
-    description: 'Начинайте каждый прогон с бонусом: 10k кредитов, 1k RP и 500 влияния',
+    description: 'Каждый забег начинается с запасом: 10 000 ₡, 1 000 ОИ и 500 влияния',
     icon: '🚀',
     cost: 3,
     maxLevel: 5,

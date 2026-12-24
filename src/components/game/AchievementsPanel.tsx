@@ -1,5 +1,6 @@
 import { useGameStore } from '../../features/gameStore';
 import { getAchievementsByCategory, getTotalAchievementsCount } from '../../core/constants/achievements';
+import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
 import { createAchievementMeter } from '../../utils/achievementsHelpers';
 import type { Achievement, AchievementCategory } from '../../core/gameTypes';
 import { rewardLabel } from '../../core/i18n/rewardLabel';
@@ -34,6 +35,7 @@ const CATEGORY_COLORS: Record<AchievementCategory, string> = {
 
 export default function AchievementsPanel() {
   const achievements = useGameStore((s) => s.achievements);
+  const inSandbox = useGameStore((s) => isSandboxMap(s.maps.currentMapId));
   // Ресурсы меняются каждый тик — за ними панель увидит и всё остальное, что двигает прогресс.
   useGameStore((s) => s.resources);
 
@@ -74,6 +76,8 @@ export default function AchievementsPanel() {
           />
         </div>
       </div>
+
+      {inSandbox && <p className="text-xs text-warning">{SANDBOX_RULES}</p>}
 
       {/* Achievements by Category */}
       {categories.map(category => {

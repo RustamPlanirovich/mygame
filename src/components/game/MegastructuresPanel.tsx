@@ -5,6 +5,7 @@ import { GAME_ENDINGS, achievedEndingIds, checkEndingRequirements, endingCheckSt
 import { endingRewardUpgrade, prestigeRunMultipliers, qpPerEnding } from '../../core/constants/prestige';
 import type { MegastructureId, EndingId } from '../../core/gameTypes';
 import { D, formatNumber, formatPercent } from '../../core/math/format';
+import { rewardLabel } from '../../core/i18n/rewardLabel';
 import { askConfirm } from '../../features/confirmStore';
 import { GameIcon, IconText } from '../ui/icons';
 import { formatRemaining, progressOf, remainingMs } from '../../core/systems/jobs';
@@ -182,8 +183,7 @@ export function MegastructuresPanel() {
           )}
           {!isBuilt && (
             <p className="text-[10px] text-gray-400">
-              За постройку: {formatNumber(reward.credits)} ₡, {formatNumber(reward.researchPoints)} RP и{' '}
-              {formatNumber(reward.influence)} влияния
+              За постройку: {rewardLabel(reward)}
             </p>
           )}
         </div>

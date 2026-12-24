@@ -10,8 +10,9 @@ import { useChatStore } from '../../features/chatStore';
 import { MAX_CONTACT_LENGTH, useContactStore, type ContactThread } from '../../features/contactStore';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { currentChapter, selectChapterPrestige, storyPrestigeOf } from '../../core/constants/chapters';
-import { currentScenarioStep, getScenarioStep } from '../../core/constants/scenario';
+import { currentChapter, selectChapterPrestige } from '../../core/constants/chapters';
+import { getScenarioStep } from '../../core/constants/scenario';
+import { scenarioGoal } from '../../core/systems/scenarioGoal';
 import type { ContactMessagePayload } from '../../utils/serverStream';
 import { formatWhen } from '../../utils/adminFormat';
 import { EmptyState } from '../ui';
@@ -21,7 +22,8 @@ function playerContext(): ContactThread['context'] {
   const state = useGameStore.getState();
   return {
     chapter: currentChapter(selectChapterPrestige(state)).number,
-    step: currentScenarioStep(storyPrestigeOf(state), state.scenario.completedIds)?.id,
+    // Та же цель, что на карточке: срочную обычный порядок шагов не назвал бы (bigplan 73).
+    step: scenarioGoal(state).stepId ?? undefined,
   };
 }
 

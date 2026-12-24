@@ -13,6 +13,7 @@
  *   — не принимаются в песочнице: её выпуск ×10, а уровни ушли бы в настоящую игру.
  */
 
+import { plural } from '../i18n/plural';
 import Decimal from 'break_eternity.js';
 import type {
   GameState, RepeatableFundKey, RepeatableResearch, RepeatableResearchId, RepeatableResearchState,
@@ -56,7 +57,7 @@ export function canFundRepeatable(
   }
   const max = getMaxLevelPerAscension(state.ascension.ascensionCount);
   if (repeatableLevel(state.repeatableResearch, id) >= max) {
-    return { ok: false, reason: `Предел этого круга — ${max} уровней. Следующее вознесение его поднимет.` };
+    return { ok: false, reason: `Предел этого круга — ${max} ${plural(max, 'уровень', 'уровня', 'уровней')}. Следующее вознесение его поднимет.` };
   }
   return { ok: true };
 }
