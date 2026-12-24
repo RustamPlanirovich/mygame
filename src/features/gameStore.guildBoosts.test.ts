@@ -46,11 +46,13 @@ const measure = (boosts: GuildBoost[], patch: Partial<GameState> = {}, seconds =
     S().tick(0.1);
   };
   step();
-  const produced = () => S().stats.lifetimeResourcesProduced?.ore ?? D(0);
+  // По запасу, а не по счётчику «за всё время»: в песочнице он стоит (bigplan 73). Руду здесь никто не тратит.
+  const produced = () =>
+    Object.values(S().grid.buffers).reduce((sum, cell) => sum.add(cell?.ore ?? 0), D(0));
   const [ore, rp] = [produced(), S().currency.researchPoints];
   for (let i = 0; i < seconds * 10; i += 1) step();
   return {
-    ore: D(produced()).sub(ore).toNumber(),
+    ore: produced().sub(ore).toNumber(),
     rp: S().currency.researchPoints.sub(rp).toNumber(),
     peak: D(S().prestige.runPeakValuePerSec ?? 0).toNumber(),
   };

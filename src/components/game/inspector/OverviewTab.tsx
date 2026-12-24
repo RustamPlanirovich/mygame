@@ -27,7 +27,7 @@ import {
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
 import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/buildingRules';
 // Рост цены — параметр редактора игры: панель обязана показать ту же цену, что спишет стор.
-import { UPGRADE_COST_GROWTH, jobProgress } from '../../../core/systems/construction';
+import { jobProgress, upgradeCostFactor } from '../../../core/systems/construction';
 import { isUpgradeUseful } from '../../../core/systems/upgradeUse';
 import { MAX_BUILDING_LEVEL, planUpgrade } from '../../../core/systems/upgradePlan';
 import { tileConditions } from '../../../core/systems/tileConditions';
@@ -548,13 +548,13 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
 
         {(() => {
           // Рассчитываем стоимость улучшения
-          const upgradeCostFactor = Math.pow(UPGRADE_COST_GROWTH.get(), buildingLevel);
+          const costFactor = upgradeCostFactor(buildingLevel);
           const upgradeCost: Array<{resource: string, amount: Decimal, available: Decimal, canAfford: boolean}> = [];
           // Пока на клетке идёт работа, новое улучшение в очередь не ставим.
           let canAffordUpgrade = buildingLevel < MAX_BUILDING_LEVEL && !activeJob;
 
           Object.entries(building.baseCost).forEach(([resource, baseCost]) => {
-            const cost = D(baseCost).mul(upgradeCostFactor);
+            const cost = D(baseCost).mul(costFactor);
             const available = resources[resource as ResourceType]?.amount || D(0);
             const canAfford = available.gte(cost);
             if (!canAfford) canAffordUpgrade = false;
@@ -562,7 +562,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
           });
 
           if (building.creditCost) {
-            const creditCost = building.creditCost.mul(upgradeCostFactor);
+            const creditCost = building.creditCost.mul(costFactor);
             const canAfford = currency.credits.gte(creditCost);
             if (!canAfford) canAffordUpgrade = false;
             upgradeCost.push({ resource: 'credits', amount: creditCost, available: currency.credits, canAfford });

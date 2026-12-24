@@ -12,6 +12,7 @@ import {
   getUnlockedMaps,
   isSandboxMap,
   mapCompletionGoal,
+  type MapUnlockProgress,
 } from '../../core/constants/maps';
 import type { MapDefinition, MapDifficulty, MapSize } from '../../core/gameTypes.maps';
 import { MODIFIER_LABEL } from '../../core/gameTypes.maps';
@@ -20,9 +21,8 @@ import { depositLabel, resourceLabel, technologyLabel } from '../../core/i18n/la
 import { GameIcon, IconText } from '../ui/icons';
 
 interface MapSelectorProps {
-  unlockedTechnologies: Set<string>;
-  ascensionLevel: number;
-  playtimeHours: number;
+  /** Что решает, открыта ли планета, — тот же прогресс, по которому решает стор (mapUnlockProgressOf). */
+  progress: MapUnlockProgress;
   currentMapId?: string;
   onSelectMap: (mapId: string) => void;
   onClose: () => void;
@@ -60,9 +60,7 @@ const SIZE_NAMES: Record<MapSize, string> = {
 };
 
 export function MapSelector({
-  unlockedTechnologies,
-  ascensionLevel,
-  playtimeHours,
+  progress,
   currentMapId,
   onSelectMap,
   onClose,
@@ -73,9 +71,7 @@ export function MapSelector({
   const [filter, setFilter] = useState<'all' | 'unlocked' | 'locked'>('all');
 
   // Получаем разблокированные карты
-  const unlockedMaps = useMemo(() => {
-    return getUnlockedMaps(unlockedTechnologies, ascensionLevel, playtimeHours);
-  }, [unlockedTechnologies, ascensionLevel, playtimeHours]);
+  const unlockedMaps = useMemo(() => getUnlockedMaps(progress), [progress]);
 
   const unlockedMapIds = useMemo(() => new Set(unlockedMaps.map(m => m.id)), [unlockedMaps]);
 

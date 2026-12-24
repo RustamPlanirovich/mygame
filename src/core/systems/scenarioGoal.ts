@@ -43,7 +43,8 @@ import { formatPoints } from './confirmTexts';
 import { buildCreditCost } from './construction';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
 import { BATTERY_ID } from './defenseAdvice';
-import { fundingProgress } from './megastructureFunding';
+import { laggingLine } from './funding';
+import { fundingLines, fundingProgress } from './megastructureFunding';
 import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST } from './platformCost';
 import { platformBuildLock } from './platformDefense';
 
@@ -161,10 +162,14 @@ function battleTask(state: GameState): string {
     : `Включите «Автозащиту» или приставьте корабль к ${guard}`;
 }
 
-/** «Внесите четверть Сферы Дайсона: внесено 12.4 %» — вниз: иначе «25 %» стояло бы у невыполненной цели. */
+/**
+ * «Внесите четверть каждой позиции Сферы Дайсона: отстаёт Сталь, 12.4 %» — вниз: иначе «25 %» стояло бы у
+ * невыполненной цели. Веху держит самая отстающая позиция, и число без её имени ничего не говорит (bigplan 73).
+ */
 function sphereTask(state: GameState, task: string): string {
   const share = fundingProgress('dyson_sphere', state.megastructures);
-  return `${task}: внесено ${formatPercent(Math.floor(share * 1000) / 1000, 1)}`;
+  const worst = laggingLine(fundingLines('dyson_sphere', state.megastructures.funds.dyson_sphere));
+  return `${task}: отстаёт ${costLabel(worst.key)}, ${formatPercent(Math.floor(share * 1000) / 1000, 1)}`;
 }
 
 /** Шаг → что сделать, одной строкой. Полноту сторожит scenarioGoal.test.ts. */
@@ -223,8 +228,9 @@ const STEP_TASKS: Record<string, (state: GameState) => string> = {
   mega_orbit: (s) => techTask(s, 'space_stations'),
   mega_blueprint: (s) => techTask(s, 'megastructures'),
   mega_first: () => 'Внесите первый взнос на Сферу Дайсона: любой ресурс, сколько есть',
-  mega_quarter: (s) => sphereTask(s, 'Внесите четверть Сферы Дайсона'),
-  mega_half: (s) => sphereTask(s, 'Внесите половину Сферы Дайсона'),
+  mega_quarter: (s) => sphereTask(s, 'Внесите четверть каждой позиции Сферы Дайсона'),
+  mega_half: (s) => sphereTask(s, 'Внесите половину каждой позиции Сферы Дайсона'),
+  mega_three_quarters: (s) => sphereTask(s, 'Внесите три четверти каждой позиции Сферы Дайсона'),
   megastructure: (s) =>
     // Именно Сфера: другая мегаструктура в очереди главу не закроет.
     s.megastructures.constructionQueue.some((job) => job.megastructureId === 'dyson_sphere')

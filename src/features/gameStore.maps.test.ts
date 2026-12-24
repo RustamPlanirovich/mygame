@@ -16,7 +16,10 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { calculateCost, useGameStore } from './gameStore';
 import { BUILDINGS_WITH_PROXIMITY } from '../core/constants/buildings';
 import { getBasePos } from '../core/systems/baseGrid';
-import { MAP_DEFINITIONS, getMapDefinition } from '../core/constants/maps';
+import { MAP_DEFINITIONS, getMapDefinition, getUnlockedMaps } from '../core/constants/maps';
+import type { MapId } from '../core/gameTypes.maps';
+import { INITIAL_RESEARCH } from '../core/constants/initialState';
+import { mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
 import { SCENARIO } from '../core/constants/scenario';
 
 /** Карта, закрытая требованием технологии. */
@@ -76,6 +79,28 @@ describe('startMap и разблокировка', () => {
     satisfyRequirement(TECH_MAP.id);
     useGameStore.getState().startMap(TECH_MAP.id as any);
     expect(useGameStore.getState().maps.unlockedMaps).toContain(TECH_MAP.id);
+  });
+
+  it('планета, где уже был, открыта и после сброса технологий — и на экране выбора, и в сторе (bigplan 73)', () => {
+    const shown = () => getUnlockedMaps(mapUnlockProgressOf(useGameStore.getState())).map((map) => map.id);
+    expect(shown()).not.toContain(TECH_MAP.id);
+    satisfyRequirement(TECH_MAP.id);
+    useGameStore.getState().startMap(TECH_MAP.id as any);
+    // Технологии и поле обнуляет престиж; `unlockedMaps` он бережёт.
+    useGameStore.setState((s) => ({
+      research: INITIAL_RESEARCH,
+      maps: { ...s.maps, currentMapId: 'map_crash_site' },
+      prestige: { ...s.prestige, prestigeCount: 6 },
+    }));
+    expect(shown()).toContain(TECH_MAP.id);
+    expect(resolveRunMap(useGameStore.getState(), TECH_MAP.id as MapId)).toBe(TECH_MAP.id);
+  });
+
+  it('экран выбора и стор согласны по каждой планете', () => {
+    useGameStore.setState((s) => ({ prestige: { ...s.prestige, prestigeCount: 6 } }));
+    const state = useGameStore.getState();
+    const shown = new Set(getUnlockedMaps(mapUnlockProgressOf(state)).map((map) => map.id));
+    for (const { id } of MAP_DEFINITIONS) expect(resolveRunMap(state, id as MapId) === id, id).toBe(shown.has(id));
   });
 });
 

@@ -7,10 +7,9 @@
 import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { askConfirm } from '../../features/confirmStore';
-import { bankFacts } from '../../features/financeStore';
+import { sandboxExitSummaryNow } from '../../features/restartFacts';
 import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
-import { sandboxExitMessage } from '../../core/systems/confirmTexts';
-import { runLossLines } from '../../core/systems/runLoss';
+import { restartMessage } from '../../core/systems/restartSummary';
 import type { MapId } from '../../core/gameTypes.maps';
 import { PrestigeMapPicker } from './PrestigeMapPicker';
 
@@ -21,8 +20,8 @@ export function SandboxExit({ onExit }: { onExit: (mapId: MapId) => void }) {
   const label = isSandboxMap(target) ? 'Начать песочницу заново' : 'Выйти из песочницы';
 
   const confirmExit = async () => {
-    const losses = runLossLines({ bank: bankFacts(), run: useGameStore.getState() });
-    const agreed = await askConfirm({ title: `${label}?`, message: sandboxExitMessage(losses), confirmText: label, type: 'alert' });
+    const message = restartMessage(sandboxExitSummaryNow(target));
+    const agreed = await askConfirm({ title: `${label}?`, message, confirmText: label, type: 'alert' });
     if (!agreed) return;
     performPrestige(target);
     // Панель помнит планету прошлого выбора: без этого следующий престиж предложил бы песочницу снова.

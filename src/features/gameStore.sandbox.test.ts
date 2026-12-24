@@ -13,7 +13,7 @@ import { holdForVault } from './vaultBridge';
 import { quantumPointBreakdown } from '../core/constants/prestige';
 import { chapterPrestigeOf } from '../core/constants/chapters';
 import { availableScenarioSteps } from '../core/constants/scenario';
-import { SANDBOX_MAP_ID } from '../core/constants/maps';
+import { SANDBOX_MAP_ID, SANDBOX_RULES } from '../core/constants/maps';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
 import { D } from '../core/math/format';
 import type { GameState } from '../core/gameTypes';
@@ -195,5 +195,54 @@ describe('сейф общей биржи', () => {
     expect(holdForVault({ id: 'y', kind: 'withdraw', resource: 'steel', amount: '10' })).toBe('400');
     expect((await useMarketStore.getState().withdrawFromVault('steel', '10')).ok).toBe(true);
     expect(transfer).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('достижения (bigplan 73)', () => {
+  it('в песочнице не открываются и награды не дают, на обычной планете — дают', () => {
+    const unlock = (mapId: MapId) => {
+      richRun(mapId);
+      const before = S().currency.researchPoints.add(S().currency.credits).add(S().currency.influence);
+      S().unlockAchievements(['first_steps', 'industrial_powerhouse']);
+      const after = S().currency.researchPoints.add(S().currency.credits).add(S().currency.influence);
+      return { open: Object.keys(S().achievements.unlocked).length, paid: after.sub(before).toNumber() };
+    };
+    expect(unlock(SANDBOX)).toEqual({ open: 0, paid: 0 });
+    const planet = unlock(PLANET);
+    expect(planet.open).toBe(2);
+    expect(planet.paid).toBeGreaterThan(0);
+  });
+
+  it('пожизненные счётчики стоят: иначе достижения пришли бы в первую секунду после выхода', () => {
+    const grow = (mapId: MapId) => {
+      richRun(mapId);
+      const before = S().stats;
+      let now = Date.now();
+      vi.spyOn(Date, 'now').mockImplementation(() => now);
+      useGameStore.setState((s) => ({
+        grid: {
+          ...s.grid,
+          tiles: { '1,1': 'generator_mk1', '1,2': 'miner_mk1' },
+          deposits: { ...s.grid.deposits, '1,2': 'ore' },
+          depositReserves: { ...s.grid.depositReserves, '1,2': { left: '1e9', total: '1e9' } as never },
+          buffers: { base: { ...s.grid.buffers.base, energy: '100', ore: '0' } },
+        },
+        buildings: s.buildings.map((b) => ({ ...b, count: ['generator_mk1', 'miner_mk1'].includes(b.id) ? 1 : 0 })),
+        randomEvents: { ...s.randomEvents, eventsEnabled: false },
+        combat: { ...s.combat, nextWaveAt: now + 1e12 },
+      }));
+      for (let i = 0; i < 50; i++) {
+        now += 100;
+        S().tick(0.1);
+      }
+      return { same: S().stats === before, ore: S().stats.lifetimeResourcesProduced.ore?.toNumber() ?? 0 };
+    };
+    expect(grow(SANDBOX)).toEqual({ same: true, ore: 0 });
+    expect(grow(PLANET).ore).toBeGreaterThan(0);
+  });
+
+  it('правила песочницы говорят об этом', () => {
+    expect(SANDBOX_RULES).toContain('достижения');
+    expect(SANDBOX_RULES).toContain('процедурную галактику');
   });
 });

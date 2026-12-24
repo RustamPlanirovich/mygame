@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { useGameStore } from '../../features/gameStore';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useUiStore } from '../../features/uiStore';
@@ -32,9 +33,10 @@ export function CombatPanel() {
   const storageHint = useGameStore(defenseStorageHint);
   const ships = useGameStore((s) => s.fleet.ships);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
   const guard = useMemo(
-    () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage),
-    [ships, activePolicies],
+    () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage * galaxyEffectsOf(galaxies).fleet),
+    [ships, activePolicies, galaxies],
   );
   // Отсчёт до волны ведут часы, а не combat: в тишине шаг игры его не меняет (аудит 12.2026, п. 173).
   const now = useNowTicker(1000);

@@ -1,6 +1,8 @@
 import seedrandom from 'seedrandom';
 import type { ProceduralGalaxy, SpecialGalaxyFeature, ResourceType } from '../core/gameTypes';
 import { UI_SET } from '../core/tuning/colorParams';
+import { balanceNumber } from '../core/tuning/balance';
+import { GALAXY_BONUS_KINDS } from '../core/systems/galaxyBonuses';
 
 // ============================================================================
 // Galaxy Name Generation
@@ -61,42 +63,20 @@ const RESOURCE_GROUPS = {
   exotic: ['dark_matter'] as ResourceType[],
 };
 
-function generateResourceModifiers(rng: () => number, difficulty: number): Partial<Record<ResourceType, number>> {
+/**
+ * Одна-две группы ресурсов, каждый ресурс — плюс 20–70 % паспортных. Сколько из них дойдёт до базы, решает
+ * убывающая отдача (core/systems/galaxyBonuses.ts), поэтому второй раз — за сложность — бонус не режется:
+ * с пятидесятой галактики он уходил в минус. Штрафы больше не раздаются — см. там же.
+ */
+function generateResourceModifiers(rng: () => number): Partial<Record<ResourceType, number>> {
   const modifiers: Partial<Record<ResourceType, number>> = {};
-  
-  // Pick 1-2 resource groups to boost
-  const numGroups = Math.floor(rng() * 2) + 1;
   const groupKeys = Object.keys(RESOURCE_GROUPS) as (keyof typeof RESOURCE_GROUPS)[];
-  const selectedGroups: (keyof typeof RESOURCE_GROUPS)[] = [];
-  
-  for (let i = 0; i < numGroups; i++) {
-    const groupKey = groupKeys[Math.floor(rng() * groupKeys.length)];
-    if (!selectedGroups.includes(groupKey)) {
-      selectedGroups.push(groupKey);
-    }
+  const numGroups = Math.floor(rng() * 2) + 1;
+  const selected = new Set<keyof typeof RESOURCE_GROUPS>();
+  for (let i = 0; i < numGroups; i++) selected.add(groupKeys[Math.floor(rng() * groupKeys.length)]);
+  for (const group of selected) {
+    for (const resource of RESOURCE_GROUPS[group]) modifiers[resource] = 1.2 + rng() * 0.5;
   }
-  
-  // Apply bonuses to selected groups
-  selectedGroups.forEach(groupKey => {
-    const group = RESOURCE_GROUPS[groupKey];
-    group.forEach(resource => {
-      // Bonus decreases with difficulty (harder = less bonus)
-      const bonus = 1.2 + (rng() * 0.5) - (difficulty * 0.05);
-      modifiers[resource] = Math.max(0.5, Math.min(2.0, bonus));
-    });
-  });
-  
-  // Add some penalty to 1-2 random resources
-  const allResources = Object.values(RESOURCE_GROUPS).flat();
-  const numPenalties = Math.floor(rng() * 2) + 1;
-  for (let i = 0; i < numPenalties; i++) {
-    const resource = allResources[Math.floor(rng() * allResources.length)];
-    if (!modifiers[resource]) {
-      const penalty = 0.7 + (rng() * 0.2) - (difficulty * 0.05);
-      modifiers[resource] = Math.max(0.3, Math.min(1.0, penalty));
-    }
-  }
-  
   return modifiers;
 }
 
@@ -156,23 +136,9 @@ function generateRewards(
 ): ProceduralGalaxy['rewards'] {
   const rewards: ProceduralGalaxy['rewards'] = {};
   
-  /*
-   * Список был английским, и эти строки попадали в сохранение как есть — отсюда
-   * «Global Production +5%» во вкладке «Галактика». Порядок сохранён, чтобы генерация по тому
-   * же seed давала тот же бонус. Уже сохранённые английские значения переводит
-   * localizeGalaxyBonus() из core/i18n/label.ts.
-   */
-  const bonusTypes = [
-    'Общее производство +5%',
-    'Скорость исследований +10%',
-    'Энергоэффективность +8%',
-    'Боевая мощь кораблей +15%',
-    'Защита платформ +12%',
-    'Прирост квантовых очков +20%',
-    'Стоимость улучшений −10%',
-    'Ёмкость складов +25%',
-  ];
-  rewards.uniqueBonus = bonusTypes[Math.floor(rng() * bonusTypes.length)];
+  // Вид бонуса, а не подпись: величину и текст даёт galaxyBonuses.ts — тот же, что применяет их.
+  // Галактики прежних сейвов хранят строку «Общее производство +5%», её узнаёт он же.
+  rewards.uniqueBonus = GALAXY_BONUS_KINDS[Math.floor(rng() * GALAXY_BONUS_KINDS.length)];
   
   // Artifact (based on special feature or chance)
   if (specialFeature === 'ruins' || (specialFeature !== null && rng() > 0.7)) {
@@ -208,7 +174,7 @@ export function generateGalaxy(seed: number, galaxyNumber: number): ProceduralGa
     galaxyNumber,
     generated: {
       name: generateGalaxyName(rng),
-      resourceModifiers: generateResourceModifiers(rng, difficulty),
+      resourceModifiers: generateResourceModifiers(rng),
       difficulty,
       specialFeature,
     },
@@ -248,24 +214,6 @@ export function generateGalaxies(
 // ============================================================================
 
 /**
- * Get description for a special feature
- */
-export function getSpecialFeatureDescription(feature: SpecialGalaxyFeature): string {
-  switch (feature) {
-    case 'black_hole':
-      return 'Черная дыра в центре галактики. Повышенная опасность, но экзотические ресурсы.';
-    case 'nebula':
-      return 'Газовая туманность. Бонус к добыче газа и энергии.';
-    case 'quasar':
-      return 'Квазар излучает огромную энергию. Значительный бонус к энергопроизводству.';
-    case 'ruins':
-      return 'Древние руины цивилизации. Возможны уникальные артефакты.';
-    default:
-      return 'Обычная галактика без особых примечательностей.';
-  }
-}
-
-/**
  * Get color/theme for a special feature
  */
 export function getSpecialFeatureColor(feature: SpecialGalaxyFeature): string {
@@ -297,12 +245,39 @@ export function canDiscoverProceduralGalaxy(ascensionCount: number): boolean {
   return ascensionCount >= 3;
 }
 
+const COST_BASE = balanceNumber({
+  key: 'galaxies.procedural.cost_base',
+  group: 'Галактики',
+  section: 'Процедурные: цена',
+  label: 'Цена первой процедурной галактики',
+  unit: '₡',
+  default: 1_000_000,
+  min: 0,
+  max: 1e15,
+  step: 100_000,
+});
+
+/*
+ * Рост цены против убывающей отдачи (bigplan 73). Доход растёт вместе с забегами, поэтому цена держит
+ * число галактик близким к логарифму дохода: вдесятеро богаче — на пять-шесть галактик дальше.
+ */
+const COST_GROWTH = balanceNumber({
+  key: 'galaxies.procedural.cost_growth',
+  group: 'Галактики',
+  section: 'Процедурные: цена',
+  label: 'Рост цены каждой следующей',
+  hint: '1.5 — каждая в полтора раза дороже предыдущей',
+  default: 1.5,
+  min: 1,
+  max: 10,
+  step: 0.05,
+});
+
 /**
  * Get cost to discover the next procedural galaxy
  *
  * @param multiplier доля цены после скидки артефактов («Карта Звёзд»)
  */
 export function getDiscoveryCost(galaxyNumber: number, multiplier = 1): number {
-  // Cost grows exponentially
-  return Math.floor(1000000 * Math.pow(1.5, galaxyNumber - 8) * multiplier);
+  return Math.floor(COST_BASE.get() * Math.pow(COST_GROWTH.get(), galaxyNumber - 8) * multiplier);
 }

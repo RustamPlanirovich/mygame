@@ -167,8 +167,12 @@ describe('вехи Сферы в седьмой главе', () => {
     expect(left()[0]).toBe('mega_half');
     fund(0.25);
     run(2);
-    expect(left()).toEqual(['megastructure']);
+    expect(left()[0]).toBe('mega_three_quarters');
     expect(research()).toBe(paid('mega_half'));
+    fund(0.25);
+    run(2);
+    expect(left()).toEqual(['megastructure']);
+    expect(research()).toBe(paid('mega_three_quarters'));
     fund(0.6);
     expect(S().megastructures.constructionQueue).toHaveLength(1);
     now += MEGASTRUCTURES.dyson_sphere.buildTime * 1000;
@@ -191,7 +195,25 @@ describe('вехи Сферы в седьмой главе', () => {
       run(2);
       expect(research()).toBe(earned);
     }
-    expect(left()).toEqual(['mega_half', 'megastructure']);
+    expect(left()).toEqual(['mega_half', 'mega_three_quarters', 'megastructure']);
+  });
+
+  it('веху держит самая отстающая позиция: 5 % стали «Половину» не закрывают (bigplan 73)', () => {
+    learn('space_stations', 'megastructures');
+    const rest = Object.fromEntries(Object.entries(dyson).map(([key, amount]) => [key, key === 'steel' ? amount!.mul(0.05) : amount]));
+    set((s) => ({ megastructures: { ...s.megastructures, funds: { dyson_sphere: rest } } }));
+    run(2);
+    expect(left()[0]).toBe('mega_quarter');
+    set((s) => ({ megastructures: { ...s.megastructures, funds: { dyson_sphere: { ...rest, steel: dyson.steel!.mul(0.5) } } } }));
+    run(2);
+    expect(left()[0]).toBe('mega_three_quarters');
+  });
+
+  it('стройка идёт — вехи закрыты, хотя записи о взносах уже нет', () => {
+    learn('space_stations', 'megastructures');
+    set((s) => ({ megastructures: { ...s.megastructures, built: { dyson_sphere: { completedAt: 1, buildProgress: 100, active: true } } } as never }));
+    run(2);
+    expect(left()).toEqual([]);
   });
 });
 
@@ -269,6 +291,6 @@ describe('сейв, начатый до правки', () => {
     expect(left()).toEqual([]);
     S().performPrestige();
     expect(S().prestige.prestigeCount).toBe(6);
-    expect(left()).toEqual(['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half', 'megastructure']);
+    expect(left()).toEqual(['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half', 'mega_three_quarters', 'megastructure']);
   });
 });

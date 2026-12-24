@@ -328,6 +328,14 @@ for (const { tiers } of Object.values(BUILDING_EVOLUTIONS)) {
 }
 
 /**
+ * Ступени для справки: уровень и множитель. Они общие для всех зданий (сторожит gameStore.evolution.test.ts),
+ * поэтому хватает первого. Справка держала свои числа, и после снижения порогов до 20/40/60 обещала
+ * 100/250/500 (bigplan 73).
+ */
+export const evolutionSteps = (): Array<{ level: number; multiplier: number }> =>
+  Object.values(BUILDING_EVOLUTIONS)[0].tiers.map(({ level, multiplier }) => ({ level, multiplier }));
+
+/**
  * Получить следующую доступную эволюцию для здания
  * @param buildingId - ID здания
  * @param evolutionLevel - текущий уровень эволюции (0, 1, 2...)

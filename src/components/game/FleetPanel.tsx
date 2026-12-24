@@ -1,4 +1,5 @@
 import { useGameStore } from '../../features/gameStore';
+import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { SHIP_DEFINITIONS, calculateShipUpgradeCost, getExperienceForLevel } from '../../core/constants/ships';
 import { D, formatNumber, formatPercent } from '../../core/math/format';
 import type { ResourceType, Ship, ShipType } from '../../core/gameTypes';
@@ -58,8 +59,9 @@ export function FleetPanel() {
   const toggleAutoRetreat = useGameStore((s) => s.toggleAutoRetreat);
   const retreatShip = useGameStore((s) => s.retreatShip);
 
+  const galaxyFleet = useGameStore((s) => galaxyEffectsOf(s.proceduralGalaxies.galaxies).fleet);
   const posts = fleetPosts(platforms, caravans);
-  const guardLine = baseGuardLine(ships, autoDefend, aggregatePolicyEffects(activePolicies).specials.damage);
+  const guardLine = baseGuardLine(ships, autoDefend, aggregatePolicyEffects(activePolicies).specials.damage * galaxyFleet);
 
   // Утилизация стоит рядом с ремонтом и возвращает 30%: промах стоил корабля (аудит 12.2026, п. 102).
   const confirmScrap = async (ship: Ship) => {

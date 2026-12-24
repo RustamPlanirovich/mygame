@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { calculateCost, calculateCreditCost, useGameStore } from '../../features/gameStore';
 import { askConfirm } from '../../features/confirmStore';
 import { GALAXIES } from '../../core/constants/galaxies';
@@ -511,17 +512,20 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
   const buildings = useGameStore((s) => s.buildings);
   const shipCount = useGameStore((s) => fleetRoster(s.fleet.ships).posts.get(platform.id)?.count ?? 0);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const galaxyDefense = useGameStore((s) => galaxyEffectsOf(s.proceduralGalaxies.galaxies).platforms);
   const defense = useMemo(
-    () =>
-      computePlatformDefense({
+    () => {
+      const specials = aggregatePolicyEffects(activePolicies).specials;
+      return computePlatformDefense({
         tiles: platform.grid.tiles,
         tileJobs: platform.grid.tileJobs,
         tileDisabled: platform.grid.tileDisabled,
         buildingsById: new Map(buildings.map((b) => [b.id, b])),
         defenseLevel,
-        policy: aggregatePolicyEffects(activePolicies).specials,
-      }),
-    [platform.grid.tiles, platform.grid.tileJobs, platform.grid.tileDisabled, buildings, defenseLevel, activePolicies],
+        policy: { ...specials, defense: specials.defense * galaxyDefense },
+      });
+    },
+    [platform.grid.tiles, platform.grid.tileJobs, platform.grid.tileDisabled, buildings, defenseLevel, activePolicies, galaxyDefense],
   );
   const safety = platformSafety({
     underAttack: platform.combat.underAttack,

@@ -9,11 +9,11 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import { D, formatNumber } from '../../../core/math/format';
+import { baseCapsMultiplier } from '../../../core/systems/baseStorage';
 import type { GridCoord, ResourceType } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import {
   computeBandwidth,
-  computeCapsMultiplier,
   computeCombatMultiplier,
   computeSpeedMultiplier,
   computeTradeMultiplier,
@@ -91,15 +91,17 @@ export function BaseTileView({ grid, basePos }: BaseTileViewProps) {
     combat.shieldRegenPerSecond,
   ]);
 
+  const capsMultiplier = useGameStore((s) => baseCapsMultiplier(s).toNumber());
   const progressionUi = useMemo(() => {
     const overclockerPaid = Boolean(demons.active.overclocker && demons.rentPaid?.overclocker);
     const speedMult = computeSpeedMultiplier(researchLevels, overclockerPaid);
     const bandwidth = computeBandwidth(researchLevels);
-    const capsMult = computeCapsMultiplier(researchLevels);
+    // С процедурными галактиками, как считает шаг (bigplan 73).
+    const capsMult = D(capsMultiplier);
     const tradeMult = computeTradeMultiplier(researchLevels);
     const combatMult = computeCombatMultiplier(researchLevels);
     return { overclockerPaid, speedMult, bandwidth, capsMult, tradeMult, combatMult };
-  }, [demons.active.overclocker, demons.rentPaid, researchLevels]);
+  }, [demons.active.overclocker, demons.rentPaid, researchLevels, capsMultiplier]);
 
   return (
     <div className="space-y-2">

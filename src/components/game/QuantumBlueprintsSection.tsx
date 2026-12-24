@@ -46,7 +46,8 @@ export function QuantumBlueprintsSection() {
     <div>
       <h3 className="text-sm font-bold text-white mb-1">Квантовые чертежи</h3>
       <p className="text-[10px] text-gray-400 mb-1.5">
-        Здания и технологии внутри открытых глав. Чертёж покупается один раз и переживает перезапуск протокола.
+        Здания и технологии внутри открытых глав. Чертёж покупается один раз и переживает престиж. При вознесении
+        чертежи сгорают вместе с улучшениями престижа.
       </p>
       <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
         {rows.map(({ bp, owned, block }) => (

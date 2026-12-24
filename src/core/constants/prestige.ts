@@ -261,7 +261,8 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
     name: 'Квантовая Оптимизация',
     /*
      * Механики автоподбора политик нет и не было: улучшение продавалось за 30 QP и ничего не
-     * делало. Закрыто до реализации, купившим QP возвращены миграцией сейва v4 → v5 (bigplan 59).
+     * делало. Закрыто, купившим QP возвращены миграцией сейва v4 → v5 (bigplan 59). На вкладке его больше
+     * нет (`shownPrestigeUpgrades`): карточка, которую нельзя купить никогда, выглядела обещанием (bigplan 73).
      */
     description: 'Автоподбор политик пока не реализован — улучшение закрыто',
     icon: '🤖',
@@ -667,6 +668,10 @@ export function prestigeUpgradeCost(upgradeId: PrestigeUpgradeId, currentLevel: 
 export function isInfinitePrestigeUpgrade(upgradeId: PrestigeUpgradeId): boolean {
   return (PRESTIGE_UPGRADES[upgradeId]?.maxLevel ?? 1) === 0;
 }
+
+/** Улучшения, которые показывает вкладка: закрытые навсегда (`unavailableReason`) — нет. */
+export const shownPrestigeUpgrades = (): PrestigeUpgradeId[] =>
+  (Object.keys(PRESTIGE_UPGRADES) as PrestigeUpgradeId[]).filter((id) => !PRESTIGE_UPGRADES[id].unavailableReason);
 
 /**
  * Можно ли купить улучшение — ОДНА проверка на кнопку панели и на действие стора.

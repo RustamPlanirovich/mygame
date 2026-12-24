@@ -80,6 +80,8 @@ export function reviveScenarioCycle(
  * и собирался её нажать, а ушедшего дальше вернул бы к целям прошлой главы. Правило: глава пройдена —
  * пройдены и её новые шаги. Без награды: она за работу, а этой работы игрок не делал.
  *
+ * То же с шагом, выделенным из пройденного (`splitFrom`): прежний уже заплатил за оба.
+ *
  * Глава ещё идёт — новые шаги открыты, как у всех. Что из них уже выполнено, ближайшая проверка засчитает
  * сама и заплатит один раз. Номер набора пишется в сейв, поэтому второй раз сверка не сработает: иначе
  * новая партия, построившая корабль, перезагрузкой страницы проходила бы остаток шестой главы.
@@ -99,7 +101,8 @@ export function settleAddedSteps(scenario: ScenarioState, state: StoryState): Sc
     (step) =>
       isAdded(step) &&
       !done.has(step.id) &&
-      (requiredOf(step) < chapter || (requiredOf(step) === chapter && chapterPassed)),
+      (requiredOf(step) < chapter ||
+        (requiredOf(step) === chapter && (chapterPassed || (step.splitFrom !== undefined && done.has(step.splitFrom))))),
   ).map((step) => step.id);
   const settled = { ...scenario, stepSet: SCENARIO_STEP_SET };
   if (passed.length === 0) return settled;

@@ -1,6 +1,6 @@
 import Decimal from 'break_eternity.js';
 import type { Megastructure, MegastructureId, GameEnding, EndingId, TechnologyId, GameState, MegastructuresState } from '../gameTypes';
-import { D } from '../math/format';
+import { D, formatNumber, formatPercent } from '../math/format';
 import { balanceNumber, tuneFields } from '../tuning/balance';
 import { TECHNOLOGIES } from './technologies';
 import { ANCIENT_ARTIFACT_COUNT, countAncientArtifacts } from './ancientArtifacts';
@@ -276,6 +276,11 @@ function technologyClosure(rootId: TechnologyId): TechnologyId[] {
   return [...seen];
 }
 
+/** Доля сделанного, 0..1. */
+const part = (have: number, need: number): number => (need > 0 ? Math.min(1, have / need) : 1);
+const mean = (shares: readonly number[]): number =>
+  shares.length > 0 ? shares.reduce((sum, share) => sum + share, 0) / shares.length : 0;
+
 /**
  * Проверка специального условия концовки.
  *
@@ -286,50 +291,64 @@ function technologyClosure(rootId: TechnologyId): TechnologyId[] {
  * всегда. Ни одна концовка не была достижима ни при каком состоянии игры, а вместе с
  * ними были недоступны четыре престиж-улучшения тира 4 (Scens/14, разрыв №1).
  *
- * Возвращает `null`, если условие выполнено, иначе — текст недостающего С ЦИФРАМИ:
- * «50 платформ» без «(12/50)» не говорит игроку, близок он или нет.
+ * `unmet` — `null`, если условие выполнено, иначе текст недостающего С ЦИФРАМИ: «50 платформ» без «(12/50)»
+ * не говорит игроку, близок он или нет. `share` — та же близость числом, 0..1: полоса показывала только 0, 50
+ * и 100 %, и 499 контрактов из 500 выглядели как ноль (bigplan 73).
  */
-function checkSpecialCondition(
-  endingId: EndingId,
-  state: EndingCheckState
-): string | null {
+function checkSpecialCondition(endingId: EndingId, state: EndingCheckState): { unmet: string | null; share: number } {
+  const done = { unmet: null, share: 1 };
   switch (endingId) {
     case 'galactic_emperor': {
       const platforms = state.platforms?.length ?? 0;
       const ships = state.ships?.length ?? 0;
-      if (platforms >= EMPEROR_PLATFORMS && ships >= EMPEROR_SHIPS) return null;
-      return `Постройте ${EMPEROR_PLATFORMS} платформ (${platforms}/${EMPEROR_PLATFORMS}) и флот из ${EMPEROR_SHIPS} кораблей (${ships}/${EMPEROR_SHIPS})`;
+      if (platforms >= EMPEROR_PLATFORMS && ships >= EMPEROR_SHIPS) return done;
+      return {
+        unmet: `Постройте ${EMPEROR_PLATFORMS} платформ (${platforms}/${EMPEROR_PLATFORMS}) и флот из ${EMPEROR_SHIPS} кораблей (${ships}/${EMPEROR_SHIPS})`,
+        share: mean([part(platforms, EMPEROR_PLATFORMS), part(ships, EMPEROR_SHIPS)]),
+      };
     }
 
     case 'digital_god': {
       const required = technologyClosure(DIGITAL_GOD_TECH);
       const researched = required.filter((id) => state.technologies?.[id]);
-      if (researched.length === required.length) return null;
-      return `Исследуйте всё до «${TECHNOLOGIES[DIGITAL_GOD_TECH]?.name ?? DIGITAL_GOD_TECH}» (${researched.length}/${required.length})`;
+      if (researched.length === required.length) return done;
+      return {
+        unmet: `Исследуйте всё до «${TECHNOLOGIES[DIGITAL_GOD_TECH]?.name ?? DIGITAL_GOD_TECH}» (${researched.length}/${required.length})`,
+        share: part(researched.length, required.length),
+      };
     }
 
     case 'liberator': {
       const active = state.activePolicies ?? [];
       const militarist = active.filter((id) => MILITARIST_POLICIES.includes(id));
-      if (state.contracts >= LIBERATOR_CONTRACTS && militarist.length === 0) return null;
+      if (state.contracts >= LIBERATOR_CONTRACTS && militarist.length === 0) return done;
+      // Военная политика в долю не входит: она отключается одним нажатием, а «50 %» до первого контракта врало бы.
+      const share = part(state.contracts, LIBERATOR_CONTRACTS);
       if (militarist.length > 0) {
-        return `Отключите военные политики (активно: ${militarist.length}) и завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`;
+        return {
+          unmet: `Отключите военные политики (активно: ${militarist.length}) и завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`,
+          share,
+        };
       }
-      return `Завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`;
+      return { unmet: `Завершите ${LIBERATOR_CONTRACTS} контрактов (${state.contracts}/${LIBERATOR_CONTRACTS})`, share };
     }
 
     case 'rebirth_cycle': {
       const found = countAncientArtifacts(state.artifacts ?? []);
       const restored = Boolean(state.technologies?.[REBIRTH_TECH]);
-      if (found >= ANCIENT_ARTIFACT_COUNT && restored) return null;
+      if (found >= ANCIENT_ARTIFACT_COUNT && restored) return done;
+      const share = mean([part(found, ANCIENT_ARTIFACT_COUNT), restored ? 1 : 0]);
       if (!restored) {
-        return `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT}) и исследуйте «${TECHNOLOGIES[REBIRTH_TECH]?.name ?? REBIRTH_TECH}»`;
+        return {
+          unmet: `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT}) и исследуйте «${TECHNOLOGIES[REBIRTH_TECH]?.name ?? REBIRTH_TECH}»`,
+          share,
+        };
       }
-      return `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT})`;
+      return { unmet: `Найдите Древние Артефакты (${found}/${ANCIENT_ARTIFACT_COUNT})`, share };
     }
 
     default:
-      return null;
+      return done;
   }
 }
 
@@ -372,48 +391,40 @@ export function checkEndingRequirements(
   endingId: EndingId,
   state: EndingCheckState
 ): { met: boolean; progress: number; missingRequirements: string[] } {
-  const ending = GAME_ENDINGS[endingId];
+  const { requirements } = GAME_ENDINGS[endingId];
   const missing: string[] = [];
-  let progress = 0;
-  let total = 0;
+  /** По доле на каждое требование: общий прогресс — их среднее. */
+  const shares: number[] = [];
 
-  if (ending.requirements.galaxiesControlled !== undefined) {
-    total++;
-    const controlledGalaxies = state.galaxies.filter(g => g.explored).length;
-    if (controlledGalaxies >= ending.requirements.galaxiesControlled) {
-      progress++;
-    } else {
-      missing.push(`Контролируйте все ${ending.requirements.galaxiesControlled} галактик (${controlledGalaxies}/${ending.requirements.galaxiesControlled})`);
-    }
+  if (requirements.galaxiesControlled !== undefined) {
+    const need = requirements.galaxiesControlled;
+    const controlled = state.galaxies.filter((g) => g.explored).length;
+    shares.push(part(controlled, need));
+    if (controlled < need) missing.push(`Контролируйте все ${need} галактик (${controlled}/${need})`);
   }
 
-  if (ending.requirements.megastructuresBuilt) {
-    total++;
-    const builtMegastructures = ending.requirements.megastructuresBuilt.filter(
-      id => state.megastructures?.built?.[id]?.active
-    );
-    if (builtMegastructures.length === ending.requirements.megastructuresBuilt.length) {
-      progress++;
-    } else {
-      missing.push(`Постройте все мегаструктуры (${builtMegastructures.length}/${ending.requirements.megastructuresBuilt.length})`);
-    }
+  if (requirements.megastructuresBuilt) {
+    const need = requirements.megastructuresBuilt.length;
+    const built = requirements.megastructuresBuilt.filter((id) => state.megastructures?.built?.[id]);
+    const active = built.filter((id) => state.megastructures?.built?.[id]?.active).length;
+    shares.push(part(active, need));
+    // Построенная, но выключенная в счёт не идёт: «постройте (3/4)» посылало строить уже стоящую.
+    const off = built.length - active;
+    if (active < need) missing.push(`Постройте все мегаструктуры (${active}/${need})${off > 0 ? `, выключенные не в счёт: ${off}` : ''}`);
   }
 
   // Специальное условие концовки — см. checkSpecialCondition.
-  if (ending.requirements.specialCondition) {
-    total++;
-    const unmet = checkSpecialCondition(endingId, state);
-    if (unmet === null) {
-      progress++;
-    } else {
-      missing.push(unmet);
-    }
+  if (requirements.specialCondition) {
+    const { unmet, share } = checkSpecialCondition(endingId, state);
+    shares.push(share);
+    if (unmet !== null) missing.push(unmet);
   }
 
-  const progressPercent = total > 0 ? (progress / total) * 100 : 0;
+  const met = missing.length === 0;
   return {
-    met: missing.length === 0,
-    progress: progressPercent,
+    met,
+    // Вниз и не больше 99: «100 %» над невыполненным требованием — обещание кнопки, которой нет.
+    progress: met ? 100 : Math.min(99, Math.floor(mean(shares) * 100)),
     missingRequirements: missing,
   };
 }
@@ -489,6 +500,35 @@ export interface MegastructureEffects {
   influencePerSecond: number;
   /** Караваны между галактиками прибывают сразу. */
   instantCaravans: boolean;
+}
+
+/** Что даёт одна мегаструктура — словами, для переключателя «Работает». */
+function effectWords({ effects }: (typeof MEGASTRUCTURES)[MegastructureId]): string {
+  return [
+    effects.energyProduction && `энергия +${formatNumber(effects.energyProduction)}/с`,
+    effects.productionBonus && `производство +${formatPercent(effects.productionBonus - 1, 0)}`,
+    effects.researchBonus && `исследования +${formatPercent(effects.researchBonus - 1, 0)}`,
+    effects.influenceBonus && `влияние +${formatNumber(effects.influenceBonus)}/с`,
+    effects.energyConsumption !== undefined && `расход энергии −${formatPercent(1 - effects.energyConsumption, 0)}`,
+    effects.instantCaravans && 'мгновенные караваны',
+  ]
+    .filter(Boolean)
+    .join(', ');
+}
+
+/**
+ * Что изменит переключатель «Работает» (bigplan 73). Кнопка с надписью «✓ Активна» выглядела меткой: её
+ * нажимали, чтобы посмотреть, и молча выключали постройку.
+ */
+export function megastructureSwitchNote(id: MegastructureId, active: boolean): string {
+  const words = effectWords(MEGASTRUCTURES[id]);
+  const endings = Object.values(GAME_ENDINGS)
+    .filter((ending) => ending.requirements.megastructuresBuilt?.includes(id))
+    .map((ending) => `«${ending.name}»`);
+  const counts = endings.length > 0 ? ` Для концовки ${endings.join(', ')} выключенная не в счёт, для вознесения — в счёт.` : '';
+  return active
+    ? `Если выключить, пропадёт: ${words}. Постройка останется, включить можно в любой момент.${counts}`
+    : `Выключена, и сейчас не действует: ${words}.${counts}`;
 }
 
 /**

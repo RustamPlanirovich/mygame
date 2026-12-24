@@ -15,6 +15,7 @@
  */
 
 import { useMemo } from 'react';
+import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
@@ -129,6 +130,7 @@ export function PlatformBanner() {
   const buildings = useGameStore((s) => s.buildings);
   const ships = useGameStore((s) => s.fleet.ships);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
   const setActivePlatform = useGameStore((s) => s.setActivePlatform);
   const fleetOpen = useGameStore((s) => isSectionUnlocked('fleet', selectChapterPrestige(s)));
 
@@ -137,7 +139,10 @@ export function PlatformBanner() {
   const view = useMemo(() => {
     if (!platform) return null;
 
-    const policy = aggregatePolicyEffects(activePolicies).specials;
+    const specials = aggregatePolicyEffects(activePolicies).specials;
+    // Как в бою: броню платформ и урон кораблей поднимают и процедурные галактики (bigplan 73).
+    const bonus = galaxyEffectsOf(galaxies);
+    const policy = { ...specials, defense: specials.defense * bonus.platforms };
     const defense = computePlatformDefense({
       tiles: platform.grid.tiles,
       tileJobs: platform.grid.tileJobs,
@@ -149,7 +154,7 @@ export function PlatformBanner() {
 
     // Корабли на посту — та же сводка, что в боевом блоке тика: с флагманом и без тех, что в доке.
     const guards = fleetRoster(ships).posts.get(platform.id) ?? null;
-    const shipDps = D((guards?.dps ?? 0) * policy.damage);
+    const shipDps = D((guards?.dps ?? 0) * policy.damage * bonus.fleet);
     const fireShare = fleetFireShare(
       guards,
       platform.maxHp.add(platform.maxArmor).add(platform.shieldMaxHp).toNumber(),
@@ -184,7 +189,7 @@ export function PlatformBanner() {
         fleetOpen,
       }),
     };
-  }, [platform, buildingsById, ships, fleetOpen, activePolicies]);
+  }, [platform, buildingsById, ships, fleetOpen, activePolicies, galaxies]);
 
   if (!platform || !view) return null;
 

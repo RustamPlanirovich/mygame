@@ -29,6 +29,7 @@ import {
 import { defenseStorageHint } from '../../core/systems/defenseAdvice';
 import { formatPoints } from '../../core/systems/confirmTexts';
 import { currentWave } from '../../core/systems/waveForecast';
+import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { Meter } from '../ui';
 import { IconText } from '../ui/icons';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
@@ -46,9 +47,10 @@ export function BaseAttackOverlay() {
   const openPanel = useUiStore((s) => s.open);
   const ships = useGameStore((s) => s.fleet.ships);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
+  const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
   const guard = useMemo(
-    () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage),
-    [ships, activePolicies],
+    () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage * galaxyEffectsOf(galaxies).fleet),
+    [ships, activePolicies, galaxies],
   );
 
   // Считаем только в бою: плашка смонтирована всегда, а стор меняется пять раз в секунду.

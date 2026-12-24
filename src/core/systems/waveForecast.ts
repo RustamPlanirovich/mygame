@@ -11,6 +11,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
+import { galaxyEffectsOf } from './galaxyBonuses';
 import type { Enemy, GameState } from '../gameTypes';
 import {
   computeAegisAutoRepairPerSecond,
@@ -190,8 +191,8 @@ function energyShare(state: DefenseInput, turrets: number, shields: number, seco
 export type DefenseInput = Pick<
   GameState,
   | 'aegis' | 'artifacts' | 'buildings' | 'combat' | 'energyConsumption' | 'energyDemonRent' | 'energyOther'
-  | 'energyProduction' | 'fleet' | 'grid' | 'megastructures' | 'nanoSwarm' | 'politics' | 'prestige' | 'research'
-  | 'resources'
+  | 'energyProduction' | 'fleet' | 'grid' | 'megastructures' | 'nanoSwarm' | 'politics' | 'prestige' | 'proceduralGalaxies'
+  | 'research' | 'resources'
 >;
 
 /**
@@ -224,7 +225,7 @@ export function waveDefenseOf(
   const { total, allocation } = state.nanoSwarm;
   const nanoDps = computeNanoAttackDpsPerSecond(total, allocation.attack ?? 0, combat).mul(specials.damage).toNumber();
 
-  const fleet = new FleetSession(state.fleet, specials.damage);
+  const fleet = new FleetSession(state.fleet, specials.damage * galaxyEffectsOf(state.proceduralGalaxies.galaxies).fleet);
   fleet.engage(BASE_POST, baseNeedDps);
 
   const fed = energyShare(state, turrets, shields, seconds);

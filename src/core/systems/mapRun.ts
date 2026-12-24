@@ -7,7 +7,7 @@
 import type { GameState, ResourceType } from '../gameTypes';
 import type { GeneratedMapData, MapId } from '../gameTypes.maps';
 import type { MapUnlockProgress } from '../constants/maps';
-import { getMapDefinition, isMapUnlocked } from '../constants/maps';
+import { getMapDefinition, isMapUnlocked, isSandboxMap } from '../constants/maps';
 import { depositRateOf, getBasePos, mapDepositOptions, runGridSize } from './baseGrid';
 import { generateDepositField } from './deposits';
 import { seededRng } from '../math/seededRng';
@@ -221,6 +221,18 @@ export function mapRunPatch(
   };
 }
 
+/**
+ * Пожизненные счётчики игрока: песочница их не двигает (bigplan 73).
+ *
+ * Достижения в ней не открываются, но условия многих читают «за всё время» — произведённое, сбитых
+ * врагов, сданные контракты. Копись они при выпуске ×10, достижения со всеми наградами пришли бы в
+ * первую же секунду после выхода, уже в настоящую игру.
+ */
+export const lifetimeStatsOf = (
+  state: Pick<GameState, 'maps' | 'stats'>,
+  next: GameState['stats'],
+): GameState['stats'] => (isSandboxMap(state.maps.currentMapId) ? state.stats : next);
+
 /** Стартовая планета: сюда перезапускается протокол, пока другие планеты не открыты главой. */
 export const STARTER_MAP_ID: MapId = 'map_crash_site';
 
@@ -234,15 +246,13 @@ export function resolveRunMap(state: GameState, target: MapId | undefined): MapI
   if (!isFeatureUnlocked('maps', chapterPrestigeOf(state))) return STARTER_MAP_ID;
   const def = getMapDefinition(target);
   if (!def) return STARTER_MAP_ID;
-  const unlocked =
-    state.maps.unlockedMaps.includes(target) || isMapUnlocked(def, mapUnlockProgressOf(state));
-  return unlocked ? target : STARTER_MAP_ID;
+  return isMapUnlocked(def, mapUnlockProgressOf(state)) ? target : STARTER_MAP_ID;
 }
 
 /**
  * Прогресс игрока в том виде, в каком его читают требования карт.
  *
- * Считается ровно так же, как в App.tsx для экрана выбора карты: наигранное время — это
+ * Его же берёт экран выбора планеты (PrestigeMapPicker). Наигранное время — это
  * сохранённое плюс текущая сессия, иначе после перезапуска игры карта «за час игры» снова
  * оказалась бы закрытой.
  */
@@ -260,5 +270,6 @@ export function mapUnlockProgressOf(state: GameState): MapUnlockProgress {
     ),
     ascensionLevel: state.ascension?.ascensionCount ?? 0,
     playtimeHours: playtimeSeconds / 3600,
+    openedMaps: state.maps.unlockedMaps,
   };
 }

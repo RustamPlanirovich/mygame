@@ -13,10 +13,11 @@
  * планеты идёт сверх списанного (`mapYield`).
  */
 
-import type { ResourceType } from '../gameTypes';
+import type { ProceduralGalaxy, ResourceType } from '../gameTypes';
 import type { MapBonus } from '../gameTypes.maps';
 import { getMapDefinition } from '../constants/maps';
 import { resourceLabel } from '../i18n/label';
+import { galaxyEffectsOf } from './galaxyBonuses';
 
 export interface MapEffects {
   /** Скорость всей базы — рядом с политиками и престижем. */
@@ -56,6 +57,31 @@ export function mapEffectsOf(mapId: string | null | undefined): MapEffects {
     }
   }
   return out;
+}
+
+/**
+ * Планета и открытые процедурные галактики вместе (bigplan 73). Они входят в шаг одними и теми же
+ * множителями, поэтому выпуск, показанные ставки и прибавка сверх жилы узнают о галактиках сами.
+ * Цены постройки галактики не касаются: она остаётся делом планеты (buildingPrice.ts).
+ */
+export function baseEffectsOf(
+  mapId: string | null | undefined,
+  galaxies: readonly ProceduralGalaxy[] | undefined,
+): MapEffects {
+  const planet = mapEffectsOf(mapId);
+  const galaxy = galaxyEffectsOf(galaxies);
+  const byResource = { ...planet.byResource };
+  for (const [id, mult] of Object.entries(galaxy.byResource) as Array<[ResourceType, number]>) {
+    // Выработку станций шаг берёт отдельным множителем (`energy` ниже), а не из таблицы ресурсов.
+    if (id !== 'energy') byResource[id] = (byResource[id] ?? 1) * mult;
+  }
+  return {
+    ...planet,
+    byResource,
+    production: planet.production * galaxy.production,
+    energy: planet.energy * (galaxy.byResource.energy ?? 1),
+    research: planet.research * galaxy.research,
+  };
 }
 
 /**

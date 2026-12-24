@@ -29,6 +29,7 @@ export const STEP_DONE: Record<string, string> = {
   mega_first: 'первый взнос на Сферу',
   mega_quarter: 'четверть Сферы',
   mega_half: 'половина Сферы',
+  mega_three_quarters: 'три четверти Сферы',
   megastructure: 'Сфера Дайсона зажжена',
   endless: 'станция перезапущена',
 };

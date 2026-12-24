@@ -8,13 +8,13 @@
 import { useMemo } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import { runGridSize } from '../../../core/systems/baseGrid';
-import { formatNumber } from '../../../core/math/format';
+import { D, formatNumber } from '../../../core/math/format';
+import { baseCapsMultiplier } from '../../../core/systems/baseStorage';
 import type { UpgradeId } from '../../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import {
   UPGRADE_DEFS,
   computeBandwidth,
-  computeCapsMultiplier,
   computeCombatMultiplier,
   computeSpeedMultiplier,
   computeTradeMultiplier,
@@ -60,13 +60,15 @@ export function CoreUpgradesSection() {
     return { width: Math.max(gridWidth, target.width), height: Math.max(gridHeight, target.height) };
   }, [research.levels, mapId, gridWidth, gridHeight]);
 
+  const capsMultiplier = useGameStore((s) => baseCapsMultiplier(s).toNumber());
   const summary = useMemo(() => {
     const levels = research.levels;
     const overclockerPaid = Boolean(demons.active.overclocker && demons.rentPaid?.overclocker);
 
     const speedMult = computeSpeedMultiplier(levels, overclockerPaid);
     const bw = computeBandwidth(levels);
-    const capsMult = computeCapsMultiplier(levels);
+    // С процедурными галактиками, как считает шаг (bigplan 73).
+    const capsMult = D(capsMultiplier);
     const tradeMult = computeTradeMultiplier(levels);
     const combatMult = computeCombatMultiplier(levels);
 
@@ -78,7 +80,7 @@ export function CoreUpgradesSection() {
       combatMult,
       overclockerPaid,
     };
-  }, [research.levels, demons.active.overclocker, demons.rentPaid?.overclocker]);
+  }, [research.levels, demons.active.overclocker, demons.rentPaid?.overclocker, capsMultiplier]);
 
   const items = useMemo(() => {
     return ORDER.map((id) => {

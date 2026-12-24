@@ -88,7 +88,7 @@ describe('ворота главы', () => {
 
   it('пройденный шаг главы из ворот уходит; за последней главой ворота — её же шаг', () => {
     const last = chapterStepsRemaining(6, []).map((s) => s.id);
-    expect(last).toEqual(['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half', 'megastructure']);
+    expect(last).toEqual(['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half', 'mega_three_quarters', 'megastructure']);
     expect(chapterStepsRemaining(6, last.slice(0, -1)).map((s) => s.id)).toEqual(['megastructure']);
     expect(chapterStepsRemaining(6, last)).toHaveLength(0);
     // Бесконечность (вознесение) главой не считается: считаются ворота последней главы.

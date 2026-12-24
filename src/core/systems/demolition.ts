@@ -12,7 +12,7 @@
 
 import Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
-import { DOWNGRADE_REFUND_RATE, UPGRADE_COST_GROWTH, type TileJobs } from './construction';
+import { DOWNGRADE_REFUND_RATE, UPGRADE_COST_GROWTH, getUpgradeCostMult, type TileJobs } from './construction';
 import { rollRuinRefundRate } from './deposits';
 import { balanceNumber } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
@@ -242,7 +242,8 @@ export function planDemolition(
     } else {
       group.intact++;
     }
-    const upgrades = investedMultiplier(options.tileLevels?.[key] ?? 1);
+    // Скидка галактик на улучшения — и здесь, иначе снос отдавал бы долю от несписанной цены (bigplan 73).
+    const upgrades = investedMultiplier(options.tileLevels?.[key] ?? 1) * getUpgradeCostMult();
     if (upgrades <= 0) continue;
     if (!isRuin) plan.upgraded.count++;
     const upgradeRate = isRuin ? ruinRate : plan.upgraded.rate;

@@ -1,6 +1,6 @@
 
 import { useGameStore } from '../../features/gameStore';
-import { MEGASTRUCTURES, getMegastructureRewards, megastructureEffects } from '../../core/constants/megastructures';
+import { MEGASTRUCTURES, getMegastructureRewards, megastructureEffects, megastructureSwitchNote } from '../../core/constants/megastructures';
 import { GAME_ENDINGS, achievedEndingIds, checkEndingRequirements, endingCheckStateFrom } from '../../core/constants/megastructures';
 import { endingRewardUpgrade, qpPerEnding } from '../../core/constants/prestige';
 import type { MegastructureId, EndingId } from '../../core/gameTypes';
@@ -84,16 +84,10 @@ export function MegastructuresPanel() {
             <p className="text-[10px] text-gray-300 mt-0.5"><IconText>{megastructure.description}</IconText></p>
           </div>
           {isBuilt && (
-            <button
-              onClick={() => toggleMegastructure(id, !isActive)}
-              className={`px-2 py-0.5 rounded text-[10px] font-medium flex-shrink-0 ml-2 ${
-                isActive 
-                  ? 'bg-green-600 hover:bg-green-700 text-white' 
-                  : 'bg-gray-600 hover:bg-gray-700 text-gray-300'
-              }`}
-            >
-              <IconText>{isActive ? '✓ Активна' : '○ Неактивна'}</IconText>
-            </button>
+            // Метка, а не кнопка: переключатель — внизу карточки, рядом с тем, что он изменит (bigplan 73).
+            <span className={`text-[10px] font-medium flex-shrink-0 ml-2 ${isActive ? 'text-green-400' : 'text-gray-400'}`}>
+              {isActive ? 'Работает' : 'Выключена'}
+            </span>
           )}
         </div>
 
@@ -181,8 +175,21 @@ export function MegastructuresPanel() {
         {isBuilt && (
           <div className="mt-2 pt-2 border-t border-green-600">
             <p className="text-[10px] text-green-400 font-semibold">
-              <GameIcon icon="✓" /> Построена {new Date(builtInfo.completedAt).toLocaleDateString()}
+              <GameIcon icon="✓" /> Построена {new Date(builtInfo.completedAt).toLocaleDateString('ru-RU')}
             </p>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={isActive}
+              onClick={() => toggleMegastructure(id, !isActive)}
+              className="mt-1 flex min-h-11 w-full items-center gap-2 rounded px-1 text-left hover:bg-white/5"
+            >
+              <span className="flex-1 text-xs font-semibold text-white">Работает</span>
+              <span className={`relative h-4 w-8 shrink-0 rounded-full ${isActive ? 'bg-green-600' : 'bg-gray-600'}`}>
+                <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${isActive ? 'left-[1.125rem]' : 'left-0.5'}`} />
+              </span>
+            </button>
+            <p className="text-[10px] text-gray-400">{megastructureSwitchNote(id, isActive)}</p>
           </div>
         )}
       </div>
@@ -241,7 +248,7 @@ export function MegastructuresPanel() {
         <div className="mb-2">
           <div className="flex justify-between text-[10px] text-gray-300 mb-0.5">
             <span>Прогресс</span>
-            <span>{progress.progress.toFixed(0)}%</span>
+            <span>{progress.progress}%</span>
           </div>
           <div className="w-full bg-gray-700 rounded-full h-1.5">
             <div 
@@ -309,7 +316,7 @@ export function MegastructuresPanel() {
         <h2 className="text-lg font-bold text-white mb-1"><GameIcon icon="🎯" /> Концовки Игры</h2>
         <p className="text-[10px] text-gray-400 mb-2">
           Концовка не завершает игру. Каждая открывает своё улучшение в «Престиже» и даёт QP при
-          следующем престиже; разные концовки собираются в разных забегах.
+          следующем престиже; разные концовки собираются в разных забегах. Вознесение сжигает и концовки, и их улучшения.
         </p>
 
         <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-2">

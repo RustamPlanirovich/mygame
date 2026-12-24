@@ -4,18 +4,29 @@
  * После перезапуска игрок оказывался на пустом поле с лишними пунктами в меню — и сам угадывал, что
  * изменилось. Окно говорит три вещи: какая глава, что она открыла и с чего начать. Показывается один
  * раз, по `scenario.introChapter`; в сейв оно не пишется, как и сцена концовки.
+ *
+ * Новый круг называет ещё и то, что дало вознесение (bigplan 73): после самого дорогого сброса в игре окно
+ * говорило «всё заново», а прибавки и открывшееся надо было искать на вкладке престижа.
  */
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore } from '../../features/gameStore';
 import { followGoalLink } from '../../features/goalNavigation';
 import { goalLinks } from '../../core/systems/goalLinks';
+import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
+import { formatPoints } from '../../core/systems/confirmTexts';
+import { ascensionRewardLines } from '../../core/systems/restartSummary';
 import { chapterIntro, scenarioGoal } from '../../core/systems/scenarioGoal';
 import { Modal } from '../ui';
 import { IconText } from '../ui/icons';
 
 export function ChapterIntroModal() {
   const intro = useGameStore(useShallow(chapterIntro));
-  const goal = useGameStore(useShallow((s) => (s.scenario.introChapter ? scenarioGoal(s) : null)));
+  // Песочница шаги главы не засчитывает, и карточка цели в ней скрыта: звать к первой цели нечестно.
+  const inSandbox = useGameStore((s) => isSandboxMap(s.maps.currentMapId));
+  const goal = useGameStore(useShallow((s) => (s.scenario.introChapter && !inSandbox ? scenarioGoal(s) : null)));
+  const ascension = useGameStore((s) => s.ascension);
+  // Круг начинается с первой главы — других поводов показать её окно нет (scenarioAfterAscension).
+  const newCycle = useGameStore((s) => s.scenario.introChapter === 1 && s.ascension.ascensionCount > 0);
   const dismiss = useGameStore((s) => s.dismissChapterIntro);
   if (!intro) return null;
 
@@ -54,6 +65,20 @@ export function ChapterIntroModal() {
           <IconText>{intro.line}</IconText>
         </blockquote>
         <p className="text-sm text-content-secondary">{intro.opens}</p>
+        {newCycle && (
+          <div className="rounded border border-purple-400/40 p-3">
+            <p className="text-sm font-bold text-purple-300">Вознесение {ascension.ascensionCount} дало:</p>
+            <ul className="mt-1.5 space-y-0.5 text-xs text-content-secondary">
+              {ascensionRewardLines(ascension.ascensionCount, ascension.upgrades, 'открылось').map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+            <p className="mt-1.5 text-xs text-cyber-text-dim">
+              Ascension Points: {formatPoints(ascension.ascensionPoints)}. Их тратят в «Престиже», на вкладке «Вознесение».
+            </p>
+          </div>
+        )}
+        {inSandbox && <p className="text-xs text-cyber-yellow">{SANDBOX_RULES}</p>}
         {goal && (
           <div className="rounded border border-cyber-green/40 p-3">
             <p className="text-sm text-cyber-green">Первая цель: {goal.task}</p>

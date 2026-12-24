@@ -10,9 +10,10 @@
  * требования по состоянию ЭТОГО забега — сброс технологий случится уже после выбора.
  */
 
-import { Suspense, useMemo, useState } from 'react';
+import { Suspense, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { getMapDefinition } from '../../core/constants/maps';
+import { getMapDefinition, type MapUnlockProgress } from '../../core/constants/maps';
+import { mapUnlockProgressOf } from '../../core/systems/mapRun';
 import type { MapId } from '../../core/gameTypes.maps';
 import { GameIcon } from '../ui/icons';
 import { WindowBoundary, lazyWithRetry } from '../ui';
@@ -26,26 +27,11 @@ export function PrestigeMapPicker({
   value: MapId;
   onChange: (mapId: MapId) => void;
 }) {
-  const [open, setOpen] = useState(false);
-  const technologies = useGameStore((s) => s.research.technologies);
-  const ascensionCount = useGameStore((s) => s.ascension?.ascensionCount ?? 0);
-  const stats = useGameStore((s) => s.stats);
+  // Прогресс — на момент открытия окна; `null` — окно закрыто. Своя сборка его из стора здесь не знала о
+  // планетах, где игрок уже был, и писала «Карта заблокирована» там, куда стор пускал (bigplan 73).
+  const [progress, setProgress] = useState<MapUnlockProgress | null>(null);
   const currentMapId = useGameStore((s) => s.maps?.currentMapId ?? undefined);
-
-  const unlockedTechnologies = useMemo(
-    () =>
-      new Set(
-        Object.entries(technologies ?? {})
-          .filter(([, isUnlocked]) => isUnlocked)
-          .map(([id]) => id),
-      ),
-    [technologies],
-  );
-
-  const playtimeHours =
-    ((stats?.totalPlayTime ?? 0) +
-      (stats?.currentSessionStart ? Math.floor((Date.now() - stats.currentSessionStart) / 1000) : 0)) /
-    3600;
+  const close = () => setProgress(null);
 
   const target = getMapDefinition(value);
 
@@ -59,25 +45,23 @@ export function PrestigeMapPicker({
           {value === currentMapId && <span className="text-content-faint"> · та же, что сейчас</span>}
         </div>
       </div>
-      <button type="button" className="btn btn-xs shrink-0" onClick={() => setOpen(true)}>
+      <button type="button" className="btn btn-xs shrink-0" onClick={() => setProgress(mapUnlockProgressOf(useGameStore.getState()))}>
         Сменить
       </button>
 
-      {open && (
-        <WindowBoundary label="Выбор планеты" onClose={() => setOpen(false)}>
+      {progress && (
+        <WindowBoundary label="Выбор планеты" onClose={close}>
           <Suspense fallback={null}>
             <MapSelector
               title="Где перезапустить протокол"
               confirmLabel="Выбрать планету"
-              unlockedTechnologies={unlockedTechnologies}
-              ascensionLevel={ascensionCount}
-              playtimeHours={playtimeHours}
+              progress={progress}
               currentMapId={value}
               onSelectMap={(mapId) => {
                 onChange(mapId as MapId);
-                setOpen(false);
+                close();
               }}
-              onClose={() => setOpen(false)}
+              onClose={close}
             />
           </Suspense>
         </WindowBoundary>

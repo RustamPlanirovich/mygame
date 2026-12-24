@@ -1,27 +1,27 @@
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { D, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
-import { CHAPTER_CLEAR_QP, PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, getUpgradeEffect, prestigeUpgradeCost } from '../../core/constants/prestige';
+import { CHAPTER_CLEAR_QP, PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, getUpgradeEffect, prestigeUpgradeCost, shownPrestigeUpgrades } from '../../core/constants/prestige';
 import { ENDING_COUNT, achievedEndingIds } from '../../core/constants/megastructures';
-import { ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../../core/constants/ascension';
+import { ASCENSION_UNLOCKS, ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../../core/constants/ascension';
 import { OWN_PRODUCTION_MIN } from '../../core/constants/scenario';
 import { QuantumBlueprintsSection } from './QuantumBlueprintsSection';
 import { PrestigeMapPicker } from './PrestigeMapPicker';
-import { PrestigeRunSummary } from './PrestigeRunSummary';
+import { AscensionRunSummary, PrestigeRunSummary } from './PrestigeRunSummary';
 import { SandboxExit } from './SandboxExit';
-import { isSandboxMap } from '../../core/constants/maps';
+import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
 import { restartOpens, stepTask } from '../../core/systems/scenarioGoal';
-import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, sectionsClosedByAscension, selectChapterPrestige, storyPrestigeOf } from '../../core/constants/chapters';
+import { chapterReward, chapterStepsRemaining, isFeatureUnlocked, selectChapterPrestige, storyPrestigeOf } from '../../core/constants/chapters';
 import type { PrestigeUpgradeId } from '../../core/gameTypes';
 import type { MapId } from '../../core/gameTypes.maps';
 import { RotateCcw, Zap, Star, Info } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { Modal } from '../ui';
 import { askConfirm } from '../../features/confirmStore';
-import { ascensionMessage, formatPoints, prestigeMessage } from '../../core/systems/confirmTexts';
-import { runLossLines } from '../../core/systems/runLoss';
+import { formatPoints } from '../../core/systems/confirmTexts';
+import { megastructureWarning, restartMessage } from '../../core/systems/restartSummary';
 import { givesStartBonus, isRunEmpty } from '../../core/systems/runStart';
-import { bankFacts } from '../../features/financeStore';
+import { ascensionSummaryNow, prestigeSummaryNow } from '../../features/restartFacts';
 import { GameIcon, IconText } from '../ui/icons';
 
 export function PrestigePanel() {
@@ -83,6 +83,7 @@ export function PrestigePanel() {
   // Те же требования проверяет стор (checkAscensionRequirements).
   const ascensionNeeds = ascensionStatus(store);
   const canAscend = ascensionNeeds.met && !inSandbox;
+  const demolishes = megastructureWarning(store);
   const ascensionMultipliers = ascensionRunMultipliers(ascension);
   // Главу уже проходили в прошлом цикле: за пустой перезапуск она не платит (аудит 12.2026, п. 45).
   const chapterIdle = useGameStore((s) => chapterReward(s) === 'idle');
@@ -93,21 +94,21 @@ export function PrestigePanel() {
    * Престиж и вознесение стирали базу одним кликом (аудит 12.2026, п. 127). Спрашиваем всегда:
    * настройка «Подтверждение сноса» — про здания, а здесь на кону весь забег.
    */
-  // Банк и взносы — с суммами на момент нажатия, а не на момент отрисовки.
-  const lossesNow = () => runLossLines({ bank: bankFacts(), run: useGameStore.getState() });
+  // Списки — с суммами на момент нажатия, а не на момент отрисовки.
+  const targetMap = canChoosePlanet ? runMapId : undefined;
   const confirmPrestige = async () => {
     const agreed = await askConfirm({
       title: 'Начать новый забег?',
-      message: prestigeMessage(quantumGain, lossesNow()),
+      message: restartMessage(prestigeSummaryNow(targetMap)),
       confirmText: 'Престиж',
       type: 'alert',
     });
-    if (agreed) performPrestige(canChoosePlanet ? runMapId : undefined);
+    if (agreed) performPrestige(targetMap);
   };
   const confirmAscension = async () => {
     const agreed = await askConfirm({
       title: 'Вознестись?',
-      message: ascensionMessage(ascensionGain, lossesNow(), sectionsClosedByAscension(useGameStore.getState())),
+      message: restartMessage(ascensionSummaryNow()),
       confirmText: 'Вознестись',
       type: 'alert',
     });
@@ -122,7 +123,7 @@ export function PrestigePanel() {
     4: [] as PrestigeUpgradeId[],
   };
 
-  (Object.keys(PRESTIGE_UPGRADES) as PrestigeUpgradeId[]).forEach(id => {
+  shownPrestigeUpgrades().forEach(id => {
     const upgrade = PRESTIGE_UPGRADES[id];
     upgradesByTier[upgrade.tier].push(id);
   });
@@ -334,6 +335,9 @@ export function PrestigePanel() {
             </p>
           )}
           {canChoosePlanet && <PrestigeMapPicker value={runMapId} onChange={setRunMapId} />}
+          {isSandboxMap(targetMap) && <p className="text-[10px] text-yellow-300 mb-2">{SANDBOX_RULES}</p>}
+          {/* Над самой кнопкой: мегаструктуры нужны вознесению все сразу, а сносит их именно она (bigplan 73). */}
+          {demolishes && <p className="text-[11px] font-bold text-yellow-300 text-center mb-2">{demolishes}</p>}
           <button
             onClick={() => void confirmPrestige()}
             disabled={quantumGain <= 0 || !chapterCleared}
@@ -439,15 +443,11 @@ export function PrestigePanel() {
             <div className="mt-2 border-t border-gray-700 pt-2">
               <h3 className="text-sm font-bold text-white mb-1">Разблокированные Системы:</h3>
               <div className="space-y-0.5 text-[10px]">
-                <div className={ascension.unlocks.infiniteResearch ? 'text-green-400' : 'text-gray-500'}>
-                  <IconText>{ascension.unlocks.infiniteResearch ? '✓' : '✗'}</IconText> Бесконечные Исследования (1+ вознесение)
-                </div>
-                <div className={ascension.unlocks.buildingEvolution ? 'text-green-400' : 'text-gray-500'}>
-                  <IconText>{ascension.unlocks.buildingEvolution ? '✓' : '✗'}</IconText> Эволюция Зданий (2+ вознесений)
-                </div>
-                <div className={ascension.unlocks.proceduralGalaxies ? 'text-green-400' : 'text-gray-500'}>
-                  <IconText>{ascension.unlocks.proceduralGalaxies ? '✓' : '✗'}</IconText> Процедурные Галактики (3+ вознесений)
-                </div>
+                {ASCENSION_UNLOCKS.map(({ id, count, label, where }) => (
+                  <div key={id} className={ascension.unlocks[id] ? 'text-green-400' : 'text-gray-500'}>
+                    <IconText>{ascension.unlocks[id] ? '✓' : '✗'}</IconText> Вознесение {count}: {label} — {where}
+                  </div>
+                ))}
               </div>
             </div>
           </div>
@@ -516,11 +516,9 @@ export function PrestigePanel() {
               При вознесении вы получите: <span className="font-bold text-purple-400">{formatPoints(ascensionGain)} Ascension Points</span>
             </p>
             <p className="text-[10px] text-red-400 text-center mb-1 font-bold">
-              <GameIcon icon="⚠️" /> ПОЛНЫЙ СБРОС! Все престиж-улучшения и прогресс будут потеряны!
+              <GameIcon icon="⚠️" /> Полный сброс: сгорят и улучшения престижа, и квантовые чертежи, и концовки.
             </p>
-            <p className="text-[10px] text-gray-400 text-center mb-2">
-              Останутся Ascension Points, купленные за них улучшения и бонусы вознесения
-            </p>
+            <AscensionRunSummary />
             {inSandbox && (
               <p className="text-[11px] text-yellow-300 text-center mb-2">
                 Из «Творческого режима» вознестись нельзя: выпуск здесь ускорен. Начните забег на обычной планете.

@@ -12,6 +12,7 @@ import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { INITIAL_RESOURCES } from '../constants/initialState';
 import { balanceNumber, resourceName, tuneRecord } from '../tuning/balance';
 import { D } from '../math/format';
+import { galaxyEffectsOf } from './galaxyBonuses';
 import { createStorageCaps } from './storageCaps';
 import { computeCapsMultiplier } from '../constants/progression';
 
@@ -265,7 +266,13 @@ export function stockWithReserve(cur: ResourceState, amount: Decimal, cap: Decim
 /**
  * Множитель складов базы — тот же, что применяет тик. Одно место на все покупки: своя формула
  * в каждой из них уже срезала запас по чужому лимиту (аудит 12.2026, п. 62). Ёмкость энергии
- * от политик и артефактов сюда не входит — она в energyStorageMult.
+ * от политик и артефактов сюда не входит — она в energyStorageMult. Процедурные галактики входят (bigplan 73).
  */
-export const baseCapsMultiplier = (state: GameState, levels = state.research.levels): Decimal =>
-  computeCapsMultiplier(levels);
+export const baseCapsMultiplier = (
+  state: Pick<GameState, 'research' | 'proceduralGalaxies'>,
+  levels = state.research.levels,
+): Decimal => {
+  const { storage } = galaxyEffectsOf(state.proceduralGalaxies.galaxies);
+  const research = computeCapsMultiplier(levels);
+  return storage === 1 ? research : research.mul(storage);
+};

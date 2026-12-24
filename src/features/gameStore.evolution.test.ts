@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
+import { BUILDING_EVOLUTIONS, evolutionSteps, getNextEvolution } from '../core/constants/buildingEvolutions';
 import { D } from '../core/math/format';
 import { setTuningOverrides } from '../core/tuning/tuning';
 import { useGameStore } from './gameStore';
@@ -24,6 +24,12 @@ describe('таблица эволюций', () => {
     expect(building).toBeDefined();
     expect(BUILDING_EVOLUTIONS[id].buildingType).toBe(id);
     expect(Object.keys(building!.production ?? {}).length).toBeGreaterThan(0);
+  });
+
+  it('ступени у всех зданий одни: справка показывает их одной таблицей (bigplan 73)', () => {
+    for (const { tiers } of Object.values(BUILDING_EVOLUTIONS)) {
+      expect(tiers.map(({ level, multiplier }) => ({ level, multiplier }))).toEqual(evolutionSteps());
+    }
   });
 
   it('пороги 20/40/60 и правятся в редакторе', () => {

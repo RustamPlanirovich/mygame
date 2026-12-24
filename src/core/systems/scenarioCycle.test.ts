@@ -6,7 +6,7 @@ import { CHAPTERS, SECTION_CHAPTER, chapterPrestigeOf, chapterReward, chapterSte
 import { SCENARIO, SCENARIO_IDS, SCENARIO_STEP_SET, currentScenarioStep, getScenarioStep } from '../constants/scenario';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
 import { D } from '../math/format';
-import { ascensionMessage } from './confirmTexts';
+import { closedSectionsText } from './restartSummary';
 import { reviveScenarioCycle, settleAddedSteps } from './scenarioCycle';
 
 const scenario = (completedIds: string[]): ScenarioState => ({
@@ -76,7 +76,7 @@ describe('шаги, добавленные в идущую партию (bigplan
   };
   const left = (story: number, next: ScenarioState) => chapterStepsRemaining(story, next.completedIds).map((s) => s.id);
   const SIXTH = ['fleet', 'fleet_battle', 'fleet_escort'];
-  const MILESTONES = ['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half'];
+  const MILESTONES = ['mega_orbit', 'mega_blueprint', 'mega_first', 'mega_quarter', 'mega_half', 'mega_three_quarters'];
 
   it('первая глава: пройдена — «Престиж» открыт, ещё идёт — вторая турель впереди (bigplan 73)', () => {
     // Сейв прошлого набора: шаги шестой главы сверены, этого шага ещё не знает.
@@ -118,6 +118,27 @@ describe('шаги, добавленные в идущую партию (bigplan
     expect(left(6, settle(6, oldUpTo(5), 2))).toEqual([...MILESTONES, 'megastructure']);
   });
 
+  describe('веха «три четверти», выделенная из «Половины» (bigplan 73)', () => {
+    /** Седьмая глава идёт: сейв прошлого набора знает все вехи, кроме новой. */
+    const known = (last: string) => {
+      const chapter = [...MILESTONES.filter((id) => id !== 'mega_three_quarters'), 'megastructure'];
+      return [...SCENARIO.filter((s) => (s.prestigeRequired ?? 0) < 6).map((s) => s.id), ...chapter.slice(0, chapter.indexOf(last) + 1)];
+    };
+    const reopened = (last: string) => settle(6, known(last), 0, { stepSet: 1 });
+
+    it('«Половина» закрыта — новая веха засчитана: за обе уже заплачено', () => {
+      expect(left(6, reopened('mega_half'))).toEqual(['megastructure']);
+    });
+
+    it('«Половина» впереди — впереди и новая', () => {
+      expect(left(6, reopened('mega_quarter'))).toEqual(['mega_half', 'mega_three_quarters', 'megastructure']);
+    });
+
+    it('Сфера построена — глава пройдена, «Престиж» открыт', () => {
+      expect(left(6, reopened('megastructure'))).toEqual([]);
+    });
+  });
+
   it('сверка — один раз: корабль, построенный после неё, остальную главу не закрывает', () => {
     const met = settle(5, oldUpTo(4));
     expect(met.stepSet).toBe(SCENARIO_STEP_SET);
@@ -131,8 +152,8 @@ describe('что закроется при вознесении', () => {
   it('названы разделы глав, следов которых не останется', () => {
     const closing = sectionsClosedByAscension(veteran(6, 0));
     expect(closing.map((c) => c.chapter)).toEqual([4, 5, 6, 7]);
-    const text = ascensionMessage(1, [], closing);
-    expect(text).toContain('глава 5 — Галактики, Платформы, Логистика, Артефакты');
+    const text = closedSectionsText(closing);
+    expect(text).toContain('глава 5 — Галактики, Платформы, Караваны, Артефакты');
     expect(text).toContain('глава 6 — Флот');
     // Биржа и культура остаются открытыми — обещать их закрытие нечестно.
     expect(text).not.toContain('Рынок');

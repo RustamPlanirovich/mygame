@@ -22,7 +22,7 @@ import type { MegastructureFunds, MegastructureFundKey, MegastructureId, Megastr
 import { MEGASTRUCTURES, megastructureAmount } from '../constants/megastructures';
 import { D } from '../math/format';
 import { technologyLabel } from '../i18n/label';
-import { isPaidUp, linesOf, paidShare, planPayment, type FundingLine } from './funding';
+import { isPaidUp, laggingLine, linesOf, planPayment, type FundingLine } from './funding';
 
 export { addFunds, hasFunds } from './funding';
 
@@ -48,18 +48,20 @@ export const fundingLines = (id: MegastructureId, funds?: MegastructureFunds): F
 
 export const isFullyFunded = (id: MegastructureId, funds?: MegastructureFunds): boolean => isPaidUp(fundingLines(id, funds));
 
-export const fundingShare = (id: MegastructureId, funds?: MegastructureFunds): number => paidShare(fundingLines(id, funds));
-
 /** Стройка идёт или закончена: внесено было всё, даже если запись о взносах уже стёрта. */
 export const isMegastructureStarted = (id: MegastructureId, { built, constructionQueue }: MegastructuresState): boolean =>
   !!built[id] || constructionQueue.some((job) => job.megastructureId === id);
 
 /**
- * Готовность для вех седьмой главы, 0..1 (bigplan 72). Не `fundingShare`: постройка стирает взносы, и
- * по ним готовая Сфера выглядела бы нетронутой, а веха «внести четверть» — невыполнимой.
+ * Готовность для вех седьмой главы, 0..1: по САМОЙ ОТСТАЮЩЕЙ позиции (bigplan 73).
+ *
+ * Среднее закрывало «Половину» при пяти процентах стали: кредиты, влияние и мелкие ресурсы набирались за
+ * вечер, а дальше до самого конца не было ни одной вехи — самый длинный кусок пути игрок шёл вслепую.
+ *
+ * Не по записи о взносах одной: постройка её стирает, и готовая Сфера выглядела бы нетронутой (bigplan 72).
  */
 export const fundingProgress = (id: MegastructureId, state: MegastructuresState): number =>
-  isMegastructureStarted(id, state) ? 1 : fundingShare(id, state.funds[id]);
+  isMegastructureStarted(id, state) ? 1 : laggingLine(fundingLines(id, state.funds[id])).share;
 
 /** Что спишется при таком взносе — `planPayment` по цене этой мегаструктуры. */
 export const planContribution = (
