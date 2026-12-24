@@ -869,6 +869,18 @@ export interface Notification {
   read: boolean;
 }
 
+/** Погибшая платформа — запись в панели платформ (bigplan 71, А8). */
+export interface LostPlatform {
+  id: string;
+  name: string;
+  galaxyId: GalaxyId;
+  /** Date.now() в момент гибели. */
+  at: number;
+  /** Турелей стояло и была ли у них энергия: из этого складывается причина. */
+  turrets: number;
+  powered: boolean;
+}
+
 export interface GalaxiesState {
   // Currently active galaxy
   currentGalaxyId: GalaxyId;
@@ -884,6 +896,8 @@ export interface GalaxiesState {
   notifications: Notification[];
   // Currently active platform for management (optional)
   activePlatformId?: string;
+  /** Последние погибшие платформы, новые впереди. Уведомление живёт пять секунд, а запись остаётся. */
+  lostPlatforms: LostPlatform[];
 }
 
 export interface GridState {
@@ -1018,7 +1032,8 @@ export interface RandomEventsState {
   activeEvents: RandomEvent[];
   // История событий (последние 20)
   eventHistory: Array<{
-    type: RandomEventType;
+    // Гибель платформы — не случайное событие, но искать её идут в этот же журнал (bigplan 71, А8).
+    type: RandomEventType | 'platform_lost';
     timestamp: number;
     title: string;
   }>;
@@ -1493,6 +1508,8 @@ export interface GameState {
   retreatShip: (shipId: string) => void;
   // Platform combat and repair
   repairPlatform: (platformId: string, repairType: 'hull' | 'armor' | 'shield' | 'all') => void;
+  /** Убрать с панели записи о погибших платформах. */
+  dismissLostPlatforms: () => void;
   // Notifications
   addNotification: (notification: Omit<Notification, 'id' | 'timestamp' | 'read'>) => void;
   /**

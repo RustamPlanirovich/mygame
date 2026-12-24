@@ -247,7 +247,14 @@ import {
   platformDefenseDps,
   platformShieldMax,
 } from '../core/systems/platformDefense';
-import { PLATFORM_WAVE_INTERVAL_SECONDS, normalizePlatformEnemies, spawnPlatformWave } from '../core/systems/platformWaves';
+import {
+  PLATFORM_FIRST_WAVE_SECONDS,
+  PLATFORM_WAVE_INTERVAL_SECONDS,
+  normalizePlatformEnemies,
+  spawnPlatformWave,
+} from '../core/systems/platformWaves';
+import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost } from '../core/systems/platformCost';
+import { platformLossMessage, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
   BASE_POST,
   FleetSession,
@@ -4055,6 +4062,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let bossKillsThisTick = 0;
       let attacksDefendedThisTick = 0;
       let platformAttacksDefendedThisTick = 0;
+      const platformsLostThisTick: import('../core/gameTypes').LostPlatform[] = [];
       let caravansDeliveredThisTick = 0;
       /*
        * ОПОВЕЩЕНИЯ ОБ АТАКЕ НА БАЗУ (bigplan 39).
@@ -4984,11 +4992,22 @@ export const useGameStore = create<GameState>((set, get) => ({
           
           // Check if platform is destroyed
           if (newHp.lte(0)) {
+            const loss: import('../core/gameTypes').LostPlatform = {
+              id: platform.id,
+              name: platform.name,
+              galaxyId: platform.galaxyId,
+              at: now,
+              turrets: platformDefense.turretCount,
+              powered: platformTick.status.energyEfficiency > 0,
+            };
+            // Плашка гаснет через пять секунд — запись остаётся в панели и в «Событиях» (bigplan 71, А8).
+            platformsLostThisTick.push(loss);
             newNotifications.push({
               type: 'warning',
               title: '💥 Платформа уничтожена',
-              message: `Платформа "${platform.name}" была уничтожена врагами!`,
+              message: platformLossMessage(loss),
               platformId: platform.id,
+              section: 'platforms',
             });
             
             // Mark for removal
@@ -5085,6 +5104,9 @@ export const useGameStore = create<GameState>((set, get) => ({
           ? state.galaxies.platforms
           : finalPlatforms,
         fuelReserve: autoTransport ? nextGalaxies.fuelReserve.sub(autoTransport.fuelSpent.reserve) : nextGalaxies.fuelReserve,
+        lostPlatforms: platformsLostThisTick.length > 0
+          ? rememberLostPlatforms(state.galaxies.lostPlatforms, platformsLostThisTick)
+          : state.galaxies.lostPlatforms,
       });
 
       if (autoTransport) {
@@ -5386,6 +5408,19 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Копия создаётся только теми ветками, которые реально что-то меняют: без этого
       // новый объект уходил в стор каждый тик (bigplan.md, пункт 22).
       let nextRandomEvents = state.randomEvents;
+      if (platformsLostThisTick.length > 0) {
+        nextRandomEvents = {
+          ...nextRandomEvents,
+          eventHistory: [
+            ...platformsLostThisTick.map((loss) => ({
+              type: 'platform_lost' as const,
+              timestamp: loss.at,
+              title: `Платформа «${loss.name}» уничтожена`,
+            })),
+            ...nextRandomEvents.eventHistory,
+          ].slice(0, 20),
+        };
+      }
       let statsAfterEvent = state.stats;
       let eventBoosts = state.signalInterception.activeBoosts;
       
@@ -6432,10 +6467,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       // же волна заберёт через несколько минут (bigplan 58, platformBuildLock).
       if (platformBuildLock(state.research.technologies) !== null) return state;
       
-      // Cost requirements
+      // Та же цена, что в вопросе перед оплатой (platformCost.ts).
       const cost = {
-        credits: D(50000),
-        influence: D(1000),
+        credits: D(PLATFORM_CREDIT_COST.get()),
+        influence: D(PLATFORM_INFLUENCE_COST.get()),
       };
       
       if (state.currency.credits.lt(cost.credits) || state.currency.influence.lt(cost.influence)) {
@@ -6513,7 +6548,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         combat: {
           underAttack: false,
           waveEndsAt: 0,
-          nextWaveAt: Date.now() + 120000, // First wave in 2 minutes
+          nextWaveAt: Date.now() + PLATFORM_FIRST_WAVE_SECONDS.get() * 1000,
           enemies: [],
           damagePerSecond: D(0),
           shieldRegenPerSecond: D(5),
@@ -6911,47 +6946,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       const platform = state.galaxies.platforms[platformIndex];
       
-      // Ensure all values are Decimal
-      const hp = D(platform.hp);
-      const maxHp = D(platform.maxHp);
-      const armor = D(platform.armor);
-      const maxArmor = D(platform.maxArmor);
-      const shieldHp = D(platform.shieldHp);
-      const shieldMaxHp = D(platform.shieldMaxHp);
-      
-      // Calculate repair costs and amounts
-      let totalCost = D(0);
-      let newHp = hp;
-      let newArmor = armor;
-      let newShieldHp = shieldHp;
-      
-      if (repairType === 'hull' || repairType === 'all') {
-        const hullDamage = maxHp.sub(hp);
-        if (hullDamage.gt(0)) {
-          const hullRepairCost = hullDamage.mul(10); // 10 credits per HP
-          totalCost = totalCost.add(hullRepairCost);
-          newHp = maxHp;
-        }
-      }
-      
-      if (repairType === 'armor' || repairType === 'all') {
-        const armorDamage = maxArmor.sub(armor);
-        if (armorDamage.gt(0)) {
-          const armorRepairCost = armorDamage.mul(5); // 5 credits per armor point
-          totalCost = totalCost.add(armorRepairCost);
-          newArmor = maxArmor;
-        }
-      }
-      
-      if (repairType === 'shield' || repairType === 'all') {
-        const shieldDamage = shieldMaxHp.sub(shieldHp);
-        if (shieldDamage.gt(0)) {
-          const shieldRepairCost = shieldDamage.mul(3); // 3 credits per shield HP
-          totalCost = totalCost.add(shieldRepairCost);
-          newShieldHp = shieldMaxHp;
-        }
-      }
-      
+      // Сумма — та же, что на кнопке ремонта (bigplan 71, Б31).
+      const totalCost = platformRepairCost(platform, repairType);
+      const repairs = (part: 'hull' | 'armor' | 'shield') => repairType === part || repairType === 'all';
+
       // Check if player has enough credits
       if (state.currency.credits.lt(totalCost)) {
         console.warn('Not enough credits to repair platform');
@@ -6961,9 +6959,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       const updatedPlatforms = [...state.galaxies.platforms];
       updatedPlatforms[platformIndex] = {
         ...platform,
-        hp: newHp,
-        armor: newArmor,
-        shieldHp: newShieldHp,
+        hp: repairs('hull') ? D(platform.hp).max(D(platform.maxHp)) : D(platform.hp),
+        armor: repairs('armor') ? D(platform.armor).max(D(platform.maxArmor)) : D(platform.armor),
+        shieldHp: repairs('shield') ? D(platform.shieldHp).max(D(platform.shieldMaxHp)) : D(platform.shieldHp),
       };
       
       return {
@@ -6977,6 +6975,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       };
     });
+  },
+
+  dismissLostPlatforms: () => {
+    set((state) => ({ galaxies: { ...state.galaxies, lostPlatforms: [] } }));
   },
 
   /**

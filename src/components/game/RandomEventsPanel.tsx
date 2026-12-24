@@ -14,6 +14,7 @@ const EVENT_ICONS: Record<string, string> = {
   power_outage: '🔌',
   resource_cache: '📦',
   solar_flare: '🌟',
+  platform_lost: '💥',
 };
 
 export function RandomEventsPanel() {

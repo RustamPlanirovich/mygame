@@ -1,0 +1,77 @@
+/**
+ * ЧТО СКАЗАТЬ ПРО ПЛАТФОРМУ ДО ОПЛАТЫ И ПОСЛЕ ГИБЕЛИ (bigplan 71, А8).
+ *
+ * Платформа — самая дорогая покупка главы 5, а первая волна приходит через две минуты. Раньше об этом
+ * узнавали, когда платформы уже не было: кнопка покупала молча, а о гибели говорила одна плашка на
+ * пять секунд. Чистый модуль — чтобы срок и цену в вопросе держал тест, а не глаз.
+ */
+
+import type Decimal from 'break_eternity.js';
+import type { LostPlatform, ResourceType } from '../gameTypes';
+import { GALAXIES } from '../constants/galaxies';
+import { formatNumber, formatPercent } from '../math/format';
+import { formatRefund } from './confirmTexts';
+import { formatRemaining } from './jobs';
+
+export interface NewPlatformFacts {
+  credits: number;
+  influence: number;
+  firstWaveSeconds: number;
+  waveIntervalSeconds: number;
+  /** Первая турель платформы: сколько стоит и чего не останется после оплаты самой платформы. */
+  turret: {
+    cost: Partial<Record<ResourceType, Decimal>>;
+    credits: Decimal;
+    missing: Partial<Record<ResourceType, Decimal>>;
+    missingCredits: Decimal;
+    buildSeconds: number;
+  };
+}
+
+/** Хватит ли на первую турель сразу после покупки платформы. */
+export const canAffordTurret = ({ turret }: NewPlatformFacts): boolean =>
+  turret.missingCredits.lte(0) && Object.values(turret.missing).every((lack) => !lack || lack.lte(0));
+
+/** Вопрос перед постройкой: цена, срок первой волны и чем от неё отбиться. */
+export function newPlatformMessage(facts: NewPlatformFacts): string {
+  const { turret } = facts;
+  return [
+    `Цена: ${formatNumber(facts.credits)} ₡ и ${formatNumber(facts.influence)} влияния.`,
+    `Первая волна врагов придёт через ${formatRemaining(facts.firstWaveSeconds * 1000)}, дальше — каждые ${formatRemaining(facts.waveIntervalSeconds * 1000)}. Без обороны платформа погибнет вместе со зданиями и складом.`,
+    `Сразу поставьте на ней электростанцию и «Защитную Турель»: строится ${formatRemaining(turret.buildSeconds * 1000)}, стоит ${formatRefund(turret.cost, turret.credits)}.`,
+    canAffordTurret(facts)
+      ? 'На турель сейчас хватает.'
+      : `На турель не хватит: ${formatRefund(turret.missing, turret.missingCredits)}. Лучше сначала накопить.`,
+  ].join('\n');
+}
+
+/** Удаление платформы: возврата нет, поэтому называем всё, что пропадёт. */
+export function removePlatformMessage(buildings: number): string {
+  return buildings > 0
+    ? `Пропадут без возврата: зданий — ${buildings}, весь склад и улучшения платформы.`
+    : 'Платформа и её улучшения пропадут без возврата.';
+}
+
+/** Почему погибла — чтобы следующую платформу не постигло то же самое. */
+export function platformLossReason(loss: Pick<LostPlatform, 'turrets' | 'powered'>): string {
+  if (loss.turrets === 0) return 'Турелей на ней не было.';
+  if (!loss.powered) return `Турелей: ${loss.turrets}, но без энергии они не стреляли.`;
+  return `Турелей: ${loss.turrets} — против волны не хватило.`;
+}
+
+export function platformLossMessage(loss: LostPlatform): string {
+  const galaxy = GALAXIES[loss.galaxyId]?.name;
+  return `Враги уничтожили «${loss.name}»${galaxy ? ` (${galaxy})` : ''}. ${platformLossReason(loss)}`;
+}
+
+/** Сколько последних потерь помнит панель: больше — уже не предупреждение, а архив. */
+const LOST_PLATFORMS_KEPT = 5;
+
+export const rememberLostPlatforms = (
+  known: readonly LostPlatform[],
+  fresh: readonly LostPlatform[],
+): LostPlatform[] => [...fresh, ...known].slice(0, LOST_PLATFORMS_KEPT);
+
+/** Что вывозит авто-транспортировка: правило живёт в platformExport.ts, здесь — его пересказ. */
+export const autoTransportRule = (fuelPerSecond: number, keepShare: number): string =>
+  `На базу уезжает только то, что производит сама платформа; сырьё для её же заводов — лишь сверх ${formatPercent(keepShare, 0)} склада. Груз караванов, топливо станций и энергия остаются. Рейс стоит ${formatNumber(fuelPerSecond)} ед. топлива в секунду на платформу и оплачивается, только когда есть что везти.`;

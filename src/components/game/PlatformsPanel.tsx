@@ -1,17 +1,35 @@
 import { useMemo } from 'react';
-import { useGameStore } from '../../features/gameStore';
+import { calculateCost, calculateCreditCost, useGameStore } from '../../features/gameStore';
+import { askConfirm } from '../../features/confirmStore';
 import { GALAXIES } from '../../core/constants/galaxies';
 import { formatNumber, D } from '../../core/math/format';
-import type { SpacePlatform } from '../../core/gameTypes';
+import type { LostPlatform, ResourceType, SpacePlatform } from '../../core/gameTypes';
 import { Shield, Zap, Package, TrendingUp, Trash2, Wrench, Settings } from 'lucide-react';
 import { notify } from '../../utils/notifications';
 import { GameIcon, IconText } from '../ui/icons';
 import { resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { totalTransportFuel } from '../../core/systems/transportFuel';
-import { computePlatformDefense, platformBuildLock } from '../../core/systems/platformDefense';
+import { PLATFORM_TURRET_IDS, computePlatformDefense, platformBuildLock } from '../../core/systems/platformDefense';
 import { fleetRoster } from '../../core/systems/fleetBattle';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { platformSafety } from '../../core/systems/platformSafety';
+import { buildDurationSeconds } from '../../core/systems/construction';
+import {
+  PLATFORM_CREDIT_COST,
+  PLATFORM_INFLUENCE_COST,
+  platformRepairCost,
+  type PlatformRepairType,
+} from '../../core/systems/platformCost';
+import { AUTO_TRANSPORT_FUEL_PER_SECOND, AUTO_TRANSPORT_KEEP_SHARE } from '../../core/systems/platformExport';
+import {
+  autoTransportRule,
+  canAffordTurret,
+  newPlatformMessage,
+  platformLossReason,
+  removePlatformMessage,
+  type NewPlatformFacts,
+} from '../../core/systems/platformTexts';
+import { PLATFORM_FIRST_WAVE_SECONDS, PLATFORM_WAVE_INTERVAL_SECONDS } from '../../core/systems/platformWaves';
 
 export function PlatformsPanel() {
   const currentGalaxyId = useGameStore((s) => s.galaxies.currentGalaxyId);
@@ -28,6 +46,8 @@ export function PlatformsPanel() {
   const repairPlatform = useGameStore((s) => s.repairPlatform);
   const setActivePlatform = useGameStore((s) => s.setActivePlatform);
   const activePlatformId = useGameStore((s) => s.galaxies.activePlatformId);
+  const lostPlatforms = useGameStore((s) => s.galaxies.lostPlatforms);
+  const dismissLostPlatforms = useGameStore((s) => s.dismissLostPlatforms);
 
   const resources = useGameStore((s) => s.resources);
   // Платформа — только когда открыта турель платформы (bigplan 58): иначе первая волна
@@ -47,7 +67,6 @@ export function PlatformsPanel() {
   const liquidFuel = resources.liquid_fuel?.amount ?? D(0);
   const gasoline = resources.gasoline?.amount ?? D(0);
   const totalFuel = totalTransportFuel({ reserve: fuelReserve, liquidFuel, gasoline });
-  const autoTransportPerSecond = D(0.1).mul(platforms.length);
 
   const handleBuyFuel = (amount: number) => {
     const cost = amount * 10; // 10 кредитов за единицу, см. buyFuel в сторе
@@ -59,16 +78,40 @@ export function PlatformsPanel() {
     notify.success(`Куплено ${formatNumber(amount)} ед. топлива`);
   };
 
-  const handleCreatePlatform = () => {
+  /** Что нужно знать до оплаты: первая волна придёт раньше, чем игрок накопит на турель (bigplan 71, А8). */
+  const newPlatformFacts = (cost: { credits: number; influence: number }): NewPlatformFacts | null => {
+    const state = useGameStore.getState();
+    const turret = state.buildings.find((b) => b.id === PLATFORM_TURRET_IDS[0]);
+    if (!turret) return null;
+    const turretCost = calculateCost(turret);
+    const turretCredits = calculateCreditCost(turret);
+    const missing = Object.fromEntries(
+      Object.entries(turretCost)
+        .map(([res, need]) => [res, D(need).sub(state.resources[res as ResourceType]?.amount ?? 0)] as const)
+        .filter(([, lack]) => lack.gt(0)),
+    );
+    return {
+      ...cost,
+      firstWaveSeconds: PLATFORM_FIRST_WAVE_SECONDS.get(),
+      waveIntervalSeconds: PLATFORM_WAVE_INTERVAL_SECONDS.get(),
+      turret: {
+        cost: turretCost,
+        credits: turretCredits,
+        missing,
+        // Кредиты на турель — из того, что останется после платформы.
+        missingCredits: turretCredits.sub(state.currency.credits.sub(cost.credits)).max(0),
+        buildSeconds: buildDurationSeconds(turret, turret.count),
+      },
+    };
+  };
+
+  const handleCreatePlatform = async () => {
     if (lockTech) {
       notify.warning(`Сначала изучите «${technologyLabel(lockTech)}»: без турели платформу сбивает первая волна`);
       return;
     }
 
-    const cost = {
-      credits: 50000,
-      influence: 1000,
-    };
+    const cost = { credits: PLATFORM_CREDIT_COST.get(), influence: PLATFORM_INFLUENCE_COST.get() };
 
     if (credits.lt(cost.credits)) {
       notify.warning(`Недостаточно кредитов! Требуется: ${formatNumber(cost.credits)}`);
@@ -77,6 +120,19 @@ export function PlatformsPanel() {
 
     if (influence.lt(cost.influence)) {
       notify.warning(`Недостаточно влияния! Требуется: ${formatNumber(cost.influence)}`);
+      return;
+    }
+
+    const facts = newPlatformFacts(cost);
+    if (
+      facts &&
+      !(await askConfirm({
+        title: `Построить платформу в галактике «${currentGalaxy.name}»?`,
+        message: newPlatformMessage(facts),
+        confirmText: 'Построить',
+        type: canAffordTurret(facts) ? 'confirm' : 'warning',
+      }))
+    ) {
       return;
     }
 
@@ -164,13 +220,9 @@ export function PlatformsPanel() {
             {autoTransportEnabled ? 'Включено' : 'Выключено'}
           </button>
         </div>
-        {autoTransportEnabled && (
-          <div className="mt-3 pt-3 border-t border-gray-700 text-xs text-gray-400">
-            Расход: 0.1 ед. топлива в секунду за каждую платформу — сейчас{' '}
-            <span className="text-cyan-400">{formatNumber(autoTransportPerSecond)}/сек</span>.
-            Энергия платформы не вывозится: она нужна её же зданиям.
-          </div>
-        )}
+        <div className="mt-3 pt-3 border-t border-gray-700 text-xs text-gray-400">
+          {autoTransportRule(AUTO_TRANSPORT_FUEL_PER_SECOND.get(), AUTO_TRANSPORT_KEEP_SHARE.get())}
+        </div>
       </div>
 
       {/* ——— Топливо перевозок: одно на караваны и авто-транспорт ——— */}
@@ -241,7 +293,7 @@ export function PlatformsPanel() {
       >
         <span className="text-xl"><GameIcon icon={lockTech ? 'lock' : '➕'} /></span>
         <span>Построить новую платформу</span>
-        <span className="text-xs opacity-75">(50,000 <GameIcon icon="💰" /> + 1,000 <GameIcon icon="🏛️" />)</span>
+        <span className="text-xs opacity-75">({formatNumber(PLATFORM_CREDIT_COST.get())} <GameIcon icon="💰" /> + {formatNumber(PLATFORM_INFLUENCE_COST.get())} <GameIcon icon="🏛️" />)</span>
       </button>
       {lockTech && (
         <div className="-mt-2 text-xs text-amber-300 bg-amber-900/20 border border-amber-700/40 rounded p-2">
@@ -250,6 +302,8 @@ export function PlatformsPanel() {
           зданиями и складом.
         </div>
       )}
+
+      <LostPlatformsBlock lost={lostPlatforms} onDismiss={dismissLostPlatforms} />
 
       {/* Platforms List */}
       {platformsInCurrentGalaxy.length === 0 ? (
@@ -294,16 +348,37 @@ export function PlatformsPanel() {
             <li>• Улучшение "Добыча" увеличивает скорость добычи на 50% за уровень</li>
             <li>• Улучшение "Защита" увеличивает HP (+50%), броню (+40%) и щиты (+50%, реген +30%) за уровень</li>
             <li>• Улучшение "Хранилище" увеличивает вместимость склада на 50% за уровень</li>
-            <li>• При включенной авто-транспортировке ресурсы доставляются на главную станцию (10%/сек) за топливо</li>
             <li>
-              • Врагов сбивает только «Защитная Турель», построенная на самой платформе; базовая турель
-              здесь не работает. Турели нужен «{resourceLabel('radar')}» — его продаёт биржа или делает
-              завод радаров (технология «{technologyLabel('radar_tech')}»)
+              • Врагов сбивают «Защитные Турели», построенные на самой платформе, и приписанные к ней
+              корабли; базовая турель здесь не работает. Без энергии турель не стреляет
             </li>
             <li>• Ресурсы платформы учитывают бонусы галактики, в которой она находится</li>
           </ul>
         </div>
       </div>
+    </div>
+  );
+}
+
+/** Погибшие платформы: плашка живёт пять секунд, а понять, куда делись вложения, нужно и через час. */
+function LostPlatformsBlock({ lost, onDismiss }: { lost: readonly LostPlatform[]; onDismiss: () => void }) {
+  if (lost.length === 0) return null;
+  return (
+    <div className="bg-red-900/20 border border-red-700/50 rounded-lg p-3 text-xs">
+      <div className="flex items-center justify-between gap-2 mb-1">
+        <span className="font-semibold text-red-300"><GameIcon icon="💥" /> Погибшие платформы</span>
+        <button onClick={onDismiss} className="text-gray-400 hover:text-white transition-colors">
+          Понятно
+        </button>
+      </div>
+      <ul className="space-y-1 text-red-200/80">
+        {lost.map((loss) => (
+          <li key={loss.id}>
+            {new Date(loss.at).toLocaleString('ru-RU', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}
+            {' — '}{loss.name}, {GALAXIES[loss.galaxyId]?.name}. {platformLossReason(loss)}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }
@@ -399,7 +474,7 @@ interface PlatformCardProps {
   platform: SpacePlatform;
   onUpgrade: (platformId: string, upgradeType: 'defense' | 'mining' | 'storage') => void;
   onRemove: (platformId: string) => void;
-  onRepair: (platformId: string, repairType: 'hull' | 'armor' | 'shield' | 'all') => void;
+  onRepair: (platformId: string, repairType: PlatformRepairType) => void;
   onManage: (platformId: string | null) => void;
   calculateCost: (currentLevel: number, upgradeType: string) => number;
   getUpgradeLabel: (type: 'defense' | 'mining' | 'storage') => string;
@@ -452,7 +527,15 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
     underAttack: platform.combat.underAttack,
     turretCount: defense.turretCount,
     shipCount,
+    hullRatio: hpPercent / 100,
   });
+  const credits = useGameStore((s) => s.currency.credits);
+  const repairs: { type: PlatformRepairType; label: string; className: string }[] = [
+    { type: 'hull', label: 'Корпус', className: 'bg-red-900/30 hover:bg-red-900/50 border-red-700/50 text-red-300' },
+    { type: 'armor', label: 'Броня', className: 'bg-orange-900/30 hover:bg-orange-900/50 border-orange-700/50 text-orange-300' },
+    { type: 'shield', label: 'Щиты', className: 'bg-cyan-900/30 hover:bg-cyan-900/50 border-cyan-700/50 text-cyan-300' },
+    { type: 'all', label: 'Всё', className: 'bg-green-900/30 hover:bg-green-900/50 border-green-700/50 text-green-300' },
+  ];
 
   return (
     <div className={`bg-gradient-to-br from-gray-800/80 to-gray-900/80 rounded-lg p-5 border transition-all ${
@@ -484,12 +567,17 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
             <Settings size={18} />
           </button>
           <button
-            onClick={() => {
+            onClick={async () => {
               // Платформа стоит 50 000 ₡ и 1 000 влияния, возврата нет, а кнопка стоит
-              // вплотную к «управлять». Один вопрос дешевле потерянной платформы.
-              if (confirm(`Удалить платформу «${platform.name}»? Постройки и всё, что лежит на её складе, пропадут без возврата.`)) {
-                onRemove(platform.id);
-              }
+              // вплотную к «управлять». Один вопрос дешевле потерянной платформы. Спрашиваем всегда:
+              // настройка «Подтверждение сноса» — про здания, а здесь уходит вся вторая база.
+              const agreed = await askConfirm({
+                title: `Удалить платформу «${platform.name}»?`,
+                message: removePlatformMessage(Object.keys(platform.grid.tiles ?? {}).length),
+                confirmText: 'Удалить',
+                type: 'alert',
+              });
+              if (agreed) onRemove(platform.id);
             }}
             className="text-red-400 hover:text-red-300 p-2 hover:bg-red-900/20 rounded transition-all"
             title="Удалить платформу"
@@ -512,7 +600,7 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
               .slice(0, 6)
               .map(([resType, res]) => (
                 <div key={resType} className="flex items-center justify-between bg-gray-800/50 px-2 py-1 rounded">
-                  <span className="text-gray-300">{resType}:</span>
+                  <span className="text-gray-300">{resourceLabel(resType)}:</span>
                   <span className="text-green-400 font-semibold">
                     {formatNumber(res!.amount)}
                   </span>
@@ -584,41 +672,26 @@ function PlatformCard({ platform, onUpgrade, onRemove, onRepair, onManage, calcu
         <div className="mt-3 pt-3 border-t border-gray-700">
           <div className="text-xs text-gray-400 mb-2 flex items-center gap-2">
             <Wrench size={14} />
-            <span>Ремонт (10<GameIcon icon="💰" />/HP, 5<GameIcon icon="💰" />/броня, 3<GameIcon icon="💰" />/щиты)</span>
+            <span>Ремонт</span>
           </div>
-          <div className="grid grid-cols-4 gap-2">
-            {hpPercent < 100 && (
-              <button
-                onClick={() => onRepair(platform.id, 'hull')}
-                className="bg-red-900/30 hover:bg-red-900/50 border border-red-700/50 hover:border-red-600 rounded px-2 py-1.5 text-xs text-red-300 transition-all"
-              >
-                HP
-              </button>
-            )}
-            {maxArmor.gt(0) && armorPercent < 100 && (
-              <button
-                onClick={() => onRepair(platform.id, 'armor')}
-                className="bg-orange-900/30 hover:bg-orange-900/50 border border-orange-700/50 hover:border-orange-600 rounded px-2 py-1.5 text-xs text-orange-300 transition-all"
-              >
-                Броня
-              </button>
-            )}
-            {shieldMaxHp.gt(0) && shieldPercent < 100 && (
-              <button
-                onClick={() => onRepair(platform.id, 'shield')}
-                className="bg-cyan-900/30 hover:bg-cyan-900/50 border border-cyan-700/50 hover:border-cyan-600 rounded px-2 py-1.5 text-xs text-cyan-300 transition-all"
-              >
-                Щиты
-              </button>
-            )}
-            {(hpPercent < 100 || armorPercent < 100 || shieldPercent < 100) && (
-              <button
-                onClick={() => onRepair(platform.id, 'all')}
-                className="bg-green-900/30 hover:bg-green-900/50 border border-green-700/50 hover:border-green-600 rounded px-2 py-1.5 text-xs text-green-300 transition-all"
-              >
-                Всё
-              </button>
-            )}
+          {/* Сумма на кнопке — та же, что спишется: ставка «за единицу» не говорила, хватит ли денег. */}
+          <div className="grid grid-cols-2 gap-2">
+            {repairs.map(({ type, label, className }) => {
+              const price = platformRepairCost({ hp, maxHp, armor, maxArmor, shieldHp, shieldMaxHp }, type);
+              if (price.lte(0)) return null;
+              const affordable = credits.gte(price);
+              return (
+                <button
+                  key={type}
+                  onClick={() => onRepair(platform.id, type)}
+                  disabled={!affordable}
+                  title={affordable ? undefined : `Не хватает ${formatNumber(price.sub(credits))} ₡`}
+                  className={`${className} border rounded px-2 py-1.5 text-xs transition-all disabled:cursor-not-allowed disabled:opacity-60`}
+                >
+                  {label} · <span className={affordable ? '' : 'text-red-400'}>{formatNumber(price)} ₡</span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

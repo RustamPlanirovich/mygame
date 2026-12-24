@@ -65,6 +65,7 @@ import type {
   ExpeditionState,
   FleetState,
   GalaxiesState,
+  LostPlatform,
   GalaxyId,
   GameEnding,
   GameState,
@@ -1625,6 +1626,24 @@ const decNotification = (raw: AnyRec): Notification => {
   return out;
 };
 
+const encLostPlatform = (src: LostPlatform) => ({
+  id: String(src.id),
+  name: str(src.name, ''),
+  galaxyId: String(src.galaxyId),
+  at: num(src.at, 0),
+  turrets: num(src.turrets, 0),
+  powered: bool(src.powered, true),
+});
+
+const decLostPlatform = (raw: AnyRec): LostPlatform => ({
+  id: str(raw.id, ''),
+  name: str(raw.name, 'Платформа'),
+  galaxyId: str(raw.galaxyId, INITIAL_GALAXIES.currentGalaxyId) as GalaxyId,
+  at: num(raw.at, 0),
+  turrets: num(raw.turrets, 0),
+  powered: bool(raw.powered, true),
+});
+
 interface SavedGalaxies {
   currentGalaxyId: string;
   unlockedGalaxies: string[];
@@ -1633,6 +1652,7 @@ interface SavedGalaxies {
   fuelReserve: DecStr;
   notifications: ReturnType<typeof encNotification>[];
   activePlatformId: string | null;
+  lostPlatforms: ReturnType<typeof encLostPlatform>[];
 }
 
 const encGalaxies = (src: GalaxiesState): SavedGalaxies => ({
@@ -1643,6 +1663,7 @@ const encGalaxies = (src: GalaxiesState): SavedGalaxies => ({
   fuelReserve: encD(src.fuelReserve),
   notifications: encArray(src.notifications, encNotification),
   activePlatformId: strOrNull(src.activePlatformId),
+  lostPlatforms: encArray(src.lostPlatforms, encLostPlatform),
 });
 
 const decGalaxies = (raw: unknown): GalaxiesState => {
@@ -1658,6 +1679,8 @@ const decGalaxies = (raw: unknown): GalaxiesState => {
     // string arithmetic on `fuelReserve.gte(...)` every frame.
     fuelReserve: decD(r.fuelReserve, INITIAL_GALAXIES.fuelReserve),
     notifications: decArray(r.notifications, decNotification),
+    // Старый сейв поля не знает — потерь в нём нет (bigplan 71, А8).
+    lostPlatforms: decArray(r.lostPlatforms, decLostPlatform),
   };
   if (out.unlockedGalaxies.length === 0) {
     out.unlockedGalaxies = [...INITIAL_GALAXIES.unlockedGalaxies];
@@ -2061,7 +2084,7 @@ const decRandomEvents = (raw: unknown): RandomEventsState => {
   return {
     activeEvents: decArray(r.activeEvents, decRandomEvent),
     eventHistory: decArray(r.eventHistory, (h) => ({
-      type: str(h.type, 'cosmic_anomaly') as RandomEvent['type'],
+      type: str(h.type, 'cosmic_anomaly') as RandomEventsState['eventHistory'][number]['type'],
       timestamp: num(h.timestamp, 0),
       title: str(h.title, ''),
     })),

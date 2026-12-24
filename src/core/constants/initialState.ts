@@ -267,6 +267,7 @@ export const INITIAL_GALAXIES: import('../gameTypes').GalaxiesState = {
   autoTransportEnabled: false,
   fuelReserve: D(1000), // Начальный запас топлива
   notifications: [],
+  lostPlatforms: [],
 };
 
 export const INITIAL_FLEET: import('../gameTypes').FleetState = {

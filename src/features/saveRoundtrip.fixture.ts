@@ -25,6 +25,7 @@ import type {
   GameEnding,
   GridState,
   MasteryCounters,
+  LostPlatform,
   Notification,
   PlatformCombatState,
   PlatformEnemy,
@@ -261,6 +262,11 @@ export function fullGameState(now: number): LoadedGameState {
         }),
       ],
       activePlatformId: PLATFORM_ID,
+      lostPlatforms: [
+        full<LostPlatform>({
+          id: 'platform_lost', name: 'Платформа 2', galaxyId: 'galaxy_2_gas_giants', at: now - 700, turrets: 2, powered: false,
+        }),
+      ],
     },
     fleet: {
       ships: [

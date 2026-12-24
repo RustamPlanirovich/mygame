@@ -17,6 +17,7 @@ import { useGameStore } from './gameStore';
 import { D } from '../core/math/format';
 import type { GridState, ResourceType, SpacePlatform } from '../core/gameTypes';
 import { createPlatformEnemy } from '../core/constants/enemies';
+import { platformRepairCost } from '../core/systems/platformCost';
 
 beforeEach(() => {
   useGameStore.getState().resetGame();
@@ -241,6 +242,47 @@ describe('платформа: оборона', () => {
     const after = useGameStore.getState().galaxies.platforms[0];
     expect(after.combat.turretCount).toBe(0);
     expect(after.combat.enemies[0].hp.toNumber()).toBe(hpBefore.toNumber());
+  });
+});
+
+describe('платформа: гибель и ремонт (bigplan 71)', () => {
+  it('погибшая платформа остаётся записью, а не только плашкой на пять секунд', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => ({
+      hp: D(1),
+      armor: D(0),
+      shieldHp: D(0),
+      combat: { ...p.combat, enemies: [{ ...createPlatformEnemy('pirate_raider', 1), dps: D(1000) }] },
+    }));
+    useGameStore.getState().tick(1);
+
+    const s = useGameStore.getState();
+    expect(s.galaxies.platforms).toHaveLength(0);
+    expect(s.galaxies.lostPlatforms).toMatchObject([{ id: platform.id, name: 'Тестовая', turrets: 0 }]);
+    // Журнал «События» и уведомление, которое ведёт в раздел платформ.
+    expect(s.randomEvents.eventHistory[0]).toMatchObject({ type: 'platform_lost' });
+    expect(s.randomEvents.eventHistory[0].title).toContain('Тестовая');
+    const notice = s.galaxies.notifications.find((n) => n.message.includes('Тестовая'));
+    expect(notice).toMatchObject({ section: 'platforms' });
+    expect(notice?.message).toContain('Турелей на ней не было');
+
+    useGameStore.getState().dismissLostPlatforms();
+    expect(useGameStore.getState().galaxies.lostPlatforms).toEqual([]);
+  });
+
+  it('ремонт списывает ровно ту сумму, что показана на кнопке', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, () => ({ hp: D(58), armor: D(150) }));
+    const damaged = useGameStore.getState().galaxies.platforms[0];
+    const price = platformRepairCost(damaged, 'all');
+    const before = useGameStore.getState().currency.credits;
+
+    useGameStore.getState().repairPlatform(platform.id, 'all');
+
+    const s = useGameStore.getState();
+    expect(price.toNumber()).toBe(942 * 10 + 50 * 5);
+    expect(before.sub(s.currency.credits).toNumber()).toBe(price.toNumber());
+    expect(s.galaxies.platforms[0].hp.toNumber()).toBe(1000);
   });
 });
 
