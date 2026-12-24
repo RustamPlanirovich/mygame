@@ -9,6 +9,7 @@ import Decimal from 'break_eternity.js';
 import { UI_COLOR, UI_EXTRA, UI_SET } from '../core/tuning/colorParams';
 import type { ColorParam } from '../core/tuning/tuning';
 import { tuneFields } from '../core/tuning/balance';
+import { CHAPTERS } from '../core/constants/chapters';
 import { formatRemaining } from '../core/systems/jobs';
 import { plural } from '../core/i18n/plural';
 import { formatNumber } from '../core/math/format';
@@ -35,6 +36,12 @@ export const SIGNAL_CONFIG = {
   TIME_WARP_DURATION: 60 * 1000,            // 60 секунд
   ENERGY_SURGE_DURATION: 60 * 1000,         // 60 секунд энергия бесплатна
   GOLDEN_COMET_CHANCE: 0.05,                // 5% шанс золотой кометы
+  // Награды последней главы; раньше неё — доля, см. signalChapterShare.
+  COMET_CREDITS: 100_000,
+  COMET_RESEARCH: 100,
+  COMET_DARK_MATTER: 10,
+  FIND_CREDITS: 10_000,
+  CHAPTER_POWER: 2,
 };
 // Бусты начали действовать только с п. 61 — их силу и длину администратор должен уметь поправить.
 tuneFields(SIGNAL_CONFIG, {
@@ -51,6 +58,11 @@ tuneFields(SIGNAL_CONFIG, {
     TIME_WARP_DURATION: { label: 'Искажение времени: длительность', unit: 'мс', min: 1000, max: 86_400_000, step: 1000 },
     ENERGY_SURGE_DURATION: { label: 'Энергетический скачок: сколько энергия бесплатна', unit: 'мс', min: 1000, max: 86_400_000, step: 1000 },
     GOLDEN_COMET_CHANCE: { label: 'Шанс золотой кометы', hint: '0.05 — каждый двадцатый сигнал', min: 0, max: 1, step: 0.01 },
+    COMET_CREDITS: { label: 'Золотая комета: кредиты в последней главе', hint: 'В ранних главах — доля от этого числа', unit: '₡', min: 0, max: 1e12, step: 1000 },
+    COMET_RESEARCH: { label: 'Золотая комета: очки исследований в последней главе', min: 0, max: 1e9, step: 10 },
+    COMET_DARK_MATTER: { label: 'Золотая комета: тёмная материя в последней главе', min: 0, max: 1e6, step: 1 },
+    FIND_CREDITS: { label: 'Удачная находка: кредиты в последней главе', hint: 'Её ресурсы растут по главам так же', unit: '₡', min: 0, max: 1e12, step: 1000 },
+    CHAPTER_POWER: { label: 'Рост наград по главам: степень', hint: 'Доля награды = (глава / число глав) в этой степени. 2 — в первой главе 1/49; 0 — одна сумма во всех главах', min: 0, max: 6, step: 0.5 },
   },
 });
 
@@ -93,12 +105,26 @@ export function generateRandomSignalType(): SignalType {
 }
 
 /**
- * Генерирует награду для сигнала
+ * Какая доля «последней главы» достаётся игроку главы `chapter` (bigplan 72).
+ *
+ * Суммы были одни на всю игру: комета приносила 100 000 ₡ и в первой главе, где весь забег зарабатывает
+ * меньше, — и бюджет главы решал один клик. Дальше последней главы награда не растёт, но и не падает.
+ */
+export function signalChapterShare(chapter: number): number {
+  return Math.min(1, Math.max(0, chapter / CHAPTERS.length)) ** SIGNAL_CONFIG.CHAPTER_POWER;
+}
+
+/**
+ * Генерирует награду для сигнала. `chapter` — номер главы сюжета: по нему растут суммы, которые не
+ * считаются от производства.
  */
 export function generateSignalReward(
   type: SignalType,
-  currentProduction: Partial<Record<ResourceType, Decimal>>
+  currentProduction: Partial<Record<ResourceType, Decimal>>,
+  chapter: number,
 ): SignalReward {
+  // Вниз до целого: «1.8 тёмной материи» на плашке и на счёте не бывает.
+  const byChapter = (full: number) => new Decimal(Math.floor(full * signalChapterShare(chapter)));
   switch (type) {
     case 'resource_cache': {
       // Награда = 5 минут текущего производства
@@ -148,16 +174,17 @@ export function generateSignalReward(
     case 'lucky_find': {
       // Случайные ресурсы + немного credits
       const resources: Partial<Record<ResourceType, Decimal>> = {
-        ore: new Decimal(5000),
-        ice: new Decimal(3000),
-        carbon: new Decimal(2000),
-        steel: new Decimal(1000),
+        ore: byChapter(5000),
+        ice: byChapter(3000),
+        carbon: byChapter(2000),
+        steel: byChapter(1000),
       };
       
       return {
         type: 'resources',
         resources,
-        credits: new Decimal(10000),
+        // По главам, как комета: иначе в начале игры частая находка стоила бы впятеро дороже редкой кометы.
+        credits: byChapter(SIGNAL_CONFIG.FIND_CREDITS),
       };
     }
 
@@ -183,9 +210,9 @@ export function generateSignalReward(
       return {
         type: 'resources',
         resources,
-        credits: new Decimal(100000),
-        researchPoints: new Decimal(100),
-        darkMatter: new Decimal(10),
+        credits: byChapter(SIGNAL_CONFIG.COMET_CREDITS),
+        researchPoints: byChapter(SIGNAL_CONFIG.COMET_RESEARCH),
+        darkMatter: byChapter(SIGNAL_CONFIG.COMET_DARK_MATTER),
       };
     }
 
@@ -198,7 +225,8 @@ export function generateSignalReward(
  * Создаёт новый сигнал
  */
 export function spawnSignal(
-  currentProduction: Partial<Record<ResourceType, Decimal>>
+  currentProduction: Partial<Record<ResourceType, Decimal>>,
+  chapter: number,
 ): ActiveSignal {
   const type = generateRandomSignalType();
   const now = Date.now();
@@ -217,7 +245,7 @@ export function spawnSignal(
     spawnedAt: now,
     expiresAt: now + duration,
     duration,
-    reward: generateSignalReward(type, currentProduction),
+    reward: generateSignalReward(type, currentProduction, chapter),
     claimed: false,
   };
 }

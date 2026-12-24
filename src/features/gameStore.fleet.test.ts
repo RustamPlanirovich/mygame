@@ -431,7 +431,7 @@ describe('сигналы (п. 61)', () => {
     return ore() - before;
   };
   const signal = (type: ActiveSignal['type'], over: Partial<ActiveSignal> = {}): ActiveSignal =>
-    ({ id: `sig_${type}`, type, position: { x: 0.5, y: 0.5 }, spawnedAt: now, expiresAt: now + 15_000, duration: 15_000, reward: generateSignalReward(type, {}), claimed: false, ...over }) as ActiveSignal;
+    ({ id: `sig_${type}`, type, position: { x: 0.5, y: 0.5 }, spawnedAt: now, expiresAt: now + 15_000, duration: 15_000, reward: generateSignalReward(type, {}, 1), claimed: false, ...over }) as ActiveSignal;
   const put = (activeSignal: ActiveSignal) => set((s) => ({ signalInterception: { ...s.signalInterception, activeSignal } }));
 
   it('«Производство ×7» действует семь раз и проходит', () => {

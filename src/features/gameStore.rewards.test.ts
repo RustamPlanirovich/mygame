@@ -8,9 +8,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { D } from '../core/math/format';
 import type { ActiveSignal } from '../core/gameTypes';
 import { useGameStore } from './gameStore';
+import { getSignalRewardDescription } from '../utils/signalHelpers';
 
 const S = () => useGameStore.getState();
-const inBuffer = (r: 'ore' | 'ice' | 'carbon') => D(S().grid.buffers.base?.[r] ?? '0').toNumber();
+const inBuffer = (r: 'ore' | 'ice' | 'carbon' | 'dark_matter') => D(S().grid.buffers.base?.[r] ?? '0').toNumber();
 const HOUR = 3600_000;
 
 function withOre(amount: number) {
@@ -116,6 +117,62 @@ describe('«Тайник» и энергия (bigplan 71)', () => {
     const { activeSignal, nextSignalAt } = cacheAt(850, 0);
     expect(activeSignal).toBeNull();
     expect(nextSignalAt).toBeGreaterThan(Date.now());
+  });
+});
+
+describe('«Золотая комета» по главам (bigplan 72)', () => {
+  /** Комета пришла и поймана. Возвращает обещанное на плашке, пришедшее на счёт и сообщение. */
+  const comet = () => {
+    // Меньше шанса кометы — выпадает она; место на карте от того же числа.
+    vi.spyOn(Math, 'random').mockReturnValue(0.01);
+    useGameStore.setState((s) => ({
+      signalInterception: { ...s.signalInterception, signalsEnabled: true, activeSignal: null, nextSignalAt: 0 },
+    }));
+    S().spawnNewSignal();
+    vi.restoreAllMocks();
+    const { id, type, reward } = S().signalInterception.activeSignal!;
+    expect(type).toBe('golden_comet');
+    const label = getSignalRewardDescription(reward);
+    const { credits, researchPoints } = S().currency;
+    const dark = inBuffer('dark_matter');
+    S().claimSignal(id);
+    return {
+      label,
+      credits: S().currency.credits.sub(credits).toNumber(),
+      research: S().currency.researchPoints.sub(researchPoints).toNumber(),
+      dark: inBuffer('dark_matter') - dark,
+      message: S().galaxies.notifications[0].message,
+    };
+  };
+  const chapter = (prestigeCount: number, ascensionCount = 0) => {
+    S().resetGame();
+    useGameStore.setState((s) => ({
+      prestige: { ...s.prestige, prestigeCount },
+      ascension: { ...s.ascension, ascensionCount },
+      resources: Object.fromEntries(Object.entries(s.resources).map(([id, r]) => [id, { ...r, production: D(0), max: D(1e6) }])) as typeof s.resources,
+    }));
+  };
+
+  it('на плашке ровно то, что придёт на счёт', () => {
+    chapter(0);
+    expect(comet()).toMatchObject({ label: '2.04K ₡, 2 очка исследований', credits: 2_040, research: 2, dark: 0 });
+    chapter(6);
+    const last = comet();
+    expect(last).toMatchObject({ label: '100.00K ₡, 100 очков исследований, 10 тёмной материи', credits: 100_000, research: 100, dark: 10 });
+    expect(last.message).toContain('100.00K ₡');
+  });
+
+  it('после вознесения глава — по престижам круга, дальше седьмой не растёт', () => {
+    chapter(0, 1);
+    expect(comet().credits).toBe(2_040);
+    chapter(15);
+    expect(comet().credits).toBe(100_000);
+  });
+
+  it('в «Карте дня» кредиты кометы — из первой главы, кем бы ни был игрок', () => {
+    chapter(12);
+    S().startDailyRun('2026-12-24', 42);
+    expect(comet().credits).toBe(2_040);
   });
 });
 

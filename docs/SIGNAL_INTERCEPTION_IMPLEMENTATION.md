@@ -80,7 +80,8 @@ export function generateRandomSignalType(): SignalType
 ```typescript
 export function generateSignalReward(
   type: SignalType,
-  currentProduction: Partial<Record<ResourceType, Decimal>>
+  currentProduction: Partial<Record<ResourceType, Decimal>>,
+  chapter: number   // номер главы сюжета: currentChapter(storyPrestigeOf(state)).number
 ): SignalReward
 ```
 
@@ -107,7 +108,7 @@ researchPoints = 30 RP (30 минут исследований)
 Бесплатная энергия на 1 минуту (множитель 1, энергия не расходуется)
 ```
 
-**lucky_find:**
+**lucky_find** — всё умножается на долю главы (ниже) и округляется вниз:
 ```typescript
 resources = {
   ore: 5000,
@@ -127,15 +128,29 @@ duration = 60 секунд
 **golden_comet:**
 ```typescript
 resources = currentProduction × 30 минут
+// × доля главы, вниз до целого
 credits = 100000
 researchPoints = 100
 darkMatter = 10
 ```
 
+**Доля главы** (bigplan 72): `(глава / 7)²`, с седьмой главы — 1. Раньше суммы были одни на всю игру, и
+в первой главе комета приносила больше, чем зарабатывал весь забег. После вознесения глава считается по
+престижам круга, в «Карте дня» — всегда первая. Суммы и степень — в редакторе игры, «Награды» →
+«Перехват сигналов».
+
+| Глава | 1 | 2 | 3 | 4 | 5 | 6 | 7+ |
+|---|---|---|---|---|---|---|---|
+| Комета, ₡ | 2 040 | 8 163 | 18 367 | 32 653 | 51 020 | 73 469 | 100 000 |
+| Комета, очки исследований | 2 | 8 | 18 | 32 | 51 | 73 | 100 |
+| Комета, тёмная материя | 0 | 0 | 1 | 3 | 5 | 7 | 10 |
+| Находка, ₡ | 204 | 816 | 1 836 | 3 265 | 5 102 | 7 346 | 10 000 |
+
 #### spawnSignal()
 ```typescript
 export function spawnSignal(
-  currentProduction: Partial<Record<ResourceType, Decimal>>
+  currentProduction: Partial<Record<ResourceType, Decimal>>,
+  chapter: number
 ): ActiveSignal
 ```
 

@@ -9717,7 +9717,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         currentProduction[type as ResourceType] = resState.production.div(boosted);
       }
 
-      let signal: ReturnType<typeof spawnSignal> | null = spawnSignal(currentProduction);
+      let signal: ReturnType<typeof spawnSignal> | null = spawnSignal(currentProduction, currentChapter(storyPrestigeOf(s)).number);
       if (signal.reward.resources) {
         // Энергии — не больше, чем примет накопитель; остальному остаток возместят кредитами.
         const resources = energyWithinRoom(signal.reward.resources, {
