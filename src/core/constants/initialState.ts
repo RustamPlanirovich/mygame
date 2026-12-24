@@ -30,7 +30,7 @@ import { EMPTY_MASTERY } from '../systems/demonMastery';
 import { BASE_ASCENSION_REQUIREMENTS } from './ascension';
 import { getTotalPrestigeBonuses } from './prestige';
 import { STARTER_QUESTS } from './quests';
-import { BASE_MAX_HP, FIRST_WAVE_DELAY_SECONDS } from './combatParams';
+import { BASE_MAX_HP, firstWaveDelaySeconds } from './combatParams';
 
 export const INITIAL_RESEARCH: ResearchState = {
   levels: {
@@ -715,7 +715,7 @@ export const INITIAL_COMBAT: CombatState = {
   shieldHp: D(0),
 
   enemies: [],
-  nextWaveAt: Date.now() + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
+  nextWaveAt: Date.now() + firstWaveDelaySeconds(true) * 1000,
   waveEndsAt: 0,
   nextSpawnAt: 0,
   

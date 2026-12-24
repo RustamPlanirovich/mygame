@@ -575,6 +575,7 @@ function collectRuleReadings(state: GameState): RuleReadings {
 }
 import { getMapDefinition, isMapUnlocked, isSandboxMap, nextMapAfter } from '../core/constants/maps';
 import { mapEffectsOf, mapYield } from '../core/systems/mapBonuses';
+import { buildingCostMultiplierOf, nextCopyCost, runCostMultiplierOf } from '../core/systems/buildingPrice';
 import {
   CULTURE_BUILDINGS,
   isCultureBuilding,
@@ -619,6 +620,9 @@ import {
   ENEMY_IMPACT_DAMAGE,
   FIRST_WAVE_DELAY_SECONDS,
   SPAWN_INTERVAL_SECONDS,
+  firstWaveDelaySeconds,
+  isFirstRun,
+  spawnIntervalSeconds,
   WAVE_DURATION_SECONDS,
   WAVE_INTERVAL_SECONDS,
 } from '../core/constants/combatParams';
@@ -4252,7 +4256,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             // Номер в волне — от её начала: он не зависит ни от длины шага, ни от числа убитых.
             const waveStart = waveEndsAt - WAVE_DURATION_SECONDS.get() * 1000;
             enemies.push(createEnemy(Math.max(0, Math.round((nextSpawnAt - waveStart) / (SPAWN_INTERVAL_SECONDS.get() * 1000)))));
-            nextSpawnAt += SPAWN_INTERVAL_SECONDS.get() * 1000;
+            nextSpawnAt += spawnIntervalSeconds(isFirstRun(state), state.stats.attacksDefended) * 1000;
             if (nextSpawnAt > waveEndsAt) break;
           }
         }
@@ -8016,7 +8020,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         baseMaxHp: BASE_MAX_HP.dec(),
         enemies: [],
         // Первая волна новой партии — с отсрочкой (Scens/18, §4), а не через минуту.
-        nextWaveAt: now + FIRST_WAVE_DELAY_SECONDS.get() * 1000,
+        nextWaveAt: now + firstWaveDelaySeconds(true) * 1000,
         waveEndsAt: 0,
         nextSpawnAt: 0,
       },
@@ -10376,17 +10380,8 @@ registerGameCreditsAdapter({
   },
 });
 
-/**
- * Множитель цены постройки: политики × скидка престижа («Квантовое Строительство», bigplan 59) × планета.
- * Одна функция на цену в панели, списание и советника — иначе показанное разойдётся со списанным.
- */
-export function buildingCostMultiplierOf(state: Pick<GameState, 'politics' | 'prestige' | 'maps'>): number {
-  return aggregatePolicyEffects(state.politics.activePolicies).buildingCost * runCostMultiplierOf(state);
-}
-
-/** Постоянная на весь забег часть цены: скидка престижа и планеты. По ней же считается возврат за снос. */
-const runCostMultiplierOf = (state: Pick<GameState, 'prestige' | 'maps'>): number =>
-  prestigeRunMultipliers(state.prestige).buildingCost * mapEffectsOf(state.maps.currentMapId).buildingCost;
+// Множитель и формула цены — в ядре: ими же ИКАР решает, влезет ли турель в накопитель (bigplan 71).
+export { buildingCostMultiplierOf };
 
 /**
  * Cost of the next copy of a building.
@@ -10403,13 +10398,7 @@ export const calculateCost = (
   building: Building,
   costMultiplier?: number,
 ): Partial<Record<ResourceType, Decimal>> => {
-  const policyMult = costMultiplier ?? buildingCostMultiplierOf(useGameStore.getState());
-
-  const cost: Record<string, Decimal> = {};
-  for (const [res, amount] of Object.entries(building.baseCost)) {
-    cost[res] = D(amount).mul(Math.pow(building.costFactor, building.count)).mul(D(policyMult));
-  }
-  return cost as Partial<Record<ResourceType, Decimal>>;
+  return nextCopyCost(building, costMultiplier ?? buildingCostMultiplierOf(useGameStore.getState()));
 };
 
 /**

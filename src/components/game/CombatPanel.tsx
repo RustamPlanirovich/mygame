@@ -9,7 +9,8 @@ import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_RE
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import { ShieldAlert } from 'lucide-react';
 import { BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
-import { GameIcon } from '../ui/icons';
+import { defenseStorageHint } from '../../core/systems/defenseAdvice';
+import { GameIcon, IconText } from '../ui/icons';
 
 export function CombatPanel() {
   const combat = useGameStore((s) => s.combat);
@@ -20,6 +21,7 @@ export function CombatPanel() {
   const steel = useGameStore((s) => s.resources.steel?.amount ?? D(0));
   const emergencyRepairBase = useGameStore((s) => s.emergencyRepairBase);
   const openIcarus = useUiStore((s) => s.openIcarus);
+  const storageHint = useGameStore(defenseStorageHint);
   const ships = useGameStore((s) => s.fleet.ships);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const guard = useMemo(
@@ -292,6 +294,11 @@ export function CombatPanel() {
         <div className="text-[10px] text-cyber-text-dim mt-2">
           <GameIcon icon="💡" /> При нехватке <GameIcon icon="⚡" /> эффективность турелей падает.
         </div>
+        {storageHint && (
+          <div className="text-[10px] text-yellow-400 mt-1">
+            <IconText>{storageHint}</IconText>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -45,6 +45,7 @@ import { FIRST_DEAL_AMOUNT, TRADER_WANTS, pickTraderWants } from '../constants/n
 import { RESOURCE_LABEL } from '../constants/labels';
 import { depositLabel } from '../i18n/label';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/baseDefenseStatus';
+import { defenseStorageHint } from '../systems/defenseAdvice';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
 export type IcarusChannel = 'critical' | 'system' | 'flavor';
@@ -125,6 +126,13 @@ const placeOpen = {
 /** Турель или щит уже поставлены — пусть даже ещё строятся. */
 function defensePlaced(state: GameState): boolean {
   return Object.values(state.grid.tiles).some((id) => id === BASE_TURRET_ID || id === BASE_SHIELD_ID);
+}
+
+/** Совет «нужна оборона» плюс то, без чего её не купить: места в накопителе (bigplan 71). */
+function withStorageHint(state: GameState, text: string): string {
+  // Тесты реплик собирают состояние по кусочкам — без каталога советовать нечего.
+  const hint = state.buildings && state.politics ? defenseStorageHint(state) : null;
+  return hint ? `${text} ${hint}` : text;
 }
 
 /** Турель или щит стоят и работают. */
@@ -286,7 +294,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // С работающей турелью «ничего нет» — неправда, а совет другой: её одной мало.
     dynamicText: (state) =>
       defenseWorking(state)
-        ? 'По станции работают. Прочность падает: обороны не хватает или ей не хватает энергии. Нужна вторая турель или щит.'
+        ? withStorageHint(state, 'По станции работают. Прочность падает: обороны не хватает или ей не хватает энергии. Нужна вторая турель или щит.')
         : 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
     when: (state) =>
       state.combat.enemies.length > 0 && state.combat.baseHp.lt(state.combat.baseMaxHp.mul(0.7)),
@@ -421,7 +429,10 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       const { baseHp, baseMaxHp } = state.combat;
       return baseHp.gte(baseMaxHp)
         ? 'Отбились. Корпус цел. Они ходят по расписанию — следующая через две минуты.'
-        : `Отбились, но корпус задет: осталось ${Math.floor(baseHp.div(baseMaxHp).mul(100).toNumber())} %. Они ходят по расписанию — следующая через две минуты, и обороны нужно больше.`;
+        : withStorageHint(
+            state,
+            `Отбились, но корпус задет: осталось ${Math.floor(baseHp.div(baseMaxHp).mul(100).toNumber())} %. Они ходят по расписанию — следующая через две минуты, и обороны нужно больше.`,
+          );
     },
     when: (state) => state.stats.attacksDefended === 1,
   },
