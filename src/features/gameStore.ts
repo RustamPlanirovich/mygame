@@ -215,13 +215,14 @@ import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedul
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
 import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
 import { placementRefusal, shortageOf } from '../core/systems/placement';
-import { isUpgradeUseful } from '../core/systems/upgradeUse';
+import { upgradeRefusal } from '../core/systems/upgradeUse';
 import {
   STARTER_MAP_DEPOSITS,
   absentOnGrid,
   drainDeposit,
   depositRatio,
   isDepositExhausted,
+  isTileRuined,
   requiredDepositForBuilding,
   rollRuinRefundRate,
   type DepositReserves,
@@ -1116,7 +1117,7 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
   const k = keyOf(coord);
   const building = state.buildings.find((b) => b.id === grid.tiles[k]);
   // Второе улучшение на клетку с работой не ставим; где уровень ничего не даёт — деньги не берём (п. 151).
-  if (!building || grid.tileJobs?.[k] || !isUpgradeUseful(building)) return state;
+  if (!building || grid.tileJobs?.[k] || upgradeRefusal(building, grid.depositReserves, k)) return state;
 
   const from = grid.tileLevels?.[k] || 1;
   const start = purseOf(state);
@@ -1139,6 +1140,18 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
     // Улучшение руками — мастерство Разгона (Scens/19, этап 5). «МАКС» и платформа, как и раньше, не в счёт.
     ...(maxSteps === 1 && target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
   };
+}
+
+/** Сказать, почему улучшения не будет. true — отказано: молчаливый отказ выглядит поломкой (bigplan 73). */
+function refuseUpgrade(state: GameState, coord: GridCoord): boolean {
+  const { grid } = activeGridOf(state);
+  const k = keyOf(coord);
+  const building = state.buildings.find((b) => b.id === grid.tiles[k]);
+  const refusal = building && upgradeRefusal(building, grid.depositReserves, k);
+  if (!refusal) return false;
+  playSfx('error');
+  state.addNotification({ type: 'warning', title: 'Улучшить нельзя', message: refusal });
+  return true;
 }
 
 /** Клетки всех сеток — чтобы понять, осталось ли где-нибудь здание этого типа. */
@@ -7939,6 +7952,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Building level system (Фаза 8.5)
   upgradeBuildingAt: (coord) => {
+    if (refuseUpgrade(get(), coord)) return;
     set((state) => queueUpgrade(state, coord, 1));
   },
 
@@ -7987,6 +8001,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   // Максимальное улучшение здания
   maxUpgradeBuildingAt: (coord: import('../core/gameTypes').GridCoord) => {
+    if (refuseUpgrade(get(), coord)) return;
     set((state) => queueUpgrade(state, coord, MAX_BUILDING_LEVEL));
   },
 
@@ -9128,6 +9143,12 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     if (!buildingId) {
       console.error('No building at this coordinate');
+      return;
+    }
+
+    // Руину не развивают: она не заработает и после (bigplan 73).
+    if (isTileRuined(requiredDepositForBuilding(buildingId), state.grid.depositReserves, k)) {
+      refuseUpgrade(state, coord);
       return;
     }
 

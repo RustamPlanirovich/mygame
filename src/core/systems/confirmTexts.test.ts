@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
-import { ascensionMessage, demolishMessage, formatRefund, prestigeMessage, sandboxExitMessage, scrapShipMessage } from './confirmTexts';
+import { ascensionMessage, demolishMessage, formatRefund, formatRefundRange, prestigeMessage, sandboxExitMessage, scrapShipMessage } from './confirmTexts';
 import { SHIP_DEFINITIONS } from '../constants/ships';
 
 const D = (n: number) => new Decimal(n);
@@ -11,6 +11,18 @@ describe('formatRefund', () => {
     expect(text).toContain('750');
     expect(text).toContain('кредиты 40');
     expect(text).not.toMatch(/steel|ore/);
+    expect(text.split(', ')).toHaveLength(2);
+  });
+});
+
+describe('возврат за руину', () => {
+  it('от и до по каждому ресурсу; одинаковые края — одно число', () => {
+    const text = formatRefundRange(
+      { refund: { steel: D(75), ore: D(0) }, refundCredits: D(300) },
+      { refund: { steel: D(150), ore: D(0) }, refundCredits: D(300) },
+    );
+    expect(text).toMatch(/75.*–150/);
+    expect(text).toMatch(/кредиты 300(\.0+)?$/);
     expect(text.split(', ')).toHaveLength(2);
   });
 });
