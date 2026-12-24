@@ -193,7 +193,8 @@ export function AdminOverview() {
                   {market.topTraders.map((trader) => (
                     <tr key={trader.playerId}>
                       <td className="max-w-[10rem] truncate" title={trader.email ?? undefined}>
-                        {trader.playerName ?? trader.email ?? `#${trader.playerId}`}
+                        {trader.playerName ?? `#${trader.playerId}`}
+                        {trader.email && <span className="text-content-muted"> · {trader.email}</span>}
                       </td>
                       <td className="text-right">
                         <Num title={trader.totalVolume}>{formatAmount(trader.totalVolume)}</Num>

@@ -2,10 +2,12 @@
  * Клиентская часть входа и восстановления (bigplan 55): разбор ссылки сброса, тексты ошибок,
  * совпадение правил пароля с сервером.
  */
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import * as server from '../../../server/auth-policy.js';
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, validateNewPassword } from './passwordPolicy';
 import { authErrorMessage } from './authErrors';
+import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, renameRule } from './playerName';
 import { parseResetToken } from './resetLink';
 import { supportContactHref } from './supportContact';
 import { describeUserAgent } from './userAgent';
@@ -21,6 +23,31 @@ describe('правила пароля совпадают с сервером', (
     for (const password of ['', 'a', 'a'.repeat(7), 'a'.repeat(8), 'IVAN@mail.ru', 'a'.repeat(513)]) {
       expect(validateNewPassword(password, email)).toBe(server.validateNewPassword(password, { email }));
     }
+  });
+});
+
+describe('имя в игре — то же, что на сервере (bigplan 73)', () => {
+  const code = readFileSync(new URL('../../../server/player-names.js', import.meta.url), 'utf8');
+
+  it('границы длины совпадают', () => {
+    expect(code).toContain(`NAME_MIN_LENGTH = ${NAME_MIN_LENGTH};`);
+    expect(code).toContain(`NAME_MAX_LENGTH = ${NAME_MAX_LENGTH};`);
+  });
+
+  it('на каждый отказ сервера есть свой текст', () => {
+    const refusals = [...new Set([...code.matchAll(/'(NAME_[A-Z_]+)'/g)].map((m) => m[1]))];
+    expect(refusals.length).toBeGreaterThanOrEqual(9);
+    const texts = refusals.map((error) => authErrorMessage({ error }));
+    expect(texts).not.toContain(authErrorMessage({ error: 'SOME_INTERNAL_CODE' }));
+    expect(new Set(texts).size).toBe(refusals.length);
+  });
+
+  it('частая смена — с датой, когда снова можно; правило — словами', () => {
+    const at = new Date(2026, 11, 31, 14, 5).getTime();
+    expect(authErrorMessage({ error: 'NAME_TOO_SOON', nextChangeAt: at })).toMatch(/Снова можно 31 декабря.*14:05/);
+    expect(renameRule(7)).toBe('Менять имя можно раз в неделю.');
+    expect(renameRule(0)).toContain('в любой момент');
+    expect(renameRule(14)).toContain('14 дн.');
   });
 });
 

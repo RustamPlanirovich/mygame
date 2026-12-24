@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Alert } from '../ui';
+import { NameField } from './NameForm';
 import { PasswordInput } from './PasswordInput';
 import { authErrorMessage } from '../../core/auth/authErrors';
 import { PASSWORD_MIN_LENGTH, validateNewPassword } from '../../core/auth/passwordPolicy';
+import { NAME_PRIVACY } from '../../core/auth/playerName';
 import { supportContactHref } from '../../core/auth/supportContact';
 import {
   checkResetToken,
@@ -54,16 +56,22 @@ const SupportContact = ({ contact, lead }: { contact: string | null | undefined;
  *
  * До bigplan 55 здесь были только «Вход» и «Регистрация»: игрок, забывший пароль, не находил
  * ни сброса, ни восстановления.
+ *
+ * Название и строка об игре — над окном (bigplan 73): новичок видел тёмный экран и слово «Вход», а название и о чём
+ * игра узнавал на заставке, то есть уже после входа.
  */
 export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => {
   const [mode, setMode] = useState<Mode>(resetToken ? 'reset' : 'login');
   const [email, setEmail] = useState('');
+  const [gameName, setGameName] = useState('');
   const [password, setPassword] = useState('');
   const [passwordRepeat, setPasswordRepeat] = useState('');
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
-  const [recovery, setRecovery] = useState<RecoveryOptions | null>(null);
+  /** null — ещё спрашиваем; 'unknown' — сервер не ответил, и что он умеет, неизвестно. */
+  const [recovery, setRecovery] = useState<RecoveryOptions | 'unknown' | null>(null);
+  const [recoveryAttempt, setRecoveryAttempt] = useState(0);
   const [resetSentTo, setResetSentTo] = useState<string | null>(null);
   const [resetCheck, setResetCheck] = useState<ResetCheck>({ status: 'checking' });
 
@@ -72,12 +80,13 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
     let cancelled = false;
     void getRecoveryOptions().then((result) => {
       if (cancelled) return;
-      setRecovery(result.ok ? result : { email: false, contact: null, passwordMinLength: PASSWORD_MIN_LENGTH });
+      // Обрыв связи — не «писем не отправляем»: раньше форма говорила второе в обоих случаях.
+      setRecovery(result.ok ? result : 'unknown');
     });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [recoveryAttempt]);
 
   // Ссылка из письма: сразу говорим, жива ли она, а не после того, как игрок придумал пароль.
   useEffect(() => {
@@ -128,7 +137,7 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
       }
     }
     setLoading(true);
-    const result = mode === 'login' ? await login(email, password) : await register(email, password);
+    const result = mode === 'login' ? await login(email, password) : await register(email, password, gameName);
     if (result.ok && result.token) {
       await completeSignIn(result.token);
       return;
@@ -190,11 +199,21 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
     </div>
   );
 
-  const linkButton = 'w-full text-xs text-content-muted transition-colors hover:text-content-primary';
+  // Нажимаемое — не ниже 44 px: строка в 16 px на телефоне доставалась не с первого раза.
+  const linkButton = 'w-full py-3.5 text-xs text-content-muted transition-colors hover:text-content-primary sm:py-2.5';
+  const field = 'min-h-11 w-full px-2.5 py-1.5 text-sm sm:min-h-0';
 
   return (
-    <div className="modal-backdrop z-50 flex items-center justify-center">
-      <div className="panel z-50 mx-4 w-full max-w-sm p-6">
+    // По центру — полями auto, а не justify-center: с клавиатурой телефона верх высокой формы уезжал бы за экран.
+    <div className="modal-backdrop z-50 flex flex-col items-center overflow-y-auto p-4">
+      <header className="mb-4 mt-auto max-w-sm text-center">
+        <h1 className="text-xl font-semibold tracking-wide text-content-primary">PROTOCOL: YGGDRASIL</h1>
+        <p className="mt-1 text-sm text-accent">Космический industrial idle</p>
+        <p className="mt-1 text-xs text-content-muted">
+          Стройте базу, она работает и без вас. Играть можно в браузере и с телефона.
+        </p>
+      </header>
+      <div className="panel mb-auto w-full max-w-sm p-6">
         <h2 className="mb-5 text-center text-lg font-semibold">{title}</h2>
 
         {(mode === 'login' || mode === 'register') && (
@@ -210,10 +229,20 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
                 autoCapitalize="none"
                 autoCorrect="off"
                 spellCheck={false}
-                className="w-full px-2.5 py-1.5 text-sm"
+                className={field}
                 required
               />
             </label>
+
+            {mode === 'register' && (
+              <label className="block">
+                <span className="stat-label mb-1 block">Имя в игре</span>
+                <NameField value={gameName} onChange={setGameName} />
+                <span className="mt-1 block text-xs text-content-muted">
+                  {NAME_PRIVACY} Можно оставить пустым: будете «Игрок-…» с номером, а своё имя выберете потом в «Профиле».
+                </span>
+              </label>
+            )}
 
             <label className="block">
               <span className="stat-label mb-1 flex items-baseline justify-between">
@@ -240,23 +269,25 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
 
             {errorBox}
 
-            <button type="submit" disabled={loading} className="btn-primary btn-block mt-1">
+            <button type="submit" disabled={loading} className="btn-primary btn-lg btn-block mt-1">
               {loading ? 'Загрузка...' : mode === 'login' ? 'Войти' : 'Зарегистрироваться'}
             </button>
 
-            {mode === 'login' && (
-              <button type="button" onClick={() => switchMode('forgot')} className={linkButton}>
-                Забыли пароль?
+            {mode === 'login' ? (
+              <>
+                {/* Новичку нужна кнопка, а не бледная строка под «Забыли пароль?» (bigplan 73). */}
+                <button type="button" onClick={() => switchMode('register')} className="btn btn-lg btn-block">
+                  Начать новую игру
+                </button>
+                <button type="button" onClick={() => switchMode('forgot')} className={linkButton}>
+                  Забыли пароль?
+                </button>
+              </>
+            ) : (
+              <button type="button" onClick={() => switchMode('login')} className={linkButton}>
+                Уже есть аккаунт? Войдите
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={() => switchMode(mode === 'login' ? 'register' : 'login')}
-              className={linkButton}
-            >
-              {mode === 'login' ? 'Нет аккаунта? Зарегистрируйтесь' : 'Уже есть аккаунт? Войдите'}
-            </button>
           </form>
         )}
 
@@ -264,6 +295,20 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
           <div className="space-y-3">
             {recovery === null ? (
               <p className="text-center text-xs text-content-muted">Загрузка…</p>
+            ) : recovery === 'unknown' ? (
+              <>
+                <Alert tone="warning">{authErrorMessage('NETWORK')}</Alert>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRecovery(null);
+                    setRecoveryAttempt((n) => n + 1);
+                  }}
+                  className="btn-primary btn-lg btn-block"
+                >
+                  Повторить
+                </button>
+              </>
             ) : resetSentTo ? (
               <>
                 <Alert tone="info" title="Проверьте почту">
@@ -292,23 +337,33 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
                     autoCorrect="off"
                     spellCheck={false}
                     autoFocus
-                    className="w-full px-2.5 py-1.5 text-sm"
+                    className={field}
                     required
                   />
                 </label>
                 {errorBox}
-                <button type="submit" disabled={loading} className="btn-primary btn-block">
+                <button type="submit" disabled={loading} className="btn-primary btn-lg btn-block">
                   {loading ? 'Отправляем…' : 'Отправить ссылку'}
                 </button>
                 <SupportContact contact={recovery.contact} lead="Нет доступа к почте? Напишите администрации:" />
               </form>
             ) : (
               <>
-                <Alert tone="warning" title="Письмом восстановить пока нельзя">
-                  Отправка писем на сервере ещё не настроена. Напишите администрации: вам пришлют
-                  одноразовую ссылку, по которой вы сами зададите новый пароль.
+                <Alert tone="warning" title="Письмом восстановить нельзя: сервер их не отправляет">
+                  Аккаунт и база на месте. Новый пароль вы зададите сами по одноразовой ссылке — её создаёт
+                  администратор.
                 </Alert>
-                <SupportContact contact={recovery.contact} lead="Связаться:" />
+                {recovery.contact ? (
+                  <SupportContact contact={recovery.contact} lead="Попросите ссылку здесь:" />
+                ) : (
+                  /* Раньше — «напишите администрации» и ни слова куда. Адреса нет, но путь есть (bigplan 73). */
+                  <div className="space-y-1.5 text-xs text-content-muted">
+                    <p className="text-content-primary">Как получить ссылку:</p>
+                    <p>1. Игра ещё открыта в другом браузере или на другом устройстве? Напишите оттуда: «Чат» → «Связь».</p>
+                    <p>2. Нигде не открыта — попросите того, кто дал вам адрес игры, передать это администратору.</p>
+                    <p>Назовите e-mail, с которым регистрировались.</p>
+                  </div>
+                )}
               </>
             )}
             <button type="button" onClick={() => switchMode('login')} className={linkButton}>
@@ -325,7 +380,7 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
             {resetCheck.status === 'invalid' && (
               <>
                 <Alert tone="danger">{resetCheck.message}</Alert>
-                <button type="button" onClick={() => switchMode('forgot')} className="btn-primary btn-block">
+                <button type="button" onClick={() => switchMode('forgot')} className="btn-primary btn-lg btn-block">
                   Запросить новую ссылку
                 </button>
               </>
@@ -351,7 +406,7 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
                   <PasswordInput value={passwordRepeat} onChange={setPasswordRepeat} autoComplete="new-password" />
                 </label>
                 {errorBox}
-                <button type="submit" disabled={loading} className="btn-primary btn-block">
+                <button type="submit" disabled={loading} className="btn-primary btn-lg btn-block">
                   {loading ? 'Сохраняем…' : 'Сохранить и войти'}
                 </button>
                 <p className="text-3xs text-content-faint">

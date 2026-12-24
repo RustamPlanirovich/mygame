@@ -18,6 +18,8 @@ export const MAX_CONTACT_LENGTH = 2000;
 export interface ContactThread {
   playerId: string;
   playerName: string;
+  /** Почта: имя игрок мог сменить, а счёт его ищут по ней. Приходит только персоналу. */
+  email: string;
   online: boolean;
   context: { chapter?: number; step?: string };
   /** Сколько сообщений игрока ждут ответа. */

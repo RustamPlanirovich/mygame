@@ -11,6 +11,9 @@ import { useUiStore } from '../../features/uiStore';
 import { getSaveSession, useSaveSession } from '../../features/saveRevision';
 import { ProfileStats } from './ProfileStats';
 import { AccountSecurity } from '../auth/AccountSecurity';
+import { NameForm } from '../auth/NameForm';
+import { nextChangeLabel } from '../../core/auth/playerName';
+import { useOwnNameStore } from '../../features/ownNameStore';
 
 /**
  * Куда сейчас пишется прогресс. Игрок видел только кнопку «Управление сохранениями»
@@ -45,6 +48,50 @@ const PROFILE_TABS = [
   { id: 'account' as const, label: 'Аккаунт' },
   { id: 'stats' as const, label: 'Статистика' },
 ];
+
+/**
+ * «Имя в игре» — под ним игрока видят остальные (bigplan 73). До этого другим показывалось начало почты, и нигде,
+ * включая эту страницу, об этом не говорилось.
+ */
+function OwnNameRow() {
+  const own = useOwnNameStore((s) => s.own);
+  const load = useOwnNameStore((s) => s.load);
+  const [editing, setEditing] = useState(false);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (own && editing) {
+    const close = () => setEditing(false);
+    return (
+      <NameForm initial={own.chosen ? own.name : ''} renameDays={own.renameDays} onSaved={close}>
+        <button type="button" className="btn min-h-11 px-4 py-3 sm:min-h-0 sm:py-1.5" onClick={close}>Отмена</button>
+      </NameForm>
+    );
+  }
+  return (
+    <div className="text-sm">
+      <div className="flex items-center gap-2">
+        <User className="h-4 w-4 shrink-0 text-cyber-green" />
+        <span className="text-cyber-text-dim">Имя в игре:</span>
+        <span className="min-w-0 break-words font-semibold text-content-primary">{own?.name ?? '…'}</span>
+        <button
+          type="button"
+          className="btn ml-auto min-h-11 shrink-0 px-3 py-3 text-xs sm:min-h-0 sm:py-1.5"
+          disabled={!own || own.nextChangeAt !== null}
+          onClick={() => setEditing(true)}
+        >
+          Изменить
+        </button>
+      </div>
+      {/* Причина серой кнопки — рядом с ней, а не отказом после нажатия. */}
+      <p className="text-xs text-cyber-text-dim">
+        Его видят другие игроки.{own?.nextChangeAt && ` Сменить снова можно ${nextChangeLabel(own.nextChangeAt)}.`}
+      </p>
+    </div>
+  );
+}
 
 export const ProfilePanel = ({
   onShowSaveManager,
@@ -219,13 +266,17 @@ export const ProfilePanel = ({
           <User className="w-5 h-5" />
           Профиль пользователя
         </h3>
-        
+
+        <OwnNameRow />
+
         {sessionInfo && (
           <div className="space-y-2 text-sm">
             <div className="flex items-center gap-2 text-cyan-400">
               <Mail className="w-4 h-4" />
               <span className="text-cyber-text-dim">Email:</span>
-              <span className="font-mono">{sessionInfo.email}</span>
+              <span className="min-w-0 break-words font-mono">{sessionInfo.email}</span>
+              {/* Не «только вы»: её видит и администрация — по почте она находит счёт. */}
+              <span className="text-xs text-cyber-text-dim">другие игроки не видят</span>
             </div>
             
             <div className="flex items-center gap-2 text-green-400">

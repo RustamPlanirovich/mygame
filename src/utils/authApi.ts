@@ -7,6 +7,7 @@
  */
 import { parseResetToken } from '../core/auth/resetLink';
 import type { AuthErrorPayload } from '../core/auth/authErrors';
+import type { OwnName } from '../core/auth/playerName';
 import {
   clearAllUserData,
   getAuthHeaders,
@@ -47,8 +48,17 @@ export interface SignInPayload {
 export const login = (email: string, password: string) =>
   post<SignInPayload>('/api/auth/login', { email, password });
 
-export const register = (email: string, password: string) =>
-  post<SignInPayload>('/api/auth/register', { email, password });
+/** Пустое имя — не ошибка: сервер даст «Игрок-…», и сменить его можно в «Профиле». */
+export const register = (email: string, password: string, gameName: string) =>
+  post<SignInPayload>('/api/auth/register', { email, password, gameName });
+
+export const getOwnName = () => call<OwnName>('/api/profile/name', {}, true);
+
+export const changeOwnName = (name: string) =>
+  call<OwnName>('/api/profile/name', { method: 'PUT', body: JSON.stringify({ name }) }, true);
+
+/** «Оставить так»: больше не предлагать выбрать имя — ни здесь, ни на другом устройстве. */
+export const keepOwnName = () => post('/api/profile/name/later', {}, true);
 
 export interface RecoveryOptions {
   /** Сервер умеет отправить письмо со ссылкой. */

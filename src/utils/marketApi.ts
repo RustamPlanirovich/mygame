@@ -619,13 +619,11 @@ export async function cancelOffer(offerId: string): Promise<OfferActionResponse>
 // ==========================================
 
 /**
- * Имя игрока для показа: сервер возвращает email (users.email), а светить
- * чужие адреса в публичном списке предложений незачем.
+ * Имя игрока для показа. Имя есть у каждого и приходит с сервера готовым (`server/player-names.js`, bigplan 73). Номер
+ * счёта вместо имени не показываем: по нему видно, сколько в игре людей и кто пришёл раньше.
  */
-export function displayPlayerName(name: string | null | undefined, fallbackId?: string | null): string {
-  if (!name) return fallbackId ? `Игрок #${fallbackId}` : 'Игрок';
-  const at = name.indexOf('@');
-  return at > 0 ? name.slice(0, at) : name;
+export function displayPlayerName(name: string | null | undefined, _playerId?: string | null): string {
+  return name || 'Игрок';
 }
 
 /**
