@@ -720,7 +720,11 @@ export const INITIAL_COMBAT: CombatState = {
   nextWaveAt: Date.now() + firstWaveDelaySeconds(true) * 1000,
   waveEndsAt: 0,
   nextSpawnAt: 0,
-  
+
+  threat: 0,
+  wave: null,
+  lastWave: null,
+
   // Base regen tracking
   lastDamageAt: 0,
   baseRegenPerSecond: D(0),

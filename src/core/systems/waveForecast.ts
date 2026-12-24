@@ -1,0 +1,291 @@
+/**
+ * ВЫДЕРЖИТ ЛИ БАЗА СЛЕДУЮЩУЮ ВОЛНУ — прогоном самой волны (bigplan 72).
+ *
+ * Пока волны были одинаковы, хватало счёта турелей: «есть — значит, обороны хватает». Растущей волне
+ * такой ответ врёт, поэтому раздел «Бой», шапка и ИКАР спрашивают здесь. Формулой не обойтись: враги
+ * идут по одному, у щита свой запас, часть волны перехватывает флот, — и дешевле сыграть волну
+ * обычными числами, чем объяснять, почему формула разошлась с боем. Порядок действий — тот же, что в
+ * боевом блоке `tick`; сверяет их `gameStore.waves.test.ts`.
+ *
+ * Состав и скорости — средние, поэтому живая волна бывает чуть легче или тяжелее.
+ */
+
+import type Decimal from 'break_eternity.js';
+import type { Enemy, GameState } from '../gameTypes';
+import {
+  computeAegisAutoRepairPerSecond,
+  computeAegisShieldBoostMultiplier,
+  computeAegisSmartTargetingEnabled,
+  computeAegisTurretOverdriveMultiplier,
+} from '../constants/aegis';
+import {
+  BASE_REGEN_PER_SECOND,
+  ENEMY_IMPACT_DAMAGE,
+  SPAWN_INTERVAL_SECONDS,
+  WAVE_DURATION_SECONDS,
+  isFirstRun,
+  softWaveShare,
+} from '../constants/combatParams';
+import { getMapDefinition } from '../constants/maps';
+import { computeNanoAttackDpsPerSecond, computeNanoRepairHpPerSecond } from '../constants/nanoSwarm';
+import { computeCombatMultiplier } from '../constants/progression';
+import { megastructureEffects } from '../constants/megastructures';
+import { prestigeRunMultipliers } from '../constants/prestige';
+import { aggregatePolicyEffects } from '../production/policyEffects';
+import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
+import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from './baseDefenseStatus';
+import { energyNet } from './energyBalance';
+import { BASE_POST, FleetSession, baseNeedDps, fleetWaveShare, isIntercepted } from './fleetBattle';
+import { ENEMY_TRAITS, enemyDamageFactor, typicalEnemy } from './waveEnemies';
+import { isCleanWave, threatChapter, waveDamageFactor, wavePower, type ThreatInput } from './waveThreat';
+
+/** Оборона базы обычными числами, со всеми множителями. */
+export interface WaveDefense {
+  /** Урон турелей и нано-роя в секунду при полном накопителе. */
+  dps: number;
+  fleetDps: number;
+  shieldHp: number;
+  shieldMax: number;
+  /** Восстановление щита, пока идёт волна, и от нано-роя. */
+  shieldRegen: number;
+  hull: number;
+  hullMax: number;
+  hullRepair: number;
+  smartTargeting: boolean;
+}
+
+export interface WaveOutcome {
+  /** Сколько врагов долетело до базы и сколько их было. */
+  leaked: number;
+  total: number;
+  /** Сколько прочности потеряет корпус. */
+  hullLost: number;
+}
+
+/** Урон турелей базы в секунду — одна формула на бой и на расчёт наперёд. */
+export function baseTurretDps(
+  dps: Decimal,
+  count: number,
+  mult: { combat: Decimal; proximity: number; overdrive: number; damage: number; defense: number },
+): Decimal {
+  // Политики дают турелям обе ручки: damage — как любому оружию, defense — как оборонительному сооружению.
+  return dps.mul(mult.combat).mul(mult.proximity).mul(mult.overdrive).mul(count).mul(mult.damage).mul(mult.defense);
+}
+
+const STEP = 0.2;
+/** Самый медленный враг долетает раньше; предел — на случай правок скорости в редакторе. */
+const FLIGHT_LIMIT_SECONDS = 120;
+const FIELD_LIMIT = 40;
+
+interface Foe {
+  type: Enemy['type'];
+  hp: number;
+  speed: number;
+  distance: number;
+  order: number;
+}
+
+/** Сыграть одну волну. `share` — какая часть врагов придёт (первые волны первого забега). */
+export function playWave(defense: WaveDefense, power: number, share = 1): WaveOutcome {
+  const duration = WAVE_DURATION_SECONDS.get();
+  const interval = SPAWN_INTERVAL_SECONDS.get();
+  const damage = waveDamageFactor(power);
+  const impact = ENEMY_IMPACT_DAMAGE.dec().toNumber() * damage;
+  const fleetShare = fleetWaveShare(defense.fleetDps);
+  let { hull, shieldHp } = defense;
+  let foes: Foe[] = [];
+  let nextSpawn = 0;
+  let total = 0;
+  let leaked = 0;
+  let hullLost = 0;
+
+  const strike = (amount: number) => {
+    const absorbed = Math.min(shieldHp, amount);
+    shieldHp -= absorbed;
+    hull -= amount - absorbed;
+    hullLost += amount - absorbed;
+  };
+  const shoot = (budget: number) => {
+    let left = budget;
+    while (left > 0 && foes.length > 0) {
+      let at = 0;
+      if (defense.smartTargeting) for (let i = 1; i < foes.length; i++) if (foes[i].hp > foes[at].hp) at = i;
+      const hp = foes[at].hp;
+      if (hp > left) foes[at].hp = hp - left;
+      else foes.splice(at, 1);
+      left -= hp;
+    }
+  };
+
+  for (let time = 0; time < duration + FLIGHT_LIMIT_SECONDS; time += STEP) {
+    const active = time < duration;
+    if (!active && foes.length === 0) break;
+    if (active) shieldHp = Math.min(defense.shieldMax, shieldHp + defense.shieldRegen * STEP);
+    while (active && time >= nextSpawn && foes.length < FIELD_LIMIT) {
+      const order = Math.round(nextSpawn / interval);
+      const { type, hp, speed } = typicalEnemy(order);
+      foes.push({ type, hp: hp * power, speed, distance: 1, order });
+      total++;
+      nextSpawn += interval / share;
+    }
+    foes = foes.filter((foe) => {
+      foe.distance -= foe.speed * STEP;
+      if (foe.distance > 0) return true;
+      leaked++;
+      strike(impact);
+      return false;
+    });
+    let fleetBudget = defense.fleetDps * STEP;
+    foes = foes.filter((foe) => {
+      if (fleetBudget <= 0 || !isIntercepted(foe.order, fleetShare)) return true;
+      const hp = foe.hp;
+      foe.hp -= fleetBudget;
+      fleetBudget -= hp;
+      return foe.hp > 0;
+    });
+    shoot(defense.dps * STEP);
+    for (const foe of foes) {
+      const traits = ENEMY_TRAITS[foe.type];
+      const near = enemyDamageFactor(foe.distance, traits.contactRange);
+      if (near <= 0) continue;
+      const raw = traits.dps.toNumber() * damage * near * STEP;
+      const pierce = raw * traits.shieldPierce;
+      hull -= pierce;
+      hullLost += pierce;
+      strike(raw - pierce);
+    }
+    // Ремонт в бою не уменьшает потерю: угроза считает пропущенные удары, а не остаток прочности.
+    hull = Math.min(defense.hullMax, hull + defense.hullRepair * STEP);
+    if (hull <= 0) return { leaked: leaked + foes.length, total, hullLost: defense.hullMax };
+  }
+  return { leaked, total, hullLost };
+}
+
+/** Сколько секунд обороне приходится работать: сама волна и долёт последних врагов. */
+const FIGHT_TAIL_SECONDS = 9;
+
+/** Какую часть боя турели и щиты проработают при нынешнем накопителе и приходе энергии. */
+function energyShare(state: DefenseInput, turrets: number, shields: number): number {
+  const building = (id: string) => state.buildings.find((b) => b.id === id);
+  const perSecond =
+    ((building(BASE_TURRET_ID)?.combat?.energyPerSecond.toNumber() ?? 0) * turrets +
+      (building(BASE_SHIELD_ID)?.defense?.energyPerSecond.toNumber() ?? 0) * shields) *
+    prestigeRunMultipliers(state.prestige).energyConsumption *
+    megastructureEffects(state.megastructures.built).energyConsumption;
+  if (!(perSecond > 0)) return 1;
+  const seconds = WAVE_DURATION_SECONDS.get() + FIGHT_TAIL_SECONDS;
+  const income = Math.max(0, energyNet(state).toNumber());
+  return Math.min(1, state.resources.energy.amount.toNumber() / (perSecond * seconds) + income / perSecond);
+}
+
+export type DefenseInput = Pick<
+  GameState,
+  | 'aegis' | 'artifacts' | 'buildings' | 'combat' | 'energyConsumption' | 'energyDemonRent' | 'energyOther'
+  | 'energyProduction' | 'fleet' | 'grid' | 'megastructures' | 'nanoSwarm' | 'politics' | 'prestige' | 'research'
+  | 'resources'
+>;
+
+/** Оборона, которая встретит следующую волну: с резервом флота и с поправкой на накопитель. */
+export function waveDefenseOf(state: DefenseInput): WaveDefense {
+  const counts = countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs);
+  const countOf = (id: string) => counts.find((c) => c.id === id)?.count ?? 0;
+  const turret = state.buildings.find((b) => b.id === BASE_TURRET_ID);
+  const shield = state.buildings.find((b) => b.id === BASE_SHIELD_ID)?.defense;
+  const turrets = turret?.combat ? countOf(BASE_TURRET_ID) : 0;
+  const shields = shield ? countOf(BASE_SHIELD_ID) : 0;
+  const levels = state.aegis.levels;
+  const { specials } = aggregatePolicyEffects(state.politics.activePolicies);
+  const combat = computeCombatMultiplier(state.research.levels).mul(
+    calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).combatPower,
+  );
+
+  const turretDps = turrets === 0 ? 0 : baseTurretDps(turret!.combat!.dps, turrets, {
+    combat,
+    proximity: turret!.proximityMultiplier ?? 1,
+    overdrive: computeAegisTurretOverdriveMultiplier(levels.turret_overdrive ?? 0),
+    damage: specials.damage,
+    defense: specials.defense,
+  }).toNumber();
+  const { total, allocation } = state.nanoSwarm;
+  const nanoDps = computeNanoAttackDpsPerSecond(total, allocation.attack ?? 0, combat).mul(specials.damage).toNumber();
+
+  const fleet = new FleetSession(state.fleet, specials.damage);
+  fleet.engage(BASE_POST, baseNeedDps);
+
+  const fed = energyShare(state, turrets, shields);
+  const shieldMax = shields === 0 ? 0 : shield!.shieldMaxHp.mul(shields).mul(specials.defense).toNumber();
+  const moduleRegen = shields === 0 ? 0 : shield!.shieldRegenPerSecond
+    .mul(combat).mul(computeAegisShieldBoostMultiplier(levels.shield_boost ?? 0)).mul(shields).toNumber();
+
+  return {
+    dps: turretDps * fed + nanoDps,
+    fleetDps: fleet.dps(BASE_POST),
+    shieldHp: Math.min(shieldMax, state.combat.shieldHp.toNumber()),
+    shieldMax,
+    shieldRegen: moduleRegen * fed + computeNanoRepairHpPerSecond(total, allocation.repair ?? 0, combat).toNumber(),
+    hull: state.combat.baseHp.toNumber(),
+    hullMax: state.combat.baseMaxHp.toNumber(),
+    hullRepair: computeAegisAutoRepairPerSecond(levels.auto_repair ?? 0),
+    smartTargeting: computeAegisSmartTargetingEnabled(levels),
+  };
+}
+
+export type NextWaveInput = DefenseInput & ThreatInput & Pick<GameState, 'maps'>;
+
+export interface NextWave {
+  chapter: number;
+  threat: number;
+  power: number;
+  /** Какая часть врагов придёт: меньше единицы — учебная волна первого забега. */
+  share: number;
+  /** Есть чем встречать: турель, щит или корабли. */
+  armed: boolean;
+  outcome: WaveOutcome;
+  /** `holds` — отобьётся чисто, `leaks` — кто-то прорвётся, `breaks` — потеряет половину корпуса и больше. */
+  verdict: 'holds' | 'leaks' | 'breaks';
+}
+
+/** Следующая волна и чем она кончится. `null` — на мирной карте волн нет. */
+export function nextWave(state: NextWaveInput): NextWave | null {
+  if (getMapDefinition(state.maps.currentMapId ?? '')?.modifiers.includes('peaceful')) return null;
+  const chapter = threatChapter(state);
+  const { threat } = state.combat;
+  const power = wavePower(chapter, threat);
+  const share = softWaveShare(isFirstRun(state), state.stats.attacksDefended);
+  const defense = waveDefenseOf(state);
+  const standing = countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs);
+  // Задетый корпус до волны ещё подлечится: без этого сразу после пробоины совет хоронил бы базу дважды.
+  const waitSeconds = Math.max(0, state.combat.nextWaveAt - Date.now()) / 1000;
+  const hull = Math.min(defense.hullMax, defense.hull + BASE_REGEN_PER_SECOND.dec().toNumber() * waitSeconds);
+  const outcome = playWave({ ...defense, hull }, power, share);
+  const lostShare = outcome.hullLost / Math.max(1, defense.hullMax);
+  return {
+    chapter,
+    threat,
+    power,
+    share,
+    armed: defense.fleetDps > 0 || standing.some((building) => building.count > 0),
+    outcome,
+    verdict: isCleanWave(lostShare) ? 'holds' : lostShare >= 0.5 ? 'breaks' : 'leaks',
+  };
+}
+
+/** Самая сильная волна, которую база отобьёт без потерь: с ней игрок сравнивает следующую. */
+export function heldPower(state: DefenseInput): number {
+  const defense = waveDefenseOf(state);
+  // Мера обороны, а не дня: недочиненный корпус на неё не влияет.
+  const whole = { ...defense, hull: defense.hullMax };
+  const holds = (power: number) => isCleanWave(playWave(whole, power).hullLost / Math.max(1, whole.hullMax));
+  let low = 0;
+  let high = 1;
+  while (holds(high) && high < 1e9) {
+    low = high;
+    high *= 2;
+  }
+  for (let i = 0; i < 8; i++) {
+    const middle = (low + high) / 2;
+    if (holds(middle)) low = middle;
+    else high = middle;
+  }
+  return low;
+}

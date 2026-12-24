@@ -121,6 +121,10 @@ export function mapRunPatch(
     ...state.combat,
     enemies: [], // Убираем всех врагов
     waveEndsAt: 0,
+    // Угроза — счётчик этой базы: на пустом поле новой планеты прежняя раздавила бы стартовую турель.
+    threat: 0,
+    wave: null,
+    lastWave: null,
     // Новая карта — новая база с нуля: та же отсрочка первой волны, что и у новой партии (Scens/18, §4).
     nextWaveAt: isPeaceful ? Date.now() + 999999999 : Date.now() + firstWaveDelaySeconds(isFirstRun(state) && opts.seed === undefined) * 1000,
   };

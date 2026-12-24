@@ -3,6 +3,7 @@ import type Decimal from 'break_eternity.js';
 import type { Job } from './systems/jobs';
 import type { CultureState } from './gameTypes.culture';
 import type { GuildBoost } from './systems/guildBoosts';
+import type { WaveReport, WaveRun } from './systems/waveThreat';
 
 export type ResourceType = 
   | 'energy' 
@@ -499,6 +500,8 @@ export interface Enemy {
   speed: number;
   /** Номер в волне: по нему флот решает, кого перехватить (core/systems/fleetBattle.ts). */
   order?: number;
+  /** Сила волны, с которой он пришёл (core/systems/waveThreat.ts). Нет — паспортный враг. */
+  power?: number;
 }
 
 export interface CombatState {
@@ -512,6 +515,12 @@ export interface CombatState {
   nextWaveAt: number;
   waveEndsAt: number;
   nextSpawnAt: number;
+
+  /** Угроза: от неё растёт сила волн, ниже нуля — послабление (core/systems/waveThreat.ts, bigplan 72). */
+  threat: number;
+  /** Волна, исход которой ещё не решён; null — подводить нечего. */
+  wave: WaveRun | null;
+  lastWave: WaveReport | null;
 
   // Base regen tracking
   lastDamageAt: number; // Timestamp когда база последний раз получила урон

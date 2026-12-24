@@ -19,7 +19,7 @@ import type {
   MegastructureId,
   EndingId,
 } from '../core/gameTypes';
-import { D, formatNumber, formatPercent } from '../core/math/format.ts';
+import { D, formatMultiplier, formatNumber, formatPercent } from '../core/math/format.ts';
 import { RESOURCE_LABEL } from '../core/constants/labels';
 import { SAVE_VERSION, serializeGame, deserializeGame, migrateSave, type LoadedGameState } from './gameSave';
 // Финансы — отдельный store, поэтому их снимок добавляется к payload здесь, а не внутри
@@ -637,6 +637,8 @@ import {
   WAVE_INTERVAL_SECONDS,
 } from '../core/constants/combatParams';
 import { ENEMY_TRAITS, createEnemy, enemyDamageFactor, pickMaxHpEnemyIndex } from '../core/systems/waveEnemies';
+import { baseTurretDps } from '../core/systems/waveForecast';
+import { closeWave, startWave, waveDamageFactor } from '../core/systems/waveThreat';
 import {
   INITIAL_MARKET,
   MARKET_UPDATE_SECONDS,
@@ -4078,6 +4080,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Флот на этот шаг: один на бой базы, платформ и караванов (core/systems/fleetBattle.ts, п. 147).
       const fleet = new FleetSession(state.fleet, specials.damage);
       let baseUnderAttack = false;
+      // Награда за отбитую волну (waveThreat.ts): валюты считаются ниже, начисляем вместе с ними.
+      let waveRewardCredits = D_ZERO;
       // Note: We now process combat even when baseHp <= 0 to handle regen
       {
         let baseHp = state.combat.baseHp;
@@ -4086,6 +4090,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         let waveEndsAt = state.combat.waveEndsAt;
         let nextSpawnAt = state.combat.nextSpawnAt;
         let lastDamageAt = state.combat.lastDamageAt ?? 0;
+        // Сила волны и то, чего она стоила корпусу, — core/systems/waveThreat.ts (bigplan 72).
+        let { threat, wave, lastWave } = state.combat;
 
         let defenseEnergyNeedPerSecond = D(0);
         let defenseEnergyUsedPerSecond = D(0);
@@ -4170,6 +4176,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           if (now >= nextWaveAt && enemies.length === 0) {
             waveEndsAt = now + WAVE_DURATION_SECONDS.get() * 1000;
             nextSpawnAt = now;
+            wave = startWave(state);
             // waveInterval > 1 — нападения реже (пацифистские политики). Длительность самой
             // волны не трогаем: политика обещает более редкие атаки, а не более короткие.
             nextWaveAt = now + WAVE_INTERVAL_SECONDS.get() * 1000 * specials.waveInterval;
@@ -4204,7 +4211,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               type: 'attack',
               title: '⚔️ Атака на базу',
               message:
-                `Оборона: турелей ${turretCount}, щитов ${shieldCount}. ${fleetLine}` +
+                `Сила волны ${formatMultiplier(wave?.power ?? 1)}. Оборона: турелей ${turretCount}, щитов ${shieldCount}. ${fleetLine}` +
                 'Во время волны турели и щиты едят энергию — чем сильнее её не хватает, тем слабее они работают; при пустом накопителе молчат.',
             });
           }
@@ -4262,7 +4269,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           while (now >= nextSpawnAt && enemies.length < 40) {
             // Номер в волне — от её начала: он не зависит ни от длины шага, ни от числа убитых.
             const waveStart = waveEndsAt - WAVE_DURATION_SECONDS.get() * 1000;
-            enemies.push(createEnemy(Math.max(0, Math.round((nextSpawnAt - waveStart) / (SPAWN_INTERVAL_SECONDS.get() * 1000)))));
+            enemies.push(createEnemy(Math.max(0, Math.round((nextSpawnAt - waveStart) / (SPAWN_INTERVAL_SECONDS.get() * 1000))), wave?.power));
             nextSpawnAt += spawnIntervalSeconds(isFirstRun(state), state.stats.attacksDefended) * 1000;
             if (nextSpawnAt > waveEndsAt) break;
           }
@@ -4274,7 +4281,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           for (const enemy of enemies) {
             const distance = enemy.distance - enemy.speed * dt;
             if (distance <= 0) {
-              let dmg = ENEMY_IMPACT_DAMAGE.dec();
+              let dmg = ENEMY_IMPACT_DAMAGE.dec().mul(waveDamageFactor(enemy.power ?? 1));
               if (shieldHp.gt(0)) {
                 const absorbed = shieldHp.min(dmg);
                 shieldHp = shieldHp.sub(absorbed).max(D(0));
@@ -4313,7 +4320,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           }
           const shot = enemies.length - survivors.length;
           if (shot > 0) {
-            const impact = ENEMY_IMPACT_DAMAGE.dec().toNumber();
+            const impact = ENEMY_IMPACT_DAMAGE.dec().toNumber() * waveDamageFactor(wave?.power ?? 1);
             enemyKillsThisTick += shot;
             fleet.reward(BASE_POST, shot);
             fleet.hit(BASE_POST, impact * shot, impact);
@@ -4348,18 +4355,14 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
             newResources.energy.amount = getBuf(buffers, baseKey, 'energy').min(stockCeiling(newResources.energy.amount, newResources.energy.max));
 
-            // Apply Turret Overdrive multiplier to damage.
-            // Турели получают обе политические ручки: damage — как любое оружие игрока,
-            // defense — как оборонительное сооружение.
-            let damage = turretCombat.dps
-              .mul(combatMult)
-              .mul(turretProximityMult)
-              .mul(aegisTurretOverdriveMult)
-              .mul(turretCount)
-              .mul(dt)
-              .mul(ratio)
-              .mul(specials.damage)
-              .mul(specials.defense);
+            // Множители — в baseTurretDps: по той же формуле раздел «Бой» считает, выдержит ли база волну.
+            let damage = baseTurretDps(turretCombat.dps, turretCount, {
+              combat: combatMult,
+              proximity: turretProximityMult,
+              overdrive: aegisTurretOverdriveMult,
+              damage: specials.damage,
+              defense: specials.defense,
+            }).mul(dt).mul(ratio);
             const nextEnemies: Enemy[] = enemies.map((e) => ({ ...e }));
 
             while (damage.gt(0) && nextEnemies.length > 0) {
@@ -4417,7 +4420,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             const factor = enemyDamageFactor(enemy.distance, traits.contactRange);
             if (factor <= 0) continue;
 
-            const raw = traits.dps.mul(dt).mul(D(factor));
+            const raw = traits.dps.mul(dt).mul(D(factor * waveDamageFactor(enemy.power ?? 1)));
             const pierce = raw.mul(D(traits.shieldPierce)).min(raw).max(D(0));
             const toShield = raw.sub(pierce).max(D(0));
 
@@ -4452,10 +4455,11 @@ export const useGameStore = create<GameState>((set, get) => ({
           for (const enemy of enemies) {
             const traits = ENEMY_TRAITS[enemy.type];
             const f = enemyDamageFactor(enemy.distance, traits.contactRange);
+            const dps = traits.dps.mul(waveDamageFactor(enemy.power ?? 1));
             if (f > 0) {
-              enemyPressurePerSecond = enemyPressurePerSecond.add(traits.dps.mul(D(f)));
+              enemyPressurePerSecond = enemyPressurePerSecond.add(dps.mul(D(f)));
             }
-            enemyPressurePotentialPerSecond = enemyPressurePotentialPerSecond.add(traits.dps);
+            enemyPressurePotentialPerSecond = enemyPressurePotentialPerSecond.add(dps);
           }
         }
 
@@ -4485,6 +4489,32 @@ export const useGameStore = create<GameState>((set, get) => ({
         if (baseHp.lte(0) && enemies.length > 0) {
           enemies = [];
         }
+
+        /*
+         * Исход волны — когда улетел последний враг, а не когда кончился её срок: треть врагов долетает
+         * уже после него. Пробитый корпус отмечаем сразу: враги исчезли, и дальше терять нечего.
+         */
+        if (wave) {
+          if (baseDamageTaken.gt(0) || baseHp.lte(0)) {
+            wave = {
+              ...wave,
+              hullLost: baseHp.lte(0) ? baseMaxHp.toNumber() : wave.hullLost + baseDamageTaken.toNumber(),
+            };
+          }
+          if (!waveActive && enemies.length === 0) {
+            lastWave = closeWave(wave, {
+              threat,
+              hullMax: baseMaxHp.toNumber(),
+              defended: turretCount + shieldCount > 0 || fleet.force(BASE_POST) !== null,
+              alive: baseHp.gt(0),
+              peakValuePerSec: state.prestige.runPeakValuePerSec ?? D_ZERO,
+            });
+            waveRewardCredits = lastWave.credits;
+            threat = lastWave.threatAfter;
+            wave = null;
+          }
+        }
+
         // Пустой список прежний: новый массив читался бы как «в бою что-то изменилось» (п. 173).
         if (enemies.length === 0 && state.combat.enemies.length === 0) enemies = state.combat.enemies;
 
@@ -4497,6 +4527,9 @@ export const useGameStore = create<GameState>((set, get) => ({
           nextWaveAt,
           waveEndsAt,
           nextSpawnAt,
+          threat,
+          wave,
+          lastWave,
           lastDamageAt,
           baseRegenPerSecond,
           defenseEnergyNeedPerSecond,
@@ -4639,6 +4672,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         proximityMultipliers: currencyProximityMultipliers(buildingsWithProximity, policyEffects.buildingTypeMultipliers),
       });
       let nextCurrency = currencyStep.currency;
+      if (waveRewardCredits.gt(0)) {
+        nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.add(waveRewardCredits) };
+      }
       if (samplingOutput) baseOutputMeter.research = currencyStep.researchIncome;
 
       /*
