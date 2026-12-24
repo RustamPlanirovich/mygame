@@ -82,15 +82,15 @@ export function ChapterIntroModal() {
       }
     >
       <div className="space-y-4 p-4">
-        <blockquote className="border-l-2 border-cyan-500/60 pl-3 text-sm italic leading-relaxed text-cyan-100">
-          <span className="mr-1 not-italic text-xs text-cyan-400">ИКАР:</span>
+        <blockquote className="border-l-2 border-info/60 pl-3 text-sm italic leading-relaxed text-content-primary">
+          <span className="mr-1 not-italic text-[0.75rem] text-info">ИКАР:</span>
           <IconText>{intro.line}</IconText>
         </blockquote>
         <p className="text-sm text-content-secondary">{intro.opens}</p>
         {newCycle && (
           <div className="rounded border border-purple-400/40 p-3">
             <p className="text-sm font-bold text-purple-300">Вознесение {ascension.ascensionCount} дало:</p>
-            <ul className="mt-1.5 space-y-0.5 text-xs text-content-secondary">
+            <ul className="mt-1.5 space-y-0.5 text-[0.75rem] text-content-secondary">
               {ascensionRewardLines(ascension.ascensionCount, ascension.upgrades, 'открылось').map((line) => (
                 <li key={line}>{line}</li>
               ))}
@@ -104,11 +104,11 @@ export function ChapterIntroModal() {
         {quantumPoints > 0 && prestigeOpen && (
           <Spend have={`${formatPoints(quantumPoints)} QP`} onSpend={() => spend('upgrades')} />
         )}
-        {inSandbox && <p className="text-xs text-cyber-yellow">{SANDBOX_RULES}</p>}
+        {inSandbox && <p className="text-[0.75rem] text-warning">{SANDBOX_RULES}</p>}
         {goal && (
           <div className="rounded border border-cyber-green/40 p-3">
             <p className="text-sm text-cyber-green">Первая цель: {goal.task}</p>
-            <p className="mt-1.5 text-xs leading-snug text-cyber-text-dim">{goal.why}</p>
+            <p className="mt-1.5 text-[0.75rem] leading-snug text-content-secondary">{goal.why}</p>
           </div>
         )}
       </div>

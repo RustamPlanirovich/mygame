@@ -57,7 +57,7 @@ describe('что можно изучать сейчас', () => {
     expect(costs).toEqual([...costs].sort((a, b) => a - b));
   });
 
-  it('за чертежом — не в списке, а названо отдельно, и только пока чертёж есть в магазине главы', () => {
+  it('за чертежом — не в списке, а названо отдельно, и только в главе, где он уже есть', () => {
     know(...techPath('biotechnology', get()).steps.slice(0, -1));
     expect(blueprintsAhead(get()).map((bp) => bp.id)).not.toContain('bp_biotech');
     useGameStore.setState((s) => ({ prestige: { ...s.prestige, prestigeCount: 6 } }));

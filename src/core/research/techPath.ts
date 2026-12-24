@@ -41,16 +41,17 @@ export function techPath(target: TechnologyId, state: GameState): TechPath {
 export const technologiesNow = (state: GameState): TechnologyId[] =>
   freeTechnologyChoices(state).sort((a, b) => TECHNOLOGIES[a].cost - TECHNOLOGIES[b].cost);
 
-/** Чертежи, которые прямо сейчас держат технологию: предпосылки изучены, а чертёж из магазина главы не куплен. */
+/**
+ * Чертежи, которые прямо сейчас держат технологию: предпосылки изучены, а чертёж не куплен. Чертежей будущих глав
+ * здесь не бывает: их технологии выше потолка эр.
+ */
 export function blueprintsAhead(state: GameState): QuantumBlueprint[] {
-  const prestige = chapterPrestigeOf(state);
-  const maxEra = maxEraForPrestige(prestige);
+  const maxEra = maxEraForPrestige(chapterPrestigeOf(state));
   const ahead = Object.values(TECHNOLOGIES).flatMap((tech) => {
     const blueprint = blueprintForTechnology(tech.id);
     const ready =
       blueprint &&
       tech.era <= maxEra &&
-      blueprint.prestigeRequired <= prestige &&
       !isBlueprintOwned(blueprint, state) &&
       canResearchTechnology(tech.id, state.research.technologies, Number.POSITIVE_INFINITY);
     return ready ? [blueprint] : [];
