@@ -56,7 +56,7 @@ function outsideSources(resource: ResourceType, state: SupplyState, gate: Buildi
     if (isSpotBuyOpen(resource, state.buildings, gate)) {
       sources.push({ text: 'купите на «Рынке» во вкладке «Спот»', place: { kind: 'spot' } });
     } else if (isTradeable(resource)) {
-      sources.push({ text: 'поищите у других игроков: «Рынок», вкладка «Глобальная»', place: { kind: 'exchange' } });
+      sources.push({ text: 'поищите у других игроков: «Рынок», вкладка «Игроки»', place: { kind: 'exchange' } });
     }
   }
   // Торговец возит только то, чего нет под ногами (generateDeals).

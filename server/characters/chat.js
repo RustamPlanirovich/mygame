@@ -145,8 +145,8 @@ export function pickDue(messages, speakers, { now, waitMs, guild = false }) {
 /** Ответ о товаре без нейросети: провайдер молчит или лимит вышел, а заявка настоящая. */
 export function offerLine(state, resource) {
   const order = state?.orders.find((o) => o.resource === resource);
-  if (!order) return 'Заявки сейчас нет. Появится — увидите на бирже.';
-  return `${order.type === 'buy' ? 'Беру' : 'Продаю'} ${say(order.q)} ${GOODS[resource].gen} по ${say(order.p)} ₡. Заявка на бирже.`;
+  if (!order) return 'Заявки сейчас нет. Появится — увидите на «Рынке», вкладка «Игроки».';
+  return `${order.type === 'buy' ? 'Беру' : 'Продаю'} ${say(order.q)} ${GOODS[resource].gen} по ${say(order.p)} ₡. Заявка: «Рынок», «Игроки».`;
 }
 
 /** Ответ на просьбу об усилении без нейросети — по настоящей казне. `guild` — CharacterGuild, свежая. */

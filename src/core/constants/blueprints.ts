@@ -60,7 +60,7 @@ export const QUANTUM_BLUEPRINTS: readonly QuantumBlueprint[] = [
   {
     id: 'bp_bitcoin_farm',
     name: 'Ферма биткоинов',
-    description: 'Кредиты из энергии. Единственный их источник, пока биржи нет.',
+    description: 'Кредиты из энергии. Единственный их источник, пока рынок закрыт.',
     prestigeRequired: 0,
     cost: 8,
     buildings: ['bitcoin_farm_mk1'],
@@ -110,7 +110,7 @@ export const QUANTUM_BLUEPRINTS: readonly QuantumBlueprint[] = [
   {
     id: 'bp_entertainment',
     name: 'Индустрия развлечений',
-    description: 'Музыка, кино, игры, стриминг, VR: отрасль с самой дорогой продукцией на бирже.',
+    description: 'Музыка, кино, игры, стриминг, VR: отрасль с самой дорогой продукцией на рынке.',
     prestigeRequired: 4,
     cost: 60,
     technologies: ['entertainment_industry', 'digital_media'],

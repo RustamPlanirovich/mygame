@@ -374,7 +374,7 @@ describe.skipIf(!url)('Станции персонажей — PostgreSQL', () =
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       await say(ann, 'Литейщик, есть сталь?');
       await chat.tick(now);
-      expect((await said()).at(-1)[1]).toMatch(/^Продаю \d+ стали по [\d,]+ ₡\. Заявка на бирже\.$/);
+      expect((await said()).at(-1)[1]).toMatch(/^Продаю \d+ стали по [\d,]+ ₡\. Заявка: «Рынок», «Игроки»\.$/);
       // Нейросеть отвечает, но про заявку не знает — разработчика ради этого не зовём.
       provider = () => ({ action: 'handoff', reason: 'нет в знаниях' });
       await say(ann, 'Литейщик, так почём сталь?', 4);

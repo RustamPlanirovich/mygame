@@ -37,11 +37,10 @@ export function BrokerIncome() {
   }
   return (
     <p className="text-xs text-content-muted">
-      {period}:{' '}
-      <span className="font-mono text-accent">+{formatNumber(credits)} ₡</span>
+      {period}: {credits.gt(0) && <span className="font-mono text-accent">+{formatNumber(credits)} ₡</span>}
       {energy.gt(0) && (
         <>
-          {' и '}
+          {credits.gt(0) && ' и '}
           <span className="font-mono text-accent">+{formatNumber(energy)}</span> <GameIcon icon="⚡" />
         </>
       )}

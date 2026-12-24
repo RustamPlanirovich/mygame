@@ -15,9 +15,9 @@ export function supplyLink(place: SupplyPlace | null): IcarusLink | null {
     case 'prestige':
       return { label: 'Престиж', target: { kind: 'section', section: 'prestige' } };
     case 'spot':
-      return { label: 'Рынок базы', target: { kind: 'section', section: 'market', marketTab: 'spot' } };
+      return { label: 'Рынок: спот', target: { kind: 'section', section: 'market', marketTab: 'spot' } };
     case 'exchange':
-      return { label: 'Биржа', target: { kind: 'section', section: 'market', marketTab: 'global' } };
+      return { label: 'Рынок: игроки', target: { kind: 'section', section: 'market', marketTab: 'global' } };
     case 'trader':
       return { label: 'Торговец', target: { kind: 'section', section: 'trader' } };
     case 'platforms':

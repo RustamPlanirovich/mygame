@@ -143,11 +143,11 @@ export const RULE_METRICS: Record<RuleMetric, RuleMetricMeta> = {
   market_price: {
     id: 'market_price',
     group: 'market',
-    label: 'Цена на бирже',
+    label: 'Цена на рынке',
     needsResource: true,
     tradeableOnly: true,
     unit: '₡',
-    hint: 'Текущая биржевая цена ресурса за единицу.',
+    hint: 'Текущая цена ресурса на «Споте» за единицу.',
     defaultValue: 10,
   },
   building_health: {
@@ -870,7 +870,7 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     id: 'sell_on_peak',
     name: 'Продавать на пике цены',
     emoji: '📈',
-    description: 'Включает авто-продажу, когда биржевая цена поднялась выше порога.',
+    description: 'Включает авто-продажу, когда цена на рынке поднялась выше порога.',
     build: (ctx, seed) =>
       ctx.tradeableProduced
         ? makeRule(seed, 'Продавать на пике цены', 'all', [

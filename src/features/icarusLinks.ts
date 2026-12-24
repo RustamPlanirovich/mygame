@@ -52,7 +52,7 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   research_points: section('Исследования', 'research'),
   storage_caps: section('Построить склад', 'build', { buildCategory: 'storage' }),
   archivist_hint: { label: 'Ядро ИКАРа → Автоматика', target: { kind: 'icarus', tab: 'automation' } },
-  market_prices: section('Рынок', 'market'),
+  market_prices: section('Рынок', 'market', { marketTab: 'spot' }),
   contracts_hint: section('Контракты', 'market', { marketTab: 'contracts' }),
   culture_meaning: section('Культура', 'culture'),
   policies_slots: section('Политика', 'politics'),
