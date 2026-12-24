@@ -29,6 +29,18 @@ export const PLATFORM_WAVE_INTERVAL_SECONDS = balanceNumber({
   max: 86_400,
   step: 10,
 });
+/** Отсрочка первой волны у новой платформы: её же называет вопрос перед оплатой (bigplan 71, А8). */
+export const PLATFORM_FIRST_WAVE_SECONDS = balanceNumber({
+  key: 'platform.first_wave_seconds',
+  group: 'Платформы',
+  section: 'Волны',
+  label: 'Первая волна после постройки платформы',
+  unit: 'с',
+  default: 120,
+  min: 10,
+  max: 86_400,
+  step: 10,
+});
 const PLATFORM_WAVE_MAX_ENEMIES = balanceNumber({
   key: 'platform.wave_max_enemies',
   group: 'Платформы',

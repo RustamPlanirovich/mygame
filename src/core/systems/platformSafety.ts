@@ -10,6 +10,8 @@ export interface PlatformSafetyInput {
   turretCount: number;
   /** Приписанные корабли, кроме тех, что в ремонте. */
   shipCount: number;
+  /** Доля целого корпуса, 0..1. */
+  hullRatio: number;
 }
 
 export interface PlatformSafety {
@@ -17,8 +19,24 @@ export interface PlatformSafety {
   tone: 'danger' | 'warning' | 'ok';
 }
 
-export function platformSafety({ underAttack, turretCount, shipCount }: PlatformSafetyInput): PlatformSafety {
+/** Ниже этой доли корпус — уже не «всё в порядке»: следующая волна может оказаться последней. */
+const DAMAGED_HULL_RATIO = 0.5;
+
+/**
+ * «корпус 6%» — или null, когда чинить не к спеху (bigplan 71, Б31). Платформа с корпусом 58 из 1000
+ * числилась «под защитой»: статус смотрел только на турели. Одно правило на карточку и плашку.
+ */
+export function platformHullWarning(hullRatio: number): string | null {
+  if (hullRatio >= DAMAGED_HULL_RATIO) return null;
+  return `корпус ${Math.max(1, Math.round(hullRatio * 100))}%`;
+}
+
+export function platformSafety({ underAttack, turretCount, shipCount, hullRatio }: PlatformSafetyInput): PlatformSafety {
   if (underAttack) return { text: '⚠️ ПОД АТАКОЙ', tone: 'danger' };
-  if (turretCount === 0 && shipCount === 0) return { text: '⚠️ БЕЗ ОБОРОНЫ', tone: 'warning' };
+  const hull = platformHullWarning(hullRatio);
+  if (turretCount === 0 && shipCount === 0) {
+    return { text: `⚠️ БЕЗ ОБОРОНЫ${hull ? `, ${hull}` : ''}`, tone: 'warning' };
+  }
+  if (hull) return { text: `⚠️ Повреждена, ${hull}: почините`, tone: 'warning' };
   return { text: '🛡️ Под защитой, врагов нет', tone: 'ok' };
 }

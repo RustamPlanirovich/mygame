@@ -16,8 +16,10 @@
 
 import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { D, formatMultiplier, formatNumber, formatPercent, formatTime } from '../../core/math/format';
+import { D, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
+import { formatRemaining } from '../../core/systems/jobs';
+import { platformHullWarning } from '../../core/systems/platformSafety';
 import { fleetFireShare, fleetRoster } from '../../core/systems/fleetBattle';
 import {
   computePlatformDefense,
@@ -38,7 +40,7 @@ function describe(
   tone: 'danger' | 'warning' | 'accent' | 'dim';
   hint?: string;
 } {
-  const inTime = (seconds: number | null) => (seconds === null ? '—' : formatTime(seconds));
+  const inTime = (seconds: number | null) => (seconds === null ? '—' : formatRemaining(seconds * 1000));
   // Турели построены, но обесточены — это другая беда и другое лекарство, чем «турелей нет».
   const starved = ctx.turretCount > 0 && !ctx.powered;
 
@@ -75,7 +77,7 @@ function describe(
       // Тишина. Это единственный момент, когда игрок ещё успевает что-то построить, —
       // поэтому про беззащитность говорим здесь, а не когда уже поздно.
       const wave =
-        threat.secondsToNextWave > 0 ? ` · волна через ${formatTime(threat.secondsToNextWave)}` : '';
+        threat.secondsToNextWave > 0 ? ` · волна через ${formatRemaining(threat.secondsToNextWave * 1000)}` : '';
 
       if (ctx.turretCount === 0 && ctx.guards === 0) {
         return {
@@ -89,6 +91,14 @@ function describe(
           text: `Турели без энергии${wave}`,
           tone: 'warning',
           hint: 'К началу волны платформе нужна своя электростанция.',
+        };
+      }
+      const hull = platformHullWarning(threat.hullRatio);
+      if (hull) {
+        return {
+          text: `Повреждена, ${hull}${wave}`,
+          tone: 'warning',
+          hint: 'Почините её в разделе «Платформы» до следующей волны.',
         };
       }
       return { text: `Тихо${wave}`, tone: 'dim' };

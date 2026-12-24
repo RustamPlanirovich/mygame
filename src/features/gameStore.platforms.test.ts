@@ -17,6 +17,7 @@ import { useGameStore } from './gameStore';
 import { D } from '../core/math/format';
 import type { GridState, ResourceType, SpacePlatform } from '../core/gameTypes';
 import { createPlatformEnemy } from '../core/constants/enemies';
+import { platformRepairCost } from '../core/systems/platformCost';
 
 beforeEach(() => {
   useGameStore.getState().resetGame();
@@ -244,6 +245,47 @@ describe('платформа: оборона', () => {
   });
 });
 
+describe('платформа: гибель и ремонт (bigplan 71)', () => {
+  it('погибшая платформа остаётся записью, а не только плашкой на пять секунд', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => ({
+      hp: D(1),
+      armor: D(0),
+      shieldHp: D(0),
+      combat: { ...p.combat, enemies: [{ ...createPlatformEnemy('pirate_raider', 1), dps: D(1000) }] },
+    }));
+    useGameStore.getState().tick(1);
+
+    const s = useGameStore.getState();
+    expect(s.galaxies.platforms).toHaveLength(0);
+    expect(s.galaxies.lostPlatforms).toMatchObject([{ id: platform.id, name: 'Тестовая', turrets: 0 }]);
+    // Журнал «События» и уведомление, которое ведёт в раздел платформ.
+    expect(s.randomEvents.eventHistory[0]).toMatchObject({ type: 'platform_lost' });
+    expect(s.randomEvents.eventHistory[0].title).toContain('Тестовая');
+    const notice = s.galaxies.notifications.find((n) => n.message.includes('Тестовая'));
+    expect(notice).toMatchObject({ section: 'platforms' });
+    expect(notice?.message).toContain('Турелей на ней не было');
+
+    useGameStore.getState().dismissLostPlatforms();
+    expect(useGameStore.getState().galaxies.lostPlatforms).toEqual([]);
+  });
+
+  it('ремонт списывает ровно ту сумму, что показана на кнопке', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, () => ({ hp: D(58), armor: D(150) }));
+    const damaged = useGameStore.getState().galaxies.platforms[0];
+    const price = platformRepairCost(damaged, 'all');
+    const before = useGameStore.getState().currency.credits;
+
+    useGameStore.getState().repairPlatform(platform.id, 'all');
+
+    const s = useGameStore.getState();
+    expect(price.toNumber()).toBe(942 * 10 + 50 * 5);
+    expect(before.sub(s.currency.credits).toNumber()).toBe(price.toNumber());
+    expect(s.galaxies.platforms[0].hp.toNumber()).toBe(1000);
+  });
+});
+
 describe('караван: топливо и списание', () => {
   it('КАРТА БЕЗ НЕФТИ: одного купленного резерва достаточно, чтобы отправить караван', () => {
     const platform = makePlatform();
@@ -291,5 +333,62 @@ describe('караван: топливо и списание', () => {
 
     expect(useGameStore.getState().intergalacticLogistics.caravans).toHaveLength(0);
     expect(baseBuffer('ore').toNumber()).toBe(100);
+  });
+});
+
+/*
+ * Авто-транспортировка возила на базу всё подряд: сталь и бензин, которые караван привёз заводу
+ * платформы, уезжали обратно через три секунды, а топливо горело и у пустой платформы (bigplan 71, А9).
+ */
+describe('авто-транспортировка в живом сторе', () => {
+  const put = (id: string, amounts: Partial<Record<ResourceType, number>>) =>
+    patchPlatform(id, (p) => ({
+      resources: Object.fromEntries(
+        Object.entries(p.resources).map(([r, res]) => [r, { ...res, amount: D(amounts[r as ResourceType] ?? 0) }]),
+      ) as SpacePlatform['resources'],
+      combat: { ...p.combat, nextWaveAt: 9e15 },
+    }));
+  const onPlatform = (res: ResourceType) =>
+    useGameStore.getState().galaxies.platforms[0].resources[res].amount.toNumber();
+  const spin = (seconds: number) => {
+    for (let i = 0; i < seconds * 5; i++) useGameStore.getState().tick(0.2);
+  };
+  const reserve = () => useGameStore.getState().galaxies.fuelReserve.toNumber();
+  beforeEach(() => useGameStore.setState((s) => ({ galaxies: { ...s.galaxies, autoTransportEnabled: true, fuelReserve: D(100) } })));
+
+  it('сырьё завода остаётся на платформе, топливо без груза не тратится', () => {
+    const platform = makePlatform();
+    // Без энергии плавильня стоит: сырьё не тронет никто, кроме авто-транспорта.
+    patchPlatform(platform.id, (p) => platformGrid(p, { '3,3': 'steel_smelter_mk1' }));
+    put(platform.id, { ore: 100, carbon: 100, copper: 50 });
+    spin(10);
+    expect(onPlatform('ore')).toBe(100);
+    expect(onPlatform('carbon')).toBe(100);
+    expect(onPlatform('copper')).toBe(50);
+    expect(reserve()).toBe(100);
+  });
+
+  it('добытое платформой уезжает на базу за топливо', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => platformGrid(p, { '1,1': 'miner_mk1' }));
+    put(platform.id, { ore: 100 });
+    const before = baseBuffer('ore').toNumber();
+    spin(5);
+    expect(onPlatform('ore')).toBeLessThan(65);
+    expect(baseBuffer('ore').toNumber() - before).toBeCloseTo(100 - onPlatform('ore'), 6);
+    expect(reserve()).toBeCloseTo(99.5, 6);
+  });
+
+  it('привезённый бензин доезжает до склада, даже если рейс оплачен бензином с базы', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => platformGrid(p, { '1,1': 'oil_refinery_mk1' }));
+    put(platform.id, { gasoline: 100 });
+    useGameStore.setState((s) => ({
+      galaxies: { ...s.galaxies, fuelReserve: D(0) },
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, gasoline: '10' } } },
+    }));
+    useGameStore.getState().tick(0.2);
+    expect(onPlatform('gasoline')).toBeCloseTo(98, 6);
+    expect(baseBuffer('gasoline').toNumber()).toBeCloseTo(10 + 2 - 0.02, 6);
   });
 });

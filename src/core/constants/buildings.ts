@@ -826,7 +826,9 @@ const INITIAL_BUILDINGS: Building[] = [
     id: 'defense_turret_mk1',
     name: 'Защитная Турель v1',
     description: 'Автоматическая турель для защиты платформы. Атакует вражеские корабли в радиусе действия.',
-    baseCost: { steel: D(400), weapon: D(20), radar: D(5), integrated_circuit: D(30) },
+    // Наведение — компьютеры, а не радары той же цены: радары за чертежом в 15 QP, и платформу, которую
+    // замок уже разрешил строить, нечем было защитить (bigplan 71, А8). Сторожит techTreeSupply.test.ts.
+    baseCost: { steel: D(400), weapon: D(20), computer: D(4), integrated_circuit: D(30) },
     creditCost: D(8000),
     costFactor: 1.22,
     production: { },

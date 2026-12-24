@@ -298,7 +298,8 @@ export interface OrderBookResponse {
 
 export interface TraderProfileResponse {
   ok: boolean;
-  trader: TraderProfileDTO;
+  /** null — игрок ещё не торговал. */
+  trader: TraderProfileDTO | null;
   error?: string;
 }
 

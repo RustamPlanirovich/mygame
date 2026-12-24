@@ -128,7 +128,7 @@ export const QUANTUM_BLUEPRINTS: readonly QuantumBlueprint[] = [
   {
     id: 'bp_rocketry',
     name: 'Ракетный завод',
-    description: 'Ракеты — боеприпас флота и стройматериал станций; верфь кораблей остаётся без чертежа.',
+    description: 'Ракеты — дорогой товар на продажу. Кораблям они не нужны: верфь открыта без чертежа.',
     prestigeRequired: 5,
     cost: 50,
     buildings: ['rocket_factory_mk1'],

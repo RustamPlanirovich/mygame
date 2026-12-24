@@ -12,6 +12,8 @@ import { BUILDING_CHAPTER, maxEraForPrestige } from './chapters';
 import { SCENARIO } from './scenario';
 import { isCultureBuilding } from './cultureBuildings';
 import { getTunedBuildingCatalog } from './buildings';
+import { BLUEPRINT_BY_BUILDING, BLUEPRINT_BY_TECHNOLOGY } from './blueprints';
+import { PLATFORM_TURRET_IDS } from '../systems/platformDefense';
 import type { Building, Technology, TechnologyId } from '../gameTypes';
 
 const CATALOG = getTunedBuildingCatalog();
@@ -31,9 +33,9 @@ function withPrerequisites(id: TechnologyId, acc = new Set<TechnologyId>()): Set
 }
 
 /** Что производимо с нуля при этих технологиях: здание считается, когда всё нужное ему уже производимо. */
-function producibleWith(techs: readonly Technology[]): Set<string> {
+function producibleWith(techs: readonly Technology[], allowed: (b: Building) => boolean = () => true): Set<string> {
   const unlocked = Object.fromEntries(techs.map((t) => [t.id, true])) as Record<TechnologyId, boolean>;
-  const catalog = CATALOG.filter((b) => isBuildingUnlocked(b.id, unlocked));
+  const catalog = CATALOG.filter((b) => isBuildingUnlocked(b.id, unlocked) && allowed(b));
   const have = new Set<string>(['energy']);
   for (let grew = true; grew; ) {
     grew = false;
@@ -96,6 +98,26 @@ describe('каждое здание можно построить и накор�
       ...[...withPrerequisites('oil_drilling')].map((id) => TECHNOLOGIES[id]),
     ]);
     for (const r of ['sand', 'glass', 'plastic']) expect(have.has(r), r).toBe(true);
+  });
+});
+
+/*
+ * Платформу разрешают строить с технологией турели (platformBuildLock), а сама турель стоила пяти
+ * радаров — отрасли за чертежом в 15 QP. Замок открывался, 50 000 ₡ и 1 000 влияния списывались, и
+ * первая волна сбивала платформу, которую нечем было защитить (bigplan 71, А8).
+ */
+describe('первая турель платформы собирается без чертежей', () => {
+  it('всё, что входит в её цену, производится к её технологии', () => {
+    const turret = CATALOG.find((b) => b.id === PLATFORM_TURRET_IDS[0])!;
+    const tech = TECHS.find((t) => t.unlocks.buildings?.includes(turret.id))!;
+    const reachable = TECHS.filter(
+      (t) =>
+        t.era <= tech.era &&
+        (t.id === tech.id || !withPrerequisites(t.id).has(tech.id)) &&
+        ![...withPrerequisites(t.id)].some((id) => BLUEPRINT_BY_TECHNOLOGY[id]),
+    );
+    const have = producibleWith(reachable, (b) => !BLUEPRINT_BY_BUILDING[b.id]);
+    expect(Object.keys(turret.baseCost).filter((r) => !have.has(r))).toEqual([]);
   });
 });
 

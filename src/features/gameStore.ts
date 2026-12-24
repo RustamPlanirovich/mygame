@@ -233,6 +233,7 @@ import {
 import { computeOfflineMining } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
 import { computePlatformTick } from '../core/systems/platformProduction';
+import { stepAutoTransport } from '../core/systems/platformExport';
 import {
   BASE_SHIELD_ID,
   BASE_TURRET_ID,
@@ -245,7 +246,15 @@ import {
   platformDefenseDps,
   platformShieldMax,
 } from '../core/systems/platformDefense';
-import { PLATFORM_WAVE_INTERVAL_SECONDS, normalizePlatformEnemies, spawnPlatformWave } from '../core/systems/platformWaves';
+import {
+  PLATFORM_FIRST_WAVE_SECONDS,
+  PLATFORM_WAVE_INTERVAL_SECONDS,
+  normalizePlatformEnemies,
+  spawnPlatformWave,
+} from '../core/systems/platformWaves';
+import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost } from '../core/systems/platformCost';
+import { shipRepairCost } from '../core/systems/shipCost';
+import { platformLossMessage, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
   BASE_POST,
   FleetSession,
@@ -4049,6 +4058,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let bossKillsThisTick = 0;
       let attacksDefendedThisTick = 0;
       let platformAttacksDefendedThisTick = 0;
+      const platformsLostThisTick: import('../core/gameTypes').LostPlatform[] = [];
       let caravansDeliveredThisTick = 0;
       /*
        * ОПОВЕЩЕНИЯ ОБ АТАКЕ НА БАЗУ (bigplan 39).
@@ -4986,11 +4996,22 @@ export const useGameStore = create<GameState>((set, get) => ({
           
           // Check if platform is destroyed
           if (newHp.lte(0)) {
+            const loss: import('../core/gameTypes').LostPlatform = {
+              id: platform.id,
+              name: platform.name,
+              galaxyId: platform.galaxyId,
+              at: now,
+              turrets: platformDefense.turretCount,
+              powered: platformTick.status.energyEfficiency > 0,
+            };
+            // Плашка гаснет через пять секунд — запись остаётся в панели и в «Событиях» (bigplan 71, А8).
+            platformsLostThisTick.push(loss);
             newNotifications.push({
               type: 'warning',
               title: '💥 Платформа уничтожена',
-              message: `Платформа "${platform.name}" была уничтожена врагами!`,
+              message: platformLossMessage(loss),
               platformId: platform.id,
+              section: 'platforms',
             });
             
             // Mark for removal
@@ -5059,78 +5080,24 @@ export const useGameStore = create<GameState>((set, get) => ({
       };
       
       /*
-       * ТОПЛИВО АВТО-ТРАНСПОРТА (bigplan.md, пункт 45).
-       *
-       * Две правки к тому, что было. Во-первых, топливо теперь одно и то же у караванов и у
-       * авто-транспорта — см. core/systems/transportFuel.ts. Во-вторых, остаток ведётся
-       * НАРАСТАЮЩИМ итогом: раньше каждая платформа сверялась с `state.galaxies.fuelReserve`,
-       * то есть со значением ДО списаний этого же тика, и десять платформ уводили резерв в
-       * минус, продолжая возить бесплатно.
+       * АВТО-ТРАНСПОРТ: что увозить, что оставить зданиям платформы и когда платить топливо, решает
+       * core/systems/platformExport.ts (bigplan 71, А9). Топливо одно с караванами (bigplan 45).
        */
-      const fuelAtTickStart = {
-        reserve: D(state.galaxies.fuelReserve),
-        liquidFuel: getBuf(buffers, baseKey, 'liquid_fuel'),
-        gasoline: getBuf(buffers, baseKey, 'gasoline'),
-      };
-      let transportFuel = fuelAtTickStart;
-      let autoTransportStalled = false;
+      const autoTransport = state.galaxies.autoTransportEnabled
+        ? stepAutoTransport({
+            platforms: survivingPlatforms,
+            buildingsById: buildingsMap,
+            base: (r) => ({ amount: getBuf(buffers, baseKey, r), max: newResources[r]?.max ?? D(0) }),
+            fuel: {
+              reserve: D(state.galaxies.fuelReserve),
+              liquidFuel: getBuf(buffers, baseKey, 'liquid_fuel'),
+              gasoline: getBuf(buffers, baseKey, 'gasoline'),
+            },
+            dt,
+          })
+        : null;
+      const finalPlatforms = autoTransport?.platforms ?? survivingPlatforms;
 
-      const finalPlatforms = survivingPlatforms.map(platform => {
-        const updatedPlatform = { ...platform };
-
-        if (state.galaxies.autoTransportEnabled) {
-          const transportCostPerPlatform = D(0.1); // 0.1 fuel per platform per second
-          const transportCost = transportCostPerPlatform.mul(dt);
-          const payment = payTransportFuel(transportFuel, transportCost);
-
-          if (!payment.paid) {
-            autoTransportStalled = true;
-          } else {
-            transportFuel = payment.next;
-            // Transfer resources from platform to main base
-            for (const r of Object.keys(newResources) as ResourceType[]) {
-              /*
-               * Энергия — не груз (bigplan.md, пункт 45). С тех пор как у платформы своя
-               * энергосеть, авто-вывоз «всего подряд» откачивал бы её запас на базу и гасил
-               * платформу ровно тем механизмом, который должен был ей помогать.
-               */
-              if (r === 'energy') continue;
-              const platformAmount = updatedPlatform.resources[r]?.amount || D(0);
-
-              if (platformAmount.gt(0)) {
-                // Transfer 10% of platform resources per second (capped by base capacity)
-                const transferRate = platformAmount.mul(0.1).mul(dt);
-                const baseAmount = getBuf(buffers, baseKey, r);
-                const baseCap = newResources[r].max;
-                
-                // Only transfer if base has space
-                if (baseCap.lte(0) || baseAmount.lt(baseCap)) {
-                  const spaceAvailable = baseCap.gt(0) ? baseCap.sub(baseAmount).max(D(0)) : transferRate;
-                  const actualTransfer = transferRate.min(spaceAvailable).min(platformAmount);
-                  
-                  if (actualTransfer.gt(0)) {
-                    // Remove from platform
-                    updatedPlatform.resources[r] = {
-                      ...updatedPlatform.resources[r]!,
-                      amount: platformAmount.sub(actualTransfer),
-                    };
-                    
-                    // Add to base buffer
-                    buffers = setBuf(buffers, baseKey, r, baseAmount.add(actualTransfer));
-                  }
-                }
-              }
-            }
-          }
-        }
-
-        return updatedPlatform;
-      });
-
-      /*
-       * Раскладываем остатки обратно: резерв — в galaxies, физическое топливо — в буфер
-       * базы (он и есть источник правды по складу, см. syncResourcesFromBase).
-       */
       nextGalaxies = keepReference(state.galaxies, {
         ...nextGalaxies,
         /*
@@ -5140,27 +5107,35 @@ export const useGameStore = create<GameState>((set, get) => ({
         platforms: finalPlatforms.length === 0 && state.galaxies.platforms.length === 0
           ? state.galaxies.platforms
           : finalPlatforms,
-        fuelReserve: transportFuel.reserve,
+        fuelReserve: autoTransport ? nextGalaxies.fuelReserve.sub(autoTransport.fuelSpent.reserve) : nextGalaxies.fuelReserve,
+        lostPlatforms: platformsLostThisTick.length > 0
+          ? rememberLostPlatforms(state.galaxies.lostPlatforms, platformsLostThisTick)
+          : state.galaxies.lostPlatforms,
       });
 
-      if (!transportFuel.liquidFuel.eq(fuelAtTickStart.liquidFuel)) {
-        buffers = setBuf(buffers, baseKey, 'liquid_fuel', transportFuel.liquidFuel);
-      }
-      if (!transportFuel.gasoline.eq(fuelAtTickStart.gasoline)) {
-        buffers = setBuf(buffers, baseKey, 'gasoline', transportFuel.gasoline);
-      }
-      if (
-        !transportFuel.liquidFuel.eq(fuelAtTickStart.liquidFuel) ||
-        !transportFuel.gasoline.eq(fuelAtTickStart.gasoline)
-      ) {
-        newResources = syncResourcesFromBase(newResources, buffers);
+      if (autoTransport) {
+        /*
+         * Привезённое прибавляем, сожжённое вычитаем — по отдельности. Раньше остаток топлива клался
+         * поверх склада целиком, и бензин, приехавший тем же рейсом, пропадал.
+         */
+        const { delivered, fuelSpent } = autoTransport;
+        const change = (r: ResourceType, delta: Decimal) => {
+          if (!delta.eq(0)) buffers = setBuf(buffers, baseKey, r, getBuf(buffers, baseKey, r).add(delta));
+        };
+        for (const [r, amount] of Object.entries(delivered)) change(r as ResourceType, amount);
+        change('liquid_fuel', fuelSpent.liquidFuel.neg());
+        change('gasoline', fuelSpent.gasoline.neg());
+        // Зеркало склада пересобираем, только если рейс трогал топливо, — как и раньше.
+        if (fuelSpent.liquidFuel.gt(0) || fuelSpent.gasoline.gt(0)) {
+          newResources = syncResourcesFromBase(newResources, buffers);
+        }
       }
 
       /*
        * Топливо кончилось — авто-транспорт стоит. Молчать здесь нельзя: снаружи это выглядит
        * как «платформа перестала присылать ресурсы», и найти причину игроку негде.
        */
-      if (autoTransportStalled && now - lastTransportFuelWarningAt > 120_000) {
+      if (autoTransport?.stalled && now - lastTransportFuelWarningAt > 120_000) {
         lastTransportFuelWarningAt = now;
         newNotifications.push({
           type: 'warning' as const,
@@ -5437,6 +5412,19 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Копия создаётся только теми ветками, которые реально что-то меняют: без этого
       // новый объект уходил в стор каждый тик (bigplan.md, пункт 22).
       let nextRandomEvents = state.randomEvents;
+      if (platformsLostThisTick.length > 0) {
+        nextRandomEvents = {
+          ...nextRandomEvents,
+          eventHistory: [
+            ...platformsLostThisTick.map((loss) => ({
+              type: 'platform_lost' as const,
+              timestamp: loss.at,
+              title: `Платформа «${loss.name}» уничтожена`,
+            })),
+            ...nextRandomEvents.eventHistory,
+          ].slice(0, 20),
+        };
+      }
       let statsAfterEvent = state.stats;
       let eventBoosts = state.signalInterception.activeBoosts;
       
@@ -6486,10 +6474,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       // же волна заберёт через несколько минут (bigplan 58, platformBuildLock).
       if (platformBuildLock(state.research.technologies) !== null) return state;
       
-      // Cost requirements
+      // Та же цена, что в вопросе перед оплатой (platformCost.ts).
       const cost = {
-        credits: D(50000),
-        influence: D(1000),
+        credits: D(PLATFORM_CREDIT_COST.get()),
+        influence: D(PLATFORM_INFLUENCE_COST.get()),
       };
       
       if (state.currency.credits.lt(cost.credits) || state.currency.influence.lt(cost.influence)) {
@@ -6567,7 +6555,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         combat: {
           underAttack: false,
           waveEndsAt: 0,
-          nextWaveAt: Date.now() + 120000, // First wave in 2 minutes
+          nextWaveAt: Date.now() + PLATFORM_FIRST_WAVE_SECONDS.get() * 1000,
           enemies: [],
           damagePerSecond: D(0),
           shieldRegenPerSecond: D(5),
@@ -6896,8 +6884,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       const ship = state.fleet.ships[shipIndex];
       
-      // Ремонт стоит 20% постройки.
-      const purse = payFromBase(purseOf(state), scalePrice(SHIP_DEFINITIONS[ship.type].buildCost, 0.2));
+      // Та же цена, что на карточке корабля (bigplan 71, Б19).
+      const purse = payFromBase(purseOf(state), shipRepairCost(ship.type));
       if (!purse) return state;
 
       // Чинится на месте и остаётся на своём посту: раньше ремонт молча снимал корабль с защиты.
@@ -6965,47 +6953,10 @@ export const useGameStore = create<GameState>((set, get) => ({
       
       const platform = state.galaxies.platforms[platformIndex];
       
-      // Ensure all values are Decimal
-      const hp = D(platform.hp);
-      const maxHp = D(platform.maxHp);
-      const armor = D(platform.armor);
-      const maxArmor = D(platform.maxArmor);
-      const shieldHp = D(platform.shieldHp);
-      const shieldMaxHp = D(platform.shieldMaxHp);
-      
-      // Calculate repair costs and amounts
-      let totalCost = D(0);
-      let newHp = hp;
-      let newArmor = armor;
-      let newShieldHp = shieldHp;
-      
-      if (repairType === 'hull' || repairType === 'all') {
-        const hullDamage = maxHp.sub(hp);
-        if (hullDamage.gt(0)) {
-          const hullRepairCost = hullDamage.mul(10); // 10 credits per HP
-          totalCost = totalCost.add(hullRepairCost);
-          newHp = maxHp;
-        }
-      }
-      
-      if (repairType === 'armor' || repairType === 'all') {
-        const armorDamage = maxArmor.sub(armor);
-        if (armorDamage.gt(0)) {
-          const armorRepairCost = armorDamage.mul(5); // 5 credits per armor point
-          totalCost = totalCost.add(armorRepairCost);
-          newArmor = maxArmor;
-        }
-      }
-      
-      if (repairType === 'shield' || repairType === 'all') {
-        const shieldDamage = shieldMaxHp.sub(shieldHp);
-        if (shieldDamage.gt(0)) {
-          const shieldRepairCost = shieldDamage.mul(3); // 3 credits per shield HP
-          totalCost = totalCost.add(shieldRepairCost);
-          newShieldHp = shieldMaxHp;
-        }
-      }
-      
+      // Сумма — та же, что на кнопке ремонта (bigplan 71, Б31).
+      const totalCost = platformRepairCost(platform, repairType);
+      const repairs = (part: 'hull' | 'armor' | 'shield') => repairType === part || repairType === 'all';
+
       // Check if player has enough credits
       if (state.currency.credits.lt(totalCost)) {
         console.warn('Not enough credits to repair platform');
@@ -7015,9 +6966,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       const updatedPlatforms = [...state.galaxies.platforms];
       updatedPlatforms[platformIndex] = {
         ...platform,
-        hp: newHp,
-        armor: newArmor,
-        shieldHp: newShieldHp,
+        hp: repairs('hull') ? D(platform.hp).max(D(platform.maxHp)) : D(platform.hp),
+        armor: repairs('armor') ? D(platform.armor).max(D(platform.maxArmor)) : D(platform.armor),
+        shieldHp: repairs('shield') ? D(platform.shieldHp).max(D(platform.shieldMaxHp)) : D(platform.shieldHp),
       };
       
       return {
@@ -7031,6 +6982,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       };
     });
+  },
+
+  dismissLostPlatforms: () => {
+    set((state) => ({ galaxies: { ...state.galaxies, lostPlatforms: [] } }));
   },
 
   /**

@@ -1141,7 +1141,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     if (playerId === null) return;
     try {
       const result = await api.getTraderProfile(String(playerId));
-      if (!result.ok || !result.trader) return; // 404 у новичка — остаётся базовая ставка
+      if (!result.ok || !result.trader) return; // новичок ещё не торговал — остаётся базовая ставка
       // Сервер прежней сборки присылает только общий оборот — тогда по нему он ставку и считает.
       const volume = parseFloat(result.trader.vipVolume ?? result.trader.totalVolume) || 0;
       const discount = guildBoostStrength(currentGuildBoosts(), 'fee', Date.now());
