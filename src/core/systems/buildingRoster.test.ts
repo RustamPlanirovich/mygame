@@ -37,6 +37,19 @@ describe('список стоящих зданий', () => {
     expect(row(game(powered, {}, { steel: [1000, 1000] }), 'steel_smelter_mk1')?.problem).toEqual({ kind: 'full', resource: 'steel' });
   });
 
+  it('полон один выпуск из двух — здание ещё работает на второй', () => {
+    // Плавильне приписан второй выпуск: у настоящих двойных производств своё сырьё и своя эра.
+    const two = (stock: Record<string, [number, number]>): GameState => {
+      const state = game(powered, {}, stock);
+      return {
+        ...state,
+        buildings: state.buildings.map((b) => (b.id === 'steel_smelter_mk1' ? { ...b, production: { steel: D(1), ice: D(1) } } : b)),
+      };
+    };
+    expect(row(two({ steel: [1000, 1000], ice: [0, 1000] }), 'steel_smelter_mk1')?.problem).toBeNull();
+    expect(row(two({ steel: [1000, 1000], ice: [1000, 1000] }), 'steel_smelter_mk1')?.problem).toMatchObject({ kind: 'full' });
+  });
+
   it('вне энергосети — раньше, чем про сырьё', () => {
     const far = game({ '1,1': 'generator_mk1', '15,15': 'steel_smelter_mk1' }, {}, { carbon: [0, 1000] });
     expect(row(far, 'steel_smelter_mk1')?.problem).toEqual({ kind: 'unpowered' });

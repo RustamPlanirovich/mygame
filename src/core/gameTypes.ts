@@ -1582,8 +1582,10 @@ export interface GameState {
   /** Плотность речи ИКАРа: 'all' | 'new' | 'critical'. */
   setIcarusVerbosity: (verbosity: string) => void;
   setScenarioCollapsed: (collapsed: boolean) => void;
-  /** Полностью отказаться от сценария. Обратно включается в настройках. */
+  /** Оставить от карточки цели одну строку. Обратно включается в настройках или нажатием на неё. */
   dismissScenario: () => void;
+  /** Снять замок первого забега: все разделы главы сразу. Назад не ставится. */
+  unlockAllSections: () => void;
   /** Карта дня (Scens/19, этап 7): новый забег на общей раскладке дня. */
   startDailyRun: (day: string, seed: number) => void;
   /** Счёт отправлен — второй раз не отправлять. */

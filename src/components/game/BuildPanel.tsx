@@ -51,6 +51,7 @@ import { canPlaceOnGrid } from '../../core/systems/defensePlacement';
 import { defenseText, outputText } from '../../core/systems/buildingOutput';
 import { shortageLine, shortageOf } from '../../core/systems/placement';
 import { requestPlacement } from '../../features/placement';
+import { useUiStore } from '../../features/uiStore';
 import { BuildOptions } from './build/BuildOptions';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
@@ -108,6 +109,11 @@ type Filters = UiPrefsState['buildPanel'];
  */
 const cultureDefOf = (id: string): CultureBuilding | undefined =>
   isCultureBuilding(id) ? getCultureBuilding(id as CultureBuildingType) : undefined;
+
+/** Сколько ссылка «покажи это здание» ждёт, пока каталог откроется: он грузится отдельным файлом. */
+const FOCUS_FRESH_MS = 5000;
+const freshFocus = (focus: { buildingId: string; at: number } | null): string | null =>
+  focus && Date.now() - focus.at < FOCUS_FRESH_MS ? focus.buildingId : null;
 
 /** Здания за квантовыми чертежами — их единицы, проверять весь каталог незачем. */
 const BLUEPRINT_BUILDING_IDS = Object.keys(BLUEPRINT_BY_BUILDING);
@@ -234,6 +240,23 @@ export function BuildPanel() {
     };
   }, [query]);
 
+  /*
+   * Здание, ради которого сюда пришли по ссылке цели (bigplan 73): первой строкой и в рамке, мимо
+   * вкладки, поиска и фильтров, — «Показать где» открывала каталог, в котором плавильни не было видно.
+   * Живёт до первого своего выбора: другой вкладки, поиска или закрытия каталога.
+   */
+  const buildFocus = useUiStore((s) => s.buildFocus);
+  const [focusId, setFocusId] = useState(() => freshFocus(buildFocus));
+  const listRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const id = freshFocus(buildFocus);
+    if (!id) return;
+    setFocusId(id);
+    setQuery('');
+    setDebouncedQuery('');
+    listRef.current?.scrollTo({ top: 0 });
+  }, [buildFocus]);
+
   const selectedKey = grid.selected ? `${grid.selected.x},${grid.selected.y}` : null;
   const tileDeposit = selectedKey ? grid.deposits?.[selectedKey] ?? null : null;
   // Выработанная жила: месторождение на клетке ещё показывается, но добывать там нечего.
@@ -346,7 +369,9 @@ export function BuildPanel() {
   const savedCategory: BuildPanelCategory = tabs.some((tab) => tab.id === filters.category)
     ? filters.category
     : 'all';
-  const activeCategory: BuildPanelCategory = searching ? 'all' : savedCategory;
+  const focused = focusId && !searching ? (panelCatalog.find((b) => b.id === focusId) ?? null) : null;
+  // Вкладка — та, где здание лежит: игрок запомнит, где его искать в следующий раз.
+  const activeCategory: BuildPanelCategory = searching ? 'all' : focused ? categoryOf[focused.id] : savedCategory;
 
   const { open, gated } = useMemo(() => {
     let list = panelCatalog;
@@ -410,12 +435,13 @@ export function BuildPanel() {
     const needBlueprint: Building[] = [];
     const closed: { building: Building; gate: 'tech' | 'culture' }[] = [];
     for (const b of sorted) {
+      if (b === focused) continue;
       const gate = gateOf(b.id, research.technologies, cultureLevel);
       if (gate) closed.push({ building: b, gate });
       else if (blueprintLocked.has(b.id)) needBlueprint.push(b);
       else ready.push(b);
     }
-    return { open: [...ready, ...needBlueprint], gated: closed };
+    return { open: [...(focused ? [focused] : []), ...ready, ...needBlueprint], gated: closed };
   }, [
     panelCatalog,
     categoryOf,
@@ -430,6 +456,7 @@ export function BuildPanel() {
     cultureLevel,
     blueprintLocked,
     tileDeposit,
+    focused,
   ]);
 
   // Свёрнутый хвост — это флажок «свернуть закрытые» из меню «⋯», а не отдельное локальное
@@ -446,6 +473,7 @@ export function BuildPanel() {
 
   const pickCategory = (category: BuildPanelCategory) => {
     patch({ category });
+    setFocusId(null);
     // Клик по вкладке посреди поиска — это «покажи категорию», а не «ищи внутри неё».
     if (query) {
       setQuery('');
@@ -515,6 +543,7 @@ export function BuildPanel() {
         className="border-b transition-colors"
         style={{
           borderColor: 'var(--edge-subtle)',
+          boxShadow: focused?.id === b.id ? 'inset 0 0 0 2px var(--accent)' : undefined,
           background: armed
             ? cssColor(UI_COLOR.mint[400], 0.12)
             : highlighted
@@ -819,7 +848,7 @@ export function BuildPanel() {
       </div>
 
       {/* ——— список ——— */}
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
         {open.map(renderRow)}
 
         {/*

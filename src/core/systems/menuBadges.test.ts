@@ -1,0 +1,130 @@
+/**
+ * Счётчик на «Меню» обещает: «зайди, там есть что забрать» (bigplan 73).
+ */
+import { beforeEach, describe, expect, it } from 'vitest';
+import { useGameStore } from '../../features/gameStore';
+import { MENU_FOOTER, MENU_GROUPS, MENU_ICON, menuItemLabel } from '../constants/menu';
+import { SECTION_LABEL } from '../constants/sectionLabels';
+import type { GameState } from '../gameTypes';
+import { D } from '../math/format';
+import { menuBadges, menuTotal } from './menuBadges';
+
+const S = () => useGameStore.getState();
+const set = (patch: (s: GameState) => Partial<GameState>) => useGameStore.setState(patch(S()));
+const none = { chat: 0, contact: 0, plans: 0 };
+const unlock = (prestigeCount: number) =>
+  set((s) => ({
+    prestige: { ...s.prestige, prestigeCount },
+    scenario: { ...s.scenario, unlockedAll: true },
+  }));
+const withQuestDone = () =>
+  set((s) => ({
+    quests: {
+      ...s.quests,
+      activeQuests: [{ id: 'q', isCompleted: true, isActive: true }] as unknown as GameState['quests']['activeQuests'],
+    },
+  }));
+
+beforeEach(() => {
+  S().resetGame();
+  set((s) => ({
+    retention: {
+      ...s.retention,
+      dailyLogin: { ...s.retention.dailyLogin, rewards: [] },
+      timeBasedRewards: { ...s.retention.timeBasedRewards, containers: [] },
+    },
+    market: { ...s.market, contracts: [] },
+    quests: { ...s.quests, activeQuests: [] },
+  }));
+});
+
+describe('счётчики меню', () => {
+  it('закрытый раздел не считается: счётчик звал бы туда, куда нельзя войти', () => {
+    withQuestDone();
+    expect(menuBadges(S(), none).quests).toBeUndefined();
+    unlock(0);
+    expect(menuBadges(S(), none).quests).toBe(1);
+  });
+
+  it('контракт считается, только когда всё нужное лежит на складе базы', () => {
+    unlock(3);
+    set((s) => ({
+      market: {
+        ...s.market,
+        contracts: [{ id: 'c', requirements: { ore: D(100) } }] as unknown as GameState['market']['contracts'],
+      },
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ore: '99' } } },
+    }));
+    expect(menuBadges(S(), none).contracts).toBeUndefined();
+    set((s) => ({ grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ore: '100' } } } }));
+    expect(menuBadges(S(), none).contracts).toBe(1);
+  });
+
+  it('награда дня и накопленные контейнеры складываются', () => {
+    unlock(3);
+    set((s) => ({
+      retention: {
+        ...s.retention,
+        dailyLogin: {
+          ...s.retention.dailyLogin,
+          currentDay: 2,
+          rewards: [
+            { day: 1, claimed: true },
+            { day: 2, claimed: false },
+            { day: 3, claimed: false },
+          ] as unknown as GameState['retention']['dailyLogin']['rewards'],
+        },
+        timeBasedRewards: {
+          ...s.retention.timeBasedRewards,
+          containers: [{ collected: false }, { collected: true }] as unknown as GameState['retention']['timeBasedRewards']['containers'],
+        },
+      },
+    }));
+    expect(menuBadges(S(), none).rewards).toBe(2);
+  });
+
+  it('завтрашняя награда не ждёт сегодня', () => {
+    unlock(3);
+    set((s) => ({
+      retention: {
+        ...s.retention,
+        dailyLogin: {
+          ...s.retention.dailyLogin,
+          currentDay: 1,
+          rewards: [
+            { day: 1, claimed: true },
+            { day: 2, claimed: false },
+          ] as unknown as GameState['retention']['dailyLogin']['rewards'],
+        },
+      },
+    }));
+    expect(menuBadges(S(), none).rewards).toBeUndefined();
+  });
+
+  it('чат виден у своего пункта, но в сумму на «Меню» не входит', () => {
+    unlock(3);
+    const badges = menuBadges(S(), { chat: 7, contact: 1, plans: 2 });
+    expect(badges.chat).toBe(7);
+    expect(menuTotal(badges)).toBe(3);
+  });
+});
+
+describe('меню целиком', () => {
+  const items = [...MENU_GROUPS.flatMap((group) => group.items), ...MENU_FOOTER];
+
+  it('каждый раздел игры — ровно в одном месте', () => {
+    expect(new Set(items).size).toBe(items.length);
+    const missing = (Object.keys(SECTION_LABEL) as (keyof typeof SECTION_LABEL)[]).filter((id) => id !== 'menu' && !items.includes(id));
+    expect(missing).toEqual([]);
+  });
+
+  it('у пунктов есть своя подпись и свой значок', () => {
+    const labels = items.map(menuItemLabel);
+    expect(new Set(labels).size).toBe(labels.length);
+    for (const id of items) {
+      expect(menuItemLabel(id), id).toMatch(/^[А-ЯЁ]/);
+      expect(MENU_ICON[id], id).toBeTruthy();
+    }
+    expect(new Set(items.map((id) => MENU_ICON[id])).size).toBe(items.length);
+  });
+});

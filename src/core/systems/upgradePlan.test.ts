@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
-import type { Building } from '../gameTypes';
-import { MAX_BUILDING_LEVEL, MAX_TOTAL_UPGRADE_SECONDS, planUpgrade } from './upgradePlan';
+import type { Building, GameState } from '../gameTypes';
+import { MAX_BUILDING_LEVEL, MAX_TOTAL_UPGRADE_SECONDS, cheapestUpgradeTile, planUpgrade } from './upgradePlan';
 import { upgradeDurationSeconds } from './construction';
 import { upgradePrice } from './baseStock';
 
@@ -30,5 +30,26 @@ describe('до какого уровня хватит склада (bigplan 71, 
     const all = planUpgrade(smelter, 1, () => D('1e60'), D('1e60'), MAX_BUILDING_LEVEL)!;
     expect(all.level).toBe(MAX_BUILDING_LEVEL);
     expect(all.seconds).toBe(MAX_TOTAL_UPGRADE_SECONDS);
+  });
+});
+
+describe('какое здание дешевле всего поднять до третьего уровня (bigplan 73)', () => {
+  const cheap = { id: 'cheap', baseCost: { ore: D(10) }, creditCost: D(10), count: 1 } as unknown as Building;
+  const state = (over: { ore?: number; levels?: Record<string, number>; jobs?: Record<string, unknown> } = {}) =>
+    ({
+      buildings: [smelter, cheap],
+      resources: { ore: { amount: D(over.ore ?? 1e6), max: D(1e9), production: D(0) } },
+      currency: { credits: D(1e9) },
+      grid: { tiles: { '1,1': 'x', '2,2': 'cheap', '3,3': 'x' }, tileLevels: over.levels ?? {}, tileJobs: over.jobs },
+    }) as unknown as GameState;
+
+  it('самое дешёвое, а не первое на поле', () => {
+    expect(cheapestUpgradeTile(state(), 3)).toBe('2,2');
+  });
+
+  it('уже поднятые и занятые работой пропускает', () => {
+    expect(cheapestUpgradeTile(state({ levels: { '2,2': 3, '3,3': 2 } }), 3)).toBe('3,3');
+    expect(cheapestUpgradeTile(state({ jobs: { '2,2': {} } }), 3)).toBe('1,1');
+    expect(cheapestUpgradeTile(state({ levels: { '1,1': 3, '2,2': 3, '3,3': 5 } }), 3)).toBeNull();
   });
 });

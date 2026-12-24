@@ -1,0 +1,69 @@
+/**
+ * ПЕРЕХОД ПО ССЫЛКЕ ЦЕЛИ (bigplan 73). Куда — решает core/systems/goalLinks.ts, здесь — открыть это:
+ * связать партию (где клетка) и оболочку интерфейса (какая вкладка). Одна функция на карточку цели и
+ * окно новой главы: раньше каждая открывала раздел по-своему, и из окна главы каталог вставал не туда.
+ */
+import { cheapestUpgradeTile } from '../core/systems/upgradePlan';
+import type { GoalLink } from '../core/systems/goalLinks';
+import { showBuildingTile, showDepositTile } from './mapNavigation';
+import { useGameStore } from './gameStore';
+import { useUiStore } from './uiStore';
+
+function openCatalog(buildingId: string | null, category?: 'all'): void {
+  if (category) useGameStore.getState().setUiPrefs({ buildPanel: { category } });
+  const ui = useUiStore.getState();
+  ui.setBuildFocus(buildingId);
+  ui.open('build');
+}
+
+/** Выбрать стоящее здание и привести к нему карту: на компьютере рядом откроется оно само. */
+function openTile(key: string): void {
+  const [x, y] = key.split(',').map(Number);
+  // Здание в руке: нажатие на клетку читалось бы как «поставить сюда».
+  useGameStore.getState().selectBuild(null);
+  useGameStore.getState().selectTile({ x, y });
+  useUiStore.getState().open('inspector');
+  showBuildingTile(key, { keepPanel: true });
+}
+
+export function followGoalLink({ target }: GoalLink): void {
+  const ui = useUiStore.getState();
+  // Цели — про базу: на платформе каталог другой, и турели базы в нём нет.
+  const onMap = ['building', 'catalog', 'deposit', 'placed', 'upgrade'].includes(target.to);
+  if (onMap && useGameStore.getState().galaxies.activePlatformId) useGameStore.getState().setActivePlatform(null);
+  const state = useGameStore.getState();
+
+  switch (target.to) {
+    case 'building':
+      openCatalog(target.buildingId);
+      return;
+    case 'catalog':
+      openCatalog(null, 'all');
+      return;
+    case 'deposit':
+      // Шаг про руду показывает саму жилу, а не каталог (bigplan 71); добытчик в каталоге — первым.
+      ui.setBuildFocus(target.buildingId);
+      if (!showDepositTile(target.deposit)) openCatalog(target.buildingId);
+      return;
+    case 'placed': {
+      const key = Object.keys(state.grid.tiles).find((k) => state.grid.tiles[k] === target.buildingId);
+      if (key) openTile(key);
+      else openCatalog(target.buildingId);
+      return;
+    }
+    case 'upgrade': {
+      const key = cheapestUpgradeTile(state, target.level);
+      if (key) openTile(key);
+      else openCatalog(null, 'all');
+      return;
+    }
+    case 'market':
+      ui.openMarket(target.tab);
+      return;
+    case 'prestige':
+      ui.openPrestige(target.tab);
+      return;
+    case 'section':
+      ui.open(target.section);
+  }
+}

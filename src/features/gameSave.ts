@@ -2807,10 +2807,10 @@ const decScenario = (raw: unknown): import('../core/gameTypes.tutorial').Scenari
     dismissed: r.dismissed === true,
     /*
      * Сейв до Scens/19: если игрок уже закрыл подсказки, разделы у него были открыты все —
-     * не отбирать. Кто подсказки не закрывал, замок первого забега получает как новый игрок:
+     * не отбирать. Нынешний сейв пишет флаг всегда, и строка вместо карточки разделов не открывает. Кто подсказки не закрывал, замок первого забега получает как новый игрок:
      * его цепочка и так на нужном шаге, разделы до него открыты.
      */
-    unlockedAll: r.unlockedAll === true || r.dismissed === true,
+    unlockedAll: r.unlockedAll === true || (r.unlockedAll === undefined && r.dismissed === true),
     stepSet: nonNegInt(r.stepSet, 0),
     // Сейв без отметки: глава началась до неё, и засчитывается всё, что игрок уже сделал.
     ...(r.chapterStart && typeof r.chapterStart === 'object'

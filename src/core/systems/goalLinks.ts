@@ -1,0 +1,86 @@
+/**
+ * КУДА ВЕДЁТ «ПОКАЗАТЬ ГДЕ» (bigplan 73).
+ *
+ * Кнопка открывала раздел шага — и только. «Поставьте плавильню» приводило в каталог на вкладке
+ * прошлого раза, «30 зданий» — в «Аналитику», «сдайте контракт» — на «Спот», а «Вознесение» — на вкладку
+ * с красной кнопкой сброса. Ссылка обязана привести к тому, что названо в задании: к зданию первой
+ * строкой, к клетке на карте, к нужной вкладке. Где задание можно закрыть двумя путями — кнопок две.
+ *
+ * Здесь решается только «куда»; открывает — features/goalNavigation.ts.
+ */
+import type { BuildPanelCategory, DepositType, GameState } from '../gameTypes';
+import type { MarketTabId, PanelSectionId, PrestigeTabId } from '../../features/uiStore';
+import { hasOwnProduction, placedCount } from '../constants/scenario';
+import type { ScenarioGoal } from './scenarioGoal';
+
+export type GoalTarget =
+  /** Каталог: здание первой строкой и в рамке. */
+  | { to: 'building'; buildingId: string }
+  /** Каталог на вкладке. */
+  | { to: 'catalog'; category: BuildPanelCategory }
+  /** Свободная клетка с жилой. */
+  | { to: 'deposit'; deposit: DepositType; buildingId: string }
+  /** Стоящее на поле здание этого вида. */
+  | { to: 'placed'; buildingId: string }
+  /** Здание, которое дешевле всего поднять до уровня. */
+  | { to: 'upgrade'; level: number }
+  | { to: 'market'; tab: MarketTabId }
+  | { to: 'prestige'; tab: PrestigeTabId }
+  | { to: 'section'; section: PanelSectionId };
+
+export interface GoalLink {
+  label: string;
+  target: GoalTarget;
+}
+
+const SHOW = 'Показать где';
+const show = (target: GoalTarget): GoalLink[] => [{ label: SHOW, target }];
+
+const catalogAll = show({ to: 'catalog', category: 'all' });
+
+/** Шаги, у которых раздела мало. Остальные ведут в раздел, названный самим шагом. */
+const STEP_LINKS: Record<string, (state: GameState) => GoalLink[]> = {
+  energy: () => show({ to: 'building', buildingId: 'generator_mk1' }),
+  mining: () => show({ to: 'deposit', deposit: 'ore', buildingId: 'miner_mk1' }),
+  chains: () => catalogAll,
+  processing: (s) =>
+    placedCount(s, 'steel_smelter_mk1') > 0
+      ? show({ to: 'placed', buildingId: 'steel_smelter_mk1' })
+      : show({ to: 'building', buildingId: 'steel_smelter_mk1' }),
+  defense: () => show({ to: 'building', buildingId: 'turret_mk1' }),
+  storage: () => show({ to: 'building', buildingId: 'warehouse_mk1' }),
+  levels: () => show({ to: 'upgrade', level: 3 }),
+  scale: () => catalogAll,
+  market: () => show({ to: 'market', tab: 'spot' }),
+  contracts: (s) => (hasOwnProduction(s) ? show({ to: 'market', tab: 'contracts' }) : catalogAll),
+  culture: (s) =>
+    s.culture.culturePerSecond.gt(0)
+      ? show({ to: 'section', section: 'culture' })
+      : show({ to: 'building', buildingId: 'library_mk1' }),
+  politics: (s) =>
+    s.politics.activePolicies.length > 0
+      ? [
+          { label: 'К контрактам', target: { to: 'market', tab: 'contracts' } },
+          { label: 'Центр в каталоге', target: { to: 'building', buildingId: 'political_center_mk1' } },
+        ]
+      : show({ to: 'section', section: 'politics' }),
+  expansion: (s) =>
+    hasOwnProduction(s)
+      ? [
+          { label: 'К галактикам', target: { to: 'section', section: 'galaxies' } },
+          { label: 'К платформам', target: { to: 'section', section: 'platforms' } },
+        ]
+      : catalogAll,
+};
+
+/** Шаги со своей ссылкой — для теста. */
+export const STEPS_WITH_LINK: readonly string[] = Object.keys(STEP_LINKS);
+
+/** Кнопки перехода на карточке цели: одна или две, пусто — вести некуда. */
+export function goalLinks(state: GameState, goal: Pick<ScenarioGoal, 'kind' | 'stepId' | 'section'>): GoalLink[] {
+  if (goal.kind === 'restart') return [{ label: 'Открыть «Престиж»', target: { to: 'prestige', tab: 'prestige' } }];
+  if (goal.kind === 'ascension') return [{ label: 'Открыть «Вознесение»', target: { to: 'prestige', tab: 'ascension' } }];
+  const own = goal.stepId ? STEP_LINKS[goal.stepId]?.(state) : undefined;
+  if (own) return own;
+  return goal.section ? show({ to: 'section', section: goal.section }) : [];
+}

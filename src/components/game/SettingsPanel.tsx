@@ -3,6 +3,8 @@ import { Save, Download, Upload, RefreshCw, Trash2, Settings as SettingsIcon } f
 import { DEFAULT_SETTINGS, MAP_FPS_OPTIONS } from '../../core/gameTypes.settings';
 import type { GameSettings } from '../../core/gameTypes.settings';
 import { useGameStore } from '../../features/gameStore';
+import { askConfirm } from '../../features/confirmStore';
+import { selectChapterPrestige } from '../../core/constants/chapters';
 import { SignalStats } from './SignalOverlay';
 import { applySettings, getCachedSettings, loadSettingsFromServer, saveSettingsToServer } from '../../utils/settingsApi';
 import { useConfirmDialog, useAlertDialog } from './ConfirmDialog';
@@ -90,6 +92,19 @@ export const SettingsPanel: React.FC = () => {
   const saveGame = useGameStore(state => state.saveGame);
   const scenarioDismissed = useGameStore(state => state.scenario.dismissed);
   const restoreScenario = useGameStore(state => state.restoreScenario);
+  const dismissScenario = useGameStore(state => state.dismissScenario);
+  const unlockAllSections = useGameStore(state => state.unlockAllSections);
+  // Замок есть только у первого забега: дальше разделы открывает глава, и предлагать нечего.
+  const sectionsLocked = useGameStore((state) => selectChapterPrestige(state) === 0 && !state.scenario.unlockedAll);
+  const askUnlockAll = async () => {
+    const agreed = await askConfirm({
+      title: 'Открыть все разделы?',
+      message:
+        'Все разделы первой главы появятся в меню сразу, без объяснений. Обратно они не закроются. Цели на карте останутся.',
+      confirmText: 'Открыть все',
+    });
+    if (agreed) unlockAllSections();
+  };
   // Плотность речи ИКАРа живёт в сейве (она часть его «личности» и переживает престиж), а
   // переключатель переехал сюда с плашки на карте (Scens/17, §3.4): его трогают раз за игру.
   const icarusVerbosity = useGameStore(state => state.icarus.verbosity);
@@ -304,26 +319,36 @@ export const SettingsPanel: React.FC = () => {
 
               <div className="space-y-3">
                 {/*
-                  Возврат подсказок сценария (bigplan.md, пункт 20). Кнопка «Не нужно» на самой
-                  подсказке скрывает её насовсем, и без этого места вернуть её было бы нельзя —
-                  а в бесконечной игре ориентир может понадобиться снова через месяц.
+                  Карточка цели и замок разделов — здесь, а не на самой карточке (bigplan 73): рядом с
+                  «Показать где» стояла кнопка, которая разом прятала цели и открывала все разделы.
                 */}
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-3">
                   <div>
-                    <div className="text-sm text-cyber-text">Подсказки сценария</div>
+                    <div className="text-sm text-cyber-text">Карточка цели на карте</div>
                     <div className="text-xs text-cyber-text-dim">
-                      {scenarioDismissed ? 'Скрыты' : 'Показываются на карте'}
+                      {scenarioDismissed ? 'Одной строкой, без объяснений' : 'С объяснением, зачем и где'}
                     </div>
                   </div>
                   <button
                     type="button"
-                    className="btn btn-xs"
-                    disabled={!scenarioDismissed}
-                    onClick={restoreScenario}
+                    className="btn btn-xs shrink-0"
+                    onClick={scenarioDismissed ? restoreScenario : dismissScenario}
                   >
-                    Вернуть
+                    {scenarioDismissed ? 'С объяснением' : 'Одной строкой'}
                   </button>
                 </div>
+
+                {sectionsLocked && (
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <div className="text-sm text-cyber-text">Разделы открываются целями</div>
+                      <div className="text-xs text-cyber-text-dim">Если игра вам знакома, откройте их все сразу</div>
+                    </div>
+                    <button type="button" className="btn btn-xs shrink-0" onClick={() => void askUnlockAll()}>
+                      Открыть все
+                    </button>
+                  </div>
+                )}
 
                 <label className="flex items-center justify-between">
                   <span className="text-sm text-cyber-text">Спрашивать перед сносом</span>

@@ -7602,15 +7602,15 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   dismissScenario: () => {
     /*
-     * «Не нужно» = «открыть всё сразу» (Scens/19, этап 1.3): в первом забеге разделы открывает
-     * цепочка, и закрыть её, не открыв разделы, значило бы запереть игрока в интерфейсе из трёх
-     * кнопок. Сама цепочка при этом продолжает двигаться в тике — просто без панели.
+     * Разделов это не открывает (bigplan 73): одна кнопка «Открыть всё» и прятала цели, и снимала замок
+     * первого забега, и новичок, убирая карточку с карты, терял оба ориентира разом. Запереть его в трёх
+     * кнопках нельзя и так: цепочка идёт в тике без карточки, а от неё самой остаётся строка с целью.
      */
-    set((s) =>
-      s.scenario.dismissed && s.scenario.unlockedAll
-        ? s
-        : { scenario: { ...s.scenario, dismissed: true, unlockedAll: true } },
-    );
+    set((s) => (s.scenario.dismissed ? s : { scenario: { ...s.scenario, dismissed: true } }));
+  },
+
+  unlockAllSections: () => {
+    set((s) => (s.scenario.unlockedAll ? s : { scenario: { ...s.scenario, unlockedAll: true } }));
   },
 
   restoreScenario: () => {

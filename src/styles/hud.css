@@ -1061,6 +1061,15 @@ body[data-hud] {
     --hud-drawer-w: 420px;
   }
 }
+/* Телефон боком: восемь кнопок обязаны встать целиком в 330 px. */
+@media (min-width: 768px) and (max-height: 500px) {
+  .hud-map,
+  [data-hud] .hud-map {
+    --hud-rail-btn-h: 34px;
+    --hud-rail-pad: 4px;
+    --hud-gap: 8px;
+  }
+}
 
 [data-hud] .hud-drawer-header {
   height: 56px;
@@ -1116,6 +1125,17 @@ body[data-hud] {
 @media (max-width: 767px) {
   [data-hud] .hud-guide {
     top: max(0.75rem, var(--hud-guide-top, 0px));
+  }
+}
+/* Развёрнутая карточка выше остатка поля — со своей прокруткой: боком её кнопки уходили под строку
+ * ИКАРа и мини-карту, и нажать их было нельзя (bigplan 73). */
+.hud-guide-body {
+  max-height: calc(100dvh - 330px);
+  overflow-y: auto;
+}
+@media (max-height: 500px) {
+  .hud-guide-body {
+    max-height: calc(100dvh - 190px);
   }
 }
 /* Телефон боком с открытой панелью: на плашку и карточку вместе высоты нет, плашка важнее. */
@@ -1188,9 +1208,18 @@ body[data-hud] {
 }
 
 /* Телефон: заголовок ниже, иначе меню уходило за край на строку больше. */
-@media (max-width: 767px) {
+@media (max-width: 767px), (max-height: 500px) {
   [data-hud] .hud-drawer .hud-drawer-header {
     height: 44px;
+  }
+}
+@media (max-height: 500px) {
+  .hud-menu-foot {
+    height: 36px;
+    flex-direction: row;
+  }
+  [data-hud] .hud-rail:not(.hud-rail--bottom) {
+    gap: 2px;
   }
 }
 @media (max-width: 639px) {

@@ -93,14 +93,13 @@ describe('продвижение цепочки', () => {
   });
 
   /*
-   * Scens/19, этап 1.3: раньше закрытый сценарий останавливал цепочку. Теперь шаги открывают
-   * разделы и запирают престиж, поэтому «закрыть» — это скрыть панель И открыть всё сразу, а
-   * цепочка продолжает двигаться без панели.
+   * Scens/19, этап 1.3: цепочка идёт и без карточки. А разделов скрытая карточка больше не
+   * открывает (bigplan 73): одна кнопка отнимала у новичка и цели, и порядок, в котором их открывают.
    */
-  it('закрытый сценарий скрывает панель, открывает всё и продолжает двигаться', () => {
+  it('карточка одной строкой: цепочка идёт дальше, разделы остаются под замком', () => {
     useGameStore.getState().dismissScenario();
     expect(useGameStore.getState().scenario.dismissed).toBe(true);
-    expect(useGameStore.getState().scenario.unlockedAll).toBe(true);
+    expect(useGameStore.getState().scenario.unlockedAll).toBe(false);
 
     useGameStore.setState((s) => ({
       grid: { ...s.grid, tiles: { ...s.grid.tiles, '0,0': 'generator_mk1' } },
@@ -110,11 +109,22 @@ describe('продвижение цепочки', () => {
     expect(useGameStore.getState().scenario.completedIds).toEqual([SCENARIO[0].id]);
   });
 
-  it('«вернуть» не закрывает разделы, которые уже открыли', () => {
+  it('«открыть все разделы» цели не прячет, а вернувшаяся карточка разделы не закрывает', () => {
+    useGameStore.getState().unlockAllSections();
+    expect(useGameStore.getState().scenario.dismissed).toBe(false);
     useGameStore.getState().dismissScenario();
     useGameStore.getState().restoreScenario();
     expect(useGameStore.getState().scenario.dismissed).toBe(false);
     expect(useGameStore.getState().scenario.unlockedAll).toBe(true);
+  });
+
+  it('одна строка не открывает разделы и после загрузки, а в старом сейве они уже открыты', () => {
+    useGameStore.getState().dismissScenario();
+    const saved = serializeGame(useGameStore.getState());
+    expect(deserializeGame(saved).scenario).toMatchObject({ dismissed: true, unlockedAll: false });
+    const old = JSON.parse(JSON.stringify(saved));
+    delete old.scenario.unlockedAll;
+    expect(deserializeGame(old).scenario).toMatchObject({ dismissed: true, unlockedAll: true });
   });
 
   it('пройденная цепочка больше не двигается и не падает', () => {

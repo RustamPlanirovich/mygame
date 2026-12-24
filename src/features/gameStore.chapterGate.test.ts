@@ -47,7 +47,7 @@ describe('престиж заперт, пока глава не пройдена
   });
 
   it('«открыть всё» ворота не снимает: шаги главы — естественный прогресс, а не подсказка', () => {
-    S().dismissScenario();
+    S().unlockAllSections();
     S().performPrestige();
     expect(S().prestige.prestigeCount).toBe(0);
   });
