@@ -68,9 +68,19 @@ export function waveVerdict({ verdict, outcome, armed }: NextWave): string {
     : `Обороны не хватит: ${lost}. Нужно больше турелей и щитов.`;
 }
 
-/** Чем кончится волна, которая идёт сейчас (bigplan 73). */
-export function currentWaveVerdict({ holds, hullLost }: CurrentWave): string {
-  return holds ? 'Оборона держит.' : `Оборона не держит: корпус потеряет за волну около ${formatPoints(Math.ceil(hullLost))}.`;
+/**
+ * Первая строка «Боя» — ответ одной фразой, крупно (bigplan 73). Причина и чего не хватает — ниже, числами и
+ * кнопками: совет «нужно больше турелей» словами рядом с кнопкой «+ Турель» был бы сказан дважды.
+ */
+export function waveHeadline({ verdict, outcome, armed }: NextWave): string {
+  if (verdict === 'holds') return armed ? 'Выдержит без потерь' : 'Переживёт и без обороны';
+  const lost = `корпус потеряет ≈ ${formatPoints(Math.ceil(outcome.hullLost))}`;
+  return `${armed ? (verdict === 'leaks' ? 'Впритык' : 'Не выдержит') : 'Обороны нет'}: ${lost}`;
+}
+
+/** То же о волне, которая идёт сейчас. */
+export function currentWaveHeadline({ holds, hullLost }: CurrentWave): string {
+  return holds ? 'Оборона держит' : `Не держит: корпус потеряет ≈ ${formatPoints(Math.ceil(hullLost))}`;
 }
 
 /** Почему волна такая, а не другая. */

@@ -268,7 +268,7 @@ import {
   normalizePlatformEnemies,
   spawnPlatformWave,
 } from '../core/systems/platformWaves';
-import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost } from '../core/systems/platformCost';
+import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost, platformUpgradeCost } from '../core/systems/platformCost';
 import { shipRepairCost } from '../core/systems/shipCost';
 import { platformLossMessage, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
@@ -6691,14 +6691,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const platform = state.galaxies.platforms[platformIndex];
       const currentLevel = platform.upgrades?.[upgradeType] || 0;
       
-      // Calculate cost based on level
-      const baseCosts: Record<string, number> = {
-        defense: 10000,
-        mining: 15000,
-        storage: 8000,
-      };
-      const base = baseCosts[upgradeType] || 10000;
-      const cost = D(Math.floor(base * Math.pow(1.5, currentLevel)));
+      const cost = D(platformUpgradeCost(upgradeType, currentLevel));
       
       if (state.currency.credits.lt(cost)) {
         console.warn('Not enough credits to upgrade platform');

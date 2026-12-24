@@ -6,7 +6,7 @@ import { getTunedBuildingCatalog } from '../constants/buildings';
 import { INITIAL_POLITICS, INITIAL_PRESTIGE, INITIAL_RESOURCES } from '../constants/initialState';
 import { D } from '../math/format';
 import { BASE_TURRET_ID } from './baseDefenseStatus';
-import { currentWaveVerdict, defenseStorageHint, lastWaveLine, threatReason, waveVerdict, type DefenseAdviceInput } from './defenseAdvice';
+import { currentWaveHeadline, defenseStorageHint, lastWaveLine, threatReason, waveHeadline, waveVerdict, type DefenseAdviceInput } from './defenseAdvice';
 import type { NextWave } from './waveForecast';
 
 function state(turrets: number, capacity: number): DefenseAdviceInput {
@@ -60,8 +60,17 @@ describe('совет про следующую волну (bigplan 72)', () => {
   });
 
   it('идущая волна: держит или сколько потеряет (bigplan 73)', () => {
-    expect(currentWaveVerdict({ secondsLeft: 9, hullLost: 1, holds: true })).toBe('Оборона держит.');
-    expect(currentWaveVerdict({ secondsLeft: 9, hullLost: 41.2, holds: false })).toContain('около 42.');
+    expect(currentWaveHeadline({ secondsLeft: 9, hullLost: 1, holds: true })).toBe('Оборона держит');
+    expect(currentWaveHeadline({ secondsLeft: 9, hullLost: 41.2, holds: false })).toBe('Не держит: корпус потеряет ≈ 42');
+  });
+
+  it('первая строка «Боя» — короткий ответ на все пять исходов (bigplan 73)', () => {
+    const bad = { leaked: 4, total: 10, hullLost: 87.3 };
+    expect(waveHeadline(next({}))).toBe('Выдержит без потерь');
+    expect(waveHeadline(next({ armed: false }))).toBe('Переживёт и без обороны');
+    expect(waveHeadline(next({ verdict: 'leaks', outcome: bad }))).toBe('Впритык: корпус потеряет ≈ 88');
+    expect(waveHeadline(next({ verdict: 'breaks', outcome: bad }))).toBe('Не выдержит: корпус потеряет ≈ 88');
+    expect(waveHeadline(next({ armed: false, verdict: 'breaks', outcome: bad }))).toBe('Обороны нет: корпус потеряет ≈ 88');
   });
 
   it('причина названа: глава и угроза, послабление, учебная волна', () => {

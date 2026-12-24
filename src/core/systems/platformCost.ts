@@ -77,3 +77,28 @@ export function platformRepairCost(platform: PlatformDurability, type: PlatformR
   }
   return total;
 }
+
+export interface RepairOffer {
+  type: PlatformRepairType;
+  cost: Decimal;
+}
+
+/**
+ * Что предложить на карточке: одна «Починить» за всё, а части — только когда повреждена не одна. Раньше
+ * «Корпус» и «Всё» стояли рядом с одной и той же ценой (bigplan 73). `null` — чинить нечего.
+ */
+export function repairOffers(platform: PlatformDurability): { all: RepairOffer; parts: RepairOffer[] } | null {
+  const parts = (Object.keys(REPAIR_RATE) as PlatformRepairPart[])
+    .map((type) => ({ type, cost: platformRepairCost(platform, type) }))
+    .filter(({ cost }) => cost.gt(0));
+  if (parts.length === 0) return null;
+  return { all: { type: 'all', cost: platformRepairCost(platform, 'all') }, parts: parts.length > 1 ? parts : [] };
+}
+
+export type PlatformUpgradeType = 'defense' | 'mining' | 'storage';
+
+const UPGRADE_BASE_COST: Record<PlatformUpgradeType, number> = { defense: 10_000, mining: 15_000, storage: 8000 };
+
+/** Цена следующего уровня. Формула стояла и в сторе, и в панели: разойдись они — кнопка обещала бы не ту сумму. */
+export const platformUpgradeCost = (type: PlatformUpgradeType, level: number): number =>
+  Math.floor(UPGRADE_BASE_COST[type] * 1.5 ** level);
