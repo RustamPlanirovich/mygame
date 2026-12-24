@@ -16,16 +16,16 @@ describe('formatRefund', () => {
 });
 
 describe('demolishMessage', () => {
-  it('называет потерянные улучшения и возврат', () => {
+  it('называет потерянную эволюцию и возврат вместе с улучшениями', () => {
     const text = demolishMessage({ name: 'Шахта', level: 12, evolution: 1, refund: { steel: D(30) } });
-    expect(text).toContain('12 уровня');
-    expect(text).toContain('эволюция');
-    expect(text).toContain('30');
+    expect(text).toContain('Эволюция пропадёт без возврата');
+    expect(text).toContain('Сталь 30');
+    expect(text).toContain('улучшениями до 12 уровня: за них — 50%');
   });
 
   it('без улучшений о них не говорит', () => {
-    expect(demolishMessage({ name: 'Шахта', level: 1, evolution: 0, refund: { steel: D(30) } })).not.toContain(
-      'Пропадут без возврата',
+    expect(demolishMessage({ name: 'Шахта', level: 1, evolution: 0, refund: { steel: D(30) } })).not.toMatch(
+      /улучшени|без возврата/,
     );
   });
 

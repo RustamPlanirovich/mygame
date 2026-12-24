@@ -13,7 +13,7 @@ import {
   uncountBuildings,
 } from './demolition';
 import { RUIN_REFUND_MIN } from './deposits';
-import type { TileJob } from './construction';
+import { DOWNGRADE_REFUND_RATE, type TileJob } from './construction';
 
 const D = (v: number | string) => new Decimal(v);
 
@@ -238,7 +238,7 @@ describe('разбор руин (bigplan 38)', () => {
     expect(plan.refundCredits.toNumber()).toBe(0);
   });
 
-  it('обычный снос считается по-прежнему, даже если рядом сносят руину', () => {
+  it('рядом с руиной целая шахта считается по своим долям: 75% постройки и доля улучшений', () => {
     const tiles = { '1,1': 'miner_mk1', '2,2': 'miner_mk1' };
     const plan = planDemolition(['1,1', '2,2'], tiles, CATALOG, flatCost, {
       isRuined: (key) => key === '1,1',
@@ -246,9 +246,10 @@ describe('разбор руин (bigplan 38)', () => {
       ruinRefundRate: 0.25,
     });
 
-    // Целая шахта: 75% постройки и ни кредита за улучшения — правило не изменилось.
-    // Руина: 25% постройки. Итого 25 + 75.
-    expect(plan.refund.energy?.toNumber()).toBeCloseTo(100 * 0.25 + 100 * DEMOLITION_REFUND_RATE, 6);
+    // Руина первого уровня — 25% постройки. Улучшения целой — по ставке понижения (bigplan 72).
+    const intact = 100 * DEMOLITION_REFUND_RATE + 100 * investedMultiplier(5) * DOWNGRADE_REFUND_RATE.get();
+    expect(plan.refund.energy?.toNumber()).toBeCloseTo(100 * 0.25 + intact, 6);
+    expect(plan.upgraded.count).toBe(1);
     expect(plan.ruined.keys).toEqual(['1,1']);
   });
 

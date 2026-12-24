@@ -131,6 +131,7 @@ import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildin
 import { generateGalaxy, getDiscoveryCost } from '../utils/galaxyGenerator';
 import { localizeGeneratedName, resourceLabel } from '../core/i18n/label';
 import {
+  DOWNGRADE_REFUND_RATE,
   buildCreditCost,
   buildDurationSeconds,
   collectCompletedJobs,
@@ -833,19 +834,6 @@ function advanceQuests(
   });
   return changed ? { ...quests, activeQuests } : quests;
 } // Сколько HP восстанавливает экстренный ремонт
-
-/** Доля цены последнего улучшения, которую возвращает понижение уровня здания. */
-export const DOWNGRADE_REFUND_RATE = balanceNumber({
-  key: 'construction.downgrade_refund_rate',
-  group: 'Стройка',
-  section: 'Цена улучшения',
-  label: 'Возврат при понижении уровня',
-  hint: 'Доля цены последнего улучшения: 0.5 — половина',
-  default: 0.5,
-  min: 0,
-  max: 1,
-  step: 0.05,
-});
 
 /** Маршруты доставки между шагами: строятся заново, только когда сменились здания или рецепты. */
 const logisticsCache = createLogisticsRouteCache();
@@ -10390,7 +10378,7 @@ registerGameCreditsAdapter({
 });
 
 // Множитель и формула цены — в ядре: ими же ИКАР решает, влезет ли турель в накопитель (bigplan 71).
-export { buildingCostMultiplierOf };
+export { DOWNGRADE_REFUND_RATE, buildingCostMultiplierOf };
 
 /**
  * Cost of the next copy of a building.

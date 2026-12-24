@@ -12,7 +12,7 @@
 
 import Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
-import { UPGRADE_COST_GROWTH, type TileJobs } from './construction';
+import { DOWNGRADE_REFUND_RATE, UPGRADE_COST_GROWTH, type TileJobs } from './construction';
 import { rollRuinRefundRate } from './deposits';
 import { balanceNumber } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
@@ -55,14 +55,16 @@ export interface DemolitionPlan {
   countByBuilding: Record<string, number>;
   /** Сколько ресурсов вернуть (уже с учётом ставки возврата). */
   refund: Partial<Record<ResourceType, Decimal>>;
-  /** Кредиты к возврату: доля уплаченного за постройку и всё за незавершённые работы. */
+  /** Кредиты к возврату: доли уплаченного за постройку и улучшения и всё за незавершённые работы. */
   refundCredits: Decimal;
   /** Клетки, которые пропущены, и почему — чтобы UI не врал «снесено N». */
   skipped: Array<{ key: string; reason: 'empty' | 'unknown-building' | 'base' }>;
   /** Разобранные руины: сколько клеток и по какой ставке — для текста уведомления. */
   ruined: { keys: string[]; rate: number };
-  /** Доля цены, по которой посчитан обычный снос: её и называет панель. */
+  /** Доля цены постройки, по которой посчитан обычный снос: её и называет панель. */
   rate: number;
+  /** Целые здания выше первого уровня: сколько их и какая доля улучшений за них возвращается. */
+  upgraded: { count: number; rate: number };
 }
 
 /**
@@ -109,6 +111,7 @@ function countUnfinished(allTileJobs: ReadonlyArray<TileJobs | undefined>): Reco
  * Теперь снимаются верхние копии — N последних цен по убывающему счётчику, — и их сумма
  * делится поровну между одинаковыми зданиями, поэтому порядок клеток на итог не влияет.
  * Недостроенные копии в этот счёт не входят: за них возвращается ровно уплаченное.
+ * Улучшения — отдельно: их цена от счётчика не зависит, а доля та же, что у понижения (bigplan 72).
  *
  * @param calculateCost цена копии при заданном `building.count`. Передаётся снаружи, потому что
  *        живёт в gameStore вместе с прогрессией. Политики сюда входить не должны: включённая
@@ -133,14 +136,14 @@ export function planDemolition(
      * Такие сносятся по другой ставке — см. `ruinRefundRate`.
      */
     isRuined?: (key: string) => boolean;
-    /** Уровни клеток: без них у руины не посчитать вложенное в улучшения. */
+    /** Уровни клеток: без них не посчитать вложенное в улучшения. */
     tileLevels?: Record<string, number>;
     /**
      * Сколько кредитов заплачено за постройку на клетке. Не цена из каталога: старые здания
      * кредитов не стоили, а множитель цены и скидки с тех пор могли измениться (аудит, п. 72).
      */
     tilePaidCredits?: Record<string, string>;
-    /** Сколько кредитов заплачено за улучшения клетки: из них берётся доля за руину (bigplan 71, А1). */
+    /** Сколько кредитов заплачено за улучшения клетки: возврат — доля только от них (bigplan 71, А1). */
     tileUpgradeCredits?: Record<string, string>;
     /**
      * Доля возврата за руину, 0.25–0.5 (rollRuinRefundRate). Бросок делает вызывающий:
@@ -166,6 +169,7 @@ export function planDemolition(
     skipped: [],
     ruined: { keys: [], rate: options.ruinRefundRate === undefined ? 0 : ruinRate },
     rate,
+    upgraded: { count: 0, rate: DOWNGRADE_REFUND_RATE.get() },
   };
   const addRefund = (res: string, amount: Decimal) => {
     const rType = res as ResourceType;
@@ -226,27 +230,35 @@ export function planDemolition(
 
     /*
      * Разбор руины (bigplan.md, пункт 38) считается иначе, чем обычный снос: доля меньше
-     * (25–50% против 75%), но берётся со ВСЕГО вложенного — постройки и всех улучшений.
-     * Обычный снос по-прежнему отдаёт только долю постройки: менять его экономику
-     * задним числом значило бы переписать баланс там, где об этом никто не просил.
+     * (25–50% против 75%), зато одна на постройку и улучшения.
+     *
+     * Улучшения целого здания — по ставке понижения (bigplan 72). Раньше снос отдавал только долю
+     * постройки, а «Понизить» до первого уровня и снести — ещё и долю улучшений: знающий о двух
+     * кнопках получал за то же здание больше. Теперь путь не важен, сторожит gameStore.demolishUpgrades.
      */
-    if (!isRuin) {
+    if (isRuin) {
+      group.ruins++;
+      plan.ruined.keys.push(key);
+    } else {
       group.intact++;
-      continue;
     }
-    group.ruins++;
-    plan.ruined.keys.push(key);
     const upgrades = investedMultiplier(options.tileLevels?.[key] ?? 1);
     if (upgrades <= 0) continue;
+    if (!isRuin) plan.upgraded.count++;
+    const upgradeRate = isRuin ? ruinRate : plan.upgraded.rate;
     for (const [res, amount] of Object.entries(building.baseCost ?? {})) {
-      if (amount) addRefund(res, amount.mul(upgrades).mul(ruinRate));
+      if (amount) addRefund(res, amount.mul(upgrades).mul(upgradeRate));
     }
     /*
      * Кредиты за улучшения — тоже вложенное, но только уплаченное по записи: уровни старых партий
-     * поднимали по другим ценам, и доля сегодняшней цены на уровне 174 печатала миллиарды.
+     * поднимали по другим ценам, и доля сегодняшней цены на уровне 174 печатала миллиарды. У целого
+     * здания — ещё и не больше сегодняшней цены этих уровней: так считает понижение (downgradeRefund).
      */
     const paidUpgrades = options.tileUpgradeCredits?.[key];
-    if (paidUpgrades) plan.refundCredits = plan.refundCredits.add(new Decimal(paidUpgrades).mul(ruinRate));
+    if (!paidUpgrades) continue;
+    const paid = new Decimal(paidUpgrades);
+    const counted = isRuin ? paid : paid.min((building.creditCost ?? new Decimal(0)).mul(upgrades));
+    plan.refundCredits = plan.refundCredits.add(counted.mul(upgradeRate));
   }
 
   const unfinished = countUnfinished(options.allTileJobs ?? [options.tileJobs]);
