@@ -97,6 +97,11 @@ function CharacterRow({ character, tradeDaily, hasKey, busy, run, onChange }: {
   const locked = !character.enabled && !character.trades && !character.leads && !hasKey;
   const state = characterState(character, { hasKey, tradeDaily });
   const pause = offWarning(character);
+  // Перед вопросом список читаем заново: пока он был открыт, в гильдию могли вступить, и «живых в ней нет» — уже неправда.
+  const ask = (what: 'off' | 'remove') => void run('Список не обновился', async () => {
+    onChange(await getCharacters());
+    setAsking(what);
+  });
   const act = () => {
     setAsking(null);
     if (asking === 'off') save(false);
@@ -117,7 +122,7 @@ function CharacterRow({ character, tradeDaily, hasKey, busy, run, onChange }: {
             className={character.enabled ? 'btn btn-xs' : 'btn-primary btn-xs'}
             disabled={busy || locked}
             title={locked ? 'Сначала сохраните ключ провайдера' : undefined}
-            onClick={() => (character.enabled && pause ? setAsking('off') : save(!character.enabled))}
+            onClick={() => (character.enabled && pause ? ask('off') : save(!character.enabled))}
           >
             {character.enabled ? 'Выключить' : 'Включить'}
           </button>
@@ -127,7 +132,7 @@ function CharacterRow({ character, tradeDaily, hasKey, busy, run, onChange }: {
             aria-label={`Удалить персонажа ${character.name}`}
             title="Удалить"
             disabled={busy}
-            onClick={() => setAsking('remove')}
+            onClick={() => ask('remove')}
           >
             <Trash2 size={12} />
           </button>
