@@ -126,16 +126,7 @@ function PanelLoading() {
   return <div className="p-4 text-xs text-content-faint">Загрузка раздела…</div>;
 }
 
-export function SidePanel({
-  streamOnline = true,
-  onOpenProfile,
-  onOpenSaves,
-}: {
-  streamOnline?: boolean;
-  /** Профиль и сохранения — окна поверх игры, ими владеет GameApp; меню только зовёт их. */
-  onOpenProfile: () => void;
-  onOpenSaves: () => void;
-}) {
+export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const section = useUiStore((s) => s.section);
   const openSection = useUiStore((s) => s.open);
   const close = useUiStore((s) => s.close);
@@ -317,8 +308,7 @@ export function SidePanel({
   const pickFromMenu = (id: MenuItemId) => {
     const ui = useUiStore.getState();
     if (id === 'warehouse') ui.setWarehouseOpen(true);
-    else if (id === 'profile') onOpenProfile();
-    else if (id === 'saves') onOpenSaves();
+    else if (id === 'profile' || id === 'saves') ui.openWindow(id);
     // «Рынок» и «Контракты» — одна панель: пункт обязан открыть названную им вкладку, а не прошлую.
     else if (id === 'contracts') ui.openMarket('contracts');
     else if (id === 'market') ui.openMarket('spot');

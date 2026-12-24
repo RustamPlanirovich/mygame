@@ -207,13 +207,13 @@ function PinnedRow({ children, onMore }: { children: ReactNode; onMore: () => vo
 }
 
 interface TopBarProps {
-  onOpenProfile: () => void;
   /** Телефон: ₡/с раньше науки, без кнопки «Склад» — она на нижней полосе. */
   compact?: boolean;
 }
 
-export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
+export function TopBar({ compact = false }: TopBarProps) {
   const openPanel = useUiStore((s) => s.open);
+  const openWindow = useUiStore((s) => s.openWindow);
   const openPrestige = useUiStore((s) => s.openPrestige);
   const oneRow = useMediaQuery(ONE_ROW);
 
@@ -636,7 +636,7 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
       <SaveIndicator />
       <button
         type="button"
-        onClick={onOpenProfile}
+        onClick={() => openWindow('profile')}
         title="Профиль: статистика, сохранения, настройки"
         aria-label="Профиль"
         className="hud-tool flex h-full items-center px-2 transition-colors hover:bg-white/[0.06]"

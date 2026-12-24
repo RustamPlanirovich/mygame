@@ -15,8 +15,6 @@ import { useOwnNameStore } from '../../features/ownNameStore';
 
 interface ProfilePanelProps {
   onShowSaveManager: () => void;
-  /** Не нужен: «Мои игры» — часть «Сохранений». Уйдёт вместе с окном в GameApp. */
-  onShowGameSlots?: () => void;
   onClose: () => void;
   /** Справка — модалка уровня App (F1); профиль лишь зовёт её. */
   onShowHelp: () => void;
