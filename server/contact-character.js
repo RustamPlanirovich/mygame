@@ -15,7 +15,8 @@ import { loadAiConnection, requestCompletion } from './ai-connection.js';
 import { normalizeMessage } from './chat.js';
 import { MAX_CONTACT_LENGTH, MESSAGE_FIELDS, notifyStaff, readContext, rowToMessage, withThread } from './contact.js';
 import { serverNumber } from './game-params.js';
-import { stationFacts, TRADE_DAILY } from './characters/index.js';
+import { CHAT_CHAPTER, chatRole } from './characters/chat.js';
+import { TRADE_DAILY } from './characters/index.js';
 import { realtimeHub } from './realtime.js';
 import { ROSTER, SIGNALMAN as ID } from './characters/roster.js';
 
@@ -48,7 +49,7 @@ export async function initCharacterTables(pool) {
   for (const [id, { name }] of Object.entries(ROSTER)) {
     await pool.query('INSERT INTO ai_characters (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING', [id, name]);
   }
-  // Какое сообщение общего чата кто взял и чем кончилось (characters/chat.js). Ссылки на чат нет: его чистят.
+  // Какое сообщение чата кто взял и чем кончилось (characters/chat.js). Ссылки на чат нет: его чистят.
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ai_chat_replies (
       message_id INTEGER PRIMARY KEY,
@@ -143,7 +144,7 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
       `SELECT COALESCE((SELECT tokens FROM ai_usage WHERE day = CURRENT_DATE), 0)::float8 AS tokens,
               (SELECT COUNT(*)::int FROM contact_messages WHERE player_id = $1 AND character_id IS NOT NULL
                   AND created_at > NOW() - INTERVAL '1 day')
-              + (SELECT COUNT(DISTINCT reply_id)::int FROM ai_chat_replies WHERE player_id = $1 AND outcome IN ('answer', 'handoff')
+              + (SELECT COUNT(DISTINCT (channel, reply_id))::int FROM ai_chat_replies WHERE player_id = $1 AND outcome IN ('answer', 'handoff')
                   AND created_at > NOW() - INTERVAL '1 day') AS answers`,
       [playerId]
     );
@@ -222,15 +223,15 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
     count: (field) => useDay(pool, field),
 
     /**
-     * Вопрос из общего чата, на который персонаж не ответил, — разработчику, в диалог этого игрока.
-     * Ответ придёт туда же: в чате его через час уже не найти.
+     * Вопрос из чата, на который персонаж не ответил, — разработчику, в диалог этого игрока. Ответ придёт туда же: в
+     * чате его через час уже не найти. Из какого чата вопрос, сказано в начале `text`.
      */
     async takeFromChat(playerId, playerName, text, { reason, draft }) {
       await pool.query('INSERT INTO contact_threads (player_id) VALUES ($1) ON CONFLICT DO NOTHING', [playerId]);
       const saved = await withThread(pool, playerId, async (client) => {
         const { rows } = await client.query(
           `INSERT INTO contact_messages AS m (player_id, author, message) VALUES ($1, 'player', $2) RETURNING ${MESSAGE_FIELDS}`,
-          [playerId, `Из общего чата: ${text}`.slice(0, MAX_CONTACT_LENGTH)]);
+          [playerId, text.slice(0, MAX_CONTACT_LENGTH)]);
         await client.query(
           `UPDATE contact_threads SET with_staff = TRUE, ai_until = NULL, handoff_reason = $2, handoff_draft = $3, updated_at = NOW()
             WHERE player_id = $1`, [playerId, reason, draft || null]);
@@ -281,7 +282,7 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
       }
     },
 
-    /** Вопрос администратора для пробы: ничего не пишет, кроме расхода. `chat` — как если бы спросили в общем чате. */
+    /** Вопрос администратора для пробы: ничего не пишет, кроме расхода. `chat` — как если бы спросили в чате (chatRole). */
     async tryOut(name, question, context, chat = null) {
       const spent = { tokens: 0 };
       const startedAt = Date.now();
@@ -398,10 +399,12 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
     const { id } = req.params;
     const { rows } = await pool.query('SELECT name FROM ai_characters WHERE id = $1 AND NOT removed', [id]);
     if (rows.length === 0 || !ROSTER[id]) return void refuse(res, 404, 'NOT_FOUND', 'Такого персонажа нет.');
-    // Торговца спрашивают в общем чате, Связиста — в «Связи».
-    const chat = id === ID ? null : { temper: ROSTER[id].temper, facts: stationFacts(id, await stations.overview(id)), direct: true };
+    // Торговца спрашивают в общем чате, Старшую — в чате её гильдии, Связиста — в «Связи».
+    const chat = id === ID ? null : chatRole(id, await stations.overview(id), { direct: true, guild: Boolean(ROSTER[id].guild) });
+    const context = readContext(req.body?.context);
+    if (chat) context.chapter = Math.max(CHAT_CHAPTER, context.chapter ?? 0);
     try {
-      res.json({ ok: true, ...(await character.tryOut(rows[0].name, question, readContext(req.body?.context), chat)) });
+      res.json({ ok: true, ...(await character.tryOut(rows[0].name, question, context, chat)) });
     } catch (e) {
       refuse(res, 502, 'PROVIDER_ERROR', e.message);
     }

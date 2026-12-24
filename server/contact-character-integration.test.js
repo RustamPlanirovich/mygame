@@ -333,6 +333,16 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     expect((await call(boss, 'POST', '/api/admin/characters/nobody/try', { question: 'а' })).status).toBe(404);
   });
 
+  it('проба Старшей — как вопрос в чате её гильдии, и даже из первой главы: чат открыт со второй', async () => {
+    provider = () => answer('Раздел «Рынок», вкладка «Глобальная», в ней — «Гильдия».');
+    expect(await call(boss, 'POST', '/api/admin/characters/foreman/try', { question: 'как вступить в гильдию?', context: { chapter: 1 } }))
+      .toMatchObject({ action: 'answer', tokens: 100 });
+    expect(asked[0][0].content).toMatch(/Старшая смены[^]*чат ТВОЕЙ ГИЛЬДИИ[^]*Должностей не даёшь/);
+    expect(asked[0][1].content).toContain('Как вступить в гильдию');
+    // Проба ничего не заводит: ни счёта, ни гильдии.
+    expect((await pool.query('SELECT 1 FROM users WHERE ai_character IS NOT NULL')).rowCount).toBe(0);
+  });
+
   it('ответ с секретом следующей главы новичку не попадает', async () => {
     await call(boss, 'POST', '/api/admin/character-answers', { question: 'как снести здание', answer: 'В пятой главе — лазером.', chapter: 5 });
     await ask();

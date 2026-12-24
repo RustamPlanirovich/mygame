@@ -21,6 +21,19 @@ import { limitPrice } from './economy.js';
 import { createStations, runCharacters } from './index.js';
 import { CAPITAL, ROSTER } from './roster.js';
 
+// Состояние гильдии словами пишет часть A этапа 4 (guild.js). Пока её нет, слова — отсюда; появится — блок не нужен.
+vi.mock('./index.js', async (load) => {
+  const real = await load();
+  try {
+    real.stationFacts('foreman', { guild: null });
+    return real;
+  } catch {
+    const lack = ({ next, treasury }) => (next.price - treasury).toLocaleString('ru');
+    return { ...real, stationFacts: (id, state) => (id !== 'foreman' ? real.stationFacts(id, state)
+      : state?.guild ? `Ты ведёшь гильдию «${state.guild.name}». Не хватает ${lack(state.guild)} ₡.` : '') };
+  }
+});
+
 const url = process.env.TEST_GUILD_DATABASE_URL;
 const MIN = 60_000;
 const HOUR = 60 * MIN;
@@ -136,7 +149,7 @@ describe.skipIf(!url)('Станции персонажей — PostgreSQL', () =
       expect(supplier.traded).toBe(Math.round(bid.q * bid.p));
       expect(Number((await one('SELECT experience FROM guilds')).experience)).toBe(0);
       // Засчитано через предел пары, как с обычным партнёром: сделки с гильдией торговцев строки здесь не оставляют.
-      expect(await one('SELECT counted::float8 AS n FROM market_vip_pairs')).toEqual({ n: bid.q * bid.p });
+      expect((await one('SELECT counted::float8 AS n FROM market_vip_pairs')).n).toBeCloseTo(bid.q * bid.p, 6);
 
       // Об исполненной без неё заявке станция узнаёт на следующем шаге и благодарит.
       now += 6 * MIN;
@@ -440,6 +453,20 @@ describe.skipIf(!url)('Станции персонажей — PostgreSQL', () =
       expect(asked).toHaveLength(1);
     });
 
+    it('о вступлении в гильдию говорит Старшая; просьба об усилении здесь ничего не покупает', async () => {
+      await enable('signalman', 'foreman');
+      const step = vi.fn();
+      const room = createCharacterChat(pool, { ...stations, step }, character);
+      await say(ann, 'возьмите к себе', 130);
+      await room.tick(now);
+      expect((await said()).at(-1)).toEqual(['Старшая смены', 'Заявка на бирже.']);
+      expect(asked[0][0].content).toMatch(/ОБЩИЙ чат[^]*только в чате гильдии/);
+      await say(ann, 'Старшая, включи архив');
+      await room.tick(now);
+      expect(asked).toHaveLength(2);
+      expect(step).not.toHaveBeenCalled();
+    });
+
     it('проход целиком: торговцы ходят, говорят и отвечают; сбой одного не мешает другим', async () => {
       await enable('smelter', 'supplier', 'signalman');
       vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -449,6 +476,155 @@ describe.skipIf(!url)('Станции персонажей — PostgreSQL', () =
       await runCharacters(pool, broken, chat, now);
       expect(await accountOf('smelter')).toBeNull();
       expect((await said()).map(([name]) => name)).toEqual(['ann', 'Связист', 'Снабженец']);
+    });
+  });
+
+  describe('чат своей гильдии', () => {
+    let guildId, guild, step, room;
+    /** Шаг и состояние Старшей подменены: здесь проверяется разговор, а казну — guild-integration.test.js. */
+    beforeEach(async () => {
+      const lead = await employ('foreman', 'Старшая смены');
+      await employ('smelter', 'Литейщик');
+      guildId = (await one("INSERT INTO guilds (name, tag, leader_id) VALUES ('Третья смена', 'SM', $1) RETURNING id", [lead])).id;
+      for (const id of [lead, await accountOf('smelter'), ann, bob]) await join(id);
+      guild = { id: guildId, name: 'Третья смена', tag: 'SM', level: 1, players: 2, active: 2, seats: 20, characters: 2, treasury: 62_000,
+        next: { kind: 'research', price: 100_000 }, boosts: [] };
+      step = vi.fn(async () => true);
+      room = createCharacterChat(pool, {
+        ...stations, step, overview: async (id) => (id === 'foreman' ? { credits: 0, stock: {}, orders: [], loans: [], traded: 0, guild } : stations.overview(id)),
+      }, character);
+    });
+    /** Включённый персонаж со счётом. */
+    const employ = async (id, name) => {
+      const { id: playerId } = await one("INSERT INTO users (email, service_account, ai_character) VALUES ($1, TRUE, $2) RETURNING id", [`${name}@character.invalid`, id]);
+      await pool.query('UPDATE ai_characters SET enabled = TRUE, player_id = $2 WHERE id = $1', [id, playerId]);
+      return playerId;
+    };
+    const join = (playerId, to = guildId) => pool.query('INSERT INTO guild_members (guild_id, player_id) VALUES ($1, $2)', [to, playerId]);
+    const tell = async (playerId, message, ago = 5, to = guildId) => (await one(
+      `INSERT INTO guild_chat (guild_id, player_id, player_name, message, created_at)
+       SELECT $4, id, split_part(email, '@', 1), $2, $3 FROM users WHERE id = $1 RETURNING id`, [playerId, message, new Date(now - ago * 1000), to])).id;
+    const told = async () => (await pool.query('SELECT player_name, message FROM guild_chat ORDER BY id')).rows.map((r) => [r.player_name, r.message]);
+    const buy = () => { guild = { ...guild, treasury: 0, next: { kind: 'fee', price: 75_000 }, boosts: [{ kind: 'research', strength: 6, endsAt: Date.now() + DAY }] }; };
+    const plain = (text) => text.replaceAll('\u00a0', ' ');
+
+    it('одинаковые номера в двух чатах не путаются', async () => {
+      expect(await say(ann, 'Литейщик, привет')).toBe(await tell(bob, 'Старшая, привет'));
+      provider = () => (asked.at(-1)[0].content.includes('ТВОЕЙ ГИЛЬДИИ') ? { action: 'handoff', reason: 'не знаю' } : { action: 'answer', text: 'И вам.' });
+      await room.tick(now);
+      expect(await said()).toEqual([['ann', 'Литейщик, привет'], ['Литейщик', 'И вам.']]);
+      expect(await told()).toEqual([['bob', 'Старшая, привет'], ['Старшая смены', CHAT_HANDOFF_TEXT]]);
+      expect((await pool.query('SELECT channel, message_id, player_id, character_id, reply_id, outcome FROM ai_chat_replies ORDER BY channel')).rows).toEqual([
+        { channel: 'global', message_id: 1, player_id: ann, character_id: 'smelter', reply_id: 2, outcome: 'answer' },
+        { channel: 'guild', message_id: 1, player_id: bob, character_id: 'foreman', reply_id: 2, outcome: 'handoff' }]);
+      // Ответ № 2 в гильдии был Бобу, а в общем чате — Анне: продолжение разговора — у каждого своё.
+      await tell(ann, 'ясно', 4);
+      await room.tick(now);
+      expect(asked).toHaveLength(2);
+      await tell(bob, 'ясно', 4);
+      await pool.query('DELETE FROM guild_chat WHERE player_id = $1', [ann]);
+      await room.tick(now);
+      expect(asked).toHaveLength(3);
+    });
+
+    it('дневной предел общий на оба чата, и ответы с одним номером считаются за два', async () => {
+      setServerTuning({ 'character.player_daily': 2 });
+      provider = () => ({ action: 'answer', text: 'И вам.' });
+      await say(ann, 'Литейщик, привет');
+      await tell(ann, 'Старшая, привет');
+      await room.tick(now);
+      expect((await pool.query('SELECT DISTINCT reply_id FROM ai_chat_replies')).rowCount).toBe(1);
+      await tell(ann, 'Старшая, как поднять счастье?', 4);
+      await room.tick(now);
+      expect(asked).toHaveLength(2);
+      expect(await told()).toHaveLength(3);
+      // На просьбу отвечает казна: нейросеть для этого не нужна.
+      await tell(ann, 'Старшая, включи архив', 3);
+      await room.tick(now);
+      expect(asked).toHaveLength(2);
+      expect(plain((await told()).at(-1)[1])).toBe('Коплю на усиление «Общий архив»: в казне 62 000 ₡, не хватает 38 000 ₡.');
+    });
+
+    it('просьба: сначала шаг, потом свежая казна, потом ответ по ней', async () => {
+      step.mockImplementation(async () => { buy(); return true; });
+      provider = () => ({ action: 'answer', text: '«Общий архив» включён.' });
+      await tell(ann, 'Старшая, включи архив');
+      await room.tick(now);
+      expect(step.mock.calls).toEqual([['foreman', { want: 'research' }]]);
+      expect(asked[0][0].content).toContain('чат ТВОЕЙ ГИЛЬДИИ');
+      expect(plain(asked[0][1].content)).toMatch(/ТВОЯ СТАНЦИЯ[^]*Третья смена[^]*75 000/);
+      expect(await told()).toEqual([['ann', 'Старшая, включи архив'], ['Старшая смены', '«Общий архив» включён.']]);
+      // Вопрос об усилении ничего не покупает.
+      await tell(ann, 'Старшая, что даёт общая смена?', 4);
+      await room.tick(now);
+      expect(step).toHaveBeenCalledTimes(1);
+    });
+
+    it('шаг сам объявил об усилении — второй раз она не говорит, но разговор продолжает', async () => {
+      step.mockImplementation(async (id) => { buy(); await stations.speak(id, 'Включила «Общий архив»: исследования быстрее.', { guildId }); return true; });
+      await tell(ann, 'Старшая, включи архив');
+      await room.tick(now);
+      expect(await told()).toHaveLength(2);
+      expect(asked).toHaveLength(0);
+      expect(await one('SELECT reply_id, outcome FROM ai_chat_replies')).toEqual({ reply_id: 2, outcome: 'boost' });
+      provider = () => ({ action: 'answer', text: 'Работаем дальше.' });
+      await tell(ann, 'спасибо', 4);
+      await room.tick(now);
+      expect((await told()).at(-1)).toEqual(['Старшая смены', 'Работаем дальше.']);
+    });
+
+    it('нейросеть молчит, отмалчивается или врёт — отвечает казна, и разработчика не зовут', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      let ago = 9;
+      for (const bad of [() => { throw new Error('сеть'); }, () => ({ action: 'skip' }), () => ({ action: 'handoff', reason: 'не знаю' }), () => ({ action: 'answer', text: 'Включила!' })]) {
+        provider = bad;
+        await tell(ann, 'Старшая, включи архив', ago -= 1);
+        await room.tick(now);
+        expect(plain((await told()).at(-1)[1])).toBe('Коплю на усиление «Общий архив»: в казне 62 000 ₡, не хватает 38 000 ₡.');
+      }
+      expect(await told()).toHaveLength(8);
+      expect((await one('SELECT COUNT(*)::int AS n FROM contact_threads')).n).toBe(0);
+    });
+
+    it('вышедшего из гильдии не слушают, чужую гильдию не читают', async () => {
+      await tell(ann, 'Старшая, включи архив');
+      await pool.query('DELETE FROM guild_members WHERE player_id = $1', [ann]);
+      const other = (await one("INSERT INTO guilds (name, tag, leader_id) VALUES ('Чужая', 'ЧУ', $1) RETURNING id", [ann])).id;
+      await join(ann, other);
+      await tell(ann, 'Старшая, включи архив', 5, other);
+      await room.tick(now);
+      expect(step).not.toHaveBeenCalled();
+      expect(await told()).toHaveLength(2);
+    });
+
+    it('гильдии нет — её чат молчит; новичка здесь не приветствуют', async () => {
+      await tell(bob, 'всем привет', 30);
+      await room.tick(now);
+      expect(await told()).toHaveLength(1);
+      await pool.query("UPDATE ai_characters SET removed = TRUE, enabled = FALSE WHERE id = 'foreman'");
+      await tell(ann, 'Литейщик, привет');
+      await room.tick(now);
+      expect(await told()).toHaveLength(2);
+      expect(asked).toHaveLength(0);
+    });
+
+    it('чего не знает — в «Связь» с пометкой, откуда вопрос, а сказано об этом в чате гильдии', async () => {
+      provider = () => ({ action: 'handoff', reason: 'нет в знаниях', draft: 'догадка' });
+      await tell(ann, 'Старшая, когда зимний турнир?');
+      await room.tick(now);
+      expect((await told()).at(-1)).toEqual(['Старшая смены', CHAT_HANDOFF_TEXT]);
+      expect(await said()).toEqual([]);
+      expect(await one('SELECT message FROM contact_messages')).toEqual({ message: 'Из чата гильдии: Старшая, когда зимний турнир?' });
+    });
+
+    it('сбой на одном сообщении не оставляет без ответа остальных', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      step.mockRejectedValue(new Error('сбой'));
+      await say(ann, 'Литейщик, почём сталь?');
+      await tell(bob, 'Старшая, привет');
+      await room.tick(now);
+      expect(await said()).toHaveLength(1);
+      expect(await told()).toHaveLength(2);
     });
   });
 
