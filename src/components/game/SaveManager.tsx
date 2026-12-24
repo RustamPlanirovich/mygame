@@ -6,6 +6,8 @@ import { useConfirmDialog } from './ConfirmDialog';
 import { SaveHistory } from './save/SaveHistory';
 import { openSaveCopy } from '../../features/saveActions';
 import { saveProblemText } from '../../features/savePolicy';
+import { getSaveSession } from '../../features/saveRevision';
+import { notify } from '../../utils/notifications';
 
 interface SaveInfo {
   id: number;
@@ -73,12 +75,31 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     setLoading(false);
   };
 
-  const handleLoadSave = async (saveId: number) => {
+  /*
+   * Открыть копию — значит уйти из нынешней партии, а кнопка стоит в списке рядом с «Перезаписать»:
+   * одно случайное касание переносило на месяц назад без единого слова (bigplan 71).
+   */
+  const handleLoadSave = async (save: SaveInfo) => {
+    const copy = `«${save.name}» от ${formatDate(save.updated_at)}`;
+    const agreed = await showConfirm({
+      title: 'Открыть эту копию?',
+      message: getSaveSession().loaded
+        ? `Игра вернётся к копии ${copy}.\n\nНынешняя партия (зданий на карте: ${
+            Object.keys(useGameStore.getState().grid.tiles).length
+          }) сначала запишется и останется в «Прежних версиях».`
+        : `Игра откроется с копии ${copy}.`,
+      type: 'warning',
+      confirmText: 'Открыть копию',
+      cancelText: 'Остаться',
+    });
+    if (!agreed) return;
+
     setLoading(true);
     setError('');
     try {
-      const result = await openSaveCopy(saveId, showConfirm);
+      const result = await openSaveCopy(save.id, showConfirm);
       if (result.ok) {
+        notify.success(`Открыта копия ${copy}`);
         onClose();
         // Не перезагружаем страницу - состояние уже применено через set()
       } else if (result.error !== 'CANCELLED') {
@@ -139,7 +160,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
   const handleOverwriteSave = async (saveId: number, saveName: string, revision?: number) => {
     const confirmed = await showConfirm({
       title: 'Перезапись сохранения',
-      message: `Вы уверены, что хотите перезаписать сохранение "${saveName}"? Текущий прогресс будет сохранён в этот слот.`,
+      message: `Вы уверены, что хотите перезаписать сохранение "${saveName}"? Текущий прогресс запишется вместо него; прежнее содержимое останется в «Прежних версиях».`,
       type: 'warning',
       confirmText: 'Перезаписать',
       cancelText: 'Отмена',
@@ -175,6 +196,9 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
       minute: '2-digit',
     });
   };
+
+  /** Правка позже создания: у части строк отметка создания новее на доли секунды, и это не правка. */
+  const isEdited = (save: SaveInfo) => Date.parse(save.updated_at) - Date.parse(save.created_at) >= 60_000;
 
   if (!isOpen) return null;
 
@@ -251,7 +275,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                     <div className="font-bold text-white">{save.name}</div>
                     <div className="text-sm text-gray-400">
                       Создано: {formatDate(save.created_at)}
-                      {save.created_at !== save.updated_at && (
+                      {isEdited(save) && (
                         <> • Изменено: {formatDate(save.updated_at)}</>
                       )}
                     </div>
@@ -259,7 +283,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                   </div>
                   <div className="flex gap-2">
                     <button
-                      onClick={() => handleLoadSave(save.id)}
+                      onClick={() => void handleLoadSave(save)}
                       disabled={loading}
                       className="bg-green-600 hover:bg-green-700 disabled:bg-gray-600 text-white p-2 rounded transition-colors"
                       title="Загрузить"
@@ -304,13 +328,13 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                     <div className="font-bold text-gray-300">{save.name}</div>
                     <div className="text-sm text-gray-500">
                       {formatDate(save.created_at)}
-                      {save.created_at !== save.updated_at && <> • Изменено: {formatDate(save.updated_at)}</>}
+                      {isEdited(save) && <> • Изменено: {formatDate(save.updated_at)}</>}
                     </div>
                     <SaveHistory saveId={save.id} onRestored={() => void loadSaves()} />
                   </div>
                   <div className="flex gap-2">
                     <button
-                      onClick={() => handleLoadSave(save.id)}
+                      onClick={() => void handleLoadSave(save)}
                       disabled={loading}
                       className="bg-green-600 hover:bg-green-700 disabled:bg-gray-600 text-white p-2 rounded transition-colors"
                       title="Загрузить"
@@ -325,7 +349,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
           )}
 
           {!loading && saves.length === 0 && (
-            <EmptyState title="У вас пока нет сохранений" icon={<Save className="w-6 h-6" />} />
+            <EmptyState title="Ручных копий ещё нет" hint="Партия записывается сама. Копия нужна, чтобы вернуться к этому моменту." icon={<Save className="w-6 h-6" />} />
           )}
 
           {loading && <SkeletonRows rows={3} />}
