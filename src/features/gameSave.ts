@@ -1310,6 +1310,7 @@ interface SavedExpedition {
   endsAt: number;
   reward: Record<string, string> | null;
   lastReport: string | null;
+  foundArtifactId: string | null;
   anomaly: boolean;
 }
 
@@ -1320,6 +1321,7 @@ const encExpedition = (src: ExpeditionState): SavedExpedition => ({
   // `reward` is already a map of stringified decimals in the type itself.
   reward: src.reward ? cloneJson(src.reward as Record<string, string>, {}) : null,
   lastReport: strOrNull(src.lastReport),
+  foundArtifactId: strOrNull(src.foundArtifactId),
   anomaly: bool(src.anomaly, false),
 });
 
@@ -1333,6 +1335,7 @@ const decExpedition = (raw: unknown): ExpeditionState => {
       ? (cloneJson(r.reward, {}) as Partial<Record<TradeResourceType, string>>)
       : null,
     lastReport: strOrNull(r.lastReport),
+    foundArtifactId: strOrNull(r.foundArtifactId),
     anomaly: bool(r.anomaly, false),
   };
 };
@@ -1986,6 +1989,7 @@ const decCaravan = (raw: AnyRec): Caravan => ({
 });
 
 interface SavedIntergalacticLogistics {
+  lastTrip: { fromId: string; toId: string; cargo: Record<string, DecStr> } | null;
   caravans: SavedCaravan[];
   upgrades: CaravanUpgrades;
   autoSendToMainBase: boolean;
@@ -2003,6 +2007,9 @@ interface SavedIntergalacticLogistics {
 const encIntergalacticLogistics = (
   src: IntergalacticLogisticsState,
 ): SavedIntergalacticLogistics => ({
+  lastTrip: src.lastTrip
+    ? { fromId: str(src.lastTrip.fromId, 'main_base'), toId: str(src.lastTrip.toId, 'main_base'), cargo: encRecord<ResourceType>(src.lastTrip.cargo) }
+    : null,
   caravans: encArray(src.caravans, encCaravan),
   upgrades: {
     speed: nonNegInt(src.upgrades?.speed, 0),
@@ -2024,7 +2031,12 @@ const encIntergalacticLogistics = (
 const decIntergalacticLogistics = (raw: unknown): IntergalacticLogisticsState => {
   const r = rec(raw);
   const upgrades = rec(r.upgrades);
+  const trip = rec(r.lastTrip);
   return {
+    // В сейвах до bigplan 73 поля нет: «Повторить» появится после первого же рейса.
+    ...(typeof trip.fromId === 'string' && typeof trip.toId === 'string'
+      ? { lastTrip: { fromId: trip.fromId, toId: trip.toId, cargo: decRecord<ResourceType>(trip.cargo) } }
+      : {}),
     caravans: decArray(r.caravans, decCaravan),
     upgrades: {
       speed: nonNegInt(upgrades.speed, INITIAL_INTERGALACTIC_LOGISTICS.upgrades.speed),

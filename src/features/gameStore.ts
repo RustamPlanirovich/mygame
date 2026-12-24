@@ -56,15 +56,10 @@ import {
 } from '../core/constants/nanoSwarm';
 import {
   SHIP_MODULE_DEFS,
-  computeShipExpeditionDurationMs,
-  computeShipRewardMultiplier,
-  computeShipSteelBonusChance,
 } from '../core/constants/ship';
 import {
   STAR_CHART_UPGRADE_DEFS,
-  computeStarChartAnomalyChance,
   computeStarChartAnomalySteelBonus,
-  computeStarChartDurationMultiplier,
   starChartUpgradeCost,
 } from '../core/constants/starChart';
 import {
@@ -147,7 +142,7 @@ import { createStorageRouter } from '../core/systems/storageNetwork';
 import { keepReference } from '../core/systems/keepReference';
 import { createBufferAccess, deliveryBuffer } from '../core/systems/tickBuffers';
 import { createLogisticsRouteCache } from '../core/systems/logisticsRoutes';
-import { expeditionChances, expeditionLootLine } from '../core/systems/expeditionLoot';
+import { EXPEDITION_COST, expeditionLootLine, expeditionPlan } from '../core/systems/expeditionLoot';
 import { SHIP_SCRAP_REFUND_RATE, formatPoints } from '../core/systems/confirmTexts';
 import { unpaidGalaxies } from '../core/systems/galaxyReward';
 import {
@@ -268,7 +263,7 @@ import {
   normalizePlatformEnemies,
   spawnPlatformWave,
 } from '../core/systems/platformWaves';
-import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost } from '../core/systems/platformCost';
+import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost, platformUpgradeCost } from '../core/systems/platformCost';
 import { shipRepairCost } from '../core/systems/shipCost';
 import { platformLossMessage, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
@@ -289,6 +284,7 @@ import {
   caravanHull,
   caravanRoute,
   caravanSeconds,
+  caravanUpgradeCost,
   overCapacity,
   routeRisk,
   stepCaravanBattle,
@@ -2416,30 +2412,21 @@ export const useGameStore = create<GameState>((set, get) => ({
   startExpedition: () => {
     set((state) => {
       if (state.expedition.active) return state;
-      const cost: Partial<Record<ResourceType, Decimal>> = { energy: D(180), steel: D(8) };
-      if (!canAffordFromBase(state.grid.buffers, cost)) return state;
+      if (!canAffordFromBase(state.grid.buffers, EXPEDITION_COST)) return state;
 
-      let buffers = spendCostFromBase(state.grid.buffers, cost);
+      let buffers = spendCostFromBase(state.grid.buffers, EXPEDITION_COST);
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = baseCapsMultiplier(state);
       resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
 
-      const now = Date.now();
-      const shipDurationMs = computeShipExpeditionDurationMs(state.ship.installed);
-      const durationMult = computeStarChartDurationMultiplier(state.starChart.levels.subspace ?? 0);
-      const durationMs = Math.max(5_000, Math.round(shipDurationMs * durationMult));
-      const endsAt = now + durationMs;
-
-      const rewardMult = computeShipRewardMultiplier(state.ship.installed);
-      const chances = expeditionChances(
-        {
-          steel: computeShipSteelBonusChance(state.ship.installed),
-          anomaly: computeStarChartAnomalyChance(state.starChart.levels.anomaly ?? 0),
-        },
+      const { durationMs, rewardMult, chances } = expeditionPlan(
+        state.ship,
+        state.starChart,
         calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).expeditionSuccess,
       );
+      const endsAt = Date.now() + durationMs;
       const anomaly = Math.random() < chances.anomaly;
 
       const reward: Partial<Record<TradeResourceType, string>> = {
@@ -2468,6 +2455,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           endsAt,
           reward,
           lastReport: null,
+          foundArtifactId: null,
           anomaly,
         },
       };
@@ -4578,6 +4566,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Expeditions completion
       let nextExpedition = state.expedition;
       let nextArtifacts = state.artifacts;
+      let foundAncient: ReturnType<typeof nextAncientArtifact> = null;
       if (state.expedition.active && now >= state.expedition.endsAt && state.expedition.reward) {
         const parts: string[] = [];
         for (const [k, v] of Object.entries(state.expedition.reward)) {
@@ -4618,7 +4607,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               discovered: [...state.artifacts.discovered, ancient],
               totalFound: state.artifacts.totalFound + 1,
             };
-            parts.push(`Древний артефакт: ${ancient.name}`);
+            foundAncient = ancient;
           }
         }
 
@@ -4628,6 +4617,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           endsAt: 0,
           reward: null,
           anomaly: false,
+          foundArtifactId: foundAncient?.id ?? null,
           lastReport: parts.length > 0
             ? `Экспедиция завершена${state.expedition.anomaly ? ' · Аномалия' : ''} · Добыча: ${parts.join(', ')}`
             : 'Экспедиция завершена · Добыча: нет',
@@ -4752,6 +4742,15 @@ export const useGameStore = create<GameState>((set, get) => ({
       newNotifications.push(...soldOrderOverflow.map((sold) => orderOverflowNotice('истёк', sold)));
       // Оповещения об атаке на базу собраны выше, в боевом блоке (bigplan 39).
       if (baseWaveNotices.length > 0) newNotifications.push(...baseWaveNotices);
+      // Находка стояла последним словом в отчёте вылета: без надетого артефакта она ничего не даёт (bigplan 73).
+      if (foundAncient) {
+        newNotifications.push({
+          type: 'success',
+          title: 'Найден древний артефакт',
+          message: `«${foundAncient.name}» ждёт в «Артефактах»: действует только надетый.`,
+          section: 'artifacts',
+        });
+      }
 
       /*
        * Жила кончилась именно сейчас (bigplan.md, пункт 38). Молча вставшая шахта выглядит
@@ -6691,14 +6690,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const platform = state.galaxies.platforms[platformIndex];
       const currentLevel = platform.upgrades?.[upgradeType] || 0;
       
-      // Calculate cost based on level
-      const baseCosts: Record<string, number> = {
-        defense: 10000,
-        mining: 15000,
-        storage: 8000,
-      };
-      const base = baseCosts[upgradeType] || 10000;
-      const cost = D(Math.floor(base * Math.pow(1.5, currentLevel)));
+      const cost = D(platformUpgradeCost(upgradeType, currentLevel));
       
       if (state.currency.credits.lt(cost)) {
         console.warn('Not enough credits to upgrade platform');
@@ -7937,6 +7929,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         intergalacticLogistics: {
           ...intergalacticLogistics,
           caravans: [...intergalacticLogistics.caravans, newCaravan],
+          lastTrip: { fromId, toId, cargo: resources },
         },
       };
     });
@@ -7947,9 +7940,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const { intergalacticLogistics, currency } = state;
       const currentLevel = intergalacticLogistics.upgrades[upgradeType];
       
-      // Cost increases exponentially
-      const baseCost = { speed: 1000, capacity: 800, defense: 1200 };
-      const cost = D(baseCost[upgradeType]).mul(Math.pow(1.5, currentLevel));
+      const cost = D(caravanUpgradeCost(upgradeType, currentLevel));
       
       if (currency.credits.lt(cost)) {
         console.warn('Not enough credits for upgrade');

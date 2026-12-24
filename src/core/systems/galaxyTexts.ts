@@ -5,8 +5,8 @@
  * уносила 50 000 ₡ и 1 000 влияния без единого слова. Часть бонусов при этом пряталась за «+2».
  */
 
-import type { ResourceType } from '../gameTypes';
-import { dangerLabel, resourceLabel } from '../i18n/label';
+import type { DepositType, ResourceType } from '../gameTypes';
+import { dangerLabel, depositLabel, resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
 
 export interface BonusLine {
@@ -38,9 +38,19 @@ export interface GalaxyOffer {
   description: string;
   dangerLevel: string;
   resourceBonuses?: Partial<Record<ResourceType, number>>;
+  availableDeposits?: readonly DepositType[];
 }
 
-export function unlockGalaxyMessage(galaxy: GalaxyOffer, cost: { credits: number; influence: number }): string {
+/** «хром, титан» — что можно добывать на платформах этой галактики. */
+export const galaxyDeposits = ({ availableDeposits = [] }: Pick<GalaxyOffer, 'availableDeposits'>): string =>
+  availableDeposits.map((id) => depositLabel(id).toLowerCase()).join(', ');
+
+/** `reward` — строка о QP за первое открытие (galaxyReward.ts). */
+export function unlockGalaxyMessage(
+  galaxy: GalaxyOffer,
+  cost: { credits: number; influence: number },
+  reward: string | null = null,
+): string {
   const price = [
     cost.credits > 0 ? `${formatNumber(cost.credits)} ₡` : null,
     cost.influence > 0 ? `${formatNumber(cost.influence)} влияния` : null,
@@ -50,6 +60,8 @@ export function unlockGalaxyMessage(galaxy: GalaxyOffer, cost: { credits: number
     galaxy.description,
     `Цена: ${price.length > 0 ? price.join(' и ') : 'бесплатно'}. Возврата нет.`,
     `Бонусы к выпуску: ${bonuses.length > 0 ? bonuses.join(', ') : 'нет'}.`,
+    ...(galaxy.availableDeposits?.length ? [`Жилы на платформах: ${galaxyDeposits(galaxy)}.`] : []),
     `Опасность: ${dangerLabel(galaxy.dangerLevel).toLowerCase()}.`,
+    ...(reward ? [`${reward}.`] : []),
   ].join('\n');
 }
