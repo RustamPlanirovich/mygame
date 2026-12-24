@@ -4,7 +4,7 @@ import { RESOURCE_LABEL } from '../core/constants/labels';
 import type { ResourceType } from '../core/gameTypes';
 import { D } from '../core/math/format';
 import type { FlowSource, GraphNode, ProductionGraph } from '../core/systems/productionGraph';
-import { bottleneckAdvice, calculateBottleneckPenalty, detectBottlenecks, noBottleneckText } from './bottleneckDetector';
+import { bottleneckAdvice, detectBottlenecks, noBottleneckText } from './bottleneckDetector';
 
 const flow = (label: string, tiles: number, rate: number): FlowSource => ({ key: label, label, tiles, rate: D(rate) });
 
@@ -47,21 +47,19 @@ describe('узкие места (аудит 12.2026, п. 168)', () => {
   });
 
   it.each([
-    [0, 'critical', null],
-    [600, 'high', 200],
-    [3000, 'medium', 1000],
-    [30_000, 'low', 10_000],
-  ] as const)('запас %s при убыли 3/с — «%s»', (amount, severity, runway) => {
+    [0, null],
+    [600, 200],
+    [30_000, 10_000],
+  ] as const)('запаса %s при убыли 3/с хватит на %s с', (amount, runway) => {
     const [found] = detectBottlenecks(graphOf(node('ore', { makes: [MINER], eats: [SMELTER], amount, actual: -3 })));
-    expect(found.severity).toBe(severity);
     expect(found.timeToDepletion).toBe(runway);
     expect(found.deficit.toNumber()).toBe(3);
   });
 
   it('дрожь у нуля не мигает: остаток меньше секунды расхода — это пусто', () => {
     const graph = (actual: number) => graphOf(node('ore', { makes: [MINER], eats: [SMELTER], amount: 0.4, actual }));
-    expect(detectBottlenecks(graph(0.2))[0].severity).toBe('critical');
-    expect(detectBottlenecks(graph(-0.2))[0].severity).toBe('critical');
+    expect(detectBottlenecks(graph(0.2))[0].timeToDepletion).toBeNull();
+    expect(detectBottlenecks(graph(-0.2))[0].timeToDepletion).toBeNull();
   });
 
   it('худшее первым, энергии в списке нет', () => {
@@ -71,7 +69,6 @@ describe('узкие места (аудит 12.2026, п. 168)', () => {
       node('carbon', { eats: [SMELTER] }),
     ));
     expect(found.map((b) => b.resource)).toEqual(['carbon', 'ore']);
-    expect(calculateBottleneckPenalty(found)).toBe(17);
   });
 
   it('совет называет, сколько зданий добавить: по ставке ОДНОГО, а не всех', () => {

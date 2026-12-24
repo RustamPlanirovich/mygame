@@ -3,13 +3,14 @@
  * связать партию (где клетка) и оболочку интерфейса (какая вкладка). Одна функция на карточку цели и
  * окно новой главы: раньше каждая открывала раздел по-своему, и из окна главы каталог вставал не туда.
  */
+import type { BuildPanelCategory } from '../core/gameTypes';
 import { cheapestUpgradeTile } from '../core/systems/upgradePlan';
 import type { GoalLink } from '../core/systems/goalLinks';
 import { showBuildingTile, showDepositTile } from './mapNavigation';
 import { useGameStore } from './gameStore';
 import { useUiStore } from './uiStore';
 
-function openCatalog(buildingId: string | null, category?: 'all'): void {
+function openCatalog(buildingId: string | null, category?: BuildPanelCategory): void {
   if (category) useGameStore.getState().setUiPrefs({ buildPanel: { category } });
   const ui = useUiStore.getState();
   ui.setBuildFocus(buildingId);
@@ -38,7 +39,7 @@ export function followGoalLink({ target }: Pick<GoalLink, 'target'>): void {
       openCatalog(target.buildingId);
       return;
     case 'catalog':
-      openCatalog(null, 'all');
+      openCatalog(null, target.category);
       return;
     case 'deposit':
       // Шаг про руду показывает саму жилу, а не каталог (bigplan 71); добытчик в каталоге — первым.

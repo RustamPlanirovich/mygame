@@ -232,7 +232,6 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
   const resources = platform?.resources ?? baseResources;
   const inSandbox = useGameStore((s) => isSandboxMap(s.maps?.currentMapId));
 
-  const buildings = useGameStore((s) => s.buildings);
   // Готовое число из шага игры: своя формула не знала престижа, политик и планеты и занижала науку
   // в разы. Шапка перерисовывается раз в секунду — с той же частотой шаг его и записывает.
   const rpRate = D(baseOutputMeter.research);
@@ -687,7 +686,6 @@ export function TopBar({ onOpenProfile, compact = false }: TopBarProps) {
         open={warehouseOpen}
         onClose={() => setWarehouseOpen(false)}
         resources={resources}
-        buildings={buildings}
         isPinned={isPinned}
         togglePin={togglePin}
         isFull={pinsFull}

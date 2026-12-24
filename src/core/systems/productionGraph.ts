@@ -34,6 +34,7 @@ import { scanGrid } from './gridScan';
 import { outputGain, type OutputMeter } from './outputMeter';
 import { activityPlan, solveActivity, stockLimits } from './productionActivity';
 import { isStorageFull } from './storageAlarm';
+import type { SupplyPlace } from './supplyAdvice';
 
 // ============================================================================
 // ТИПЫ
@@ -105,6 +106,8 @@ export interface GraphNode {
   starvedLoss?: Decimal;
   /** Ресурс тратят, но на базе не делают: чем это закрыть прямо сейчас (supplyAdvice.ts). */
   supply?: string;
+  /** Куда идти за названным в `supply`. */
+  supplyPlace?: SupplyPlace;
   /** Излишек можно продать прямо сейчас: ресурс торгуется, и «Рынок» уже открыт (liveProduction.ts). */
   sellable?: boolean;
 }

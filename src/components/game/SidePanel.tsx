@@ -63,8 +63,7 @@ const HelpPanel = lazyWithRetry(() => import('./help/HelpPanel').then((m) => ({ 
 const AnalyticsPanel = lazyWithRetry(() => import('./analytics/AnalyticsPanel').then((m) => ({ default: m.AnalyticsPanel })));
 const FinancePanel = lazyWithRetry(() => import('./finance').then((m) => ({ default: m.FinancePanel })));
 const CulturePanel = lazyWithRetry(() => import('./culture/CulturePanel').then((m) => ({ default: m.CulturePanel })));
-const EnergyBalancePanel = lazyWithRetry(() => import('./EnergyBalancePanel').then((m) => ({ default: m.EnergyBalancePanel })));
-const PollutionPanel = lazyWithRetry(() => import('./PollutionPanel').then((m) => ({ default: m.PollutionPanel })));
+const PowerSection = lazyWithRetry(() => import('./PowerSection').then((m) => ({ default: m.PowerSection })));
 const SettingsPanel = lazyWithRetry(() => import('./SettingsPanel').then((m) => ({ default: m.SettingsPanel })));
 const PlansPanel = lazyWithRetry(() => import('./plans').then((m) => ({ default: m.PlansPanel })));
 
@@ -82,6 +81,7 @@ const SECTION_COMPONENT: Partial<Record<PanelSectionId, React.ComponentType>> = 
   chains: ProductionChainVisualizer,
   plans: PlansPanel,
   analytics: AnalyticsPanel,
+  power: PowerSection,
   research: ResearchPanel,
   /*
    * Ядро ИКАРа (Scens/17, §4.5): подпрограммы, Эгида, Нано-рой, апгрейды ядра, матрица,
@@ -124,16 +124,6 @@ const armedBuild = (): string | null => activeGridOf(useGameStore.getState()).gr
  */
 function PanelLoading() {
   return <div className="p-4 text-xs text-content-faint">Загрузка раздела…</div>;
-}
-
-/** Энергия и экология: два коротких блока, ради которых раньше жертвовали высотой карты. */
-function PowerSection() {
-  return (
-    <div className="space-y-2 p-3">
-      <EnergyBalancePanel />
-      <PollutionPanel />
-    </div>
-  );
 }
 
 export function SidePanel({

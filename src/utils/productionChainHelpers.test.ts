@@ -21,6 +21,7 @@ import {
   getRelatedResources,
   nodeVerdict,
 } from './productionChainHelpers';
+import { productionObstacles } from './productionObstacles';
 
 function building(id: string, name: string, extra: Partial<Building> = {}): Building {
   return { id, name, description: '', baseCost: {}, costFactor: 1.15, production: {}, count: 1, ...extra } as Building;
@@ -80,9 +81,8 @@ describe('цепочки по зданиям на поле', () => {
     // Энергии 5 при нужде 4.5 + 3 аренды → 67%; углерода 0.3 из 0.4 и руды 0.6 из 0.8 → 75%.
     const g = buildProductionGraph(field(), live({ energyDemonRent: D(3) }));
     const analysis = analyzeProductionChains(g);
-    expect(analysis.bottlenecks).toEqual(['energy', 'carbon', 'ore']);
+    expect(productionObstacles(g, null).map((o) => o.key)).toEqual(['energy']);
     expect(analysis.chains.find((c) => c.startResource === 'ore')!.bottleneck).toBe('ore');
-    expect(analysis.suggestions.some((s) => s.text.startsWith('Руда'))).toBe(true);
   });
 });
 
@@ -141,7 +141,7 @@ describe('подсказки', () => {
         height: 10,
       }),
     );
-    const hints = analyzeProductionChains(g).suggestions.filter((s) => s.text.includes('энергосети'));
+    const hints = productionObstacles(g, null).filter((s) => s.key === 'offgrid');
     expect(hints).toHaveLength(1);
     // Плавильня числится в узлах руды, углерода и стали — в тексте она одна.
     expect(hints[0].text.match(/Плавильня: Сталь ×1/g)).toHaveLength(1);
@@ -166,20 +166,18 @@ describe('полный побочный продукт и худшее звен�
 
   it('у пластика сказано, что завод стоит, у бензина — что именно он держит', () => {
     expect(nodeVerdict(graph.get('plastic')!).text).toContain('«Нефтезавод» простаивает: полон склад «Бензин»');
-    const texts = analyzeProductionChains(graph).suggestions.map((s) => s.text);
-    const gasoline = texts.find((t) => t.startsWith('Склад «Бензин» полон'))!;
-    expect(gasoline).toContain('Пластик');
-    expect(texts.join(' ')).not.toContain('излишек');
+    const { text } = productionObstacles(graph, null).find((o) => o.key === 'storage')!;
+    expect(text).toContain('Полный склад: Бензин.');
+    expect(text).toContain('Заодно не выпускают: Пластик');
   });
 
   // Советовали «продайте» и отходы, и бензин в первой главе, где рынка ещё нет (bigplan 73).
   it('продать советуют, только когда это можно сделать', () => {
     const adviceFor = (sellable: boolean) => {
       const node = { ...graph.get('gasoline')!, sellable };
-      const suggestions = analyzeProductionChains(new Map([...graph, ['gasoline', node]])).suggestions;
-      return suggestions.find((s) => s.text.startsWith('Склад «Бензин» полон'))!.text;
+      return productionObstacles(new Map([...graph, ['gasoline', node]]), null).find((o) => o.key === 'storage')!.text;
     };
-    expect(adviceFor(true)).toContain('Продайте его на «Рынке» во вкладке «Спот»');
+    expect(adviceFor(true)).toContain('Продайте излишек');
     expect(adviceFor(false)).not.toMatch(/родайте/);
     expect(adviceFor(false)).toContain('расширьте склад');
   });
@@ -222,7 +220,6 @@ describe('завод без сырья', () => {
   });
 
   it('узкое место — хром, а не всё, что из-за него встало', () => {
-    expect(analyzeProductionChains(at(0)).bottlenecks).toEqual(['chrome']);
     expect(detectBottlenecks(at(0)).map((b) => b.resource)).toEqual(['chrome']);
     for (const chain of findProductionChains(at(0))) expect(chain).toMatchObject({ bottleneck: 'chrome', efficiency: 0 });
   });

@@ -1,33 +1,32 @@
 /**
- * Во что обходится мусор и чем его убрать — с кнопкой туда, где это делают (bigplan 73). Одна строка для
+ * Во что обходится мусор и чем его убрать — с кнопками, которые это делают (bigplan 73). Одна строка для
  * «Экологии» и мегаструктур: раньше экран звал построить переработчик, который ещё закрыт технологией,
  * а про «Санитара», готового включиться, молчал.
  */
 
-import { ecologyAdvice, ecologyAlarmLine } from '../../core/systems/ecologyAdvice';
+import { ecologyAdvice, ecologyAlarmLine, type EcologyAction } from '../../core/systems/ecologyAdvice';
 import { ecologyCure } from '../../features/ecologyCure';
 import { useGameStore } from '../../features/gameStore';
-import { followIcarusLink } from '../../features/icarusLinks';
 import { GameIcon } from '../ui/icons';
 
 /** `below` — показывать, когда экология ниже этой доли. */
 export function EcologyAdviceNote({ below }: { below: number }) {
   // Селекторы отдают строки: стор меняется пять раз в секунду, а строка — нет.
   const text = useGameStore((s) => (s.pollution.efficiencyMultiplier < below ? ecologyAlarmLine(s) : null));
-  const action = useGameStore((s) => ecologyAdvice(s).action);
+  const actions = useGameStore((s) => ecologyAdvice(s).actions.join(' '));
   if (!text) return null;
-  const cure = ecologyCure(action);
+  const cures = actions.split(' ').filter(Boolean).map((action) => ecologyCure(action as EcologyAction));
   return (
-    <div className="rounded border border-red-700/40 bg-red-900/20 p-2 text-[11px] leading-relaxed text-cyber-text">
+    <div className="rounded border border-red-700/40 bg-red-900/20 p-2 text-xs leading-relaxed text-cyber-text">
       <GameIcon icon="⚠️" /> {text}
-      {cure && (
-        <button
-          type="button"
-          onClick={() => followIcarusLink(cure.target)}
-          className="btn btn-sm mt-1.5 min-h-[44px] w-full md:min-h-0"
-        >
-          {cure.label}
-        </button>
+      {cures.length > 0 && (
+        <div className="mt-1.5 flex flex-wrap gap-2">
+          {cures.map((cure, i) => (
+            <button key={cure.label} type="button" onClick={cure.run} className={`btn hud-touch flex-1 ${i === 0 ? 'btn-primary' : ''}`}>
+              {cure.label}
+            </button>
+          ))}
+        </div>
       )}
     </div>
   );
