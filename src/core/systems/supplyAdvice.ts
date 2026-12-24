@@ -79,10 +79,31 @@ function outsideSources(resource: ResourceType, state: SupplyState, prestige: nu
   return sources;
 }
 
+/**
+ * Нужное здание уже стоит, но не работает: «Постройте „Завод Полупроводников“» звучало, пока единственный
+ * такой завод улучшался (bigplan 73).
+ */
+function idleMaker(makers: readonly Building[], grid: SupplyState['grid']): string | null {
+  const names = new Map(makers.map((b) => [b.id, b.name]));
+  let idle: string | null = null;
+  for (const [key, id] of Object.entries(grid.tiles)) {
+    const name = names.get(id);
+    if (name === undefined) continue;
+    const job = grid.tileJobs?.[key];
+    if (job) idle = `«${name}» уже есть: идёт ${job.kind === 'build' ? 'постройка' : 'улучшение'}, выпуск пойдёт сразу после.`;
+    else if (grid.tileDisabled?.[key]) idle ??= `«${name}» уже есть, но остановлен — включите его на карте.`;
+    // Работает — значит, дело не в нём.
+    else return null;
+  }
+  return idle;
+}
+
 /** Одно-два предложения: чем закрыть нехватку ресурса, который на базе никто не производит. */
 export function supplyAdvice(resource: ResourceType, state: SupplyState): SupplyAdvice {
   const prestige = chapterPrestigeOf(state);
   const makers = state.buildings.filter((b) => b.production?.[resource]?.gt(0) && canPlaceOnGrid(b.id, 'base'));
+  const idle = idleMaker(makers, state.grid);
+  if (idle) return { text: idle, place: null };
   const freeDeposits = freeDepositTypes(state.grid);
   const gate = {
     prestigeCount: prestige,

@@ -253,6 +253,9 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     });
   }, [platformId, placement, building.production, building.proximityMultiplier, tileSettingsForKey?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, hull]);
 
+  const output = outputText(building, buildingLevel);
+  const defense = defenseText(building);
+
   /*
    * Одно состояние вместо трёх плашек. Раньше «здание работает» (кнопка отключения),
    * «ЗДАНИЕ ОТКЛЮЧЕНО» и «ВНЕ ЗОНЫ ЭНЕРГОПОКРЫТИЯ» были отдельными блоками в разных концах
@@ -306,13 +309,16 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
     : {
         tone: 'ok',
         title: '▶️ Здание работает',
-        hint: canDisable
-          ? 'Производство идёт автоматически, если хватает входных ресурсов. Остановить можно кнопкой справа.'
-          : 'Производство идёт автоматически, если хватает входных ресурсов.',
+        // Турель и склад ничего не производят: слова о сырье у них звали искать его (bigplan 73).
+        hint: `${
+          output
+            ? 'Производство идёт автоматически, если хватает входных ресурсов.'
+            : defense
+              ? 'Вступит в бой само, когда придёт волна: нужна только энергия.'
+              : 'Действует, пока стоит и включено.'
+        }${canDisable ? ' Остановить можно кнопкой справа.' : ''}`,
       };
 
-  const output = outputText(building, buildingLevel);
-  const defense = defenseText(building);
   /*
    * Прибавка склада — с исследованиями и бонусами батарей, как её считает шаг: панель обещала
    * «+500 за уровень», а лимит рос на тысячу (bigplan 71).
@@ -675,7 +681,7 @@ export function OverviewTab({ ctx, placement, onOpenRules }: OverviewTabProps) {
               )}
 
               <div className="text-[10px] text-cyber-gray-light mt-2 space-y-0.5">
-                {upgradeUseful && <div><GameIcon icon="💡" /> Каждый уровень умножает производство и потребление</div>}
+                {upgradeUseful && <div><GameIcon icon="💡" /> Каждый уровень прибавляет столько же, сколько первый: и выпуск, и расход</div>}
 
                 {/* Что выпускает: ресурсы, очки, влияние, кредиты. */}
                 {output && (

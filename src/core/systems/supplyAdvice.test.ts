@@ -51,6 +51,16 @@ describe('где взять ресурс, который база не дела�
     expect(place({ prestige: 0, met: false, tech: {} })).toBeNull();
   });
 
+  it('здание уже стоит, но занято работой или выключено — второе такое же не советуют (bigplan 73)', () => {
+    const placed = (grid: object) => {
+      const base = state({ deposits: ['titanium', 'titanium'] });
+      return supplyHint('titanium', { ...base, grid: { ...base.grid, tiles: { '0,0': 'titanium_mine_mk1' }, ...grid } } as SupplyState);
+    };
+    expect(placed({ tileJobs: { '0,0': { kind: 'upgrade' } } })).toContain('идёт улучшение');
+    expect(placed({ tileDisabled: { '0,0': true } })).toContain('остановлен');
+    expect(placed({})).toMatch(/^Постройте/);
+  });
+
   it('жила свободна — строить можно, жила занята — так и сказано', () => {
     expect(supplyHint('titanium', state({ deposits: ['titanium'] }))).toMatch(/^Постройте «Титановая Шахта/);
     expect(supplyHint('titanium', state({ deposits: ['titanium'], busy: true }))).toContain('Свободных жил');
