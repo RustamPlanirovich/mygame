@@ -231,12 +231,27 @@ describe('лимиты складов при загрузке', () => {
 describe('связи внутри сейва', () => {
   it('открытая платформа, которой нет, закрывается, а её корабль свободен (п. 146)', () => {
     useGameStore.setState(fullGameState(NOW));
-    const payload = wire(S()) as { galaxies: { platforms: unknown[] } };
+    const payload = wire(S()) as { galaxies: { platforms: unknown[] }; fleet: { ships: Record<string, unknown>[] } };
     payload.galaxies.platforms = [];
+    payload.fleet.ships[0].homePost = undefined;
     applyLoadedSave(payload);
     expect(S().galaxies.activePlatformId).toBeUndefined();
     expect(S().fleet.ships[0].assignedTo).toBeUndefined();
     expect(S().fleet.ships[0].status).toBe('idle');
+  });
+
+  it('охранник пропавшего каравана встаёт на прежний пост, а если нет и поста — свободен (bigplan 73)', () => {
+    const guardAfterLoad = (homePost: string) => {
+      useGameStore.setState(fullGameState(NOW));
+      const payload = wire(S()) as { fleet: { ships: Record<string, unknown>[] } };
+      Object.assign(payload.fleet.ships[0], { assignedTo: 'caravan_gone', onCall: false, homePost });
+      applyLoadedSave(payload);
+      return S().fleet.ships[0];
+    };
+    expect(guardAfterLoad('main_base')).toMatchObject({ assignedTo: 'main_base', status: 'defending' });
+    expect(guardAfterLoad('main_base').homePost).toBeUndefined();
+    const free = guardAfterLoad('platform_gone');
+    expect([free.assignedTo, free.homePost, free.status]).toEqual([undefined, undefined, 'idle']);
   });
 
   it('список принятых политик не портится, сколько раз ни загружай (п. 161)', () => {
