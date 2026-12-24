@@ -287,6 +287,7 @@ export function fullGameState(now: number): LoadedGameState {
       pollutionZones: [{ x: 1, y: 2, radius: 3, intensity: 0.5 }],
     },
     intergalacticLogistics: {
+      lastTrip: { fromId: 'main_base', toId: PLATFORM_ID, cargo: { gasoline: D(300) } },
       caravans: [
         full<Caravan>({
           id: 'cv1', fromId: PLATFORM_ID, toId: 'main_base', fromGalaxyId: 'galaxy_2_gas_giants',

@@ -289,6 +289,7 @@ import {
   caravanHull,
   caravanRoute,
   caravanSeconds,
+  caravanUpgradeCost,
   overCapacity,
   routeRisk,
   stepCaravanBattle,
@@ -7930,6 +7931,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         intergalacticLogistics: {
           ...intergalacticLogistics,
           caravans: [...intergalacticLogistics.caravans, newCaravan],
+          lastTrip: { fromId, toId, cargo: resources },
         },
       };
     });
@@ -7940,9 +7942,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const { intergalacticLogistics, currency } = state;
       const currentLevel = intergalacticLogistics.upgrades[upgradeType];
       
-      // Cost increases exponentially
-      const baseCost = { speed: 1000, capacity: 800, defense: 1200 };
-      const cost = D(baseCost[upgradeType]).mul(Math.pow(1.5, currentLevel));
+      const cost = D(caravanUpgradeCost(upgradeType, currentLevel));
       
       if (currency.credits.lt(cost)) {
         console.warn('Not enough credits for upgrade');
