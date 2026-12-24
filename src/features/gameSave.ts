@@ -765,7 +765,7 @@ const decMarket = (raw: unknown): MarketState => {
       ? cloneJson(r.event as MarketEvent, INITIAL_MARKET.event)
       : cloneJson(INITIAL_MARKET.event, INITIAL_MARKET.event),
     nextUpdateAt: num(r.nextUpdateAt, INITIAL_MARKET.nextUpdateAt),
-    // Старый сейв вёз сюда до 491 КБ точек, которые никто не показывал (core/systems/marketHistory.ts).
+    // Старый сейв хранит точки объектами и не всех товаров (core/systems/marketHistory.ts).
     history: { ...cloneJson(INITIAL_MARKET.history, {}), ...compactHistory(r.history) },
     contracts: decArray(r.contracts, decContract),
     orders: decArray(r.orders, decTradingOrder),

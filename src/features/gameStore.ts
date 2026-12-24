@@ -186,12 +186,16 @@ import { startBonusNow } from '../core/systems/runStart';
 import { netRatePerSecond } from '../core/systems/netRate';
 import {
   buyUnitPrice,
+  exportEnergyPrice,
+  importEnergyPrice,
   marketQuote,
   sellUnitPrice,
   tradeLinePerSecond,
   tradeTermsFrom,
   tradeTermsOf,
 } from '../core/systems/marketPrice';
+import { buildingGateOf } from '../core/systems/buildingAccess';
+import { isSpotBuyOpen } from '../core/systems/spotMarket';
 import { buyOrderCollateral, returnSaleCollateral, settleLimitOrders, type SoldOverflow } from '../core/systems/marketOrders';
 import {
   contractCredits,
@@ -1686,6 +1690,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
   setTileMarketPolicy: (tileKey, resource, patch) => {
     set((state) => {
+      // Автодокупка — та же покупка: закрытое рынок не продаёт и за энергию (bigplan 73).
+      if (patch.import && !isSpotBuyOpen(resource, state.buildings, buildingGateOf(state))) return state;
       const prev = state.grid.marketPolicy ?? {};
       const prevTile = prev[tileKey] ?? {};
       const prevRes = prevTile[resource] ?? {};
@@ -1746,12 +1752,14 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       const res = state.resources[type];
       if (!res) return state;
+      // Продаётся то, чьё производство открыто: иначе рынок отдавал бы детали будущих глав (bigplan 73).
+      if (!isSpotBuyOpen(type, state.buildings, buildingGateOf(state))) return state;
 
       // Наценка и торговые политики — в marketPrice.ts: покупка всегда дороже продажи. Раньше
       // под «Свободным рынком» она стоила 1,04 котировки при продаже по 1,25 (аудит 12.2026, п. 27).
       const terms = tradeTermsOf(state.politics.activePolicies, state.research.levels);
       const quote = marketQuote(state.market.prices[type], state.market.event?.multiplier);
-      const unitCost = buyUnitPrice(quote, terms);
+      const unitCost = buyUnitPrice(quote, terms, type);
 
       const currentCredits = state.currency.credits;
       if (currentCredits.lte(0)) return state;
@@ -1903,9 +1911,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       const nextCurrency = { ...state.currency };
       
       if (type === 'buy') {
+        // Тот же замок, что у покупки руками: ордер — та же сделка, только позже.
+        if (!isSpotBuyOpen(resource, state.buildings, buildingGateOf(state))) return state;
         // Lock credits as collateral
         const terms = tradeTermsOf(state.politics.activePolicies, state.research.levels);
-        collateral = buyOrderCollateral(targetPriceDec, amountDec, terms);
+        collateral = buyOrderCollateral(targetPriceDec, amountDec, terms, resource);
         if (nextCurrency.credits.lt(collateral)) return state;
         nextCurrency.credits = nextCurrency.credits.sub(collateral);
       } else {
@@ -3149,7 +3159,7 @@ export const useGameStore = create<GameState>((set, get) => ({
            *
            * Сюда же подключён демон-СНАБЖЕНЕЦ: он делает то же самое, но сразу для всех
            * зданий и без настройки по клетке — за это платит наценку к рынку, тогда как
-           * ручная политика покупает ДЕШЕВЛЕ рынка (price / tradeMult). Иначе демон обнулял
+           * ручная политика покупает ДЕШЕВЛЕ рынка (importEnergyPrice). Иначе демон обнулял
            * бы смысл торговых политик: они бы стоили столько же, но требовали возни.
            */
           const supplierPaid = demonsPaid.supplier;
@@ -3187,7 +3197,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
               const price = state.market.prices[rType as TradeResourceType];
               const unitCost = byPolicy
-                ? price.div(D(tradeMult)).max(D(0))
+                ? importEnergyPrice(price, tradeMult, rType)
                 : price.mul(D(DEMON_BALANCE.SUPPLIER_PRICE_MARKUP)).max(D(0));
               if (unitCost.lte(0)) continue;
 
@@ -3539,7 +3549,8 @@ export const useGameStore = create<GameState>((set, get) => ({
                 if (sellAmt.lte(0)) continue;
 
                 const price = state.market.prices[r];
-                const earned = price.mul(sellAmt).mul(D(tradeMult));
+                const unitEnergy = exportEnergyPrice(price, tradeMult);
+                const earned = unitEnergy.mul(sellAmt);
 
                 // Проверяем что заработанная энергия поместится
                 const curE = getBuf(buffers, baseKey, 'energy');
@@ -3548,11 +3559,11 @@ export const useGameStore = create<GameState>((set, get) => ({
                   // Продаем только столько, сколько поместится
                   const room = energyCap.sub(curE).max(D(0));
                   if (room.lte(0)) break; // Нет места - прекращаем продажу
-                  const affordableSell = room.div(price.mul(D(tradeMult))).max(D(0));
+                  const affordableSell = room.div(unitEnergy).max(D(0));
                   const actualSell = sellAmt.min(affordableSell);
                   if (actualSell.lte(0)) continue;
                   
-                  const actualEarned = price.mul(actualSell).mul(D(tradeMult));
+                  const actualEarned = unitEnergy.mul(actualSell);
                   buffers = setBuf(buffers, tileKey, r, have.sub(actualSell).max(D(0)));
                   buffers = setBuf(buffers, baseKey, 'energy', curE.add(actualEarned));
                   energyEarnedTick = energyEarnedTick.add(actualEarned);
@@ -3874,7 +3885,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (now >= state.market.nextUpdateAt) {
         const event = rollEvent();
         const prices = updateMarketPrices(state.market.prices);
-        const history = recordPrices(state.market.history, prices, now);
+        const history = recordPrices(state.market.history, prices);
         
         // Выдача и протухание контрактов вынесены из обновления рынка в отдельный блок ниже:
         // они живут по своему таймеру, а не по 30-секундному тику цен.
@@ -3970,9 +3981,10 @@ export const useGameStore = create<GameState>((set, get) => ({
 
           // Фаза 1: Сначала заполняем энергию
           if (energyRoom.gt(0) && remainingSell.gt(0)) {
-            const sellForEnergy = energyRoom.div(price.mul(D(tradeMult))).min(remainingSell).max(D(0));
+            const unitEnergy = exportEnergyPrice(price, tradeMult);
+            const sellForEnergy = energyRoom.div(unitEnergy).min(remainingSell).max(D(0));
             if (sellForEnergy.gt(0)) {
-              const earnedEnergy = price.mul(sellForEnergy).mul(D(tradeMult));
+              const earnedEnergy = unitEnergy.mul(sellForEnergy);
               buffers = setBuf(buffers, baseKey, t, have.sub(sellForEnergy).max(D(0)));
               buffers = setBuf(buffers, baseKey, 'energy', curE.add(earnedEnergy));
               // Без этого шапка не видела выручки брокера: показывала убыль, пока запас рос (п. 56).
@@ -4012,14 +4024,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // раньше он советовал здания за неизученной технологией и добытчик без свободной жилы.
       if (demonsPaid.oracle) {
         if (slowRuns.oracle.due || !state.demons.rentPaid?.oracle) {
-          const oracleGate: OracleGate = {
-            prestigeCount: chapterPrestigeOf(state),
-            scenario: state.scenario,
-            technologies: state.research.technologies,
-            cultureLevel: state.culture.currentLevel,
-            blueprints: state,
-            freeDeposits: freeDepositTypes(state.grid),
-          };
+          const oracleGate: OracleGate = { ...buildingGateOf(state), freeDeposits: freeDepositTypes(state.grid) };
           // Множитель политик один на весь каталог — не пересчитывать его в calculateCost на каждое здание.
           const policyCostMult = buildingCostMultiplierOf(state);
           const advice = pickFastestPayback(

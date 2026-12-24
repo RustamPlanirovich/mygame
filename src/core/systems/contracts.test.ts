@@ -16,7 +16,7 @@ import { MARKET_BASE_PRICES_BY_RESOURCE } from '../constants/market';
 import { D } from '../math/format';
 import { seededRng } from '../math/seededRng';
 import { setTuningOverrides } from '../tuning/tuning';
-import type { Building, Contract } from '../gameTypes';
+import type { Building, Contract, ResourceType } from '../gameTypes';
 
 afterEach(() => setTuningOverrides({}));
 
@@ -40,7 +40,7 @@ const market = (patch: Partial<MarketView> = {}): MarketView => ({
 /** Цена груза считается здесь заново, а не берётся у проверяемого модуля. */
 const buyCargo = (contract: Contract, m: MarketView) =>
   Object.entries(contract.requirements).reduce(
-    (sum, [res, amount]) => sum + buyUnitPrice(marketQuote(m.prices[res]!, m.eventMultiplier), m.terms).mul(amount).toNumber(),
+    (sum, [res, amount]) => sum + buyUnitPrice(marketQuote(m.prices[res]!, m.eventMultiplier), m.terms, res as ResourceType).mul(amount).toNumber(),
     0,
   );
 const total = (contract: Contract, m: MarketView, now: number) => {

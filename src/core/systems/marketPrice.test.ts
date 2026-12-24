@@ -7,11 +7,12 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import { D } from '../math/format';
+import { BASIC_GOODS, MARKET_RESOURCES } from '../constants/market';
 import { POLICIES } from '../constants/policies';
 import { setTuningOverrides } from '../tuning/tuning';
 import type { PolicyId, UpgradeId } from '../gameTypes';
 import { MARKET_EVENTS } from './baseMarket';
-import { buyUnitPrice, marketQuote, sellUnitPrice, tradeLinePerSecond, tradeTerms, tradeTermsOf } from './marketPrice';
+import { buyMultiplier, buyUnitPrice, exportEnergyPrice, importEnergyPrice, marketQuote, sellUnitPrice, tradeLinePerSecond, tradeTerms, tradeTermsOf } from './marketPrice';
 import { seededRng } from '../math/seededRng';
 
 const levels = (patch: Partial<Record<UpgradeId, number>> = {}) => patch as Record<UpgradeId, number>;
@@ -50,7 +51,7 @@ describe('условия сделок', () => {
       const active = ids.filter(() => rnd() < 0.25);
       const terms = tradeTermsOf(active, levels({ trade_margin: Math.floor(rnd() * 101) }));
       const price = D(0.05 + rnd() * 1000);
-      const bought = buyUnitPrice(marketQuote(price, pickEvent()), terms);
+      const bought = buyUnitPrice(marketQuote(price, pickEvent()), terms, MARKET_RESOURCES[i % MARKET_RESOURCES.length]);
       const sold = sellUnitPrice(marketQuote(price, pickEvent()), terms);
       expect(sold.lt(bought), `${active.join('+')} ${JSON.stringify(terms)}`).toBe(true);
     }
@@ -66,6 +67,18 @@ describe('условия сделок', () => {
     setTuningOverrides({ 'market.buy_markup': 0, 'market.min_spread': 0 });
     const terms = tradeTerms(NEUTRAL);
     expect(terms.buy).toBeGreaterThan(terms.sell);
+  });
+});
+
+describe('доплата за изделия (bigplan 73)', () => {
+  it('сырьё и сталь — по прежней цене, остальное на 15% дороже; продажа доплаты не знает', () => {
+    const terms = tradeTerms(NEUTRAL);
+    for (const r of MARKET_RESOURCES) {
+      const basic = BASIC_GOODS.includes(r);
+      expect(buyMultiplier(terms, r), r).toBeCloseTo(basic ? 1.3 : 1.495, 12);
+      expect(importEnergyPrice(D(10), 1, r).toNumber(), r).toBeCloseTo(basic ? 10 : 11.5, 12);
+      expect(exportEnergyPrice(D(10), 1).toNumber()).toBe(10);
+    }
   });
 });
 

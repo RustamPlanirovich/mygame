@@ -171,6 +171,18 @@ describe('полный побочный продукт и худшее звен�
     expect(texts.join(' ')).not.toContain('излишек');
   });
 
+  // Советовали «продайте» и отходы, и бензин в первой главе, где рынка ещё нет (bigplan 73).
+  it('продать советуют, только когда это можно сделать', () => {
+    const adviceFor = (sellable: boolean) => {
+      const node = { ...graph.get('gasoline')!, sellable };
+      const suggestions = analyzeProductionChains(new Map([...graph, ['gasoline', node]])).suggestions;
+      return suggestions.find((s) => s.text.startsWith('Склад «Бензин» полон'))!.text;
+    };
+    expect(adviceFor(true)).toContain('Продайте его на «Рынке» во вкладке «Спот»');
+    expect(adviceFor(false)).not.toMatch(/родайте/);
+    expect(adviceFor(false)).toContain('расширьте склад');
+  });
+
   it('цепочку с пустым звеном не хвалят, и соседнюю с тем же продуктом — тоже', () => {
     // Плавильне нужны руда и углерод; углерода нет вовсе.
     const starving = buildProductionGraph(field({ tiles: { '0,0': 'generator', '1,0': 'miner_mk1', '3,0': 'steel_smelter_mk1' } }));

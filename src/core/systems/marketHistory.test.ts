@@ -1,22 +1,23 @@
 /**
- * История цен в сейве (аудит 12.2026, п. 86): хранится то, что показывает график, и не больше.
+ * История цен в сейве (аудит 12.2026, п. 86; bigplan 73): график есть у каждого товара, а места она
+ * занимает мало.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { GameState, TradeResourceType } from '../gameTypes';
+import { BASIC_GOODS, MARKET_RESOURCES } from '../constants/market';
 import { D } from '../math/format';
 import { setTuningOverrides } from '../tuning/tuning';
 import { useGameStore } from '../../features/gameStore';
-import { TRADEABLE } from './baseMarket';
 import { deserializeGame, serializeGame } from '../../features/gameSave';
-import { MARKET_HISTORY_POINTS, SPOT_RESOURCES, compactHistory, recordPrices, type PricePoint } from './marketHistory';
+import { MARKET_HISTORY_POINTS, compactHistory, recordPrices } from './marketHistory';
 
 const S = () => useGameStore.getState();
 const pricesAt = (value: number) =>
-  Object.fromEntries(TRADEABLE.map((r) => [r, D(value)])) as Record<TradeResourceType, ReturnType<typeof D>>;
+  Object.fromEntries(MARKET_RESOURCES.map((r) => [r, D(value)])) as Record<TradeResourceType, ReturnType<typeof D>>;
 
 /** Ряд прежнего сейва: 180 точек раз в 30 секунд, цена — хвостом double. */
-const oldRow = (base: number): PricePoint[] =>
+const oldRow = (base: number) =>
   Array.from({ length: 180 }, (_, i) => ({ t: 1_760_000_000_000 + i * 30_000, price: String(base + Math.sin(i) / 3) }));
 
 beforeEach(() => {
@@ -27,71 +28,79 @@ afterEach(() => setTuningOverrides({}));
 
 describe('recordPrices', () => {
   it('новая точка — в конце, лишние уходят с начала', () => {
-    let history = recordPrices(undefined, pricesAt(1), 1);
-    for (let i = 2; i <= 200; i++) history = recordPrices(history, pricesAt(i), i);
-    const ore = history.ore!;
-    expect(ore).toHaveLength(MARKET_HISTORY_POINTS.default);
-    expect(ore.at(-1)).toEqual({ t: 200, price: '200' });
-    expect(ore[0]).toEqual({ t: 200 - MARKET_HISTORY_POINTS.default + 1, price: String(200 - MARKET_HISTORY_POINTS.default + 1) });
+    let history = recordPrices(undefined, pricesAt(1));
+    for (let i = 2; i <= 200; i++) history = recordPrices(history, pricesAt(i));
+    expect(history.ore).toHaveLength(MARKET_HISTORY_POINTS.default);
+    expect(history.ore!.at(-1)).toBe(200);
+    expect(history.ore![0]).toBe(200 - MARKET_HISTORY_POINTS.default + 1);
   });
 
-  it('пишет ровно те ресурсы, у которых есть график', () => {
-    expect(Object.keys(recordPrices(undefined, pricesAt(1), 1)).sort()).toEqual([...SPOT_RESOURCES].sort());
+  it('пишет ряд каждому товару рынка: у любого из них есть график', () => {
+    expect(Object.keys(recordPrices(undefined, pricesAt(1))).sort()).toEqual([...MARKET_RESOURCES].sort());
   });
 
   it('цена читается графиком и после округления: и мелкая, и огромная', () => {
-    for (const value of [0.0123456789, 14.843684332175327, 987654.321, 1.23456789e21]) {
-      const point = recordPrices(undefined, pricesAt(value), 1).ore![0];
-      expect(point.price.length).toBeLessThanOrEqual(10);
-      expect(Number(point.price) / value).toBeCloseTo(1, 4);
+    for (const value of [0.05, 2.0373829, 15.123456789, 999_999, 1.23456789e15]) {
+      const [point] = recordPrices(undefined, pricesAt(value)).ore!;
+      expect(String(point).length).toBeLessThanOrEqual(16);
+      expect(point / value).toBeCloseTo(1, 3);
     }
   });
 
   it('предел меняется в редакторе игры и действует со следующего обновления', () => {
-    const full = recordPrices({ ore: oldRow(2) }, pricesAt(3), 9);
+    const full = recordPrices({ ore: Array(180).fill(2) }, pricesAt(3));
     setTuningOverrides({ [MARKET_HISTORY_POINTS.key]: 5 });
-    expect(recordPrices(full, pricesAt(4), 10).ore).toHaveLength(5);
+    expect(recordPrices(full, pricesAt(4)).ore).toHaveLength(5);
   });
 });
 
 describe('старый сейв', () => {
-  const withOldHistory = () => {
+  const withHistory = (history: unknown) => {
     const save = JSON.parse(JSON.stringify(serializeGame(S())));
-    save.market.history = Object.fromEntries(TRADEABLE.map((r, i) => [r, oldRow(10 + i)]));
+    save.market.history = history;
     return save;
+  };
+  const oldest = () => Object.fromEntries(MARKET_RESOURCES.map((r, i) => [r, oldRow(10 + i)]));
+  const reopen = (save: unknown) => {
+    const loaded = deserializeGame(save);
+    return { loaded, saved: JSON.parse(JSON.stringify(serializeGame({ ...S(), ...loaded } as GameState))) };
   };
 
   it('открывается, график продолжается с последних точек, а сейв худеет больше чем на 400 КБ', () => {
-    const old = withOldHistory();
-    const loaded = deserializeGame(old);
+    const old = withHistory(oldest());
+    const { loaded, saved } = reopen(old);
     const ore = loaded.market.history!.ore!;
     expect(ore).toHaveLength(MARKET_HISTORY_POINTS.default);
-    expect(ore.at(-1)!.t).toBe(old.market.history.ore.at(-1).t);
-    expect(Number(ore.at(-1)!.price)).toBeCloseTo(Number(old.market.history.ore.at(-1).price), 2);
+    expect(ore.at(-1)).toBeCloseTo(Number(old.market.history.ore.at(-1).price), 2);
+    expect(JSON.stringify(old).length - JSON.stringify(saved).length).toBeGreaterThan(400_000);
+    expect(JSON.stringify(saved.market.history).length).toBeLessThan(24_000);
+  });
 
-    const saved = JSON.stringify(serializeGame({ ...S(), ...loaded } as GameState));
-    expect(JSON.stringify(old).length - saved.length).toBeGreaterThan(400_000);
-    expect(JSON.stringify(JSON.parse(saved).market.history).length).toBeLessThan(12_000);
+  it('сейв с графиками четырёх ресурсов: их ряды целы, у новых товаров — своя первая точка', () => {
+    const row = oldRow(2).slice(-60);
+    const { loaded } = reopen(withHistory(Object.fromEntries(BASIC_GOODS.map((r) => [r, row]))));
+    const { history } = loaded.market;
+    for (const r of MARKET_RESOURCES) expect(history![r], r).toHaveLength(BASIC_GOODS.includes(r) ? 60 : 1);
+    // И следующее обновление цен дописывает каждый ряд.
+    const next = recordPrices(history, pricesAt(5));
+    expect(next.plastic).toHaveLength(2);
+    expect(next.ore!.at(-2)).toBeCloseTo(Number(row.at(-1)!.price), 2);
   });
 
   it('цены, ордера и событие рынка от похудения не меняются', () => {
-    const old = withOldHistory();
-    const loaded = deserializeGame(old);
-    const back = JSON.parse(JSON.stringify(serializeGame({ ...S(), ...loaded } as GameState)));
-    expect({ ...back.market, history: null }).toEqual({ ...old.market, history: null });
+    const old = withHistory(oldest());
+    expect({ ...reopen(old).saved.market, history: null }).toEqual({ ...old.market, history: null });
   });
 
   it.each([
     ['истории нет', undefined],
     ['история — не объект', 'пусто'],
     ['ряд — не массив', { ore: 5 }],
-    ['точки испорчены', { ore: [null, { t: 'x', price: '1' }, { t: 1, price: 'NaN' }] }],
+    ['точки испорчены', { ore: [null, { t: 'x', price: '1' }, { t: 1, price: 'NaN' }, 'два', {}] }],
   ])('%s — сейв открывается', (_name, history) => {
-    const old = withOldHistory();
-    old.market.history = history;
-    const loaded = deserializeGame(old);
-    for (const res of SPOT_RESOURCES) {
-      for (const p of loaded.market.history![res]!) expect(Number.isFinite(p.t) && Number.isFinite(Number(p.price))).toBe(true);
+    const { loaded } = reopen(withHistory(history));
+    for (const res of MARKET_RESOURCES) {
+      for (const price of loaded.market.history![res]!) expect(Number.isFinite(price)).toBe(true);
     }
   });
 
@@ -102,14 +111,14 @@ describe('старый сейв', () => {
 });
 
 describe('рынок в игре', () => {
-  it('обновление цен дописывает точку всем четырём графикам', () => {
+  it('обновление цен дописывает точку графику каждого товара', () => {
     const before = S().market.history!;
     useGameStore.setState((s) => ({ market: { ...s.market, nextUpdateAt: 0 } }));
     S().tick(0.05);
     const { history, prices } = S().market;
-    for (const res of SPOT_RESOURCES) {
+    for (const res of MARKET_RESOURCES) {
       expect(history![res]).toHaveLength(before[res]!.length + 1);
-      expect(Number(history![res]!.at(-1)!.price)).toBeCloseTo(prices[res].toNumber(), 2);
+      expect(history![res]!.at(-1)! / prices[res].toNumber()).toBeCloseTo(1, 2);
     }
   });
 });

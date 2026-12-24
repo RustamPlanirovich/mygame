@@ -7,7 +7,11 @@ import { TrendingUp, TrendingDown, X, Clock } from 'lucide-react';
 import { GameIcon } from '../ui/icons';
 import { Alert } from '../ui';
 import { checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
-import { tradeTermsOf } from '../../core/systems/marketPrice';
+import { buildingGateOf } from '../../core/systems/buildingAccess';
+import { buyMultiplier, buyUnitPrice, marketQuote, tradeTermsOf } from '../../core/systems/marketPrice';
+import { spotBuyLock } from '../../core/systems/spotMarket';
+import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
+import { GoodsPicker } from './market/GoodsPicker';
 import { buyOrderCollateral } from '../../core/systems/marketOrders';
 
 export function TradingPanel() {
@@ -36,10 +40,16 @@ export function TradingPanel() {
   const amountDec = amount ? D(amount) : D(0);
 
   const collateral = orderType === 'buy' 
-    ? buyOrderCollateral(targetPriceDec, amountDec, terms)
+    ? buyOrderCollateral(targetPriceDec, amountDec, terms, selected)
     : amountDec;
 
-  const canPlace = orderType === 'buy'
+  const openToBuy = useOpenSpotGoods();
+  const buyLock =
+    orderType === 'buy' && !openToBuy.has(selected)
+      ? spotBuyLock(selected, useGameStore.getState().buildings, buildingGateOf(useGameStore.getState()))
+      : null;
+
+  const canPlace = buyLock ? false : orderType === 'buy'
     ? currency.credits.gte(collateral) && targetPriceDec.gt(0) && amountDec.gt(0)
     : resources[selected].amount.gte(collateral) && targetPriceDec.gt(0) && amountDec.gt(0);
 
@@ -51,7 +61,7 @@ export function TradingPanel() {
   const orderRoom = checkStorageRoom(amountDec, resources[selected].amount, resources[selected].max);
   // Пока игрок не назвал цену, ордера ещё нет: форма открывалась сразу с тревогой про склад (bigplan 71).
   const orderRoomNotice =
-    orderType === 'buy' && targetPriceDec.gt(0) ? storageRoomNotice(orderRoom, TRADE_LABEL[selected], 'wait') : null;
+    orderType === 'buy' && !buyLock && targetPriceDec.gt(0) ? storageRoomNotice(orderRoom, TRADE_LABEL[selected], 'wait') : null;
 
   const getTimeLeft = (expiresAt: number) => {
     const ms = Math.max(0, expiresAt - Date.now());
@@ -77,21 +87,13 @@ export function TradingPanel() {
       {/* Resource Selection */}
       <div className="cyber-panel">
         <div className="text-xs text-cyber-text-dim mb-2"><GameIcon icon="📦" /> Ресурс</div>
-        <div className="grid grid-cols-4 gap-2">
-          {(['ore', 'ice', 'carbon', 'steel'] as TradeResourceType[]).map((r) => (
-            <button
-              key={r}
-              className={`px-2 py-2 rounded-lg border text-xs transition-all ${
-                r === selected
-                  ? 'bg-cyber-blue/10 border-cyber-blue text-cyber-blue'
-                  : 'border-cyber-gray/40 hover:border-cyber-blue/60 text-cyber-text'
-              }`}
-              onClick={() => setSelected(r)}
-            >
-              {TRADE_LABEL[r]}
-            </button>
-          ))}
-        </div>
+        <GoodsPicker
+          selected={selected}
+          onSelect={setSelected}
+          resources={resources}
+          openToBuy={openToBuy}
+          buyPriceOf={(r) => buyUnitPrice(marketQuote(market.prices[r], eventMult), terms, r)}
+        />
         <div className="mt-2 text-xs text-cyber-text-dim">
           Текущая цена: <span className="text-cyber-text font-mono">{formatNumber(effectivePrice)} ₡</span>
         </div>
@@ -154,6 +156,7 @@ export function TradingPanel() {
             Залог: <span className={`font-mono ${canPlace ? 'text-green-400' : 'text-red-400'}`}>
               {formatNumber(collateral)} {orderType === 'buy' ? '₡' : TRADE_LABEL[selected]}
             </span>
+            {orderType === 'buy' && ` — покупка в ${buyMultiplier(terms, selected).toFixed(2)} раза дороже цены`}
           </div>
         )}
 
@@ -173,6 +176,8 @@ export function TradingPanel() {
           успеете расширить склад, всё поместится.
         </Alert>
       )}
+
+      {buyLock && <div className="text-xs text-cyber-text">{buyLock.text}</div>}
 
       {/* Place Order Button */}
       <button

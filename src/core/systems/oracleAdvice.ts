@@ -6,8 +6,7 @@
  * ещё нет, и добытчик, которому негде встать. Совет «постройте то, что построить нельзя»
  * хуже молчания — игрок идёт искать здание и не находит его.
  *
- * Поэтому кандидат проходит те же замки, что строка панели «Строительство» (BuildPanel:
- * isBuildingPanelVisible, isBuildCategoryOpen, canPlaceOnGrid, gateOf, чертёж), и ещё один,
+ * Поэтому кандидат проходит те же замки, что строка панели «Строительство» (buildingAccess.ts), и ещё один,
  * которого у панели нет: добытчику нужна свободная невыработанная клетка его жилы на базе.
  * Панель показывает добытчик всегда — игрок может выбрать клетку сам, — а Аналитик советует
  * то, что можно поставить прямо сейчас.
@@ -23,13 +22,8 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { Building, DepositType, GridCoord, ResearchState } from '../gameTypes';
-import { isBuildingUnlocked } from '../constants/technologies';
-import { isBuildCategoryOpen, type ScenarioGate } from '../constants/chapters';
-import { isBuildingBlueprintOwned, type BlueprintEvidence } from '../constants/blueprints';
-import { buildingCategory, isBuildingPanelVisible } from '../constants/buildCategories';
-import { isCultureBuilding, isCultureBuildingAvailable } from '../constants/cultureBuildings';
-import type { CultureBuildingType } from '../gameTypes.culture';
+import type { Building, DepositType, GridCoord } from '../gameTypes';
+import { isBuildingOpen, type BuildingGate } from './buildingAccess';
 import { canPlaceOnGrid } from './defensePlacement';
 import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted, type DepositReserves } from './deposits';
 
@@ -40,12 +34,7 @@ export interface OracleAdvice {
 }
 
 /** Всё, от чего зависит «можно ли это здание поставить на базе прямо сейчас». */
-export interface OracleGate {
-  prestigeCount: number;
-  scenario: ScenarioGate;
-  technologies: ResearchState['technologies'];
-  cultureLevel: number;
-  blueprints: BlueprintEvidence;
+export interface OracleGate extends BuildingGate {
   /** Жилы, у которых на базе есть свободная невыработанная клетка (freeDepositTypes). */
   freeDeposits: ReadonlySet<DepositType>;
 }
@@ -73,15 +62,8 @@ export function freeDepositTypes(grid: {
 
 /** Можно ли поставить здание на базе прямо сейчас — те же замки, что у строки «Строительства». */
 export function isOracleCandidate(b: Building, gate: OracleGate): boolean {
-  if (!isBuildingPanelVisible(b, gate.prestigeCount)) return false;
-  if (!isBuildCategoryOpen(buildingCategory(b), gate.prestigeCount, gate.scenario)) return false;
   // Совет — про базу: оборону платформы на ней ставить нельзя.
-  if (!canPlaceOnGrid(b.id, 'base')) return false;
-  if (!isBuildingUnlocked(b.id, gate.technologies)) return false;
-  if (isCultureBuilding(b.id) && !isCultureBuildingAvailable(b.id as CultureBuildingType, gate.cultureLevel)) {
-    return false;
-  }
-  if (!isBuildingBlueprintOwned(b.id, gate.blueprints)) return false;
+  if (!canPlaceOnGrid(b.id, 'base') || !isBuildingOpen(b, gate)) return false;
   const deposit = BUILDING_DEPOSIT_REQUIREMENT[b.id];
   if (deposit && !gate.freeDeposits.has(deposit)) return false;
   return true;

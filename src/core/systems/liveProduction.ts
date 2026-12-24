@@ -9,11 +9,13 @@
  * посчитан, и сбрасывать его руками не нужно.
  */
 
+import { chapterPrestigeOf, isSectionOpen } from '../constants/chapters';
 import type { GameState } from '../gameTypes';
 import { isDepositExhausted, requiredDepositForBuilding } from './deposits';
 import { energyByBuilding } from './energyBalance';
 import { baseOutputMeter } from './outputMeter';
 import { applyLiveData, buildFieldGraph, type ProductionGraph } from './productionGraph';
+import { isTradeable } from './spotMarket';
 import { supplyHint, type SupplyState } from './supplyAdvice';
 
 export type LiveProductionState = SupplyState & Pick<
@@ -77,7 +79,9 @@ export function liveProductionGraph(state: LiveProductionState): ProductionGraph
     energyRows: energyByBuilding(state.grid.tiles, state.energyFlow?.tiles ?? {}, state.buildings),
   });
   // Совет ищут только для того, что тратят, но не делают: таких узлов единицы.
+  const isMarketOpen = isSectionOpen('market', chapterPrestigeOf(state), state.scenario);
   for (const node of graph.values()) {
+    node.sellable = isMarketOpen && isTradeable(node.resource);
     if (node.resource === 'energy' || node.producers.length > 0 || node.consumption.lte(0)) continue;
     node.supply = supplyHint(node.resource, state);
   }

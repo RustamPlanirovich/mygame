@@ -11,16 +11,18 @@
  * `buy`, и `buy` ВСЕГДА больше `sell` не меньше чем на MIN_SPREAD: бонусы к продаже поднимают и
  * цену покупки. Других формул цены у сделок за кредиты быть не должно.
  *
- * Обмен ресурса на ЭНЕРГИЮ (экспорт и импорт здания, первая фаза Брокера) сюда не входит:
- * энергия обратно в кредиты не превращается, круга там нет.
+ * Обмен ресурса на ЭНЕРГИЮ (экспорт и импорт здания, первая фаза Брокера) считается отдельно —
+ * `importEnergyPrice` и `exportEnergyPrice` внизу файла: энергия обратно в кредиты не превращается,
+ * круга там нет.
  */
 
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
+import { BASIC_GOODS } from '../constants/market';
 import { computeBandwidth, computeTradeMultiplier } from '../constants/progression';
 import { aggregatePolicyEffects, type PolicyEffects } from '../production/policyEffects';
 import { balanceNumber } from '../tuning/balance';
-import type { PolicyId, UpgradeId } from '../gameTypes';
+import type { PolicyId, ResourceType, UpgradeId } from '../gameTypes';
 
 const BUY_MARKUP = balanceNumber({
   key: 'market.buy_markup',
@@ -50,6 +52,25 @@ const MIN_SPREAD = balanceNumber({
   hint: 'Доля: 0.3 — на 30%. Держите выше размаха событий рынка, иначе перепродажа выгоднее базы',
   default: 0.3,
   min: 0.01,
+  max: 10,
+  step: 0.01,
+});
+
+/*
+ * Доплата за всё, кроме сырья и стали (bigplan 73). Пока «Спот» торговал четырьмя ресурсами, наценки 30%
+ * хватало: круг «купил на дне — продал на пике» на них приносил крохи. С пятьюдесятью двумя товарами тот же
+ * круг дал бы 34 тыс. ₡ в час на полных складах — 5,7% их цены, в два с половиной раза доходнее лучшего фонда. И купленное
+ * сырьё не должно быть выгоднее своего: заводы делают из него товар в 1,3–1,5 раза дороже, и при покупке
+ * в полтора раза дороже котировки переработка чужого остаётся около нуля. Продажа доплаты не знает.
+ */
+const GOODS_MARKUP = balanceNumber({
+  key: 'market.goods_markup',
+  group: 'Рынок',
+  section: 'Наценка',
+  label: 'Доплата при покупке всего, кроме сырья и стали',
+  hint: 'Доля сверх обычной наценки: 0.15 — пластик и детали ещё на 15% дороже. Руда, лёд, углерод и сталь — без доплаты',
+  default: 0.15,
+  min: 0,
   max: 10,
   step: 0.01,
 });
@@ -112,8 +133,25 @@ export const marketQuote = (price: Decimal, eventMultiplier: number | undefined)
 /** Сколько кредитов игрок получит за единицу. */
 export const sellUnitPrice = (quote: Decimal, terms: TradeTerms): Decimal => quote.mul(terms.sell);
 
-/** Сколько кредитов игрок заплатит за единицу. */
-export const buyUnitPrice = (quote: Decimal, terms: TradeTerms): Decimal => quote.mul(terms.buy);
+const goodsMarkup = (resource: ResourceType): number =>
+  (BASIC_GOODS as readonly ResourceType[]).includes(resource) ? 1 : 1 + GOODS_MARKUP.get();
+
+/** Во сколько раз покупка ресурса дороже его котировки. */
+export const buyMultiplier = (terms: TradeTerms, resource: ResourceType): number => terms.buy * goodsMarkup(resource);
+
+/**
+ * Сколько кредитов игрок заплатит за единицу. Ресурс обязателен: у изделий доплата, и сделка, которая о ней
+ * забыла, стала бы дешёвой стороной круга.
+ */
+export const buyUnitPrice = (quote: Decimal, terms: TradeTerms, resource: ResourceType): Decimal =>
+  quote.mul(buyMultiplier(terms, resource));
+
+/** Сколько ⚡ берёт за единицу автодокупка здания: дешевле Снабженца, но с той же доплатой за изделия. */
+export const importEnergyPrice = (price: Decimal, tradeMargin: number, resource: ResourceType): Decimal =>
+  price.mul(goodsMarkup(resource)).div(safeMult(tradeMargin)).max(D(0));
+
+/** Сколько ⚡ даёт единица, проданная зданием или Брокером за энергию. */
+export const exportEnergyPrice = (price: Decimal, tradeMargin: number): Decimal => price.mul(safeMult(tradeMargin));
 
 /**
  * Сколько единиц ресурса в секунду проходит через линию одного здания (или Брокера) при

@@ -115,7 +115,7 @@ export function storageRoomNotice(
     const title = `Склад «${label}» заполнен`;
     switch (outcome) {
       case 'clamp':
-        return { title, text: 'Свободного места нет — покупка не пройдёт. Постройте склад или освободите место.' };
+        return { title, text: 'Покупать некуда: продайте часть запаса или постройте склад.' };
       case 'wait':
         return { title, text: 'Свободного места нет: ордер подождёт, пока оно появится, а по истечении срока залог вернётся.' };
       case 'stuck':

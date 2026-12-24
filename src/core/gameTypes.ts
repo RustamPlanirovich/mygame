@@ -557,8 +557,8 @@ export interface MarketState {
   prices: Record<TradeResourceType, Decimal>;
   event: MarketEvent;
   nextUpdateAt: number;
-  // Точки графика спот-рынка: только ресурсы, которые он показывает (core/systems/marketHistory.ts).
-  history?: Partial<Record<TradeResourceType, Array<{ t: number; price: string }>>>;
+  // Цены для графика «Спота», старые — в начале ряда (core/systems/marketHistory.ts).
+  history?: Partial<Record<TradeResourceType, number[]>>;
   // Active contracts available for the player
   contracts?: Contract[];
   // Trading orders (buy/sell orders placed by player)

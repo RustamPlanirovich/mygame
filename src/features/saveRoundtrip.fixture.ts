@@ -9,7 +9,7 @@
  * здесь: его придётся либо заполнить, либо вписать в список временных в самом тесте.
  */
 import { D } from '../core/math/format';
-import { SPOT_RESOURCES } from '../core/systems/marketHistory';
+import { MARKET_RESOURCES } from '../core/constants/market';
 import { useGameStore } from './gameStore';
 import { TRADEABLE } from '../core/systems/baseMarket';
 import type { LoadedGameState } from './gameSave';
@@ -198,8 +198,7 @@ export function fullGameState(now: number): LoadedGameState {
       prices: byTrade((_, i) => D(10 + i)),
       event: { id: 'war', name: 'Война', multiplier: 1.4, affected: 'ore' },
       nextUpdateAt: soon,
-      // Только ряды, которые умеет показать график: остальные в сейв не едут (core/systems/marketHistory.ts).
-      history: Object.fromEntries(SPOT_RESOURCES.map((r, i) => [r, [{ t: now - i - 1, price: String(3 + i) }]])),
+      history: Object.fromEntries(MARKET_RESOURCES.map((r, i) => [r, [3 + i, 3.5 + i]])),
       contracts: [
         full<Omit<Contract, 'analysis'>>({
           id: 'k1', title: 'Поставка', description: 'Сто руды', requirements: { ore: D(100) },

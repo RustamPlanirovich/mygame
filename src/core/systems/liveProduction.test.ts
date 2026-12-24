@@ -14,6 +14,8 @@ function state(patch: Partial<LiveProductionState['grid']> = {}, ore = 10): Live
     resources: { ore: { amount: D(ore), max: D(100), production: D(1) } },
     energyProduction: D(0), energyConsumption: D(0), energyDemonRent: D(0), energyOther: D(0),
     energyFlow: { tiles: {} },
+    prestige: { prestigeCount: 1, blueprints: [] },
+    scenario: { completedIds: [], unlockedAll: false, waveNear: false },
   } as unknown as LiveProductionState;
 }
 const reserve = (left: number) => ({ '1,1': { left, total: 100 } }) as unknown as DepositReserves;
@@ -32,6 +34,13 @@ describe('общий граф производства (аудит 12.2026, п. 
     expect(liveProductionGraph(state({ tileLevels: { '1,1': 3 } })).get('ore')?.production.toNumber()).toBe(6);
     expect(build.mock.calls.length).toBe(calls + 1);
     build.mockRestore();
+  });
+
+  // «Склад полон — продайте» советовали и в первой главе, где рынка ещё нет (bigplan 73).
+  it('излишек помечен как продаваемый, только когда «Рынок» открыт', () => {
+    expect(liveProductionGraph(state()).get('ore')?.sellable).toBe(true);
+    const first = { ...state(), prestige: { prestigeCount: 0, blueprints: [] } } as unknown as LiveProductionState;
+    expect(liveProductionGraph(first).get('ore')?.sellable).toBe(false);
   });
 
   it('жила кончилась — выпуск пропадает, хотя поле то же', () => {

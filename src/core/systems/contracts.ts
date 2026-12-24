@@ -336,7 +336,7 @@ function cargoBuyCost(contract: Contract, market: MarketView): Decimal | null {
   for (const [res, amount] of Object.entries(contract.requirements)) {
     const price = market.prices[res];
     if (!price) return null;
-    cost = cost.add(buyUnitPrice(marketQuote(price, market.eventMultiplier), market.terms).mul(amount));
+    cost = cost.add(buyUnitPrice(marketQuote(price, market.eventMultiplier), market.terms, res as ResourceType).mul(amount));
   }
   return cost;
 }

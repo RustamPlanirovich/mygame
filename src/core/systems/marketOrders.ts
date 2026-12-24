@@ -23,8 +23,12 @@ import type { TradeResourceType, TradingOrder } from '../gameTypes';
 import { buyUnitPrice, sellUnitPrice, type TradeTerms } from './marketPrice';
 
 /** Залог ордера на покупку: сколько кредитов замораживается при размещении. */
-export const buyOrderCollateral = (targetPrice: Decimal, amount: Decimal, terms: TradeTerms): Decimal =>
-  buyUnitPrice(targetPrice, terms).mul(amount);
+export const buyOrderCollateral = (
+  targetPrice: Decimal,
+  amount: Decimal,
+  terms: TradeTerms,
+  resource: TradeResourceType,
+): Decimal => buyUnitPrice(targetPrice, terms, resource).mul(amount);
 
 export interface OrdersSettlement {
   /** Оставшиеся ордера. Та же ссылка, если ничего не закрылось. */
@@ -112,7 +116,7 @@ export function settleLimitOrders(input: {
      */
     const collateral = D(order.collateral);
     const amount = D(order.amount);
-    const unit = buyUnitPrice(quote, terms);
+    const unit = buyUnitPrice(quote, terms, order.resource);
     if (quote.gt(order.targetPrice) || unit.mul(amount).gt(collateral.mul(1 + 1e-9))) return order;
     const room = roomLeft(order.resource);
     if (room.gte(amount)) {
