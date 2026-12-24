@@ -8,6 +8,7 @@
 import { checkBuildingPlacement } from '../utils/placementCheck';
 import type { GridCoord } from '../core/gameTypes';
 import { activeGridOf } from '../core/systems/activeGrid';
+import { isPanelFullscreen } from '../hooks/usePanelFullscreen';
 import { placementRefusalAt, useGameStore } from './gameStore';
 import { useUiStore } from './uiStore';
 
@@ -41,6 +42,28 @@ export function confirmPlacement(): void {
   const pos = useUiStore.getState().pendingPlacement;
   useUiStore.getState().setPendingPlacement(null);
   if (pos) useGameStore.getState().placeSelectedBuildAt(pos);
+}
+
+/**
+ * «Взять» из каталога: здание в руке, дальше — нажатие на клетку. На телефоне каталог закрывает поле
+ * целиком, поэтому уходит сам: где ставить, иначе не увидеть.
+ */
+export function takeBuilding(buildingId: string): void {
+  const store = useGameStore.getState();
+  // Выделенные клетки ждут своего действия, и нажатие по карте было бы сразу про два дела.
+  useUiStore.getState().clearSelectedTiles();
+  store.selectBuild(buildingId);
+  store.setHighlightedBuilding(buildingId);
+  // Клетку отпускаем и до постройки: откажи стор — выбранная, она ждала бы нажатия, чтобы построить на ней же.
+  store.selectTile(null);
+  if (isPanelFullscreen()) useUiStore.getState().close();
+}
+
+/** «Поставить» из каталога: на клетку, которую игрок уже выбрал. Здание остаётся в руке. */
+export function placeFromCatalog(buildingId: string, pos: GridCoord): void {
+  takeBuilding(buildingId);
+  // Стор мог не дать это здание в руку (чужая сетка) — ставить тогда было бы прежнее.
+  if (activeGridOf(useGameStore.getState()).grid.selectedBuildId === buildingId) requestPlacement(pos);
 }
 
 /** Отказ снимает и клетку: здание остаётся в руке, но место игрок выберет заново. */

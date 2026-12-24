@@ -10,7 +10,9 @@ import type { Building, GameState, ResourceType } from '../gameTypes';
 import { upgradeDurationSeconds } from './construction';
 import type { Price } from './baseStock';
 import { upgradePrice } from './baseStock';
+import { isTileRuined, requiredDepositForBuilding } from './deposits';
 import { productionValuePerSec } from './runPeak';
+import { isUpgradeUseful } from './upgradeUse';
 
 export const MAX_BUILDING_LEVEL = 500;
 /** Потолок времени «МАКС»: на 400 уровней работа встала бы на часы. */
@@ -90,4 +92,90 @@ export function cheapestUpgradeTile(
     if (better) best = { key, ...price };
   }
   return best?.key ?? null;
+}
+
+/** Почему здание не попало в общее улучшение. */
+export type BulkSkip = 'busy' | 'ruined' | 'useless' | 'max';
+
+export interface BulkUpgradePlan {
+  /** Кого улучшаем, от дешёвых к дорогим. */
+  items: Array<{ key: string; from: number; plan: UpgradePlan }>;
+  /** Цена всех работ вместе. */
+  price: Price;
+  /** Когда закончится последняя: работы идут одновременно. */
+  seconds: number;
+  /** Сколько зданий можно улучшить вообще — без оглядки на деньги. */
+  eligible: number;
+  /** Во что обошлись бы все они. */
+  fullPrice: Price;
+  skipped: Record<BulkSkip, number>;
+}
+
+const addPrice = (a: Price, b: Price): Price => {
+  const sum: Price = { ...a };
+  for (const [res, amount] of Object.entries(b) as Array<[keyof Price, Decimal]>) sum[res] = (sum[res] ?? D(0)).add(amount);
+  return sum;
+};
+
+const PLENTY = D(Infinity);
+
+/**
+ * Улучшить сразу несколько зданий на `steps` уровней (bigplan 73): поштучно это двадцать нажатий на десять
+ * плавилен. Цена и срок каждого — те же, что у одиночного улучшения: расчёт один, `planUpgrade`.
+ *
+ * Не хватает на все — берём сначала дешёвые: так улучшится больше зданий. На здание либо все `steps`
+ * уровней, либо ничего: «+5», давший кому-то три, пришлось бы потом разбирать по одному.
+ */
+export function planBulkUpgrade(
+  grid: Pick<GameState['grid'], 'tiles' | 'tileLevels' | 'tileJobs' | 'depositReserves'>,
+  buildings: readonly Building[],
+  keys: Iterable<string>,
+  held: (resource: ResourceType) => Decimal,
+  credits: Decimal,
+  steps: number,
+): BulkUpgradePlan {
+  const byId = new Map(buildings.map((b) => [b.id, b]));
+  const skipped: BulkUpgradePlan['skipped'] = { busy: 0, ruined: 0, useless: 0, max: 0 };
+  // Выделены бывают сотни клеток, а видов и уровней среди них единицы: цену считаем раз на вид и уровень.
+  const known = new Map<string, { plan: UpgradePlan; value: Decimal }>();
+  const wanted: Array<{ key: string; from: number; plan: UpgradePlan; value: Decimal }> = [];
+
+  for (const key of new Set(keys)) {
+    const building = byId.get(grid.tiles[key]);
+    if (!building) continue;
+    const from = grid.tileLevels?.[key] || 1;
+    if (grid.tileJobs?.[key]) skipped.busy++;
+    else if (isTileRuined(requiredDepositForBuilding(building.id), grid.depositReserves, key)) skipped.ruined++;
+    else if (!isUpgradeUseful(building)) skipped.useless++;
+    else if (from >= MAX_BUILDING_LEVEL) skipped.max++;
+    else {
+      const name = `${building.id}:${from}`;
+      let next = known.get(name);
+      if (!next) {
+        const plan = planUpgrade(building, from, () => PLENTY, PLENTY, steps)!;
+        next = { plan, value: D(plan.price.credits ?? 0).add(productionValuePerSec(plan.price, 1)) };
+        known.set(name, next);
+      }
+      wanted.push({ key, from, ...next });
+    }
+  }
+
+  wanted.sort((a, b) => a.value.cmp(b.value));
+  const items: BulkUpgradePlan['items'] = [];
+  let price: Price = {};
+  let fullPrice: Price = {};
+  let seconds = 0;
+  for (const { key, from, plan } of wanted) {
+    fullPrice = addPrice(fullPrice, plan.price);
+    const next = addPrice(price, plan.price);
+    const fits = (Object.entries(next) as Array<[keyof Price, Decimal]>).every(([res, amount]) =>
+      amount.lte(res === 'credits' ? credits : held(res)),
+    );
+    // Не «хватит»: у следующего здания может быть другое сырьё.
+    if (!fits) continue;
+    price = next;
+    seconds = Math.max(seconds, plan.seconds);
+    items.push({ key, from, plan });
+  }
+  return { items, price, seconds, eligible: wanted.length, fullPrice, skipped };
 }
