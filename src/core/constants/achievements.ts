@@ -1,5 +1,5 @@
 import Decimal from 'break_eternity.js';
-import type { Achievement, AchievementCategory } from '../gameTypes';
+import type { Achievement } from '../gameTypes';
 import { TECHNOLOGIES } from './technologies';
 import { tuneFields } from '../tuning/balance';
 
@@ -1132,16 +1132,6 @@ tuneFields(ACHIEVEMENTS.find((a) => a.id === 'perfectionist')!.reward!, {
 // Helper function to get achievement by ID
 export function getAchievementById(id: string): Achievement | undefined {
   return ACHIEVEMENTS.find(a => a.id === id);
-}
-
-// Helper function to get achievements by category
-export function getAchievementsByCategory(category: AchievementCategory): Achievement[] {
-  return ACHIEVEMENTS.filter(a => a.category === category);
-}
-
-// Helper function to count total achievements
-export function getTotalAchievementsCount(): number {
-  return ACHIEVEMENTS.length;
 }
 
 // Helper function to get visible achievements (non-hidden)

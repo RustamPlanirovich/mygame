@@ -1,15 +1,18 @@
-import React, { useState } from 'react';
-import { Circle, Gift, ChevronDown, ChevronUp, Info } from 'lucide-react';
+/**
+ * «ПОРУЧЕНИЯ»: готовые → в работе (bigplan 73). «Показать ▸» ведёт туда, где поручение делают.
+ */
+import { useState } from 'react';
 import type { Quest } from '../../core/gameTypes.tutorial';
+import type { Building, ResourceType } from '../../core/gameTypes';
 import { formatNumber, D } from '../../core/math/format';
 import { calculateCost, calculateCreditCost, useGameStore } from '../../features/gameStore';
-import { RESOURCE_LABEL } from '../../core/constants/labels';
-import type { GalaxyId, ResourceType, TechnologyId } from '../../core/gameTypes';
-import { GameIcon, IconText } from '../ui/icons';
+import { IconText } from '../ui/icons';
+import { Meter } from '../ui';
+import { PlaceLink } from './PlaceLink';
 import { QUEST_DEFS, questReward, splitQuests } from '../../core/constants/quests';
-import { technologyLabel } from '../../core/i18n/label';
+import { questTarget } from '../../core/systems/questTarget';
+import { resourceLabel } from '../../core/i18n/label';
 import { rewardLabel } from '../../core/i18n/rewardLabel';
-import { GALAXIES } from '../../core/constants/galaxies';
 import { selectChapterPrestige } from '../../core/constants/chapters';
 
 interface QuestsPanelProps {
@@ -17,313 +20,112 @@ interface QuestsPanelProps {
   onClaimReward?: (questId: string) => void;
 }
 
-export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward }) => {
-  const [expandedQuest, setExpandedQuest] = useState<string | null>(null);
-  
-  const buildings = useGameStore(s => s.buildings);
-  const resources = useGameStore(s => s.resources);
-  const currency = useGameStore(s => s.currency);
-  const research = useGameStore(s => s.research);
-  const grid = useGameStore(s => s.grid);
-  
-  const prestigeCount = useGameStore(selectChapterPrestige);
-  // Поручение из будущей главы не показывается: невыполнимый пункт — это вопрос «а где это?».
-  const { ready: readyQuests, inProgress: inProgressQuests } = splitQuests(quests, prestigeCount);
+/** Цена постройки против запасов. Отдельным компонентом: на запасы подписана одна раскрытая карточка, а не раздел. */
+function BuildNeeds({ building }: { building: Building }) {
+  const resources = useGameStore((s) => s.resources);
+  const credits = useGameStore((s) => s.currency.credits);
+  const freeTiles = useGameStore((s) => s.grid.width * s.grid.height - Object.keys(s.grid.tiles).length);
 
-  const getQuestIcon = (type: Quest['type']) => {
-    switch (type) {
-      case 'build': return '🏗️';
-      case 'research': return '🔬';
-      case 'produce': return '⚙️';
-      case 'explore': return '🌌';
-      case 'combat': return '⚔️';
-      default: return '📋';
-    }
-  };
-
-  const getQuestRequirements = (quest: Quest) => {
-    const requirements: Array<{ label: string; current: string; needed: string; met: boolean }> = [];
-
-    if (quest.type === 'build') {
-      // Найти здание
-      const building = buildings.find(b => b.id === quest.target);
-      
-      if (building) {
-        // Та же цена, что спишет постройка: с политиками и скидкой престижа (аудит 12.2026, п. 72).
-        const scaledCost = calculateCreditCost(building);
-        if (scaledCost.gt(0)) {
-          const met = currency.credits.gte(scaledCost);
-          requirements.push({
-            label: 'Кредиты',
-            current: formatNumber(currency.credits),
-            needed: formatNumber(scaledCost),
-            met,
-          });
-        }
-        
-        // Ресурсы
-        Object.entries(calculateCost(building)).forEach(([res, scaledCost]) => {
-          const resType = res as ResourceType;
-          const currentAmount = resources[resType]?.amount || D(0);
-          const met = currentAmount.gte(scaledCost);
-          
-          requirements.push({
-            label: res === 'energy' ? 'Энергия' : RESOURCE_LABEL[resType] || res,
-            current: formatNumber(currentAmount),
-            needed: formatNumber(scaledCost),
-            met,
-          });
-        });
-        
-        // Проверяем требуемые технологии (если есть)
-        // const reqTech = building.requiredTech;
-        // if (reqTech && reqTech.length > 0) {
-        //   reqTech.forEach((techId: TechnologyId) => {
-        //     const hasTech = research.technologies[techId];
-        //     requirements.push({
-        //       label: `Технология: ${techId}`,
-        //       current: hasTech ? '✓' : '✗',
-        //       needed: '✓',
-        //       met: hasTech || false,
-        //     });
-        //   });
-        // }
-        
-        // Проверяем свободное место на сетке
-        const totalTiles = grid.width * grid.height;
-        const occupiedTiles = Object.keys(grid.tiles).length;
-        const freeTiles = totalTiles - occupiedTiles;
-        requirements.push({
-          label: 'Свободных клеток',
-          current: String(freeTiles),
-          needed: '1',
-          met: freeTiles > 0,
-        });
-      }
-    } else if (quest.type === 'research') {
-      // Поиск технологии
-      const hasTech = research.technologies[quest.target as TechnologyId];
-      requirements.push({
-        label: quest.target === 'any' ? 'Любая технология' : `Исследование: ${technologyLabel(quest.target)}`,
-        current: hasTech ? 'Завершено' : 'Не завершено',
-        needed: 'Завершено',
-        met: hasTech || false,
-      });
-    } else if (quest.type === 'produce') {
-      // Производство ресурсов
-      if (quest.target === 'market_sale') {
-        requirements.push({
-          label: 'Продажи на рынке',
-          current: String(quest.currentAmount || 0),
-          needed: String(quest.targetAmount || 1),
-          met: (quest.currentAmount || 0) >= (quest.targetAmount || 1),
-        });
-      } else {
-        const resType = quest.target as ResourceType;
-        const currentAmount = resources[resType]?.amount || D(0);
-        requirements.push({
-          label: RESOURCE_LABEL[resType] || quest.target,
-          current: formatNumber(currentAmount),
-          needed: String(quest.targetAmount || 1),
-          met: currentAmount.gte(quest.targetAmount || 1),
-        });
-      }
-    } else if (quest.type === 'explore') {
-      // Исследование галактик
-      requirements.push({
-        label: `Открыть галактику: ${GALAXIES[quest.target as GalaxyId]?.name ?? 'любую'}`,
-        current: String(quest.currentAmount || 0),
-        needed: String(quest.targetAmount || 1),
-        met: (quest.currentAmount || 0) >= (quest.targetAmount || 1),
-      });
-    } else if (quest.type === 'combat') {
-      // Битва
-      requirements.push({
-        label: 'Уничтожено врагов',
-        current: String(quest.currentAmount || 0),
-        needed: String(quest.targetAmount || 1),
-        met: (quest.currentAmount || 0) >= (quest.targetAmount || 1),
-      });
-    }
-
-    return requirements;
-  };
-
-  const renderQuestDetails = (quest: Quest) => {
-    const requirements = getQuestRequirements(quest);
-    const isExpanded = expandedQuest === quest.id;
-    
-    if (!isExpanded || quest.isCompleted || requirements.length === 0) return null;
-
-    return (
-      <div className="mt-3 p-2 bg-cyber-black/50 rounded border border-cyber-gray/30">
-        <h5 className="text-[10px] font-bold text-cyber-blue mb-2 flex items-center gap-1">
-          <Info size={10} />
-          Требования для выполнения:
-        </h5>
-        <div className="space-y-1">
-          {requirements.map((req, idx) => (
-            <div
-              key={idx}
-              className={`text-[10px] flex items-center justify-between ${
-                req.met ? 'text-green-400' : 'text-red-400'
-              }`}
-            >
-              <span className="flex items-center gap-1">
-                <IconText>{req.met ? '✓' : '✗'}</IconText> <IconText>{req.label}</IconText>
-              </span>
-              <span className="font-mono">
-                {req.current} / {req.needed}
-              </span>
-            </div>
-          ))}
-        </div>
-      </div>
-    );
-  };
-
-  /** Карточка поручения — одна на оба списка: у выполненной вместо кружка кнопка «Забрать». */
-  const renderQuestCard = (quest: Quest) => (
-    <div
-      key={quest.id}
-      className={`rounded-lg p-3 transition-colors animate-slide-up ${
-        quest.isCompleted
-          ? 'bg-cyber-dark border border-cyber-green hover:border-cyber-green/80'
-          : 'bg-cyber-dark border border-cyber-gray hover:border-cyber-green'
-      }`}
-    >
-      <div className="flex items-start gap-3">
-        <div className="text-2xl"><GameIcon icon={getQuestIcon(quest.type)} /></div>
-        <div className="flex-1 min-w-0">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex-1">
-              <h4 className={`font-bold text-sm ${quest.isCompleted ? 'text-cyber-green' : 'text-cyber-text'}`}>
-                <IconText>{QUEST_DEFS[quest.id]?.title ?? quest.title}</IconText>
-              </h4>
-              <p className="text-xs text-cyber-text-dim mt-1">
-                <IconText>{QUEST_DEFS[quest.id]?.description ?? quest.description}</IconText>
-              </p>
-            </div>
-            {/* У готового поручения требования уже выполнены — показывать нечего. */}
-            {!quest.isCompleted && (
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setExpandedQuest(expandedQuest === quest.id ? null : quest.id);
-                }}
-                className="shrink-0 p-1 hover:bg-cyber-gray/20 rounded transition-colors"
-                title="Показать детали"
-              >
-                {expandedQuest === quest.id ? (
-                  <ChevronUp size={14} className="text-cyber-text-dim" />
-                ) : (
-                  <ChevronDown size={14} className="text-cyber-text-dim" />
-                )}
-              </button>
-            )}
-          </div>
-
-          {/* Progress */}
-          {quest.targetAmount && quest.targetAmount > 1 && (
-            <div className="mt-2">
-              <div className="flex items-center justify-between text-[10px] mb-1">
-                <span className="text-cyber-text-dim">Прогресс</span>
-                <span className={`font-mono ${quest.isCompleted ? 'text-cyber-green' : 'text-cyber-text'}`}>
-                  <IconText>{quest.isCompleted 
-                    ? `${quest.targetAmount} / ${quest.targetAmount} ✓`
-                    : `${quest.currentAmount || 0} / ${quest.targetAmount}`
-                  }</IconText>
-                </span>
-              </div>
-              <div className="h-1.5 bg-cyber-black rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-cyber-green transition-all duration-300"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      ((quest.currentAmount || 0) / quest.targetAmount) * 100
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Rewards */}
-          <div className="mt-2 flex items-center gap-2">
-            <Gift size={12} className="text-cyber-yellow" />
-            <span className={`text-[10px] text-cyber-yellow ${quest.isCompleted ? 'font-bold' : ''}`}>
-              {rewardLabel(questReward(quest))}
-            </span>
-          </div>
-
-          {/* Quest Details */}
-          {renderQuestDetails(quest)}
-        </div>
-
-        <div className="shrink-0">
-          {quest.isCompleted && onClaimReward ? (
-            <button
-              onClick={() => onClaimReward(quest.id)}
-              className="px-4 py-2 bg-cyber-green text-cyber-darker font-bold text-sm rounded hover:bg-cyber-green/80 transition-colors animate-pulse"
-            >
-              Забрать
-            </button>
-          ) : (
-            <Circle size={20} className="text-cyber-gray" />
-          )}
-        </div>
-      </div>
-    </div>
-  );
+  // Та же цена, что спишет постройка: с политиками и скидкой престижа (аудит 12.2026, п. 72).
+  const price = calculateCreditCost(building);
+  const rows = [
+    ...(price.gt(0) ? [{ label: 'Кредиты', have: credits, need: price }] : []),
+    ...Object.entries(calculateCost(building)).map(([id, need]) => ({
+      label: resourceLabel(id),
+      have: resources[id as ResourceType]?.amount ?? D(0),
+      need: D(need),
+    })),
+  ];
 
   return (
-    <div className="h-full flex flex-col bg-cyber-darker">
-      <div className="shrink-0 p-4 border-b border-cyber-gray bg-cyber-dark">
-        <h2 className="text-lg font-bold text-cyber-green flex items-center gap-2">
-          <span><GameIcon icon="📋" /></span>
-          <span>Поручения</span>
-        </h2>
-        <p className="text-xs text-cyber-text-dim mt-1">
-          Выполненные поручения ждут в разделе «Готово» — награду забирают кнопкой
-        </p>
-      </div>
+    <ul className="space-y-0.5 border-t border-edge pt-1.5 text-xs">
+      {rows.map(({ label, have, need }) => (
+        <li key={label} className="flex justify-between gap-2">
+          <span className="text-content-secondary">{label}</span>
+          <span className={`shrink-0 tabular-nums ${have.gte(need) ? 'text-success' : 'text-warning'}`}>
+            {formatNumber(have)} / {formatNumber(need)}
+          </span>
+        </li>
+      ))}
+      {freeTiles <= 0 && <li className="text-warning">На поле нет свободных клеток.</li>}
+    </ul>
+  );
+}
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {/* Готовые — первыми: за ними пришли, и это единственное место, где награду можно забрать. */}
-        {readyQuests.length > 0 && (
-          <div>
-            <h3 className="text-sm font-bold text-cyber-green mb-2">
-              Готово ({readyQuests.length})
-            </h3>
-            <div className="space-y-2">
-              {readyQuests.map(renderQuestCard)}
-            </div>
-          </div>
-        )}
+function QuestCard({ quest, onClaim }: { quest: Quest; onClaim?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const building = useGameStore((s) => s.buildings.find((b) => b.id === quest.target));
+  const done = quest.isCompleted;
+  const target = done ? null : questTarget(quest);
+  const need = quest.targetAmount ?? 1;
+  const have = Math.min(need, quest.currentAmount || 0);
 
-        {/* Active Quests */}
-        {inProgressQuests.length > 0 && (
-          <div>
-            <h3 className="text-sm font-bold text-cyber-blue mb-2">
-              В процессе ({inProgressQuests.length})
-            </h3>
-            <div className="space-y-2">
-              {inProgressQuests.map(renderQuestCard)}
-            </div>
-          </div>
-        )}
-
-        {/* Empty State */}
-        {readyQuests.length === 0 && inProgressQuests.length === 0 && (
-          <div className="flex flex-col items-center justify-center h-full text-center py-12">
-            <div className="text-6xl mb-4"><GameIcon icon="📋" /></div>
-            <p className="text-cyber-text-dim">
-              Новых поручений пока нет
-            </p>
-          </div>
+  return (
+    <div className="space-y-1.5 rounded-md border border-edge bg-surface-3 px-3 py-2">
+      <div className="flex items-start gap-3">
+        <div className="min-w-0 flex-1">
+          <h4 className="text-sm font-semibold text-content-primary">
+            <IconText>{QUEST_DEFS[quest.id]?.title ?? quest.title}</IconText>
+          </h4>
+          <p className="text-xs text-content-secondary">
+            <IconText>{QUEST_DEFS[quest.id]?.description ?? quest.description}</IconText>
+          </p>
+        </div>
+        {done && onClaim && (
+          <button type="button" className="btn btn-primary hud-touch shrink-0" onClick={onClaim}>
+            Забрать
+          </button>
         )}
       </div>
+      {need > 1 && !done && (
+        <div className="flex items-center gap-2">
+          <Meter value={have} max={need} className="flex-1" />
+          <span className="shrink-0 text-xs tabular-nums text-content-secondary">
+            {have} / {need}
+          </span>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+        <span className="text-content-muted">Награда: {rewardLabel(questReward(quest))}</span>
+        {target && <PlaceLink target={target}>Показать</PlaceLink>}
+        {building && !done && (
+          <button type="button" className="place-link" aria-expanded={open} onClick={() => setOpen(!open)}>
+            {open ? 'Скрыть цену' : 'Хватает ли на постройку'}
+          </button>
+        )}
+      </div>
+      {open && !done && building && <BuildNeeds building={building} />}
+    </div>
+  );
+}
+
+export const QuestsPanel = ({ quests, onClaimReward }: QuestsPanelProps) => {
+  const prestigeCount = useGameStore(selectChapterPrestige);
+  // Поручение из будущей главы не показывается: невыполнимый пункт — это вопрос «а где это?».
+  const { ready, inProgress } = splitQuests(quests, prestigeCount);
+
+  return (
+    <div className="space-y-4 p-3">
+      {/* Готовые — первыми: за ними пришли, и это единственное место, где награду можно забрать. */}
+      {ready.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="text-sm font-semibold text-content-primary">Готово — заберите награду</h3>
+          {ready.map((quest) => (
+            <QuestCard key={quest.id} quest={quest} onClaim={onClaimReward && (() => onClaimReward(quest.id))} />
+          ))}
+        </section>
+      )}
+      {inProgress.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="text-sm font-semibold text-content-primary">В работе</h3>
+          {inProgress.map((quest) => (
+            <QuestCard key={quest.id} quest={quest} />
+          ))}
+        </section>
+      )}
+      {ready.length === 0 && inProgress.length === 0 && (
+        <p className="text-sm text-content-muted">Новых поручений пока нет.</p>
+      )}
     </div>
   );
 };
