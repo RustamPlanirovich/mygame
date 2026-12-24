@@ -807,10 +807,12 @@ export function createMarketRoutes(app, pool, authMiddleware) {
          * Логируем ЯВНО. Рассылка не имеет обратной связи: если она не работает, снаружи это
          * выглядит как «у второго игрока ничего не появилось», и отличить сломанный сервер от
          * сломанного клиента нельзя. Одна строка в логе делит эту развилку пополам.
+         * Поимённо — пока на связи немного: при ста игроках список в каждой строке давал бы 130 МБ журнала в сутки.
          */
+        const online = realtimeHub.connectedUserIds();
         console.log(
           `[market] анонс ордера ${updatedOrder.order_type} ${updatedOrder.resource} x${remaining}` +
-            ` от ${playerId}: доставлено ${sent} соединениям, на связи ${JSON.stringify(realtimeHub.connectedUserIds())}`
+            ` от ${playerId}: доставлено ${sent} соединениям, на связи ${online.length > 10 ? online.length : JSON.stringify(online)}`
         );
       } else {
         // Тоже видно в логе: «ничего не появилось» по мгновенно исполненной заявке — это норма.
