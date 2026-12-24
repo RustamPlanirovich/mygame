@@ -1,148 +1,106 @@
+/**
+ * КАРТОЧКА ПОВТОРЯЕМОГО ИССЛЕДОВАНИЯ: уровень, что он даёт и взносы на следующий (bigplan 72).
+ * Правила — core/systems/repeatableFunding.ts, списание — стор.
+ */
 import React from 'react';
-import type { RepeatableResearch } from '../../core/gameTypes';
+import type Decimal from 'break_eternity.js';
+import { useShallow } from 'zustand/react/shallow';
+import type { RepeatableFundKey, RepeatableResearch } from '../../core/gameTypes';
+import { D } from '../../core/math/format';
+import { isPaidUp } from '../../core/systems/funding';
 import {
-  calculateRepeatableCost,
-  calculateRepeatableEffect,
-  formatEffectValue,
-} from '../../utils/repeatableResearchHelpers';
-import { formatBigNumber } from '../../utils/bigNumber';
-import { GameIcon, IconText, hasGlyph } from '../ui/icons';
-import { costIcon, costLabel } from '../../core/i18n/costLabel';
+  canFundRepeatable,
+  emptiedBy,
+  planRepeatablePayment,
+  repeatableEffectText,
+  repeatableLevel,
+  repeatableLines,
+  type RepeatableFunds,
+} from '../../core/systems/repeatableFunding';
+import { repeatableEmptyMessage } from '../../core/systems/confirmTexts';
+import { askConfirm } from '../../features/confirmStore';
+import { useGameStore } from '../../features/gameStore';
+import { GameIcon, IconText } from '../ui/icons';
+import { FundingForm } from './FundingForm';
 
-interface RepeatableResearchItemProps {
-  research: RepeatableResearch;
-  currentLevel: number;
-  maxLevel: number;
-  canAfford: boolean;
-  onResearch: () => void;
-}
+export const RepeatableResearchItem: React.FC<{ research: RepeatableResearch }> = ({ research }) => {
+  const { id } = research;
+  const repeatable = useGameStore((s) => s.repeatableResearch);
+  const credits = useGameStore((s) => s.currency.credits);
+  const resources = useGameStore((s) => s.resources);
+  const quantumPoints = useGameStore((s) => s.prestige.availableQuantumPoints);
+  const access = useGameStore(useShallow((s) => canFundRepeatable(id, s)));
+  const fund = useGameStore((s) => s.fundRepeatableResearch);
 
-export const RepeatableResearchItem: React.FC<RepeatableResearchItemProps> = ({
-  research,
-  currentLevel,
-  maxLevel,
-  canAfford,
-  onResearch,
-}) => {
-  const nextCost = calculateRepeatableCost(research.baseCost, currentLevel);
-  const currentEffect = calculateRepeatableEffect(research.valuePerLevel || 0, currentLevel);
-  const nextEffect = calculateRepeatableEffect(research.valuePerLevel || 0, currentLevel + 1);
-  const effectDelta = nextEffect - currentEffect;
-  
-  const effectType = research.effectType || 'percentage';
-  const isMaxLevel = currentLevel >= maxLevel;
-  const progress = (currentLevel / maxLevel) * 100;
-  
+  const level = repeatableLevel(repeatable, id);
+  const lines = repeatableLines(repeatable, id);
+  const stockOf = (key: RepeatableFundKey): Decimal => {
+    if (key === 'credits') return credits;
+    if (key === 'quantumPoints') return D(quantumPoints);
+    return resources[key]?.amount ?? D(0);
+  };
+  const plan = (want: RepeatableFunds) => planRepeatablePayment(lines, stockOf, want);
+
+  // Взнос назад не отдаётся, поэтому о пустом складе спрашиваем до него.
+  const give = async (want: RepeatableFunds) => {
+    const emptied = emptiedBy(plan(want), stockOf);
+    if (emptied.length > 0) {
+      const agreed = await askConfirm({
+        title: `Внести на «${research.name}»?`,
+        message: repeatableEmptyMessage(emptied),
+        confirmText: 'Внести',
+        type: 'warning',
+      });
+      if (!agreed) return;
+    }
+    fund(id, want);
+  };
+
   return (
-    <div
-      className={`
-        repeatable-research-item
-        bg-gray-800/50
-        border border-gray-700
-        rounded-lg p-4 space-y-3
-        transition-all duration-200
-        ${canAfford && !isMaxLevel ? 'hover:border-cyan-500 hover:shadow-elev-3 hover:shadow-cyan-500/20' : ''}
-        ${isMaxLevel ? 'opacity-75' : ''}
-      `}
-    >
-      {/* Заголовок */}
-      <div className="flex items-start justify-between">
-        <div className="flex items-center gap-3">
-          <span className="text-3xl"><GameIcon icon={research.icon} /></span>
-          <div>
-            <h4 className="text-white font-semibold text-lg">{research.name}</h4>
-            <span className="text-gray-400 text-sm">
-              Уровень {currentLevel} / {maxLevel}
-            </span>
-          </div>
+    <div className="repeatable-research-item bg-gray-800/50 border border-gray-700 rounded-lg p-3 space-y-2">
+      <div className="flex items-center gap-3">
+        <span className="text-2xl"><GameIcon icon={research.icon} /></span>
+        <div className="min-w-0">
+          <h4 className="text-white font-semibold">{research.name}</h4>
+          <span className="text-gray-400 text-xs">Уровень {level}</span>
         </div>
       </div>
-      
-      {/* Прогресс-бар */}
-      <div className="w-full bg-gray-700 rounded-full h-2 overflow-hidden">
-        <div
-          className="bg-gradient-to-r from-cyan-500 to-blue-500 h-full transition-all duration-300"
-          style={{ width: `${Math.min(progress, 100)}%` }}
-        />
-      </div>
-      
-      {/* Описание */}
-      <p className="text-gray-300 text-sm"><IconText>{research.description}</IconText></p>
-      
-      {/* Эффекты */}
-      <div className="space-y-2">
-        <div className="flex justify-between items-center text-sm">
-          <span className="text-gray-400">Текущий бонус:</span>
-          <span className="text-green-400 font-semibold">
-            {formatEffectValue(currentEffect, effectType)}
-          </span>
-        </div>
-        
-        {!isMaxLevel && (
-          <div className="flex justify-between items-center text-sm">
-            <span className="text-gray-400">Следующий уровень:</span>
-            <span className="text-cyan-400">
-              {/* formatEffectValue ждёт множитель (1.02), а не прибавку: из-за 0.02 здесь стояло «++-98.0%». */}
-              {formatEffectValue(1 + effectDelta, effectType)}
-              {' '}
-              <span className="text-gray-500">
-                (всего {formatEffectValue(nextEffect, effectType)})
-              </span>
-            </span>
+
+      <p className="text-gray-300 text-xs"><IconText>{research.description}</IconText></p>
+
+      <div className="text-xs">
+        {level > 0 && (
+          <div className="text-gray-400">
+            Сейчас: <span className="text-green-400 font-semibold">{repeatableEffectText(research, level)}</span>
           </div>
         )}
+        <div className="text-gray-400">
+          Со следующим уровнем: <span className="text-cyan-400">{repeatableEffectText(research, level + 1)}</span>
+        </div>
       </div>
-      
-      {/* Стоимость */}
-      {!isMaxLevel && (
-        <div className="border-t border-gray-700 pt-3 space-y-2">
-          <div className="text-gray-400 text-sm mb-2">Стоимость:</div>
-          <div className="grid grid-cols-1 gap-1">
-            {Object.entries(nextCost).map(([resourceId, amount]) => {
-              const icon = costIcon(resourceId);
 
-              return (
-                <div
-                  key={resourceId}
-                  className="flex justify-between items-center text-sm"
-                >
-                  <span className="text-gray-300">
-                    {hasGlyph(icon) && <GameIcon icon={icon} />} {costLabel(resourceId)}
-                  </span>
-                  <span className={canAfford ? 'text-white' : 'text-red-400'}>
-                    {formatBigNumber(amount)}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-      
-      {/* Кнопка */}
-      <button
-        className={`
-          w-full py-2 px-4 rounded-lg font-semibold
-          transition-all duration-200
-          ${isMaxLevel
-            ? 'bg-green-600/50 text-green-200 cursor-not-allowed'
-            : canAfford
-            ? 'bg-gradient-to-r from-cyan-600 to-blue-600 text-white hover:from-cyan-500 hover:to-blue-500 hover:shadow-elev-3'
-            : 'bg-gray-700 text-gray-400 cursor-not-allowed'
-          }
-        `}
-        disabled={!canAfford || isMaxLevel}
-        onClick={onResearch}
-      >
-        <IconText>{isMaxLevel ? '✅ Макс. уровень' : canAfford ? 'Исследовать' : '❌ Недостаточно ресурсов'}</IconText>
-      </button>
-      
-      {/* Статистика */}
-      {currentLevel > 0 && (
-        <div className="text-center text-xs text-gray-500 pt-2 border-t border-gray-700">
-          Всего улучшено: {currentLevel} раз
-        </div>
-      )}
+      <div className="pt-2 border-t border-gray-700">
+        {!access.ok && <p className="text-[11px] text-yellow-300 mb-1">{access.reason}</p>}
+        <FundingForm
+          lines={lines}
+          stockOf={stockOf}
+          plan={plan}
+          onFund={(want) => void give(want)}
+          locked={!access.ok}
+          defaultShare={0.5}
+          note="Внесено всё — уровень поднимется сам. Взносы переживают престиж, но назад не отдаются, а при вознесении сгорают вместе с уровнями."
+        />
+        {isPaidUp(lines) && (
+          // Бывает, когда цену снизили уже после взноса.
+          <button
+            onClick={() => fund(id, {})}
+            disabled={!access.ok}
+            className="w-full mt-2 px-3 py-1.5 rounded-lg font-bold text-[11px] bg-blue-600 hover:bg-blue-700 text-white disabled:bg-gray-700 disabled:text-gray-500 disabled:cursor-not-allowed"
+          >
+            Внесено всё — поднять уровень
+          </button>
+        )}
+      </div>
     </div>
   );
 };

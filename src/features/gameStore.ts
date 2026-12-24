@@ -124,7 +124,8 @@ import {
 } from '../utils/dailyRewardsHelpers';
 import { describeGrantedReward, describeOverflow, energyWithinRoom, settleResourceReward } from '../core/systems/rewardGrant';
 import { STARTER_QUESTS, questReward } from '../core/constants/quests';
-import { getTotalRepeatableBonuses, getMaxLevelPerAscension, calculateRepeatableCost } from '../utils/repeatableResearchHelpers';
+import { getTotalRepeatableBonuses } from '../utils/repeatableResearchHelpers';
+import { canFundRepeatable, payRepeatable, planRepeatablePayment, repeatableLines, repeatableStock } from '../core/systems/repeatableFunding';
 import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredBoosts, isSignalExpired, getSignalRewardDescription, createBoostFromReward } from '../utils/signalHelpers';
 import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
@@ -2660,7 +2661,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Условия сделок за кредиты и предел автоматической торговли за шаг (marketPrice.ts).
       const terms = tradeTermsFrom(policyEffects, levels);
-      const tradeLineUnits = tradeLinePerSecond(levels).mul(dt);
+      // «Эффективность Автоматизации» обещала бонус, а её множитель не читал никто (bigplan 72).
+      const tradeLineUnits = tradeLinePerSecond(levels).mul(repeatableBonuses.automationSpeed).mul(dt);
 
       /*
        * Фактический выпуск минус фактический расход за шаг — по нему считается пик производства
@@ -8951,6 +8953,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Сбрасываем повторяемые исследования, но сохраняем историю
         repeatableResearch: {
           researches: {},
+          funds: {},
           totalLevelsThisAscension: 0,
           stats: {},
           history: [
@@ -8998,131 +9001,48 @@ export const useGameStore = create<GameState>((set, get) => ({
   // Repeatable Research Methods (infinitely.md Phase 3)
   // ============================================================================
 
-  researchRepeatable: (researchId: import('../core/gameTypes').RepeatableResearchId) => {
-    const state = get();
-    
-    // 1. Проверка разблокировки
-    if (!state.ascension.unlocks.infiniteResearch) {
-      console.warn('Repeatable research not unlocked yet');
-      return;
-    }
-    
-    // 2. Найти исследование
-    const research = REPEATABLE_RESEARCHES[researchId];
-    if (!research) {
-      console.error('Unknown repeatable research:', researchId);
-      return;
-    }
-    
-    // 3. Получить текущий уровень
-    const currentLevel = state.repeatableResearch.researches[researchId] || 0;
-    const maxLevel = getMaxLevelPerAscension(state.ascension.ascensionCount);
-    
-    // 4. Проверка максимального уровня
-    if (currentLevel >= maxLevel) {
-      console.log('Max level reached for', researchId);
-      return;
-    }
-    
-    // 5. Расчет стоимости
-    const cost = calculateRepeatableCost(research.baseCost, currentLevel);
-    
-    // 6. Проверка ресурсов
-    for (const [resourceId, amount] of Object.entries(cost)) {
-      if (resourceId === 'credits') {
-        if (state.currency.credits.lt(amount)) {
-          console.log('Not enough credits');
-          return;
-        }
-      } else if (resourceId === 'quantumPoints') {
-        if (state.prestige.availableQuantumPoints < amount) {
-          console.log('Not enough quantum points');
-          return;
-        }
-      } else {
-        const resource = state.resources[resourceId as import('../core/gameTypes').ResourceType];
-        const bufferAmount = getBuf(state.grid.buffers, 'base', resourceId as import('../core/gameTypes').ResourceType);
-        if (!resource || bufferAmount.lt(amount)) {
-          console.log('Not enough', resourceId);
-          return;
-        }
-      }
-    }
-    
-    /*
-     * 7-9. Списание ресурсов, повышение уровня и статистика.
-     *
-     * Раньше это был `set((draft) => { ...мутации...; })` без return. Без immer-мидлвари draft —
-     * сам объект состояния, стрелка возвращала undefined, Zustand делал
-     * Object.assign({}, state, undefined) — значения менялись «на месте», но идентичности
-     * срезов оставались прежними, поэтому подписчики на state.repeatableResearch /
-     * state.currency / state.resources не перерисовывались: игрок покупал уровень и не видел
-     * его до следующего тика. Плюс addNotification вызывался как метод draft внутри set,
-     * то есть setState во время setState.
-     */
-    const newLevel = currentLevel + 1;
-
+  /*
+   * Взнос на следующий уровень (bigplan 72). Покупка целиком требовала тысячи складов, а кредиты и QP
+   * кнопка искала среди ресурсов и не находила. Правила взносов — repeatableFunding.ts.
+   */
+  fundRepeatableResearch: (researchId, want) => {
+    let raisedTo: number | null = null;
     set((state) => {
-      let nextCurrency = state.currency;
-      let nextPrestige = state.prestige;
-      let nextBuffers = state.grid.buffers;
-      const nextResources = { ...state.resources };
-      let resourcesTouched = false;
+      raisedTo = null;
+      if (!canFundRepeatable(researchId, state).ok) return state;
 
-      for (const [resourceId, amount] of Object.entries(cost)) {
-        if (resourceId === 'credits') {
-          nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.sub(amount) };
-        } else if (resourceId === 'quantumPoints') {
-          nextPrestige = {
-            ...nextPrestige,
-            availableQuantumPoints: nextPrestige.availableQuantumPoints - amount,
-          };
-        } else {
-          const resType = resourceId as import('../core/gameTypes').ResourceType;
-          const next = getBuf(nextBuffers, 'base', resType).sub(amount).max(D(0));
-          nextBuffers = setBuf(nextBuffers, 'base', resType, next);
-          nextResources[resType] = { ...nextResources[resType], amount: next };
-          resourcesTouched = true;
-        }
-      }
+      const payment = planRepeatablePayment(
+        repeatableLines(state.repeatableResearch, researchId),
+        (key) => repeatableStock(state, key),
+        want,
+      );
+      const outcome = payRepeatable(state.repeatableResearch, researchId, payment);
+      if (!outcome) return state;
 
-      const prevStats = state.repeatableResearch.stats[researchId] ?? {
-        totalLevels: 0,
-        highestLevel: 0,
-        totalSpent: {},
-      };
-      const totalSpent: Record<string, number> = { ...prevStats.totalSpent };
-      for (const [resourceId, amount] of Object.entries(cost)) {
-        totalSpent[resourceId] = (totalSpent[resourceId] ?? 0) + amount;
-      }
+      const { quantumPoints = D(0), ...price } = payment;
+      const paid = payFromBase(purseOf(state), price);
+      if (!paid) return state;
 
+      raisedTo = outcome.raisedTo;
       return {
-        currency: nextCurrency,
-        prestige: nextPrestige,
-        grid: nextBuffers === state.grid.buffers ? state.grid : { ...state.grid, buffers: nextBuffers },
-        resources: resourcesTouched ? nextResources : state.resources,
-        repeatableResearch: {
-          ...state.repeatableResearch,
-          researches: { ...state.repeatableResearch.researches, [researchId]: newLevel },
-          totalLevelsThisAscension: state.repeatableResearch.totalLevelsThisAscension + 1,
-          stats: {
-            ...state.repeatableResearch.stats,
-            [researchId]: {
-              totalLevels: prevStats.totalLevels + 1,
-              highestLevel: Math.max(prevStats.highestLevel, newLevel),
-              totalSpent,
-            },
-          },
+        ...pursePatch(state, paid),
+        // Заработанное за всё время не трогаем: потраченные очки вознесение тоже засчитывает.
+        prestige: {
+          ...state.prestige,
+          availableQuantumPoints: state.prestige.availableQuantumPoints - quantumPoints.toNumber(),
         },
+        repeatableResearch: outcome.next,
       };
     });
 
-    // 10. Уведомление — после set(), а не внутри него.
-    get().addNotification({
-      type: 'success',
-      title: '🔬 Исследование завершено',
-      message: `${research.name} улучшено до уровня ${newLevel}!`,
-    });
+    // Уведомление — после set(), а не внутри него.
+    if (raisedTo !== null) {
+      get().addNotification({
+        type: 'success',
+        title: '🔬 Исследование завершено',
+        message: `«${REPEATABLE_RESEARCHES[researchId].name}»: уровень ${raisedTo}.`,
+      });
+    }
   },
 
   // ============================================================================

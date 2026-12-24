@@ -94,6 +94,7 @@ import type {
   ProductionMatrixState,
   RandomEvent,
   RandomEventsState,
+  RepeatableFundKey,
   RepeatableResearchId,
   RepeatableResearchState,
   ResearchState,
@@ -148,6 +149,7 @@ import {
 import { INITIAL_MARKET, TRADEABLE } from '../core/systems/baseMarket';
 import { INITIAL_NANO_SWARM } from '../core/constants/nanoSwarm';
 import { MEGASTRUCTURES } from '../core/constants/megastructures';
+import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import type { JobKind } from '../core/systems/jobs';
 import { migrateLegacyConditions } from '../core/systems/buildingRules';
 import { reviveScenarioCycle } from '../core/systems/scenarioCycle';
@@ -2432,8 +2434,13 @@ const encRepeatableResearch = (src: RepeatableResearchState) => {
       totalSpent: encNumRecord(v.totalSpent),
     };
   }
+  const funds: Record<string, Record<string, string>> = {};
+  for (const [k, v] of Object.entries(rec(src.funds))) {
+    if (isRec(v)) funds[k] = Object.fromEntries(Object.entries(v).map(([key, amount]) => [key, encD(amount)]));
+  }
   return {
     researches: encNumRecord<RepeatableResearchId>(src.researches),
+    funds,
     totalLevelsThisAscension: nonNegInt(src.totalLevelsThisAscension, 0),
     stats,
     history: encArray(src.history, (h) => ({
@@ -2456,8 +2463,20 @@ const decRepeatableResearch = (raw: unknown): RepeatableResearchState => {
       totalSpent: decNumRecord<string>(v.totalSpent) as Record<string, number>,
     };
   }
+  // Взносы (bigplan 72): в старых сейвах поля нет — ничего и не внесено. Чужое исследование отбрасывается.
+  const funds: RepeatableResearchState['funds'] = {};
+  for (const [k, v] of Object.entries(rec(r.funds))) {
+    if (!isRec(v) || !(k in REPEATABLE_RESEARCHES)) continue;
+    const entry: NonNullable<RepeatableResearchState['funds'][RepeatableResearchId]> = {};
+    for (const [key, raw] of Object.entries(v)) {
+      const amount = decD(raw);
+      if (amount.gt(0)) entry[key as RepeatableFundKey] = amount;
+    }
+    if (Object.keys(entry).length > 0) funds[k as RepeatableResearchId] = entry;
+  }
   return {
     researches: decNumRecord<RepeatableResearchId>(r.researches),
+    funds,
     totalLevelsThisAscension: nonNegInt(r.totalLevelsThisAscension, 0),
     stats,
     history: decArray(r.history, (h) => ({

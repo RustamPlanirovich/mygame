@@ -24,6 +24,7 @@ import { INITIAL_RESOURCES } from '../../../core/constants/initialState';
 import { POLICIES } from '../../../core/constants/policies';
 import { tradeTerms } from '../../../core/systems/marketPrice';
 import { INFLUENCE_PER_SECOND } from '../../../core/production/currencyRates';
+import { REPEATABLE_RESEARCHES } from '../../../core/constants/repeatableResearch';
 
 // ─────────────────────────────────────────────────────────── оглавление
 
@@ -236,6 +237,18 @@ describe('числа в статьях сходятся с игрой', () => {
       const need = Math.ceil(p.influenceUpkeep / perLevel - 1e-9);
       expect(p.influenceUpkeep >= upkeep[0] && p.influenceUpkeep <= upkeep[1], `${p.name}: содержание`).toBe(true);
       expect(need >= levels[0] && need <= levels[1], `${p.name}: центров ${need}`).toBe(true);
+    }
+  });
+
+  it('таблица повторяемых исследований — из каталога: прибавка и цена первого уровня (bigplan 72)', () => {
+    const rows = body('repeatable-research').split('\n').filter((line) => line.startsWith('| '));
+    for (const research of Object.values(REPEATABLE_RESEARCHES)) {
+      const row = rows.find((line) => line.startsWith(`| ${research.name} |`));
+      expect(row, research.name).toBeDefined();
+      const [, , gain, price] = row!.split('|');
+      expect(gain).toContain(`${research.effect.less ? '−' : '+'}${Math.round(research.valuePerLevel * 1000) / 10}%`);
+      const amounts = (price.match(/\d[\d ]*/g) ?? []).map((n) => Number(n.replace(/ /g, '')));
+      expect(amounts.sort((x, y) => x - y), research.name).toEqual(Object.values(research.baseCost).sort((x, y) => x - y));
     }
   });
 

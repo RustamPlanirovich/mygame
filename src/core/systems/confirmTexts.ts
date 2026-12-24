@@ -7,9 +7,10 @@
  */
 
 import Decimal from 'break_eternity.js';
-import type { ResourceType } from '../gameTypes';
+import type { RepeatableFundKey, ResourceType } from '../gameTypes';
 import type { PanelSectionId } from '../../features/uiStore';
 import { CHAPTER_SECTION_LABEL } from '../constants/sectionLabels';
+import { costLabel } from '../i18n/costLabel';
 import { resourceLabel } from '../i18n/label';
 import { formatNumber } from '../math/format';
 import { DOWNGRADE_REFUND_RATE } from './construction';
@@ -113,12 +114,21 @@ export function ascensionMessage(
 ): string {
   return [
     `Вы получите ${formatPoints(ascensionGain)} Ascension Points.`,
-    'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points и все улучшения престижа.',
+    'Полный сброс: пропадёт всё, что пропадает при престиже, а вместе с ним Quantum Points, все улучшения престижа, уровни повторяемых исследований и взносы на них.',
     ...alsoLost(losses),
     'История начнётся с первой главы: её цели и награды придут снова.',
     ...(closing.length > 0 ? [`Разделы закроются до своих глав: ${closedUntil(closing)}.`] : []),
     'Останутся Ascension Points, бонусы вознесения, достижения, культура, артефакты, сейф биржи и займы между игроками.',
     'Отменить нельзя.',
+  ].join('\n');
+}
+
+/** Взнос на повторяемое исследование, после которого запас почти пуст (bigplan 72). */
+export function repeatableEmptyMessage(emptied: readonly RepeatableFundKey[]): string {
+  return [
+    `Запас опустеет: ${emptied.map(costLabel).join(', ')}.`,
+    ...(emptied.includes('energy') ? ['Пока накопитель не наполнится, база живёт только на том, что вырабатывает.'] : []),
+    'Назад взнос не отдаётся.',
   ].join('\n');
 }
 
