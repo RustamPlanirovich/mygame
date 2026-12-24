@@ -6,12 +6,13 @@
  * плашка: она отвечает на «что вообще происходит» с любого места карты и, главное, на «что
  * с этим делать» — кнопкой в нужный раздел.
  *
- * Плашка появляется только на время волны, поэтому в обычной игре места не занимает и закрывать
- * её не нужно. Правила состояния берутся из core/systems/baseDefenseStatus.ts — того же модуля,
+ * Плашка появляется, только когда расчёт говорит, что волну оборона НЕ удержит (bigplan 73). Она
+ * выходила на каждую, закрывала верх поля всю волну, и под ней не нажимались клетки, хотя почти все
+ * волны отбивались без единой царапины. О таких говорит строка в шапке (attackLine.ts). Правила состояния берутся из core/systems/baseDefenseStatus.ts — того же модуля,
  * которым раскрашивается сетка, чтобы карта и плашка не спорили друг с другом.
  */
 
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { AlertTriangle, Crosshair, Rocket, ShieldAlert, ShieldCheck, Zap } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
@@ -26,6 +27,8 @@ import {
   countBaseDefense,
 } from '../../core/systems/baseDefenseStatus';
 import { defenseStorageHint } from '../../core/systems/defenseAdvice';
+import { formatPoints } from '../../core/systems/confirmTexts';
+import { currentWave } from '../../core/systems/waveForecast';
 import { Meter } from '../ui';
 import { IconText } from '../ui/icons';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
@@ -79,7 +82,19 @@ export function BaseAttackOverlay() {
   const turretName = buildings.find((b) => b.id === BASE_TURRET_ID)?.name ?? '';
   const shieldName = buildings.find((b) => b.id === BASE_SHIELD_ID)?.name ?? '';
 
-  if (activePlatformId || !defense.alarm) return null;
+  // Сколько корпус потеряет за волну; null — волны нет или оборона её держит.
+  const expectedLoss = useGameStore((s) => {
+    const wave = currentWave(s, Date.now());
+    return wave && !wave.holds ? Math.ceil(wave.hullLost) : null;
+  });
+  /*
+   * Расчёт ведётся по средней волне, и у самой границы ответ меняется посреди боя. Плашка, которая
+   * мигает, хуже лишней: появившись, она остаётся до конца этой волны.
+   */
+  const alarmedWave = useRef(0);
+  if (expectedLoss !== null) alarmedWave.current = combat.waveEndsAt;
+
+  if (activePlatformId || !defense.alarm || alarmedWave.current !== combat.waveEndsAt) return null;
 
   const undefended = defense.level === 'undefended';
   const strained = defense.level === 'strained';
@@ -115,12 +130,13 @@ export function BaseAttackOverlay() {
           <div className="flex items-center gap-2 px-3 py-1.5">
             <AlertTriangle size={14} className={`shrink-0 ${tone.text} ${undefended ? 'animate-pulse' : ''}`} />
             <span className={`text-xs font-bold ${tone.text}`}>
-              {undefended ? 'БАЗА БЕЗ ОБОРОНЫ' : 'БАЗА ПОД АТАКОЙ'}
+              {undefended ? 'БАЗА БЕЗ ОБОРОНЫ' : 'ОБОРОНА НЕ ДЕРЖИТ'}
             </span>
             <span className="font-mono text-[10px] tabular-nums text-cyber-text-dim">
               врагов: {defense.enemies}
               {combat.wave && ` · сила ${formatMultiplier(combat.wave.power)}`}
               {defense.secondsLeft > 0 && ` · до конца волны ${defense.secondsLeft} с`}
+              {expectedLoss !== null && ` · корпус потеряет около ${formatPoints(expectedLoss)}`}
             </span>
             <button
               type="button"

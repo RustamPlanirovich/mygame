@@ -42,8 +42,11 @@
 import type { BuildPanelCategory, CombatState, GameState } from '../gameTypes';
 import type { ChapterCounters } from '../gameTypes.tutorial';
 import type { PanelSectionId } from '../../features/uiStore';
+import { BASE_SHIELD_ID, BASE_TURRET_ID } from '../systems/baseDefenseStatus';
 import { fundingProgress, hasFunds, isMegastructureStarted } from '../systems/megastructureFunding';
 import { balanceNumber, tuneFields } from '../tuning/balance';
+import { isFirstRun, softWaveShare } from './combatParams';
+import { getMapDefinition } from './maps';
 
 export interface ScenarioStep {
   id: string;
@@ -81,6 +84,11 @@ export interface ScenarioStep {
   opens?: ScenarioOpens;
   /** Условие выполнения. Чистая функция по состоянию — её можно проверить тестом. */
   check: (state: GameState) => boolean;
+  /**
+   * Пока верно, шаг стоит на карточке первым, где бы ни был записан (bigplan 73). Волны приходят по
+   * часам, а не по очереди целей. На порядок открытия разделов не влияет: такой шаг записан последним.
+   */
+  urgent?: (state: GameState) => boolean;
   reward?: { credits?: number; researchPoints?: number; influence?: number };
 }
 
@@ -93,7 +101,7 @@ export interface ScenarioOpens {
  * Номер нынешнего набора шагов (bigplan 72). Добавили шаг в главу, которую кто-то уже проходит, —
  * увеличьте номер и поставьте его шагу в `addedIn`: иначе у прошедших главу закроется «Престиж».
  */
-export const SCENARIO_STEP_SET = 1;
+export const SCENARIO_STEP_SET = 2;
 
 /** Шаг-финал главы: закрывается престижем, а не действием на карте. Воротами главы не считается. */
 export const CHAPTER_FINAL_STEP_ID = 'endless';
@@ -177,6 +185,39 @@ export const caravanEscort = (state: GameState): boolean =>
       ship.status !== 'repairing' &&
       state.intergalacticLogistics.caravans.some((caravan) => caravan.id === ship.assignedTo),
   );
+
+/** Турелей и щитов у базы: пара любых держит полную волну, одна — нет. */
+const defenders = (state: GameState): number => placedCount(state, BASE_TURRET_ID) + placedCount(state, BASE_SHIELD_ID);
+
+/*
+ * НЕ ПОСЛЕ ПОСЛЕДНЕЙ НЕПОЛНОЙ ВОЛНЫ, А НА ОДНУ РАНЬШЕ (bigplan 73). Между волнами сто секунд, а вторая
+ * турель с конденсатором — это 580 ⚡ и 1 570 ₡: по пробам живого игрока половина не успевала накопить
+ * энергию, а каждый третий уже спустил кредиты на «тридцать зданий». За двести секунд успевают все.
+ */
+const SECOND_TURRET_LEAD_WAVES = balanceNumber({
+  key: 'scenario.second_turret_lead_waves',
+  group: 'Старт игры',
+  section: 'Главы',
+  label: 'За сколько волн до первой полной просить вторую турель',
+  hint: '0 — сразу после последней учебной волны: на турель останется меньше двух минут',
+  default: 1,
+  min: 0,
+  max: 100,
+  int: true,
+});
+
+/**
+ * Близка полная волна, а у базы одна турель (bigplan 73).
+ *
+ * Цели просили одну, а четвёртая волна первого забега — первая полная — сводила корпус к нулю, и пятая
+ * тоже: сделавший всё по целям терял половину выпуска. Первый шаг обороны обязан быть пройден: у нового
+ * круга после вознесения волны полные сразу, и без этого цель встала бы раньше генератора.
+ */
+const oneTurretWontHold = (state: GameState): boolean =>
+  state.scenario.completedIds.includes('defense') &&
+  defenders(state) < 2 &&
+  softWaveShare(isFirstRun(state), state.stats.attacksDefended + SECOND_TURRET_LEAD_WAVES.get()) >= 1 &&
+  getMapDefinition(state.maps.currentMapId ?? '')?.modifiers.includes('peaceful') !== true;
 
 /** Контракт, сданный в этой главе работающей базой. */
 const deliveredContract = (state: GameState): boolean =>
@@ -320,6 +361,22 @@ export const SCENARIO: ScenarioStep[] = [
     check: (s) => totalPlaced(s) >= 30,
     reward: { credits: 20_000, researchPoints: 1000 },
   },
+  {
+    /*
+     * Записан последним, а показан первым, как только волна станет полной (`urgent`). Стой он в середине
+     * цепочки, у дошедшего до «масштаба» закрылись бы разделы, которые тот открывает.
+     */
+    id: 'second_turret',
+    addedIn: 2,
+    title: 'Дальше они придут в полном составе',
+    why: 'Одна турель держит неполную волну — с таких начинается первая глава. Полная сведёт корпус к нулю, а с ним упадёт и выпуск. Две удержат; вместо второй турели годится и щит. Энергии на неё нужно больше, чем помещается в накопитель, поэтому сначала «Малый Конденсатор» с вкладки «Энергия». И добавьте пару генераторов: они ставятся без энергии, а накопитель наполнят вдвое быстрее.',
+    where: 'Панель «Строительство», поиск «турель»',
+    section: 'build',
+    check: (s) => defenders(s) >= 2,
+    urgent: oneTurretWontHold,
+    // Цена турели в кредитах: цель не должна оставить без денег на остальную главу.
+    reward: { credits: 1200 },
+  },
 
   // ── Глава 2: мы не одни ───────────────────────────────────────────────────
   {
@@ -423,7 +480,7 @@ export const SCENARIO: ScenarioStep[] = [
     prestigeRequired: 5,
     addedIn: 1,
     title: 'Караваны идут без прикрытия',
-    why: 'Караван возит груз между базой и платформой, и в пути на него нападают. Платформу можно строить после технологии «Защитные системы»: она стоит кредитов и влияния. Дальше просто: выберите, куда и что везти, а в строке «Охрана» — корабль. Он добьёт засаду и примет часть огня. Рейс внутри галактики занимает полминуты, потом корабль вернётся в резерв.',
+    why: 'Караван возит груз между базой и платформой, и в пути на него нападают. Платформу можно строить после технологии «Защитные системы»: она стоит кредитов и влияния. Дальше просто: выберите, куда и что везти, а в строке «Охрана» — корабль. Он добьёт засаду и примет часть огня. Рейс внутри галактики занимает полминуты, потом корабль вернётся на прежний пост.',
     where: 'Панель «Логистика», строка «Охрана» перед отправкой',
     section: 'logistics',
     check: caravanEscort,

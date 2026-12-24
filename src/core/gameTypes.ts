@@ -827,6 +827,8 @@ export interface Ship {
   assignedTo?: string;
   /** Вызван из резерва «Автозащитой»: после боя вернётся. У приписанного игроком поля нет. */
   onCall?: boolean;
+  /** Пост, с которого корабль ушёл охранять караван: после рейса он на него вернётся (bigplan 73). */
+  homePost?: string;
   /** Стоит на посту, где идёт бой: кончится — корабль его пережил (FleetState.battlesSurvived). */
   inBattle?: boolean;
   status: 'idle' | 'defending' | 'attacking' | 'damaged' | 'repairing';

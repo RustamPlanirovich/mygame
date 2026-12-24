@@ -8,6 +8,7 @@ import type { GalaxyId, ResourceType, TechnologyId } from '../../core/gameTypes'
 import { GameIcon, IconText } from '../ui/icons';
 import { QUEST_DEFS, questReward, splitQuests } from '../../core/constants/quests';
 import { technologyLabel } from '../../core/i18n/label';
+import { rewardLabel } from '../../core/i18n/rewardLabel';
 import { GALAXIES } from '../../core/constants/galaxies';
 import { selectChapterPrestige } from '../../core/constants/chapters';
 
@@ -38,14 +39,6 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
       case 'combat': return '⚔️';
       default: return '📋';
     }
-  };
-
-  const renderQuestRewards = (reward: Quest['reward']) => {
-    const rewards = [];
-    if (reward.credits) rewards.push(`${formatNumber(D(reward.credits))} 💰`);
-    if (reward.researchPoints) rewards.push(`${formatNumber(D(reward.researchPoints))} 🔬`);
-    if (reward.influence) rewards.push(`${formatNumber(D(reward.influence))} 👑`);
-    return rewards.join(', ');
   };
 
   const getQuestRequirements = (quest: Quest) => {
@@ -260,7 +253,7 @@ export const QuestsPanel: React.FC<QuestsPanelProps> = ({ quests, onClaimReward 
           <div className="mt-2 flex items-center gap-2">
             <Gift size={12} className="text-cyber-yellow" />
             <span className={`text-[10px] text-cyber-yellow ${quest.isCompleted ? 'font-bold' : ''}`}>
-              {renderQuestRewards(questReward(quest))}
+              {rewardLabel(questReward(quest))}
             </span>
           </div>
 

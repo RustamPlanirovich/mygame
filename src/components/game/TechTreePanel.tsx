@@ -175,7 +175,7 @@ function TechRow({
   const status = unlocked
     ? 'изучено'
     : tech.cost > 0
-      ? `${formatNumber(Math.min(rp, tech.cost))} / ${formatNumber(tech.cost)} RP`
+      ? `${formatNumber(Math.min(rp, tech.cost))} / ${formatNumber(tech.cost)} ОИ`
       : 'базовая';
 
   return (
@@ -260,7 +260,7 @@ function TechRow({
           )}
           {!unlocked && !blocked && rp < tech.cost && (
             <div className="text-2xs text-warning">
-              <GameIcon icon="⚠️" /> Недостаточно RP: ещё {formatNumber(tech.cost - rp)}
+              <GameIcon icon="⚠️" /> Не хватает очков исследований: ещё {formatNumber(tech.cost - rp)}
             </div>
           )}
         </div>

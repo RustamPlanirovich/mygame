@@ -273,6 +273,8 @@ export function PoliticsPanel() {
                       {/* Цена — до нажатия: раньше она пряталась за значком подробностей (bigplan 71). */}
                       <div className="text-purple-300">{policyPriceText(policy)}</div>
                       {isActive && <div className="text-slate-400">{policyOffHint(policy)}</div>}
+                      {/* Подсказка при наведении на серую кнопку: на телефоне её не увидеть никак (bigplan 73). */}
+                      {!isActive && !check.can && <div className="text-red-300">{check.reason}</div>}
                       {!isActive && check.can && lasts !== null && (
                         <div className="text-orange-300">
                           Влияния хватит на {formatTimeRemaining(lasts)}
@@ -297,7 +299,6 @@ export function PoliticsPanel() {
                             ? 'bg-purple-600 hover:bg-purple-700 text-white'
                             : 'bg-slate-700 text-slate-500 cursor-not-allowed'
                         }`}
-                        title={!check.can ? check.reason : ''}
                       >
                         Активировать
                       </button>

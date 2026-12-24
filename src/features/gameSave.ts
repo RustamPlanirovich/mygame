@@ -1763,6 +1763,7 @@ interface SavedShipUnit {
   speed: number;
   assignedTo: string | null;
   onCall: boolean;
+  homePost?: string;
   inBattle?: boolean;
   status: Ship['status'];
   experience: number;
@@ -1781,6 +1782,7 @@ const encShipUnit = (s: Ship): SavedShipUnit => ({
   speed: num(s.speed, 0),
   assignedTo: strOrNull(s.assignedTo),
   onCall: bool(s.onCall, false),
+  ...(s.homePost ? { homePost: str(s.homePost, '') } : {}),
   // Вкладку закрыли посреди боя: после загрузки корабль его либо продолжит, либо уже пережил.
   ...(s.inBattle ? { inBattle: true } : {}),
   status: oneOf(s.status, SHIP_STATUSES, 'idle'),
@@ -1808,6 +1810,8 @@ const decShipUnit = (raw: AnyRec): Ship => {
   if (assignedTo) {
     out.assignedTo = assignedTo;
     if (raw.onCall === true) out.onCall = true;
+    const homePost = strOrNull(raw.homePost);
+    if (homePost) out.homePost = homePost;
   }
   if (raw.inBattle === true) out.inBattle = true;
   return out;

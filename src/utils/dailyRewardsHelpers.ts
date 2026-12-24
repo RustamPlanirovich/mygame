@@ -1,7 +1,6 @@
 import Decimal from 'break_eternity.js';
 import type { DailyReward, DailyLoginState, TimeBasedReward, TimeBasedRewardsState } from '../core/gameTypes';
 import { resourceLabel } from '../core/i18n/label';
-import { formatNumber } from '../core/math/format';
 import { tuneFields } from '../core/tuning/balance';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -209,46 +208,6 @@ export function collectContainer(state: TimeBasedRewardsState, id: string, now: 
     containers: state.containers.map((c) => (c.id === id ? { ...c, collected: true } : c)),
     lastCollectionTime: wasFull ? now : state.lastCollectionTime,
   };
-}
-
-/**
- * Получить описание награды в читаемом виде
- */
-export function formatRewardDescription(reward: DailyReward['rewards']): string {
-  const parts: string[] = [];
-  
-  if (reward.credits) {
-    parts.push(`💰 ${formatNumber(reward.credits)} кредитов`);
-  }
-  if (reward.researchPoints) {
-    parts.push(`🔬 ${formatNumber(reward.researchPoints)} очков исследований`);
-  }
-  if (reward.influence) {
-    parts.push(`👑 ${formatNumber(reward.influence)} влияния`);
-  }
-  if (reward.resources) {
-    for (const [resource, amount] of Object.entries(reward.resources)) {
-      parts.push(`${getResourceEmoji(resource)} ${formatNumber(amount)} ${resourceLabel(resource)}`);
-    }
-  }
-  
-  return parts.join(', ');
-}
-
-/**
- * Получить эмодзи для ресурса
- */
-function getResourceEmoji(resource: string): string {
-  const emojis: Record<string, string> = {
-    ore: '⛏️',
-    ice: '🧊',
-    carbon: '⚫',
-    steel: '🔩',
-    circuits: '🔧',
-    fuel: '⛽',
-    antimatter: '⚛️',
-  };
-  return emojis[resource] || '📦';
 }
 
 /**

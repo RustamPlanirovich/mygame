@@ -292,8 +292,22 @@ export const fromDock = (ship: Ship): Ship => ({ ...ship, status: ship.assignedT
 
 /** Приписать корабль. Пустая цель — в резерв; чинящийся останется в доке и вернётся уже туда. */
 export function assignShipTo(ship: Ship, targetId: string | undefined): Ship {
-  const next: Ship = { ...ship, assignedTo: targetId || undefined, onCall: undefined };
+  const next: Ship = { ...ship, assignedTo: targetId || undefined, onCall: undefined, homePost: undefined };
   return ship.status === 'repairing' ? next : fromDock(next);
+}
+
+/**
+ * Приказ игрока. Охрана каравана — дело на один рейс, поэтому прежний пост корабль запоминает (bigplan 73):
+ * раньше после рейса он уходил в резерв, и база молча оставалась без него. С каравана на караван переходит
+ * с тем же постом; любой другой приказ — новый пост, и помнить нечего.
+ */
+export function orderShip(ship: Ship, targetId: string, caravans: ReadonlyArray<{ id: string }>): Ship {
+  const escorts = (post: string | undefined) => caravans.some((caravan) => caravan.id === post);
+  const next = assignShipTo(ship, targetId);
+  // Вызванный «Автозащитой» стоял не на своём посту: его место — резерв.
+  if (!escorts(targetId) || ship.onCall) return next;
+  const home = escorts(ship.assignedTo) ? ship.homePost : ship.assignedTo;
+  return home ? { ...next, homePost: home } : next;
 }
 
 /** Отправить на ремонт руками: до порога, не дожидаясь отступления. */
@@ -439,9 +453,9 @@ export class FleetSession {
   }
 
   /**
-   * Конец шага: вызванные, чей бой кончился, летят в резерв; пропавшие посты освобождаются, а
-   * уцелевшие участники законченного боя сосчитаны. Ушедший в док бой тоже пережил; погибшего в
-   * списке уже нет.
+   * Конец шага: вызванные, чей бой кончился, летят в резерв; с пропавшего поста корабль свободен —
+   * охранник каравана возвращается на свой прежний, если тот ещё есть. Уцелевшие участники законченного
+   * боя сосчитаны. Ушедший в док бой тоже пережил; погибшего в списке уже нет.
    */
   standDown(posts: ReadonlyArray<ReadonlyArray<{ id: string }>>): void {
     if (this.ships.length === 0) return;
@@ -462,7 +476,7 @@ export class FleetSession {
       const recalled = s.onCall && (!this.autoDefend || !this.engaged.has(s.assignedTo));
       if (!recalled && !missing(s.assignedTo)) return s;
       changed = true;
-      return assignShipTo(s, undefined);
+      return assignShipTo(s, !recalled && s.homePost && !missing(s.homePost) ? s.homePost : undefined);
     });
     if (changed) this.ships = next;
   }

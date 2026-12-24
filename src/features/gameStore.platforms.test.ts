@@ -245,6 +245,33 @@ describe('платформа: оборона', () => {
   });
 });
 
+describe('тревога о платформе — только когда она гибнет (bigplan 73)', () => {
+  const arrive = (tiles: Record<string, string>, hp: number) => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => ({
+      ...platformGrid(p, tiles),
+      hp: D(hp), maxHp: D(hp), armor: D(0), shieldHp: D(0),
+      combat: { ...p.combat, enemies: [], nextWaveAt: Date.now() - 1 },
+    }));
+    useGameStore.getState().tick(0.1);
+    const s = useGameStore.getState();
+    expect(s.galaxies.platforms[0].combat.enemies.length).toBeGreaterThan(0);
+    return s.galaxies.notifications.filter((n) => n.platformId === platform.id && n.type === 'attack');
+  };
+
+  it('турели успевают — тревоги нет; стрелять нечем — есть, со сроком', () => {
+    const guns = Object.fromEntries([
+      ...Array.from({ length: 8 }, (_, i) => [`${i},0`, 'solar_panel_mk1']),
+      ...Array.from({ length: 8 }, (_, i) => [`${i},2`, 'defense_turret_mk1']),
+    ]);
+    expect(arrive(guns, 1e6)).toEqual([]);
+    useGameStore.getState().resetGame();
+    const [alarm] = arrive({}, 500);
+    expect(alarm.message).toMatch(/«Тестовая»\. До разрушения около \d+ с\. Стрелять нечем/);
+    expect(alarm.section).toBe('platforms');
+  });
+});
+
 describe('платформа: гибель и ремонт (bigplan 71)', () => {
   it('погибшая платформа остаётся записью, а не только плашкой на пять секунд', () => {
     const platform = makePlatform();

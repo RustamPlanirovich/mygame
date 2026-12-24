@@ -2,6 +2,7 @@ import { useGameStore } from '../../features/gameStore';
 import { getAchievementsByCategory, getTotalAchievementsCount } from '../../core/constants/achievements';
 import { createAchievementMeter } from '../../utils/achievementsHelpers';
 import type { Achievement, AchievementCategory } from '../../core/gameTypes';
+import { rewardLabel } from '../../core/i18n/rewardLabel';
 import { D, formatNumber } from '../../core/math/format';
 
 /**
@@ -161,22 +162,8 @@ export default function AchievementsPanel() {
 
                         {/* Rewards */}
                         {achievement.reward && (
-                          <div className="flex flex-wrap gap-2 text-xs">
-                            {achievement.reward.credits && D(achievement.reward.credits).gt(0) && (
-                              <span className={`px-2 py-0.5 rounded ${isUnlocked ? 'bg-yellow-500/20 text-yellow-300' : 'bg-gray-700/50 text-gray-500'}`}>
-                                <GameIcon icon="💰" /> {formatWhole(D(achievement.reward.credits).toNumber())}
-                              </span>
-                            )}
-                            {achievement.reward.researchPoints && D(achievement.reward.researchPoints).gt(0) && (
-                              <span className={`px-2 py-0.5 rounded ${isUnlocked ? 'bg-blue-500/20 text-blue-300' : 'bg-gray-700/50 text-gray-500'}`}>
-                                <GameIcon icon="🔬" /> {formatWhole(D(achievement.reward.researchPoints).toNumber())}
-                              </span>
-                            )}
-                            {achievement.reward.influence && D(achievement.reward.influence).gt(0) && (
-                              <span className={`px-2 py-0.5 rounded ${isUnlocked ? 'bg-purple-500/20 text-purple-300' : 'bg-gray-700/50 text-gray-500'}`}>
-                                <GameIcon icon="👑" /> {formatWhole(D(achievement.reward.influence).toNumber())}
-                              </span>
-                            )}
+                          <div className={`text-xs ${isUnlocked ? 'text-yellow-300' : 'text-cyber-text-dim'}`}>
+                            Награда: {rewardLabel(achievement.reward)}
                           </div>
                         )}
 

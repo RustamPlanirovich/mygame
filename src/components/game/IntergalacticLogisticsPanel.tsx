@@ -23,7 +23,7 @@ import {
   overCapacity,
 } from '../../core/systems/caravanBattle';
 import { megastructureEffects } from '../../core/constants/megastructures';
-import { fleetRoster } from '../../core/systems/fleetBattle';
+import { fleetRoster, orderShip } from '../../core/systems/fleetBattle';
 import { fleetPosts } from '../../core/systems/fleetStatus';
 import { formatRemaining } from '../../core/systems/jobs';
 import { D } from '../../utils/bigNumber';
@@ -37,6 +37,9 @@ const CARAVAN_STATUS: Record<Caravan['status'], { text: string; icon: string; cl
   delivered: { text: 'Доставлен', icon: '✅', className: 'bg-green-600' },
   destroyed: { text: 'Уничтожен', icon: '💥', className: 'bg-red-800' },
 };
+
+/** Караван, которого ещё нет: нужен только спросить, куда вернётся охранник. */
+const NEXT_CARAVAN = { id: 'next_caravan' };
 
 /** Значок ресурса. У части ресурсов вместо эмодзи буквы — рядом с названием выходило «ЛЁДЛёд». */
 function CargoIcon({ id }: { id: string }) {
@@ -212,6 +215,11 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
    */
   const escortPosts = fleetPosts(galaxies.platforms, intergalacticLogistics.caravans);
   const escort = fleet.ships.find((ship) => ship.id === escortId && ship.status !== 'repairing');
+  // Куда корабль денется после рейса — тем же правилом, каким его отправит стор.
+  const escortHome =
+    escort && orderShip(escort, NEXT_CARAVAN.id, [...intergalacticLogistics.caravans, NEXT_CARAVAN]).homePost;
+  const escortHomeName = escortPosts.find((p) => p.id === escortHome)?.name;
+  const escortReturn = escortHomeName ? `вернётся на пост: ${escortHomeName}` : 'уйдёт в резерв';
 
   /** Свести каждое поле к тому, что реально влезет получателю. */
   const handleTrimToDestination = () => {
@@ -563,7 +571,6 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
             <select
               value={escort?.id ?? ''}
               onChange={(e) => setEscortId(e.target.value)}
-              title="Корабль оставит свой пост, проводит караван и после рейса встанет в резерв"
               className="flex-1 min-w-0 bg-gray-600 text-white p-1 rounded text-[11px]"
             >
               <option value="">Без охраны</option>
@@ -578,6 +585,12 @@ export const IntergalacticLogisticsPanel: React.FC = () => {
               })}
             </select>
           </label>
+        )}
+        {/* Строкой, а не подсказкой: на телефоне навести нельзя (bigplan 73). */}
+        {escort && (
+          <div className="mb-1 text-[10px] text-gray-400">
+            Пока караван в пути, «{escort.name}» защищает только его, потом {escortReturn}.
+          </div>
         )}
         {overloaded && (
           <div className="text-[10px] bg-red-900/25 border border-red-700/40 rounded p-1.5 mb-1 text-red-200">

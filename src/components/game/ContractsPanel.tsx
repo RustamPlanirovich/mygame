@@ -14,6 +14,7 @@ import { useMemo } from 'react';
 import Decimal from 'break_eternity.js';
 import { GameIcon, IconText } from '../ui/icons';
 import { resourceLabel } from '../../core/i18n/label';
+import { rewardLabel } from '../../core/i18n/rewardLabel';
 
 const getTierColor = (tier: string) => {
   switch (tier) {
@@ -139,21 +140,9 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
           Награды:
         </div>
         <div className="flex gap-3 text-xs flex-wrap">
-          {contract.rewards.credits && (
-            <span className="text-yellow-400">
-              <GameIcon icon="💰" /> {formatNumber(pay.reward)}
-            </span>
-          )}
-          {contract.rewards.researchPoints && (
-            <span className="text-blue-400">
-              <GameIcon icon="🔬" /> {formatNumber(contract.rewards.researchPoints)}
-            </span>
-          )}
-          {contract.rewards.influence && (
-            <span className="text-purple-400">
-              <GameIcon icon="👑" /> {formatNumber(contract.rewards.influence)}
-            </span>
-          )}
+          <span className="text-cyber-text">
+            {rewardLabel({ ...contract.rewards, credits: contract.rewards.credits && pay.reward })}
+          </span>
           {pay.bonus.gt(0) && (
             <span className="text-yellow-300 flex items-center gap-1">
               <Zap className="w-3 h-3" />

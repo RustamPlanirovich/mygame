@@ -52,7 +52,7 @@ export function ResearchPanel() {
 
       <div className="flex items-center justify-between text-2xs text-content-faint">
         <span>
-          Очки: <span className="font-mono tabular-nums text-info">{formatNumber(researchPoints)} RP</span>
+          Очки: <span className="font-mono tabular-nums text-info">{formatNumber(researchPoints)} ОИ</span>
         </span>
         <span>
           Чертежи: <span className="font-mono tabular-nums text-content-secondary">{formatNumber(blueprints)}</span>
@@ -78,7 +78,7 @@ export function ResearchPanel() {
           )}
 
           <div className="space-y-0.5 text-2xs text-content-faint">
-            <div>Технологии разблокируют новые здания и ресурсы. Изучайте их за очки исследований (RP).</div>
+            <div>Технологии разблокируют новые здания и ресурсы. Изучайте их за очки исследований (ОИ).</div>
             <div>
               <GameIcon icon="💡" /> Тратятся только очки: ресурсы и кредиты остаются на базе.
             </div>

@@ -201,6 +201,75 @@ describe('карточка цели', () => {
   });
 });
 
+describe('срочная цель: вторая турель до полной волны (bigplan 73)', () => {
+  const URGENT = 'second_turret';
+  const untilDefense = SCENARIO_IDS.slice(0, SCENARIO_IDS.indexOf('defense') + 1);
+  const tiles = (...ids: string[]) =>
+    set((s) => ({ grid: { ...s.grid, tiles: Object.fromEntries(ids.map((id, i) => [`${i},0`, id])) as never } }));
+  const waves = (attacksDefended: number) => set((s) => ({ stats: { ...s.stats, attacksDefended } }));
+  const goal = () => scenarioGoal(S()).stepId;
+
+  beforeEach(() => {
+    done(untilDefense);
+    tiles('generator_mk1', 'turret_mk1');
+    waves(2);
+  });
+
+  it('встаёт первой за две волны до полной, а раньше стоит в своей очереди', () => {
+    expect(goal()).toBe(URGENT);
+    waves(1);
+    expect(goal()).not.toBe(URGENT);
+    // Отбитых стало больше, а турель всё одна: цель не уходит.
+    waves(7);
+    expect(goal()).toBe(URGENT);
+  });
+
+  it('счётчик главы и всё остальное, кроме самой цели, не меняются', () => {
+    const urgent = scenarioGoal(S());
+    waves(1);
+    const usual = scenarioGoal(S());
+    expect([urgent.chapter, urgent.done, urgent.total]).toEqual([usual.chapter, usual.done, usual.total]);
+    expect(urgent.done).toBe(untilDefense.length);
+  });
+
+  it('не всплывает, когда шаг закрыт или у базы уже два орудия — любые', () => {
+    for (const pair of [['turret_mk1', 'turret_mk1'], ['turret_mk1', 'shield_mk1'], ['shield_mk1', 'shield_mk1']]) {
+      tiles(...pair);
+      expect(goal(), pair.join('+')).not.toBe(URGENT);
+      expect(getScenarioStep(URGENT)!.check(S())).toBe(true);
+    }
+    tiles('turret_mk1');
+    done([...untilDefense, URGENT]);
+    expect(goal()).not.toBe(URGENT);
+  });
+
+  it('на новом круге не обгоняет генератор и первую турель: там волны полные сразу', () => {
+    done([]);
+    set((s) => ({ ascension: { ...s.ascension, ascensionCount: 1 } }));
+    tiles();
+    waves(0);
+    expect(goal()).toBe('energy');
+    done(untilDefense);
+    tiles('turret_mk1');
+    expect(goal()).toBe(URGENT);
+  });
+
+  it('на мирной карте волн нет — и торопить некуда', () => {
+    const peaceful = Object.values(MAP_DEFINITIONS).find((m) => m.modifiers.includes('peaceful'))!;
+    set((s) => ({ maps: { ...s.maps, currentMapId: peaceful.id as never } }));
+    expect(goal()).not.toBe(URGENT);
+  });
+
+  it('пока энергия на турель не помещается в накопитель, просит конденсатор', () => {
+    const max = (n: number) => set((s) => ({ resources: { ...s.resources, energy: { ...s.resources.energy, max: D(n) } } }));
+    set((s) => ({ buildings: s.buildings.map((b) => (b.id === 'turret_mk1' ? { ...b, count: 1 } : b)) }));
+    max(500);
+    expect(task(URGENT)).toMatch(/^Для второй турели поставьте «Малый Конденсатор»/);
+    max(1000);
+    expect(task(URGENT)).toMatch(/^Поставьте вторую турель/);
+  });
+});
+
 describe('окно новой главы', () => {
   it('у каждой главы есть что сказать об открытом', () => {
     for (const chapter of CHAPTERS.slice(1)) expect(chapterOpens(chapter, S().buildings), chapter.title).toBeTruthy();

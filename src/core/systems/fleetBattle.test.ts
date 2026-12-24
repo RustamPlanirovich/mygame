@@ -9,6 +9,7 @@ import {
   FleetSession,
   SHIP_MAX_LEVEL,
   assignShipTo,
+  orderShip,
   baseNeedDps,
   dockMsLeft,
   fleetFireShare,
@@ -297,6 +298,47 @@ describe('что видит игрок', () => {
     expect(notices[0].title).toContain('20');
     expect(notices[0].message).toContain('и ещё 17');
     expect(notices[0].message).toContain('7м 00с');
+  });
+});
+
+describe('охранник каравана возвращается на прежний пост (bigplan 73)', () => {
+  const caravans = [{ id: 'c' }, { id: 'c2' }];
+  /** Конец шага, когда живы только эти посты. */
+  const after = (s: Ship, posts: string[]) => {
+    const fleet = session([s], { autoDefend: false });
+    fleet.standDown([posts.map((id) => ({ id }))]);
+    return fleet.ships[0];
+  };
+
+  it('с базы или платформы — обратно туда же, из резерва — в резерв', () => {
+    for (const home of [BASE_POST, 'a']) {
+      const escort = orderShip(ship('cruiser', { assignedTo: home }), 'c', caravans);
+      expect(escort).toMatchObject({ assignedTo: 'c', homePost: home, status: 'defending' });
+      // Пока рейс идёт, корабль при караване.
+      expect(after(escort, ['a', 'c'])).toBe(escort);
+      expect(after(escort, ['a'])).toMatchObject({ assignedTo: home, homePost: undefined, status: 'defending' });
+    }
+    expect(after(orderShip(ship('cruiser'), 'c', caravans), ['a'])).toMatchObject({ assignedTo: undefined, status: 'idle' });
+  });
+
+  it('поста больше нет — резерв; в доке корабль и остаётся, но числится за своим постом', () => {
+    const escort = orderShip(ship('cruiser', { assignedTo: 'a' }), 'c', caravans);
+    expect(after(escort, [])).toMatchObject({ assignedTo: undefined, homePost: undefined, status: 'idle' });
+    expect(after({ ...escort, status: 'repairing' }, ['a'])).toMatchObject({ assignedTo: 'a', status: 'repairing' });
+  });
+
+  it('с каравана на караван — пост прежний; новый приказ его забывает; вызванный с поста не уходил', () => {
+    const escort = orderShip(ship('cruiser', { assignedTo: BASE_POST }), 'c', caravans);
+    expect(orderShip(escort, 'c2', caravans)).toMatchObject({ assignedTo: 'c2', homePost: BASE_POST });
+    expect(orderShip(escort, 'a', caravans).homePost).toBeUndefined();
+    expect(orderShip(escort, '', caravans)).toMatchObject({ assignedTo: undefined, homePost: undefined });
+    expect(orderShip(ship('cruiser', { assignedTo: 'a', onCall: true }), 'c', caravans).homePost).toBeUndefined();
+  });
+
+  it('карточка корабля говорит, куда он вернётся', () => {
+    const posts = [{ id: BASE_POST, name: 'Главная база' }, { id: 'c', name: 'Караван' }];
+    const escort = orderShip(ship('cruiser', { assignedTo: BASE_POST }), 'c', caravans);
+    expect(shipStatus(escort, posts, true).text).toBe('На посту: Караван. После рейса вернётся: Главная база');
   });
 });
 

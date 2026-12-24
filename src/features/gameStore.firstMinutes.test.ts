@@ -90,7 +90,11 @@ describe('первая волна забега', () => {
     run(1);
     const now = Date.now();
     expect(S().combat.nextWaveAt - now).toBeLessThanOrEqual(120_000);
+    // Отсчёт прыгнул с десяти минут на две — об этом сказано, и один раз (bigplan 73).
+    const told = () => S().galaxies.notifications.filter((n) => n.title === 'Турель готова');
+    expect(told().map((n) => n.message)[0]).toContain('Учебная волна через 2 минуты, врагов в 4 раза меньше');
     run(135);
     expect(S().combat.waveEndsAt).toBeGreaterThan(0);
+    expect(told()).toHaveLength(1);
   });
 });

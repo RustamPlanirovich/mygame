@@ -36,10 +36,13 @@ import { getMapDefinition } from '../constants/maps';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { costLabel } from '../i18n/costLabel';
 import { plural } from '../i18n/plural';
+import { rewardLabel } from '../i18n/rewardLabel';
 import { D, formatNumber, formatPercent } from '../math/format';
+import { BASE_TURRET_ID } from './baseDefenseStatus';
 import { formatPoints } from './confirmTexts';
 import { buildCreditCost } from './construction';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
+import { BATTERY_ID } from './defenseAdvice';
 import { fundingProgress } from './megastructureFunding';
 import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST } from './platformCost';
 import { platformBuildLock } from './platformDefense';
@@ -185,6 +188,15 @@ const STEP_TASKS: Record<string, (state: GameState) => string> = {
   automation: () => 'Включите любую подпрограмму ИКАРа',
   levels: (s) => `Улучшите любое здание до третьего уровня: сейчас ${maxLevel(s)}`,
   scale: (s) => `Доведите станцию до 30 зданий: сейчас ${totalPlaced(s)}`,
+  // Вторая турель дороже стартового накопителя: пока он мал, копить на неё бесполезно (bigplan 73).
+  second_turret: (s) => {
+    const turret = s.buildings.find((b) => b.id === BASE_TURRET_ID);
+    const battery = s.buildings.find((b) => b.id === BATTERY_ID)?.name;
+    const energy = turret && nextCopyCost(turret, buildingCostMultiplierOf(s)).energy;
+    return battery && energy?.gt(s.resources.energy.max)
+      ? buildTask(s, BATTERY_ID, `Для второй турели поставьте «${battery}»`)
+      : buildTask(s, BASE_TURRET_ID, 'Поставьте вторую турель');
+  },
   market: () => 'Продайте или купите что-нибудь на рынке',
   contracts: (s) => (hasOwnProduction(s) ? 'Сдайте один контракт' : productionTask(s)),
   culture: (s) => {
@@ -272,14 +284,7 @@ export interface ScenarioGoal {
 }
 
 export function rewardText(reward: GoalReward): string {
-  if (!reward) return '';
-  return [
-    reward.credits && `+${whole(D(reward.credits))} ₡`,
-    reward.researchPoints && `+${whole(D(reward.researchPoints))} иссл.`,
-    reward.influence && `+${whole(D(reward.influence))} вл.`,
-  ]
-    .filter(Boolean)
-    .join(' ');
+  return rewardLabel(reward);
 }
 
 /** Куда ведёт перезапуск — для панели «Престиж»; `null`, когда новых глав больше нет. */
@@ -371,7 +376,7 @@ export function scenarioGoal(state: GameState): ScenarioGoal {
   const remaining = chapterStepsRemaining(story, completedIds);
   const counters = { chapter: chapter.number, done: total - remaining.length, total };
 
-  const step = remaining[0];
+  const step = remaining.find((s) => s.urgent?.(state)) ?? remaining[0];
   if (step) {
     const lead = STEP_LEADS[step.id]?.(state);
     return {

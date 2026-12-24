@@ -11,6 +11,7 @@ import { useGameStore, calculateCost } from './gameStore';
 import { D } from '../core/math/format';
 import { SHIP_DEFINITIONS } from '../core/constants/ships';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
+import { shipRepairCost } from '../core/systems/shipCost';
 import { requiredDepositForBuilding } from '../core/systems/deposits';
 import { availableScenarioSteps } from '../core/constants/scenario';
 import { seededRng } from '../core/math/seededRng';
@@ -165,9 +166,11 @@ describe('корабли платят складом базы', () => {
 
     const b = stock('steel');
     useGameStore.setState((s) => ({ fleet: { ...s.fleet, ships: s.fleet.ships.map((x) => ({ ...x, hp: D(1) })) } }));
+    // Цена — по доле урона (bigplan 73): сотая доля прочности уцелела, и за неё не берут.
+    const price = shipRepairCost(ship()).steel!.toNumber();
     S().repairShip(ship().id);
     S().tick(0);
-    expect(b.sub(stock('steel')).toNumber()).toBeCloseTo(SHIP_DEFINITIONS.fighter.buildCost.steel!.mul(0.2).toNumber(), 6);
+    expect(b.sub(stock('steel')).toNumber()).toBeCloseTo(price, 6);
   });
 
   it('разбор возвращает 30%, и они доживают до следующего шага', () => {
