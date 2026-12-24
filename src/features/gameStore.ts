@@ -238,6 +238,7 @@ import {
 import { computeOfflineMining } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
 import { computePlatformTick } from '../core/systems/platformProduction';
+import { fuelAdvice, isFuelOut } from '../core/systems/platformFuel';
 import { stepAutoTransport } from '../core/systems/platformExport';
 import {
   BASE_SHIELD_ID,
@@ -4844,10 +4845,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           miningBonus: 1 + (platform.upgrades?.mining || 0) * 0.5, // +50% за уровень «Добычи»
           galaxyBonuses: galaxy?.resourceBonuses,
           underAttack: updatedPlatform.combat.underAttack,
+          fuelGrace: updatedPlatform.fuelGrace,
         });
 
         updatedPlatform.resources = platformTick.resources;
         updatedPlatform.status = platformTick.status;
+        updatedPlatform.fuelGrace = platformTick.fuelGrace;
         for (const [r, amount] of Object.entries(platformTick.produced)) noteProduced(producedMeter, r as ResourceType, amount);
 
         /*
@@ -4891,7 +4894,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: 'warning' as const,
             title: 'Платформе не хватает энергии',
-            message: `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}. Постройте на платформе электростанцию или снесите лишние заводы.`,
+            // У станций без топлива новая станция не поможет: она встанет рядом с ними (bigplan 73).
+            message: platformTick.status.noFuel > 0
+              ? `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}, у станций нет топлива. ${fuelAdvice(platformTick.status.fuel.filter(isFuelOut))}`
+              : `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}. Постройте на платформе электростанцию или снесите лишние заводы.`,
             platformId: platform.id,
           });
         }
@@ -6611,6 +6617,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           turretCount: 0,
           radarCount: 0,
         },
+        // Отсрочка без топлива — только платформам из прежних сохранений (platformFuel.ts).
+        fuelGrace: 0,
       };
       
       return {

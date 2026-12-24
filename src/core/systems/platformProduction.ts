@@ -21,6 +21,12 @@
  * сеток по-прежнему одно. Доли для зданий без выпуска (supportUpkeep.ts) здесь нет: на
  * платформе они платили всегда.
  *
+ * СТАНЦИЯ БЕЗ ТОПЛИВА ЭНЕРГИИ НЕ ДАЁТ (bigplan 73). Баланс считали до проверки входов: бензиновая
+ * станция с пустым баком числилась «без сырья» и всё равно выдавала полную мощность — платформа
+ * двадцать пять минут жила на нуле бензина, и возить его было незачем. Теперь сначала считается доля
+ * топлива, потом баланс, как на базе. Полный накопитель, наоборот, убавляет станцию вместе с
+ * топливом: жечь привезённый бензин впустую платформа не должна.
+ *
  * ПОЧЕМУ ВОЗВРАЩАЮТСЯ СТАТУСЫ. Молча стоящее здание неотличимо от сломанной игры — именно
  * с этого начался разбор. Модуль считает, по какой причине встала каждая клетка, а панель
  * платформ показывает это словами и подсказывает, что построить.
@@ -63,6 +69,8 @@ export interface PlatformTickInput {
   galaxyBonuses?: Partial<Record<ResourceType, number>>;
   /** Идёт ли бой у платформы: турели и щиты едят энергию только тогда. */
   underAttack: boolean;
+  /** Сколько ещё секунд станции работают без топлива (SpacePlatform.fuelGrace). */
+  fuelGrace?: number;
 }
 
 export interface PlatformTickResult {
@@ -71,6 +79,8 @@ export interface PlatformTickResult {
   status: PlatformStatus;
   /** Выпущено за шаг, единицы, без энергии: идёт в пожизненный итог (producedTotals.ts). */
   produced: Partial<Record<ResourceType, Decimal>>;
+  /** Остаток отсрочки: убывает, только пока станции живут на ней. */
+  fuelGrace: number;
 }
 
 const ZERO = D(0);
@@ -88,10 +98,12 @@ export function emptyPlatformStatus(): PlatformStatus {
     building: 0,
     noPower: 0,
     noInput: 0,
+    noFuel: 0,
     noDeposit: 0,
     storageFull: 0,
     support: 0,
     missingInputs: [],
+    fuel: [],
     tileStates: {},
   };
 }
@@ -113,8 +125,9 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
   const status = emptyPlatformStatus();
   const tileStates = status.tileStates;
   const tileKeys = Object.keys(tiles);
+  const graceBefore = Math.max(0, input.fuelGrace ?? 0);
   if (tileKeys.length === 0 || dt <= 0) {
-    return { resources, status, produced: {} };
+    return { resources, status, produced: {}, fuelGrace: graceBefore };
   }
 
   /*
@@ -148,6 +161,33 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
   const energyStock = resources.energy?.amount ?? ZERO;
 
   /*
+   * ТОПЛИВО СТАНЦИЙ — до баланса. Одного бака на всех может не хватить, и делят его станции поровну:
+   * кто раньше в каталоге, лишнего не берёт.
+   */
+  const isStation = (def: Building): boolean => Boolean(def.production?.energy?.gt(0));
+  const fuelNeed = new Map<ResourceType, Decimal>();
+  for (const def of placedBuildings) {
+    if (!isStation(def)) continue;
+    for (const [res, perSecond] of materialInputs(def)) {
+      for (const key of tilesByBuildingId.get(def.id) ?? []) {
+        fuelNeed.set(res, (fuelNeed.get(res) ?? ZERO).add(perSecond.mul(tileLevels?.[key] || 1)));
+      }
+    }
+  }
+  const fuelShare = new Map<ResourceType, number>();
+  for (const [res, need] of fuelNeed) {
+    const share = (resources[res]?.amount ?? ZERO).div(need.mul(dt)).toNumber();
+    fuelShare.set(res, Number.isFinite(share) ? Math.max(0, Math.min(1, share)) : 1);
+  }
+  // Отсрочка держит станции, пока игрок везёт топливо: на ней они работают в полную силу.
+  const dry = [...fuelShare.values()].some((share) => share < 1);
+  const onGrace = dry && graceBefore > 0;
+  const fuelGrace = onGrace ? Math.max(0, graceBefore - dt) : graceBefore;
+  /** Долю мощности станции даёт самое дефицитное её топливо. */
+  const stationWork = (def: Building): number =>
+    onGrace ? 1 : materialInputs(def).reduce((work, [res]) => Math.min(work, fuelShare.get(res) ?? 1), 1);
+
+  /*
    * Энергобаланс — тот же модуль, что у базы. Множители политик и исследований сюда не
    * заходят: платформа стоит в другой галактике, и распространять на неё земные политики
    * значило бы придумать правило, которого нет ни в одном другом месте кода.
@@ -171,6 +211,11 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
     galaxyEnergyBonus: galaxyBonuses?.energy,
     energyDeficitRelief: 0,
     storedEnergy: energyStock,
+    energyCap: resources.energy?.max,
+    workOf: (_key, id) => {
+      const def = buildingsById.get(id);
+      return def && isStation(def) ? stationWork(def) : 1;
+    },
     dtFacilities: dt,
   });
 
@@ -182,6 +227,8 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
   const next: Record<ResourceType, ResourceState> = { ...resources };
   const produced: Partial<Record<ResourceType, Decimal>> = {};
   const missing = new Set<ResourceType>();
+  /** Топливо, ушедшее за шаг, — вместе с тем, что взяли заводы: запас у них общий. */
+  const burned = new Map<ResourceType, Decimal>();
 
   const amountOf = (r: ResourceType): Decimal => next[r]?.amount ?? ZERO;
   const maxOf = (r: ResourceType): Decimal => next[r]?.max ?? ZERO;
@@ -191,7 +238,12 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
     next[r] = { ...cur, amount: value };
   };
 
-  for (const [buildingId, keys] of tilesByBuildingId) {
+  // Станции — первыми: их топливо уже поделено выше, и завод не должен успеть его съесть.
+  const order = [...tilesByBuildingId].sort(([a], [b]) => {
+    const first = (id: string): number => (buildingsById.get(id)?.production?.energy ? 0 : 1);
+    return first(a) - first(b);
+  });
+  for (const [buildingId, keys] of order) {
     const def = buildingsById.get(buildingId);
     if (!def) continue;
 
@@ -217,8 +269,11 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
        * Доля мощности по входам. Энергия здесь пропускается: она уже учтена в балансе
        * и списывается один раз ниже, а не по разу на каждую клетку.
        */
-      let ratio = D(1);
-      if (def.consumption) {
+      const producesEnergy = isStation(def);
+      let ratio = D(producesEnergy ? stationWork(def) : 1);
+      if (producesEnergy) {
+        for (const [res] of materialInputs(def)) if ((fuelShare.get(res) ?? 1) < 1) missing.add(res);
+      } else if (def.consumption) {
         for (const [resType, perSecond] of Object.entries(def.consumption)) {
           const rType = resType as ResourceType;
           if (rType === 'energy') continue;
@@ -237,13 +292,13 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
       }
 
       if (ratio.lte(0)) {
-        tileStates[key] = 'no_input';
-        status.noInput++;
+        tileStates[key] = producesEnergy ? 'no_fuel' : 'no_input';
+        if (producesEnergy) status.noFuel++;
+        else status.noInput++;
         continue;
       }
 
       // Энергии нет вовсе — выпуск нулевой у всего, кроме самих электростанций.
-      const producesEnergy = Boolean(def.production?.energy);
       if (balance.efficiency <= 0 && !producesEnergy) {
         tileStates[key] = 'no_power';
         status.noPower++;
@@ -252,6 +307,8 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
 
       // Станцию нехватка не режет: иначе дефицит гасил бы сам себя (см. energyBalance).
       if (!producesEnergy && balance.efficiency < 1) ratio = ratio.mul(balance.efficiency);
+      // Полный накопитель убавляет станцию вместе с топливом; выпуск колонии, топлива не жгущей, — нет.
+      if (producesEnergy && materialInputs(def).length > 0) ratio = ratio.mul(balance.generation);
 
       if (def.consumption) {
         for (const [resType, perSecond] of Object.entries(def.consumption)) {
@@ -259,6 +316,7 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
           if (rType === 'energy') continue;
           const consume = D(perSecond).mul(dt).mul(level).mul(ratio);
           if (consume.lte(0)) continue;
+          if (fuelNeed.has(rType)) burned.set(rType, (burned.get(rType) ?? ZERO).add(consume));
           setAmount(rType, amountOf(rType).sub(consume).max(ZERO));
         }
       }
@@ -326,6 +384,24 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
   }
 
   status.missingInputs = [...missing];
+  status.fuel = [...fuelNeed.keys()].map((resource) => {
+    const spent = (burned.get(resource) ?? ZERO).sub(produced[resource] ?? ZERO);
+    const seconds = spent.gt(0) ? amountOf(resource).div(spent).toNumber() * dt : null;
+    const share = fuelShare.get(resource) ?? 1;
+    return {
+      resource,
+      share: onGrace ? 1 : share,
+      // Топливо кончилось — «хватит на» нет: есть либо отсрочка, либо стоящие станции.
+      left: share < 1 ? (onGrace ? fuelGrace : 0) : seconds,
+      grace: onGrace,
+    };
+  });
 
-  return { resources: next, status, produced };
+  return { resources: next, status, produced, fuelGrace };
+}
+
+/** Что здание тратит, кроме энергии, в секунду на первом уровне. */
+function materialInputs(def: Building): Array<[ResourceType, Decimal]> {
+  return (Object.entries(def.consumption ?? {}) as Array<[ResourceType, Decimal]>)
+    .filter(([res, perSecond]) => res !== 'energy' && D(perSecond).gt(0));
 }

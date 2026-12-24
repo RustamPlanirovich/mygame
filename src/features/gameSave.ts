@@ -41,6 +41,7 @@ import { normalizeNanoAllocation } from '../core/constants/nanoSwarm';
 import { POLICIES } from '../core/constants/policies';
 import { freshTraderDemand } from '../core/constants/npcTrader';
 import { EMPTY_MASTERY } from '../core/systems/demonMastery';
+import { oldPlatformFuelGrace } from '../core/systems/platformFuel';
 import { compactHistory, type PriceHistory } from '../core/systems/marketHistory';
 import { addProduced } from '../core/systems/producedTotals';
 import { isCatalogGalaxy } from '../core/systems/galaxyReward';
@@ -1586,6 +1587,7 @@ interface SavedPlatform {
   shieldRegenRate: DecStr;
   upgrades: { defense: number; mining: number; storage: number };
   combat: SavedPlatformCombat;
+  fuelGrace: number;
 }
 
 const encPlatform = (p: SpacePlatform): SavedPlatform => ({
@@ -1608,6 +1610,7 @@ const encPlatform = (p: SpacePlatform): SavedPlatform => ({
     storage: nonNegInt(p.upgrades?.storage, 0),
   },
   combat: encPlatformCombat(p.combat),
+  fuelGrace: num(p.fuelGrace, 0),
 });
 
 const decPlatform = (raw: AnyRec): SpacePlatform => {
@@ -1643,6 +1646,8 @@ const decPlatform = (raw: AnyRec): SpacePlatform => {
       storage: nonNegInt(upgrades.storage, 0),
     },
     combat: decPlatformCombat(raw.combat),
+    // Поля нет — платформа построена, когда станции работали и без топлива (platformFuel.ts, bigplan 73).
+    fuelGrace: Math.max(0, num(raw.fuelGrace, oldPlatformFuelGrace())),
   };
 };
 

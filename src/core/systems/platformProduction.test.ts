@@ -250,3 +250,85 @@ describe('производство платформы', () => {
     expect(before.steel.amount.toNumber()).toBe(0);
   });
 });
+
+/**
+ * Топливо электростанций (bigplan 73). Баланс считался до проверки входов, и бензиновая станция с
+ * пустым баком давала полную мощность: платформа жила на нуле бензина, сколько угодно.
+ */
+describe('топливо электростанций платформы', () => {
+  const PETROL = building('petrol', { production: { energy: D(40) }, consumption: { gasoline: D(0.5) } });
+  const CHEMIST = building('chemist', { production: { steel: D(1) }, consumption: { gasoline: D(2) }, energyConsumption: D(1) });
+  const catalog = new Map([...CATALOG, [PETROL.id, PETROL], [CHEMIST.id, CHEMIST]]);
+  const tank = (gasoline: number, energy = 0, energyMax = 1000) => ({
+    ...resources({ energy }),
+    energy: { amount: D(energy), max: D(energyMax), production: D(0) },
+    gasoline: { amount: D(gasoline), max: D(1000), production: D(0) },
+  }) as Record<ResourceType, ResourceState>;
+  const run = (over: Partial<PlatformTickInput>) => computePlatformTick(input({
+    buildingsById: catalog,
+    tiles: { '0,0': PETROL.id, '1,1': MINER.id },
+    deposits: { '1,1': 'ore' },
+    ...over,
+  }));
+
+  it('пустой бак — ни энергии, ни добычи, и причина названа топливом, а не «сырьём»', () => {
+    const { resources: after, status } = run({ resources: tank(0) });
+    expect(status.energyProduction).toBe(0);
+    expect(after.energy.amount.toNumber()).toBe(0);
+    expect(after.ore.amount.toNumber()).toBe(0);
+    expect(status.tileStates).toEqual({ '0,0': 'no_fuel', '1,1': 'no_power' });
+    expect([status.noFuel, status.noInput, status.noPower]).toEqual([1, 0, 1]);
+    expect(status.fuel).toEqual([{ resource: 'gasoline', share: 0, left: 0, grace: false }]);
+  });
+
+  it('топлива на половину шага — половина мощности; полный бак — полная, и видно, на сколько его хватит', () => {
+    expect(run({ resources: tank(0.25) }).status.energyProduction).toBe(20);
+    const full = run({ resources: tank(100) });
+    expect(full.status.energyProduction).toBe(40);
+    expect(full.resources.gasoline.amount.toNumber()).toBeCloseTo(99.5);
+    expect(full.status.fuel[0].left).toBeCloseTo(199);
+  });
+
+  it('бак делят станции поровну, а завод берёт только то, что осталось', () => {
+    const { status, resources: after } = run({
+      tiles: { '3,3': CHEMIST.id, '0,0': PETROL.id, '0,1': PETROL.id },
+      resources: tank(0.5),
+    });
+    expect(status.energyProduction).toBe(40);
+    expect(status.tileStates['3,3']).toBe('no_input');
+    expect(after.gasoline.amount.toNumber()).toBe(0);
+  });
+
+  it('полный накопитель топлива не жжёт сверх нужного', () => {
+    // Добытчику нужно 2 ⚡ из 40: станция тратит двадцатую часть своих 0.5 в секунду.
+    const { resources: after } = run({ resources: tank(100, 1000) });
+    expect(after.energy.amount.toNumber()).toBeCloseTo(1000);
+    expect(after.gasoline.amount.toNumber()).toBeCloseTo(100 - 0.5 * (2 / 40));
+  });
+
+  it('отсрочка держит станции без топлива, убывает только тогда и печатает не топливо, а время', () => {
+    const dry = run({ resources: tank(0), fuelGrace: 60 });
+    expect(dry.status.energyProduction).toBe(40);
+    expect(dry.fuelGrace).toBe(59);
+    expect(dry.status.fuel[0]).toMatchObject({ grace: true, left: 59 });
+    expect(run({ resources: tank(100), fuelGrace: 60 }).fuelGrace).toBe(60);
+    expect(run({ resources: tank(0), fuelGrace: 0 }).status.energyProduction).toBe(0);
+  });
+
+  it('за ту же минуту выработка и расход не зависят от длины шага', () => {
+    const minute = (dt: number) => {
+      let state = tank(20, 0, 1e6);
+      let energy = 0;
+      for (let t = 0; t < Math.round(60 / dt); t++) {
+        const step = run({ resources: state, dt });
+        state = step.resources;
+        energy += step.status.energyProduction * dt;
+      }
+      return [energy, state.gasoline.amount.toNumber(), state.ore.amount.toNumber()];
+    };
+    const [fast, slow] = [minute(0.05), minute(0.2)];
+    // 20 бензина — это 40 секунд полной мощности; потом станция стоит, и добыча живёт на накопленном.
+    expect(fast[0]).toBeCloseTo(1600, 3);
+    fast.forEach((value, i) => expect(slow[i]).toBeCloseTo(value, 3));
+  });
+});

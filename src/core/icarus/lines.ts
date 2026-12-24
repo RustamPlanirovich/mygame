@@ -51,6 +51,7 @@ import { formatPoints } from '../systems/confirmTexts';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/baseDefenseStatus';
 import { defenseStorageHint, waveVerdict } from '../systems/defenseAdvice';
 import { nextWave } from '../systems/waveForecast';
+import { outOfFuelLine, platformOutOfFuel } from '../systems/platformFuel';
 import { formatMultiplier } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 
@@ -535,6 +536,20 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // Склад у потолка дышит на проценты — это не новость; новость — когда его разгрузили и он набрался снова.
     rearm: (state) => !producedStorageFull(state, 0.9),
     settled: (state) => !producedStorageFull(state, 0.9),
+  },
+  {
+    /*
+     * Станции на платформе встают без топлива (bigplan 73), и вместе с ними замолкают турели, а игрок в
+     * это время смотрит на базу. Критическая: не узнав о ней сейчас, он узнает о погибшей платформе.
+     */
+    id: 'platform_out_of_fuel',
+    channel: 'critical',
+    cooldownSec: 600,
+    text: 'На платформе кончилось топливо: станции встали, и турели замолчат вместе с ними. Привезите топливо караваном.',
+    dynamicText: (state) => outOfFuelLine(state.galaxies.platforms) ?? 'Топливо на платформы доставлено.',
+    when: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) !== null && placeOpen.section(state, 'logistics'),
+    rearm: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
+    settled: (state) => platformOutOfFuel(state.galaxies?.platforms ?? []) === null,
   },
 
   /*
