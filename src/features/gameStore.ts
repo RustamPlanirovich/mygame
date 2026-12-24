@@ -739,7 +739,7 @@ import {
 } from '../core/systems/baseStock';
 import { MAX_BUILDING_LEVEL, planUpgrade } from '../core/systems/upgradePlan';
 import { applyEventEffects, generateRandomEvent } from '../core/systems/randomEventEffects';
-import { STARTER_MAP_ID, mapRunPatch, mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
+import { STARTER_MAP_ID, lifetimeStatsOf, mapRunPatch, mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
 
 /*
  * Контракты — один из немногих повторяемых источников очков исследований на раннем этапе
@@ -1869,7 +1869,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           grid: { ...state.grid, buffers },
           currency: nextCurrency,
           market: { ...state.market, contracts: contracts.filter(c => c.id !== contractId) },
-          stats: { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 },
+          stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
         };
       }
       
@@ -1883,7 +1883,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         grid: { ...state.grid, buffers },
         currency: nextCurrency,
         market: { ...state.market, contracts: nextContracts },
-        stats: { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 },
+        stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
       };
     });
 
@@ -2346,7 +2346,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           },
         },
         ...(everActivated !== state.stats.uniquePoliciesActivated
-          ? { stats: { ...state.stats, uniquePoliciesActivated: everActivated } }
+          ? { stats: lifetimeStatsOf(state, { ...state.stats, uniquePoliciesActivated: everActivated }) }
           : {}),
       };
     });
@@ -6065,7 +6065,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const statsChanged = statsDelta > 0
         || platformDefenseStreak !== state.stats.platformDefenseStreak
         || lifetimeResourcesProduced !== state.stats.lifetimeResourcesProduced;
-      const nextStats = statsChanged
+      const nextStats = lifetimeStatsOf(state, statsChanged
         ? {
             ...statsAfterEvent,
             enemiesKilled: state.stats.enemiesKilled + enemyKillsThisTick,
@@ -6075,7 +6075,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             lifetimeResourcesProduced,
             caravansDelivered: state.stats.caravansDelivered + caravansDeliveredThisTick,
           }
-        : statsAfterEvent;
+        : statsAfterEvent);
 
       /*
        * Показ энергии (п. 56). Баланс складывается один раз и расходится по стору: шапка, панель
@@ -7274,10 +7274,10 @@ export const useGameStore = create<GameState>((set, get) => ({
         resources: nextResources,
         grid: { ...state.grid, buffers },
         // База работала и без игрока: её выпуск — такой же произведённый (producedTotals.ts).
-        stats: {
+        stats: lifetimeStatsOf(state, {
           ...state.stats,
           lifetimeResourcesProduced: addProduced(state.stats.lifetimeResourcesProduced, mined),
-        },
+        }),
         offlineMining: null,
       };
     });
@@ -8144,7 +8144,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         ...state.randomEvents.eventHistory,
       ].slice(0, 20); // Храним последние 20
 
-      const nextStats = countEvent(state.stats, event);
+      const nextStats = lifetimeStatsOf(state, countEvent(state.stats, event));
 
       return {
         ...updatedState,
@@ -8182,7 +8182,9 @@ export const useGameStore = create<GameState>((set, get) => ({
    * считало награды от старого currency и перетирало предыдущие начисления.
    */
   unlockAchievements: (achievementIds: string[]) => {
-    if (achievementIds.length === 0) return;
+    // Песочница достижений не засчитывает (SANDBOX_RULES, bigplan 73): отметка пережила бы выход из неё,
+    // а заработана она при выпуске ×10. Счётчики, по которым они открываются, держит lifetimeStatsOf.
+    if (achievementIds.length === 0 || isSandboxMap(get().maps.currentMapId)) return;
 
     set((state) => {
       const now = Date.now();

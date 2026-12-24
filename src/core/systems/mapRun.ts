@@ -7,7 +7,7 @@
 import type { GameState, ResourceType } from '../gameTypes';
 import type { GeneratedMapData, MapId } from '../gameTypes.maps';
 import type { MapUnlockProgress } from '../constants/maps';
-import { getMapDefinition, isMapUnlocked } from '../constants/maps';
+import { getMapDefinition, isMapUnlocked, isSandboxMap } from '../constants/maps';
 import { depositRateOf, getBasePos, mapDepositOptions, runGridSize } from './baseGrid';
 import { generateDepositField } from './deposits';
 import { seededRng } from '../math/seededRng';
@@ -220,6 +220,18 @@ export function mapRunPatch(
     buildings: newBuildings,
   };
 }
+
+/**
+ * Пожизненные счётчики игрока: песочница их не двигает (bigplan 73).
+ *
+ * Достижения в ней не открываются, но условия многих читают «за всё время» — произведённое, сбитых
+ * врагов, сданные контракты. Копись они при выпуске ×10, достижения со всеми наградами пришли бы в
+ * первую же секунду после выхода, уже в настоящую игру.
+ */
+export const lifetimeStatsOf = (
+  state: Pick<GameState, 'maps' | 'stats'>,
+  next: GameState['stats'],
+): GameState['stats'] => (isSandboxMap(state.maps.currentMapId) ? state.stats : next);
 
 /** Стартовая планета: сюда перезапускается протокол, пока другие планеты не открыты главой. */
 export const STARTER_MAP_ID: MapId = 'map_crash_site';
