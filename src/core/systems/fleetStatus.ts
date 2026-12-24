@@ -6,6 +6,7 @@
  * считается бой, поэтому панель, плашка тревоги и сам бой не могут разойтись.
  */
 
+import { platformTitle } from '../i18n/label';
 import type { Caravan, Ship } from '../gameTypes';
 import { formatPercent } from '../math/format';
 import { BASE_POST, FLEET_CALL_SHARE, dockMsLeft, fleetRoster, fleetWaveShare } from './fleetBattle';
@@ -24,7 +25,7 @@ export function fleetPosts(
 ): FleetPost[] {
   return [
     { id: BASE_POST, name: 'Главная база' },
-    ...platforms.map((p) => ({ id: p.id, name: `Платформа «${p.name}»` })),
+    ...platforms.map((p) => ({ id: p.id, name: platformTitle(p.name) })),
     ...caravans.map((c) => ({ id: c.id, name: `Караван ${caravanRoute(c, platforms)}` })),
   ];
 }

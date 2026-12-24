@@ -125,7 +125,7 @@ import { shouldSpawnSignal, spawnSignal, calculateNextSignalTime, removeExpiredB
 import { REPEATABLE_RESEARCHES } from '../core/constants/repeatableResearch';
 import { BUILDING_EVOLUTIONS, getNextEvolution } from '../core/constants/buildingEvolutions';
 import { generateGalaxy, getDiscoveryCost } from '../utils/galaxyGenerator';
-import { localizeGeneratedName, resourceLabel } from '../core/i18n/label';
+import { localizeGeneratedName, platformTitle, resourceLabel } from '../core/i18n/label';
 import { rewardLabel, wholeNumber } from '../core/i18n/rewardLabel';
 import {
   DOWNGRADE_REFUND_RATE,
@@ -5532,7 +5532,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             ...platformsLostThisTick.map((loss) => ({
               type: 'platform_lost' as const,
               timestamp: loss.at,
-              title: `Платформа «${loss.name}» уничтожена`,
+              title: `${platformTitle(loss.name)} уничтожена`,
             })),
             ...nextRandomEvents.eventHistory,
           ].slice(0, 20),

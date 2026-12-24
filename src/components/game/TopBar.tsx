@@ -1,4 +1,5 @@
 import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { platformTitle } from '../../core/i18n/label';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
@@ -485,7 +486,7 @@ export function TopBar({ compact = false }: TopBarProps) {
       type="button"
       onClick={() => setActivePlatform(null)}
       title={`Вы на платформе «${platform.name}»: энергия, склад и волна — её. Клик: на базу`}
-      aria-label={`Платформа «${platform.name}», вернуться на базу`}
+      aria-label={`${platformTitle(platform.name)}, вернуться на базу`}
       className="hud-chip hud-platform flex h-full shrink-0 items-center gap-1.5 px-2 text-xs font-semibold"
     >
       <GameIcon icon="platform" size={14} className="text-info" />

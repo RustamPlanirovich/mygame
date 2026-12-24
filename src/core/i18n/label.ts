@@ -217,3 +217,9 @@ export function localizeGeneratedName(name: string): string {
 
   return words.map((word) => GENERATED_NAME_WORDS[word] ?? word).join(' ');
 }
+
+/**
+ * Платформа в начале фразы. Имена по умолчанию — «Платформа 4», и «Платформа «Платформа 4»» повторяла слово
+ * в списке постов флота и в сообщениях о волне (bigplan 73).
+ */
+export const platformTitle = (name: string): string => (/^платформа(\s|$)/i.test(name) ? name : `Платформа «${name}»`);
