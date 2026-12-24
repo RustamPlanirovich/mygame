@@ -1,4 +1,4 @@
-import type { Policy, PolicyCategory, PolicyId } from '../gameTypes';
+import type { Policy, PolicyCategory, PolicyId, TechnologyId } from '../gameTypes';
 import { D } from '../math/format';
 import { technologyLabel } from '../i18n/label';
 import { balanceNumber, tuneFields } from '../tuning/balance';
@@ -578,6 +578,10 @@ for (const policy of Object.values(POLICIES)) {
 /** Число влияния в отказе: целым, «1 000», а не «1.00K». */
 const wholeInfluence = (value: number): string => Math.floor(value).toLocaleString('ru-RU');
 
+/** Каких технологий не хватает политике: карточка ставит их ссылками (bigplan 73). */
+export const missingTechnologies = (policy: Policy, unlocked: Record<string, boolean>): TechnologyId[] =>
+  (policy.prerequisites ?? []).filter((techId) => !unlocked[techId]);
+
 /**
  * Почему политику нельзя включить — все причины сразу, самая долгая первой (bigplan 73).
  *
@@ -595,7 +599,7 @@ export function policyObstacles(
   const policy = POLICIES[policyId];
   if (activePolicies.includes(policyId)) return ['Политика уже активна'];
 
-  const missing = (policy.prerequisites ?? []).filter((techId) => !unlockedTechnologies[techId]);
+  const missing = missingTechnologies(policy, unlockedTechnologies);
   return [
     missing.length > 0 &&
       `${missing.length > 1 ? 'Нужны технологии' : 'Нужна технология'}: ${missing.map((id) => `«${technologyLabel(id)}»`).join(', ')}`,
