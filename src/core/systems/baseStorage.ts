@@ -6,7 +6,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { Building, GameState, ResourceState, ResourceType } from '../gameTypes';
+import type { Building, GameState, GridState, ResourceState, ResourceType } from '../gameTypes';
 import { aggregatePolicyEffects } from '../production/policyEffects';
 import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { INITIAL_RESOURCES } from '../constants/initialState';
@@ -197,15 +197,16 @@ const NO_TILE_LEVELS: Record<string, number> = {};
 export const recomputeCaps = (
   resources: typeof INITIAL_RESOURCES, 
   buildings: Building[], 
-  capsMultiplier: Decimal = D(1),
-  tileLevels: Record<string, number> = NO_TILE_LEVELS,
-  tiles: Record<string, string> = {},
+  capsMultiplier: Decimal,
+  /** Клетки, уровни и работы базы: строящийся склад ещё ничего не вмещает. */
+  grid: Pick<GridState, 'tiles' | 'tileLevels' | 'tileJobs'>,
 ) => {
   const next = { ...resources };
   const caps = storageCaps({
     buildings,
-    tiles,
-    tileLevels,
+    tiles: grid.tiles,
+    tileLevels: grid.tileLevels ?? NO_TILE_LEVELS,
+    tileJobs: grid.tileJobs,
     capsMultiplier,
     // «Удвоенные аккумуляторы» и артефакты на энергию — остальные склады не их дело.
     energyMultiplier: energyStorageMult,

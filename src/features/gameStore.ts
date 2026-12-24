@@ -209,7 +209,7 @@ import { runScrubber, stepPollution } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
 import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
-import { placementRefusal } from '../core/systems/placement';
+import { placementRefusal, shortageOf } from '../core/systems/placement';
 import { isUpgradeUseful } from '../core/systems/upgradeUse';
 import {
   STARTER_MAP_DEPOSITS,
@@ -1147,6 +1147,28 @@ const orderOverflowNotice = (closed: 'истёк' | 'отменён', sold: Sold
   message: `${resourceLabel(sold.resource)}: ${formatNumber(sold.amount)} не поместилось и продано по рынку за ${formatNumber(sold.credits)} ₡.`,
 });
 
+/** Почему здание не встанет на клетку активной сетки; null — встанет. */
+export function placementRefusalAt(state: GameState, pos: GridCoord, building: Building): string | null {
+  const { kind, grid } = activeGridOf(state);
+  return placementRefusal({
+    kind,
+    grid,
+    pos,
+    basePos: getBasePos(grid),
+    building,
+    ...shortageOf(
+      calculateCost(building),
+      calculateCreditCost(building),
+      (res) => ({ held: getBuf(state.grid.buffers, 'base', res), cap: state.resources[res]?.max ?? D(0) }),
+      state.currency.credits,
+    ),
+    rewardWaiting: state.quests.activeQuests.some((quest) => quest.isCompleted),
+    // Те же два замка, что в панели строительства (Scens/18, §6).
+    blueprintOwned: isBuildingBlueprintOwned(building.id, state),
+    cultureOpen: isCultureBuildingPlaceable(state, building.id),
+  });
+}
+
 /** Причина последнего отказа в постройке: повторные клики не должны засыпать экран уведомлениями. */
 let lastPlacementRefusal = { message: '', at: 0 };
 const PLACEMENT_REFUSAL_REPEAT_MS = 3_000;
@@ -1316,7 +1338,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       };
 
       const capsMult = baseCapsMultiplier(state);
-      const capped = recomputeCaps(newResources, newBuildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
+      const capped = recomputeCaps(newResources, newBuildings, capsMult, state.grid);
       return { resources: capped, buildings: newBuildings, currency: newCurrency };
     });
   },
@@ -1381,30 +1403,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!building) return state;
 
       const k = keyOf(pos);
-      const cost = calculateCost(building);
       const credits = calculateCreditCost(building);
-      const price: Price = { ...cost, credits };
-      const paid = payFromBase(purseOf(state), price);
-      refusal = placementRefusal({
-        kind,
-        grid,
-        pos,
-        basePos: getBasePos(grid),
-        building,
-        missing: paid
-          ? {}
-          : Object.fromEntries(
-              Object.entries(cost)
-                .map(([res, need]) => [res, need.sub(getBuf(state.grid.buffers, 'base', res as ResourceType))] as const)
-                .filter(([, lack]) => lack.gt(0)),
-            ),
-        missingCredits: credits.sub(state.currency.credits),
-        rewardWaiting: state.quests.activeQuests.some((quest) => quest.isCompleted),
-        // Те же два замка, что в панели строительства (Scens/18, §6).
-        blueprintOwned: isBuildingBlueprintOwned(building.id, state),
-        cultureOpen: isCultureBuildingPlaceable(state, building.id),
-      });
-      if (refusal || !paid) return state;
+      const price: Price = { ...calculateCost(building), credits };
+      refusal = placementRefusalAt(state, pos, building);
+      const paid = refusal ? null : payFromBase(purseOf(state), price);
+      if (!paid) return state;
 
       const newBuildings = state.buildings.map((b) => (b === building ? { ...b, count: b.count + 1 } : b));
 
@@ -1450,8 +1453,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         paid.resources,
         newBuildings,
         capsMult,
-        (onBase ? patch.tileLevels : state.grid.tileLevels) ?? {},
-        (onBase ? patch.tiles : state.grid.tiles) ?? {},
+        onBase ? { ...state.grid, ...patch } : state.grid,
       );
       const buffers = onBase && !paid.buffers[k] ? { ...paid.buffers, [k]: {} } : paid.buffers;
 
@@ -1529,7 +1531,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const capsMult = baseCapsMultiplier(state);
       return {
         ...patched,
-        resources: recomputeCaps(purse.resources, newBuildings, capsMult, next.grid.tileLevels ?? {}, next.grid.tiles),
+        resources: recomputeCaps(purse.resources, newBuildings, capsMult, next.grid),
         currency,
         buildings: newBuildings,
       };
@@ -1605,7 +1607,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Снос руками — мастерство Санитара (Scens/19, этап 5); считаем клетки, а не клики.
         stats: bumpMastery(state.stats, 'manualDemolitions', plan.keys.length),
         buildings: newBuildings,
-        resources: recomputeCaps(purse.resources, newBuildings, capsMult, next.grid.tileLevels ?? {}, next.grid.tiles),
+        resources: recomputeCaps(purse.resources, newBuildings, capsMult, next.grid),
         currency: { ...state.currency, credits: purse.credits },
       };
     });
@@ -1980,7 +1982,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const capsMult = baseCapsMultiplier(state, levels);
 
       let resources = syncResourcesFromBase({ ...state.resources }, grid.buffers);
-      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
+      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(grid.buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
       grid = { ...grid, buffers };
@@ -2129,7 +2131,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let buffers = spendCostFromBase(state.grid.buffers, cost);
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = baseCapsMultiplier(state);
-      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
+      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
 
@@ -2160,7 +2162,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = baseCapsMultiplier(state);
-      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
+      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
 
@@ -2190,7 +2192,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = baseCapsMultiplier(state);
-      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
+      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
 
@@ -2233,7 +2235,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = baseCapsMultiplier(state);
-      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
+      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
 
@@ -2303,8 +2305,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         { ...state.resources },
         state.buildings,
         capsMult,
-        state.grid.tileLevels || {},
-        state.grid.tiles,
+        state.grid,
       );
 
       /*
@@ -2353,8 +2354,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         { ...state.resources },
         state.buildings,
         capsMult,
-        state.grid.tileLevels || {},
-        state.grid.tiles,
+        state.grid,
       );
 
       return {
@@ -2376,7 +2376,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       let buffers = spendCostFromBase(state.grid.buffers, cost);
       let resources = syncResourcesFromBase({ ...state.resources }, buffers);
       const capsMult = baseCapsMultiplier(state);
-      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid.tileLevels || {}, state.grid.tiles);
+      resources = recomputeCaps(resources, state.buildings, capsMult, state.grid);
       buffers = clampBaseBufferToCaps(buffers, resources);
       resources = syncResourcesFromBase(resources, buffers);
 
@@ -2548,8 +2548,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         state.resources,
         buildingsWithProximity, 
         capsMult,
-        state.grid.tileLevels, // без `|| {}`: новый объект на каждом шаге промахивался бы мимо кэша лимитов
-        tiles,
+        state.grid,
       );
 
       const baseKey = 'base';
@@ -7928,12 +7927,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       const { refund, paidLeft } = downgradeRefund(building, level, DOWNGRADE_REFUND_RATE.get(), grid.tileUpgradeCredits?.[k]);
       const purse = refundToBase(purseOf(state), refund);
       const tileLevels = { ...(grid.tileLevels ?? {}), [k]: level - 1 };
-      const baseLevels = kind === 'base' ? tileLevels : (state.grid.tileLevels ?? {});
       const capsMult = baseCapsMultiplier(state);
 
       return {
         // ФАЗА 8.5: пониженный склад держит меньше — вместимость пересчитываем сразу.
-        resources: recomputeCaps(purse.resources, state.buildings, capsMult, baseLevels, state.grid.tiles),
+        resources: recomputeCaps(purse.resources, state.buildings, capsMult, kind === 'base' ? { ...state.grid, tileLevels } : state.grid),
         currency: { ...state.currency, credits: purse.credits },
         ...patchActiveGrid(
           state,
@@ -7982,7 +7980,7 @@ export const useGameStore = create<GameState>((set, get) => ({
     // Каталог и стартовые числа — с правками администратора: loadGame ждёт их до сброса.
     const catalog = getTunedBuildingCatalog();
     const capsMult = computeCapsMultiplier(INITIAL_RESEARCH.levels);
-    let resources = recomputeCaps({ ...INITIAL_RESOURCES }, catalog, capsMult, {}, {});
+    let resources = recomputeCaps({ ...INITIAL_RESOURCES }, catalog, capsMult, { tiles: {} });
     const buffers = clampBaseBufferToCaps(startingBaseBuffers(), resources);
     resources = syncResourcesFromBase(resources, buffers);
 
@@ -10497,8 +10495,7 @@ subscribeTuning(() => {
     { ...state.resources },
     buildings,
     capsMult,
-    state.grid.tileLevels || {},
-    state.grid.tiles,
+    state.grid,
   );
   /*
    * Правка цвета или текста каталог и склады не трогает — а публикуется так же, на каждое
@@ -10581,7 +10578,7 @@ function prepareLoadedSave(rawSave: unknown): () => void {
   const tileLevels = withTileDefaults(tiles, restored.grid.tileLevels, 1);
   setEnergyStorageMult(energyStorageFrom(restored.politics.activePolicies, restored.artifacts));
   const capsMult = computeCapsMultiplier(restored.research.levels);
-  const capped = recomputeCaps(restored.resources, buildings, capsMult, tileLevels, tiles);
+  const capped = recomputeCaps(restored.resources, buildings, capsMult, { tiles, tileLevels, tileJobs: restored.grid.tileJobs });
   const buffers = clampBaseBufferToCaps(restored.grid.buffers, capped);
 
   /*

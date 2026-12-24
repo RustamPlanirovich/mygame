@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
 import { depositLabel, resourceLabel } from '../i18n/label';
 import { requiredDepositForBuilding } from './deposits';
-import { placementRefusal, type PlacementInput } from './placement';
+import { placementRefusal, shortageLine, shortageOf, type PlacementInput } from './placement';
 
 const input = (patch: Partial<PlacementInput> = {}): PlacementInput => ({
   kind: 'base',
@@ -49,6 +49,26 @@ describe('placementRefusal', () => {
     expect(both).toContain('Заберите награду');
     // Награда не поможет, если не хватает только ресурсов.
     expect(placementRefusal(input({ missing: { steel: D(5) }, rewardWaiting: true }))).not.toContain('награду');
+  });
+
+  it('цена больше накопителя: зовёт строить конденсатор, а не копить (bigplan 71)', () => {
+    const stock = () => ({ held: D(500), cap: D(500) });
+    const refuse = (cost: Record<string, number>) =>
+      placementRefusal(
+        input(shortageOf(Object.fromEntries(Object.entries(cost).map(([r, n]) => [r, D(n)])), D(0), stock, D(0))),
+      );
+    const turret = refuse({ energy: 650 })!;
+    expect(turret).toContain('Накопитель мал');
+    expect(turret).toContain('конденсатор');
+    expect(turret).not.toContain('Не хватает');
+    expect(refuse({ steel: 650 })).toContain('Склад мал');
+    expect(refuse({ energy: 500 })).toBeNull();
+
+    // Лежит меньше, но место есть — обычная нехватка.
+    const waiting = shortageOf({ energy: D(400) }, D(900), () => ({ held: D(100), cap: D(500) }), D(700));
+    expect(placementRefusal(input(waiting))).toContain('Не хватает на складе базы');
+    expect(shortageLine(waiting)).toBe(`${resourceLabel('energy')} 300, 200 ₡`);
+    expect(shortageLine(shortageOf({ energy: D(1) }, D(1), stock, D(1)))).toBe('');
   });
 
   it('шахте называет нужную жилу, а выработанную жилу отличает от отсутствующей', () => {

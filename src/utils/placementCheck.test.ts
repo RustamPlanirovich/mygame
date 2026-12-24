@@ -10,7 +10,7 @@
 
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS_WITH_PROXIMITY } from '../core/constants/buildings';
-import { checkBuildingPlacement } from './useProximityWarnings';
+import { checkBuildingPlacement } from './placementCheck';
 
 const catalog = BUILDINGS_WITH_PROXIMITY;
 const byId = (id: string) => catalog.find((b) => b.id === id)!;
@@ -23,6 +23,13 @@ describe('checkBuildingPlacement', () => {
     expect(check.canPlace).toBe(true);
     expect(check.warnings.some((w) => w.level === 'warning' && w.icon === '⚡')).toBe(true);
     expect(needsConfirm(check)).toBe(true);
+  });
+
+  it('расстояние — в шагах по клеткам, заголовок окна не успокаивает (bigplan 71, Б34)', () => {
+    // Шесть столбцов вправо и три строки вниз на шестиугольниках — шесть шагов, а не девять.
+    const check = checkBuildingPlacement(16, 13, byId('miner_mk1'), catalog, { '10,10': 'generator_mk1' });
+    expect(check.warnings[0].message).toContain('клеток: 6.');
+    expect(check.quality).toBe('unpowered');
   });
 
   it('то же для здания без правил соседства — проверка не зависит от правил', () => {

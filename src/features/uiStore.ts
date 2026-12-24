@@ -68,6 +68,10 @@ interface UiState {
   /** Повторный клик по тому же разделу закрывает панель. */
   toggle: (section: PanelSectionId) => void;
 
+  /** Клетка, о которой спрашивает окно «здесь здание работать не будет»; null — окна нет. */
+  pendingPlacement: { x: number; y: number } | null;
+  setPendingPlacement: (pos: { x: number; y: number } | null) => void;
+
   /** Какая вкладка открыта внутри раздела «Рынок». */
   marketTab: MarketTabId;
   setMarketTab: (tab: MarketTabId) => void;
@@ -124,6 +128,9 @@ export const useUiStore = create<UiState>((set) => ({
   close: () => set({ section: null }),
   toggle: (section) =>
     set((state) => ({ section: state.section === section ? null : section })),
+
+  pendingPlacement: null,
+  setPendingPlacement: (pendingPlacement) => set({ pendingPlacement }),
 
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),

@@ -4,7 +4,7 @@ import type Decimal from 'break_eternity.js';
 import { useShallow } from 'zustand/react/shallow';
 import { useGameStore, buildingCostMultiplierOf, calculateCost, calculateCreditCost } from '../../features/gameStore';
 import { getBasePos } from '../../core/systems/baseGrid';
-import { formatNumber } from '../../core/math/format';
+import { D, formatNumber } from '../../core/math/format';
 import { formatDuration } from '../../core/gameTypes.analytics';
 import type {
   Building,
@@ -48,6 +48,8 @@ import { ChevronDown, ChevronRight, Lock, MoreHorizontal, Search } from 'lucide-
 import { buildDurationSeconds } from '../../core/systems/construction';
 import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted } from '../../core/systems/deposits';
 import { canPlaceOnGrid } from '../../core/systems/defensePlacement';
+import { shortageLine, shortageOf } from '../../core/systems/placement';
+import { requestPlacement } from '../../features/placement';
 import { BuildOptions } from './build/BuildOptions';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
 
@@ -170,7 +172,6 @@ export function BuildPanel() {
   );
   const blueprintLocked = useMemo(() => new Set(blueprintLockedIds), [blueprintLockedIds]);
   const selectBuild = useGameStore((s) => s.selectBuild);
-  const placeSelectedBuildAt = useGameStore((s) => s.placeSelectedBuildAt);
   const setHighlightedBuilding = useGameStore((s) => s.setHighlightedBuilding);
   const highlightedBuildingId = useGameStore((s) => s.grid.highlightedBuildingId);
   // Совет Аналитика (подпрограмма «oracle»): метка на строке, а не только в «Автоматике» —
@@ -468,9 +469,8 @@ export function BuildPanel() {
     setHighlightedBuilding(b.id);
 
     // Клетка уже выбрана и подходит — ставим сразу, без второго клика по карте.
-    if (fitsTile && affordable[b.id] && grid.selected) {
-      placeSelectedBuildAt(grid.selected);
-    }
+    // Не хватает ресурсов — здание останется в руке, а стор скажет, чего именно не хватило.
+    if (fitsTile && grid.selected) requestPlacement(grid.selected);
   };
 
   const renderRow = (b: Building) => {
@@ -493,6 +493,13 @@ export function BuildPanel() {
     const canPay = affordable[b.id];
     const requiredDeposit = DEPOSIT_BY_BUILDING[b.id];
     // Выработанная жила — такой же отказ, как её отсутствие: строить шахту негде.
+    // Нехватку называем в самой строке: красная цена не говорила, сколько ещё копить (bigplan 71).
+    const lack =
+      unlocked && !canPay
+        ? shortageLine(
+            shortageOf(cost, creditCost, (r) => ({ held: resources[r]?.amount ?? D(0), cap: resources[r]?.max ?? D(0) }), credits),
+          )
+        : '';
     const depositMismatch =
       Boolean(requiredDeposit) && (tileDeposit !== requiredDeposit || tileDepositExhausted);
 
@@ -619,6 +626,8 @@ export function BuildPanel() {
                 </div>
               )
             )}
+
+            {lack && <div className="mt-0.5 text-3xs text-danger">не хватает: {lack}</div>}
 
             {/* почему нельзя поставить именно здесь */}
             {requiredDeposit && (

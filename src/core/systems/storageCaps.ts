@@ -6,7 +6,7 @@
  * а считалась она каждым шагом: на базе в 400 зданий — сотни складов по сотне ресурсов каждый,
  * около десятой части шага.
  *
- * КЛЮЧ КЭША — ВСЁ, ИЗ ЧЕГО ТАБЛИЦА СЧИТАЕТСЯ, а не признак «что-то построили»: клетки, их уровни,
+ * КЛЮЧ КЭША — ВСЁ, ИЗ ЧЕГО ТАБЛИЦА СЧИТАЕТСЯ, а не признак «что-то построили»: клетки, их уровни и работы,
  * каталог зданий, оба множителя и версия правок редактора игры (базовая вместимость — параметры
  * админки, tuneRecord в gameStore). Поэтому сбрасывать кэш не нужно ниоткуда: загрузка сейва,
  * снос, новая политика, ползунок администратора меняют ключ сами. Объекты сравниваются по ссылке —
@@ -19,6 +19,7 @@ import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type { Building, ResourceType } from '../gameTypes';
 import { getTuningVersion } from '../tuning/tuning';
+import type { TileJobs } from './construction';
 import { expandWarehouseProductionMultipliers } from './storageNetwork';
 
 export type StorageCaps = Record<ResourceType, Decimal>;
@@ -29,6 +30,8 @@ export interface StorageCapsInput {
   /** Клетки: `"x,y"` → id здания. */
   tiles: Record<string, string>;
   tileLevels: Record<string, number>;
+  /** Работы на клетках: недостроенный склад места не даёт (bigplan 71). */
+  tileJobs?: TileJobs;
   /** Множитель вместимости от исследований — на все ресурсы. */
   capsMultiplier: Decimal;
   /** «Удвоенные аккумуляторы» политик и «Максимум энергии» артефактов — только на энергию. */
@@ -36,13 +39,14 @@ export interface StorageCapsInput {
 }
 
 export function computeStorageCaps(base: StorageCaps, input: StorageCapsInput): StorageCaps {
-  const { buildings, tiles, tileLevels, capsMultiplier, energyMultiplier } = input;
+  const { buildings, tiles, tileLevels, tileJobs, capsMultiplier, energyMultiplier } = input;
 
   // Всегда от базовых значений: таблица не должна накапливаться.
   const caps: StorageCaps = { ...base };
 
   const tilesById = new Map<string, string[]>();
   for (const key in tiles) {
+    if (tileJobs?.[key]?.kind === 'build') continue;
     const list = tilesById.get(tiles[key]);
     if (list) list.push(key);
     else tilesById.set(tiles[key], [key]);
@@ -79,6 +83,7 @@ export function createStorageCaps(base: StorageCaps): (input: StorageCapsInput) 
       last.tuning === tuning &&
       last.input.tiles === input.tiles &&
       last.input.tileLevels === input.tileLevels &&
+      last.input.tileJobs === input.tileJobs &&
       last.input.buildings === input.buildings &&
       last.input.energyMultiplier === input.energyMultiplier &&
       last.input.capsMultiplier.eq(input.capsMultiplier)

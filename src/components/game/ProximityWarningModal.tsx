@@ -48,7 +48,7 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
   const titleColor = 
     quality === 'optimal' ? hexToCSS(THEME_COLORS.cyberGreen) :
     quality === 'good' ? cssColor(PLACEMENT.good) :
-    quality === 'warning' ? hexToCSS(THEME_COLORS.cyberYellow) :
+    quality === 'warning' || quality === 'unpowered' ? hexToCSS(THEME_COLORS.cyberYellow) :
     quality === 'critical' ? hexToCSS(THEME_COLORS.cyberRed) :
     hexToCSS(THEME_COLORS.cyberText);
 
@@ -98,6 +98,7 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
             {quality === 'good' && '✓ Хорошее размещение'}
             {quality === 'neutral' && 'ℹ️ Обычное размещение'}
             {quality === 'warning' && '⚠️ Неоптимальное размещение'}
+            {quality === 'unpowered' && '⚠️ Здесь здание работать не будет'}
             {quality === 'critical' && '🚫 Проблемы с размещением'}
           </h2>
           <p style={{ color: hexToCSS(THEME_COLORS.cyberText), margin: 0, fontSize: '14px' }}>

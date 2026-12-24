@@ -42,6 +42,15 @@ describe('таблица лимитов', () => {
     expect(num(caps, 'steel')).toBe((300 + 150 * 3) * 1.5);
   });
 
+  // Клик по складу поднимал лимит сразу, а место появлялось через полминуты (bigplan 71).
+  it('строящийся склад места не даёт, улучшаемый — держит прежнее', () => {
+    const job = { buildingId: 'warehouse_mk1', startedAt: 0, duration: 1000 };
+    const building = computeStorageCaps(base, { ...start, tileJobs: { '1,2': { ...job, kind: 'build' } } });
+    expect(num(building, 'ore')).toBe(1000 * 1.5);
+    const upgrading = computeStorageCaps(base, { ...start, tileJobs: { '1,2': { ...job, kind: 'upgrade', targetLevel: 4 } } });
+    expect(num(upgrading, 'ore')).toBe((1000 + 400 * 3) * 1.5);
+  });
+
   it('множитель политик — только энергии', () => {
     const caps = computeStorageCaps(base, { ...start, energyMultiplier: 2 });
     expect(num(caps, 'energy')).toBe((500 + 250) * 2 * 1.5);
@@ -64,6 +73,7 @@ describe('память на последний вопрос', () => {
     ['каталог поправлен в редакторе', { buildings: [{ ...catalog[0], productionMultipliers: { energy: D(9) } }, ...catalog.slice(1)] as Building[] }],
     ['изучено хранилище', { capsMultiplier: D(1.75) }],
     ['включена политика', { energyMultiplier: 2 }],
+    ['склад ещё строится', { tileJobs: { '1,2': { kind: 'build', buildingId: 'warehouse_mk1', startedAt: 0, duration: 1 } } }],
   ];
   it.each(changes)('%s — таблица новая и верная', (_name, patch) => {
     const caps = createStorageCaps(base);

@@ -21,7 +21,7 @@ import { MapControls } from './MapControls';
 import { ShowcaseBanner } from './ShowcaseBanner';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { showcaseCombatInput } from '../../core/showcase/showcaseGrid';
-import { checkBuildingPlacement } from '../../hooks/useProximityWarnings';
+import { cancelPlacement, confirmPlacement, dropBuilding, placementCheckAt, requestPlacement } from '../../features/placement';
 // Радиусы разворачиваются в poweredTiles/activeLogisticsHubs один раз в useMemo ниже,
 // поэтому пер-тайловые isInRadius / isBuildingPowered / isInLogisticsZone здесь не нужны.
 import { getPowerSources } from '../../utils/powerGridHelpers';
@@ -428,12 +428,8 @@ export function FactoryGrid() {
     return getMapDefinition(currentMapId)?.modifiers?.includes('peaceful') ?? false;
   }, [currentMapId]);
   
-  // Состояние для модального окна предупреждений
-  const [pendingPlacement, setPendingPlacement] = useState<{
-    x: number;
-    y: number;
-    buildingId: string;
-  } | null>(null);
+  // Вопрос «здесь здание работать не будет» — общий для карты и каталога (features/placement.ts).
+  const pendingPlacement = useUiStore((s) => s.pendingPlacement);
   
   /*
    * КРИТИЧНО: подписываемся только на то, что меняет картинку. Буферов и запасов жил здесь нет
@@ -554,7 +550,6 @@ export function FactoryGrid() {
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const selectTile = useGameStore((s) => s.selectTile);
   const selectBuild = useGameStore((s) => s.selectBuild);
-  const placeSelectedBuildAt = useGameStore((s) => s.placeSelectedBuildAt);
   const setCameraPosition = useGameStore((s) => s.setCameraPosition);
   
   // Throttle для обновления камеры в БД - не сохраняем каждый кадр
@@ -1283,28 +1278,7 @@ export function FactoryGrid() {
         }
 
         if (action === 'place') {
-          // Найдем здание по ID
-          const building = s.buildings.find(b => b.id === currentGrid.selectedBuildId);
-          if (!building) {
-            placeSelectedBuildAt(pos);
-            return;
-          }
-
-          // Проверяем правила близости (на платформах пропускаем проверку энергопокрытия)
-          const isOnPlatform = !!s.galaxies.activePlatformId;
-          const check = checkBuildingPlacement(x, y, building, s.buildings, currentGrid.tiles, isOnPlatform);
-          
-          /*
-           * Окно — только когда есть о чём предупредить (вне сети, штраф соседства). Строка
-           * «бонус есть» — не повод для лишнего клика: с ожившими правилами соседства окно
-           * всплывало бы на каждую удачную постановку.
-           */
-          if (!check.warnings.some((w) => w.level !== 'info')) {
-            placeSelectedBuildAt(pos);
-          } else {
-            // Показываем модальное окно с предупреждениями
-            setPendingPlacement({ x, y, buildingId: building.id });
-          }
+          requestPlacement(pos);
         }
       };
 
@@ -1605,7 +1579,8 @@ export function FactoryGrid() {
 
       const onContextMenu = (e: MouseEvent) => {
         e.preventDefault();
-        // Context menu functionality removed (no longer used for links)
+        // Правая кнопка освобождает руку. Долгое касание тоже шлёт contextmenu — его не трогаем.
+        if ((e as PointerEvent).pointerType !== 'touch') dropBuilding();
       };
 
       const onPointerMove = (e: PointerEvent) => {
@@ -2768,48 +2743,7 @@ export function FactoryGrid() {
     };
   }, [redraw, frameGate, readLive, drawScene, drawBars, drawLive, drawSelection, grid]);
 
-  // Обработчики модального окна
-  const handleConfirmPlacement = () => {
-    if (pendingPlacement) {
-      placeSelectedBuildAt({ x: pendingPlacement.x, y: pendingPlacement.y });
-      setPendingPlacement(null);
-    }
-  };
-
-  const handleCancelPlacement = () => {
-    setPendingPlacement(null);
-  };
-
-  // Получаем данные для модального окна
-  const modalData = useMemo(() => {
-    if (!pendingPlacement) return null;
-
-    const state = useGameStore.getState();
-    const building = state.buildings.find(b => b.id === pendingPlacement.buildingId);
-    if (!building) return null;
-
-    // Use platform grid if on platform, otherwise main grid
-    const isOnPlatform = !!state.galaxies.activePlatformId;
-    const activePlatformData = state.galaxies.activePlatformId
-      ? state.galaxies.platforms.find(p => p.id === state.galaxies.activePlatformId)
-      : null;
-    const currentTiles = activePlatformData?.grid.tiles || state.grid.tiles;
-
-    // Skip power check on platforms
-    const check = checkBuildingPlacement(
-      pendingPlacement.x,
-      pendingPlacement.y,
-      building,
-      state.buildings,
-      currentTiles,
-      isOnPlatform
-    );
-
-    return {
-      building,
-      check,
-    };
-  }, [pendingPlacement]);
+  const placementQuestion = useMemo(() => (pendingPlacement ? placementCheckAt(pendingPlacement) : null), [pendingPlacement]);
 
   return (
     <div
@@ -2831,14 +2765,14 @@ export function FactoryGrid() {
       {!showcase && <MapControls />}
 
       {/* Модальное окно предупреждений */}
-      {pendingPlacement && modalData && (
+      {placementQuestion && (
         <ProximityWarningModal
-          warnings={modalData.check.warnings}
-          multiplier={modalData.check.multiplier}
-          quality={modalData.check.quality}
-          buildingName={modalData.building.name}
-          onConfirm={handleConfirmPlacement}
-          onCancel={handleCancelPlacement}
+          warnings={placementQuestion.check.warnings}
+          multiplier={placementQuestion.check.multiplier}
+          quality={placementQuestion.check.quality}
+          buildingName={placementQuestion.building.name}
+          onConfirm={confirmPlacement}
+          onCancel={cancelPlacement}
         />
       )}
     </div>

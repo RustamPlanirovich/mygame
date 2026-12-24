@@ -6,6 +6,7 @@ import { getBasePos } from '../../core/systems/baseGrid';
 import { useFinanceStore } from '../../features/financeStore';
 import { TraderPanel } from './TraderPanel';
 import { ArchivePanel } from './ArchivePanel';
+import { dropBuilding } from '../../features/placement';
 import { useUiStore, type PanelSectionId } from '../../features/uiStore';
 import { isSectionOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import { GameIcon } from '../ui/icons';
@@ -278,14 +279,11 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (document.querySelector('.modal-shell')) return;
-      const state = useGameStore.getState();
-      if (state.grid.selectedBuildId) {
-        state.selectBuild(null);
-        return;
-      }
+      // Рука — у активной сетки: на платформе Escape её не освобождал (bigplan 71).
+      if (dropBuilding()) return;
       if (useUiStore.getState().section !== null) {
         useUiStore.getState().close();
-        state.selectTile(null);
+        useGameStore.getState().selectTile(null);
       }
     };
     window.addEventListener('keydown', onKey);

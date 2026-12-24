@@ -1,13 +1,15 @@
 /**
- * Хук для проверки и отображения предупреждений о близости при постройке
+ * О чём предупредить игрока до постройки: вне энергосети, штраф соседства, несовместимые соседи.
+ * Спрашивает и ставит `features/placement.ts` — одна дорога для карты и каталога.
  */
 
-import { useState, useCallback } from 'react';
 import { hexDistance } from '../core/math/hexGeometry';
 import type { Building } from '../core/gameTypes';
-import { evaluatePlacementQuality, getBuildingsWithCoordinates } from '../utils/proximityHelpers';
-import { isLocationPowered, getNearestPowerSource } from '../utils/powerGridHelpers';
+import { evaluatePlacementQuality, getBuildingsWithCoordinates } from './proximityHelpers';
+import { isLocationPowered, getNearestPowerSource } from './powerGridHelpers';
 import type { ProximityWarning } from '../components/game/ProximityWarningModal';
+
+const UNPOWERED_ICON = '⚡';
 
 export interface PlacementCheck {
   canPlace: boolean;
@@ -41,9 +43,8 @@ export function checkBuildingPlacement(
     
     if (!isPowered) {
       const nearest = getNearestPowerSource({ x, y }, buildingsWithCoords);
-      const distance = nearest && nearest.coord 
-        ? Math.abs(nearest.coord.x - x) + Math.abs(nearest.coord.y - y)
-        : -1;
+      // В шагах по клеткам карты: сумма разниц координат на шестиугольниках завышала путь (bigplan 71, Б34).
+      const distance = nearest?.coord ? hexDistance(nearest.coord.x, nearest.coord.y, x, y) : -1;
 
       /*
        * Предупреждение, а не запрет. Эта проверка стояла ПОСЛЕ «нет правил близости — всё
@@ -54,9 +55,9 @@ export function checkBuildingPlacement(
        */
       warnings.push({
         level: 'warning',
-        icon: '⚡',
+        icon: UNPOWERED_ICON,
         message: nearest 
-          ? `Здание вне зоны энергопокрытия: работать не будет, пока рядом нет источника. Ближайший — в ${distance} клетках.`
+          ? `Здание вне зоны энергопокрытия: работать не будет, пока рядом нет источника. До ближайшего клеток: ${distance}.`
           : 'Здание вне зоны энергопокрытия: работать не будет. Поставьте рядом генератор или подстанцию.',
       });
     }
@@ -67,7 +68,7 @@ export function checkBuildingPlacement(
     return {
       canPlace: true,
       warnings,
-      quality: warnings.length > 0 ? 'warning' : 'neutral',
+      quality: warnings.length > 0 ? 'unpowered' : 'neutral',
       multiplier: 1,
     };
   }
@@ -165,61 +166,8 @@ export function checkBuildingPlacement(
   return {
     canPlace: !hasBlockers,
     warnings,
-    quality: evaluation.quality,
+    // «Обычное размещение» над словами «работать не будет» успокаивало зря.
+    quality: warnings.some((w) => w.icon === UNPOWERED_ICON) && !hasBlockers ? 'unpowered' : evaluation.quality,
     multiplier: evaluation.multiplier,
-  };
-}
-
-/**
- * Хук для управления модальным окном предупреждений
- */
-export function useProximityWarnings() {
-  const [pendingPlacement, setPendingPlacement] = useState<{
-    x: number;
-    y: number;
-    building: Building;
-    check: PlacementCheck;
-  } | null>(null);
-
-  const requestPlacement = useCallback((
-    x: number,
-    y: number,
-    building: Building,
-    buildings: Building[],
-    tiles: Record<string, string>
-  ): boolean => {
-    const check = checkBuildingPlacement(x, y, building, buildings, tiles);
-
-    // Если есть критические ошибки, сразу блокируем
-    if (!check.canPlace) {
-      setPendingPlacement({ x, y, building, check });
-      return false;
-    }
-
-    // Если качество хорошее и нет предупреждений, размещаем сразу
-    if (check.warnings.length === 0 || 
-        (check.quality === 'optimal' || check.quality === 'good')) {
-      return true;
-    }
-
-    // В остальных случаях показываем модалку
-    setPendingPlacement({ x, y, building, check });
-    return false;
-  }, []);
-
-  const confirmPlacement = useCallback(() => {
-    setPendingPlacement(null);
-    return true;
-  }, []);
-
-  const cancelPlacement = useCallback(() => {
-    setPendingPlacement(null);
-  }, []);
-
-  return {
-    pendingPlacement,
-    requestPlacement,
-    confirmPlacement,
-    cancelPlacement,
   };
 }
