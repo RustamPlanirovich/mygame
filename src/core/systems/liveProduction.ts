@@ -37,7 +37,8 @@ function exhaustedKey({ grid }: LiveProductionState): string {
 
 let cached: { deps: readonly unknown[]; field: ProductionGraph } | null = null;
 
-function fieldGraph(state: LiveProductionState): ProductionGraph {
+/** Мощность поля: сколько здания выпустят, если им ничего не мешает. Общая для всех, менять нельзя. */
+export function fieldProduction(state: LiveProductionState): ProductionGraph {
   const { grid, buildings } = state;
   const exhausted = exhaustedKey(state);
   // Меняются при постройке, сносе, улучшении, смене режима или бонусов — не на каждом шаге.
@@ -68,7 +69,7 @@ function fieldGraph(state: LiveProductionState): ProductionGraph {
 
 /** Ставки поля, сверенные с тем, что сейчас на складе и в энергосети. */
 export function liveProductionGraph(state: LiveProductionState): ProductionGraph {
-  const graph = applyLiveData(fieldGraph(state), {
+  const graph = applyLiveData(fieldProduction(state), {
     resources: state.resources,
     energyProduction: state.energyProduction,
     energyConsumption: state.energyConsumption,

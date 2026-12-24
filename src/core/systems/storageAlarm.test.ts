@@ -10,8 +10,12 @@ describe('тревога «СКЛАД ПОЛОН»', () => {
   });
 
   it('называет ресурсы, которым нет места', () => {
-    expect(fullStorages({ energy: stock(500, 500), ore: stock(1000, 1000), ice: stock(960, 1000), steel: stock(900, 1000) }))
+    expect(fullStorages({ energy: stock(500, 500), ore: stock(1000, 1000), ice: stock(995, 1000), steel: stock(900, 1000) }))
       .toEqual(['ore', 'ice']);
+  });
+
+  it('1455 из 1500 — место ещё есть, и выпуск не стоит (bigplan 73)', () => {
+    expect(fullStorages({ ore: stock(1455, 1500) })).toEqual([]);
   });
 
   it('ресурс без склада полным не бывает', () => {
