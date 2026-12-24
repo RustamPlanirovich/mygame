@@ -296,6 +296,7 @@ import { hullOutputMultiplier } from '../core/systems/hullPenalty';
 import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { fullResources } from '../core/systems/payback';
 import { payTransportFuel } from '../core/systems/transportFuel';
+import { settleFutureWave } from '../core/systems/futureWave';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
 import { playSfx } from '../core/audio/sfx';
@@ -10665,6 +10666,7 @@ function prepareLoadedSave(rawSave: unknown): () => void {
     grid,
     fleet: { ...restored.fleet, ships },
     galaxies: { ...restored.galaxies, platforms },
+    combat: settleFutureWave(restored.combat, restored.lastTick, now),
     icarus,
     demons: {
       ...restored.demons,
