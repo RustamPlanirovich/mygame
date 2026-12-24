@@ -378,7 +378,8 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
         {/* Единый заголовок (Scens/17, §5.4): иконка раздела + название + «назад/закрыть». */}
         <span className="hud-drawer-title flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-sm font-bold">
           <GameIcon icon={MENU_ICON[guardedSection]} size={15} mono />
-          <span className="truncate">{title}</span>
+          {/* Две строки, а не многоточие: «Ежедневные награды» и имена зданий на телефоне обрезались. */}
+          <span className="line-clamp-2 leading-tight">{title}</span>
         </span>
         <button
           type="button"

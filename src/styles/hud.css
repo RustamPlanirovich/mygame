@@ -1240,6 +1240,16 @@ body[data-hud] {
   [data-hud] .hud-drawer .hud-drawer-header {
     height: 44px;
   }
+  [data-hud] .hud-drawer .hud-drawer-title {
+    font-size: 16px;
+    letter-spacing: 0.04em;
+  }
+  /* Кнопки здесь не ниже 40 px, а ряд — 35: тревоги вырастали вниз, закреплённое — в обе стороны, и
+   * строка шла ступенькой. */
+  .hud-topbar-row--low .hud-pins,
+  .hud-topbar-row--low .hud-pins > * {
+    height: 40px;
+  }
 }
 @media (max-height: 500px) {
   .hud-menu-foot {

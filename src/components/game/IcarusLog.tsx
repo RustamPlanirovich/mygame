@@ -151,12 +151,12 @@ export function IcarusLog() {
         <div className="flex items-center">
           <button
             type="button"
-            className="flex min-w-0 flex-1 items-start gap-2 px-2.5 py-1.5 text-left"
+            className={`flex min-w-0 flex-1 gap-2 px-2.5 py-1.5 text-left ${tall ? 'items-start' : 'items-center'}`}
             onClick={toggle}
             aria-expanded={expanded}
             title={expanded ? 'Свернуть' : 'Развернуть последние реплики'}
           >
-            <Radio size={13} className="mt-0.5 shrink-0 text-cyber-blue" />
+            <Radio size={13} className={`shrink-0 text-cyber-blue ${tall ? 'mt-0.5' : ''}`} />
             <span className={`min-w-0 flex-1 text-xs text-cyber-text ${tall ? 'line-clamp-3' : 'truncate'}`}>
               <span className={shown.speaker && !expanded ? 'text-cyber-yellow' : 'text-cyber-blue'}>
                 {expanded ? 'ИКАР' : `${said.name}: `}
