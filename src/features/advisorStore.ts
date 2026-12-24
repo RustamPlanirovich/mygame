@@ -334,6 +334,30 @@ function currentPlayerDebt(): Decimal | null {
   return playerDebt;
 }
 
+/*
+ * ЗАЙМЫ МЕЖДУ ИГРОКАМИ — для «Чистой стоимости» (bigplan 73). null — сервер ещё не отвечал. Нет ни займов, ни
+ * своих предложений — меняться нечему, и после первого ответа больше не спрашиваем: это четыре запроса.
+ */
+let playerLoans: { lent: Decimal; borrowed: Decimal } | null = null;
+let playerLoansAskedAt = 0;
+let playerLoansSettled = false;
+
+function rememberPlayerLoans(asLender: P2PLoan[], asBorrower: P2PLoan[], hasOffers: boolean): void {
+  // Просроченный дотла (`defaulted`) заём — всё ещё долг, пока остаток не погашен.
+  const open = (loans: P2PLoan[]) => loans.filter((l) => l.status === 'active' || l.status === 'defaulted');
+  const left = (loans: P2PLoan[]) =>
+    open(loans).reduce((sum, l) => sum.add(D(l.remainingBalance)), D(0));
+  playerLoans = { lent: left(asLender), borrowed: left(asBorrower) };
+  playerLoansSettled = !hasOffers && open([...asLender, ...asBorrower]).every((l) => D(l.remainingBalance).lte(0));
+}
+
+function refreshPlayerLoans(): void {
+  const age = Date.now() - playerLoansAskedAt;
+  if (!playerLoansSettled && (age < 0 || age >= (playerLoans === null ? PLAYER_DEBT_RETRY_MS : PLAYER_DEBT_REFRESH_MS))) {
+    void useAdvisorStore.getState().fetchMyP2PData();
+  }
+}
+
 /**
  * Номер загруженной партии. Автотрейдер ждёт ответа сервера, а за это время игрок может открыть
  * другой слот: без сверки сделки и статистика старого слота попадали бы в новый.
@@ -679,6 +703,8 @@ export const useAdvisorStore = create<AdvisorStore>()(
       },
 
       fetchMyP2PData: async () => {
+        // Этот ответ расскажет и о долге: отдельный запрос о нём в ближайшие минуты лишний.
+        playerDebtAskedAt = playerLoansAskedAt = Date.now();
         try {
           const [offersRes, lenderRes, borrowerRes, profileRes] = await Promise.all([
             fetchWithAuth('/p2p/my/offers'),
@@ -688,6 +714,13 @@ export const useAdvisorStore = create<AdvisorStore>()(
           ]);
 
           if (borrowerRes.ok) rememberPlayerDebt(borrowerRes.loans);
+          if (borrowerRes.ok && lenderRes.ok) {
+            rememberPlayerLoans(
+              lenderRes.loans,
+              borrowerRes.loans,
+              !offersRes.ok || ((offersRes.offers ?? []) as { status: string }[]).some((o) => o.status === 'active' || o.status === 'open'),
+            );
+          }
           set({
             p2pCreditScore: profileRes.ok ? profileRes.profile.score : get().p2pCreditScore,
             myP2POffers: offersRes.ok ? offersRes.offers : [],
@@ -1307,4 +1340,6 @@ registerAdvisorBridge({
   reset: () => useAdvisorStore.getState().resetAdvisor(),
   dividendYield: (stockId) => useAdvisorStore.getState().getAIDividendYield(stockId),
   playerDebt: currentPlayerDebt,
+  playerLoans: () => playerLoans,
+  refreshPlayerLoans,
 });

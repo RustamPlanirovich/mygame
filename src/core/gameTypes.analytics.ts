@@ -63,10 +63,10 @@ export interface BuildingROI {
   buildingName: string;
   /** Сколько таких стоит на поле. */
   count: number;
-  /** ₡: ресурсы на постройку по ценам рынка плюс цена в кредитах. */
+  /** ₡: цена следующей копии — ресурсы по базовым ценам рынка, энергия один к одному и кредиты. */
   totalCost: Decimal;
   revenuePerSec: Decimal;
-  /** Сырьё по ценам рынка. Энергии здесь нет: рыночной цены у неё нет. */
+  /** Сырьё по тем же ценам. Расхода сети здесь нет — он в `energyPerSec`. */
   inputCostPerSec: Decimal;
   netProfitPerSec: Decimal;
   /** null — здание не окупается. */
@@ -76,6 +76,8 @@ export interface BuildingROI {
   profitability: ProfitabilityLevel;
   /** Расход энергосети, единиц в секунду. */
   energyPerSec: Decimal;
+  /** Чем из выпускаемого склад уже полон: такой выпуск в `revenuePerSec` не входит. */
+  fullOutputs: ResourceType[];
 }
 
 /**

@@ -18,6 +18,8 @@ const field = (level: number, credits: number, energyEfficiency = 1): CollectSta
     grid: { tiles: { '1,1': 'miner_mk1' }, tileLevels: { '1,1': level }, deposits: { '1,1': 'ore' } },
     buildings: [MINER],
     resources: {},
+    prestige: { prestigeCount: 0 },
+    scenario: { completedIds: [], unlockedAll: true },
     energyProduction: D(0), energyConsumption: D(0), energyDemonRent: D(0), energyOther: D(0),
     energyFlow: { tiles: {} },
     energyEfficiency,

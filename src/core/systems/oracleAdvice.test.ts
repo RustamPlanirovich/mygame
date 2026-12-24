@@ -8,7 +8,8 @@
 
 import { describe, expect, it } from 'vitest';
 import type Decimal from 'break_eternity.js';
-import { useGameStore } from '../../features/gameStore';
+import { calculateCost, calculateCreditCost, useGameStore } from '../../features/gameStore';
+import { calculateBuildingROI } from '../../utils/roiCalculator';
 import type { Building, DepositType } from '../gameTypes';
 import { D } from '../math/format';
 import { getTechnologyForBuilding } from '../constants/technologies';
@@ -17,8 +18,8 @@ import { buildingCategory, isBuildingPanelVisible } from '../constants/buildCate
 import { isCultureBuilding } from '../constants/cultureBuildings';
 import { canPlaceOnGrid } from './defensePlacement';
 import { BUILDING_DEPOSIT_REQUIREMENT } from './deposits';
+import { fullResources } from './payback';
 import {
-  energyIsWasted,
   freeDepositTypes,
   isOracleCandidate,
   pickFastestPayback,
@@ -140,63 +141,91 @@ describe('pickFastestPayback', () => {
     ...extra,
   });
   const costOf = (b: Building) => b.baseCost as Partial<Record<string, Decimal>>;
-  // Энергия — 1, руда — 2 ⚡ за штуку, остальное не торгуется.
-  const priceOf = (res: string) => (res === 'energy' ? D(1) : res === 'ore' ? D(2) : null);
+  // Энергия — 1, руда по базовой цене рынка — 2, мусор не торгуется.
+  const none: ReadonlySet<string> = new Set();
   const all = () => true;
 
   it('выбирает здание с самой короткой окупаемостью и считает её в секундах', () => {
     const slow = make('slow', { energy: 100 }, { energy: 1 }); // 100 с
     const fast = make('fast', { ore: 50 }, { ore: 2 }); // 100 ⚡ / 4 ⚡/с = 25 с
-    expect(pickFastestPayback([slow, fast], all, costOf, priceOf)).toEqual({ buildingId: 'fast', roiSeconds: 25 });
+    expect(pickFastestPayback([slow, fast], all, costOf, none)).toEqual({ buildingId: 'fast', roiSeconds: 25 });
   });
 
   it('вход завода вычитается из выработки', () => {
     // 4 ⚡/с выхода минус 2 руды/с × 2 ⚡ = 0 — не окупается; при 1 руде/с — 100 ⚡ / 2 ⚡/с = 50 с.
     const even = make('even', { energy: 100 }, { energy: 4 }, { consumption: { ore: D(2) } });
     const half = make('half', { energy: 100 }, { energy: 4 }, { consumption: { ore: D(1) } });
-    expect(pickFastestPayback([even], all, costOf, priceOf)).toBeNull();
-    expect(pickFastestPayback([half], all, costOf, priceOf)?.roiSeconds).toBe(50);
+    expect(pickFastestPayback([even], all, costOf, none)).toBeNull();
+    expect(pickFastestPayback([half], all, costOf, none)?.roiSeconds).toBe(50);
   });
 
   it('пассивное потребление не делает добытчик первой главы убыточным', () => {
     // Числа Авто-Майнера: 0.6 руды/с по 2 ⚡ = 1.2 ⚡/с при пассивных 1.8 ⚡/с. С вычетом
     // Аналитик на свежей игре не советовал ничего.
     const miner = make('miner', { energy: 100 }, { ore: 0.6 }, { energyConsumption: D(1.8) });
-    expect(pickFastestPayback([miner], all, costOf, priceOf)?.roiSeconds).toBeCloseTo(100 / 1.2);
+    expect(pickFastestPayback([miner], all, costOf, none)?.roiSeconds).toBeCloseTo(100 / 1.2);
   });
 
   it('здание в минус, бесплатное и с выработкой без цены — не советуется', () => {
     const loss = make('loss', { energy: 10 }, { ore: 1 }, { consumption: { energy: D(5) } });
     const free = make('free', {}, { energy: 1 });
-    const unpriced = make('unpriced', { energy: 10 }, { steel: 10 });
-    expect(pickFastestPayback([loss, free, unpriced], all, costOf, priceOf)).toBeNull();
+    const unpriced = make('unpriced', { energy: 10 }, { waste: 10 });
+    expect(pickFastestPayback([loss, free, unpriced], all, costOf, none)).toBeNull();
   });
 
   it('кандидат, не прошедший замки, не советуется, даже если он лучший', () => {
     const best = make('best', { energy: 1 }, { energy: 100 });
     const ok = make('ok', { energy: 100 }, { energy: 1 });
-    expect(pickFastestPayback([best, ok], (b) => b.id !== 'best', costOf, priceOf)?.buildingId).toBe('ok');
+    expect(pickFastestPayback([best, ok], (b) => b.id !== 'best', costOf, none)?.buildingId).toBe('ok');
   });
 
   it('энергия пропадает — станция ничего не приносит, а завод, который её ест, ест даром (bigplan 71)', () => {
     const station = make('station', { ore: 10 }, { energy: 100 });
     const miner = make('miner', { energy: 100 }, { ore: 1 }, { consumption: { energy: D(1) } });
-    expect(pickFastestPayback([station, miner], all, costOf, priceOf)?.buildingId).toBe('station');
-    const wasted = pickFastestPayback([station, miner], all, costOf, priceOf, true);
+    expect(pickFastestPayback([station, miner], all, costOf, none)?.buildingId).toBe('station');
+    const wasted = pickFastestPayback([station, miner], all, costOf, new Set(['energy']));
     // Цена постройки остаётся ценой: 100 ⚡ / 2 ⚡/с = 50 с.
     expect(wasted).toEqual({ buildingId: 'miner', roiSeconds: 50 });
-    expect(pickFastestPayback([station], all, costOf, priceOf, true)).toBeNull();
+    expect(pickFastestPayback([station], all, costOf, new Set(['energy']))).toBeNull();
   });
 });
 
-describe('energyIsWasted', () => {
+describe('одна формула с «Окупаемостью» (bigplan 73)', () => {
+  const costOf = (b: Building) => ({ ...calculateCost(b, 1), credits: calculateCreditCost(b, 1) });
+  const sellers = () => catalog().filter((b) => calculateBuildingROI(b, costOf(b), new Set()) !== null);
+
+  it('про каждое здание каталога оба называют один срок', () => {
+    expect(sellers().length).toBeGreaterThan(40);
+    for (const full of [new Set<string>(), new Set(['ice', 'steel', 'energy'])]) {
+      for (const b of sellers()) {
+        const advice = pickFastestPayback([b], () => true, costOf, full);
+        expect([b.id, advice?.roiSeconds ?? null]).toEqual([b.id, calculateBuildingROI(b, costOf(b), full)!.paybackSeconds]);
+      }
+    }
+  });
+
+  it('добытчик в полный склад не советуют, пока склад не разгрузят', () => {
+    const extractor = catalog().find((b) => b.production.ice && BUILDING_DEPOSIT_REQUIREMENT[b.id])!;
+    expect(pickFastestPayback([extractor], () => true, costOf, new Set())?.buildingId).toBe(extractor.id);
+    expect(pickFastestPayback([extractor], () => true, costOf, new Set(['ice']))).toBeNull();
+    expect(calculateBuildingROI(extractor, costOf(extractor), new Set(['ice']))).toMatchObject({ paybackSeconds: null, fullOutputs: ['ice'] });
+  });
+});
+
+describe('fullResources', () => {
   const stock = (amount: number, max = 500) => ({ amount: D(amount), max: D(max) });
-  it('только при полном накопителе и плюсовом балансе', () => {
-    expect(energyIsWasted(stock(500), D(69))).toBe(true);
-    expect(energyIsWasted(stock(499), D(69))).toBe(true);
-    expect(energyIsWasted(stock(300), D(69))).toBe(false);
-    expect(energyIsWasted(stock(500), D(0))).toBe(false);
-    expect(energyIsWasted(stock(500), D(-3))).toBe(false);
-    expect(energyIsWasted(stock(0, 0), D(5))).toBe(false);
+  const full = (energy: { amount: Decimal; max: Decimal }, net: number) => fullResources({ energy }, D(net)).has('energy');
+
+  it('энергия — только при полном накопителе и плюсовом балансе', () => {
+    expect(full(stock(500), 69)).toBe(true);
+    expect(full(stock(499), 69)).toBe(true);
+    expect(full(stock(300), 69)).toBe(false);
+    expect(full(stock(500), 0)).toBe(false);
+    expect(full(stock(500), -3)).toBe(false);
+    expect(full(stock(0, 0), 5)).toBe(false);
+  });
+
+  it('ресурс — по одному складу, без вместимости полным не бывает', () => {
+    expect([...fullResources({ ice: stock(500), ore: stock(400), steel: stock(900), oil: stock(5, 0) }, D(-1))]).toEqual(['ice', 'steel']);
   });
 });

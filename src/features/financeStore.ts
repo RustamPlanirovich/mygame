@@ -79,6 +79,7 @@ import {
 } from '../utils/loanCalculator';
 import { D, formatNumber } from '../core/math/format';
 import type { BankFacts } from '../core/systems/runLoss';
+import { addNetWorthPoint, netWorthRows, netWorthTotal, type NetWorthRow, type OutsideMoney, type OwnMoney } from '../core/systems/netWorth';
 import { getServerStockPrices } from '../utils/marketApi';
 import { notify } from '../utils/notifications';
 
@@ -257,6 +258,10 @@ export interface AdvisorBridge {
   dividendYield: (stockId: string) => number | null;
   /** Сколько игрок должен другим игрокам сверх залога; null — сервер ещё не ответил. */
   playerDebt: () => Decimal | null;
+  /** Займы между игроками целиком, для «Чистой стоимости»; null — сервер ещё не ответил. */
+  playerLoans: () => { lent: Decimal; borrowed: Decimal } | null;
+  /** Перечитать займы, если пора. */
+  refreshPlayerLoans: () => void;
 }
 
 let advisorBridge: AdvisorBridge | null = null;
@@ -267,6 +272,27 @@ export function registerAdvisorBridge(bridge: AdvisorBridge): void {
   advisorBridge = bridge;
   if (pendingAdvisor !== undefined) bridge.hydrate(pendingAdvisor);
   pendingAdvisor = undefined;
+}
+
+/** Сейф биржи. Мост, а не импорт: marketStore сам импортирует этот файл. */
+export interface VaultBridge {
+  /** Кредиты сейфа вместе с занятыми; null — сервер ещё не ответил. */
+  credits: () => Decimal | null;
+  /** Перечитать, если пора. */
+  refresh: () => void;
+}
+
+let vaultBridge: VaultBridge | null = null;
+
+export function registerVaultBridge(bridge: VaultBridge): void {
+  vaultBridge = bridge;
+}
+
+/** null — сервер ещё не ответил. Мостов нет (юнит-тест стора) — вне партии ничего нет. Зовётся и из рендера: только чтение. */
+function outsideMoney(): OutsideMoney | null {
+  const vault = vaultBridge ? vaultBridge.credits() : D(0);
+  const loans = advisorBridge ? advisorBridge.playerLoans() : { lent: D(0), borrowed: D(0) };
+  return vault && loans ? { vault, ...loans } : null;
 }
 
 /** Ставка, по которой бумага заплатит: прогноз советника, иначе ставка биржи. За час — dividendHourlyRate. */
@@ -293,6 +319,18 @@ function valuate(state: FinanceState, creditsBalance: Decimal) {
     .add(portfolio);
   const totalDebt = outstandingDebt(state.loans);
   return { liquidAssets, totalDebt, netWorth: liquidAssets.sub(totalDebt) };
+}
+
+function ownMoney(state: FinanceState, credits: Decimal): OwnMoney {
+  const sum = (items: readonly { currentValue: string }[]) => items.reduce((total, item) => total.add(D(item.currentValue)), D(0));
+  return {
+    credits,
+    account: D(state.bank.balance),
+    savings: D(state.bank.savingsBalance),
+    stocks: sum(state.positions),
+    funds: sum(state.fundInvestments),
+    bankDebt: outstandingDebt(state.loans),
+  };
 }
 
 // ==========================================
@@ -1475,7 +1513,15 @@ export const useFinanceStore = create<FinanceStore>()(
       
       recalculateNetWorth: (creditsBalance: Decimal) => {
         const state = get();
-        const { liquidAssets, totalDebt, netWorth } = valuate(state, creditsBalance);
+        /*
+         * Предел кредита и дневной лимит акций — по-прежнему от денег партии: сейф переживает престиж, и под
+         * него банк выдавал бы долг, который со сбросом сгорит. «Чистая стоимость» — всё, что есть у игрока.
+         */
+        const { liquidAssets, totalDebt } = valuate(state, creditsBalance);
+        vaultBridge?.refresh();
+        advisorBridge?.refreshPlayerLoans();
+        const outside = outsideMoney();
+        const netWorth = netWorthTotal(netWorthRows(ownMoney(state, creditsBalance), outside));
         
         // Максимальная сумма кредита
         const maxLoanCapacity = calculateMaxLoanCapacity(
@@ -1490,10 +1536,11 @@ export const useFinanceStore = create<FinanceStore>()(
         // точек «за сутки» покрывали 15 секунд (аудит 12.2026, п. 194).
         const lastPoint = state.netWorthHistory[state.netWorthHistory.length - 1];
         const sinceLast = lastPoint ? now - lastPoint.timestamp : Infinity;
-        const newHistory = sinceLast >= 0 && sinceLast < FINANCE_CONFIG.NET_WORTH_POINT_INTERVAL_MS
+        // Пока сейф не загружен, сумма неполная: такая точка нарисовала бы обвал, которого не было.
+        const wait = !outside || (sinceLast >= 0 && sinceLast < FINANCE_CONFIG.NET_WORTH_POINT_INTERVAL_MS);
+        const newHistory = wait
           ? state.netWorthHistory
-          : [...state.netWorthHistory, { timestamp: now, value: netWorth.toString() }]
-              .slice(-FINANCE_CONFIG.MAX_PRICE_HISTORY_POINTS);
+          : addNetWorthPoint(state.netWorthHistory, { timestamp: now, value: netWorth.toString() }, FINANCE_CONFIG.MAX_PRICE_HISTORY_POINTS);
         
         set({
           liquidAssets: liquidAssets.toString(),
@@ -1604,6 +1651,12 @@ export function bankFacts(): BankFacts {
     investments: s.getTotalPortfolioValue(),
     debt: outstandingDebt(s.loans),
   };
+}
+
+/** Слагаемые «Чистой стоимости» на сейчас — те же, из которых `recalculateNetWorth` берёт сумму. */
+export function currentNetWorthRows(): { rows: NetWorthRow[]; whole: boolean } {
+  const outside = outsideMoney();
+  return { rows: netWorthRows(ownMoney(useFinanceStore.getState(), creditsWallet()?.read() ?? D(0)), outside), whole: outside !== null };
 }
 
 export function serializeFinance(): Record<string, unknown> {

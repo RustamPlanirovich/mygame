@@ -167,7 +167,7 @@ export const INITIAL_MARKET = {
   event: INITIAL_MARKET_EVENT,
   nextUpdateAt: Date.now() + MARKET_UPDATE_SECONDS.get() * 1000,
   // Первая точка графика — стартовые цены.
-  history: recordPrices(undefined, baseMarketPricesSnapshot(), Date.now()),
+  history: recordPrices(undefined, baseMarketPricesSnapshot()),
 };
 
 /*

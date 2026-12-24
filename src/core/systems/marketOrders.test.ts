@@ -21,7 +21,7 @@ const order = (patch: Partial<TradingOrder>): TradingOrder => ({
   ...patch,
 });
 const buy = (target: number, amount: number, terms = PLAIN) =>
-  order({ type: 'buy', targetPrice: D(target), amount: D(amount), collateral: buyOrderCollateral(D(target), D(amount), terms) });
+  order({ type: 'buy', targetPrice: D(target), amount: D(amount), collateral: buyOrderCollateral(D(target), D(amount), terms, 'steel') });
 const settle = (orders: TradingOrder[], quote: number, terms = PLAIN, room = 1e9) =>
   settleLimitOrders({ orders, now: NOW, quoteOf: () => D(quote), terms, roomOf: () => D(room) });
 

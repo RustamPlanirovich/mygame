@@ -8,15 +8,16 @@ import {
   contractCredits,
   createContract,
   lateGoodsOutput,
+  speedBonusText,
   type ContractInput,
   type MarketView,
 } from './contracts';
 import { buyUnitPrice, marketQuote, tradeTerms } from './marketPrice';
 import { MARKET_BASE_PRICES_BY_RESOURCE } from '../constants/market';
-import { D } from '../math/format';
+import { D, formatNumber } from '../math/format';
 import { seededRng } from '../math/seededRng';
 import { setTuningOverrides } from '../tuning/tuning';
-import type { Building, Contract } from '../gameTypes';
+import type { Building, Contract, ResourceType } from '../gameTypes';
 
 afterEach(() => setTuningOverrides({}));
 
@@ -40,7 +41,7 @@ const market = (patch: Partial<MarketView> = {}): MarketView => ({
 /** Цена груза считается здесь заново, а не берётся у проверяемого модуля. */
 const buyCargo = (contract: Contract, m: MarketView) =>
   Object.entries(contract.requirements).reduce(
-    (sum, [res, amount]) => sum + buyUnitPrice(marketQuote(m.prices[res]!, m.eventMultiplier), m.terms).mul(amount).toNumber(),
+    (sum, [res, amount]) => sum + buyUnitPrice(marketQuote(m.prices[res]!, m.eventMultiplier), m.terms, res as ResourceType).mul(amount).toNumber(),
     0,
   );
 const total = (contract: Contract, m: MarketView, now: number) => {
@@ -106,6 +107,22 @@ describe('награда', () => {
       // Общая биржа продаёт почти по котировке: больше единицы — и груз выгодно купить там.
       expect(fast).toBeLessThan(1);
     }
+  });
+});
+
+describe('надбавка за скорость словами (bigplan 73)', () => {
+  it('называет всё, что прибавится: кредиты, очки исследований и влияние, — и молчит после половины срока', () => {
+    const contract = createContract(input({ random: seededRng(7) }));
+    const half = (contract.expiresAt - contract.acceptedAt) / 2;
+    const { bonus } = contractCredits(contract, market(), contract.acceptedAt);
+    const text = speedBonusText(contract, bonus, contract.acceptedAt);
+    expect(text).toBe(
+      `+${formatNumber(bonus)} ₡, +${formatNumber(contract.speedBonus!.researchPoints!)} очков исследований, ` +
+      `+${formatNumber(contract.speedBonus!.influence!)} влияния`,
+    );
+    expect(speedBonusText(contract, D(0), contract.acceptedAt + half)).toBeNull();
+    // Кредиты упёрлись в потолок — остальное всё равно прибавится.
+    expect(speedBonusText(contract, D(0), contract.acceptedAt)).toMatch(/^\+[^₡]+ очков исследований, /);
   });
 });
 

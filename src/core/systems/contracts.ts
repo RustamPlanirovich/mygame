@@ -20,7 +20,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import { D } from '../math/format';
+import { D, formatNumber } from '../math/format';
 import { balanceNumber, resourceName, tuneFields, tuneRecord } from '../tuning/balance';
 import type { Building, Contract, ResourceType } from '../gameTypes';
 import type { TradeResourceType } from '../gameTypes.market';
@@ -336,7 +336,7 @@ function cargoBuyCost(contract: Contract, market: MarketView): Decimal | null {
   for (const [res, amount] of Object.entries(contract.requirements)) {
     const price = market.prices[res];
     if (!price) return null;
-    cost = cost.add(buyUnitPrice(marketQuote(price, market.eventMultiplier), market.terms).mul(amount));
+    cost = cost.add(buyUnitPrice(marketQuote(price, market.eventMultiplier), market.terms, res as ResourceType).mul(amount));
   }
   return cost;
 }
@@ -354,4 +354,18 @@ export function contractCredits(
   const cap = cost.mul(CONTRACT_PAYOUT_CAP.get());
   const reward = promised.min(cap);
   return { reward, bonus: extra.min(cap.sub(reward)) };
+}
+
+/**
+ * Надбавка за скорость словами; null — срок прошёл или прибавить нечего. Она идёт ко всей награде, а карточка и
+ * уведомление называли одни кредиты (bigplan 73). `credits` — из contractCredits: они с потолком.
+ */
+export function speedBonusText(contract: Contract, credits: Decimal, now: number): string | null {
+  if (!hasSpeedBonus(contract, now)) return null;
+  const parts = [
+    { amount: credits, unit: '₡' },
+    { amount: contract.speedBonus?.researchPoints ?? D(0), unit: 'очков исследований' },
+    { amount: contract.speedBonus?.influence ?? D(0), unit: 'влияния' },
+  ].filter((part) => part.amount.gt(0));
+  return parts.length > 0 ? parts.map((part) => `+${formatNumber(part.amount)} ${part.unit}`).join(', ') : null;
 }

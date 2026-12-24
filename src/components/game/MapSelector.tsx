@@ -18,6 +18,7 @@ import type { MapDefinition, MapDifficulty, MapSize } from '../../core/gameTypes
 import { MODIFIER_LABEL } from '../../core/gameTypes.maps';
 import { describeMapBonus } from '../../core/systems/mapBonuses';
 import { depositLabel, resourceLabel, technologyLabel } from '../../core/i18n/label';
+import { D, formatNumber } from '../../core/math/format';
 import { GameIcon, IconText } from '../ui/icons';
 
 interface MapSelectorProps {
@@ -293,11 +294,11 @@ function MapPreview({
               key={resource}
               className="px-2 py-1 rounded bg-cyber-blue/20 text-cyber-blue text-sm"
             >
-              {resourceLabel(resource)}: {amount}
+              {resourceLabel(resource)}: {formatNumber(D(amount ?? 0))}
             </span>
           ))}
           <span className="px-2 py-1 rounded bg-cyber-yellow/20 text-cyber-yellow text-sm">
-            <GameIcon icon="💰" /> {map.startingCredits}
+            <GameIcon icon="💰" /> {formatNumber(D(map.startingCredits))} ₡
           </span>
         </div>
       </div>

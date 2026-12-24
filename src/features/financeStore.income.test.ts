@@ -169,6 +169,8 @@ describe('«занял и вложил» не окупается', () => {
     let debt: Decimal | null = null;
     fin.registerAdvisorBridge({
       serialize: () => undefined, hydrate: () => {}, reset: () => {}, dividendYield: () => null, playerDebt: () => debt,
+      playerLoans: () => null,
+      refreshPlayerLoans: () => {},
     });
     // 50 000 своих и 50 000 занятых у игрока — на вкладе.
     give({ savingsBalance: '100000' });

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
-import { payP2PLoanFromVault } from './p2pPayment';
+import { p2pPaidText, payP2PLoanFromVault } from './p2pPayment';
+import { D } from '../../../core/math/format';
 
 const loan = { id: 'loan-1', remainingBalance: '1050.5' };
 
@@ -35,6 +36,15 @@ describe('Платёж по P2P-займу (аудит 12.2026, п. 33)', () => 
   it('сумма больше долга: проверяется и показывается остаток долга, а не введённое', async () => {
     const result = await payP2PLoanFromVault(loan, '999999', deps('1100'));
     expect(result.ok && result.paid.toString()).toBe('1050.5');
+  });
+
+  it('закрытый заём назван закрытым — с залогом и репутацией, частичный — с остатком (bigplan 73)', async () => {
+    const whole = p2pPaidText({ remainingBalance: '300', collateralCredits: '200' }, D(300));
+    expect(whole).toMatch(/^Заём закрыт: возвращено 300.* Залог 200.* свободен.*Репутация заёмщика выросла\.$/);
+    expect(p2pPaidText({ remainingBalance: '300' }, D(300))).not.toContain('Залог');
+    expect(p2pPaidText({ remainingBalance: '300', collateralCredits: '200' }, D(100))).toMatch(/осталось вернуть 200/);
+    const paid = await payP2PLoanFromVault(loan, '999999', deps('1100'));
+    expect(paid.ok && paid.message).toContain('Заём закрыт');
   });
 
   it('остаток неизвестен — решает сервер, его отказ виден игроку', async () => {

@@ -34,7 +34,7 @@ export interface FundDefinition {
 export const FUND_DEFINITIONS: FundDefinition[] = [
   {
     id: 'stable_index',
-    name: 'Stable Index Fund',
+    name: 'Стабильный индекс',
     type: 'index',
     riskLevel: 1,
     hourlyIncome: 0.009,
@@ -50,7 +50,7 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
   },
   {
     id: 'growth_leaders',
-    name: 'Growth Leaders Fund',
+    name: 'Лидеры роста',
     type: 'growth',
     riskLevel: 3,
     hourlyIncome: 0.016,
@@ -66,7 +66,7 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
   },
   {
     id: 'tech_innovation',
-    name: 'Tech Innovation Fund',
+    name: 'Новые технологии',
     type: 'sector',
     riskLevel: 4,
     hourlyIncome: 0.022,
@@ -82,7 +82,7 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
   },
   {
     id: 'high_dividend',
-    name: 'High Dividend Income Fund',
+    name: 'Высокие дивиденды',
     type: 'income',
     riskLevel: 2,
     hourlyIncome: 0.012,
@@ -98,7 +98,7 @@ export const FUND_DEFINITIONS: FundDefinition[] = [
   },
   {
     id: 'balanced_portfolio',
-    name: 'Balanced Portfolio Fund',
+    name: 'Сбалансированный портфель',
     type: 'balanced',
     riskLevel: 2,
     hourlyIncome: 0.011,

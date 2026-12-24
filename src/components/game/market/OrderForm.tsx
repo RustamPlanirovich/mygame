@@ -38,6 +38,7 @@ export function OrderForm() {
   const setActiveTab = useMarketStore((s) => s.setActiveTab);
   const createOrder = useMarketStore((s) => s.createOrder);
   const isLoading = useMarketStore((s) => s.isLoading);
+  const orderPlaced = useMarketStore((s) => s.orderPlaced);
 
   const myFeePercent = useMarketStore((s) => s.myFeePercent);
   const myVipVolume = useMarketStore((s) => s.myVipVolume);
@@ -300,6 +301,19 @@ export function OrderForm() {
         >
           <IconText>{isLoading ? 'Отправка...' : isSell ? '💰 Выставить продажу' : '🛒 Выставить покупку'}</IconText>
         </button>
+
+        {orderPlaced && (
+          <Alert tone="accent">
+            {orderPlaced}{' '}
+            <button
+              type="button"
+              className="min-h-11 underline underline-offset-2 md:min-h-0"
+              onClick={() => setActiveTab('myOrders')}
+            >
+              Мои ордера
+            </button>
+          </Alert>
+        )}
       </form>
     </div>
   );

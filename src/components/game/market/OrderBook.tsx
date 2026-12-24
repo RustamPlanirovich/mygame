@@ -57,7 +57,10 @@ export function OrderBook() {
         {orderBook && (
           <div className="text-xs bg-gray-700 px-2 py-1 rounded">
             <span className="text-gray-400">Спред: </span>
-            <span className="text-yellow-400 font-bold">{formatPrice(orderBook.spread)}</span>
+            {/* Спред — разница двух цен: с одной стороной книги его нет, а «0.00» читалось как «цены сошлись». */}
+            <span className="text-yellow-400 font-bold">
+              {orderBook.bids.length > 0 && orderBook.asks.length > 0 ? formatPrice(orderBook.spread) : '—'}
+            </span>
           </div>
         )}
       </div>

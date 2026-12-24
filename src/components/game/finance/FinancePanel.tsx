@@ -6,6 +6,7 @@
 import { memo, useState, useEffect } from 'react';
 import { useFinanceStore } from '../../../features/financeStore';
 import { useAdvisorStore } from '../../../features/advisorStore';
+import { useMarketStore } from '../../../features/marketStore';
 import { BankAccount } from './BankAccount';
 import { LoanManager } from './LoanManager';
 import { StockMarket } from './StockMarket';
@@ -72,23 +73,29 @@ function FinancePanelImpl({ creditsBalance, onTransfer }: FinancePanelProps) {
     }
   }, [stocksCount, initializeFinance]);
 
+  // Деньги вне партии — сейф биржи и займы между игроками — тоже часть чистой стоимости (bigplan 73).
+  const vaultCredits = useMarketStore((s) => s.vaultCredits);
+  const fetchVault = useMarketStore((s) => s.fetchVault);
+  const myLoansAsBorrower = useAdvisorStore((s) => s.myLoansAsBorrower);
+  const myLoansAsLender = useAdvisorStore((s) => s.myLoansAsLender);
+  const fetchMyP2PData = useAdvisorStore((s) => s.fetchMyP2PData);
+
+  useEffect(() => {
+    void fetchMyP2PData();
+    void fetchVault();
+  }, [fetchMyP2PData, fetchVault]);
+
   // Пересчёт чистой стоимости
   useEffect(() => {
     recalculateNetWorth(creditsBalance);
-  }, [creditsBalance, positions, fundInvestments, loans, recalculateNetWorth]);
+  }, [creditsBalance, positions, fundInvestments, loans, vaultCredits, myLoansAsBorrower, myLoansAsLender, recalculateNetWorth]);
 
   const activeLoans = loans.filter(l => l.status === 'active').length;
 
   // P2P кредиты
-  const myLoansAsBorrower = useAdvisorStore((s) => s.myLoansAsBorrower);
-  const fetchMyP2PData = useAdvisorStore((s) => s.fetchMyP2PData);
-
-  useEffect(() => {
-    fetchMyP2PData();
-  }, [fetchMyP2PData]);
-
   const activeP2PLoans = myLoansAsBorrower.filter(l => l.status === 'active');
-  const p2pDebt = activeP2PLoans.reduce(
+  // Просроченный и не погашенный заём — тоже долг: «Чистая стоимость» его вычитает.
+  const p2pDebt = myLoansAsBorrower.filter((l) => l.status === 'active' || l.status === 'defaulted').reduce(
     (sum, loan) => sum.add(new Decimal(loan.remainingBalance)),
     new Decimal(0)
   );
@@ -188,7 +195,8 @@ function FinancePanelImpl({ creditsBalance, onTransfer }: FinancePanelProps) {
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Фонды</span>
-                    <span><span className="font-mono tabular-nums">{fundInvestments.length}</span> {plural(fundInvestments.length, 'пай', 'пая', 'паёв')}</span>
+                    {/* Считаем фонды, а не паи: «2 пая» стояло там, где паёв было 120. */}
+                    <span><span className="font-mono tabular-nums">{fundInvestments.length}</span> {plural(fundInvestments.length, 'фонд', 'фонда', 'фондов')}</span>
                   </div>
                 </div>
                 <button
@@ -208,7 +216,7 @@ function FinancePanelImpl({ creditsBalance, onTransfer }: FinancePanelProps) {
                 <div className="space-y-2 text-sm">
                   <div className="flex justify-between">
                     <span className="text-slate-400">Активные</span>
-                    <span><span className="font-mono tabular-nums">{activeLoans}</span> кредитов</span>
+                    <span><span className="font-mono tabular-nums">{activeLoans}</span> {plural(activeLoans, 'кредит', 'кредита', 'кредитов')}</span>
                   </div>
                   <div className="flex justify-between">
                     <span className="text-slate-400">Общий долг</span>

@@ -4,6 +4,11 @@
  */
 
 import type { DataPoint } from './gameTypes.analytics';
+
+/** Точка «Чистой стоимости». `whole` — сейф биржи и займы между игроками уже учтены (bigplan 73). */
+export interface NetWorthPoint extends DataPoint {
+  whole?: true;
+}
 import type { PendingIncome } from './systems/investmentIncome';
 import { UI_COLOR, UI_EXTRA } from './tuning/colorParams';
 import type { ColorParam } from './tuning/tuning';
@@ -376,7 +381,7 @@ export interface FinanceState {
   totalDebt: string;
   
   /** История чистой стоимости */
-  netWorthHistory: DataPoint[];
+  netWorthHistory: NetWorthPoint[];
   
   /** Последнее обновление цен акций */
   lastStockUpdate: number;

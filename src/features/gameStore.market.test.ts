@@ -15,7 +15,7 @@ import { D } from '../core/math/format';
 import { POLICIES } from '../core/constants/policies';
 import { upgradeCost } from '../core/constants/progression';
 import { seededRng } from '../core/math/seededRng';
-import type { DemonId, PolicyId, ResourceType, TradingOrder, UpgradeId } from '../core/gameTypes';
+import type { DemonId, PolicyId, ResourceType, TechnologyId, TradingOrder, UpgradeId } from '../core/gameTypes';
 
 const S = () => useGameStore.getState();
 const set = useGameStore.setState;
@@ -149,6 +149,61 @@ describe('купить и продать из ничего нельзя', () => 
       expect(earned.div(sold).lt(spent.div(bought))).toBe(true);
     },
   );
+});
+
+describe('чем торгует «Спот» (bigplan 73)', () => {
+  const openTech = (...ids: TechnologyId[]) =>
+    set((s) => ({
+      prestige: { ...s.prestige, prestigeCount: 5 },
+      research: { ...s.research, technologies: { ...s.research.technologies, ...Object.fromEntries(ids.map((id) => [id, true])) } },
+    }));
+
+  it('бензин со склада продаётся руками по цене рынка, даже если его производство закрыто', () => {
+    setBase({ gasoline: 300 });
+    const before = credits();
+    S().sellResource('gasoline', 100);
+    expect(base('gasoline').toNumber()).toBe(200);
+    const quote = S().market.prices.gasoline.mul(S().market.event.multiplier);
+    expect(credits().sub(before).toNumber()).toBeCloseTo(quote.toNumber() * 100, 6);
+  });
+
+  it('пластик покупается только после своей технологии — и руками, и ордером, и докупкой здания', () => {
+    set((s) => ({ currency: { ...s.currency, credits: D(1e5) } }));
+    const attempt = () => {
+      setBase({ plastic: 0 });
+      set((s) => ({ market: { ...s.market, orders: [] } }));
+      S().buyResource('plastic', 10);
+      S().placeTradingOrder('plastic', 'buy', D(5), D(10));
+      S().setTileMarketPolicy('1,1', 'plastic', { import: true });
+      return {
+        bought: base('plastic').toNumber(),
+        orders: S().market.orders!.length,
+        policy: Boolean(S().grid.marketPolicy?.['1,1']?.plastic?.import),
+      };
+    };
+    const before = credits();
+    expect(attempt()).toEqual({ bought: 0, orders: 0, policy: false });
+    expect(credits().eq(before)).toBe(true);
+
+    openTech('advanced_processing');
+    expect(attempt()).toEqual({ bought: 10, orders: 1, policy: true });
+  });
+
+  it('выключить докупку закрытого ресурса можно всегда', () => {
+    set((s) => ({ grid: { ...s.grid, marketPolicy: { '1,1': { plastic: { import: true } } } } }));
+    S().setTileMarketPolicy('1,1', 'plastic', { import: false });
+    expect(S().grid.marketPolicy?.['1,1']?.plastic?.import).toBe(false);
+  });
+
+  it('круг на изделиях убыточен: «купил — продал» по одной котировке теряет треть', () => {
+    openTech('advanced_processing');
+    set((s) => ({ currency: { ...s.currency, credits: D(1000) } }));
+    setBase({ plastic: 0 });
+    S().buyResource('plastic', 10);
+    const spent = D(1000).sub(credits());
+    S().sellResource('plastic', 10);
+    expect(D(1000).sub(credits()).div(spent).toNumber()).toBeCloseTo(1 - 1 / 1.495, 6);
+  });
 });
 
 describe('лимитные ордера в шаге', () => {

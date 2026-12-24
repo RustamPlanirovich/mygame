@@ -39,11 +39,12 @@ import {
   currentGuildBoosts, guildBoostsForMe, guildBoostStrength, nextGuildBoostChange, setGuildBoosts,
 } from '../core/systems/guildBoosts';
 import type { PricePointDTO } from '../core/gameTypes.market';
-import { orderEscrowRequirement, formatAmount } from './marketEscrow';
+import { orderEscrowRequirement, orderPlacedText, formatAmount } from './marketEscrow';
+import { tradeResourceLabel } from '../core/i18n/label';
 import {
   floorToDepositable, isKnownGameResource, legacyCreditedAt, parseAmountInput, readHeld, vaultName, withdrawRoom,
 } from './vaultBridge';
-import { bankFacts } from './financeStore';
+import { bankFacts, registerVaultBridge } from './financeStore';
 import { runVaultOp, useGameStore } from './gameStore';
 import { newVaultOpId, saveProblemText, type VaultOp } from './savePolicy';
 import { getSaveSession } from './saveRevision';
@@ -154,6 +155,8 @@ interface MarketState {
   orderFormResource: TradeResourceType | null;
   orderFormQuantity: string;
   orderFormPrice: string;
+  /** Чем кончилась последняя заявка из формы; живёт, пока игрок не начал следующую. */
+  orderPlaced: string | null;
 }
 
 interface MarketActions {
@@ -335,6 +338,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   orderFormResource: null,
   orderFormQuantity: '',
   orderFormPrice: '',
+  orderPlaced: null,
 
   // ==========================================
   // ЗАГРУЗКА ДАННЫХ
@@ -492,7 +496,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       return false;
     }
 
-    set({ isLoading: true, error: null });
+    set({ isLoading: true, error: null, orderPlaced: null });
     try {
       /*
        * ЭСКРОУ ПРОВЕРЯЕТСЯ ДО ОТПРАВКИ.
@@ -549,7 +553,12 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
         }
         // Эскроу ушло в locked, а исполнение уже зачислено в сейф.
         get().fetchVault();
-        get().resetOrderForm();
+        // Чистим только количество: сброс всей формы превращал «Продать» в «Купить» и терял ресурс (bigplan 73).
+        const sent = { type: orderFormType, quantity: parsedQuantity.amount, pricePerUnit: parsedPrice.amount };
+        set({
+          orderFormQuantity: '',
+          orderPlaced: orderPlacedText({ ...sent, ...result.order }, tradeResourceLabel(orderFormResource)),
+        });
         return true;
       } else {
         set({ error: errorText(result, 'Ошибка создания ордера') });
@@ -1169,9 +1178,9 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     }
   },
   
-  setOrderFormType: (type) => set({ orderFormType: type }),
-  setOrderFormResource: (resource) => set({ orderFormResource: resource }),
-  setOrderFormQuantity: (quantity) => set({ orderFormQuantity: quantity }),
+  setOrderFormType: (type) => set({ orderFormType: type, orderPlaced: null }),
+  setOrderFormResource: (resource) => set({ orderFormResource: resource, orderPlaced: null }),
+  setOrderFormQuantity: (quantity) => set({ orderFormQuantity: quantity, orderPlaced: null }),
   setOrderFormPrice: (price) => set({ orderFormPrice: price }),
   fillOrderFormFromBook: (type, price) => set((state) => {
     // Ресурс берём у самой книги: пока грузится новая, на экране ещё цены прежнего.
@@ -1184,6 +1193,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     orderFormResource: null,
     orderFormQuantity: '',
     orderFormPrice: '',
+    orderPlaced: null,
   }),
   
   clearError: () => set({ error: null }),
@@ -1217,3 +1227,25 @@ useMarketStore.subscribe((state, previous) => {
 
 // Экспортируем типы для использования в компонентах
 export type { MarketState, MarketActions };
+
+/*
+ * СЕЙФ — ЧАСТЬ «ЧИСТОЙ СТОИМОСТИ» (bigplan 73). Она пишется в историю и при закрытой бирже, поэтому сейф
+ * спрашиваем сами, раз в пять минут — по разу на точку истории: заявку мог исполнить, а долг вернуть другой игрок.
+ */
+const VAULT_RETRY_MS = 60_000;
+const VAULT_REFRESH_MS = 5 * 60_000;
+let vaultAskedAt = 0;
+
+registerVaultBridge({
+  credits: () => {
+    const { vaultLoadedAt, vaultCredits } = useMarketStore.getState();
+    return vaultLoadedAt === 0 ? null : D(vaultCredits.available).add(D(vaultCredits.locked));
+  },
+  refresh: () => {
+    const { vaultLoadedAt, fetchVault } = useMarketStore.getState();
+    const age = Date.now() - Math.max(vaultLoadedAt, vaultAskedAt);
+    if (age >= 0 && age < (vaultLoadedAt === 0 ? VAULT_RETRY_MS : VAULT_REFRESH_MS)) return;
+    vaultAskedAt = Date.now();
+    void fetchVault();
+  },
+});

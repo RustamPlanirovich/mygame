@@ -154,5 +154,12 @@ export const MARKET_RESOURCES: TradeResourceType[] = [
   'fashion', 'jewelry', 'medicine', 'vaccine', 'cryptocurrency',
 ];
 
+/**
+ * Сырьё и сталь — то, чем рынок базы торгует с первой минуты: покупается всегда и без доплаты за
+ * изделия (`market.goods_markup`). Остальное можно купить, когда открыто его производство
+ * (core/systems/spotMarket.ts).
+ */
+export const BASIC_GOODS: readonly TradeResourceType[] = ['ore', 'ice', 'carbon', 'steel'];
+
 /** Тот же список для мест, где под рукой любой ResourceType: `includes` не примет более узкий тип. */
 export const TRADEABLE_RESOURCES: ResourceType[] = MARKET_RESOURCES;

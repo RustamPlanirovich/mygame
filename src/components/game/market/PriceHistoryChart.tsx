@@ -11,9 +11,11 @@ import { useMarketStore } from '../../../features/marketStore';
 import { LineChart } from '../analytics/charts/LineChart';
 import { formatPrice } from '../../../utils/marketApi';
 import { resourceLabel } from '../../../core/i18n/label';
+import { priceSeries } from './priceSeries';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
 
 const HOURS = 24;
+const SOURCE_NOTE = { deal: '', lastDeal: ' (последняя сделка)', quote: ' (котировка)' } as const;
 
 // `{ resource: id }`, а не `{ resource }`: проверка подписей (tools/check-raw-labels.mjs) не
 // отличает деструктуризацию в сигнатуре от JSX-выражения с сырым id.
@@ -31,11 +33,11 @@ export function PriceHistoryChart({ resource: id }: { resource: TradeResourceTyp
 
   const data = useMemo(
     () =>
-      (points ?? []).map((p) => ({
+      priceSeries(points ?? []).map((p) => ({
         time: p.t,
         timeLabel: new Date(p.t).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }),
         value: p.price,
-        displayValue: `${formatPrice(String(p.price))}${p.synthetic ? ' (котировка)' : ''}`,
+        displayValue: `${formatPrice(String(p.price))}${SOURCE_NOTE[p.source]}`,
       })),
     [points],
   );

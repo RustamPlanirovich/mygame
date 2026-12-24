@@ -9,38 +9,32 @@ import { ContractsPanel } from './ContractsPanel';
 import { TradingPanel } from './TradingPanel';
 import { GlobalMarketPanel } from './market/GlobalMarketPanel';
 import { GameIcon } from '../ui/icons';
-import { Alert } from '../ui';
 import { buyPreview, checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
-import { SPOT_RESOURCES } from '../../core/systems/marketHistory';
+import { buildingGateOf } from '../../core/systems/buildingAccess';
+import { spotBuyLock } from '../../core/systems/spotMarket';
+import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
+import { GoodsPicker } from './market/GoodsPicker';
 import { buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf } from '../../core/systems/marketPrice';
 
-function PriceChart({ points }: { points: Array<{ t: number; price: string }> }) {
-  const samples = useMemo(() => {
-    const s = points
-      .map((p) => ({ t: p.t, v: Number(p.price) }))
-      .filter((p) => Number.isFinite(p.t) && Number.isFinite(p.v));
-    return s;
-  }, [points]);
-
-  if (samples.length < 2) {
-    return <div className="text-xs text-cyber-gray-light">Недостаточно данных для графика.</div>;
+function PriceChart({ points }: { points: readonly number[] }) {
+  if (points.length < 2) {
+    return <div className="text-xs text-cyber-gray-light">График появится со следующим обновлением цен.</div>;
   }
 
-  const min = Math.min(...samples.map((p) => p.v));
-  const max = Math.max(...samples.map((p) => p.v));
+  const min = Math.min(...points);
+  const max = Math.max(...points);
   const span = max - min || 1;
 
-  const pts = samples
-    .map((p, idx) => {
-      const x = (idx / (samples.length - 1)) * 100;
-      const y = 100 - ((p.v - min) / span) * 100;
+  const pts = points
+    .map((price, idx) => {
+      const x = (idx / (points.length - 1)) * 100;
+      const y = 100 - ((price - min) / span) * 100;
       return `${x.toFixed(2)},${y.toFixed(2)}`;
     })
     .join(' ');
 
-  const last = samples[samples.length - 1];
   const lastX = 100;
-  const lastY = 100 - ((last.v - min) / span) * 100;
+  const lastY = 100 - ((points[points.length - 1] - min) / span) * 100;
 
   return (
     <svg viewBox="0 0 100 100" className="w-full h-20">
@@ -96,14 +90,19 @@ export function MarketPanel() {
   const terms = tradeTermsOf(activePolicies, researchLevels);
   const quote = marketQuote(basePrice, eventMult);
   const sellUnit = sellUnitPrice(quote, terms);
-  const buyUnit = buyUnitPrice(quote, terms);
+  const buyUnit = buyUnitPrice(quote, terms, selected);
+  const buyPriceOf = (r: TradeResourceType) => buyUnitPrice(marketQuote(market.prices[r], eventMult), terms, r);
+
+  const openToBuy = useOpenSpotGoods();
+  // Причину считаем только у закрытого товара: у открытого её нет, а расчёт обходит весь каталог.
+  const buyLock = useMemo(() => {
+    if (openToBuy.has(selected)) return null;
+    const s = useGameStore.getState();
+    return spotBuyLock(selected, s.buildings, buildingGateOf(s));
+  }, [openToBuy, selected]);
 
   const points = market.history?.[selected] ?? [];
-  const chartStats = useMemo(() => {
-    const nums = points.map((p) => Number(p.price)).filter((n) => Number.isFinite(n));
-    if (nums.length < 2) return null;
-    return { min: D(Math.min(...nums)), max: D(Math.max(...nums)) };
-  }, [points]);
+  const chartStats = points.length < 2 ? null : { min: D(Math.min(...points)), max: D(Math.max(...points)) };
 
   const qtyNum = Number(String(qty).replace(',', '.'));
   const qtyDec = Number.isFinite(qtyNum) && qtyNum > 0 ? D(qtyNum) : D(0);
@@ -113,14 +112,15 @@ export function MarketPanel() {
   /*
    * Замечание про склад. buyResource молча урезает покупку до свободного места, а на
    * полном складе кнопка «Купить» просто гаснет — без объяснения, почему. Считаем то же
-   * самое заранее и говорим вслух.
+   * самое заранее и говорим вслух — обычной строкой: красная плашка «покупка не пройдёт» встречала
+   * того, кто открыл «Рынок» продать лишнее (bigplan 73).
    */
   const buyRoom = checkStorageRoom(qtyDec, have, resources[selected].max);
   const buyRoomNotice = sellingAll ? null : storageRoomNotice(buyRoom, TRADE_LABEL[selected], 'clamp');
   const affordable = buyUnit.gt(0) ? credits.div(buyUnit).max(D(0)) : D(0);
   const maxBuy = buyRoom.room.min(affordable);
 
-  const canBuy = qtyDec.gt(0) && maxBuy.gt(0);
+  const canBuy = !buyLock && qtyDec.gt(0) && maxBuy.gt(0);
   const canSell = qtyDec.gt(0) && have.gt(0);
 
   // За то, что купится и продастся на самом деле: кнопки берут не больше места, денег и запаса.
@@ -205,6 +205,9 @@ export function MarketPanel() {
           resources={resources}
           credits={credits}
           canBuy={canBuy}
+          buyLock={buyLock}
+          openToBuy={openToBuy}
+          buyPriceOf={buyPriceOf}
           canSell={canSell}
           preview={preview}
           estSellGain={estSellGain}
@@ -238,6 +241,9 @@ function SpotTradingContent({
   resources,
   credits,
   canBuy,
+  buyLock,
+  openToBuy,
+  buyPriceOf,
   canSell,
   preview,
   estSellGain,
@@ -254,34 +260,19 @@ function SpotTradingContent({
   qtyNum,
   qtyDec,
 }: any) {
+  const openSection = useUiStore((s) => s.open);
   return (
       <div className="space-y-3">
         {/* Выбор ресурса */}
         <div className="cyber-panel">
           <div className="text-xs text-cyber-text-dim mb-2"><GameIcon icon="📦" /> Ресурсы</div>
-          <div className="flex gap-2 overflow-x-auto pb-1">
-            {SPOT_RESOURCES.map((r) => {
-              const isActive = r === selected;
-              return (
-                <button
-                  key={r}
-                  className={`flex-shrink-0 px-3 py-2 rounded-lg border transition-all ${
-                    isActive 
-                      ? 'bg-cyber-blue/10 border-cyber-blue' 
-                      : 'border-cyber-gray/40 hover:border-cyber-blue/60'
-                  }`}
-                  onClick={() => setSelected(r)}
-                >
-                  <div className={`text-sm font-medium ${isActive ? 'text-cyber-blue' : 'text-cyber-text'}`}>
-                    {TRADE_LABEL[r]}
-                  </div>
-                  <div className="text-xs text-cyber-text-dim font-mono">
-                    {formatNumber(resources[r].amount)}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
+          <GoodsPicker
+            selected={selected}
+            onSelect={setSelected}
+            resources={resources}
+            openToBuy={openToBuy}
+            buyPriceOf={buyPriceOf}
+          />
         </div>
 
         {/* Заголовок и кредиты */}
@@ -343,9 +334,7 @@ function SpotTradingContent({
             </div>
             <div className="text-cyber-text-dim">
               Место на складе:{' '}
-              <span className={buyRoom.isFull ? 'text-cyber-red' : 'text-cyber-text'}>
-                {formatNumber(buyRoom.room)}
-              </span>
+              <span className="text-cyber-text">{formatNumber(buyRoom.room)}</span>
             </div>
           </div>
 
@@ -361,12 +350,25 @@ function SpotTradingContent({
           )}
 
           {/* Замечание про склад показываем ДО кнопки: после нажатия объяснять уже поздно. */}
-          {buyRoomNotice && (
-            <div className="mb-3">
-              <Alert tone={buyRoom.isFull ? 'danger' : 'warning'} title={buyRoomNotice.title}>
-                {buyRoomNotice.text}
-              </Alert>
+          {buyLock ? (
+            <div className="mb-3 text-xs text-cyber-text">
+              {buyLock.text}{' '}
+              {buyLock.kind && (
+                <button
+                  type="button"
+                  className="min-h-11 text-cyber-blue underline md:min-h-0"
+                  onClick={() => openSection(buyLock.kind === 'technology' ? 'research' : 'prestige')}
+                >
+                  Открыть «{buyLock.kind === 'technology' ? 'Исследования' : 'Престиж'}»
+                </button>
+              )}
             </div>
+          ) : (
+            buyRoomNotice && (
+              <div className="mb-3 text-xs text-cyber-text-dim">
+                {buyRoomNotice.title}. {buyRoomNotice.text}
+              </div>
+            )
           )}
 
           <button

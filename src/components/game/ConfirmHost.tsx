@@ -13,6 +13,7 @@ export function ConfirmHost() {
       message={request.message}
       type={request.type}
       confirmText={request.confirmText}
+      cancelText={request.cancelText}
       onConfirm={() => answer(true)}
       onCancel={() => answer(false)}
     />

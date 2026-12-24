@@ -5,15 +5,16 @@
  * 30 секунд. Пороги подбираем лучшие из возможных задним числом: живой игрок заработает меньше.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { PolicyId, UpgradeId } from '../gameTypes';
+import type { PolicyId, TradeResourceType, UpgradeId } from '../gameTypes';
+import { FUND_DEFINITIONS } from '../constants/funds';
+import { BASIC_GOODS, MARKET_RESOURCES } from '../constants/market';
 import { POLICIES } from '../constants/policies';
 import { INITIAL_RESOURCES } from '../constants/initialState';
 import { D } from '../math/format';
 import { seededRng } from '../math/seededRng';
 import { setTuningOverrides } from '../tuning/tuning';
 import { MARKET_EVENTS, MARKET_UPDATE_SECONDS, baseMarketPricesSnapshot, rollEvent, updateMarketPrices } from './baseMarket';
-import { SPOT_RESOURCES } from './marketHistory';
-import { buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf } from './marketPrice';
+import { buyMultiplier, buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf, type TradeTerms } from './marketPrice';
 
 const NO_LEVELS = {} as Record<UpgradeId, number>;
 const PLAIN = tradeTermsOf([], NO_LEVELS);
@@ -23,48 +24,56 @@ const allBonuses = () => tradeTermsOf(Object.keys(POLICIES) as PolicyId[], { tra
 const UPDATES = 6_000;
 const HOURS = (UPDATES * MARKET_UPDATE_SECONDS.get()) / 3600;
 
-/** Котировки ресурсов «Спота» по ходу партии, в долях базовой цены. */
-function quotes(seed: number): number[][] {
+/** Котировки товаров по ходу партии, в долях базовой цены. */
+function quotes(seed: number, goods: readonly TradeResourceType[] = BASIC_GOODS): number[][] {
   vi.spyOn(Math, 'random').mockImplementation(seededRng(seed));
   const base = baseMarketPricesSnapshot();
   let prices = baseMarketPricesSnapshot();
-  const series: number[][] = SPOT_RESOURCES.map(() => []);
+  const series: number[][] = goods.map(() => []);
   for (let i = 0; i < UPDATES; i++) {
     const event = rollEvent();
     prices = updateMarketPrices(prices);
-    SPOT_RESOURCES.forEach((r, k) => series[k].push(marketQuote(prices[r], event.multiplier).div(base[r]).toNumber()));
+    goods.forEach((r, k) => series[k].push(marketQuote(prices[r], event.multiplier).div(base[r]).toNumber()));
   }
   vi.restoreAllMocks();
   return series;
 }
 
-/** Доход лучшей пары порогов за час, в долях цены полного склада этих ресурсов. */
-function bestCycleIncome(series: number[][], terms: { sell: number; buy: number }): number {
+/** Цена полного склада новой игры по базовым ценам. */
+const stockValues = (goods: readonly TradeResourceType[] = BASIC_GOODS): number[] => {
+  const base = baseMarketPricesSnapshot();
+  return goods.map((r) => base[r].mul(INITIAL_RESOURCES[r].max).toNumber());
+};
+const sum = (values: number[]) => values.reduce((a, b) => a + b, 0);
+
+/** Доход лучшей пары порогов, ₡ в час: каждый товар скупают на весь склад. */
+function bestCycleIncome(series: number[][], terms: TradeTerms, goods: readonly TradeResourceType[] = BASIC_GOODS): number {
+  const values = stockValues(goods);
+  // Порог вне размаха котировок не срабатывает ни разу: такие пары не считаем, ответ от этого не меняется.
+  const min = Math.min(...series.map((line) => line.reduce((a, b) => Math.min(a, b))));
+  const max = Math.max(...series.map((line) => line.reduce((a, b) => Math.max(a, b))));
   let best = 0;
   for (let low = 0.5; low <= 1.1; low += 0.05) {
-    for (let high = 1; high <= 2; high += 0.05) {
+    if (low < min) continue;
+    for (let high = 1; high <= 2 && high <= max; high += 0.05) {
       let profit = 0;
-      for (const line of series) {
+      series.forEach((line, k) => {
+        const buy = buyMultiplier(terms, goods[k]);
         let paid = 0;
         for (const quote of line) {
-          if (!paid && quote <= low) paid = quote * terms.buy;
+          if (!paid && quote <= low) paid = quote * buy;
           else if (paid && quote >= high) {
-            profit += quote * terms.sell - paid;
+            profit += (quote * terms.sell - paid) * values[k];
             paid = 0;
           }
         }
-      }
+      });
       best = Math.max(best, profit);
     }
   }
-  return best / series.length / HOURS;
+  return best / HOURS;
 }
 
-/** Склад новой игры, забитый под завязку, по базовым ценам. */
-const startStockValue = () => {
-  const base = baseMarketPricesSnapshot();
-  return SPOT_RESOURCES.reduce((sum, r) => sum + base[r].mul(INITIAL_RESOURCES[r].max).toNumber(), 0);
-};
 /** Столько зарабатывала база второй главы в прохождении, ₡ в час (23 ₡/с). */
 const CHAPTER_TWO_INCOME = 23 * 3600;
 
@@ -79,7 +88,7 @@ describe('события рынка', () => {
     const cheap = marketQuote(D(100), Math.min(...multipliers));
     const dear = marketQuote(D(100), Math.max(...multipliers));
     for (const terms of [PLAIN, allBonuses()]) {
-      expect(sellUnitPrice(dear, terms).lt(buyUnitPrice(cheap, terms)), JSON.stringify(terms)).toBe(true);
+      expect(sellUnitPrice(dear, terms).lt(buyUnitPrice(cheap, terms, 'ore')), JSON.stringify(terms)).toBe(true);
     }
   });
 
@@ -90,8 +99,20 @@ describe('события рынка', () => {
 
 describe('«покупаю на дне, продаю на пике»', () => {
   it('приносит не больше двух процентов дохода базы второй главы', () => {
-    const income = bestCycleIncome(quotes(72), PLAIN) * startStockValue();
-    expect(income / CHAPTER_TWO_INCOME).toBeLessThan(0.02);
+    expect(bestCycleIncome(quotes(72), PLAIN) / CHAPTER_TWO_INCOME).toBeLessThan(0.02);
+  });
+
+  // «Спот» продаёт полсотни товаров, и скупщик кладёт деньги сразу во все (bigplan 73).
+  it('на всех товарах рынка доходность ниже самого скромного фонда', () => {
+    const series = quotes(72, MARKET_RESOURCES);
+    const stock = sum(stockValues(MARKET_RESOURCES));
+    const worstFund = Math.min(...FUND_DEFINITIONS.map((f) => f.hourlyIncome));
+    expect(bestCycleIncome(series, PLAIN, MARKET_RESOURCES) / stock).toBeLessThan(worstFund / 10);
+
+    // Без доплаты за изделия рынок обгонял лучший фонд — проверка это видит.
+    setTuningOverrides({ 'market.goods_markup': 0 });
+    const bestFund = Math.max(...FUND_DEFINITIONS.map((f) => f.hourlyIncome));
+    expect(bestCycleIncome(series, PLAIN, MARKET_RESOURCES) / stock).toBeGreaterThan(bestFund);
   });
 
   it('торговые бонусы круг не раздувают: доля от выручки та же, что без них', () => {
@@ -110,7 +131,6 @@ describe('«покупаю на дне, продаю на пике»', () => {
       'market.event.boom.multiplier': 1.2,
       'market.event.crisis.multiplier': 0.5,
     });
-    const income = bestCycleIncome(quotes(72), PLAIN) * startStockValue();
-    expect(income / CHAPTER_TWO_INCOME).toBeGreaterThan(1);
+    expect(bestCycleIncome(quotes(72), PLAIN) / CHAPTER_TWO_INCOME).toBeGreaterThan(1);
   });
 });

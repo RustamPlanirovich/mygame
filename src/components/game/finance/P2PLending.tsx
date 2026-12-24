@@ -16,6 +16,7 @@ import { GameIcon } from '../../ui/icons';
 import { p2pBorrowMessage, p2pBorrowTerms } from '../../../core/systems/p2pTerms';
 import { askConfirm } from '../../../features/confirmStore';
 import { notify } from '../../../utils/notifications';
+import { p2pPaidText } from './p2pPayment';
 
 type P2PTab = 'market' | 'my-offers' | 'as-lender' | 'as-borrower' | 'create' | 'requests';
 
@@ -138,7 +139,8 @@ function P2PLendingImpl() {
   };
 
   const handlePayLoan = async (loan: P2PLoan, amount: string) => {
-    const payAmount = D(amount);
+    // Больше остатка долга сервер не спишет — и проверять, и показывать надо столько же.
+    const payAmount = D(amount).min(D(loan.remainingBalance));
     if (payAmount.gt(availableCredits)) {
       notify.error('Недостаточно кредитов в сейфе');
       return;
@@ -146,7 +148,7 @@ function P2PLendingImpl() {
 
     const result = await payP2PLoan(loan.id, amount);
     if (result.success) {
-      notify.success(`Платёж ${formatNumber(payAmount)} ₡ проведён`);
+      notify.success(p2pPaidText(loan, payAmount));
     } else {
       notify.error(result.error ?? 'Платёж не прошёл');
     }

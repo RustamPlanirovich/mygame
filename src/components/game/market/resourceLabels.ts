@@ -10,6 +10,8 @@
 import { MARKET_RESOURCES as TRADEABLE_RESOURCES } from '../../../core/constants/market';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
 import { resourceLabel } from '../../../core/i18n/label';
+import { amountInText } from '../../../features/marketEscrow';
+import { parseAmountInput } from '../../../features/vaultBridge';
 
 export { TRADEABLE_RESOURCES };
 
@@ -24,4 +26,12 @@ export const RESOURCE_NAMES = Object.defineProperties(
 /** Название ресурса или самого ключа сейфа ('__credits__' -> «Кредиты»). */
 export function vaultResourceName(resource: string): string {
   return resource === '__credits__' ? 'Кредиты' : resourceLabel(resource);
+}
+
+/** «Кредиты, 100 ₡» и «Сталь, 40»: сообщение о переводе без суммы не давало проверить, то ли ушло (bigplan 73). */
+export function vaultAmountText(resource: string, input: string): string {
+  // Как ввёл игрок, так и принято: «1 000,5» — то же число, что ушло на сервер.
+  const parsed = parseAmountInput(input);
+  const amount = 'amount' in parsed ? amountInText(parsed.amount) : input;
+  return `${vaultResourceName(resource)}, ${amount}${resource === '__credits__' ? ' ₡' : ''}`;
 }

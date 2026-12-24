@@ -16,6 +16,9 @@ import { ConfirmDialog } from '../ConfirmDialog';
 import { GuildMembers, GuildRoleLabel } from './GuildMembers';
 import { GuildTreasury } from './GuildTreasury';
 import * as guildApi from '../../../utils/guildApi';
+import { askConfirm } from '../../../features/confirmStore';
+import { amountInText } from '../../../features/marketEscrow';
+import { checkDeposit, depositQuestion, exactCredits, freeVaultCredits, leaveMessage } from './guildTexts';
 
 const BONUS_INFO: Record<GuildBonus, { emoji: string; title: string; description: string }> = {
   trade_fee_reduction: {
@@ -59,6 +62,9 @@ export function GuildPanel() {
   const fetchGuilds = useMarketStore((s) => s.fetchGuilds);
   const fetchGuildChat = useMarketStore((s) => s.fetchGuildChat);
   const fetchVault = useMarketStore((s) => s.fetchVault);
+  const vaultCredits = useMarketStore((s) => s.vaultCredits);
+  const vaultLoadedAt = useMarketStore((s) => s.vaultLoadedAt);
+  const setActiveTab = useMarketStore((s) => s.setActiveTab);
   const sendGuildMessage = useMarketStore((s) => s.sendGuildMessage);
   const isLoading = useMarketStore((s) => s.isLoading);
 
@@ -67,6 +73,7 @@ export function GuildPanel() {
   const [newGuildName, setNewGuildName] = useState('');
   const [newGuildTag, setNewGuildTag] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
+  const [depositDone, setDepositDone] = useState<string | null>(null);
   const [chatMessage, setChatMessage] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -75,7 +82,9 @@ export function GuildPanel() {
   useEffect(() => {
     fetchMyGuild();
     fetchGuilds();
-  }, [fetchMyGuild, fetchGuilds]);
+    // Взнос берётся из сейфа биржи: остаток показываем рядом с полем, поэтому он нужен свежим.
+    void fetchVault();
+  }, [fetchMyGuild, fetchGuilds, fetchVault]);
 
   const myGuildId = myGuild?.id;
   useEffect(() => {
@@ -91,10 +100,13 @@ export function GuildPanel() {
     const interval = setInterval(() => {
       void fetchGuilds(searchQuery);
       // Об усилении гильдия узнаёт событием, а о чужом взносе и новом участнике — только так.
-      if (myGuildId) void refreshMyGuild();
+      if (!myGuildId) return;
+      void refreshMyGuild();
+      // Сделка могла пополнить сейф: по старому остатку форма взноса отказала бы зря.
+      void fetchVault();
     }, 30_000);
     return () => clearInterval(interval);
-  }, [fetchGuilds, refreshMyGuild, searchQuery, myGuildId]);
+  }, [fetchGuilds, refreshMyGuild, fetchVault, searchQuery, myGuildId]);
 
   const partners = guilds.filter(guild => guild.membershipClosed).map(guild => (
     <GuildDevelopmentCard key={guild.id} guild={guild} />
@@ -121,6 +133,8 @@ export function GuildPanel() {
   };
 
   const tagProblem = guildTagProblem(newGuildTag);
+  const vaultFree = freeVaultCredits(vaultCredits, vaultLoadedAt);
+  const deposit = checkDeposit(depositAmount, vaultFree);
 
   const handleCreateGuild = async () => {
     if (await act(guildApi.createGuild(newGuildName.trim(), newGuildTag))) {
@@ -142,9 +156,14 @@ export function GuildPanel() {
   };
 
   const handleDeposit = async () => {
-    if (!myGuild) return;
-    if (await act(guildApi.depositToTreasury(myGuild.id, depositAmount.trim().replace(',', '.')))) {
+    if (!myGuild || !deposit.amount) return;
+    const amount = deposit.amount;
+    setDepositDone(null);
+    // Вопрос — всегда: вернуть взнос нельзя, а уходил он с одного нажатия (bigplan 73).
+    if (!(await askConfirm(depositQuestion(amount, myGuild.name)))) return;
+    if (await act(guildApi.depositToTreasury(myGuild.id, amount))) {
       setDepositAmount('');
+      setDepositDone(`Внесено в казну: ${exactCredits(amount)} ₡.`);
       void fetchMyGuild();
       // Взнос списан из сейфа — его остаток на соседней вкладке устарел.
       void fetchVault();
@@ -236,23 +255,38 @@ export function GuildPanel() {
           </div>
 
           {/* Взнос в казну */}
+          <div className="mb-1 flex flex-wrap items-center gap-x-2 text-xs text-gray-400">
+            <span>В сейфе биржи: {vaultFree === null ? '…' : `${amountInText(vaultFree)} ₡`}</span>
+            <button
+              type="button"
+              className="min-h-11 text-blue-400 underline underline-offset-2 md:min-h-0"
+              onClick={() => setActiveTab('vault')}
+            >
+              Пополнить
+            </button>
+          </div>
           <div className="flex gap-2">
             <input
               inputMode="decimal"
               value={depositAmount}
-              onChange={(e) => setDepositAmount(e.target.value)}
+              onChange={(e) => {
+                setDepositAmount(e.target.value);
+                setDepositDone(null);
+              }}
               placeholder="Сумма взноса, ₡"
               aria-label="Сумма взноса в казну"
               className="flex-1 bg-gray-700 border border-gray-600 rounded-lg px-3 py-2 text-white"
             />
             <button
               onClick={handleDeposit}
-              disabled={!depositAmount.trim() || busy}
+              disabled={!deposit.amount || busy}
               className="px-4 py-2 bg-yellow-600 hover:bg-yellow-500 disabled:bg-gray-600 rounded-lg font-medium"
             >
               <GameIcon icon="💰" /> Внести
             </button>
           </div>
+          {deposit.problem && <p className="mt-1 text-xs text-red-400">{deposit.problem}</p>}
+          {depositDone && <p className="mt-1 text-xs text-green-400" role="status">{depositDone}</p>}
           <p className="mt-1 text-xs text-gray-400">
             Взнос списывается из вашего сейфа биржи и не возвращается. Опыт гильдии зависит от того, сколько внесено
             за всё время, поэтому делить взнос на части незачем, а траты казны опыт не уменьшают.
@@ -311,7 +345,7 @@ export function GuildPanel() {
         <ConfirmDialog
           isOpen={confirmLeave}
           title="Покинуть гильдию?"
-          message="Вы потеряете бонусы гильдии и доступ к её чату. Внесённое в казну не возвращается."
+          message={leaveMessage(myGuild.boosts, myGuild.boosts?.serverNow ?? 0)}
           type="warning"
           confirmText="Покинуть"
           onConfirm={() => void handleLeaveGuild()}

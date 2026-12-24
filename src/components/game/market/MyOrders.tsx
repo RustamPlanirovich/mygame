@@ -26,7 +26,7 @@ export function MyOrders() {
   const completedOrders = myOrders.filter(o => o.status !== 'open' && o.status !== 'partial');
 
   const handleCancel = async (orderId: string) => {
-    if (await askConfirm({ title: 'Отменить ордер?', message: 'Неисполненный остаток вернётся в сейф биржи.', confirmText: 'Отменить ордер' })) {
+    if (await askConfirm({ title: 'Отменить ордер?', message: 'Неисполненный остаток вернётся в сейф биржи.', confirmText: 'Отменить ордер', cancelText: 'Оставить' })) {
       await cancelOrder(orderId);
     }
   };
@@ -157,18 +157,17 @@ export function MyOrders() {
           </div>
         )}
 
-        {/* Шесть колонок не влезают в панель — таблица прокручивается вбок целиком. */}
+        {/* Пять колонок по ширине панели: шестая, «Дата», уезжала за край, и дату видел только догадавшийся прокрутить. */}
         {completedOrders.length > 0 && (
           <div className="-mx-1 overflow-x-auto px-1">
-            <table className="w-full min-w-[440px] text-xs">
+            <table className="w-full text-xs">
               <thead>
                 <tr className="text-gray-400 border-b border-gray-700">
                   <th className="whitespace-nowrap py-1.5 pr-1.5 text-left">Тип</th>
                   <th className="whitespace-nowrap py-1.5 pr-1.5 text-left">Ресурс</th>
                   <th className="whitespace-nowrap py-1.5 pr-1.5 text-right">Кол-во</th>
                   <th className="whitespace-nowrap py-1.5 pr-1.5 text-right">Цена</th>
-                  <th className="whitespace-nowrap py-1.5 pr-1.5 text-left">Статус</th>
-                  <th className="whitespace-nowrap py-1.5 text-right">Дата</th>
+                  <th className="whitespace-nowrap py-1.5 text-right">Итог и дата</th>
                 </tr>
               </thead>
               <tbody className="tabular-nums">
@@ -181,7 +180,7 @@ export function MyOrders() {
                           <IconText>{order.type === 'buy' ? '🛒' : '💰'}</IconText>
                         </span>
                       </td>
-                      <td className="whitespace-nowrap py-1.5 pr-1.5">
+                      <td className="py-1.5 pr-1.5">
                         {RESOURCE_NAMES[order.resource as TradeResourceType] || order.resource}
                       </td>
                       <td className="whitespace-nowrap py-1.5 pr-1.5 text-right">
@@ -190,11 +189,9 @@ export function MyOrders() {
                       <td className="whitespace-nowrap py-1.5 pr-1.5 text-right text-yellow-400">
                         {formatPrice(order.pricePerUnit)}
                       </td>
-                      <td className={`whitespace-nowrap py-1.5 pr-1.5 ${status.color}`}>
+                      <td className={`whitespace-nowrap py-1.5 text-right ${status.color}`}>
                         <IconText>{status.text}</IconText>
-                      </td>
-                      <td className="whitespace-nowrap py-1.5 text-right text-gray-400">
-                        {formatTime(order.createdAt)}
+                        <div className="text-2xs text-gray-400">{formatTime(order.createdAt)}</div>
                       </td>
                     </tr>
                   );

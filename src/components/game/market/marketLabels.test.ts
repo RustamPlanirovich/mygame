@@ -1,8 +1,8 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { MARKET_BASE_PRICES_BY_RESOURCE, TRADEABLE_RESOURCES as CORE_TRADEABLE } from '../../../core/constants/market';
 import { RESOURCE_LABEL } from '../../../core/constants/labels';
-import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultResourceName } from './resourceLabels';
+import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultAmountText, vaultResourceName } from './resourceLabels';
 import { ledgerReasonLabel } from './ledgerReasons';
 import { myTradeFee } from './tradeFee';
 
@@ -33,16 +33,29 @@ describe('Подписи биржи (аудит 12.2026, п. 188)', () => {
     expect(vaultResourceName('__credits__')).toBe('Кредиты');
   });
 
+  it('сообщение о переводе называет сумму так, как её принял сейф (bigplan 73)', () => {
+    expect(vaultAmountText('__credits__', '100')).toBe('Кредиты, 100 ₡');
+    expect(vaultAmountText('steel', ' 40,0 ')).toBe(`${RESOURCE_LABEL.steel}, 40`);
+  });
+
   it('у каждой причины, которую пишет сервер, есть русская подпись', () => {
-    const files = ['server/market.js', 'server/market-vault.js', 'server/vault-ops.js', 'server/p2p-service.js', 'server/player-exchange-cleanup.js'];
+    // Обходим весь сервер, а не список файлов: взнос в казну пишет guilds.js, в списке его не было, и в журнале
+    // стояла «Прочая операция» (bigplan 73).
+    const files = (readdirSync(new URL('../../../../server', import.meta.url), { recursive: true }) as string[])
+      .filter((file) => file.endsWith('.js') && !file.endsWith('.test.js'))
+      // Сейфы персонажей и гильдии торговцев игрок не видит.
+      .filter((file) => !/^(characters|trading-guild)/.test(file));
     const reasons = new Set<string>();
     for (const file of files) {
-      const source = read(file);
+      const source = read(`server/${file}`);
       for (const m of source.matchAll(/vault(?:Credit|Debit|Lock|Unlock|SpendLocked)\)?\([^;]*?'([a-z][a-z0-9_]{3,})'/g)) reasons.add(m[1]);
-      for (const m of source.matchAll(/reason: '([a-z0-9_]+)'/g)) reasons.add(m[1]);
+      // `reason:` значит разное; причина журнала — только там, где рядом сам сейф.
+      if (/moveVault|market_vault_ledger/.test(source)) {
+        for (const m of source.matchAll(/reason: '([a-z0-9_]+)'/g)) reasons.add(m[1]);
+      }
     }
     // Страховка от «пустого» прохода: поиск обязан находить известные причины обоих модулей.
-    expect([...reasons]).toEqual(expect.arrayContaining(['deposit', 'p2p_principal_in', 'p2p_payment_out', 'account_closed']));
+    expect([...reasons]).toEqual(expect.arrayContaining(['deposit', 'p2p_principal_in', 'p2p_payment_out', 'account_closed', 'guild_treasury_deposit']));
     expect(reasons.size).toBeGreaterThan(20);
     expect([...reasons].filter((r) => ledgerReasonLabel(r) === ledgerReasonLabel('нет такой'))).toEqual([]);
   });

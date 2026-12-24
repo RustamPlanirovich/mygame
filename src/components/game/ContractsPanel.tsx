@@ -1,5 +1,5 @@
 import { contractMarketOf, useGameStore } from '../../features/gameStore';
-import { CONTRACT_CREDIT_SHARE, CONTRACT_SPEED_BONUS_SHARE, contractCredits } from '../../core/systems/contracts';
+import { CONTRACT_CREDIT_SHARE, CONTRACT_SPEED_BONUS_SHARE, contractCredits, speedBonusText } from '../../core/systems/contracts';
 import { formatNumber, formatPercent } from '../../core/math/format';
 // Статусы контрактов рисуются эмодзи из getStatusIcon, отдельные иконки lucide не нужны.
 import { Clock, Gift, Award, Zap } from 'lucide-react';
@@ -42,7 +42,9 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
   const analysis = useMemo(() => analyzeContract(contract, state), [contract, state]);
 
   // Ровно то, что начислит сдача прямо сейчас: сумма зависит от рынка и от срока.
-  const pay = contractCredits(contract, contractMarketOf(state), Date.now());
+  const now = Date.now();
+  const pay = contractCredits(contract, contractMarketOf(state), now);
+  const speedBonus = speedBonusText(contract, pay.bonus, now);
 
   return (
     <div
@@ -143,10 +145,10 @@ function ContractCard({ contract, state, affordable, onComplete }: ContractCardP
           <span className="text-cyber-text">
             {rewardLabel({ ...contract.rewards, credits: contract.rewards.credits && pay.reward })}
           </span>
-          {pay.bonus.gt(0) && (
+          {speedBonus && (
             <span className="text-yellow-300 flex items-center gap-1">
               <Zap className="w-3 h-3" />
-              +{formatNumber(pay.bonus)} ₡ за скорость
+              {speedBonus} за скорость
             </span>
           )}
         </div>
@@ -205,9 +207,10 @@ export function ContractsPanel() {
       </div>
       {/* Кредитами заказ платит меньше рынка намеренно (contracts.ts), и сказать об этом надо до сдачи (bigplan 71). */}
       <p className="text-xs text-cyber-text-dim">
-        Кредитами контракт платит {formatPercent(CONTRACT_CREDIT_SHARE.get(), 0)} рыночной цены груза, а в первую
-        половину срока — {formatPercent(CONTRACT_CREDIT_SHARE.get() * (1 + CONTRACT_SPEED_BONUS_SHARE.get()), 0)}.
-        Выгода — во влиянии и очках исследований.
+        Кредитами контракт платит {formatPercent(CONTRACT_CREDIT_SHARE.get(), 0)} рыночной цены груза. Сдадите в
+        первую половину срока — вся награда больше на {formatPercent(CONTRACT_SPEED_BONUS_SHARE.get(), 0)}: и кредиты
+        ({formatPercent(CONTRACT_CREDIT_SHARE.get() * (1 + CONTRACT_SPEED_BONUS_SHARE.get()), 0)} цены груза), и очки
+        исследований, и влияние. Выгода — во влиянии и очках исследований.
       </p>
 
       {contracts.map((contract) => (

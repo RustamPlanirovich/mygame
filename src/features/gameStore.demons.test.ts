@@ -72,3 +72,33 @@ describe('аренда подпрограмм', () => {
     expect(useGameStore.getState().energyDemonRent.toNumber()).toBe(0);
   });
 });
+
+describe('совет Аналитика и полный склад (bigplan 73)', () => {
+  /** Совет после шага: склад пуст или полон тем, что дают здания, которые он советует. */
+  const advise = (full: string[]) => {
+    useGameStore.setState((s) => {
+      const resources = { ...s.resources };
+      const base: Record<string, unknown> = { ...s.grid.buffers.base };
+      for (const id of full) {
+        const stock = resources[id as 'ore'];
+        resources[id as 'ore'] = { ...stock, amount: stock.max };
+        base[id] = stock.max;
+      }
+      return { resources, grid: { ...s.grid, buffers: { ...s.grid.buffers, base: base as typeof s.grid.buffers.base } } };
+    });
+    useGameStore.getState().toggleDemon('oracle');
+    useGameStore.getState().tick(1);
+    const { oracleRecommendationId } = useGameStore.getState().demons;
+    return useGameStore.getState().buildings.find((b) => b.id === oracleRecommendationId) ?? null;
+  };
+
+  it('не советует здание, чей выпуск некуда класть', () => {
+    // Станции убираем: на пустой базе быстрее всех окупаются они, а проверяется склад.
+    useGameStore.setState((s) => ({ buildings: s.buildings.filter((b) => !b.production.energy) }));
+    const first = advise([]);
+    expect(first).not.toBeNull();
+    const outputs = Object.keys(first!.production);
+    useGameStore.getState().toggleDemon('oracle');
+    expect(advise(outputs)?.id).not.toBe(first!.id);
+  });
+});
