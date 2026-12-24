@@ -15,13 +15,14 @@ import { loadAiConnection, requestCompletion } from './ai-connection.js';
 import { normalizeMessage } from './chat.js';
 import { MAX_CONTACT_LENGTH, MESSAGE_FIELDS, notifyStaff, readContext, rowToMessage, withThread } from './contact.js';
 import { serverNumber } from './game-params.js';
+import { stationFacts, TRADE_DAILY } from './characters/index.js';
 import { realtimeHub } from './realtime.js';
+import { ROSTER, SIGNALMAN as ID } from './characters/roster.js';
 
 export const PLAYER_DAILY = serverNumber('character.player_daily', { default: 20, min: 0, max: 50 });
 export const DAILY_TOKENS = serverNumber('character.daily_tokens', { default: 900_000, min: 0, max: 100_000_000 });
 export const STAFF_HOURS = serverNumber('character.staff_hours', { default: 24, min: 0, max: 720 });
 
-const ID = 'signalman';
 /** Дольше самого медленного ответа: три запроса по 30 с. Нужен, только если процесс умер посреди ответа. */
 const LEASE = "INTERVAL '180 seconds'";
 /** Диалог сразу помечается ожидающим разработчика, а игрок видит, что его услышали. */
@@ -37,8 +38,29 @@ export async function initCharacterTables(pool) {
       enabled BOOLEAN NOT NULL DEFAULT FALSE
     );
   `);
-  // Выключен: включает администратор, когда сам его спросит и останется доволен.
-  await pool.query("INSERT INTO ai_characters (id, name) VALUES ($1, 'Связист') ON CONFLICT (id) DO NOTHING", [ID]);
+  await pool.query(`
+    ALTER TABLE ai_characters
+      ADD COLUMN IF NOT EXISTS player_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+      ADD COLUMN IF NOT EXISTS state JSONB,
+      ADD COLUMN IF NOT EXISTS removed BOOLEAN NOT NULL DEFAULT FALSE;
+  `);
+  // Выключены: включает администратор. Удалённый остаётся строкой с пометкой — иначе вернулся бы при старте.
+  for (const [id, { name }] of Object.entries(ROSTER)) {
+    await pool.query('INSERT INTO ai_characters (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING', [id, name]);
+  }
+  // Какое сообщение общего чата кто взял и чем кончилось (characters/chat.js). Ссылки на чат нет: его чистят.
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS ai_chat_replies (
+      message_id INTEGER PRIMARY KEY,
+      player_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      character_id TEXT NOT NULL,
+      reply_id INTEGER,
+      outcome TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    );
+  `);
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_ai_chat_replies_player ON ai_chat_replies (player_id, created_at)');
+  await pool.query('CREATE INDEX IF NOT EXISTS idx_ai_chat_replies_reply ON ai_chat_replies (reply_id)');
   await pool.query(`
     CREATE TABLE IF NOT EXISTS ai_usage (
       day DATE PRIMARY KEY DEFAULT CURRENT_DATE,
@@ -84,7 +106,7 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
   /** Имя включённого персонажа, у которого есть чем думать; null — отвечает только разработчик. */
   async function active(db = pool) {
     const { rows } = await db.query(
-      `SELECT name FROM ai_characters WHERE id = $1 AND enabled
+      `SELECT name FROM ai_characters WHERE id = $1 AND enabled AND NOT removed
           AND EXISTS (SELECT 1 FROM ai_connection WHERE api_key IS NOT NULL)`,
       [ID]
     );
@@ -114,6 +136,8 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
     const { rows } = await pool.query(
       `SELECT COALESCE((SELECT tokens FROM ai_usage WHERE day = CURRENT_DATE), 0)::float8 AS tokens,
               (SELECT COUNT(*)::int FROM contact_messages WHERE player_id = $1 AND character_id IS NOT NULL
+                  AND created_at > NOW() - INTERVAL '1 day')
+              + (SELECT COUNT(DISTINCT reply_id)::int FROM ai_chat_replies WHERE player_id = $1 AND outcome IN ('answer', 'handoff')
                   AND created_at > NOW() - INTERVAL '1 day') AS answers`,
       [playerId]
     );
@@ -186,6 +210,29 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
 
   return {
     active,
+    createAsk,
+    remembered,
+    limitReached,
+    count: (field) => useDay(pool, field),
+
+    /**
+     * Вопрос из общего чата, на который персонаж не ответил, — разработчику, в диалог этого игрока.
+     * Ответ придёт туда же: в чате его через час уже не найти.
+     */
+    async takeFromChat(playerId, playerName, text, { reason, draft }) {
+      await pool.query('INSERT INTO contact_threads (player_id) VALUES ($1) ON CONFLICT DO NOTHING', [playerId]);
+      const saved = await withThread(pool, playerId, async (client) => {
+        const { rows } = await client.query(
+          `INSERT INTO contact_messages AS m (player_id, author, message) VALUES ($1, 'player', $2) RETURNING ${MESSAGE_FIELDS}`,
+          [playerId, `Из общего чата: ${text}`.slice(0, MAX_CONTACT_LENGTH)]);
+        await client.query(
+          `UPDATE contact_threads SET with_staff = TRUE, ai_until = NULL, handoff_reason = $2, handoff_draft = $3, updated_at = NOW()
+            WHERE player_id = $1`, [playerId, reason, draft || null]);
+        return rowToMessage(rows[0]);
+      });
+      realtimeHub.sendToUser(playerId, 'contact.message', saved);
+      await notifyStaff(pool, { playerId: String(playerId), playerName, message: saved });
+    },
 
     /** Решить под замком диалога, кто отвечает, и занять его. Вызывается сразу после записи вопроса. */
     async claim(client, thread, messageId, name) {
@@ -228,12 +275,12 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
       }
     },
 
-    /** Вопрос администратора для пробы: ничего не пишет, кроме расхода. */
-    async tryOut(name, question, context) {
+    /** Вопрос администратора для пробы: ничего не пишет, кроме расхода. `chat` — как если бы спросили в общем чате. */
+    async tryOut(name, question, context, chat = null) {
       const spent = { tokens: 0 };
       const startedAt = Date.now();
       const reply = await composeReply({
-        ask: await createAsk(spent), name, question, history: [], context, remembered: await remembered(context.chapter ?? 1),
+        ask: await createAsk(spent), name, question, history: [], context, remembered: await remembered(context.chapter ?? 1), chat,
       });
       return { ...reply, tokens: spent.tokens, ms: Date.now() - startedAt };
     },
@@ -247,8 +294,11 @@ export function normalizeName(raw) {
   return name;
 }
 
-/** @param {{ guard: Function, audit: Function, character: ReturnType<typeof createContactCharacter> }} deps */
-export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit, character }) {
+/**
+ * @param {{ guard: Function, audit: Function, character: ReturnType<typeof createContactCharacter>,
+ *   stations: ReturnType<typeof import('./characters/index.js').createStations> }} deps
+ */
+export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit, character, stations }) {
   const refuse = (res, status, error, message) => res.status(status).json({ ok: false, error, message });
   const handle = (action) => async (req, res) => {
     try {
@@ -261,7 +311,7 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
 
   async function overview() {
     const [characters, usage, answers] = await Promise.all([
-      pool.query('SELECT id, name, enabled FROM ai_characters ORDER BY id'),
+      pool.query('SELECT id, name, enabled, removed FROM ai_characters'),
       pool.query(
         `SELECT day = CURRENT_DATE AS today, requests, tokens::float8 AS tokens, answers, handoffs FROM ai_usage
           WHERE day > CURRENT_DATE - 30`),
@@ -271,15 +321,27 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
       (all, r) => ({ requests: all.requests + r.requests, tokens: all.tokens + r.tokens, answers: all.answers + r.answers, handoffs: all.handoffs + r.handoffs }),
       { requests: 0, tokens: 0, answers: 0, handoffs: 0 }
     );
+    const order = Object.keys(ROSTER);
+    const present = characters.rows.filter((c) => !c.removed && ROSTER[c.id]).sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
     return {
       ok: true,
-      characters: characters.rows,
+      characters: await Promise.all(present.map(async ({ id, name, enabled }) => ({
+        id, name, enabled, about: ROSTER[id].about, trades: Boolean(ROSTER[id].trade), station: await stations.overview(id),
+      }))),
+      removed: characters.rows.filter((c) => c.removed && ROSTER[c.id]).map(({ id, name }) => ({ id, name })),
+      tradeDaily: TRADE_DAILY.get(),
       usage: { today: sum(usage.rows.filter((r) => r.today)), month: sum(usage.rows), dailyTokens: DAILY_TOKENS.get() },
       answers: answers.rows.map((r) => ({
         id: r.id, question: r.question, answer: r.answer, chapter: r.chapter, createdAt: new Date(r.created_at).getTime(),
       })),
     };
   }
+
+  /** Сравниваем здесь, а не в базе: LOWER() с локалью C не понижает кириллицу. */
+  const nameTaken = async (id, name) => {
+    const { rows } = await pool.query('SELECT name FROM ai_characters WHERE id <> $1 AND NOT removed', [id]);
+    return rows.some((r) => r.name.toLowerCase() === name.toLowerCase());
+  };
 
   app.get('/api/admin/characters', authMiddleware, guard('admin'), handle(async (_req, res) => {
     res.json(await overview());
@@ -290,22 +352,50 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
     const enabled = req.body?.enabled;
     if (!name) return void refuse(res, 400, 'INVALID_NAME', 'Имя: от 2 до 24 букв и цифр, без должностей вроде «Разработчик».');
     if (typeof enabled !== 'boolean') return void refuse(res, 400, 'INVALID_ENABLED', 'Не указано, включён ли персонаж.');
-    if (enabled && !(await loadAiConnection(pool))) {
+    const { id } = req.params;
+    // Торговать и говорить о своих заявках можно и без нейросети, а отвечать в «Связи» — нет.
+    if (enabled && id === ID && !(await loadAiConnection(pool))) {
       return void refuse(res, 400, 'NOT_CONFIGURED', 'Сначала сохраните адрес, модель и ключ провайдера.');
     }
-    const { rowCount } = await pool.query('UPDATE ai_characters SET name = $2, enabled = $3 WHERE id = $1', [req.params.id, name, enabled]);
+    if (await nameTaken(id, name)) return void refuse(res, 400, 'NAME_TAKEN', 'Так уже зовут другого персонажа.');
+    const { rowCount } = await pool.query('UPDATE ai_characters SET name = $2, enabled = $3 WHERE id = $1 AND NOT removed', [id, name, enabled]);
     if (rowCount === 0) return void refuse(res, 404, 'NOT_FOUND', 'Такого персонажа нет.');
+    await stations.rename(pool, id, name);
+    // Первый шаг сразу: администратор видит запас и заявки, а не пустую строку на пять минут.
+    if (enabled) await stations.step(id);
+    else await stations.pause(id);
     await audit(req, 'ai.character', null, { name, enabled });
+    res.json(await overview());
+  }));
+
+  app.delete('/api/admin/characters/:id', authMiddleware, guard('admin'), handle(async (req, res) => {
+    const removed = await stations.remove(req.params.id);
+    if (!removed) return void refuse(res, 404, 'NOT_FOUND', 'Такого персонажа нет.');
+    await audit(req, 'ai.character_removed', null, removed);
+    res.json(await overview());
+  }));
+
+  /** Вернуть удалённого: выключенным и с новым счётом. */
+  app.post('/api/admin/characters/:id/restore', authMiddleware, guard('admin'), handle(async (req, res) => {
+    const { id } = req.params;
+    const { rows } = await pool.query('SELECT name FROM ai_characters WHERE id = $1 AND removed', [id]);
+    if (!rows[0]) return void refuse(res, 404, 'NOT_FOUND', 'Среди удалённых такого нет.');
+    if (await nameTaken(id, rows[0].name)) return void refuse(res, 400, 'NAME_TAKEN', `Имя «${rows[0].name}» занял другой персонаж. Сначала переименуйте его.`);
+    await pool.query('UPDATE ai_characters SET removed = FALSE WHERE id = $1', [id]);
+    await audit(req, 'ai.character_restored', null, { name: rows[0].name });
     res.json(await overview());
   }));
 
   app.post('/api/admin/characters/:id/try', authMiddleware, guard('admin'), handle(async (req, res) => {
     const question = normalizeMessage(req.body?.question, MAX_CONTACT_LENGTH);
     if (!question) return void refuse(res, 400, 'INVALID_MESSAGE', 'Вопрос пустой или слишком длинный.');
-    const { rows } = await pool.query('SELECT name FROM ai_characters WHERE id = $1', [req.params.id]);
-    if (rows.length === 0) return void refuse(res, 404, 'NOT_FOUND', 'Такого персонажа нет.');
+    const { id } = req.params;
+    const { rows } = await pool.query('SELECT name FROM ai_characters WHERE id = $1 AND NOT removed', [id]);
+    if (rows.length === 0 || !ROSTER[id]) return void refuse(res, 404, 'NOT_FOUND', 'Такого персонажа нет.');
+    // Торговца спрашивают в общем чате, Связиста — в «Связи».
+    const chat = id === ID ? null : { temper: ROSTER[id].temper, facts: stationFacts(id, await stations.overview(id)), direct: true };
     try {
-      res.json({ ok: true, ...(await character.tryOut(rows[0].name, question, readContext(req.body?.context))) });
+      res.json({ ok: true, ...(await character.tryOut(rows[0].name, question, readContext(req.body?.context), chat)) });
     } catch (e) {
       refuse(res, 502, 'PROVIDER_ERROR', e.message);
     }

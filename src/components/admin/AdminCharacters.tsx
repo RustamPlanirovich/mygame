@@ -1,19 +1,23 @@
 /**
- * Персонажи сети (docs/CHARACTERS_PLAN.md): кто из «соседних станций» — нейросеть, сколько он тратит,
- * проба перед включением и ответы, которым его научили. Метка «ИИ» стоит только здесь и в «Связи» персонала.
+ * Персонажи сети (docs/CHARACTERS_PLAN.md): кто из «соседних станций» — нейросеть, чем он торгует, сколько
+ * тратит, проба перед включением, ответы, которым его научили, и удаление, когда хватит живых. Метка «ИИ» стоит только здесь и в «Связи» персонала.
  */
 
 import { useCallback, useEffect, useState } from 'react';
 import { MessageCircleQuestion, Trash2, Users } from 'lucide-react';
 import { Alert, Panel } from '../ui';
 import { SCENARIO } from '../../core/constants/scenario';
+import { resourceLabel } from '../../core/i18n/label';
 import { formatInt, formatWhen } from '../../utils/adminFormat';
 import {
   forgetAnswer,
   getCharacters,
+  removeCharacter,
+  restoreCharacter,
   saveCharacter,
   tryCharacter,
   type AiUsage,
+  type CharacterStation,
   type CharactersResponse,
   type CharacterTryResponse,
 } from '../../utils/adminApi';
@@ -34,37 +38,98 @@ function UsageLine({ label, usage, limit }: { label: string; usage: AiUsage; lim
   );
 }
 
-function CharacterRow({ character, canEnable, busy, run, onChange }: {
-  character: Character; canEnable: boolean; busy: boolean; run: Run; onChange: (data: CharactersResponse) => void;
-}) {
-  const [name, setName] = useState(character.name);
-  const save = (enabled: boolean) => void run('Не сохранено', async () => onChange(await saveCharacter(character.id, { name, enabled })));
+/** Что на складе и на бирже: администратор видит ту же заявку, что и игроки. */
+function StationLine({ station, tradeDaily }: { station: CharacterStation; tradeDaily: number }) {
+  const stock = Object.entries(station.stock).filter(([, amount]) => amount > 0);
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="rounded border border-warning/60 px-1.5 text-2xs text-warning">ИИ</span>
-      <input className="input input-xs w-40" value={name} maxLength={24} aria-label="Имя персонажа" onChange={(e) => setName(e.target.value)} />
-      <span className={`text-xs ${character.enabled ? 'text-cyber-green' : 'text-content-faint'}`}>
-        {character.enabled ? 'отвечает игрокам' : 'выключен'}
-      </span>
-      <span className="ml-auto flex gap-2">
-        {name.trim() !== character.name && (
-          <button type="button" className="btn btn-xs" disabled={busy} onClick={() => save(character.enabled)}>Сохранить имя</button>
-        )}
-        <button
-          type="button"
-          className={character.enabled ? 'btn btn-xs' : 'btn-primary btn-xs'}
-          disabled={busy || (!character.enabled && !canEnable)}
-          title={!character.enabled && !canEnable ? 'Сначала сохраните ключ провайдера' : undefined}
-          onClick={() => save(!character.enabled)}
-        >
-          {character.enabled ? 'Выключить' : 'Включить'}
-        </button>
-      </span>
-    </div>
+    <ul className="space-y-0.5 text-2xs text-content-faint">
+      <li>
+        {formatInt(station.credits)} ₡{stock.map(([id, amount]) => `, ${resourceLabel(id).toLowerCase()} ${formatInt(amount)}`).join('')}.
+        {' '}С игроками за сутки: {formatInt(station.traded)} из {formatInt(tradeDaily)} ₡.
+      </li>
+      {station.orders.map((o) => (
+        <li key={`${o.type}-${o.resource}`} className="text-content-secondary">
+          {o.type === 'buy' ? 'Покупает' : 'Продаёт'}: {resourceLabel(o.resource).toLowerCase()}, {formatInt(o.q)} по {o.p.toLocaleString('ru-RU')} ₡, ещё {Math.max(1, Math.round(o.h))} ч
+        </li>
+      ))}
+      {station.loans.map((l) => (
+        <li key={`${l.q}-${l.days}`} className="text-content-secondary">
+          Даёт в долг: {formatInt(l.q)} ₡ на {l.days} дн. под {Math.round(l.rate)}%, {l.collateral ? 'с залогом' : `без залога от рейтинга ${l.score}`}
+        </li>
+      ))}
+    </ul>
   );
 }
 
-function TryOut({ character, busy, run, canAsk }: { character: Character; busy: boolean; run: Run; canAsk: boolean }) {
+function CharacterRow({ character, tradeDaily, canEnable, busy, run, onChange }: {
+  character: Character; tradeDaily: number; canEnable: boolean; busy: boolean; run: Run; onChange: (data: CharactersResponse) => void;
+}) {
+  const [name, setName] = useState(character.name);
+  const [removing, setRemoving] = useState(false);
+  const save = (enabled: boolean) => void run('Не сохранено', async () => onChange(await saveCharacter(character.id, { name, enabled })));
+  // Торговля и реплики о заявках нейросети не требуют, ответы — требуют.
+  const locked = !character.enabled && !character.trades && !canEnable;
+  const state = !character.enabled ? 'выключен' : character.trades ? 'торгует' : 'отвечает игрокам';
+  return (
+    <li className="space-y-1.5 border-b border-cyber-border pb-3 last:border-0">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded border border-warning/60 px-1.5 text-2xs text-warning">ИИ</span>
+        <input className="input input-xs w-40" value={name} maxLength={24} aria-label="Имя персонажа" onChange={(e) => setName(e.target.value)} />
+        <span className={`text-xs ${character.enabled ? 'text-cyber-green' : 'text-content-faint'}`}>{state}</span>
+        <span className="ml-auto flex gap-2">
+          {name.trim() !== character.name && (
+            <button type="button" className="btn btn-xs" disabled={busy} onClick={() => save(character.enabled)}>Сохранить имя</button>
+          )}
+          <button
+            type="button"
+            className={character.enabled ? 'btn btn-xs' : 'btn-primary btn-xs'}
+            disabled={busy || locked}
+            title={locked ? 'Сначала сохраните ключ провайдера' : undefined}
+            onClick={() => save(!character.enabled)}
+          >
+            {character.enabled ? 'Выключить' : 'Включить'}
+          </button>
+          <button
+            type="button"
+            className="btn-ghost btn-xs"
+            aria-label={`Удалить персонажа ${character.name}`}
+            title="Удалить"
+            disabled={busy}
+            onClick={() => setRemoving(true)}
+          >
+            <Trash2 size={12} />
+          </button>
+        </span>
+      </div>
+      <p className="text-xs text-content-secondary">{character.about}</p>
+      {character.station && <StationLine station={character.station} tradeDaily={tradeDaily} />}
+      {removing && (
+        <div className="space-y-2 rounded-md border border-warning/40 bg-warning/10 p-2 text-xs text-content-secondary">
+          <p>
+            Удалить персонажа «{character.name}»? Его заявки снимутся, долги игрокам выплатятся, счёт исчезнет вместе с его сообщениями в
+            чате. Вернуть можно, но с новым счётом.
+          </p>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              className="btn-danger btn-xs"
+              disabled={busy}
+              onClick={() => void run('Не удалено', async () => onChange(await removeCharacter(character.id)))}
+            >
+              Удалить
+            </button>
+            {/* Фокус прокручивает к вопросу: у нижних персонажей он открывается за краем окна. */}
+            <button type="button" className="btn-ghost btn-xs" autoFocus onClick={() => setRemoving(false)}>Отмена</button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function TryOut({ characters, busy, run, canAsk }: { characters: Character[]; busy: boolean; run: Run; canAsk: boolean }) {
+  const [id, setId] = useState(characters[0].id);
+  const character = characters.find((c) => c.id === id) ?? characters[0];
   const [question, setQuestion] = useState('');
   const [step, setStep] = useState(SCENARIO[0].id);
   const [reply, setReply] = useState<CharacterTryResponse | null>(null);
@@ -84,16 +149,28 @@ function TryOut({ character, busy, run, canAsk }: { character: Character; busy: 
           onChange={(e) => setQuestion(e.target.value)}
         />
         <div className="flex flex-wrap items-center gap-2">
+          <select
+            className="input input-xs"
+            value={character.id}
+            aria-label="Кого спросить"
+            onChange={(e) => { setId(e.target.value); setReply(null); }}
+          >
+            {characters.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
           <select className="input input-xs min-w-0 flex-1" value={step} aria-label="Где игрок" onChange={(e) => setStep(e.target.value)}>
             {SCENARIO.map((s) => <option key={s.id} value={s.id}>Глава {chapterOf(s.id)}: {s.title}</option>)}
           </select>
           <button type="submit" className="btn-primary btn-xs" disabled={busy || !canAsk || !question.trim()}>{busy ? 'Подождите…' : 'Спросить'}</button>
         </div>
-        <p className="text-2xs text-content-faint">Игроки этого не видят. Работает и у выключенного персонажа, токены тратит.</p>
+        <p className="text-2xs text-content-faint">
+          Игроки этого не видят. Работает и у выключенного персонажа, токены тратит. {character.trades
+            ? 'Отвечает, как в общем чате: коротко и только о своих заявках и игре.'
+            : 'Отвечает, как в «Связи».'}
+        </p>
       </form>
       {reply && (
         <div className="mt-2 rounded border border-cyber-border p-2 text-xs text-content-secondary" role="status">
-          {reply.action === 'answer' ? reply.text : (
+          {reply.action === 'answer' ? reply.text : reply.action === 'skip' ? 'Промолчал бы: ответ станции здесь не нужен.' : (
             <>
               <div>Передал бы вам: {reply.reason}</div>
               {reply.draft && <div className="text-content-faint">Его черновик: {reply.draft}</div>}
@@ -131,12 +208,30 @@ export function AdminCharacters({ canEnable }: { canEnable: boolean }) {
         <>
           <Panel title="Персонажи" icon={<Users size={14} />}>
             <div className="space-y-3">
-              {data.characters.map((c) => (
-                <CharacterRow key={c.id} character={c} canEnable={canEnable} busy={busy} run={run} onChange={setData} />
-              ))}
+              <ul className="space-y-3">
+                {data.characters.map((c) => (
+                  <CharacterRow key={c.id} character={c} tradeDaily={data.tradeDaily} canEnable={canEnable} busy={busy} run={run} onChange={setData} />
+                ))}
+              </ul>
+              {data.removed.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-content-faint">
+                  Удалены:
+                  {data.removed.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      disabled={busy}
+                      onClick={() => void run('Не возвращён', async () => setData(await restoreCharacter(c.id)))}
+                    >
+                      Вернуть: {c.name}
+                    </button>
+                  ))}
+                </div>
+              )}
               <p className="text-2xs text-content-faint">
-                Отвечает новичкам в «Связи» по справке игры. Чего не знает — передаёт вам: вопрос появится в вашей «Связи» с причиной и
-                черновиком. Метку «ИИ» видит только персонал.
+                Чего персонаж не знает — передаёт вам: вопрос появится в вашей «Связи» с причиной и черновиком. Метку «ИИ» видит только
+                персонал. Чем больше на бирже заявок живых игроков, тем реже и меньше торгуют персонажи.
               </p>
               <div className="space-y-1">
                 <UsageLine label="Сегодня" usage={data.usage.today} limit={data.usage.dailyTokens} />
@@ -146,7 +241,7 @@ export function AdminCharacters({ canEnable }: { canEnable: boolean }) {
             </div>
           </Panel>
 
-          {data.characters[0] && <TryOut character={data.characters[0]} busy={busy} run={run} canAsk={canEnable} />}
+          {data.characters.length > 0 && <TryOut characters={data.characters} busy={busy} run={run} canAsk={canEnable} />}
 
           <Panel title={`Запомненные ответы: ${data.answers.length}`}>
             {data.answers.length === 0 && (

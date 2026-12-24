@@ -159,6 +159,8 @@ export interface PlayerListItem {
   vipVolume: string;
   guild: PlayerGuild | null;
   openOrderCount: number;
+  /** Это персонаж сети, а не живой игрок. */
+  isCharacter: boolean;
 }
 
 export interface PlayersResponse extends OkResponse {
@@ -901,15 +903,30 @@ export interface AiUsage {
   handoffs: number;
 }
 
+export interface CharacterStation {
+  credits: number;
+  stock: Record<string, number>;
+  /** `h` — сколько часов заявке ещё стоять. */
+  orders: { type: 'buy' | 'sell'; resource: string; q: number; p: number; h: number }[];
+  loans: { q: number; rate: number; days: number; collateral: boolean; score: number }[];
+  /** Оборот с игроками за сутки, ₡. */
+  traded: number;
+}
+
 export interface CharactersResponse extends OkResponse {
-  characters: { id: string; name: string; enabled: boolean }[];
+  /** `station` — null, пока персонажа ни разу не включали или он не торгует. */
+  characters: { id: string; name: string; enabled: boolean; about: string; trades: boolean; station: CharacterStation | null }[];
+  removed: { id: string; name: string }[];
+  /** Предел оборота одной станции с игроками, ₡ в сутки. */
+  tradeDaily: number;
   /** `month` — последние 30 дней. */
   usage: { today: AiUsage; month: AiUsage; dailyTokens: number };
   answers: { id: number; question: string; answer: string; chapter: number; createdAt: number }[];
 }
 
 export interface CharacterTryResponse extends OkResponse {
-  action: 'answer' | 'handoff';
+  /** `skip` — в общем чате промолчал бы: говорят не с ним. */
+  action: 'answer' | 'handoff' | 'skip';
   text?: string;
   reason?: string;
   draft?: string;
@@ -923,6 +940,15 @@ export function getCharacters(): Promise<CharactersResponse> {
 
 export function saveCharacter(id: string, patch: { name: string; enabled: boolean }): Promise<CharactersResponse> {
   return request<CharactersResponse>(`/api/admin/characters/${id}`, { method: 'PUT', body: JSON.stringify(patch) });
+}
+
+/** Удалить персонажа вместе со счётом: сделки закрываются, долги игрокам выплачиваются. */
+export function removeCharacter(id: string): Promise<CharactersResponse> {
+  return request<CharactersResponse>(`/api/admin/characters/${id}`, { method: 'DELETE' });
+}
+
+export function restoreCharacter(id: string): Promise<CharactersResponse> {
+  return request<CharactersResponse>(`/api/admin/characters/${id}/restore`, { method: 'POST' });
 }
 
 /** Вопрос для пробы: игроки его не видят, но токены он тратит. */

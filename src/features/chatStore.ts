@@ -55,7 +55,8 @@ interface ChatState {
    */
   loadGlobalHistory: (catchUp?: CatchUp) => Promise<void>;
   loadGuildHistory: (guildId: string, catchUp?: CatchUp) => Promise<void>;
-  sendGlobal: (text: string) => Promise<{ ok: boolean; error?: string }>;
+  /** `chapter` — глава автора: по ней отвечающая станция знает, о чём ему ещё рано. */
+  sendGlobal: (text: string, chapter?: number) => Promise<{ ok: boolean; error?: string }>;
   sendGuild: (guildId: string, text: string) => Promise<{ ok: boolean; error?: string }>;
   reset: () => void;
 }
@@ -241,12 +242,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  sendGlobal: async (text) => {
+  sendGlobal: async (text, chapter) => {
     try {
       const response = await fetch(`${API_URL}/api/chat/global`, {
         method: 'POST',
         headers: getAuthHeaders(),
-        body: JSON.stringify({ message: text }),
+        body: JSON.stringify({ message: text, chapter }),
       });
       const data = await response.json();
       if (!data.ok) {

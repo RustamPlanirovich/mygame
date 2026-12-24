@@ -81,10 +81,28 @@ export async function initChatTables(pool) {
       created_at TIMESTAMPTZ DEFAULT NOW()
     );
   `);
+  // Глава автора: персонаж, который отвечает в чате, не должен ни раскрыть будущее, ни принять ветерана за новичка.
+  await pool.query('ALTER TABLE global_chat ADD COLUMN IF NOT EXISTS chapter INTEGER');
   // История читается «последние N по времени» — индекс именно под этот запрос.
   await pool.query(
     `CREATE INDEX IF NOT EXISTS idx_global_chat_time ON global_chat(created_at DESC);`
   );
+}
+
+/**
+ * Записать сообщение и разослать всем. Рассылка — ПОСЛЕ записи: если INSERT упал, никто не должен
+ * увидеть сообщение, которого нет в истории, — оно исчезло бы при следующем открытии панели.
+ */
+export async function postGlobalMessage(pool, { playerId, playerName, message, chapter = null }) {
+  const { rows } = await pool.query(
+    `INSERT INTO global_chat (player_id, player_name, message, chapter)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id, player_id, player_name, message, created_at`,
+    [playerId, playerName, message, chapter]
+  );
+  const saved = rowToMessage(rows[0]);
+  realtimeHub.broadcast('chat.message', saved);
+  return saved;
 }
 
 function rowToMessage(row) {
@@ -136,23 +154,11 @@ export function createChatRoutes(app, pool, authMiddleware) {
         return;
       }
 
-      const playerName = displayNameFromEmail(req.userEmail);
-
-      const result = await pool.query(
-        `INSERT INTO global_chat (player_id, player_name, message)
-         VALUES ($1, $2, $3)
-         RETURNING id, player_id, player_name, message, created_at`,
-        [req.userId, playerName, message]
-      );
-
-      const saved = rowToMessage(result.rows[0]);
-
-      /*
-       * Рассылаем ПОСЛЕ успешной записи: если INSERT упал, никто не должен увидеть сообщение,
-       * которого нет в истории — иначе оно исчезнет при следующем открытии панели.
-       */
-      realtimeHub.broadcast('chat.message', saved);
-
+      const { chapter } = req.body;
+      const saved = await postGlobalMessage(pool, {
+        playerId: req.userId, playerName: displayNameFromEmail(req.userEmail), message,
+        chapter: Number.isInteger(chapter) && chapter >= 1 && chapter <= 99 ? chapter : null,
+      });
       res.json({ ok: true, message: saved });
     } catch (e) {
       console.error('[chat] send failed:', e);

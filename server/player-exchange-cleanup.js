@@ -38,16 +38,21 @@ const minU = (a, b) => (a < b ? a : b);
  *
  * @param client соединение внутри открытой транзакции
  * @param {number} playerId
+ * @param {{ character?: boolean }} options `character` — персонажа удаляет его раздел админки: он же
+ *   следит, чтобы хозяйство не завело счёт заново
  * @returns {Promise<object>} сводка для журнала админа
  * @throws {Error} status=409, code='SERVICE_ACCOUNT' — служебный счёт удалять нельзя
  */
-export async function closePlayerExchange(client, playerId) {
+export async function closePlayerExchange(client, playerId, { character = false } = {}) {
   await acquireMarketLock(client);
 
-  const account = await client.query('SELECT service_account FROM users WHERE id = $1 FOR UPDATE', [playerId]);
-  if (account.rows[0]?.service_account) {
-    throw Object.assign(new Error('Это счёт гильдии торговцев: на нём держится биржа, удалить его нельзя.'),
-      { status: 409, code: 'SERVICE_ACCOUNT' });
+  const account = await client.query('SELECT service_account, ai_character FROM users WHERE id = $1 FOR UPDATE', [playerId]);
+  const isCharacter = Boolean(account.rows[0]?.ai_character);
+  if (account.rows[0]?.service_account && !(isCharacter && character)) {
+    throw Object.assign(new Error(isCharacter
+      ? 'Это персонаж сети: он удаляется в разделе «Нейросеть».'
+      : 'Это счёт гильдии торговцев: на нём держится биржа, удалить его нельзя.'),
+    { status: 409, code: 'SERVICE_ACCOUNT' });
   }
 
   // Незакрытые расчёты старых сделок: их строки уйдут вместе со сделками, а деньги в них —

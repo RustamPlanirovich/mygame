@@ -227,6 +227,11 @@ export function AdminPlayers({ viewerId = null }: { viewerId?: number | null }) 
                           это вы
                         </Badge>
                       )}
+                      {player.isCharacter && (
+                        <Badge tone="warning" className="shrink-0">
+                          ИИ
+                        </Badge>
+                      )}
                       {player.notes && (
                         <span
                           className="shrink-0 text-warning"

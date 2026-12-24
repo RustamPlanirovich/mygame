@@ -8,6 +8,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import pg from 'pg';
 import express from 'express';
 import { createRoleGuard } from './admin.js';
+import { createStations } from './characters/index.js';
+import { initChatTables } from './chat.js';
+import { initGuildTables } from './guilds.js';
+import { initMarketTables } from './market.js';
+import { initP2PLendingTables } from './p2p-lending.js';
 import { encryptKey, initAiConnectionTable } from './ai-connection.js';
 import { createContactRoutes, initContactTables } from './contact.js';
 import {
@@ -44,8 +49,9 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     admin = new pg.Pool({ connectionString: url });
     await admin.query(`CREATE SCHEMA ${schema}`);
     pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schema}`, max: 6 });
-    await pool.query("CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, role TEXT NOT NULL DEFAULT 'player')");
-    for (const init of [initContactTables, initAiConnectionTable, initCharacterTables]) await init(pool);
+    await pool.query("CREATE TABLE users (id SERIAL PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'player')");
+    await pool.query('CREATE TABLE market_sim_resource_quotes (resource TEXT PRIMARY KEY, price NUMERIC)');
+    for (const init of [initMarketTables, initGuildTables, initP2PLendingTables, initChatTables, initContactTables, initAiConnectionTable, initCharacterTables]) await init(pool);
     const app = express();
     app.use(express.json());
     const auth = async (req, _res, next) => {
@@ -63,7 +69,7 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     const { answer: work } = character;
     character.answer = (...args) => (running = work(...args));
     createContactRoutes(app, pool, auth, createRoleGuard(pool), character);
-    createCharacterRoutes(app, pool, auth, { guard: createRoleGuard(pool), audit: async (_req, action) => { audited.push(action); }, character });
+    createCharacterRoutes(app, pool, auth, { guard: createRoleGuard(pool), audit: async (_req, action) => { audited.push(action); }, character, stations: createStations(pool) });
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
     base = `http://127.0.0.1:${server.address().port}`;
     vi.spyOn(realtimeHub, 'sendToUser').mockImplementation((userId, event, payload) => { sent.push({ userId, event, payload }); });
@@ -79,9 +85,10 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
 
   beforeEach(async () => {
     setServerTuning(null);
-    await pool.query('TRUNCATE users, ai_usage, ai_answers, ai_connection CASCADE');
+    await pool.query('TRUNCATE users, market_vault_ledger, ai_usage, ai_answers, ai_connection, ai_characters CASCADE');
+    await initCharacterTables(pool);
     await pool.query("INSERT INTO ai_connection (id, base_url, model, api_key) VALUES (1, 'https://ai.test.invalid/v1', 'm', $1)", [encryptKey('k')]);
-    await pool.query("UPDATE ai_characters SET name = 'Связист', enabled = TRUE");
+    await pool.query("UPDATE ai_characters SET enabled = TRUE WHERE id = 'signalman'");
     const id = async (email, role) => (await pool.query('INSERT INTO users (email, role) VALUES ($1, $2) RETURNING id', [email, role])).rows[0].id;
     boss = await id('boss@test.invalid', 'admin');
     helper = await id('helper@test.invalid', 'moderator');
@@ -263,8 +270,8 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     expect((await call(ann, 'POST', '/api/admin/character-answers', { question: 'а', answer: 'б' })).status).toBe(403);
     expect(await call(boss, 'PUT', '/api/admin/characters/signalman', { name: 'Разработчик', enabled: true })).toMatchObject({ status: 400 });
     expect(await call(boss, 'PUT', '/api/admin/characters/nobody', { name: 'Кто-то', enabled: true })).toMatchObject({ status: 404 });
-    expect(await call(boss, 'PUT', '/api/admin/characters/signalman', { name: 'Радист', enabled: true }))
-      .toMatchObject({ characters: [{ id: 'signalman', name: 'Радист', enabled: true }] });
+    expect((await call(boss, 'PUT', '/api/admin/characters/signalman', { name: 'Радист', enabled: true })).characters[0])
+      .toMatchObject({ id: 'signalman', name: 'Радист', enabled: true });
 
     // Запомненное модератором знает и проба, и расход считается.
     expect(await call(helper, 'POST', '/api/admin/character-answers', { question: 'как снести мигающее здание', answer: 'Подождите 47 секунд.', chapter: 1 })).toMatchObject({ ok: true });
@@ -282,6 +289,48 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     await pool.query('UPDATE ai_connection SET api_key = NULL');
     expect(await call(boss, 'PUT', '/api/admin/characters/signalman', { name: 'Радист', enabled: true })).toMatchObject({ status: 400, error: 'NOT_CONFIGURED' });
     expect(await ask()).toMatchObject({ answering: false });
+  });
+
+  it('торговцы: включаются без ключа, видны запас и заявки, удаляются и возвращаются выключенными', async () => {
+    await pool.query('UPDATE ai_connection SET api_key = NULL');
+    const find = (reply, id) => reply.characters.find((c) => c.id === id);
+    const put = (id, name, enabled) => call(boss, 'PUT', `/api/admin/characters/${id}`, { name, enabled });
+    const before = await call(boss, 'GET', '/api/admin/characters');
+    expect(before.characters.map((c) => [c.id, c.enabled, c.trades, c.station])).toEqual([
+      ['signalman', true, false, null], ['supplier', false, true, null], ['smelter', false, true, null], ['lender', false, true, null]]);
+    expect(before).toMatchObject({ removed: [], tradeDaily: 10_000 });
+
+    const on = find(await put('smelter', 'Литейщик', true), 'smelter');
+    expect(on).toMatchObject({ enabled: true, station: { traded: 0, stock: { steel: expect.any(Number) } } });
+    expect(on.station.orders).toHaveLength(1);
+    expect(find(await put('smelter', 'Литейщик', false), 'smelter').station).toMatchObject({ orders: [], credits: 12_000 });
+
+    // Два персонажа с одним именем неотличимы, а счёт с таким адресом уже занят.
+    expect(await put('supplier', 'литейщик', true)).toMatchObject({ status: 400, error: 'NAME_TAKEN' });
+    expect(find(await put('smelter', 'Кузнец', true), 'smelter').name).toBe('Кузнец');
+    expect((await pool.query('SELECT email FROM users WHERE ai_character IS NOT NULL')).rows).toEqual([{ email: 'Кузнец@character.invalid' }]);
+
+    expect((await call(helper, 'DELETE', '/api/admin/characters/smelter')).status).toBe(403);
+    const removed = await call(boss, 'DELETE', '/api/admin/characters/smelter');
+    expect(find(removed, 'smelter')).toBeUndefined();
+    expect(removed.removed).toEqual([{ id: 'smelter', name: 'Кузнец' }]);
+    expect((await call(boss, 'DELETE', '/api/admin/characters/smelter')).status).toBe(404);
+    expect((await put('smelter', 'Кузнец', true)).status).toBe(404);
+    // Освободившееся имя мог занять другой: вернуть двойника нельзя.
+    await put('supplier', 'Кузнец', false);
+    expect(await call(boss, 'POST', '/api/admin/characters/smelter/restore')).toMatchObject({ status: 400, error: 'NAME_TAKEN' });
+    await put('supplier', 'Снабженец', false);
+    expect(find(await call(boss, 'POST', '/api/admin/characters/smelter/restore'), 'smelter')).toMatchObject({ enabled: false, station: null });
+    expect(audited).toEqual(['ai.character', 'ai.character', 'ai.character', 'ai.character_removed', 'ai.character', 'ai.character', 'ai.character_restored']);
+  });
+
+  it('проба торговца — как вопрос в общем чате: знает свои заявки', async () => {
+    await call(boss, 'PUT', '/api/admin/characters/smelter', { name: 'Литейщик', enabled: true });
+    provider = () => ({ action: 'skip' });
+    expect(await call(boss, 'POST', '/api/admin/characters/smelter/try', { question: 'кто вечером играет?' })).toMatchObject({ action: 'skip', tokens: 100 });
+    expect(asked[0][0].content).toContain('ОБЩИЙ чат');
+    expect(asked[0][1].content).toContain('Твоя заявка на бирже');
+    expect((await call(boss, 'POST', '/api/admin/characters/nobody/try', { question: 'а' })).status).toBe(404);
   });
 
   it('ответ с секретом следующей главы новичку не попадает', async () => {

@@ -139,6 +139,8 @@ export async function initMarketTables(rawPool) {
   `);
 
   await pool.query(`ALTER TABLE users ADD COLUMN IF NOT EXISTS service_account BOOLEAN NOT NULL DEFAULT FALSE`);
+  // Чей это служебный счёт: id персонажа (server/characters) или NULL — гильдия торговцев.
+  await pool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS ai_character TEXT');
   await pool.query(`ALTER TABLE guilds ADD COLUMN IF NOT EXISTS organization_key TEXT UNIQUE`);
 
   // Таблица членов гильдий
@@ -1866,7 +1868,8 @@ async function matchOrder(client, takerOrder, playerId) {
      * В той же транзакции, что и расчёт: опыт за сделку, которая откатилась, — это
      * ровно тот класс расхождений, от которого биржу здесь и защищали.
      */
-    const participants = await client.query('SELECT 1 FROM users WHERE id = ANY($1::int[]) AND service_account', [[buyerId, sellerId]]);
+    const participants = await client.query(
+      'SELECT ai_character FROM users WHERE id = ANY($1::int[]) AND service_account', [[buyerId, sellerId]]);
     if (participants.rowCount === 0) await grantTradeExperience(client, [buyerId, sellerId]);
 
     // --- Ордера -------------------------------------------------------------
@@ -1911,7 +1914,8 @@ async function matchOrder(client, takerOrder, playerId) {
      */
     marketPrice ??= await readMarketPrice(client, resource);
     const vipCounted = await countVipTurnover(client, {
-      buyerId, sellerId, withMerchants: participants.rowCount > 0,
+      // Персонаж — обычный партнёр с пределом: их несколько, и без предела они сами дали бы VIP.
+      buyerId, sellerId, withMerchants: participants.rows.some((r) => r.ai_character === null),
       price: Number(fromUnits(tradePriceU)), marketPrice, grossU,
     });
     for (const traderId of [buyerId, sellerId]) {
@@ -2039,9 +2043,12 @@ function parseOrderInput({ type, resource, quantity, pricePerUnit }) {
   return { qtyU, priceU };
 }
 
-/** Общая постановка обеспеченного ордера. Вызывающий владеет транзакцией. */
+/**
+ * Общая постановка обеспеченного ордера. Вызывающий владеет транзакцией.
+ * `organization` — служебный счёт: без паузы между ордерами, скидок и ранга; его срок — `durationMs`.
+ */
 export async function placeMarketOrder(client, { playerId, type, resource, quantity, pricePerUnit,
-  organization = false, now = Date.now() }) {
+  organization = false, durationMs = 10 * 60 * 1000, now = Date.now() }) {
   await acquireMarketLock(client);
   const { qtyU, priceU } = parseOrderInput({ type, resource, quantity, pricePerUnit });
 
@@ -2100,7 +2107,7 @@ export async function placeMarketOrder(client, { playerId, type, resource, quant
     ? MARKET_CONSTANTS.EXTENDED_ORDER_DURATION_MS
     : MARKET_CONSTANTS.DEFAULT_ORDER_DURATION_MS;
 
-  const expiresAt = new Date(now + (organization ? 10 * 60 * 1000 : duration));
+  const expiresAt = new Date(now + (organization ? durationMs : duration));
 
   // --- Расчёт эскроу ----------------------------------------------------
   // Процент комиссии фиксируется в ордере: см. «МОДЕЛЬ КОМИССИИ» в шапке файла.

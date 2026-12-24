@@ -46,6 +46,20 @@ export async function creditProfile(client, playerId) {
     active: r.active, overdue: r.overdue };
 }
 
+/** Предложение живого игрока, которое подошло бы служебному заёмщику; null — такого нет. */
+export async function findPlayerOffer(client, borrowerId, { maxAmount, maxRate, maxDays }, now = Date.now()) {
+  const { score } = await creditProfile(client, borrowerId);
+  const found = await client.query(`SELECT o.id, o.amount::text AS amount, o.interest_rate::text AS interest_rate, o.term_days
+      FROM p2p_loan_offers o JOIN users u ON u.id = o.lender_id
+    WHERE o.status = 'open' AND o.settlement_version = 2 AND NOT u.service_account AND o.expires_at > $1
+      AND o.amount BETWEEN 1000 AND $4::numeric AND o.interest_rate <= $5::numeric AND o.term_days BETWEEN 1 AND $6
+      AND o.min_credit_score <= $3
+      AND NOT EXISTS (SELECT 1 FROM p2p_loans l WHERE l.lender_id = $2 AND l.borrower_id = o.lender_id AND l.remaining_balance > 0)
+      AND (SELECT COUNT(*) FROM p2p_loans l WHERE l.lender_id = o.lender_id AND l.status = 'active') < 20
+    ORDER BY o.interest_rate, o.created_at LIMIT 1`, [new Date(now), borrowerId, score, maxAmount, maxRate, maxDays]);
+  return found.rows[0] ?? null;
+}
+
 async function cashRows(client, ids) {
   return lockVaultRows(client, ids.map(playerId => ({ playerId, resource: VAULT_CREDITS })));
 }

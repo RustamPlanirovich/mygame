@@ -209,6 +209,8 @@ const ACTION_LABELS: Record<string, string> = {
   'chat.delete': 'удаление сообщения чата',
   'ai.connection': 'настройка нейросети',
   'ai.character': 'настройка персонажа',
+  'ai.character_removed': 'удаление персонажа',
+  'ai.character_restored': 'возврат персонажа',
   'ai.answer_saved': 'ответ для персонажа',
   'ai.answer_deleted': 'ответ персонажа удалён',
   'maintenance.expire_orders': 'истечение ордеров',

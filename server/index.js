@@ -27,6 +27,8 @@ import { realtimeHub } from './realtime.js';
 import { createChatRoutes, initChatTables } from './chat.js';
 import { createContactRoutes, initContactTables } from './contact.js';
 import { createCharacterRoutes, createContactCharacter, initCharacterTables } from './contact-character.js';
+import { createCharacterChat } from './characters/chat.js';
+import { createStations, startCharacters, stopCharacters } from './characters/index.js';
 import { createPlansRoutes, initPlansTables } from './plans.js';
 import { createDailyRoutes, initDailyTables } from './daily.js';
 import { createSaveRoutes, ensureCurrentSlot } from './saves.js';
@@ -835,9 +837,12 @@ createChatRoutes(app, pool, authMiddleware);
 // Связь с разработчиком (/api/contact, /api/admin/contact) и персонаж, который отвечает первым, — bigplan.md, пункты 65 и 66
 const contactCharacter = createContactCharacter(pool);
 createContactRoutes(app, pool, authMiddleware, createRoleGuard(pool), contactCharacter);
+// Торгующие персонажи и их голос в общем чате — bigplan.md, пункт 67. Выключены, пока их не включат в админке.
+const stations = createStations(pool);
 createCharacterRoutes(app, pool, authMiddleware, {
-  guard: createRoleGuard(pool), audit: createAuditLog(pool), character: contactCharacter,
+  guard: createRoleGuard(pool), audit: createAuditLog(pool), character: contactCharacter, stations,
 });
+startCharacters(pool, stations, createCharacterChat(pool, stations, contactCharacter));
 
 // Списки производства (/api/plans) — bigplan.md, пункт 37
 createPlansRoutes(app, pool, authMiddleware);
@@ -930,7 +935,7 @@ async function shutdown(signal) {
   stopMarketMaintenance();
   stopAIOracle();
   try {
-    await Promise.all([stopTradingGuild(), stopP2PMaintenance()]);
+    await Promise.all([stopTradingGuild(), stopP2PMaintenance(), stopCharacters()]);
   } catch (e) {
     console.error('[server] фоновый процесс остановлен с ошибкой:', describeError(e));
   }

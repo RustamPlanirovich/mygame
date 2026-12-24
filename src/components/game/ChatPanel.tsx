@@ -12,7 +12,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { LifeBuoy, Send, Trash2, Users, Globe, WifiOff } from 'lucide-react';
 import { selectActiveMessages, useChatStore, type ChatChannel } from '../../features/chatStore';
 import { selectContactBadge, useContactStore } from '../../features/contactStore';
+import { useGameStore } from '../../features/gameStore';
 import { useMarketStore } from '../../features/marketStore';
+import { currentChapter, selectChapterPrestige } from '../../core/constants/chapters';
 import { EmptyState, Tabs, type TabItem } from '../ui';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ContactPanel } from './ContactPanel';
@@ -126,7 +128,7 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
     stickRef.current = true;
     const result =
       channel === 'global'
-        ? await sendGlobal(value)
+        ? await sendGlobal(value, currentChapter(selectChapterPrestige(useGameStore.getState())).number)
         : myGuild?.id
           ? await sendGuild(myGuild.id, value)
           : { ok: false as const };
@@ -222,8 +224,9 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
         </button>
       </div>
 
-      <div className="text-right text-[10px] text-cyber-text-dim">
-        {text.length}/{MAX_LENGTH}
+      <div className="flex justify-between gap-2 text-[10px] text-cyber-text-dim">
+        <span>{channel === 'global' && 'Кто отвечает в чате — в справке, статья «„Связь“: кто отвечает на вопросы».'}</span>
+        <span className="shrink-0">{text.length}/{MAX_LENGTH}</span>
       </div>
 
       <ConfirmDialog

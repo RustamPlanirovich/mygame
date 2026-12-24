@@ -188,6 +188,7 @@ const PLAYER_BASE_CTE = `
       u.created_at,
       u.last_seen_at,
       u.notes,
+      u.ai_character,
       ${BAN_FIELDS_SQL},
       COALESCE(s.session_count, 0)::int AS session_count,
       s.last_activity_at,
@@ -637,11 +638,11 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     const [players, market, topTraders, p2p, oracle, dbSize, tables] = await Promise.all([
       pool.query(`
         SELECT
-          (SELECT COUNT(*)::int FROM users) AS total_players,
+          (SELECT COUNT(*)::int FROM users WHERE NOT service_account) AS total_players,
           (SELECT COUNT(DISTINCT user_id)::int FROM sessions
              WHERE expires_at > NOW() AND last_activity_at > NOW() - ${ONLINE_WINDOW}) AS online_now,
-          (SELECT COUNT(*)::int FROM users WHERE created_at >= date_trunc('day', NOW())) AS registered_today,
-          (SELECT COUNT(*)::int FROM users WHERE created_at >= NOW() - INTERVAL '7 days') AS registered_7d,
+          (SELECT COUNT(*)::int FROM users WHERE created_at >= date_trunc('day', NOW()) AND NOT service_account) AS registered_today,
+          (SELECT COUNT(*)::int FROM users WHERE created_at >= NOW() - INTERVAL '7 days' AND NOT service_account) AS registered_7d,
           (SELECT COUNT(*)::int FROM users WHERE banned_until IS NOT NULL AND banned_until > NOW()) AS banned_count,
           (SELECT COUNT(*)::int FROM users WHERE role = 'admin') AS admin_count,
           (SELECT COUNT(*)::int FROM users WHERE role = 'moderator') AS moderator_count,
@@ -872,6 +873,8 @@ export function createAdminRoutes(app, pool, authMiddleware) {
           }
         : null,
       openOrderCount: r.open_order_count,
+      // Метка «ИИ» — только здесь, в админке (решение владельца, docs/CHARACTERS_PLAN.md).
+      isCharacter: r.ai_character !== null,
     };
   }
 

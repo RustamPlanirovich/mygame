@@ -1,5 +1,5 @@
 /** Казна гильдии: ограниченная выдача и финансирование проектов с заранее покрытым возвратом. */
-import { createLoanOffer, closeLoanOffer, borrowLoan, creditProfile } from '../p2p-service.js';
+import { createLoanOffer, closeLoanOffer, borrowLoan, findPlayerOffer } from '../p2p-service.js';
 import { lockVaultRows, vaultBalance, vaultLock, vaultUnlock, dbUnits, fromUnits, VAULT_CREDITS } from '../market-vault.js';
 
 const U = dbUnits;
@@ -71,15 +71,8 @@ export async function stepGuildLending(client, row, state, now, enabled) {
   if (request || debt.count > 0) {
     for (const offer of offers.rows) await closeLoanOffer(client, offer.id, playerId);
     if (!request) return;
-    const profile = await creditProfile(client, playerId);
     // Приемлемый существующий оффер может закрыть потребность без отдельного действия кредитора.
-    const candidate = (await client.query(`SELECT o.id FROM p2p_loan_offers o JOIN users u ON u.id = o.lender_id
-      WHERE o.status = 'open' AND o.settlement_version = 2 AND NOT u.service_account AND o.expires_at > $1
-        AND o.amount BETWEEN 1000 AND 2000 AND o.interest_rate <= 0.18 AND o.term_days BETWEEN 1 AND 7
-        AND o.min_credit_score <= $3
-        AND NOT EXISTS (SELECT 1 FROM p2p_loans l WHERE l.lender_id = $2 AND l.borrower_id = o.lender_id AND l.remaining_balance > 0)
-        AND (SELECT COUNT(*) FROM p2p_loans l WHERE l.lender_id = o.lender_id AND l.status = 'active') < 20
-      ORDER BY o.interest_rate, o.created_at LIMIT 1`, [new Date(now), playerId, profile.score])).rows[0];
+    const candidate = await findPlayerOffer(client, playerId, { maxAmount: 2000, maxRate: 0.18, maxDays: 7 }, now);
     if (candidate) {
       const result = await borrowLoan(client, candidate.id, playerId, now);
       await client.query("UPDATE p2p_loan_requests SET status = 'funded', loan_id = $2 WHERE id = $1", [request.id, result.loan.id]);

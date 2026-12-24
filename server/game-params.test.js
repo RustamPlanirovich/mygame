@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { listServerParams, setServerTuning } from './game-params.js';
 import { GUILD_FEE } from './guild-bonuses.js';
 import './contact-character.js';
+import './characters/chat.js';
 import { VIP_PRICE_TOLERANCE } from './market-vip.js';
 import '../src/core/constants/characterParams.ts';
 import '../src/core/constants/exchangeParams.ts';
