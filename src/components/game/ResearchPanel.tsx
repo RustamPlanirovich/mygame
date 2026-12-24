@@ -1,99 +1,95 @@
-import { useState } from 'react';
+/**
+ * «ИССЛЕДОВАНИЯ» (bigplan 73): очки и их приход, дерево технологий, а после вознесения — вкладка повторяемых.
+ *
+ * Своего заголовка у панели нет: его уже показывает шапка боковой панели (SidePanel), и второй, крупнее первого,
+ * сдвигал дерево на полэкрана вниз.
+ */
 import { useGameStore } from '../../features/gameStore';
+import { useNowTicker } from '../../hooks/useNowTicker';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
-import { useUiStore } from '../../features/uiStore';
-import { formatNumber } from '../../core/math/format.ts';
+import { useUiStore, type ResearchTabId } from '../../features/uiStore';
+import { formatNumber, D } from '../../core/math/format';
+import { baseOutputMeter } from '../../core/systems/outputMeter';
+import { Tabs } from '../ui';
+import { PlaceLink } from './PlaceLink';
 import { TechTreePanel } from './TechTreePanel';
 import { RepeatableResearchList } from './RepeatableResearchList';
-import { GameIcon } from '../ui/icons';
 
-/*
- * Своего заголовка «Исследования» у панели нет: его уже показывает шапка боковой панели
- * (SidePanel), и второй, крупнее первого, сдвигал дерево на полэкрана вниз.
- */
+const TABS: { id: ResearchTabId; label: string }[] = [
+  { id: 'tree', label: 'Технологии' },
+  { id: 'repeatable', label: 'Повторяемые' },
+];
+
+/** Здание, которое даёт очки: его называем, когда они не прибывают. */
+const RESEARCH_SOURCE = 'research_center_mk1';
+
 export function ResearchPanel() {
-  const [activeTab, setActiveTab] = useState<'upgrades' | 'repeatable'>('upgrades');
-  const blueprints = useGameStore((s) => s.meta.blueprints);
-  // Ссылка в закрытое ядро открывала общее меню (bigplan 71).
-  const coreOpen = useSectionOpen('demons');
-  const researchPoints = useGameStore((s) => s.currency.researchPoints);
-  const openIcarus = useUiStore((s) => s.openIcarus);
-  const showRepeatable = useGameStore((s) => s.ascension?.unlocks?.infiniteResearch || false);
-
-  const tab = (id: 'upgrades' | 'repeatable', icon: string, label: string, disabled = false) => {
-    const active = activeTab === id;
-    return (
-      <button
-        type="button"
-        aria-pressed={active}
-        disabled={disabled}
-        title={disabled ? 'Разблокируется после первого Вознесения' : undefined}
-        onClick={() => !disabled && setActiveTab(id)}
-        className={`hud-tab flex h-9 flex-1 items-center justify-center gap-1.5 rounded-md border text-xs font-bold uppercase tracking-wide transition-colors ${
-          active
-            ? 'border-azure-400/70 bg-azure-400/15 text-info'
-            : disabled
-              ? 'border-edge text-content-faint'
-              : 'border-edge text-content-muted hover:border-azure-400/40 hover:text-content-secondary'
-        }`}
-      >
-        <GameIcon icon={disabled ? 'lock' : icon} size={14} />
-        {label}
-      </button>
-    );
-  };
+  const tab = useUiStore((s) => s.researchTab);
+  const setTab = useUiStore((s) => s.setResearchTab);
+  const repeatable = useGameStore((s) => s.ascension?.unlocks?.infiniteResearch || false);
+  // После вознесения вкладка может закрыться, а запомнена она с прошлого раза.
+  const shown = repeatable ? tab : 'tree';
 
   return (
-    <div className="hud-research space-y-3 p-3">
-      <div className="flex gap-2">
-        {tab('upgrades', 'research', 'Базовые')}
-        {tab('repeatable', 'all_inclusive', 'Повторяемые', !showRepeatable)}
-      </div>
-
-      <div className="flex items-center justify-between text-2xs text-content-faint">
-        <span>
-          Очки: <span className="font-mono tabular-nums text-info">{formatNumber(researchPoints)} ОИ</span>
-        </span>
-        <span>
-          Чертежи: <span className="font-mono tabular-nums text-content-secondary">{formatNumber(blueprints)}</span>
-        </span>
-      </div>
-
-      {activeTab === 'upgrades' ? (
+    <div className="hud-research space-y-3 p-2.5">
+      {repeatable && <Tabs items={TABS} value={shown} onChange={setTab} />}
+      {shown === 'tree' ? (
         <>
+          <Points />
           <TechTreePanel />
-
-          {/*
-            Апгрейды ядра и производственная матрица переехали в «Ядро ИКАРа» → «Производство»
-            (Scens/17, §4.5): здесь остаётся дерево технологий, за которым сюда и приходят.
-          */}
-          {coreOpen && (
-            <button
-              type="button"
-              className="flex w-full items-center gap-1.5 rounded-md border border-edge px-2.5 py-2 text-left text-2xs text-content-muted transition-colors hover:border-azure-400/40 hover:text-content-secondary"
-              onClick={() => openIcarus('production')}
-            >
-              <GameIcon icon="⚙️" /> Апгрейды ядра и матрица: ИКАР → Производство ▸
-            </button>
-          )}
-
-          <div className="space-y-0.5 text-2xs text-content-faint">
-            <div>Технологии разблокируют новые здания и ресурсы. Изучайте их за очки исследований (ОИ).</div>
-            <div>
-              <GameIcon icon="💡" /> Тратятся только очки: ресурсы и кредиты остаются на базе.
-            </div>
-          </div>
+          <Footer repeatable={repeatable} />
         </>
-      ) : showRepeatable ? (
-        <RepeatableResearchList />
       ) : (
-        <div className="space-y-3 p-8 text-center">
-          <div className="text-4xl">
-            <GameIcon icon="🔒" />
-          </div>
-          <p className="font-semibold text-content-secondary">Повторяемые исследования</p>
-          <p className="text-sm text-content-muted">Разблокируются после первого Вознесения</p>
-        </div>
+        <RepeatableResearchList />
+      )}
+    </div>
+  );
+}
+
+function Points() {
+  useNowTicker(1000);
+  const { currency, buildings } = useGameStore.getState();
+  const perSecond = baseOutputMeter.research;
+  const source = buildings.find((b) => b.id === RESEARCH_SOURCE);
+  return (
+    <p className="text-[0.75rem] leading-snug text-content-secondary">
+      <span className="text-sm font-semibold tabular-nums text-content-primary">Очки {formatNumber(currency.researchPoints)}</span>{' '}
+      {perSecond > 0 ? (
+        <span className="font-mono tabular-nums text-accent">+{formatNumber(D(perSecond))}/с</span>
+      ) : (
+        <span className="text-warning">
+          не прибывают
+          {source && (
+            <>
+              {' '}
+              · их даёт <PlaceLink target={{ to: 'building', buildingId: source.id }}>«{source.name}»</PlaceLink>
+            </>
+          )}
+        </span>
+      )}
+      <span className="block">Технологии берут только очки исследований (ОИ): ресурсы и кредиты остаются на базе.</span>
+    </p>
+  );
+}
+
+function Footer({ repeatable }: { repeatable: boolean }) {
+  // Это чертежи производственной матрицы ядра, а не «Чертежи» из «Престижа»; считаются штуками, не «0.00».
+  const blueprints = useGameStore((s) => Math.floor(s.meta.blueprints.toNumber()));
+  // Закрытый раздел новичку не называем: искать его негде.
+  const coreOpen = useSectionOpen('demons');
+  const prestigeOpen = useSectionOpen('prestige');
+  return (
+    <div className="space-y-1 text-[0.75rem] leading-snug text-content-secondary">
+      {coreOpen && (
+        <p>
+          Чертежей для матрицы ядра: {blueprints}. Тратятся в{' '}
+          <PlaceLink target={{ to: 'icarus', tab: 'production' }}>«Ядро ИКАРа» → «Производство»</PlaceLink>.
+        </p>
+      )}
+      {prestigeOpen && !repeatable && (
+        <p>
+          Повторяемые исследования откроет <PlaceLink target={{ to: 'prestige', tab: 'ascension' }}>первое вознесение</PlaceLink>.
+        </p>
       )}
     </div>
   );

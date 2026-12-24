@@ -7,6 +7,7 @@
  * погибнет платформа. Спокойную волну показывает строка в шапке (attackLine.ts) и карточка платформы.
  */
 
+import { platformTitle } from '../i18n/label';
 import type { Notification } from '../gameTypes';
 import { plural } from '../i18n/plural';
 import { formatMultiplier } from '../math/format';
@@ -86,6 +87,6 @@ export function platformWaveNotice(
     };
   }
   return boss
-    ? { type: 'info', title: 'Босс у платформы', message: `Платформа «${name}»: оборона справится.`, section: 'platforms' }
+    ? { type: 'info', title: 'Босс у платформы', message: `${platformTitle(name)}: оборона справится.`, section: 'platforms' }
     : null;
 }

@@ -237,7 +237,6 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
   };
   const defense = defenseText(building);
   const gives = givesAt(level) ?? defense ?? cultureText(buildingId);
-  const takes = [ratesText(rates.input), energyFlow < 0 ? `${formatNumber(D(-energyFlow))} ⚡/с` : ''].filter(Boolean).join(', ');
 
   /*
    * Эффективность — доля паспортной выработки, которую клетка получает от условий (tileConditions.ts).
@@ -274,6 +273,9 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
   );
   const nearest = placement?.power.nearest;
   const works = !activeJob && !isDisabled && !isRuined && !problem;
+  // Стоящее здание платит сети крохи и рывками: рядом с «берёт 18.6 руды» они выглядели бы его расходом.
+  const draw = works && !platformId ? D(-energyFlow) : D(building.consumption?.energy ?? 0).mul(level);
+  const takes = [ratesText(rates.input), draw.gt(0) ? `${formatNumber(draw)} ⚡/с` : ''].filter(Boolean).join(', ');
 
   const status = (): ReactNode => {
     if (isRuined) {
@@ -385,7 +387,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     <div className="space-y-3">
       <section className="space-y-1.5">
         {status()}
-        {!isRuined && takes && <Hint>Берёт: {takes}</Hint>}
+        {/* Строящееся и выключенное не тратит — строка выше так и говорит. */}
+        {!isRuined && !activeJob && !isDisabled && takes && <Hint>Берёт: {takes}</Hint>}
         {/*
           Правило сильнее ручного нажатия: оно перещёлкнет обратно на ближайшей проверке. Молча
           возвращающаяся кнопка читается как поломка, поэтому называем виновника (bigplan 42).

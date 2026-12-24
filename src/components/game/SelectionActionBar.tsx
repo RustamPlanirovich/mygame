@@ -32,7 +32,8 @@ function keyToCoord(key: string): GridCoord {
   return { x: Number(key.slice(0, comma)), y: Number(key.slice(comma + 1)) };
 }
 
-const BUTTON = 'btn hud-touch px-3 py-1.5 text-[12px]';
+// Узкие поля на телефоне: четыре кнопки помещаются в одну строку.
+const BUTTON = 'btn hud-touch px-2 py-1.5 text-[12px] md:px-3';
 const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
 /** Цена и срок улучшения; не хватает на всех — чего и сколько ждать. */
@@ -194,7 +195,7 @@ export function SelectionActionBar() {
                 >
                   <X size={18} />
                 </button>
-                <div className="flex w-full flex-wrap items-center gap-2 md:w-auto">
+                <div className="flex w-full flex-wrap items-center gap-1.5 md:w-auto md:gap-2">
                   <button
                     type="button"
                     className={`${BUTTON} btn-primary`}

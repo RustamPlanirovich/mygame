@@ -3,9 +3,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { D } from '../math/format';
 import { MEGASTRUCTURES, getMegastructureRewards, megastructureEffects } from '../constants/megastructures';
 import { setTuningOverrides } from '../tuning/tuning';
+import { useGameStore } from '../../features/gameStore';
+import { withdrawQuestion } from './confirmTexts';
 import type { MegastructureFundKey, MegastructureId } from '../gameTypes';
 import {
   addFunds,
+  currentMegastructure,
   fundingLines,
   fundingProgress,
   isFullyFunded,
@@ -91,6 +94,36 @@ describe('возврат', () => {
     const { back, stay } = splitWithdrawal(funds, room);
     expect(back).toEqual({ steel: D(400), credits: D(7) });
     expect(stay).toEqual({ steel: D(600), glass: D(50) });
+  });
+
+  it('вопрос называет, что вернётся, что останется и каким станет прогресс', () => {
+    const state = useGameStore.getState();
+    const price = all('dyson_sphere');
+    const facts = {
+      ...state,
+      megastructures: { ...state.megastructures, funds: { dyson_sphere: { credits: price.credits!, steel: price.steel! } } },
+      resources: { ...state.resources, steel: { ...state.resources.steel, max: D(400) } },
+      grid: { ...state.grid, buffers: { base: {} } },
+    };
+    const { message, blocks } = withdrawQuestion('dyson_sphere', facts);
+    expect(blocks.map((block) => block.items)).toEqual([['Кредиты 10.00M', 'Сталь 400'], ['Сталь 999.60K']]);
+    const lines = fundingLines('dyson_sphere').length;
+    expect(message).toContain(`вместо ${Math.floor((2 / lines) * 100)} %`);
+  });
+});
+
+describe('какая мегаструктура раскрыта', () => {
+  const empty = useGameStore.getState().megastructures;
+  const know = (id: MegastructureId) => ({ [MEGASTRUCTURES[id].requiredTechnology]: true });
+
+  it('из доступных — та, куда внесено больше; без взносов — первая; доступных нет — никакая', () => {
+    expect(currentMegastructure(empty, () => ({}))).toBeNull();
+    expect(currentMegastructure(empty, know)).toBe('dyson_sphere');
+    const funds = { ring_world: { steel: D(1_000) } };
+    expect(currentMegastructure({ ...empty, funds }, know)).toBe('ring_world');
+    // Построенную не выбирает, даже если взносов у прочих нет.
+    const built = { dyson_sphere: { completedAt: 1, buildProgress: 100, active: true } };
+    expect(currentMegastructure({ ...empty, built }, know)).toBe('ring_world');
   });
 });
 

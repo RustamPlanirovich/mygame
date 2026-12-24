@@ -8,13 +8,14 @@
  * поле не сериализуется, поэтому перезагрузка страницы сцену не повторит.
  *
  * Здесь нет кнопок «дальше в престиж»: сцена — это текст ИКАРа, а не меню. Награда названа
- * одной строкой, сама она — в панели «Престиж».
+ * одной строкой со ссылкой туда, где её забирают (bigplan 73).
  */
 import { useGameStore } from '../../features/gameStore';
 import { ENDING_COUNT, GAME_ENDINGS, achievedEndingIds } from '../../core/constants/megastructures';
 import { endingRewardUpgrade, qpPerEnding } from '../../core/constants/prestige';
 import { Modal } from '../ui';
 import { IconText } from '../ui/icons';
+import { PlaceLink } from './PlaceLink';
 
 export function EndingSceneModal() {
   const pending = useGameStore((s) => s.endgame.pendingScene ?? null);
@@ -36,7 +37,7 @@ export function EndingSceneModal() {
       size="md"
       dismissOnBackdrop={false}
       footer={
-        <button type="button" className="cyber-button w-full py-2 text-sm" onClick={dismiss}>
+        <button type="button" className="btn-primary hud-touch w-full" onClick={dismiss}>
           Продолжить
         </button>
       }
@@ -46,8 +47,8 @@ export function EndingSceneModal() {
           <IconText>{ending.description}</IconText>
         </p>
         {ending.epilogue && (
-          <blockquote className="border-l-2 border-cyan-500/60 pl-3 text-sm italic leading-relaxed text-cyan-100">
-            <span className="mr-1 not-italic text-xs text-cyan-400">ИКАР:</span>
+          <blockquote className="border-l-2 border-info/60 pl-3 text-sm italic leading-relaxed text-content-primary">
+            <span className="mr-1 not-italic text-[0.75rem] text-info">ИКАР:</span>
             <IconText>{ending.epilogue}</IconText>
           </blockquote>
         )}
@@ -56,10 +57,13 @@ export function EndingSceneModal() {
           дважды: со второй концовки «остальных» уже не три, а ИКАР один — меняется стиль игры
           игрока, а не экземпляр персонажа (AGENT_SCENARIO_IMPLEMENTATION, §5).
         */}
-        <p className="text-xs text-content-faint">
-          Игра не заканчивается: концовка записана.
-          {reward ? ` Награда «${reward.name}» ждёт в панели «Престиж»,` : ' Награда ждёт в панели «Престиж»,'}{' '}
-          и следующий престиж даст ещё {qpPerEnding()} QP. Собрано концовок: {collected} из {ENDING_COUNT}.
+        <p className="text-[0.75rem] leading-snug text-content-secondary">
+          Игра не заканчивается: концовка записана, и следующий престиж даст ещё {qpPerEnding()} QP. Награда
+          {reward ? ` «${reward.name}»` : ''} —{' '}
+          <PlaceLink target={{ to: 'megastructures', tab: 'endings' }} onGo={dismiss}>
+            «Мегаструктуры» → «Концовки»
+          </PlaceLink>
+          . Собрано концовок: {collected} из {ENDING_COUNT}.
           {collected < ENDING_COUNT && ' Остальные требуют другого стиля игры.'}
         </p>
       </div>

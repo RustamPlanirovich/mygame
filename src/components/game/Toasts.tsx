@@ -197,7 +197,8 @@ export function Toasts() {
     }
 
     for (const n of gameNotices) {
-      if (n.timestamp < mountedAt.current || now - n.timestamp > GAME_NOTICE_MS) continue;
+      // «Из будущего» — записаны, когда часы компьютера спешили: висели бы, пока их не догонит время.
+      if (n.timestamp < mountedAt.current || Math.abs(now - n.timestamp) > GAME_NOTICE_MS) continue;
       if (dismissedGame.has(n.id)) continue;
       // Выполненный шаг цепочки вспыхивает в самой подсказке — второй раз здесь не нужен.
       if (n.title === SCENARIO_DONE_TITLE && scenarioVisible) continue;

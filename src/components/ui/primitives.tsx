@@ -253,7 +253,7 @@ export function EmptyState({
     <div className="empty-state">
       <span className="text-content-faint/60">{icon ?? <Inbox size={22} />}</span>
       <p className="text-xs font-medium text-content-muted">{withIcons(title)}</p>
-      {hint && <p className="max-w-xs text-3xs leading-relaxed text-content-faint">{hint}</p>}
+      {hint && <p className="max-w-xs text-xs leading-relaxed text-content-muted">{hint}</p>}
       {action && <div className="mt-1">{action}</div>}
     </div>
   );
@@ -539,7 +539,7 @@ export function ActionButton({
         {children}
       </button>
       {reason && (
-        <p id={reasonId} className="mt-0.5 text-2xs text-warning">
+        <p id={reasonId} className="mt-0.5 text-xs text-warning">
           {reason}
         </p>
       )}

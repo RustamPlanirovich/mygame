@@ -12,6 +12,7 @@ import {
   humanize,
   localizeGalaxyBonus,
   localizeGeneratedName,
+  platformTitle,
   resourceLabel,
   specialFeatureLabel,
   technologyLabel,
@@ -102,5 +103,12 @@ describe('localizeGalaxyBonus', () => {
 describe('humanize', () => {
   it('используется только как последний рубеж', () => {
     expect(humanize('some_unknown_id')).toBe('Some unknown id');
+  });
+});
+
+describe('имя платформы', () => {
+  it('не повторяет слово у имени по умолчанию и добавляет его к своему', () => {
+    expect(platformTitle('Платформа 4')).toBe('Платформа 4');
+    expect(platformTitle('Маяк')).toBe('Платформа «Маяк»');
   });
 });

@@ -236,7 +236,7 @@ export function fullGameState(now: number): LoadedGameState {
       brokerExcludeFromAutoSell: byTrade(() => true),
     },
     meta: { lifetimeEnergyProduced: D('1e25'), blueprints: D(4) },
-    expedition: { active: true, kind: 'recon', endsAt: soon, reward: { ore: '15' }, lastReport: 'Отчёт', anomaly: true },
+    expedition: { active: true, kind: 'recon', endsAt: soon, reward: { ore: '15' }, lastReport: 'Отчёт', foundArtifactId: 'ancient_1', anomaly: true },
     // Доли роя держит normalizeNanoAllocation: в сумме единица.
     nanoSwarm: { total: 230, allocation: { attack: 0.5, repair: 0.25, boost: 0.25 } },
     ship: {
@@ -287,6 +287,7 @@ export function fullGameState(now: number): LoadedGameState {
       pollutionZones: [{ x: 1, y: 2, radius: 3, intensity: 0.5 }],
     },
     intergalacticLogistics: {
+      lastTrip: { fromId: 'main_base', toId: PLATFORM_ID, cargo: { gasoline: D(300) } },
       caravans: [
         full<Caravan>({
           id: 'cv1', fromId: PLATFORM_ID, toId: 'main_base', fromGalaxyId: 'galaxy_2_gas_giants',

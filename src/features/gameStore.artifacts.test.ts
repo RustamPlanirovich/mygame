@@ -161,3 +161,27 @@ describe('«Карта Звёзд»', () => {
     expect(S().currency.credits.toNumber()).toBe(0);
   });
 });
+
+describe('древний артефакт из вылета (bigplan 73)', () => {
+  const returnWith = (galaxies: GalaxyId[]) => {
+    useGameStore.setState((s) => ({
+      galaxies: { ...s.galaxies, unlockedGalaxies: galaxies },
+      expedition: { active: true, kind: 'recon', endsAt: 1, reward: { ore: '1' }, lastReport: null, anomaly: true },
+    }));
+    S().tick(0.05);
+  };
+
+  it('назван отдельно от добычи, а уведомление ведёт в «Артефакты»', () => {
+    returnWith(['galaxy_1_nebula_beginning', 'galaxy_7_ancient_ruins']);
+    const found = S().artifacts.discovered.at(-1)!;
+    expect(S().expedition.foundArtifactId).toBe(found.id);
+    expect(S().expedition.lastReport).not.toContain(found.name);
+    expect(S().galaxies.notifications.find((n) => n.section === 'artifacts')?.message).toContain(found.name);
+  });
+
+  it('аномалия без «Древних Руин» артефакта не обещает', () => {
+    returnWith(['galaxy_1_nebula_beginning']);
+    expect(S().expedition.foundArtifactId).toBeNull();
+    expect(S().galaxies.notifications.some((n) => n.section === 'artifacts')).toBe(false);
+  });
+});

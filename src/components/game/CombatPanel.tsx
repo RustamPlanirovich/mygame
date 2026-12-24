@@ -1,379 +1,362 @@
+/**
+ * РАЗДЕЛ «БОЙ» (раскладка — bigplan 73).
+ *
+ * Первая строка отвечает на единственный вопрос, с которым сюда идут: выдержит ли база следующую волну. Рядом —
+ * чем помочь и сколько это даст. Раньше ответ был пятой строкой мелкого текста, а сила врагов, регенерация и
+ * прочерки занимали столько же места, сколько он сам, — теперь они в «Подробностях».
+ */
 import { useMemo } from 'react';
+import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_REPAIR_HP } from '../../core/constants/combatParams';
+import { ENEMY_LABEL } from '../../core/constants/labels';
+import type { CombatState } from '../../core/gameTypes';
+import { D, formatCountdown, formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
+import { aggregatePolicyEffects } from '../../core/production/policyEffects';
+import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
+import {
+  BATTERY_ID,
+  currentWaveHeadline,
+  defenseStorageHint,
+  lastWaveLine,
+  threatReason,
+  waveHeadline,
+} from '../../core/systems/defenseAdvice';
+import { defenseOptions, type DefenseOption } from '../../core/systems/defenseHelp';
+import { BASE_POST } from '../../core/systems/fleetBattle';
+import { baseGuard } from '../../core/systems/fleetStatus';
 import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
+import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
+import { platformBattleContext, platformViews } from '../../core/systems/platformSafety';
+import { currentWave, heldPower, nextWave, waveEnergyShare } from '../../core/systems/waveForecast';
+import { waveReward } from '../../core/systems/waveThreat';
 import { useGameStore } from '../../features/gameStore';
-import { useSectionOpen } from '../../hooks/useSectionOpen';
+import { followGoalLink } from '../../features/goalNavigation';
+import { goToPlatform } from '../../features/platformNavigation';
 import { useUiStore } from '../../features/uiStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
-import { formatCountdown, formatMultiplier, formatNumber, formatPercent, D } from '../../core/math/format.ts';
-import { aggregatePolicyEffects } from '../../core/production/policyEffects';
-import { baseGuard } from '../../core/systems/fleetStatus';
-import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_REPAIR_HP } from '../../core/constants/combatParams';
-import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
-import { ENEMY_LABEL } from '../../core/constants/labels';
-import { ShieldAlert } from 'lucide-react';
-import { BASE_TURRET_ID, countBaseDefense } from '../../core/systems/baseDefenseStatus';
-import { currentWaveVerdict, defenseStorageHint, lastWaveLine, threatReason, waveVerdict } from '../../core/systems/defenseAdvice';
-import { currentWave, heldPower, nextWave } from '../../core/systems/waveForecast';
-import { chapterPrestigeOf, isBuildCategoryOpen } from '../../core/constants/chapters';
-import { GameIcon, IconText } from '../ui/icons';
+import { useSectionOpen } from '../../hooks/useSectionOpen';
+import { ActionButton, Fold, Meter } from '../ui';
+import { IconText } from '../ui/icons';
+import { PlaceLink } from './PlaceLink';
 
-const FORECAST_TONE = { holds: 'text-cyber-green', leaks: 'text-yellow-400', breaks: 'text-cyber-red' } as const;
+const FORECAST_TONE = { holds: 'text-accent', leaks: 'text-warning', breaks: 'text-danger' } as const;
+const PLATFORM_TONE = { ok: 'text-content-muted', warning: 'text-warning', danger: 'text-danger' } as const;
+/** Больше платформ «Бой» не перечисляет: дальше — раздел, где у каждой своя карточка. */
+const PLATFORMS_SHOWN = 6;
+const ENEMIES_SHOWN = 5;
+const ZERO = D(0);
+
+const BLOCK = 'rounded border border-edge p-3';
+
+const shareOf = (part: CombatState['baseHp'], whole: CombatState['baseHp']): number =>
+  whole.gt(0) ? Math.max(0, Math.min(1, part.div(whole).toNumber())) : 0;
+
+/** Всё, что считается прогоном волны: раз в секунду по снимку стора, а не по подписке на полсостояния. */
+function forecastNow() {
+  const state = useGameStore.getState();
+  const next = nextWave(state);
+  if (!next) return null;
+  const held = heldPower(state);
+  return {
+    next,
+    held,
+    current: currentWave(state, Date.now()),
+    options: defenseOptions(state, held),
+    energyShare: waveEnergyShare(state),
+    reward: waveReward(next.power, state.prestige.runPeakValuePerSec ?? D(0)),
+  };
+}
+
+function platformsNow() {
+  const { galaxies, buildings, fleet, politics, proceduralGalaxies } = useGameStore.getState();
+  if (galaxies.platforms.length === 0) return [];
+  const ctx = platformBattleContext(buildings, fleet.ships, politics.activePolicies, proceduralGalaxies.galaxies);
+  return platformViews(galaxies.platforms, ctx, Date.now()).map(({ platform, battle, verdict }) => ({
+    id: platform.id,
+    name: platform.name,
+    hull: battle.threat.hullRatio,
+    ...verdict,
+  }));
+}
 
 export function CombatPanel() {
   const combat = useGameStore((s) => s.combat);
-  // Ссылка в закрытое ядро открывала общее меню (bigplan 71).
-  const coreOpen = useSectionOpen('demons');
+  // Отсчёт до волны ведут часы, а не combat: в тишине шаг игры его не меняет (аудит 12.2026, п. 173).
+  const now = useNowTicker(1000);
+  // Нарочно раз в секунду, а не по подписке: см. forecastNow.
+  const forecast = useMemo(forecastNow, [now]);
+  const platforms = useMemo(platformsNow, [now]);
+
+  const waveActive = combat.waveEndsAt > now;
+  // Между врагами карта пустеет на секунды, а волна идёт: «ТИШИНА» посреди атаки была неправдой.
+  const underAttack = waveActive || combat.enemies.length > 0;
+
+  return (
+    <div className="space-y-3 p-3 text-[0.75rem] leading-snug">
+      {forecast ? (
+        <Verdict forecast={forecast} now={now} />
+      ) : (
+        <div className={BLOCK}>
+          <p className="text-base font-bold text-accent">На этой планете волн нет</p>
+          <p className="mt-1 text-content-muted">Базу никто не атакует: турели и щиты здесь не нужны.</p>
+        </div>
+      )}
+      <Hull underAttack={underAttack} />
+      {platforms.length > 0 && <PlatformList rows={platforms} />}
+      <Details underAttack={underAttack} forecast={forecast} />
+    </div>
+  );
+}
+
+const optionLabel = (option: DefenseOption): string =>
+  option.kind === 'fleet' ? `Корабли к базе (${option.ships.length})` : option.kind === 'turret' ? '+ Турель' : '+ Щит';
+
+type Forecast = NonNullable<ReturnType<typeof forecastNow>>;
+
+function Verdict({ forecast, now }: { forecast: Forecast; now: number }) {
+  const combat = useGameStore((s) => s.combat);
+  const storageHint = useGameStore(defenseStorageHint);
+  const assignShip = useGameStore((s) => s.assignShip);
+  const { next, held, current, options, energyShare, reward } = forecast;
+
+  const broken = combat.baseHp.lte(0);
+  const worst = options.every((option) => option.held < next.power);
+  const needsHelp = current ? !current.holds : next.verdict !== 'holds';
+  const starved = energyShare < 0.99;
+
+  const when = current
+    ? current.secondsLeft > 0
+      ? `Идёт волна · ещё ${formatCountdown(current.secondsLeft * 1000)}`
+      : 'Волна кончается · летят последние'
+    : `Следующая волна через ${formatCountdown(Math.max(0, combat.nextWaveAt - now))}`;
+
+  const take = (option: DefenseOption) => {
+    if (option.kind === 'fleet') for (const ship of option.ships) assignShip(ship.id, BASE_POST);
+    else followGoalLink({ target: { to: 'building', buildingId: option.buildingId } });
+  };
+
+  return (
+    <section className={BLOCK}>
+      <p className="text-content-muted">{when}</p>
+      <p
+        className={`text-base font-bold leading-snug ${
+          broken ? 'text-danger' : current ? FORECAST_TONE[current.holds ? 'holds' : 'breaks'] : FORECAST_TONE[next.verdict]
+        }`}
+      >
+        {broken ? 'Корпус разбит' : current ? currentWaveHeadline(current) : waveHeadline(next)}
+      </p>
+      <p className="mt-0.5 text-content-secondary">
+        {next.share < 1 ? 'Учебная волна' : 'Волна'} <b className="font-mono tabular-nums">{formatMultiplier(next.power)}</b> · оборона держит до{' '}
+        <b className="font-mono tabular-nums">{formatMultiplier(held)}</b>
+      </p>
+
+      {starved && (
+        <p className="mt-2 text-warning">
+          Обороне хватит энергии на {formatPercent(energyShare, 0)} боя: дальше турели и щиты замолчат.{' '}
+          <PlaceLink target={{ to: 'section', section: 'power' }}>Энергия</PlaceLink>
+        </p>
+      )}
+
+      {options.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {options.map((option, i) => (
+            <button
+              key={option.kind}
+              type="button"
+              className={`btn hud-touch px-2.5 py-1 text-[0.75rem] ${needsHelp && !broken && i === 0 ? 'btn-primary' : ''}`}
+              onClick={() => take(option)}
+            >
+              {optionLabel(option)}: до {formatMultiplier(option.held)}
+            </button>
+          ))}
+        </div>
+      )}
+      {needsHelp && options.length > 0 && worst && (
+        <p className="mt-1.5 text-content-muted">Одной постройки мало: чтобы отбить {formatMultiplier(next.power)}, нужно несколько.</p>
+      )}
+      {storageHint && (
+        <p className="mt-1.5 text-warning">
+          <IconText>{storageHint}</IconText>{' '}
+          <PlaceLink target={{ to: 'building', buildingId: BATTERY_ID }}>Поставить</PlaceLink>
+        </p>
+      )}
+      {reward.gt(0) && (
+        <p className="mt-2 text-content-muted">
+          Награда, если отбить чисто: <b className="text-content-secondary">≈ {formatNumber(reward)} ₡</b>
+        </p>
+      )}
+    </section>
+  );
+}
+
+function Hull({ underAttack }: { underAttack: boolean }) {
+  const combat = useGameStore((s) => s.combat);
+  const energy = useGameStore((s) => s.resources.energy.amount);
+  const steel = useGameStore((s) => s.resources.steel?.amount ?? ZERO);
   const tiles = useGameStore((s) => s.grid.tiles);
   const tileDisabled = useGameStore((s) => s.grid.tileDisabled);
   const tileJobs = useGameStore((s) => s.grid.tileJobs);
-  const energy = useGameStore((s) => s.resources.energy.amount);
-  const steel = useGameStore((s) => s.resources.steel?.amount ?? D(0));
-  const emergencyRepairBase = useGameStore((s) => s.emergencyRepairBase);
-  const openIcarus = useUiStore((s) => s.openIcarus);
-  const storageHint = useGameStore(defenseStorageHint);
   const ships = useGameStore((s) => s.fleet.ships);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
+  const repair = useGameStore((s) => s.emergencyRepairBase);
+
+  /*
+   * По клеткам базы, а не по счётчику каталога: постройка на платформе увеличивает тот же счётчик, и раздел
+   * показывал стволы, которых на базе нет.
+   */
+  const defense = useMemo(() => {
+    const counts = countBaseDefense(tiles, tileDisabled, tileJobs);
+    const of = (id: string) => counts.find((c) => c.id === id)?.count ?? 0;
+    return { turrets: of(BASE_TURRET_ID), shields: of(BASE_SHIELD_ID) };
+  }, [tiles, tileDisabled, tileJobs]);
   const guard = useMemo(
     () => baseGuard(ships, aggregatePolicyEffects(activePolicies).specials.damage * galaxyEffectsOf(galaxies).fleet),
     [ships, activePolicies, galaxies],
   );
-  // Отсчёт до волны ведут часы, а не combat: в тишине шаг игры его не меняет (аудит 12.2026, п. 173).
-  const now = useNowTicker(1000);
-  /*
-   * Следующая волна и предел обороны (bigplan 72). Раз в секунду по снимку стора: расчёт читает полсостояния,
-   * и подписка на каждое поле перерисовывала бы раздел на каждом шаге игры.
-   */
-  const forecast = useMemo(() => {
-    const state = useGameStore.getState();
-    const next = nextWave(state);
-    return next && { next, held: heldPower(state), current: currentWave(state, Date.now()) };
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
-  }, [now]);
 
-  // Те же параметры, что спишет стор: с числами в коде правка из редактора меняла цену, но не подпись.
-  const REPAIR_COST_ENERGY = EMERGENCY_REPAIR_COST_ENERGY.dec();
-  const REPAIR_COST_STEEL = EMERGENCY_REPAIR_COST_STEEL.dec();
-  const REPAIR_HP = EMERGENCY_REPAIR_HP.dec();
-
-  /*
-   * Турели считаем по клеткам базы, а не по счётчику каталога: постройка на орбитальной
-   * платформе увеличивает тот же счётчик, и раздел «Оборона» показывал стволы, которых на
-   * базе нет (см. core/systems/baseDefenseStatus.countBaseDefense).
-   */
-  const turretCount = useMemo(
-    () => countBaseDefense(tiles, tileDisabled, tileJobs).find((b) => b.id === BASE_TURRET_ID)?.count ?? 0,
-    [tiles, tileDisabled, tileJobs],
-  );
-
-  const { basePct, secondsToNextWave, secondsToWaveEnd, waveActive, baseRegen, baseDamagePenalty, canRepair, needsRepair } = useMemo(() => {
-    const basePctRaw = combat.baseMaxHp.gt(0) ? combat.baseHp.div(combat.baseMaxHp) : combat.baseHp;
-    const basePct = Math.max(0, Math.min(1, Number(basePctRaw.toString())));
-
-    const waveActive = combat.waveEndsAt > now;
-    const secondsToWaveEnd = waveActive ? Math.ceil((combat.waveEndsAt - now) / 1000) : 0;
-
-    const secondsToNextWave = combat.nextWaveAt > now ? Math.ceil((combat.nextWaveAt - now) / 1000) : 0;
-
-    // Base regen info
-    const baseRegen = combat.baseRegenPerSecond ?? D(0);
-    
-    // Та же потеря выпуска, что берёт шаг: предел стоит в редакторе игры, а не «50» (bigplan 71).
-    const baseDamagePenalty = Math.round((1 - hullOutputMultiplier(combat)) * 100);
-    
-    // Can afford repair?
-    const canRepair = energy.gte(REPAIR_COST_ENERGY) && steel.gte(REPAIR_COST_STEEL);
-    const needsRepair = combat.baseHp.lt(combat.baseMaxHp);
-
-    return { basePct, secondsToNextWave, secondsToWaveEnd, waveActive, baseRegen, baseDamagePenalty, canRepair, needsRepair };
-  }, [combat.baseHp, combat.baseMaxHp, combat.nextWaveAt, combat.waveEndsAt, combat.enemies.length, combat.baseRegenPerSecond, energy, steel, now]);
-
-  // Между врагами карта пустеет на секунды, а волна идёт: «ТИШИНА» посреди атаки была неправдой (bigplan 73).
-  const underAttack = waveActive || combat.enemies.length > 0;
-  const status = combat.baseHp.lte(0) ? 'ОФФЛАЙН' : underAttack ? 'АТАКА' : 'ТИШИНА';
-  const statusTime = waveActive
-    ? `ещё ${formatCountdown(secondsToWaveEnd * 1000)}`
-    : underAttack
-      ? 'летят последние'
-      : forecast
-        ? `волна через ${formatCountdown(secondsToNextWave * 1000)}`
-        : 'на этой карте волн нет';
-
-  const turretState =
-    turretCount === 0
-      ? 'нечем стрелять'
-      : combat.enemies.length === 0 || combat.baseHp.lte(0)
-        ? 'ждут врага'
-        : energy.gt(0)
-          ? 'ведут огонь'
-          : 'молчат без энергии';
-
-  const setUiPrefs = useGameStore((s) => s.setUiPrefs);
-  const openPanel = useUiStore((s) => s.open);
-  // Пока вкладка «Оборона» закрыта целями главы, кнопка вела бы в каталог без турели.
-  const turretsOpen = useGameStore((s) => isBuildCategoryOpen('defense', chapterPrestigeOf(s), s.scenario));
-  const wantsTurret = turretsOpen && forecast !== null && forecast.next.verdict !== 'holds';
-
-  const defenseNeed = combat.defenseEnergyNeedPerSecond;
-  const defenseUsed = combat.defenseEnergyUsedPerSecond;
-  const defenseRatio = Math.max(0, Math.min(1, Number(combat.defenseFireRatio.toString())));
-  const baseDmg = combat.baseDamageTakenPerSecond;
-
-  const shieldPct = useMemo(() => {
-    const raw = combat.shieldMaxHp.gt(0) ? combat.shieldHp.div(combat.shieldMaxHp) : combat.shieldHp;
-    return Math.max(0, Math.min(1, Number(raw.toString())));
-  }, [combat.shieldHp, combat.shieldMaxHp]);
-
-  const shieldNeed = combat.shieldEnergyNeedPerSecond;
-  const shieldUsed = combat.shieldEnergyUsedPerSecond;
-  const shieldRegen = combat.shieldRegenPerSecond;
-  const shieldAbsorb = combat.shieldAbsorbedPerSecond;
-
-  const pressure = combat.enemyPressurePerSecond;
-  const pressurePotential = combat.enemyPressurePotentialPerSecond;
-
+  const hull = shareOf(combat.baseHp, combat.baseMaxHp);
+  // Та же потеря выпуска, что берёт шаг: предел стоит в редакторе игры.
+  const penalty = 1 - hullOutputMultiplier(combat);
+  const regen = combat.baseRegenPerSecond ?? D(0);
+  // Те же параметры, что спишет стор.
+  const costEnergy = EMERGENCY_REPAIR_COST_ENERGY.dec();
+  const costSteel = EMERGENCY_REPAIR_COST_STEEL.dec();
+  const lacks = [
+    ...(energy.lt(costEnergy) ? [`${formatNumber(costEnergy.sub(energy))} ⚡`] : []),
+    ...(steel.lt(costSteel) ? [`стали ${formatNumber(costSteel.sub(steel))}`] : []),
+  ];
 
   return (
-    <div className="p-3 border-b border-cyber-gray">
-      <div className="flex items-center justify-between mb-2">
-        <h2 className="text-lg text-cyber-green uppercase tracking-wide flex items-center gap-1.5">
-          <ShieldAlert size={16} className="text-cyber-green" />
-          <span>Угроза</span>
-        </h2>
-        <div className="text-[10px] text-cyber-text-dim">
-          <span className="text-cyber-text font-semibold">{status}</span>
-          <span className="tabular-nums text-cyber-text-dim"> · {statusTime}</span>
+    <section className={`${BLOCK} space-y-2`}>
+      <div>
+        <div className="mb-1 flex items-baseline justify-between gap-2">
+          <span className="font-semibold text-content-secondary">Корпус базы</span>
+          <span className="font-mono tabular-nums">
+            {formatNumber(combat.baseHp)} / {formatNumber(combat.baseMaxHp)}
+          </span>
         </div>
+        <Meter value={hull} tone={hull < 0.25 ? 'danger' : hull < 0.5 ? 'warning' : 'accent'} />
       </div>
-
-      <div className="cyber-panel p-2">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <div className={`text-sm font-semibold ${basePct < 0.25 ? 'text-cyber-red' : basePct < 0.5 ? 'text-yellow-400' : 'text-cyber-blue'}`}>
-              База {basePct < 0.25 ? '⚠️' : ''}
-            </div>
-            <div className="text-[10px] text-cyber-text-dim">
-              {formatNumber(combat.baseHp)} / {formatNumber(combat.baseMaxHp)}
-            </div>
+      {combat.shieldMaxHp.gt(0) && (
+        <div>
+          <div className="mb-1 flex items-baseline justify-between gap-2">
+            <span className="text-content-secondary">Щит</span>
+            <span className="font-mono tabular-nums">
+              {formatNumber(combat.shieldHp)} / {formatNumber(combat.shieldMaxHp)}
+            </span>
           </div>
-          <div className="text-[10px] text-cyber-text-dim text-right">
-            <div>Враги: <span className="text-cyber-text">{combat.enemies.length}</span></div>
-            <div>Турели: <span className="text-cyber-text">{turretCount}</span> · {turretState}</div>
-            {guard && (
-              <div title="Какую часть врагов волны корабли на посту у базы берут на себя">
-                Флот: <span className="text-cyber-text">{guard.count}</span> · {formatPercent(guard.share, 0)} волны
-              </div>
-            )}
-          </div>
+          <Meter value={shareOf(combat.shieldHp, combat.shieldMaxHp)} tone="info" />
         </div>
+      )}
+      <p className="text-content-secondary">
+        Турелей {defense.turrets} · щитов {defense.shields}
+        {guard && ` · кораблей ${guard.count} (берут ${formatPercent(guard.share, 0)} волны)`}
+      </p>
+      {hull < 1 && (
+        <>
+          {penalty > 0.005 && <p className="font-semibold text-danger">Выпуск базы −{formatPercent(penalty, 0)}, пока корпус не починен</p>}
+          <p className="text-content-muted">
+            {regen.gt(0) ? `Чинится сам: +${formatNumber(regen)} в секунду.` : underAttack ? 'Сам начнёт чиниться после атаки.' : ''}
+          </p>
+          <ActionButton block tone={hull <= 0 ? 'primary' : 'default'} onClick={repair} reason={lacks.length > 0 ? `Не хватает: ${lacks.join(', ')}` : null}>
+            Починить +{formatNumber(EMERGENCY_REPAIR_HP.dec())} · {formatNumber(costEnergy)} ⚡ и {formatNumber(costSteel)} стали
+          </ActionButton>
+        </>
+      )}
+      <p className="text-content-muted">Волна бьёт только корпус: здания целы, но с побитым корпусом работают хуже.</p>
+    </section>
+  );
+}
 
-        {/* Почему следующая волна такая и хватит ли на неё обороны — до атаки, а не после пробоины. */}
-        {forecast && (
-          <div className="mt-2 rounded border border-cyber-gray/40 px-2 py-1.5 text-[10px] text-cyber-text-dim">
-            <div className="flex items-baseline justify-between gap-2">
-              <span>
-                {forecast.current ? 'Эта волна' : 'Следующая волна'}:{' '}
-                <span className="font-semibold text-cyber-text">сила {formatMultiplier(forecast.next.power)}</span>
-              </span>
-              <span title="Самая сильная волна, которую база отобьёт без потерь при нынешнем накопителе и заряде щита">
-                оборона держит до <span className="text-cyber-text">{formatMultiplier(forecast.held)}</span>
-              </span>
+function PlatformList({ rows }: { rows: ReturnType<typeof platformsNow> }) {
+  const hidden = rows.length - PLATFORMS_SHOWN;
+  return (
+    <section className={BLOCK}>
+      <h3 className="mb-1.5 font-semibold text-content-secondary">Платформы</h3>
+      <ul className="divide-y divide-edge">
+        {rows.slice(0, PLATFORMS_SHOWN).map((row) => (
+          <li key={row.id} className="flex items-center gap-2 py-1.5">
+            <div className="min-w-0 flex-1">
+              <p className="truncate">
+                <b>{row.name}</b> <span className="text-content-muted">· корпус {formatPercent(row.hull, 0)}</span>
+              </p>
+              <p className={PLATFORM_TONE[row.tone]}>{row.text}</p>
             </div>
-            {forecast.current ? (
-              <div className={FORECAST_TONE[forecast.current.holds ? 'holds' : 'breaks']}>
-                {currentWaveVerdict(forecast.current)}
-              </div>
-            ) : (
-              <>
-                <div className={FORECAST_TONE[forecast.next.verdict]}>{waveVerdict(forecast.next)}</div>
-                <div className="mt-0.5">{threatReason(forecast.next)}</div>
-              </>
-            )}
-            {combat.lastWave && <div className="mt-0.5">{lastWaveLine(combat.lastWave)}</div>}
-            {wantsTurret && (
-              <button
-                type="button"
-                className="btn-primary btn-xs mt-1.5 w-full"
-                onClick={() => {
-                  setUiPrefs({ buildPanel: { category: 'defense' } });
-                  openPanel('build');
-                }}
-              >
-                Поставить турель
-              </button>
-            )}
-          </div>
-        )}
-
-        {/* Warning and penalties when base is damaged */}
-        {baseDamagePenalty > 0 && (
-          <div className="mt-1.5 text-[10px] bg-cyber-red/20 border border-cyber-red/40 rounded px-2 py-1">
-            <div className="text-cyber-red font-semibold">
-              <GameIcon icon="⚠️" /> База повреждена — производство -{baseDamagePenalty}%
-            </div>
-            {baseRegen.gt(0) && (
-              <div className="text-cyber-text-dim mt-0.5">
-                <GameIcon icon="🔧" /> Регенерация: +{formatNumber(baseRegen)} HP/с
-              </div>
-            )}
-            {!baseRegen.gt(0) && combat.enemies.length > 0 && (
-              <div className="text-cyber-text-dim mt-0.5">
-                <GameIcon icon="⏳" /> Регенерация начнётся после окончания атаки
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Emergency repair button */}
-        {needsRepair && (
-          <div className="mt-2">
-            <button
-              className={`w-full cyber-button text-[10px] py-1.5 px-2 ${
-                canRepair ? 'bg-cyber-green/20 border-cyber-green hover:bg-cyber-green/30' : 'opacity-50 cursor-not-allowed'
-              }`}
-              disabled={!canRepair}
-              onClick={() => emergencyRepairBase()}
-              title={`Восстанавливает +${formatNumber(REPAIR_HP)} HP базы. Стоимость: ${formatNumber(REPAIR_COST_ENERGY)}⚡ + ${formatNumber(REPAIR_COST_STEEL)} стали`}
-            >
-              <GameIcon icon="🔧" /> Экстренный ремонт (+{formatNumber(REPAIR_HP)} HP) — {formatNumber(REPAIR_COST_ENERGY)}<GameIcon icon="⚡" /> + {formatNumber(REPAIR_COST_STEEL)} <GameIcon icon="🔩" />
+            <button type="button" className="btn hud-touch shrink-0 px-2.5 py-1 text-[0.75rem]" onClick={() => goToPlatform(row.id)}>
+              Перейти
             </button>
-          </div>
+          </li>
+        ))}
+      </ul>
+      <PlaceLink target={{ to: 'section', section: 'platforms' }} className="mt-1.5">
+        {hidden > 0 ? `Ещё ${hidden}: все платформы` : 'Починить и улучшить: Платформы'}
+      </PlaceLink>
+    </section>
+  );
+}
+
+function Details({ underAttack, forecast }: { underAttack: boolean; forecast: Forecast | null }) {
+  const combat = useGameStore((s) => s.combat);
+  // Ссылка в закрытое ядро открывала общее меню (bigplan 71).
+  const coreOpen = useSectionOpen('demons');
+  const openIcarus = useUiStore((s) => s.openIcarus);
+
+  const fire = combat.defenseFireRatio.toNumber();
+  const { enemies } = combat;
+
+  return (
+    <Fold title="Подробности" note={enemies.length > 0 ? `врагов ${enemies.length}` : undefined}>
+      <div className="space-y-2 text-content-secondary">
+        {forecast && <p>{threatReason(forecast.next)}</p>}
+        {combat.lastWave && <p>{lastWaveLine(combat.lastWave)}</p>}
+        {forecast && (
+          <p className="text-content-muted">
+            «Держит до» — самая сильная волна, которую база отобьёт без потерь при нынешних турелях, запасе энергии и заряде щита.
+          </p>
         )}
-
-        <div className="mt-1.5 text-[10px] text-cyber-text-dim flex flex-wrap gap-x-2 gap-y-0.5">
-          {defenseNeed.gt(0) ? (
-            <div>
-              Оборона: <span className={defenseRatio < 0.5 ? 'text-cyber-red' : defenseRatio < 0.99 ? 'text-cyber-blue' : 'text-cyber-text'}>
-                {formatNumber(defenseUsed)}<GameIcon icon="⚡" />
+        {underAttack && (
+          <>
+            {combat.defenseEnergyNeedPerSecond.gt(0) && (
+              <p className={fire < 0.5 ? 'text-danger' : fire < 0.99 ? 'text-warning' : ''}>
+                Энергия турелей: {formatNumber(combat.defenseEnergyUsedPerSecond)} из {formatNumber(combat.defenseEnergyNeedPerSecond)} ⚡/с (
+                {formatPercent(fire, 0)})
+              </p>
+            )}
+            {combat.enemyPressurePotentialPerSecond.gt(0) && (
+              <p>
+                Урон врагов: {formatNumber(combat.enemyPressurePerSecond)}/с, вблизи — {formatNumber(combat.enemyPressurePotentialPerSecond)}/с
+              </p>
+            )}
+            {combat.baseDamageTakenPerSecond.gt(0) && (
+              <p className="text-danger">Корпус теряет {formatNumber(combat.baseDamageTakenPerSecond)}/с</p>
+            )}
+            {combat.shieldMaxHp.gt(0) && (
+              <p>
+                Щит: +{formatNumber(combat.shieldRegenPerSecond)}/с, поглощает {formatNumber(combat.shieldAbsorbedPerSecond)}/с, берёт{' '}
+                {formatNumber(combat.shieldEnergyUsedPerSecond)} из {formatNumber(combat.shieldEnergyNeedPerSecond)} ⚡/с
+              </p>
+            )}
+          </>
+        )}
+        {enemies.slice(0, ENEMIES_SHOWN).map((enemy) => (
+          <div key={enemy.id}>
+            <div className="flex justify-between gap-2">
+              <span>{ENEMY_LABEL[enemy.type]}</span>
+              <span className="font-mono tabular-nums text-content-muted">
+                до базы {formatPercent(Math.max(0, Math.min(1, enemy.distance)), 0)}
               </span>
-              <span className="text-cyber-gray-light">/{formatNumber(defenseNeed)}</span>
-              <span className="text-cyber-gray-light"> ({Math.round(defenseRatio * 100)}%)</span>
             </div>
-          ) : (
-            <div>Оборона: <span className="text-cyber-gray-light">—</span></div>
-          )}
-
-          {combat.enemies.length > 0 ? (
-            <div>
-              Давление: <span className="text-cyber-text">{formatNumber(pressure)}/с</span>
-              {/* Потенциал — суммарный DPS всех живых врагов, т.е. сколько станет,
-                  когда они все дойдут до базы. Считался и сохранялся, но не показывался. */}
-              {pressurePotential.gt(pressure) ? (
-                <span className="text-cyber-gray-light"> (потенциал {formatNumber(pressurePotential)}/с)</span>
-              ) : null}
-            </div>
-          ) : null}
-
-          {baseDmg.gt(0) ? (
-            <div>
-              Урон: <span className="text-cyber-red">-{formatNumber(baseDmg)}/с</span>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="mt-3 h-2 bg-cyber-gray/40 rounded overflow-hidden">
-          <div
-            className={`h-full ${basePct < 0.25 ? 'bg-cyber-red animate-pulse' : basePct < 0.5 ? 'bg-yellow-400' : 'bg-cyber-green'}`}
-            style={{ width: `${Math.round(basePct * 100)}%` }}
-          />
-        </div>
-
-        {combat.shieldMaxHp.gt(0) ? (
-          <div className="mt-2">
-            <div className="flex items-center justify-between text-[10px] text-cyber-text-dim">
-              <div>
-                Щит: <span className="text-cyber-text">{formatNumber(combat.shieldHp)}</span>
-                <span className="text-cyber-gray-light">/{formatNumber(combat.shieldMaxHp)}</span>
-              </div>
-              {shieldNeed.gt(0) ? (
-                <div>
-                  {formatNumber(shieldUsed)}<GameIcon icon="⚡" />
-                  <span className="text-cyber-gray-light">/{formatNumber(shieldNeed)}<GameIcon icon="⚡" /></span>
-                </div>
-              ) : (
-                <div className="text-cyber-gray-light">—</div>
-              )}
-            </div>
-            <div className="mt-1 h-1.5 bg-cyber-gray/40 rounded overflow-hidden">
-              <div
-                className="h-full bg-cyber-blue"
-                style={{ width: `${Math.round(shieldPct * 100)}%` }}
-              />
-            </div>
-            <div className="mt-1 text-[10px] text-cyber-gray-light flex gap-2">
-              <div>Реген: <span className={shieldRegen.gt(0) ? 'text-cyber-text' : 'text-cyber-gray-light'}>+{formatNumber(shieldRegen)}</span></div>
-              <div>Погл.: <span className={shieldAbsorb.gt(0) ? 'text-cyber-text' : 'text-cyber-gray-light'}>{formatNumber(shieldAbsorb)}</span></div>
-            </div>
+            <Meter value={shareOf(enemy.hp, enemy.maxHp)} tone="info" />
           </div>
-        ) : null}
-
-        {/*
-          Нано-рой и Эгида переехали в «Ядро ИКАРа» → «Оборона» (Scens/17, §4.5): это прокачка,
-          а не обстановка боя. Отсюда — одна ссылка, чтобы в разгар волны не искать их в меню.
-        */}
+        ))}
+        {enemies.length > ENEMIES_SHOWN && <p className="text-content-muted">и ещё {enemies.length - ENEMIES_SHOWN}</p>}
+        {/* Прокачка живёт в «Ядре ИКАРа» (Scens/17, §4.5): отсюда — одна ссылка, чтобы не искать её в разгар волны. */}
         {coreOpen && (
-          <button
-            type="button"
-            className="mt-3 w-full rounded border border-cyber-gray/40 px-2 py-1.5 text-left text-[10px] text-cyber-text-dim hover:text-cyber-text"
-            onClick={() => openIcarus('defense')}
-          >
-            <GameIcon icon="🛡️" /> Нано-рой и Эгида: ИКАР → Оборона ▸
+          <button type="button" className="place-link" onClick={() => openIcarus('defense')}>
+            Нано-рой и Эгида: ИКАР → Оборона ▸
           </button>
         )}
-
-        {combat.enemies.length > 0 ? (
-          <div className="mt-3 space-y-1.5">
-            {combat.enemies.slice(0, 5).map((e) => {
-              const pctRaw = e.maxHp.gt(0) ? e.hp.div(e.maxHp) : e.hp;
-              const pct = Math.max(0, Math.min(1, Number(pctRaw.toString())));
-              const distPct = Math.max(0, Math.min(100, Math.round(e.distance * 100)));
-
-              const label = ENEMY_LABEL[e.type];
-              const roleHint =
-                e.type === 'brute'
-                  ? '🛡️'
-                  : e.type === 'swarmer'
-                    ? '⚡'
-                    : e.type === 'scout'
-                      ? '🔍'
-                      : null;
-
-              return (
-                <div key={e.id} className="text-[10px]">
-                  <div className="flex items-center justify-between text-cyber-text-dim">
-                    <div className="text-cyber-text-dim">
-                      {label} {roleHint}
-                    </div>
-                    <div className="text-cyber-text-dim"><GameIcon icon="🎯" /> {distPct}%</div>
-                  </div>
-                  <div className="mt-0.5 h-1.5 bg-cyber-gray/40 rounded overflow-hidden">
-                    <div
-                      className={pct < 0.25 ? 'h-full bg-cyber-blue animate-pulse' : 'h-full bg-cyber-blue'}
-                      style={{ width: `${Math.round(pct * 100)}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-            {combat.enemies.length > 5 ? (
-              <div className="text-[10px] text-cyber-text-dim">+ещё {combat.enemies.length - 5}</div>
-            ) : null}
-          </div>
-        ) : (
-          <div className="text-[10px] text-cyber-text-dim mt-2">
-            {waveActive ? 'Враги на подлёте.' : 'Врагов нет.'}
-          </div>
-        )}
-
-        <div className="text-[10px] text-cyber-text-dim mt-2">
-          <GameIcon icon="💡" /> При нехватке <GameIcon icon="⚡" /> эффективность турелей падает.
-        </div>
-        {storageHint && (
-          <div className="text-[10px] text-yellow-400 mt-1">
-            <IconText>{storageHint}</IconText>
-          </div>
-        )}
       </div>
-    </div>
+    </Fold>
   );
 }

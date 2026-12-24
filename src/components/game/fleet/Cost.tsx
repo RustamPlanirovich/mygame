@@ -1,0 +1,48 @@
+/** Цена и нехватка во «Флоте»: одна запись на постройку, улучшение и ремонт. */
+import { costLabel } from '../../../core/i18n/costLabel';
+import { formatNumber } from '../../../core/math/format';
+import type { CostLine } from '../../../core/systems/shipCost';
+import type { ShortageRow } from '../../../core/systems/shortage';
+import { supplyGoalLink } from '../../../features/supplyLinks';
+import { PlaceLink } from '../PlaceLink';
+
+/** «Сталь 100 · Оружие 1 из 5»: нехватка — цветом и с тем, сколько есть. */
+export function CostText({ lines }: { lines: readonly CostLine[] }) {
+  return (
+    <>
+      {lines.map(({ id, need, have, short }, i) => (
+        <span key={id} className={short ? 'text-warning' : ''}>
+          {i > 0 && ' · '}
+          {costLabel(id)} {short ? `${formatNumber(have)} из ` : ''}
+          {formatNumber(need)}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** Чего не хватает — ссылками: завод на карте, каталог, технология или рынок. */
+export function Shortage({ rows }: { rows: readonly ShortageRow[] }) {
+  if (rows.length === 0) return null;
+  return (
+    <div className="text-warning">
+      Не хватает:
+      <ul className="space-y-0.5">
+        {rows.map((row) => {
+          const target = row.placedId
+            ? { label: 'Показать', target: { to: 'placed', buildingId: row.placedId } as const }
+            : row.advice
+              ? supplyGoalLink(row.advice)
+              : null;
+          return (
+            <li key={row.id}>
+              {row.label}
+              {row.hint && <span className="text-content-muted"> — {row.hint}</span>}{' '}
+              {target && <PlaceLink target={target.target}>{target.label}</PlaceLink>}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}

@@ -6,6 +6,7 @@
  * считается бой, поэтому панель, плашка тревоги и сам бой не могут разойтись.
  */
 
+import { platformTitle } from '../i18n/label';
 import type { Caravan, Ship } from '../gameTypes';
 import { formatPercent } from '../math/format';
 import { BASE_POST, FLEET_CALL_SHARE, dockMsLeft, fleetRoster, fleetWaveShare } from './fleetBattle';
@@ -24,7 +25,7 @@ export function fleetPosts(
 ): FleetPost[] {
   return [
     { id: BASE_POST, name: 'Главная база' },
-    ...platforms.map((p) => ({ id: p.id, name: `Платформа «${p.name}»` })),
+    ...platforms.map((p) => ({ id: p.id, name: platformTitle(p.name) })),
     ...caravans.map((c) => ({ id: c.id, name: `Караван ${caravanRoute(c, platforms)}` })),
   ];
 }
@@ -54,6 +55,18 @@ export function shipStatus(ship: Ship, posts: readonly FleetPost[], autoDefend: 
     return { tone: 'reserve', text: `В резерве, чинится: вылетит с ${formatPercent(FLEET_CALL_SHARE.get(), 0)} прочности` };
   }
   return { tone: 'reserve', text: 'В резерве: вылетит туда, где начнётся бой' };
+}
+
+/**
+ * Где сейчас флот — одной строкой: «Главная база 3 · Резерв 1 · В доке 1» (bigplan 73). Каждый корабль посчитан
+ * один раз: чинящийся — в доке, хоть пост за ним и остаётся.
+ */
+export function fleetSummary(ships: readonly Ship[], posts: readonly FleetPost[]): { name: string; count: number }[] {
+  const docked = ships.filter((ship) => ship.status === 'repairing').length;
+  const ready = ships.filter((ship) => ship.status !== 'repairing');
+  const known = posts.map(({ id, name }) => ({ name, count: ready.filter((ship) => ship.assignedTo === id).length }));
+  const reserve = ready.length - known.reduce((sum, { count }) => sum + count, 0);
+  return [...known, { name: 'Резерв', count: reserve }, { name: 'В доке', count: docked }].filter(({ count }) => count > 0);
 }
 
 /** Кто сейчас у базы и какую долю волны берёт на себя. `null` — у базы никого. */

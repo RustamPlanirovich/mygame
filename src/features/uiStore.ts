@@ -87,6 +87,9 @@ export type FinanceTabId = 'savings' | 'invest' | 'loans' | 'advisor';
 export type InvestTabId = 'funds' | 'stocks';
 export type LoansTabId = 'bank' | 'players' | 'lent';
 
+/** Вкладки «Флота» на телефоне; на компьютере корабли и верфь видны разом. */
+export type FleetTabId = 'ships' | 'build';
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
@@ -138,6 +141,10 @@ interface UiState {
   setGuildTab: (tab: GuildTabId) => void;
   openGuild: (tab: GuildTabId) => void;
 
+  /** Вкладка «Флота»; null — раздел выберет сам: корабли, если они есть, иначе верфь. */
+  fleetTab: FleetTabId | null;
+  setFleetTab: (tab: FleetTabId) => void;
+
   /**
    * Здание, которое каталог обязан показать первой строкой и в рамке (bigplan 73). Цель «поставьте
    * плавильню» открывала каталог на вкладке прошлого раза, и плавильни в нём не было видно. Время —
@@ -149,6 +156,8 @@ interface UiState {
   /** Технология, к которой «Исследования» обязаны прокрутить дерево: ссылка из каталога, шапки и советов. */
   techFocus: { technologyId: string; at: number } | null;
   openTechnology: (technologyId: string) => void;
+  /** Дерево показало технологию: иначе следующий вход в раздел снова прыгал бы к ней. */
+  clearTechFocus: () => void;
 
   /**
    * «Сохранения» или «Профиль». Жили в useState GameApp, и «Настройки» могли только написать словами, где их
@@ -274,12 +283,16 @@ export const useUiStore = create<UiState>((set) => ({
   setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),
   openGuild: (guildTab) => set({ section: 'guild', guildTab }),
 
+  fleetTab: null,
+  setFleetTab: (fleetTab) => set({ fleetTab }),
+
   buildFocus: null,
   setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),
 
   techFocus: null,
   openTechnology: (technologyId) =>
     set({ section: 'research', researchTab: 'tree', techFocus: { technologyId, at: Date.now() } }),
+  clearTechFocus: () => set({ techFocus: null }),
 
   appWindow: null,
   openWindow: (appWindow) => set({ appWindow }),

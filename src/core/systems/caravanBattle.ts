@@ -13,7 +13,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { Caravan, Galaxy, GalaxyDangerLevel, GalaxyId, PlatformEnemy } from '../gameTypes';
+import type { Caravan, CaravanUpgrades, Galaxy, GalaxyDangerLevel, GalaxyId, PlatformEnemy } from '../gameTypes';
 import { GALAXIES } from '../constants/galaxies';
 import { D } from '../math/format';
 import { balanceNumber, tuneFields } from '../tuning/balance';
@@ -132,6 +132,11 @@ export const caravanCapacity = (capacityLevel: number): Decimal =>
 /** Груз больше вместимости? С допуском на сложение дробей: ровно полный караван — не перегруз. */
 export const overCapacity = (cargo: Decimal, capacityLevel: number): boolean =>
   cargo.gt(caravanCapacity(capacityLevel).mul(1 + 1e-9));
+
+const UPGRADE_BASE_COST: Record<keyof CaravanUpgrades, number> = { speed: 1000, capacity: 800, defense: 1200 };
+
+/** Цена следующего уровня: её показывает раздел и её же списывает стор. */
+export const caravanUpgradeCost = (type: keyof CaravanUpgrades, level: number): number => UPGRADE_BASE_COST[type] * 1.5 ** level;
 
 /** Сколько секунд идёт рейс: время в пути и шанс дойти панель и отправка берут отсюда. */
 export function caravanSeconds(from: GalaxyId, to: GalaxyId, speedLevel: number, viaGate = false): number {
