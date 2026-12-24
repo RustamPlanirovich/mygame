@@ -21,6 +21,7 @@ import {
   getRelatedResources,
   idleText,
   isOverflowing,
+  isStuffed,
   nodeVerdict,
   type ChainPath,
   type FlowSource,
@@ -85,6 +86,9 @@ function flowTitle(row: Pick<FlowSource, 'label' | 'tiles'>): string {
   return row.tiles > 0 ? `${row.label} ×${row.tiles}` : row.label;
 }
 
+/** Полный склад — избыток, а не нехватка: в хвост списка, к тем, у кого всё в порядке. */
+const coverage = (node: GraphNode): number => (isStuffed(node) ? 1 : node.efficiency);
+
 /**
  * Порядок узлов: энергия первой — от неё зависит выпуск всех зданий; дальше худшее покрытие
  * первым, чтобы дефициты не терялись внизу длинного списка.
@@ -93,7 +97,7 @@ function sortNodes(nodes: GraphNode[]): GraphNode[] {
   return nodes.sort((a, b) => {
     if (a.resource === 'energy') return -1;
     if (b.resource === 'energy') return 1;
-    return a.efficiency - b.efficiency || resourceLabel(a.resource).localeCompare(resourceLabel(b.resource), 'ru');
+    return coverage(a) - coverage(b) || resourceLabel(a.resource).localeCompare(resourceLabel(b.resource), 'ru');
   });
 }
 
@@ -275,7 +279,7 @@ const ResourceGraph = ({ graph, energyEfficiency }: { graph: ProductionGraph; en
   }
 
   return (
-    <div className="space-y-2">
+    <div className="rounded border border-cyber-border bg-cyber-bg-darker">
       {sortedNodes.map((node) => (
         <ResourceNode key={node.resource} node={node} graph={graph} energyEfficiency={energyEfficiency} />
       ))}
@@ -347,37 +351,34 @@ const ResourceNode = ({
   const hasConsumption = node.consumption.gt(0);
   const verdict = nodeVerdict(node);
 
-  const troubled = verdict.tone === 'bad' || verdict.tone === 'warn';
+  const stuffed = !isEnergy && isStuffed(node);
 
   return (
-    <details className="rounded border border-cyber-border bg-cyber-bg-darker">
-      <summary className="cursor-pointer list-none px-3 py-2">
+    <details className="border-b border-cyber-border last:border-b-0">
+      <summary className="cursor-pointer list-none px-3 py-2 hover:bg-cyber-bg-dark">
         <div className="flex items-center justify-between gap-2 text-sm">
           <span className="min-w-0 truncate font-bold text-cyber-text">{resourceLabel(node.resource)}</span>
-          <span className="flex shrink-0 items-center gap-2 text-xs">
-            <span className="font-mono" style={{ color: node.balance.gte(0) ? TONE_GOOD : TONE_CRITICAL }}>
-              {formatBalance(node.balance)}
-            </span>
-            {hasConsumption && (
-              <span className="w-11 text-right font-bold" style={{ color: efficiencyColor }} title={efficiencyHint(node.efficiency, hasConsumption)}>
-                {formatPercent(node.efficiency, 0)}
+          {stuffed ? (
+            <span className="shrink-0 text-xs text-amber-300">склад полон</span>
+          ) : (
+            <span className="flex shrink-0 items-center gap-2 text-xs">
+              <span className="font-mono" style={{ color: node.balance.gte(0) ? TONE_GOOD : TONE_CRITICAL }}>
+                {formatBalance(node.balance)}
               </span>
-            )}
-          </span>
+              {hasConsumption && (
+                <span className="w-11 text-right font-bold" style={{ color: efficiencyColor }} title={efficiencyHint(node.efficiency, hasConsumption)}>
+                  {formatPercent(node.efficiency, 0)}
+                </span>
+              )}
+            </span>
+          )}
         </div>
-        {/* Беду видно сразу, остальное — по нажатию. */}
-        {troubled && (
-          <div className="mt-0.5 text-[11px] leading-snug" style={{ color: VERDICT_COLOR[verdict.tone] }}>
-            {verdict.text}
-          </div>
-        )}
       </summary>
       <div className="border-t border-cyber-border/50 px-3 py-2">
-      {!troubled && (
-        <div className="mb-2 text-[11px]" style={{ color: VERDICT_COLOR[verdict.tone] }}>
-          {verdict.text}
-        </div>
-      )}
+      {/* Что с этим делать, уже сказано в «Что мешает»: здесь — разбор, и только по нажатию. */}
+      <div className="mb-2 text-[11px]" style={{ color: VERDICT_COLOR[verdict.tone] }}>
+        {verdict.text}
+      </div>
 
       {/*
         * Эффективность сети — не то же, что покрытие узла: дефицит покрывается накопителем,

@@ -1,5 +1,8 @@
 import { useGameStore } from '../../features/gameStore';
 import { useEffect, useMemo, useState } from 'react';
+import { moveCameraTo, useCameraView } from '../../features/cameraView';
+import { BUILD_CATEGORY_TABS, buildingCategory, type BuildingCategory } from '../../core/constants/buildCategories';
+import { activeGridOf } from '../../core/systems/activeGrid';
 import { Maximize2, Minimize2, Home, Map as MapIcon, X } from 'lucide-react';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
 import { HEX_SIZE, hexCenter, hexPolygonPoints, hexWorldSize } from '../../core/math/hexLayout';
@@ -11,18 +14,20 @@ const MINIMAP_SIZE = 80; // фиксированный размер мини-к�
  * Цвета категорий — ссылки на палитру интерфейса (CSS-переменные), а не hex: цвета правит
  * администратор (core/tuning/colorParams.ts). `var(...)` в fill соты и в фоне легенды
  * перекрашивается сам, а соты мемоизированы по клеткам — hex в них застрял бы до следующей
- * стройки. Своих ручек у категорий нет: каждый литерал и так повторял ступень шкалы.
+ * стройки. Категории — те же, что во вкладках каталога: по кускам id генератор попадал в «особые».
  */
-const MINIMAP_COLORS = {
+const CATEGORY_COLOR: Record<BuildingCategory, string> = {
   energy: cssColor(UI_COLOR.amber[300]),
   mining: cssColor(UI_COLOR.ink[400]),
-  processing: cssColor(UI_COLOR.amber[500]),
-  manufacturing: cssColor(UI_COLOR.azure[300]),
-  research: cssColor(UI_COLOR.violet[400]),
-  defense: cssColor(UI_COLOR.rose[400]),
+  processing: cssColor(UI_COLOR.azure[300]),
   storage: cssColor(UI_COLOR.mint[500]),
-  special: cssColor(UI_COLOR.azure[500]),
-} as const;
+  defense: cssColor(UI_COLOR.rose[400]),
+  science: cssColor(UI_COLOR.violet[400]),
+  culture: cssColor(UI_COLOR.amber[500]),
+  other: cssColor(UI_COLOR.azure[500]),
+};
+
+const LEGEND = BUILD_CATEGORY_TABS.filter((tab): tab is { id: BuildingCategory; label: string } => tab.id !== 'all');
 
 /*
  * Контуры всех сот рисуются только на полях до этого числа клеток. Мини-карта появляется,
@@ -65,50 +70,22 @@ function useViewport() {
 
 export const Minimap = () => {
   // ВАЖНО: НЕ подписываемся на весь `state.grid`. tick() возвращает новый объект grid
-  // 20 раз в секунду (новые buffers/activeTransports/lastDtSeconds), поэтому подписка на
-  // слайс целиком перерисовывала мини-карту 20 раз в секунду.
+  // каждый шаг (новые buffers/activeTransports/lastDtSeconds), поэтому подписка на
+  // слайс целиком перерисовывала бы мини-карту вместе с ним.
   // Мини-карте нужны только tiles/width/height, а их ссылки spread'ом не меняются.
-  const tiles = useGameStore(state => state.grid.tiles);
-  const gridWidth = useGameStore(state => state.grid.width);
-  const gridHeight = useGameStore(state => state.grid.height);
+  // Поле — то, что на экране: на платформе мини-карта показывала базу.
+  const tiles = useGameStore((state) => activeGridOf(state).grid.tiles);
+  const gridWidth = useGameStore((state) => activeGridOf(state).grid.width);
+  const gridHeight = useGameStore((state) => activeGridOf(state).grid.height);
   const [isExpanded, setIsExpanded] = useState(false);
   const open = useGameStore(state => state.uiPrefs.layout.minimapOpen);
   const setUiPrefs = useGameStore(state => state.setUiPrefs);
   const viewport = useViewport();
 
-  // Создаем карту цветов для зданий по их ID
-  const getBuildingColor = (buildingId: string) => {
-    // Energy buildings
-    if (buildingId.includes('power') || buildingId.includes('solar') || buildingId.includes('energy')) {
-      return MINIMAP_COLORS.energy;
-    }
-    // Mining
-    if (buildingId.includes('mine') || buildingId.includes('well') || buildingId.includes('quarry')) {
-      return MINIMAP_COLORS.mining;
-    }
-    // Processing
-    if (buildingId.includes('refinery') || buildingId.includes('mill') || buildingId.includes('plant')) {
-      return MINIMAP_COLORS.processing;
-    }
-    // Manufacturing
-    if (buildingId.includes('factory') || buildingId.includes('assembly')) {
-      return MINIMAP_COLORS.manufacturing;
-    }
-    // Research
-    if (buildingId.includes('lab') || buildingId.includes('research') || buildingId.includes('computer')) {
-      return MINIMAP_COLORS.research;
-    }
-    // Defense
-    if (buildingId.includes('turret') || buildingId.includes('radar') || buildingId.includes('shield')) {
-      return MINIMAP_COLORS.defense;
-    }
-    // Storage
-    if (buildingId.includes('warehouse') || buildingId.includes('storage')) {
-      return MINIMAP_COLORS.storage;
-    }
-    // Special
-    return MINIMAP_COLORS.special;
-  };
+  const colorOf = useMemo(() => {
+    const byId = new Map(useGameStore.getState().buildings.map((b) => [b.id, CATEGORY_COLOR[buildingCategory(b)]]));
+    return (id: string) => byId.get(id) ?? CATEGORY_COLOR.other;
+  }, []);
 
   /*
    * Соты мини-карты — в МИРОВЫХ координатах, те же, что у FactoryGrid: масштаб до размера
@@ -123,11 +100,11 @@ export const Minimap = () => {
         const buildingId = tiles[key];
         if (!buildingId) continue;
         const { px, py } = hexCenter(x, y);
-        result.push({ key, points: svgPoints(px, py, HEX_SIZE), color: getBuildingColor(buildingId), gridX: x, gridY: y });
+        result.push({ key, points: svgPoints(px, py, HEX_SIZE), color: colorOf(buildingId), gridX: x, gridY: y });
       }
     }
     return result;
-  }, [tiles, gridWidth, gridHeight]);
+  }, [tiles, gridWidth, gridHeight, colorOf]);
 
   // Контуры пустых сот — один path на всё поле, а не многоугольник на клетку.
   const outline = useMemo(() => {
@@ -147,6 +124,16 @@ export const Minimap = () => {
   const world = hexWorldSize(gridWidth, gridHeight);
   const oversized = world.w > viewport.w * OVERSIZE || world.h > viewport.h * OVERSIZE;
   if (!oversized) return null;
+
+  /** Точка мини-карты → точка поля. Поле вписано в квадрат с сохранением пропорций и стоит по центру. */
+  const goTo = (e: React.PointerEvent<HTMLElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const scale = Math.min(box.width / world.w, box.height / world.h);
+    moveCameraTo(
+      (e.clientX - box.left - (box.width - world.w * scale) / 2) / scale,
+      (e.clientY - box.top - (box.height - world.h * scale) / 2) / scale,
+    );
+  };
 
   const setOpen = (minimapOpen: boolean) => setUiPrefs({ layout: { minimapOpen } });
 
@@ -201,15 +188,18 @@ export const Minimap = () => {
           </div>
         </div>
         
-        {/* Клик по самой карте сворачивает её: навигации по клику у мини-карты нет. */}
-        <div 
-          className="relative cursor-pointer bg-cyber-black border border-cyber-gray/50"
-          onClick={() => setOpen(false)}
-          title="Свернуть мини-карту"
-          style={{ 
-            width: `${mapSize}px`, 
-            height: `${mapSize}px` 
+        {/* Нажал или провёл — камера идёт туда: сворачивает её крестик, а не сама карта (bigplan 73). */}
+        <div
+          className="relative cursor-crosshair touch-none border border-edge bg-surface-base"
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            goTo(e);
           }}
+          onPointerMove={(e) => {
+            if (e.buttons & 1) goTo(e);
+          }}
+          title="Показать это место на карте"
+          style={{ width: `${mapSize}px`, height: `${mapSize}px` }}
         >
           {/* Сетка и здания: одна SVG в мировых координатах, пропорции поля сохраняются. */}
           <svg
@@ -232,37 +222,17 @@ export const Minimap = () => {
                 <title>{`Здание на (${cell.gridX}, ${cell.gridY})`}</title>
               </polygon>
             ))}
+            <ViewFrame />
           </svg>
         </div>
-        {/* Легенда */}
         {isExpanded && (
-          <div className="mt-2 pt-2 border-t border-cyber-gray/50">
-            <div className="grid grid-cols-2 gap-1 text-[9px]">
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.energy }} />
-                <span>Энергия</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.mining }} />
-                <span>Добыча</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.processing }} />
-                <span>Переработка</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.manufacturing }} />
-                <span>Производство</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.research }} />
-                <span>Наука</span>
-              </div>
-              <div className="flex items-center gap-1">
-                <div className="w-2 h-2" style={{ backgroundColor: MINIMAP_COLORS.defense }} />
-                <span>Оборона</span>
-              </div>
-            </div>
+          <div className="mt-2 grid grid-cols-2 gap-x-2 gap-y-0.5 border-t border-edge pt-2 text-3xs">
+            {LEGEND.map(({ id, label }) => (
+              <span key={id} className="flex items-center gap-1">
+                <i className="h-2 w-2" style={{ backgroundColor: CATEGORY_COLOR[id] }} />
+                {label}
+              </span>
+            ))}
           </div>
         )}
 
@@ -273,3 +243,22 @@ export const Minimap = () => {
     </div>
   );
 };
+
+/** Что сейчас на экране. Своя подписка: камера двигается каждый кадр, а соты под ней — нет. */
+function ViewFrame() {
+  const visible = useCameraView((s) => s.visible);
+  if (!visible) return null;
+  return (
+    <rect
+      x={visible.x}
+      y={visible.y}
+      width={visible.w}
+      height={visible.h}
+      fill="none"
+      stroke="var(--info)"
+      strokeWidth={1.5}
+      vectorEffect="non-scaling-stroke"
+      pointerEvents="none"
+    />
+  );
+}

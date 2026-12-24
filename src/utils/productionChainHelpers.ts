@@ -18,6 +18,7 @@ import {
   applyLiveData,
   buildFieldGraph,
   heldText,
+  isStuffed,
   starvedText,
   stockRunwaySeconds,
   type FieldInput,
@@ -27,7 +28,7 @@ import {
 } from '../core/systems/productionGraph';
 
 export type { FieldInput, FlowSource, GraphNode, LiveInput, ProductionGraph, StockInfo } from '../core/systems/productionGraph';
-export { isOverflowing } from '../core/systems/productionGraph';
+export { isOverflowing, isStuffed } from '../core/systems/productionGraph';
 
 // ============================================================================
 // ГРАФ
@@ -224,7 +225,7 @@ export function analyzeProductionChains(graph: ProductionGraph): ChainAnalysis {
 
   const consumed = [...graph.values()].filter((n) => n.consumption.gt(0));
   const efficiency =
-    consumed.length > 0 ? consumed.reduce((sum, n) => sum + n.efficiency, 0) / consumed.length : 1;
+    consumed.length > 0 ? consumed.reduce((sum, n) => sum + (isStuffed(n) ? 1 : n.efficiency), 0) / consumed.length : 1;
 
   return { chains, efficiency };
 }

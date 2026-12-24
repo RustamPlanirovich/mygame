@@ -6,6 +6,7 @@ import type { ResourceType } from '../core/gameTypes';
 import { D } from '../core/math/format';
 import type { FlowSource, GraphNode, ProductionGraph } from '../core/systems/productionGraph';
 import type { ProductionHold } from '../core/systems/productionHold';
+import { analyzeProductionChains } from './productionChainHelpers';
 import { productionObstacles } from './productionObstacles';
 
 const flow = (key: string, tiles: number, rate: number): FlowSource => ({ key, label: key, tiles, rate: D(rate) });
@@ -50,6 +51,16 @@ describe('что мешает', () => {
     // Завод держит чужой полный склад: второй такой же встанет рядом с ним.
     const held = node('plastic', 0, 3, { producers: [flow('refinery', 1, 0)], held: [{ key: 'refinery', label: 'Нефтезавод', tiles: 1, by: 'gasoline', share: 0 }] });
     expect(productionObstacles(graphOf(held), null)[0].go).toMatchObject({ target: { to: 'warehouse' } });
+  });
+
+  it('склад полон, и производители из-за этого стоят — это избыток, а не нехватка', () => {
+    // Выпуск простоя вычтен, расход остался: по расчёту минус, а ресурса — полный склад.
+    const ore = node('ore', 0, 4, {
+      producers: [flow('miner', 3, 0)], held: [{ key: 'miner', label: 'Шахта', tiles: 3, by: 'ore', share: 0 }],
+      stock: { amount: D(500), max: D(500), actual: D(0) },
+    });
+    expect(keys(graphOf(ore))).toEqual(['storage']);
+    expect(analyzeProductionChains(graphOf(ore)).efficiency).toBe(1);
   });
 
   it('полный накопитель и сытая база — не помеха', () => {

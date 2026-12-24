@@ -24,7 +24,7 @@ function rateTone(rate: Decimal): string {
   return rate.lt(0) ? 'text-cyber-red' : 'text-cyber-text-dim';
 }
 
-/** Одна строка склада. У полного — что с ним сделать, прямо здесь (bigplan 73). */
+/** Одна строка склада. У полного вместо скорости — «Продать»: ноль в секунду и так понятен (bigplan 73). */
 function StockRow({ id, stock, pin, children }: { id: ResourceType; stock: Stock; pin: ReactNode; children?: ReactNode }) {
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
@@ -33,12 +33,13 @@ function StockRow({ id, stock, pin, children }: { id: ResourceType; stock: Stock
         {formatNumber(stock.amount)}
         <span className="text-cyber-text-dim"> / {formatNumber(stock.max)}</span>
       </span>
-      <span className={`w-20 text-right font-mono text-xs tabular-nums ${rateTone(stock.production)}`}>
-        {stock.production.gt(0) ? '+' : ''}
-        {formatNumber(stock.production)}/с
-      </span>
+      {children || (
+        <span className={`w-20 text-right font-mono text-xs tabular-nums ${rateTone(stock.production)}`}>
+          {stock.production.gt(0) ? '+' : ''}
+          {formatNumber(stock.production)}/с
+        </span>
+      )}
       {pin}
-      {children && <span className="flex w-full gap-2">{children}</span>}
     </li>
   );
 }
@@ -223,23 +224,25 @@ export function WarehousePopover(props: {
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
         {full.length > 0 && (
           <section>
-            <h3 className="text-sm font-semibold text-cyber-red">Полны ({full.length})</h3>
-            <p className="text-xs text-cyber-text-dim">Всё, что делают сверх этого, пропадает.</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-sm font-semibold text-cyber-red">Полны ({full.length})</h3>
+              {storageOpen && (
+                <button
+                  type="button"
+                  className="btn btn-xs hud-touch"
+                  onClick={goTo(() => followGoalLink({ target: { to: 'catalog', category: 'storage' } }))}
+                >
+                  Расширить склад
+                </button>
+              )}
+            </div>
+            <p className="text-xs text-cyber-text-dim">Здания, которые это делают, стоят, пока нет места.</p>
             <ul className="divide-y divide-cyber-gray/30">
               {full.map(({ key, ...stock }) => (
                 <StockRow key={key} id={key} stock={stock} pin={pinButton(key)}>
                   {marketOpen && isTradeable(key) && (
-                    <button type="button" className="btn btn-xs hud-touch" onClick={goTo(() => openMarket('spot'))}>
+                    <button type="button" className="btn btn-xs hud-touch w-20" onClick={goTo(() => openMarket('spot'))}>
                       Продать
-                    </button>
-                  )}
-                  {storageOpen && (
-                    <button
-                      type="button"
-                      className="btn btn-xs hud-touch"
-                      onClick={goTo(() => followGoalLink({ target: { to: 'catalog', category: 'storage' } }))}
-                    >
-                      Расширить
                     </button>
                   )}
                 </StockRow>

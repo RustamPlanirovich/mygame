@@ -532,6 +532,16 @@ export function isOverflowing(node: GraphNode): boolean {
   return s !== null && isStorageFull(s) && node.balance.gt(0);
 }
 
+/**
+ * Ресурса с избытком: склад полон, и его же производители из-за этого стоят. Расчёт у такого показывает минус —
+ * выпуск простоя вычтен, а расход нет, — и руда при полном складе краснела «0 %» (bigplan 73).
+ */
+export function isStuffed(node: GraphNode): boolean {
+  const s = node.stock;
+  if (s === null || !isStorageFull(s)) return false;
+  return node.balance.gt(0) || Boolean(node.held?.some((row) => row.by === node.resource));
+}
+
 const idleRow = (row: IdleShare, stopped: string, slowed: string): string => {
   const name = `«${row.label}»`;
   const by = `«${resourceLabel(row.by)}»`;

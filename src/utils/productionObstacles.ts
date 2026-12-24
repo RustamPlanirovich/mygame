@@ -11,7 +11,7 @@ import { resourceLabel } from '../core/i18n/label';
 import { formatDuration } from '../core/gameTypes.analytics';
 import type { GoalTarget } from '../core/systems/goalLinks';
 import type { ProductionHold } from '../core/systems/productionHold';
-import { isOverflowing, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
+import { isStuffed, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
 import type { SupplyPlace } from '../core/systems/supplyAdvice';
 import { formatRate } from '../core/math/format';
 import { detectBottlenecks } from './bottleneckDetector';
@@ -63,7 +63,7 @@ function energyShort(graph: ProductionGraph): Obstacle[] {
 /** Полный склад останавливает производителей — а с ними и другие их продукты (holdByFullOutputs). */
 function fullStorage(graph: ProductionGraph): Obstacle[] {
   // Полный накопитель — норма: запас на случай боя, а не потеря товара.
-  const full = [...graph.values()].filter((node) => node.resource !== 'energy' && isOverflowing(node));
+  const full = [...graph.values()].filter((node) => node.resource !== 'energy' && isStuffed(node));
   if (full.length === 0) return [];
   const names = new Set(full.map((node) => node.resource));
   const alsoHeld = [...graph.values()]

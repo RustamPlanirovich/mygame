@@ -20,7 +20,8 @@ import {
   findResourceItem,
   type PlanTreeNode,
 } from '../../../core/plans/planTree';
-import { planProgress } from '../../../features/plansStore';
+import { isBuilt, planProgress } from '../../../core/plans/planProgress';
+import { useBuiltCount } from './useBuiltCount';
 import { AddItemForm } from './AddItemForm';
 import { ChainSuggest } from './ChainSuggest';
 import { PlanItemRow } from './PlanItemRow';
@@ -65,6 +66,7 @@ export function PlanCard({
   /** Ресурсы, подплан по которым уже в полёте: двойной клик не должен создавать два пункта. */
   const pendingRef = useRef(new Set<string>());
 
+  const built = useBuiltCount(plan.items);
   const tree = useMemo(() => buildPlanTree(plan.items), [plan.items]);
 
   /*
@@ -135,6 +137,7 @@ export function PlanCard({
     <div key={node.item.id}>
       <PlanItemRow
         item={node.item}
+        built={isBuilt(node.item, built)}
         highlightNonce={highlight?.id === node.item.id ? highlight.nonce : 0}
         subplanState={subplanStateFor(node.item)}
         onPickResource={(input, forBuilding) => pickResource(node.item, input, forBuilding)}
@@ -151,7 +154,7 @@ export function PlanCard({
     </div>
   );
 
-  const { done, total } = planProgress(plan);
+  const { done, total } = planProgress(plan.items, built);
   const ratio = total > 0 ? done / total : 0;
   const complete = total > 0 && done === total;
 
@@ -230,8 +233,8 @@ export function PlanCard({
           <button
             type="button"
             onClick={() => onTogglePinned(!plan.pinned)}
-            title={plan.pinned ? 'Открепить список' : 'Закрепить список сверху'}
-            aria-label={plan.pinned ? 'Открепить список' : 'Закрепить список сверху'}
+            title={plan.pinned ? 'Убрать с карты' : 'Закрепить над картой'}
+            aria-label={plan.pinned ? 'Убрать с карты' : 'Закрепить над картой'}
             className="icon-btn h-6 w-6"
             style={{ color: plan.pinned ? 'var(--warning)' : undefined }}
           >

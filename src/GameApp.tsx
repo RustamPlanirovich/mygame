@@ -6,6 +6,7 @@ import { consumeDailyHandoff } from './utils/dailyApi';
 import { TopBar } from './components/game/TopBar';
 import { FactoryGrid } from './components/game/FactoryGrid';
 import { SelectionActionBar } from './components/game/SelectionActionBar';
+import { PlanStrip } from './components/game/plans/PlanStrip';
 import { ScenarioGuide } from './components/game/ScenarioGuide';
 import { IcarusLog } from './components/game/IcarusLog';
 import { BaseAttackOverlay } from './components/game/BaseAttackOverlay';
@@ -398,9 +399,18 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           <QuickRail variant={device.isMobile ? 'bottom' : 'rail'} showcaseAllowed={isAdmin} />
         </QuietBoundary>
         {/* Ориентир «что делать дальше» (пункты 20, 29): постоянный, а не одноразовое обучение */}
-        <QuietBoundary label="Ориентир">
-          <ScenarioGuide />
-        </QuietBoundary>
+        {/*
+          Отступ от быстрой панели задаёт hud.css (.hud-guide): подсказка лежала ровно поверх её верхних
+          кнопок (Scens/17, §1.1). Под целью главы — закреплённый игроком список (bigplan 73).
+        */}
+        <div className="hud-guide pointer-events-none absolute left-3 top-3 z-20 flex w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-1.5 [&>*]:pointer-events-auto">
+          <QuietBoundary label="Ориентир">
+            <ScenarioGuide />
+          </QuietBoundary>
+          <QuietBoundary label="Закреплённый список">
+            <PlanStrip />
+          </QuietBoundary>
+        </div>
         {/*
           Левый нижний угол — одна КОЛОНКА, а не два элемента по одному адресу.
           Голос ИКАРа (Scens/15, §2) и мини-карта оба стояли на `absolute bottom-3 left-3`

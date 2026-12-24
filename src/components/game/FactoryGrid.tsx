@@ -80,6 +80,7 @@ import {
   countBaseDefense,
 } from '../../core/systems/baseDefenseStatus';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
+import { provideCamera, useCameraView, visibleWorld } from '../../features/cameraView';
 import { getCachedSettings } from '../../utils/settingsApi';
 import { createFlowWindow, flowEdges, flowWidth, isInputStarved, pickFlows, recordTransports } from '../../core/systems/flowMap';
 import { isStorageBuilding } from '../../core/systems/storageNetwork';
@@ -1334,6 +1335,7 @@ export function FactoryGrid() {
           world.position.set(cam.x, cam.y);
           world.scale.set(cam.zoom);
         }
+        useCameraView.setState({ visible: visibleWorld(cam, { w: r.width, h: r.height }) });
       };
 
       const fitCamera = () => {
@@ -1410,7 +1412,7 @@ export function FactoryGrid() {
         if (rail && rail.width > rail.height) free.bottom = rail.top - origin.top;
         else if (rail) free.left = rail.right - origin.left;
         const guide = rectOf('.hud-guide');
-        if (guide && guide.width > (free.right - free.left) * 0.6) free.top = guide.bottom - origin.top;
+        if (guide && guide.height > 0 && guide.width > (free.right - free.left) * 0.6) free.top = guide.bottom - origin.top;
         return free;
       };
 
@@ -1867,10 +1869,22 @@ export function FactoryGrid() {
         saveCameraThrottled(cam.x, cam.y, cam.zoom);
       });
 
+      // Нажатие на мини-карту: масштаб не трогаем, точка — в середину свободной части.
+      const releaseCamera = provideCamera((px, py) => {
+        const cam = camRef.current;
+        const free = freeArea();
+        const target = free.right > free.left ? free : { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
+        Object.assign(cam, centerIn({ px, py }, cam.zoom, target));
+        cam.interacted = true;
+        updateCameraClamp();
+        if (!useGameStore.getState().galaxies.activePlatformId) saveCameraThrottled(cam.x, cam.y, cam.zoom);
+      });
+
       // Добавляем отписку в cleanup
       const originalCleanup = cleanupRef.current;
       cleanupRef.current = () => {
         originalCleanup?.();
+        releaseCamera();
         unsubscribeGoToBase();
         unwatchView();
       };
