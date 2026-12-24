@@ -372,6 +372,8 @@ describe('караван: топливо и списание', () => {
 
     expect(baseBuffer('ore').toNumber()).toBe(60);
     expect(useGameStore.getState().resources.ore.amount.toNumber()).toBe(60);
+    // Из этой записи форма складывает «Повторить» (bigplan 73).
+    expect(useGameStore.getState().intergalacticLogistics.lastTrip).toMatchObject({ fromId: 'main_base', toId: platform.id, cargo: { ore: D(40) } });
   });
 
   it('без топлива вообще караван не уезжает и ничего не списывает', () => {
