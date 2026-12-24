@@ -14,7 +14,7 @@ import {
   computeAutoSortTargetRatio,
   productionMatrixUpgradeCost,
 } from '../../../core/constants/productionMatrix';
-import { formatNumber } from '../../../core/math/format';
+import { formatExact } from '../../../core/math/format';
 import { PlaceLink } from '../PlaceLink';
 import { Change, UpgradeRow } from './UpgradeRow';
 
@@ -24,9 +24,9 @@ const EFFECT: Record<ProductionMatrixUpgradeId, { text: string; at: (level: numb
   cold_fusion: { text: 'к расходу энергии зданиями', at: (l) => `−${percent(1 - computeColdFusionEnergyMultiplier(l))}` },
   molecular_stability: { text: '— шанс удвоить выпуск', at: (l) => percent(computeMolecularStabilityDoubleChance(l)) },
   auto_sort: {
-    text: '— лишний продукт, из-за которого встаёт завод, списывается',
+    text: '— чистит склад лишнего продукта, из-за которого встал завод',
     // Нулевой уровень ничего не чистит: «чистка при 98 %» обещала бы работу, которой нет.
-    at: (l) => (l > 0 ? `склад ${percent(computeAutoSortStartRatio(l))} → ${percent(computeAutoSortTargetRatio(l))}` : 'выключено'),
+    at: (l) => (l > 0 ? `с ${percent(computeAutoSortStartRatio(l))} до ${percent(computeAutoSortTargetRatio(l))}` : 'выключено'),
   },
 };
 
@@ -40,7 +40,7 @@ export function ProductionMatrixSection() {
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-content-primary">Производственная матрица</h3>
         <span className="text-2xs text-content-muted">
-          чертежей: <span className="font-mono text-content-primary">{formatNumber(blueprints)}</span> ·{' '}
+          чертежей: <span className="font-mono text-content-primary">{formatExact(blueprints)}</span> ·{' '}
           <PlaceLink target={{ to: 'section', section: 'expedition' }}>Экспедиция</PlaceLink>
         </span>
       </div>
@@ -55,8 +55,8 @@ export function ProductionMatrixSection() {
             name={def.name}
             level={level}
             maxLevel={def.maxLevel}
-            price={`чертежи: ${formatNumber(cost)}`}
-            missing={blueprints.lt(cost) ? `чертежи, ещё ${formatNumber(blueprints.sub(cost).neg())}` : ''}
+            price={`чертежи ${formatExact(cost)}`}
+            missing={blueprints.lt(cost) ? `чертежи ${formatExact(blueprints.sub(cost).neg())}` : ''}
             onBuy={() => buy(id)}
           >
             <Change from={EFFECT[id].at(level)} to={atMax ? null : EFFECT[id].at(level + 1)} /> {EFFECT[id].text}

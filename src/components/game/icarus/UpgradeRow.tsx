@@ -18,19 +18,20 @@ export type UpgradePrice = Partial<Record<ResourceType, Decimal>>;
 
 export const percentUp = (multiplier: number) => `+${Math.round((multiplier - 1) * 1000) / 10}%`;
 
+// Название — впереди: «1.55K сталь» просит падежа, которого у подписей ресурсов нет.
 const withName = (res: string, amount: Decimal) =>
-  `${formatNumber(amount)} ${res === 'energy' ? '⚡' : resourceLabel(res).toLocaleLowerCase('ru')}`;
+  res === 'energy' ? `${formatNumber(amount)} ⚡` : `${resourceLabel(res).toLocaleLowerCase('ru')} ${formatNumber(amount)}`;
 
 /** Цена и недостача словами. Списывает покупка с того же склада, поэтому и сверяемся с ним. */
 export function useUpgradePrice(cost: UpgradePrice): { price: string; missing: string } {
   const resources = useGameStore((s) => s.resources);
   const parts = (Object.entries(cost) as [ResourceType, Decimal][]).filter(([, amount]) => amount.gt(0));
   return {
-    price: parts.map(([res, amount]) => withName(res, amount)).join(' + '),
+    price: parts.map(([res, amount]) => withName(res, amount)).join(', '),
     missing: parts
       .filter(([res, amount]) => resources[res].amount.lt(amount))
       .map(([res, amount]) => withName(res, amount.sub(resources[res].amount)))
-      .join(' и '),
+      .join(', '),
   };
 }
 
@@ -79,12 +80,12 @@ export function UpgradeRow({
       ) : (
         <button
           type="button"
-          className="cyber-button min-w-[104px] max-w-[45%] shrink-0 px-3 py-1.5 text-xs"
+          className="cyber-button min-w-[104px] max-w-[45%] shrink-0 flex-col gap-0 px-3 py-1.5 text-xs"
           disabled={reason !== ''}
           onClick={onBuy}
         >
-          <span className="block">{maxLevel === 1 ? 'Купить' : 'Улучшить'}</span>
-          <span className="block text-2xs opacity-80">
+          <span>{maxLevel === 1 ? 'Купить' : 'Улучшить'}</span>
+          <span className="text-2xs opacity-80">
             <IconText>{price}</IconText>
           </span>
         </button>
