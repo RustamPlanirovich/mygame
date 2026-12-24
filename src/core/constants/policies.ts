@@ -3,13 +3,21 @@ import { D } from '../math/format';
 import { technologyLabel } from '../i18n/label';
 import { tuneFields } from '../tuning/balance';
 
+/**
+ * Как часто в среднем срабатывают «случайные» политики, с. Здесь, а не в policyEffects: карточка
+ * писала «шанс», не называя его, а раз в десять минут при содержании 8/с — это 4 800 влияния, и
+ * решать без этого числа не о чем (bigplan 71). Шаг берёт из этих же чисел свой шанс в секунду.
+ */
+export const FREE_TECH_EVERY_SECONDS = 600;
+export const RESEARCH_BONUS_EVERY_SECONDS = 120;
+
 // All available policies in the game
 export const POLICIES: Record<PolicyId, Policy> = {
   // ============ PRODUCTION POLICIES (10) ============
   overtime: {
     id: 'overtime',
     name: 'Сверхурочная работа',
-    description: '+30% производства всех ресурсов, но +50% потребления энергии',
+    description: '+30% производства всех ресурсов и выработки электростанций, но +50% потребления энергии',
     category: 'production',
     influenceCost: 100,
     influenceUpkeep: 2,
@@ -23,7 +31,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   production_efficiency: {
     id: 'production_efficiency',
     name: 'Эффективность производства',
-    description: '-20% расход ресурсов, но -10% скорость производства',
+    description: '-20% сырья и энергии на единицу продукции, но -10% скорость производства, у электростанций тоже',
     category: 'production',
     influenceCost: 80,
     influenceUpkeep: 1.5,
@@ -103,7 +111,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   mass_production: {
     id: 'mass_production',
     name: 'Массовое производство',
-    description: '+20% производство всех ресурсов, но -10% эффективности',
+    description: '+20% производство всех ресурсов и выработка электростанций, но сырья и энергии на единицу продукции на 10% больше',
     category: 'production',
     influenceCost: 150,
     influenceUpkeep: 3,
@@ -143,7 +151,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   energy_saving: {
     id: 'energy_saving',
     name: 'Энергосбережение',
-    description: '-30% потребление энергии, но -20% производство всех ресурсов',
+    description: '-30% потребление энергии, но -20% производство всех ресурсов и выработка электростанций',
     category: 'energy',
     influenceCost: 100,
     influenceUpkeep: 2,
@@ -343,7 +351,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   academic_freedom: {
     id: 'academic_freedom',
     name: 'Академическая свобода',
-    description: 'Случайные бонусы к исследованиям',
+    description: `Разовый бонус очков исследований в среднем раз в ${RESEARCH_BONUS_EVERY_SECONDS / 60} минуты: минута выпуска лабораторий, но не меньше 50`,
     category: 'science',
     influenceCost: 150,
     influenceUpkeep: 3,
@@ -433,7 +441,7 @@ export const POLICIES: Record<PolicyId, Policy> = {
   innovations: {
     id: 'innovations',
     name: 'Инновации',
-    description: 'Шанс открыть случайную технологию бесплатно',
+    description: `Открывает случайную доступную технологию бесплатно, в среднем раз в ${FREE_TECH_EVERY_SECONDS / 60} минут`,
     category: 'special',
     influenceCost: 400,
     influenceUpkeep: 8,

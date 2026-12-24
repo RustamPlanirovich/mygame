@@ -1,8 +1,8 @@
 /**
  * СПРАВОЧНИК ПОЛИТИК — таблица из POLICIES с ценой, содержанием и разобранными эффектами.
  *
- * Эффекты хранятся множителями (1.3 = +30%), а игроку нужен знак и процент — поэтому здесь
- * они переводятся в человекочитаемые строки, а не печатаются как есть.
+ * Строки эффектов — те же, что на карточке в «Политике» (core/systems/policyCard.ts): своя копия
+ * здесь печатала спецэффекты сырым id вроде `gas_power_produces_gasoline` (bigplan 71).
  */
 
 import React, { useDeferredValue, useMemo, useState } from 'react';
@@ -10,10 +10,10 @@ import { Search } from 'lucide-react';
 import { useGameStore } from '../../../features/gameStore';
 import { POLICIES } from '../../../core/constants/policies';
 import { technologyLabel } from '../../../core/i18n/label';
-import { formatNumber } from '../../../core/math/format';
+import { policyEffectLines } from '../../../core/systems/policyCard';
 import { Badge, EmptyState } from '../../ui';
 import { IconText } from '../../ui/icons';
-import type { Policy, PolicyCategory } from '../../../core/gameTypes';
+import type { PolicyCategory } from '../../../core/gameTypes';
 
 const CATEGORY_TITLE: Record<PolicyCategory, string> = {
   production: 'Производственные',
@@ -35,69 +35,6 @@ const CATEGORY_ORDER: PolicyCategory[] = [
   'special',
 ];
 
-/** Множитель → «+30%» / «−20%». Знак важнее числа: 0.7 читается как «хорошо» по ошибке. */
-function pct(multiplier: number): string {
-  const delta = Math.round((multiplier - 1) * 100);
-  return `${delta > 0 ? '+' : ''}${delta}%`;
-}
-
-interface EffectLine {
-  text: string;
-  good: boolean;
-}
-
-/**
- * Разбор эффектов в строки.
- *
- * Цвет считается отдельно для каждого поля, а не по знаку множителя: у расхода энергии и
- * стоимости строительства «меньше» — это хорошо, и общее правило «>1 зелёное» врало бы.
- */
-function effectLines(policy: Policy): EffectLine[] {
-  const out: EffectLine[] = [];
-  const e = policy.effects;
-
-  if (e.productionMultiplier !== undefined) {
-    out.push({ text: `Производство ${pct(e.productionMultiplier)}`, good: e.productionMultiplier >= 1 });
-  }
-  if (e.energyConsumptionMultiplier !== undefined) {
-    out.push({
-      text: `Потребление энергии ${pct(e.energyConsumptionMultiplier)}`,
-      good: e.energyConsumptionMultiplier <= 1,
-    });
-  }
-  if (e.energyProductionMultiplier !== undefined) {
-    out.push({
-      text: `Выработка энергии ${pct(e.energyProductionMultiplier)}`,
-      good: e.energyProductionMultiplier >= 1,
-    });
-  }
-  if (e.buildingCostMultiplier !== undefined) {
-    out.push({
-      text: `Стоимость строительства ${pct(e.buildingCostMultiplier)}`,
-      good: e.buildingCostMultiplier <= 1,
-    });
-  }
-  if (e.researchMultiplier !== undefined) {
-    out.push({ text: `Исследования ${pct(e.researchMultiplier)}`, good: e.researchMultiplier >= 1 });
-  }
-  if (e.tradePriceMultiplier !== undefined) {
-    out.push({ text: `Торговые цены ${pct(e.tradePriceMultiplier)}`, good: e.tradePriceMultiplier >= 1 });
-  }
-  if (e.creditsPerSecond) {
-    out.push({ text: `+${formatNumber(e.creditsPerSecond)} ₡/с`, good: true });
-  }
-  if (e.buildingTypeMultipliers) {
-    for (const [buildingId, multiplier] of Object.entries(e.buildingTypeMultipliers)) {
-      out.push({ text: `${buildingId}: ${pct(multiplier)}`, good: multiplier >= 1 });
-    }
-  }
-  if (e.specialEffect) {
-    out.push({ text: `Особый эффект: ${e.specialEffect}`, good: true });
-  }
-
-  return out;
-}
-
 export const PolicyBrowser: React.FC = () => {
   const active = useGameStore((s) => s.politics.activePolicies);
   const maxActive = useGameStore((s) => s.politics.maxActivePolicies);
@@ -108,7 +45,7 @@ export const PolicyBrowser: React.FC = () => {
     () =>
       Object.values(POLICIES).map((policy) => ({
         policy,
-        effects: effectLines(policy),
+        effects: policyEffectLines(policy),
         search: `${policy.name} ${policy.id} ${policy.description}`.toLowerCase(),
       })),
     [],
