@@ -7,7 +7,8 @@
  */
 import type Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
-import { formatTime } from '../math/format';
+import { resourceLabel } from '../i18n/label';
+import { formatNumber, formatTime } from '../math/format';
 import { shortageLine, type Shortage } from './placement';
 
 const entriesOf = <T>(map: Partial<Record<ResourceType, T>> | undefined): Array<[ResourceType, T]> =>
@@ -25,9 +26,17 @@ export function secondsToAfford(shortage: Shortage, rateOf: (resource: ResourceT
   return wait > 0 && Number.isFinite(wait) ? Math.ceil(wait) : null;
 }
 
-/** Чего не хватает и сколько ждать: «Энергия 28 — через 24с»; '' — хватает всего. */
+/**
+ * Чего не хватает и сколько ждать: «Энергия 28 — через 24с»; '' — хватает всего. Цена больше самого склада —
+ * ждать нечего, и об этом сказано: «Энергия 275 — накопитель вмещает 500».
+ */
 export function shortageNote(shortage: Shortage, rateOf: (resource: ResourceType) => Decimal): string {
   const line = shortageLine(shortage);
+  const [small] = entriesOf(shortage.tooSmall);
+  if (small) {
+    const [res, { cap }] = small;
+    return `${line} — ${res === 'energy' ? 'накопитель' : `склад под «${resourceLabel(res)}»`} вмещает ${formatNumber(cap)}`;
+  }
   const wait = line ? secondsToAfford(shortage, rateOf) : null;
   return wait === null ? line : `${line} — через ${formatTime(wait)}`;
 }
