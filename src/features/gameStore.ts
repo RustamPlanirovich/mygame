@@ -291,7 +291,8 @@ import { addBoost, boostEffects } from '../core/systems/activeBoosts';
 import { innovationGift } from '../core/systems/freeTechnology';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
 import { hullOutputMultiplier } from '../core/systems/hullPenalty';
-import { energyIsWasted, freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
+import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
+import { fullResources } from '../core/systems/payback';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
@@ -4031,14 +4032,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             state.buildings,
             (b) => isOracleCandidate(b, oracleGate),
             (b) => ({ ...calculateCost(b, policyCostMult), credits: calculateCreditCost(b, policyCostMult) }),
-            (res) =>
-              // Кредит входит в цену здания наравне с ⚡: цены биржи и так считаются один к одному.
-              res === 'energy' || res === 'credits'
-                ? D(1)
-                : TRADEABLE.includes(res as TradeResourceType)
-                  ? nextMarket.prices[res as TradeResourceType] ?? null
-                  : null,
-            energyIsWasted(state.resources.energy, energyNet(state)),
+            fullResources(state.resources, energyNet(state)),
           );
           nextDemons = {
             ...nextDemons,

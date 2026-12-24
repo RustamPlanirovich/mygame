@@ -11,21 +11,14 @@
  * Панель показывает добытчик всегда — игрок может выбрать клетку сам, — а Аналитик советует
  * то, что можно поставить прямо сейчас.
  *
- * Окупаемость — в секундах: цена следующей постройки, переведённая в ⚡ по ценам биржи,
- * делённая на чистую выработку в ⚡/с. Ресурс без цены (не торгуется) не входит ни в цену,
- * ни в выработку.
- *
- * Пассивное потребление (`energyConsumption`) сознательно НЕ вычитается. По ценам биржи сырьё
- * стоит дёшево (руда — 2 ⚡), и с вычетом каждый добытчик первой главы уходил в минус:
- * Авто-Майнер даёт 0.6 руды/с = 1.2 ⚡/с, а ест 1.8 ⚡/с. Аналитик молчал бы всю главу, хотя руда
- * нужна как вход заводов, а не на продажу. Расчёт — подсказка «что строить», а не бухгалтерия.
+ * Сама окупаемость считается в payback.ts — той же формулой, что вкладка «Окупаемость» в «Аналитике».
  */
 
-import type Decimal from 'break_eternity.js';
 import type { Building, DepositType, GridCoord } from '../gameTypes';
 import { isBuildingOpen, type BuildingGate } from './buildingAccess';
 import { canPlaceOnGrid } from './defensePlacement';
 import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted, type DepositReserves } from './deposits';
+import { buildingPayback, type Amounts } from './payback';
 
 /** Совет Аналитика: что строить и через сколько секунд оно вернёт свою цену. */
 export interface OracleAdvice {
@@ -70,50 +63,22 @@ export function isOracleCandidate(b: Building, gate: OracleGate): boolean {
 }
 
 /**
- * Энергия пропадает: накопитель полон, а баланс всё равно в плюсе. Новая станция в эту минуту не
- * даёт ничего, а Аналитик оценивал её выработку по цене и советовал бензиновую станцию базе, где
- * «излишек теряется» (bigplan 71).
- */
-export function energyIsWasted(stock: { amount: Decimal; max: Decimal }, net: Decimal): boolean {
-  return stock.max.gt(0) && stock.amount.gte(stock.max.mul(0.99)) && net.gt(0);
-}
-
-/**
  * Здание с самой быстрой окупаемостью среди кандидатов; null — ни одно не окупается.
  *
- * `priceOf` переводит единицу ресурса в ⚡ (для самой энергии — 1) и возвращает null для
- * ресурса без цены. Здание, у которого чистая выработка не положительна или цена в ⚡ нулевая,
- * пропускается: окупаемость у него бесконечна или не определена.
- *
- * `energyWasted` — лишняя энергия ничего не стоит: ни выработанная, ни съеденная заводом. В цене
- * постройки она остаётся: эту энергию отдают из накопителя.
+ * `costOf` — цена следующей копии, вместе с `credits`; `full` — чем полон склад базы (`fullResources`):
+ * Аналитик советовал экстрактор льда при полном складе льда, где шесть таких уже стояли без дела (bigplan 73).
  */
 export function pickFastestPayback(
   buildings: readonly Building[],
   isCandidate: (b: Building) => boolean,
-  costOf: (b: Building) => Partial<Record<string, Decimal>>,
-  priceOf: (resource: string) => Decimal | null,
-  energyWasted = false,
+  costOf: (b: Building) => Amounts,
+  full: ReadonlySet<string>,
 ): OracleAdvice | null {
-  const inEnergy = (amounts: Partial<Record<string, Decimal>> | undefined, isFlow = false): number => {
-    let sum = 0;
-    for (const [res, amount] of Object.entries(amounts ?? {})) {
-      if (isFlow && energyWasted && res === 'energy') continue;
-      const price = priceOf(res);
-      if (price && amount) sum += price.mul(amount).toNumber();
-    }
-    return sum;
-  };
-
   let best: OracleAdvice | null = null;
   for (const b of buildings) {
     if (!isCandidate(b)) continue;
-    const cost = inEnergy(costOf(b));
-    const valuePerSec = inEnergy(b.production, true) - inEnergy(b.consumption, true);
-    if (!(valuePerSec > 0) || !(cost > 0)) continue;
-    const roiSeconds = cost / valuePerSec;
-    if (!Number.isFinite(roiSeconds)) continue;
-    if (!best || roiSeconds < best.roiSeconds) best = { buildingId: b.id, roiSeconds };
+    const { seconds } = buildingPayback(b, costOf(b), full);
+    if (seconds !== null && (!best || seconds < best.roiSeconds)) best = { buildingId: b.id, roiSeconds: seconds };
   }
   return best;
 }

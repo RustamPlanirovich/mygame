@@ -1,16 +1,19 @@
 /**
  * Окупаемость зданий: таблица видов зданий, которые стоят на поле.
  *
- * Все числа — про ОДНО здание первого уровня по базовым ценам рынка (utils/roiCalculator.ts):
- * таблица отвечает на вопрос «что выгоднее поставить ещё», а не «сколько приносит база».
+ * Все числа — про ОДНО здание первого уровня по базовым ценам рынка (core/systems/payback.ts, формула общая с
+ * «Аналитиком»): таблица отвечает на вопрос «что выгоднее поставить ещё», а не «сколько приносит база».
  */
 
 import { memo, useMemo, useState } from 'react';
 import { TrendingUp, ArrowUpDown, ArrowUp, ArrowDown, Zap, Info, ChevronDown, ChevronUp } from 'lucide-react';
-import { useGameStore } from '../../../features/gameStore';
+import { buildingCostMultiplierOf, calculateCost, calculateCreditCost, useGameStore } from '../../../features/gameStore';
 import { EmptyState, Panel, Stat } from '../../ui';
 import { formatDuration, type BuildingROI } from '../../../core/gameTypes.analytics';
 import { formatNumber } from '../../../core/math/format';
+import { resourceLabel } from '../../../core/i18n/label';
+import { energyNet } from '../../../core/systems/energyBalance';
+import { fullResources } from '../../../core/systems/payback';
 import { calculateAllBuildingsROI, getROIColor, getProfitabilityIcon } from '../../../utils/roiCalculator';
 import { GameIcon } from '../../ui/icons';
 
@@ -54,7 +57,7 @@ const ROITableRow = memo(function ROITableRow({ roi, isExpanded, onToggle }: {
         </td>
         <td className="text-right">
           <span className="text-xs font-bold" style={{ color: getROIColor(roi.hourlyReturn) }}>
-            {roi.paybackSeconds === null ? 'не окупится' : formatDuration(roi.paybackSeconds)}
+            {roi.paybackSeconds !== null ? formatDuration(roi.paybackSeconds) : roi.fullOutputs.length > 0 ? 'склад полон' : 'не окупится'}
           </span>
         </td>
         <td className="text-right">
@@ -84,6 +87,12 @@ const ROITableRow = memo(function ROITableRow({ roi, isExpanded, onToggle }: {
               <Stat label="Выпуск/с" tone="accent" value={`${formatNumber(roi.revenuePerSec)} ₡`} />
               <Stat label="Сырьё/с" tone="danger" value={`${formatNumber(roi.inputCostPerSec)} ₡`} />
             </div>
+            {roi.fullOutputs.length > 0 && (
+              <p className="whitespace-normal pb-1 text-2xs text-cyber-gray-400">
+                Склад уже полон: {roi.fullOutputs.map(resourceLabel).join(', ')}. Пока его не продать и не потратить,
+                новый выпуск ничего не принесёт.
+              </p>
+            )}
           </td>
         </tr>
       )}
@@ -94,7 +103,18 @@ const ROITableRow = memo(function ROITableRow({ roi, isExpanded, onToggle }: {
 export const ROICalculator = memo(function ROICalculator() {
   // Ссылка на каталог меняется при постройке и сносе, а не на каждом шаге игры.
   const buildings = useGameStore((s) => s.buildings);
-  const rois = useMemo(() => calculateAllBuildingsROI(buildings), [buildings]);
+  const costMultiplier = useGameStore(buildingCostMultiplierOf);
+  // Строкой, а не набором: набор каждый шаг новый, и таблица пересчитывалась бы пять раз в секунду.
+  const fullKey = useGameStore((s) => [...fullResources(s.resources, energyNet(s))].sort().join(' '));
+  const rois = useMemo(
+    () =>
+      calculateAllBuildingsROI(
+        buildings,
+        (b) => ({ ...calculateCost(b, costMultiplier), credits: calculateCreditCost(b, costMultiplier) }),
+        new Set(fullKey.split(' ')),
+      ),
+    [buildings, costMultiplier, fullKey],
+  );
 
   const [sort, setSort] = useState<{ field: SortField; reversed: boolean }>({ field: 'payback', reversed: false });
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -114,7 +134,8 @@ export const ROICalculator = memo(function ROICalculator() {
           <Info className="mt-0.5 h-3 w-3 shrink-0" />
           <span>
             За сколько вернётся цена ещё одного такого здания первого уровня, если продавать выпуск и покупать сырьё
-            по базовым ценам рынка. Энергия в прибыль не входит: рыночной цены у неё нет.
+            по базовым ценам рынка; единица энергии считается за кредит. Чем полон склад, то не стоит ничего. Расход
+            сети — отдельный столбец, в прибыль он не входит. Так же считает и «Аналитик».
           </span>
         </p>
       </Panel>

@@ -14,35 +14,48 @@ const SMELTER = building({
   production: { steel: D(1) }, consumption: { ore: D(2), energy: D(3) }, energyConsumption: D(1),
 });
 
+const costOf = (b: Building) => ({ ...b.baseCost, credits: b.creditCost ?? D(0) });
+const none: ReadonlySet<string> = new Set();
+const roiOf = (b: Building, full = none) => calculateBuildingROI(b, costOf(b), full);
+
 describe('окупаемость зданий (аудит 12.2026, п. 168)', () => {
   afterEach(() => setTuningOverrides({}));
 
-  it('цена — ресурсы по рынку и кредиты, прибыль — выпуск минус сырьё, энергия отдельно', () => {
-    const roi = calculateBuildingROI(SMELTER)!;
-    expect(roi.totalCost.toNumber()).toBe(1000);
-    expect(roi.netProfitPerSec.toNumber()).toBe(11);
-    expect(roi.paybackSeconds).toBeCloseTo(1000 / 11, 9);
+  it('цена — ресурсы, энергия и кредиты, прибыль — выпуск минус сырьё, расход сети отдельно', () => {
+    const roi = roiOf(SMELTER)!;
+    // Руда 100 × 2 + энергия 500 + кредиты 800.
+    expect(roi.totalCost.toNumber()).toBe(1500);
+    // Сталь 15 − руда 2 × 2 − энергия рецепта 3; расход сети (1) в прибыль не входит.
+    expect(roi.netProfitPerSec.toNumber()).toBe(8);
+    expect(roi.paybackSeconds).toBeCloseTo(1500 / 8, 9);
     expect(roi.energyPerSec.toNumber()).toBe(4);
   });
 
+  it('чем полон склад, то не стоит ничего: ни выпуск, ни сырьё (bigplan 73)', () => {
+    expect(roiOf(SMELTER, new Set(['steel']))).toMatchObject({ paybackSeconds: null, fullOutputs: ['steel'] });
+    expect(roiOf(SMELTER, new Set(['ore']))!.netProfitPerSec.toNumber()).toBe(12);
+    // А в цене постройки руда со склада остаётся ценой.
+    expect(roiOf(SMELTER, new Set(['ore']))!.totalCost.toNumber()).toBe(1500);
+  });
+
   it('число построенных на срок не влияет', () => {
-    expect(calculateBuildingROI({ ...SMELTER, count: 10 })!.paybackSeconds).toBe(calculateBuildingROI(SMELTER)!.paybackSeconds);
+    expect(roiOf({ ...SMELTER, count: 10 })!.paybackSeconds).toBe(roiOf(SMELTER)!.paybackSeconds);
   });
 
   it('берёт цену рынка, а не свою таблицу', () => {
     setTuningOverrides({ 'market.price.steel': 30 });
-    expect(calculateBuildingROI(SMELTER)!.revenuePerSec.toNumber()).toBe(30);
+    expect(roiOf(SMELTER)!.revenuePerSec.toNumber()).toBe(30);
   });
 
   it('сырьё дороже выпуска — не окупается', () => {
-    const roi = calculateBuildingROI({ ...SMELTER, consumption: { ore: D(20) } })!;
+    const roi = roiOf({ ...SMELTER, consumption: { ore: D(20) } })!;
     expect(roi.paybackSeconds).toBeNull();
     expect(roi.profitability).toBe('negative');
   });
 
-  it('генератор, склад и непостроенное в таблицу не попадают', () => {
-    const generator = building({ id: 'g', production: { energy: D(5) } });
+  it('генератор считается по той же цене энергии, что в цене постройки; склад и непостроенное в таблицу не попадают', () => {
+    const generator = building({ id: 'g', creditCost: D(5000), production: { energy: D(5) } });
     const store = building({ id: 's' });
-    expect(calculateAllBuildingsROI([generator, store, { ...SMELTER, count: 0 }, SMELTER]).map((r) => r.buildingId)).toEqual(['smelter']);
+    expect(calculateAllBuildingsROI([generator, store, { ...SMELTER, count: 0 }, SMELTER], costOf, none).map((r) => r.buildingId)).toEqual(['smelter', 'g']);
   });
 });

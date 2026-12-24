@@ -1,20 +1,15 @@
 /**
  * ОКУПАЕМОСТЬ ЗДАНИЙ: за сколько вернётся цена ещё одного такого здания.
  *
- * Считается по паспорту одного здания первого уровня и базовым ценам рынка. Раньше доход
- * умножался на число построенных, а цена бралась за одно — десятая шахта «окупалась» вдесятеро
- * быстрее; цены жили своей таблицей и расходились с рынком, а цена в кредитах не учитывалась
- * вовсе (аудит 12.2026, п. 168).
- *
- * Энергия в деньги не переводится: на рынке её нет, и любая цена была бы выдумкой. Расход сети
- * идёт отдельной колонкой.
+ * Сама формула — в core/systems/payback.ts, общая с «Аналитиком» (bigplan 73). Здесь — только вид таблицы: одно
+ * здание по паспорту первого уровня. Раньше доход умножался на число построенных, а цена бралась за одно — десятая
+ * шахта «окупалась» вдесятеро быстрее (аудит 12.2026, п. 168).
  */
 
-import type Decimal from 'break_eternity.js';
-import { MARKET_BASE_PRICES_BY_RESOURCE } from '../core/constants/market';
-import type { Building, ResourceType } from '../core/gameTypes';
+import type { Building } from '../core/gameTypes';
 import type { BuildingROI, ProfitabilityLevel } from '../core/gameTypes.analytics';
 import { D } from '../core/math/format';
+import { buildingPayback, type Amounts } from '../core/systems/payback';
 import { UI_COLOR, UI_EXTRA } from '../core/tuning/colorParams';
 
 /** Ступени отдачи: какую долю своей цены здание возвращает за час, %. */
@@ -24,54 +19,42 @@ const RETURN_STEPS: readonly [min: number, level: ProfitabilityLevel][] = [
   [5, 'average'],
 ];
 
-/** Стоимость набора ресурсов в ₡; `priced` — нашлась ли цена хоть у одного. */
-function worth(amounts: Partial<Record<ResourceType, Decimal>> | undefined): { value: Decimal; priced: boolean } {
-  let value = D(0);
-  let priced = false;
-  for (const [res, amount] of Object.entries(amounts ?? {})) {
-    const price = MARKET_BASE_PRICES_BY_RESOURCE[res as ResourceType];
-    if (!price || !amount || amount.lte(0)) continue;
-    value = value.add(amount.mul(price));
-    priced = true;
-  }
-  return { value, priced };
-}
-
 export function getProfitabilityLevel(hourlyReturn: number): ProfitabilityLevel {
   for (const [min, level] of RETURN_STEPS) if (hourlyReturn >= min) return level;
   return hourlyReturn > 0 ? 'poor' : 'negative';
 }
 
-/** Окупаемость здания или null, если оно не выпускает ничего, что покупает рынок. */
-export function calculateBuildingROI(building: Building): BuildingROI | null {
-  const revenue = worth(building.production);
-  if (!revenue.priced) return null;
-
-  const totalCost = worth(building.baseCost).value.add(building.creditCost ?? 0);
-  const inputCost = worth(building.consumption).value;
-  const profit = revenue.value.sub(inputCost);
-  const hourlyReturn = totalCost.gt(0) ? profit.mul(3600).div(totalCost).mul(100).toNumber() : 0;
+/** Окупаемость здания или null, если выпуск ничего не стоит вовсе. `cost` — цена следующей копии, `full` — чем полон склад. */
+export function calculateBuildingROI(building: Building, cost: Amounts, full: ReadonlySet<string>): BuildingROI | null {
+  const payback = buildingPayback(building, cost, full);
+  if (!payback.sellable) return null;
+  const hourlyReturn = payback.cost.gt(0) ? payback.profit.mul(3600).div(payback.cost).mul(100).toNumber() : 0;
 
   return {
     buildingId: building.id,
     buildingName: building.name,
     count: building.count,
-    totalCost,
-    revenuePerSec: revenue.value,
-    inputCostPerSec: inputCost,
-    netProfitPerSec: profit,
-    paybackSeconds: profit.gt(0) ? totalCost.div(profit).toNumber() : null,
+    totalCost: payback.cost,
+    revenuePerSec: payback.revenue,
+    inputCostPerSec: payback.input,
+    netProfitPerSec: payback.profit,
+    paybackSeconds: payback.seconds,
     hourlyReturn,
     profitability: getProfitabilityLevel(hourlyReturn),
     energyPerSec: D(building.energyConsumption ?? 0).add(building.consumption?.energy ?? 0),
+    fullOutputs: payback.fullOutputs,
   };
 }
 
 /** Виды зданий, которые стоят на поле, — самые выгодные первыми. */
-export function calculateAllBuildingsROI(buildings: readonly Building[]): BuildingROI[] {
+export function calculateAllBuildingsROI(
+  buildings: readonly Building[],
+  costOf: (b: Building) => Amounts,
+  full: ReadonlySet<string>,
+): BuildingROI[] {
   return buildings
     .filter((b) => b.count > 0)
-    .map(calculateBuildingROI)
+    .map((b) => calculateBuildingROI(b, costOf(b), full))
     .filter((roi): roi is BuildingROI => roi !== null)
     .sort((a, b) => b.hourlyReturn - a.hourlyReturn);
 }
