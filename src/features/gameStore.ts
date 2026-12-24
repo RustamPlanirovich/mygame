@@ -272,6 +272,7 @@ import {
 import { addBoost, boostEffects } from '../core/systems/activeBoosts';
 import { pickFreeTechnology } from '../core/systems/freeTechnology';
 import { canPlaceOnGrid } from '../core/systems/defensePlacement';
+import { hullOutputMultiplier } from '../core/systems/hullPenalty';
 import { energyIsWasted, freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { payTransportFuel } from '../core/systems/transportFuel';
 import { stockCeiling } from '../core/systems/stockCeiling';
@@ -609,7 +610,6 @@ import {
 } from '../core/systems/buildingRules';
 import { getTunedBuildingCatalog, retuneBuildings } from '../core/constants/buildings';
 import {
-  BASE_DAMAGE_PRODUCTION_PENALTY_MAX,
   BASE_MAX_HP,
   BASE_REGEN_COOLDOWN_SECONDS,
   BASE_REGEN_PER_SECOND,
@@ -2489,10 +2489,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Base damage penalty: production decreases as base HP goes down
       // At 100% HP: no penalty (mult = 1.0)
       // At 0% HP: max penalty (mult = 1 - BASE_DAMAGE_PRODUCTION_PENALTY_MAX = 0.5)
-      const baseHpRatio = state.combat.baseMaxHp.gt(0) 
-        ? Math.max(0, Math.min(1, Number(state.combat.baseHp.div(state.combat.baseMaxHp).toString())))
-        : 1;
-      const baseDamageMult = 1 - (1 - baseHpRatio) * BASE_DAMAGE_PRODUCTION_PENALTY_MAX.get();
+      const baseDamageMult = hullOutputMultiplier(state.combat);
 
       const levels = state.research.levels;
       const tradeMult = computeTradeMultiplier(levels);
@@ -4195,7 +4192,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               title: '⚔️ Атака на базу',
               message:
                 `Оборона: турелей ${turretCount}, щитов ${shieldCount}. ${fleetLine}` +
-                'Во время волны турели и щиты едят энергию — при её нехватке турели не стреляют, а щит не восстанавливается.',
+                'Во время волны турели и щиты едят энергию — чем сильнее её не хватает, тем слабее они работают; при пустом накопителе молчат.',
             });
           }
         }
