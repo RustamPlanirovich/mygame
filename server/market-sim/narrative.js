@@ -213,10 +213,11 @@ export function recReasoning(snap, item, profile) {
 
   if (isFund) {
     const f = snap.funds.find((x) => x.id === item.targetId);
+    // Прогноз — о бумагах фонда. «Доходностью» его звать нельзя: доход фонд платит сам, и это другое число.
     const p = f ? pct(f.pct) : '—';
-    if (profile === 'conservative') return `Низкий риск (уровень ${f?.riskLevel ?? '?'}) и ожидаемая доходность ${p}`;
-    if (profile === 'aggressive') return `Агрессивный фонд, ожидаемая доходность ${p} при высокой волатильности`;
-    return `Сбалансированный фонд: ожидаемая доходность ${p}, риск ${f?.riskLevel ?? '?'}`;
+    if (profile === 'conservative') return `Низкий риск (уровень ${f?.riskLevel ?? '?'}), бумаги фонда за час: ${p}`;
+    if (profile === 'aggressive') return `Агрессивный фонд: бумаги за час ${p} при высокой волатильности`;
+    return `Сбалансированный фонд: бумаги за час ${p}, риск ${f?.riskLevel ?? '?'}`;
   }
 
   const s = snap.stocks.find((x) => x.id === item.targetId);
@@ -224,8 +225,8 @@ export function recReasoning(snap, item, profile) {
   const why = stockReasoning(snap, item.targetId);
 
   if (profile === 'conservative') {
-    const y = (s.dividendYield * 100).toFixed(1);
-    return `Низкая волатильность и дивиденды ${y}%. ${why}`;
+    // Без числа: ставку «в час» знает клиент (DIVIDEND_YIELD_HOURS), и её правит администратор.
+    return `Низкая волатильность${s.dividendYield > 0 ? ', платит дивиденды' : ''}. ${why}`;
   }
   if (profile === 'aggressive') {
     return `Потенциал ${pct(s.forecast.pct)} при волатильности ${Math.round(s.relVol * 100)}% от нормы. ${why}`;
