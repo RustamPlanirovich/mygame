@@ -27,6 +27,7 @@ import { cancelPlacement, confirmPlacement, dropBuilding, placementCheckAt, requ
 // поэтому пер-тайловые isInRadius / isBuildingPowered / isInLogisticsZone здесь не нужны.
 import { getPowerSources } from '../../utils/powerGridHelpers';
 import { calculateLogisticsEfficiency } from '../../utils/logisticsHelpers';
+import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { getCurrentEvolution } from '../../core/constants/buildingEvolutions';
 import { jobProgress, type TileJob } from '../../core/systems/construction';
 import { playSfx } from '../../core/audio/sfx';
@@ -40,7 +41,7 @@ import {
   pixelToHex,
 } from '../../core/math/hexLayout';
 import { clampCamera } from '../../core/math/cameraClamp';
-import { centerIn, isInside, revealShift, type ViewRect } from '../../core/math/mapView';
+import { centerIn, isInside, keepCenter, revealShift, type ViewRect } from '../../core/math/mapView';
 import { DRAW_MARGIN, mapDetail, visibleCells, type CellRange, type MapDetail } from '../../core/math/mapWindow';
 import {
   isGhostClick,
@@ -52,6 +53,8 @@ import {
 } from '../../core/math/mapPointer';
 import { activeGridOf } from '../../core/systems/activeGrid';
 import { isInsideField, resolveMapClick } from '../../core/systems/mapClick';
+import { panelOnRepeat } from '../../core/systems/tilePanel';
+import { isPanelFullscreen } from '../../hooks/usePanelFullscreen';
 import { createMapFrameGate } from '../../core/systems/mapFrameGate';
 import { createMapRedraw } from '../../core/systems/mapRedraw';
 import {
@@ -554,6 +557,10 @@ export function FactoryGrid() {
   const activePlatformId = useGameStore((s) => s.galaxies.activePlatformId);
   // Плашка и камера живут по id, бой — по тому, какая сетка на экране (см. activeGridOf).
   const onPlatform = useGameStore((s) => activeGridOf(s).kind === 'platform');
+  // Артефакт смягчает штраф за дальность: без него карта пугала больше, чем терял шаг (bigplan 73).
+  const penaltyReduction = useGameStore(
+    (s) => calculateArtifactBonuses(s.artifacts.discovered, s.artifacts.equipped).logisticsPenaltyReduction,
+  );
   // Массовое выделение (bigplan.md, пункты 10 и 28) — UI-состояние, не попадает в сейв.
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const selectTile = useGameStore((s) => s.selectTile);
@@ -1273,11 +1280,17 @@ export function FactoryGrid() {
 
         selectTile(pos);
 
-        // Клетка уже выбрана, а панель закрыта: панель следит за сменой выбора и сама не откроется.
-        const again = currentGrid.selected?.x === x && currentGrid.selected?.y === y;
-        if (action === 'select' && again && useUiStore.getState().section === null) {
-          useUiStore.getState().open(occupied ? 'inspector' : 'build');
+        if (action === 'select' && currentGrid.selectedBuildId && isPanelFullscreen()) {
+          /*
+           * Занятая клетка со зданием в руке. На телефоне карта остаётся на месте, и нажатие выглядело
+           * пропавшим: пусть стор назовёт причину (bigplan 73). На широком экране откроется инспектор.
+           */
+          requestPlacement(pos);
+          return;
         }
+        const again = currentGrid.selected?.x === x && currentGrid.selected?.y === y;
+        const panel = action === 'select' && again ? panelOnRepeat(occupied, useUiStore.getState().section) : null;
+        if (panel) useUiStore.getState().open(panel);
 
         // Нажатие на свободную жилу берёт в руку её добытчик; поставит его следующее нажатие.
         if (action === 'arm-miner') {
@@ -1761,10 +1774,16 @@ export function FactoryGrid() {
       const ro = new ResizeObserver(() => {
         if (!containerRef.current) return;
         const r = containerRef.current.getBoundingClientRect();
+        // Карту спрятали, а не сжали: камеру, прижатую к полю в один пиксель, назад не вернуть.
+        if (r.width < 1 || r.height < 1) return;
+        const before = { w: app.renderer.width, h: app.renderer.height };
         // Плотность — тоже здесь: окно переносят на другой монитор, а страницу масштабируют.
-        app.renderer.resize(Math.max(1, Math.floor(r.width)), Math.max(1, Math.floor(r.height)), canvasDensity());
+        app.renderer.resize(Math.floor(r.width), Math.floor(r.height), canvasDensity());
         if (!camRef.current.interacted) fitCamera();
-        else updateCameraClamp();
+        else {
+          Object.assign(camRef.current, keepCenter(camRef.current, before, { w: app.renderer.width, h: app.renderer.height }));
+          updateCameraClamp();
+        }
         // Экран повернули — панель встала на другое место.
         nextFrame(revealSelected);
       });
@@ -2087,11 +2106,15 @@ export function FactoryGrid() {
     /*
      * Логистическая эффективность клетки. В игре — расстояние до базы и зон складов; на витрине
      * штраф стоит только там, где его показывают, иначе рамки «-N%» легли бы на весь каталог.
+     *
+     * Как в шаге: штраф режет только выпуск, который везут, и только на базе. «−45 %» у солнечных
+     * панелей, турелей и на платформе звало чинить то, что исправно (bigplan 73).
      */
-    const logisticsAt = (x: number, y: number, buildingId: string) =>
-      showcase
-        ? showcase.logistics[`${x},${y}`] ?? 1
-        : calculateLogisticsEfficiency({ x, y }, basePos, activeLogisticsHubs, buildingId);
+    const logisticsAt = (x: number, y: number, buildingId: string) => {
+      if (showcase) return showcase.logistics[`${x},${y}`] ?? 1;
+      if (onPlatform || !buildingInfo[buildingId]?.delivers) return 1;
+      return calculateLogisticsEfficiency({ x, y }, basePos, activeLogisticsHubs, buildingId, penaltyReduction);
+    };
 
     for (let y = minY; y <= maxY; y++) {
       for (let x = minX; x <= maxX; x++) {
@@ -2525,7 +2548,7 @@ export function FactoryGrid() {
 
     hideUnusedSprites(layers.icons);
     return drawnCells;
-  }, [grid, showcase, readLive, buildingsById, buildingInfo, activeLogisticsHubs, poweredTiles]);
+  }, [grid, showcase, readLive, buildingsById, buildingInfo, activeLogisticsHubs, poweredTiles, onPlatform, penaltyReduction]);
 
   /** Полосы эффективности. Дешевле всей сцены: сменился один вход — здания и значки на месте. */
   const drawBars = useCallback(() => {
@@ -2603,11 +2626,14 @@ export function FactoryGrid() {
     if (hinted) {
       const { px, py } = cellCenter(hint.x, hint.y);
       const wave = (nowMs % 900) / 900;
-      traceCell(g, px, py, -3);
-      g.stroke({ color: THEME_COLORS.cyberYellow, width: 3, alpha: 1 });
       // Вторая рамка расходится от клетки: неподвижную среди цветных жил не заметить.
-      traceCell(g, px, py, -3 - wave * 22);
-      g.stroke({ color: THEME_COLORS.cyberYellow, width: 3, alpha: 1 - wave });
+      for (const [inset, alpha] of [[-3, 1], [-3 - wave * 22, 1 - wave]] as const) {
+        // Светлая по тёмной: одноцветная терялась на песке того же оранжевого (bigplan 73).
+        traceCell(g, px, py, inset);
+        g.stroke({ color: THEME_COLORS.cyberBlack, width: 8, alpha: alpha * 0.85 });
+        traceCell(g, px, py, inset);
+        g.stroke({ color: THEME_COLORS.cyberText, width: 3.5, alpha });
+      }
     }
 
     if (alarm) {

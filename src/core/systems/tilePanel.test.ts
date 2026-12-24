@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { panelForTile, type TilePanelInput } from './tilePanel';
+import { panelForTile, panelOnRepeat, type TilePanelInput } from './tilePanel';
 
 const tap = (patch: Partial<TilePanelInput>): TilePanelInput => ({
   selected: true,
@@ -42,5 +42,17 @@ describe('панель по нажатию на клетку', () => {
     expect(panelForTile(tap({ selected: false, section: 'inspector' }))).toBe('menu');
     expect(panelForTile(tap({ selected: false, section: 'market' }))).toBeNull();
     expect(panelForTile(tap({ selected: false }))).toBeNull();
+  });
+});
+
+describe('повторное нажатие на выбранную клетку (bigplan 73)', () => {
+  it('открывает клетку поверх любого раздела, кроме «Строительства»', () => {
+    for (const section of [null, 'market', 'menu', 'chains'] as const) {
+      expect(panelOnRepeat(true, section)).toBe('inspector');
+      expect(panelOnRepeat(false, section)).toBe('build');
+    }
+    expect(panelOnRepeat(false, 'inspector')).toBe('build');
+    expect(panelOnRepeat(true, 'build')).toBeNull();
+    expect(panelOnRepeat(true, 'inspector')).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import {
   barView,
   barsSignature,
@@ -24,8 +25,13 @@ const live = (patch: Partial<LiveMapState> = {}): LiveMapState => ({
 
 describe('каталог глазами карты', () => {
   it('энергия не вход: пустой она быть не может', () => {
-    expect(smelter).toEqual({ isSource: false, hasBar: true, energyOnly: false, inputs: [{ resource: 'ore', perSecond: 2 }] });
+    expect(smelter).toEqual({ isSource: false, hasBar: true, energyOnly: false, delivers: true, inputs: [{ resource: 'ore', perSecond: 2 }] });
     expect(generator).toMatchObject({ isSource: true, energyOnly: true });
+  });
+
+  it('дальность режет только тот выпуск, который везут: станциям и турелям «−45 %» не пишут (bigplan 73)', () => {
+    const delivers = Object.fromEntries(BUILDINGS_WITH_PROXIMITY.map((b) => [b.id, describeBuilding(b).delivers]));
+    expect(delivers).toMatchObject({ steel_smelter_mk1: true, solar_panel_mk1: false, turret_mk1: false });
   });
 
   it('здание без выпуска и потребления полосы не имеет', () => {
