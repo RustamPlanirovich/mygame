@@ -575,41 +575,43 @@ for (const policy of Object.values(POLICIES)) {
   });
 }
 
-// Helper function to check if policy can be activated
-export function canActivatePolicy(
+/** Число влияния в отказе: целым, «1 000», а не «1.00K». */
+const wholeInfluence = (value: number): string => Math.floor(value).toLocaleString('ru-RU');
+
+/**
+ * Почему политику нельзя включить — все причины сразу, самая долгая первой (bigplan 73).
+ *
+ * Раньше проверка останавливалась на влиянии: игрок копил 1 000–2 000 на «Временной ускоритель» и только
+ * потом узнавал, что нет технологии. Влияние — последнее, на что стоит тратить время, поэтому и в списке
+ * оно последнее.
+ */
+export function policyObstacles(
   policyId: PolicyId,
   currentInfluence: number,
   unlockedTechnologies: Record<string, boolean>,
   activePolicies: PolicyId[],
   maxActivePolicies: number
-): { can: boolean; reason?: string } {
+): string[] {
   const policy = POLICIES[policyId];
-  
-  // Check if already active
-  if (activePolicies.includes(policyId)) {
-    return { can: false, reason: 'Политика уже активна' };
-  }
-  
-  // Check max active policies limit
-  if (activePolicies.length >= maxActivePolicies) {
-    return { can: false, reason: `Достигнут лимит активных политик (${maxActivePolicies})` };
-  }
-  
-  // Check influence cost
-  if (currentInfluence < policy.influenceCost) {
-    return { can: false, reason: `Недостаточно влияния (требуется ${policy.influenceCost})` };
-  }
-  
-  // Check prerequisites
-  if (policy.prerequisites) {
-    for (const techId of policy.prerequisites) {
-      if (!unlockedTechnologies[techId]) {
-        return { can: false, reason: `Требуется технология: ${technologyLabel(techId)}` };
-      }
-    }
-  }
-  
-  return { can: true };
+  if (activePolicies.includes(policyId)) return ['Политика уже активна'];
+
+  const missing = (policy.prerequisites ?? []).filter((techId) => !unlockedTechnologies[techId]);
+  return [
+    missing.length > 0 &&
+      `${missing.length > 1 ? 'Нужны технологии' : 'Нужна технология'}: ${missing.map((id) => `«${technologyLabel(id)}»`).join(', ')}`,
+    activePolicies.length >= maxActivePolicies &&
+      `Заняты все места (${activePolicies.length} из ${maxActivePolicies}): сначала отключите одну из политик`,
+    currentInfluence < policy.influenceCost &&
+      `Не хватает влияния: ${wholeInfluence(currentInfluence)} из ${wholeInfluence(policy.influenceCost)}`,
+  ].filter((reason): reason is string => !!reason);
+}
+
+/** Можно ли включить политику; `reason` — все причины отказа одной строкой. */
+export function canActivatePolicy(
+  ...args: Parameters<typeof policyObstacles>
+): { can: boolean; reason?: string } {
+  const reasons = policyObstacles(...args);
+  return reasons.length === 0 ? { can: true } : { can: false, reason: reasons.join('. ') };
 }
 
 // Get policies by category
