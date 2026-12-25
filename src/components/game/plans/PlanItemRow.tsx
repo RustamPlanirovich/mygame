@@ -15,23 +15,24 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Pin, Trash2, Hammer, Lock } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Pin, Trash2 } from 'lucide-react';
 import type { ResourceType } from '../../../core/gameTypes';
 import type { RequirementBuilding, RequirementInput } from '../../../core/plans/planChain';
 import type { PlanItem } from '../../../utils/plansApi';
 import { useGameStore } from '../../../features/gameStore';
-import { useUiStore } from '../../../features/uiStore';
-import { resourceLabel } from '../../../core/i18n/label';
 import { formatNumber } from '../../../core/math/format';
-import { isBuildingUnlocked, getTechnologyForBuilding } from '../../../core/constants/technologies';
 import { GameIcon } from '../../ui/icons';
+import { PlaceLink } from '../PlaceLink';
 import { PlanItemRequirements, type SubplanState } from './PlanItemRequirements';
+import { StepObstacle, TakeButton, usePlanStep } from './PlanStep';
 import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 interface PlanItemRowProps {
   item: PlanItem;
   /** Здание уже стоит: пункт сделан сам, и снимать галочку нечем (planProgress.ts). */
   built: boolean;
+  /** Его и делают сейчас: расшифровка раскрыта у него одного. */
+  isNext: boolean;
   onToggleDone: (done: boolean) => void;
   onTogglePinned: (pinned: boolean) => void;
   onRemove: () => void;
@@ -89,6 +90,7 @@ function useResourceProgress(refId: string | null, target: number | null): Progr
 export function PlanItemRow({
   item,
   built,
+  isNext,
   onToggleDone,
   onTogglePinned,
   onRemove,
@@ -99,16 +101,17 @@ export function PlanItemRow({
   const done = item.done || built;
   const [confirmRemove, setConfirmRemove] = useState(false);
   /*
-   * Расшифровка открыта у несделанного пункта: ради неё игрок и открыл список. У сделанного —
-   * свёрнута, чтобы закрытые пункты не занимали полпанели. Состояние локальное, как у карточки.
+   * Раскрыт тот пункт, который делают сейчас: у десяти сразу список занимал пять экранов, и следующий шаг в нём терялся
+   * (bigplan 77). Открытое или закрытое своей рукой так и остаётся.
    */
-  const [showNeeds, setShowNeeds] = useState(!done);
+  const [toggled, setToggled] = useState<boolean | null>(null);
+  const showNeeds = toggled ?? isNext;
   const rowRef = useRef<HTMLDivElement>(null);
   const highlighted = highlightNonce > 0;
 
   useEffect(() => {
     if (highlightNonce === 0) return;
-    setShowNeeds(true);
+    setToggled(true);
     rowRef.current?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }, [highlightNonce]);
 
@@ -116,39 +119,17 @@ export function PlanItemRow({
   const resourceProgress = useResourceProgress(item.kind === 'resource' ? item.refId : null, item.targetCount);
   const progress = buildingProgress ?? resourceProgress;
 
-  const buildingName = useGameStore((s) =>
-    item.kind === 'building' && item.refId
-      ? (s.buildings.find((b) => b.id === item.refId)?.name ?? null)
-      : null,
-  );
-  const unlocked = useGameStore((s) =>
-    item.kind === 'building' && item.refId ? isBuildingUnlocked(item.refId, s.research.technologies) : true,
-  );
-  const selectBuild = useGameStore((s) => s.selectBuild);
-  const openSection = useUiStore((s) => s.open);
-
+  const step = usePlanStep(item);
   /*
-   * Название берём из каталога зданий и словаря ресурсов, а не из id: сырой id в интерфейс
-   * не попадает (см. tools/check-raw-labels.mjs). Если здания с таким id больше нет —
-   * показываем текст пункта, чтобы строка не стала пустой.
+   * Название — из каталога и словаря, а не из id: сырой id в интерфейс не попадает (tools/check-raw-labels.mjs). Здания с
+   * таким id больше нет — показываем текст пункта, чтобы строка не стала пустой.
    */
-  const title =
-    item.kind === 'note'
-      ? (item.text ?? '')
-      : item.kind === 'building'
-        ? (buildingName ?? item.text ?? 'Неизвестное здание')
-        : resourceLabel(item.refId ?? '');
+  const title = step?.title ?? item.text ?? 'Неизвестное здание';
 
   const icon = item.kind === 'building' ? 'crane' : item.kind === 'resource' ? 'crate' : 'clipboard';
 
   /** Цель достигнута по факту, но галочка не поставлена — самая полезная подсказка в списке. */
   const readyButUnchecked = !done && progress?.ratio !== null && (progress?.ratio ?? 0) >= 1;
-
-  const handleBuild = () => {
-    if (!item.refId || !unlocked) return;
-    selectBuild(item.refId);
-    openSection('build');
-  };
 
   const hasNeeds = item.kind !== 'note' && Boolean(item.refId);
 
@@ -222,18 +203,20 @@ export function PlanItemRow({
             <p className="mt-0.5 text-3xs text-accent">Цель уже достигнута — можно отметить</p>
           )}
 
-          {/* В открытой расшифровке технология уже названа — второй раз её не повторяем. */}
-          {item.kind === 'building' && !unlocked && !showNeeds && (
-            <p className="mt-0.5 flex items-center gap-1 text-3xs text-warning">
-              <Lock size={9} />
-              Нужна технология: {getTechnologyForBuilding(item.refId ?? '')?.name ?? '—'}
+          {/* Что мешает — и дорога к этому. Ничего не мешает, а ресурса мало — просто где купить. */}
+          {step && !done && !readyButUnchecked && (
+            <p className="mt-0.5 text-3xs">
+              <StepObstacle step={step} />
+              {!step.obstacle && step.action && 'target' in step.action && (
+                <PlaceLink target={step.action.target}>{step.action.label}</PlaceLink>
+              )}
             </p>
           )}
 
           {hasNeeds && (
             <button
               type="button"
-              onClick={() => setShowNeeds((v) => !v)}
+              onClick={() => setToggled(!showNeeds)}
               className="mt-0.5 flex items-center gap-0.5 text-3xs text-content-faint transition-colors hover:text-content-secondary"
               aria-expanded={showNeeds}
             >
@@ -246,6 +229,7 @@ export function PlanItemRow({
             <PlanItemRequirements
               kind={item.kind === 'building' ? 'building' : 'resource'}
               refId={item.refId ?? ''}
+              step={step}
               subplanState={subplanState}
               onPickResource={onPickResource}
             />
@@ -253,17 +237,7 @@ export function PlanItemRow({
         </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
-          {item.kind === 'building' && unlocked && !done && (
-            <button
-              type="button"
-              onClick={handleBuild}
-              title="Выбрать это здание в строительстве"
-              aria-label="Выбрать это здание в строительстве"
-              className="icon-btn h-6 w-6"
-            >
-              <Hammer size={12} />
-            </button>
-          )}
+          {!done && <TakeButton step={step} />}
           <button
             type="button"
             onClick={() => onTogglePinned(!item.pinned)}

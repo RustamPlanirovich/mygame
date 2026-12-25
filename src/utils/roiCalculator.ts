@@ -63,14 +63,18 @@ export function paybackText({ paybackSeconds, fullOutputs }: BuildingROI): strin
     : 'По ценам рынка не окупится: сырьё стоит дороже выпуска.';
 }
 
-/** Виды зданий, которые стоят на поле, — самые выгодные первыми. */
+/**
+ * Виды зданий, которые стоят на поле или уже открыты (`isOpen`), — самые выгодные первыми. Таблица отвечает «что
+ * поставить следующим», а завода, которого ещё нет ни одного, в ней не было (bigplan 77).
+ */
 export function calculateAllBuildingsROI(
   buildings: readonly Building[],
   costOf: (b: Building) => Amounts,
   full: ReadonlySet<string>,
+  isOpen: (b: Building) => boolean = () => false,
 ): BuildingROI[] {
   return buildings
-    .filter((b) => b.count > 0)
+    .filter((b) => b.count > 0 || isOpen(b))
     .map((b) => calculateBuildingROI(b, costOf(b), full))
     .filter((roi): roi is BuildingROI => roi !== null)
     .sort((a, b) => b.hourlyReturn - a.hourlyReturn);

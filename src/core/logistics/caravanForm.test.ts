@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import type { CaravanTrip, ResourceType, SpacePlatform } from '../gameTypes';
 import { D } from '../math/format';
-import { BASE_ID, defaultDestination, draftCargo, rememberTrip, repeatOffer, takesStationFuel } from './caravanForm';
+import { BASE_ID, defaultDestination, draftCargo, firstCargoRows, rememberTrip, repeatOffer, takesStationFuel } from './caravanForm';
 
 const one = [{ id: 'p1', name: 'Платформа 1' }];
 const two = [...one, { id: 'p2', name: 'Платформа 2' }];
@@ -94,5 +94,14 @@ describe('форма, заполненная ссылкой (bigplan 77)', () =>
     const platform = { resources: stock({ gasoline: [300, 300], oil: [300, 300] }), status: { fuel: [{ resource: 'gasoline' }] } } as unknown as SpacePlatform;
     expect(takesStationFuel(platform, [['gasoline', D(300)], ['oil', D(300)]])).toEqual(['gasoline']);
     expect(takesStationFuel(platform, [['gasoline', D(100)]])).toEqual([]);
+  });
+
+  it('на телефоне первыми — нужное, набранное и пять самых полных складов', () => {
+    const goods = ['ore', 'ice', 'carbon', 'steel', 'glass', 'oil', 'sand', 'plastic'] as ResourceType[];
+    // Чем дальше в списке, тем полнее склад.
+    const full = stock(Object.fromEntries(goods.map((id, i) => [id, [i * 10, 100]])) as Parameters<typeof stock>[0]);
+    const first = firstCargoRows(goods, { stock: full, keep: (id) => id === 'ore' });
+    expect([...first]).toEqual(['ore', 'plastic', 'sand', 'oil', 'glass', 'steel']);
+    expect(firstCargoRows(goods.slice(0, 3), { stock: full, keep: () => false }).size).toBe(3);
   });
 });

@@ -59,6 +59,13 @@ describe('окупаемость зданий (аудит 12.2026, п. 168)', ()
     expect(calculateAllBuildingsROI([generator, store, { ...SMELTER, count: 0 }, SMELTER], costOf, none).map((r) => r.buildingId)).toEqual(['smelter', 'g']);
   });
 
+  it('открытое, но ещё не построенное — тоже в таблице, закрытое — нет (bigplan 77)', () => {
+    const fresh = { ...SMELTER, id: 'fresh', count: 0 };
+    const closed = { ...SMELTER, id: 'closed', count: 0 };
+    const rows = calculateAllBuildingsROI([fresh, closed, SMELTER], costOf, none, (b) => b.id === 'fresh');
+    expect(rows.map((r) => [r.buildingId, r.count])).toEqual([['fresh', 0], ['smelter', 1]]);
+  });
+
   it('строка каталога говорит доход и срок словами (bigplan 77)', () => {
     expect(incomeText(roiOf(SMELTER)!)).toBe('≈ +8.00 ₡/с');
     expect(paybackText(roiOf(SMELTER)!)).toMatch(/^Окупится за \S.* по ценам рынка\.$/);

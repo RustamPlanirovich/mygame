@@ -14,6 +14,7 @@ import { shortageNote, storageBuildingFor } from '../../../core/systems/priceWai
 import { costLines } from '../../../core/systems/shipCost';
 import { shortageRows } from '../../../core/systems/shortage';
 import { useGameStore } from '../../../features/gameStore';
+import { useNowTicker } from '../../../hooks/useNowTicker';
 import { BuyMissing } from '../BuyMissing';
 import { Shortage } from '../fleet/Cost';
 import { PlaceLink } from '../PlaceLink';
@@ -27,11 +28,9 @@ interface Props {
   onPlatform: boolean;
 }
 
-/** Числа идут раз в секунду: чаще их не прочитать, а таких подписей на экране десятки. */
-const useSecond = () => useGameStore((s) => Math.floor(s.lastTick / 1000));
-
 export function LackNote({ cost, credits, buildingId, onPlatform, offers = true }: Props & { offers?: boolean }) {
-  useSecond();
+  // Числа идут раз в секунду: чаще их не прочитать, а таких подписей на экране десятки.
+  useNowTicker(1000);
   const state = useGameStore.getState();
   const shortage = shortageNow(cost, credits, state);
   const lack = shortageNote(shortage, (r) => state.resources[r]?.production ?? D(0));
@@ -84,7 +83,7 @@ export function LackNote({ cost, credits, buildingId, onPlatform, offers = true 
 
 /** То же подробно, для раскрытой строки: где взять каждое — завод на карте, каталог, технология или рынок. */
 export function LackSources({ cost, credits }: Pick<Props, 'cost' | 'credits'>) {
-  useSecond();
+  useNowTicker(1000);
   const state = useGameStore.getState();
   const lines = costLines({ ...cost, credits }, (id) =>
     id === 'credits' ? state.currency.credits : state.resources[id as ResourceType]?.amount,

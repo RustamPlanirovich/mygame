@@ -20,7 +20,7 @@ import {
   findResourceItem,
   type PlanTreeNode,
 } from '../../../core/plans/planTree';
-import { isBuilt, planProgress } from '../../../core/plans/planProgress';
+import { isBuilt, nextPlanItem, planProgress } from '../../../core/plans/planProgress';
 import { useBuiltCount } from './useBuiltCount';
 import { AddItemForm } from './AddItemForm';
 import { ChainSuggest } from './ChainSuggest';
@@ -133,11 +133,13 @@ export function PlanCard({
     }
   };
 
+  const nextId = nextPlanItem(plan.items, built)?.id;
   const renderNode = (node: PlanTreeNode<PlanItem>) => (
     <div key={node.item.id}>
       <PlanItemRow
         item={node.item}
         built={isBuilt(node.item, built)}
+        isNext={node.item.id === nextId}
         highlightNonce={highlight?.id === node.item.id ? highlight.nonce : 0}
         subplanState={subplanStateFor(node.item)}
         onPickResource={(input, forBuilding) => pickResource(node.item, input, forBuilding)}

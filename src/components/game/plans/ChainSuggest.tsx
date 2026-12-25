@@ -12,13 +12,51 @@
 
 import { useMemo, useState } from 'react';
 import { Lightbulb, Lock, Plus } from 'lucide-react';
+import type { ResourceType } from '../../../core/gameTypes';
 import { suggestChain, type ChainSuggestion } from '../../../core/plans/planChain';
-import { useGameStore } from '../../../features/gameStore';
+import { buildingGateOf, isBuildingOpen } from '../../../core/systems/buildingAccess';
+import { calculateCost, useGameStore } from '../../../features/gameStore';
+import { baseFits, planStep, type PlanStep } from '../../../features/planSteps';
 import type { PlanItemDraft } from '../../../utils/plansApi';
 import { resourceLabel } from '../../../core/i18n/label';
+import { formatPrice } from '../../../core/math/format';
 import { GameIcon } from '../../ui/icons';
 import { RefPicker } from './RefPicker';
 import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
+
+interface SuggestedItem extends ChainSuggestion {
+  step: PlanStep | null;
+  /** Названия зданий, которым нужен ресурс, — ещё не построенных. */
+  consumers: string[];
+  /** Сколько ресурса уйдёт на постройку этих зданий; null — нужен только в работе. */
+  amount: number | null;
+}
+
+/** Цепочка для этой партии: что открыто, чему есть место, сколько покупать. */
+function suggestItems(kind: 'building' | 'resource', refId: string): SuggestedItem[] {
+  const state = useGameStore.getState();
+  const gate = buildingGateOf(state);
+  const chain = suggestChain({ kind, refId }, state.buildings, {
+    isOpen: (building) => isBuildingOpen(building, gate),
+    canPlace: baseFits(state),
+  });
+  return chain.map((item) => {
+    const waiting = item.usedBy.flatMap((id) => state.buildings.filter((b) => b.id === id && b.count === 0));
+    const amount = Math.ceil(waiting.reduce((sum, b) => sum + (calculateCost(b)[item.refId as ResourceType]?.toNumber() ?? 0), 0));
+    return {
+      ...item,
+      step: planStep(item, state),
+      consumers: waiting.map((b) => b.name),
+      amount: amount > 0 && Number.isSafeInteger(amount) ? amount : null,
+    };
+  });
+}
+
+/** Зачем пункт в списке — иначе через день «Плавильня» не объяснит сама себя. */
+function reasonOf(item: SuggestedItem): string | null {
+  if (item.kind === 'resource') return item.consumers.length > 0 ? `для «${item.consumers.join('», «')}»` : null;
+  return item.producesFor ? `для ${resourceLabel(item.producesFor)}` : null;
+}
 
 interface ChainSuggestProps {
   /** Цель списка, если она задана при создании — тогда подсказка сразу знает, что разворачивать. */
@@ -50,19 +88,17 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
    * означала бы пересчёт цепочки 20 раз в секунду вместе с тиком. Пересчитывается на смену
    * цели — этого достаточно, потому что дерево технологий за время открытой панели не меняется.
    */
-  const suggestions = useMemo<ChainSuggestion[]>(() => {
-    if (!open || !refId) return [];
-    const state = useGameStore.getState();
-    return suggestChain({ kind, refId }, state.buildings, {
-      unlockedTech: state.research.technologies,
-    });
-  }, [open, kind, refId]);
+  const suggestions = useMemo<SuggestedItem[]>(
+    () => (open && refId ? suggestItems(kind, refId) : []),
+    [open, kind, refId],
+  );
 
-  // Пока игрок не тронул галочку, отмечено то, чего на карте ещё нет.
-  const isChecked = (s: ChainSuggestion) => choice[s.refId] ?? s.built === 0;
+  // Пока игрок не тронул галочку, отмечено то, чего на карте ещё нет; ресурс — если его ждёт ещё не построенное.
+  const isChecked = (s: SuggestedItem) =>
+    choice[s.refId] ?? (s.kind === 'building' ? s.built === 0 : s.usedBy.length === 0 || s.consumers.length > 0);
   const checked = suggestions.filter(isChecked);
 
-  const toggle = (s: ChainSuggestion) => {
+  const toggle = (s: SuggestedItem) => {
     const next = !isChecked(s);
     setChoice((prev) => ({ ...prev, [s.refId]: next }));
   };
@@ -72,11 +108,10 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
     setBusy(true);
     const ok = await onAdd(
       checked.map((s) => ({
-        kind: 'building' as const,
+        kind: s.kind,
         refId: s.refId,
-        // Зачем здание в цепочке — иначе через день пункт «Плавильня» не объяснит сам себя.
-        text: s.producesFor ? `для ${resourceLabel(s.producesFor)}` : null,
-        targetCount: null,
+        text: reasonOf(s),
+        targetCount: s.kind === 'resource' ? s.amount : null,
       })),
     );
     setBusy(false);
@@ -151,9 +186,10 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
       {suggestions.length > 0 && (
         <>
           <p className="text-3xs text-content-faint">
-            Порядок сверху вниз — сначала сырьё, потом переработка. Уже построенное не отмечено.
+            Стройте сверху вниз: каждому заводу сырьё готовит кто-то выше. Уже построенное не отмечено.
           </p>
-          <div className="max-h-56 space-y-0.5 overflow-y-auto">
+          {/* Без своей прокрутки: на телефоне палец застревал в окошке внутри списка (bigplan 77). */}
+          <div className="space-y-0.5">
             {suggestions.map((s) => (
               <label
                 key={s.refId}
@@ -165,16 +201,19 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
                   onChange={() => toggle(s)}
                   className="mt-0.5 h-3.5 w-3.5 shrink-0"
                 />
-                <GameIcon icon="crane" size={12} className="shrink-0 translate-y-0.5 text-info" mono />
+                <GameIcon icon={s.kind === 'building' ? 'crane' : 'crate'} size={12} className="shrink-0 translate-y-0.5 text-info" mono />
                 <span className="min-w-0 flex-1">
-                  <span className="block break-words text-xs text-content-secondary">{s.label}</span>
+                  <span className="block break-words text-xs text-content-secondary">
+                    {s.step?.title ?? s.label}
+                    {s.amount !== null && ` — ${formatPrice(s.amount)}`}
+                  </span>
                   <span className="block text-3xs text-content-faint">
-                    {s.producesFor ? `даёт ${resourceLabel(s.producesFor)}` : 'цель списка'}
+                    {s.kind === 'building' ? (s.producesFor ? `даёт ${resourceLabel(s.producesFor)}` : 'цель списка') : (reasonOf(s) ?? 'цель списка')}
                     {s.built > 0 && ` · уже есть: ${s.built}`}
-                    {s.locked && (
+                    {s.step?.obstacle && (
                       <span className="text-warning">
-                        {' '}
-                        <Lock size={8} className="inline" /> закрыто технологией
+                        {' · '}
+                        <Lock size={8} className="inline" /> {s.step.obstacle}
                       </span>
                     )}
                   </span>
