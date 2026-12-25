@@ -342,7 +342,8 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
     expect(await call(boss, 'POST', '/api/admin/characters/foreman/try', { question: 'как вступить в гильдию?', context: { chapter: 1 } }))
       .toMatchObject({ action: 'answer', tokens: 100 });
     expect(asked[0][0].content).toMatch(/Старшая смены[^]*чат ТВОЕЙ ГИЛЬДИИ[^]*Должностей не даёшь/);
-    expect(asked[0][1].content).toContain('Как вступить в гильдию');
+    // Ответ, а не заголовок статьи: её переписали, а знание осталось (bigplan 77).
+    expect(asked[0][1].content).toMatch(/Вступить: раздел «Гильдия»[^.]*«Найти»/);
     // Проба ничего не заводит: ни счёта, ни гильдии.
     expect((await pool.query('SELECT 1 FROM users WHERE ai_character IS NOT NULL')).rowCount).toBe(0);
   });
