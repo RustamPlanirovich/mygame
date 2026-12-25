@@ -18,6 +18,7 @@ import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { getMapDefinition } from '../../core/constants/maps';
 import { formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
+import { followGoalLink } from '../../features/goalNavigation';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { baseGuard } from '../../core/systems/fleetStatus';
 import {
@@ -25,14 +26,21 @@ import {
   BASE_TURRET_ID,
   computeBaseDefenseStatus,
   countBaseDefense,
+  defenseWorks,
 } from '../../core/systems/baseDefenseStatus';
-import { defenseStorageHint } from '../../core/systems/defenseAdvice';
-import { formatPoints } from '../../core/systems/confirmTexts';
+import { currentWaveHeadline, defenseStorageHint, worksLine } from '../../core/systems/defenseAdvice';
 import { currentWave } from '../../core/systems/waveForecast';
 import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { Meter } from '../ui';
 import { IconText } from '../ui/icons';
 import { UI_COLOR, cssColor } from '../../core/tuning/colorParams';
+
+/** Цвет — от того же ответа, что и слова: рамка бралась из другого расчёта, и «не держит» висело зелёным (bigplan 77). */
+const TONE = {
+  holds: { border: 'border-accent/60', text: 'text-accent' },
+  leaks: { border: 'border-warning/70', text: 'text-warning' },
+  breaks: { border: 'border-danger/70', text: 'text-danger' },
+} as const;
 
 export function BaseAttackOverlay() {
   const combat = useGameStore((s) => s.combat);
@@ -45,6 +53,8 @@ export function BaseAttackOverlay() {
   // Плашка про ГЛАВНУЮ базу: у платформ свой бой, и показывать её поверх чужой сетки нельзя.
   const activePlatformId = useGameStore((s) => s.galaxies.activePlatformId);
   const openPanel = useUiStore((s) => s.open);
+  // В открытом «Бое» всё это уже написано, а плашка сдвигала вниз карточку цели.
+  const combatShown = useUiStore((s) => s.section === 'combat');
   const ships = useGameStore((s) => s.fleet.ships);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
@@ -84,31 +94,27 @@ export function BaseAttackOverlay() {
   const turretName = buildings.find((b) => b.id === BASE_TURRET_ID)?.name ?? '';
   const shieldName = buildings.find((b) => b.id === BASE_SHIELD_ID)?.name ?? '';
 
-  // Сколько корпус потеряет за волну; null — волны нет или оборона её держит.
-  const expectedLoss = useGameStore((s) => {
-    const wave = currentWave(s, Date.now());
-    return wave && !wave.holds ? Math.ceil(wave.hullLost) : null;
-  });
+  // Чем волна кончится — тот же ответ, что в шапке и в «Бою». Пересчёт — на новый combat: в бою он новый каждый шаг.
+  const wave = useMemo(
+    () => currentWave(useGameStore.getState(), Date.now()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- см. выше
+    [combat],
+  );
   /*
    * Расчёт ведётся по средней волне, и у самой границы ответ меняется посреди боя. Плашка, которая
-   * мигает, хуже лишней: появившись, она остаётся до конца этой волны.
+   * мигает, хуже лишней: появившись, она остаётся до конца этой волны — но говорит то, что верно сейчас.
    */
   const alarmedWave = useRef(0);
-  if (expectedLoss !== null) alarmedWave.current = combat.waveEndsAt;
+  if (wave && wave.verdict !== 'holds') alarmedWave.current = combat.waveEndsAt;
 
-  if (activePlatformId || !defense.alarm || alarmedWave.current !== combat.waveEndsAt) return null;
+  if (activePlatformId || !defense.alarm || !wave || alarmedWave.current !== combat.waveEndsAt) return null;
 
   const undefended = defense.level === 'undefended';
-  const strained = defense.level === 'strained';
-  // Цвет всей плашки — по худшему из состояний: беззащитность важнее нехватки энергии.
-  const tone = undefended
-    ? { border: 'border-danger/70', text: 'text-danger' }
-    : strained
-      ? { border: 'border-warning/70', text: 'text-warning' }
-      : { border: 'border-accent/60', text: 'text-accent' };
+  const tone = TONE[wave.verdict];
+  const works = defenseWorks({ tiles, tileDisabled, tileJobs }, combat.nextWaveAt);
 
   // Совет «постройте ещё» — только когда оборона не справляется: в спокойном бою он лишний.
-  const wantsMore = undefended || strained || defense.takingDamage;
+  const wantsMore = wave.verdict !== 'holds' || defense.takingDamage;
   const shieldPct = Math.round(defense.shieldRatio * 100);
   const basePct = Math.round(defense.baseRatio * 100);
 
@@ -126,26 +132,21 @@ export function BaseAttackOverlay() {
         />
       )}
 
+      {!combatShown && (
       <div className="pointer-events-auto absolute left-1/2 top-3 z-30 w-[min(30rem,calc(100vw-1.5rem))] -translate-x-1/2">
         <div className={`rounded border ${tone.border} bg-cyber-black/95 shadow-lg`}>
           {/* Строка состояния: что происходит и сколько это ещё продлится */}
           <div className="flex items-center gap-2 px-3 py-1.5">
-            <AlertTriangle size={14} className={`shrink-0 ${tone.text} ${undefended ? 'animate-pulse' : ''}`} />
-            <span className={`text-xs font-bold ${tone.text}`}>
-              {undefended ? 'БАЗА БЕЗ ОБОРОНЫ' : 'ОБОРОНА НЕ ДЕРЖИТ'}
-            </span>
-            <span className="font-mono text-2xs tabular-nums text-cyber-text-dim">
-              врагов: {defense.enemies}
-              {combat.wave && ` · сила ${formatMultiplier(combat.wave.power)}`}
-              {defense.secondsLeft > 0 && ` · до конца волны ${defense.secondsLeft} с`}
-              {expectedLoss !== null && ` · корпус потеряет около ${formatPoints(expectedLoss)}`}
-            </span>
-            <button
-              type="button"
-              className="ml-auto shrink-0 rounded border border-cyber-gray/60 px-2 py-0.5 text-2xs text-cyber-text-dim hover:text-cyber-text"
-              onClick={() => openPanel('combat')}
-            >
-              Оборона
+            <AlertTriangle size={14} className={`shrink-0 ${tone.text} ${wave.verdict === 'breaks' ? 'animate-pulse' : ''}`} />
+            <div className="min-w-0 flex-1">
+              <p className={`text-xs font-bold leading-snug ${tone.text}`}>{currentWaveHeadline(wave)}</p>
+              <p className="font-mono text-2xs tabular-nums text-cyber-text-dim">
+                врагов {defense.enemies} · сила {formatMultiplier(wave.power)}
+                {defense.secondsLeft > 0 && ` · ещё ${defense.secondsLeft} с`}
+              </p>
+            </div>
+            <button type="button" className="btn hud-touch shrink-0 px-2.5 py-1 text-[0.75rem]" onClick={() => openPanel('combat')}>
+              Бой ▸
             </button>
           </div>
 
@@ -179,16 +180,18 @@ export function BaseAttackOverlay() {
               <div className="flex items-center gap-2">
                 <ShieldAlert size={13} className="shrink-0 text-danger" />
                 <span className="min-w-0 flex-1 text-[11px] leading-snug text-cyber-text-dim">
-                  Ни турелей, ни щитов — весь урон идёт прямо по корпусу, а повреждения снижают
-                  производство. Постройте {turretName} или {shieldName}.
+                  Ни турелей, ни щитов: весь урон идёт по корпусу, а с побитым корпусом выпуск меньше.{' '}
+                  {works ? worksLine(works, Date.now(), true) : `Постройте «${turretName}» или «${shieldName}».`}
                 </span>
-                <button
-                  type="button"
-                  className="shrink-0 rounded border border-danger/60 px-2 py-0.5 text-2xs text-danger hover:bg-danger/10"
-                  onClick={() => openPanel('build')}
-                >
-                  Строительство
-                </button>
+                {!works && (
+                  <button
+                    type="button"
+                    className="btn hud-touch shrink-0 px-2.5 py-1 text-[0.75rem]"
+                    onClick={() => followGoalLink({ target: { to: 'building', buildingId: BASE_TURRET_ID } })}
+                  >
+                    Построить ▸
+                  </button>
+                )}
               </div>
             ) : (
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
@@ -253,6 +256,7 @@ export function BaseAttackOverlay() {
           </div>
         </div>
       </div>
+      )}
     </>
   );
 }

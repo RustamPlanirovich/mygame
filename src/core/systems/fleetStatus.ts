@@ -7,11 +7,27 @@
  */
 
 import { platformTitle } from '../i18n/label';
-import type { Caravan, Ship } from '../gameTypes';
+import type { Caravan, FleetState, Ship } from '../gameTypes';
+import { SHIP_DEFINITIONS } from '../constants/ships';
 import { formatPercent } from '../math/format';
-import { BASE_POST, FLEET_CALL_SHARE, dockMsLeft, fleetRoster, fleetWaveShare } from './fleetBattle';
+import { BASE_POST, FLEET_CALL_SHARE, FleetSession, baseNeedDps, dockMsLeft, fleetRoster, fleetWaveShare, isDamaged } from './fleetBattle';
 import { caravanRoute } from './caravanBattle';
 import { formatRemaining } from './jobs';
+
+/** «Корвет «HMS Thunder-133»»: по одному имени не понять, кого шлют и кого разбирают (bigplan 77). */
+export const shipTitle = (ship: Pick<Ship, 'type' | 'name'>): string => `${SHIP_DEFINITIONS[ship.type].name} «${ship.name}»`;
+
+/** Сильные первыми. */
+export const strongestFirst = (ships: readonly Ship[]): Ship[] => [...ships].sort((a, b) => b.dps.cmp(a.dps) || b.maxHp.cmp(a.maxHp));
+
+/**
+ * Порядок карточек: повреждённые, потом сильные (bigplan 77). Стояли по дате постройки, и флагман был последним.
+ * Среди повреждённых — тоже по силе, а не по ранам: в бою прочность меняется каждый шаг, и карточки прыгали бы.
+ */
+export function shipsInOrder(ships: readonly Ship[]): Ship[] {
+  const sorted = strongestFirst(ships);
+  return [...sorted.filter(isDamaged), ...sorted.filter((ship) => !isDamaged(ship))];
+}
 
 export interface FleetPost {
   id: string;
@@ -77,14 +93,29 @@ export function baseGuard(ships: Ship[], damageMult: number): { count: number; s
 }
 
 /**
- * Кто встретит следующую волну у базы. Резерв с «Автозащитой» прилетает только к началу боя:
- * «кораблей нет, держат турели» рядом с зелёной кнопкой было неправдой.
+ * Кто встретит следующую волну: пост у базы и те, кого «Автозащита» позовёт из резерва, — столько же, сколько позовёт
+ * бой. Прогноз резерв считал, а «Бой» о нём молчал: «держит до» росло вдвое, и отчего — не видно (bigplan 77).
  */
+export function waveGuard(
+  fleet: Pick<FleetState, 'ships' | 'autoDefend' | 'autoRetreat'>,
+  damageMult: number,
+): { count: number; called: number; share: number } | null {
+  if (fleet.ships.length === 0) return null;
+  const session = new FleetSession(fleet, damageMult);
+  const posted = session.force(BASE_POST)?.count ?? 0;
+  session.engage(BASE_POST, baseNeedDps);
+  const count = session.force(BASE_POST)?.count ?? 0;
+  return count > 0 ? { count, called: count - posted, share: fleetWaveShare(session.dps(BASE_POST)) } : null;
+}
+
+/** Предложением — для «Флота». */
 export function baseGuardLine(ships: Ship[], autoDefend: boolean, damageMult: number): string {
-  const guard = baseGuard(ships, damageMult);
-  if (guard) return `У базы кораблей: ${guard.count} — берут на себя ${formatPercent(guard.share, 0)} волны, остальное — турелям.`;
-  const reserve = autoDefend ? fleetRoster(ships).reserve.length : 0;
-  return reserve > 0
-    ? `На посту у базы никого, но к волне вылетит резерв: готово кораблей — ${reserve}.`
-    : 'У базы кораблей нет: волну держат только турели и щиты.';
+  const guard = waveGuard({ ships, autoDefend }, damageMult);
+  if (!guard) return 'У базы кораблей нет: волну держат только турели и щиты.';
+  const { count, called, share } = guard;
+  const take = `${formatPercent(share, 0)} волны, остальное — турелям.`;
+  if (called === 0) return `У базы кораблей: ${count} — берут на себя ${take}`;
+  return called === count
+    ? `На посту у базы никого, но к волне вылетит резерв: кораблей ${called}, возьмут на себя ${take}`
+    : `К волне у базы будет кораблей: ${count}, из них ${called} из резерва, — возьмут на себя ${take}`;
 }

@@ -6,10 +6,11 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { ResourceType } from '../gameTypes';
+import type { GameState, ResourceType } from '../gameTypes';
 import { costLabel } from '../i18n/costLabel';
 import { formatNumber } from '../math/format';
 import { rankProducers } from '../plans/planChain';
+import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
 import type { CostLine } from './shipCost';
 import { pieces } from './spotDeal';
 import { missingOffer, type MissingOffer, type MissingState } from './missingGoods';
@@ -31,7 +32,24 @@ export interface ShortageRow {
 /** Товары — целыми: «Компьютер 4.00» читался дробью (bigplan 77). */
 const rowLabel = (id: string, lack: Decimal): string => `${costLabel(id)} ${id === 'credits' ? formatNumber(lack) : pieces(lack.ceil())}`;
 
-export function shortageRows(lines: readonly CostLine[], state: MissingState): ShortageRow[] {
+export type ShortageState = MissingState & Pick<GameState, 'maps'>;
+
+/**
+ * Хватит ли на завод того, что есть или что здесь можно сделать. «Построить ▸» вело в каталог, где Оружейному Заводу
+ * не хватало хрома, а хромовых жил на планете нет: тупик вместо готовой покупки рядом (bigplan 77).
+ */
+function withinReach(buildingId: string, state: ShortageState, standing: ReadonlySet<string>): boolean {
+  const building = state.buildings.find((b) => b.id === buildingId);
+  if (!building) return false;
+  return Object.entries(nextCopyCost(building, buildingCostMultiplierOf(state))).every(([id, need]) => {
+    const resource = id as ResourceType;
+    if (state.resources[resource].amount.gte(need)) return true;
+    const makers = rankProducers(id, state.buildings, state.research.technologies);
+    return makers.some((b) => standing.has(b.id)) || supplyAdvice(resource, state).buildingId !== undefined;
+  });
+}
+
+export function shortageRows(lines: readonly CostLine[], state: ShortageState): ShortageRow[] {
   const standing = new Set(Object.values(state.grid.tiles));
   return lines
     .filter((line) => line.short)
@@ -42,6 +60,11 @@ export function shortageRows(lines: readonly CostLine[], state: MissingState): S
       const maker = rankProducers(id, state.buildings, state.research.technologies).find((b) => standing.has(b.id));
       if (maker) return { id, label, hint: `делает «${maker.name}»`, placedId: maker.id, offer };
       const advice = supplyAdvice(id as ResourceType, state);
+      const factory = offer && state.buildings.find((b) => b.id === advice.buildingId);
+      if (factory) {
+        // «Постройте … или купите партию на «Рынке»» повторяло бы словами обе кнопки, что стоят рядом (bigplan 77).
+        return { id, label, hint: `делает «${factory.name}»`, offer, advice: withinReach(factory.id, state, standing) ? advice : undefined };
+      }
       return { id, label, hint: advice.text, advice, offer };
     });
 }

@@ -5,6 +5,8 @@ import {
   BASE_TURRET_ID,
   computeBaseDefenseStatus,
   countBaseDefense,
+  defenseWorks,
+  jobsPast,
   type BaseDefenseCombatInput,
 } from './baseDefenseStatus';
 
@@ -166,5 +168,24 @@ describe('countBaseDefense', () => {
     const list = countBaseDefense({});
     expect(countOf(list, BASE_TURRET_ID)).toBe(0);
     expect(countOf(list, BASE_SHIELD_ID)).toBe(0);
+  });
+});
+
+describe('стройка обороны (bigplan 77)', () => {
+  const job = (seconds: number) => ({ kind: 'build' as const, buildingId: 'turret_mk1', startedAt: 1000, duration: seconds * 1000 });
+  const grid = {
+    tiles: { a: 'turret_mk1', b: 'turret_mk1', c: 'shield_mk1', d: 'drill_mk1', e: 'turret_mk1' },
+    tileJobs: { a: job(10), b: job(40), c: job(20), d: job(500) },
+  };
+
+  it('названо, что строится, когда встанет последнее и сколько успеет к волне', () => {
+    expect(defenseWorks(grid, 1000 + 30_000)).toEqual({ turrets: 2, shields: 1, readyAt: 41_000, inTime: 2 });
+    expect(defenseWorks({ ...grid, tileDisabled: { b: true } }, 31_000)).toMatchObject({ turrets: 1, readyAt: 21_000 });
+    expect(defenseWorks({ tiles: grid.tiles, tileJobs: { d: job(5) } }, 31_000)).toBeNull();
+  });
+
+  it('достроенное к сроку из работ выпадает, а без перемен список тот же самый', () => {
+    expect(Object.keys(jobsPast(grid.tileJobs, 31_000)!)).toEqual(['b', 'd']);
+    expect(jobsPast(grid.tileJobs, 5_000)).toBe(grid.tileJobs);
   });
 });

@@ -8,6 +8,7 @@ import { activeGridOf } from '../../core/systems/activeGrid';
 import { attackLine } from '../../core/systems/attackLine';
 import { canOpenSection } from '../../core/systems/sectionAccess';
 import { MENU_ICON, menuItemLabel, menuItemSection, type MenuItemId } from '../../core/constants/menu';
+import { usePlatformAlarm } from './platforms/PlatformAlarm';
 import { useMenuBadges } from './useMenuBadges';
 
 /*
@@ -107,6 +108,9 @@ export function QuickRail({
     [waveActive, hullGone, enemies],
   );
 
+  // Гибнет платформа — кнопка тоже красная, но без числа: враги на ней — у базы (bigplan 77).
+  const platformAlarm = usePlatformAlarm() !== null;
+
   const bottom = variant === 'bottom';
   // Замок первого забега (Scens/19, этап 1.1): исследования и цепочки появляются своим шагом.
   const items = useGameStore(
@@ -167,7 +171,7 @@ export function QuickRail({
             icon={MENU_ICON[id]}
             label={menuItemLabel(id)}
             active={isActive(id)}
-            tone={fighting ? 'danger' : undefined}
+            tone={fighting || (id === 'combat' && platformAlarm) ? 'danger' : undefined}
             badge={id === 'menu' ? total : fighting ? enemies : 0}
             reply={id === 'menu' && (badges.contact ?? 0) > 0}
             warehouse={id === 'warehouse'}

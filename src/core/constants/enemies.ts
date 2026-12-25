@@ -311,7 +311,7 @@ export const ENEMY_DEFINITIONS: Record<EnemyType, EnemyDefinition> = {
     damageType: 'mixed',
     shieldPierce: 0.4,
     armorPierce: 0.3,
-    specialAbility: 'Энергетический щит, регенерация HP',
+    specialAbility: 'Энергетический щит, чинит себя',
     creditsDrop: [2000, 4000],
     resourceDrop: [
       { resource: 'dark_matter', minAmount: 10, maxAmount: 20, chance: 0.8 },

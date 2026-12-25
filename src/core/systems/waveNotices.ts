@@ -53,14 +53,15 @@ export function baseWaveNotice(
       type: 'warning',
       title: '☠️ База без обороны',
       message:
-        'Началась атака, а на базе нет ни турелей, ни щитов — весь урон идёт прямо по базе. ' +
+        'Началась атака, а на базе нет ни турелей, ни щитов — весь урон идёт в корпус. ' +
         'Постройте «Турель Mk.I» (стреляет) или «Щитовой Модуль Mk.I» (принимает урон на себя).',
       section: 'combat',
     };
   }
   return {
     type: 'attack',
-    title: '⚔️ База не удержит волну',
+    // Теми же словами, что шапка и «Бой»: задетый корпус — «впритык», а не поражение (bigplan 77).
+    title: forecast.verdict === 'leaks' ? '⚔️ Оборона впритык' : '⚔️ База не удержит волну',
     message: `Сила волны ${formatMultiplier(forecast.power)}. ${waveVerdict(forecast)} Сейчас турелей ${turrets}, щитов ${shields}. ${fleetLine}`.trim(),
     section: 'combat',
   };

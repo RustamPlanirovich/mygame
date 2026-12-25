@@ -24,6 +24,7 @@ import { fuelAdvice } from '../../core/systems/platformFuel';
 import { GameIcon } from '../ui/icons';
 import { Meter } from '../ui';
 import { isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { SendShip } from './platforms/SendShip';
 
 /** Что писать в строке состояния и каким цветом. */
 function describe(
@@ -179,6 +180,12 @@ export function PlatformBanner() {
           </div>
           {status.hint && (
             <div className="text-2xs leading-snug text-cyber-text-dim">{status.hint}</div>
+          )}
+          {/* «Пришлите флот» было советом без кнопки, а счёт идёт на секунды (bigplan 77). */}
+          {status.tone === 'danger' && threat.level !== 'destroyed' && (
+            <div className="mt-1 text-[0.75rem]">
+              <SendShip platformId={platform.id} needed />
+            </div>
           )}
         </div>
 

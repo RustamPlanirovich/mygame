@@ -19,6 +19,7 @@ import { D, formatNumber, formatTime } from '../../core/math/format';
 import { countModes, hasWorkMode } from '../../core/systems/bulkSettings';
 import { bulkSkipNote, bulkUpgradeLabel, cannotStopNote } from '../../core/systems/bulkTexts';
 import { formatRefundRange } from '../../core/systems/confirmTexts';
+import { defenseLossNote } from '../../core/systems/defenseHelp';
 import { planDemolition } from '../../core/systems/demolition';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN } from '../../core/systems/deposits';
 import { shortageOf } from '../../core/systems/placement';
@@ -210,6 +211,8 @@ export function SelectionActionBar() {
   const moded = platformId ? [] : built.filter((k) => hasWorkMode(tiles[k]));
   const coords = (keys: string[]) => keys.map(keyToCoord);
   const evolved = plan.keys.filter((k) => (tileEvolutionLevels?.[k] ?? 0) > 0).length;
+  // Снос всех турелей за минуту до волны не говорил о волне ни слова (bigplan 77). Прогон — только пока вопрос на экране.
+  const defenseLoss = confirming && !platformId ? defenseLossNote(useGameStore.getState(), plan.keys) : null;
   const refund = formatRefundRange(plan, most);
   const notes = [bulkSkipNote(one), cannotStopNote(built.map((k) => tiles[k]), buildings, isBuildingDisableable)].filter(Boolean);
 
@@ -232,6 +235,7 @@ export function SelectionActionBar() {
               <p className="text-sm font-semibold text-content-primary">
                 Снести {plan.keys.length} {plural(plan.keys.length, 'здание', 'здания', 'зданий')}?
               </p>
+              {defenseLoss && <p className="text-warning">{defenseLoss}</p>}
               {/* Сумма возврата до подтверждения: это и есть цена ошибки. */}
               <p>
                 Вернётся: {refund || 'ничего'} — {percent(plan.rate)} постройки

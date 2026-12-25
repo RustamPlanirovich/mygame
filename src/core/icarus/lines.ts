@@ -50,7 +50,7 @@ import { readyQuestRewards } from '../constants/quests';
 import { formatPoints } from '../systems/confirmTexts';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from '../systems/baseDefenseStatus';
 import { defenseStorageHint, waveVerdict } from '../systems/defenseAdvice';
-import { nextWave } from '../systems/waveForecast';
+import { facedWave, nextWave } from '../systems/waveForecast';
 import { outOfFuelLine, platformOutOfFuel } from '../systems/platformFuel';
 import { ECOLOGY_ALARM, ecologyAlarmLine } from '../systems/ecologyAdvice';
 import { STOCK_FULL_RATIO, fullStorages } from '../systems/storageAlarm';
@@ -458,9 +458,10 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
         placeOpen.section(state, 'combat') && nextWave(state)?.verdict === 'breaks'
       );
     },
-    rearm: (state) => nextWave(state)?.verdict === 'holds',
-    settled: (state) => nextWave(state)?.verdict !== 'breaks',
-    alarm: (state) => nextWave(state)?.verdict === 'breaks',
+    // Пока идёт бой, речь о нём, а не о следующей волне: рядом с «Атака · держим» реплика спорила с шапкой (bigplan 77).
+    rearm: (state) => facedWave(state, Date.now())?.verdict === 'holds',
+    settled: (state) => facedWave(state, Date.now())?.verdict !== 'breaks',
+    alarm: (state) => facedWave(state, Date.now())?.verdict === 'breaks',
   },
   /*
    * Сцена первого престижа — ДО кнопки, а не после (Scens/15, §6). Условие — размер
