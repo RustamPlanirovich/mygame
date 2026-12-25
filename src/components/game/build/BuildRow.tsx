@@ -73,8 +73,8 @@ export function LockLine({ lock }: { lock: BuildingLock }) {
           нужна:{' '}
           <PlaceLink target={{ to: 'technology', technologyId: lock.technology.id }}>{lock.technology.name}</PlaceLink>{' '}
           <span className="whitespace-nowrap">
-            ({formatNumber(lock.technology.cost)} ОИ
-            {lock.left > lock.technology.cost && `, с предыдущими ${formatNumber(lock.left)}`})
+            ({formatPrice(lock.technology.cost)} ОИ
+            {lock.left > lock.technology.cost && `, с предыдущими ${formatPrice(lock.left)}`})
           </span>
         </>
       );
@@ -256,7 +256,7 @@ export const BuildRow = memo(function BuildRow(props: BuildRowProps) {
                 title="Соседи выбранной клетки меняют выпуск здания на столько"
               >
                 место {modifier > 0 ? '+' : '−'}
-                {Math.abs(modifier)} %
+                {Math.abs(modifier)}%
               </span>
             )}
             {advice && (

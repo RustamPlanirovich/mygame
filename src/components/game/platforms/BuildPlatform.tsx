@@ -9,7 +9,7 @@ import type { ReactNode } from 'react';
 import { GALAXIES } from '../../../core/constants/galaxies';
 import type { GalaxyId } from '../../../core/gameTypes';
 import { technologyLabel } from '../../../core/i18n/label';
-import { D, formatNumber } from '../../../core/math/format';
+import { D, formatHave, formatPrice } from '../../../core/math/format';
 import { galaxyPlainName } from '../../../core/systems/galaxyTexts';
 import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST } from '../../../core/systems/platformCost';
 import { platformBuildLock } from '../../../core/systems/platformDefense';
@@ -34,12 +34,12 @@ export function usePlatformOffer() {
   const lackCredits = D(price.credits).sub(credits).max(0);
   const lackInfluence = D(price.influence).sub(influence).max(0);
   const lacks = [
-    ...(lackCredits.gt(0) ? [`${formatNumber(lackCredits)} ₡`] : []),
-    ...(lackInfluence.gt(0) ? [`${formatNumber(lackInfluence)} влияния`] : []),
+    ...(lackCredits.gt(0) ? [`${formatPrice(lackCredits)} ₡`] : []),
+    ...(lackInfluence.gt(0) ? [`${formatPrice(lackInfluence)} влияния`] : []),
   ];
   return {
     price,
-    priceText: `${formatNumber(price.credits)} ₡ и ${formatNumber(price.influence)} влияния`,
+    priceText: `${formatPrice(price.credits)} ₡ и ${formatPrice(price.influence)} влияния`,
     influence,
     lackCredits,
     lackInfluence,
@@ -95,10 +95,10 @@ export function BuildPlatform({ first }: { first: boolean }) {
       </div>
       <ul className="space-y-1">
         <Ready ok={lackCredits.lte(0)}>
-          {formatNumber(price.credits)} ₡{lackCredits.gt(0) && <span className="text-warning"> — не хватает {formatNumber(lackCredits)}</span>}
+          {formatPrice(price.credits)} ₡{lackCredits.gt(0) && <span className="text-warning"> — не хватает {formatPrice(lackCredits)}</span>}
         </Ready>
         <Ready ok={lackInfluence.lte(0)}>
-          {formatNumber(price.influence)} влияния <span className="text-content-muted">— есть {formatNumber(influence)}</span>
+          {formatPrice(price.influence)} влияния <span className="text-content-muted">— есть {formatHave(influence)}</span>
           {lackInfluence.gt(0) && <InfluenceSource lack={lackInfluence} />}
         </Ready>
         {!lockTech && (

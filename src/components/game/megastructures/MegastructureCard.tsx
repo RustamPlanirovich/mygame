@@ -86,7 +86,7 @@ export function MegastructureCard({ id, now, openFunding }: { id: MegastructureI
       {job && (
         <div className="space-y-1.5 border-t border-edge pt-2">
           <p className="flex justify-between gap-2 text-warning">
-            <span>Строится: {(progressOf(job, now) * 100).toFixed(1)} %</span>
+            <span>Строится: {(progressOf(job, now) * 100).toFixed(1)}%</span>
             <span>осталось {formatRemaining(remainingMs(job, now))}</span>
           </p>
           <Meter value={progressOf(job, now)} tone="warning" />

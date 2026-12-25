@@ -354,7 +354,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       </div>
       {/* FPS Counter (F3 в dev режиме) */}
       {showFPS && (
-        <div className="fixed bottom-2 left-1/2 z-50 -translate-x-1/2 rounded bg-black/80 px-2 py-1 font-mono text-xs text-green-400">
+        <div className="fixed bottom-2 left-1/2 z-50 -translate-x-1/2 rounded bg-black/80 px-2 py-1 font-mono text-xs text-accent">
           FPS: {getFPS()}
         </div>
       )}

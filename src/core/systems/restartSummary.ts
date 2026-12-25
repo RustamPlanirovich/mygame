@@ -155,7 +155,7 @@ function lostByAnyRestart(state: GameState, losses: readonly string[], retained:
       ? 'склад: весь запас ресурсов'
       : retained.fromFile
         ? 'склад: весь запас — из партии чужого файла «Квантовая Память» его не переносит'
-        : `склад: останется ${keptStock.toFixed(0)} % («Квантовая Память»)`,
+        : `склад: останется ${keptStock.toFixed(0)}% («Квантовая Память»)`,
     'кредиты и очки исследований сверх стартового бонуса',
     ...losses,
   ];

@@ -29,7 +29,7 @@ describe('каталог глазами карты', () => {
     expect(generator).toMatchObject({ isSource: true, energyOnly: true });
   });
 
-  it('дальность режет только тот выпуск, который везут: станциям и турелям «−45 %» не пишут (bigplan 73)', () => {
+  it('дальность режет только тот выпуск, который везут: станциям и турелям «−45%» не пишут (bigplan 73)', () => {
     const delivers = Object.fromEntries(BUILDINGS_WITH_PROXIMITY.map((b) => [b.id, describeBuilding(b).delivers]));
     expect(delivers).toMatchObject({ steel_smelter_mk1: true, solar_panel_mk1: false, turret_mk1: false });
   });
@@ -78,7 +78,7 @@ describe('подпись полос', () => {
     );
   });
 
-  it('цвет считается по точному значению, а не по ступени: 89 % — уже не зелёный', () => {
+  it('цвет считается по точному значению, а не по ступени: 89% — уже не зелёный', () => {
     expect(barView(cell(), live({ energyEfficiency: 0.89 }))).toEqual({ tone: 'warn', length: 0.9 });
     expect(barView(cell(), live({ energyEfficiency: 0.9 }))).toEqual({ tone: 'ok', length: 0.9 });
   });

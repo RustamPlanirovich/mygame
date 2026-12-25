@@ -174,7 +174,7 @@ export function TradingPanel() {
             onClick={() => setPriceText(inputAmount(nowPrice.mul(1 + percent / 100)))}
           >
             {percent > 0 ? '+' : '−'}
-            {Math.abs(percent)} %
+            {Math.abs(percent)}%
           </button>
         ))}
       </div>

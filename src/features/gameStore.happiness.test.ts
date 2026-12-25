@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe('счастье и выпуск', () => {
-  it('100 — на 10 % больше, 0 — на 10 % меньше, 50 — ровно как раньше', () => {
+  it('100 — на 10% больше, 0 — на 10% меньше, 50 — ровно как раньше', () => {
     const usual = mined(50);
     expect(usual.ore).toBeGreaterThan(0);
     expect(mined(100).ore / usual.ore).toBeCloseTo(1.1, 6);

@@ -70,7 +70,7 @@ describe('computePlatformDefense', () => {
     expect(d.shieldRegenPerSecond.toNumber()).toBe(PLATFORM_BASE_SHIELD_REGEN + 10);
   });
 
-  it('радар наводит турели: +25 % урона за радар, складываются только два', () => {
+  it('радар наводит турели: +25% урона за радар, складываются только два', () => {
     const one = defense({ '0,0': 'defense_turret_mk1', '1,0': 'radar_station_mk1' });
     expect(one.radarCount).toBe(1);
     expect(one.radarDpsMultiplier).toBeCloseTo(1.25);
@@ -91,7 +91,7 @@ describe('computePlatformDefense', () => {
     expect(d.turretDps.toNumber()).toBe(0);
   });
 
-  it('бронепластины складываются умножением: одна — 70 % урона, две — 49 %', () => {
+  it('бронепластины складываются умножением: одна — 70% урона, две — 49%', () => {
     expect(defense({}).damageTakenMultiplier).toBe(1);
     expect(defense({ '0,0': 'armor_plating_mk1' }).damageTakenMultiplier).toBeCloseTo(0.7);
     const two = defense({ '0,0': 'armor_plating_mk1', '1,0': 'armor_plating_mk1' });

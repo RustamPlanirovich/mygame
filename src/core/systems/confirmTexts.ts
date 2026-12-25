@@ -165,7 +165,7 @@ export function withdrawQuestion(
   if (Object.keys(stay).length > 0) blocks.push({ tone: 'keep', title: 'Не поместится на склад и останется во взносах', items: list(stay) });
   return {
     title: `Забрать внесённое: ${MEGASTRUCTURES[id].name}?`,
-    message: `Внесено станет ${percent(stay)} % вместо ${percent(state.megastructures.funds[id])} %.`,
+    message: `Внесено станет ${percent(stay)}% вместо ${percent(state.megastructures.funds[id])}%.`,
     blocks,
   };
 }

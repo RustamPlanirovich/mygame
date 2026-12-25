@@ -21,7 +21,7 @@ import { Switch } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { BrokerExclusions } from './BrokerExclusions';
 
-const KEEP = `${Math.round(BROKER_KEEP_SHARE.toNumber() * 100)} %`;
+const KEEP = `${Math.round(BROKER_KEEP_SHARE.toNumber() * 100)}%`;
 
 /** Счётчик живёт вне стора, поэтому читаем его по часам. */
 function useBrokerSales() {

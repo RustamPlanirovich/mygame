@@ -1598,10 +1598,11 @@ body[data-hud] {
 [data-hud] .hud-tech {
   background: rgb(var(--c-ink-850) / 0.75);
 }
+/* Изученное — без рамки и свечения: пятнадцать рамок на экран, а звать взгляд должно то, что ещё можно изучить (bigplan 77). */
 [data-hud] .hud-tech[data-state='done'] {
-  border-color: rgb(var(--c-mint-400) / 0.55);
-  background: linear-gradient(90deg, rgb(var(--c-mint-400) / 0.12), rgb(var(--c-ink-850) / 0.75) 70%);
-  box-shadow: inset 0 0 14px rgb(var(--c-mint-400) / 0.08);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 [data-hud] .hud-tech[data-state='ready'] {
   border-color: rgb(var(--hud-glow) / 0.6);
@@ -1917,11 +1918,9 @@ body[data-hud] {
   box-shadow: var(--steel-bevel);
 }
 [data-hud='steel'] .hud-tech[data-state='done'] {
-  border-color: rgb(var(--c-mint-400) / 0.45);
-  background: linear-gradient(90deg, rgb(var(--c-mint-400) / 0.1), transparent 60%), var(--steel-plate);
-  box-shadow:
-    var(--steel-bevel),
-    0 0 10px rgb(var(--c-mint-400) / 0.12);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 [data-hud='steel'] .hud-tech[data-state='ready'] {
   border-color: rgb(var(--hud-glow) / 0.55);

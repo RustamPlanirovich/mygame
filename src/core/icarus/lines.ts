@@ -469,7 +469,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
         const type = state.grid.deposits?.[key];
         const pct = Math.max(1, Math.round(depositRatio(state.grid.depositReserves, key) * 100));
         // depositLabel, а не сырой id в запасном варианте (CLAUDE.md, «Подписи»).
-        return `${type ? depositLabel(type) : 'жила'} — ${pct} %`;
+        return `${type ? depositLabel(type) : 'жила'} — ${pct}%`;
       });
       const rest = fresh.length - cells.length;
       const list = `${cells.join('; ')}${rest > 0 ? `; и ещё ${rest}` : ''}`;
@@ -650,7 +650,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
         ? 'Отбились. Корпус цел. Следующая через две минуты, и она будет сильнее.'
         : withStorageHint(
             state,
-            `Отбились, но корпус задет: осталось ${Math.floor(baseHp.div(baseMaxHp).mul(100).toNumber())} %. Они ходят по расписанию — следующая через две минуты, и обороны нужно больше.`,
+            `Отбились, но корпус задет: осталось ${Math.floor(baseHp.div(baseMaxHp).mul(100).toNumber())}%. Они ходят по расписанию — следующая через две минуты, и обороны нужно больше.`,
           );
     },
     when: (state) => state.stats.attacksDefended === 1,

@@ -265,11 +265,11 @@ export function buildShowcaseGrid(opts: BuildShowcaseOptions): ShowcaseGrid {
         break;
       case 'build':
         g.tileJobs[k] = job('build', b.id, BUILD_PROGRESS);
-        label = `Строится, ${Math.round(BUILD_PROGRESS * 100)} %`;
+        label = `Строится, ${Math.round(BUILD_PROGRESS * 100)}%`;
         break;
       case 'upgrade':
         g.tileJobs[k] = job('upgrade', b.id, UPGRADE_PROGRESS);
-        label = `Улучшается до ур. 2, ${Math.round(UPGRADE_PROGRESS * 100)} %`;
+        label = `Улучшается до ур. 2, ${Math.round(UPGRADE_PROGRESS * 100)}%`;
         break;
       case 'ruined':
         if (dep) g.depositReserves[k] = { left: '0', total: String(RESERVE_TOTAL) };
@@ -319,7 +319,7 @@ export function buildShowcaseGrid(opts: BuildShowcaseOptions): ShowcaseGrid {
   };
 
   // ─── Месторождения: столбец — тип, строка — остаток ─────────────────────────
-  title('Месторождения: полные, 50 %, 10 %, выработанные');
+  title('Месторождения: полные, 50%, 10%, выработанные');
   for (const ratio of SHOWCASE_DEPOSIT_RATIOS) {
     deposits.forEach((dep, x) => {
       const k = keyOf(x, y);
@@ -331,7 +331,7 @@ export function buildShowcaseGrid(opts: BuildShowcaseOptions): ShowcaseGrid {
       g.cells[k] = {
         kind: 'deposit',
         id: dep,
-        status: ratio === 0 ? 'Выработана' : `Остаток ${Math.round(ratio * 100)} %`,
+        status: ratio === 0 ? 'Выработана' : `Остаток ${Math.round(ratio * 100)}%`,
       };
     });
     y++;

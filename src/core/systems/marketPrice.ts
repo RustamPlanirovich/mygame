@@ -139,7 +139,7 @@ export function priceMood(quote: Decimal, resource: ResourceType): string | null
   if (!usual?.gt(0)) return null;
   const percent = Math.round((quote.div(usual).toNumber() - 1) * 100);
   if (percent === 0) return 'обычная цена';
-  return percent > 0 ? `дороже обычного на ${percent} %` : `дешевле обычного на ${-percent} %`;
+  return percent > 0 ? `дороже обычного на ${percent}%` : `дешевле обычного на ${-percent}%`;
 }
 
 /** Сколько кредитов игрок получит за единицу. */

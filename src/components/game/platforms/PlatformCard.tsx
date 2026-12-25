@@ -6,7 +6,7 @@
  */
 import { GALAXIES } from '../../../core/constants/galaxies';
 import { resourceLabel } from '../../../core/i18n/label';
-import { D, formatNumber, formatPercent } from '../../../core/math/format';
+import { D, formatNumber, formatPercent, formatPrice } from '../../../core/math/format';
 import {
   platformUpgradeCost,
   repairOffers,
@@ -91,8 +91,8 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
           </ActionButton>
         )}
         {repairs && (
-          <ActionButton onClick={() => repair(platform.id, 'all')} reason={lack.gt(0) ? `Не хватает ${formatNumber(lack)} ₡` : null}>
-            Починить · {formatNumber(repairs.all.cost)} ₡
+          <ActionButton onClick={() => repair(platform.id, 'all')} reason={lack.gt(0) ? `Не хватает ${formatPrice(lack)} ₡` : null}>
+            Починить · {formatPrice(repairs.all.cost)} ₡
           </ActionButton>
         )}
         <SendShip platformId={platform.id} needed={verdict.tone !== 'ok'} />
@@ -112,10 +112,10 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
                     <b>{label}</b> · уровень {levels[i]}
                   </p>
                   <p className="text-content-muted">{gives}</p>
-                  {short.gt(0) && <p className="text-warning">Не хватает {formatNumber(short)} ₡</p>}
+                  {short.gt(0) && <p className="text-warning">Не хватает {formatPrice(short)} ₡</p>}
                 </div>
                 <button type="button" className={`${SMALL} shrink-0`} disabled={short.gt(0)} onClick={() => upgrade(platform.id, type)}>
-                  {formatNumber(cost)} ₡
+                  {formatPrice(cost)} ₡
                 </button>
               </li>
             );
@@ -140,7 +140,7 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
                   disabled={credits.lt(cost)}
                   onClick={() => repair(platform.id, type)}
                 >
-                  {REPAIR_LABEL[type as PlatformRepairPart]} · {formatNumber(cost)} ₡
+                  {REPAIR_LABEL[type as PlatformRepairPart]} · {formatPrice(cost)} ₡
                 </button>
               ))}
             </div>

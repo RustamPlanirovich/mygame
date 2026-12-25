@@ -63,7 +63,7 @@ describe('почему автоторговля стоит', () => {
       text: 'Не покупает: на счёте в банке 0.00 ₡, а нужно от 1.00K ₡.', needsMoney: true,
     });
     expect(traderIdleReason(trader({ advice: [{ type: 'buy_fund', confidence: 0.546 }] }))!.text)
-      .toBe('Не покупает: уверенность советов 54 %, а порог 55 %. Порог — в настройках ниже.');
+      .toBe('Не покупает: уверенность советов 54%, а порог 55%. Порог — в настройках ниже.');
     expect(traderIdleReason(trader({ advice: [{ type: 'sell_stock', confidence: 0.9 }] }))!.text).toContain('выгодных покупок');
     expect(traderIdleReason(trader({ tradesLeft: 0 }))!.text).toContain('следующем часу');
     expect(traderIdleReason(trader({ pricesLive: false }))!.text).toContain('торги закрыты');

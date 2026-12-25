@@ -209,20 +209,20 @@ export function OrderForm() {
         <p className="text-xs text-content-muted">
           {selling ? (
             <>
-              Получите ≈ <span className="font-mono text-accent">{formatAmount(coverage.net)} ₡</span>: комиссия {myFeePercent} % —{' '}
+              Получите ≈ <span className="font-mono text-accent">{formatAmount(coverage.net)} ₡</span>: комиссия {myFeePercent}% —{' '}
               {formatAmount(coverage.fee)} ₡.
             </>
           ) : (
             <>
               Заморозится <span className="font-mono text-content-primary">{formatAmount(coverage.required)} ₡</span>, из них комиссия{' '}
-              {myFeePercent} % — {formatAmount(coverage.fee)} ₡. Купите дешевле — разница вернётся.
+              {myFeePercent}% — {formatAmount(coverage.fee)} ₡. Купите дешевле — разница вернётся.
             </>
           )}
           {/* Что именно засчитывается, игрок должен узнать до сделки, а не по стоящему счётчику (аудит 12.2026, п. 136) */}
           {myVipVolume !== null && myVipVolume < MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD && (
             <span className="mt-1 block">
-              Комиссия {MARKET_CONSTANTS.VIP_FEE_PERCENT} % — после оборота {formatAmount(MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD)} ₡, у вас{' '}
-              {formatAmount(myVipVolume)}. Засчитываются сделки не дальше {VIP_PRICE_TOLERANCE.get()} % от рыночной цены
+              Комиссия {MARKET_CONSTANTS.VIP_FEE_PERCENT}% — после оборота {formatAmount(MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD)} ₡, у вас{' '}
+              {formatAmount(myVipVolume)}. Засчитываются сделки не дальше {VIP_PRICE_TOLERANCE.get()}% от рыночной цены
               {VIP_PARTNER_SHARE.get() < 100 &&
                 `, с одним игроком — до ${formatAmount((MARKET_CONSTANTS.VIP_VOLUME_THRESHOLD * VIP_PARTNER_SHARE.get()) / 100)} ₡`}
               ; адресные — нет.

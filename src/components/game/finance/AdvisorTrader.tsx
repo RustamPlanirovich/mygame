@@ -171,12 +171,12 @@ export function AdvisorTrader({ onTransfer }: { onTransfer: (from: MoneyPlace, t
             <div className="mt-1">
               <div className="meter">
                 <div
-                  className="meter-fill bg-gradient-to-r from-cyan-500 to-green-500"
+                  className="meter-fill bg-accent"
                   style={{ width: `${Math.min(100, frozen.div(goal).mul(100).toNumber())}%` }}
                 />
               </div>
               <div className="mt-0.5 text-right font-mono text-xs tabular-nums text-content-muted">
-                {frozen.div(goal).mul(100).toFixed(1)} % до тройного запаса
+                {frozen.div(goal).mul(100).toFixed(1)}% до тройного запаса
               </div>
             </div>
           )}

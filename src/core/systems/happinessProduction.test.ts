@@ -8,7 +8,7 @@ import { happinessProductionMultiplier as mult } from './happinessProduction';
 afterEach(() => setTuningOverrides({}));
 
 describe('множитель счастья', () => {
-  it('обычное счастье ничего не меняет, края дают ±10 %', () => {
+  it('обычное счастье ничего не меняет, края дают ±10%', () => {
     // 44–52 держит база без культуры в главах 1–6, 60 — база с одной библиотекой.
     for (const h of [40, 44, 50, 52, 60]) expect(mult(h)).toBe(1);
     expect(mult(100)).toBeCloseTo(1.1, 9);

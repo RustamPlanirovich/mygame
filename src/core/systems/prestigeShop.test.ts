@@ -153,7 +153,7 @@ describe('с какой вкладки открыть «Престиж»', () =>
 });
 
 describe('строки эффектов', () => {
-  it('пустых «×1.00» и «−0 %» нет', () => {
+  it('пустых «×1.00» и «−0%» нет', () => {
     expect(prestigeEffectLines(getTotalPrestigeBonuses(prestige(0)))).toEqual([]);
     expect(prestigeEffectLines(getUpgradeEffect('quantum_energy', 2)).map((l) => l.text)).toEqual(['расход энергии: −10%']);
   });

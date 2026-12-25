@@ -11,8 +11,8 @@ import { formatNumber } from '../../../core/math/format';
 import { ActionButton } from '../../ui';
 
 const PARTS = [
-  { label: '25 %', share: 0.25 },
-  { label: '50 %', share: 0.5 },
+  { label: '25%', share: 0.25 },
+  { label: '50%', share: 0.5 },
   { label: 'Всё', share: 1 },
 ] as const;
 

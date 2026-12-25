@@ -27,7 +27,7 @@ describe('условия клетки (bigplan 71)', () => {
     expect(tileConditions(input({ pollutionEfficiency: 0.9995 })).factors).toEqual([]);
   });
 
-  it('общие ускорения названы отдельно: условия на 69 %, а выпуск 80 % паспорта (bigplan 77)', () => {
+  it('общие ускорения названы отдельно: условия на 69%, а выпуск 80% паспорта (bigplan 77)', () => {
     const { total, boost } = tileConditions(input({ resource: 'energy', hull: 0.58, proximity: 1.18, actual: 0.8 }));
     expect(total).toBeCloseTo(0.6844, 4);
     expect(total * boost).toBeCloseTo(0.8, 9);

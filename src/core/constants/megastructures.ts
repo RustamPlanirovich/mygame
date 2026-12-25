@@ -171,8 +171,8 @@ for (const megastructure of Object.values(MEGASTRUCTURES)) {
     ...tuned,
     fields: {
       energyProduction: { label: 'Выработка энергии', unit: '⚡/с', min: 0, max: 1e12, step: 1000 },
-      productionBonus: { label: 'Множитель производства', hint: '1.5 — это +50 %. Прибавки разных мегаструктур складываются', min: 1, max: 100, step: 0.05 },
-      researchBonus: { label: 'Множитель исследований', hint: '5 — это +400 %. Прибавки разных мегаструктур складываются', min: 1, max: 100, step: 0.1 },
+      productionBonus: { label: 'Множитель производства', hint: '1.5 — это +50%. Прибавки разных мегаструктур складываются', min: 1, max: 100, step: 0.05 },
+      researchBonus: { label: 'Множитель исследований', hint: '5 — это +400%. Прибавки разных мегаструктур складываются', min: 1, max: 100, step: 0.1 },
       energyConsumption: { label: 'Множитель расхода энергии зданиями', hint: '0.1 — здания тратят вдесятеро меньше', min: 0, max: 1, step: 0.05 },
       influenceBonus: { label: 'Влияние', unit: '/с', min: 0, max: 1e9, step: 100 },
     },

@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import type { Quest } from '../../core/gameTypes.tutorial';
 import type { Building, ResourceType } from '../../core/gameTypes';
-import { formatNumber, D } from '../../core/math/format';
+import { D, formatHave, formatPrice } from '../../core/math/format';
 import { calculateCost, calculateCreditCost, useGameStore } from '../../features/gameStore';
 import { IconText } from '../ui/icons';
 import { Meter } from '../ui';
@@ -47,7 +47,7 @@ function BuildNeeds({ building }: { building: Building }) {
         <li key={label} className="flex justify-between gap-2">
           <span className="text-content-secondary">{label}</span>
           <span className={`shrink-0 tabular-nums ${have.gte(need) ? 'text-success' : 'text-warning'}`}>
-            {formatNumber(have)} / {formatNumber(need)}
+            {formatHave(have)} / {formatPrice(need)}
           </span>
         </li>
       ))}

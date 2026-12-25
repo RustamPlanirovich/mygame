@@ -26,7 +26,7 @@ describe('expeditionReport (bigplan 77)', () => {
 describe('expeditionPlan — кнопка обещает тот вылет, который случится (bigplan 73)', () => {
   const mk1 = { hull: 'hull_mk1', engine: 'engine_mk1', cargo: 'cargo_mk1' } as const;
 
-  it('без улучшений — полминуты, обычная добыча, сталь 35 %, аномалий нет', () => {
+  it('без улучшений — полминуты, обычная добыча, сталь 35%, аномалий нет', () => {
     expect(expeditionPlan({ installed: mk1 }, { levels: { subspace: 0, anomaly: 0 } }, 1)).toEqual({
       durationMs: 30_000,
       rewardMult: 1,

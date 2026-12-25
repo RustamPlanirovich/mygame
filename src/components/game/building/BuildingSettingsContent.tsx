@@ -243,7 +243,7 @@ function AutoSell({ settings, tileKey, producedResources, rules }: AutoSellProps
               <Switch
                 checked={isEnabled}
                 onChange={(enabled) => update({ enabled })}
-                hint={isEnabled ? `продаёт за ₡ по цене «Рынка», когда склад полнее ${threshold} %` : 'не продаёт сама'}
+                hint={isEnabled ? `продаёт за ₡ по цене «Рынка», когда склад полнее ${threshold}%` : 'не продаёт сама'}
               >
                 {resourceLabel(resource)}
               </Switch>

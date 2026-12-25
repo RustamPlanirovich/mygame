@@ -8,7 +8,7 @@
 import type Decimal from 'break_eternity.js';
 import type { GameState, ResourceType } from '../gameTypes';
 import { costLabel } from '../i18n/costLabel';
-import { formatNumber } from '../math/format';
+import { formatPrice } from '../math/format';
 import { rankProducers } from '../plans/planChain';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
 import type { CostLine } from './shipCost';
@@ -30,7 +30,7 @@ export interface ShortageRow {
 }
 
 /** Товары — целыми: «Компьютер 4.00» читался дробью (bigplan 77). */
-const rowLabel = (id: string, lack: Decimal): string => `${costLabel(id)} ${id === 'credits' ? formatNumber(lack) : pieces(lack.ceil())}`;
+const rowLabel = (id: string, lack: Decimal): string => `${costLabel(id)} ${id === 'credits' ? formatPrice(lack) : pieces(lack.ceil())}`;
 
 export type ShortageState = MissingState & Pick<GameState, 'maps'>;
 

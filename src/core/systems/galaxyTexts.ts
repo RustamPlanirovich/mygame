@@ -7,7 +7,7 @@
 
 import type { DepositType, ResourceType } from '../gameTypes';
 import { dangerLabel, depositLabel, resourceLabel } from '../i18n/label';
-import { formatNumber } from '../math/format';
+import { formatPrice } from '../math/format';
 
 export interface BonusLine {
   resource: string;
@@ -74,8 +74,8 @@ export function unlockGalaxyMessage(
   reward: string | null = null,
 ): string {
   const price = [
-    cost.credits > 0 ? `${formatNumber(cost.credits)} ₡` : null,
-    cost.influence > 0 ? `${formatNumber(cost.influence)} влияния` : null,
+    cost.credits > 0 ? `${formatPrice(cost.credits)} ₡` : null,
+    cost.influence > 0 ? `${formatPrice(cost.influence)} влияния` : null,
   ].filter(Boolean);
   const bonuses = bonusLines(galaxy.resourceBonuses).map((line) => line.text);
   return [

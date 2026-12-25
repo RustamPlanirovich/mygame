@@ -11,7 +11,7 @@ import { buildingCostMultiplierOf, calculateCost, calculateCreditCost, useGameSt
 import { EmptyState, Panel, Stat } from '../../ui';
 import type { DepositType } from '../../../core/gameTypes';
 import { formatDuration, type BuildingROI } from '../../../core/gameTypes.analytics';
-import { formatNumber } from '../../../core/math/format';
+import { formatNumber, formatPrice } from '../../../core/math/format';
 import { resourceLabel } from '../../../core/i18n/label';
 import { buildingGateOf, isBuildingOpen } from '../../../core/systems/buildingAccess';
 import { canPlaceOnGrid } from '../../../core/systems/defensePlacement';
@@ -82,7 +82,7 @@ const ROITableRow = memo(function ROITableRow({ roi, deposit, isExpanded, onTogg
         </td>
         <td className="text-right">
           {roi.energyPerSec.gt(0) ? (
-            <span className="whitespace-nowrap text-xs text-yellow-400">{formatNumber(roi.energyPerSec)}</span>
+            <span className="whitespace-nowrap text-xs text-warning">{formatNumber(roi.energyPerSec)}</span>
           ) : (
             <span className="text-xs text-cyber-gray-600">—</span>
           )}
@@ -93,7 +93,7 @@ const ROITableRow = memo(function ROITableRow({ roi, deposit, isExpanded, onTogg
         <tr className="bg-cyber-gray-900/50">
           <td colSpan={COLUMNS.length}>
             <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 py-1">
-              <Stat label="Цена здания" value={`${formatNumber(roi.totalCost)} ₡`} />
+              <Stat label="Цена здания" value={`${formatPrice(roi.totalCost)} ₡`} />
               <Stat label="Стоит на поле" value={roi.count} />
               <Stat label="Выпуск/с" tone="accent" value={`${formatNumber(roi.revenuePerSec)} ₡`} />
               <Stat label="Сырьё/с" tone="danger" value={`${formatNumber(roi.inputCostPerSec)} ₡`} />

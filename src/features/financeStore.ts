@@ -1000,7 +1000,7 @@ export const useFinanceStore = create<FinanceStore>()(
             `Скоро платёж по кредиту: ${formatNumber(amount)} ₡`,
             'Банк спишет его сам из кассы базы меньше чем через сутки. ' +
               (short
-                ? `Сейчас там ${formatNumber(cash)} ₡: не хватит — штраф ${LOAN_MISSED_PENALTY_PERCENT.get()} % от остатка.`
+                ? `Сейчас там ${formatNumber(cash)} ₡: не хватит — штраф ${LOAN_MISSED_PENALTY_PERCENT.get()}% от остатка.`
                 : 'Денег в кассе хватает, оставьте их там.'),
           );
         }
@@ -1036,7 +1036,7 @@ export const useFinanceStore = create<FinanceStore>()(
             tellAboutLoan(
               'warning',
               `${title}: платёж просрочен`,
-              `В кассе базы не нашлось ${formatNumber(installmentLeft(updatedLoan))} ₡. Штраф ${LOAN_MISSED_PENALTY_PERCENT.get()} % от остатка, ` +
+              `В кассе базы не нашлось ${formatNumber(installmentLeft(updatedLoan))} ₡. Штраф ${LOAN_MISSED_PENALTY_PERCENT.get()}% от остатка, ` +
               `следующий срок — ${new Date(updatedLoan.nextPaymentDate).toLocaleDateString('ru-RU')}. ` +
               `Ещё ${left} ${plural(left, 'просрочка', 'просрочки', 'просрочек')} — и банк взыщет весь долг.`,
             );

@@ -19,7 +19,7 @@
  */
 
 import { useGameStore } from './gameStore';
-import { D, formatNumber } from '../core/math/format';
+import { D, formatNumber, formatPrice } from '../core/math/format';
 import { expandShortAmount } from '../core/math/amountDraft';
 import { resourceLabel } from '../core/i18n/label';
 import { stockCeiling } from '../core/systems/stockCeiling';
@@ -299,7 +299,7 @@ export function vaultRollbackText(changes: readonly VaultChange[]): string {
 
 /** Почему копию не открыть: внесённое после неё уже потрачено на бирже. */
 export function vaultShortText(changes: readonly VaultChange[]): string {
-  const missing = changes.flatMap(({ resource, short }) => (short ? [`${vaultName(resource)}: ${formatNumber(D(short))}`] : []));
+  const missing = changes.flatMap(({ resource, short }) => (short ? [`${vaultName(resource)}: ${formatPrice(D(short))}`] : []));
   return (
     'Это сохранение пока не открыть. После него в сейф биржи внесено то, чего там уже нет: продано, отложено под ' +
     `заявки или забрано в другую игру. Не хватает:\n${lines(missing)}\n` +

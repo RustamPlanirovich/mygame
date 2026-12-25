@@ -108,7 +108,7 @@ describe('возврат', () => {
     const { message, blocks } = withdrawQuestion('dyson_sphere', facts);
     expect(blocks.map((block) => block.items)).toEqual([['Кредиты 10.00M', 'Сталь 400'], ['Сталь 999.60K']]);
     const lines = fundingLines('dyson_sphere').length;
-    expect(message).toContain(`вместо ${Math.floor((2 / lines) * 100)} %`);
+    expect(message).toContain(`вместо ${Math.floor((2 / lines) * 100)}%`);
   });
 });
 

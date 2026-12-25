@@ -253,7 +253,7 @@ export function SpotPanel() {
           )}
           {!buyFull.refusal && buy.amount.lt(buyFull.amount) && (
             <button type="button" className="btn btn-block hud-touch mt-3 px-1 text-xs" onClick={() => void fillUp()}>
-              {buyFull.note ? `На все: ${pieces(buyFull.amount)}` : keep ? 'До 90 %' : 'До полного'} за {formatNumber(buyFull.credits)} ₡
+              {buyFull.note ? `На все: ${pieces(buyFull.amount)}` : keep ? 'До 90%' : 'До полного'} за {formatNumber(buyFull.credits)} ₡
             </button>
           )}
         </DealCard>

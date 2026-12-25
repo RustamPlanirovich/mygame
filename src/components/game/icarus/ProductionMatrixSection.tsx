@@ -14,7 +14,7 @@ import {
   computeAutoSortTargetRatio,
   productionMatrixUpgradeCost,
 } from '../../../core/constants/productionMatrix';
-import { formatExact } from '../../../core/math/format';
+import { formatHave, formatPrice } from '../../../core/math/format';
 import { PlaceLink } from '../PlaceLink';
 import { Change, UpgradeRow } from './UpgradeRow';
 
@@ -40,7 +40,7 @@ export function ProductionMatrixSection() {
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-content-primary">Производственная матрица</h3>
         <span className="text-xs text-content-muted">
-          деталей: <span className="font-mono text-content-primary">{formatExact(blueprints)}</span> ·{' '}
+          деталей: <span className="font-mono text-content-primary">{formatHave(blueprints)}</span> ·{' '}
           <PlaceLink target={{ to: 'section', section: 'expedition' }}>Экспедиция</PlaceLink>
         </span>
       </div>
@@ -55,8 +55,8 @@ export function ProductionMatrixSection() {
             name={def.name}
             level={level}
             maxLevel={def.maxLevel}
-            price={`детали ${formatExact(cost)}`}
-            missing={blueprints.lt(cost) ? `детали ${formatExact(blueprints.sub(cost).neg())}` : ''}
+            price={`детали ${formatPrice(cost)}`}
+            missing={blueprints.lt(cost) ? `детали ${formatPrice(blueprints.sub(cost).neg())}` : ''}
             onBuy={() => buy(id)}
           >
             <Change from={EFFECT[id].at(level)} to={atMax ? null : EFFECT[id].at(level + 1)} /> {EFFECT[id].text}

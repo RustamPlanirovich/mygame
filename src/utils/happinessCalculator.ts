@@ -39,7 +39,7 @@ export const workModeLimits = () => ({ overclock: OVERCLOCK_PENALTY.get(), econo
 /** Десятая доля очка: целые превращали бы плавную долю обратно в ступени. */
 const tenth = (value: number): number => Math.round(value * 10) / 10;
 /** Вниз: 79,6 % округлялись до «80 %», и строка «больше 80 % — +5» спорила с «+2» рядом (bigplan 77). */
-const percentOf = (share: number): string => (share > 0 && share < 0.01 ? 'меньше 1 %' : `${Math.floor(share * 100 + 1e-9)} %`);
+const percentOf = (share: number): string => (share > 0 && share < 0.01 ? 'меньше 1%' : `${Math.floor(share * 100 + 1e-9)}%`);
 
 /** Форсаж отнимает, экономия прибавляет — оба по доле таких зданий (workModes.ts, bigplan 76). */
 export function calculateWorkConditionsFactors({ overclock, economy }: WorkModeShares): HappinessFactor[] {

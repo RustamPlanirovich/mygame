@@ -24,7 +24,7 @@ import { buyUnitPrice, marketQuote } from '../../core/systems/marketPrice';
 import { pieces } from '../../core/systems/spotDeal';
 import { isTradeable } from '../../core/systems/spotMarket';
 import { resourceLabel } from '../../core/i18n/label';
-import { rewardLabel } from '../../core/i18n/rewardLabel';
+import { rewardLabel, wholeNumber } from '../../core/i18n/rewardLabel';
 import { formatNumber, formatPercent } from '../../core/math/format';
 import { analyzeContract, formatTimeRemaining } from '../../utils/contractHelpers';
 import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
@@ -106,7 +106,7 @@ function CargoRow({ row, card, onBuy }: { row: ContractResourceAnalysis; card: C
       />
       {offer && (
         <ActionButton reason={offer.refusal} onClick={() => onBuy(card, row)}>
-          Докупить {pieces(offer.amount)} за {formatNumber(offer.cost)} ₡
+          Докупить {pieces(offer.amount)} за {wholeNumber(offer.cost.ceil())} ₡
         </ActionButton>
       )}
     </div>
@@ -144,7 +144,7 @@ function CardBody({
           </>
         )}
         {card.marketValue && (
-          <span className="block">«Торговля» за тот же груз даст {formatNumber(card.marketValue)} ₡.</span>
+          <span className="block">«Торговля» за тот же груз даст {wholeNumber(card.marketValue)} ₡.</span>
         )}
       </p>
       <ActionButton

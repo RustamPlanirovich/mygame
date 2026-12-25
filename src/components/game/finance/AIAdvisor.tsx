@@ -6,7 +6,7 @@
 import { memo, useEffect } from 'react';
 import { useAdvisorStore } from '../../../features/advisorStore';
 import { useFinanceStore } from '../../../features/financeStore';
-import { formatNumber, D } from '../../../core/math/format';
+import { D, formatPrice } from '../../../core/math/format';
 import { ADVISOR_PRICES } from '../../../core/gameTypes.ai';
 import { dividendHourlyRate } from '../../../core/systems/investmentIncome';
 import type { MoneyPlace } from '../../../core/systems/moneyTransfer';
@@ -203,7 +203,7 @@ function AIAdvisorImpl({ onTransfer }: { onTransfer: (from: MoneyPlace, to: Mone
         actions={
           advisor.tier === 'basic' && (
             <button type="button" onClick={handleUpgrade} className="btn hud-touch text-xs">
-              Премиум за {formatNumber(D(ADVISOR_PRICES.premium.credits).sub(D(ADVISOR_PRICES.basic.credits)))} ₡
+              Премиум за {formatPrice(D(ADVISOR_PRICES.premium.credits).sub(D(ADVISOR_PRICES.basic.credits)))} ₡
             </button>
           )
         }
@@ -248,7 +248,7 @@ function AIAdvisorImpl({ onTransfer }: { onTransfer: (from: MoneyPlace, to: Mone
               </div>
               <Stat
                 label="Ставки"
-                value={`${(marketAnalysis.creditRatePrediction.predictedBaseRate * 100).toFixed(1)} %`}
+                value={`${(marketAnalysis.creditRatePrediction.predictedBaseRate * 100).toFixed(1)}%`}
                 align="center"
               />
             </div>
@@ -272,7 +272,7 @@ function AIAdvisorImpl({ onTransfer }: { onTransfer: (from: MoneyPlace, to: Mone
               {marketAnalysis.topBuyRecommendations.slice(0, 3).map((rec) => (
                 <div key={rec.stockId} className="flex items-center justify-between text-sm py-1">
                   <span className="font-mono">{rec.symbol}</span>
-                  <span className="font-mono tabular-nums text-accent">+{rec.predictedChange.toFixed(2)} %</span>
+                  <span className="font-mono tabular-nums text-accent">+{rec.predictedChange.toFixed(2)}%</span>
                 </div>
               ))}
             </div>
@@ -281,7 +281,7 @@ function AIAdvisorImpl({ onTransfer }: { onTransfer: (from: MoneyPlace, to: Mone
               {marketAnalysis.topSellRecommendations.slice(0, 3).map((rec) => (
                 <div key={rec.stockId} className="flex items-center justify-between text-sm py-1">
                   <span className="font-mono">{rec.symbol}</span>
-                  <span className="font-mono tabular-nums text-danger">{rec.predictedChange.toFixed(2)} %</span>
+                  <span className="font-mono tabular-nums text-danger">{rec.predictedChange.toFixed(2)}%</span>
                 </div>
               ))}
             </div>

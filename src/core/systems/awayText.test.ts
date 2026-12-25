@@ -39,7 +39,7 @@ describe('первая строка', () => {
     const starving = [{ resource: 'titanium' as const, building: 'titanium_smelter', tiles: ['3,1'] }];
     expect(tell({ work: { kind: 'none' }, starving }).headline).toBe('База стояла всё время: кончилось сырьё — титан.');
     expect(tell({ work: { kind: 'slowed', share: 0.42 }, starving: [{ ...starving[0], resource: 'energy' }] }).headline).toBe(
-      'База сбавила ход до 42 %: кончилась энергия.',
+      'База сбавила ход до 42%: кончилась энергия.',
     );
     expect(tell({ goods: 0 }).headline).toContain('некому');
   });
@@ -116,17 +116,17 @@ describe('пришло и потрачено', () => {
 describe('мелкая строка', () => {
   const night = (paidShare: number, efficiency: number) => ({ nightShift: { paidShare, efficiency, energyFee: D(1) }, efficiency });
 
-  it('без «Ночной смены» — 75 % и как поднять; с ней — 95 %', () => {
+  it('без «Ночной смены» — 75% и как поднять; с ней — 95%', () => {
     const plain = tell({});
-    expect(plain.foot).toMatch(/^Без вас база идёт на 75 % и не дольше 12 ч\. /);
-    expect(plain.night).toEqual({ text: 'Поднять до 95 % — «Ночная смена»', target: { to: 'icarus', tab: 'automation' } });
+    expect(plain.foot).toMatch(/^Без вас база идёт на 75% и не дольше 12 ч\. /);
+    expect(plain.night).toEqual({ text: 'Поднять до 95% — «Ночная смена»', target: { to: 'icarus', tab: 'automation' } });
     const full = tell(night(1, 0.95));
-    expect(full.foot).toContain('на 95 %');
+    expect(full.foot).toContain('на 95%');
     expect(full.night).toBeUndefined();
   });
 
   it('энергии на смену не хватило — сказано, на сколько времени', () => {
-    expect(tell(night(0.4, 0.83)).night?.text).toBe('«Ночная смена» работала 40 % времени: избытка энергии на неё не хватило');
+    expect(tell(night(0.4, 0.83)).night?.text).toBe('«Ночная смена» работала 40% времени: избытка энергии на неё не хватило');
   });
 
   it('ушёл на сутки — видно, что засчитано двенадцать часов', () => {

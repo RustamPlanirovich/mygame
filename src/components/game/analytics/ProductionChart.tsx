@@ -82,10 +82,21 @@ export const ProductionChart = memo(function ProductionChart({
   const trend = stats.trendPercent;
   const [TrendIcon, trendColor] =
     trend !== null && trend > TREND_NOISE
-      ? [TrendingUp, 'text-green-400']
+      ? [TrendingUp, 'text-accent']
       : trend !== null && trend < -TREND_NOISE
-        ? [TrendingDown, 'text-red-400']
-        : [Minus, 'text-gray-400'];
+        ? [TrendingDown, 'text-danger']
+        : [Minus, 'text-content-muted'];
+
+  // Пока точка одна, «сейчас», «в среднем» и «пик» — одно и то же число трижды, а графика нет (bigplan 77).
+  if (chartData.length < 2) {
+    return (
+      <Panel title={title} icon={icon}>
+        <p className="text-xs text-content-muted">
+          Сейчас <span className="font-mono text-content-primary">{formatRate(now)}</span>. Копим историю: график появится со второй точки.
+        </p>
+      </Panel>
+    );
+  }
 
   return (
     <Panel

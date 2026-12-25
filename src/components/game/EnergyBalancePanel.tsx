@@ -114,7 +114,7 @@ function SupportShare({ net }: { net: number }) {
         <div>
           Склады, лаборатории, фермы и культура подключаются к энергосети: платят{' '}
           <span className="font-mono text-content-primary">{formatPercent(share, 1)}</span> своего расхода
-          {SUPPORT_GROWTH_PER_HOUR.get() > 0 ? `, каждый час игры +${Math.round(SUPPORT_GROWTH_PER_HOUR.get() * 100)} %, предел ${supportLimitText()}` : ''}.
+          {SUPPORT_GROWTH_PER_HOUR.get() > 0 ? `, каждый час игры +${Math.round(SUPPORT_GROWTH_PER_HOUR.get() * 100)}%, предел ${supportLimitText()}` : ''}.
         </div>
       )}
       {lack && <div className="mt-1 text-warning">{growing ? 'В конце не хватит' : 'Не хватает'} {lack}.</div>}

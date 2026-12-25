@@ -108,7 +108,7 @@ function MegastructureNote({ state }: { state: GameState }) {
     return (
       <>
         Дальше <PlaceLink target={build}>«{MEGASTRUCTURES[current].name}»</PlaceLink>: отстающая позиция внесена на{' '}
-        {Math.floor(fundingProgress(current, megastructures) * 100)} %.
+        {Math.floor(fundingProgress(current, megastructures) * 100)}%.
       </>
     );
   }

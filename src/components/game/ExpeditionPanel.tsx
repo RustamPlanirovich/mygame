@@ -197,7 +197,7 @@ function ModuleSlot({ slot }: { slot: ShipSlot }) {
               Собрать «{name}»
             </ActionButton>
             <p className="text-content-secondary">
-              {moduleEffect(id)} · <CostText lines={lines} />
+              {moduleEffect(id)} · <CostText lines={lines} have />
             </p>
           </div>
         );

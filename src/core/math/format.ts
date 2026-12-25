@@ -30,6 +30,13 @@ export const formatPrice = (amount: any): string => {
   return whole.lt(1000) ? whole.max(0).toString() : formatNumber(whole);
 };
 
+/** Запас рядом с ценой: «0.00 из 5» и «12.0 из 80» — одна дробь двумя записями (bigplan 77). Вверх не округляем: есть столько, сколько есть. */
+export const formatHave = (amount: any): string => {
+  const num = DecimalHelper(amount);
+  const whole = num.floor();
+  return num.lt(1000) && (num.gte(100) || num.sub(whole).lt(0.005)) ? whole.toString() : formatNumber(num);
+};
+
 // Дополнительные функции форматирования
 export { 
   formatExact,      // Точное значение с запятыми (для tooltip)

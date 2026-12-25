@@ -60,7 +60,7 @@ describe('роли', () => {
 });
 
 describe('доля', () => {
-  it('старая база прибавляет 10 % за час и не зависит от длины шага', () => {
+  it('старая база прибавляет 10% за час и не зависит от длины шага', () => {
     const hour = (dt: number) => {
       let share = 0;
       for (let t = 0; t < 3600; t += dt) share = advanceSupportShare(share, dt);
@@ -232,7 +232,7 @@ describe('предупреждение', () => {
     expect(stationsFor(96, stations, tech, 2)).toEqual({ id: 'generator_mk1', name: stations[0].name, count: 48 });
 
     const notice = supportNotice(createSupportNoticeMemo(), input())!;
-    expect(notice.message).toContain('предел 50 %');
+    expect(notice.message).toContain('предел 50%');
     expect(notice.message).toContain(`46 × «${stations[0].name}»`);
   });
 
@@ -277,7 +277,7 @@ describe('предупреждение', () => {
     const notice = supportNotice(createSupportNoticeMemo(), input({ net: D(1000), offGrid: 3 }))!;
     expect(notice.message).toContain('вне зоны энергосети: 3');
     // При пределе в половину здание без сети не останавливается — обещать остановку нельзя.
-    expect(notice.message).toContain('потеряют до 50 % выпуска');
+    expect(notice.message).toContain('потеряют до 50% выпуска');
     setTuningOverrides({ 'energy.support_max_share': 1 });
     expect(supportNotice(createSupportNoticeMemo(), input({ net: D(1000), offGrid: 3 }))!.message).toContain('остановятся');
   });
@@ -293,7 +293,7 @@ describe('предупреждение', () => {
     supportNotice(memo, input({ share: 0.45 }));
     const last = supportNotice(memo, input({ share: 0.5, net: D(-50) }))!;
     expect(last.title).toBe('Энергии не хватает');
-    expect(last.message).toContain('платят 50 % своего расхода');
+    expect(last.message).toContain('платят 50% своего расхода');
     expect(supportNotice(memo, input({ share: 0.5, net: D(-50) }))).toBeNull();
   });
 });

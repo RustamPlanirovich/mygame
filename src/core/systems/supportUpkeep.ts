@@ -382,8 +382,8 @@ export function supportNotice(
   const perHour = Math.round(SUPPORT_GROWTH_PER_HOUR.get() * 100);
   const parts = [
     growing
-      ? `Склады, лаборатории, фермы и культура подключаются к энергосети: сейчас платят ${Math.round(input.share * 100)} % своего расхода` +
-        `${perHour > 0 ? `, каждый час игры +${perHour} %, предел ${supportLimitText()}` : ''}.`
+      ? `Склады, лаборатории, фермы и культура подключаются к энергосети: сейчас платят ${Math.round(input.share * 100)}% своего расхода` +
+        `${perHour > 0 ? `, каждый час игры +${perHour}%, предел ${supportLimitText()}` : ''}.`
       : `Склады, лаборатории, фермы и культура подключены к энергосети: платят ${supportLimitText()} своего расхода.`,
   ];
   if (lack) parts.push(growing ? `В конце не хватит ${lack}. Постройте станции заранее.` : `Не хватает ${lack}.`);
@@ -397,7 +397,7 @@ export function supportNotice(
 }
 
 /** Предел доли словами: «50 %». */
-export const supportLimitText = (): string => `${Math.round(SUPPORT_MAX_SHARE.get() * 100)} %`;
+export const supportLimitText = (): string => `${Math.round(SUPPORT_MAX_SHARE.get() * 100)}%`;
 
 /** Вне сети здание теряет ровно подключённую часть: при пределе ниже единицы оно не встаёт совсем. */
 export const offGridText = (count: number): string => {

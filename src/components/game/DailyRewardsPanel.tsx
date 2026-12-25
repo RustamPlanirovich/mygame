@@ -5,7 +5,7 @@
  */
 import type { ReactNode } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { D, formatNumber } from '../../core/math/format';
+import { D } from '../../core/math/format';
 import { rewardLabel, wholeNumber } from '../../core/i18n/rewardLabel';
 import { plural } from '../../core/i18n/plural';
 import { describeOverflow, settleResourceReward } from '../../core/systems/rewardGrant';
@@ -157,7 +157,7 @@ export function DailyRewardsPanel() {
                 )}
               </div>
               <div className="whitespace-nowrap text-xs tabular-nums text-content-primary">
-                {formatNumber(reward.rewards.credits ?? D(0))} ₡
+                {wholeNumber(reward.rewards.credits)} ₡
               </div>
               {/* Влияние и ресурсы были только в подсказке при наведении — на телефоне их не увидеть. */}
               <div className="text-2xs text-content-muted">

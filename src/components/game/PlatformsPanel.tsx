@@ -9,7 +9,7 @@ import { GALAXIES } from '../../core/constants/galaxies';
 import type { LostPlatform } from '../../core/gameTypes';
 import { resourceLabel } from '../../core/i18n/label';
 import { plural } from '../../core/i18n/plural';
-import { D, formatNumber, formatPercent } from '../../core/math/format';
+import { D, formatNumber, formatPercent, formatPrice } from '../../core/math/format';
 import { AUTO_TRANSPORT_FUEL_PER_SECOND, AUTO_TRANSPORT_KEEP_SHARE } from '../../core/systems/platformExport';
 import { platformBattleContext, platformViews } from '../../core/systems/platformSafety';
 import { autoTransportRule, platformLossReason } from '../../core/systems/platformTexts';
@@ -138,8 +138,8 @@ function Transport() {
             {FUEL_PACKS.map((amount) => {
               const lack = D(amount * FUEL_PRICE).sub(credits);
               return (
-                <ActionButton key={amount} onClick={() => buyFuel(amount)} reason={lack.gt(0) ? `Не хватает ${formatNumber(lack)} ₡` : null}>
-                  +{formatNumber(amount)} за {formatNumber(amount * FUEL_PRICE)} ₡
+                <ActionButton key={amount} onClick={() => buyFuel(amount)} reason={lack.gt(0) ? `Не хватает ${formatPrice(lack)} ₡` : null}>
+                  +{formatPrice(amount)} за {formatPrice(amount * FUEL_PRICE)} ₡
                 </ActionButton>
               );
             })}

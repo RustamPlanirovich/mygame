@@ -110,7 +110,7 @@ export const ProximityWarningModal: FC<ProximityWarningModalProps> = ({
           >
             Соседи {percent > 0 ? 'прибавят' : 'отнимут'}{' '}
             <span className="font-semibold" style={percent > 0 ? { color: cssColor(PLACEMENT.good) } : undefined}>
-              {Math.abs(percent)} %
+              {Math.abs(percent)}%
             </span>{' '}
             выпуска
           </p>

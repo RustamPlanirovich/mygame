@@ -200,7 +200,7 @@ describe('вехи Сферы в седьмой главе', () => {
     expect(left()).toEqual(['mega_half', 'mega_three_quarters', 'megastructure']);
   });
 
-  it('веху держит самая отстающая позиция: 5 % стали «Половину» не закрывают (bigplan 73)', () => {
+  it('веху держит самая отстающая позиция: 5% стали «Половину» не закрывают (bigplan 73)', () => {
     learn('space_stations', 'megastructures');
     const rest = Object.fromEntries(Object.entries(dyson).map(([key, amount]) => [key, key === 'steel' ? amount!.mul(0.05) : amount]));
     set((s) => ({ megastructures: { ...s.megastructures, funds: { dyson_sphere: rest } } }));

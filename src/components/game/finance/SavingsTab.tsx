@@ -53,7 +53,7 @@ function SavingsTabImpl({ cash }: { cash: Decimal }) {
     <div className="space-y-3">
       <p className="text-sm text-content-secondary">
         <span className="font-mono font-semibold tabular-nums text-accent">
-          {trimZeros(bank.interestRate * PERIODS_PER_HOUR * 100, 2)} % в час
+          {trimZeros(bank.interestRate * PERIODS_PER_HOUR * 100, 2)}% в час
         </span>
 {' '}с первых {formatNumber(cap)} ₡ · {usedText(room)}
         {vaultPerHour.gt(0) && (

@@ -89,7 +89,7 @@ describe('шанс дойти на панели', () => {
     }
   });
 
-  it('с уместной «Защитой» — около 80–90 %, растёт с уровнем и со скоростью', () => {
+  it('с уместной «Защитой» — около 80–90%, растёт с уровнем и со скоростью', () => {
     for (const [to, level] of ROUTES) {
       const at = (defenseLevel: number, speed = 0) =>
         caravanArrivalChance({ from: HOME, to, seconds: caravanSeconds(HOME, to, speed), defenseLevel });

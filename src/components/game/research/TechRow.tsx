@@ -3,7 +3,7 @@
  * ссылками. Одна и та же в списке «Открыты для изучения» и в дереве.
  */
 import { useGameStore } from '../../../features/gameStore';
-import { formatNumber } from '../../../core/math/format';
+import { formatPrice } from '../../../core/math/format';
 import type { Technology, TechnologyId } from '../../../core/gameTypes';
 import { getBuildingEmoji } from '../../../core/constants/buildingEmoji';
 import { blueprintForTechnology, isBlueprintOwned } from '../../../core/constants/blueprints';
@@ -31,7 +31,7 @@ function techIcon(tech: Technology): string {
 function waitText(cost: number, points: number, perSecond: number): string {
   const seconds = waitSeconds(cost, points, perSecond);
   if (seconds === 0) return '';
-  return seconds === null ? ` · не хватает ${formatNumber(cost - points)}` : ` · ещё ${formatTimeRemaining(seconds)}`;
+  return seconds === null ? ` · не хватает ${formatPrice(cost - points)}` : ` · ещё ${formatTimeRemaining(seconds)}`;
 }
 
 export function TechRow({
@@ -72,7 +72,7 @@ export function TechRow({
     <li
       id={id}
       className={`hud-tech rounded-md border transition-colors ${
-        unlocked ? 'border-accent/40' : ready ? 'border-info/50' : 'border-edge'
+        unlocked ? 'border-transparent' : ready ? 'border-info/50' : 'border-edge'
       } ${highlighted ? 'ring-2 ring-inset ring-info' : ''}`}
       data-state={unlocked ? 'done' : ready ? 'ready' : blocked ? 'blocked' : 'saving'}
     >
@@ -96,7 +96,7 @@ export function TechRow({
           </span>
           {!unlocked && (
             <span className={`block text-[0.75rem] tabular-nums ${blocked ? 'text-content-muted' : 'text-content-secondary'}`}>
-              {formatNumber(tech.cost)} ОИ
+              {formatPrice(tech.cost)} ОИ
               {saving && waitText(tech.cost, points, perSecond)}
               {noBlueprint && ' · за чертежом'}
             </span>
@@ -157,12 +157,12 @@ function Path({ id, points, perSecond }: { id: TechnologyId; points: number; per
             <span key={step}>
               {i > 0 && ' → '}
               <PlaceLink target={{ to: 'technology', technologyId: step }}>{technologyLabel(step)}</PlaceLink>{' '}
-              <span className="text-content-muted">{formatNumber(TECHNOLOGIES[step].cost)}</span>
+              <span className="text-content-muted">{formatPrice(TECHNOLOGIES[step].cost)}</span>
             </span>
           ))}
-          {hidden > 0 && ` → ещё ${hidden}`} → эта {formatNumber(TECHNOLOGIES[id].cost)}
+          {hidden > 0 && ` → ещё ${hidden}`} → эта {formatPrice(TECHNOLOGIES[id].cost)}
           <span className="block text-content-secondary">
-            Всего {formatNumber(cost)} ОИ{waitText(cost, points, perSecond) || ' — уже хватает'}
+            Всего {formatPrice(cost)} ОИ{waitText(cost, points, perSecond) || ' — уже хватает'}
           </span>
         </p>
       )}

@@ -15,7 +15,7 @@ import {
   type QuantumBlueprint,
 } from '../../../core/constants/blueprints';
 import { TECHNOLOGIES } from '../../../core/constants/technologies';
-import { formatNumber } from '../../../core/math/format';
+import { formatPrice } from '../../../core/math/format';
 import { blueprintNeeds } from '../../../core/systems/blueprintNeeds';
 import { formatPoints } from '../../../core/systems/confirmTexts';
 import { ActionButton, EmptyState, Fold } from '../../ui';
@@ -101,7 +101,7 @@ export function BlueprintsTab() {
                 <span key={technology.id}>
                   {i > 0 && ', '}
                   <PlaceLink target={{ to: 'technology', technologyId: technology.id }}>{technology.name}</PlaceLink> —{' '}
-                  {formatNumber(left)} ОИ{left > technology.cost && ' с предыдущими'}
+                  {formatPrice(left)} ОИ{left > technology.cost && ' с предыдущими'}
                 </span>
               ))}
             </p>

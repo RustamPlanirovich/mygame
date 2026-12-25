@@ -5,7 +5,7 @@ import { normalizeDividends, normalizeMarketAnalysis, normalizeRecommendations, 
 describe('числа', () => {
   it('понимает то, чем модель заменяет число', () => {
     expect(toNumber('+3%')).toBe(3);
-    expect(toNumber('−2,5 %')).toBe(-2.5);
+    expect(toNumber('−2,5%')).toBe(-2.5);
     expect(toNumber('1e+21')).toBe(1e21);
     expect(toNumber(4)).toBe(4);
   });

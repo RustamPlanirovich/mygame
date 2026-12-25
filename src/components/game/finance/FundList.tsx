@@ -12,7 +12,7 @@ import { INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
 import { purchasePower, topUpPlan, topUpText } from '../../../core/systems/bankTopUp';
 import { idleMoneyText, upToCap } from '../../../core/systems/incomeCap';
 import { fundHourlyRate } from '../../../core/systems/investmentIncome';
-import { D, formatNumber } from '../../../core/math/format';
+import { D, formatNumber, formatPrice } from '../../../core/math/format';
 import { notify } from '../../../utils/notifications';
 import { GameIcon, IconText } from '../../ui/icons';
 import { MoneyForm } from './MoneyForm';
@@ -57,7 +57,7 @@ export function FundList({ cash }: { cash: Decimal }) {
                 </span>
               </span>
               <span className="shrink-0 text-right">
-                <span className="block font-mono text-sm font-semibold tabular-nums text-accent">{(rate * 100).toFixed(2)} %/ч</span>
+                <span className="block font-mono text-sm font-semibold tabular-nums text-accent">{(rate * 100).toFixed(2)}%/ч</span>
                 {value.gt(0) && <span className="block font-mono text-xs tabular-nums text-content-secondary">у вас {formatNumber(value)} ₡</span>}
               </span>
             </button>
@@ -65,7 +65,7 @@ export function FundList({ cash }: { cash: Decimal }) {
             {open && (
               <div className="space-y-2 border-t border-edge p-2">
                 <p className="text-xs text-content-muted">
-                  <IconText>{fund.description}</IconText> Обычно {(fund.hourlyIncome * 100).toFixed(1)} % в час.
+                  <IconText>{fund.description}</IconText> Обычно {(fund.hourlyIncome * 100).toFixed(1)}% в час.
                 </p>
                 {investment && (
                   <p className="text-xs text-content-muted">
@@ -82,13 +82,13 @@ export function FundList({ cash }: { cash: Decimal }) {
                     upTo={upToCap(room, power, D(fund.minInvestment))}
                     idle={(amount) => extra(amount).lte(0)}
                     action="Вложить"
-                    placeholder={`от ${formatNumber(fund.minInvestment)} ₡`}
+                    placeholder={`от ${formatPrice(fund.minInvestment)} ₡`}
                     refusal={(amount) =>
                       waiting ??
                       (power.lt(fund.minInvestment)
-                        ? `Взнос — от ${formatNumber(fund.minInvestment)} ₡: не хватает ${formatNumber(D(fund.minInvestment).sub(power))} ₡.`
+                        ? `Взнос — от ${formatPrice(fund.minInvestment)} ₡: не хватает ${formatPrice(D(fund.minInvestment).sub(power))} ₡.`
                         : amount.gt(0) && amount.lt(fund.minInvestment)
-                          ? `Взнос — от ${formatNumber(fund.minInvestment)} ₡.`
+                          ? `Взнос — от ${formatPrice(fund.minInvestment)} ₡.`
                           : amount.gt(power)
                             ? `Можно до ${formatNumber(power)} ₡.`
                             : null)

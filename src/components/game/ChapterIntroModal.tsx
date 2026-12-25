@@ -89,8 +89,8 @@ export function ChapterIntroModal() {
         </blockquote>
         <p className="text-sm text-content-secondary">{intro.opens}</p>
         {newCycle && (
-          <div className="rounded border border-purple-400/40 p-3">
-            <p className="text-sm font-bold text-purple-300">Вознесение {ascension.ascensionCount} дало:</p>
+          <div className="rounded border border-accent/40 p-3">
+            <p className="text-sm font-bold text-accent">Вознесение {ascension.ascensionCount} дало:</p>
             <ul className="mt-1.5 space-y-0.5 text-[0.75rem] text-content-secondary">
               {ascensionRewardLines(ascension.ascensionCount, ascension.upgrades, 'открылось').map((line) => (
                 <li key={line}>{line}</li>

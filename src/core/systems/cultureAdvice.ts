@@ -130,7 +130,7 @@ const sunText = (sun: SunPower | undefined, { from, bonus }: { from: number; bon
   const missing = sun && sunMissing(sun, from);
   return missing && missing > 0
     ? `ещё +${formatNumber(Math.max(0.1, Math.ceil(missing * 10) / 10))} ⚡/с от панелей — и будет +${bonus}`
-    : `больше ${Math.round(from * 100)} % — +${bonus}`;
+    : `больше ${Math.round(from * 100)}% — +${bonus}`;
 };
 
 /** Слова к фактору счастья: счёт ведёт happinessCalculator, пороги в пояснениях — оттуда же. */
@@ -179,7 +179,7 @@ export function happinessReason(factor: HappinessFactor, sun?: SunPower): Happin
       return {
         ...base,
         name: factor.value <= -30 ? 'База повреждена' : 'Бой у базы',
-        why: factor.value <= -30 ? 'до конца волны; корпус ниже 90 %' : 'до конца волны',
+        why: factor.value <= -30 ? 'до конца волны; корпус ниже 90%' : 'до конца волны',
         target: { to: 'section', section: 'combat' },
       };
     default:
@@ -219,7 +219,7 @@ export function happinessChances(
     chances.push({
       id: 'clean_energy',
       name: 'Чистая энергия',
-      text: `сейчас ${Math.floor(sun.share * 100 + 1e-9)} % от солнца; ${sunText(sun, step)}`,
+      text: `сейчас ${Math.floor(sun.share * 100 + 1e-9)}% от солнца; ${sunText(sun, step)}`,
       target: open ? { to: 'building', buildingId: SOLAR_PANEL } : { to: 'section', section: 'power' },
     });
   }

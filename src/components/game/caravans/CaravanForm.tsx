@@ -21,7 +21,7 @@ import {
   trimCargoToCapacity,
   type Incoming,
 } from '../../../core/logistics/cargoInput';
-import { D, formatNumber, formatPercent } from '../../../core/math/format';
+import { D, formatHave, formatNumber, formatPercent, formatPrice } from '../../../core/math/format';
 import { aggregatePolicyEffects } from '../../../core/production/policyEffects';
 import { caravanArrivalChance, caravanCapacity, caravanSeconds, overCapacity } from '../../../core/systems/caravanBattle';
 import { orderShip } from '../../../core/systems/fleetBattle';
@@ -212,7 +212,7 @@ export function CaravanForm() {
         : overloaded
           ? `Караван увезёт не больше ${formatNumber(capacity)} ед.`
           : fuelLack.gt(0)
-            ? `Не хватает топлива: ${formatNumber(fuelLack)}`
+            ? `Не хватает топлива: ${formatPrice(fuelLack)}`
             : null;
 
   return (
@@ -270,7 +270,7 @@ export function CaravanForm() {
           </span>{' '}
           · топливо{' '}
           <span className={fuelLack.gt(0) ? 'text-danger' : 'text-accent'}>
-            {formatNumber(fuelCost)} из {formatNumber(fuel)}
+            {formatPrice(fuelCost)} из {formatHave(fuel)}
           </span>
         </p>
         {to !== '' && (
@@ -391,9 +391,9 @@ function BuyFuel({ lack, credits, buy }: { lack: Decimal; credits: Decimal; buy:
   const short = D(amount * FUEL_PRICE).sub(credits);
   return (
     <Alert tone="warning">
-      <p>Не хватает топлива: {formatNumber(lack)}. Резерв за кредиты есть на любой планете, даже там, где нет нефти.</p>
-      <ActionButton className="mt-1.5" onClick={() => buy(amount)} reason={short.gt(0) ? `Не хватает ${formatNumber(short)} ₡` : null}>
-        Купить {formatNumber(amount)} за {formatNumber(amount * FUEL_PRICE)} ₡
+      <p>Не хватает топлива: {formatPrice(lack)}. Резерв за кредиты есть на любой планете, даже там, где нет нефти.</p>
+      <ActionButton className="mt-1.5" onClick={() => buy(amount)} reason={short.gt(0) ? `Не хватает ${formatPrice(short)} ₡` : null}>
+        Купить {formatPrice(amount)} за {formatPrice(amount * FUEL_PRICE)} ₡
       </ActionButton>
     </Alert>
   );

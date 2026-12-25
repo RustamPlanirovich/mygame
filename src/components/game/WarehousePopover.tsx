@@ -346,7 +346,7 @@ export function WarehousePopover(props: {
           <p className="text-sm text-cyber-text">
             {leaving}{' '}
             <span className="text-xs text-cyber-text-dim">
-              Без вас база идёт на {Math.round(preview.efficiency * 100)} % и не дольше {awaySpan(OFFLINE_MAX_SECONDS)}.
+              Без вас база идёт на {Math.round(preview.efficiency * 100)}% и не дольше {awaySpan(OFFLINE_MAX_SECONDS)}.
             </span>
           </p>
         )}

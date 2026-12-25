@@ -5,7 +5,7 @@
  */
 import { useState } from 'react';
 import type Decimal from 'break_eternity.js';
-import { D, formatNumber } from '../../core/math/format';
+import { D, formatHave, formatNumber, formatPrice } from '../../core/math/format';
 import { costLabel } from '../../core/i18n/costLabel';
 import { roughTime } from '../../core/i18n/roughTime';
 import type { Funds } from '../../core/systems/funding';
@@ -14,8 +14,8 @@ import { Meter } from '../ui';
 import { PlaceLink } from './PlaceLink';
 
 const SHARES = [
-  { value: 0.1, label: '10 %' },
-  { value: 0.5, label: '50 %' },
+  { value: 0.1, label: '10%' },
+  { value: 0.5, label: '50%' },
   { value: 1, label: 'всё' },
 ];
 
@@ -55,7 +55,7 @@ export function FundingForm<K extends string>({ lines, plan, onFund, locked, def
       {canFinish && (
         <button type="button" className="btn-primary hud-touch w-full" onClick={() => onFund(rest)}>
           {finish}
-          {open.length <= 2 && `: ${open.map(({ key, left }) => `${costLabel(key)} ${formatNumber(left)}`).join(', ')}`}
+          {open.length <= 2 && `: ${open.map(({ key, left }) => `${costLabel(key)} ${formatPrice(left)}`).join(', ')}`}
         </button>
       )}
 
@@ -71,7 +71,7 @@ export function FundingForm<K extends string>({ lines, plan, onFund, locked, def
                   <p className="flex justify-between gap-2">
                     <span className="min-w-0 text-content-primary">{costLabel(line.key)}</span>
                     <span className="shrink-0 tabular-nums text-content-secondary">
-                      {formatNumber(line.paid)} из {formatNumber(line.price)}
+                      {formatHave(line.paid)} из {formatPrice(line.price)}
                     </span>
                   </p>
                   <Meter value={line.share} tone="info" className="mt-0.5" />
@@ -81,9 +81,9 @@ export function FundingForm<K extends string>({ lines, plan, onFund, locked, def
                     type="button"
                     className="btn hud-touch shrink-0 px-2 py-0.5 text-[0.75rem] tabular-nums md:min-h-[26px]"
                     onClick={() => onFund(one(line))}
-                    aria-label={`Внести: ${costLabel(line.key)} ${formatNumber(amount)}`}
+                    aria-label={`Внести: ${costLabel(line.key)} ${formatHave(amount)}`}
                   >
-                    Внести {formatNumber(amount)}
+                    Внести {formatHave(amount)}
                   </button>
                 )}
               </div>
@@ -94,7 +94,7 @@ export function FundingForm<K extends string>({ lines, plan, onFund, locked, def
       </ul>
       {closed.length > 0 && (
         <p className="text-accent">
-          Внесено целиком: {closed.map(({ key, price }) => `${costLabel(key)} ${formatNumber(price)}`).join(', ')}.
+          Внесено целиком: {closed.map(({ key, price }) => `${costLabel(key)} ${formatPrice(price)}`).join(', ')}.
         </p>
       )}
 
@@ -148,7 +148,7 @@ export function FundingForm<K extends string>({ lines, plan, onFund, locked, def
 function Outlook({ line: { left, stock, full, waits, perSecond, seconds, source } }: { line: FundingOutlook }) {
   return (
     <p className="mt-1 text-content-muted">
-      осталось {formatNumber(left)}, {stock.gt(0) ? `есть ${formatNumber(stock)}` : 'в запасе пусто'}
+      осталось {formatPrice(left)}, {stock.gt(0) ? `есть ${formatHave(stock)}` : 'в запасе пусто'}
       {seconds === 0 ? (
         <span className="text-accent"> · хватает</span>
       ) : seconds !== null ? (

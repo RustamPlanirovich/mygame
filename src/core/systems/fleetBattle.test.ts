@@ -176,7 +176,7 @@ describe('урон, отступление и гибель', () => {
 });
 
 describe('ремонт', () => {
-  it('в доке — 10 % в минуту, потом сам возвращается на пост', () => {
+  it('в доке — 10% в минуту, потом сам возвращается на пост', () => {
     const hurt = ship('cruiser', { assignedTo: 'a' });
     const docked = sendToDock({ ...hurt, hp: hurt.maxHp.mul(0.5) });
     expect(dockMsLeft(docked)).toBeCloseTo(5 * 60_000, 0);
@@ -226,7 +226,7 @@ describe('опыт и флагман', () => {
     expect(withExperience(top, 100)).toBe(top);
   });
 
-  it('флагман даёт +20 % своему посту, второй не складывается', () => {
+  it('флагман даёт +20% своему посту, второй не складывается', () => {
     const at = (types: ShipType[]) => fleetRoster(types.map((t) => ship(t, { assignedTo: 'a' }))).posts.get('a')!.dps;
     expect(at(['dreadnought', 'flagship'])).toBeCloseTo(350 * 1.2, 6);
     expect(at(['dreadnought', 'flagship', 'flagship'])).toBeCloseTo(500 * 1.2, 6);
