@@ -35,6 +35,7 @@ import { activeGridOf } from '../../core/systems/activeGrid';
 import { goalLinks } from '../../core/systems/goalLinks';
 import { FLASH_MS, flashLeft, lastStepDone } from '../../core/systems/scenarioFlash';
 import { rewardText, scenarioGoal } from '../../core/systems/scenarioGoal';
+import { OWN_DIALOG, goalDraft } from '../../utils/contactDraft';
 import { useBackLayer } from '../../hooks/useBackLayer';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 
@@ -95,6 +96,12 @@ export function ScenarioGuide() {
       : null;
 
   if (inSandbox || !goal) return null;
+
+  const ask = () => {
+    const { contactDrafts, setContactDraft } = useUiStore.getState();
+    setContactDraft(OWN_DIALOG, goalDraft(contactDrafts[OWN_DIALOG] ?? '', goal.task));
+    openSection('contact');
+  };
 
   const collapsed = dismissed || (small ? !mobileOpen : savedCollapsed);
   const toggleCollapsed = () => {
@@ -183,7 +190,7 @@ export function ScenarioGuide() {
                 </button>
               ))}
               {/* Застрявшему в первой главе спросить больше негде: чат открывает вторая (bigplan 65). */}
-              <button type="button" className="hud-touch btn btn-xs" onClick={() => openSection('contact')}>
+              <button type="button" className="hud-touch btn btn-xs" onClick={ask}>
                 Спросить
               </button>
             </div>

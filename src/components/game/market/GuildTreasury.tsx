@@ -4,10 +4,12 @@
  */
 
 import { useEffect, useState } from 'react';
-import type { GuildBoostKind, TradeGuildDTO } from '../../../core/gameTypes.market';
+import type { GuildBoostKind, GuildRulesDTO, TradeGuildDTO } from '../../../core/gameTypes.market';
 import { GUILD_BOOST_INFO, GUILD_BOOST_KINDS, guildBoostStrengthText } from '../../../core/systems/guildBoosts';
+import { boostPowerText, boostSlotsText } from '../../../core/systems/guildRules';
 import { D } from '../../../core/math/format';
 import { formatTimeLeft } from '../../../features/marketEscrow';
+import { useMarketStore } from '../../../features/marketStore';
 import { buyBoost } from '../../../utils/guildApi';
 import { formatVolume } from '../../../utils/marketApi';
 import { Alert } from '../../ui';
@@ -32,17 +34,20 @@ function useServerNow(serverNow: number): number {
 }
 
 export function GuildTreasury({ guild, onChanged }: { guild: TradeGuildDTO; onChanged: () => void }) {
+  const rules = useMarketStore((s) => s.guildRules?.boosts);
   if (!guild.boosts) return null;
-  return <Boosts guild={guild} boosts={guild.boosts} onChanged={onChanged} />;
+  return <Boosts guild={guild} boosts={guild.boosts} rules={rules} onChanged={onChanged} />;
 }
 
 function Boosts({
   guild,
   boosts,
+  rules,
   onChanged,
 }: {
   guild: TradeGuildDTO;
   boosts: NonNullable<TradeGuildDTO['boosts']>;
+  rules: GuildRulesDTO['boosts'] | undefined;
   onChanged: () => void;
 }) {
   const now = useServerNow(boosts.serverNow);
@@ -53,6 +58,9 @@ function Boosts({
   const canSpend = guild.myRole === 'leader' || guild.myRole === 'officer';
   const live = boosts.active.filter((b) => b.endsAt > now);
   const liveKinds = new Set(live.map((b) => b.kind));
+  const lastEnd = (kind: GuildBoostKind) => Math.max(...live.filter((b) => b.kind === kind).map((b) => b.endsAt));
+  /** Когда освободится место: ближайший конец среди занявших. */
+  const freeAt = Math.min(...[...liveKinds].map(lastEnd));
 
   const buy = async (kind: GuildBoostKind, price: string) => {
     setBusy(true);
@@ -68,15 +76,18 @@ function Boosts({
     const offer = boosts.offers.find((o) => o.kind === kind);
     if (!offer) return [];
     const queue = live.filter((b) => b.kind === kind);
-    const until = queue.length > 0 ? Math.max(...queue.map((b) => b.endsAt)) : null;
+    const until = queue.length > 0 ? lastEnd(kind) : null;
     const running = queue.find((b) => b.startsAt <= now);
+    const taken = until === null && liveKinds.size >= boosts.slots;
     const blocked =
-      until === null && liveKinds.size >= boosts.slots ? 'Нет свободного места'
+      taken ? (boosts.slots === 1 ? 'Уже действует другое' : 'Уже действуют другие')
       : until !== null && until + boosts.hours * HOUR_MS > now + boosts.maxHours * HOUR_MS ? `Запас — до ${boosts.maxHours} ч`
       : D(guild.treasury).lt(offer.price) ? 'Не хватает казны'
       : null;
     const shortage = treasuryShortage(guild.treasury, offer.price);
-    return [{ kind, offer, until, running, blocked, shortage, info: GUILD_BOOST_INFO[kind] }];
+    // Включили без нас, а продлили уже при нас: своё начнётся, когда кончится чужое.
+    const mine = queue.find((b) => b.forMe);
+    return [{ kind, offer, until, running, mine, taken, blocked, shortage, info: GUILD_BOOST_INFO[kind] }];
   });
   const chosen = cards.find((c) => c.kind === pending);
 
@@ -86,50 +97,60 @@ function Boosts({
         <h4 className="text-sm font-semibold text-content-primary">
           Усиления за казну
         </h4>
-        <p className="mt-1 text-xs text-content-muted">
-          Действуют на всех участников {boosts.hours} ч. Одновременно — {boosts.slots} из {GUILD_BOOST_KINDS.length}, больше
-          откроет уровень гильдии. Активных участников: {boosts.activeMembers}. Каждая покупка поднимает цены, сутки без
-          покупок — опускают.
-        </p>
+        <div className="mt-1 space-y-0.5 text-xs text-content-muted">
+          <p>Действуют {boosts.hours} ч на всех, кто был в гильдии в момент покупки.</p>
+          {rules && <p>{boostSlotsText(rules, guild.level)}</p>}
+          {rules && <p>{boostPowerText(rules, boosts.activeMembers)}</p>}
+        </div>
       </div>
 
       {error && <Alert tone="danger" onDismiss={() => setError(null)}>{error}</Alert>}
 
       {/* В столбик и на ПК: ширину задаёт панель, а не экран, и в три колонки текст не помещался. */}
       <div className="space-y-2">
-        {cards.map(({ kind, offer, until, running, blocked, shortage, info }) => (
+        {cards.map(({ kind, offer, until, running, mine, taken, blocked, shortage, info }) => (
           <div
             key={kind}
-            className={`flex flex-wrap items-center justify-between gap-3 rounded bg-surface-2 p-2 ${running ? 'ring-1 ring-success' : ''}`}
+            // Зелёная рамка — «работает у вас»: куплено без вас — серая.
+            className={`flex items-start justify-between gap-3 rounded bg-surface-2 p-2 ${running ? `ring-1 ${running.forMe ? 'ring-success' : 'ring-edge-strong'}` : ''}`}
           >
-            <div className="min-w-0 flex-1 basis-48">
+            <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2 text-sm font-semibold text-content-primary">
                 <GameIcon icon={info.icon} /> {info.title}
               </div>
-              <p className="mt-1 text-sm text-content-primary">{info.effect(guildBoostStrengthText(offer.strength))}</p>
+              {running && !running.forMe && (
+                <p className="mt-1 text-xs text-warning">
+                  На вас не действует: куплено до вашего вступления
+                  {mine && `. Ваше начнётся через ${formatTimeLeft(mine.startsAt, now)}`}
+                </p>
+              )}
+              {/* У действующего — сколько работает сейчас: крупно стояла сила следующей покупки (bigplan 77). */}
+              <p className="mt-1 text-sm text-content-primary">{info.effect(guildBoostStrengthText((running ?? offer).strength))}</p>
               <p className="text-xs text-content-muted">{info.about}</p>
               {until !== null && (
-                <p className="mt-1 text-xs text-success">
-                  Действует ещё {formatTimeLeft(until, now)}
-                  {running && running.strength !== offer.strength && `, сила ${guildBoostStrengthText(running.strength)}`}
-                </p>
+                <p className={`mt-1 text-xs ${mine ? 'text-success' : 'text-content-muted'}`}>Действует ещё {formatTimeLeft(until, now)}</p>
               )}
               {/* Видно всем, а не только офицеру: столько гильдии и осталось внести. */}
               {shortage && <p className="mt-1 text-xs text-warning">{shortage}</p>}
-              {running && !running.forMe && (
-                <p className="mt-1 text-xs text-warning">Куплено до вашего вступления — на вас не действует</p>
-              )}
             </div>
-            <div className="text-right">
+            {/* Своя колонка: с длинной подписью цена и кнопка падали под текст, и карточки стояли вразнобой. */}
+            <div className="w-28 shrink-0 text-right">
               <div className="text-sm text-content-secondary">{formatVolume(offer.price)} ₡</div>
               {canSpend && (
                 <button
+                  type="button"
                   onClick={() => setPending(kind)}
                   disabled={busy || blocked !== null}
-                  className="btn hud-touch mt-1"
+                  className="btn hud-touch mt-1 w-full whitespace-normal"
                 >
                   {blocked ?? (until === null ? 'Включить' : 'Продлить')}
                 </button>
+              )}
+              {taken && <p className="mt-1 text-xs text-content-muted">освободится через {formatTimeLeft(freeAt, now)}</p>}
+              {running && (
+                <p className="mt-1 text-xs text-content-muted">
+                  следующие {boosts.hours === 24 ? 'сутки' : `${boosts.hours} ч`}: {info.unit(guildBoostStrengthText(offer.strength))}
+                </p>
               )}
             </div>
           </div>
@@ -161,7 +182,10 @@ function Boosts({
         message={
           chosen
             ? `Из казны уйдёт ${formatVolume(chosen.offer.price)} ₡. На ${boosts.hours} ч у всех участников: ` +
-              `${chosen.info.effect(guildBoostStrengthText(chosen.offer.strength))}.`
+              `${chosen.info.effect(guildBoostStrengthText(chosen.offer.strength)).replace(/\.?$/, '.')}` +
+              (rules && rules.priceGrowth > 1
+                ? ` После покупки цена всех усилений вырастет в ${guildBoostStrengthText(rules.priceGrowth)} раза, сутки без покупок её опускают.`
+                : '')
             : ''
         }
         confirmText="Потратить"

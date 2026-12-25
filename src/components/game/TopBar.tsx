@@ -1,7 +1,7 @@
 import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { platformTitle } from '../../core/i18n/label';
 import type Decimal from 'break_eternity.js';
-import { useGameStore } from '../../features/gameStore';
+import { guildBoostsOf, useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { followGoalLink } from '../../features/goalNavigation';
 import { holdCure } from '../../features/holdCure';
@@ -24,6 +24,7 @@ import { productionValuePerSec } from '../../core/systems/runPeak';
 import { noBottleneckText } from '../../utils/bottleneckDetector';
 import { productionHold } from '../../core/systems/productionHold';
 import { liveProductionGraph } from '../../core/systems/liveProduction';
+import { guildBoostStrength, guildBoostStrengthText } from '../../core/systems/guildBoosts';
 import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { formatTimeRemaining } from '../../utils/contractHelpers';
 import { isSandboxMap } from '../../core/constants/maps';
@@ -491,6 +492,8 @@ export function TopBar({ compact = false }: TopBarProps) {
       })}
     />
   );
+  // Усиление подняло число — подсказка говорит, чьё оно (bigplan 77).
+  const guildResearch = guildBoostStrength(guildBoostsOf(useGameStore.getState()), 'research', Date.now());
   const researchChip = (
     <Chip
       key="research"
@@ -503,7 +506,7 @@ export function TopBar({ compact = false }: TopBarProps) {
         'research',
         `Очки исследований\nВ запасе ${formatNumber(currency.researchPoints)}, прибывает ${formatNumber(rpRate)}/с${
           nextTech ? `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} / ${formatNumber(nextTech.cost)}` : ''
-        }`,
+        }${guildResearch > 0 ? `\nГильдия: +${guildBoostStrengthText(guildResearch)}%` : ''}`,
         researchOpen ? toSection('research') : undefined,
       )}
       meter={nextTech ? currency.researchPoints.toNumber() / nextTech.cost : undefined}

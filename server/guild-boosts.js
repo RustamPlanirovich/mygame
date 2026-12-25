@@ -168,10 +168,10 @@ async function countActiveMembers(db, guildId) {
 
 /**
  * Что видно о гильдиях в списке «Найти»: сколько активных и что включено сейчас. Без этого вступали наугад (bigplan 77).
- * @returns {Promise<Map<string, { activeMembers: number, boosts: { kind: string, strength: number, endsAt: number }[] }>>}
+ * @returns {Promise<Map<string, { activeMembers: number, liveBoosts: { kind: string, strength: number, endsAt: number }[] }>>}
  */
 export async function describeGuildsActivity(db, guildIds) {
-  const found = new Map(guildIds.map((id) => [id, { activeMembers: 0, boosts: [] }]));
+  const found = new Map(guildIds.map((id) => [id, { activeMembers: 0, liveBoosts: [] }]));
   if (guildIds.length === 0) return found;
   const [active, live] = await Promise.all([
     db.query(
@@ -190,7 +190,7 @@ export async function describeGuildsActivity(db, guildIds) {
       : { rows: [] },
   ]);
   for (const row of active.rows) found.get(row.guild_id).activeMembers = row.n;
-  for (const row of live.rows) found.get(row.guild_id).boosts.push({ kind: row.kind, strength: row.strength, endsAt: row.ends_at.getTime() });
+  for (const row of live.rows) found.get(row.guild_id).liveBoosts.push({ kind: row.kind, strength: row.strength, endsAt: row.ends_at.getTime() });
   return found;
 }
 

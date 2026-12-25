@@ -9,7 +9,7 @@
 import type { GameState, ResourceType } from '../gameTypes';
 import { D } from '../math/format';
 import { menuItemSection, type MenuItemId } from '../constants/menu';
-import { missedCount } from './noticeLog';
+import { missedCount, missedLinked } from './noticeLog';
 import { canOpenSection, type SectionAccessState } from './sectionAccess';
 
 export type MenuBadgeState = SectionAccessState & Pick<GameState, 'quests' | 'retention' | 'market' | 'grid' | 'galaxies'>;
@@ -17,6 +17,8 @@ export type MenuBadgeState = SectionAccessState & Pick<GameState, 'quests' | 're
 /** Счётчики, которые живут вне партии: чат, «Связь», закреплённые планы, займы у срока (`loansDue.ts`). */
 export interface OutsideBadges {
   chat: number;
+  /** Непрочитанное в чате гильдии. */
+  guild: number;
   contact: number;
   plans: number;
   finance: number;
@@ -45,6 +47,8 @@ export function menuBadges(state: MenuBadgeState, outside: OutsideBadges): Parti
     // Сообщения, которые мелькнули без игрока.
     archive: missedCount(state.galaxies.notifications),
     ...outside,
+    // Исключили, назначили, включили усиление — узнавали об этом, только открыв раздел (bigplan 77).
+    guild: outside.guild + missedLinked(state.galaxies.notifications, 'guild').length,
   };
   return Object.fromEntries(
     Object.entries(all).filter(([id, count]) => {
@@ -56,12 +60,12 @@ export function menuBadges(state: MenuBadgeState, outside: OutsideBadges): Parti
 }
 
 /**
- * В число на «Меню» не входят: чат и «Журнал» — там копится всё время, счётчик не гас бы никогда; ответ разработчика —
+ * В число на «Меню» не входят: чаты, гильдия и «Журнал» — там копится всё время, счётчик не гас бы никогда; ответ разработчика —
  * у него своя зелёная метка, а «8» вместо «7» не говорило ничего (bigplan 77).
  */
-const OUTSIDE_TOTAL: readonly string[] = ['chat', 'archive', 'contact'];
+const OUTSIDE_TOTAL: readonly string[] = ['chat', 'guild', 'archive', 'contact'];
 
-/** Число на кнопке «Меню». */
-export function menuTotal(badges: Partial<Record<MenuItemId, number>>): number {
-  return Object.entries(badges).reduce((sum, [id, count]) => (OUTSIDE_TOTAL.includes(id) ? sum : sum + (count ?? 0)), 0);
+/** Число на кнопке «Меню». `mentions` — новые сообщения чата, где игрока назвали по имени: их пропускать нельзя. */
+export function menuTotal(badges: Partial<Record<MenuItemId, number>>, mentions = 0): number {
+  return Object.entries(badges).reduce((sum, [id, count]) => (OUTSIDE_TOTAL.includes(id) ? sum : sum + (count ?? 0)), mentions);
 }

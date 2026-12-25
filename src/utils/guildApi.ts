@@ -71,6 +71,8 @@ export const depositToTreasury = (guildId: string, amount: string) => post(`/${g
 export const promoteMember = (guildId: string, targetPlayerId: string, expectedRole: GuildRole) =>
   post(`/${guildId}/promote`, { targetPlayerId, expectedRole });
 export const demoteMember = (guildId: string, targetPlayerId: string) => post(`/${guildId}/demote`, { targetPlayerId });
+/** Набор открывает и закрывает только лидер. */
+export const setRecruiting = (guildId: string, open: boolean) => post(`/${guildId}/recruiting`, { open });
 export const kickMember = (guildId: string, targetPlayerId: string) => post(`/${guildId}/kick`, { targetPlayerId });
 
 /**

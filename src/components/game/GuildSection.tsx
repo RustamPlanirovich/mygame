@@ -1,11 +1,15 @@
 /**
- * «ГИЛЬДИЯ» — СВОЙ РАЗДЕЛ (bigplan 73): «Моя · Найти · Лидеры».
+ * «ГИЛЬДИЯ» — СВОЙ РАЗДЕЛ (bigplan 73): «Моя · Найти · Торговцы».
  *
  * Гильдия была восьмой вкладкой внутри «Рынок» → «Глобальная»: четыре нажатия, и четверо из десяти
- * искали её в «Чате» и «Профиле». Лидеры переехали вместе с ней: это место среди людей, а не торговля.
+ * искали её в «Чате» и «Профиле». «Торговцы» переехали вместе с ней: это место среди людей, а не торговля; названы они были
+ * «Лидерами», и там искали рейтинг гильдий (bigplan 77).
  */
 import { useEffect, useState } from 'react';
+import { missedLinked } from '../../core/systems/noticeLog';
+import { useGameStore } from '../../features/gameStore';
 import { useMarketStore } from '../../features/marketStore';
+import { markNoticesRead } from '../../features/noticeJournal';
 import { useUiStore, type GuildTabId } from '../../features/uiStore';
 import { Alert, SkeletonRows, Tabs } from '../ui';
 import type { TabItem } from '../ui';
@@ -16,7 +20,7 @@ import { TraderLeaderboard } from './market/TraderLeaderboard';
 const TABS: TabItem<GuildTabId>[] = [
   { id: 'mine', label: 'Моя' },
   { id: 'find', label: 'Найти' },
-  { id: 'leaders', label: 'Лидеры' },
+  { id: 'leaders', label: 'Торговцы' },
 ];
 
 export function GuildSection() {
@@ -35,6 +39,17 @@ export function GuildSection() {
     void fetchVault();
     void fetchMyGuild().then(() => setKnown(true));
   }, [fetchVault, fetchMyGuild]);
+
+  // Пришли по значку на «Гильдии» — новости о ней прочитаны. Пришедшую при открытом разделе покажет плашка.
+  useEffect(() => markNoticesRead(new Set(missedLinked(useGameStore.getState().galaxies.notifications, 'guild'))), []);
+
+  // «Найти» не запоминаем: участник, заглянувший туда однажды, снова попадал бы к чужим гильдиям вместо своей.
+  useEffect(
+    () => () => {
+      if (useUiStore.getState().guildTab === 'find') setTab('mine');
+    },
+    [setTab],
+  );
 
   // Без гильдии «Моя» пуста: сразу список, куда вступить.
   const tab: GuildTabId = asked === 'mine' && known && !myGuild ? 'find' : asked;

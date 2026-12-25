@@ -428,47 +428,6 @@ export async function depositToTreasury(
 }
 
 // ==========================================
-// ЧАТ ГИЛЬДИИ
-// ==========================================
-
-export interface GuildChatMessage {
-  id: string;
-  guildId: string;
-  playerId: string;
-  playerName: string;
-  message: string;
-  createdAt: number;
-}
-
-/**
- * Получить сообщения чата гильдии
- */
-export async function getGuildChat(
-  guildId: string
-): Promise<{ ok: boolean; messages: GuildChatMessage[]; error?: string }> {
-  const response = await fetch(`${API_URL}/api/guilds/${guildId}/chat`, {
-    headers: getAuthHeaders(),
-  });
-  return response.json();
-}
-
-/**
- * Отправить сообщение в чат гильдии. `chapter` — глава автора, как в общем чате (chatStore.sendGlobal)
- */
-export async function sendGuildMessage(
-  guildId: string,
-  message: string,
-  chapter?: number
-): Promise<{ ok: boolean; message?: GuildChatMessage; error?: string }> {
-  const response = await fetch(`${API_URL}/api/guilds/${guildId}/chat`, {
-    method: 'POST',
-    headers: getAuthHeaders(),
-    body: JSON.stringify({ message, chapter }),
-  });
-  return response.json();
-}
-
-// ==========================================
 // PENDING ТРАНЗАКЦИИ
 // ==========================================
 

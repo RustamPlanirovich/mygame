@@ -11,7 +11,7 @@ import { menuBadges, menuTotal } from './menuBadges';
 
 const S = () => useGameStore.getState();
 const set = (patch: (s: GameState) => Partial<GameState>) => useGameStore.setState(patch(S()));
-const none = { chat: 0, contact: 0, plans: 0, finance: 0 };
+const none = { chat: 0, guild: 0, contact: 0, plans: 0, finance: 0 };
 const unlock = (prestigeCount: number) =>
   set((s) => ({
     prestige: { ...s.prestige, prestigeCount },
@@ -118,6 +118,21 @@ describe('счётчики меню', () => {
     const badges = menuBadges(S(), { ...none, chat: 7, contact: 1, plans: 2 });
     expect(badges).toMatchObject({ chat: 7, contact: 1, archive: 1 });
     expect(menuTotal(badges)).toBe(2);
+    // Назвали по имени — единственное, что из чата доходит до «Меню».
+    expect(menuTotal(badges, 1)).toBe(3);
+  });
+
+  it('у «Гильдии» — непрочитанное в её чате и новости о ней: исключили, назначили, включили усиление', () => {
+    const news = { id: 'srv_1', type: 'info' as const, title: 'Вас исключили', message: '', timestamp: 1, read: false, link: { to: 'guild', tab: 'find' } as const };
+    set((s) => ({
+      galaxies: { ...s.galaxies, notifications: [news, { ...news, id: 'srv_2', read: true }, { ...news, id: 'srv_3', link: { to: 'finance', tab: 'loans' } }] },
+    }));
+    expect(menuBadges(S(), { ...none, guild: 2 }).guild).toBeUndefined();
+    unlock(3);
+    const badges = menuBadges(S(), { ...none, guild: 2 });
+    expect(badges.guild).toBe(3);
+    expect(menuBadges(S(), none).guild).toBe(1);
+    expect(menuTotal({ guild: 3 })).toBe(0);
   });
 });
 

@@ -9,6 +9,7 @@
 import { create } from 'zustand';
 import type { ChatMessagePayload } from '../utils/serverStream';
 import { getAuthHeaders } from '../utils/settingsApi';
+import { mentionsName } from '../core/i18n/mentions';
 import { serverErrorText, type ServerRefusal } from '../core/i18n/serverError';
 // Объявление «паузы между сменами имени»: без импорта из игры её не было бы в редакторе.
 import '../core/constants/playerParams';
@@ -43,15 +44,27 @@ interface ChatState {
    * в «Связи» так же (`contactDrafts`). По каналам — чтобы написанное своим не ушло в общий чат после смены вкладки.
    */
   drafts: Record<ChatChannel, string>;
+  /**
+   * Игрок листает старое: канал открыт, но новых сообщений он не видит. Они приходили молча, а метка гасла, будто
+   * прочитаны (bigplan 77). Ставит ChatPanel.
+   */
+  scrolledUp: boolean;
+  /** Канал, за которым пришли по ссылке: панель открывается на нём, даже если ждёт ответ в «Связи». */
+  asked: ChatChannel | null;
   /** Модератор или администратор: показывать кнопку удаления. Право проверяет сервер. */
   canModerate: boolean;
 
   setChannel: (channel: ChatChannel) => void;
+  /** Попросить канал у панели, которая сейчас откроется. null — уже открылась. */
+  askChannel: (channel: ChatChannel | null) => void;
   setDraft: (channel: ChatChannel, text: string) => void;
   /** Принять сообщение из SSE. */
   receive: (message: ChatMessagePayload, isChatOpen: boolean) => void;
-  /** Игрок видит открытый канал — непрочитанного в нём нет. */
-  clearUnread: () => void;
+  /** Игрок видит канал (по умолчанию — открытый) — непрочитанного в нём нет. */
+  clearUnread: (channel?: ChatChannel) => void;
+  setScrolledUp: (scrolledUp: boolean) => void;
+  /** Гильдии больше нет: её переписка, счётчик и черновик уходят вместе с ней. */
+  forgetGuild: () => void;
   /** Убрать сообщение, удалённое модератором. */
   remove: (channel: ChatChannel, id: string) => void;
   /** Имя игрока сбросили — переписать его и под загруженными сообщениями. */
@@ -72,8 +85,15 @@ interface ChatState {
   reset: () => void;
 }
 
-/** Понятный текст вместо кода ошибки сервера. Чат гильдии на бирже (marketStore) берёт его же. */
-export function humanizeError(refusal: ServerRefusal | string | undefined, fallback = 'Не удалось отправить сообщение'): string {
+/** Понятный текст вместо кода ошибки сервера. */
+export function humanizeError(
+  refusal: (ServerRefusal & { retryAfterMs?: number }) | string | undefined,
+  fallback = 'Не удалось отправить сообщение',
+): string {
+  // Сколько ждать, знает сервер: «подождите немного» висело и тогда, когда писать уже можно (bigplan 77).
+  if (typeof refusal === 'object' && refusal?.error === 'TOO_MANY_MESSAGES' && refusal.retryAfterMs) {
+    return `Слишком много сообщений подряд. Следующее — через ${Math.ceil(refusal.retryAfterMs / 1000)} с.`;
+  }
   return serverErrorText(refusal, fallback, CHAT_ERROR_TEXT);
 }
 
@@ -115,12 +135,12 @@ export function mergeHistory(
 
 /** Прибавить непрочитанные в канал, если игрок его сейчас не видит. */
 function withUnread(
-  state: Pick<ChatState, 'channel' | 'unread' | 'unreadBy'>,
+  state: Pick<ChatState, 'channel' | 'unread' | 'unreadBy' | 'scrolledUp'>,
   channel: ChatChannel,
   count: number,
   isChatOpen: boolean,
 ): Partial<ChatState> {
-  if (count <= 0 || (isChatOpen && state.channel === channel)) return {};
+  if (count <= 0 || (isChatOpen && state.channel === channel && !state.scrolledUp)) return {};
   return {
     unread: state.unread + count,
     unreadBy: { ...state.unreadBy, [channel]: state.unreadBy[channel] + count },
@@ -159,9 +179,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
   unread: 0,
   unreadBy: NO_UNREAD,
   drafts: NO_DRAFTS,
+  scrolledUp: false,
+  asked: null,
   canModerate: false,
 
   setChannel: (channel) => set({ channel, error: null }),
+  askChannel: (asked) => set((state) => ({ asked, channel: asked ?? state.channel })),
   setDraft: (channel, text) => set((state) => ({ drafts: { ...state.drafts, [channel]: text } })),
 
   receive: (message, isChatOpen) => {
@@ -178,12 +201,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
     });
   },
 
-  clearUnread: () =>
+  clearUnread: (channel) =>
     set((state) => {
-      const seen = state.unreadBy[state.channel];
-      if (seen === 0) return state;
-      return { unread: state.unread - seen, unreadBy: { ...state.unreadBy, [state.channel]: 0 } };
+      const seen = channel ?? state.channel;
+      const count = state.unreadBy[seen];
+      if (count === 0) return state;
+      return { unread: state.unread - count, unreadBy: { ...state.unreadBy, [seen]: 0 } };
     }),
+
+  setScrolledUp: (scrolledUp) => set((state) => (state.scrolledUp === scrolledUp ? state : { scrolledUp })),
+
+  forgetGuild: () =>
+    set((state) => ({
+      guild: [],
+      unread: state.unread - state.unreadBy.guild,
+      unreadBy: { ...state.unreadBy, guild: 0 },
+      drafts: { ...state.drafts, guild: '' },
+    })),
 
   remove: (channel, id) =>
     set((state) => ({ [channel]: state[channel].filter((m) => m.id !== id) }) as Partial<ChatState>),
@@ -256,60 +290,50 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }
   },
 
-  sendGlobal: async (text, chapter) => {
-    try {
-      const response = await fetch(`${API_URL}/api/chat/global`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ message: text, chapter }),
-      });
-      const data = await response.json();
-      if (!data.ok) {
-        const error = humanizeError(data);
-        set({ error });
-        return { ok: false, error };
-      }
-      /*
-       * Своё сообщение добавляем из ответа: сервер рассылает по SSE всем, и автор в эту
-       * рассылку попадает — но полагаться на возврат по сети для собственного действия значит
-       * показывать задержку там, где её быть не должно. Дубликат отсекается по id в append().
-       */
-      set((state) => ({ global: append(state.global, data.message), error: null }));
-      return { ok: true };
-    } catch {
-      const error = 'Нет связи с сервером';
-      set({ error });
-      return { ok: false, error };
-    }
-  },
+  sendGlobal: (text, chapter) => send('global', '/api/chat/global', { message: text, chapter }),
+  sendGuild: (guildId, text, chapter) => send('guild', `/api/guilds/${guildId}/chat`, { message: text, chapter }),
 
-  sendGuild: async (guildId, text, chapter) => {
-    try {
-      const response = await fetch(`${API_URL}/api/guilds/${guildId}/chat`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ message: text, chapter }),
-      });
-      const data = await response.json();
-      if (!data.ok) {
-        const error = humanizeError(data);
-        set({ error });
-        return { ok: false, error };
-      }
-      set((state) => ({
-        guild: append(state.guild, { ...data.message, channel: 'guild' }),
-        error: null,
-      }));
-      return { ok: true };
-    } catch {
-      const error = 'Нет связи с сервером';
-      set({ error });
-      return { ok: false, error };
-    }
-  },
-
-  reset: () => set({ global: [], guild: [], unread: 0, unreadBy: NO_UNREAD, drafts: NO_DRAFTS, error: null, loading: false }),
+  reset: () => set({ global: [], guild: [], unread: 0, unreadBy: NO_UNREAD, drafts: NO_DRAFTS, scrolledUp: false, asked: null, error: null, loading: false }),
 }));
+
+async function send(channel: ChatChannel, path: string, body: object): Promise<{ ok: boolean; error?: string }> {
+  const refuse = (error: string, clearAfterMs?: number) => {
+    useChatStore.setState({ error });
+    // Писать снова можно — отказ больше не висит: он читался как запрет.
+    if (clearAfterMs) setTimeout(() => useChatStore.setState((s) => (s.error === error ? { error: null } : s)), clearAfterMs);
+    return { ok: false, error };
+  };
+  try {
+    const response = await fetch(`${API_URL}${path}`, { method: 'POST', headers: getAuthHeaders(), body: JSON.stringify(body) });
+    const data = await response.json();
+    if (!data.ok) return refuse(humanizeError(data), data.retryAfterMs);
+    /*
+     * Своё сообщение добавляем из ответа: сервер рассылает по SSE всем, и автор в эту рассылку попадает — но полагаться
+     * на возврат по сети для собственного действия значит показывать задержку там, где её быть не должно. Дубликат
+     * отсекается по id в append().
+     */
+    useChatStore.setState((state) => ({ [channel]: append(state[channel], { ...data.message, channel }), error: null }) as Partial<ChatState>);
+    return { ok: true };
+  } catch {
+    return refuse('Нет связи с сервером');
+  }
+}
+
+/**
+ * Сколько новых сообщений обращены к игроку по имени. Число на «Меню» весь чат не считает — он не гас бы никогда, — и
+ * ответ на вопрос терялся вместе с прочими. Непрочитанные — последние в списке: канал дописывается с конца.
+ */
+export function unreadMentions(
+  state: Pick<ChatState, ChatChannel | 'unreadBy'>,
+  myId: string | null,
+  name: string | undefined,
+): number {
+  const fresh = (['global', 'guild'] as const).flatMap((channel) => {
+    const count = state.unreadBy[channel];
+    return count > 0 ? state[channel].slice(-count) : [];
+  });
+  return fresh.filter((m) => m.playerId !== myId && mentionsName(m.message, name)).length;
+}
 
 /** Текущий список сообщений выбранного канала. */
 export function selectActiveMessages(state: ChatState): ChatMessagePayload[] {

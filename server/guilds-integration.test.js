@@ -456,19 +456,23 @@ describe.skipIf(!url)('Гильдии — PostgreSQL', () => {
       const late = await named('Искра');
       await api('POST', `/${id}/join`, late);
       await buy(id, leader, 'production', '150000');
+      const newcomer = await named('Новик');
+      await api('POST', `/${id}/join`, newcomer);
       await forget();
-      const later = (hours) => pool.query(
-        `UPDATE guild_boosts SET created_at = created_at - $1 * INTERVAL '1 hour', starts_at = starts_at - $1 * INTERVAL '1 hour', ends_at = ends_at - $1 * INTERVAL '1 hour'`,
-        [hours]);
+      const later = async (hours) => {
+        const back = "- $1 * INTERVAL '1 hour'";
+        await pool.query(`UPDATE guild_boosts SET created_at = created_at ${back}, starts_at = starts_at ${back}, ends_at = ends_at ${back}`, [hours]);
+        await pool.query(`UPDATE guild_members SET joined_at = joined_at ${back}`, [hours]);
+      };
       expect(await maintainGuilds(pool)).toBe(0);
       await later(24.5);
       expect(await maintainGuilds(pool)).toBe(0);
       await later(24);
-      // Время сдвинули только усилениям: состав «вступил» раньше них.
-      await pool.query("UPDATE guild_members SET joined_at = joined_at - INTERVAL '60 hours' WHERE player_id <> $1", [late]);
-      expect(await maintainGuilds(pool)).toBe(3);
+      // Четверо были в гильдии, когда продлевали; вступившему после терять нечего.
+      expect(await maintainGuilds(pool)).toBe(4);
       expect(await titles(member)).toEqual(['Усиление «Общая смена» закончилось']);
-      expect(await notices(late)).toEqual([]);
+      expect(await titles(late)).toEqual(['Усиление «Общая смена» закончилось']);
+      expect(await notices(newcomer)).toEqual([]);
       expect(await maintainGuilds(pool)).toBe(0);
     });
 
@@ -519,14 +523,14 @@ describe.skipIf(!url)('Гильдии — PostgreSQL', () => {
       const bought = await buy(id, officer, 'production', '150000');
       const list = await api('GET', '', leader);
       expect(list.guilds.find((g) => g.id === id)).toMatchObject({
-        activeMembers: 2, recruiting: true, boosts: [{ kind: 'production', strength: 4, endsAt: bought.endsAt }],
+        activeMembers: 2, recruiting: true, liveBoosts: [{ kind: 'production', strength: 4, endsAt: bought.endsAt }],
       });
       expect(list.rules).toMatchObject({
         fee: { base: 2, member: 1.5, bulkOff: 0.5, bulkFrom: 100_000 }, tradeXp: 5, kickHours: 24,
         boosts: { secondLevel: 4, thirdLevel: 8, priceGrowth: 1.5, kinds: { production: { perMember: 2, limit: 10 }, fee: { flat: 0.5 } } },
       });
       expect(list.rules.levels.map((l) => [l.level, l.experience, l.seats, l.opens.join()])).toEqual([
-        [2, 1000, 15, ''], [3, 4000, 20, 'priority_orders'], [4, 9000, 25, 'second_boost'], [5, 16000, 30, 'bulk_discount'],
+        [1, 0, 10, 'trade_fee_reduction'], [2, 1000, 15, ''], [3, 4000, 20, 'priority_orders'], [4, 9000, 25, 'second_boost'], [5, 16000, 30, 'bulk_discount'],
         [6, 25000, 35, ''], [7, 36000, 40, 'extended_order_time'], [8, 49000, 45, 'third_boost'], [9, 64000, 50, ''], [10, 81000, 55, ''],
       ]);
     });

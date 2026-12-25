@@ -406,7 +406,7 @@ export function buildSavePayload(): Record<string, unknown> {
 }
 
 /** Усиления гильдии, которые действуют в этой партии: «Творческий режим» и «Карта дня» — без них. */
-const guildBoostsOf = (state: GameState) =>
+export const guildBoostsOf = (state: GameState) =>
   isSandboxMap(state.maps.currentMapId) || state.daily.day ? NO_GUILD_BOOSTS : currentGuildBoosts();
 
 /** Рабочий сейв этой вкладки: одна запись в работе, одна в очереди (saveWriter.ts). */

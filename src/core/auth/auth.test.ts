@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import * as server from '../../../server/auth-policy.js';
 import { PASSWORD_MAX_LENGTH, PASSWORD_MIN_LENGTH, validateNewPassword } from './passwordPolicy';
 import { authErrorMessage } from './authErrors';
-import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, renameRule } from './playerName';
+import { NAME_MAX_LENGTH, NAME_MIN_LENGTH, nameTooLong, renameRule, renameWait } from './playerName';
 import { parseResetToken } from './resetLink';
 import { supportContactHref } from './supportContact';
 import { describeUserAgent } from './userAgent';
@@ -32,6 +32,18 @@ describe('имя в игре — то же, что на сервере (bigplan 
   it('границы длины совпадают', () => {
     expect(code).toContain(`NAME_MIN_LENGTH = ${NAME_MIN_LENGTH};`);
     expect(code).toContain(`NAME_MAX_LENGTH = ${NAME_MAX_LENGTH};`);
+  });
+
+  it('длинное имя названо до отправки, а не обрезано; пробелы по краям и двойные не считаются', () => {
+    expect(nameTooLong('Очень длинное имя игрока')).toBe('24 из 20 знаков — сократите');
+    expect(nameTooLong('я'.repeat(NAME_MAX_LENGTH))).toBeNull();
+    expect(nameTooLong(`  ${'я'.repeat(10)}   ${'я'.repeat(9)}  `)).toBeNull();
+  });
+
+  it('вопрос перед записью называет срок; без паузы вопроса нет', () => {
+    expect(renameWait(7)).toBe('Сменить снова — через 7 дней.');
+    expect(renameWait(1)).toBe('Сменить снова — через 1 день.');
+    expect(renameWait(0)).toBeNull();
   });
 
   it('на каждый отказ сервера есть свой текст', () => {

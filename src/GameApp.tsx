@@ -4,6 +4,7 @@ import { snapshotWorkingSave, useGameStore } from './features/gameStore';
 import { useUiStore } from './features/uiStore';
 import { consumeDailyHandoff } from './utils/dailyApi';
 import { consumeSandboxHandoff } from './utils/sandboxHandoff';
+import { OWN_DIALOG, recallContactDraft } from './utils/contactDraft';
 import { TopBar } from './components/game/TopBar';
 import { FactoryGrid } from './components/game/FactoryGrid';
 import { SelectionActionBar } from './components/game/SelectionActionBar';
@@ -291,6 +292,12 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
   useEffect(() => {
     if (!isAdmin) useShowcaseStore.getState().close();
   }, [isAdmin]);
+
+  // Письмо в «Связь», которое писали до перезагрузки страницы.
+  useEffect(() => {
+    const draft = recallContactDraft();
+    if (draft) useUiStore.getState().setContactDraft(OWN_DIALOG, draft);
+  }, []);
 
   // Вышли — личное прежнего игрока не должно дождаться следующего.
   useEffect(

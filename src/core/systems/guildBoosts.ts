@@ -19,24 +19,30 @@ export interface GuildBoost {
 }
 
 /** Подаются как совместная работа ИКАРов, нашедших друг друга через сеть (Scens/15, §7). */
-export const GUILD_BOOST_INFO: Record<GuildBoostKind, { title: string; icon: string; about: string; effect: (strength: string) => string }> = {
+export const GUILD_BOOST_INFO: Record<
+  GuildBoostKind,
+  { title: string; icon: string; about: string; effect: (strength: string) => string; unit: (strength: string) => string }
+> = {
   production: {
     title: 'Общая смена',
     icon: '🏭',
     about: 'ИКАРы гильдии делят между собой расчёты цехов',
     effect: (s) => `+${s}% к выпуску зданий`,
+    unit: (s) => `+${s}%`,
   },
   research: {
     title: 'Общий архив',
     icon: '🔬',
     about: 'Архивы всех баз открыты друг другу',
     effect: (s) => `+${s}% к скорости исследований`,
+    unit: (s) => `+${s}%`,
   },
   fee: {
     title: 'Торговая сеть',
     icon: '💱',
     about: 'Сделки идут по каналам гильдии',
     effect: (s) => `комиссия биржи ниже на ${s} п. п.`,
+    unit: (s) => `−${s} п. п.`,
   },
 };
 
@@ -66,6 +72,12 @@ export function guildBoostStrength(boosts: readonly GuildBoost[], kind: GuildBoo
     if (b.kind === kind && now >= b.from && now < b.until && b.strength > strength) strength = b.strength;
   }
   return strength;
+}
+
+/** До каких пор действует усиление этого вида; null — сейчас не действует. */
+export function guildBoostUntil(boosts: readonly GuildBoost[], kind: GuildBoostKind, now: number): number | null {
+  if (guildBoostStrength(boosts, kind, now) === 0) return null;
+  return Math.max(...boosts.filter((b) => b.kind === kind).map((b) => b.until));
 }
 
 export const guildMultiplier = (boosts: readonly GuildBoost[], kind: GuildBoostKind, now: number): number =>

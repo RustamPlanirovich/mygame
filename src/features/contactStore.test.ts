@@ -98,6 +98,37 @@ describe('персонаж', () => {
     expect(answering()).toBe(false);
   });
 
+  it('вопрос у разработчика — сказано, пока он не ответит; потом разговор остаётся за ним', async () => {
+    const state = () => {
+      const { answering, waiting, withStaff } = useContactStore.getState();
+      return { answering, waiting, withStaff };
+    };
+    answers['/api/contact'] = () => ({ ok: true, message: msg(10, 'player'), answering: true, waiting: false });
+    await useContactStore.getState().send('вопрос', {});
+    expect(state()).toEqual({ answering: true, waiting: false, withStaff: false });
+    // Персонаж не знает и передаёт.
+    useContactStore.getState().receive({ ...msg(11, 'character'), waiting: true });
+    expect(state()).toEqual({ answering: false, waiting: true, withStaff: true });
+    // Следующий вопрос идёт сразу человеку.
+    answers['/api/contact'] = () => ({ ok: true, message: msg(12, 'player'), answering: false, waiting: true });
+    await useContactStore.getState().send('и ещё', {});
+    expect(state()).toEqual({ answering: false, waiting: true, withStaff: true });
+    useContactStore.getState().receive({ ...msg(13, 'staff'), waiting: false });
+    expect(state()).toEqual({ answering: false, waiting: false, withStaff: true });
+    // Снова отвечает персонаж: вернули ему.
+    useContactStore.getState().receive({ ...msg(14, 'character'), waiting: false });
+    expect(state()).toEqual({ answering: false, waiting: false, withStaff: false });
+  });
+
+  it('передача, обогнавшая ответ на запрос, не теряет «вопрос у разработчика»', async () => {
+    answers['/api/contact'] = () => {
+      useContactStore.getState().receive({ ...msg(11, 'character'), waiting: true });
+      return { ok: true, message: msg(10, 'player'), answering: true, waiting: false };
+    };
+    await useContactStore.getState().send('позовите человека', {});
+    expect(useContactStore.getState()).toMatchObject({ answering: false, waiting: true, withStaff: true });
+  });
+
   it('запомненный ответ уходит с главой, на которой спросили', async () => {
     useContactStore.setState({ openedId: '7', threads: [{ ...thread('7', 0), context: { chapter: 3 } }] });
     expect(await useContactStore.getState().remember('в', 'о')).toBe(true);

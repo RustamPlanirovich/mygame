@@ -16,14 +16,17 @@ import {
   kickMember,
   memberActions,
   promoteMember,
+  setRecruiting,
   type GuildActionResult,
   type GuildRole,
 } from '../../../utils/guildApi';
 import { formatVolume } from '../../../utils/marketApi';
-import { Alert } from '../../ui';
+import { useMarketStore } from '../../../features/marketStore';
+import { notify } from '../../../utils/notifications';
+import { Alert, Switch } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { disbandMessage } from './guildTexts';
+import { disbandMessage, inviteText } from './guildTexts';
 
 const ROLE: Record<GuildRole, { icon: string; label: string }> = {
   leader: { icon: '👑', label: 'Лидер' },
@@ -33,8 +36,8 @@ const ROLE: Record<GuildRole, { icon: string; label: string }> = {
 
 export function GuildRoleLabel({ role }: { role: GuildRole }) {
   return (
-    <span className="inline-flex items-center gap-1">
-      <GameIcon icon={ROLE[role].icon} size={14} />
+    <span className="whitespace-nowrap">
+      <GameIcon icon={ROLE[role].icon} size={14} className="mr-1 align-text-bottom" />
       {ROLE[role].label}
     </span>
   );
@@ -66,6 +69,7 @@ export function GuildMembers({
   const [pending, setPending] = useState<Pending | null>(null);
   const [busy, setBusy] = useState(false);
   const myId = getUserId();
+  const kickHours = useMarketStore((s) => s.guildRules?.kickHours ?? 0);
 
   const load = useCallback(async () => {
     const result = await fetchGuildMembers(guild.id);
@@ -73,12 +77,12 @@ export function GuildMembers({
     else setMembers(result.members);
   }, [guild.id]);
 
-  // Кто-то вступил, вышел или внёс в казну — список и вклады устарели.
+  // Гильдию перечитали — значит, в ней что-то сменилось: состав, роль, вклад или чьё-то имя.
   useEffect(() => {
     void load();
-  }, [load, guild.memberCount, guild.maxMembers, guild.myRole, guild.treasury]);
+  }, [load, guild]);
 
-  const run = async (action: Pending) => {
+  const run = async (action: Pick<Pending, 'run' | 'leaves'>) => {
     if (busy) return;
     setBusy(true);
     setError(null);
@@ -89,12 +93,21 @@ export function GuildMembers({
       return;
     }
     if (!result.ok) setError(result.error ?? null);
-    // И после отказа: «роль уже изменилась» значит, что список на экране старый.
-    void load();
+    // И после отказа: «роль уже изменилась» значит, что список на экране старый. Он перечитается вслед за гильдией.
     onChanged();
   };
 
   const isLeader = guild.myRole === 'leader';
+  const alone = (guild.memberCount ?? 0) <= 1;
+
+  const invite = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteText(guild));
+      notify.success('Приглашение скопировано');
+    } catch {
+      setError('Браузер не дал скопировать. Отправьте другу тег гильдии — по нему её найдут.');
+    }
+  };
 
   return (
     <div className="rounded-md border border-edge bg-surface-3 p-3">
@@ -134,7 +147,7 @@ export function GuildMembers({
                       disabled={busy}
                       onClick={() => setPending({
                         title: 'Сделать офицером?',
-                        message: `${m.playerName} сможет исключать рядовых участников и назначать офицеров.`,
+                        message: `${m.playerName} сможет тратить казну на усиления, исключать рядовых участников и назначать офицеров.`,
                         confirmText: 'Сделать офицером',
                         run: () => promoteMember(guild.id, m.playerId, 'member'),
                       })}
@@ -164,7 +177,7 @@ export function GuildMembers({
                       disabled={busy}
                       onClick={() => setPending({
                         title: 'Понизить до участника?',
-                        message: `${m.playerName} больше не сможет исключать участников.`,
+                        message: `${m.playerName} больше не сможет тратить казну и исключать участников.`,
                         confirmText: 'Понизить',
                         run: () => demoteMember(guild.id, m.playerId),
                       })}
@@ -179,7 +192,7 @@ export function GuildMembers({
                       disabled={busy}
                       onClick={() => setPending({
                         title: 'Исключить из гильдии?',
-                        message: `${m.playerName} потеряет бонусы гильдии и доступ к её чату. Внесённое в казну не возвращается.`,
+                        message: `${m.playerName} потеряет бонусы гильдии и доступ к её чату. Внесённое в казну не возвращается.${kickHours > 0 ? ` Вернуться можно будет только через ${kickHours} ч.` : ''}`,
                         confirmText: 'Исключить',
                         run: () => kickMember(guild.id, m.playerId),
                       })}
@@ -192,6 +205,30 @@ export function GuildMembers({
             );
           })}
         </ul>
+      )}
+
+      {alone && !guild.membershipClosed && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+          <p className="min-w-0 flex-1 basis-48 text-xs text-content-secondary">
+            Позовите других: «Гильдия» → «Найти» → <b className="text-content-primary">{guild.tag}</b>. Чем больше активных, тем
+            сильнее усиления.
+          </p>
+          <button type="button" className="btn hud-touch shrink-0" onClick={() => void invite()}>
+            Скопировать приглашение
+          </button>
+        </div>
+      )}
+
+      {isLeader && (
+        <Switch
+          className="mt-3 border-t border-edge pt-3"
+          checked={guild.recruiting !== false}
+          disabled={busy}
+          onChange={(open) => void run({ run: () => setRecruiting(guild.id, open) })}
+          hint={guild.recruiting === false ? 'В списке гильдий стоит «набор закрыт»' : 'Вступить может любой, одним нажатием'}
+        >
+          Принимать новых участников
+        </Switch>
       )}
 
       {isLeader && (

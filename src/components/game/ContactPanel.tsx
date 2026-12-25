@@ -5,7 +5,7 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, Check, Send } from 'lucide-react';
+import { ArrowLeft, Check } from 'lucide-react';
 import { useChatStore } from '../../features/chatStore';
 import { MAX_CONTACT_LENGTH, useContactStore, type ContactThread } from '../../features/contactStore';
 import { useGameStore } from '../../features/gameStore';
@@ -17,6 +17,8 @@ import type { ContactMessagePayload } from '../../utils/serverStream';
 import { formatWhen } from '../../utils/adminFormat';
 import { openAdmin } from '../../features/adminWindow';
 import { EmptyState } from '../ui';
+import { OWN_DIALOG } from '../../utils/contactDraft';
+import { MessageComposer } from './MessageComposer';
 
 /** Где игрок застрял. Уходит вместе с вопросом, чтобы не переспрашивать «а что у вас на экране». */
 function playerContext(): ContactThread['context'] {
@@ -66,7 +68,7 @@ function Dialog({ draftKey, messages, side, playerName, above, status, onSend, p
 
   const submit = async () => {
     const value = text.trim();
-    if (!value || sending) return;
+    if (!value || value.length > MAX_CONTACT_LENGTH || sending) return;
     setSending(true);
     const sent = await onSend(value);
     setSending(false);
@@ -91,31 +93,16 @@ function Dialog({ draftKey, messages, side, playerName, above, status, onSend, p
         {status && <p className="text-[11px] text-cyber-text-dim" role="status">{status}</p>}
       </div>
       {above?.(setText)}
-      <div className="flex items-end gap-2">
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value.slice(0, MAX_CONTACT_LENGTH))}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void submit();
-            }
-          }}
-          placeholder={placeholder}
-          aria-label={placeholder}
-          rows={3}
-          className="min-h-0 flex-1 resize-none rounded border border-cyber-border bg-cyber-bg-dark px-2 py-1.5 text-xs text-cyber-text placeholder:text-cyber-text-dim"
-        />
-        <button
-          type="button"
-          className="btn-primary hud-touch flex items-center gap-1 px-3 text-xs"
-          aria-label="Отправить"
-          disabled={sending || text.trim().length === 0}
-          onClick={() => void submit()}
-        >
-          <Send size={14} />
-        </button>
-      </div>
+      <MessageComposer
+        value={text}
+        onChange={setText}
+        onSend={() => void submit()}
+        placeholder={placeholder}
+        max={MAX_CONTACT_LENGTH}
+        countFrom={1500}
+        rows={3}
+        busy={sending}
+      />
     </>
   );
 }
@@ -127,6 +114,8 @@ function PlayerContact() {
   const markRead = useContactStore((s) => s.markRead);
   const character = useContactStore((s) => s.character);
   const answering = useContactStore((s) => s.answering);
+  const waiting = useContactStore((s) => s.waiting);
+  const withStaff = useContactStore((s) => s.withStaff);
 
   useEffect(() => { void load(); }, [load]);
   // Диалог на экране — ответ прочитан.
@@ -135,18 +124,32 @@ function PlayerContact() {
   return (
     <>
       <p className="text-[11px] leading-snug text-cyber-text-dim">
-        Не получается, непонятно или сломалось — напишите. {character
-          ? `Сначала отвечает ${character} с соседней станции, а чего не знает, передаёт разработчику.`
-          : 'Отвечает человек, который делает игру.'}{' '}
-        Ответ придёт сюда, даже если вы закроете вкладку. Диалог видят только вы и команда игры.
-        {character && ' Подробнее — в справке, статья «„Связь“: кто отвечает на вопросы».'}
+        {/* Пять строк мелкого серого нужны один раз — до первого письма; дальше важно только, кто отвечает сейчас. */}
+        {messages.length === 0
+          ? `Не получается, непонятно или сломалось — напишите. ${
+              character
+                ? `Сначала отвечает ${character} с соседней станции, а чего не знает, передаёт разработчику.`
+                : 'Отвечает человек, который делает игру.'
+            } Ответ придёт сюда, даже если вы закроете вкладку. Диалог видят только вы и команда игры.`
+          : withStaff || !character
+            ? 'Сейчас вам отвечает разработчик.'
+            : `Первым отвечает ${character}, чего не знает — передаёт разработчику.`}{' '}
+        <button type="button" className="place-link" onClick={() => useUiStore.getState().openHelp('contact')}>
+          Кто отвечает на вопросы<span aria-hidden="true"> ▸</span>
+        </button>
       </p>
       <Dialog
-        draftKey="own"
+        draftKey={OWN_DIALOG}
         messages={messages}
         side="player"
         playerName="Вы"
-        status={answering ? `${character ?? 'Соседняя станция'} ищет ответ…` : undefined}
+        status={
+          answering
+            ? `${character ?? 'Соседняя станция'} ищет ответ…`
+            : waiting
+              ? 'Вопрос у разработчика — он отвечает сам, не сразу. Можно закрыть: о новом ответе скажем.'
+              : undefined
+        }
         onSend={(text) => send(text, playerContext())}
         placeholder="Ваш вопрос…"
         empty="Задайте любой вопрос: что делать дальше, где что находится, что не работает."

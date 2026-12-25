@@ -56,14 +56,14 @@ export async function guildBansOf(db, playerId) {
   return rows.map((row) => ({ guildId: row.guild_id, until: row.until.getTime() }));
 }
 
-/** Что открывает каждый уровень — для «Что дают уровни» и строки «Уровень 2: +5 мест». */
+/** Что открывает каждый уровень, с первого: «Что дают уровни» и строка «Уровень 2: +5 мест» считают прибавку к прошлому. */
 function describeLevels() {
   const opens = (level) => [
     ...Object.keys(GUILD_BONUS_LEVEL).filter((bonus) => GUILD_BONUS_LEVEL[bonus] === level),
     ...(BOOST_PARAMS.ENABLED.get() && BOOST_PARAMS.SECOND_LEVEL.get() === level ? ['second_boost'] : []),
     ...(BOOST_PARAMS.ENABLED.get() && BOOST_PARAMS.THIRD_LEVEL.get() === level ? ['third_boost'] : []),
   ];
-  return Array.from({ length: MAX_GUILD_LEVEL - 1 }, (_, i) => i + 2).map((level) => ({
+  return Array.from({ length: MAX_GUILD_LEVEL }, (_, i) => i + 1).map((level) => ({
     level,
     experience: guildLevelExperience(level - 1),
     seats: guildSeats(level),

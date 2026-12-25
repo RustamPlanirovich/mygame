@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { BuildPanelCategory, TradeResourceType } from '../core/gameTypes';
+import { OWN_DIALOG, keepContactDraft } from '../utils/contactDraft';
 import { showsTile, tabsOf, trailAfterLink, trailAfterTile, type PanelPlace, type PanelTabs, type TileAt } from '../core/systems/panelTrail';
 
 /**
@@ -290,9 +291,15 @@ interface UiState {
   noticeSlot: HTMLElement | null;
   setNoticeSlot: (slot: HTMLElement | null) => void;
 
+  /** Статья, за которой пришли по ссылке: справка открывается сразу на ней (bigplan 77). Забирает HelpBrowser. */
+  helpEntry: string | null;
+  openHelp: (entryId: string) => void;
+  takeHelpEntry: () => void;
+
   /**
    * Недописанные письма в «Связи», по диалогу (bigplan 71): панель закрывают, чтобы посмотреть на
-   * карту и дописать, а текст пропадал вместе с ней. Не в сейве: это черновик, а не партия.
+   * карту и дописать, а текст пропадал вместе с ней. Не в сейве: это черновик, а не партия. Свой
+   * диалог игрока переживает и перезагрузку страницы (`utils/contactDraft.ts`).
    */
   contactDrafts: Record<string, string>;
   setContactDraft: (dialog: string, text: string) => void;
@@ -493,13 +500,22 @@ export const useUiStore = create<UiState>((set, get) => ({
   noticeSlot: null,
   setNoticeSlot: (noticeSlot) => set({ noticeSlot }),
 
+  helpEntry: null,
+  openHelp: (helpEntry) => set((state) => ({ ...goTo(state, 'help'), helpEntry })),
+  takeHelpEntry: () => set((state) => (state.helpEntry === null ? state : { helpEntry: null })),
+
   contactDrafts: {},
-  setContactDraft: (dialog, text) =>
+  setContactDraft: (dialog, text) => {
+    if (dialog === OWN_DIALOG) keepContactDraft(text);
     set((state) => {
       const { [dialog]: _old, ...rest } = state.contactDrafts;
       return { contactDrafts: text ? { ...rest, [dialog]: text } : rest };
-    }),
-  clearContactDrafts: () => set({ contactDrafts: {} }),
+    });
+  },
+  clearContactDrafts: () => {
+    keepContactDraft('');
+    set({ contactDrafts: {} });
+  },
 }));
 
 function dedupe(keys: string[]): string[] {

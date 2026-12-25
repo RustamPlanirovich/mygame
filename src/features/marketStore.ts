@@ -11,6 +11,9 @@ import type {
   OrderBookDTO,
   TraderProfileDTO,
   TradeGuildDTO,
+  GuildBanDTO,
+  GuildResponse,
+  GuildRulesDTO,
   TradeResourceType,
   OrderType,
   VaultResource,
@@ -31,8 +34,8 @@ import {
 // Ради объявлений: параметры биржи должны стоять в «Редакторе игры», даже если форму ордера не открывали.
 import '../core/constants/exchangeParams';
 import * as api from '../utils/marketApi';
-import type { GuildChatMessage, PendingTransaction } from '../utils/marketApi';
-import { humanizeError } from './chatStore';
+import type { PendingTransaction } from '../utils/marketApi';
+import { useChatStore } from './chatStore';
 import { serverErrorText } from '../core/i18n/serverError';
 import { D } from '../core/math/format';
 import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
@@ -67,6 +70,19 @@ function indexBalances(balances: VaultBalanceDTO[]): Record<string, VaultBalance
   const map: Record<string, VaultBalanceDTO> = {};
   for (const b of balances) map[b.resource] = b;
   return map;
+}
+
+/** Поправка к часам сервера: сроки гильдии показываем по часам игрока, а они бывают неверны. */
+const clockShift = (serverNow?: number): number => (serverNow === undefined ? 0 : Date.now() - serverNow);
+
+/** Всё, что говорит ответ «моя гильдия»: она сама, правила, а без неё — куда пока не вернуться. */
+function ownGuildPatch({ guild, rules, bans = [], serverNow }: GuildResponse) {
+  const shift = clockShift(serverNow);
+  return {
+    myGuild: guild ?? null,
+    guildBans: bans.map((ban) => ({ ...ban, until: ban.until + shift })),
+    ...(rules && { guildRules: rules }),
+  };
 }
 
 /** Сообщение об ошибке из ответа сервера: пояснение для игрока, а код на экран не выходит (bigplan 73). */
@@ -114,7 +130,10 @@ interface MarketState {
   guilds: TradeGuildDTO[];
   guildsTotal: number;
   selectedGuild: TradeGuildDTO | null;
-  guildChat: GuildChatMessage[];
+  /** Что даёт гильдия и её уровни; null — сервер ещё не ответил. */
+  guildRules: GuildRulesDTO | null;
+  /** Гильдии, из которых игрока недавно исключили: туда пока не вернуться. */
+  guildBans: GuildBanDTO[];
   
   // Pending транзакции
   pendingTransactions: PendingTransaction[];
@@ -202,10 +221,6 @@ interface MarketActions {
   demoteMember: (targetPlayerId: string) => Promise<boolean>;
   kickMember: (targetPlayerId: string) => Promise<boolean>;
   depositToTreasury: (amount: number) => Promise<boolean>;
-  
-  // Чат гильдии
-  fetchGuildChat: () => Promise<void>;
-  sendGuildMessage: (message: string, chapter?: number) => Promise<boolean>;
   
   /**
    * Pending-транзакции: ТОЛЬКО ЧТЕНИЕ (bigplan.md, пункт 33). Расчёт делает сервер,
@@ -319,7 +334,8 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   guilds: [],
   guildsTotal: 0,
   selectedGuild: null,
-  guildChat: [],
+  guildRules: null,
+  guildBans: [],
   
   pendingTransactions: [],
 
@@ -629,7 +645,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     try {
       const result = await api.getMyGuild();
       if (result.ok) {
-        set({ myGuild: result.guild || null });
+        set(ownGuildPatch(result));
       } else {
         set({ error: errorText(result, 'Ошибка загрузки гильдии') });
       }
@@ -643,7 +659,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   refreshMyGuild: async () => {
     try {
       const result = await api.getMyGuild();
-      if (result.ok) set({ myGuild: result.guild || null });
+      if (result.ok) set(ownGuildPatch(result));
     } catch {
       // Связи нет: действующие усиления кончатся в свой срок сами, а список догрузит переподключение.
     }
@@ -654,7 +670,12 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     try {
       const result = await api.getGuilds(50, 0, search);
       if (result.ok) {
-        set({ guilds: result.guilds, guildsTotal: result.total });
+        const shift = clockShift(result.serverNow);
+        const guilds = result.guilds.map((guild) => ({
+          ...guild,
+          liveBoosts: guild.liveBoosts?.map((boost) => ({ ...boost, endsAt: boost.endsAt + shift })),
+        }));
+        set({ guilds, guildsTotal: result.total, ...(result.rules && { guildRules: result.rules }) });
       } else {
         set({ error: errorText(result, 'Ошибка загрузки гильдий') });
       }
@@ -727,7 +748,7 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
     try {
       const result = await api.leaveGuild(myGuild.id);
       if (result.ok) {
-        set({ myGuild: null, guildChat: [] });
+        set({ myGuild: null });
         return true;
       } else {
         set({ error: errorText(result, 'Ошибка выхода из гильдии') });
@@ -826,45 +847,6 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
       return false;
     } finally {
       set({ isLoading: false });
-    }
-  },
-  
-  // ==========================================
-  // ЧАТ ГИЛЬДИИ
-  // ==========================================
-  
-  fetchGuildChat: async () => {
-    const { myGuild } = get();
-    if (!myGuild) return;
-    
-    try {
-      const result = await api.getGuildChat(myGuild.id);
-      if (result.ok) {
-        set({ guildChat: result.messages });
-      }
-    } catch (e) {
-      console.error('Error fetching guild chat:', e);
-    }
-  },
-  
-  sendGuildMessage: async (message, chapter) => {
-    const { myGuild } = get();
-    if (!myGuild) return false;
-    
-    try {
-      const result = await api.sendGuildMessage(myGuild.id, message, chapter);
-      if (result.ok && result.message) {
-        set(state => ({
-          guildChat: [...state.guildChat, result.message!]
-        }));
-        return true;
-      } else {
-        set({ error: humanizeError(result.error) });
-        return false;
-      }
-    } catch (e) {
-      set({ error: String(e) });
-      return false;
     }
   },
   
@@ -1237,6 +1219,8 @@ let boostTimer: ReturnType<typeof setTimeout> | undefined;
 let shownDiscount = 0;
 useMarketStore.subscribe((state, previous) => {
   if (state.myGuild === previous.myGuild) return;
+  // Вышли, исключили, распустили — переписка прежней гильдии оставалась в «Чате» до перезагрузки (bigplan 77).
+  if (previous.myGuild && previous.myGuild.id !== state.myGuild?.id) useChatStore.getState().forgetGuild();
   const now = Date.now();
   const boosts = guildBoostsForMe(state.myGuild?.boosts, now);
   setGuildBoosts(boosts);

@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useRef, useState } from 'react';
-import { connectServerStream, type ContactMessagePayload, type GuildChangedPayload, type MarketOrderPayload } from '../utils/serverStream';
+import { connectServerStream, type ContactMessagePayload, type MarketOrderPayload } from '../utils/serverStream';
 import { useChatStore } from '../features/chatStore';
 import { countUnread, useContactStore } from '../features/contactStore';
 import { useUiStore } from '../features/uiStore';
@@ -25,9 +25,7 @@ import { rememberSaveRevision } from '../features/saveRevision';
 import { resourceLabel } from '../core/i18n/label';
 import { TRADE_LABEL } from '../core/constants/labels';
 import { describeGrant, measureGrant, parseGrantDeltas } from '../core/systems/adminGrant';
-import { GUILD_BOOST_INFO, guildBoostStrengthText } from '../core/systems/guildBoosts';
 import { notify } from '../utils/notifications';
-import { getUserId } from '../utils/settingsApi';
 import type { ResourceType, TradeResourceType } from '../core/gameTypes';
 
 export type StreamStatus = 'connecting' | 'open' | 'closed';
@@ -93,17 +91,6 @@ const notifyAnswer = (last?: ContactMessagePayload) =>
     sticky: true,
     log: true,
   });
-
-/** Гильдия или состав её усилений изменились: панель и шаг игры берут их из одного ответа (подписка в marketStore). */
-export async function applyGuildChange({ boost }: GuildChangedPayload): Promise<void> {
-  const refreshed = useMarketStore.getState().refreshMyGuild();
-  // Купивший видит результат в панели; вкладка старой сборки может не знать нового усиления.
-  if (boost && boost.buyerId !== getUserId() && Object.hasOwn(GUILD_BOOST_INFO, boost.kind)) {
-    const { title, effect } = GUILD_BOOST_INFO[boost.kind];
-    notify.success(`Гильдия включила «${title}»: ${effect(guildBoostStrengthText(boost.strength))}`, 8000);
-  }
-  await refreshed;
-}
 
 /**
  * Догнать пропущенное за разрыв связи (аудит 12.2026, п. 97).
@@ -173,7 +160,8 @@ export function useServerStream(): StreamStatus {
             break;
 
           case 'guild.changed':
-            void applyGuildChange(event.payload);
+            // Панель и шаг игры берут гильдию из одного ответа, а словами о случившемся говорит `player.notice`.
+            void useMarketStore.getState().refreshMyGuild();
             break;
 
           case 'announcement.changed':
@@ -203,6 +191,8 @@ export function useServerStream(): StreamStatus {
 
           case 'player.renamed':
             useChatStore.getState().rename(event.payload.playerId, event.payload.name);
+            // Состав гильдии на экране стоит со старым именем, пока его не перечитать.
+            if (useUiStore.getState().section === 'guild') void useMarketStore.getState().refreshMyGuild();
             break;
 
           case 'name.removed':

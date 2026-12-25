@@ -1,7 +1,9 @@
 /** Деньги гильдии словами: взнос спрашивает и называет сумму, роспуск — всё, что пропадёт (bigplan 73). */
 import { describe, expect, it } from 'vitest';
 import type { GuildBoostsDTO } from '../../../core/gameTypes.market';
-import { checkDeposit, depositQuestion, disbandMessage, freeVaultCredits, leaveMessage, treasuryShortage } from './guildTexts';
+import {
+  checkDeposit, depositQuestion, disbandMessage, freeVaultCredits, guildNowText, inviteText, leaveMessage, treasuryShortage,
+} from './guildTexts';
 
 const HOUR = 3_600_000;
 const NOW = 1_000_000;
@@ -13,7 +15,7 @@ const boosts = (active: Partial<GuildBoostsDTO['active'][number]>[]): GuildBoost
 
 describe('Взнос в казну', () => {
   it('сумма больше сейфа не проходит и сказано, сколько не хватает', () => {
-    expect(checkDeposit('500', '465')).toEqual({ amount: null, problem: 'В сейфе биржи не хватает 35 ₡.' });
+    expect(checkDeposit('500', '465')).toEqual({ amount: null, problem: 'В сейфе биржи не хватает 35 ₡.', wanted: '500' });
     expect(checkDeposit('465', '465')).toEqual({ amount: '465', problem: null });
     expect(checkDeposit('12,5', '465').amount).toBe('12.5');
   });
@@ -33,9 +35,12 @@ describe('Взнос в казну', () => {
   });
 
   it('вопрос называет точную сумму, гильдию и то, что деньги не вернуть', () => {
-    const question = depositQuestion('100000', 'Дальняя связь');
+    const question = depositQuestion('100000', 'Дальняя связь', 0);
     expect(question.title.replace(/\s/g, ' ')).toBe('Внести 100 000 ₡ в казну «Дальняя связь»?');
     expect(question.message).toContain('Вернуть взнос нельзя');
+    // Ноль — тоже ответ: ждали, что взнос поднимет уровень.
+    expect(question.message).toContain('Опыт гильдии: +0.');
+    expect(depositQuestion('1', 'Г', null).message).not.toContain('Опыт');
   });
 });
 
@@ -54,6 +59,7 @@ describe('Что пропадёт', () => {
 
   it('уходящий теряет только то, что действовало на него', () => {
     expect(leaveMessage(boosts([{}, { kind: 'fee', forMe: false }]), NOW)).toContain('кончатся усиления: «Общая смена» (ещё 5 ч 0 мин).');
+    expect(leaveMessage(boosts([{}]), NOW)).toContain('Вернётесь — эти уже не подействуют');
     expect(leaveMessage(boosts([{ forMe: false }]), NOW)).not.toContain('усиления');
   });
 });
@@ -61,4 +67,23 @@ describe('Что пропадёт', () => {
 it('казна: сколько есть, сколько нужно и сколько не хватает', () => {
   expect(treasuryShortage('50', '100')).toBe('В казне 50 из 100 ₡ — не хватает 50 ₡');
   expect(treasuryShortage('100', '100')).toBeNull();
+});
+
+describe('Чужая гильдия в «Найти»', () => {
+  it('что включено, сколько ещё и сколько активных; кончившееся не названо', () => {
+    const live = [
+      { kind: 'production' as const, strength: 4, endsAt: NOW + 23 * HOUR },
+      { kind: 'fee' as const, strength: 0.5, endsAt: NOW + HOUR },
+      { kind: 'research' as const, strength: 6, endsAt: NOW },
+    ];
+    expect(guildNowText({ liveBoosts: live, activeMembers: 2 }, NOW)).toBe(
+      'Сейчас: «Общая смена» +4%, ещё 23 ч 0 мин; «Торговая сеть» −0,5 п. п., ещё 1 ч 0 мин · активных 2',
+    );
+    expect(guildNowText({ liveBoosts: live.slice(2), activeMembers: 1 }, NOW)).toBe('Усилений сейчас нет · активных 1');
+    expect(guildNowText({}, NOW)).toBe('Усилений сейчас нет · активных 0');
+  });
+
+  it('приглашение называет гильдию и тег, по которому её ищут', () => {
+    expect(inviteText({ name: 'Дальняя связь', tag: 'DAL' })).toMatch(/«Дальняя связь».*наберите DAL/);
+  });
 });

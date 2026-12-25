@@ -74,6 +74,10 @@ export const isMissed = (notice: Pick<Notification, 'read' | 'routine'>): boolea
 export const missedCount = (notices: readonly Pick<Notification, 'read' | 'routine'>[]): number =>
   notices.reduce((sum, notice) => sum + (isMissed(notice) ? 1 : 0), 0);
 
+/** Непросмотренные, которые ведут в это место, — для значка на его пункте меню. Сервер шлёт их со ссылкой. */
+export const missedLinked = (notices: readonly Pick<Notification, 'id' | 'read' | 'routine' | 'link'>[], to: GoalTarget['to']): string[] =>
+  notices.filter((notice) => isMissed(notice) && notice.link?.to === to).map((notice) => notice.id);
+
 /** Отметить прочитанными. Менять нечего — та же ссылка: список держит подписчиков. null — все. */
 export function markRead(notices: Notification[], ids: ReadonlySet<string> | null): Notification[] {
   const fits = (notice: Notification) => !notice.read && (ids === null || ids.has(notice.id));

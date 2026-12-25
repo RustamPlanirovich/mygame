@@ -11,7 +11,7 @@
  * который считается из игровых данных. На узкой ширине они сменяют друг друга: две колонки по 200px нечитаемы.
  */
 
-import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Book, MessageSquare, Search, X } from 'lucide-react';
 import { EmptyState, Modal } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
@@ -30,13 +30,11 @@ import { useUiStore } from '../../../features/uiStore';
 import { CHAPTERS, selectChapterPrestige } from '../../../core/constants/chapters';
 import { resourceLabel } from '../../../core/i18n/label';
 import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
+import { OWN_DIALOG } from '../../../utils/contactDraft';
 import { hasMouse } from '../../../utils/pointer';
 
 /** Что стоит в правой колонке модалки, пока ничего не выбрано: с этого начинается любая партия. */
 const DEFAULT_ENTRY_ID = 'quickstart';
-
-/** Черновик собственного диалога в «Связи» — тот же ключ, что у ContactPanel. */
-const OWN_DIALOG = 'own';
 
 const REFERENCE_OF: Record<CatalogItem['kind'], string> = { buildings: 'ref-buildings', resources: 'ref-resources' };
 
@@ -228,9 +226,12 @@ export const HelpBrowser: React.FC<{ layout?: 'split' | 'stacked'; onLeave?: () 
   onLeave,
 }) => {
   const [query, setQuery] = useState('');
-  const [view, setView] = useState<View | null>(null);
+  // Пришли по ссылке на статью — она и открыта: «в справке, статья „…“» заставляло искать её самому (bigplan 77).
+  const [asked] = useState(() => useUiStore.getState().helpEntry);
+  useEffect(() => useUiStore.getState().takeHelpEntry(), []);
+  const [view, setView] = useState<View | null>(asked ? { entryId: asked, itemId: null } : null);
   /** Там, где колонка одна: на экране оглавление или статья. */
-  const [showContents, setShowContents] = useState(true);
+  const [showContents, setShowContents] = useState(!asked);
   const [mouse] = useState(hasMouse);
   const input = useRef<HTMLInputElement>(null);
 
