@@ -47,6 +47,27 @@ describe('место кружка сигнала', () => {
     expect(signalSpot({ x: 500, y: 300 }, size, foot, [all], GAP)).toEqual({ x: 500, y: 300 });
   });
 
+  it('щель ровно по кружку: с полем не влезает — встаёт впритык', () => {
+    const small: Footprint = { left: 30, right: 30, up: 30, down: 30 };
+    const top = { left: 0, top: 0, right: 1000, bottom: 300 };
+    const bottom = { left: 0, top: 365, right: 1000, bottom: 700 };
+    const at = signalSpot({ x: 500, y: 200 }, size, small, [top, bottom], GAP);
+    expect(at.x).toBe(500);
+    expect(at.y).toBeGreaterThanOrEqual(330);
+    expect(at.y).toBeLessThanOrEqual(335);
+  });
+
+  it('щели не хватает — перекрывает меньше всего, а не то, на что выпал', () => {
+    const small: Footprint = { left: 30, right: 30, up: 30, down: 30 };
+    const top = { left: 0, top: 0, right: 1000, bottom: 300 };
+    const bottom = { left: 0, top: 350, right: 1000, bottom: 700 };
+    const at = signalSpot({ x: 500, y: 200 }, size, small, [top, bottom], GAP);
+    expect(at.x).toBe(500);
+    // Щель в 50, кружок в 60: заходит на соседа на 10, а не лежит на нём целиком.
+    expect(at.y).toBeGreaterThanOrEqual(320);
+    expect(at.y).toBeLessThanOrEqual(330);
+  });
+
   it('пустые плашки не мешают', () => {
     expect(signalSpot({ x: 500, y: 300 }, size, foot, [{ left: 400, top: 200, right: 400, bottom: 400 }], GAP)).toEqual({ x: 500, y: 300 });
   });

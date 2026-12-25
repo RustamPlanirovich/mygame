@@ -28,30 +28,50 @@ export function signalSpot(
   const maxX = size.w - foot.right;
   const maxY = size.h - foot.down;
   const inside = { x: clamp(want.x, foot.left, Math.max(foot.left, maxX)), y: clamp(want.y, foot.up, Math.max(foot.up, maxY)) };
-  // Куда нельзя центру: каждое препятствие, раздвинутое на след сигнала.
-  const zones = obstacles
-    .filter((o) => o.right > o.left && o.bottom > o.top)
-    .map((o) => ({
-      left: o.left - gap - foot.right,
-      right: o.right + gap + foot.left,
-      top: o.top - gap - foot.down,
-      bottom: o.bottom + gap + foot.up,
-    }));
-  const free = (x: number, y: number) =>
-    x >= foot.left && x <= maxX && y >= foot.up && y <= maxY && !zones.some((z) => x > z.left && x < z.right && y > z.top && y < z.bottom);
+  const real = obstacles.filter((o) => o.right > o.left && o.bottom > o.top);
+  /** Насколько след сигнала с центром здесь ложится на соседей: площадь. */
+  const covered = (x: number, y: number) =>
+    real.reduce((sum, o) => {
+      const w = Math.min(o.right, x + foot.right) - Math.max(o.left, x - foot.left);
+      const h = Math.min(o.bottom, y + foot.down) - Math.max(o.top, y - foot.up);
+      return sum + Math.max(0, w) * Math.max(0, h);
+    }, 0);
 
-  // Ближайшая свободная точка — либо сама `want`, либо на краю какой-то зоны, либо на пересечении двух краёв.
-  let best: { x: number; y: number } | null = null;
-  let bestDistance = Infinity;
-  for (const x of [inside.x, ...zones.flatMap((z) => [z.left, z.right])]) {
-    for (const y of [inside.y, ...zones.flatMap((z) => [z.top, z.bottom])]) {
-      const distance = (x - inside.x) ** 2 + (y - inside.y) ** 2;
-      if (distance < bestDistance && free(x, y)) {
-        best = { x, y };
-        bestDistance = distance;
+  /*
+   * Ближайшая свободная точка — либо сама `want`, либо на краю какой-то зоны, либо на пересечении двух краёв. С полем
+   * не нашлось — впритык; не нашлось и так — где перекроет меньше всего: на телефоне с развёрнутой целью и репликами
+   * ИКАРа остаётся щель в полсотни точек, и кружок ложился на главную кнопку цели.
+   */
+  let least = inside;
+  let leastCovered = covered(inside.x, inside.y);
+  for (const margin of [gap, 0]) {
+    // Куда нельзя центру: каждое препятствие, раздвинутое на след сигнала.
+    const zones = real.map((o) => ({
+      left: o.left - margin - foot.right,
+      right: o.right + margin + foot.left,
+      top: o.top - margin - foot.down,
+      bottom: o.bottom + margin + foot.up,
+    }));
+    const free = (x: number, y: number) => !zones.some((z) => x > z.left && x < z.right && y > z.top && y < z.bottom);
+    let best: { x: number; y: number } | null = null;
+    let bestDistance = Infinity;
+    for (const x of [inside.x, ...zones.flatMap((z) => [z.left, z.right])]) {
+      for (const y of [inside.y, ...zones.flatMap((z) => [z.top, z.bottom])]) {
+        if (x < foot.left || x > maxX || y < foot.up || y > maxY) continue;
+        const distance = (x - inside.x) ** 2 + (y - inside.y) ** 2;
+        if (distance < bestDistance && free(x, y)) {
+          best = { x, y };
+          bestDistance = distance;
+        }
+        const area = covered(x, y);
+        if (area < leastCovered) {
+          least = { x, y };
+          leastCovered = area;
+        }
       }
     }
+    if (best) return best;
   }
-  // Свободного места нет — пусть лучше перекроет соседа, чем пропадёт: сигнал ждёт пятнадцать секунд.
-  return best ?? inside;
+  // Не пропадать же совсем: сигнал ждёт пятнадцать секунд.
+  return least;
 }
