@@ -71,10 +71,12 @@ export function ScenarioGuide() {
     if (longAway) setReminding(true);
   }, [longAway]);
   useEffect(() => {
-    if (!sectionOpen && !inHand) return;
+    // На компьютере раздел стоит сбоку и карточке не мешает, а открыт он бывает уже при загрузке — прошлым сеансом:
+    // напоминание сворачивалось, не успев показаться (bigplan 77).
+    if (!inHand && !(small && sectionOpen)) return;
     setMobileOpen(false);
     setReminding(false);
-  }, [sectionOpen, inHand]);
+  }, [small, sectionOpen, inHand]);
   useBackLayer(small && (mobileOpen || reminding), () => {
     setMobileOpen(false);
     setReminding(false);

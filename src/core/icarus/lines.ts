@@ -382,10 +382,12 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     text: 'С возвращением. Станция работала без вас. На чём остановились — в карточке цели.',
     dynamicText: (state) => {
       const goal = scenarioGoal(state);
-      const stopped =
-        goal.kind === 'restart' ? 'Мы её прошли: дальше — перезапуск.' : `Остановились на цели: ${goal.brief}`;
+      const place =
+        goal.kind === 'restart'
+          ? `Глава ${goal.chapter} пройдена: дальше — перезапуск.`
+          : `Мы в главе ${goal.chapter}. Остановились на цели: ${goal.brief.replace(/[.!?…]$/, '')}.`;
       const full = producedStorageFull(state) ? ` Склады полны: ${fullStorageNames(state)}. ${roomAdvice(state)}` : '';
-      return `С возвращением. Вас не было ${roughTime(state.offlineMining?.elapsedSeconds ?? 0)}. Мы в главе ${goal.chapter}. ${stopped}${full}`;
+      return `С возвращением. Вас не было ${roughTime(state.offlineMining?.elapsedSeconds ?? 0)}. ${place}${full}`;
     },
     when: (state) => isLongAway(state) && placedBuildings(state) > 0,
   },

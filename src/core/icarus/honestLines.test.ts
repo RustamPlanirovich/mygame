@@ -196,7 +196,8 @@ describe('после долгого перерыва — на чём остан�
     expect(text).toContain(scenarioGoal(S()).brief);
     expect(text).not.toContain('Склады полны');
     fill('ore');
-    expect(say('welcome_back', S())).toContain('Склады полны: ');
+    // Цель — без точки на конце: фразы слипались.
+    expect(say('welcome_back', S())).toContain(`${scenarioGoal(S()).brief}. Склады полны: `);
   });
 
   it('звучит первой, раньше разбора прошлой волны', () => {
