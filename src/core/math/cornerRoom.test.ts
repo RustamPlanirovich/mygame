@@ -20,6 +20,12 @@ describe('место угла карты', () => {
     expect(cornerRoom(map, [button, icarus])).toEqual({ height: 60, line: 60, side: 0 });
   });
 
+  it('боком открытая мини-карта стоит рядом со строкой: полоса — над строкой, правее карты', () => {
+    const minimap = { left: 90, top: 700, right: 236, bottom: 878 };
+    const line = { left: 244, top: 846, right: 620, bottom: 878 };
+    expect(cornerRoom(map, [minimap, line])).toEqual({ height: 200, line: 54, side: 236 });
+  });
+
   it('пустой угол места не занимает; спрятанное не считается', () => {
     const hidden = { left: 0, top: 0, right: 0, bottom: 0 };
     expect(cornerRoom(map, [hidden])).toEqual({ height: 0, line: 0, side: 0 });

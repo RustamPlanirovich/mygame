@@ -12,17 +12,20 @@ export interface CornerRoom {
   height: number;
   /** От низа карты до верха строки ИКАРа: над ней стоят полоса «в руке» и полоса выделения. */
   line: number;
-  /** От левого края карты до правого края того, что стоит НАД строкой: полоса встаёт правее. */
+  /** От левого края карты до правого края того, что выше строки: полоса встаёт правее. */
   side: number;
 }
+
+/** Настолько соседу строки можно быть выше неё: полоса поднимется над обоими. Кто выше — того полоса обходит справа. */
+const LEVEL = 24;
 
 /** `items` — то, что стоит в углу, сверху вниз; строка ИКАРа — последняя. Прямоугольники экранные. */
 export function cornerRoom(map: ViewRect, items: readonly ViewRect[]): CornerRoom {
   const shown = items.filter((r) => r.bottom > r.top && r.right > r.left);
   const last = shown[shown.length - 1];
   if (!last) return { height: 0, line: 0, side: 0 };
-  // Боком на телефоне угол стоит в ряд: рядом со строкой — не над ней.
-  const above = shown.filter((r) => r.bottom <= last.top);
+  // Боком на телефоне угол стоит в ряд: кнопка карты вровень со строкой, а открытая карта выше неё вчетверо.
+  const above = shown.filter((r) => last.top - r.top > LEVEL);
   return {
     height: map.bottom - Math.min(...shown.map((r) => r.top)),
     line: map.bottom - Math.min(...shown.filter((r) => !above.includes(r)).map((r) => r.top)),

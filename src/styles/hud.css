@@ -1163,6 +1163,27 @@ body[data-hud] {
   min-height: 0;
   overflow-y: auto;
 }
+/* Свёрнутая цель на телефоне — две строки, боком одна: в три она съедала карту, а целиком открывается нажатием (bigplan 77). */
+@media (max-width: 767px), (max-height: 500px) {
+  .hud-guide button[aria-expanded='false'] > .flex-1 {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+@media (max-height: 500px) {
+  .hud-guide button[aria-expanded='false'] > .flex-1 {
+    -webkit-line-clamp: 1;
+  }
+  /* Развёрнутой карточке боком нужна вся высота: мини-карта сжимала её до одного заголовка. */
+  .hud-map:has(.hud-guide button[aria-expanded='true']) .hud-corner > :not(:last-child) {
+    display: none;
+  }
+  .hud-corner .max-h-48 {
+    max-height: 7rem;
+  }
+}
 /* Полоса выделения. «Снести» всегда на одном месте: подписи соседей после улучшения короче, и она вставала под палец,
  * нажимавший «Выключить» (bigplan 77). На телефоне — в первом ряду, боком — у правого края единственного. */
 @media (max-width: 767px) {
@@ -1179,7 +1200,7 @@ body[data-hud] {
     margin: 0 10px 0 0;
   }
   .hud-select-close {
-    order: 1;
+    order: 2;
   }
   .hud-select-actions > * {
     order: 3;

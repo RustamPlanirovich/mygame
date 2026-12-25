@@ -67,6 +67,11 @@ export function ScenarioGuide() {
   useEffect(() => {
     if (sectionOpen || inHand) setMobileOpen(false);
   }, [sectionOpen, inHand]);
+  // Невысокое окно: места хватает одному — раскрыли реплики ИКАРа, карточка сворачивается (bigplan 77).
+  const icarusOpen = useGameStore((s) => s.uiPrefs.layout.icarusLogExpanded);
+  useEffect(() => {
+    if (low && icarusOpen) setMobileOpen(false);
+  }, [low, icarusOpen]);
   useBackLayer(small && mobileOpen, () => setMobileOpen(false));
 
   /*
@@ -126,6 +131,7 @@ export function ScenarioGuide() {
           className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
           onClick={toggleCollapsed}
           title={collapsed ? 'Развернуть' : 'Свернуть'}
+          aria-expanded={!collapsed}
         >
           <Target size={13} className="shrink-0 text-cyber-green" />
           <span className={`min-w-0 flex-1 text-xs leading-snug text-cyber-green ${dismissed ? 'truncate' : ''}`}>
