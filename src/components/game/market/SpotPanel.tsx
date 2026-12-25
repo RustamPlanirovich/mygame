@@ -58,7 +58,7 @@ function DealCard({
   mood?: string | null;
   sumLabel: string;
   sum: Decimal;
-  tone: 'primary' | 'info';
+  tone: 'primary' | 'default';
   deal: SpotDeal;
   verb: string;
   onDeal: () => void;
@@ -75,7 +75,7 @@ function DealCard({
       {sum.gt(0) && (
         <p className="text-xs text-content-muted">
           {sumLabel}{' '}
-          <span className={`font-mono text-sm font-semibold tabular-nums ${tone === 'primary' ? 'text-accent' : 'text-info'}`}>
+          <span className="font-mono text-sm font-semibold tabular-nums text-content-primary">
             {formatNumber(sum)} ₡
           </span>
         </p>
@@ -215,7 +215,8 @@ export function SpotPanel() {
           mood={priceMood(quoteOf(good), good)}
           sumLabel="получите"
           sum={sell.credits}
-          tone="primary"
+          // Главная — та сторона, которая сейчас возможна: пустой склад пришли пополнять (bigplan 77).
+          tone={have.gte(0.02) ? 'primary' : 'default'}
           deal={sell}
           verb="Продать"
           onDeal={() => run('sell', sell.amount)}
@@ -232,7 +233,7 @@ export function SpotPanel() {
           price={buyPrice}
           sumLabel="заплатите"
           sum={buy.refusal ? buyPrice.mul(lock ? D(0) : want) : buy.credits}
-          tone="info"
+          tone={have.gte(0.02) ? 'default' : 'primary'}
           deal={buy}
           verb="Купить"
           onDeal={() => run('buy', buy.amount)}

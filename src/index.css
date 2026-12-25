@@ -331,17 +331,6 @@
     border-color: transparent;
   }
 
-  .btn-info {
-    @apply btn;
-    background: linear-gradient(180deg, rgb(var(--c-azure-300)) 0%, rgb(var(--c-azure-500)) 100%);
-    border-color: transparent;
-    color: var(--ink-950);
-    text-shadow: 0 1px rgb(0 0 0 / 0.2);
-  }
-  .btn-info:hover:not(:disabled) {
-    background: linear-gradient(180deg, rgb(var(--c-extra-info-light)) 0%, var(--info) 100%);
-    border-color: transparent;
-  }
 
   .btn-danger {
     @apply btn;
@@ -437,7 +426,7 @@
 
   /* ---- icon button: many icon-only buttons had no hit area ---- */
   .icon-btn {
-    @apply inline-flex items-center justify-center rounded-md transition-colors;
+    @apply relative inline-flex items-center justify-center rounded-md transition-colors;
     width: 2rem;
     height: 2rem;
     color: var(--text-muted);
@@ -875,7 +864,31 @@
      buttons inside dense rows and broke those layouts. */
   button:not(.icon-btn):not(.tab):not(.btn-xs):not(.place-link),
   [role='button'] {
-    min-height: 40px;
+    min-height: 44px;
+  }
+}
+
+/* Палец (bigplan 77). */
+@media (max-width: 767px), (pointer: coarse) {
+  /* Мельче 16 px — и Safari сам приближает экран при наборе, а обратно не отдаляет. */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 1rem !important;
+  }
+  /*
+   * Значок остаётся своего размера, а нажимается всё вокруг него. Вбок — только на 4 px: значки стоят рядами, и
+   * полный квадрат накрыл бы соседа.
+   */
+  .icon-btn::after {
+    content: '';
+    position: absolute;
+    inset: min(0px, calc((100% - 44px) / 2)) -4px;
+  }
+  /* Ссылка внутри текста: область выше и ниже строки, а сама строка не раздвигается. */
+  .place-link {
+    padding-block: 8px;
+    margin-block: -8px;
   }
 }
 

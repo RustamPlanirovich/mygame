@@ -277,7 +277,7 @@ function Shipyard({ now }: { now: number }) {
               </div>
               <button
                 type="button"
-                className="btn btn-primary hud-touch shrink-0 px-3 py-1 text-[0.75rem]"
+                className="btn hud-touch shrink-0 px-3 py-1 text-[0.75rem]"
                 disabled={short.length > 0}
                 onClick={() => buildShip(type)}
               >

@@ -141,10 +141,10 @@ export function DirectOffers() {
     return `В сейфе не хватает: ${what}. Внести можно, нажав «Принять».`;
   };
 
-  const button = (action: 'accept' | 'decline' | 'cancel', offer: DirectOfferDTO, label: string, tone: string) => (
+  const button = (action: 'accept' | 'decline' | 'cancel', offer: DirectOfferDTO, label: string) => (
     <button
       type="button"
-      className={`btn ${tone} hud-touch text-xs`}
+      className="btn hud-touch text-xs"
       disabled={offerBusyId === offer.id}
       onClick={() => setConfirming({ action, offer })}
     >
@@ -205,8 +205,8 @@ export function DirectOffers() {
         payHint={shortHint}
         renderActions={(offer) => (
           <div className="flex gap-1.5">
-            {button('accept', offer, 'Принять', 'btn-primary')}
-            {button('decline', offer, 'Отклонить', 'btn-ghost')}
+            {button('accept', offer, 'Принять')}
+            {button('decline', offer, 'Отклонить')}
           </div>
         )}
       />
@@ -215,9 +215,9 @@ export function DirectOffers() {
         offers={sections.toAll}
         now={now}
         payHint={shortHint}
-        renderActions={(offer) => button('accept', offer, 'Принять', 'btn-primary')}
+        renderActions={(offer) => button('accept', offer, 'Принять')}
       />
-      <OfferList title="Ваши" offers={sections.mine} now={now} renderActions={(offer) => button('cancel', offer, 'Отменить', 'btn-danger')} />
+      <OfferList title="Ваши" offers={sections.mine} now={now} renderActions={(offer) => button('cancel', offer, 'Отменить')} />
       {sections.closed.length > 0 && (
         <Fold title="Завершённые" note={sections.closed.length}>
           <OfferList offers={sections.closed} now={now} />
@@ -239,16 +239,16 @@ export function DirectOffers() {
         dismissOnBackdrop={false}
         footer={
           <div className="flex justify-end gap-2">
-            <button type="button" className="btn btn-ghost hud-touch text-xs" onClick={() => setConfirming(null)}>
+            <button type="button" className="btn hud-touch text-sm" onClick={() => setConfirming(null)}>
               Не сейчас
             </button>
             <button
               type="button"
-              className={`btn hud-touch text-xs ${confirming?.action === 'accept' ? 'btn-primary' : 'btn-danger'}`}
+              className="btn btn-primary hud-touch text-sm"
               onClick={runAction}
               disabled={confirming?.action === 'accept' && confirmingShort}
             >
-              {confirming?.action === 'accept' ? 'Принять' : 'Подтвердить'}
+              {confirming?.action === 'accept' ? 'Принять' : confirming?.action === 'decline' ? 'Отклонить' : 'Отменить предложение'}
             </button>
           </div>
         }

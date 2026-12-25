@@ -28,6 +28,14 @@ interface ConfirmDialogProps {
   showCancel?: boolean;
 }
 
+/** О серьёзности говорит значок. Кнопки были своих четырёх цветов, и жёлтая «Перезаписать» не была похожа ни на одну в игре (bigplan 77). */
+const LOOK = {
+  confirm: { icon: Info, tone: 'text-info' },
+  warning: { icon: AlertTriangle, tone: 'text-warning' },
+  alert: { icon: AlertTriangle, tone: 'text-danger' },
+  success: { icon: CheckCircle, tone: 'text-accent' },
+} as const;
+
 export const ConfirmDialog = ({
   isOpen,
   title,
@@ -64,37 +72,7 @@ export const ConfirmDialog = ({
 
   if (!isOpen) return null;
 
-  const getTypeStyles = () => {
-    switch (type) {
-      case 'warning':
-        return {
-          iconColor: 'text-yellow-500',
-          buttonColor: 'bg-yellow-600 hover:bg-yellow-500',
-          Icon: AlertTriangle,
-        };
-      case 'success':
-        return {
-          iconColor: 'text-green-500',
-          buttonColor: 'bg-green-600 hover:bg-green-500',
-          Icon: CheckCircle,
-        };
-      case 'alert':
-        return {
-          iconColor: 'text-red-500',
-          buttonColor: 'bg-red-600 hover:bg-red-500',
-          Icon: AlertTriangle,
-        };
-      default:
-        return {
-          iconColor: 'text-cyan-500',
-          buttonColor: 'bg-cyan-600 hover:bg-cyan-500',
-          Icon: Info,
-        };
-    }
-  };
-
-  const styles = getTypeStyles();
-  const { Icon } = styles;
+  const { icon: Icon, tone } = LOOK[type];
 
   return (
     <Modal
@@ -102,14 +80,14 @@ export const ConfirmDialog = ({
       onClose={dismiss}
       title={title}
       size="sm"
-      icon={<Icon className={`w-5 h-5 ${styles.iconColor}`} />}
+      icon={<Icon className={`h-5 w-5 ${tone}`} />}
       footer={
         <div className="flex gap-3 justify-end">
           {showCancel && (
             <button
               onClick={onCancel}
               data-autofocus
-              className="px-4 py-2 bg-gray-700 hover:bg-gray-600 text-white rounded transition-colors"
+              className="btn hud-touch"
             >
               {cancelText}
             </button>
@@ -122,7 +100,8 @@ export const ConfirmDialog = ({
               if (!onDismiss) onCancel();
             }}
             data-autofocus={showCancel ? undefined : true}
-            className={`px-4 py-2 ${styles.buttonColor} text-white rounded transition-colors`}
+            // Красная — только у согласия на необратимое: «ОК» под сообщением об ошибке ничего не уничтожает.
+            className={`btn ${type === 'alert' && showCancel ? 'btn-danger' : 'btn-primary'} hud-touch`}
           >
             {confirmText}
           </button>
@@ -131,9 +110,9 @@ export const ConfirmDialog = ({
     >
       <div className="p-4">
         {warning && <p className="mb-2 text-sm font-semibold text-warning">{warning}</p>}
-        <p className="text-gray-300 whitespace-pre-wrap">{message}</p>
+        <p className="whitespace-pre-wrap text-sm text-content-secondary">{message}</p>
         {blocks && <OutcomeBlocks blocks={blocks} className="mt-3" />}
-        {note && <p className="mt-3 text-sm text-gray-300">{note}</p>}
+        {note && <p className="mt-3 text-sm text-content-secondary">{note}</p>}
       </div>
     </Modal>
   );

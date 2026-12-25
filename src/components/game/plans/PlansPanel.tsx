@@ -16,11 +16,11 @@ import { usePlansStore } from '../../../features/plansStore';
 import type { PlanItemDraft, PlanItemPatch, ProductionPlan } from '../../../utils/plansApi';
 import { hasMouse } from '../../../utils/pointer';
 import { getCurrentSlotId } from '../../../utils/settingsApi';
-import { Alert, EmptyState, SkeletonRows } from '../../ui';
+import { Alert, EmptyState, Segmented, SkeletonRows } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { PlanCard } from './PlanCard';
+import { GOAL_KINDS } from './goalKinds';
 import { RefPicker } from './RefPicker';
-import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
 export function PlansPanel() {
   const plans = usePlansStore((s) => s.plans);
@@ -122,26 +122,15 @@ export function PlansPanel() {
             Что хотите получить? Выберите цель — список сразу подскажет, что для неё построить.
           </p>
 
-          <div className="flex gap-1">
-            {(['resource', 'building'] as const).map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => {
-                  setGoalKind(option);
-                  setGoalRef(null);
-                }}
-                className="flex-1 rounded border px-1.5 py-1 text-3xs font-semibold transition-colors"
-                style={{
-                  borderColor: goalKind === option ? 'var(--info)' : 'var(--edge)',
-                  background: goalKind === option ? cssColor(UI_COLOR.azure[400], 0.14) : 'var(--surface-3)',
-                  color: goalKind === option ? 'var(--info)' : 'var(--text-muted)',
-                }}
-              >
-                {option === 'resource' ? 'Нужен ресурс' : 'Нужно здание'}
-              </button>
-            ))}
-          </div>
+          <Segmented
+            label="Что нужно"
+            items={GOAL_KINDS}
+            value={goalKind}
+            onChange={(option) => {
+              setGoalKind(option);
+              setGoalRef(null);
+            }}
+          />
 
           <RefPicker
             kind={goalKind}
@@ -170,11 +159,11 @@ export function PlansPanel() {
               type="button"
               onClick={submitNew}
               disabled={title.trim().length === 0 || busy}
-              className="btn btn-info btn-xs flex-1"
+              className="btn btn-primary hud-touch flex-1"
             >
               {busy ? 'Создаю…' : 'Создать список'}
             </button>
-            <button type="button" onClick={resetForm} className="btn btn-ghost btn-xs">
+            <button type="button" onClick={resetForm} className="btn hud-touch">
               Отмена
             </button>
           </div>
@@ -183,8 +172,13 @@ export function PlansPanel() {
           </p>
         </div>
       ) : (
-        <button type="button" onClick={() => setCreating(true)} className="btn btn-info btn-xs btn-block">
-          <Plus size={12} />
+        // Главная — пока списков нет: дальше сюда приходят к уже начатому, а не заводить новый (bigplan 77).
+        <button
+          type="button"
+          onClick={() => setCreating(true)}
+          className={`btn ${loaded && activePlans.length === 0 ? 'btn-primary' : ''} btn-block hud-touch`}
+        >
+          <Plus size={16} />
           Новый список
         </button>
       )}
@@ -215,7 +209,7 @@ export function PlansPanel() {
           <button
             type="button"
             onClick={() => setShowArchive((v) => !v)}
-            className="btn btn-ghost btn-xs btn-block"
+            className="btn btn-ghost btn-block hud-touch"
           >
             {showArchive ? 'Скрыть архив' : `Архив (${archivedPlans.length})`}
           </button>

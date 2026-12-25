@@ -222,7 +222,7 @@ function Unlock({
 
   return (
     <div className="space-y-1">
-      <ActionButton tone="primary" onClick={() => void open()} reason={reason}>
+      <ActionButton tone={reason ? 'default' : 'primary'} onClick={() => void open()} reason={reason}>
         Открыть{price ? ` за ${price}` : ''}
       </ActionButton>
       {technology && (

@@ -239,7 +239,8 @@ export function OrderForm() {
         <VaultTopUp resource={selling ? resource : VAULT_CREDITS} shortfall={coverage.shortfall} />
       )}
 
-      <ActionButton block tone="primary" reason={reason} onClick={() => void createOrder()}>
+      {/* Не хватает в сейфе — следующий шаг выше, «Внести»: двух главных кнопок разом быть не должно (bigplan 77). */}
+      <ActionButton block tone={coverage?.shortfall.gt(0) ? 'default' : 'primary'} reason={reason} onClick={() => void createOrder()}>
         {selling ? 'Выставить продажу' : 'Выставить покупку'}
       </ActionButton>
       <PlacedOrder />
@@ -266,7 +267,6 @@ function PlacedOrder() {
         <>
           <ActionButton
             block
-            tone="info"
             reason={busy ? 'Переводим…' : null}
             onClick={() => void takeBought().then((r) => setFailure(r.ok ? null : (r.message ?? 'Не получилось.')))}
           >

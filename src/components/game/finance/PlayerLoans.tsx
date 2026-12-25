@@ -115,7 +115,7 @@ export function BorrowFromPlayers({ onTransfer }: { onTransfer: (preset: Transfe
                 <p className="text-xs text-content-muted">
                   {offer.lenderName} · репутация от {offer.minCreditScore} · предложение открыто до {shortDate(offer.expiresAt)}
                 </p>
-                <ActionButton block tone="primary" reason={refusal(offer)} onClick={() => void perform(() => borrow(offer))}>
+                <ActionButton block reason={refusal(offer)} onClick={() => void perform(() => borrow(offer))}>
                   Взять
                 </ActionButton>
                 {!busy && reputation >= offer.minCreditScore && <ToVaultButton need={collateral} have={vaultFree} onTransfer={onTransfer} />}

@@ -105,7 +105,7 @@ export function ProceduralGalaxies({ costMultiplier }: { costMultiplier: number 
             {gives.length > 0 && <p className="text-accent">{gives.map(({ text }) => text).join(' · ')}</p>}
             {galaxy.discovered && feature && <p className="text-content-muted">{specialFeatureText(feature)}</p>}
             {!galaxy.discovered && (
-              <ActionButton tone="primary" onClick={() => explore(galaxy.galaxyNumber)} reason={sandbox}>
+              <ActionButton onClick={() => explore(galaxy.galaxyNumber)} reason={sandbox}>
                 Исследовать
               </ActionButton>
             )}

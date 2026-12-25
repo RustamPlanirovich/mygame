@@ -20,7 +20,9 @@ import { baseFits, planStep, type PlanStep } from '../../../features/planSteps';
 import type { PlanItemDraft } from '../../../utils/plansApi';
 import { resourceLabel } from '../../../core/i18n/label';
 import { formatPrice } from '../../../core/math/format';
+import { Segmented } from '../../ui';
 import { GameIcon } from '../../ui/icons';
+import { GOAL_KINDS } from './goalKinds';
 import { RefPicker } from './RefPicker';
 import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
@@ -124,8 +126,8 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
 
   if (!open) {
     return (
-      <button type="button" onClick={() => setOpen(true)} className="btn btn-ghost btn-xs btn-block">
-        <Lightbulb size={12} />
+      <button type="button" onClick={() => setOpen(true)} className="btn btn-ghost btn-block hud-touch">
+        <Lightbulb size={16} />
         Подсказать цепочку
       </button>
     );
@@ -141,32 +143,21 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
           <Lightbulb size={11} />
           Что нужно, чтобы это сделать
         </span>
-        <button type="button" onClick={() => setOpen(false)} className="btn btn-ghost btn-xs">
+        <button type="button" onClick={() => setOpen(false)} className="btn btn-ghost hud-touch shrink-0 py-1 text-xs">
           Скрыть
         </button>
       </div>
 
-      <div className="flex gap-1">
-        {(['resource', 'building'] as const).map((option) => (
-          <button
-            key={option}
-            type="button"
-            onClick={() => {
-              setKind(option);
-              setRefId(null);
-              setChoice({});
-            }}
-            className="flex-1 rounded border px-1.5 py-1 text-3xs font-semibold transition-colors"
-            style={{
-              borderColor: kind === option ? 'var(--info)' : 'var(--edge)',
-              background: kind === option ? cssColor(UI_COLOR.azure[400], 0.14) : 'var(--surface-3)',
-              color: kind === option ? 'var(--info)' : 'var(--text-muted)',
-            }}
-          >
-            {option === 'resource' ? 'Нужен ресурс' : 'Нужно здание'}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        label="Что нужно"
+        items={GOAL_KINDS}
+        value={kind}
+        onChange={(option) => {
+          setKind(option);
+          setRefId(null);
+          setChoice({});
+        }}
+      />
 
       <RefPicker
         kind={kind}
@@ -194,7 +185,7 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
             {suggestions.map((s) => (
               <label
                 key={s.refId}
-                className="flex cursor-pointer items-start gap-1.5 rounded px-1 py-1 transition-colors hover:bg-white/[0.05]"
+                className="hud-touch flex cursor-pointer items-start gap-1.5 rounded px-1 py-1 transition-colors hover:bg-white/[0.05]"
               >
                 <input
                   type="checkbox"
@@ -228,9 +219,9 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
             type="button"
             onClick={addChecked}
             disabled={checked.length === 0 || busy}
-            className="btn btn-info btn-xs btn-block"
+            className="btn btn-primary btn-block hud-touch"
           >
-            <Plus size={12} />
+            <Plus size={16} />
             {busy ? 'Добавляю…' : `Добавить отмеченные (${checked.length})`}
           </button>
         </>

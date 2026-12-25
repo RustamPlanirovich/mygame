@@ -56,7 +56,7 @@ function BuildNeeds({ building }: { building: Building }) {
   );
 }
 
-function QuestCard({ quest, onClaim }: { quest: Quest; onClaim?: () => void }) {
+function QuestCard({ quest, main = false, onClaim }: { quest: Quest; main?: boolean; onClaim?: () => void }) {
   const [open, setOpen] = useState(false);
   const building = useGameStore((s) => s.buildings.find((b) => b.id === quest.target));
   const done = quest.isCompleted;
@@ -79,7 +79,7 @@ function QuestCard({ quest, onClaim }: { quest: Quest; onClaim?: () => void }) {
           </p>
         </div>
         {done && onClaim && (
-          <button type="button" className="btn btn-primary hud-touch shrink-0" onClick={onClaim}>
+          <button type="button" className={`btn ${main ? 'btn-primary' : ''} hud-touch shrink-0`} onClick={onClaim}>
             Забрать
           </button>
         )}
@@ -124,7 +124,7 @@ export const QuestsPanel = ({ quests, onClaimReward }: QuestsPanelProps) => {
         <section className="space-y-1.5">
           <h3 className="text-sm font-semibold text-content-primary">Готово — заберите награду</h3>
           {ready.map((quest) => (
-            <QuestCard key={quest.id} quest={quest} onClaim={onClaimReward && (() => onClaimReward(quest.id))} />
+            <QuestCard key={quest.id} quest={quest} main={ready.length === 1} onClaim={onClaimReward && (() => onClaimReward(quest.id))} />
           ))}
         </section>
       )}

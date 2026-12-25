@@ -603,7 +603,8 @@ export function ActionButton({
   title,
   children,
 }: {
-  tone?: 'default' | 'primary' | 'info' | 'danger' | 'ghost';
+  /** Голубой заливки нет: она спорила с зелёной, и главных кнопок на экране выходило две (bigplan 77). */
+  tone?: 'default' | 'primary' | 'danger' | 'ghost';
   reason?: string | null;
   block?: boolean;
   small?: boolean;
@@ -613,7 +614,7 @@ export function ActionButton({
   children: ReactNode;
 }) {
   const reasonId = useId();
-  const toneClass = { default: '', primary: 'btn-primary', info: 'btn-info', danger: 'btn-danger', ghost: 'btn-ghost' }[tone];
+  const toneClass = { default: '', primary: 'btn-primary', danger: 'btn-danger', ghost: 'btn-ghost' }[tone];
   return (
     <div className={`${block ? 'w-full' : 'inline-flex flex-col items-start'} ${className}`}>
       <button

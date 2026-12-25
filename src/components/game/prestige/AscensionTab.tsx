@@ -145,7 +145,7 @@ function AscensionUpgrades() {
                 </p>
               </div>
               {missing <= 0 ? (
-                <ActionButton tone="info" className="shrink-0" onClick={() => buy(upgrade.id)}>
+                <ActionButton className="shrink-0" onClick={() => buy(upgrade.id)}>
                   Купить за {formatPoints(upgrade.cost)} AP
                 </ActionButton>
               ) : (

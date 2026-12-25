@@ -11,7 +11,7 @@
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Archive, ChevronDown, ChevronRight, Pencil, Pin, Trash2, Undo2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, MoreHorizontal, Pin } from 'lucide-react';
 import type { PlanItem, PlanItemDraft, PlanItemPatch, ProductionPlan } from '../../../utils/plansApi';
 import type { RequirementBuilding, RequirementInput } from '../../../core/plans/planChain';
 import {
@@ -62,6 +62,7 @@ export function PlanCard({
   const [expanded, setExpanded] = useState(defaultExpanded || plan.pinned);
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(plan.title);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const [highlight, setHighlight] = useState<{ id: number; nonce: number } | null>(null);
   /** Ресурсы, подплан по которым уже в полёте: двойной клик не должен создавать два пункта. */
@@ -185,11 +186,11 @@ export function PlanCard({
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
-          className="icon-btn h-6 w-6 shrink-0"
+          className="icon-btn h-7 w-7 shrink-0"
           title={expanded ? 'Свернуть' : 'Развернуть'}
           aria-label={expanded ? 'Свернуть' : 'Развернуть'}
         >
-          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
         </button>
 
         <div className="min-w-0 flex-1">
@@ -237,53 +238,68 @@ export function PlanCard({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           <button
             type="button"
             onClick={() => onTogglePinned(!plan.pinned)}
             title={plan.pinned ? 'Убрать с карты' : 'Закрепить над картой'}
             aria-label={plan.pinned ? 'Убрать с карты' : 'Закрепить над картой'}
-            className="icon-btn h-6 w-6"
+            className="icon-btn h-7 w-7"
             style={{ color: plan.pinned ? 'var(--warning)' : undefined }}
           >
-            <Pin size={12} />
+            <Pin size={14} />
           </button>
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            title="Переименовать, убрать в архив, удалить"
+            aria-label="Что сделать со списком"
+            aria-expanded={menuOpen}
+            className="icon-btn h-7 w-7"
+          >
+            <MoreHorizontal size={16} />
+          </button>
+        </div>
+      </div>
+
+      {/*
+        Словами и под «…»: четыре серых значка по 24 px стояли вплотную, и карандаш, архив и корзину различали
+        только по подсказке, которой на телефоне нет (bigplan 77). Корзина — отдельно, у другого края.
+      */}
+      {menuOpen && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t px-1.5 py-1.5" style={{ borderColor: 'var(--edge)' }}>
           <button
             type="button"
             onClick={() => {
               setDraftTitle(plan.title);
               setRenaming(true);
+              setMenuOpen(false);
             }}
-            title="Переименовать"
-            aria-label="Переименовать"
-            className="icon-btn h-6 w-6"
+            className="btn hud-touch px-2 text-xs"
           >
-            <Pencil size={12} />
+            Переименовать
           </button>
           <button
             type="button"
-            onClick={() => onToggleArchived(!plan.archived)}
-            title={plan.archived ? 'Вернуть из архива' : 'В архив'}
-            aria-label={plan.archived ? 'Вернуть из архива' : 'В архив'}
-            className="icon-btn h-6 w-6"
+            onClick={() => {
+              setMenuOpen(false);
+              onToggleArchived(!plan.archived);
+            }}
+            className="btn hud-touch px-2 text-xs"
           >
-            {plan.archived ? <Undo2 size={12} /> : <Archive size={12} />}
+            {plan.archived ? 'Вернуть из архива' : 'В архив'}
           </button>
           {/* Удаление списка — в два клика: вместе с ним уходят все пункты и заметки. */}
           <button
             type="button"
             onClick={() => (confirmRemove ? onRemove() : setConfirmRemove(true))}
             onBlur={() => setConfirmRemove(false)}
-            title={confirmRemove ? 'Нажмите ещё раз, чтобы удалить список' : 'Удалить список'}
-            aria-label="Удалить список"
-            className={confirmRemove ? 'btn btn-xs whitespace-nowrap' : 'icon-btn h-6 w-6'}
-            style={{ color: confirmRemove ? 'var(--danger)' : undefined }}
+            className={`btn ${confirmRemove ? 'btn-danger' : ''} hud-touch ml-auto px-2 text-xs`}
           >
-            {/* Словом, а не подсказкой: на телефоне корзина молча краснела, и второе касание удаляло (bigplan 77). */}
-            {confirmRemove ? 'Удалить?' : <Trash2 size={12} />}
+            {confirmRemove ? 'Точно удалить?' : 'Удалить'}
           </button>
         </div>
-      </div>
+      )}
 
       {expanded && (
         <div className="space-y-1.5 border-t px-1.5 py-1.5" style={{ borderColor: 'var(--edge)' }}>

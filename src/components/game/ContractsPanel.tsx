@@ -105,7 +105,7 @@ function CargoRow({ row, card, onBuy }: { row: ContractResourceAnalysis; card: C
         tone={enough || row.willComplete ? 'accent' : 'warning'}
       />
       {offer && (
-        <ActionButton tone="info" reason={offer.refusal} onClick={() => onBuy(card, row)}>
+        <ActionButton reason={offer.refusal} onClick={() => onBuy(card, row)}>
           Докупить {pieces(offer.amount)} за {formatNumber(offer.cost)} ₡
         </ActionButton>
       )}
@@ -113,7 +113,18 @@ function CargoRow({ row, card, onBuy }: { row: ContractResourceAnalysis; card: C
   );
 }
 
-function CardBody({ card, onBuy, onComplete }: { card: Card; onBuy: (card: Card, row: ContractResourceAnalysis) => void; onComplete: (id: string) => void }) {
+function CardBody({
+  card,
+  main = false,
+  onBuy,
+  onComplete,
+}: {
+  card: Card;
+  /** Главная кнопка раздела — одна: зелёная «Сдать» стояла на каждой карточке, и у несобранных тоже (bigplan 77). */
+  main?: boolean;
+  onBuy: (card: Card, row: ContractResourceAnalysis) => void;
+  onComplete: (id: string) => void;
+}) {
   const { contract, analysis, speed, verdict } = card;
   const missing = analysis.perResource.filter((row) => row.remaining.gt(0));
   return (
@@ -138,7 +149,7 @@ function CardBody({ card, onBuy, onComplete }: { card: Card; onBuy: (card: Card,
       </p>
       <ActionButton
         block
-        tone="primary"
+        tone={main ? 'primary' : 'default'}
         reason={missing.length > 0 ? `Не хватает: ${missing.map((r) => `${resourceLabel(r.resource)} ${pieces(r.remaining)}`).join(', ')}.` : null}
         onClick={() => onComplete(contract.id)}
       >
@@ -213,7 +224,7 @@ export function ContractsPanel() {
             </h3>
             <span className="shrink-0 text-xs text-content-muted">осталось {timeLeft(card.contract)}</span>
           </div>
-          <CardBody card={card} onBuy={buy} onComplete={complete} />
+          <CardBody card={card} main={card === cards[0] && card.stage === 'ready' && all.done.length <= 1} onBuy={buy} onComplete={complete} />
         </section>
       ))}
 

@@ -51,7 +51,7 @@ export function VaultTopUp({ resource, shortfall }: { resource: TradeResourceTyp
       <p className="text-xs text-warning">
         В сейфе биржи не хватает: {credits ? amount : `${vaultResourceName(resource)}, ${amount}`}.
       </p>
-      <ActionButton tone="info" reason={reason} onClick={() => void run()}>
+      <ActionButton tone="primary" reason={reason} onClick={() => void run()}>
         Внести {amount} {credits ? 'из кассы базы' : 'со склада базы'}
       </ActionButton>
       {failure && <p className="text-xs text-danger">{failure}</p>}

@@ -191,7 +191,7 @@ export function DailyMapPanel() {
             {/* Мы уже в слоте карты дня — новая попытка без смены слота и перезагрузки. В таблицу пойдёт лучший. */}
             <button
               type="button"
-              className="cyber-button text-[11px] py-1.5 px-3 shrink-0"
+              className="btn hud-touch shrink-0"
               disabled={busy || info?.seed === undefined}
               onClick={() =>
                 void agreeToRestart().then((agreed) => {
@@ -211,7 +211,7 @@ export function DailyMapPanel() {
                 ? `Ваш результат сегодня: ${formatNumber(D(info.mine.score))} ₡/с, место ${info.mine.rank}`
                 : 'Сегодня вы ещё не играли карту дня.'}
             </div>
-            <button type="button" className="cyber-button text-[11px] py-1.5 px-3 shrink-0" disabled={busy || !info?.ok} onClick={() => void start()}>
+            <button type="button" className="btn btn-primary hud-touch shrink-0" disabled={busy || !info?.ok} onClick={() => void start()}>
               {busy ? '…' : info?.mine ? 'Ещё попытка' : 'Играть'}
             </button>
           </div>
@@ -227,7 +227,7 @@ export function DailyMapPanel() {
                 ? 'Часы забега идут и без вас. Он останется в «Сохранениях»: вернётесь сегодня — отправим лучший пик.'
                 : 'Забег останется в «Сохранениях» — к нему можно вернуться.'}
             </div>
-            <button type="button" className="cyber-button text-[11px] py-1.5 px-3 shrink-0" disabled={busy} onClick={() => void backToMain()}>
+            <button type="button" className="btn hud-touch shrink-0" disabled={busy} onClick={() => void backToMain()}>
               {busy ? '…' : 'В основную игру'}
             </button>
           </div>

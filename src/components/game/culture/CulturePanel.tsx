@@ -112,7 +112,7 @@ function Steps() {
     <section>
       <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Чем поднять</h3>
       <ul className="space-y-2">
-        {steps.map(({ buildingId, name, gives, culturePerSecond, happiness, count, lines, short }, i) => {
+        {steps.map(({ buildingId, name, gives, culturePerSecond, happiness, count, lines, short }) => {
           const forCulture = culturePerSecond.gt(0) && `+${formatNumber(culturePerSecond)} культуры в секунду`;
           const forHappiness = happiness > 0 && `+${happiness} к счастью`;
           const gain = (gives === 'culture' ? [forCulture, forHappiness] : [forHappiness, forCulture]).filter(Boolean).join(', ');
@@ -131,7 +131,7 @@ function Steps() {
               </div>
               <button
                 type="button"
-                className={`${i === 0 && canPay(lines) ? 'btn-primary' : 'btn'} hud-touch shrink-0`}
+                className="btn hud-touch shrink-0"
                 onClick={() => followGoalLink({ target: { to: 'building', buildingId } })}
               >
                 {canPay(lines) ? 'Построить' : 'В каталог'}

@@ -804,7 +804,7 @@ body[data-hud] {
     height: 17px;
   }
   .hud-rail:not(.hud-rail--bottom) .hud-rail-label {
-    font-size: 10px;
+    font-size: 11px;
   }
 }
 /* «Ждёт вас» — у значка, а не в углу кнопки: в углу его принимали за счётчик соседней. */
@@ -1184,10 +1184,12 @@ body[data-hud] {
   }
   .hud-goal-step .place-link {
     padding-block: 14px;
+    margin-block: 0;
   }
   /* Две ссылки рядом: стояли через 21 px, и палец попадал в соседнюю (bigplan 77). */
   .touch-links .place-link {
     padding-block: 14px;
+    margin-block: 0;
   }
   .hud-topbar-row button:not(.icon-btn):not(.tab) {
     min-height: 0;
@@ -1248,6 +1250,14 @@ body[data-hud] {
   height: 34px;
   border: 1px solid transparent;
   color: var(--text-muted);
+}
+/* Крестик и «назад» нажимают чаще всего, а на телефоне они стоят у самого угла (bigplan 77). */
+@media (max-width: 767px), (pointer: coarse) {
+  /* С именем тега — тяжелее правила «Атласа», у которого свои 38 px. */
+  [data-hud] button.hud-drawer-btn {
+    width: 44px;
+    height: 44px;
+  }
 }
 [data-hud] .hud-drawer-btn:hover {
   border-color: rgb(var(--hud-glow) / 0.45);

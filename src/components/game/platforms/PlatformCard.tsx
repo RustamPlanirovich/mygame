@@ -86,7 +86,7 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
         {isActive ? (
           <ActionButton onClick={() => leave(null)}>Вернуться на базу</ActionButton>
         ) : (
-          <ActionButton tone="primary" onClick={() => goToPlatform(platform.id)}>
+          <ActionButton onClick={() => goToPlatform(platform.id)}>
             Перейти на платформу
           </ActionButton>
         )}
