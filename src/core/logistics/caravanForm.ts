@@ -97,7 +97,7 @@ export function repeatOffer(
     toId: trip.toId,
     input: Object.fromEntries(cargo.map(([id, amount]) => [id, amount.toString()])),
     label: `${named.join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''} · ${caravanRoute(trip, platforms)}`,
-    reason: nothing ? `Везти нечего. На складе «${from ? platformTitle(from.name) : 'Главная база'}» нет: ${cargo.map(([id]) => resourceLabel(id)).join(', ')}` : null,
+    reason: nothing ? `Везти нечего. На складе ${from ? `«${platformTitle(from.name)}»` : 'базы'} нет: ${cargo.map(([id]) => resourceLabel(id)).join(', ')}` : null,
   };
 }
 
