@@ -56,8 +56,8 @@ describe('чем поднять', () => {
 
 describe('слова к факторам счастья', () => {
   const inputs = (over: Partial<HappinessInputs>): HappinessInputs => ({
-    buildings: [], cultureLevel: 1, pollutionLevel: 0, cleanEnergyRatio: 0.5, credits: D(5000), baseValuePerSecond: D(0), isInDebt: false,
-    isUnderAttack: false, recentDamage: false, enemyCount: 0, overclockActive: false, economyModeActive: false, overclockBuildings: 0, totalBuildings: 0, ...over,
+    buildings: [], cultureLevel: 1, pollutionLevel: 0, cleanEnergyShare: 0, credits: D(5000), baseValuePerSecond: D(0), isInDebt: false,
+    isUnderAttack: false, recentDamage: false, enemyCount: 0, workModes: { overclock: 0, economy: 0 }, ...over,
   });
 
   it('предел культурных зданий в подписи — тот, что считает калькулятор', () => {
@@ -91,6 +91,37 @@ describe('слова к факторам счастья', () => {
     // Выключенная ступень не подменяется пустым «+0», а уступает место предыдущей.
     setTuningOverrides({ 'culture.economy_rich_bonus': 0 });
     expect(economy(1e6, 1)).toEqual([['economy_stable', 5]]);
+    setTuningOverrides({});
+  });
+
+  it('разгон и экономия идут за долей: одно здание из ста не стоит пяти очков (bigplan 76)', () => {
+    const work = (overclock: number, economy: number) =>
+      calculateHappiness(inputs({ workModes: { overclock, economy } })).factors.map((f) => [f.id, f.value]);
+    expect(work(0, 0)).toEqual([]);
+    expect(work(0.01, 0)).toEqual([['work_overclock', -0.2]]);
+    expect(work(0.5, 0)).toEqual([['work_overclock', -10]]);
+    expect(work(1, 0)).toEqual([['work_overclock', -20]]);
+    expect(work(0, 0.01)).toEqual([['work_economy', 0.1]]);
+    expect(work(0.25, 0.4)).toEqual([['work_overclock', -5], ['work_economy', 2]]);
+    const { factors } = calculateHappiness(inputs({ workModes: { overclock: 0.25, economy: 0 } }));
+    expect(happinessReason(factors[0])).toMatchObject({ name: 'Здания в разгоне', why: '25 % шахт и заводов; если все — −20' });
+    setTuningOverrides({ 'culture.overclock_penalty': 0, 'culture.economy_mode_bonus': 0 });
+    expect(work(1, 1)).toEqual([]);
+    setTuningOverrides({});
+  });
+
+  it('чистая энергия — своей строкой рядом с мусором: +2 от половины, +5 от четырёх пятых', () => {
+    const clean = (share: number, pollutionLevel = 0) =>
+      calculateHappiness(inputs({ cleanEnergyShare: share, pollutionLevel })).factors.map((f) => [f.id, f.value]);
+    expect(clean(0.5)).toEqual([]);
+    expect(clean(0.57)).toEqual([['clean_energy', 2]]);
+    expect(clean(0.86)).toEqual([['clean_energy', 5]]);
+    expect(clean(1, 100)).toEqual([['ecology', -20], ['clean_energy', 5]]);
+    const why = (share: number) => happinessReason(calculateHappiness(inputs({ cleanEnergyShare: share })).factors[0]).why;
+    expect(why(0.57)).toBe('57 % энергии от солнца; больше 80 % — +5');
+    expect(why(0.9)).toBe('90 % энергии от солнца');
+    setTuningOverrides({ 'culture.clean_energy_most_bonus': 0 });
+    expect(clean(0.86)).toEqual([['clean_energy', 2]]);
     setTuningOverrides({});
   });
 

@@ -11,7 +11,7 @@ import type { CultureBuilding, CultureBuildingType, HappinessFactor } from '../g
 import { CULTURE_BUILDINGS } from '../constants/cultureBuildings';
 import { getCultureLevelByNumber, getNextCultureLevel } from '../constants/cultureLevels';
 import { wholeNumber } from '../i18n/rewardLabel';
-import { BASE_HAPPINESS, MAX_HAPPINESS, MIN_HAPPINESS, POOR_BELOW, prosperityLimits } from '../../utils/happinessCalculator';
+import { BASE_HAPPINESS, MAX_HAPPINESS, MIN_HAPPINESS, POOR_BELOW, cleanEnergyLimits, prosperityLimits, workModeLimits } from '../../utils/happinessCalculator';
 import { buildingGateOf, isBuildingOpen, type BuildingAccessState } from './buildingAccess';
 import { cultureBuildingsUnlockedBetween } from './cultureLevelSignal';
 import type { GoalTarget } from './goalLinks';
@@ -119,9 +119,18 @@ export function happinessReason(factor: HappinessFactor): HappinessReason {
     case 'ecology':
       return {
         ...base,
-        why: factor.value < 0 ? 'мусор на базе: перерабатывайте его или стройте парки' : 'чистая энергия',
+        why: 'мусор на базе: перерабатывайте его или стройте парки',
         target: { to: 'section', section: 'power' },
       };
+    case 'clean_energy': {
+      const { some, most } = cleanEnergyLimits();
+      const more = factor.value < most.bonus && most.from > some.from ? `; больше ${Math.round(most.from * 100)} % — +${most.bonus}` : '';
+      return { ...base, why: `${factor.description}${more}`, target: { to: 'section', section: 'power' } };
+    }
+    case 'work_overclock':
+      return { ...base, why: `${factor.description}; если все — −${workModeLimits().overclock}` };
+    case 'work_economy':
+      return { ...base, why: `${factor.description}; если все — +${workModeLimits().economy}` };
     case 'economy_poor':
       return { ...base, why: `на руках меньше ${wholeNumber(POOR_BELOW)} ₡, а база ничего не выпускает` };
     case 'economy_stable':

@@ -132,7 +132,12 @@ export interface EnergyBalance {
   tiles: Record<string, number>;
   /** Во сколько раз станция даёт больше паспорта: ускорение базы, политики, престиж. */
   outputBoost: number;
+  /** 0..1 — какая часть выработки идёт от солнца: панели и сфера Дайсона. За неё прибавляют счастье. */
+  cleanShare: number;
 }
+
+/** Источники без топлива и отходов. */
+const CLEAN_SOURCES: ReadonlySet<string> = new Set(['solar_panel_mk1']);
 
 /**
  * Клетки, которые для энергобаланса считаются простаивающими: к уже остановленным добавляются
@@ -205,6 +210,7 @@ export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
   const demand = new Map<string, number>();
   const tiles: Record<string, number> = {};
   let production = Math.max(0, input.bonusOutput ?? 0);
+  let clean = production;
   let main = 0;
   /** Собственные нужды станций: платятся первыми, иначе нехватка гасила бы сами станции. */
   let own = 0;
@@ -257,6 +263,7 @@ export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
             (evolution > 0 ? getEvolutionMultiplier(b.id, evolution) : 1);
           output.set(key, out);
           production += out * work;
+          if (CLEAN_SOURCES.has(b.id)) clean += out * work;
           flow += out * work;
         }
         const asked = demandRate * level * mode.energyMultiplier * demandBoost;
@@ -316,6 +323,7 @@ export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
     supportFull,
     tiles,
     outputBoost,
+    cleanShare: production > 0 ? clean / production : 0,
   };
 }
 

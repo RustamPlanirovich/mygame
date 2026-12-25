@@ -591,6 +591,7 @@ import {
 } from '../core/constants/cultureBuildings';
 import { getCultureLevel, getCultureProgress, getHappinessTier } from '../core/constants/cultureLevels';
 import { cultureLevelUpNotice } from '../core/systems/cultureLevelSignal';
+import { workModeShares } from '../core/systems/workModes';
 import { calculateHappiness, calculateHappinessTrend, smoothHappinessTransition } from '../utils/happinessCalculator';
 import { happinessProductionMultiplier } from '../core/systems/happinessProduction';
 import type { PrestigeUpgradeId } from '../core/gameTypes';
@@ -5922,17 +5923,14 @@ export const useGameStore = create<GameState>((set, get) => ({
         buildings: buildingsWithProximity,
         cultureLevel: nextCulture.currentLevel,
         pollutionLevel: pollutionLevel,
-        cleanEnergyRatio: 0.5, // TODO: Calculate from actual energy sources
+        cleanEnergyShare: energyBalance.cleanShare,
         credits: nextCurrency.credits,
         baseValuePerSecond,
         isInDebt: nextCurrency.credits.lt(0),
         isUnderAttack: nextCombat.enemies.length > 0,
         recentDamage: nextCombat.baseHp.lt(nextCombat.baseMaxHp.mul(0.9)),
         enemyCount: nextCombat.enemies.length,
-        overclockActive: false, // TODO: Check overclock mode
-        economyModeActive: false, // TODO: Check economy mode
-        overclockBuildings: 0,
-        totalBuildings: buildingsWithProximity.reduce((sum, b) => sum + b.count, 0),
+        workModes: workModeShares(tilesByBuildingId, state.grid.tileSettings, energyIdleTiles),
         temporaryFactors: nextCulture.happiness.factors.filter((f: any) => f.temporary),
       };
       

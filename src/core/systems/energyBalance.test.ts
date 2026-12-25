@@ -114,6 +114,19 @@ describe('суммирование', () => {
     expect(r.production.toString()).toBe('10');
   });
 
+  it('доля солнечной выработки: выключенная панель не в счёт, сфера Дайсона — в счёт (bigplan 76)', () => {
+    const solar = building('solar_panel_mk1', { production: { energy: D(5) } });
+    const both = input({
+      buildings: [GENERATOR, solar],
+      tilesByBuildingId: new Map([['gen', ['0,0']], ['solar_panel_mk1', ['1,0', '1,1']]]),
+    });
+    expect(computeEnergyBalance(both).cleanShare).toBe(0.5);
+    expect(computeEnergyBalance({ ...both, tileDisabled: { '1,1': true } }).cleanShare).toBeCloseTo(1 / 3, 9);
+    expect(computeEnergyBalance({ ...both, tileDisabled: { '1,0': true, '1,1': true }, bonusOutput: 30 }).cleanShare).toBe(0.75);
+    expect(computeEnergyBalance(oneOfEach()).cleanShare).toBe(0);
+    expect(computeEnergyBalance(input()).cleanShare).toBe(0);
+  });
+
   it('активный расход суммируется поверх пассивного', () => {
     const both = building('both', { energyConsumption: D(4), consumption: { energy: D(6) } });
     const r = computeEnergyBalance(

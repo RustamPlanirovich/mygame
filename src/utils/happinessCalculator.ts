@@ -5,6 +5,7 @@ import type { HappinessFactor, HappinessState, HappinessCategory } from '../core
 import { getCultureHappinessBonus, getHappinessTier } from '../core/constants/cultureLevels';
 import { CULTURE_BUILDINGS, isCultureBuilding } from '../core/constants/cultureBuildings';
 import type { CultureBuildingType } from '../core/gameTypes.culture';
+import type { WorkModeShares } from '../core/systems/workModes';
 
 // ==========================================
 // КОНСТАНТЫ СЧАСТЬЯ
@@ -24,107 +25,78 @@ export const HAPPINESS_CHANGE_RATE = 0.1;
 // ФАКТОРЫ РАБОТЫ
 // ==========================================
 
-interface WorkConditionFactors {
-  overclockActive: boolean;       // Overclock активен
-  economyModeActive: boolean;     // Экономный режим
-  overclockBuildings: number;     // Количество зданий в overclock
-  totalBuildings: number;         // Всего зданий
-}
+const MODES = { group: 'Культура', section: 'Счастье и режимы зданий', min: 0, step: 1 } as const;
+const OVERCLOCK_PENALTY = balanceNumber({
+  ...MODES, key: 'culture.overclock_penalty', label: 'Потеря счастья, когда в разгоне все шахты и заводы', hint: 'Идёт за долей разогнанных; 0 — разгон счастье не трогает', default: 20, max: 100,
+});
+const ECONOMY_MODE_BONUS = balanceNumber({
+  ...MODES, key: 'culture.economy_mode_bonus', label: 'Прибавка счастья, когда в экономии все шахты и заводы', hint: 'Идёт за долей; 0 — экономия счастье не трогает', default: 5, max: 100,
+});
 
-/**
- * Calculate work conditions happiness factor
- * Overclock = -20 to -5 based on percentage
- * Economy mode = +5 to +10
- * Normal = 0
- */
-export function calculateWorkConditionsFactor(conditions: WorkConditionFactors): HappinessFactor | null {
-  const { overclockActive, economyModeActive, overclockBuildings, totalBuildings } = conditions;
-  
-  if (totalBuildings === 0) return null;
-  
-  const overclockRatio = overclockBuildings / totalBuildings;
-  
-  if (overclockActive && overclockRatio > 0) {
-    // More overclock = more unhappiness
-    const penalty = -5 - (overclockRatio * 15); // -5 to -20
-    return {
-      id: 'work_overclock',
-      source: 'Рабочие условия',
-      category: 'work_conditions',
-      value: Math.round(penalty),
-      description: `Форсированный режим (${Math.round(overclockRatio * 100)}% зданий)`,
-      icon: '⚡',
-    };
-  }
-  
-  if (economyModeActive) {
-    return {
-      id: 'work_economy',
-      source: 'Рабочие условия',
-      category: 'work_conditions',
-      value: 5,
-      description: 'Экономный режим работы',
-      icon: '🌿',
-    };
-  }
-  
-  return null;
+/** Предел потери и прибавки — для подписей. */
+export const workModeLimits = () => ({ overclock: OVERCLOCK_PENALTY.get(), economy: ECONOMY_MODE_BONUS.get() });
+
+/** Десятая доля очка: целые превращали бы плавную долю обратно в ступени. */
+const tenth = (value: number): number => Math.round(value * 10) / 10;
+const percentOf = (share: number): string => (share > 0 && share < 0.01 ? 'меньше 1 %' : `${Math.round(share * 100)} %`);
+
+/** Разгон отнимает, экономия прибавляет — оба по доле таких зданий (workModes.ts, bigplan 76). */
+export function calculateWorkConditionsFactors({ overclock, economy }: WorkModeShares): HappinessFactor[] {
+  const factor = (id: string, source: string, value: number, share: number, icon: string): HappinessFactor[] =>
+    value === 0 ? [] : [{ id, source, category: 'work_conditions', value, description: `${percentOf(share)} шахт и заводов`, icon }];
+  return [
+    ...factor('work_overclock', 'Здания в разгоне', -tenth(overclock * OVERCLOCK_PENALTY.get()), overclock, '⚡'),
+    ...factor('work_economy', 'Здания в экономии', tenth(economy * ECONOMY_MODE_BONUS.get()), economy, '🌿'),
+  ];
 }
 
 // ==========================================
 // ФАКТОРЫ ЭКОЛОГИИ
 // ==========================================
 
-interface EcologyFactors {
-  pollutionLevel: number;         // 0-100 pollution level
-  cleanEnergyRatio: number;       // 0-1 ratio of clean energy
-}
-
 /**
  * Calculate ecology happiness factor
  * High pollution = -20
- * Clean energy = +5
  */
-export function calculateEcologyFactor(ecology: EcologyFactors): HappinessFactor | null {
-  const { pollutionLevel, cleanEnergyRatio } = ecology;
-  
-  let value = 0;
-  let description = '';
-  
-  // Pollution penalty
-  if (pollutionLevel > 80) {
-    value -= 20;
-    description = 'Критическое загрязнение';
-  } else if (pollutionLevel > 60) {
-    value -= 15;
-    description = 'Высокое загрязнение';
-  } else if (pollutionLevel > 40) {
-    value -= 8;
-    description = 'Среднее загрязнение';
-  } else if (pollutionLevel > 20) {
-    value -= 3;
-    description = 'Низкое загрязнение';
-  }
-  
-  // Clean energy bonus
-  if (cleanEnergyRatio > 0.8) {
-    value += 5;
-    description = description ? `${description}, чистая энергия` : 'Чистая энергия';
-  } else if (cleanEnergyRatio > 0.5) {
-    value += 2;
-    description = description ? `${description}, частично чистая энергия` : 'Частично чистая энергия';
-  }
-  
+export function calculateEcologyFactor(pollutionLevel: number): HappinessFactor | null {
+  const [value, description] =
+    pollutionLevel > 80 ? [-20, 'Критическое загрязнение']
+    : pollutionLevel > 60 ? [-15, 'Высокое загрязнение']
+    : pollutionLevel > 40 ? [-8, 'Среднее загрязнение']
+    : pollutionLevel > 20 ? [-3, 'Низкое загрязнение']
+    : [0, ''];
   if (value === 0) return null;
-  
-  return {
-    id: 'ecology',
-    source: 'Экология',
-    category: 'ecology',
-    value,
-    description,
-    icon: value > 0 ? '🌱' : '🏭',
-  };
+  return { id: 'ecology', source: 'Экология', category: 'ecology', value, description, icon: '🏭' };
+}
+
+const CLEAN = { group: 'Культура', section: 'Счастье и чистая энергия', min: 0 } as const;
+const CLEAN_SOME_FROM = balanceNumber({
+  ...CLEAN, key: 'culture.clean_energy_some_from', label: 'Первая ступень: доля солнечной энергии больше', hint: 'Доля выработки: 0.5 — половина', default: 0.5, max: 1, step: 0.05,
+});
+const CLEAN_SOME_BONUS = balanceNumber({
+  ...CLEAN, key: 'culture.clean_energy_some_bonus', label: 'Счастье на первой ступени', hint: '0 — не даёт ничего', default: 2, max: 50, step: 1,
+});
+const CLEAN_MOST_FROM = balanceNumber({
+  ...CLEAN, key: 'culture.clean_energy_most_from', label: 'Вторая ступень: доля солнечной энергии больше', hint: 'Доля выработки: 0.8 — четыре пятых', default: 0.8, max: 1, step: 0.05,
+});
+const CLEAN_MOST_BONUS = balanceNumber({
+  ...CLEAN, key: 'culture.clean_energy_most_bonus', label: 'Счастье на второй ступени', hint: '0 — не даёт ничего', default: 5, max: 50, step: 1,
+});
+
+/** Ступени чистой энергии — для подписей. */
+export const cleanEnergyLimits = () => ({
+  some: { from: CLEAN_SOME_FROM.get(), bonus: CLEAN_SOME_BONUS.get() },
+  most: { from: CLEAN_MOST_FROM.get(), bonus: CLEAN_MOST_BONUS.get() },
+});
+
+/**
+ * Чистая энергия — своей строкой, а не внутри «Экологии»: «−15» вместо «−20» не говорило, что панели уже помогают.
+ */
+export function calculateCleanEnergyFactor(share: number): HappinessFactor | null {
+  const { some, most } = cleanEnergyLimits();
+  const value = share > most.from && most.bonus > 0 ? most.bonus : share > some.from ? some.bonus : 0;
+  if (value === 0) return null;
+  return { id: 'clean_energy', source: 'Чистая энергия', category: 'ecology', value, description: `${percentOf(share)} энергии от солнца`, icon: '🌱' };
 }
 
 // ==========================================
@@ -321,17 +293,15 @@ export interface HappinessInputs {
   buildings: Building[];
   cultureLevel: number;
   pollutionLevel: number;
-  cleanEnergyRatio: number;
+  /** 0..1 — доля выработки, которая идёт от солнца (energyBalance.ts). */
+  cleanEnergyShare: number;
   credits: Decimal;
   baseValuePerSecond: Decimal;
   isInDebt: boolean;
   isUnderAttack: boolean;
   recentDamage: boolean;
   enemyCount: number;
-  overclockActive: boolean;
-  economyModeActive: boolean;
-  overclockBuildings: number;
-  totalBuildings: number;
+  workModes: WorkModeShares;
   temporaryFactors?: HappinessFactor[];
 }
 
@@ -350,20 +320,13 @@ export function calculateHappiness(inputs: HappinessInputs): HappinessState {
   if (cultureBuildingsFactor) factors.push(cultureBuildingsFactor);
   
   // Work conditions factor
-  const workFactor = calculateWorkConditionsFactor({
-    overclockActive: inputs.overclockActive,
-    economyModeActive: inputs.economyModeActive,
-    overclockBuildings: inputs.overclockBuildings,
-    totalBuildings: inputs.totalBuildings,
-  });
-  if (workFactor) factors.push(workFactor);
+  factors.push(...calculateWorkConditionsFactors(inputs.workModes));
   
   // Ecology factor
-  const ecologyFactor = calculateEcologyFactor({
-    pollutionLevel: inputs.pollutionLevel,
-    cleanEnergyRatio: inputs.cleanEnergyRatio,
-  });
+  const ecologyFactor = calculateEcologyFactor(inputs.pollutionLevel);
   if (ecologyFactor) factors.push(ecologyFactor);
+  const cleanEnergyFactor = calculateCleanEnergyFactor(inputs.cleanEnergyShare);
+  if (cleanEnergyFactor) factors.push(cleanEnergyFactor);
   
   // Economy factor
   const economyFactor = calculateEconomyFactor({

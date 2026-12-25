@@ -98,6 +98,39 @@ describe('счастье и выпуск', () => {
     expect(economy(300, false)).toEqual(['economy_poor']);
   });
 
+  it('разгон, экономия и чистая энергия доходят до счастья из самой базы (bigplan 76)', () => {
+    const factors = (tiles: Record<string, string>, modes: Record<string, 'overclock' | 'economy'>, disabled: Record<string, boolean> = {}) => {
+      S().resetGame();
+      resetTickSchedule();
+      const count = (id: string) => Object.values(tiles).filter((x) => x === id).length;
+      useGameStore.setState((s) => ({
+        grid: {
+          ...s.grid,
+          tiles,
+          tileDisabled: disabled,
+          tileSettings: Object.fromEntries(Object.entries(modes).map(([key, mode]) => [key, { mode } as never])),
+          deposits: { ...s.grid.deposits, '1,2': 'ore', '2,2': 'ore' },
+          depositReserves: { ...s.grid.depositReserves, '1,2': { left: '1e9', total: '1e9' } as never, '2,2': { left: '1e9', total: '1e9' } as never },
+        },
+        buildings: s.buildings.map((b) => ({ ...b, count: count(b.id) })),
+        randomEvents: { ...s.randomEvents, eventsEnabled: false },
+        combat: { ...s.combat, nextWaveAt: Date.now() + 1e12, waveEndsAt: 0 },
+      }));
+      for (let i = 0; i < 25; i++) {
+        vi.advanceTimersByTime(200);
+        S().tick(0.2);
+      }
+      return S().culture.happiness.factors.filter((f) => f.category === 'work_conditions' || f.id === 'clean_energy').map((f) => [f.id, f.value]);
+    };
+    const mines = { '1,1': 'generator_mk1', '1,2': 'miner_mk1', '2,2': 'miner_mk1' };
+    expect(factors(mines, {})).toEqual([]);
+    expect(factors(mines, { '1,2': 'overclock' })).toEqual([['work_overclock', -10]]);
+    expect(factors(mines, { '1,2': 'overclock', '2,2': 'economy' })).toEqual([['work_overclock', -10], ['work_economy', 2.5]]);
+    // Выключенная шахта в экономии счастья не прибавляет.
+    expect(factors(mines, { '2,2': 'economy' }, { '2,2': true })).toEqual([]);
+    expect(factors({ ...mines, '1,1': 'solar_panel_mk1' }, {})).toEqual([['clean_energy', 5]]);
+  });
+
   it('энергию счастье не меняет', () => {
     const usual = mined(50).energy;
     expect(usual).toBeGreaterThan(0);

@@ -43,6 +43,7 @@ import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
 import { TRADEABLE_RESOURCES } from '../../../core/constants/market';
 import { resourceLabel } from '../../../core/i18n/label';
+import { workModeLimits } from '../../../utils/happinessCalculator';
 import type { ResourceType } from '../../../core/gameTypes';
 import { GameIcon } from '../../ui/icons';
 
@@ -145,6 +146,7 @@ function ModeChoice({
   modeRules: BuildingRule[];
   onChange: (mode: BuildingMode) => void;
 }) {
+  const limits = workModeLimits();
   return (
     <section>
       <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Режим работы</h3>
@@ -170,6 +172,18 @@ function ModeChoice({
           </button>
         ))}
       </div>
+      {(limits.overclock > 0 || limits.economy > 0) && (
+        <p className="mt-1.5 text-[12px] leading-snug text-content-muted">
+          Счастье базы:{' '}
+          {[
+            limits.overclock > 0 && `разгон снижает его, до −${limits.overclock}`,
+            limits.economy > 0 && `экономия поднимает, до +${limits.economy}`,
+          ]
+            .filter(Boolean)
+            .join('; ')}{' '}
+          — по доле таких шахт и заводов.
+        </p>
+      )}
       <RuleControlNote
         rules={modeRules}
         what="Режимом"
