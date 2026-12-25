@@ -416,31 +416,37 @@ describe('закрытие вкладки: локальный снимок (п. 
   });
 });
 
-describe('офлайн-добыча', () => {
+describe('отсутствие', () => {
   const HOUR = 3600;
-  const savedHourAgo = () => ({
-    ...saved,
-    savedAt: Date.now() - HOUR * 1000,
-    resources: { ...saved.resources, ore: { ...saved.resources.ore, production: '0.1' } },
-  });
 
-  it('автосейв под открытым окном не съедает доход: после F5 окно появляется снова (п. 118)', async () => {
-    const row = server.addRow({ data: savedHourAgo() });
+  it('начислено при входе один раз: после записи и F5 второй раз не приходит (п. 118, bigplan 77)', async () => {
+    const then = Date.now() - HOUR * 1000;
+    server.addRow({ data: { ...saved, savedAt: then, writtenAt: then } });
     const tab = await openTab();
     await tab.load();
     expect(tab.game().offlineMining?.creditedSeconds).toBe(HOUR);
+    // Окно ещё открыто, а отсутствие уже оплачено — и в сейве об этом сказано честно.
     await tab.save('timer');
-    expect(Math.round((Date.now() - row.data.savedAt) / 1000)).toBe(HOUR);
-
     const again = await openTab();
     await again.load();
-    expect(again.game().offlineMining).not.toBeNull();
-    again.game().claimOfflineMining();
-    await settle();
-    // Принятый доход оплачен: второй раз не приходит.
-    const third = await openTab();
-    await third.load();
-    expect(third.game().offlineMining).toBeNull();
+    expect(again.game().offlineMining).toBeNull();
+  });
+
+  it('закрыли до первой записи — в следующий раз считается заново, с самого ухода', async () => {
+    const then = Date.now() - HOUR * 1000;
+    server.addRow({ data: { ...saved, savedAt: then, writtenAt: then } });
+    for (let i = 0; i < 2; i++) {
+      const tab = await openTab();
+      await tab.load();
+      expect(tab.game().offlineMining?.creditedSeconds).toBe(HOUR);
+    }
+  });
+
+  it('сейв прежней сборки с непринятой добычей: долг оплачивается, а не пропадает', async () => {
+    server.addRow({ data: { ...saved, savedAt: Date.now() - HOUR * 1000, writtenAt: Date.now() } });
+    const tab = await openTab();
+    await tab.load();
+    expect(tab.game().offlineMining?.creditedSeconds).toBe(HOUR);
   });
 });
 
@@ -468,7 +474,7 @@ describe('скрытая вкладка и возвращение (п. 13)', () 
   });
 
   it('никто не играл — доход за отсутствие начислен', async () => {
-    server.addRow({ data: { ...saved, resources: { ...saved.resources, ore: { ...saved.resources.ore, production: '0.1' } } } });
+    server.addRow({ data: saved });
     const tab = await openTab();
     await tab.load();
     await tab.actions.resumeAfterAway(3600_000);

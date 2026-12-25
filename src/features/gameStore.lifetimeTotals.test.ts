@@ -104,14 +104,15 @@ describe('произведено за всё время', () => {
   });
 
   it('считает офлайн-добычу — ровно то, что легло на склад', () => {
+    mine();
+    steps(5);
     const before = S().resources.ore.amount;
-    useGameStore.setState({
-      offlineMining: { gains: [{ resource: 'ore', amount: D(120), capped: false }] } as never,
-      saveGame: async () => undefined as never,
-    });
-    S().claimOfflineMining();
-    expect(produced('ore')).toBe(120);
-    expect(S().resources.ore.amount.sub(before).toNumber()).toBe(120);
+    const made = produced('ore');
+    S().creditOfflineMining(Date.now() - 600_000);
+    const gained = S().resources.ore.amount.sub(before).toNumber();
+    expect(gained).toBeGreaterThan(10);
+    // Руду в отсутствие никто не тратил: произведено столько же, сколько прибыло.
+    expect(produced('ore') - made).toBeCloseTo(gained, 0);
   });
 
   it('старый сейв начинает с текущего запаса, новый — со своего итога', () => {

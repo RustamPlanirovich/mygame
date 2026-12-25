@@ -21,6 +21,7 @@ import {
 } from './deposits';
 import { investedMultiplier } from './demolition';
 import { pollutionEfficiencyMultiplier } from './pollution';
+import { emptyBaseAway } from './offlineProgress.fixture';
 import { OFFLINE_MAX_SECONDS, computeOfflineMining } from './offlineProgress';
 
 const D = (v: number) => new Decimal(v);
@@ -121,11 +122,8 @@ describe('загрязнение и офлайн', () => {
   });
 
   it('потолок офлайна — из правки, и живой экспорт для окна тоже', () => {
-    const resources = { ore: { amount: D(0), max: D(1e12), production: D(1) } } as never;
-    const savedAt = 1_000;
-    const now = savedAt + 48 * 3600 * 1000;
     setTuningOverrides({ 'offline.max_seconds': 3600 });
-    const report = computeOfflineMining({ resources, savedAt, now })!;
+    const { report } = computeOfflineMining(emptyBaseAway(48 * 3600))!;
     expect(report.creditedSeconds).toBe(3600);
     expect(OFFLINE_MAX_SECONDS).toBe(3600);
   });

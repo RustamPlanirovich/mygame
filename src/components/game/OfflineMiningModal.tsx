@@ -1,153 +1,109 @@
 /**
- * ОКНО ОФЛАЙН-ДОБЫЧИ — что база наработала, пока игрока не было в сети.
+ * ОКНО «С ВОЗВРАЩЕНИЕМ» — что база сделала, пока игрока не было (bigplan 77).
  *
- * Показывается один раз после загрузки сейва, если отчёт непустой (см. gameStore.loadGame
- * и core/systems/offlineProgress.ts). Начисление происходит по кнопке: игрок должен
- * увидеть, за что именно ему заплатили, иначе прибавка к складам выглядит как баг.
- *
- * Закрытие крестиком и по фону тоже начисляет. Отдельного «отказаться» нет намеренно:
- * потерять ночную добычу промахом мыши — худший исход из всех возможных здесь.
+ * Показывается после десяти минут отсутствия всегда, даже если добавить нечего: молчание после ночи читалось как
+ * поломка. Всё уже начислено (gameStore.creditOfflineMining), окно только рассказывает — закрыть его чем угодно
+ * не значит что-то потерять. Слова и порядок — core/systems/awayText.ts.
  */
 
-import React from 'react';
+import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { formatNumber } from '../../core/math/format';
-import { resourceLabel } from '../../core/i18n/label';
-import { OFFLINE_MAX_SECONDS } from '../../core/systems/offlineProgress';
-import { Alert, Modal } from '../ui';
+import { followGoalLink } from '../../features/goalNavigation';
+import { tellAway, type AwayAmount, type AwayRow } from '../../core/systems/awayText';
+import { Modal } from '../ui';
 import { GameIcon } from '../ui/icons';
 import { resourceGlyph } from '../ui/icons/resourceGlyph';
+import { PlaceLink } from './PlaceLink';
 
-/**
- * Длительность по-русски: «7 ч 20 мин». formatTime из core/math/format даёт «7h 20m» —
- * английские сокращения посреди русского интерфейса (см. правила подписей в CLAUDE.md).
- */
-function formatOfflineDuration(seconds: number): string {
-  const total = Math.max(0, Math.floor(seconds));
-  const days = Math.floor(total / 86400);
-  const hours = Math.floor((total % 86400) / 3600);
-  const minutes = Math.floor((total % 3600) / 60);
+function Rows({ title, rows, tone, onGo }: { title: string; rows: AwayRow[]; tone?: string; onGo: () => void }) {
+  if (rows.length === 0) return null;
+  return (
+    <section>
+      <h3 className="stat-label mb-1">{title}</h3>
+      <ul className={`space-y-0.5 text-sm ${tone ?? 'text-content-primary'}`}>
+        {rows.map((row) => (
+          <li key={row.text}>
+            {row.target ? <PlaceLink target={row.target} onGo={onGo} className="min-h-11 text-left sm:min-h-0">{row.text}</PlaceLink> : row.text}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
-  if (days > 0) return hours > 0 ? `${days} д ${hours} ч` : `${days} д`;
-  if (hours > 0) return minutes > 0 ? `${hours} ч ${minutes} мин` : `${hours} ч`;
-  if (minutes > 0) return `${minutes} мин`;
-  return `${total} с`;
+function Amounts({ title, rows, tone }: { title: string; rows: AwayAmount[]; tone: string }) {
+  if (rows.length === 0) return null;
+  return (
+    <section>
+      <h3 className="stat-label mb-1">{title}</h3>
+      {/* Две колонки и без своей прокрутки: список прятал половину товаров под сгибом. */}
+      <ul className="grid grid-cols-1 gap-x-4 sm:grid-cols-2">
+        {rows.map((row) => (
+          <li
+            key={row.label}
+            // У политики имя длиннее товара: в половине строки оно обрывалось.
+            className={`flex items-baseline gap-x-2 border-b border-edge/60 py-0.5 text-sm ${row.resource ? '' : 'flex-wrap sm:col-span-2'}`}
+          >
+            {row.resource && <GameIcon icon={resourceGlyph(row.resource)} />}
+            <span className={`text-content-secondary ${row.resource ? 'min-w-0 truncate' : ''}`}>{row.label}</span>
+            <span className="ml-auto shrink-0 text-right">
+              {row.note && <span className="mr-2 text-xs text-warning">{row.note}</span>}
+              <span className={`font-mono tabular-nums ${tone}`}>{row.amount}</span>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 export const OfflineMiningModal: React.FC = () => {
   // Точечные подписки: окно не должно перерисовываться на каждый тик игры.
   const report = useGameStore((s) => s.offlineMining);
-  const claim = useGameStore((s) => s.claimOfflineMining);
-
-  if (!report) return null;
-
-  const efficiencyPercent = Math.round(report.efficiency * 100);
-  const trimmedByLimit = report.creditedSeconds < report.elapsedSeconds;
+  const buildings = useGameStore((s) => s.buildings);
+  const close = useGameStore((s) => s.claimOfflineMining);
+  const story = useMemo(
+    () => (report ? tellAway(report, (id) => buildings.find((b) => b.id === id)?.name ?? 'Здание') : null),
+    [report, buildings],
+  );
+  if (!story) return null;
 
   return (
     <Modal
       open
-      onClose={claim}
-      size="sm"
-      icon={<GameIcon icon="⛏️" />}
-      title="С возвращением!"
-      subtitle={`Вас не было ${formatOfflineDuration(report.elapsedSeconds)} — база продолжала добычу`}
+      onClose={close}
+      size="md"
+      title={story.title}
       footer={
-        <button type="button" data-autofocus onClick={claim} className="btn-primary w-full">
-          Забрать
-        </button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" data-autofocus onClick={close} className="btn-primary flex-1">
+            Забрать
+          </button>
+          {story.storesFull && (
+            <button
+              type="button"
+              className="btn flex-1"
+              onClick={() => {
+                close();
+                followGoalLink({ target: { to: 'warehouse' } });
+              }}
+            >
+              Забрать и открыть «Склад»
+            </button>
+          )}
+        </div>
       }
     >
-      <div className="space-y-4 p-4">
-        <div className="rounded-lg border border-accent/40 bg-accent/10 p-3 text-center">
-          <div className="stat-label">Эффективность офлайн-добычи</div>
-          <div className="mt-1 font-mono text-3xl font-bold tabular-nums text-accent">
-            {efficiencyPercent}%
-          </div>
-          <div className="mt-1 text-xs text-content-faint">
-            зачтено{' '}
-            <span className="font-mono tabular-nums">
-              {formatOfflineDuration(report.creditedSeconds)}
-            </span>{' '}
-            работы
-          </div>
-        </div>
-
-        <div>
-          <div className="stat-label mb-2">Добыто:</div>
-          {/* Список ограничен по высоте: на развитой базе производится под сотню ресурсов. */}
-          <div className="max-h-64 space-y-1 overflow-y-auto pr-1">
-            {report.gains.map((gain) => (
-              <div
-                key={gain.resource}
-                className="flex items-center justify-between rounded bg-surface-3 px-2 py-1 text-sm"
-              >
-                <span className="flex items-center gap-2 text-content-secondary">
-                  <GameIcon icon={resourceGlyph(gain.resource)} />
-                  {resourceLabel(gain.resource)}
-                </span>
-                <span className="flex items-center gap-2">
-                  {gain.capped && (
-                    <span className="text-xs text-warning" title="Склад заполнен">
-                      склад полон
-                    </span>
-                  )}
-                  <span className="font-mono tabular-nums text-accent">
-                    +{formatNumber(gain.amount)}
-                  </span>
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/*
-          Демон «Ночная смена». Показываем и удержанную аренду, и случай неполной оплаты:
-          иначе игрок видел бы «эффективность 81%» вместо обещанных 95% и читал бы это как
-          поломку, а не как «энергетика не вытянула смену».
-        */}
-        {report.nightShift && (
-          <Alert tone={report.nightShift.paidShare >= 1 ? 'info' : 'warning'}>
-            <span className="flex items-center gap-1">
-              <GameIcon icon="💤" /> Ночная смена удержала{' '}
-              <span className="font-mono tabular-nums">
-                {formatNumber(report.nightShift.energyFee)}
-              </span>
-              <GameIcon icon="⚡" /> из ночной выработки.
-            </span>
-            {report.nightShift.paidShare < 1 && (
-              <span>
-                {' '}
-                Оплатить смену целиком не хватило энергии — засчитано{' '}
-                <span className="font-mono tabular-nums">
-                  {Math.round(report.nightShift.paidShare * 100)}
-                </span>
-                % надбавки.
-              </span>
-            )}
-          </Alert>
-        )}
-
-        {trimmedByLimit && (
-          <Alert tone="warning">
-            Офлайн засчитывается не больше{' '}
-            <span className="font-mono tabular-nums">{Math.round(OFFLINE_MAX_SECONDS / 3600)}</span>{' '}
-            ч подряд — остальное время отсутствия не оплачено.
-          </Alert>
-        )}
-
-        {report.anyCapped && (
-          <Alert tone="warning">
-            Часть добычи не поместилась: склады переполнены. Постройте хранилища, чтобы не
-            терять офлайн-выработку.
-          </Alert>
-        )}
-
-        <Alert tone="info">
-          Офлайн база работает на{' '}
-          <span className="font-mono tabular-nums">{efficiencyPercent}</span>% от онлайна —
-          играйте вживую, чтобы получать полную выработку.
-        </Alert>
+      <div className="space-y-3 p-4">
+        <p className="text-sm font-semibold text-content-primary">{story.headline}</p>
+        <Rows title="Стоит сейчас" rows={story.stopped} tone="text-warning" onGo={close} />
+        <Amounts title="Пришло на склад" rows={story.came} tone="text-accent" />
+        <Amounts title="Потрачено" rows={story.spent} tone="text-content-primary" />
+        <Rows title="Случилось" rows={story.happened} onGo={close} />
+        <p className="text-xs leading-relaxed text-content-muted">
+          {story.foot}{' '}
+          {story.night?.target && <PlaceLink target={story.night.target} onGo={close}>{story.night.text}</PlaceLink>}
+        </p>
       </div>
     </Modal>
   );

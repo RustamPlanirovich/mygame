@@ -4,7 +4,9 @@
  * Запросы сейвов ходят отсюда, а не голым fetch: у каждого есть срок (зависший запрос раньше
  * держал замок записи, и автосейв молчал до перезагрузки), а большое тело сжимается.
  */
+import { noteConnection } from '../utils/connection';
 import { getAuthHeaders } from '../utils/settingsApi';
+import { askTime, awayClock, noteServerTime } from './awayClock';
 import { asVaultSeq, parseSnapshot, type LocalSnapshot, type VaultChange, type VaultOp, type WorkingInfo } from './savePolicy';
 
 /** Сейв без сжатия — до мегабайта: на 100 кбит/с 500 КБ едут 40 с. Сервер ждёт запись 180 с. */
@@ -29,6 +31,7 @@ export interface ApiReply {
 /** Запрос со сроком. Обрыв и срок — не исключение, а код: их разбирают так же, как отказ сервера. */
 async function request(url: string, init: RequestInit, timeoutMs: number): Promise<ApiReply | { status: 0; error: 'NETWORK' | 'TIMEOUT' }> {
   const controller = new AbortController();
+  const ask = askTime(awayClock, Date.now());
   let timedOut = false;
   const timer = setTimeout(() => {
     timedOut = true;
@@ -41,9 +44,13 @@ async function request(url: string, init: RequestInit, timeoutMs: number): Promi
       if (controller.signal.aborted) throw e;
       return null;
     });
+    // Сейвы — единственный разговор, где сервер называет своё время: по нему считают отсутствие (awayClock.ts).
+    noteServerTime(awayClock, body?.serverNow, ask, Date.now());
+    noteConnection(true);
     return { status: response.status, body };
   } catch (e) {
     console.warn('[save] запрос не прошёл:', url, e);
+    noteConnection(false);
     return { status: 0, error: timedOut ? 'TIMEOUT' : 'NETWORK' };
   } finally {
     clearTimeout(timer);

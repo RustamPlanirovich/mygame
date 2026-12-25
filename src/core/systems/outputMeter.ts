@@ -22,6 +22,26 @@ export interface WasteRates {
   burnsRadioactive: number;
 }
 
+/** Чего графу не нужно, а расчёту отлучки нужно (awayPlan.ts, bigplan 77): энергия клеток и приход влияния. */
+export interface AwayRates {
+  /** Клетка → энергия, /с, если здание работает на полную: выработка станции и спрос здания. */
+  makes: ReadonlyMap<string, number>;
+  takes: ReadonlyMap<string, number>;
+  /** Лаборатории и склады; отдельно культура и фермы — их гасят первыми. */
+  supportMain: number;
+  supportShed: number;
+  /** Выработка мегаструктур: от скорости базы не зависит. */
+  bonusEnergy: number;
+  /**
+   * Часть скорости базы, которая без игрока кончится или не начнётся: бусты, усиление гильдии, помехи боя.
+   * Отлучка вынимает её и возвращает по срокам.
+   */
+  passing: number;
+  /** Во сколько раз буст меняет расход энергии. */
+  energyCost: number;
+  influenceIncome: number;
+}
+
 export interface OutputMeter {
   /** Общая скорость заводов: множит и выпуск, и расход сырья. */
   speed: number;
@@ -31,6 +51,8 @@ export interface OutputMeter {
   research: number;
   /** Отходы: по ним карточки мегаструктур говорят, что станет с экологией (ecologyOutlook.ts). */
   waste: WasteRates;
+  /** Ещё не было ни одного шага — null. */
+  away: AwayRates | null;
   /** Здания, которые остановила политика «авто-стоп»: ни выпуска, ни расхода. */
   stopped: ReadonlySet<string>;
   /** «клетка|ресурс» → во сколько раз выпуск отличается от паспорта × уровень × режим. */
@@ -44,7 +66,7 @@ const NONE: ReadonlySet<string> = new Set();
 const NO_WASTE: WasteRates = { waste: 0, radioactive: 0, recycled: 0, burnsWaste: 0, burnsRadioactive: 0 };
 
 export const createOutputMeter = (): OutputMeter => ({
-  speed: 1, consumption: 1, research: 0, waste: NO_WASTE, stopped: NONE, gains: new Map(), version: 0, elapsed: Infinity,
+  speed: 1, consumption: 1, research: 0, waste: NO_WASTE, away: null, stopped: NONE, gains: new Map(), version: 0, elapsed: Infinity,
 });
 
 /** Измеритель базы: его пишет шаг игры и читает `liveProduction.ts`. */
@@ -56,6 +78,7 @@ export function resetOutputMeter(meter: OutputMeter): void {
   meter.consumption = 1;
   meter.research = 0;
   meter.waste = NO_WASTE;
+  meter.away = null;
   meter.stopped = NONE;
   meter.gains.clear();
   meter.version += 1;

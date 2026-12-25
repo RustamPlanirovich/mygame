@@ -230,9 +230,28 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
     expect((await call(p, 'GET', `/api/saves/working?slotId=${stranger.slotId}`)).status).toBe(404);
   });
 
+  it('сервер называет своё время и сколько партия пролежала (bigplan 77)', async () => {
+    const p = await newPlayer();
+    const near = (at) => Math.abs(at - Date.now()) < 60_000;
+    // Часы вкладки ушли на сутки: в сейве её время, а давность — всё равно по базе.
+    const written = await auto(p, 1, { data: { saveVersion: 5, day: 1, savedAt: Date.now() + 86_400_000 } });
+    expect(near(written.body.serverNow)).toBe(true);
+    await db.query("UPDATE game_save SET updated_at = NOW() - interval '2 hours' WHERE slot_id = $1", [p.slotId]);
+
+    const latest = (await call(p, 'GET', '/api/saves/latest/manual')).body;
+    expect(latest.idleMs).toBeGreaterThanOrEqual(7_200_000);
+    expect(latest.idleMs).toBeLessThan(7_260_000);
+    expect(near(latest.serverNow)).toBe(true);
+    expect(latest.save).not.toHaveProperty('idle_ms');
+    expect(near((await call(p, 'GET', `/api/saves/working?slotId=${p.slotId}`)).body.serverNow)).toBe(true);
+    // Пустая игра времени тоже не скрывает: новичок сверяет по ней часы.
+    const q = await newPlayer();
+    expect(near((await call(q, 'GET', '/api/saves/latest/manual?empty=ok')).body.serverNow)).toBe(true);
+  });
+
   it('GET working и latest/manual называют рабочий сейв', async () => {
     const p = await newPlayer();
-    expect((await call(p, 'GET', `/api/saves/working?slotId=${p.slotId}`)).body).toEqual({ ok: true, working: null, vaultSeq: 0 });
+    expect((await call(p, 'GET', `/api/saves/working?slotId=${p.slotId}`)).body).toEqual({ ok: true, working: null, vaultSeq: 0, serverNow: expect.any(Number) });
     const copy = (await manual(p, 'Старт', 1)).body.save;
     expect((await call(p, 'GET', '/api/saves/latest/manual')).body).toMatchObject({ save: { id: copy.id }, working: null });
     const working = (await auto(p, 2)).body.save;
@@ -340,7 +359,7 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
     const now = await call(p, 'GET', `/api/saves/latest/manual?empty=ok&slotId=${p.slotId}`);
     expect(old.status).toBe(404);
     expect(now.status).toBe(200);
-    expect(now.body).toEqual(old.body);
+    expect(now.body).toEqual({ ...old.body, serverNow: expect.any(Number) });
     expect(now.body).toMatchObject({ ok: false, error: 'NO_SAVES_FOR_SLOT' });
   });
 
