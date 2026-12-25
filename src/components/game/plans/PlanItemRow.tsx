@@ -20,7 +20,7 @@ import type { ResourceType } from '../../../core/gameTypes';
 import type { RequirementBuilding, RequirementInput } from '../../../core/plans/planChain';
 import type { PlanItem } from '../../../utils/plansApi';
 import { useGameStore } from '../../../features/gameStore';
-import { formatNumber } from '../../../core/math/format';
+import { formatNumber, formatPrice } from '../../../core/math/format';
 import { GameIcon } from '../../ui/icons';
 import { PlaceLink } from '../PlaceLink';
 import { PlanItemRequirements, type SubplanState } from './PlanItemRequirements';
@@ -70,7 +70,9 @@ function useResourceProgress(refId: string | null, target: number | null): Progr
   const amountLabel = useGameStore((s) => {
     if (!refId) return null;
     const res = s.resources[refId as ResourceType];
-    return res ? formatNumber(res.amount) : null;
+    if (!res) return null;
+    // Против цели — целыми, как и цена: «0.00/60.0» читалось приборами, а не счётом (bigplan 77).
+    return target ? formatPrice(res.amount.floor()) : formatNumber(res.amount);
   });
   // Целый процент — вторая величина, которая меняется редко, а не 20 раз в секунду.
   const percent = useGameStore((s) => {
@@ -82,7 +84,7 @@ function useResourceProgress(refId: string | null, target: number | null): Progr
 
   if (!refId || amountLabel === null) return null;
   return {
-    label: target ? `${amountLabel}/${formatNumber(target)}` : amountLabel,
+    label: target ? `${amountLabel}/${formatPrice(target)}` : amountLabel,
     ratio: percent === null ? null : percent / 100,
   };
 }
@@ -149,21 +151,28 @@ export function PlanItemRow({
       }}
     >
       <div className="flex items-start gap-2">
-        {/* Галочка — главное действие строки, поэтому она первая и с нормальной областью нажатия. */}
+        {/*
+          Галочка — главное действие строки, поэтому она первая. Рамка — внутри кнопки: на телефоне кнопка вытягивается
+          под палец, и рамка вытягивалась вместе с ней.
+        */}
         <button
           type="button"
           onClick={() => onToggleDone(!done)}
           disabled={built}
           title={built ? 'Уже стоит на базе' : done ? 'Снять отметку' : 'Отметить сделанным'}
           aria-label={done ? 'Снять отметку' : 'Отметить сделанным'}
-          className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border transition-colors"
-          style={{
-            borderColor: done ? 'var(--accent)' : 'var(--edge-strong)',
-            background: done ? 'var(--accent)' : 'transparent',
-            color: 'var(--ink-950)',
-          }}
+          className="mt-0.5 flex shrink-0 items-start"
         >
-          {done && <Check size={13} strokeWidth={3} />}
+          <span
+            className="flex h-5 w-5 items-center justify-center rounded border transition-colors"
+            style={{
+              borderColor: done ? 'var(--accent)' : 'var(--edge-strong)',
+              background: done ? 'var(--accent)' : 'transparent',
+              color: 'var(--ink-950)',
+            }}
+          >
+            {done && <Check size={13} strokeWidth={3} />}
+          </span>
         </button>
 
         <div className="min-w-0 flex-1">

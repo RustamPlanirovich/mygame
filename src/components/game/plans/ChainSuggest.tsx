@@ -55,7 +55,8 @@ function suggestItems(kind: 'building' | 'resource', refId: string): SuggestedIt
 /** Зачем пункт в списке — иначе через день «Плавильня» не объяснит сама себя. */
 function reasonOf(item: SuggestedItem): string | null {
   if (item.kind === 'resource') return item.consumers.length > 0 ? `для «${item.consumers.join('», «')}»` : null;
-  return item.producesFor ? `для ${resourceLabel(item.producesFor)}` : null;
+  // «Для Экраны» не склонить: говорим, что здание даёт.
+  return item.producesFor ? `даёт «${resourceLabel(item.producesFor)}»` : null;
 }
 
 interface ChainSuggestProps {
@@ -208,9 +209,10 @@ export function ChainSuggest({ goalKind, goalRef, autoOpen = false, onAdd }: Cha
                     {s.amount !== null && ` — ${formatPrice(s.amount)}`}
                   </span>
                   <span className="block text-3xs text-content-faint">
-                    {s.kind === 'building' ? (s.producesFor ? `даёт ${resourceLabel(s.producesFor)}` : 'цель списка') : (reasonOf(s) ?? 'цель списка')}
+                    {reasonOf(s) ?? 'цель списка'}
                     {s.built > 0 && ` · уже есть: ${s.built}`}
-                    {s.step?.obstacle && (
+                    {/* Стоящему место уже нашлось: жила понадобится, только если захотят ещё один. */}
+                    {s.step?.obstacle && s.built === 0 && (
                       <span className="text-warning">
                         {' · '}
                         <Lock size={8} className="inline" /> {s.step.obstacle}

@@ -186,7 +186,8 @@ export function BuildPanel() {
    */
   const tileModifiers = useMemo(() => {
     const out: Record<string, number> = {};
-    if (!grid.selected) return out;
+    // На занятую клетку ничего не встанет — и «место +10 %» у неё ни о чём.
+    if (!grid.selected || !canBuildHere) return out;
 
     const placed = getBuildingsWithCoordinates(buildings, grid.tiles);
     const maxRadius = buildings.reduce((max, b) => {
@@ -213,7 +214,7 @@ export function BuildPanel() {
       if (percent !== 0) out[b.id] = percent;
     }
     return out;
-  }, [buildings, grid.tiles, grid.selected]);
+  }, [buildings, grid.tiles, grid.selected, canBuildHere]);
 
   /*
    * Каталог этой главы — одна точка правды для вкладок, поиска и списка. Здание из главы,

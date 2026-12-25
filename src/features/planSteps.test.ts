@@ -22,7 +22,7 @@ function party({ deposits = { '3,3': 'ore' }, tech = 3, tiles = {} }: { deposits
       technologies: Object.fromEntries(Object.values(TECHNOLOGIES).map((t) => [t.id, t.era <= tech])) as typeof start.research.technologies,
     },
     grid: { ...start.grid, deposits, tiles, depositReserves: {}, selectedBuildId: null },
-    galaxies: { ...start.galaxies, activePlatformId: null },
+    galaxies: { ...start.galaxies, activePlatformId: undefined },
     resources: { ...start.resources, chrome: { ...start.resources.chrome, amount: D(3), max: D(1000) } },
   });
 }

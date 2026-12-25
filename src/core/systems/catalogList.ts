@@ -103,7 +103,9 @@ export function searchSections(items: readonly CatalogItem[], query: string): Ca
   if (named.size === 0) return browseSections(found, { affordableFirst: true });
 
   const { ready, forSale, later } = byReach(found);
-  const rows = [...ready.filter((item) => item.place === 'ok'), ...ready.filter((item) => item.place !== 'ok'), ...forSale, ...later];
+  // Внутри заголовка порядок тот же, что в списке: сначала то, что можно поставить сейчас.
+  const rank = (item: CatalogItem) => (item.place !== 'ok' ? 2 : item.affordable ? 0 : 1);
+  const rows = [...[...ready].sort((a, b) => rank(a) - rank(b)), ...forSale, ...later];
   const sectionOf = ({ building: b }: CatalogItem): CatalogSection['id'] => {
     if (mentions(b.production, q)) return 'makes';
     if (plain(b.name).includes(q)) return 'name';

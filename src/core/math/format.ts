@@ -18,12 +18,16 @@ export const formatNumber = (num: any): string => {
 };
 
 /**
- * Цена и нехватка: целое до тысячи — без дроби. «Сталь 80.0» в каталоге и «Сталь 80» в цели читались двумя разными
- * числами (bigplan 77). Живым счётчикам не годится: рядом с целым они теряли бы и находили дробь.
+ * Цена и нехватка: до тысячи — целым вверх. «Сталь 80.0» в каталоге и «Сталь 80» в цели читались двумя разными
+ * числами, а «Титан 620, не хватает 621» — ошибкой в счёте (bigplan 77). Живым счётчикам не годится: запас вверх не
+ * округляют.
  */
 export const formatPrice = (amount: any): string => {
   const num = DecimalHelper(amount);
-  return num.lt(1000) && num.sub(num.round()).abs().lt(0.005) ? num.round().toString() : formatNumber(num);
+  if (num.gte(1000)) return formatNumber(num);
+  // Хвост от умножений — не повод просить ещё одну единицу.
+  const whole = num.sub(0.005).ceil();
+  return whole.lt(1000) ? whole.max(0).toString() : formatNumber(whole);
 };
 
 // Дополнительные функции форматирования

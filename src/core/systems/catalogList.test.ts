@@ -51,11 +51,12 @@ describe('каталог по запросу', () => {
   const locked = b('Мартен', { production: { steel: D(4) } });
   const plant = b('Завод', { production: { plastic: D(1) }, consumption: { steel: D(1) } });
   const tower = b('Турель', { baseCost: { steel: D(10) } });
-  const items = [item(tower), item(plant), item(locked, { lock: tech(10) }), item(smelter), item(b('Парк'))];
+  const recycler = b('Переработчик', { production: { ore: D(2), steel: D(1) } });
+  const items = [item(tower), item(plant), item(locked, { lock: tech(10) }), item(recycler, { affordable: false }), item(smelter), item(b('Парк'))];
 
-  it('назвали ресурс: сначала те, кто его делает, — и закрытые тоже', () => {
+  it('назвали ресурс: сначала те, кто его делает, — дорогие и закрытые следом', () => {
     const sections = searchSections(items, 'Сталь');
-    expect(ids(sections)).toEqual(['makes: Плавильня,Мартен', 'takes: Завод', 'costs: Турель']);
+    expect(ids(sections)).toEqual(['makes: Плавильня,Переработчик,Мартен', 'takes: Завод', 'costs: Турель']);
     expect(sections[0].title).toBe('Делают «Сталь»');
   });
 

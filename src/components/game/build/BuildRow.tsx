@@ -138,7 +138,7 @@ function Details({ building: b, placed, buildSeconds, vein, onPlatform, payback,
   if (b.energyConsumption?.gt(0)) inputs.push(`Энергия ${paceText(b.energyConsumption)}`);
   const offer = offerText(b);
   return (
-    <div className="space-y-1 px-3 pb-2.5 pl-[34px] text-[12px] leading-snug text-content-secondary">
+    <div className="space-y-1 px-3 pb-2.5 pl-9 text-[12px] leading-snug text-content-secondary">
       <p>
         <IconText>{b.description}</IconText>
       </p>
@@ -200,7 +200,8 @@ function VeinLine({ vein, buildingId, onPlatform }: { vein: VeinPlace; buildingI
   return (
     <p className="text-warning">
       {none}
-      {marketOpen && isTradeable(vein.deposit) && (
+      {/* Купленное ложится на склад базы: платформе вместо шахты это не поможет. */}
+      {marketOpen && !onPlatform && isTradeable(vein.deposit) && (
         <>
           {' · '}
           <PlaceLink target={{ to: 'market', tab: 'spot', good: vein.deposit }}>купить: {resourceLabel(vein.deposit)}</PlaceLink>
@@ -290,7 +291,7 @@ export const BuildRow = memo(function BuildRow(props: BuildRowProps) {
 
       {/* Ссылки — вне кнопки-строки: кнопка в кнопке не работает. */}
       {(lock || short || vein) && (
-        <div className="-mt-1 space-y-0.5 px-3 pb-2 pl-[34px] text-[12px] leading-snug text-content-muted">
+        <div className="-mt-1 space-y-0.5 px-3 pb-2 pl-9 text-[12px] leading-snug text-content-muted">
           {lock && (
             <p>
               <LockLine lock={lock} />

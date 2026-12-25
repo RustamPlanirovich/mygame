@@ -58,7 +58,8 @@ export function PlanCard({
   onPatchItem,
   onRemoveItem,
 }: PlanCardProps) {
-  const [expanded, setExpanded] = useState(defaultExpanded);
+  // Закреплённый раскрыт сразу: в «Планы» заходят по его полосе над картой (bigplan 77).
+  const [expanded, setExpanded] = useState(defaultExpanded || plan.pinned);
   const [renaming, setRenaming] = useState(false);
   const [draftTitle, setDraftTitle] = useState(plan.title);
   const [confirmRemove, setConfirmRemove] = useState(false);
@@ -76,8 +77,12 @@ export function PlanCard({
    * смонтированную, свёрнутую карточку. Игрок создавал «Сделать: Пластик» и видел закрытую
    * строку вместо подсказки, ради которой указывал цель.
    */
+  const cardRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (defaultExpanded) setExpanded(true);
+    if (!defaultExpanded) return;
+    setExpanded(true);
+    // Под раскрытым закреплённым новый список оставался за краем: казалось, что он не создался (bigplan 77).
+    cardRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   }, [defaultExpanded]);
 
   useEffect(() => {
@@ -169,6 +174,7 @@ export function PlanCard({
 
   return (
     <div
+      ref={cardRef}
       className="rounded-md border"
       style={{
         borderColor: complete ? cssColor(UI_COLOR.mint[400], 0.35) : 'var(--edge)',
