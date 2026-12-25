@@ -57,7 +57,7 @@ const placeTarget = (place: SupplyPlace | null): FundingSource['link'] => {
     case 'prestige':
       return { label: 'Чертежи', target: { to: 'prestige', tab: 'blueprints' } };
     case 'spot':
-      return { label: 'Спот', target: { to: 'market', tab: 'spot' } };
+      return { label: 'Рынок', target: { to: 'market', tab: 'spot' } };
     case 'exchange':
       return { label: 'Глобальная биржа', target: { to: 'market', tab: 'global' } };
     case 'trader':

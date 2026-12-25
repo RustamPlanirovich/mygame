@@ -50,7 +50,7 @@ export type PanelSectionId =
   | 'menu';
 
 /**
- * Вкладки раздела «Рынок»: «Спот», «Контракты», «Отложенные» (trading), «Игроки» (global). Живут здесь, а не в useState внутри MarketPanel, по той же
+ * Вкладки раздела «Рынок»: «Торговля», «Контракты», «По своей цене» (trading), «Игроки» (global). Живут здесь, а не в useState внутри MarketPanel, по той же
  * причине, что и сам раздел: открыть биржу должен уметь кто угодно — в частности плашка
  * «кто-то покупает ваш материал» (см. features/marketNavigation.ts).
  */
@@ -74,8 +74,8 @@ export type ResearchTabId = 'tree' | 'repeatable';
 /** Вкладки «Мегаструктур»: награду концовки искали за четырьмя экранами стройки (bigplan 73). */
 export type MegaTabId = 'build' | 'endings';
 
-/** Вкладки «Журнала»: что случилось, что сказал ИКАР, что восстановлено из архива. */
-export type JournalTabId = 'events' | 'lines' | 'fragments';
+/** Вкладки «Журнала»: сообщения игры, случайные события, что сказал ИКАР, что восстановлено из архива. */
+export type JournalTabId = 'messages' | 'events' | 'lines' | 'fragments';
 
 /** Вкладки «Гильдии»: своя, список остальных, таблица лидеров торговли. */
 export type GuildTabId = 'mine' | 'find' | 'leaders';
@@ -107,10 +107,13 @@ interface UiState {
   marketTab: MarketTabId;
   setMarketTab: (tab: MarketTabId) => void;
   /** Открыть «Рынок» на нужной вкладке: ссылка обязана вести на названное ею место (bigplan 73). */
-  openMarket: (tab: MarketTabId, good?: TradeResourceType) => void;
-  /** Товар, выбранный на «Споте»: помнится между открытиями, ссылка может назвать свой. null — ещё не выбирали. */
+  openMarket: (tab: MarketTabId, good?: TradeResourceType, amount?: string) => void;
+  /** Товар, выбранный на «Торговле»: помнится между открытиями, ссылка может назвать свой. null — ещё не выбирали. */
   spotGood: TradeResourceType | null;
   setSpotGood: (good: TradeResourceType) => void;
+  /** Сколько набрано в поле «Торговли». Здесь, а не в форме: «Купить 5 за 834 ₡» приводит с готовым числом (bigplan 77). */
+  spotAmount: string;
+  setSpotAmount: (amount: string) => void;
 
   /**
    * Какая вкладка открыта в «Престиже»; null — раздел выберет сам: улучшения, если на одно уже хватает,
@@ -128,7 +131,7 @@ interface UiState {
   setMegaTab: (tab: MegaTabId) => void;
   openMegastructures: (tab: MegaTabId) => void;
 
-  /** Вкладка «Журнала»; null — раздел выберет сам: события, если они были, иначе реплики. */
+  /** Вкладка «Журнала»; null — раздел выберет сам: сообщения, если они были, иначе реплики. */
   journalTab: JournalTabId | null;
   setJournalTab: (tab: JournalTabId) => void;
   openJournal: (tab: JournalTabId) => void;
@@ -257,9 +260,12 @@ export const useUiStore = create<UiState>((set) => ({
 
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),
-  openMarket: (marketTab, good) => set({ section: 'market', marketTab, ...(good && { spotGood: good }) }),
+  openMarket: (marketTab, good, amount) =>
+    set({ section: 'market', marketTab, ...(good && { spotGood: good }), ...(amount && { spotAmount: amount }) }),
   spotGood: null,
   setSpotGood: (spotGood) => set({ spotGood }),
+  spotAmount: '100',
+  setSpotAmount: (spotAmount) => set({ spotAmount }),
 
   prestigeTab: null,
   setPrestigeTab: (prestigeTab) => set((state) => (state.prestigeTab === prestigeTab ? state : { prestigeTab })),

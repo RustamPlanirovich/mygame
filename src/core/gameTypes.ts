@@ -3,6 +3,7 @@ import type Decimal from 'break_eternity.js';
 import type { Job } from './systems/jobs';
 import type { CultureState } from './gameTypes.culture';
 import type { GuildBoost } from './systems/guildBoosts';
+import type { GoalTarget } from './systems/goalLinks';
 import type { WaveReport, WaveRun } from './systems/waveThreat';
 
 export type ResourceType = 
@@ -559,7 +560,7 @@ export interface MarketState {
   prices: Record<TradeResourceType, Decimal>;
   event: MarketEvent;
   nextUpdateAt: number;
-  // Цены для графика «Спота», старые — в начале ряда (core/systems/marketHistory.ts).
+  // Цены для графика «Торговли», старые — в начале ряда (core/systems/marketHistory.ts).
   history?: Partial<Record<TradeResourceType, number[]>>;
   // Active contracts available for the player
   contracts?: Contract[];
@@ -911,6 +912,8 @@ export interface Notification {
   section?: PanelSectionId;
   /** Клетка базы, о которой речь: клик ведёт к ней карту («жила выработана» — где именно?). */
   tile?: string;
+  /** Точное место — вкладка, товар, окно (core/systems/goalLinks.ts). Важнее, чем `tile` и `section` (bigplan 77). */
+  link?: GoalTarget;
   /** Рядовое: на телефоне плашкой не показываем — она одна на экран и закрывает тревогу (bigplan 73). */
   routine?: boolean;
   read: boolean;

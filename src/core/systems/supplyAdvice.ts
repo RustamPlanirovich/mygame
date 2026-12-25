@@ -63,7 +63,7 @@ function outsideSources(resource: ResourceType, state: SupplyState, gate: Buildi
   const isOpen = (section: 'market' | 'platforms') => isSectionOpen(section, gate.prestigeCount, gate.scenario);
   if (isOpen('market')) {
     if (isSpotBuyOpen(resource, state.buildings, gate)) {
-      sources.push({ text: 'купите на «Рынке» во вкладке «Спот»', place: { kind: 'spot' } });
+      sources.push({ text: 'купите на «Рынке» во вкладке «Торговля»', place: { kind: 'spot' } });
     } else if (isTradeable(resource)) {
       sources.push({ text: 'поищите у других игроков: «Рынок», вкладка «Игроки»', place: { kind: 'exchange' } });
     }
@@ -107,7 +107,7 @@ export function supplyAdvice(resource: ResourceType, state: SupplyState): Supply
     // Здание открыто — значит, его продукцию уже продаёт и рынок: на одну партию завод ставить незачем.
     const onSale = isTradeable(resource) && isSectionOpen('market', gate.prestigeCount, gate.scenario);
     return {
-      text: `Постройте «${ready.name}»${onSale ? ' или купите партию на «Рынке» во вкладке «Спот»' : ''}.`,
+      text: `Постройте «${ready.name}»${onSale ? ' или купите партию на «Рынке» во вкладке «Торговля»' : ''}.`,
       place: { kind: 'build', category: buildingCategory(ready) },
       buildingId: ready.id,
     };

@@ -147,7 +147,7 @@ export const RULE_METRICS: Record<RuleMetric, RuleMetricMeta> = {
     needsResource: true,
     tradeableOnly: true,
     unit: '₡',
-    hint: 'Текущая цена ресурса на «Споте» за единицу.',
+    hint: 'Текущая цена ресурса на «Торговле» за единицу.',
     defaultValue: 10,
   },
   building_health: {
@@ -271,7 +271,7 @@ export const RULE_ACTIONS: Record<RuleActionType, RuleActionMeta> = {
     needsMode: true,
     needsResource: false,
     needsThreshold: false,
-    hint: 'Переключить на разгон, экономию или обычный режим.',
+    hint: 'Переключить на форсаж, экономию или обычный режим.',
   },
   auto_sell_on: {
     id: 'auto_sell_on',
@@ -809,11 +809,11 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
   },
   {
     id: 'overclock_on_surplus',
-    name: 'Разгон на избытке',
+    name: 'Форсаж на избытке',
     emoji: '⚡',
-    description: 'Переводит в разгон, пока энергии заметно больше, чем нужно базе.',
+    description: 'Включает форсаж, пока энергии заметно больше, чем нужно базе.',
     build: (_ctx, seed) =>
-      makeRule(seed, 'Разгон на избытке', 'all', [{ metric: 'energy_coverage', op: 'gt', value: 160 }], {
+      makeRule(seed, 'Форсаж на избытке', 'all', [{ metric: 'energy_coverage', op: 'gt', value: 160 }], {
         type: 'switch_mode',
         mode: 'overclock',
       }),

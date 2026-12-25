@@ -2,7 +2,8 @@
  * ЖУРНАЛ: что случилось, что сказал ИКАР, что восстановлено из архива (Scens/15, §2; Scens/17, §3.4).
  *
  * Было два раздела — «События» и «Архив», и оба читали не так: в «Архиве» искали старое сохранение, в
- * «Событиях» — журнал станции (bigplan 73). Теперь это один «Журнал» с тремя вкладками.
+ * «Событиях» — журнал станции (bigplan 73). Теперь это один «Журнал»; первой вкладкой — всё, что мелькнуло плашкой
+ * или случилось без игрока (bigplan 77).
  *
  * Основной сюжет игры живёт в «Архиве» — и раздел НЕОБЯЗАТЕЛЬНЫЙ. Игрок, пришедший за цифрами,
  * никогда сюда не заходит и ничего не теряет в механике; игрок, пришедший за историей, читает
@@ -18,20 +19,22 @@ import { clockText } from '../../core/i18n/saveTexts';
 import { Tabs } from '../ui';
 import { useUiStore, type JournalTabId } from '../../features/uiStore';
 import { IcarusAdvice } from './IcarusLog';
+import { NoticeLog } from './NoticeLog';
 import { RandomEventsPanel } from './RandomEventsPanel';
 
 export function JournalPanel() {
   const unlocked = useGameStore((s) => s.icarus.archive);
   const log = useGameStore((s) => s.icarus.log);
-  const hasEvents = useGameStore((s) => s.randomEvents.eventHistory.length > 0);
-  // Ссылка называет вкладку сама; пришли из меню — открываем события, а пока их не было — реплики.
+  const hasNotices = useGameStore((s) => s.galaxies.notifications.length > 0);
+  // Ссылка называет вкладку сама; пришли из меню — открываем сообщения, а пока их не было — реплики.
   const asked = useUiStore((s) => s.journalTab);
   const setTab = useUiStore((s) => s.setJournalTab);
-  const tab: JournalTabId = asked ?? (hasEvents ? 'events' : 'lines');
+  const tab: JournalTabId = asked ?? (hasNotices ? 'messages' : 'lines');
 
   const now = Date.now();
 
   const tabs = [
+    { id: 'messages' as const, label: 'Сообщения' },
     { id: 'events' as const, label: 'События' },
     { id: 'lines' as const, label: 'Реплики' },
     { id: 'fragments' as const, label: 'Архив', badge: `${unlocked.length}/${ARCHIVE_FRAGMENTS.length}` },
@@ -41,7 +44,9 @@ export function JournalPanel() {
     <div className="p-2">
       <Tabs items={tabs} value={tab} onChange={setTab} className="mb-2" />
 
-      {tab === 'events' ? (
+      {tab === 'messages' ? (
+        <NoticeLog />
+      ) : tab === 'events' ? (
         <RandomEventsPanel />
       ) : tab === 'lines' ? (
         <div className="flex flex-col gap-1">

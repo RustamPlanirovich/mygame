@@ -176,7 +176,7 @@ function ModeChoice({
         <p className="mt-1.5 text-[12px] leading-snug text-content-muted">
           Счастье базы:{' '}
           {[
-            limits.overclock > 0 && `разгон снижает его, до −${limits.overclock}`,
+            limits.overclock > 0 && `форсаж снижает его, до −${limits.overclock}`,
             limits.economy > 0 && `экономия поднимает, до +${limits.economy}`,
           ]
             .filter(Boolean)

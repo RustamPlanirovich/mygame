@@ -5,7 +5,7 @@
  */
 import { SHIP_MODULE_DEFS, SHIP_SLOT_LABEL } from '../../core/constants/ship';
 import type { ResourceType, ShipModuleId, ShipSlot } from '../../core/gameTypes';
-import { formatMultiplier, formatNumber } from '../../core/math/format';
+import { formatExact, formatMultiplier } from '../../core/math/format';
 import { EXPEDITION_COST, expeditionPlan } from '../../core/systems/expeditionLoot';
 import { formatRemaining } from '../../core/systems/jobs';
 import { canPay, costLines } from '../../core/systems/shipCost';
@@ -31,7 +31,7 @@ export function ExpeditionPanel() {
       <section className="space-y-2">
         <h3 className="flex items-baseline justify-between text-sm font-bold">
           Модули корабля
-          <span className="text-[0.75rem] font-normal text-content-muted">чертежей: {formatNumber(blueprints)}</span>
+          <span className="text-[0.75rem] font-normal text-content-muted">деталей матрицы: {formatExact(blueprints)}</span>
         </h3>
         {SLOTS.map((slot) => (
           <ModuleSlot key={slot} slot={slot} />
@@ -77,7 +77,7 @@ function Launch() {
         <li>Добыча: руда, лёд и углерод, {formatMultiplier(rewardMult)}. Приходит на склад базы — что не влезло, пропадает.</li>
         <li>Сталь сверху: {percent(chances.steel)}</li>
         <li>
-          Аномалия (ещё сталь и чертёж): {percent(chances.anomaly)} · <PlaceLink target={RECON}>поднять: Сканеры</PlaceLink>
+          Аномалия (ещё сталь и деталь матрицы): {percent(chances.anomaly)} · <PlaceLink target={RECON}>поднять: Сканеры</PlaceLink>
         </li>
         {success > 1 && <li>Артефакты поднимают оба шанса: {formatMultiplier(success)}</li>}
       </ul>

@@ -20,6 +20,7 @@ import type { TuningValue } from '../core/tuning/tuning';
 import { useOwnNameStore } from '../features/ownNameStore';
 import { useServerNoticeStore } from '../features/serverNoticeStore';
 import { useMarketStore } from '../features/marketStore';
+import { fetchPlayerNotices, receivePlayerNotice } from '../features/playerNotices';
 import { rememberSaveRevision } from '../features/saveRevision';
 import { resourceLabel } from '../core/i18n/label';
 import { TRADE_LABEL } from '../core/constants/labels';
@@ -110,6 +111,7 @@ export function catchUpAfterReconnect(): void {
 
   void useMarketStore.getState().refreshMyGuild();
   void useGameStore.getState().drainPendingGrants();
+  void fetchPlayerNotices();
   useServerNoticeStore.getState().refreshAnnouncements();
 
   // Несохранённую правку администратора не трогаем: он смотрит на свой черновик, а не на сервер.
@@ -263,6 +265,10 @@ export function useServerStream(): StreamStatus {
             else notify.success(message, 8000);
             break;
           }
+
+          case 'player.notice':
+            receivePlayerNotice(event.payload);
+            break;
 
           case 'market.order.created': {
             /*

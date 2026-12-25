@@ -128,6 +128,87 @@ export function Tabs<T extends string>({
 }
 
 /* ==========================================================================
+   Выбор и переключатель (bigplan 77)
+   ========================================================================== */
+
+/**
+ * ВЫБОР ОДНОГО ИЗ НЕСКОЛЬКИХ — всё, что ниже вкладок раздела: фильтр списка, «за раз 1 · 10 · всё», два вида одного
+ * экрана. Черта под словом осталась только вкладкам: три одинаковых ряда подряд не говорили, какой из них старше.
+ */
+export function Segmented<T extends string | number>({
+  items,
+  value,
+  onChange,
+  label,
+  className = '',
+}: {
+  items: readonly { id: T; label: ReactNode; disabled?: boolean }[];
+  value: T;
+  onChange: (id: T) => void;
+  /** Что выбирают — для читалки с экрана. */
+  label: string;
+  className?: string;
+}) {
+  return (
+    <div role="radiogroup" aria-label={label} className={`segmented ${className}`}>
+      {items.map((item) => (
+        <button
+          key={item.id}
+          type="button"
+          role="radio"
+          aria-checked={item.id === value}
+          disabled={item.disabled}
+          onClick={() => onChange(item.id)}
+          className="segmented-item"
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * ПЕРЕКЛЮЧАТЕЛЬ «включено / выключено» — один на всю игру: их было восемь видов, и два разных стояли рядом.
+ * Нажимается вся строка; подпись говорит, ЧТО включают, и от нажатия не меняется.
+ */
+export function Switch({
+  checked,
+  onChange,
+  children,
+  hint,
+  disabled = false,
+  className = '',
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  children: ReactNode;
+  /** Вторая строка: что даёт, почему нельзя. */
+  hint?: ReactNode;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+      className={`switch-row hud-touch ${className}`}
+    >
+      <span className="min-w-0 flex-1 text-left">
+        {children}
+        {hint && <span className="block text-xs text-content-muted">{hint}</span>}
+      </span>
+      <span aria-hidden="true" className="switch-track">
+        <span className="switch-thumb" />
+      </span>
+    </button>
+  );
+}
+
+/* ==========================================================================
    Stat readout
    ========================================================================== */
 

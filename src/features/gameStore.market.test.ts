@@ -152,7 +152,7 @@ describe('купить и продать из ничего нельзя', () => 
   );
 });
 
-describe('чем торгует «Спот» (bigplan 73)', () => {
+describe('чем торгует «Торговля» (bigplan 73)', () => {
   const openTech = (...ids: TechnologyId[]) =>
     set((s) => ({
       prestige: { ...s.prestige, prestigeCount: 5 },

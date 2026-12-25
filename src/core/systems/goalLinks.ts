@@ -2,14 +2,26 @@
  * КУДА ВЕДЁТ «ПОКАЗАТЬ ГДЕ» (bigplan 73).
  *
  * Кнопка открывала раздел шага — и только. «Поставьте плавильню» приводило в каталог на вкладке
- * прошлого раза, «30 зданий» — в «Аналитику», «сдайте контракт» — на «Спот», а «Вознесение» — на вкладку
+ * прошлого раза, «30 зданий» — в «Аналитику», «сдайте контракт» — на «Торговлю», а «Вознесение» — на вкладку
  * с красной кнопкой сброса. Ссылка обязана привести к тому, что названо в задании: к зданию первой
  * строкой, к клетке на карте, к нужной вкладке. Где задание можно закрыть двумя путями — кнопок две.
  *
  * Здесь решается только «куда»; открывает — features/goalNavigation.ts.
  */
-import type { BuildPanelCategory, DepositType, GameState } from '../gameTypes';
-import type { IcarusTabId, MarketTabId, MegaTabId, PanelSectionId, PrestigeTabId, ResearchTabId } from '../../features/uiStore';
+import type { BuildPanelCategory, DepositType, GameState, TradeResourceType } from '../gameTypes';
+import type {
+  AppWindowId,
+  FinanceTabId,
+  GuildTabId,
+  IcarusTabId,
+  JournalTabId,
+  LoansTabId,
+  MarketTabId,
+  MegaTabId,
+  PanelSectionId,
+  PrestigeTabId,
+  ResearchTabId,
+} from '../../features/uiStore';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
 import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
 
@@ -29,7 +41,15 @@ export type GoalTarget =
   | { to: 'icarus'; tab: IcarusTabId }
   /** Окно «Склад» поверх любого раздела. */
   | { to: 'warehouse' }
-  | { to: 'market'; tab: MarketTabId }
+  /** Рынок на вкладке; для «Торговли» — ещё и товар с количеством: «Купить 5 за 834 ₡» (bigplan 77). */
+  | { to: 'market'; tab: MarketTabId; good?: TradeResourceType; amount?: string }
+  | { to: 'finance'; tab: FinanceTabId; loans?: LoansTabId }
+  | { to: 'guild'; tab: GuildTabId }
+  | { to: 'journal'; tab: JournalTabId }
+  /** «Сохранения» или «Профиль» — окна поверх игры. */
+  | { to: 'window'; window: AppWindowId }
+  /** Клетка базы на карте. */
+  | { to: 'tile'; key: string }
   | { to: 'prestige'; tab: PrestigeTabId }
   | { to: 'research'; tab: ResearchTabId }
   | { to: 'megastructures'; tab: MegaTabId }
@@ -110,15 +130,21 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'section':
       return target.section;
     case 'market':
+    case 'finance':
+    case 'guild':
     case 'prestige':
     case 'research':
     case 'megastructures':
       return target.to;
+    case 'journal':
+      return 'archive';
     case 'technology':
       return 'research';
     case 'icarus':
       return 'demons';
     case 'warehouse':
+    case 'window':
+    case 'tile':
       return null;
     case 'placed':
     case 'upgrade':

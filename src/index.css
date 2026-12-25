@@ -463,6 +463,64 @@
     border-bottom-color: var(--accent);
   }
 
+  /* ---- выбор одного из нескольких (bigplan 77) ----
+     Рамка вокруг всего ряда: видно, что это один вопрос, а не полоса вкладок и не россыпь кнопок. */
+  .segmented {
+    @apply inline-flex max-w-full overflow-x-auto rounded-md border p-0.5;
+    border-color: var(--edge);
+    background-color: var(--surface-2);
+  }
+  .segmented-item {
+    @apply flex-1 whitespace-nowrap rounded px-2.5 py-1 text-xs font-semibold transition-colors;
+    color: var(--text-muted);
+    transition-duration: var(--dur-fast);
+  }
+  .segmented-item:hover:not(:disabled):not([aria-checked='true']) {
+    color: var(--text-primary);
+  }
+  .segmented-item[aria-checked='true'] {
+    background-color: rgb(var(--c-ink-50) / 0.12);
+    color: var(--text-primary);
+  }
+  .segmented-item:disabled {
+    opacity: 0.45;
+  }
+
+  /* ---- переключатель «включено / выключено» (bigplan 77) ---- */
+  .switch-row {
+    @apply flex w-full items-center gap-3 rounded-md py-1.5 text-sm transition-colors;
+    color: var(--text-primary);
+    transition-duration: var(--dur-fast);
+  }
+  .switch-row:disabled {
+    opacity: 0.5;
+  }
+  .switch-track {
+    @apply relative inline-block shrink-0 rounded-full border transition-colors;
+    width: 2.25rem;
+    height: 1.25rem;
+    border-color: var(--edge-strong);
+    background-color: var(--surface-3);
+    transition-duration: var(--dur-fast);
+  }
+  .switch-thumb {
+    @apply absolute rounded-full transition-transform;
+    top: 2px;
+    left: 2px;
+    width: 0.875rem;
+    height: 0.875rem;
+    background-color: var(--text-muted);
+    transition-duration: var(--dur-fast);
+  }
+  .switch-row[aria-checked='true'] .switch-track {
+    border-color: var(--accent);
+    background-color: rgb(var(--c-mint-400) / 0.25);
+  }
+  .switch-row[aria-checked='true'] .switch-thumb {
+    transform: translateX(1rem);
+    background-color: var(--accent);
+  }
+
   /* ---- badges / chips ----
      The reference's `.banner`: colour at 10% behind, 15% on the border, full
      strength on the text. Same recipe here, at 5px instead of a pill. */

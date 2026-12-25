@@ -6,7 +6,7 @@ const sell = (want: number, have: number) => sellDeal({ want: D(want), have: D(h
 const buy = (want: number, over: Partial<Record<'have' | 'cap' | 'credits', number>> = {}, lock: string | null = null) =>
   buyDeal({ want: D(want), have: D(over.have ?? 0), cap: D(over.cap ?? 1000), credits: D(over.credits ?? 1e6), unitPrice: D(3), lock });
 
-describe('кнопки «Спота» говорят, что сделают (bigplan 73)', () => {
+describe('кнопки «Торговли» говорят, что сделают (bigplan 73)', () => {
   it('продажа: набрали больше запаса — на кнопке запас и строка почему', () => {
     expect(sell(100, 1000)).toMatchObject({ refusal: null, note: null });
     expect(sell(100, 1000).credits.toNumber()).toBe(200);

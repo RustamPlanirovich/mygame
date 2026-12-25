@@ -128,7 +128,7 @@ export function TransferModal({ preset, onClose }: { preset: TransferPreset; onC
         </ActionButton>
         {note && <Alert tone={note.tone}>{note.text}</Alert>}
         <p className="text-xs text-content-muted">
-          Из кассы базы строят и торгуют на «Споте». Из сейфа биржи — сделки и займы с игроками: он переживает
+          Из кассы базы строят и торгуют на «Торговле». Из сейфа биржи — сделки и займы с игроками: он переживает
           престиж, а касса, счёт и вклад — нет.
         </p>
       </div>

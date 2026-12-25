@@ -5,7 +5,7 @@
  * звалось «Меню», «Управление» и «Все разделы». Здесь лежит единственный вариант, его берут меню,
  * заголовок панели, полоса, карточка цели, окно новой главы и ссылки ИКАРа.
  */
-import type { PanelSectionId } from '../../features/uiStore';
+import type { MarketTabId, PanelSectionId } from '../../features/uiStore';
 
 export const SECTION_LABEL: Record<PanelSectionId, string> = {
   menu: 'Меню',
@@ -45,6 +45,17 @@ export const SECTION_LABEL: Record<PanelSectionId, string> = {
   contact: 'Связь',
   settings: 'Настройки',
   help: 'Справка',
+};
+
+/**
+ * Вкладки «Рынка». «Спот» и «Отложенные» не говорили, что внутри: ищущий, где продать руду, угадывал с третьего раза.
+ * Тексты заданий и справки зовут их так же — сторожит marketTabNames.test.ts.
+ */
+export const MARKET_TAB_LABEL: Record<MarketTabId, string> = {
+  spot: 'Торговля',
+  contracts: 'Контракты',
+  trading: 'По своей цене',
+  global: 'Игроки',
 };
 
 /** Разделы, которые открывают главы, — для окна новой главы и вопроса «Вознестись?». */

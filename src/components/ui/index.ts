@@ -9,10 +9,12 @@ export {
   Fold,
   Meter,
   Panel,
+  Segmented,
   Skeleton,
   SkeletonRows,
   Sparkline,
   Stat,
+  Switch,
   Tabs,
   type TabItem,
 } from './primitives';

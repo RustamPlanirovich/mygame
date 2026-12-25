@@ -6,6 +6,7 @@
  * читает реальный счётчик и что выдача идёт ОДНИМ вызовом, а не по одному set() на достижение.
  */
 
+import { NOTICE_LIMIT } from '../core/systems/noticeLog';
 import { describe, expect, it, vi } from 'vitest';
 import { checkAchievements, createAchievementMeter, unmetCondition } from './achievementsHelpers';
 import { getAchievementById } from '../core/constants/achievements';
@@ -294,15 +295,15 @@ describe('второе условие (bigplan 73)', () => {
 describe('уведомления о достижениях (аудит 12.2026, п. 193)', () => {
   it('новое — первым, а вытесняются самые старые', () => {
     stateWith({});
-    const old = Array.from({ length: 50 }, (_, i) => ({
+    const old = Array.from({ length: NOTICE_LIMIT }, (_, i) => ({
       id: `n${i}`, type: 'info' as const, title: `n${i}`, message: '', timestamp: 1000 - i, read: false,
     }));
     useGameStore.setState((s) => ({ galaxies: { ...s.galaxies, notifications: old } }));
     useGameStore.getState().unlockAchievements(['first_steps']);
     const list = useGameStore.getState().galaxies.notifications;
-    expect(list).toHaveLength(50);
+    expect(list).toHaveLength(NOTICE_LIMIT);
     expect(list[0].id).toContain('achievement_first_steps');
     expect(list[1].id).toBe('n0');
-    expect(list.some((n) => n.id === 'n49')).toBe(false);
+    expect(list.some((n) => n.id === `n${NOTICE_LIMIT - 1}`)).toBe(false);
   });
 });

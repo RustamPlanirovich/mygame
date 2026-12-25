@@ -84,7 +84,7 @@ function spaceAndPowerLines(run: RunLossState): string[] {
   const blueprints = Math.floor(run.meta.blueprints.toNumber());
   const core = [
     coreLevels > 0 && `${coreLevels} ${plural(coreLevels, 'уровень', 'уровня', 'уровней')} улучшений`,
-    blueprints > 0 && `${formatPoints(blueprints)} ${plural(blueprints, 'чертёж', 'чертежа', 'чертежей')} экспедиций`,
+    blueprints > 0 && `${formatPoints(blueprints)} ${plural(blueprints, 'деталь', 'детали', 'деталей')} матрицы`,
   ].filter(Boolean);
   if (core.length > 0) lines.push(`ядро ИКАРа: ${core.join(', ')}`);
   return lines;

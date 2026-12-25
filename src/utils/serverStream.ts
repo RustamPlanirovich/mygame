@@ -18,6 +18,7 @@
  */
 
 import type { GuildBoostKind } from '../core/gameTypes.market';
+import type { GoalTarget } from '../core/systems/goalLinks';
 import { getAuthToken } from './settingsApi';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -46,6 +47,8 @@ export type ServerStreamEvent =
   /** Аккаунт заблокировали во время игры. То же событие шлёт сам поток на ответ 403. */
   | { type: 'account.banned'; payload: AccountBannedPayload }
   | { type: 'market.order.created'; payload: MarketOrderPayload }
+  /** Случилось с делами игрока на сервере: сделка, заём, гильдия (server/notices.js). Записано и ждёт, даже если он не на связи. */
+  | { type: 'player.notice'; payload: PlayerNoticePayload }
   | { type: 'admin.grant.applied'; payload: AdminGrantPayload }
   /**
    * «В очереди лежит начисление» — подсказка, а не доставка. Сама выдача забирается запросом
@@ -59,6 +62,16 @@ export type ServerStreamEvent =
    * разъехался бы с сервером до перезагрузки страницы.
    */
   | { type: 'tiles.updated'; payload: TileVisualsPayload };
+
+export interface PlayerNoticePayload {
+  id: string;
+  tone: 'success' | 'info' | 'warning';
+  title: string;
+  message: string;
+  /** Куда ведёт нажатие — GoalTarget; сервер его хранит, но не разбирает. */
+  link?: GoalTarget;
+  createdAt: number;
+}
 
 export interface GuildChangedPayload {
   boost?: { kind: GuildBoostKind; strength: number; buyerId: string };

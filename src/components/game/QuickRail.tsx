@@ -120,7 +120,7 @@ export function QuickRail({
       return;
     }
     const target = menuItemSection(id)!;
-    // Повторное нажатие закрывает раздел — кроме «Рынка» на другой вкладке: там просят «Спот».
+    // Повторное нажатие закрывает раздел — кроме «Рынка» на другой вкладке: там просят «Торговля».
     if (id === 'market' && !(ui.section === 'market' && ui.marketTab === 'spot')) {
       ui.openMarket('spot');
       return;

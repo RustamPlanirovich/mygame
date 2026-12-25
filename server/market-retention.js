@@ -35,6 +35,8 @@ export const RETENTION_DAYS = {
   prices: 30,
   /** Журналы ИИ-оракула и офлайн-трейдера. */
   logs: 30,
+  /** Уведомления игроку (notices.js): полученные лежат уже в его партии, а неполученные за месяц — не весть. */
+  notices: 30,
   /**
    * Операции сейфа удалённых игр. Нужны, пока клиент может переспросить об исходе, — минуты, а не
    * сутки. Старый запрос позже не пройдёт и без этой строки: у него устарела ревизия сейва.
@@ -262,11 +264,12 @@ export async function purgeMarketHistory(client, options = {}) {
         LIMIT $1)`,
     [RETENTION_DAYS.prices]));
 
-  for (const table of ['ai_oracle_logs', 'offline_trading_logs']) {
+  const byAge = { ai_oracle_logs: RETENTION_DAYS.logs, offline_trading_logs: RETENTION_DAYS.logs, player_notices: RETENTION_DAYS.notices };
+  for (const [table, days] of Object.entries(byAge)) {
     await run(table, table, () => deleteBatch(ctx,
       `DELETE FROM ${table} WHERE id IN (
          SELECT id FROM ${table} WHERE created_at < NOW() - ($2::int * INTERVAL '1 day') LIMIT $1)`,
-      [RETENTION_DAYS.logs]));
+      [days]));
   }
 
   // Пока игра есть, её операции нужны все: по ним сейф возвращают к моменту открытой копии (п. 205).

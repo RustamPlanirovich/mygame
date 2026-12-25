@@ -26,6 +26,7 @@ import { ConfirmHost } from './components/game/ConfirmHost';
 import { useOfflineTrading } from './hooks/useOfflineTrading';
 import { useAdvisorStore } from './features/advisorStore';
 import { usePlansStore } from './features/plansStore';
+import { fetchPlayerNotices } from './features/playerNotices';
 import { useShowcaseStore } from './features/showcaseStore';
 import { useAutosave } from './hooks/useAutosave';
 import { useGameHotkeys } from './hooks/useHotkeys';
@@ -255,6 +256,8 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
          * затёр. Это же единственный путь для игрока, которому выдали, пока он был офлайн.
          */
         void useGameStore.getState().drainPendingGrants();
+        // Что случилось на бирже, с займами и в гильдии без игрока — туда же и по той же причине (bigplan 77).
+        void fetchPlayerNotices();
         /*
          * Выбранная клетка лежит в сохранении, а на телефоне правая панель занимает весь
          * экран: без сброса игрок при входе видел инспектор клетки, на которой закончил

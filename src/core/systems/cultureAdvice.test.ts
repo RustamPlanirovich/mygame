@@ -104,7 +104,7 @@ describe('слова к факторам счастья', () => {
     expect(work(0, 0.01)).toEqual([['work_economy', 0.1]]);
     expect(work(0.25, 0.4)).toEqual([['work_overclock', -5], ['work_economy', 2]]);
     const { factors } = calculateHappiness(inputs({ workModes: { overclock: 0.25, economy: 0 } }));
-    expect(happinessReason(factors[0])).toMatchObject({ name: 'Здания в разгоне', why: '25 % шахт и заводов; если все — −20' });
+    expect(happinessReason(factors[0])).toMatchObject({ name: 'Здания в форсаже', why: '25 % шахт и заводов; если все — −20' });
     setTuningOverrides({ 'culture.overclock_penalty': 0, 'culture.economy_mode_bonus': 0 });
     expect(work(1, 1)).toEqual([]);
     setTuningOverrides({});

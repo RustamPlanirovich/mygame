@@ -102,7 +102,7 @@ describe('«покупаю на дне, продаю на пике»', () => {
     expect(bestCycleIncome(quotes(72), PLAIN) / CHAPTER_TWO_INCOME).toBeLessThan(0.02);
   });
 
-  // «Спот» продаёт полсотни товаров, и скупщик кладёт деньги сразу во все (bigplan 73).
+  // «Торговля» продаёт полсотни товаров, и скупщик кладёт деньги сразу во все (bigplan 73).
   it('на всех товарах рынка доходность ниже самого скромного фонда', () => {
     const series = quotes(72, MARKET_RESOURCES);
     const stock = sum(stockValues(MARKET_RESOURCES));

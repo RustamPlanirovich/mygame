@@ -82,7 +82,7 @@ function Footer({ repeatable }: { repeatable: boolean }) {
     <div className="space-y-1 text-[0.75rem] leading-snug text-content-secondary">
       {coreOpen && (
         <p>
-          Чертежей для матрицы ядра: {blueprints}. Тратятся в{' '}
+          Деталей матрицы ядра: {blueprints}. Тратятся в{' '}
           <PlaceLink target={{ to: 'icarus', tab: 'production' }}>«Ядро ИКАРа» → «Производство»</PlaceLink>.
         </p>
       )}

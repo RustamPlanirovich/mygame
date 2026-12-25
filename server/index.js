@@ -29,6 +29,7 @@ import { createContactRoutes, initContactTables } from './contact.js';
 import { createCharacterRoutes, createContactCharacter, initCharacterTables } from './contact-character.js';
 import { createCharacterChat } from './characters/chat.js';
 import { createStations, startCharacters, stopCharacters } from './characters/index.js';
+import { createNoticeRoutes, initNoticeTables } from './notices.js';
 import { createPlansRoutes, initPlansTables } from './plans.js';
 import { createDailyRoutes, initDailyTables } from './daily.js';
 import { createSaveRoutes, ensureCurrentSlot } from './saves.js';
@@ -802,6 +803,9 @@ warnIfLegacyPasswordMode();
 // Сброс пароля по ссылке и индекс LOWER(email) для входа без учёта регистра (bigplan 55)
 await startStep('таблицы входа', () => initAccountSecurityTables(schemaPool));
 
+// Уведомления игроку: биржа, займы и гильдии пишут в них своими транзакциями — значит, раньше них (bigplan 77)
+await startStep('таблица уведомлений', () => initNoticeTables(schemaPool));
+
 // Инициализация таблиц для торговой биржи и гильдий
 await startStep('таблицы биржи', () => initMarketTables(schemaPool));
 // Одна гильдия на игрока: чистка дублей и уникальный индекс (аудит 12.2026, п. 94)
@@ -850,6 +854,7 @@ createSaveSummaryRoutes(app, { pool, authMiddleware });
 createMarketRoutes(app, pool, authMiddleware);
 createMarketSimRoutes(app, pool);
 createGuildRoutes(app, pool, authMiddleware);
+createNoticeRoutes(app, pool, authMiddleware);
 createTradingGuildMetrics(app, pool, authMiddleware, createRoleGuard(pool));
 
 // Регистрация маршрутов для AI

@@ -90,7 +90,7 @@ export function VaultGoods({ waiting }: { waiting: boolean }) {
     return TRADEABLE_RESOURCES.filter((id) => ids.has(id));
   }, [onBase, inVault]);
 
-  // Товар со «Спота» — тот, о котором игрок сейчас думает. Нет его ни там, ни тут — первый, что есть в сейфе.
+  // Товар со «Торговли» — тот, о котором игрок сейчас думает. Нет его ни там, ни тут — первый, что есть в сейфе.
   const spotGood = useUiStore((s) => s.spotGood);
   const good = picked ?? (spotGood && goods.includes(spotGood) ? spotGood : (inVault[0] ?? goods[0] ?? null));
   const room = useStorageRoom(good);

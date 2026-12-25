@@ -45,6 +45,7 @@ import { oldPlatformFuelGrace } from '../core/systems/platformFuel';
 import { compactHistory, type PriceHistory } from '../core/systems/marketHistory';
 import { addProduced } from '../core/systems/producedTotals';
 import { isCatalogGalaxy } from '../core/systems/galaxyReward';
+import { readGoalTarget } from '../core/systems/goalTarget';
 import type {
   AegisState,
   AscensionState,
@@ -1676,6 +1677,7 @@ const encNotification = (n: Notification) => ({
   section: strOrNull(n.section),
   tile: strOrNull(n.tile),
   ...(n.routine ? { routine: true } : {}),
+  link: readGoalTarget(n.link),
   read: bool(n.read, false),
 });
 
@@ -1695,6 +1697,8 @@ const decNotification = (raw: AnyRec): Notification => {
   const tile = strOrNull(raw.tile);
   if (tile) out.tile = tile;
   if (raw.routine === true) out.routine = true;
+  const link = readGoalTarget(raw.link);
+  if (link) out.link = link;
   return out;
 };
 

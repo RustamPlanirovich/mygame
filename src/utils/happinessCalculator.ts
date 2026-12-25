@@ -27,7 +27,7 @@ export const HAPPINESS_CHANGE_RATE = 0.1;
 
 const MODES = { group: 'Культура', section: 'Счастье и режимы зданий', min: 0, step: 1 } as const;
 const OVERCLOCK_PENALTY = balanceNumber({
-  ...MODES, key: 'culture.overclock_penalty', label: 'Потеря счастья, когда в разгоне все шахты и заводы', hint: 'Идёт за долей разогнанных; 0 — разгон счастье не трогает', default: 20, max: 100,
+  ...MODES, key: 'culture.overclock_penalty', label: 'Потеря счастья, когда в форсаже все шахты и заводы', hint: 'Идёт за долей зданий в форсаже; 0 — форсаж счастье не трогает', default: 20, max: 100,
 });
 const ECONOMY_MODE_BONUS = balanceNumber({
   ...MODES, key: 'culture.economy_mode_bonus', label: 'Прибавка счастья, когда в экономии все шахты и заводы', hint: 'Идёт за долей; 0 — экономия счастье не трогает', default: 5, max: 100,
@@ -40,12 +40,12 @@ export const workModeLimits = () => ({ overclock: OVERCLOCK_PENALTY.get(), econo
 const tenth = (value: number): number => Math.round(value * 10) / 10;
 const percentOf = (share: number): string => (share > 0 && share < 0.01 ? 'меньше 1 %' : `${Math.round(share * 100)} %`);
 
-/** Разгон отнимает, экономия прибавляет — оба по доле таких зданий (workModes.ts, bigplan 76). */
+/** Форсаж отнимает, экономия прибавляет — оба по доле таких зданий (workModes.ts, bigplan 76). */
 export function calculateWorkConditionsFactors({ overclock, economy }: WorkModeShares): HappinessFactor[] {
   const factor = (id: string, source: string, value: number, share: number, icon: string): HappinessFactor[] =>
     value === 0 ? [] : [{ id, source, category: 'work_conditions', value, description: `${percentOf(share)} шахт и заводов`, icon }];
   return [
-    ...factor('work_overclock', 'Здания в разгоне', -tenth(overclock * OVERCLOCK_PENALTY.get()), overclock, '⚡'),
+    ...factor('work_overclock', 'Здания в форсаже', -tenth(overclock * OVERCLOCK_PENALTY.get()), overclock, '⚡'),
     ...factor('work_economy', 'Здания в экономии', tenth(economy * ECONOMY_MODE_BONUS.get()), economy, '🌿'),
   ];
 }

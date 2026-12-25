@@ -85,7 +85,7 @@ describe('покупка на рынке базы', () => {
   });
 });
 
-describe('списки «Спота»', () => {
+describe('списки «Торговли»', () => {
   it('сначала склад, потом то, что можно купить; закрытое и крошки не показываются', () => {
     const stock: Partial<Record<TradeResourceType, number>> = { ore: 5, gasoline: 300, weapon: 0.001 };
     const goods = spotGoods((r) => D(stock[r] ?? 0), new Set<TradeResourceType>(['ore', 'ice', 'plastic']));

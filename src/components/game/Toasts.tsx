@@ -41,6 +41,8 @@ import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useMarketAlertStore } from '../../features/marketAlertStore';
 import { offerText, openOffer } from '../../features/marketNavigation';
 import { showBaseTile } from '../../features/mapNavigation';
+import { followGoalLink } from '../../features/goalNavigation';
+import { targetSection } from '../../core/systems/goalLinks';
 
 /** Сколько сообщений одновременно на экране. Остальные ждут или уходят в счётчик. */
 const MAX_VISIBLE = 3;
@@ -204,7 +206,9 @@ export function Toasts() {
       if (n.title === SCENARIO_DONE_TITLE && scenarioVisible) continue;
       // Телефон: плашка одна, и очередь построек закрывала бы собой волну и пустую жилу.
       if (n.routine && isMobile) continue;
-      const tile = n.tile;
+      const { tile, link } = n;
+      const linkSection = link ? targetSection(link) : null;
+      const linkOpen = link && (linkSection === null || canOpenSection(useGameStore.getState(), linkSection));
       list.push({
         key: `game_${n.id}`,
         tone: n.type === 'attack' ? 'danger' : n.type,
@@ -214,7 +218,9 @@ export function Toasts() {
         at: n.timestamp,
         onDismiss: () => setDismissedGame((prev) => new Set(prev).add(n.id)),
         // Уведомление со ссылкой ведёт к клетке («жила выработана») или в свой раздел (уровень культуры).
-        ...(tile
+        ...(linkOpen
+          ? { onClick: () => followGoalLink({ target: link }), action: 'Открыть' }
+          : tile
           ? { onClick: () => showBaseTile(tile), action: 'Показать' }
           : n.section && canOpenSection(useGameStore.getState(), n.section)
             ? { onClick: () => openSection(n.section!), action: 'Открыть' }

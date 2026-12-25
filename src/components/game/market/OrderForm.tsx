@@ -55,7 +55,7 @@ export function OrderForm() {
     if (vaultLoadedAt === 0) fetchVault();
   }, [vaultLoadedAt, fetchVault]);
 
-  // Форма открывается с товаром: тот, что выбран на «Споте», а не пустой список, за которым и книги заявок нет.
+  // Форма открывается с товаром: тот, что выбран на «Торговле», а не пустой список, за которым и книги заявок нет.
   useEffect(() => {
     const store = useMarketStore.getState();
     if (store.orderFormResource) return;

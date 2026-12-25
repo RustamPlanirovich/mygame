@@ -11,7 +11,8 @@ import { costLabel } from '../i18n/costLabel';
 import { formatNumber } from '../math/format';
 import { rankProducers } from '../plans/planChain';
 import type { CostLine } from './shipCost';
-import { supplyAdvice, type SupplyAdvice, type SupplyState } from './supplyAdvice';
+import { missingOffer, type MissingOffer, type MissingState } from './missingGoods';
+import { supplyAdvice, type SupplyAdvice } from './supplyAdvice';
 
 export interface ShortageRow {
   id: string;
@@ -22,20 +23,23 @@ export interface ShortageRow {
   /** Завод уже стоит на базе. */
   placedId?: string;
   advice?: SupplyAdvice;
+  /** Можно купить на «Рынке» прямо сейчас (bigplan 77). */
+  offer?: MissingOffer;
 }
 
 const rowLabel = (id: string, lack: Decimal): string => `${costLabel(id)} ${formatNumber(lack)}`;
 
-export function shortageRows(lines: readonly CostLine[], state: SupplyState): ShortageRow[] {
+export function shortageRows(lines: readonly CostLine[], state: MissingState): ShortageRow[] {
   const standing = new Set(Object.values(state.grid.tiles));
   return lines
     .filter((line) => line.short)
     .map(({ id, need, have }) => {
       const label = rowLabel(id, need.sub(have));
       if (id === 'credits') return { id, label, hint: null };
+      const offer = missingOffer(id, need, have, state) ?? undefined;
       const maker = rankProducers(id, state.buildings, state.research.technologies).find((b) => standing.has(b.id));
-      if (maker) return { id, label, hint: `делает «${maker.name}»`, placedId: maker.id };
+      if (maker) return { id, label, hint: `делает «${maker.name}»`, placedId: maker.id, offer };
       const advice = supplyAdvice(id as ResourceType, state);
-      return { id, label, hint: advice.text, advice };
+      return { id, label, hint: advice.text, advice, offer };
     });
 }

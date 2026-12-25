@@ -1,5 +1,5 @@
 /**
- * «Спот» — рынок базы: продать и купить рядом, без прокрутки (bigplan 73).
+ * «Торговля» — рынок базы: продать и купить рядом, без прокрутки (bigplan 73).
  *
  * «Продать» стояло под «Купить», и ради лишней руды панель листали каждый раз, а серая кнопка молчала. Обе сделки
  * теперь в одной строке экрана, на кнопке — сколько уйдёт на самом деле, под серой — почему.
@@ -24,7 +24,7 @@ import { BrokerCard } from './BrokerCard';
 import { GoodsPicker } from './GoodsPicker';
 import { SpotPriceChart } from './SpotPriceChart';
 
-/** С чего открыть «Спот», если товар ещё не выбирали: полный склад — первый повод сюда прийти. */
+/** С чего открыть «Торговлю», если товар ещё не выбирали: полный склад — первый повод сюда прийти. */
 function firstGood(openToBuy: ReadonlySet<TradeResourceType>): TradeResourceType {
   const { resources } = useGameStore.getState();
   const { held } = spotGoods((r) => resources[r].amount, openToBuy);
@@ -93,7 +93,8 @@ export function SpotPanel() {
   const sellResource = useGameStore((s) => s.sellResource);
   const buyResource = useGameStore((s) => s.buyResource);
 
-  const [text, setText] = useState('100');
+  const text = useUiStore((s) => s.spotAmount);
+  const setText = useUiStore((s) => s.setSpotAmount);
   const [lastDeal, setLastDeal] = useState<string | null>(null);
   const want = amountFromText(text);
 

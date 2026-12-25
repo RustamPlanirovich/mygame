@@ -10,22 +10,27 @@ import { D } from '../math/format';
 import { rankProducers } from '../plans/planChain';
 import { costLines } from './shipCost';
 import { shortageRows } from './shortage';
-import type { SupplyState } from './supplyAdvice';
+import { INITIAL_MARKET } from './baseMarket';
+import type { MissingState } from './missingGoods';
 
 const known = (open: boolean) =>
   Object.fromEntries(Object.values(TECHNOLOGIES).map((t) => [t.id, open && !blueprintForTechnology(t.id as TechnologyId)]));
 
-const state = ({ tech = true, tiles = {} }: { tech?: boolean; tiles?: Record<string, string> } = {}): SupplyState =>
+const state = ({ tech = true, tiles = {} }: { tech?: boolean; tiles?: Record<string, string> } = {}): MissingState =>
   ({
     grid: { tiles, deposits: { '0,0': 'ore' }, basePos: { x: 9, y: 9 } },
     buildings: BUILDINGS_WITH_PROXIMITY,
-    research: { technologies: known(tech) },
+    research: { technologies: known(tech), levels: {} },
+    market: INITIAL_MARKET,
+    politics: { activePolicies: [] },
+    currency: { credits: D(1e6) },
+    resources: new Proxy({}, { get: () => ({ amount: D(0), max: D(1e6) }) }),
     prestige: { prestigeCount: 6, blueprints: QUANTUM_BLUEPRINTS.map((b) => b.id) },
     scenario: { completedIds: [], unlockedAll: true, waveNear: false },
     culture: { currentLevel: 1 },
     npcTrader: { met: true },
     galaxies: { platforms: [], unlockedGalaxies: [] },
-  }) as unknown as SupplyState;
+  }) as unknown as MissingState;
 
 const lack = (id: string, have: number, need: number) => ({ id, need: D(need), have: D(have), short: have < need });
 const weapon = (over: Parameters<typeof state>[0]) => shortageRows([lack('weapon', 1, 6)], state(over))[0];
@@ -63,5 +68,11 @@ describe('чего не хватает и куда идти', () => {
         }
       }
     }
+  });
+
+  it('что продаёт рынок — с готовой покупкой: недостающее, а не вся цена (bigplan 77)', () => {
+    expect(weapon({}).offer).toMatchObject({ good: 'weapon', affordable: true });
+    expect(weapon({}).offer!.amount.toNumber()).toBe(5);
+    expect(weapon({ tech: false }).offer).toBeUndefined();
   });
 });

@@ -207,6 +207,7 @@ import {
 } from '../core/systems/contracts';
 import { autoStoppedBuildings } from '../core/systems/autoStop';
 import { recordPrices } from '../core/systems/marketHistory';
+import { keepNotices } from '../core/systems/noticeLog';
 import { isInputStarved } from '../core/systems/flowMap';
 import { autoSellAmount } from '../core/systems/autoSell';
 import { autoSortVictims } from '../core/systems/autoSort';
@@ -4621,7 +4622,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           + (Math.random() < 0.25 ? 1 : 0);
         if (bp > 0) {
           blueprints = blueprints.add(D(bp));
-          parts.push(`чертежи: +${bp}`);
+          parts.push(`детали матрицы: +${bp}`);
         }
 
         /*
@@ -6195,7 +6196,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         nextGalaxies = {
           ...nextGalaxies,
-          notifications: [...addedNotifications, ...nextGalaxies.notifications].slice(0, 50),
+          notifications: keepNotices([...addedNotifications, ...nextGalaxies.notifications]),
         };
       }
 
@@ -7516,13 +7517,13 @@ export const useGameStore = create<GameState>((set, get) => ({
           ? {
               galaxies: {
                 ...s.galaxies,
-                notifications: [
+                notifications: keepNotices([
                   {
                     id: `trader_met_${now}`, type: 'info' as const, title: 'На связи торговец',
                     message: TRADER_LINES.income(), section: 'trader' as const, timestamp: now, read: false,
                   },
                   ...s.galaxies.notifications,
-                ].slice(0, 50),
+                ]),
               },
             }
           : {}),
@@ -7768,8 +7769,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         read: false,
       };
       
-      // Keep only last 50 notifications
-      const notifications = [newNotification, ...state.galaxies.notifications].slice(0, 50);
+      const notifications = keepNotices([newNotification, ...state.galaxies.notifications]);
       
       return {
         galaxies: {
@@ -8315,7 +8315,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...state.galaxies,
           // Список уведомлений ограничен, как и в тике: иначе пачка достижений после
           // оффлайна вытеснит всё остальное и будет расти без предела.
-          notifications: notifications.slice(0, 50),
+          notifications: keepNotices(notifications),
         },
       };
     });

@@ -45,7 +45,7 @@ export function GlobalMarketPanel() {
   const tabs: TabItem<PlayersTab>[] = [
     { id: 'orders', label: 'Торговать' },
     { id: 'vault', label: 'Сейф', badge: pendingWithdrawals || undefined },
-    { id: 'offers', label: 'Адресные', badge: openIncoming || undefined },
+    { id: 'offers', label: 'Одному игроку', badge: openIncoming || undefined },
     { id: 'history', label: 'История' },
   ];
 

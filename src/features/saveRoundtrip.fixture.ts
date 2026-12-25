@@ -261,6 +261,7 @@ export function fullGameState(now: number): LoadedGameState {
         full<Notification>({
           id: 'n1', type: 'warning', title: 'Заголовок', message: 'Текст', timestamp: now - 3,
           platformId: PLATFORM_ID, section: 'galaxies', tile: '4,5', routine: true, read: true,
+          link: { to: 'market', tab: 'spot', good: 'steel', amount: '5' },
         }),
       ],
       activePlatformId: PLATFORM_ID,

@@ -40,7 +40,7 @@ export function ProductionMatrixSection() {
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-xs font-semibold text-content-primary">Производственная матрица</h3>
         <span className="text-xs text-content-muted">
-          чертежей: <span className="font-mono text-content-primary">{formatExact(blueprints)}</span> ·{' '}
+          деталей: <span className="font-mono text-content-primary">{formatExact(blueprints)}</span> ·{' '}
           <PlaceLink target={{ to: 'section', section: 'expedition' }}>Экспедиция</PlaceLink>
         </span>
       </div>
@@ -55,8 +55,8 @@ export function ProductionMatrixSection() {
             name={def.name}
             level={level}
             maxLevel={def.maxLevel}
-            price={`чертежи ${formatExact(cost)}`}
-            missing={blueprints.lt(cost) ? `чертежи ${formatExact(blueprints.sub(cost).neg())}` : ''}
+            price={`детали ${formatExact(cost)}`}
+            missing={blueprints.lt(cost) ? `детали ${formatExact(blueprints.sub(cost).neg())}` : ''}
             onBuy={() => buy(id)}
           >
             <Change from={EFFECT[id].at(level)} to={atMax ? null : EFFECT[id].at(level + 1)} /> {EFFECT[id].text}

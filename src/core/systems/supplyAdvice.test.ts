@@ -38,9 +38,9 @@ describe('где взять ресурс, который база не дела�
 
   // «Рынок» здесь называли, даже когда он ресурсом не торговал, — и не называли бы теперь, когда торгует (bigplan 73).
   it('на «Рынок» посылает, только когда он этим торгует', () => {
-    expect(supplyHint('titanium', state())).toContain('Купите на «Рынке» во вкладке «Спот»');
+    expect(supplyHint('titanium', state())).toContain('Купите на «Рынке» во вкладке «Торговля»');
     const locked = supplyHint('titanium', state({ tech: {} }));
-    expect(locked).not.toContain('Спот');
+    expect(locked).not.toContain('Торговля');
     expect(locked).toContain('«Игроки»');
     // Завод открыт — его товар продаёт и рынок, но пока раздел закрыт, о нём ни слова.
     expect(supplyHint('titanium', state({ deposits: ['titanium'] }))).toContain('или купите партию на «Рынке»');

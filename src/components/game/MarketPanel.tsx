@@ -7,6 +7,7 @@
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { contractsReady } from '../../core/systems/menuBadges';
+import { MARKET_TAB_LABEL } from '../../core/constants/sectionLabels';
 import { useUiStore, type MarketTabId } from '../../features/uiStore';
 import { Tabs } from '../ui';
 import { ContractsPanel } from './ContractsPanel';
@@ -43,10 +44,10 @@ export function MarketPanel() {
   const orders = useGameStore((s) => s.market.orders?.length ?? 0);
 
   const items: { id: MarketTabId; label: string; badge?: number }[] = [
-    { id: 'spot', label: 'Спот' },
-    { id: 'contracts', label: 'Контракты', badge: contracts || undefined },
-    { id: 'trading', label: 'Отложенные', badge: orders || undefined },
-    { id: 'global', label: 'Игроки' },
+    { id: 'spot', label: MARKET_TAB_LABEL.spot },
+    { id: 'contracts', label: MARKET_TAB_LABEL.contracts, badge: contracts || undefined },
+    { id: 'trading', label: MARKET_TAB_LABEL.trading, badge: orders || undefined },
+    { id: 'global', label: MARKET_TAB_LABEL.global },
   ];
 
   return (
