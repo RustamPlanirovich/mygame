@@ -576,6 +576,13 @@ export function generateRandomEnemy(minLevel: number, maxLevel: number): { type:
   return { type, level };
 }
 
+/** Все боссы, которые могут прилететь с уровнем из этих пределов. */
+export const bossesBetween = (minLevel: number, maxLevel: number): EnemyType[] =>
+  (Object.keys(ENEMY_DEFINITIONS) as EnemyType[]).filter((type) => {
+    const def = ENEMY_DEFINITIONS[type];
+    return def.isBoss && maxLevel >= def.minLevel && minLevel <= def.maxLevel;
+  });
+
 // Get boss for level range
 export function getBossForLevel(level: number): EnemyType | null {
   const bosses = (Object.keys(ENEMY_DEFINITIONS) as EnemyType[]).filter(

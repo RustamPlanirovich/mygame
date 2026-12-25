@@ -18,6 +18,10 @@
  * ТОПЛИВО платится, только когда рейс что-то везёт: меньше единицы груза ждёт, пока накопится.
  * Без этого порога остаток, тающий на 10 % в секунду, не кончался бы никогда — и топливо горело бы
  * ради миллионных долей.
+ *
+ * ТОПЛИВО СТАНЦИЯМ — ОБРАТНЫМ РЕЙСОМ (bigplan 77), если игрок это включил. Бака хватает на десять минут, и без
+ * этого платформа без солнечных панелей требовала каравана каждые десять минут: ушёл на час — турели молчат.
+ * Привозим до той же половины склада, выше которой своё топливо уезжает, — иначе рейс гонял бы его по кругу.
  */
 
 import type Decimal from 'break_eternity.js';
@@ -84,6 +88,19 @@ export function platformFlows(
   return { makes, uses };
 }
 
+/** Что жгут электростанции платформы — работающие и выключенные. */
+export function stationFuels(tiles: Record<string, string>, buildingsById: ReadonlyMap<string, Building>): Set<ResourceType> {
+  const fuels = new Set<ResourceType>();
+  for (const id of new Set(Object.values(tiles))) {
+    const building = buildingsById.get(id);
+    if (!building?.production?.energy?.gt(0)) continue;
+    for (const [res, perSecond] of Object.entries(building.consumption ?? {})) {
+      if (res !== 'energy' && perSecond && D(perSecond).gt(0)) fuels.add(res as ResourceType);
+    }
+  }
+  return fuels;
+}
+
 /** Сколько ресурса может уехать: всё сделанное платформой, а нужное ей самой — сверх запаса. */
 export function exportableAmount(
   resource: ResourceType,
@@ -106,6 +123,8 @@ export interface AutoTransportStep<P> {
   platforms: P[];
   /** Привезено на базу. Прибавлять к складу, а не заменять им: топливо платится с того же склада. */
   delivered: Partial<Record<ResourceType, Decimal>>;
+  /** Увезено с базы: топливо станциям платформ. */
+  taken: Partial<Record<ResourceType, Decimal>>;
   /** Списать с резерва и со склада базы. */
   fuelSpent: TransportFuelSources;
   /** Везти есть что, а топлива нет: об этом надо сказать игроку. */
@@ -115,6 +134,8 @@ export interface AutoTransportStep<P> {
 export function stepAutoTransport<P extends ExportingPlatform>(input: {
   platforms: readonly P[];
   buildingsById: ReadonlyMap<string, Building>;
+  /** Везти ли обратным рейсом топливо станциям. */
+  bringFuel?: boolean;
   /** Склад базы: сколько лежит и сколько влезает; `max` ≤ 0 — без предела. */
   base: (resource: ResourceType) => { amount: Decimal; max: Decimal };
   fuel: TransportFuelSources;
@@ -124,9 +145,22 @@ export function stepAutoTransport<P extends ExportingPlatform>(input: {
   const share = Math.min(1, AUTO_TRANSPORT_SHARE_PER_SECOND.get() * dt);
   const fuelCost = D(AUTO_TRANSPORT_FUEL_PER_SECOND.get() * dt);
   const delivered: Partial<Record<ResourceType, Decimal>> = {};
+  const taken: Partial<Record<ResourceType, Decimal>> = {};
   // Остаток топлива — нарастающим итогом: иначе десять платформ платили бы из одного резерва.
   let fuel = input.fuel;
   let stalled = false;
+
+  /** Сколько топлива ещё лежит на базе: из него же платят за сами перевозки. */
+  const left = (r: ResourceType): Decimal => {
+    if (r === 'gasoline') return fuel.gasoline;
+    if (r === 'liquid_fuel') return fuel.liquidFuel;
+    return base(r).amount.sub(taken[r] ?? ZERO);
+  };
+  const take = (r: ResourceType, amount: Decimal) => {
+    taken[r] = (taken[r] ?? ZERO).add(amount);
+    if (r === 'gasoline') fuel = { ...fuel, gasoline: fuel.gasoline.sub(amount) };
+    if (r === 'liquid_fuel') fuel = { ...fuel, liquidFuel: fuel.liquidFuel.sub(amount) };
+  };
 
   const platforms = input.platforms.map((platform) => {
     const flows = platformFlows(platform.grid.tiles, buildingsById);
@@ -139,7 +173,16 @@ export function stepAutoTransport<P extends ExportingPlatform>(input: {
       const sent = spare.mul(share).min(room);
       if (sent.gt(0)) cargo.push([resource, sent]);
     }
-    if (cargo.length === 0) return platform;
+    // Чего станциям не хватает до половины бака; меньше единицы — ждём, как и с грузом на базу.
+    const wanted: Array<[ResourceType, Decimal]> = [];
+    if (input.bringFuel) {
+      for (const resource of stationFuels(platform.grid.tiles, buildingsById)) {
+        const tank = platform.resources[resource];
+        const lack = tank ? tank.max.mul(AUTO_TRANSPORT_KEEP_SHARE.get()).sub(tank.amount) : ZERO;
+        if (lack.gte(MIN_CARGO) && left(resource).gte(MIN_CARGO)) wanted.push([resource, lack.mul(share)]);
+      }
+    }
+    if (cargo.length === 0 && wanted.length === 0) return platform;
 
     const payment = payTransportFuel(fuel, fuelCost);
     if (!payment.paid) {
@@ -153,16 +196,24 @@ export function stepAutoTransport<P extends ExportingPlatform>(input: {
       resources[resource] = { ...resources[resource], amount: resources[resource].amount.sub(sent) };
       delivered[resource] = (delivered[resource] ?? ZERO).add(sent);
     }
+    for (const [resource, lack] of wanted) {
+      const brought = lack.min(left(resource));
+      if (brought.lte(0)) continue;
+      resources[resource] = { ...resources[resource], amount: resources[resource].amount.add(brought) };
+      take(resource, brought);
+    }
     return { ...platform, resources };
   });
 
   return {
     platforms,
     delivered,
+    taken,
     fuelSpent: {
       reserve: input.fuel.reserve.sub(fuel.reserve),
-      liquidFuel: input.fuel.liquidFuel.sub(fuel.liquidFuel),
-      gasoline: input.fuel.gasoline.sub(fuel.gasoline),
+      // Увезённое станциям — не плата за рейс: списывается своей строкой.
+      liquidFuel: input.fuel.liquidFuel.sub(fuel.liquidFuel).sub(taken.liquid_fuel ?? ZERO),
+      gasoline: input.fuel.gasoline.sub(fuel.gasoline).sub(taken.gasoline ?? ZERO),
     },
     stalled,
   };

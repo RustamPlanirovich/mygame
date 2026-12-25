@@ -56,7 +56,7 @@ describe('волна у платформы', () => {
       hp: D(1000), maxHp: D(1000), armor: D(0), shieldHp: D(0), now: 0,
       enemies: [{ hp: D(100), dps: D(20) }], defenseDps: D(defenseDps),
     });
-  const about = { name: 'Альфа', count: 1, boss: false, turrets: 2 };
+  const about = { name: 'Альфа', count: 1, boss: false, turrets: 2, fleetOpen: true, fuelOut: [] };
 
   it('оборона успевает — тишина, а о боссе сказано спокойно', () => {
     expect(platformWaveNotice(threat(50), about)).toBeNull();
@@ -66,12 +66,22 @@ describe('волна у платформы', () => {
   it('не успевает — срок до разрушения и что делать; «1 враг», а не «1 врагов»', () => {
     const notice = platformWaveNotice(threat(1), about)!;
     expect(notice.type).toBe('attack');
-    expect(notice.message).toBe('1 враг у платформы «Альфа». До разрушения около 50 с. Отправьте корабли или добавьте турели.');
+    expect(notice.message).toBe('1 враг у платформы «Альфа». До разрушения около 50 с. Добавьте турели или отправьте корабли.');
     expect(platformWaveNotice(threat(1), { ...about, count: 3 })!.message).toMatch(/^3 врага у/);
   });
 
   it('стрелять некому — причина своя: нет турелей или нет энергии', () => {
     expect(platformWaveNotice(threat(0), about)!.message).toContain('Турели без энергии');
     expect(platformWaveNotice(threat(0), { ...about, turrets: 0 })!.message).toContain('Стрелять нечем');
+  });
+
+  it('флот ещё закрыт — о кораблях ни слова; станция без топлива — совет о топливе, а не о второй станции (bigplan 77)', () => {
+    const fuelOut = [{ resource: 'gasoline' as const, share: 0, left: 0, grace: false }];
+    for (const dps of [0, 1]) for (const turrets of [0, 2]) {
+      expect(platformWaveNotice(threat(dps), { ...about, turrets, fleetOpen: false })!.message).not.toContain('корабли');
+    }
+    const dry = platformWaveNotice(threat(0), { ...about, fuelOut })!.message;
+    expect(dry).toContain('Привезите бензин');
+    expect(dry).not.toContain('поставьте на платформе электростанцию');
   });
 });

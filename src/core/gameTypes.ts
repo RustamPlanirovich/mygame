@@ -780,6 +780,8 @@ export interface PlatformStatus {
   missingInputs: ResourceType[];
   /** Топливо электростанций платформы: чем они живут и надолго ли его хватит. */
   fuel: PlatformFuel[];
+  /** Сколько платформа делает, ед./с, — до вычета того, что тратят её же здания; энергии здесь нет. */
+  made: Partial<Record<ResourceType, number>>;
   /** Состояние каждой занятой клетки — инспектор объясняет простой конкретного здания. */
   tileStates: Record<string, PlatformTileState>;
 }
@@ -792,6 +794,8 @@ export interface PlatformFuel {
   left: number | null;
   /** Станции живут на отсрочке, а не на топливе. */
   grace: boolean;
+  /** Насколько полон бак, 0..1: полный бак — не «мало топлива», даже если его хватает на девять минут. */
+  fill?: number;
 }
 
 export interface SpacePlatform {
@@ -940,6 +944,8 @@ export interface GalaxiesState {
   platforms: SpacePlatform[];
   // Auto-transport resources to main station?
   autoTransportEnabled: boolean;
+  /** Автовывоз возвращается с топливом для станций платформы. */
+  autoFuelEnabled: boolean;
   // Fuel resources for transport
   fuelReserve: Decimal;
   // Notifications
@@ -1549,6 +1555,7 @@ export interface GameState {
   upgradePlatform: (platformId: string, upgradeType: 'defense' | 'mining' | 'storage') => void;
   removePlatform: (platformId: string) => void;
   toggleAutoTransport: () => void;
+  toggleAutoFuel: () => void;
   buyFuel: (amount: number) => void;
   setActivePlatform: (platformId: string | null) => void;
   // Fleet system actions
@@ -1822,6 +1829,8 @@ export interface CaravanTrip {
 export interface IntergalacticLogisticsState {
   /** Нет — в этом забеге ещё ничего не отправляли. */
   lastTrip?: CaravanTrip;
+  /** Прошлые рейсы к другим получателям, новые впереди: «Повторить» помнит каждого. */
+  olderTrips?: CaravanTrip[];
   // Active caravans
   caravans: Caravan[];
   // Upgrades

@@ -266,6 +266,7 @@ export const INITIAL_GALAXIES: import('../gameTypes').GalaxiesState = {
   unlockedGalaxies: ['galaxy_1_nebula_beginning'],
   platforms: [],
   autoTransportEnabled: false,
+  autoFuelEnabled: false,
   fuelReserve: D(1000), // Начальный запас топлива
   notifications: [],
   lostPlatforms: [],

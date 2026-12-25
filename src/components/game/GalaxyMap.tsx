@@ -13,17 +13,22 @@ import type { Galaxy, GalaxyId } from '../../core/gameTypes';
 import { dangerLabel, technologyLabel } from '../../core/i18n/label';
 import { formatNumber } from '../../core/math/format';
 import { galaxyRewardNote } from '../../core/systems/galaxyReward';
-import { bonusLines, galaxyDeposits, galaxyPlainName, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
+import { bonusLines, galaxyPlainName, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
 import type { ColorParam } from '../../core/tuning/tuning';
 import { askConfirm } from '../../features/confirmStore';
 import { useGameStore } from '../../features/gameStore';
 import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
+import { askAndBuildPlatform } from '../../features/platformBuild';
 import { notify } from '../../utils/notifications';
 import { ActionButton } from '../ui';
 import { IconText } from '../ui/icons';
 import { ProceduralGalaxies, ProceduralJump } from './galaxies/ProceduralGalaxies';
+import { Veins } from './galaxies/Veins';
 import { PlaceLink } from './PlaceLink';
+import { usePlatformOffer } from './platforms/BuildPlatform';
+import { InfluenceSource, influenceWait } from './platforms/InfluenceSource';
+import { useInfluenceFlow } from './useInfluenceFlow';
 
 /** Цвет опасности — ступень палитры, а не hex: цвета правит администратор (core/tuning/colorParams.ts). */
 const DANGER_COLOR: Record<string, ColorParam> = {
@@ -41,6 +46,7 @@ export function GalaxyMap() {
   const opened = useGameStore((s) => s.galaxies.unlockedGalaxies.length);
   const planet = useGameStore((s) => getMapDefinition(s.maps.currentMapId ?? '')?.name);
   const canChangePlanet = useGameStore((s) => isFeatureUnlocked('maps', selectChapterPrestige(s)));
+  const influence = useInfluenceFlow();
   const procedural = useGameStore((s) => s.ascension.unlocks.proceduralGalaxies);
   // «Карта Звёзд»: цена на карточке и в списании одна.
   const costMultiplier = useGameStore(
@@ -61,11 +67,13 @@ export function GalaxyMap() {
         )}
       </p>
       <p className="text-content-muted">
-        Открыто галактик: {opened} из {ALL.length}. В открытых ставят платформы — там есть жилы, которых нет на вашей планете.
+        Открыто галактик: {opened} из {ALL.length}. В открытых ставят платформы ради жил, а бонусы одной из них действуют и на базе.
       </p>
       {procedural && <ProceduralJump costMultiplier={costMultiplier} onJump={() => proceduralRef.current?.scrollIntoView({ behavior: 'smooth' })} />}
+      {/* Источники влияния — один раз на все карточки, а срок у каждой свой. */}
+      <InfluenceSource />
       {ALL.map((galaxy) => (
-        <GalaxyCard key={galaxy.id} galaxy={galaxy} costMultiplier={costMultiplier} />
+        <GalaxyCard key={galaxy.id} galaxy={galaxy} costMultiplier={costMultiplier} influenceFlow={influence.income - influence.upkeep} />
       ))}
       {procedural && (
         <div ref={proceduralRef}>
@@ -76,7 +84,7 @@ export function GalaxyMap() {
   );
 }
 
-function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier: number }) {
+function GalaxyCard({ galaxy, costMultiplier, influenceFlow }: { galaxy: Galaxy; costMultiplier: number; influenceFlow: number }) {
   const id = galaxy.id as GalaxyId;
   const isCurrent = useGameStore((s) => s.galaxies.currentGalaxyId === id);
   const isOpen = useGameStore((s) => s.galaxies.unlockedGalaxies.includes(id));
@@ -96,9 +104,9 @@ function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier
           <span className="font-normal text-content-muted">Опасность:</span> {dangerLabel(galaxy.dangerLevel).toLowerCase()}
         </span>
       </header>
-      <p>
-        <span className="text-content-muted">Жилы:</span> {galaxyDeposits(galaxy)}
-      </p>
+      <div>
+        <Veins galaxy={galaxy} />
+      </div>
       <p>
         <span className="text-content-muted">Бонусы:</span>{' '}
         {bonuses.length === 0
@@ -113,26 +121,64 @@ function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier
       {reward && <p className={due ? 'font-semibold text-info' : 'text-content-muted'}>{reward}</p>}
       <p className="text-content-muted">{galaxy.description}</p>
 
-      {isCurrent ? (
-        <p className="text-accent">
-          Активная: её бонусы действуют и на базе. {platforms > 0 ? `Платформ здесь: ${platforms}` : 'Платформ здесь ещё нет'} ·{' '}
-          <PlaceLink target={{ to: 'section', section: 'platforms' }}>Платформы</PlaceLink>
-        </p>
-      ) : isOpen ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <ActionButton onClick={() => select(id)}>Сделать активной</ActionButton>
-          <span className="text-content-muted">
-            {platforms > 0 ? `платформ: ${platforms}` : 'бонусы перейдут на базу, новые платформы встанут здесь'}
-          </span>
-        </div>
+      {isOpen ? (
+        <Opened id={id} platforms={platforms} isCurrent={isCurrent} influenceFlow={influenceFlow} onBonuses={() => select(id)} />
       ) : (
-        <Unlock galaxy={galaxy} costMultiplier={costMultiplier} reward={reward} />
+        <Unlock galaxy={galaxy} costMultiplier={costMultiplier} influenceFlow={influenceFlow} reward={reward} />
       )}
     </article>
   );
 }
 
-function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultiplier: number; reward: string | null }) {
+/**
+ * Два разных дела — две кнопки (bigplan 77). «Сделать активной» и переносила бонусы на базу, и выбирала, где встанет
+ * платформа: ради второй платформы база теряла свои +50%, и вернуть их было легко забыть.
+ */
+function Opened({
+  id,
+  platforms,
+  isCurrent,
+  influenceFlow,
+  onBonuses,
+}: {
+  id: GalaxyId;
+  platforms: number;
+  isCurrent: boolean;
+  influenceFlow: number;
+  onBonuses: () => void;
+}) {
+  const { priceText, reason, lackCredits, lackInfluence, lockTech } = usePlatformOffer();
+  // Срок — только когда дело в одном влиянии: кредиты копятся по-своему.
+  const wait = !lockTech && lackCredits.lte(0) ? influenceWait(lackInfluence, influenceFlow) : null;
+  return (
+    <div className="space-y-1.5">
+      {isCurrent && <p className="text-accent">Бонусы включены: действуют и на базе.</p>}
+      {platforms > 0 && (
+        <p className="text-content-secondary">
+          Платформ здесь: {platforms} · <PlaceLink target={{ to: 'section', section: 'platforms' }}>Платформы</PlaceLink>
+        </p>
+      )}
+      <div className="flex flex-wrap items-start gap-2">
+        <ActionButton onClick={() => void askAndBuildPlatform(id)} reason={reason && wait ? `${reason}, ${wait}` : reason}>
+          Построить платформу · {priceText}
+        </ActionButton>
+        {!isCurrent && <ActionButton onClick={onBonuses}>Включить бонусы на базе</ActionButton>}
+      </div>
+    </div>
+  );
+}
+
+function Unlock({
+  galaxy,
+  costMultiplier,
+  influenceFlow,
+  reward,
+}: {
+  galaxy: Galaxy;
+  costMultiplier: number;
+  influenceFlow: number;
+  reward: string | null;
+}) {
   const id = galaxy.id as GalaxyId;
   const unlockedGalaxies = useGameStore((s) => s.galaxies.unlockedGalaxies);
   const technologies = useGameStore((s) => s.research.technologies);
@@ -161,6 +207,7 @@ function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultip
     .filter(Boolean)
     .join(' и ');
   const technology = block?.kind === 'technology' ? block.technology : null;
+  const wait = block?.kind === 'funds' && !block.missingCredits ? influenceWait(block.missingInfluence, influenceFlow) : null;
   const reason =
     block?.kind === 'funds'
       ? `Не хватает: ${[
@@ -168,7 +215,7 @@ function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultip
           block.missingInfluence > 0 && `${formatNumber(block.missingInfluence)} влияния`,
         ]
           .filter(Boolean)
-          .join(' и ')}`
+          .join(' и ')}${wait ? `, ${wait}` : ''}`
       : block?.kind === 'technology'
         ? `Нужна технология${technology ? ` «${technologyLabel(technology)}»` : ''}`
         : null;

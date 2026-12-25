@@ -17,10 +17,12 @@ import {
   mapCompletionGoal,
   type MapUnlockProgress,
 } from '../../core/constants/maps';
+import type { DepositType } from '../../core/gameTypes';
 import { MODIFIER_LABEL, type MapDefinition, type MapDifficulty, type MapSize } from '../../core/gameTypes.maps';
 import { depositLabel, resourceLabel, technologyLabel } from '../../core/i18n/label';
 import { plural } from '../../core/i18n/plural';
 import { D, formatNumber } from '../../core/math/format';
+import { absentDeposits } from '../../core/systems/deposits';
 import { describeMapBonus } from '../../core/systems/mapBonuses';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { ActionButton, Alert, Modal } from '../ui';
@@ -177,11 +179,14 @@ function MapPreview({ map }: { map: MapDefinition }) {
     ...Object.entries(map.startingResources).map(([id, amount]) => `${resourceLabel(id)} ${formatNumber(D(amount ?? 0))}`),
     `${formatNumber(D(map.startingCredits))} ₡`,
   ].join(' · ');
+  const missing = absentDeposits(map.availableDeposits as DepositType[]);
   const rows: [string, string][] = [
     ['Поле', `${map.gridDimensions.width}×${map.gridDimensions.height}`],
     ['Пройдена при', `${mapCompletionGoal(map)} зданиях`],
     ['Стартовые запасы', start],
     ['Жилы', map.availableDeposits.map(depositLabel).join(', ')],
+    // Чего нет, решает не меньше: углерод и песок замечали пропавшими уже на новой планете (bigplan 77).
+    ...(missing.length > 0 ? [['Нет жил', missing.map(depositLabel).join(', ')] as [string, string]] : []),
   ];
 
   return (

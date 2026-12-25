@@ -119,9 +119,15 @@ const SHORT_CURRENCY: Record<string, string> = { 'Очки исследован�
  * числом нечего, остаётся описание.
  */
 export function offerText(
-  building: Pick<Building, 'id' | 'production' | 'productionMultipliers' | 'combat' | 'defense' | 'powerGridRadius'>,
+  building: Pick<Building, 'id' | 'production' | 'productionMultipliers' | 'combat' | 'defense' | 'powerGridRadius' | 'energyConsumption'>,
 ): string | null {
   const { combat, defense, powerGridRadius } = building;
+  /*
+   * Оборона платформы берёт энергию и в тишине, а в бою — ещё столько-то. Строка называла только прибавку: под
+   * турель ставили станцию на 8 ⚡/с, а ей нужно 20 (bigplan 77). У обороны базы постоянного расхода нет.
+   */
+  const idle = D(building.energyConsumption ?? 0);
+  const battleDraw = (extra: Decimal) => `${formatNumber(idle)} ⚡/с, в бою ${formatNumber(extra.add(idle))} ⚡/с`;
   const parts = Object.entries(building.production ?? {}).map(
     ([res, amount]) => `${resourceLabel(res as ResourceType)} +${paceText(D(amount as Decimal))}`,
   );
@@ -129,11 +135,13 @@ export function offerText(
     const rate = rates[building.id];
     if (rate !== undefined) parts.push(`${SHORT_CURRENCY[label] ?? label} +${formatNumber(D(rate))}/с`);
   }
-  if (combat) parts.push(`Урон ${formatNumber(combat.dps)}/с`, `в бою −${formatNumber(combat.energyPerSecond)} ⚡/с`);
+  if (combat) parts.push(`Урон ${formatNumber(combat.dps)}/с`, idle.gt(0) ? battleDraw(combat.energyPerSecond) : `в бою −${formatNumber(combat.energyPerSecond)} ⚡/с`);
   if (defense) {
     parts.push(
       `Щит ${formatNumber(defense.shieldMaxHp)}`,
-      `в бою +${formatNumber(defense.shieldRegenPerSecond)}/с за ${formatNumber(defense.energyPerSecond)} ⚡/с`,
+      ...(idle.gt(0)
+        ? [`в бою +${formatNumber(defense.shieldRegenPerSecond)}/с`, battleDraw(defense.energyPerSecond)]
+        : [`в бою +${formatNumber(defense.shieldRegenPerSecond)}/с за ${formatNumber(defense.energyPerSecond)} ⚡/с`]),
     );
   }
   const places = Object.entries(building.productionMultipliers ?? {}) as Array<[ResourceType, Decimal]>;

@@ -6,7 +6,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { ResourceState, ResourceType } from '../gameTypes';
+import type { Caravan, ResourceState, ResourceType } from '../gameTypes';
 import { D } from '../../utils/bigNumber';
 
 /**
@@ -74,6 +74,26 @@ export function trimCargoToCapacity(
   return out;
 }
 
+const ON_THE_WAY: ReadonlySet<Caravan['status']> = new Set(['traveling', 'under_attack']);
+
+/** Груз, который уже в пути. */
+export type Incoming = Partial<Record<ResourceType, Decimal>>;
+
+/**
+ * Что уже едет к получателю (bigplan 77). Без этого форма писала «влезет 300» и второму каравану подряд, а его
+ * груз сгорал при разгрузке. Доехавшие и сбитые не считаются.
+ */
+export function incomingCargo(caravans: readonly Pick<Caravan, 'toId' | 'cargo' | 'status'>[], toId: string): Incoming {
+  const sum: Incoming = {};
+  for (const caravan of caravans) {
+    if (caravan.toId !== toId || !ON_THE_WAY.has(caravan.status)) continue;
+    for (const [id, amount] of Object.entries(caravan.cargo) as [ResourceType, Decimal][]) {
+      sum[id] = (sum[id] ?? D(0)).add(amount);
+    }
+  }
+  return sum;
+}
+
 /**
  * Сколько ЕЩЁ влезет в склад приёмника по одному ресурсу.
  *
@@ -85,12 +105,13 @@ export function trimCargoToCapacity(
  */
 export function destinationRoom(
   stock: Partial<Record<ResourceType, ResourceState>>,
-  resType: ResourceType
+  resType: ResourceType,
+  incoming: Incoming = {}
 ): Decimal | null {
   const target = stock[resType];
   if (!target) return D(0);
   if (!target.max.gt(0)) return null;
-  return target.max.sub(target.amount).max(D(0));
+  return target.max.sub(target.amount).sub(incoming[resType] ?? 0).max(D(0));
 }
 
 /** Строка груза после сверки со складом приёмника. */
@@ -116,10 +137,11 @@ export interface CargoFit {
  */
 export function fitCargoToDestination(
   entries: Array<[ResourceType, Decimal]>,
-  destStock: Partial<Record<ResourceType, ResourceState>> | null
+  destStock: Partial<Record<ResourceType, ResourceState>> | null,
+  incoming: Incoming = {}
 ): CargoFit[] {
   return entries.map(([resType, amount]) => {
-    const room = destStock ? destinationRoom(destStock, resType) : null;
+    const room = destStock ? destinationRoom(destStock, resType, incoming) : null;
     if (room === null) return { resType, amount, fits: amount, excess: D(0) };
     const fits = amount.min(room);
     return { resType, amount, fits, excess: amount.sub(fits) };

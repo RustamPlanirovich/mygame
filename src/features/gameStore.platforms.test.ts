@@ -445,4 +445,25 @@ describe('авто-транспортировка в живом сторе', () 
     expect(onPlatform('gasoline')).toBeCloseTo(98, 6);
     expect(baseBuffer('gasoline').toNumber()).toBeCloseTo(10 + 2 - 0.02, 6);
   });
+
+  it('обратным рейсом едет топливо станции — со склада базы и только по галочке (bigplan 77)', () => {
+    const platform = makePlatform();
+    patchPlatform(platform.id, (p) => platformGrid(p, { '1,1': 'fuel_power_plant_mk1' }));
+    put(platform.id, {});
+    useGameStore.setState((s) => ({
+      grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, gasoline: '200' } } },
+    }));
+    spin(5);
+    expect(onPlatform('gasoline')).toBe(0);
+    expect(baseBuffer('gasoline').toNumber()).toBe(200);
+
+    useGameStore.getState().toggleAutoFuel();
+    spin(5);
+    const gone = 200 - baseBuffer('gasoline').toNumber();
+    expect(gone).toBeGreaterThan(10);
+    // Часть привезённого станция уже сожгла, но ничего не взялось из воздуха.
+    expect(onPlatform('gasoline')).toBeLessThanOrEqual(gone);
+    expect(onPlatform('gasoline')).toBeGreaterThan(gone - 0.5 * 5 - 0.01);
+    expect(useGameStore.getState().resources.gasoline.amount.toNumber()).toBeCloseTo(200 - gone, 6);
+  });
 });

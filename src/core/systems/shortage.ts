@@ -11,6 +11,7 @@ import { costLabel } from '../i18n/costLabel';
 import { formatNumber } from '../math/format';
 import { rankProducers } from '../plans/planChain';
 import type { CostLine } from './shipCost';
+import { pieces } from './spotDeal';
 import { missingOffer, type MissingOffer, type MissingState } from './missingGoods';
 import { supplyAdvice, type SupplyAdvice } from './supplyAdvice';
 
@@ -27,7 +28,8 @@ export interface ShortageRow {
   offer?: MissingOffer;
 }
 
-const rowLabel = (id: string, lack: Decimal): string => `${costLabel(id)} ${formatNumber(lack)}`;
+/** Товары — целыми: «Компьютер 4.00» читался дробью (bigplan 77). */
+const rowLabel = (id: string, lack: Decimal): string => `${costLabel(id)} ${id === 'credits' ? formatNumber(lack) : pieces(lack.ceil())}`;
 
 export function shortageRows(lines: readonly CostLine[], state: MissingState): ShortageRow[] {
   const standing = new Set(Object.values(state.grid.tiles));

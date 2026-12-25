@@ -328,7 +328,7 @@ export function computeEnergyBalance(input: EnergyBalanceInput): EnergyBalance {
 }
 
 /** Какую долю нужды закрывает доступное. Миллиардная доля — погрешность сложения, а не нехватка. */
-function coverage(available: number, need: number): number {
+export function coverage(available: number, need: number): number {
   if (!(need > 0) || available >= need * (1 - 1e-9)) return 1;
   return Math.max(0, available / need) || 0;
 }

@@ -256,6 +256,7 @@ export function fullGameState(now: number): LoadedGameState {
       unlockedGalaxies: ['galaxy_1_nebula_beginning', 'galaxy_2_gas_giants'],
       platforms: [platform],
       autoTransportEnabled: true,
+      autoFuelEnabled: true,
       fuelReserve: D(77),
       notifications: [
         full<Notification>({
@@ -289,6 +290,7 @@ export function fullGameState(now: number): LoadedGameState {
     },
     intergalacticLogistics: {
       lastTrip: { fromId: 'main_base', toId: PLATFORM_ID, cargo: { gasoline: D(300) } },
+      olderTrips: [{ fromId: PLATFORM_ID, toId: 'main_base', cargo: { ore: D(12) } }],
       caravans: [
         full<Caravan>({
           id: 'cv1', fromId: PLATFORM_ID, toId: 'main_base', fromGalaxyId: 'galaxy_2_gas_giants',

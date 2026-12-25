@@ -55,6 +55,10 @@ export type GoalTarget =
   | { to: 'prestige'; tab: PrestigeTabId }
   | { to: 'research'; tab: ResearchTabId }
   | { to: 'megastructures'; tab: MegaTabId }
+  /** «Караваны» с заполненной формой: получатель и что ему привезти, id через запятую (bigplan 77). */
+  | { to: 'caravan'; platformId: string; cargo: string }
+  /** Сама платформа на карте. */
+  | { to: 'platform'; platformId: string }
   | { to: 'section'; section: PanelSectionId };
 
 export interface GoalLink {
@@ -139,6 +143,8 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'megastructures':
     case 'analytics':
       return target.to;
+    case 'caravan':
+      return 'logistics';
     case 'journal':
       return 'archive';
     case 'technology':
@@ -148,6 +154,7 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'warehouse':
     case 'window':
     case 'tile':
+    case 'platform':
       return null;
     case 'placed':
     case 'upgrade':

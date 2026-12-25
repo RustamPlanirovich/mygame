@@ -55,6 +55,7 @@ import type {
   AscensionRequirements,
   Building,
   Caravan,
+  CaravanTrip,
   CaravanUpgrades,
   CombatState,
   Contract,
@@ -1725,6 +1726,7 @@ interface SavedGalaxies {
   unlockedGalaxies: string[];
   platforms: SavedPlatform[];
   autoTransportEnabled: boolean;
+  autoFuelEnabled: boolean;
   fuelReserve: DecStr;
   notifications: ReturnType<typeof encNotification>[];
   activePlatformId: string | null;
@@ -1736,6 +1738,7 @@ const encGalaxies = (src: GalaxiesState): SavedGalaxies => ({
   unlockedGalaxies: encArray(src.unlockedGalaxies, (g) => String(g)),
   platforms: encArray(src.platforms, encPlatform),
   autoTransportEnabled: bool(src.autoTransportEnabled, false),
+  autoFuelEnabled: bool(src.autoFuelEnabled, false),
   fuelReserve: encD(src.fuelReserve),
   notifications: encArray(src.notifications, encNotification),
   activePlatformId: strOrNull(src.activePlatformId),
@@ -1751,6 +1754,7 @@ const decGalaxies = (raw: unknown): GalaxiesState => {
       : [...INITIAL_GALAXIES.unlockedGalaxies],
     platforms: decArray(r.platforms, decPlatform),
     autoTransportEnabled: bool(r.autoTransportEnabled, INITIAL_GALAXIES.autoTransportEnabled),
+    autoFuelEnabled: bool(r.autoFuelEnabled, INITIAL_GALAXIES.autoFuelEnabled),
     // Serialized as a string; loadGameFromSave never converted it, so the tick did
     // string arithmetic on `fuelReserve.gte(...)` every frame.
     fuelReserve: decD(r.fuelReserve, INITIAL_GALAXIES.fuelReserve),
@@ -2007,8 +2011,27 @@ const decCaravan = (raw: AnyRec): Caravan => ({
     : [],
 });
 
+interface SavedTrip {
+  fromId: string;
+  toId: string;
+  cargo: Record<string, DecStr>;
+}
+
+const encTrip = (trip: CaravanTrip): SavedTrip => ({
+  fromId: str(trip.fromId, 'main_base'),
+  toId: str(trip.toId, 'main_base'),
+  cargo: encRecord<ResourceType>(trip.cargo),
+});
+
+const decTrip = (raw: unknown): CaravanTrip | null => {
+  const trip = rec(raw);
+  if (typeof trip.fromId !== 'string' || typeof trip.toId !== 'string') return null;
+  return { fromId: trip.fromId, toId: trip.toId, cargo: decRecord<ResourceType>(trip.cargo) };
+};
+
 interface SavedIntergalacticLogistics {
-  lastTrip: { fromId: string; toId: string; cargo: Record<string, DecStr> } | null;
+  lastTrip: SavedTrip | null;
+  olderTrips: SavedTrip[];
   caravans: SavedCaravan[];
   upgrades: CaravanUpgrades;
   autoSendToMainBase: boolean;
@@ -2026,9 +2049,8 @@ interface SavedIntergalacticLogistics {
 const encIntergalacticLogistics = (
   src: IntergalacticLogisticsState,
 ): SavedIntergalacticLogistics => ({
-  lastTrip: src.lastTrip
-    ? { fromId: str(src.lastTrip.fromId, 'main_base'), toId: str(src.lastTrip.toId, 'main_base'), cargo: encRecord<ResourceType>(src.lastTrip.cargo) }
-    : null,
+  lastTrip: src.lastTrip ? encTrip(src.lastTrip) : null,
+  olderTrips: encArray(src.olderTrips, encTrip),
   caravans: encArray(src.caravans, encCaravan),
   upgrades: {
     speed: nonNegInt(src.upgrades?.speed, 0),
@@ -2050,12 +2072,12 @@ const encIntergalacticLogistics = (
 const decIntergalacticLogistics = (raw: unknown): IntergalacticLogisticsState => {
   const r = rec(raw);
   const upgrades = rec(r.upgrades);
-  const trip = rec(r.lastTrip);
+  const lastTrip = decTrip(r.lastTrip);
+  const olderTrips = decArray(r.olderTrips, decTrip).filter((trip): trip is CaravanTrip => trip !== null);
   return {
     // В сейвах до bigplan 73 поля нет: «Повторить» появится после первого же рейса.
-    ...(typeof trip.fromId === 'string' && typeof trip.toId === 'string'
-      ? { lastTrip: { fromId: trip.fromId, toId: trip.toId, cargo: decRecord<ResourceType>(trip.cargo) } }
-      : {}),
+    ...(lastTrip ? { lastTrip } : {}),
+    ...(olderTrips.length > 0 ? { olderTrips } : {}),
     caravans: decArray(r.caravans, decCaravan),
     upgrades: {
       speed: nonNegInt(upgrades.speed, INITIAL_INTERGALACTIC_LOGISTICS.upgrades.speed),

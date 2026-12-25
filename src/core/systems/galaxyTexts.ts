@@ -45,6 +45,28 @@ export interface GalaxyOffer {
 export const galaxyDeposits = ({ availableDeposits = [] }: Pick<GalaxyOffer, 'availableDeposits'>): string =>
   availableDeposits.map((id) => depositLabel(id).toLowerCase()).join(', ');
 
+export interface VeinLine {
+  text: string;
+  /** Ради этого галактику и берут: на своей планете такого нет. */
+  fresh: boolean;
+}
+
+/**
+ * Жилы галактики против своей планеты (bigplan 77). «Газовые Гиганты» обещали «то, чего нет на вашей планете», а их
+ * газ, нефть и углерод лежали под ногами: тысяча влияния уходила на платформу, которой нечего добавить.
+ */
+export function veinLines({ availableDeposits = [] }: Pick<GalaxyOffer, 'availableDeposits'>, planet: readonly string[] | undefined): VeinLine[] {
+  const names = (list: readonly DepositType[]) => list.map((id) => depositLabel(id).toLowerCase()).join(', ');
+  if (availableDeposits.length === 0) return [];
+  if (!planet) return [{ text: `Жилы: ${names(availableDeposits)}`, fresh: false }];
+  const fresh = availableDeposits.filter((id) => !planet.includes(id));
+  const known = availableDeposits.filter((id) => planet.includes(id));
+  return [
+    { text: fresh.length > 0 ? `Новое для вас: ${names(fresh)}` : 'Новых для вас жил здесь нет', fresh: fresh.length > 0 },
+    ...(known.length > 0 ? [{ text: `Есть и на вашей планете: ${names(known)}`, fresh: false }] : []),
+  ];
+}
+
 /** `reward` — строка о QP за первое открытие (galaxyReward.ts). */
 export function unlockGalaxyMessage(
   galaxy: GalaxyOffer,

@@ -8,6 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { MENU_FOOTER, MENU_GROUPS, MENU_ICON, menuItemLabel, menuItemSection, type MenuItemId } from '../../core/constants/menu';
 import type { PanelSectionId } from '../../features/uiStore';
 import { GameIcon } from '../ui/icons';
+import { PlatformAlarmDot } from './platforms/PlatformAlarm';
 import { useMenuBadges } from './useMenuBadges';
 
 function Badge({ count }: { count: number }) {
@@ -73,6 +74,7 @@ export function MainMenu({
                 <button key={id} type="button" onClick={() => onPick(id)} className="hud-menu-item">
                   <GameIcon icon={MENU_ICON[id]} size={16} className="shrink-0 text-info" />
                   <span className="min-w-0 flex-1">{menuItemLabel(id)}</span>
+                  {id === 'platforms' && <PlatformAlarmDot />}
                   {(badges[id] ?? 0) > 0 && <Badge count={badges[id]!} />}
                 </button>
               ))}

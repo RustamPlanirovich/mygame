@@ -15,6 +15,8 @@ import type { BuildPanelCategory } from '../core/gameTypes';
 import { CHAPTERS } from '../core/constants/chapters';
 import { CHAPTER_SECTION_LABEL } from '../core/constants/sectionLabels';
 import { showBaseTile } from './mapNavigation';
+import { platformOutOfFuel } from '../core/systems/platformFuel';
+import { useGameStore } from './gameStore';
 import { useUiStore, type IcarusTabId, type MarketTabId, type PanelSectionId, type PrestigeTabId } from './uiStore';
 
 export type IcarusTarget =
@@ -27,7 +29,9 @@ export type IcarusTarget =
     }
   | { kind: 'icarus'; tab: IcarusTabId }
   /** Клетка базы, о которой реплика: хранится в самой записи лога (bigplan 77). */
-  | { kind: 'tile'; key: string };
+  | { kind: 'tile'; key: string }
+  /** Форма каравана с топливом для той платформы, о которой речь (bigplan 77). */
+  | { kind: 'fuel'; section: 'logistics' };
 
 export interface IcarusLink {
   /** Подпись кнопки: куда ведёт, двумя-тремя словами. */
@@ -68,7 +72,7 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   // Планета выбирается на экране перезапуска — туда и ведёт реплика про другие планеты.
   maps_differ: section('Выбор планеты', 'prestige', { prestigeTab: 'prestige' }),
   ecology_low: section('Энергия и экология', 'power'),
-  platform_out_of_fuel: section('Отправить караван', 'logistics'),
+  platform_out_of_fuel: { label: 'Отправить караван', target: { kind: 'fuel', section: 'logistics' } },
   fleet_roles: section('Флот', 'fleet'),
   megastructures_meaning: section('Мегаструктуры', 'megastructures'),
   // Сцена торговца (gameStore.updateNpcTrader): раздел появляется вместе с ней.
@@ -119,6 +123,12 @@ export function followIcarusLink(target: IcarusTarget): void {
   }
   if (target.kind === 'icarus') {
     ui.openIcarus(target.tab);
+    return;
+  }
+  if (target.kind === 'fuel') {
+    const dry = platformOutOfFuel(useGameStore.getState().galaxies.platforms);
+    if (dry) ui.openCaravan(dry.platform.id, dry.fuel.map((f) => f.resource).join(','));
+    else ui.open(target.section);
     return;
   }
   if (target.buildCategory) {

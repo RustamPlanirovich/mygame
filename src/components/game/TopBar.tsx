@@ -33,6 +33,7 @@ import { ChipNote, type ChipNoteText } from './ChipNote';
 import { useInfluenceFlow } from './useInfluenceFlow';
 import { WarehousePopover } from './WarehousePopover';
 import { SaveIndicator } from './save/SaveIndicator';
+import { PlatformAlarmButton } from './platforms/PlatformAlarm';
 import { GameIcon, hasGlyph } from '../ui/icons';
 import type { ResourceType } from '../../core/gameTypes';
 import type { PanelSectionId } from '../../features/uiStore';
@@ -694,6 +695,7 @@ export function TopBar({ compact = false }: TopBarProps) {
           <span className="badge badge-info whitespace-nowrap tabular-nums">ЗАБЕГ {formatCountdown(run.leftMs)}</span>
         </button>
       )}
+      <PlatformAlarmButton />
       {hullGone && !threat && (
         <button
           type="button"

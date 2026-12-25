@@ -5,19 +5,21 @@
  * топливо на платформу возят одним и тем же грузом раз за разом. Почему нельзя отправить, написано под
  * кнопкой: раньше об этом говорило сообщение, которое пропадало через пять секунд.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import type Decimal from 'break_eternity.js';
 import { megastructureEffects } from '../../../core/constants/megastructures';
 import type { GalaxyId, ResourceState, ResourceType } from '../../../core/gameTypes';
 import { resourceLabel } from '../../../core/i18n/label';
 import { plural } from '../../../core/i18n/plural';
-import { BASE_ID, defaultDestination, repeatOffer } from '../../../core/logistics/caravanForm';
+import { BASE_ID, defaultDestination, draftCargo, platformNeeds, repeatOffer, takesStationFuel } from '../../../core/logistics/caravanForm';
 import {
   destinationRoom,
   fitCargoToDestination,
+  incomingCargo,
   parseCargoAmount,
   planCargo,
   trimCargoToCapacity,
+  type Incoming,
 } from '../../../core/logistics/cargoInput';
 import { D, formatNumber, formatPercent } from '../../../core/math/format';
 import { aggregatePolicyEffects } from '../../../core/production/policyEffects';
@@ -27,6 +29,7 @@ import { fleetPosts } from '../../../core/systems/fleetStatus';
 import { formatRemaining } from '../../../core/systems/jobs';
 import { totalTransportFuel } from '../../../core/systems/transportFuel';
 import { useGameStore } from '../../../features/gameStore';
+import { useUiStore } from '../../../features/uiStore';
 import { notify } from '../../../utils/notifications';
 import { ActionButton, Alert } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
@@ -46,6 +49,7 @@ const SAFE_CHANCE = 0.8;
 
 /** Общий пустой склад: новый `{}` на каждой отрисовке пересчитывал бы груз заново. */
 const EMPTY: Stock = {};
+const NO_NEEDS: readonly ResourceType[] = [];
 const SMALL = 'btn hud-touch px-2.5 py-1 text-[0.75rem]';
 const FIELD = 'input hud-touch w-full min-w-0 py-1 pl-2 text-[0.75rem]';
 
@@ -63,7 +67,10 @@ export function CaravanForm() {
   const viaGate = useGameStore((s) => megastructureEffects(s.megastructures.built).instantCaravans);
   const { sendCaravan, assignShip, buyFuel } = useGameStore.getState();
 
-  const formState = { platforms, activePlatformId, lastTrip: logistics.lastTrip };
+  const catalog = useGameStore((s) => s.buildings);
+  const draft = useUiStore((s) => s.caravanDraft);
+
+  const formState = { platforms, activePlatformId, lastTrip: logistics.lastTrip, olderTrips: logistics.olderTrips };
   const [from, setFrom] = useState(BASE_ID);
   const [to, setTo] = useState(() => defaultDestination(BASE_ID, formState));
   const [input, setInput] = useState<CargoInput>({});
@@ -91,6 +98,13 @@ export function CaravanForm() {
    * свободное место стоит у поля ввода, а не в сообщении после рейса. null — получатель не выбран.
    */
   const destStock: Stock | null = to === '' ? null : to === BASE_ID ? baseStock : (placeOf(to)?.resources ?? null);
+  // Груз, который туда уже едет, место тоже займёт: второй такой же рейс сгорал при разгрузке (bigplan 77).
+  const incoming = useMemo(() => incomingCargo(logistics.caravans, to), [logistics.caravans, to]);
+  const receiver = placeOf(to);
+  const needs = useMemo(
+    () => (receiver ? platformNeeds(receiver, new Map(catalog.map((b) => [b.id, b]))) : NO_NEEDS),
+    [receiver, catalog],
+  );
   const nameOf = (id: string) => (id === BASE_ID ? 'Главная база' : (placeOf(id)?.name ?? ''));
   const fromGalaxy = placeOf(from)?.galaxyId ?? HOME_GALAXY;
   const toGalaxy = placeOf(to)?.galaxyId ?? HOME_GALAXY;
@@ -98,7 +112,7 @@ export function CaravanForm() {
   // Что реально уедет: положительные количества, обрезанные по складу источника.
   const cargo = useMemo(() => planCargo(input as Record<string, string>, stock), [input, stock]);
   const total = useMemo(() => sumOf(cargo.map(([, amount]) => amount)), [cargo]);
-  const fits = useMemo(() => fitCargoToDestination(cargo, destStock), [cargo, destStock]);
+  const fits = useMemo(() => fitCargoToDestination(cargo, destStock, incoming), [cargo, destStock, incoming]);
   const excess = useMemo(() => sumOf(fits.map((fit) => fit.excess)), [fits]);
 
   /*
@@ -126,7 +140,33 @@ export function CaravanForm() {
   const fuel = totalTransportFuel({ reserve: fuelReserve, liquidFuel, gasoline });
   const fuelLack = fuelCost.sub(fuel);
 
-  const repeat = repeatOffer(formState);
+  const repeat = repeatOffer(formState, to, (id) => (id === BASE_ID ? baseStock : (placeOf(id)?.resources ?? EMPTY)));
+  const fromPlatform = placeOf(from);
+  const lastFuel = fromPlatform ? takesStationFuel(fromPlatform, cargo) : [];
+
+  /*
+   * Пришли по ссылке «нет топлива» или «не хватает сырья»: получатель и груз уже известны, остаётся отправить
+   * (bigplan 77). Числа берутся в эту секунду — дальше их правит игрок.
+   */
+  useEffect(() => {
+    if (!draft) return;
+    const { resources, galaxies, intergalacticLogistics } = useGameStore.getState();
+    const target = galaxies.platforms.find((p) => p.id === draft.platformId);
+    useUiStore.getState().clearCaravanDraft();
+    if (!target) return;
+    setFrom(BASE_ID);
+    setTo(target.id);
+    setQuery('');
+    setInput(
+      draftCargo({
+        wanted: draft.cargo.split(',').filter(Boolean) as ResourceType[],
+        stock: resources,
+        destStock: target.resources,
+        incoming: incomingCargo(intergalacticLogistics.caravans, target.id),
+        capacity: caravanCapacity(intergalacticLogistics.upgrades.capacity),
+      }),
+    );
+  }, [draft]);
 
   /*
    * Охрану выбирают до отправки (bigplan 72): рейс внутри галактики длится полминуты, и приписать корабль через
@@ -177,9 +217,9 @@ export function CaravanForm() {
   return (
     <section className="space-y-2.5 rounded border border-edge p-3">
       {repeat && (
-        <button
-          type="button"
-          className={`${SMALL} btn-block h-auto whitespace-normal`}
+        <ActionButton
+          block
+          reason={repeat.reason}
           onClick={() => {
             setFrom(repeat.fromId);
             setTo(repeat.toId);
@@ -187,7 +227,7 @@ export function CaravanForm() {
           }}
         >
           Повторить: {repeat.label}
-        </button>
+        </ActionButton>
       )}
 
       <div className="grid grid-cols-2 gap-2">
@@ -209,6 +249,8 @@ export function CaravanForm() {
       <Cargo
         stock={stock}
         destStock={destStock}
+        incoming={incoming}
+        needs={needs}
         input={input}
         setInput={setInput}
         query={query}
@@ -274,6 +316,11 @@ export function CaravanForm() {
         </p>
       )}
 
+      {fromPlatform && lastFuel.length > 0 && (
+        <Alert tone="warning">
+          {lastFuel.map(resourceLabel).join(', ')} — топливо станций «{fromPlatform.name}». Увезёте — встанут станции, а с ними и турели.
+        </Alert>
+      )}
       {overloaded && (
         <Alert tone="danger">
           <p>Груз больше вместимости каравана: {formatNumber(capacity)} ед.</p>
@@ -350,6 +397,10 @@ function BuyFuel({ lack, credits, buy }: { lack: Decimal; credits: Decimal; buy:
 interface CargoProps {
   stock: Stock;
   destStock: Stock | null;
+  /** Уже едет к получателю. */
+  incoming: Incoming;
+  /** Топливо и сырьё получателя: эти строки — первыми. */
+  needs: readonly ResourceType[];
   input: CargoInput;
   setInput: (next: (prev: CargoInput) => CargoInput) => void;
   query: string;
@@ -360,38 +411,42 @@ interface CargoProps {
   filled: boolean;
 }
 
-function Cargo({ stock, destStock, input, setInput, query, setQuery, showEmpty, setShowEmpty, maxFor, filled }: CargoProps) {
+function Cargo({ stock, destStock, incoming, needs, input, setInput, query, setQuery, showEmpty, setShowEmpty, maxFor, filled }: CargoProps) {
   const rows = useMemo(() => {
     const wanted = query.trim().toLowerCase();
     return (Object.keys(stock) as ResourceType[])
       .map((id) => {
         const available = stock[id]?.amount ?? ZERO;
         // room === null — у приёмника нет лимита по этому ресурсу (или получатель ещё не выбран).
-        const room = destStock ? destinationRoom(destStock, id) : null;
+        const room = destStock ? destinationRoom(destStock, id, incoming) : null;
         return { id, available, room, sendable: room === null ? available : available.min(room) };
       })
-      .filter((row) => showEmpty || row.available.gt(0))
+      // Нужное получателю видно и при пустом складе: иначе не понять, почему везти нечего.
+      .filter((row) => showEmpty || row.available.gt(0) || needs.includes(row.id))
       .filter((row) => !wanted || resourceLabel(row.id).toLowerCase().includes(wanted) || row.id.includes(wanted))
       .sort(
         (a, b) =>
+          Number(needs.includes(b.id)) - Number(needs.includes(a.id)) ||
           // Сначала то, что есть на складе: пустые строки нужны только для справки.
           Number(b.available.gt(0)) - Number(a.available.gt(0)) || resourceLabel(a.id).localeCompare(resourceLabel(b.id), 'ru'),
       );
-  }, [stock, destStock, query, showEmpty]);
+  }, [stock, destStock, incoming, needs, query, showEmpty]);
+  const needed = rows.filter((row) => needs.includes(row.id)).length;
 
   return (
     <div className="space-y-1.5">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <input
           type="text"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder="Груз: найти ресурс"
           aria-label="Найти ресурс"
-          className={`${FIELD} flex-1`}
+          className={`${FIELD} min-w-[8rem] flex-1`}
         />
         <label className="hud-touch flex shrink-0 cursor-pointer items-center gap-1.5 text-content-muted">
-          <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />и пустые
+          <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
+          показать и то, чего нет
         </label>
         {filled && (
           <button type="button" className={SMALL} onClick={() => setInput(() => ({}))}>
@@ -402,46 +457,53 @@ function Cargo({ stock, destStock, input, setInput, query, setQuery, showEmpty, 
 
       {rows.length === 0 ? (
         <p className="text-content-muted">
-          {query.trim() ? 'По запросу ничего не найдено.' : 'Склад отправителя пуст. «И пустые» покажет весь список.'}
+          {query.trim() ? 'По запросу ничего не найдено.' : 'Склад отправителя пуст.'}
         </p>
       ) : (
         <ul className="max-h-64 divide-y divide-edge overflow-y-auto rounded border border-edge">
-          {rows.map(({ id, available, room, sendable }) => {
+          {rows.map(({ id, available, room, sendable }, index) => {
             const empty = available.lte(0);
             // Перебор красим сразу у поля.
             const overflow = room !== null && parseCargoAmount(input[id]).min(available).gt(room);
+            const coming = incoming[id];
             return (
-              <li key={id} className={`flex items-center gap-2 px-2 py-1 ${empty ? 'opacity-50' : ''}`}>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate">{resourceLabel(id)}</p>
-                  <p className="text-content-muted">
-                    есть {formatNumber(available)}
-                    {destStock && room !== null && (
-                      <span className={room.lte(0) ? 'text-danger' : ''}> · влезет {formatNumber(room)}</span>
-                    )}
-                  </p>
-                </div>
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={input[id] ?? ''}
-                  disabled={empty}
-                  onChange={(e) => setInput((prev) => ({ ...prev, [id]: e.target.value }))}
-                  aria-label={`Сколько отправить: ${resourceLabel(id)}`}
-                  aria-invalid={overflow}
-                  className={`input hud-touch w-20 shrink-0 px-2 py-1 text-[0.75rem] ${overflow ? 'text-danger' : ''}`}
-                  placeholder="0"
-                />
-                <button
-                  type="button"
-                  className={`${SMALL} shrink-0`}
-                  disabled={empty}
-                  title="Сколько влезет и получателю, и в караван"
-                  onClick={() => setInput((prev) => ({ ...prev, [id]: maxFor(id, sendable).toString() }))}
-                >
-                  Всё
-                </button>
-              </li>
+              <Fragment key={id}>
+                {needed > 0 && (index === 0 || index === needed) && (
+                  <li className="bg-surface-2 px-2 py-1 text-content-muted">{index < needed ? 'Нужно получателю' : 'Остальное'}</li>
+                )}
+                <li className={`flex items-center gap-2 px-2 py-1 ${empty ? 'opacity-50' : ''}`}>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate">{resourceLabel(id)}</p>
+                    <p className="text-content-muted">
+                      есть {formatNumber(available)}
+                      {destStock && room !== null && (
+                        <span className={room.lte(0) ? 'text-danger' : ''}> · влезет {formatNumber(room)}</span>
+                      )}
+                      {coming?.gt(0) && <> · уже едет {formatNumber(coming)}</>}
+                    </p>
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="decimal"
+                    value={input[id] ?? ''}
+                    disabled={empty}
+                    onChange={(e) => setInput((prev) => ({ ...prev, [id]: e.target.value }))}
+                    aria-label={`Сколько отправить: ${resourceLabel(id)}`}
+                    aria-invalid={overflow}
+                    className={`input hud-touch w-20 shrink-0 px-2 py-1 text-[0.75rem] ${overflow ? 'text-danger' : ''}`}
+                    placeholder="0"
+                  />
+                  <button
+                    type="button"
+                    className={`${SMALL} shrink-0`}
+                    disabled={empty}
+                    title="Сколько влезет и получателю, и в караван"
+                    onClick={() => setInput((prev) => ({ ...prev, [id]: maxFor(id, sendable).toString() }))}
+                  >
+                    Всё
+                  </button>
+                </li>
+              </Fragment>
             );
           })}
         </ul>

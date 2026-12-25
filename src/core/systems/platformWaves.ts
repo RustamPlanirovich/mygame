@@ -8,6 +8,7 @@
 
 import type { Galaxy, PlatformEnemy } from '../gameTypes';
 import {
+  bossesBetween,
   createPlatformEnemy,
   ENEMY_DEFINITIONS,
   getBossForLevel,
@@ -93,6 +94,33 @@ for (const galaxy of Object.values(GALAXIES)) {
 
 /** Множитель силы врагов галактики. */
 export const galaxyEnemyPower = (galaxyId: string): number => powerByGalaxy[galaxyId]?.get() ?? 1;
+
+/**
+ * САМЫЕ ТЯЖЁЛЫЕ ВОЛНЫ ГАЛАКТИКИ (bigplan 77): прогноз обязан держать не среднюю волну, а любую возможную.
+ *
+ * Волна из одного вида всегда не легче смешанной: за бой платформа получает Σ урон × min(запас, запас соседа), и смесь
+ * двух видов никогда не дороже обеих чистых волн сразу. Поэтому хватает по одной волне на вид — на верхнем уровне и в
+ * полном составе, а виды, которые и слабее, и мягче другого, отброшены.
+ */
+export function strongestPlatformWaves(galaxy: Galaxy): { usual: PlatformEnemy[][]; bosses: PlatformEnemy[][] } {
+  const range = galaxy.enemyLevelRange;
+  if (!range) return { usual: [], bosses: [] };
+  const power = galaxyEnemyPower(galaxy.id);
+  const count = PLATFORM_WAVE_MAX_ENEMIES.get();
+  const wavesOf = (types: readonly EnemyType[]): PlatformEnemy[][] => {
+    const top = types.map((type) => createPlatformEnemy(type, range[1], power));
+    const hardest = top.filter(
+      (e, i) => !top.some((o, j) => i !== j && o.maxHp.gte(e.maxHp) && o.dps.gte(e.dps) && (j < i || o.maxHp.gt(e.maxHp) || o.dps.gt(e.dps))),
+    );
+    return hardest.map((e) => Array.from({ length: count }, () => e));
+  };
+  return {
+    usual: wavesOf((galaxy.enemyTypes ?? []).filter((t) => ENEMY_DEFINITIONS[t as EnemyType]) as EnemyType[]),
+    bosses: (galaxy.bossChance ?? 0) > 0 ? wavesOf(bossesBetween(range[0], range[1])) : [],
+  };
+}
+
+export const platformEnemyCap = (): number => PLATFORM_ENEMY_CAP.get();
 
 const pick = <T>(list: readonly T[]): T => list[Math.floor(Math.random() * list.length)];
 

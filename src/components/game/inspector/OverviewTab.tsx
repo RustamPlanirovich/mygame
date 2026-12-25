@@ -28,7 +28,7 @@ import { baseTileProblem, type RosterProblem } from '../../../core/systems/build
 import { capacityText, cultureText, currencyText, defenseText, outputText } from '../../../core/systems/buildingOutput';
 import { demolishMessage, downgradeMessage, formatRefund, formatRefundRange } from '../../../core/systems/confirmTexts';
 import { jobProgress } from '../../../core/systems/construction';
-import { defenseGridOf } from '../../../core/systems/defensePlacement';
+import { strayBuildingText } from '../../../core/systems/defensePlacement';
 import { planDemolition } from '../../../core/systems/demolition';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
@@ -273,9 +273,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     });
   }, [platformId, placement, building.production, building.proximityMultiplier, settings?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, cultureIncome, hull]);
 
-  // На какой сетке работает эта оборона, если стоит не на ней; null — всё на месте.
-  const onlyGrid = defenseGridOf(buildingId);
-  const wrongGrid = onlyGrid && onlyGrid !== (platformId ? 'platform' : 'base') ? onlyGrid : null;
+  // Поставить здание на чужую сетку больше нельзя, но в старых сейвах такие остались (bigplan 52, 77).
+  const wrongGrid = strayBuildingText(buildingId, platformId ? 'platform' : 'base');
   const sameKeys = useMemo(
     () => Object.keys(grid.tiles).filter((k) => grid.tiles[k] === buildingId),
     [grid.tiles, buildingId],
@@ -322,12 +321,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       return (
         <>
           <StatusLine tone="bad">Здесь не действует</StatusLine>
-          {/* Поставить её так больше нельзя, но в старых сейвах она осталась (bigplan 52). */}
-          <Hint>
-            {wrongGrid === 'platform'
-              ? 'Это оборона орбитальной платформы: бой базы её не учитывает. Снесите и поставьте на платформе.'
-              : 'Это оборона главной базы: бой платформы её не учитывает. Снесите и поставьте на базе.'}
-          </Hint>
+          <Hint>{wrongGrid}</Hint>
         </>
       );
     }
@@ -430,7 +424,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
         </section>
       )}
 
-      {!isRuined && !activeJob && <UpgradeBlock ctx={ctx} givesAt={givesAt} />}
+      {/* Здание, которое здесь не действует, улучшать незачем: «ур. 2 → Влияние 0.40/с» обещало бы то, чего не будет. */}
+      {!isRuined && !activeJob && !wrongGrid && <UpgradeBlock ctx={ctx} givesAt={givesAt} />}
 
       {sameKeys.length > 1 && (
         <button type="button" className="btn btn-block hud-touch" onClick={() => selectBuildings(sameKeys)}>

@@ -177,6 +177,15 @@ interface UiState {
   setGuildTab: (tab: GuildTabId) => void;
   openGuild: (tab: GuildTabId) => void;
 
+  /**
+   * Что форма каравана обязана набрать сама: ссылка из тревоги о топливе приводила к пустой форме, а бензин искали в
+   * списке по алфавиту (bigplan 77). Время — в паре: та же ссылка второй раз заполняет форму снова.
+   */
+  caravanDraft: { platformId: string; cargo: string; at: number } | null;
+  openCaravan: (platformId: string, cargo: string) => void;
+  /** Форма заполнена: следующий вход в раздел начинается с пустой. */
+  clearCaravanDraft: () => void;
+
   /** Вкладка «Флота»; null — раздел выберет сам: корабли, если они есть, иначе верфь. */
   fleetTab: FleetTabId | null;
   setFleetTab: (tab: FleetTabId) => void;
@@ -394,6 +403,11 @@ export const useUiStore = create<UiState>((set, get) => ({
   guildTab: 'mine',
   setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),
   openGuild: (guildTab) => set((state) => goTo(state, 'guild', { guildTab })),
+
+  caravanDraft: null,
+  openCaravan: (platformId, cargo) =>
+    set((state) => ({ ...goTo(state, 'logistics'), caravanDraft: { platformId, cargo, at: Date.now() } })),
+  clearCaravanDraft: () => set({ caravanDraft: null }),
 
   fleetTab: null,
   setFleetTab: (fleetTab) => set({ fleetTab }),
