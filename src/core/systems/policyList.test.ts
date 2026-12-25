@@ -30,6 +30,13 @@ describe('список политик', () => {
     expect(policyList('production', {}, active).open.find((row) => row.policy.id === 'overtime')?.active).toBe(true);
   });
 
+  it('включённая только что остаётся на своём месте: под курсор не встаёт чужое «Включить» (bigplan 77)', () => {
+    const before = ids(policyList('available', {}, []).open);
+    const active = [before[1]] as PolicyId[];
+    expect(ids(policyList('available', {}, active, active).open)).toEqual(before);
+    expect(policyList('available', {}, active, active).open[1].active).toBe(true);
+  });
+
   it('каждая политика есть на какой-нибудь вкладке категории', () => {
     const shown = POLICY_TABS.filter((tab) => tab.id !== 'available').flatMap((tab) => {
       const { open, later } = policyList(tab.id, {}, []);
