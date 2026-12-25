@@ -31,7 +31,7 @@ import type {
 export const SIGNAL_CONFIG = {
   BASE_FREQUENCY_MIN: 2 * 60 * 1000,        // 2 минуты минимум
   BASE_FREQUENCY_MAX: 5 * 60 * 1000,        // 5 минут максимум
-  SIGNAL_DURATION: 15 * 1000,               // 15 секунд на клик
+  SIGNAL_DURATION: 30 * 1000,               // 30 секунд на клик: за 15 его не успевали заметить (bigplan 78)
   PRODUCTION_BOOST_MULTIPLIER: 7,           // x7 производство
   PRODUCTION_BOOST_DURATION: 30 * 1000,     // 30 секунд
   TIME_WARP_MULTIPLIER: 2,                  // x2 скорость

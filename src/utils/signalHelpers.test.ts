@@ -7,6 +7,7 @@ import {
   createBoostFromReward,
   generateSignalReward,
   getSignalRewardDescription,
+  spawnSignal,
 } from './signalHelpers';
 import Decimal from 'break_eternity.js';
 import type { ActiveSignal, SignalType } from '../core/gameTypes';
@@ -33,6 +34,12 @@ describe('бусты сигналов', () => {
   it('«скачок» из старого сейва, где про энергию не записано, тоже действует', () => {
     const old = signal('energy_surge', { type: 'boost', productionMultiplier: 1, boostDuration: 60_000 });
     expect(createBoostFromReward(old)!.energyCost).toBe(0);
+  });
+
+  it('сигнал ждёт полминуты и успевает уйти до следующего (bigplan 78)', () => {
+    const signal = spawnSignal({}, 1);
+    expect(signal.expiresAt - signal.spawnedAt).toBe(30_000);
+    expect(calculateNextSignalTime() - Date.now()).toBeGreaterThan(signal.duration);
   });
 
   it('сигнал приходит раз в 2–5 минут, а не втрое чаще', () => {
