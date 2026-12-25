@@ -1,230 +1,193 @@
 /**
  * ОДНА ОЧЕРЕДЬ СООБЩЕНИЙ (Scens/17, §3.6, §4.8).
  *
- * Было четыре независимые очереди: уведомления (правый верх, z-200), случайные события (тот же
- * угол, z-50 — при одновременном событии и уведомлении они ложились друг на друга), бусты
- * сигналов (top-20 right-4, поверх правой панели — кнопки под ними не нажимались) и предложения
- * биржи (правый низ). А внутриигровые уведомления тика — «цель выполнена», волны, пройденная
- * карта, престиж — писались в `galaxies.notifications` и не показывались НИГДЕ.
+ * Было четыре независимые очереди: уведомления, случайные события, бусты сигналов и предложения биржи — они ложились
+ * друг на друга и на кнопки, а внутриигровые уведомления тика не показывались НИГДЕ.
  *
  * Теперь сообщения — один компонент в одном углу: правый верх свободной части карты (`.hud-free`
  * в hud.css — без открытой панели), ниже плашек, которые на ней уже стоят. На экране не больше
- * трёх, на телефоне — одна, и рядовые «здание построено» туда не попадают (bigplan 73); что не поместилось — счётчиком со ссылкой на «События». Приоритет: сигнал (на него 15
- * секунд) → ошибка/тревога → событие → предупреждение → остальное → предложение биржи.
+ * трёх, на телефоне — одна, и рядовые «здание построено» туда не попадают (bigplan 73). Кто на экране, кто ждёт и
+ * сколько стоит, решает core/systems/noticeQueue.ts: срок идёт от показа, а не от появления (bigplan 77). Всё, что
+ * было, — в «Журнале», вкладка «Сообщения»; туда же ведёт «ещё N».
  *
  * ПЛАШКА НЕ ЛОЖИТСЯ НА КНОПКИ (bigplan 71). Она накрывала крестик и вкладки панели, «← На базу» и
  * «ПРЕСТИЖ». На телефоне панель занимает весь экран, поэтому сообщение там одно и стоит отдельной
  * строкой ПОД разделом, а не поверх него.
  *
- * Сигнал перехвата — ещё и кнопка с таймером (§4.8): точку на карте не видно на телефоне и под
- * открытой панелью, и 15 секунд уходили на её поиски.
+ * Сигнал перехвата — ещё и кнопка с таймером (§4.8): точку на карте не видно под открытой панелью. На телефоне, пока
+ * карта видна, карточки нет — хватает кружка: вдвоём они занимали единственное место, и других сообщений не было
+ * видно пятнадцать секунд подряд (bigplan 77).
  */
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Info, CheckCircle, AlertTriangle, XCircle, Radio, Sparkles } from 'lucide-react';
+import { Sparkles, X } from 'lucide-react';
 import { useNotificationStore } from '../../utils/notifications';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { SCENARIO_DONE_TITLE } from '../../core/constants/scenario';
-import {
-  boostLabel,
-  formatBoostTimeRemaining,
-  getBoostTypeName,
-  getSignalRewardDescription,
-} from '../../utils/signalHelpers';
-import { GameIcon, IconText } from '../ui/icons';
-import { useDevice } from '../../hooks/useDevice';
-import { canOpenSection } from '../../core/systems/sectionAccess';
-import { useClearTop } from '../../hooks/useClearTop';
-import { useSectionOpen } from '../../hooks/useSectionOpen';
+import { useContactStore } from '../../features/contactStore';
 import { useMarketAlertStore } from '../../features/marketAlertStore';
 import { offerText, openOffer } from '../../features/marketNavigation';
-import { showBaseTile } from '../../features/mapNavigation';
 import { followGoalLink } from '../../features/goalNavigation';
-import { targetSection } from '../../core/systems/goalLinks';
+import { isUiNotice, logUiNotices, markNoticesRead, uiNoticeId } from '../../features/noticeJournal';
+import { SCENARIO_DONE_TITLE } from '../../core/constants/scenario';
+import { canOpenSection } from '../../core/systems/sectionAccess';
+import { targetSection, type GoalTarget } from '../../core/systems/goalLinks';
+import { noticePlace } from '../../core/systems/noticeLog';
+import { EMPTY_QUEUE, readKeys, readingMs, stepQueue } from '../../core/systems/noticeQueue';
+import { boostLabel, formatBoostTimeRemaining, getBoostTypeName } from '../../utils/signalHelpers';
+import { useClearTop } from '../../hooks/useClearTop';
+import { useDevice } from '../../hooks/useDevice';
+import { useSectionOpen } from '../../hooks/useSectionOpen';
+import { useSignalText } from '../../hooks/useSignalText';
+import { NoticeCard, type ToastItem } from './NoticeCard';
 
 /** Сколько сообщений одновременно на экране. Остальные ждут или уходят в счётчик. */
 const MAX_VISIBLE = 3;
 /** Телефон боком: три карточки закрыли бы всё поле. */
-const LOW_SCREEN_PX = 480;
-/** Сколько живёт внутриигровое уведомление тика. */
-const GAME_NOTICE_MS = 5000;
-/** Сколько живёт карточка случайного события (само событие ждёт решения дольше). */
-const EVENT_TOAST_MS = 10000;
+export const LOW_SCREEN_PX = 480;
+/** Сколько стоит плашка, если читать в ней нечего. */
+const NOTICE_MS = 5_000;
+/** Сколько ждёт места: рядовое быстро теряет смысл, отказ и новость — нет. */
+const ROUTINE_WAIT_MS = 10_000;
+const NOTICE_WAIT_MS = 45_000;
+const STEP_MS = 250;
+/** Старше — приехало из сейва или с сервера задним числом: это в журнал, а не на экран. */
+const FRESH_MS = 10_000;
+/** Бустов строкой; остальные — одной строкой ниже. */
+const MAX_BOOSTS = 2;
 
-type Tone = 'danger' | 'warning' | 'success' | 'info' | 'event' | 'signal';
+/** Раздел открыт, и отчёт уже в нём: корабль вернулся на глазах — плашка повторила бы строку рядом. */
+const TOLD_IN_SECTION: readonly string[] = ['expedition'];
 
-interface ToastItem {
-  key: string;
-  tone: Tone;
-  title?: string;
-  message: string;
-  /** Меньше — важнее. */
-  priority: number;
-  at: number;
-  onDismiss: () => void;
-  onClick?: () => void;
-  /** Что сделает нажатие. Без этой строки по карточке не видно, что она куда-то ведёт. */
-  action?: string;
-  icon?: string;
-}
+/** Важность: 0 — сигнал и личный ответ, 1 — тревога, 2 — предупреждение и отказ, дальше — новости. */
+const PRIORITY = { attack: 1, error: 1, warning: 2, success: 3, info: 3 } as const;
 
-const TONE_STYLE: Record<Tone, { border: string; icon: React.ReactNode }> = {
-  danger: { border: 'var(--danger)', icon: <XCircle className="h-4 w-4 text-danger" /> },
-  warning: { border: 'var(--warning)', icon: <AlertTriangle className="h-4 w-4 text-warning" /> },
-  success: { border: 'var(--accent)', icon: <CheckCircle className="h-4 w-4 text-accent" /> },
-  info: { border: 'var(--info)', icon: <Info className="h-4 w-4 text-info" /> },
-  event: { border: 'var(--warning)', icon: <AlertTriangle className="h-4 w-4 text-warning" /> },
-  signal: { border: 'var(--accent)', icon: <Radio className="h-4 w-4 text-accent" /> },
-};
-
-/** Тикающие часы для таймеров: сигнал и бусты считают оставшееся время. */
-function useNow(active: boolean, intervalMs = 250) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    if (!active) return;
-    // Сразу, а не через первый интервал: часы стояли с прошлого раза, и сигнал на 15 секунд
-    // первую четверть секунды показывал минуты (bigplan 71).
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(id);
-  }, [active, intervalMs]);
-  return now;
+/** Куда ведёт сообщение — если туда уже можно. */
+function openPlace(place: GoalTarget | null, opened: string | null): Pick<ToastItem, 'onClick' | 'action'> {
+  // Раздел уже перед глазами: «Открыть ▸» под «Наградами» вело бы в них же.
+  if (!place || (place.to === 'section' && place.section === opened)) return {};
+  const section = targetSection(place);
+  if (section !== null && !canOpenSection(useGameStore.getState(), section)) return {};
+  return { onClick: () => followGoalLink({ target: place }), action: place.to === 'tile' ? 'Показать' : 'Открыть' };
 }
 
 export function Toasts() {
-  const openSection = useUiStore((s) => s.open);
+  const section = useUiStore((s) => s.section);
+  const contactVisible = useContactStore((s) => s.visible);
   const openJournal = useUiStore((s) => s.openJournal);
-  const eventsOpen = useSectionOpen('archive');
+  const journalOpen = useSectionOpen('archive');
   const { isDesktop, isMobile, screenHeight } = useDevice();
+  const lowScreen = screenHeight < LOW_SCREEN_PX;
   // Телефон с открытой панелью: место под сообщение даёт сама панель.
   const panelSlot = useUiStore((s) => s.noticeSlot);
+  const oneSlot = panelSlot !== null || lowScreen || isMobile;
 
   // Предложение биржи на большом экране живёт своей карточкой внизу справа (MarketOfferToast).
   const offers = useMarketAlertStore((s) => s.alerts);
   const dismissOffer = useMarketAlertStore((s) => s.dismiss);
-
-  // ——— 1. Уведомления интерфейса (notify.*) ———
   const uiNotices = useNotificationStore((s) => s.notifications);
   const removeUiNotice = useNotificationStore((s) => s.removeNotification);
-
-  // ——— 2. Внутриигровые уведомления тика ———
-  /*
-   * Только пришедшие после монтирования: в сейве лежат последние 50, и без этой границы вход
-   * в игру начинался бы с залпа вчерашних «волна отбита».
-   */
-  const mountedAt = useRef(Date.now());
   const gameNotices = useGameStore((s) => s.galaxies.notifications);
   const scenarioVisible = useGameStore((s) => !s.scenario.dismissed);
-  const [dismissedGame, setDismissedGame] = useState<Set<string>>(() => new Set());
-
-  // ——— 3. Случайные события ———
-  const activeEvents = useGameStore((s) => s.randomEvents.activeEvents);
-  const [eventToasts, setEventToasts] = useState<{ id: string; title: string; description: string; icon: string; at: number }[]>([]);
-  const shownEvents = useRef<Set<string>>(new Set());
-  useEffect(() => {
-    const fresh = activeEvents.filter((e) => e.status === 'pending' && !shownEvents.current.has(e.id));
-    if (fresh.length === 0) return;
-    fresh.forEach((e) => shownEvents.current.add(e.id));
-    const now = Date.now();
-    setEventToasts((prev) => [
-      ...prev,
-      ...fresh.map((e) => ({ id: e.id, title: e.title, description: e.description, icon: e.icon, at: now })),
-    ]);
-  }, [activeEvents]);
-
-  // ——— 4. Сигнал перехвата и бусты ———
   const signal = useGameStore((s) => s.signalInterception.activeSignal);
+  const signalText = useSignalText(signal);
   const boosts = useGameStore((s) => s.signalInterception.activeBoosts);
   const claimSignal = useGameStore((s) => s.claimSignal);
-  const [hiddenBoosts, setHiddenBoosts] = useState<string[]>([]);
-  const liveSignal = signal && !signal.claimed ? signal : null;
 
-  // Часы тикают, только пока есть что отсчитывать: иначе очередь перерисовывалась бы 4 раза в секунду впустую.
-  const hasFreshGameNotice = gameNotices.some(
-    (n) => n.timestamp >= mountedAt.current && Date.now() - n.timestamp < GAME_NOTICE_MS,
-  );
-  const now = useNow(Boolean(liveSignal) || boosts.length > 0 || eventToasts.length > 0 || hasFreshGameNotice);
+  const [queue, setQueue] = useState(EMPTY_QUEUE);
+  const [dismissed, setDismissed] = useState<ReadonlySet<string>>(() => new Set());
+  const [hiddenBoosts, setHiddenBoosts] = useState<readonly string[]>([]);
+  // Что читают прямо сейчас: раскрытое нажатием и то, на чём стоит мышь.
+  const [openKey, setOpenKey] = useState<string | null>(null);
+  const [hoverKey, setHoverKey] = useState<string | null>(null);
 
-  // Истёкшие карточки событий убираем из состояния, чтобы список не рос.
+  useEffect(() => logUiNotices(uiNotices), [uiNotices]);
+
+  /*
+   * Плашкой показываем непрочитанное и только что пришедшее. Остальное приехало из сейва или с сервера за отлучку:
+   * без этой границы вход в игру начинался бы с залпа вчерашних новостей. Решаем один раз, при первой встрече.
+   */
+  const verdicts = useRef(new Map<string, boolean>());
+  const freshNotices = useMemo(() => {
+    const at = Date.now();
+    const next = new Map<string, boolean>();
+    const opened = useUiStore.getState().section;
+    for (const n of gameNotices) {
+      const told = n.section !== undefined && n.section === opened && TOLD_IN_SECTION.includes(n.section);
+      const known = verdicts.current.get(n.id);
+      next.set(n.id, known ?? (!told && !n.read && !isUiNotice(n) && Math.abs(at - n.timestamp) <= FRESH_MS));
+    }
+    verdicts.current = next;
+    return gameNotices.filter((n) => next.get(n.id));
+  }, [gameNotices]);
+
+  // Отчёт раздела перед глазами — значит, прочитан.
   useEffect(() => {
-    setEventToasts((prev) => {
-      const alive = prev.filter((t) => now - t.at < EVENT_TOAST_MS);
-      return alive.length === prev.length ? prev : alive;
-    });
-  }, [now]);
+    if (!section || !TOLD_IN_SECTION.includes(section)) return;
+    markNoticesRead(new Set(gameNotices.filter((n) => n.section === section).map((n) => n.id)));
+  }, [gameNotices, section]);
 
   const items = useMemo<ToastItem[]>(() => {
     const list: ToastItem[] = [];
 
-    if (liveSignal) {
-      const left = Math.max(0, Math.ceil((liveSignal.expiresAt - now) / 1000));
+    // Экран мал, а карта видна — сигнал уже лежит на ней кружком с тем же отсчётом (SignalOverlay).
+    if (signal && !signal.claimed && (panelSlot !== null || !oneSlot)) {
       list.push({
-        key: `signal_${liveSignal.id}`,
+        key: `signal_${signal.id}`,
         tone: 'signal',
-        title: `Сигнал: ${getBoostTypeName(liveSignal.type)} · ${left} с`,
-        message: getSignalRewardDescription(liveSignal.reward),
-        priority: 0,
-        at: liveSignal.expiresAt,
-        onDismiss: () => undefined,
-        onClick: () => claimSignal(liveSignal.id),
+        title: `Сигнал: ${getBoostTypeName(signal.type)}`,
+        message: signalText,
+        // Место одно — тревога и отказ на нажатие важнее; новости подождут.
+        priority: oneSlot ? 2.5 : 0,
+        at: signal.spawnedAt,
+        showMs: null,
+        onClick: () => claimSignal(signal.id),
         action: 'Перехватить',
       });
     }
 
     for (const n of uiNotices) {
+      const go = n.link ? openPlace(n.link, section) : {};
       list.push({
-        key: `ui_${n.id}`,
+        key: uiNoticeId(n.id),
         tone: n.type === 'error' ? 'danger' : n.type,
         message: n.message,
-        priority: n.type === 'error' ? 1 : n.type === 'warning' ? 3 : 4,
-        at: Number.parseInt(n.id, 10) || 0,
+        priority: n.sticky ? 0 : PRIORITY[n.type],
+        at: n.at,
+        showMs: n.sticky ? null : readingMs(n.message, n.duration),
+        ...(n.sticky ? {} : { waitMs: NOTICE_WAIT_MS }),
+        same: n.message,
         onDismiss: () => removeUiNotice(n.id),
+        ...(go.onClick && {
+          onClick: () => {
+            removeUiNotice(n.id);
+            go.onClick!();
+          },
+          action: n.action ?? go.action,
+        }),
       });
     }
 
-    for (const e of eventToasts) {
-      list.push({
-        key: `event_${e.id}`,
-        tone: 'event',
-        title: e.title,
-        message: e.description,
-        icon: e.icon,
-        priority: 2,
-        at: e.at,
-        onDismiss: () => setEventToasts((prev) => prev.filter((t) => t.id !== e.id)),
-        ...(eventsOpen ? { onClick: () => openJournal('events'), action: 'Решить' } : {}),
-      });
-    }
-
-    for (const n of gameNotices) {
-      // «Из будущего» — записаны, когда часы компьютера спешили: висели бы, пока их не догонит время.
-      if (n.timestamp < mountedAt.current || Math.abs(now - n.timestamp) > GAME_NOTICE_MS) continue;
-      if (dismissedGame.has(n.id)) continue;
+    for (const n of freshNotices) {
+      if (dismissed.has(n.id)) continue;
       // Выполненный шаг цепочки вспыхивает в самой подсказке — второй раз здесь не нужен.
       if (n.title === SCENARIO_DONE_TITLE && scenarioVisible) continue;
       // Телефон: плашка одна, и очередь построек закрывала бы собой волну и пустую жилу.
       if (n.routine && isMobile) continue;
-      const { tile, link } = n;
-      const linkSection = link ? targetSection(link) : null;
-      const linkOpen = link && (linkSection === null || canOpenSection(useGameStore.getState(), linkSection));
       list.push({
-        key: `game_${n.id}`,
+        key: n.id,
         tone: n.type === 'attack' ? 'danger' : n.type,
         title: n.title,
         message: n.message,
-        priority: n.type === 'attack' ? 1 : n.type === 'warning' ? 3 : 4,
+        priority: n.routine ? 4 : PRIORITY[n.type],
         at: n.timestamp,
-        onDismiss: () => setDismissedGame((prev) => new Set(prev).add(n.id)),
+        showMs: readingMs(n.title + n.message, NOTICE_MS),
+        waitMs: n.routine ? ROUTINE_WAIT_MS : NOTICE_WAIT_MS,
+        same: `${n.title}|${n.message}`,
+        onDismiss: () => setDismissed((prev) => new Set(prev).add(n.id)),
         // Уведомление со ссылкой ведёт к клетке («жила выработана») или в свой раздел (уровень культуры).
-        ...(linkOpen
-          ? { onClick: () => followGoalLink({ target: link }), action: 'Открыть' }
-          : tile
-          ? { onClick: () => showBaseTile(tile), action: 'Показать' }
-          : n.section && canOpenSection(useGameStore.getState(), n.section)
-            ? { onClick: () => openSection(n.section!), action: 'Открыть' }
-            : {}),
+        ...openPlace(noticePlace(n), section),
       });
     }
 
@@ -237,70 +200,77 @@ export function Toasts() {
           message: offerText(offer),
           priority: 5,
           at: offer.shownAt,
+          // Срок у предложения свой: уходит само (marketAlertStore).
+          showMs: null,
           onDismiss: () => dismissOffer(offer.id),
           onClick: () => openOffer(offer),
           action: 'Открыть заявку',
         });
       }
     }
+    return list;
+  }, [section, signal, signalText, uiNotices, freshNotices, dismissed, scenarioVisible, claimSignal, removeUiNotice, isDesktop, isMobile, oneSlot, panelSlot, offers, dismissOffer]);
 
-    // Важнее — выше; при равной важности — новее выше.
-    return list.sort((a, b) => a.priority - b.priority || b.at - a.at);
-  }, [liveSignal, now, uiNotices, eventToasts, gameNotices, dismissedGame, scenarioVisible, claimSignal, removeUiNotice, openSection, openJournal, eventsOpen, isDesktop, isMobile, offers, dismissOffer]);
+  // Личный ответ прочли и без плашки, открыв его раздел, — висеть ей больше незачем.
+  useEffect(() => {
+    for (const n of uiNotices) {
+      if (!n.sticky || !n.link) continue;
+      const place = targetSection(n.link);
+      if (place === section || (place === 'contact' && contactVisible)) removeUiNotice(n.id);
+    }
+  }, [uiNotices, section, contactVisible, removeUiNotice]);
 
-  const lowScreen = screenHeight < LOW_SCREEN_PX;
-  const visible = items.slice(0, panelSlot || lowScreen || isMobile ? 1 : MAX_VISIBLE);
-  const overflow = items.length - visible.length;
-  const shownBoosts = boosts.filter((b) => !hiddenBoosts.includes(b.id) && b.expiresAt > now).slice(0, 2);
+  const latest = useRef(items);
+  latest.current = items;
+  const held = openKey ?? hoverKey;
+  const slots = oneSlot ? 1 : MAX_VISIBLE;
+  // Часы тикают, только пока есть что отсчитывать: иначе очередь перерисовывалась бы 4 раза в секунду впустую.
+  const ticking = boosts.length > 0 || queue.visible.length > 0 || queue.waiting > 0;
+  useEffect(() => {
+    const step = () =>
+      setQueue((prev) => stepQueue(prev, latest.current, { now: Date.now(), slots, held, paused: document.hidden }));
+    step();
+    if (!ticking) return;
+    const id = setInterval(step, STEP_MS);
+    return () => clearInterval(id);
+  }, [items, slots, held, ticking]);
+
+  // Отстоявшее своё убираем из списка интерфейса, а побывавшее на экране отмечаем прочитанным.
+  const markedRead = useRef(new Set<string>());
+  useEffect(() => {
+    const seen = readKeys(queue).filter((key) => !markedRead.current.has(key));
+    if (seen.length > 0) {
+      seen.forEach((key) => markedRead.current.add(key));
+      // Прочитав последний отказ, игрок прочёл и такие же до него.
+      const same = new Set(items.filter((item) => seen.includes(item.key)).map((item) => item.same));
+      markNoticesRead(new Set([...seen, ...items.filter((item) => item.same && same.has(item.same)).map((item) => item.key)]));
+    }
+    for (const n of uiNotices) if (queue.done.includes(uiNoticeId(n.id))) removeUiNotice(n.id);
+  }, [queue, items, uiNotices, removeUiNotice]);
+
+  const now = queue.at;
+  const visible = queue.visible.flatMap((key) => items.find((item) => item.key === key) ?? []);
+  const liveBoosts = boosts.filter((b) => !hiddenBoosts.includes(b.id) && b.expiresAt > now);
+  // На телефоне бусты — чип в шапке (BoostChip): он виден и при открытом разделе.
+  const shownBoosts = isMobile ? [] : liveBoosts.slice(0, MAX_BOOSTS);
+  const otherBoosts = isMobile ? [] : liveBoosts.slice(MAX_BOOSTS);
 
   const empty = visible.length === 0 && shownBoosts.length === 0;
-  const { ref: columnRef, top } = useClearTop(!empty && !panelSlot);
-
-  const cards = visible.map((item) => {
-    const style = TONE_STYLE[item.tone];
-    const Tag = item.onClick ? 'button' : 'div';
-    return (
-      <div
-        key={item.key}
-        className="pointer-events-auto flex animate-slide-in-right items-start gap-2 rounded-md border-y border-r border-l-2 p-2 shadow-elev-3"
-        style={{ background: 'var(--surface-2)', borderColor: 'var(--edge)', borderLeftColor: style.border }}
-        role="status"
-      >
-        <span className="mt-0.5 shrink-0">
-          {item.icon ? <GameIcon icon={item.icon} size={16} /> : style.icon}
-        </span>
-        <Tag
-          type={item.onClick ? 'button' : undefined}
-          onClick={item.onClick}
-          className={`min-w-0 flex-1 text-left ${item.onClick ? 'cursor-pointer' : ''}`}
-        >
-          {item.title && (
-            <div className="truncate text-xs font-semibold text-content-primary">
-              <IconText>{item.title}</IconText>
-            </div>
-          )}
-          <div className="line-clamp-3 text-[11px] leading-snug text-content-secondary">
-            <IconText>{item.message}</IconText>
-          </div>
-          {item.action && (
-            <div className="mt-1 text-[11px] font-semibold text-accent">{item.action} ▸</div>
-          )}
-        </Tag>
-        {item.tone !== 'signal' && (
-          <button
-            type="button"
-            onClick={item.onDismiss}
-            className="hud-touch shrink-0 text-content-faint transition-colors hover:text-content-primary"
-            aria-label="Скрыть"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        )}
-      </div>
-    );
-  });
-
+  const { ref: columnRef, top } = useClearTop(!empty && panelSlot === null);
   if (empty) return null;
+
+  const secondsLeft = signal ? Math.max(0, Math.ceil((signal.expiresAt - now) / 1000)) : 0;
+  const cards = visible.map((item) => (
+    <NoticeCard
+      key={item.key}
+      // Отсчёт — от часов очереди: сам список из-за каждой секунды не пересобирается.
+      item={item.tone === 'signal' ? { ...item, title: `${item.title} · ${secondsLeft} с` } : item}
+      open={openKey === item.key}
+      onToggle={() => setOpenKey((prev) => (prev === item.key ? null : item.key))}
+      onHold={(on) => setHoverKey((prev) => (on ? item.key : prev === item.key ? null : prev))}
+    />
+  ));
+
   if (panelSlot) {
     return cards.length > 0
       ? createPortal(
@@ -323,22 +293,22 @@ export function Toasts() {
     >
       {cards}
 
-      {overflow > 0 &&
-        (eventsOpen ? (
+      {queue.waiting > 0 &&
+        (journalOpen ? (
           <button
             type="button"
             className="pointer-events-auto self-end rounded px-2 py-0.5 text-2xs text-content-muted hover:text-content-primary"
             style={{ background: 'var(--surface-2)' }}
-            onClick={() => openJournal('events')}
+            onClick={() => openJournal('messages')}
           >
-            ещё {overflow} ▸ Журнал
+            ещё {queue.waiting} ▸ Журнал
           </button>
         ) : (
           <span
             className="self-end rounded px-2 py-0.5 text-2xs text-content-muted"
             style={{ background: 'var(--surface-2)' }}
           >
-            ещё {overflow}
+            ещё {queue.waiting}
           </span>
         ))}
 
@@ -367,6 +337,14 @@ export function Toasts() {
           </button>
         </div>
       ))}
+      {otherBoosts.length > 0 && (
+        <span
+          className="self-end rounded px-2 py-0.5 text-2xs text-content-muted"
+          style={{ background: 'var(--surface-2)' }}
+        >
+          действует ещё: {otherBoosts.map(boostLabel).join(', ')}
+        </span>
+      )}
     </div>
   );
 }

@@ -51,14 +51,22 @@ describe('описание награды сигнала (bigplan 71)', () => {
       resources: Object.fromEntries(['ore', 'ice', 'carbon', 'steel', 'copper'].slice(0, kinds).map((r) => [r, new Decimal(5)])),
     });
 
+  it('ресурсы названы, а цена всего — в кредитах', () => {
+    // «5 видов ресурсов» не говорило ни что это, ни стоит ли нажимать (bigplan 77).
+    expect(cache(1)).toMatch(/^Руда 5 · всего ≈\s\d+ ₡$/);
+    expect(cache(2)).toMatch(/^(?=.*Руда 5)(?=.*Лёд 5)[^и]* · всего ≈\s\d+ ₡$/);
+    expect(cache(5)).toMatch(/ и ещё 3 · всего ≈\s\d+ ₡$/);
+  });
+
   it('число склоняется', () => {
-    expect([1, 2, 5].map(cache)).toEqual(['1 вид ресурсов', '2 вида ресурсов', '5 видов ресурсов']);
     expect(getSignalRewardDescription({ type: 'instant', researchPoints: new Decimal(1) })).toBe('1 очко исследований');
     expect(getSignalRewardDescription({ type: 'instant', researchPoints: new Decimal(30) })).toBe('30 очков исследований');
   });
 
-  it('крупные числа — как во всей игре, а не по языку браузера', () => {
-    expect(getSignalRewardDescription(generateSignalReward('lucky_find', {}, 7))).toBe('4 вида ресурсов, 10.00K ₡');
+  it('числа — с разрядами и без сотых: «2.04K» читали как две монеты', () => {
+    const text = getSignalRewardDescription(generateSignalReward('lucky_find', {}, 7));
+    expect(text).toContain(`5\u00a0000`);
+    expect(text).not.toMatch(/\.\d|K/);
   });
 });
 
@@ -81,7 +89,7 @@ describe('награды по главам (bigplan 72)', () => {
   });
 
   it('нуля тёмной материи на плашке нет', () => {
-    expect(getSignalRewardDescription(generateSignalReward('golden_comet', {}, 1))).toBe('2.04K ₡, 2 очка исследований');
+    expect(getSignalRewardDescription(generateSignalReward('golden_comet', {}, 1))).toBe('2\u00a0040 ₡, 2 очка исследований');
     expect(getSignalRewardDescription(generateSignalReward('golden_comet', {}, 7))).toContain('10 тёмной материи');
   });
 

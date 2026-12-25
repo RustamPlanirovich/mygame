@@ -104,26 +104,43 @@ export function isNewDay(lastLoginDate: string, now: number = Date.now()): boole
   return getCurrentDateString(now) !== lastLoginDate;
 }
 
+/** Столько можно не заходить, не потеряв серию. */
+const STREAK_GRACE_MS = 2 * DAY_MS;
+
 /**
- * Проверить, сохранился ли стрик (вчера был вход?)
+ * Продолжается ли серия: с прошлого захода прошло не больше двух суток (bigplan 77).
  *
- * «Вчера» — ровно сутки назад по UTC, как и сама дата входа. Раньше день вычитали в МЕСТНОМ
- * времени (`setDate`), а сравнивали с датой по UTC: в ночь перевода часов вычиталось 23 или
- * 25 часов, «вчера» становилось сегодняшним или позавчерашним числом, и серия рвалась у
- * игрока, который заходил каждый день (аудит 12.2026, п. 47).
+ * Считали календарными днями по Гринвичу. Игрок в UTC+7, зашедший 25-го в шесть утра и 26-го в восемь, для игры был
+ * 24-го и 26-го — серия сгорала, хотя он приходил каждый день. Двое суток от захода не зависят от пояса.
+ *
+ * В старом сейве времени захода нет, есть только дата: даём ей те же двое суток.
  */
-export function checkStreakContinuity(lastLoginDate: string, now: number = Date.now()): boolean {
-  return lastLoginDate === getCurrentDateString(now - DAY_MS) || lastLoginDate === getCurrentDateString(now);
+export function checkStreakContinuity(
+  { lastLoginDate, lastSeenAt }: Pick<DailyLoginState, 'lastLoginDate' | 'lastSeenAt'>,
+  now: number = Date.now(),
+): boolean {
+  if (!lastLoginDate) return false;
+  return lastSeenAt ? now - lastSeenAt <= STREAK_GRACE_MS : lastLoginDate >= getCurrentDateString(now - STREAK_GRACE_MS);
 }
 
+/** Сколько до следующего дня наград: он начинается в полночь по Гринвичу. */
+export const untilNextDay = (now: number): number => DAY_MS - (now % DAY_MS);
+
+/** Отметку о заходе обновляем не чаще: лишняя перерисовка панели раз в пять секунд ничего не даёт. */
+const SEEN_STEP_MS = 5 * 60_000;
+
+/** Игрок здесь. Без перемен — та же ссылка. */
+const markSeen = (state: DailyLoginState, now: number): DailyLoginState =>
+  Math.abs(now - (state.lastSeenAt ?? 0)) < SEEN_STEP_MS ? state : { ...state, lastSeenAt: now };
+
 /**
- * Обновить состояние daily login при наступлении нового дня. В тот же день возвращает ту же
- * ссылку: функцию зовёт и таймер игрового цикла.
+ * Обновить состояние daily login при наступлении нового дня. В тот же день меняется только отметка о
+ * заходе, и то раз в пять минут: функцию зовёт и таймер игрового цикла.
  */
 export function updateDailyLogin(state: DailyLoginState, now: number = Date.now()): DailyLoginState {
-  if (!isNewDay(state.lastLoginDate, now)) return state;
+  if (!isNewDay(state.lastLoginDate, now)) return markSeen(state, now);
 
-  const streakContinues = checkStreakContinuity(state.lastLoginDate, now);
+  const streakContinues = checkStreakContinuity(state, now);
   const currentStreak = streakContinues ? state.currentStreak + 1 : 1;
   // Серия продолжается — следующий день цикла 1–7; прервалась — календарь с начала.
   const currentDay = streakContinues ? (state.currentDay % 7) + 1 : 1;
@@ -147,6 +164,7 @@ export function updateDailyLogin(state: DailyLoginState, now: number = Date.now(
     currentStreak,
     longestStreak: Math.max(state.longestStreak, currentStreak),
     lastLoginDate: getCurrentDateString(now),
+    lastSeenAt: now,
     totalLogins: state.totalLogins + 1,
     currentDay,
   };
@@ -265,4 +283,21 @@ export function formatTimeUntilNext(milliseconds: number): string {
     return `${minutes}м ${remainingSeconds}с`;
   }
   return `${seconds}с`;
+}
+
+/** Несколько наград одной суммой — для «Забрать всё». */
+export function sumRewards(list: readonly DailyReward['rewards'][]): DailyReward['rewards'] {
+  const total: DailyReward['rewards'] = {};
+  const resources: NonNullable<DailyReward['rewards']['resources']> = {};
+  const add = (a: Decimal | undefined, b: Decimal) => (a ? a.add(b) : b);
+  for (const reward of list) {
+    for (const key of ['credits', 'researchPoints', 'influence'] as const) {
+      if (reward[key]) total[key] = add(total[key], reward[key]);
+    }
+    for (const [id, amount] of Object.entries(reward.resources ?? {})) {
+      const resource = id as keyof typeof resources;
+      resources[resource] = add(resources[resource], amount);
+    }
+  }
+  return { ...total, ...(Object.keys(resources).length > 0 ? { resources } : {}) };
 }

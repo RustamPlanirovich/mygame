@@ -12,7 +12,9 @@ import { tuneFields } from '../core/tuning/balance';
 import { CHAPTERS } from '../core/constants/chapters';
 import { formatRemaining } from '../core/systems/jobs';
 import { plural } from '../core/i18n/plural';
-import { formatNumber } from '../core/math/format';
+import { wholeNumber } from '../core/i18n/rewardLabel';
+import { resourceLabel } from '../core/i18n/label';
+import { MARKET_BASE_PRICES_BY_RESOURCE } from '../core/constants/market';
 import type { 
   SignalType, 
   ActiveSignal, 
@@ -82,26 +84,27 @@ export const SIGNAL_WEIGHTS: Record<SignalType, number> = {
 // ============================================================================
 
 /**
- * Генерирует случайный тип сигнала на основе весов
+ * Генерирует случайный тип сигнала на основе весов. `without` — тип, которому сейчас нечего дать.
  */
-export function generateRandomSignalType(): SignalType {
+export function generateRandomSignalType(without?: SignalType): SignalType {
   // Сначала проверяем шанс золотой кометы
   if (Math.random() < SIGNAL_CONFIG.GOLDEN_COMET_CHANCE) {
     return 'golden_comet';
   }
 
   // Иначе выбираем из обычных типов
-  const totalWeight = Object.values(SIGNAL_WEIGHTS).reduce((sum, w) => sum + w, 0);
+  const weights = Object.entries(SIGNAL_WEIGHTS).filter(([type]) => type !== without);
+  const totalWeight = weights.reduce((sum, [, w]) => sum + w, 0);
   let random = Math.random() * totalWeight;
 
-  for (const [type, weight] of Object.entries(SIGNAL_WEIGHTS)) {
+  for (const [type, weight] of weights) {
     random -= weight;
     if (random <= 0) {
       return type as SignalType;
     }
   }
 
-  return 'resource_cache'; // Fallback
+  return 'production_boost'; // Fallback
 }
 
 /**
@@ -114,33 +117,32 @@ export function signalChapterShare(chapter: number): number {
   return Math.min(1, Math.max(0, chapter / CHAPTERS.length)) ** SIGNAL_CONFIG.CHAPTER_POWER;
 }
 
+/** Сколько база сделает за `seconds`. Меньше единицы — не подарок: «Нефть 0.00» никому не нужна. */
+function outputFor(production: Partial<Record<ResourceType, Decimal>>, seconds: number): Partial<Record<ResourceType, Decimal>> {
+  const resources: Partial<Record<ResourceType, Decimal>> = {};
+  for (const [resource, rate] of Object.entries(production)) {
+    const amount = rate?.mul(seconds).floor();
+    if (amount?.gte(1)) resources[resource as ResourceType] = amount;
+  }
+  return resources;
+}
+
 /**
  * Генерирует награду для сигнала. `chapter` — номер главы сюжета: по нему растут суммы, которые не
- * считаются от производства.
+ * считаются от производства. `researchPerSecond` — обычный приход очков исследований.
  */
 export function generateSignalReward(
   type: SignalType,
   currentProduction: Partial<Record<ResourceType, Decimal>>,
   chapter: number,
+  researchPerSecond = 0,
 ): SignalReward {
   // Вниз до целого: «1.8 тёмной материи» на плашке и на счёте не бывает.
   const byChapter = (full: number) => new Decimal(Math.floor(full * signalChapterShare(chapter)));
   switch (type) {
     case 'resource_cache': {
       // Награда = 5 минут текущего производства
-      const resources: Partial<Record<ResourceType, Decimal>> = {};
-      const productionMultiplier = 5 * 60; // 5 минут
-
-      for (const [resource, rate] of Object.entries(currentProduction)) {
-        if (rate && rate.gt(0)) {
-          resources[resource as ResourceType] = rate.mul(productionMultiplier);
-        }
-      }
-
-      return {
-        type: 'resources',
-        resources,
-      };
+      return { type: 'resources', resources: outputFor(currentProduction, 5 * 60) };
     }
 
     case 'production_boost': {
@@ -152,8 +154,8 @@ export function generateSignalReward(
     }
 
     case 'research_burst': {
-      // 30 минут исследований
-      const researchPoints = new Decimal(30);
+      // 30 минут исследований. Было ровно 30 очков в любой главе: полторы секунды развитых лабораторий (bigplan 77).
+      const researchPoints = new Decimal(Math.max(30, Math.floor(researchPerSecond * 30 * 60)));
       return {
         type: 'instant',
         researchPoints,
@@ -198,18 +200,9 @@ export function generateSignalReward(
 
     case 'golden_comet': {
       // Мега-награда: всё понемногу
-      const resources: Partial<Record<ResourceType, Decimal>> = {};
-      const megaMultiplier = 30 * 60; // 30 минут производства
-
-      for (const [resource, rate] of Object.entries(currentProduction)) {
-        if (rate && rate.gt(0)) {
-          resources[resource as ResourceType] = rate.mul(megaMultiplier);
-        }
-      }
-
       return {
         type: 'resources',
-        resources,
+        resources: outputFor(currentProduction, 30 * 60), // 30 минут производства
         credits: byChapter(SIGNAL_CONFIG.COMET_CREDITS),
         researchPoints: byChapter(SIGNAL_CONFIG.COMET_RESEARCH),
         darkMatter: byChapter(SIGNAL_CONFIG.COMET_DARK_MATTER),
@@ -227,8 +220,10 @@ export function generateSignalReward(
 export function spawnSignal(
   currentProduction: Partial<Record<ResourceType, Decimal>>,
   chapter: number,
+  researchPerSecond = 0,
+  without?: SignalType,
 ): ActiveSignal {
-  const type = generateRandomSignalType();
+  const type = generateRandomSignalType(without);
   const now = Date.now();
   const duration = SIGNAL_CONFIG.SIGNAL_DURATION;
 
@@ -245,7 +240,7 @@ export function spawnSignal(
     spawnedAt: now,
     expiresAt: now + duration,
     duration,
-    reward: generateSignalReward(type, currentProduction, chapter),
+    reward: generateSignalReward(type, currentProduction, chapter, researchPerSecond),
     claimed: false,
   };
 }
@@ -317,7 +312,8 @@ export function createBoostFromReward(
  */
 export function getBoostTypeName(signalType: SignalType): string {
   const names: Record<SignalType, string> = {
-    resource_cache: 'Тайник с ресурсами',
+    // Не «Тайник с ресурсами»: так зовётся случайное событие, а оно приходит само (bigplan 77).
+    resource_cache: 'Брошенный контейнер',
     production_boost: 'Буст производства',
     research_burst: 'Всплеск исследований',
     energy_surge: 'Энергетический скачок',
@@ -393,7 +389,27 @@ export function getSignalColor(type: SignalType): string {
 }
 
 const researchText = (points: number): string =>
-  `${points} ${plural(points, 'очко', 'очка', 'очков')} исследований`;
+  `${wholeNumber(points)} ${plural(points, 'очко', 'очка', 'очков')} исследований`;
+
+const NAMED_FINDS = 2;
+const priceOf = (resource: string): number => MARKET_BASE_PRICES_BY_RESOURCE[resource as ResourceType]?.toNumber() ?? 0;
+
+/**
+ * «руда 2 551, лёд 1 530 и ещё 2 · всего ≈ 15 800 ₡» (bigplan 77). «5 видов ресурсов» не говорило, стоит ли тянуться
+ * к кнопке, а решать надо за пятнадцать секунд. Дорогое — первым, цена — базовая.
+ */
+function resourcesText(resources: SignalReward['resources'], credits: number): string {
+  const lines = Object.entries(resources ?? {})
+    .flatMap(([id, amount]) => (amount?.gte(1) ? [{ id, amount, worth: amount.toNumber() * priceOf(id) }] : []))
+    .sort((a, b) => b.worth - a.worth);
+  if (lines.length === 0) return credits > 0 ? `${wholeNumber(credits)} ₡` : '';
+  const named = lines.slice(0, NAMED_FINDS).map(({ id, amount }) => `${resourceLabel(id)} ${wholeNumber(amount)}`);
+  const rest = lines.length - named.length;
+  const worth = lines.reduce((sum, line) => sum + line.worth, credits);
+  // Точная сумма здесь ни к чему: сколько ляжет на склад, а сколько сменится на кредиты, решится при нажатии.
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, worth))) - 1);
+  return named.join(', ') + (rest > 0 ? ` и ещё ${rest}` : '') + (worth >= 1 ? ` · всего ≈\u00a0${wholeNumber(Math.round(worth / step) * step)} ₡` : '');
+}
 
 /**
  * Получает описание награды сигнала
@@ -401,17 +417,8 @@ const researchText = (points: number): string =>
 export function getSignalRewardDescription(reward: SignalReward): string {
   switch (reward.type) {
     case 'resources': {
-      const parts: string[] = [];
-      
-      if (reward.resources) {
-        const count = Object.keys(reward.resources).length;
-        if (count > 0) parts.push(`${count} ${plural(count, 'вид ресурсов', 'вида ресурсов', 'видов ресурсов')}`);
-      }
-      
-      if (reward.credits?.gt(0)) {
-        // Не toLocaleString: он пишет по языку браузера («10,000»), а вся игра — «10.00K» (bigplan 71).
-        parts.push(`${formatNumber(reward.credits)} ₡`);
-      }
+      const found = resourcesText(reward.resources, reward.credits?.toNumber() ?? 0);
+      const parts: string[] = found ? [found] : [];
       
       if (reward.researchPoints?.gt(0)) {
         parts.push(researchText(reward.researchPoints.toNumber()));

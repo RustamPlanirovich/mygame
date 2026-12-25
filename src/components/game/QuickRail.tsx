@@ -32,6 +32,7 @@ function RailButton({
   active,
   tone,
   badge = 0,
+  reply = false,
   toggle = false,
   warehouse = false,
   onClick,
@@ -42,6 +43,8 @@ function RailButton({
   active: boolean;
   tone?: 'danger' | 'flows' | 'showcase';
   badge?: number;
+  /** Ждёт ответ разработчика: своя метка, а не плюс один к наградам (bigplan 77). */
+  reply?: boolean;
   /** Переключатель слоя карты, а не вход в раздел. */
   toggle?: boolean;
   /** Открывает «Склад»: окно не должно считать нажатие на неё нажатием мимо. */
@@ -53,7 +56,7 @@ function RailButton({
       type="button"
       onClick={onClick}
       title={title ?? label}
-      aria-label={badge > 0 ? `${label}, ждёт: ${badge}` : label}
+      aria-label={[label, badge > 0 && `ждёт: ${badge}`, reply && 'пришёл ответ в «Связи»'].filter(Boolean).join(', ')}
       aria-pressed={active}
       data-tone={tone}
       data-warehouse-toggle={warehouse ? '' : undefined}
@@ -68,6 +71,7 @@ function RailButton({
           {badge > 99 ? '99+' : badge}
         </span>
       )}
+      {reply && <span className="hud-rail-reply" aria-hidden="true" />}
     </button>
   );
 }
@@ -86,7 +90,7 @@ export function QuickRail({
   const showcaseActive = useShowcaseStore((s) => s.active);
   const showFlows = useUiStore((s) => s.showFlows);
   const toggleFlows = useUiStore((s) => s.toggleFlows);
-  const { total } = useMenuBadges();
+  const { badges, total } = useMenuBadges();
 
   const enemies = useGameStore((s) => s.combat.enemies.length);
   // Волна идёт, пока не кончилась по времени, или пока на поле остались враги.
@@ -152,6 +156,7 @@ export function QuickRail({
             active={isActive(id)}
             tone={fighting ? 'danger' : undefined}
             badge={id === 'menu' ? total : fighting ? enemies : 0}
+            reply={id === 'menu' && (badges.contact ?? 0) > 0}
             warehouse={id === 'warehouse'}
             onClick={() => press(id)}
           />

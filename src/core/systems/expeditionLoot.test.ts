@@ -1,26 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
-import { expeditionLootLine, expeditionPlan } from './expeditionLoot';
-import { formatNumber } from '../math/format';
+import { expeditionPlan, expeditionReport } from './expeditionLoot';
+import { settleResourceReward } from './rewardGrant';
 
 const D = (n: number) => new Decimal(n);
 
-describe('expeditionLootLine', () => {
-  it('место есть — вся добыча, с русским названием', () => {
-    const line = expeditionLootLine('steel', D(120), D(0), D(1000));
-    expect(line).toBe(`Сталь: +${formatNumber(D(120))}`);
+describe('expeditionReport (bigplan 77)', () => {
+  const report = (held: number, anomaly = false) =>
+    expeditionReport(settleResourceReward({ ore: D(86), ice: D(52) }, () => ({ held: D(held), cap: D(1000) })), 2, anomaly);
+
+  it('детали матрицы — первыми, числа целые', () => {
+    expect(report(0)).toBe('Детали матрицы: 2. Получено: Руда 86, Лёд 52.');
+    expect(report(0, true)).toMatch(/^Аномалия! /);
   });
 
-  it('склад почти полон — обещает только то, что легло', () => {
-    const line = expeditionLootLine('steel', D(120), D(970), D(1000));
-    expect(line).toContain(`+${formatNumber(D(30))}`);
-    expect(line).toContain(`не поместилось ${formatNumber(D(90))}`);
-  });
-
-  it('склад полон — плюса нет вовсе', () => {
-    expect(expeditionLootLine('steel', D(120), D(1000), D(1000))).not.toContain('+');
+  it('склад полон — вместо добычи кредиты, а не «пропало»', () => {
     // Вместимость могла уменьшиться: на складе лежит больше предела.
-    expect(expeditionLootLine('steel', D(120), D(1500), D(1000))).not.toContain('+');
+    for (const held of [1000, 1500]) {
+      expect(report(held)).toMatch(/На склад не поместилось: Руда 86, Лёд 52 — вместо этого \d+ ₡/);
+      expect(report(held)).not.toContain('Получено');
+    }
   });
 });
 

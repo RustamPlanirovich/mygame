@@ -1,11 +1,15 @@
 /** Цена и нехватка во «Флоте»: одна запись на постройку, улучшение и ремонт. */
 import { costLabel } from '../../../core/i18n/costLabel';
+import { wholeNumber } from '../../../core/i18n/rewardLabel';
 import { formatNumber } from '../../../core/math/format';
 import type { CostLine } from '../../../core/systems/shipCost';
 import type { ShortageRow } from '../../../core/systems/shortage';
 import { supplyGoalLink } from '../../../features/supplyLinks';
 import { BuyMissing } from '../BuyMissing';
 import { PlaceLink } from '../PlaceLink';
+
+/** Штуки — целыми: «Сталь 8.00» читалось как дробь (bigplan 77). */
+const amountText = (amount: CostLine['need']): string => (amount.lt(1000) ? wholeNumber(amount) : formatNumber(amount));
 
 /** «Сталь 100 · Оружие 1 из 5»: нехватка — цветом и с тем, сколько есть. */
 export function CostText({ lines }: { lines: readonly CostLine[] }) {
@@ -14,8 +18,8 @@ export function CostText({ lines }: { lines: readonly CostLine[] }) {
       {lines.map(({ id, need, have, short }, i) => (
         <span key={id} className={short ? 'text-warning' : ''}>
           {i > 0 && ' · '}
-          {costLabel(id)} {short ? `${formatNumber(have)} из ` : ''}
-          {formatNumber(need)}
+          {costLabel(id)} {short ? `${amountText(have)} из ` : ''}
+          {amountText(need)}
         </span>
       ))}
     </>

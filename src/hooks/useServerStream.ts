@@ -77,11 +77,22 @@ async function loadContact(canModerate: boolean, isFirstConnect: boolean): Promi
   await Promise.all([contact.load(), canModerate ? contact.loadThreads() : undefined]);
   const { messages, readId, visible } = useContactStore.getState();
   // Ответили, пока игрока не было: бейдж в меню легко пропустить.
-  if (isFirstConnect && !visible && countUnread(messages, readId) > 0) notify.info(answerText(messages.at(-1)), 6_000);
+  if (isFirstConnect && !visible && countUnread(messages, readId) > 0) notifyAnswer(messages.at(-1));
 }
 
-const answerText = (last?: ContactMessagePayload) =>
-  `Новый ответ для вас — ${last?.author === 'character' ? last.name : 'разработчик'}. Меню → «Связь»`;
+const CONTACT = { to: 'section', section: 'contact' } as const;
+
+/**
+ * Ответа ждут часами, а плашка гасла через шесть секунд и не нажималась (bigplan 77): висит, пока не прочли или не
+ * закрыли, и ведёт прямо в диалог.
+ */
+const notifyAnswer = (last?: ContactMessagePayload) =>
+  notify.info(`Вам ответил${last?.author === 'character' ? `и: ${last.name}` : ' разработчик'}`, 6_000, {
+    link: CONTACT,
+    action: 'Прочитать',
+    sticky: true,
+    log: true,
+  });
 
 /** Гильдия или состав её усилений изменились: панель и шаг игры берут их из одного ответа (подписка в marketStore). */
 export async function applyGuildChange({ boost }: GuildChangedPayload): Promise<void> {
@@ -172,7 +183,7 @@ export function useServerStream(): StreamStatus {
           case 'contact.message': {
             const contact = useContactStore.getState();
             contact.receive(event.payload);
-            if (event.payload.author !== 'player' && !contact.visible) notify.info(answerText(event.payload), 6_000);
+            if (event.payload.author !== 'player' && !contact.visible) notifyAnswer(event.payload);
             break;
           }
 
@@ -181,7 +192,7 @@ export function useServerStream(): StreamStatus {
             void contact.loadThreads();
             const { message, playerName } = event.payload;
             if (message?.author === 'player' && !contact.visible) {
-              notify.info(`Вопрос от игрока ${playerName}: ${message.message.slice(0, 80)}`, 6_000);
+              notify.info(`Вопрос от игрока ${playerName}: ${message.message.slice(0, 80)}`, 6_000, { link: CONTACT, action: 'Ответить' });
             }
             break;
           }

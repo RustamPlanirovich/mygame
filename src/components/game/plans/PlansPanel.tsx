@@ -14,6 +14,7 @@ import { useEffect, useState } from 'react';
 import { Plus } from 'lucide-react';
 import { usePlansStore } from '../../../features/plansStore';
 import type { PlanItemDraft, PlanItemPatch, ProductionPlan } from '../../../utils/plansApi';
+import { hasMouse } from '../../../utils/pointer';
 import { getCurrentSlotId } from '../../../utils/settingsApi';
 import { Alert, EmptyState, SkeletonRows } from '../../ui';
 import { GameIcon } from '../../ui/icons';
@@ -151,7 +152,8 @@ export function PlansPanel() {
 
           <input
             type="text"
-            autoFocus
+            // Первый шаг — выбрать цель выше: на телефоне клавиатура закрывала бы её (bigplan 77).
+            autoFocus={hasMouse()}
             value={title}
             maxLength={120}
             onChange={(e) => setTitle(e.target.value)}

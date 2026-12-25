@@ -30,6 +30,7 @@ import { useUiStore } from '../../../features/uiStore';
 import { CHAPTERS, selectChapterPrestige } from '../../../core/constants/chapters';
 import { resourceLabel } from '../../../core/i18n/label';
 import { BASE_RESOURCE_MAX } from '../../../core/systems/baseStorage';
+import { hasMouse } from '../../../utils/pointer';
 
 /** Что стоит в правой колонке модалки, пока ничего не выбрано: с этого начинается любая партия. */
 const DEFAULT_ENTRY_ID = 'quickstart';
@@ -212,9 +213,6 @@ const Results: React.FC<{
     </div>
   );
 };
-
-/** На телефоне поле не берёт фокус само: клавиатура закрыла бы половину оглавления. */
-const hasMouse = (): boolean => window.matchMedia('(pointer: fine)').matches;
 
 /**
  * Сама справка без обёртки.

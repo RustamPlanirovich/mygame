@@ -6,7 +6,7 @@
  * Второго места, где награду забирают, в игре нет, поэтому проверяется именно состав списков.
  */
 import { describe, expect, it } from 'vitest';
-import { STARTER_QUESTS, splitQuests } from './quests';
+import { STARTER_QUESTS, questOutlook, splitQuests } from './quests';
 
 const withDone = (...ids: string[]) =>
   STARTER_QUESTS.map((q) => (ids.includes(q.id) ? { ...q, isCompleted: true } : q));
@@ -34,5 +34,25 @@ describe('списки поручений', () => {
       q.id === 'quest_first_generator' ? { ...q, isActive: false } : q,
     );
     expect(splitQuests(quests, 0).ready).toEqual([]);
+  });
+});
+
+describe('сколько осталось поручений (bigplan 77)', () => {
+  const left = (...ids: string[]) => STARTER_QUESTS.filter((q) => ids.includes(q.id));
+  const doneWithout = (...ids: string[]) => STARTER_QUESTS.map((q) => q.id).filter((id) => !ids.includes(id));
+
+  it('ждёт перезапуска — сказано, через сколько', () => {
+    expect(questOutlook(left('quest_first_ship'), doneWithout('quest_first_ship'), 4)).toEqual({ done: 9, total: 10, restarts: 1 });
+    expect(questOutlook(STARTER_QUESTS, [], 0)).toEqual({ done: 0, total: 10, restarts: 1 });
+    expect(questOutlook(left('quest_first_ship'), doneWithout('quest_first_ship'), 2).restarts).toBe(3);
+  });
+
+  it('открытое и готовое к выдаче перезапуска не ждут', () => {
+    expect(questOutlook(left('quest_first_ship'), doneWithout('quest_first_ship'), 5).restarts).toBeNull();
+    expect(questOutlook(withDone('quest_first_ship').filter((q) => q.isCompleted), doneWithout('quest_first_ship'), 0).restarts).toBeNull();
+  });
+
+  it('чужой id в списке выполненных не считается', () => {
+    expect(questOutlook([], [...doneWithout(), 'quest_old'], 9)).toEqual({ done: 10, total: 10, restarts: null });
   });
 });

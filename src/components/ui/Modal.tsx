@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
 import { IconText } from './icons';
 import { useBackLayer } from '../../hooks/useBackLayer';
+import { hasMouse } from '../../utils/pointer';
 
 /**
  * Стек открытых модальных окон в порядке открытия.
@@ -153,10 +154,15 @@ export function Modal({
       // Селектор-список в одном querySelector вернул бы ПЕРВОЕ совпадение в порядке DOM,
       // а шапка окна идёт раньше тела: кнопку «Закрыть» всегда выбирало вперёд явного
       // [data-autofocus] в футере. Приоритет должен задавать автор окна, а не вёрстка.
+      const fields = shell.querySelectorAll('input:not([disabled]), select:not([disabled]), textarea:not([disabled])');
+      const [first] = shell.querySelectorAll('[data-modal-body] :is(button, input, select, textarea):not([disabled])');
+      // Пальцем поле выбираем, только если с него окно и начинается (имя, код): в переводе клавиатура закрывала «Откуда»
+      // и «Куда», которые идут раньше суммы (bigplan 77). Иначе фокус — на самом окне.
+      const typing = hasMouse() || (fields.length === 1 && fields[0] === first);
       const target =
         shell.querySelector<HTMLElement>('[data-autofocus]') ??
-        shell.querySelector<HTMLElement>('input:not([disabled])') ??
-        shell.querySelector<HTMLElement>('button:not([disabled])');
+        (typing ? shell.querySelector<HTMLElement>('input:not([disabled])') : null) ??
+        (fields.length > 0 && !typing ? shell : shell.querySelector<HTMLElement>('button:not([disabled])'));
       target?.focus();
     });
 
@@ -180,6 +186,7 @@ export function Modal({
       />
       <div
         ref={shellRef}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-label={typeof title === 'string' ? title : undefined}
@@ -212,7 +219,7 @@ export function Modal({
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+        <div data-modal-body className="min-h-0 flex-1 overflow-y-auto">{children}</div>
 
         {footer && (
           <div className="shrink-0 border-t border-edge bg-surface-2 px-4 py-3">{footer}</div>

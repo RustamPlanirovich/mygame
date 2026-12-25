@@ -196,6 +196,8 @@ export function isStockPriceSourceServer(): boolean {
   return serverAuthoritative && age >= 0 && age < SERVER_TRUST_MS;
 }
 
+/** Куда ведёт весть о просрочке. */
+const BANK_LOANS = { to: 'finance', tab: 'loans', loans: 'bank' } as const;
 const TRADING_CLOSED = 'Торги закрыты: ждём цены с сервера';
 
 /** Каталог только что пересоздан с базовыми ценами — прежний ответ сервера к нему не относится. */
@@ -947,6 +949,7 @@ export const useFinanceStore = create<FinanceStore>()(
               `${title}: платёж просрочен, штраф ${LOAN_MISSED_PENALTY_PERCENT.get()}% от остатка. ` +
               `Следующий срок — ${new Date(updatedLoan.nextPaymentDate).toLocaleDateString('ru-RU')}`,
               10_000,
+              { link: BANK_LOANS },
             );
             return updatedLoan;
           }
@@ -980,6 +983,8 @@ export const useFinanceStore = create<FinanceStore>()(
               ? `${title}: дефолт. Банк списал всё, что нашёл, остался долг ${formatNumber(debt)} ₡`
               : `${title}: дефолт. Долг ${formatNumber(D(updatedLoan.remainingBalance))} ₡ взыскан полностью`,
             10_000,
+            // Не отказ на нажатие: деньги забрали без игрока, и перечитать это он должен смочь (bigplan 77).
+            { link: BANK_LOANS, log: true },
           );
           return { ...updatedLoan, remainingBalance: debt.toString() };
         });

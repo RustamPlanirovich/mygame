@@ -25,6 +25,7 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { usePinnedResources } from '../../hooks/usePinnedResources';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useInfluenceFlow } from './useInfluenceFlow';
+import { BoostChip } from './BoostChip';
 import { WarehousePopover } from './WarehousePopover';
 import { SaveIndicator } from './save/SaveIndicator';
 import { GameIcon, hasGlyph } from '../ui/icons';
@@ -649,7 +650,7 @@ export function TopBar({ compact = false }: TopBarProps) {
 
   const pinnedRow = <PinnedRow onMore={() => setWarehouseOpen(!warehouseOpen)}>{pinnedChips}</PinnedRow>;
   // Тревоги — вне ленты: на узком окне закреплённые уводили отсчёт волны за край, и о ней узнавали по взрывам.
-  const alarmRow = <div className="hud-alarms flex shrink-0 items-stretch">{alarms}</div>;
+  const alarmRow = <div className="hud-alarms flex shrink-0 items-stretch">{compact && <BoostChip />}{alarms}</div>;
 
   /*
    * z-40 — выше правой панели (z-30): всплывающий склад живёт внутри шапки, а значит

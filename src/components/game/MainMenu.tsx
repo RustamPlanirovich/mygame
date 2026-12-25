@@ -10,9 +10,9 @@ import type { PanelSectionId } from '../../features/uiStore';
 import { GameIcon } from '../ui/icons';
 import { useMenuBadges } from './useMenuBadges';
 
-function Badge({ count }: { count: number }) {
+function Badge({ count, tone }: { count: number; tone?: 'reply' }) {
   return (
-    <span className="hud-menu-badge" aria-label={`ждёт: ${count}`}>
+    <span className="hud-menu-badge" data-tone={tone} aria-label={`ждёт: ${count}`}>
       {count > 99 ? '99+' : count}
     </span>
   );
@@ -59,7 +59,7 @@ export function MainMenu({
                 <button key={id} type="button" onClick={() => onPick(id)} className="hud-menu-item">
                   <GameIcon icon={MENU_ICON[id]} size={16} className="shrink-0 text-info" />
                   <span className="min-w-0 flex-1">{menuItemLabel(id)}</span>
-                  {(badges[id] ?? 0) > 0 && <Badge count={badges[id]!} />}
+                  {(badges[id] ?? 0) > 0 && <Badge count={badges[id]!} tone={id === 'contact' ? 'reply' : undefined} />}
                 </button>
               ))}
             </div>

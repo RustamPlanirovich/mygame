@@ -1,132 +1,95 @@
 /**
- * SignalOverlay Component
- * 
- * Отображает активные сигналы на карте (Golden Cookie style)
- * и активные бусты в углу экрана
+ * СИГНАЛ НА КАРТЕ — «золотое печенье» с отсчётом (Scens/17, §4.8).
+ *
+ * Бусты живут в общей очереди сообщений (Toasts), на телефоне — чипом в шапке (BoostChip). Карточка сигнала с тем же
+ * отсчётом стоит в очереди, пока она не занимает единственного места: на телефоне сигнал — только этот кружок.
  */
 
 import { useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
-import { 
-  getSignalIcon, 
-  getSignalColor,
-  getBoostTypeName,
-  getSignalRewardDescription,
-} from '../../utils/signalHelpers';
+import { getBoostTypeName, getSignalColor, getSignalIcon } from '../../utils/signalHelpers';
 import { useUiStore } from '../../features/uiStore';
 import { useClearTop } from '../../hooks/useClearTop';
 import { useDevice } from '../../hooks/useDevice';
+import { useSignalText } from '../../hooks/useSignalText';
 
 /** Половина кружка: его место на карте задаёт центр. */
-const SIGNAL_RADIUS_PX = 44;
+const RADIUS_PX = { big: 44, small: 24 };
 
 export const SignalOverlay = () => {
-  const signalInterception = useGameStore(state => state.signalInterception);
-  const claimSignal = useGameStore(state => state.claimSignal);
-  const { activeSignal } = signalInterception;
+  const signal = useGameStore((s) => s.signalInterception.activeSignal);
+  const claimSignal = useGameStore((s) => s.claimSignal);
+  const text = useSignalText(signal);
 
-  const [timeRemaining, setTimeRemaining] = useState<number>(0);
-
-  // Обновляем таймер каждую секунду
+  const [timeRemaining, setTimeRemaining] = useState(0);
   useEffect(() => {
-    if (!activeSignal || activeSignal.claimed) {
+    if (!signal || signal.claimed) {
       setTimeRemaining(0);
       return;
     }
-
-    const updateTimer = () => {
-      const now = Date.now();
-      const remaining = Math.max(0, activeSignal.expiresAt - now);
-      setTimeRemaining(remaining);
-    };
-
-    updateTimer();
-    const interval = setInterval(updateTimer, 100); // Обновляем каждые 100мс для плавности
-
+    const update = () => setTimeRemaining(Math.max(0, signal.expiresAt - Date.now()));
+    update();
+    const interval = setInterval(update, 100); // полоска убывает плавно
     return () => clearInterval(interval);
-  }, [activeSignal]);
+  }, [signal]);
 
-  const handleSignalClick = () => {
-    if (activeSignal && !activeSignal.claimed) {
-      claimSignal(activeSignal.id);
-    }
-  };
-
-  /*
-   * Бусты и кнопка сигнала с таймером живут в общей очереди сообщений (Toasts, Scens/17,
-   * §3.6, §4.8). Здесь осталась только точка на карте — «золотое печенье» как было.
-   */
   // Панель закрыла карту целиком (телефон) — кружку негде лежать: сигнал остаётся строкой под панелью.
   const mapHidden = useUiStore((s) => s.noticeSlot !== null);
-  const shown = Boolean(activeSignal && !activeSignal.claimed) && !mapHidden;
+  const shown = Boolean(signal && !signal.claimed) && !mapHidden;
   const { ref, top: clearTop } = useClearTop(shown);
   const { isDesktop } = useDevice();
-  if (!activeSignal || !shown) return null;
+  if (!signal || !shown) return null;
 
-  const progress = (timeRemaining / activeSignal.duration) * 100;
-  const icon = getSignalIcon(activeSignal.type);
-  const color = getSignalColor(activeSignal.type);
+  const name = getBoostTypeName(signal.type);
+  const color = getSignalColor(signal.type);
   const seconds = Math.ceil(timeRemaining / 1000);
+  const radius = isDesktop ? RADIUS_PX.big : RADIUS_PX.small;
 
   return (
-    <>
-      {/* Активный сигнал на карте */}
-      <div
-        // Доли — от свободной части карты (.hud-free), а не от окна: кружок ложился на панель. Поля
-        // по краям — чтобы подпись под ним не обрезалась, верх — ниже плашек с кнопками.
-        ref={ref}
-        className="pointer-events-auto absolute z-30 cursor-pointer transform -translate-x-1/2 -translate-y-1/2 animate-pulse"
-        style={{
-          left: `clamp(5.5rem, ${activeSignal.position.x * 100}%, calc(100% - 5.5rem))`,
-          top: `max(${clearTop + SIGNAL_RADIUS_PX}px, min(${activeSignal.position.y * 100}%, 100% - 9rem))`,
-        }}
-        onClick={handleSignalClick}
+    /*
+     * Доли — от свободной части карты (.hud-free), а не от окна: кружок ложился на панель. Поля по краям — чтобы
+     * подпись под ним не обрезалась, верх — ниже плашек с кнопками. Нажимается только сам кружок: полоска и подпись
+     * под ним отбирали нажатия у карты (bigplan 77).
+     */
+    <div
+      ref={ref}
+      className="pointer-events-none absolute z-30 -translate-x-1/2 -translate-y-1/2"
+      style={{
+        left: `clamp(${isDesktop ? '5.5rem' : '2.5rem'}, ${signal.position.x * 100}%, calc(100% - ${isDesktop ? '5.5rem' : '2.5rem'}))`,
+        top: `max(${clearTop + radius}px, min(${signal.position.y * 100}%, 100% - 9rem))`,
+      }}
+    >
+      <div className="absolute inset-0 animate-ping rounded-full opacity-75" style={{ backgroundColor: color }} />
+      <button
+        type="button"
+        onClick={() => claimSignal(signal.id)}
+        aria-label={`Перехватить сигнал: ${name}. ${text}`}
+        className={`icon-btn pointer-events-auto relative flex flex-col items-center justify-center rounded-full border-4 shadow-elev-3 transition-transform hover:scale-110 ${
+          isDesktop ? 'h-20 w-20' : 'h-12 w-12 border-2'
+        }`}
+        style={{ backgroundColor: color, borderColor: 'rgba(255,255,255,0.5)' }}
       >
-        {/* Пульсирующий круг */}
-        <div 
-          className="pointer-events-none absolute inset-0 rounded-full animate-ping opacity-75"
-          style={{ backgroundColor: color }}
-        />
-        
-        {/* Основной сигнал */}
-        <div
-          className="relative w-20 h-20 rounded-full flex flex-col items-center justify-center shadow-elev-3 border-4 transition-transform hover:scale-110"
-          style={{ 
-            backgroundColor: color,
-            borderColor: 'rgba(255,255,255,0.5)',
-          }}
-        >
-          {/* Иконка */}
-          <div className="text-4xl mb-1">{icon}</div>
-          
-          {/* Таймер */}
-          <div className="text-xs font-bold text-white bg-black/40 px-2 py-0.5 rounded-full">
-            {seconds}с
+        <span className={isDesktop ? 'mb-1 text-4xl' : 'text-base leading-tight'} aria-hidden="true">
+          {getSignalIcon(signal.type)}
+        </span>
+        <span className="rounded-full bg-black/40 px-1.5 text-xs font-bold tabular-nums text-white">{seconds}с</span>
+      </button>
+
+      {/* Полоска и подпись — только на большом экране: на малом они ложились на «К базе» и строку ИКАРа (bigplan 71). */}
+      {isDesktop && (
+        <>
+          <div className="absolute -bottom-6 left-1/2 h-2 w-24 -translate-x-1/2 overflow-hidden rounded-full bg-gray-700">
+            <div
+              className="h-full bg-white transition-all duration-100"
+              style={{ width: `${(timeRemaining / signal.duration) * 100}%` }}
+            />
           </div>
-        </div>
-
-        {/* Прогресс-бар внизу */}
-        <div className="absolute -bottom-6 left-1/2 transform -translate-x-1/2 w-24 h-2 bg-gray-700 rounded-full overflow-hidden">
-          <div 
-            className="h-full bg-white transition-all duration-100"
-            style={{ width: `${progress}%` }}
-          />
-        </div>
-
-        {/* Подпись — только на большом экране: на малом она ложилась на «К базе» и строку ИКАРа, а то
-            же самое уже написано в общей очереди сообщений (bigplan 71). */}
-        {isDesktop && (
-          <div 
-            className="absolute top-24 left-1/2 transform -translate-x-1/2 bg-black/90 text-white px-3 py-2 rounded-lg text-sm w-max max-w-[11rem] text-center shadow-elev-3 border border-gray-600 pointer-events-none"
-          >
-            <div className="font-bold mb-1">{getBoostTypeName(activeSignal.type)}</div>
-            <div className="text-xs text-gray-300">
-              {getSignalRewardDescription(activeSignal.reward)}
-            </div>
+          <div className="absolute left-1/2 top-28 w-max max-w-[11rem] -translate-x-1/2 rounded-lg border border-gray-600 bg-black/90 px-3 py-2 text-center text-sm text-white shadow-elev-3">
+            <div className="mb-1 font-bold">{name}</div>
+            <div className="text-xs text-gray-300">{text}</div>
           </div>
-        )}
-      </div>
-
-    </>
+        </>
+      )}
+    </div>
   );
 };

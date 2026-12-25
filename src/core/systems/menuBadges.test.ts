@@ -101,11 +101,17 @@ describe('счётчики меню', () => {
     expect(menuBadges(S(), none).rewards).toBeUndefined();
   });
 
-  it('чат виден у своего пункта, но в сумму на «Меню» не входит', () => {
+  it('чат, «Журнал» и ответ разработчика видны у своих пунктов, но в сумму на «Меню» не входят', () => {
     unlock(3);
+    const missed = { id: 'n', type: 'warning' as const, title: 'Жила пуста', message: '', timestamp: 1, read: false };
+    set((s) => ({
+      galaxies: { ...s.galaxies, notifications: [missed, { ...missed, id: 'r', read: true }] },
+      // «Журнал» открывается с первой репликой ИКАРа.
+      icarus: { ...s.icarus, log: [{ id: 'l' }] as unknown as GameState['icarus']['log'] },
+    }));
     const badges = menuBadges(S(), { chat: 7, contact: 1, plans: 2 });
-    expect(badges.chat).toBe(7);
-    expect(menuTotal(badges)).toBe(3);
+    expect(badges).toMatchObject({ chat: 7, contact: 1, archive: 1 });
+    expect(menuTotal(badges)).toBe(2);
   });
 });
 

@@ -75,7 +75,7 @@ export type ResearchTabId = 'tree' | 'repeatable';
 export type MegaTabId = 'build' | 'endings';
 
 /** Вкладки «Журнала»: сообщения игры, случайные события, что сказал ИКАР, что восстановлено из архива. */
-export type JournalTabId = 'messages' | 'events' | 'lines' | 'fragments';
+export type JournalTabId = 'messages' | 'lines' | 'fragments';
 
 /** Вкладки «Гильдии»: своя, список остальных, таблица лидеров торговли. */
 export type GuildTabId = 'mine' | 'find' | 'leaders';

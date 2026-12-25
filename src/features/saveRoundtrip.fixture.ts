@@ -389,7 +389,7 @@ export function fullGameState(now: number): LoadedGameState {
     },
     retention: {
       dailyLogin: {
-        currentStreak: 3, longestStreak: 5, lastLoginDate: '2026-12-20', totalLogins: 14, rewards: [dailyReward], currentDay: 4,
+        currentStreak: 3, longestStreak: 5, lastLoginDate: '2026-12-20', lastSeenAt: now - 78, totalLogins: 14, rewards: [dailyReward], currentDay: 4,
       },
       timeBasedRewards: { containers: [container], lastCollectionTime: now - 77, collectionInterval: 5_000_000, maxStoredContainers: 3 },
       stats: { ...stats, sessionsCount: 13 },

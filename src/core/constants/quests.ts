@@ -232,3 +232,22 @@ export function splitQuests(
     inProgress: quests.filter((q) => q.isActive && !q.isCompleted && isQuestVisible(q, prestigeCount)),
   };
 }
+
+/**
+ * Сколько выполнено и через сколько перезапусков откроется следующее (bigplan 77). «Новых поручений пока нет.» не говорило
+ * ни когда они будут, ни что для этого сделать. `restarts: null` — скрытых больше нет.
+ */
+export function questOutlook(
+  quests: readonly Quest[],
+  completed: readonly string[],
+  prestigeCount: number,
+): { done: number; total: number; restarts: number | null } {
+  const hidden = quests
+    .filter((q) => q.isActive && !q.isCompleted && !isQuestVisible(q, prestigeCount))
+    .map((q) => ((QUEST_DEFS[q.id] ?? q).prestigeRequired ?? 0) - prestigeCount);
+  return {
+    done: STARTER_QUESTS.filter(({ id }) => completed.includes(id)).length,
+    total: STARTER_QUESTS.length,
+    restarts: hidden.length > 0 ? Math.min(...hidden) : null,
+  };
+}

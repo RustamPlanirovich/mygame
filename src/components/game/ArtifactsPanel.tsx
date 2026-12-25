@@ -13,6 +13,7 @@ import type { Artifact, ArtifactRarity } from '../../core/gameTypes';
 import { Sparkles, TrendingUp, Lock, Unlock } from 'lucide-react';
 import { useState } from 'react';
 import { GameIcon, IconText } from '../ui/icons';
+import { PlaceLink } from './PlaceLink';
 
 type FilterType = 'all' | ArtifactRarity;
 
@@ -193,22 +194,31 @@ export function ArtifactsPanel() {
     );
   };
 
+  // Слоты, фильтр и пустой инвентарь — с первой находки (bigplan 77): раздел начинался с них, а откуда артефакты
+  // берутся, было написано у нижнего края.
+  if (artifacts.discovered.length === 0) {
+    return (
+      <section className="space-y-2 p-3 text-sm text-content-secondary">
+        <h3 className="font-semibold text-content-primary">Как получить артефакты</h3>
+        <ul className="space-y-2">
+          <li>
+            Семь Древних Артефактов находят в аномалиях экспедиций, когда открыта галактика «Древние Руины».{' '}
+            <PlaceLink target={{ to: 'section', section: 'expedition' }}>Экспедиция</PlaceLink>
+          </li>
+          <li>
+            Остальные — в процедурных галактиках, с шансом 5–20%. Сами эти галактики открываются после третьего вознесения.{' '}
+            <PlaceLink target={{ to: 'section', section: 'galaxies' }}>Галактики</PlaceLink>
+          </li>
+        </ul>
+      </section>
+    );
+  }
+
   return (
     <div className="h-full flex flex-col gap-3 p-3 bg-gray-900/50 rounded-lg overflow-y-auto">
-      {/* Заголовок */}
-      <div className="flex items-center justify-between">
-        <h2 className="text-lg font-bold text-purple-400 flex items-center gap-1.5">
-          <Sparkles size={18} />
-          Артефакты
-        </h2>
-        <div className="text-right">
-          <div className="text-sm text-gray-300">
-            Найдено: {artifacts.totalFound}
-          </div>
-          <div className="text-sm text-gray-300">
-            Улучшено: {artifacts.totalUpgraded}
-          </div>
-        </div>
+      <div className="flex items-center justify-between text-sm text-content-secondary">
+        <span>Найдено: {artifacts.totalFound}</span>
+        <span>Улучшено: {artifacts.totalUpgraded}</span>
       </div>
 
       {/* Информация о слотах */}
@@ -228,9 +238,7 @@ export function ArtifactsPanel() {
         <div className="text-xs text-gray-400 mt-1">
           Доступно слотов: {availableSlots}
         </div>
-        <div className="text-xs text-gray-500 mt-1">
-          <GameIcon icon="💡" /> Получайте +1 слот за каждые 5 вознесений
-        </div>
+        <div className="text-xs text-content-secondary mt-1">Ещё один слот — за каждые 5 вознесений</div>
       </div>
 
       {/* Экипированные артефакты */}
@@ -295,12 +303,7 @@ export function ArtifactsPanel() {
         
         {unequippedArtifacts.length === 0 ? (
           <div className="text-center py-12 text-gray-500">
-            {filter === 'all' 
-              ? artifacts.discovered.length > 0
-                ? 'Все найденные артефакты надеты.'
-                : 'У вас пока нет артефактов.'
-              : `Нет артефактов редкости "${getRarityName(filter)}"`
-            }
+            {filter === 'all' ? 'Все найденные артефакты надеты.' : `Нет артефактов редкости «${getRarityName(filter)}»`}
           </div>
         ) : (
           <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-3">
@@ -308,17 +311,6 @@ export function ArtifactsPanel() {
           </div>
         )}
       </div>
-
-      {/* Подсказка */}
-      {artifacts.discovered.length === 0 && (
-        <div className="p-4 bg-blue-900/30 border border-blue-500/50 rounded-lg">
-          <h4 className="font-bold text-blue-400 mb-2"><GameIcon icon="💡" /> Как получить артефакты?</h4>
-          <ul className="text-sm text-gray-300 space-y-1">
-            <li>• Семь Древних Артефактов: аномалии в экспедициях, когда открыта галактика «Древние Руины»</li>
-            <li>• Остальные: исследуйте процедурные галактики — они открываются после третьего вознесения, шанс 5–20 %</li>
-          </ul>
-        </div>
-      )}
     </div>
   );
 }
