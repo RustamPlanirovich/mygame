@@ -52,6 +52,9 @@
 
 - Настройка сразу многим — `core/systems/bulkSettings.ts`; простой клеток вне графа — `idleField` (`liveProduction.ts`).
 - «Держит» — кнопка: что поможет и куда вести, решает `features/holdCure.ts`.
+- Ответ о волне — `WaveOutlook` и `facedWave` (`waveForecast.ts`): один вердикт и один цвет на шапку, плашку, «Бой» и ИКАРа.
+  Оборону, которая достроится к волне, прогноз считает. Состав живой волны случаен, поэтому у границы бой бывает легче и тяжелее:
+  прогноз стоит на середине (замер на 25 жребиях, bigplan 77). «Прислать корабль» — `platforms/SendShip.tsx`.
 - Сила одной турели и щита базы — `baseDefenseUnit` (`waveForecast.ts`), карточка здания — `defenseForce.ts`.
 - Бой платформы — `platformFight.ts`, прогноз — `platformForecast.ts`, подвоз топлива — `platformExport.ts`, постройка —
   `features/platformBuild.ts`.
