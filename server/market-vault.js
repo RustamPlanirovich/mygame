@@ -65,6 +65,8 @@ import { RESOURCE_UNIVERSE } from './market-sim/universe.js';
 import { GUILD_FEE, feePercentFor } from './guild-bonuses.js';
 import { guildFeeDiscount } from './guild-boosts.js';
 import { playerNameSql } from './player-names.js';
+import { pushNotices } from './notices.js';
+import { tellOfferCame, tellOfferClosed } from './market-notices.js';
 
 // ============================================================================
 // КОНСТАНТЫ
@@ -462,6 +464,8 @@ export function vaultBalance(locked, playerId, resource) {
  *   - блокировка/разблокировка эскроу: delta = 0 (ценность лишь переехала из
  *     кармана в карман внутри сейфа).
  * balance_after — полный баланс ПОСЛЕ движения.
+ * locked_delta — сколько при этом заморожено или разморожено: без неё «Заморожено под заявку» стояло в журнале с
+ * прочерком вместо суммы (bigplan 77). У строк до 25.12.2026 её нет.
  * Отсюда главный инвариант, который проверяет ревьюер:
  *     SUM(ledger.delta) по (player_id, resource) == available + locked.
  *
@@ -484,8 +488,8 @@ export async function moveVault(client, { playerId, resource, availableDelta = 0
         WHERE player_id = $1 AND resource = $2
         RETURNING available, locked
      ), led AS (
-       INSERT INTO market_vault_ledger (player_id, resource, delta, reason, ref_id, balance_after)
-       SELECT $1, $2, trim_scale($3::numeric + $4::numeric), $5, $6, trim_scale(upd.available + upd.locked)
+       INSERT INTO market_vault_ledger (player_id, resource, delta, reason, ref_id, balance_after, locked_delta)
+       SELECT $1, $2, trim_scale($3::numeric + $4::numeric), $5, $6, trim_scale(upd.available + upd.locked), trim_scale($4::numeric)
          FROM upd
        RETURNING id
      )
@@ -560,6 +564,7 @@ export async function initVaultTables(pool) {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
   `);
+  await pool.query('ALTER TABLE market_vault_ledger ADD COLUMN IF NOT EXISTS locked_delta NUMERIC');
   await pool.query(
     `CREATE INDEX IF NOT EXISTS idx_vault_ledger_player ON market_vault_ledger(player_id, id DESC);`
   );
@@ -773,6 +778,7 @@ const offerRow = (row, meId) => ({
  */
 export async function expireDirectOffers(pool) {
   let client = null;
+  const notices = [];
   try {
     client = await beginTx(pool);
     await acquireMarketLock(client);
@@ -783,6 +789,7 @@ export async function expireDirectOffers(pool) {
         WHERE status = 'open' AND expires_at <= NOW()
         RETURNING id`
     );
+    for (const { id } of expired.rows) notices.push(...(await tellOfferClosed(client, id, 'expired')));
 
     const stray = await client.query(
       `SELECT id, seller_id, offer_resource, escrow_amount::text AS escrow_amount
@@ -807,6 +814,7 @@ export async function expireDirectOffers(pool) {
     }
 
     await client.query('COMMIT');
+    pushNotices(notices);
     return { expiredCount: expired.rowCount, refundedCount: refunded };
   } catch (e) {
     if (client) await rollback(client);
@@ -926,7 +934,7 @@ export function createVaultRoutes(app, pool, authMiddleware) {
       }
       const result = await pool.query(
         `SELECT id, resource, trim_scale(delta)::text AS delta, reason, ref_id,
-                trim_scale(balance_after)::text AS balance_after, created_at
+                trim_scale(balance_after)::text AS balance_after, trim_scale(locked_delta)::text AS locked_delta, created_at
            FROM market_vault_ledger
           WHERE player_id = $1 AND ($2::text IS NULL OR resource = $2)
           ORDER BY id DESC
@@ -942,6 +950,7 @@ export function createVaultRoutes(app, pool, authMiddleware) {
           reason: r.reason,
           refId: r.ref_id,
           balanceAfter: r.balance_after,
+          lockedDelta: r.locked_delta,
           createdAt: new Date(r.created_at).getTime(),
         })),
       });
@@ -1228,7 +1237,9 @@ export function createVaultRoutes(app, pool, authMiddleware) {
       );
       const offerId = inserted.rows[0].id;
       await vaultLock(client, req.userId, offerResource, offerU, 'offer_escrow_lock', offerId);
+      const notices = await tellOfferCame(client, offerId);
       await client.query('COMMIT');
+      pushNotices(notices);
 
       res.json({
         ok: true,
@@ -1332,7 +1343,9 @@ export function createVaultRoutes(app, pool, authMiddleware) {
           await lockVaultRows(client, [{ playerId: offer.seller_id, resource: offer.offer_resource }]);
           await vaultUnlock(client, offer.seller_id, offer.offer_resource, escrowU, 'offer_escrow_release', id);
         }
+        const notices = await tellOfferClosed(client, id, 'expired');
         await client.query('COMMIT');
+        pushNotices(notices);
         fail(res, 409, 'OFFER_EXPIRED', 'Срок предложения истёк.');
         return;
       }
@@ -1401,7 +1414,9 @@ export function createVaultRoutes(app, pool, authMiddleware) {
         await vaultDebit(client, offer.seller_id, payResource, feeU, 'offer_fee', id);
       }
 
+      const notices = await tellOfferClosed(client, id, 'accepted', fromUnits(payU - feeU));
       await client.query('COMMIT');
+      pushNotices(notices);
       res.json({
         ok: true,
         offer: {
@@ -1468,7 +1483,9 @@ export function createVaultRoutes(app, pool, authMiddleware) {
         await lockVaultRows(client, [{ playerId: offer.seller_id, resource: offer.offer_resource }]);
         await vaultUnlock(client, offer.seller_id, offer.offer_resource, escrowU, 'offer_escrow_release', id);
       }
+      const notices = await tellOfferClosed(client, id, 'declined');
       await client.query('COMMIT');
+      pushNotices(notices);
       res.json({ ok: true, offer: { id, status: 'declined', refunded: fromUnits(escrowU) } });
     } catch (e) {
       if (client) await rollback(client);
@@ -1521,6 +1538,7 @@ export function createVaultRoutes(app, pool, authMiddleware) {
         await lockVaultRows(client, [{ playerId: offer.seller_id, resource: offer.offer_resource }]);
         await vaultUnlock(client, offer.seller_id, offer.offer_resource, escrowU, 'offer_escrow_release', id);
       }
+      await tellOfferClosed(client, id, 'cancelled');
       await client.query('COMMIT');
       res.json({ ok: true, offer: { id, status: 'cancelled', refunded: fromUnits(escrowU) } });
     } catch (e) {
