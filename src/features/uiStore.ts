@@ -199,18 +199,21 @@ interface UiState {
 
   /**
    * Здание, которое каталог обязан показать первой строкой и в рамке (bigplan 73). Цель «поставьте
-   * плавильню» открывала каталог на вкладке прошлого раза, и плавильни в нём не было видно. Время —
-   * в паре со зданием: повторное нажатие «Показать где» снова прокручивает список к нему.
+   * плавильню» открывала каталог на вкладке прошлого раза, и плавильни в нём не было видно. Здание и вкладку
+   * меняет только `openCatalog`, вместе: пока каталог помнил здание у себя, «Поставить генератор ▸» меняла одну
+   * вкладку, а рамка прошлой ссылки её перебивала — и не менялось ничего (bigplan 77).
    */
-  buildFocus: { buildingId: string; at: number } | null;
-  setBuildFocus: (buildingId: string | null) => void;
+  catalogBuilding: string | null;
+  /** Когда каталог открыли ссылкой: та же ссылка второй раз снова прокручивает список к началу. */
+  catalogAt: number;
   /**
    * Вкладка каталога, названная ссылкой: «Расширить склад» — «Склады». Не в настройках партии (bigplan 77): там она
    * оставалась навсегда, и через полчаса пустая клетка открывала каталог с одними складами. null — выбор игрока.
    */
   catalogCategory: BuildPanelCategory | null;
-  openCatalog: (category: BuildPanelCategory | null) => void;
-  clearCatalogCategory: () => void;
+  openCatalog: (category: BuildPanelCategory | null, buildingId?: string | null) => void;
+  /** Игрок выбрал вкладку сам: ссылка своё отработала. */
+  clearCatalogLink: () => void;
 
   /** Технология, к которой «Исследования» обязаны прокрутить дерево: ссылка из каталога, шапки и советов. */
   techFocus: { technologyId: string; at: number } | null;
@@ -304,7 +307,7 @@ const opened = (section: PanelSectionId): Partial<UiState> => ({
   section,
   ...(section === 'prestige' && { prestigeTab: null }),
   ...(section === 'megastructures' && { megaTab: null }),
-  ...(section === 'build' && { catalogCategory: null }),
+  ...(section === 'build' && { catalogCategory: null, catalogBuilding: null }),
 });
 
 /** Прокрутка раздела — у самой панели: сюда её докладывать на каждый поворот колеса незачем. */
@@ -346,6 +349,8 @@ export const useUiStore = create<UiState>((set, get) => ({
   openForTile: (panel) =>
     set((state) => ({
       ...(state.section === panel ? null : opened(panel)),
+      // Нажали клетку, а не «Строительство»: вкладка прошлого раза бывает целиком не для неё (bigplan 77).
+      ...(panel === 'build' && state.section !== 'build' && { catalogCategory: 'all' as const }),
       // Раздел уже сменила ссылка («Показать ▸» у здания): место, откуда ушли, она и запомнила.
       ...(state.section === state.shown.section && { trail: trailAfterTile(state.trail, placeOf(state), panel) }),
     })),
@@ -423,11 +428,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   setAnalyticsTab: (analyticsTab) => set((state) => (state.analyticsTab === analyticsTab ? state : { analyticsTab })),
   openAnalytics: (analyticsTab) => set((state) => goTo(state, 'analytics', { analyticsTab })),
 
-  buildFocus: null,
-  setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),
+  catalogBuilding: null,
+  catalogAt: 0,
   catalogCategory: null,
-  openCatalog: (catalogCategory) => set((state) => goTo(state, 'build', { catalogCategory })),
-  clearCatalogCategory: () => set((state) => (state.catalogCategory === null ? state : { catalogCategory: null })),
+  openCatalog: (catalogCategory, catalogBuilding = null) =>
+    set((state) => ({ ...goTo(state, 'build', { catalogCategory, catalogBuilding }), catalogAt: Date.now() })),
+  clearCatalogLink: () =>
+    set((state) => (state.catalogCategory === null && state.catalogBuilding === null ? state : { catalogCategory: null, catalogBuilding: null })),
 
   techFocus: null,
   openTechnology: (technologyId) =>

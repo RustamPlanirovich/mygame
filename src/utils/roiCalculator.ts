@@ -7,8 +7,9 @@
  */
 
 import type { Building } from '../core/gameTypes';
-import type { BuildingROI, ProfitabilityLevel } from '../core/gameTypes.analytics';
-import { D } from '../core/math/format';
+import { formatDuration, type BuildingROI, type ProfitabilityLevel } from '../core/gameTypes.analytics';
+import { resourceLabel } from '../core/i18n/label';
+import { D, formatNumber } from '../core/math/format';
 import { buildingPayback, type Amounts } from '../core/systems/payback';
 import { UI_COLOR, UI_EXTRA } from '../core/tuning/colorParams';
 
@@ -44,6 +45,22 @@ export function calculateBuildingROI(building: Building, cost: Amounts, full: Re
     energyPerSec: D(building.energyConsumption ?? 0).add(building.consumption?.energy ?? 0),
     fullOutputs: payback.fullOutputs,
   };
+}
+
+/** «≈ +1.20 ₡/с» — что здание принесёт, если продавать выпуск; медленное — за час: «+0.00 ₡/с» не говорило ничего. */
+export function incomeText({ netProfitPerSec: profit, revenuePerSec, fullOutputs }: BuildingROI): string {
+  if (fullOutputs.length > 0 && revenuePerSec.lte(0)) return 'склад полон';
+  const size = profit.abs();
+  const slow = size.gt(0) && size.lt(0.01);
+  return `≈ ${profit.lt(0) ? '−' : '+'}${formatNumber(slow ? size.mul(3600) : size)} ₡/${slow ? 'ч' : 'с'}`;
+}
+
+/** За сколько вернёт свою цену — предложением. */
+export function paybackText({ paybackSeconds, fullOutputs }: BuildingROI): string {
+  if (paybackSeconds !== null) return `Окупится за ${formatDuration(paybackSeconds)} по ценам рынка.`;
+  return fullOutputs.length > 0
+    ? `Склад уже полон: ${fullOutputs.map(resourceLabel).join(', ')}. Ещё одно такое пока ничего не принесёт.`
+    : 'По ценам рынка не окупится: сырьё стоит дороже выпуска.';
 }
 
 /** Виды зданий, которые стоят на поле, — самые выгодные первыми. */

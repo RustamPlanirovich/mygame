@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Building } from '../core/gameTypes';
 import { D } from '../core/math/format';
 import { setTuningOverrides } from '../core/tuning/tuning';
-import { calculateAllBuildingsROI, calculateBuildingROI } from './roiCalculator';
+import { calculateAllBuildingsROI, calculateBuildingROI, incomeText, paybackText } from './roiCalculator';
 
 const building = (patch: Partial<Building>): Building =>
   ({ id: 'x', name: 'Здание', description: '', baseCost: {}, costFactor: 1, production: {}, count: 1, ...patch }) as Building;
@@ -57,5 +57,18 @@ describe('окупаемость зданий (аудит 12.2026, п. 168)', ()
     const generator = building({ id: 'g', creditCost: D(5000), production: { energy: D(5) } });
     const store = building({ id: 's' });
     expect(calculateAllBuildingsROI([generator, store, { ...SMELTER, count: 0 }, SMELTER], costOf, none).map((r) => r.buildingId)).toEqual(['smelter', 'g']);
+  });
+
+  it('строка каталога говорит доход и срок словами (bigplan 77)', () => {
+    expect(incomeText(roiOf(SMELTER)!)).toBe('≈ +8.00 ₡/с');
+    expect(paybackText(roiOf(SMELTER)!)).toMatch(/^Окупится за \S.* по ценам рынка\.$/);
+    // Медленный доход — за час: «+0.00 ₡/с» выглядело как «ничего».
+    expect(incomeText(roiOf({ ...SMELTER, production: { steel: D(0.0001) }, consumption: {} })!)).toBe('≈ +5.40 ₡/ч');
+    const loss = roiOf({ ...SMELTER, consumption: { ore: D(20) } })!;
+    expect(incomeText(loss)).toBe('≈ −25.0 ₡/с');
+    expect(paybackText(loss)).toMatch(/не окупится/);
+    const full = roiOf(SMELTER, new Set(['steel']))!;
+    expect(incomeText(full)).toBe('склад полон');
+    expect(paybackText(full)).toMatch(/^Склад уже полон: Сталь\./);
   });
 });

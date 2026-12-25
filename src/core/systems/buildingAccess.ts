@@ -36,7 +36,8 @@ export const buildingGateOf = (state: BuildingAccessState): BuildingGate => ({
   blueprints: state,
 });
 
-const isInCatalog = (b: Building, gate: BuildingGate): boolean =>
+/** Показывают ли здание в «Строительстве» вообще, хотя бы закрытым. */
+export const isInCatalog = (b: Building, gate: BuildingGate): boolean =>
   isBuildingPanelVisible(b, gate.prestigeCount) &&
   isBuildCategoryOpen(buildingCategory(b), gate.prestigeCount, gate.scenario);
 

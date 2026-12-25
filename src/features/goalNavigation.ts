@@ -12,11 +12,8 @@ import { useGameStore } from './gameStore';
 import { goToPlatform } from './platformNavigation';
 import { useUiStore } from './uiStore';
 
-function openCatalog(buildingId: string | null, category?: BuildPanelCategory): void {
-  const ui = useUiStore.getState();
-  ui.setBuildFocus(buildingId);
-  ui.openCatalog(category ?? null);
-}
+const openCatalog = (buildingId: string | null, category: BuildPanelCategory | null = null): void =>
+  useUiStore.getState().openCatalog(category, buildingId);
 
 /** Выбрать стоящее здание и привести к нему карту: на компьютере рядом откроется оно само. */
 export function openTile(key: string): void {
@@ -49,8 +46,7 @@ export function followGoalLink({ target, stayOnGrid = false }: Pick<GoalLink, 't
       return;
     case 'deposit':
       // Шаг про руду показывает саму жилу, а не каталог (bigplan 71); добытчик в каталоге — первым.
-      ui.setBuildFocus(target.buildingId);
-      if (!showDepositTile(target.deposit)) openCatalog(target.buildingId);
+      if (!showDepositTile(target.deposit, target.buildingId)) openCatalog(target.buildingId);
       return;
     case 'placed': {
       const key = Object.keys(state.grid.tiles).find((k) => state.grid.tiles[k] === target.buildingId);

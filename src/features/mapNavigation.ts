@@ -13,7 +13,7 @@ import { useUiStore } from './uiStore';
  * Привести карту к свободной клетке с нужной жилой. false — показать нечего: игрок на платформе или
  * жилы на поле нет, тогда вызвавший открывает каталог, как раньше.
  */
-export function showDepositTile(deposit: DepositType): boolean {
+export function showDepositTile(deposit: DepositType, minerId: string | null = null): boolean {
   const state = useGameStore.getState();
   if (state.galaxies.activePlatformId) return false;
   const spot = findDepositSpot(state.grid, deposit, state.buildings);
@@ -22,7 +22,7 @@ export function showDepositTile(deposit: DepositType): boolean {
   const ui = useUiStore.getState();
   // На телефоне каталог закрыл бы ту самую клетку, на компьютере он рядом и сразу нужен.
   if (isPanelFullscreen()) ui.close();
-  else ui.open('build');
+  else ui.openCatalog(null, minerId);
   ui.showTile(spot);
   return true;
 }

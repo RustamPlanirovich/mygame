@@ -17,6 +17,15 @@ export const formatNumber = (num: any): string => {
   return formatBigNumberUtil(num, 2);
 };
 
+/**
+ * Цена и нехватка: целое до тысячи — без дроби. «Сталь 80.0» в каталоге и «Сталь 80» в цели читались двумя разными
+ * числами (bigplan 77). Живым счётчикам не годится: рядом с целым они теряли бы и находили дробь.
+ */
+export const formatPrice = (amount: any): string => {
+  const num = DecimalHelper(amount);
+  return num.lt(1000) && num.sub(num.round()).abs().lt(0.005) ? num.round().toString() : formatNumber(num);
+};
+
 // Дополнительные функции форматирования
 export { 
   formatExact,      // Точное значение с запятыми (для tooltip)
