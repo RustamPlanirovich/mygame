@@ -145,6 +145,11 @@ export function leaveHandFor(section: PanelSectionId | null): void {
   if (section === null || HAND_STAYS.includes(section)) return;
   // Карточка здания, нажатого на карте, — не уход: ряд продолжают. Список «Здания» открывают без клетки.
   if (section === 'inspector' && activeGridOf(useGameStore.getState()).grid.selected) return;
+  emptyHand();
+}
+
+/** Рука своя у базы и у каждой платформы: взятое на поле, с которого ушли, ждало бы там возвращения (bigplan 77). */
+export function emptyHand(): void {
   useUiStore.getState().setPendingPlacement(null);
   dropBuilding();
 }

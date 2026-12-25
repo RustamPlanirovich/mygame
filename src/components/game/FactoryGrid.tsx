@@ -27,6 +27,7 @@ import {
   cancelPlacement,
   confirmPlacement,
   dropBuilding,
+  emptyHand,
   leaveHandFor,
   placementCheckAt,
   requestPlacement,
@@ -1541,6 +1542,7 @@ export function FactoryGrid() {
       });
       const unwatchSelected = useGameStore.subscribe((now, before) => {
         if (now.grid === before.grid && now.galaxies === before.galaxies) return;
+        if (now.galaxies.activePlatformId !== before.galaxies.activePlatformId) emptyHand();
         if (activeGridOf(now).grid.selected !== activeGridOf(before).grid.selected) nextFrame(revealSelected);
       });
       const unwatchView = () => {
@@ -2166,7 +2168,8 @@ export function FactoryGrid() {
     // ступени обязана перерисовать сцену.
     const detail = mapDetail(cam.zoom);
     const { text: showText, fine: showDetailedText } = detail;
-    layers.zone.visible = detail.power;
+    // Со зданием в руке граница сети видна с любого расстояния: по ней выбирают клетку (телефон боком — всегда издалека).
+    layers.zone.visible = detail.power || Boolean(grid.selectedBuildId);
 
     const cells = emptySceneCells(detail);
     cellsRef.current = cells;

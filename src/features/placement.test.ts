@@ -7,6 +7,7 @@ import {
   cancelPlacement,
   confirmPlacement,
   dropBuilding,
+  emptyHand,
   leaveHandFor,
   placeFromCatalog,
   placementCheckAt,
@@ -193,6 +194,14 @@ describe('рука освобождается сама (bigplan 77)', () => {
     S().selectTile(null);
     leaveHandFor('inspector');
     expect(S().grid.selectedBuildId).toBeNull();
+  });
+
+  it('пришли на другое поле — забытое там здание из руки убрано', () => {
+    S().selectBuild(SMELTER);
+    useUiStore.getState().setPendingPlacement(FAR);
+    emptyHand();
+    expect(S().grid.selectedBuildId).toBeNull();
+    expect(asked()).toBeNull();
   });
 
   it('«Показать где» ведёт к жиле: генератор убирает, добытчик этой жилы оставляет', () => {
