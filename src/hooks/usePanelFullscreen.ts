@@ -13,3 +13,7 @@ const subscribe = (onChange: () => void) => {
 };
 
 export const usePanelFullscreen = (): boolean => useSyncExternalStore(subscribe, isPanelFullscreen);
+
+/** Телефон боком: высоты хватает на карту или на что-то поверх неё, но не на то и другое (bigplan 77). */
+export const LOW_SCREEN = '(max-height: 500px)';
+export const isLowScreen = (): boolean => window.matchMedia(LOW_SCREEN).matches;

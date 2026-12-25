@@ -68,6 +68,9 @@ body[data-hud] {
    ОБОЛОЧКА И ПОДЛОЖКА
    ========================================================================== */
 .hud-shell {
+  /* Телефон с вырезом, лежащий боком: полосы и плашки не уходят под вырез (bigplan 77). */
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
   position: relative;
   isolation: isolate;
 }
@@ -1263,11 +1266,108 @@ body[data-hud] {
     top: max(0.75rem, var(--hud-guide-top, 0px));
   }
 }
-/* Развёрнутая карточка выше остатка поля — со своей прокруткой: боком её кнопки уходили под строку
- * ИКАРа и мини-карту, и нажать их было нельзя (bigplan 73). */
+/* Карточке цели и левому нижнему углу — одна высота на двоих: мини-карта и реплики ИКАРа ложились на «Показать где»
+ * (bigplan 77). Высоту угла меряет useCornerRoom. Не поместилось — у текста карточки своя прокрутка. */
+.hud-guide {
+  max-height: calc(100% - max(1.75rem, var(--hud-guide-top, 0px)) - var(--hud-corner-height, 60px) - 8px);
+}
+.hud-guide > * {
+  flex-shrink: 0;
+}
+.hud-guide > :has(> .hud-guide-body) {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  flex-shrink: 1;
+}
 .hud-guide-body {
-  max-height: calc(100dvh - 330px);
+  min-height: 0;
   overflow-y: auto;
+}
+/* Свёрнутая цель на телефоне — две строки, боком одна: в три она съедала карту, а целиком открывается нажатием (bigplan 77). */
+@media (max-width: 767px), (max-height: 500px) {
+  .hud-guide button[aria-expanded='false'] > .flex-1 {
+    display: -webkit-box;
+    overflow: hidden;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+  }
+}
+@media (max-height: 500px) {
+  .hud-guide button[aria-expanded='false'] > .flex-1 {
+    -webkit-line-clamp: 1;
+  }
+  /* Развёрнутой карточке боком нужна вся высота: мини-карта сжимала её до одного заголовка. */
+  .hud-map:has(.hud-guide button[aria-expanded='true']) .hud-corner > :not(:last-child) {
+    display: none;
+  }
+  .hud-corner .max-h-48 {
+    max-height: 7rem;
+  }
+}
+/* Полоса выделения. «Снести» всегда на одном месте: подписи соседей после улучшения короче, и она вставала под палец,
+ * нажимавший «Выключить» (bigplan 77). На телефоне — в первом ряду, боком — у правого края единственного. */
+@media (max-width: 767px) {
+  .hud-select-actions {
+    display: contents;
+  }
+  .hud-select-row::after {
+    content: '';
+    order: 2;
+    flex-basis: 100%;
+  }
+  .hud-select-actions > .hud-select-demolish {
+    order: 1;
+    margin: 0 10px 0 0;
+  }
+  .hud-select-close {
+    order: 2;
+  }
+  .hud-select-actions > * {
+    order: 3;
+  }
+}
+@media (max-height: 500px) {
+  .hud-select[data-brief] > :not(:first-child, .border-t) {
+    display: none;
+  }
+  .hud-select-row {
+    gap: 6px;
+  }
+  .hud-select-row > p {
+    flex: none;
+  }
+  .hud-select-row::after {
+    display: none;
+  }
+  .hud-select-actions {
+    display: contents;
+  }
+  .hud-select-actions > * {
+    order: 0;
+  }
+  .hud-select-costs {
+    order: 1;
+  }
+  .hud-select-row > .hud-select-close {
+    order: 2;
+  }
+  .hud-select-actions > .hud-select-demolish {
+    order: 3;
+    margin: 0 0 0 auto;
+  }
+}
+/* Полосы «в руке» и «выделено» — над строкой ИКАРа и правее того, что стоит над ней. */
+.hud-dock {
+  position: absolute;
+  right: 12px;
+  bottom: calc(max(var(--hud-corner-line, 0px), var(--hud-bottom)) + 8px);
+  left: 12px;
+}
+@media (min-width: 768px) {
+  .hud-dock {
+    left: clamp(12px, calc(var(--hud-corner-side, 0px) - var(--hud-rail-right, 0px) + 8px), calc(100% - 340px));
+  }
 }
 /* Кнопки видны, даже когда объяснение не поместилось: ради «Показать где» карточку и открывают. */
 .hud-guide-actions {
@@ -1278,9 +1378,6 @@ body[data-hud] {
   background: rgb(var(--c-ink-900));
 }
 @media (max-height: 500px) {
-  .hud-guide-body {
-    max-height: calc(100dvh - 190px);
-  }
   /* Кнопка карты — рядом со строкой ИКАРа: столбиком она ложилась на карточку цели. */
   .hud-corner {
     flex-direction: row;

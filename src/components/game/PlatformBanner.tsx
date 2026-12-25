@@ -14,7 +14,8 @@
  * тиком, и подписка на неё внутри FactoryGrid перерисовывала бы всю сцену 20 раз в секунду.
  */
 
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
+import { ChevronDown, ChevronUp, Home } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
 import { formatMultiplier, formatNumber, formatPercent } from '../../core/math/format';
 import { formatRemaining } from '../../core/systems/jobs';
@@ -139,29 +140,45 @@ export function PlatformBanner() {
     return { ...now, status: describe(now, { building, fleetOpen }) };
   }, [platform, battle, fleetOpen]);
 
+  const [opened, setOpened] = useState(false);
+
   if (!platform || !view) return null;
 
   const { defense, threat, status, guards } = view;
   const hullPct = Math.round(threat.hullRatio * 100);
+  // В тишине хватает строки: четыре строки плашки накрывали четверть маленького поля (bigplan 77). Беда — целиком.
+  const trouble = status.tone === 'danger' || status.tone === 'warning';
+  const full = trouble || opened;
 
   return (
-    <div className="absolute top-4 left-1/2 z-10 w-[min(26rem,calc(100vw-1.5rem))] -translate-x-1/2">
+    <div className="absolute top-4 left-1/2 z-10 w-[min(26rem,calc(100vw-1.5rem))] -translate-x-1/2 min-[1400px]:w-[28rem]">
       <div className={`glass rounded-md border ${TONE_BORDER[status.tone]} shadow-elev-3`}>
         {/* Кто это и как вернуться на базу — то, ради чего плашка появилась изначально */}
-        <div className="flex items-center gap-3 px-4 py-2">
-          <span className="text-2xl"><GameIcon icon="🛰️" /></span>
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-sm font-bold text-white">{platform.name}</div>
-            <div className="text-xs text-cyan-300">Управление платформой</div>
+        <div className="flex items-center gap-2 py-1.5 pl-3 pr-1.5">
+          <GameIcon icon="🛰️" size={18} className="shrink-0" />
+          <div className="min-w-0 flex-1 text-xs leading-snug">
+            <span className="text-sm font-bold text-white">{platform.name}</span>
+            {!full && <span className={TONE_TEXT[status.tone]}> · {status.text}</span>}
           </div>
-          <button
-            onClick={() => setActivePlatform(null)}
-            className="shrink-0 rounded bg-cyan-600 px-3 py-1 text-xs text-white transition-all hover:bg-cyan-700"
-          >
-            <GameIcon icon="←" /> На базу
+          {!trouble && (
+            <button
+              type="button"
+              onClick={() => setOpened(!opened)}
+              aria-expanded={opened}
+              aria-label={opened ? 'Свернуть' : 'Корпус и оборона платформы'}
+              title={opened ? 'Свернуть' : 'Корпус и оборона платформы'}
+              className="icon-btn hud-touch h-8 w-8 shrink-0"
+            >
+              {opened ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
+          )}
+          <button type="button" onClick={() => setActivePlatform(null)} className="btn btn-info hud-touch shrink-0 px-3 py-1 text-xs">
+            <Home size={14} /> На базу
           </button>
         </div>
 
+        {full && (
+        <>
         {/* Корпус и срок: главное, чего плашке не хватало */}
         <div className="border-t border-cyber-gray/30 px-4 py-1.5">
           <div className="flex items-baseline justify-between gap-2 text-2xs text-cyber-text-dim">
@@ -223,6 +240,8 @@ export function PlatformBanner() {
             </span>
           )}
         </div>
+        </>
+        )}
       </div>
     </div>
   );

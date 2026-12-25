@@ -127,13 +127,14 @@ export function fullGameState(now: number): LoadedGameState {
       buffers: { base: { ...baseBuffer }, '3,3': { ore: '8' } },
       activeTransports: [],
       lastDtSeconds: 0.25,
-      selectedBuildId: 'generator_mk1',
+      selectedBuildId: null,
       highlightedBuildingId: null,
       marketPolicy: { '3,3': { ore: { import: true, export: true } } },
       tileSettings: { '3,3': settings },
       cameraX: 11,
       cameraY: 12,
       cameraZoom: 1.7,
+      cameraCenter: { px: 512.5, py: 384.25 },
       ...extra,
     });
 

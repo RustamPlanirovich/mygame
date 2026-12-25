@@ -1031,6 +1031,11 @@ export interface GridState {
   cameraX?: number;
   cameraY?: number;
   cameraZoom?: number;
+  /**
+   * Точка поля под серединой экрана. Сдвиг выше — в пикселях того экрана, где его записали: с компьютера телефон
+   * открывал пустоту (bigplan 77). Нет — сейв прежний, и остаётся сдвиг.
+   */
+  cameraCenter?: { px: number; py: number };
 }
 
 // Фаза 8.6: Система случайных событий
@@ -1517,7 +1522,7 @@ export interface GameState {
   /** Записывает текущее состояние поверх существующего слота (PUT /api/saves). */
   overwriteSave: (saveId: number, saveName: string, revision?: number) => Promise<{ ok: boolean; save?: unknown; error?: string }>;
   selectTile: (pos: GridCoord | null) => void;
-  setCameraPosition: (x: number, y: number, zoom: number) => void;
+  setCameraPosition: (x: number, y: number, zoom: number, center: { px: number; py: number }) => void;
   selectBuild: (buildingId: string | null) => void;
   setHighlightedBuilding: (buildingId: string | null) => void;
   /** Причина отказа словами для игрока; null — поставлено (или ничего не выбрано). */

@@ -36,7 +36,7 @@ import { goalLinks } from '../../core/systems/goalLinks';
 import { FLASH_MS, flashLeft, lastStepDone } from '../../core/systems/scenarioFlash';
 import { rewardText, scenarioGoal } from '../../core/systems/scenarioGoal';
 import { useBackLayer } from '../../hooks/useBackLayer';
-import { useMediaQuery } from '../../hooks/useMediaQuery';
+import { ONE_CARD_SCREEN, useMediaQuery } from '../../hooks/useMediaQuery';
 
 /** Телефон стоймя или боком: карточка в полный рост закрывает поле. */
 const SMALL_SCREEN = '(max-width: 767px), (max-height: 500px)';
@@ -55,7 +55,11 @@ export function ScenarioGuide() {
   const setCollapsed = useGameStore((s) => s.setScenarioCollapsed);
   const restore = useGameStore((s) => s.restoreScenario);
   const openSection = useUiStore((s) => s.open);
-  const small = useMediaQuery(SMALL_SCREEN);
+  // На платформе — тоже строкой: цели про базу, а поле там маленькое, и карточка закрывала его угол (bigplan 77).
+  const onPlatform = useGameStore((s) => Boolean(s.galaxies.activePlatformId));
+  const phone = useMediaQuery(SMALL_SCREEN);
+  const small = phone || onPlatform;
+  const low = useMediaQuery(ONE_CARD_SCREEN);
   // На телефоне — своё «развёрнуто» на время показа, не трогающее сохранённое.
   const [mobileOpen, setMobileOpen] = useState(false);
   const sectionOpen = useUiStore((s) => s.section !== null);
@@ -63,6 +67,11 @@ export function ScenarioGuide() {
   useEffect(() => {
     if (sectionOpen || inHand) setMobileOpen(false);
   }, [sectionOpen, inHand]);
+  // Невысокое окно: места хватает одному — раскрыли реплики ИКАРа, карточка сворачивается (bigplan 77).
+  const icarusOpen = useGameStore((s) => s.uiPrefs.layout.icarusLogExpanded);
+  useEffect(() => {
+    if (low && icarusOpen) setMobileOpen(false);
+  }, [low, icarusOpen]);
   useBackLayer(small && mobileOpen, () => setMobileOpen(false));
 
   /*
@@ -101,6 +110,8 @@ export function ScenarioGuide() {
     if (dismissed) restore();
     if (small) setMobileOpen((v) => dismissed || !v);
     else if (!dismissed) setCollapsed(!savedCollapsed);
+    // Невысокое окно: развёрнутый лог ИКАРа не оставил бы карточке места (bigplan 77).
+    if (collapsed && low) useGameStore.getState().setUiPrefs({ layout: { icarusLogExpanded: false } });
   };
 
   return (
@@ -120,6 +131,7 @@ export function ScenarioGuide() {
           className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left"
           onClick={toggleCollapsed}
           title={collapsed ? 'Развернуть' : 'Свернуть'}
+          aria-expanded={!collapsed}
         >
           <Target size={13} className="shrink-0 text-cyber-green" />
           <span className={`min-w-0 flex-1 text-xs leading-snug text-cyber-green ${dismissed ? 'truncate' : ''}`}>

@@ -1421,9 +1421,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((state) => patchActiveGrid(state, activeGridOf(state), { selected: pos }));
   },
 
-  setCameraPosition: (x, y, zoom) => {
+  setCameraPosition: (x, y, zoom, center) => {
     set((state) => ({
-      grid: { ...state.grid, cameraX: x, cameraY: y, cameraZoom: zoom },
+      grid: { ...state.grid, cameraX: x, cameraY: y, cameraZoom: zoom, cameraCenter: center },
     }));
   },
 

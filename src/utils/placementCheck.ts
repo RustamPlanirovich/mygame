@@ -4,7 +4,9 @@
  */
 
 import { hexDistance } from '../core/math/hexGeometry';
-import type { Building } from '../core/gameTypes';
+import type { Building, DepositType } from '../core/gameTypes';
+import { getDepositEmoji } from '../core/constants/buildingEmoji';
+import { depositLabel } from '../core/i18n/label';
 import { plural } from '../core/i18n/plural';
 import { ruleText } from '../core/math/proximity';
 import { evaluatePlacementQuality, getBuildingsWithCoordinates } from './proximityHelpers';
@@ -172,5 +174,26 @@ export function checkBuildingPlacement(
     // «Обычное размещение» над словами «работать не будет» успокаивало зря.
     quality: warnings.some((w) => w.icon === UNPOWERED_ICON) && !hasBlockers ? 'unpowered' : evaluation.quality,
     multiplier: evaluation.multiplier,
+  };
+}
+
+/**
+ * Здание без жилы на свободную жилу — вопрос (bigplan 77): генератор молча вставал на ближнюю руду, и добывать её
+ * становилось негде. Вопрос тот же, что и «здесь работать не будет», чтобы окно было одно.
+ */
+export function warnAboutVein(check: PlacementCheck, buildingName: string, deposit: DepositType | null): PlacementCheck {
+  if (!deposit) return check;
+  return {
+    ...check,
+    // Без тока или с запретом соседей беда важнее жилы — заголовок остаётся за ней.
+    quality: check.warnings.some((w) => w.level !== 'info') ? check.quality : 'vein',
+    warnings: [
+      ...check.warnings,
+      {
+        level: 'warning',
+        icon: getDepositEmoji(deposit),
+        message: `«${buildingName}» закроет жилу «${depositLabel(deposit)}»: добывать здесь будет нельзя, пока здание не снесёте.`,
+      },
+    ],
   };
 }

@@ -13,16 +13,27 @@ import {
   getBuildingEmoji,
   getDepositEmoji,
 } from '../../core/constants/buildingEmoji';
-import type { Building, ResourceType } from '../../core/gameTypes';
-import { getMapDefinition } from '../../core/constants/maps';
+import type { Building, DepositType, ResourceType } from '../../core/gameTypes';
+import { getMapDefinition, isSandboxMap } from '../../core/constants/maps';
 import { ProximityWarningModal } from './ProximityWarningModal';
 import { PlatformBanner } from './PlatformBanner';
 import { MapControls } from './MapControls';
+import { MapTip } from './MapTip';
 import { ShowcaseBanner } from './ShowcaseBanner';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { showcaseCombatInput } from '../../core/showcase/showcaseGrid';
 import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
-import { cancelPlacement, confirmPlacement, dropBuilding, placementCheckAt, requestPlacement, takeBuilding } from '../../features/placement';
+import {
+  cancelPlacement,
+  confirmPlacement,
+  dropBuilding,
+  emptyHand,
+  leaveHandFor,
+  placementCheckAt,
+  requestPlacement,
+  takeGeneratorFirst,
+} from '../../features/placement';
+import { showMapTip } from '../../features/mapTip';
 // Радиусы разворачиваются в poweredTiles/activeLogisticsHubs один раз в useMemo ниже,
 // поэтому пер-тайловые isInRadius / isBuildingPowered / isInLogisticsZone здесь не нужны.
 import { getPowerSources } from '../../utils/powerGridHelpers';
@@ -41,7 +52,7 @@ import {
   pixelToHex,
 } from '../../core/math/hexLayout';
 import { clampCamera } from '../../core/math/cameraClamp';
-import { centerIn, isInside, keepCenter, revealShift, type ViewRect } from '../../core/math/mapView';
+import { centerIn, isInside, keepCenter, revealShift, seesAny, viewCenter, type ViewRect } from '../../core/math/mapView';
 import { DRAW_MARGIN, mapDetail, visibleCells, type CellRange, type MapDetail } from '../../core/math/mapWindow';
 import {
   isGhostClick,
@@ -52,6 +63,11 @@ import {
   type PinchStart,
 } from '../../core/math/mapPointer';
 import { activeGridOf } from '../../core/systems/activeGrid';
+import { veinFocus, veinMark, type VeinMark } from '../../core/systems/mapFocus';
+import { cellsAround, zoneBorder } from '../../core/systems/powerZone';
+import { currentScenarioStep } from '../../core/constants/scenario';
+import { storyPrestigeOf } from '../../core/constants/chapters';
+import { veinColor } from '../../core/constants/veinColors';
 import { isInsideField, resolveMapClick } from '../../core/systems/mapClick';
 import { panelOnRepeat } from '../../core/systems/tilePanel';
 import { isPanelFullscreen } from '../../hooks/usePanelFullscreen';
@@ -80,6 +96,7 @@ import {
 } from '../../core/systems/baseDefenseStatus';
 import { gameEvents, GAME_EVENTS } from '../../utils/gameEvents';
 import { provideCamera, useCameraView, visibleWorld } from '../../features/cameraView';
+import { motionReduced } from '../../utils/motion';
 import { getCachedSettings } from '../../utils/settingsApi';
 import { createFlowWindow, flowEdges, flowWidth, isInputStarved, pickFlows, recordTransports } from '../../core/systems/flowMap';
 import { isStorageBuilding } from '../../core/systems/storageNetwork';
@@ -92,6 +109,7 @@ import {
   terrainArtFrame,
   terrainLayerKey,
 } from './terrainTexture';
+import { CELL_TEXTURE_SCALE, getCellTexture, type CellShape } from './cellTexture';
 import { getTileArt, loadTileArt } from './tileArt';
 import { getTileVisuals, useTileVisualStore } from '../../features/tileVisualStore';
 import {
@@ -108,17 +126,30 @@ import {
  */
 const cellCenter = hexCenter;
 const pixelToGrid = pixelToHex;
+const cellOf = (key: string): { x: number; y: number } => {
+  const comma = key.indexOf(',');
+  return { x: +key.slice(0, comma), y: +key.slice(comma + 1) };
+};
 
 const ZOOM_MIN = 0.3;
 const ZOOM_MAX = 4.0;
 
 const DRAG_THRESHOLD_PX = 4;
 
+/** Как часто положение камеры уходит в стор. */
+const CAMERA_SAVE_MS = 500;
+
+/** Тёмная плитка под белым значком здания; грунт под ней ещё угадывается. */
+const PLATE_ALPHA = 0.78;
+
+/** Жилы, о которых сейчас речи нет, пока цель или здание в руке ведут к другой. */
+const MUTED_VEIN_ALPHA = 0.4;
+
+/** Сколько держать палец на здании, чтобы начать выделение (bigplan 77). */
+const LONG_PRESS_MS = 500;
+
 // Отступ витрины от верха экрана: над ней висит её плашка (ShowcaseBanner).
 const SHOWCASE_TOP_OFFSET_PX = 200;
-
-// Место под плашку платформы (PlatformBanner): имя, корпус, строка состояния и сводка обороны.
-const PLATFORM_TOP_OFFSET_PX = 170;
 
 /** «Показать где» (bigplan 71): ближе этого масштаба клетку не разглядеть, и сколько она мигает. */
 const HINT_ZOOM = 1;
@@ -320,7 +351,7 @@ function hideUnusedSprites(pool: SpritePool): void {
  *
  * `glyph` — штатный значок набора; он используется, когда картинка не назначена.
  * `alpha` — прозрачность, которую посчитал сам рендер (стройка, пауза, остаток жилы);
- * настройка тайла её домножает, а не отменяет.
+ * настройка тайла её домножает, а не отменяет. `tint` — цвет значка, если администратор не задал свой.
  */
 function drawTileIcon(
   pool: SpritePool,
@@ -329,6 +360,7 @@ function drawTileIcon(
   x: number,
   y: number,
   alpha = 1,
+  tint: number = THEME_COLORS.cyberText,
 ): PIXI.Sprite | null {
   const visual = resolveTileVisual(key, getTileVisuals());
   if (visual.hidden) return null;
@@ -361,7 +393,7 @@ function drawTileIcon(
     sp.width = span;
     sp.height = span;
     // Глифы растеризованы белыми, цвет им даёт только тинт.
-    sp.tint = colorToNumber(visual.color) ?? THEME_COLORS.cyberText;
+    sp.tint = colorToNumber(visual.color) ?? tint;
   }
 
   sp.anchor.set(0.5, 0.5);
@@ -378,6 +410,10 @@ function drawTileIcon(
  * пиксель, перерисовывал все здания.
  */
 interface MapLayers {
+  /** Заливки и грани клеток (cellTexture.ts): лежат под остальной сценой. */
+  cells: SpritePool;
+  /** Граница энергосети; видна с той же ступени масштаба, что и заливка зоны. */
+  zone: PIXI.Graphics;
   /** Значки клеток. */
   icons: SpritePool;
   /** Рамки «нет питания»: контуры стоят на месте, мигает прозрачность всего слоя. */
@@ -561,23 +597,43 @@ export function FactoryGrid() {
   const penaltyReduction = useGameStore(
     (s) => calculateArtifactBonuses(s.artifacts.discovered, s.artifacts.equipped).logisticsPenaltyReduction,
   );
+  // О какой жиле речь: по зданию в руке или по шагу цели (core/systems/mapFocus.ts, bigplan 77).
+  const doneSteps = useGameStore((s) => s.scenario.completedIds);
+  const storyPrestige = useGameStore(storyPrestigeOf);
+  const stepId = useMemo(
+    () => (isSandboxMap(currentMapId) ? null : currentScenarioStep(storyPrestige, doneSteps)?.id ?? null),
+    [currentMapId, storyPrestige, doneSteps],
+  );
+  const focus = useMemo(
+    () => (showcase ? null : veinFocus(grid.selectedBuildId, stepId, onPlatform)),
+    [showcase, grid.selectedBuildId, stepId, onPlatform],
+  );
+  // Клетка, которой ждут генератор: здание для неё отложено (bigplan 77).
+  const handReturn = useUiStore((s) => s.handReturn);
   // Массовое выделение (bigplan.md, пункты 10 и 28) — UI-состояние, не попадает в сейв.
   const selectedTiles = useUiStore((s) => s.selectedTiles);
   const selectTile = useGameStore((s) => s.selectTile);
   const setCameraPosition = useGameStore((s) => s.setCameraPosition);
   
-  // Throttle для обновления камеры в БД - не сохраняем каждый кадр
-  const lastCameraSaveRef = useRef<number>(0);
+  /*
+   * В стор пишем не каждый кадр, но ОБЯЗАТЕЛЬНО последнее положение: раньше записывалось первое за полсекунды, и карта
+   * после перезагрузки открывалась там, где её начали двигать (bigplan 77).
+   */
+  const cameraSaveRef = useRef<{ timer: ReturnType<typeof setTimeout> | undefined; write: () => void }>({ timer: undefined, write: () => {} });
   const saveCameraThrottled = (x: number, y: number, zoom: number) => {
     // Камера витрины — не камера базы: в сейв слота её класть нельзя. Камера платформы — тоже:
     // после визита на платформу база при следующем входе открывалась бы в чужом месте.
     if (useShowcaseStore.getState().active) return;
     if (useGameStore.getState().galaxies.activePlatformId) return;
-    const now = Date.now();
-    if (now - lastCameraSaveRef.current > 500) { // Сохраняем максимум раз в 500ms
-      lastCameraSaveRef.current = now;
-      setCameraPosition(x, y, zoom);
-    }
+    const renderer = appRef.current?.renderer;
+    if (!renderer) return;
+    const center = viewCenter({ x, y, zoom }, { w: renderer.width, h: renderer.height });
+    const pending = cameraSaveRef.current;
+    pending.write = () => setCameraPosition(x, y, zoom, center);
+    pending.timer ??= setTimeout(() => {
+      pending.timer = undefined;
+      pending.write();
+    }, CAMERA_SAVE_MS);
   };
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -612,6 +668,7 @@ export function FactoryGrid() {
   // Что рисует в сцене, обязано сказать `frameGate.sceneChanged()`: иначе новое выйдет с опозданием.
   const [frameGate] = useState(createMapFrameGate);
   const selectionDirtyRef = useRef(true);
+  const zoneDirtyRef = useRef(true);
   // Нарисовано ли что-нибудь в живом слое: в тишине его не чистим каждый кадр заново.
   const liveShownRef = useRef(false);
   const liveDrawnAtRef = useRef(0);
@@ -835,6 +892,19 @@ export function FactoryGrid() {
     };
   }, [grid.tiles, buildingsById, showcase]);
 
+  /*
+   * Граница сети. Набор клеток собирается заново с каждой постройкой, а сеть при этом чаще всего та же: одинаковую
+   * границу отдаём прежним массивом, и слой линии не перерисовывается.
+   */
+  const lastBorderRef = useRef<number[]>([]);
+  const border = useMemo(() => {
+    const next = zoneBorder(poweredTiles, grid.width, grid.height);
+    const last = lastBorderRef.current;
+    if (next.length === last.length && next.every((v, i) => v === last[i])) return last;
+    lastBorderRef.current = next;
+    return next;
+  }, [poweredTiles, grid.width, grid.height]);
+
   useEffect(() => {
     if (!containerRef.current) return;
 
@@ -929,7 +999,9 @@ export function FactoryGrid() {
 
       const g = new PIXI.Graphics();
       graphicsRef.current = g;
-      world.addChild(g);
+      const cellLayer = new PIXI.Container();
+      const zone = new PIXI.Graphics();
+      world.addChild(cellLayer, g, zone);
 
       /*
        * Живые слои — своей render group: правка Graphics внутри группы заставляет pixi заново
@@ -1131,6 +1203,8 @@ export function FactoryGrid() {
       app.ticker.add(drawSelectionBox);
 
       layersRef.current = {
+        cells: { layer: cellLayer, items: [], used: 0 },
+        zone,
         icons: { layer: textLayer, items: [], used: 0 },
         unpowered,
         bars,
@@ -1142,6 +1216,7 @@ export function FactoryGrid() {
       redraw.invalidate();
       frameGate.sceneChanged();
       selectionDirtyRef.current = true;
+      zoneDirtyRef.current = true;
       liveShownRef.current = false;
       let frameFailed = false;
       // До отрисовки кадра (у неё приоритет ниже), поэтому новое видно в том же кадре.
@@ -1347,7 +1422,10 @@ export function FactoryGrid() {
         if (useGameStore.getState().galaxies.activePlatformId) {
           const drawer = document.querySelector<HTMLElement>('.hud-drawer')?.offsetWidth ?? 0;
           const freeW = drawer < vw * 0.6 ? vw - drawer : vw;
-          const freeH = Math.max(vh * 0.4, vh - PLATFORM_TOP_OFFSET_PX);
+          // Плашка бывает и строкой, и в полный рост: место под неё меряем (bigplan 77).
+          const banner = document.querySelector('.hud-free[data-map-notice] > *')?.getBoundingClientRect();
+          const top = banner && banner.height > 0 ? banner.bottom - app.canvas.getBoundingClientRect().top : 0;
+          const freeH = Math.max(vh * 0.4, vh - top);
           cam.zoom = clamp(Math.min(freeW / ws.w, freeH / ws.h) * 0.92, ZOOM_MIN, PLATFORM_FIT_ZOOM_MAX);
           cam.x = (freeW - ws.w * cam.zoom) / 2;
           cam.y = vh - freeH + (freeH - ws.h * cam.zoom) / 2;
@@ -1392,7 +1470,27 @@ export function FactoryGrid() {
         else if (rail) free.left = rail.right - origin.left;
         const guide = rectOf('.hud-guide');
         if (guide && guide.height > 0 && guide.width > (free.right - free.left) * 0.6) free.top = guide.bottom - origin.top;
+        // Полоса «в руке» или «выделено»: клетка под ней не видна так же, как под рельсом (bigplan 77).
+        const dock = rectOf('[data-map-dock]');
+        if (dock && dock.height > 0 && dock.width > (free.right - free.left) * 0.6) {
+          free.bottom = Math.min(free.bottom, dock.top - origin.top);
+        }
         return free;
+      };
+      const wholeView = (): ViewRect => ({ left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height });
+      /** Панель во весь экран свободной части не оставляет — тогда весь экран. */
+      const freeOrWhole = (): ViewRect => {
+        const free = freeArea();
+        return free.right > free.left && free.bottom > free.top ? free : wholeView();
+      };
+      const revealCells = (keys: readonly string[], anchor?: string) => {
+        const cam = camRef.current;
+        const cells = (anchor ? [anchor] : keys).map(cellOf).map(({ x, y }) => cellCenter(x, y));
+        if (cells.length === 0 || seesAny(cam, freeOrWhole(), cells)) return;
+        Object.assign(cam, centerIn(cells[0], cam.zoom, freeOrWhole()));
+        cam.interacted = true;
+        updateCameraClamp();
+        saveCameraThrottled(cam.x, cam.y, cam.zoom);
       };
 
       /*
@@ -1409,8 +1507,7 @@ export function FactoryGrid() {
         const { px, py } = cellCenter(target.x, target.y);
         const point = { x: px * cam.zoom + cam.x, y: py * cam.zoom + cam.y };
         // Базу, которую игрок сам увёл за край экрана, не возвращаем.
-        const screen = { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
-        if (!shownGrid.selected && !isInside(point, screen)) return;
+        if (!shownGrid.selected && !isInside(point, wholeView())) return;
         const { dx, dy } = revealShift(point, HEX_SIZE * cam.zoom, freeArea());
         if (dx === 0 && dy === 0) return;
         cam.x += dx;
@@ -1439,11 +1536,13 @@ export function FactoryGrid() {
         viewFrame = requestAnimationFrame(move);
       };
       const unwatchPanel = useUiStore.subscribe((now, before) => {
+        if (now.section !== before.section) leaveHandFor(now.section);
         if (now.mapHint !== before.mapHint) nextFrame(showHint);
         else if (now.section !== null && before.section === null) nextFrame(revealSelected);
       });
       const unwatchSelected = useGameStore.subscribe((now, before) => {
         if (now.grid === before.grid && now.galaxies === before.galaxies) return;
+        if (now.galaxies.activePlatformId !== before.galaxies.activePlatformId) emptyHand();
         if (activeGridOf(now).grid.selected !== activeGridOf(before).grid.selected) nextFrame(revealSelected);
       });
       const unwatchView = () => {
@@ -1458,11 +1557,21 @@ export function FactoryGrid() {
         // В сейве лежит камера базы, а на экране платформа (карта пересобрана, пока игрок на ней).
         fitCamera();
       } else if (typeof savedCam.cameraX === 'number' && typeof savedCam.cameraY === 'number' && typeof savedCam.cameraZoom === 'number') {
-        camRef.current.zoom = clamp(savedCam.cameraZoom, ZOOM_MIN, ZOOM_MAX);
-        camRef.current.x = savedCam.cameraX;
-        camRef.current.y = savedCam.cameraY;
-        camRef.current.interacted = true;
+        const cam = camRef.current;
+        cam.zoom = clamp(savedCam.cameraZoom, ZOOM_MIN, ZOOM_MAX);
+        cam.x = savedCam.cameraX;
+        cam.y = savedCam.cameraY;
+        // Сдвиг записан в пикселях того экрана: телефон после компьютера открывал пустоту за базой (bigplan 77).
+        if (savedCam.cameraCenter) Object.assign(cam, centerIn(savedCam.cameraCenter, cam.zoom, wholeView()));
+        cam.interacted = true;
         updateCameraClamp();
+        // Экран меньше прежнего: точка та же, а базы на нём может и не быть. Своё положение карта теряет только тогда.
+        const base = getBasePos(savedCam);
+        const homes = [base, ...Object.keys(savedCam.tiles).map(cellOf)].map(({ x, y }) => cellCenter(x, y));
+        if (!seesAny(cam, freeOrWhole(), homes)) {
+          Object.assign(cam, centerIn(cellCenter(base.x, base.y), cam.zoom, freeOrWhole()));
+          updateCameraClamp();
+        }
       } else {
         fitCamera();
       }
@@ -1475,6 +1584,38 @@ export function FactoryGrid() {
       const touches = new Map<number, { x: number; y: number }>();
       let pinch: PinchStart | null = null;
       let lastTap: MapTap | null = null;
+
+      /** Здание под точкой экрана: «x,y» или null. */
+      const buildingAt = (sx: number, sy: number): string | null => {
+        const wp = screenToWorld(sx, sy);
+        const gp = pixelToGrid(wp.x, wp.y);
+        const key = `${gp.x},${gp.y}`;
+        return activeGridOf(useGameStore.getState()).grid.tiles[key] ? key : null;
+      };
+
+      /*
+       * ДОЛГОЕ КАСАНИЕ НАЧИНАЕТ ВЫДЕЛЕНИЕ (bigplan 77). Клавиши Shift у пальца нет, и выделить два разных здания с
+       * телефона было нельзя вовсе: начать можно было только с «Выделить все такие же».
+       */
+      let longPress: ReturnType<typeof setTimeout> | undefined;
+      const stopLongPress = () => {
+        clearTimeout(longPress);
+        longPress = undefined;
+      };
+      const startLongPress = (sx: number, sy: number) => {
+        stopLongPress();
+        if (useShowcaseStore.getState().active) return;
+        const key = buildingAt(sx, sy);
+        if (!key || useUiStore.getState().selectedTiles.includes(key)) return;
+        longPress = setTimeout(() => {
+          longPress = undefined;
+          // Палец ещё на экране: это касание своё уже сделало и нажатием не станет.
+          panRef.current.candidate = false;
+          dropBuilding();
+          useGameStore.getState().selectTile(null);
+          useUiStore.getState().toggleSelectedTile(key);
+        }, LONG_PRESS_MS);
+      };
 
       /** Щипок по двум первым пальцам. Второй палец отменяет и касание, и перетаскивание. */
       const beginPinch = () => {
@@ -1490,7 +1631,9 @@ export function FactoryGrid() {
 
         if (e.pointerType === 'touch') {
           touches.set(e.pointerId, { x: sx, y: sy });
+          if (touches.size === 1) startLongPress(sx, sy);
           if (touches.size >= 2) {
+            stopLongPress();
             (app.canvas as any).setPointerCapture?.(e.pointerId);
             if (touches.size === 2) beginPinch();
             return;
@@ -1547,6 +1690,7 @@ export function FactoryGrid() {
        * его тоже поднимут.
        */
       const endTouch = (e: PointerEvent): boolean => {
+        stopLongPress();
         if (e.pointerType !== 'touch') return false;
         touches.delete(e.pointerId);
         if (!pinch) return false;
@@ -1657,15 +1801,13 @@ export function FactoryGrid() {
           if (useUiStore.getState().selectedTiles.length > 0) {
             /*
              * Пальцем клавишу Shift не зажать: пока что-то выделено, касание здания добавляет его или
-             * убирает (bigplan 73). Начинают выделение из инспектора или списка «Здания», снимают —
-             * крестиком полосы или касанием пустой клетки.
+             * убирает (bigplan 73). Начинают выделение долгим касанием здания, из инспектора или списка
+             * «Здания», снимают — крестиком полосы или касанием пустой клетки.
              */
             if (e.pointerType === 'touch') {
-              const wp = screenToWorld(sx, sy);
-              const gp = pixelToGrid(wp.x, wp.y);
-              const key = `${gp.x},${gp.y}`;
+              const key = buildingAt(sx, sy);
               lastTap = { x: e.clientX, y: e.clientY, at: e.timeStamp };
-              if (activeGridOf(useGameStore.getState()).grid.tiles[key]) useUiStore.getState().toggleSelectedTile(key);
+              if (key) useUiStore.getState().toggleSelectedTile(key);
               else useUiStore.getState().clearSelectedTiles();
               return;
             }
@@ -1726,6 +1868,8 @@ export function FactoryGrid() {
           const dx = sx - panRef.current.startX;
           const dy = sy - panRef.current.startY;
           if (Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
+            stopLongPress();
+            showMapTip(null);
             camRef.current.interacted = true;
             panRef.current.active = true;
             panRef.current.lastX = sx;
@@ -1733,12 +1877,25 @@ export function FactoryGrid() {
           }
           return;
         }
+
+        // Кнопка не нажата — мышь просто ведут над картой. У пальца наведения нет, а витрина подписана сама.
+        if (e.pointerType !== 'touch' && !useShowcaseStore.getState().active) {
+          const wp = screenToWorld(sx, sy);
+          const cell = pixelToGrid(wp.x, wp.y);
+          const key = `${cell.x},${cell.y}`;
+          const { zoom, x, y } = camRef.current;
+          const { px, py } = cellCenter(cell.x, cell.y);
+          const { grid: shownGrid } = activeGridOf(useGameStore.getState());
+          const vein = shownGrid.deposits?.[key] && !shownGrid.tiles[key];
+          showMapTip(vein ? { key, x: px * zoom + x, y: (py - HEX_HEIGHT / 2) * zoom + y } : null);
+        }
       };
 
       const onWheel = (e: WheelEvent) => {
         e.preventDefault();
 
         camRef.current.interacted = true;
+        showMapTip(null);
 
         const { x: sx, y: sy } = toScene(e);
 
@@ -1789,9 +1946,7 @@ export function FactoryGrid() {
       });
       ro.observe(containerEl);
 
-      const onPointerLeave = () => {
-        // No longer tracking link hover
-      };
+      const onPointerLeave = () => showMapTip(null);
 
       /*
        * ПОТЕРЯ ВИДЕОКОНТЕКСТА (аудит 12.2026, п. 182): сон, обновление драйвера, нехватка
@@ -1839,6 +1994,8 @@ export function FactoryGrid() {
         window.removeEventListener('keydown', onKeyDownLocal);
         window.removeEventListener('keyup', onKeyUpLocal);
         ro.disconnect();
+        stopLongPress();
+        showMapTip(null);
       };
 
       // Подписка на событие перехода к базе
@@ -1858,9 +2015,7 @@ export function FactoryGrid() {
 
         // База — в середине свободной части карты: на планшете середина экрана лежит под панелью
         // (bigplan 71). Панель во весь экран свободной части не оставляет — тогда по середине поля.
-        const free = freeArea();
-        const target = free.right > free.left ? free : { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
-        Object.assign(cam, centerIn(cellCenter(basePos.x, basePos.y), cam.zoom, target));
+        Object.assign(cam, centerIn(cellCenter(basePos.x, basePos.y), cam.zoom, freeOrWhole()));
         cam.interacted = true;
         
         updateCameraClampRef.current?.();
@@ -1868,15 +2023,15 @@ export function FactoryGrid() {
       });
 
       // Нажатие на мини-карту: масштаб не трогаем, точка — в середину свободной части.
-      const releaseCamera = provideCamera((px, py) => {
+      const moveTo = (px: number, py: number) => {
         const cam = camRef.current;
-        const free = freeArea();
-        const target = free.right > free.left ? free : { left: 0, top: 0, right: app.renderer.width, bottom: app.renderer.height };
-        Object.assign(cam, centerIn({ px, py }, cam.zoom, target));
+        Object.assign(cam, centerIn({ px, py }, cam.zoom, freeOrWhole()));
         cam.interacted = true;
         updateCameraClamp();
-        if (!useGameStore.getState().galaxies.activePlatformId) saveCameraThrottled(cam.x, cam.y, cam.zoom);
-      });
+        saveCameraThrottled(cam.x, cam.y, cam.zoom);
+      };
+      // Полоса выделения и панель к следующему кадру уже встали на место или ушли.
+      const releaseCamera = provideCamera({ moveTo, reveal: (keys, anchor) => nextFrame(() => revealCells(keys, anchor)) });
 
       // Добавляем отписку в cleanup
       const originalCleanup = cleanupRef.current;
@@ -1885,6 +2040,9 @@ export function FactoryGrid() {
         releaseCamera();
         unsubscribeGoToBase();
         unwatchView();
+        // Недописанное не дописываем: слот к этому моменту мог смениться, и камера ушла бы в чужую партию.
+        clearTimeout(cameraSaveRef.current.timer);
+        cameraSaveRef.current.timer = undefined;
       };
     })();
 
@@ -1975,6 +2133,7 @@ export function FactoryGrid() {
     badgeGfx?.clear();
     layers.unpowered.clear();
     layers.icons.used = 0;
+    layers.cells.used = 0;
 
     // НЕ удаляем детей - пул текстов управляется через visible
 
@@ -2009,6 +2168,8 @@ export function FactoryGrid() {
     // ступени обязана перерисовать сцену.
     const detail = mapDetail(cam.zoom);
     const { text: showText, fine: showDetailedText } = detail;
+    // Со зданием в руке граница сети видна с любого расстояния: по ней выбирают клетку (телефон боком — всегда издалека).
+    layers.zone.visible = detail.power || Boolean(grid.selectedBuildId);
 
     const cells = emptySceneCells(detail);
     cellsRef.current = cells;
@@ -2079,8 +2240,27 @@ export function FactoryGrid() {
       return t;
     };
 
-    const drawIcon = (key: string, glyph: string, x: number, y: number, alpha = 1) =>
-      drawTileIcon(layers.icons, key, glyph, x, y, alpha);
+    const drawIcon = (key: string, glyph: string, x: number, y: number, alpha = 1, tint?: number) =>
+      drawTileIcon(layers.icons, key, glyph, x, y, alpha, tint);
+    /** Залить клетку (или обвести: `ring`). `size` — доля клетки. */
+    const paintCell = (shape: CellShape, px: number, py: number, color: number, alpha: number, size = 1) => {
+      const sp = takeSprite(layers.cells, getCellTexture(shape));
+      sp.anchor.set(0.5);
+      sp.scale.set(CELL_TEXTURE_SCALE * size);
+      sp.position.set(px, py);
+      sp.tint = color;
+      sp.alpha = alpha;
+    };
+    /*
+     * Нарисовано ли это картинкой: ей ни подложка, ни цвет не нужны. Спрашиваем раз на вид, а не на клетку.
+     */
+    const visuals = getTileVisuals();
+    const artByKey = new Map<string, boolean>();
+    const hasArt = (key: string): boolean => {
+      let art = artByKey.get(key);
+      if (art === undefined) artByKey.set(key, (art = resolveTileVisual(key, visuals).art !== null));
+      return art;
+    };
 
     // Cells - рисуем только видимые
     const basePos = getBasePos(grid);
@@ -2099,6 +2279,9 @@ export function FactoryGrid() {
      */
     const hasTerrain = !!getTerrainTile();
     const buildingAlphaBoost = isZoomVeryLow ? 0.5 : 0.35;
+    // Белый значок на светлом песке давал контраст 1,5 (bigplan 77): под ним тёмная плитка, а голубая у неё — грань.
+    const plateColor = THEME_COLORS.cyberDark;
+    const outlined: Array<CellPoint & { mark: VeinMark }> = [];
     const lowZoomStrokeAlpha = 0.9;
     
     // Кэшируем цвета чтобы не обращаться к THEME_COLORS в цикле
@@ -2114,7 +2297,9 @@ export function FactoryGrid() {
 
     // Выбран потребитель (не источник) энергии — покрытие рисуется ярче (Scens/19, этап 3.3).
     const selectedBuildDef = grid.selectedBuildId ? buildingsById[grid.selectedBuildId] : undefined;
-    const coverageEmphasis = Boolean(selectedBuildDef) && !((selectedBuildDef?.powerGridRadius ?? 0) > 0);
+    // Добытчику сеть не красим: зелёным были залиты и клетки, где он не встанет, — его жилы выделены сами (bigplan 77).
+    const minerInHand = focus?.inHand === true;
+    const coverageEmphasis = Boolean(selectedBuildDef) && !minerInHand && !((selectedBuildDef?.powerGridRadius ?? 0) > 0);
     /*
      * Логистическая эффективность клетки. В игре — расстояние до базы и зон складов; на витрине
      * штраф стоит только там, где его показывают, иначе рамки «-N%» легли бы на весь каталог.
@@ -2147,41 +2332,44 @@ export function FactoryGrid() {
         let strokeAlpha = 0.6;
         let strokeWidth = 1;
 
+        // Плитка — пока на ней виден значок: издалека и под картинкой здание остаётся цветным пятном.
+        const onPlate = showText && (isBase || (hasBuilding && !hasArt(tileVisualKey('building', buildingId))));
         if (isBase) {
-             fill = COLOR_BASE_FILL;
-             alpha = 0.3;
+             fill = onPlate ? plateColor : COLOR_BASE_FILL;
+             alpha = onPlate ? PLATE_ALPHA : 0.3;
+             if (onPlate) {
+                 strokeColor = COLOR_BASE_FILL;
+                 strokeAlpha = 1;
+                 strokeWidth = 2;
+             }
         } else if (hasBuilding) {
              const isHighlighted = showcase
                ? Boolean(showcase.highlighted[k])
                : grid.highlightedBuildingId && buildingId === grid.highlightedBuildingId;
+             fill = onPlate ? plateColor : COLOR_BUILDING_FILL;
+             alpha = onPlate ? PLATE_ALPHA : buildingAlphaBoost;
              if (isHighlighted) {
                  /*
                   * Подсветка — гранью, а не заливкой (Scens/17, §5.3): заливка 60 % закрывала
                   * арт здания ровно тогда, когда игрок его ищет. Лёгкий тон оставлен, чтобы
                   * клетка выделялась и на низком зуме, где рамки тонкие.
                   */
-                 fill = COLOR_HIGHLIGHT_FILL;
-                 alpha = 0.1;
+                 if (!onPlate) {
+                     fill = COLOR_HIGHLIGHT_FILL;
+                     alpha = 0.1;
+                 }
                  strokeColor = COLOR_HIGHLIGHT_STROKE;
                  strokeAlpha = 1.0;
                  strokeWidth = 3;
-             } else {
-                 fill = COLOR_BUILDING_FILL;
-                 alpha = buildingAlphaBoost;
-                 if (isZoomVeryLow) {
-                     strokeColor = COLOR_BUILDING_STROKE;
-                     strokeAlpha = lowZoomStrokeAlpha;
-                     strokeWidth = 2;
-                 }
+             } else if (onPlate || isZoomVeryLow) {
+                 strokeColor = COLOR_BUILDING_STROKE;
+                 strokeAlpha = lowZoomStrokeAlpha;
+                 strokeWidth = onPlate ? 1.5 : 2;
              }
         }
         
-        // Draw Fill. Полностью прозрачную заливку не выдаём в Graphics: это лишний путь в
-        // батчере на каждую пустую клетку, а на карте их подавляющее большинство.
-        if (alpha > 0) {
-          traceCell(g, px, py);
-          g.fill({ color: fill, alpha });
-        }
+        // Полностью прозрачную заливку не выдаём: пустых клеток на карте подавляющее большинство.
+        if (alpha > 0) paintCell('fill', px, py, fill, alpha);
 
         /*
          * Draw Stroke (Conditional).
@@ -2192,7 +2380,9 @@ export function FactoryGrid() {
         const outlinesEmptyCell = !isBase && !hasBuilding;
         const shouldDrawStroke =
           (showText || (hasBuilding && isZoomVeryLow)) && !(hasTerrain && outlinesEmptyCell);
-        if (shouldDrawStroke) {
+        if (onPlate && strokeWidth < 2) {
+           paintCell('ring', px, py, strokeColor, strokeAlpha);
+        } else if (shouldDrawStroke) {
            const finalAlpha = strokeAlpha * (showText ? 0.5 : 1);
            traceCell(g, px, py);
            g.stroke({ color: strokeColor, width: strokeWidth, alpha: finalAlpha });
@@ -2202,15 +2392,15 @@ export function FactoryGrid() {
         if (detail.power) {
              const isPowered = poweredTiles.has(k);
              
-             // 1. Green overlay for powered tiles
-             if (isPowered) {
-                  traceCell(g, px, py);
-                  /*
-                   * Выбран потребитель энергии — покрытие ярче (Scens/19, этап 3.3): игрок
-                   * выбирает клетку и должен видеть, где здание будет запитано, а где встанет
-                   * молча (ловушка радиуса из Scens/18, §7). Без выбора — прежний фон.
-                   */
-                  g.fill({ color: THEME_COLORS.cyberGreen, alpha: coverageEmphasis ? 0.22 : 0.08 });
+             /*
+              * 1. Зона энергосети. Выбран потребитель — покрытие ярче (Scens/19, этап 3.3): игрок выбирает клетку и
+              * должен видеть, где здание будет запитано, а где встанет молча (ловушка радиуса из Scens/18, §7). Вне
+              * сети — редкая штриховка: одного оттенка мало тому, кто не отличает зелёный от песка (bigplan 77).
+              * Добытчику зону не красим вовсе: клетки, куда ставить, выделены сами.
+              */
+             if (!onPlate && !minerInHand) {
+                 if (isPowered) paintCell('fill', px, py, THEME_COLORS.cyberGreen, coverageEmphasis ? 0.22 : 0.08);
+                 else if (coverageEmphasis && !hasBuilding) paintCell('hatch', px, py, THEME_COLORS.cyberBlack, 0.35);
              }
 
              // 2. Logic for buildings (Source icons, Warnings)
@@ -2415,25 +2605,47 @@ export function FactoryGrid() {
                */
               const { exhausted, left } = depositView(depositReserves, k);
               cells.deposits.push({ key: k, mined: false });
+              const mark = veinMark(focus, dep, onPlatform || poweredTiles.has(k));
+              const quiet = mark === 'muted' ? MUTED_VEIN_ALPHA : 1;
               if (exhausted) {
-                drawIcon('special:deposit_exhausted', RUIN_ICON, px, py);
+                // Тёмным: выработанная жила не должна спорить с живыми.
+                drawIcon('special:deposit_exhausted', RUIN_ICON, px, py, 0.55 * quiet, THEME_COLORS.cyberBlack);
               } else {
                 /*
-                 * Насыщенность = остаток жилы. Диапазон зависит от того, картинка это или
-                 * глиф: блёклый монохромный значок читается как «подсказка потише», а цветной
-                 * арт на альфе 0.3 выглядит грязью на песке, а не нефтяным озером.
+                 * Насыщенность = остаток жилы. Картинке хватает её самой, а значку нужны тёмная подложка и свой цвет:
+                 * белые на песке не читались и не отличались одна от другой (bigplan 77). Приглушённая жила — без
+                 * подложки, иначе тёмные пятна спорили бы с той, о которой речь.
                  */
                 const key = tileVisualKey('deposit', dep);
-                const hasArt = resolveTileVisual(key, getTileVisuals()).art !== null;
-                const alpha = hasArt ? 0.7 + left * 0.3 : 0.25 + left * 0.35;
-                drawIcon(key, getDepositEmoji(dep), px, py, alpha);
+                const art = hasArt(key);
+                if (!art && mark !== 'muted') paintCell('fill', px, py, plateColor, 0.62, 0.72);
+                const fade = mark === 'plain' || mark === 'muted' ? (art ? 0.7 + left * 0.3 : 0.6 + left * 0.4) : 1;
+                drawIcon(key, getDepositEmoji(dep), px, py, fade * quiet, veinColor(dep as DepositType));
+                if (mark !== 'plain' && mark !== 'muted') outlined.push({ px, py, mark });
               }
             }
           }
         }
       }
     }
-    
+
+    /*
+     * Жилы, о которых сейчас речь: светлая черта по тёмной, как у «Показать где», — одноцветная терялась на песке.
+     * Под током — зелёным и с заливкой, без тока — жёлтым и со значком: одного цвета и тут мало.
+     */
+    for (const { px, py, mark } of outlined) {
+      const color =
+        mark === 'place' ? THEME_COLORS.cyberGreen : mark === 'unpowered' ? THEME_COLORS.cyberYellow : THEME_COLORS.cyberText;
+      if (mark === 'place') paintCell('fill', px, py, color, 0.35);
+      traceCell(g, px, py, 1);
+      g.stroke({ color: THEME_COLORS.cyberBlack, width: 5, alpha: 0.85 });
+      traceCell(g, px, py, 1);
+      g.stroke({ color, width: 2.5 });
+      if (mark === 'unpowered' && showDetailedText) {
+        drawIcon('special:warning', '⚠', px - iconSpan * 0.42, py - iconSpan * 0.5, 1, THEME_COLORS.cyberYellow);
+      }
+    }
+
     /*
      * Заголовки секций витрины. Стоят на пустых строках (их обеспечивает showcaseGrid), по
      * высоте — посередине между чётной и нечётной клеткой строки: на гексах нечётные столбцы
@@ -2509,8 +2721,7 @@ export function FactoryGrid() {
       for (const key of coveredTiles) {
          const [x, y] = key.split(',').map(Number);
          const { px, py } = cellCenter(x, y);
-         traceCell(g, px, py);
-         g.fill({ color: THEME_COLORS.cyberBlue, alpha: 0.06 });
+         paintCell('fill', px, py, THEME_COLORS.cyberBlue, 0.06);
       }
 
       // Подсвечиваем здания с логистическим штрафом оранжевой рамкой
@@ -2559,8 +2770,9 @@ export function FactoryGrid() {
     g.circle(baseMarkerCenter.px, baseMarkerCenter.py, 8).fill({ color: THEME_COLORS.cyberGreen, alpha: 0.8 });
 
     hideUnusedSprites(layers.icons);
+    hideUnusedSprites(layers.cells);
     return drawnCells;
-  }, [grid, showcase, readLive, buildingsById, buildingInfo, activeLogisticsHubs, poweredTiles, onPlatform, penaltyReduction]);
+  }, [grid, showcase, readLive, buildingsById, buildingInfo, activeLogisticsHubs, poweredTiles, onPlatform, penaltyReduction, focus]);
 
   /** Полосы эффективности. Дешевле всей сцены: сменился один вход — здания и значки на месте. */
   const drawBars = useCallback(() => {
@@ -2594,7 +2806,9 @@ export function FactoryGrid() {
     const cells = cellsRef.current;
     const nowMs = Date.now();
 
-    if (cells.unpowered > 0) layers.unpowered.alpha = Math.sin(nowMs / 500) * 0.2 + 0.6;
+    // «Меньше движения»: вместо мигания — ровная яркость (utils/motion.ts, bigplan 77).
+    const still = motionReduced();
+    if (cells.unpowered > 0) layers.unpowered.alpha = still ? 0.85 : Math.sin(nowMs / 500) * 0.2 + 0.6;
 
     /*
      * БОЕВАЯ ИНДИКАЦИЯ (bigplan 39).
@@ -2641,7 +2855,7 @@ export function FactoryGrid() {
 
     if (hinted) {
       const { px, py } = cellCenter(hint.x, hint.y);
-      const wave = (nowMs % 900) / 900;
+      const wave = still ? 0 : (nowMs % 900) / 900;
       // Вторая рамка расходится от клетки: неподвижную среди цветных жил не заметить.
       for (const [inset, alpha] of [[-3, 1], [-3 - wave * 22, 1 - wave]] as const) {
         // Светлая по тёмной: одноцветная терялась на песке того же оранжевого (bigplan 73).
@@ -2654,7 +2868,7 @@ export function FactoryGrid() {
 
     if (alarm) {
       // Общий пульс тревоги: одна фаза на все индикаторы, иначе рамки мигают вразнобой и рябят.
-      const pulse = 0.55 + Math.sin(nowMs / 220) * 0.35;
+      const pulse = still ? 0.8 : 0.55 + Math.sin(nowMs / 220) * 0.35;
       /*
        * Радиус больше, чем у дуги стройки (0.78): разводим их, иначе две дуги идут по одному
        * следу и сливаются.
@@ -2700,7 +2914,7 @@ export function FactoryGrid() {
            * ДВИЖЕНИЕ отличает стреляющую турель от просто подсвеченной клетки —
            * статичную рамку глаз принимает за очередное предупреждение.
            */
-          const spin = (nowMs / 320) % (Math.PI * 2);
+          const spin = still ? 0 : (nowMs / 320) % (Math.PI * 2);
           const arc = Math.PI * 0.35;
           for (const dir of [0, Math.PI]) {
             const a0 = spin + dir;
@@ -2793,6 +3007,38 @@ export function FactoryGrid() {
     hideUnusedSprites(layers.liveIcons);
   }, [showcase, showcaseCombat, baseDefenseCounts, isPeacefulMap, onPlatform, worldSize, grid, frameGate]);
 
+  /** Докуда дотянется ток от источника в руке. */
+  const handRadius = buildingsById[grid.selectedBuildId ?? '']?.powerGridRadius ?? 0;
+  /**
+   * ГРАНИЦА ЭНЕРГОСЕТИ (bigplan 77): «здесь ток есть, здесь нет» держалось на одном оттенке зелёного. Отдельным слоем и
+   * на всё поле сразу: меняется она вместе с сетью, а не с каждой перерисовкой сцены.
+   */
+  const drawZone = useCallback(() => {
+    const layers = layersRef.current;
+    if (!layers) return;
+    const g = layers.zone;
+    g.clear();
+    const line = (edges: readonly number[], color: number, width: number, alpha: number) => {
+      if (edges.length === 0) return;
+      for (const [w, c, a] of [[width + 2.5, THEME_COLORS.cyberBlack, alpha * 0.7], [width, color, alpha]] as const) {
+        for (let i = 0; i < edges.length; i += 4) g.moveTo(edges[i], edges[i + 1]).lineTo(edges[i + 2], edges[i + 3]);
+        g.stroke({ color: c, width: w, alpha: a, cap: 'round' });
+      }
+    };
+    // Со зданием в руке границу ищут глазами, без него она лишь напоминает о себе.
+    const armed = grid.selectedBuildId !== null && grid.selectedBuildId !== undefined;
+    line(border, THEME_COLORS.cyberGreen, armed ? 2.5 : 1.5, armed ? 1 : 0.55);
+
+    // Генератор «сначала»: куда его поставить, чтобы ток дошёл до клетки, ради которой за ним пошли.
+    if (!handReturn || onPlatform || handRadius <= 0) return;
+    line(zoneBorder(cellsAround(handReturn.x, handReturn.y, handRadius), grid.width, grid.height), THEME_COLORS.cyberText, 3, 1);
+    const { px, py } = cellCenter(handReturn.x, handReturn.y);
+    traceCell(g, px, py, 1);
+    g.stroke({ color: THEME_COLORS.cyberBlack, width: 5, alpha: 0.85 });
+    traceCell(g, px, py, 1);
+    g.stroke({ color: THEME_COLORS.cyberYellow, width: 2.5 });
+  }, [border, grid.width, grid.height, grid.selectedBuildId, handRadius, handReturn, onPlatform]);
+
   /** Рамки выбранной клетки и массового выделения. */
   const drawSelection = useCallback(() => {
     const layers = layersRef.current;
@@ -2802,9 +3048,12 @@ export function FactoryGrid() {
 
     if (selected) {
       const selPos = cellCenter(selected.x, selected.y);
-      // Отрицательный inset — рамка чуть ШИРЕ клетки, чтобы не сливаться с её обводкой.
+      // Отрицательный inset — рамка чуть ШИРЕ клетки, чтобы не сливаться с её обводкой. Светлая по
+      // тёмной: одна зелёная черта на светлом песке терялась (bigplan 77).
       traceCell(g, selPos.px, selPos.py, -2);
-      g.stroke({ color: THEME_COLORS.cyberGreen, width: 2.5, alpha: 0.9 });
+      g.stroke({ color: THEME_COLORS.cyberBlack, width: 6.5, alpha: 0.85 });
+      traceCell(g, selPos.px, selPos.py, -2);
+      g.stroke({ color: THEME_COLORS.cyberGreen, width: 3.5 });
     }
 
     /*
@@ -2820,7 +3069,9 @@ export function FactoryGrid() {
       const p = cellCenter(gx, gy);
       // Только грань, без заливки (Scens/17, §5.3): выделенные клетки должны оставаться видны.
       traceCell(g, p.px, p.py, -1);
-      g.stroke({ color: THEME_COLORS.cyberYellow, width: 2, alpha: 0.95 });
+      g.stroke({ color: THEME_COLORS.cyberBlack, width: 5.5, alpha: 0.8 });
+      traceCell(g, p.px, p.py, -1);
+      g.stroke({ color: THEME_COLORS.cyberYellow, width: 2.5 });
     }
   }, [selected, selectedTiles, showcase]);
 
@@ -2835,6 +3086,9 @@ export function FactoryGrid() {
   useEffect(() => {
     selectionDirtyRef.current = true;
   }, [drawSelection, tileVisualRevision]);
+  useEffect(() => {
+    zoneDirtyRef.current = true;
+  }, [drawZone, tileVisualRevision]);
   // Предел чёткости правит администратор: новое значение видно сразу, без перезагрузки страницы.
   useEffect(() => {
     const renderer = appRef.current?.renderer;
@@ -2879,6 +3133,11 @@ export function FactoryGrid() {
         drawSelection();
         frameGate.sceneChanged();
       }
+      if (zoneDirtyRef.current) {
+        zoneDirtyRef.current = false;
+        drawZone();
+        frameGate.sceneChanged();
+      }
 
       // Запас в 4 мс: кадры приходят не ровно, и без него 20 раз в секунду превращались бы в 15.
       if (what === 'scene' || frame.now - liveDrawnAtRef.current >= 1000 / MAP_FX_FPS.get() - 4) {
@@ -2886,7 +3145,7 @@ export function FactoryGrid() {
         drawLive();
       }
     };
-  }, [redraw, frameGate, readLive, drawScene, drawBars, drawLive, drawSelection, grid]);
+  }, [redraw, frameGate, readLive, drawScene, drawBars, drawLive, drawSelection, drawZone, grid]);
 
   const placementQuestion = useMemo(() => (pendingPlacement ? placementCheckAt(pendingPlacement) : null), [pendingPlacement]);
 
@@ -2920,6 +3179,8 @@ export function FactoryGrid() {
         </div>
       )}
 
+      {!showcase && <MapTip />}
+
       {/* Модальное окно предупреждений */}
       {placementQuestion && (
         <ProximityWarningModal
@@ -2931,10 +3192,7 @@ export function FactoryGrid() {
           onCancel={cancelPlacement}
           onTakeGenerator={
             placementQuestion.check.quality === 'unpowered' && !onPlatform
-              ? () => {
-                  cancelPlacement();
-                  takeBuilding('generator_mk1');
-                }
+              ? takeGeneratorFirst
               : undefined
           }
         />
