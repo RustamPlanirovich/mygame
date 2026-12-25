@@ -92,7 +92,7 @@ export const ProductionChart = memo(function ProductionChart({
     return (
       <Panel title={title} icon={icon}>
         <p className="text-xs text-content-muted">
-          Сейчас <span className="font-mono text-content-primary">{formatRate(now)}</span>. Копим историю: график появится со второй точки.
+          Сейчас <span className="font-mono text-content-primary">{formatRate(now)}</span> · копим историю
         </p>
       </Panel>
     );

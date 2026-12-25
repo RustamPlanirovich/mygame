@@ -33,6 +33,7 @@ import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { LOW_SCREEN, usePanelFullscreen } from '../../hooks/usePanelFullscreen';
 import { PriceLine } from './build/BuildRow';
 import { useActiveGrid } from './inspector/useActiveGrid';
+import { IconText } from '../ui/icons';
 
 function keyToCoord(key: string): GridCoord {
   const comma = key.indexOf(',');
@@ -88,7 +89,7 @@ function PauseNote({ plan, onPlatform }: { plan: BulkUpgradePlan; onPlatform: bo
   }
   return (
     <p className="text-content-muted">
-      На это время выпуск встанет{energy > 0 && ` (−${formatNumber(energy)} ⚡/с)`}.
+      На это время выпуск встанет<IconText>{energy > 0 && ` (−${formatNumber(energy)} ⚡/с)`}</IconText>.
     </p>
   );
 }

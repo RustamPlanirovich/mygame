@@ -13,6 +13,7 @@ import { supportLevel, supportRole } from '../../../core/systems/supportUpkeep';
 import type { TileRates } from '../../../core/systems/tileRates';
 import { Fold } from '../../ui';
 import type { BuildingTileContext, TilePlacement } from './model';
+import { GameIcon } from '../../ui/icons';
 
 export function FlowFold({
   ctx,
@@ -90,7 +91,7 @@ export function FlowFold({
             Энергия{' '}
             <span className="tabular-nums text-content-primary">
               {/* У стоящего здания «−0.00» выглядело расходом. */}
-              {flow !== undefined && energy.now < 0.005 ? '0' : `${energy.sign}${formatNumber(flow === undefined ? energy.passport : D(energy.now))}`} ⚡/с
+              {flow !== undefined && energy.now < 0.005 ? '0' : `${energy.sign}${formatNumber(flow === undefined ? energy.passport : D(energy.now))}`} <GameIcon icon="⚡" />/с
             </span>
             {flow !== undefined && (
               <span className="text-content-muted">

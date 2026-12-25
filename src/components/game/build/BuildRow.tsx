@@ -49,7 +49,7 @@ export function PriceLine({
       )}
       {parts.map(([res, n]) => (
         <span key={res} className={`whitespace-nowrap ${shortage.missing[res] ? 'text-danger' : ''}`}>
-          {res === 'energy' ? `${formatPrice(n)} ⚡` : `${resourceLabel(res)} ${formatPrice(n)}`}
+          <IconText>{res === 'energy' ? `${formatPrice(n)} ⚡` : `${resourceLabel(res)} ${formatPrice(n)}`}</IconText>
           {baseStock && <span className="text-content-muted"> (на базе {formatNumber(baseStock[res].amount)})</span>}
         </span>
       ))}

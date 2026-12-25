@@ -205,7 +205,7 @@ export function Switch({
       {children && (
         <span className="min-w-0 flex-1 text-left">
           {children}
-          {hint && <span className="block text-xs font-normal text-content-muted">{hint}</span>}
+          {hint && <span className="block text-xs font-normal text-content-muted">{withIcons(hint)}</span>}
         </span>
       )}
       <span aria-hidden="true" className="switch-track">
@@ -629,7 +629,7 @@ export function ActionButton({
       </button>
       {reason && (
         <p id={reasonId} className="mt-0.5 text-xs text-warning">
-          {reason}
+          {withIcons(reason)}
         </p>
       )}
     </div>

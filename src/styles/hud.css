@@ -1449,6 +1449,10 @@ body[data-hud] {
     inset 0 1px 0 rgb(var(--hud-glow) / 0.16),
     0 0 22px rgb(var(--hud-glow) / 0.1);
 }
+/* «Склад» открывается поверх раздела, который был открыт: сквозь полупрозрачный фон читались его строки (bigplan 77). */
+[data-hud] .hud-drawer.hud-drawer--over {
+  background-color: rgb(var(--c-ink-900));
+}
 [data-hud='command'] .hud-drawer-header {
   border-bottom: 1px solid rgb(var(--hud-glow) / 0.3);
   background: linear-gradient(90deg, rgb(var(--hud-glow) / 0.16), transparent 78%);

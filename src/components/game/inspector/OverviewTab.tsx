@@ -359,7 +359,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       return (
         <>
           <StatusLine tone="off">{powerRules.length > 0 ? 'Стоит: остановлено правилом' : 'Стоит: выключено'}</StatusLine>
-          <Hint>Ничего не выпускает и не тратит.{gives && ` Включённое даёт: ${gives}.`}</Hint>
+          <Hint>Ничего не выпускает и не тратит.<IconText>{gives && ` Включённое даёт: ${gives}.`}</IconText></Hint>
         </>
       );
     }
@@ -385,7 +385,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
               , потребителя этого ресурса или продайте излишек.
             </Hint>
           )}
-          {gives && <Hint>Должно давать: {gives}</Hint>}
+          {gives && <Hint>Должно давать: <IconText>{gives}</IconText></Hint>}
         </>
       );
     }
@@ -395,7 +395,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       return (
         <>
           <PlatformTileNotice state={platformTileState} />
-          {gives && <Hint>По паспорту на этом уровне: {gives}</Hint>}
+          {gives && <Hint>По паспорту на этом уровне: <IconText>{gives}</IconText></Hint>}
         </>
       );
     }
@@ -406,7 +406,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       <>
         <StatusLine tone={stands ? 'bad' : weak ? 'warn' : 'ok'}>
           {stands ? `Стоит: ${cut?.label ?? 'условия'} ${formatPercent(cut?.value ?? 0, 0)}` : defense && !givesAt(level) ? 'Готово к бою' : 'Работает'}
-          {gives && <span className="font-normal text-content-secondary"> · {gives}</span>}
+          {gives && <span className="font-normal text-content-secondary"> · <IconText>{gives}</IconText></span>}
         </StatusLine>
         {defenseGap && (
           <Hint>
@@ -428,7 +428,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       <section className="space-y-1.5">
         {status()}
         {/* Строящееся и выключенное не тратит — строка выше так и говорит. */}
-        {!isRuined && !activeJob && !isDisabled && takes && <Hint>Берёт: {takes}</Hint>}
+        {!isRuined && !activeJob && !isDisabled && takes && <Hint>Берёт: <IconText>{takes}</IconText></Hint>}
         {/*
           Правило сильнее ручного нажатия: оно перещёлкнет обратно на ближайшей проверке. Молча
           возвращающаяся кнопка читается как поломка, поэтому называем виновника (bigplan 42).

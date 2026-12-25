@@ -272,7 +272,7 @@ export function WarehousePopover(props: {
   return createPortal(
     <aside
       ref={panelRef}
-      className="hud-drawer absolute bottom-0 right-0 top-0 z-30 flex w-full flex-col border-l shadow-elev-4 sm:w-[400px] xl:w-[420px]"
+      className="hud-drawer hud-drawer--over absolute bottom-0 right-0 top-0 z-30 flex w-full flex-col border-l shadow-elev-4 sm:w-[400px] xl:w-[420px]"
       role="dialog"
       aria-label="Склад"
     >
