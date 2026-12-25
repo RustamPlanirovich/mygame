@@ -23,7 +23,7 @@ export interface PartySummary {
   buildings: number | null;
   credits: string | null;
   qp: number | null;
-  /** Сколько наиграно. Нет — у партии на экране и у сервера старой сборки. */
+  /** Сколько наиграно. Нет — у сервера старой сборки. */
   playedSeconds?: number | null;
   sandbox: boolean;
 }

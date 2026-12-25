@@ -66,7 +66,7 @@ export async function keepProgressBeforeLeaving(confirm: Confirm): Promise<boole
       title: 'Партия открыта в другом месте',
       message:
         `Сделанное в этой вкладке${unsavedSinceText(Date.now())} не записано: партию ведёт другая вкладка или устройство.\n\n` +
-        'Отложить его копией — она останется в «Сохранениях» → «Мои копии».',
+        'Отложите его копией: она останется в «Сохранениях» → «Мои копии».',
       type: 'warning',
       confirmText: 'Отложить копией и уйти',
       cancelText: 'Остаться',

@@ -321,7 +321,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           autoRetry={isTemporaryLoadError(loadError)}
           busy={gameLoading}
         >
-          <button type="button" className="btn" onClick={openSaves}>
+          <button type="button" className="btn btn-block hud-touch" onClick={openSaves}>
             Сохранения
           </button>
         </BootScreen>

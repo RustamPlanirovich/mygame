@@ -249,6 +249,11 @@ export function resolveRunMap(state: GameState, target: MapId | undefined): MapI
   return isMapUnlocked(def, mapUnlockProgressOf(state)) ? target : STARTER_MAP_ID;
 }
 
+/** Наиграно вместе с идущим сеансом, секунды: в записи он приписывается, а на экране ещё идёт. */
+export const playtimeSecondsOf = ({ stats }: Pick<GameState, 'stats'>): number =>
+  (stats?.totalPlayTime ?? 0) +
+  (stats?.currentSessionStart ? Math.floor((Date.now() - stats.currentSessionStart) / 1000) : 0);
+
 /**
  * Прогресс игрока в том виде, в каком его читают требования карт.
  *
@@ -257,10 +262,7 @@ export function resolveRunMap(state: GameState, target: MapId | undefined): MapI
  * оказалась бы закрытой.
  */
 export function mapUnlockProgressOf(state: GameState): MapUnlockProgress {
-  const stats = state.stats;
-  const playtimeSeconds =
-    (stats?.totalPlayTime ?? 0) +
-    (stats?.currentSessionStart ? Math.floor((Date.now() - stats.currentSessionStart) / 1000) : 0);
+  const playtimeSeconds = playtimeSecondsOf(state);
 
   return {
     unlockedTechnologies: new Set(

@@ -8,7 +8,7 @@
  */
 import type { GameState, PrestigeState, PrestigeUpgradeId } from '../gameTypes';
 import { getRunStartCurrency } from '../constants/initialState';
-import { getMapDefinition } from '../constants/maps';
+import { getMapDefinition, isSandboxMap } from '../constants/maps';
 import { getUpgradeEffect } from '../constants/prestige';
 import { TECHNOLOGIES } from '../constants/technologies';
 import { D } from '../math/format';
@@ -17,6 +17,13 @@ import { D } from '../math/format';
 export function isRunEmpty(state: Pick<GameState, 'grid' | 'galaxies'>): boolean {
   return Object.keys(state.grid.tiles).length === 0 && state.galaxies.platforms.length === 0;
 }
+
+/**
+ * Песочница, начатая отдельной игрой (bigplan 77): улететь в неё из своей партии можно только престижем, значит, хотя бы
+ * один уже есть. Из отдельной игры возвращаются не на планету, а к прежней партии — в «Сохранения».
+ */
+export const isSandboxGame = (state: { maps: Pick<GameState['maps'], 'currentMapId'>; prestige: Pick<PrestigeState, 'prestigeCount'> }): boolean =>
+  isSandboxMap(state.maps.currentMapId) && state.prestige.prestigeCount === 0;
 
 /** Действует ли улучшение только в начале забега. «Трансценденция» удваивает стартовые валюты. */
 export function givesStartBonus(id: PrestigeUpgradeId): boolean {

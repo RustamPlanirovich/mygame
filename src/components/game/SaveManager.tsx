@@ -230,7 +230,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
         : `Игра откроется с партии: ${what}.`,
       type: 'warning',
       confirmText: 'Открыть',
-      cancelText: 'Остаться',
+      cancelText: session.loaded ? 'Остаться' : 'Отмена',
     });
 
   type Opened = Awaited<ReturnType<typeof openSaveVersion>>;
@@ -363,10 +363,12 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     act(async () => {
       const agreed = await confirm({
         title: `Перейти в игру «${gameTitle(slot.name)}»?`,
-        message: 'Нынешняя партия запишется — к ней можно вернуться из этого же окна.',
+        message: session.loaded && !stop
+          ? 'Нынешняя партия запишется — к ней можно вернуться из этого же окна.'
+          : 'Эта игра останется в списке — к ней можно вернуться из этого же окна.',
         type: 'warning',
         confirmText: 'Перейти',
-        cancelText: 'Остаться',
+        cancelText: session.loaded ? 'Остаться' : 'Отмена',
       });
       if (!agreed || !(await keepProgressBeforeLeaving(confirm))) return;
       const result = await switchGameSlot(slot.id);

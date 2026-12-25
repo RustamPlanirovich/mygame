@@ -3,7 +3,8 @@ import { D } from '../math/format';
 import { INITIAL_ASCENSION, INITIAL_GALAXIES, INITIAL_PRESTIGE, INITIAL_RESEARCH } from '../constants/initialState';
 import type { GameState, PrestigeUpgradeId } from '../gameTypes';
 import { TECHNOLOGIES } from '../constants/technologies';
-import { givesStartBonus, isRunEmpty, startBonusNow } from './runStart';
+import { SANDBOX_MAP_ID } from '../constants/maps';
+import { givesStartBonus, isRunEmpty, isSandboxGame, startBonusNow } from './runStart';
 
 const run = (over: Record<string, unknown> = {}) =>
   ({
@@ -23,6 +24,13 @@ describe('стартовый бонус, купленный до первого 
     expect(isRunEmpty(run())).toBe(true);
     expect(isRunEmpty(run({ grid: { tiles: { '1,1': 'mine' } } }))).toBe(false);
     expect(isRunEmpty(run({ galaxies: { ...INITIAL_GALAXIES, platforms: [{}] } }))).toBe(false);
+  });
+
+  it('песочница отдельной игрой — та, куда не летели престижем (bigplan 77)', () => {
+    const sandbox = { maps: { currentMapId: SANDBOX_MAP_ID } };
+    expect(isSandboxGame(run(sandbox))).toBe(true);
+    expect(isSandboxGame(run({ ...sandbox, prestige: { ...INITIAL_PRESTIGE, prestigeCount: 1 } }))).toBe(false);
+    expect(isSandboxGame(run())).toBe(false);
   });
 
   it('приходит сразу — ровно прибавка купленного уровня', () => {
