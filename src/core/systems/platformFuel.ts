@@ -36,6 +36,11 @@ export const oldPlatformFuelGrace = (): number => FUEL_GRACE_MINUTES.get() * 60;
 const STOPPED_SHARE = 0.01;
 /** Когда запаса мало: столько примерно и нужно, чтобы снарядить караван и дождаться его. */
 const LOW_SECONDS = 10 * 60;
+/**
+ * И при этом бак пустеет: полного бака базового размера хватает станции меньше чем на десять минут, и «привезите
+ * бензин» висело на карточке сразу после того, как его привезли (bigplan 77).
+ */
+const LOW_FILL = 1 / 3;
 
 export type FuelTone = 'ok' | 'warning' | 'danger';
 
@@ -51,7 +56,7 @@ export function platformFuelLine(fuel: PlatformFuel): { text: string; tone: Fuel
   if (fuel.share < 1) return { tone: 'warning', text: `Топлива не хватает: ${name}. Станции работают на ${formatPercent(fuel.share, 0)}.` };
   if (fuel.left === null) return { tone: 'ok', text: `Топливо: ${name}, запас не убывает.` };
   return {
-    tone: fuel.left < LOW_SECONDS ? 'warning' : 'ok',
+    tone: fuel.left < LOW_SECONDS && (fuel.fill ?? 0) < LOW_FILL ? 'warning' : 'ok',
     text: `Топливо: ${name}, хватит на ${formatRemaining(fuel.left * 1000)}.`,
   };
 }

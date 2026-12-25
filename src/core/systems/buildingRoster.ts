@@ -16,7 +16,7 @@ import { isInputMissing } from './inputShortage';
 import { isStorageFull } from './storageAlarm';
 
 export type RosterProblem =
-  | { kind: 'ruined' | 'unpowered' | 'off' | 'no_deposit' | 'policy' }
+  | { kind: 'ruined' | 'unpowered' | 'no_fuel' | 'off' | 'no_deposit' | 'policy' }
   | { kind: 'input' | 'full'; resource?: ResourceType };
 
 export interface RosterIssue {
@@ -51,7 +51,7 @@ export interface RosterJob {
 type RosterState = Pick<GameState, 'buildings' | 'resources' | 'grid'>;
 
 /** Чем раньше в списке, тем важнее: при равном счёте называем то, что само не пройдёт. */
-const SEVERITY: readonly RosterProblem['kind'][] = ['ruined', 'unpowered', 'no_deposit', 'policy', 'input', 'full', 'off'];
+const SEVERITY: readonly RosterProblem['kind'][] = ['ruined', 'no_fuel', 'unpowered', 'no_deposit', 'policy', 'input', 'full', 'off'];
 
 const problemKey = (problem: RosterProblem): string =>
   'resource' in problem && problem.resource ? [problem.kind, problem.resource].join(':') : problem.kind;
@@ -59,6 +59,7 @@ const problemKey = (problem: RosterProblem): string =>
 const PLATFORM_PROBLEM: Partial<Record<PlatformTileState, RosterProblem>> = {
   no_deposit: { kind: 'no_deposit' },
   no_power: { kind: 'unpowered' },
+  no_fuel: { kind: 'no_fuel' },
   no_input: { kind: 'input' },
   storage_full: { kind: 'full' },
 };
@@ -173,8 +174,11 @@ export function baseRoster({ buildings, resources, grid }: RosterState, autoStop
   });
 }
 
-/** Здания платформы: причину простоя каждой клетки уже назвал её собственный тик. */
-export function platformRoster(platform: SpacePlatform): RosterGroup[] {
-  const byId = new Map(platform.buildings.map((b) => [b.id, b]));
+/**
+ * Здания платформы: причину простоя каждой клетки уже назвал её собственный тик. Каталог общий с базой: список
+ * `platform.buildings` постройка не заполняет, и раздел отвечал «Зданий пока нет» (bigplan 77).
+ */
+export function platformRoster(platform: Pick<SpacePlatform, 'grid' | 'status'>, buildings: readonly Building[]): RosterGroup[] {
+  const byId = new Map(buildings.map((b) => [b.id, b]));
   return collect(platform.grid, byId, (key) => PLATFORM_PROBLEM[platform.status?.tileStates[key] ?? 'working'] ?? null);
 }

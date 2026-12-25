@@ -9,6 +9,7 @@
 import type Decimal from 'break_eternity.js';
 import type { LostPlatform, ResourceType } from '../gameTypes';
 import { GALAXIES } from '../constants/galaxies';
+import { platformTitle } from '../i18n/label';
 import { formatNumber, formatPercent } from '../math/format';
 import { formatRefund } from './confirmTexts';
 import { formatRemaining } from './jobs';
@@ -83,6 +84,17 @@ export function platformLossReason(loss: Pick<LostPlatform, 'turrets' | 'powered
 export function platformLossMessage(loss: LostPlatform): string {
   const galaxy = GALAXIES[loss.galaxyId]?.name;
   return `Враги уничтожили «${loss.name}»${galaxy ? ` (${galaxy})` : ''}. ${platformLossReason(loss)}`;
+}
+
+/**
+ * Трофеи с убитых врагов. «Добыча с платформ: Сталь 29» читалась как выпуск платформы, которая делает газ, а что
+ * волна отбита, не говорилось (bigplan 77).
+ */
+export function platformTrophyText(platforms: ReadonlyArray<{ name: string; cleared: boolean }>, reward: string): { title: string; message: string } {
+  const [first] = platforms;
+  const title =
+    platforms.length !== 1 ? 'Платформы сбили врагов' : `${platformTitle(first.name)}: ${first.cleared ? 'волна отбита' : 'враг сбит'}`;
+  return { title: `🎁 ${title}`, message: `Трофеи. ${reward}` };
 }
 
 /** Сколько последних потерь помнит панель: больше — уже не предупреждение, а архив. */

@@ -40,8 +40,8 @@ function readRoster(): Roster {
   const state = useGameStore.getState();
   const platform = state.galaxies.platforms.find((p) => p.id === state.galaxies.activePlatformId);
   return {
-    groups: platform ? platformRoster(platform) : baseRoster(state, baseOutputMeter.stopped),
-    jobs: rosterJobs((platform ?? state).grid, (platform ?? state).buildings),
+    groups: platform ? platformRoster(platform, state.buildings) : baseRoster(state, baseOutputMeter.stopped),
+    jobs: rosterJobs((platform ?? state).grid, state.buildings),
     onPlatform: platform !== undefined,
     now: Date.now(),
   };

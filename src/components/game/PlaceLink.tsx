@@ -15,12 +15,15 @@ export function PlaceLink({
   target,
   children,
   onGo,
+  stayOnGrid,
   className = '',
 }: {
   target: GoalTarget;
   children: ReactNode;
   /** Перед переходом: закрыть окно, из которого уходим. */
   onGo?: () => void;
+  /** Каталог той сетки, на которой игрок сейчас, — для ссылок с платформы. */
+  stayOnGrid?: boolean;
   className?: string;
 }) {
   const section = targetSection(target);
@@ -32,7 +35,7 @@ export function PlaceLink({
       className={`place-link ${className}`}
       onClick={() => {
         onGo?.();
-        followGoalLink({ target });
+        followGoalLink({ target, stayOnGrid });
       }}
     >
       {children}

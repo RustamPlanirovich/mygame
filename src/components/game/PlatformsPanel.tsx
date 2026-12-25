@@ -79,13 +79,13 @@ export function PlatformsPanel() {
   const lost = useGameStore((s) => s.galaxies.lostPlatforms);
   const dismissLost = useGameStore((s) => s.dismissLostPlatforms);
   const buildings = useGameStore((s) => s.buildings);
-  const ships = useGameStore((s) => s.fleet.ships);
+  const fleet = useGameStore((s) => s.fleet);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const galaxies = useGameStore((s) => s.proceduralGalaxies.galaxies);
 
   const battle = useMemo(
-    () => platformBattleContext(buildings, ships, activePolicies, galaxies),
-    [buildings, ships, activePolicies, galaxies],
+    () => platformBattleContext(buildings, fleet, activePolicies, galaxies),
+    [buildings, fleet, activePolicies, galaxies],
   );
   // Платформы пересобирает каждый шаг — вместе с ним идёт и отсчёт до волны.
   const views = useMemo(() => platformViews(platforms, battle, Date.now()), [platforms, battle]);

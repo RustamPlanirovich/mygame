@@ -36,6 +36,7 @@ import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
 import type {
   Building,
+  GridState,
   ResourceState,
   ResourceType,
   DepositType,
@@ -104,8 +105,15 @@ export function emptyPlatformStatus(): PlatformStatus {
     support: 0,
     missingInputs: [],
     fuel: [],
+    made: {},
     tileStates: {},
   };
+}
+
+/** Клетки без выключенных вручную; выключенных нет — та же ссылка. */
+export function withoutDisabledTiles({ tiles, tileDisabled }: Pick<GridState, 'tiles' | 'tileDisabled'>): Record<string, string> {
+  if (!tileDisabled || !Object.values(tileDisabled).some(Boolean)) return tiles;
+  return Object.fromEntries(Object.entries(tiles).filter(([key]) => !tileDisabled[key]));
 }
 
 export function computePlatformTick(input: PlatformTickInput): PlatformTickResult {
@@ -376,12 +384,18 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
     };
   }
 
-  // Ставки выпуска для UI: то, что реально легло на склад, а не паспортное значение.
-  for (const rType of Object.keys(produced) as ResourceType[]) {
+  /*
+   * Ставка у ресурса — разница склада за шаг: приход без сожжённого писал «газ +1.50/с», а рос он на единицу, и при
+   * двух станциях пустеющий бак показывал бы зелёный плюс (bigplan 77). Выпуск целиком — в `made`.
+   */
+  for (const rType of Object.keys(next) as ResourceType[]) {
+    if (rType === 'energy') continue;
     const cur = next[rType];
-    if (!cur) continue;
-    next[rType] = { ...cur, production: produced[rType]!.div(dt) };
+    const before = resources[rType];
+    if (cur === before && before.production.eq(0)) continue;
+    next[rType] = { ...cur, production: cur.amount.sub(before.amount).div(dt) };
   }
+  for (const rType of Object.keys(produced) as ResourceType[]) status.made[rType] = produced[rType]!.div(dt).toNumber();
 
   status.missingInputs = [...missing];
   status.fuel = [...fuelNeed.keys()].map((resource) => {
@@ -394,6 +408,7 @@ export function computePlatformTick(input: PlatformTickInput): PlatformTickResul
       // Топливо кончилось — «хватит на» нет: есть либо отсрочка, либо стоящие станции.
       left: share < 1 ? (onGrace ? fuelGrace : 0) : seconds,
       grace: onGrace,
+      fill: maxOf(resource).gt(0) ? Math.min(1, amountOf(resource).div(maxOf(resource)).toNumber()) : 1,
     };
   });
 

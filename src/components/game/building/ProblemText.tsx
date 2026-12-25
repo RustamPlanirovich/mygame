@@ -48,10 +48,25 @@ export function ProblemText({
       return <>жила выработана, остаётся разобрать</>;
     case 'unpowered':
       // У платформы сеть общая: дело не в расстоянии до генератора, а в нехватке.
-      if (onPlatform) return <>нет энергии</>;
+      if (onPlatform) {
+        return (
+          <>
+            нет энергии:{' '}
+            <PlaceLink target={{ to: 'catalog', category: 'energy' }} stayOnGrid>
+              Электростанции
+            </PlaceLink>
+          </>
+        );
+      }
       return (
         <>
           вне энергосети: <PlaceLink target={{ to: 'building', buildingId: 'generator_mk1' }}>поставить генератор</PlaceLink>
+        </>
+      );
+    case 'no_fuel':
+      return (
+        <>
+          нет топлива: <PlaceLink target={{ to: 'section', section: 'logistics' }}>Караваны</PlaceLink>
         </>
       );
     case 'no_deposit':

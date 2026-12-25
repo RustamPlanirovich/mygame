@@ -17,6 +17,13 @@ describe('строка топлива', () => {
     expect(platformFuelLine(fuel({ left: null })).text).toContain('не убывает');
   });
 
+  it('полный бак — не «мало топлива», даже если его хватает на девять минут (bigplan 77)', () => {
+    expect(platformFuelLine(fuel({ left: 580, fill: 0.97 }))).toMatchObject({ tone: 'ok', text: expect.stringContaining('хватит на 9м') });
+    expect(platformFuelLine(fuel({ left: 180, fill: 0.3 })).tone).toBe('warning');
+    // Большой бак опустел на две трети, но до пустого ещё час — рано звать караван.
+    expect(platformFuelLine(fuel({ left: 3600, fill: 0.2 })).tone).toBe('ok');
+  });
+
   it('пустой бак и отсрочка — тревога, нехватка — доля мощности', () => {
     expect(platformFuelLine(fuel({ share: 0, left: 0 }))).toMatchObject({ tone: 'danger', text: expect.stringContaining('стоят') });
     expect(platformFuelLine(fuel({ grace: true, left: 120 }))).toMatchObject({ tone: 'danger', text: expect.stringContaining('встанут') });

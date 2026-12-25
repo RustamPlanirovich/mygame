@@ -243,7 +243,9 @@ import {
 } from '../core/systems/adminGrant';
 import { computeOfflineMining } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
-import { computePlatformTick } from '../core/systems/platformProduction';
+import { computePlatformTick, withoutDisabledTiles } from '../core/systems/platformProduction';
+import { gatherPlatformForce, restPlatformShield, stepPlatformFight } from '../core/systems/platformFight';
+import { platformBattle } from '../core/systems/platformSafety';
 import { fuelAdvice, isFuelOut } from '../core/systems/platformFuel';
 import { stepAutoTransport } from '../core/systems/platformExport';
 import {
@@ -252,11 +254,8 @@ import {
   countBaseDefense,
 } from '../core/systems/baseDefenseStatus';
 import {
-  applyPlatformDamage,
   computePlatformDefense,
-  computePlatformThreat,
   platformBuildLock,
-  platformDefenseDps,
   platformShieldMax,
 } from '../core/systems/platformDefense';
 import {
@@ -267,7 +266,7 @@ import {
 } from '../core/systems/platformWaves';
 import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost, platformUpgradeCost } from '../core/systems/platformCost';
 import { shipRepairCost } from '../core/systems/shipCost';
-import { platformLossMessage, rememberLostPlatforms } from '../core/systems/platformTexts';
+import { platformLossMessage, platformTrophyText, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
   BASE_POST,
   FleetSession,
@@ -1197,12 +1196,6 @@ const allTilesOf = (state: Pick<GameState, 'grid' | 'galaxies'>) => [
   state.grid.tiles,
   ...state.galaxies.platforms.map((p) => p.grid.tiles),
 ];
-
-/** Клетки платформы без выключенных вручную; выключенных нет — та же ссылка. */
-const withoutDisabledTiles = ({ tiles, tileDisabled }: GridState): Record<string, string> => {
-  if (!tileDisabled || !Object.values(tileDisabled).some(Boolean)) return tiles;
-  return Object.fromEntries(Object.entries(tiles).filter(([key]) => !tileDisabled[key]));
-};
 
 /** Сообщение о товаре с закрытой продажи, которому не хватило места на складе. */
 const orderOverflowNotice = (closed: 'истёк' | 'отменён', sold: SoldOverflow) => ({
@@ -4821,6 +4814,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       /** Ресурсы с убитых у платформ: на склад базы кладутся одним разом после обхода. */
       const platformLoot: Partial<Record<ResourceType, Decimal>> = {};
+      /** Чьи враги пали на этом шаге: трофеи без имени платформы читались как её добыча (bigplan 77). */
+      const looters = new Map<string, { name: string; cleared: boolean }>();
       const updatedPlatforms = state.galaxies.platforms.map(platform => {
         let updatedPlatform = { ...platform };
         const galaxy = GALAXIES[platform.galaxyId];
@@ -4872,7 +4867,10 @@ export const useGameStore = create<GameState>((set, get) => ({
             newNotifications.push({
               type: 'success' as const,
               title: job.kind === 'build' ? 'Здание на платформе построено' : 'Улучшение на платформе завершено',
-              message: buildingsMap.get(job.buildingId)?.name ?? job.buildingId,
+              message: `${platformTitle(platform.name)}: ${buildingsMap.get(job.buildingId)?.name ?? 'здание'}`,
+              platformId: platform.id,
+              link: { to: 'platform', platformId: platform.id },
+              routine: true,
             });
           }
 
@@ -4960,6 +4958,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               ? `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}, у станций нет топлива. ${fuelAdvice(platformTick.status.fuel.filter(isFuelOut))}`
               : `«${platform.name}»: без энергии стоит зданий — ${platformTick.status.noPower}. Постройте на платформе электростанцию или снесите лишние заводы.`,
             platformId: platform.id,
+            link: { to: 'platform', platformId: platform.id },
           });
         }
 
@@ -4986,57 +4985,49 @@ export const useGameStore = create<GameState>((set, get) => ({
         // Process combat if there are enemies
         if (updatedPlatform.combat.enemies.length > 0) {
           /*
-           * Огонь обороны: турели платформы (паспортный DPS из каталога, а не бывшая
-           * константа «10 за штуку») плюс приписанные к платформе корабли.
+           * Бой ведут функции platformFight.ts: ими же считает прогноз на карточке, поэтому «Под защитой» и
+           * исход волны не расходятся (bigplan 77).
            */
-          const turretsDps = platformDefenseDps(platformDefense, platformTick.status.energyEfficiency);
-          /*
-           * Резерв вылетает, только если турели не успевают сами: корабли изнашиваются, и гонять их
-           * на каждую волну, которую оборона добьёт без них, — тратить флот впустую (п. 147).
-           */
-          fleet.engage(platform.id, () =>
-            dpsToClear(updatedPlatform.combat.enemies.reduce((sum, e) => sum + e.hp.toNumber(), 0)) - turretsDps.toNumber(),
-          );
-          const guards = fleet.force(platform.id);
-          const totalDefenseDPS = turretsDps.add(fleet.dps(platform.id));
-          const damageDealt = totalDefenseDPS.mul(dt);
+          const force = gatherPlatformForce({
+            id: platform.id,
+            enemies: updatedPlatform.combat.enemies,
+            defense: platformDefense,
+            energyEfficiency: platformTick.status.energyEfficiency,
+            toughness: updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp).toNumber(),
+            fleet,
+          });
 
           // Тревога — только когда оборона не успевает; считает её та же функция, что и плашка платформы (bigplan 73).
           if (arrived && arrived.count > 0) {
-            const shield = updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp);
-            const threat = computePlatformThreat({
-              hp: updatedPlatform.hp,
-              maxHp: updatedPlatform.maxHp,
-              armor: updatedPlatform.armor,
-              shieldHp: updatedPlatform.shieldHp,
-              enemies: updatedPlatform.combat.enemies,
-              defenseDps: totalDefenseDPS,
-              damageTakenMultiplier: platformDefense.damageTakenMultiplier * (1 - fleetFireShare(guards, shield.toNumber())),
-              now,
+            const { threat, fuelOut } = platformBattle(updatedPlatform, {
+              buildingsById: buildingsMap,
+              ships: fleet.ships,
+              policy: { damage: specials.damage, defense: specials.defense * galaxyEffects.platforms },
+              fleetDamage: specials.damage * galaxyEffects.fleet,
+              autoDefend: state.fleet.autoDefend,
+              autoRetreat: state.fleet.autoRetreat !== false,
+              waveInterval: PLATFORM_WAVE_INTERVAL_SECONDS.get() * specials.waveInterval,
+            }, now);
+            const alarm = platformWaveNotice(threat, {
+              name: platform.name,
+              ...arrived,
+              turrets: platformDefense.turretCount,
+              fleetOpen: isSectionUnlocked('fleet', chapterPrestigeOf(state)),
+              fuelOut,
             });
-            const alarm = platformWaveNotice(threat, { name: platform.name, ...arrived, turrets: platformDefense.turretCount });
-            if (alarm) newNotifications.push({ ...alarm, platformId: platform.id });
+            if (alarm) newNotifications.push({ ...alarm, platformId: platform.id, link: { to: 'platform', platformId: platform.id } });
           }
 
-          // Calculate enemy damage to platform
-          let totalEnemyDamage = D(0);
-          const updatedEnemies = updatedPlatform.combat.enemies.map(enemy => {
-            if (enemy.hp.lte(0)) return enemy;
-            
-            const enemyDPS = enemy.dps || D(10);
-            totalEnemyDamage = totalEnemyDamage.add(enemyDPS.mul(dt));
-            
-            // Apply damage to enemy
-            const enemyDamageTaken = damageDealt.div(updatedPlatform.combat.enemies.length); // Distribute damage
-            return {
-              ...enemy,
-              hp: enemy.hp.sub(enemyDamageTaken).max(0),
-            };
+          const step = stepPlatformFight({
+            id: platform.id,
+            hull: { shieldHp: updatedPlatform.shieldHp, armor: updatedPlatform.armor, hp: updatedPlatform.hp },
+            enemies: updatedPlatform.combat.enemies,
+            defense: platformDefense,
+            force,
+            fleet,
+            dt,
           });
-          
-          // Filter out dead enemies and grant loot
-          const deadEnemies = updatedEnemies.filter(e => e.hp.lte(0));
-          const aliveEnemies = updatedEnemies.filter(e => e.hp.gt(0));
+          const { alive: aliveEnemies, dead: deadEnemies } = step;
           // Бой на платформе — такой же бой игрока: квест «уничтожьте врага» не должен
           // требовать, чтобы враг дошёл именно до базы.
           enemyKillsThisTick += deadEnemies.length;
@@ -5048,6 +5039,7 @@ export const useGameStore = create<GameState>((set, get) => ({
            */
           bossKillsThisTick += deadEnemies.filter(e => e.isBoss).length;
 
+          if (deadEnemies.length > 0) looters.set(platform.id, { name: platform.name, cleared: aliveEnemies.length === 0 });
           for (const enemy of deadEnemies) {
             if (!enemy.loot) continue;
             nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.add(enemy.loot.credits || 0) };
@@ -5058,30 +5050,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             }
           }
 
-          /*
-           * Флот принимает часть огня: по запасу прочности рядом с запасом платформы. Без этого корабли
-           * на посту были бессмертны, а платформа от их присутствия не держалась дольше ни на секунду.
-           */
-          if (guards) {
-            fleet.reward(platform.id, deadEnemies.reduce((sum, e) => sum + e.level, 0));
-            const share = fleetFireShare(
-              guards,
-              updatedPlatform.maxHp.add(updatedPlatform.maxArmor).add(updatedPlatform.shieldMaxHp).toNumber(),
-            );
-            const incoming = totalEnemyDamage.toNumber();
-            fleet.hit(platform.id, incoming * share, dt > 0 ? incoming / dt / updatedPlatform.combat.enemies.length : 0);
-            totalEnemyDamage = totalEnemyDamage.mul(1 - share);
-          }
-          
-          // Щит → броня → корпус; бронепластины режут урон до щита (core/systems/platformDefense).
-          const damaged = applyPlatformDamage(
-            { shieldHp: updatedPlatform.shieldHp, armor: updatedPlatform.armor, hp: updatedPlatform.hp },
-            totalEnemyDamage,
-            platformDefense.damageTakenMultiplier,
-          );
-          const newShieldHp = damaged.shieldHp;
-          const newArmor = damaged.armor;
-          const newHp = damaged.hp;
+          const { shieldHp: newShieldHp, armor: newArmor, hp: newHp } = step.hull;
           // Последний враг атаки пал, платформа цела — для «Непобедимого» (аудит 12.2026, п. 167).
           if (aliveEnemies.length === 0 && newHp.gt(0)) platformAttacksDefendedThisTick += 1;
           
@@ -5094,7 +5063,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               ...updatedPlatform.combat,
               enemies: aliveEnemies,
               underAttack: aliveEnemies.length > 0,
-              damagePerSecond: totalEnemyDamage.div(dt > 0 ? dt : 1),
+              damagePerSecond: step.damagePerSecond,
               shieldRegenPerSecond: updatedPlatform.combat.shieldRegenPerSecond || D(5),
             },
           };
@@ -5127,8 +5096,12 @@ export const useGameStore = create<GameState>((set, get) => ({
           }
         } else {
           // No enemies, regenerate shields
-          const regenRate = D(updatedPlatform.combat.shieldRegenPerSecond || 5);
-          const newShieldHp = D(updatedPlatform.shieldHp).add(regenRate.mul(dt)).min(D(updatedPlatform.shieldMaxHp));
+          const newShieldHp = restPlatformShield(
+            updatedPlatform.shieldHp,
+            updatedPlatform.combat.shieldRegenPerSecond || D(5),
+            updatedPlatform.shieldMaxHp,
+            dt,
+          );
           
           updatedPlatform = {
             ...updatedPlatform,
@@ -5169,7 +5142,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         const spilled = settled.lines.some((l) => l.overflow.gt(0)) && now - lastLootOverflowAt > 120_000;
         if (spilled) lastLootOverflowAt = now;
         if (spilled || bossKillsThisTick > 0) {
-          newNotifications.push({ type: 'success', title: '🎁 Добыча с платформ', message: describeGrantedReward({}, settled) });
+          newNotifications.push({
+            type: 'success',
+            ...platformTrophyText([...looters.values()], describeGrantedReward({}, settled)),
+            ...(looters.size === 1 && { link: { to: 'platform', platformId: [...looters.keys()][0] } }),
+          });
         }
       }
 
@@ -5402,12 +5379,16 @@ export const useGameStore = create<GameState>((set, get) => ({
             type: 'attack',
             title: '🚨 Караван атакован!',
             message: `Караван ${route} попал в засаду. Прочность ${formatNumber(step.caravan.defense)} из ${formatNumber(step.caravan.maxDefense ?? step.caravan.defense)}.`,
+            section: 'logistics',
           });
         } else if (step.event === 'destroyed') {
           newNotifications.push({
             type: 'warning',
             title: '💥 Караван уничтожен!',
-            message: `Караван ${route} не пережил засаду, груз потерян. Поднимите «Защиту» караванов или дайте им охрану из флота.`,
+            message: `Караван ${route} не пережил засаду, груз потерян. Поднимите «Защиту» караванов${
+              isSectionUnlocked('fleet', chapterPrestigeOf(state)) ? ' или дайте им охрану из флота' : ''
+            }.`,
+            section: 'logistics',
           });
           caravansToRemove.push(caravan.id);
         } else if (step.event) {
@@ -5504,7 +5485,7 @@ export const useGameStore = create<GameState>((set, get) => ({
                 newNotifications.push({
                   type: 'success',
                   title: '✅ Караван доставлен',
-                  message: `Караван ${route} успешно прибыл в пункт назначения!`,
+                  message: `${route}: ${cargo.map(([res, amount]) => `${resourceLabel(res)} ${formatNumber(amount)}`).join(', ')}.`,
                 });
               }
             }

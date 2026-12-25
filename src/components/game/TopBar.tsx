@@ -27,6 +27,7 @@ import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { useInfluenceFlow } from './useInfluenceFlow';
 import { WarehousePopover } from './WarehousePopover';
 import { SaveIndicator } from './save/SaveIndicator';
+import { PlatformAlarmButton } from './platforms/PlatformAlarm';
 import { GameIcon, hasGlyph } from '../ui/icons';
 import type { ResourceType } from '../../core/gameTypes';
 import { UserCircle, X } from 'lucide-react';
@@ -566,6 +567,7 @@ export function TopBar({ compact = false }: TopBarProps) {
           <span className="badge badge-info whitespace-nowrap tabular-nums">ЗАБЕГ {formatCountdown(run.leftMs)}</span>
         </button>
       )}
+      <PlatformAlarmButton />
       {waveCountdown !== null && (
         <button
           type="button"
