@@ -67,14 +67,22 @@ export function capacityText(
   return parts.slice(0, limit).join(', ') + (more > 0 ? ` и ещё ${more}` : '');
 }
 
-/** Боевые числа обороны. Уровень на них не влияет (upgradeUse.ts), поэтому его здесь и нет. */
-export function defenseText(building: Pick<Building, 'combat' | 'defense'>): string | null {
+/**
+ * Боевые числа обороны. Уровень на них не влияет (upgradeUse.ts), поэтому его здесь и нет; `force` — исследования,
+ * Ядро и политики (defenseForce.ts), без него — паспорт.
+ */
+export function defenseText(
+  building: Pick<Building, 'combat' | 'defense'>,
+  force: { damage: number; shield: number; regen: number; energy: number } = { damage: 1, shield: 1, regen: 1, energy: 1 },
+): string | null {
   const { combat, defense } = building;
-  if (combat) return `Урон ${formatNumber(combat.dps)}/с, в бою тратит ${formatNumber(combat.energyPerSecond)} ⚡/с`;
+  if (combat) {
+    return `Урон ${formatNumber(combat.dps.mul(force.damage))}/с, в бою тратит ${formatNumber(combat.energyPerSecond.mul(force.energy))} ⚡/с`;
+  }
   if (defense) {
     return (
-      `Щит ${formatNumber(defense.shieldMaxHp)}, в бою восстанавливает ${formatNumber(defense.shieldRegenPerSecond)}/с ` +
-      `за ${formatNumber(defense.energyPerSecond)} ⚡/с`
+      `Щит ${formatNumber(defense.shieldMaxHp.mul(force.shield))}, в бою восстанавливает ` +
+      `${formatNumber(defense.shieldRegenPerSecond.mul(force.regen))}/с за ${formatNumber(defense.energyPerSecond.mul(force.energy))} ⚡/с`
     );
   }
   return null;

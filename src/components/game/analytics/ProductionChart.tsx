@@ -8,15 +8,19 @@ import { memo, useMemo } from 'react';
 import { TrendingUp, TrendingDown, Minus } from 'lucide-react';
 import { AreaChart } from './charts/AreaChart';
 import { EmptyState, Panel, Stat } from '../../ui';
+import type Decimal from 'break_eternity.js';
 import { useAnalyticsStore } from '../../../features/analyticsStore';
+import { useLiveProduction } from '../../../hooks/useLiveProduction';
 import type { ResourceType } from '../../../core/gameTypes';
 import { D, formatRate } from '../../../core/math/format';
-import { filterByTimeRange, historyStats, toRechartsData } from '../../../utils/analyticsHelpers';
+import { capacityNow, filterByTimeRange, historyStats, toRechartsData } from '../../../utils/analyticsHelpers';
 import { resourceLabel } from '../../../core/i18n/label';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../../core/tuning/colorParams';
 
 interface ProductionChartProps {
   resource: ResourceType;
+  /** Мощность в эту секунду: последней точке истории бывает пять минут. */
+  now: Decimal;
   height?: number;
 }
 
@@ -55,6 +59,7 @@ const formatPerSecond = (v: number) => formatRate(D(v));
 
 export const ProductionChart = memo(function ProductionChart({
   resource,
+  now,
   height = 220,
 }: ProductionChartProps) {
   const history = useAnalyticsStore((s) => s.productionHistory[resource]);
@@ -63,7 +68,7 @@ export const ProductionChart = memo(function ProductionChart({
   const stats = useMemo(() => historyStats(history ?? [], timeRange), [history, timeRange]);
 
   const color = RESOURCE_COLORS[resource] || FALLBACK_RESOURCE_COLOR;
-  const title = <span className="capitalize">{resourceLabel(resource)}</span>;
+  const title = resourceLabel(resource);
   const icon = <span className="block h-3 w-3 rounded-full" style={{ backgroundColor: color }} />;
 
   if (!stats) {
@@ -99,7 +104,7 @@ export const ProductionChart = memo(function ProductionChart({
       }
     >
       <div className="mb-2 grid grid-cols-3 gap-2">
-        <Stat label="Сейчас" value={formatRate(stats.last)} />
+        <Stat label="Сейчас" value={formatRate(now)} />
         <Stat label="Средн." value={formatRate(stats.avg)} />
         <Stat label="Пик" value={formatRate(stats.peak)} />
       </div>
@@ -121,6 +126,7 @@ export const ProductionChart = memo(function ProductionChart({
 export const ProductionChartsGrid = memo(function ProductionChartsGrid() {
   const productionHistory = useAnalyticsStore(state => state.productionHistory);
   const selectedResources = useAnalyticsStore(state => state.selectedResources);
+  const { graph, state } = useLiveProduction();
 
   const resources = useMemo(
     () =>
@@ -147,7 +153,7 @@ export const ProductionChartsGrid = memo(function ProductionChartsGrid() {
   return (
     <div className="grid grid-cols-1 gap-3">
       {resources.map(resource => (
-        <ProductionChart key={resource} resource={resource} />
+        <ProductionChart key={resource} resource={resource} now={capacityNow(graph, resource, state.energyEfficiency)} />
       ))}
     </div>
   );

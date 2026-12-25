@@ -217,6 +217,7 @@ import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFull
 import { bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay, recordEvents } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
+import { bulkSettingsNotice, copySettings, hasWorkMode, modeOf, siblingsOf, spreadMode } from '../core/systems/bulkSettings';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
 import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
@@ -10220,6 +10221,23 @@ export const useGameStore = create<GameState>((set, get) => ({
   setBuildingMode: (tileKey: string, mode: BuildingMode) => {
     const updateTileSettings = get().updateTileSettings;
     updateTileSettings(tileKey, { mode });
+  },
+
+  // Режим и настройки сразу многим зданиям (bigplan 77): какие клетки меняются, решает bulkSettings.ts.
+  setBuildingsMode: (tileKeys, mode) => {
+    const { settings, changed } = spreadMode(get().grid, tileKeys, mode);
+    if (changed === 0) return;
+    set((state) => ({ grid: { ...state.grid, tileSettings: settings } }));
+    get().addNotification(bulkSettingsNotice('mode', tileKeys.filter((key) => hasWorkMode(get().grid.tiles[key])).length, mode));
+  },
+
+  copyTileSettings: (tileKey, part) => {
+    const { grid } = get();
+    const { settings, changed } = copySettings(grid, tileKey, part);
+    if (changed === 0) return;
+    set((state) => ({ grid: { ...state.grid, tileSettings: settings } }));
+    // Считаем и само здание: «Режим «Экономия»: 15 зданий» — столько же, сколько на кнопке.
+    get().addNotification(bulkSettingsNotice(part, siblingsOf(grid.tiles, tileKey).length + 1, modeOf(settings, tileKey)));
   },
 
   /**

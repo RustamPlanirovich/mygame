@@ -105,7 +105,8 @@ function buildingChunks(): KnowledgeChunk[] {
     const group = BUILDING_GROUPS.find((g) => g.id === b.group)?.title;
     const lines = [
       b.description,
-      `Группа: ${group}. ${b.unlockTechName ? `Открывает технология «${b.unlockTechName}».` : 'Доступно без исследований.'}`,
+      `Группа: ${group}. ${b.unlockTechName ? `Открывает технология «${b.unlockTechName}».` : 'Доступно без исследований.'}${b.opens.length > 0 ? ` Нужно: ${b.opens.join(', ')}.` : ''}`,
+      b.culture && `Даёт: ${b.culture}.`,
       b.requiredDeposit && `Ставится только на месторождение: ${depositLabel(b.requiredDeposit)}.`,
       `Первая постройка стоит: ${[amounts(b.costResources), b.costCredits && `${b.costCredits.toString()} ₡`].filter(Boolean).join(', ') || 'бесплатно'}. Каждая следующая дороже.`,
       b.production.length > 0 && `Производит на первом уровне: ${amounts(b.production, ' в секунду')}.`,

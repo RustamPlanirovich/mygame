@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import {
+  polluters,
   pollutionEfficiencyMultiplier,
   runScrubber,
   stepPollution,
@@ -211,5 +212,19 @@ describe('runScrubber', () => {
 
     expect(step.wasteAmount.toNumber()).toBeCloseTo(once!.wasteAmount.toNumber(), 6);
     expect(spent.toNumber()).toBeCloseTo(once!.energySpent.toNumber(), 6);
+  });
+});
+
+describe('кто мусорит (bigplan 77)', () => {
+  const buildings = [factory('mill', 2, 1), factory('smelter', 1, 6), factory('generator_mk1', 1, 100), factory('nuclear_plant', 1, 0), factory('absent', 0, 50)];
+  const tiles = { '0,0': 'mill', '1,0': 'mill', '2,0': 'smelter', '3,0': 'generator_mk1', '4,0': 'nuclear_plant' };
+
+  it('ставки шага делятся по паспорту, первым — кто вреднее; станции и отсутствующие не названы', () => {
+    const rows = polluters(buildings, tiles, { waste: 4, radioactive: 0 });
+    expect(rows.map((r) => [r.buildingId, r.tiles, r.waste])).toEqual([['smelter', 1, 3], ['mill', 2, 1]]);
+  });
+
+  it('радиоактивные меряются своим вредом, а не штуками', () => {
+    expect(polluters(buildings, tiles, { waste: 4, radioactive: 2 })[0]).toMatchObject({ buildingId: 'nuclear_plant', radioactive: 2 });
   });
 });

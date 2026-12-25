@@ -42,6 +42,13 @@ const StatRow: React.FC<{ label: string; value: React.ReactNode; tone?: string }
   </div>
 );
 
+/** Почему выключателя нет — по делу, а не «критическая инфраструктура». */
+const ALWAYS_ON: Partial<Record<BuildingGroupId, string>> = {
+  energy: 'нет: без неё встали бы остальные',
+  storage: 'нет: в нём лежат запасы',
+  defense: 'нет: оборона всегда наготове',
+};
+
 const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
   const energyOut = facts.production.find((e) => e.resource === 'energy');
   const otherOut = facts.production.filter((e) => e.resource !== 'energy');
@@ -127,6 +134,8 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
           />
         )}
 
+        {facts.culture && <StatRow label="Даёт" value={facts.culture} tone="text-accent" />}
+
         {facts.powerGridRadius !== null && (
           <StatRow label="Радиус энергосети" value={`${facts.powerGridRadius} ${plural(facts.powerGridRadius, 'клетка', 'клетки', 'клеток')}`} />
         )}
@@ -188,14 +197,16 @@ const BuildingCard: React.FC<{ facts: BuildingFacts }> = ({ facts }) => {
           />
         )}
 
-        <StatRow
-          label="Открывает технология"
-          value={facts.unlockTechName ? `${facts.unlockTechName} (${facts.eraName})` : 'доступно с начала партии'}
-        />
-        <StatRow
-          label="Можно отключить"
-          value={facts.canDisable ? 'да' : 'нет — критическая инфраструктура'}
-        />
+        {facts.unlockTechName && (
+          <StatRow label="Открывает технология" value={`${facts.unlockTechName}${facts.eraName ? ` (${facts.eraName})` : ''}`} />
+        )}
+        {(facts.opens.length > 0 || !facts.unlockTechName) && (
+          <StatRow
+            label={facts.unlockTechName ? 'И ещё нужно' : 'Чем открыть'}
+            value={facts.opens.length > 0 ? facts.opens.join(', ') : 'ничего не нужно, есть с начала партии'}
+          />
+        )}
+        <StatRow label="Можно отключить" value={facts.canDisable ? 'да' : ALWAYS_ON[facts.group] ?? 'нет, работает всегда'} />
       </div>
 
       {facts.evolution.length > 0 && (
@@ -244,6 +255,7 @@ const BuildingRow: React.FC<{
     if (facts.researchPointsPerSecond) parts.push(`${facts.researchPointsPerSecond} ОИ/с`);
     if (facts.influencePerSecond) parts.push(`влияние ${facts.influencePerSecond}/с`);
     if (facts.creditsPerSecond) parts.push(`${facts.creditsPerSecond} ₡/с`);
+    if (facts.culture) parts.push(facts.culture);
     if (parts.length === 0 && facts.logisticsRadius) parts.push(`зона ${facts.logisticsRadius}`);
     return parts.join(' · ');
   }, [facts]);

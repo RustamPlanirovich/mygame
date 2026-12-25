@@ -14,9 +14,8 @@ import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import type { GameState, ResourceType } from '../core/gameTypes';
 import { ANALYTICS_CONFIG, TIME_RANGES, type DataPoint, type TimeRange } from '../core/gameTypes.analytics';
-import { D } from '../core/math/format';
 import { liveProductionGraph, type LiveProductionState } from '../core/systems/liveProduction';
-import { appendPoint } from '../utils/analyticsHelpers';
+import { appendPoint, capacityNow } from '../utils/analyticsHelpers';
 
 interface AnalyticsData {
   /** Слот, чья это история. */
@@ -78,10 +77,7 @@ export const useAnalyticsStore = create<AnalyticsStoreState>()(
           const node = graph.get(resource);
           const points = productionHistory[resource];
           if (!points && !node?.capacity.gt(0)) continue;
-          // Энергия в графе уже фактическая; остальным нехватка энергии режет выпуск на общую долю.
-          const share = resource === 'energy' ? 1 : state.energyEfficiency;
-          // Мощность, а не выпуск: иначе график повторял бы каждую заминку с сырьём.
-          productionHistory[resource] = appendPoint(points ?? [], (node?.capacity ?? D(0)).mul(share), now);
+          productionHistory[resource] = appendPoint(points ?? [], capacityNow(graph, resource, state.energyEfficiency), now);
         }
 
         set({

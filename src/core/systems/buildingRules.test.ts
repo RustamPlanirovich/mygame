@@ -358,25 +358,60 @@ describe('проверка правила', () => {
 });
 
 describe('готовые сценарии', () => {
+  const ctx = { produced: 'ore' as const, consumed: 'energy' as const, tradeableProduced: 'ore' as const, extractor: true };
+  const rulesFor = (id: string) => RULE_TEMPLATES.find((t) => t.id === id)!.build(ctx, 'seed')!;
+
   it('собранные шаблоны проходят собственную проверку', () => {
-    const ctx = { produced: 'ore' as const, consumed: 'energy' as const, tradeableProduced: 'ore' as const };
     for (const template of RULE_TEMPLATES) {
       const built = template.build(ctx, 'seed');
       expect(built, template.id).not.toBeNull();
-      expect(validateRule(built!), template.id).toEqual([]);
+      for (const one of built!) expect(validateRule(one), template.id).toEqual([]);
     }
   });
 
-  it('шаблоны, требующие ресурса, не предлагаются зданию без него', () => {
-    const list = availableTemplates({});
-    expect(list.length).toBeGreaterThan(0);
-    expect(list.every(t => t.build({}, 'seed') !== null)).toBe(true);
-    expect(list.length).toBeLessThan(RULE_TEMPLATES.length);
+  it('шаблоны, требующие ресурса или жилы, не предлагаются зданию без них', () => {
+    const list = availableTemplates({}).map((t) => t.id);
+    expect(list).toContain('save_energy');
+    expect(list).not.toContain('stop_on_full');
+    // Плавильне предлагали «предупредить о выработке жилы», которой под ней нет (bigplan 77).
+    expect(list).not.toContain('warn_deposit');
+    expect(availableTemplates({ extractor: true }).map((t) => t.id)).toContain('warn_deposit');
+  });
+
+  it('что сценарий сделал, то он и возвращает: одного правила без обратного не бывает', () => {
+    const back: Record<string, string> = { disable: 'enable', auto_sell_on: 'auto_sell_off', switch_mode: 'switch_mode' };
+    for (const template of RULE_TEMPLATES) {
+      const [on, off, ...rest] = template.build(ctx, 'seed')!;
+      expect(rest, template.id).toEqual([]);
+      if (on.action.type === 'notify') continue;
+      expect(off?.action.type, template.id).toBe(back[on.action.type]);
+      if (on.action.type === 'switch_mode') expect(off.action.mode, template.id).toBe('normal');
+      expect(off.id).not.toBe(on.id);
+    }
+  });
+
+  it('между «сделать» и «вернуть» — запас: на одних показаниях оба не сработают', () => {
+    const fires = (id: string, over: Partial<RuleReadings>) =>
+      rulesFor(id).map((r) => evaluateRule(r, readings({ energyProduction: 100, ...over }), tile()));
+    const store = (amount: number): RuleReadings['resources'] => ({ energy: { amount, max: 100, production: 0 } });
+
+    expect(fires('economy_on_deficit', { energyConsumption: 150, resources: store(10) })).toEqual([true, false]);
+    // Вся база в экономии: выработки уже с запасом, но накопитель пуст — ждём, а не дёргаемся каждую секунду.
+    expect(fires('economy_on_deficit', { energyConsumption: 60, resources: store(10) })).toEqual([false, false]);
+    expect(fires('economy_on_deficit', { energyConsumption: 60, resources: store(80) })).toEqual([false, true]);
+    expect(fires('overclock_on_surplus', { energyConsumption: 60 })).toEqual([true, false]);
+    expect(fires('overclock_on_surplus', { energyConsumption: 60 * 1.3 })).toEqual([false, false]);
+    expect(fires('overclock_on_surplus', { energyConsumption: 90 })).toEqual([false, true]);
+  });
+
+  it('порог цены — от цены самого ресурса, а не один на всех', () => {
+    const [peak, dip] = rulesFor('sell_on_peak');
+    expect(peak.triggers[0].value).toBeLessThan(5);
+    expect(peak.triggers[0].value).toBeGreaterThan(dip.triggers[0].value);
   });
 
   it('id блоков внутри правила уникальны', () => {
-    const built = RULE_TEMPLATES.find(t => t.id === 'stop_on_starvation')!.build({ consumed: 'energy' }, 'seed')!;
-    const ids = built.triggers.map(t => t.id);
+    const ids = rulesFor('stop_on_starvation').flatMap((r) => r.triggers.map((t) => t.id));
     expect(new Set(ids).size).toBe(ids.length);
   });
 });

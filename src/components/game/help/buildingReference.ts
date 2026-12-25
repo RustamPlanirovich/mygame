@@ -18,6 +18,13 @@ import { BASE_RESOURCE_PRICES, TRADEABLE_RESOURCES } from '../../../core/constan
 import { getTechnologyForBuilding, ERA_NAMES } from '../../../core/constants/technologies';
 import { requiredDepositForBuilding } from '../../../core/systems/deposits';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
+import { isBuildingPanelVisible } from '../../../core/constants/buildCategories';
+import { blueprintForBuilding } from '../../../core/constants/blueprints';
+import { CHAPTERS } from '../../../core/constants/chapters';
+import { getCultureBuilding, isCultureBuilding } from '../../../core/constants/cultureBuildings';
+import type { CultureBuildingType } from '../../../core/gameTypes.culture';
+import { cultureText } from '../../../core/systems/buildingOutput';
+import { buildingWaste } from '../../../core/systems/pollution';
 import { BUILDING_EVOLUTIONS } from '../../../core/constants/buildingEvolutions';
 import { RP_PER_SECOND, INFLUENCE_PER_SECOND, CREDITS_PER_SECOND } from '../../../core/production/currencyRates';
 import type { DepositType } from '../../../core/gameTypes';
@@ -31,6 +38,7 @@ export type BuildingGroupId =
   | 'research'
   | 'storage'
   | 'defense'
+  | 'culture'
   | 'special';
 
 export interface BuildingGroup {
@@ -47,6 +55,7 @@ export const BUILDING_GROUPS: readonly BuildingGroup[] = [
   { id: 'research', title: 'Наука и политика', icon: 'research', hint: 'Очки исследований и влияние' },
   { id: 'storage', title: 'Склады и логистика', icon: 'warehouse', hint: 'Вместимость базы и зоны доставки' },
   { id: 'defense', title: 'Оборона', icon: 'shield', hint: 'Турели и щиты базы и платформ' },
+  { id: 'culture', title: 'Культура', icon: 'mask', hint: 'Культура, счастье и очки исследований' },
   { id: 'special', title: 'Особые', icon: 'sparkle', hint: 'Уникальные эффекты' },
 ] as const;
 
@@ -76,6 +85,8 @@ function detectGroup(b: Building): BuildingGroupId {
   const override = GROUP_OVERRIDES[b.id];
   if (override) return override;
 
+  // Ни выпуска, ни ставок в паспорте у неё нет: библиотека числилась «Переработкой» (bigplan 77).
+  if (isCultureBuilding(b.id)) return 'culture';
   if (requiredDepositForBuilding(b.id)) return 'mining';
   if (b.combat || b.defense) return 'defense';
   if (RP_PER_SECOND[b.id] !== undefined || INFLUENCE_PER_SECOND[b.id] !== undefined) return 'research';
@@ -110,12 +121,15 @@ export interface BuildingFacts {
   description: string;
   group: BuildingGroupId;
 
-  /** Технология-гейт. null — здание доступно с начала партии. */
+  /** Технология-гейт. null — технологии не нужно, но это ещё не «с начала партии»: см. `opens`. */
   unlockTechId: string | null;
   unlockTechName: string | null;
   /** Номер эры технологии-гейта; 0 для зданий без гейта — они идут первыми в сортировке. */
   era: number;
   eraName: string | null;
+
+  /** Чем открывается, если не технологией: глава, уровень культуры, чертёж. Пусто — есть с самого начала. */
+  opens: string[];
 
   /** Месторождение, обязательное под зданием. */
   requiredDeposit: DepositType | null;
@@ -145,6 +159,9 @@ export interface BuildingFacts {
   influencePerSecond: number | null;
   creditsPerSecond: number | null;
 
+  /** Что даёт культурное здание: «Культура +2.00/с · ОИ +0.50/с · Счастье +2». */
+  culture: string | null;
+
   /** Мусора в секунду на первом уровне: 1% суммарного выпуска. */
   wastePerSecond: number;
   /** Радиоактивных отходов в секунду на первом уровне. */
@@ -163,8 +180,6 @@ export interface BuildingFacts {
   search: string;
 }
 
-const ZERO = D(0);
-
 function toEntries(map: Partial<Record<ResourceType, Decimal>> | undefined, skip?: ResourceType): RateEntry[] {
   if (!map) return [];
   const out: RateEntry[] = [];
@@ -179,25 +194,18 @@ function toEntries(map: Partial<Record<ResourceType, Decimal>> | undefined, skip
 }
 
 /**
- * Мусор от здания за секунду на первом уровне.
- *
- * Формула повторяет `stepPollution`: 1% суммарного выпуска, но генераторы и солнечные панели
- * не мусорят вовсе. Держать её здесь копией — сознательно: справочник обязан показывать то же
- * число, которое считает тик, а тянуть сюда чистую функцию тика вместе с её входами
- * (сетка, уровни клеток) значило бы собирать полсостояния игры ради одной цифры.
+ * Чем открывается здание, кроме технологии. «Доступно с начала партии» стояло и у парка, который открывает третья
+ * глава, и у музея, которому нужен третий уровень культуры (bigplan 77).
  */
-function wasteOf(b: Building): number {
-  if (!b.production) return 0;
-  if (b.id.includes('generator') || b.id.includes('solar')) return 0;
-  let total = ZERO;
-  for (const amount of Object.values(b.production)) {
-    if (amount) total = total.add(D(amount));
-  }
-  return Number(total.mul(0.01).toString());
-}
-
-function radioactiveOf(b: Building): number {
-  return b.id.includes('nuclear') || b.id.includes('enriched_uranium') ? 0.05 : 0;
+function opensWith(b: Building): string[] {
+  const out: string[] = [];
+  const chapter = CHAPTERS.find((c) => isBuildingPanelVisible(b, c.prestigeRequired));
+  if (chapter && chapter.prestigeRequired > 0) out.push(`глава ${chapter.number}`);
+  const level = isCultureBuilding(b.id) ? getCultureBuilding(b.id as CultureBuildingType)?.requiredCultureLevel ?? 1 : 1;
+  if (level > 1) out.push(`${level}-й уровень культуры`);
+  const blueprint = blueprintForBuilding(b.id);
+  if (blueprint) out.push(`чертёж «${blueprint.name}»`);
+  return out;
 }
 
 /** Рыночная маржа выпуска: только если ВСЁ, что входит и выходит, торгуется. */
@@ -264,6 +272,7 @@ export function buildingFacts(b: Building): BuildingFacts {
     unlockTechName: tech?.name ?? null,
     era: tech?.era ?? 0,
     eraName: tech ? ERA_NAMES[tech.era] ?? null : null,
+    opens: opensWith(b),
 
     requiredDeposit: deposit,
 
@@ -294,8 +303,11 @@ export function buildingFacts(b: Building): BuildingFacts {
     influencePerSecond: INFLUENCE_PER_SECOND[b.id] ?? null,
     creditsPerSecond: CREDITS_PER_SECOND[b.id] ?? null,
 
-    wastePerSecond: wasteOf(b),
-    radioactivePerSecond: radioactiveOf(b),
+    culture: cultureText(b.id),
+
+    // Та же функция, что у шага: своя копия формулы разошлась бы с ней на первой правке редактора.
+    wastePerSecond: buildingWaste(b).waste.toNumber(),
+    radioactivePerSecond: buildingWaste(b).radioactive,
 
     canDisable: isBuildingDisableable(b.id),
     evolution: evolutionOf(b.id),

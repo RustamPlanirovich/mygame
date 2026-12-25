@@ -47,10 +47,19 @@ describe('что мешает', () => {
   it('кнопка ведёт к зданию, которое делает ресурс, а если такого нет — туда, где его взять', () => {
     const go = (key: string) => productionObstacles(broken, null).find((o) => o.key === key)!.go;
     expect(go('resource_ore')).toMatchObject({ target: { to: 'building', buildingId: 'maker_ore' } });
-    expect(go('resource_chrome')).toEqual({ supply: { kind: 'spot' } });
+    // На «Рынок» — сразу к этому товару (bigplan 77).
+    expect(go('resource_chrome')).toEqual({ label: 'Купить', target: { to: 'market', tab: 'spot', good: 'chrome' } });
     // Завод держит чужой полный склад: второй такой же встанет рядом с ним.
     const held = node('plastic', 0, 3, { producers: [flow('refinery', 1, 0)], held: [{ key: 'refinery', label: 'Нефтезавод', tiles: 1, by: 'gasoline', share: 0 }] });
     expect(productionObstacles(graphOf(held), null)[0].go).toMatchObject({ target: { to: 'warehouse' } });
+  });
+
+  it('жилы нет — одна строка, а не перечень всех путей; идти некуда — весь совет (bigplan 77)', () => {
+    const supply = 'Жилы «Хром» на этой планете нет. Купите на «Рынке», или дождитесь Торговца, или смените планету.';
+    const chrome = (over: Partial<GraphNode>) =>
+      productionObstacles(graphOf(node('chrome', 0, 2, { supply, supplyShort: 'на этой планете жил нет', ...over })), null)[0].text;
+    expect(chrome({ supplyPlace: { kind: 'spot' } })).toBe('Хром: на этой планете жил нет.');
+    expect(chrome({})).toContain('дождитесь Торговца');
   });
 
   it('склад полон, и производители из-за этого стоят — это избыток, а не нехватка', () => {

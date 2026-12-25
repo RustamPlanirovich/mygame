@@ -3,6 +3,8 @@ import { platformTitle } from '../../core/i18n/label';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
+import { followGoalLink } from '../../features/goalNavigation';
+import { holdCure } from '../../features/holdCure';
 import { D, formatCountdown, formatExact, formatMultiplier, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { CHAPTERS, isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
@@ -507,7 +509,11 @@ export function TopBar({ compact = false }: TopBarProps) {
     />
   );
   // Число-герой: производство и что его держит (Scens/19, этап 3.1). Клик — «Цепочки», когда они открыты.
-  const heroGo = hero.hold?.kind === 'storage' ? toWarehouse : chainsOpen ? toSection('chains') : undefined;
+  // Стоящие без сети и на пустой жиле — сразу к ним: в «Цепочках» самих зданий нет (bigplan 77).
+  const heroCure = hero.hold && ['offgrid', 'ruined'].includes(hero.hold.kind) ? holdCure(hero.hold.kind) : null;
+  const heroGo: ChipNoteText['go'] = heroCure
+    ? { place: SECTION_LABEL.inspector, run: () => followGoalLink({ target: heroCure.target }) }
+    : hero.hold?.kind === 'storage' ? toWarehouse : chainsOpen ? toSection('chains') : undefined;
   const heroChip = (
     <Chip
       key="hero"

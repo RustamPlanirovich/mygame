@@ -9,7 +9,9 @@ import {
   type DataPoint,
   type TimeRange,
 } from '../core/gameTypes.analytics';
+import type { ResourceType } from '../core/gameTypes';
 import { D, formatRate } from '../core/math/format';
+import type { ProductionGraph } from '../core/systems/productionGraph';
 
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -20,6 +22,16 @@ const HOUR_MS = 60 * 60 * 1000;
 /** Дописать точку; старше суток — не хранится. */
 export function appendPoint(points: readonly DataPoint[], value: Decimal, now: number): DataPoint[] {
   return [...points, { timestamp: now, value: value.toString() }].slice(-ANALYTICS_CONFIG.MAX_DATA_POINTS);
+}
+
+/**
+ * Мощность ресурса сейчас — одна формула на точку истории и на «Сейчас» под графиком: подпись брала последнюю
+ * точку, а они пишутся раз в пять минут, и рядом с «Цепочками» стояло число впятеро меньше (bigplan 77).
+ * Мощность, а не выпуск: иначе график повторял бы каждую заминку с сырьём.
+ */
+export function capacityNow(graph: ProductionGraph, resource: ResourceType, energyEfficiency: number): Decimal {
+  // Энергия в графе уже фактическая; остальным нехватка энергии режет выпуск на общую долю.
+  return (graph.get(resource)?.capacity ?? D(0)).mul(resource === 'energy' ? 1 : energyEfficiency);
 }
 
 export function filterByTimeRange(points: readonly DataPoint[], range: TimeRange, now: number = Date.now()): DataPoint[] {
@@ -45,7 +57,6 @@ export function cashChange(points: readonly DataPoint[], cash: Decimal, now: num
 export interface HistoryStats {
   avg: Decimal;
   peak: Decimal;
-  last: Decimal;
   /** Последний час против предыдущего, %; null — сравнивать не с чем. */
   trendPercent: number | null;
 }
@@ -64,7 +75,6 @@ export function historyStats(all: readonly DataPoint[], range: TimeRange, now: n
   return {
     avg: average(shown),
     peak: shown.reduce((max, p) => Decimal.max(max, p.value), D(0)),
-    last: D(shown[shown.length - 1].value),
     trendPercent:
       lastHour.length > 0 && prevHour.length > 0 && before.gt(0)
         ? average(lastHour).sub(before).div(before).mul(100).toNumber()

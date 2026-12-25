@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { getBasePos } from '../../core/systems/baseGrid';
 import {
@@ -12,7 +12,7 @@ import {
 import { useActiveGrid } from './inspector/useActiveGrid';
 import { BaseTileView } from './inspector/BaseTileView';
 import { EmptyTileView } from './inspector/EmptyTileView';
-import { BuildingInspector } from './inspector/BuildingInspector';
+import { BuildingInspector, type InspectorTabId } from './inspector/BuildingInspector';
 import type { BuildingTileContext, DepositInfo } from './inspector/model';
 import { BuildingsList } from './BuildingsList';
 
@@ -58,7 +58,8 @@ export function TileInspector() {
   }, [selectedKey, deposit, grid.depositReserves]);
 
   const basePos = useMemo(() => getBasePos(grid), [grid]);
-  const isBaseSelected = Boolean(grid.selected && grid.selected.x === basePos.x && grid.selected.y === basePos.y);
+  // Базы на платформе нет: у её средней клетки открывалась карточка базы (bigplan 77).
+  const isBaseSelected = Boolean(!platformId && grid.selected && grid.selected.x === basePos.x && grid.selected.y === basePos.y);
 
   const building = useMemo(() => {
     if (!buildingId) return null;
@@ -95,6 +96,9 @@ export function TileInspector() {
     };
   }, [grid, selectedKey, buildingId, building, deposit, depositInfo, platformId, platformTileState, basePos]);
 
+  /** Вкладка последнего здания и его вид. */
+  const [keptTab, setKeptTab] = useState<{ buildingId: string; tab: InspectorTabId } | null>(null);
+
   /*
    * Заголовок «ИНСПЕКТОР — Клетка (x, y)» рисует шапка правой панели (SidePanel),
    * поэтому здесь его больше нет: раньше он дублировался и съедал первый экран.
@@ -107,11 +111,15 @@ export function TileInspector() {
         <BaseTileView grid={grid} />
       ) : ctx ? (
         /*
-          key по клетке (и платформе) — это и есть правило «клик по новой клетке открывает
-          „Обзор“»: другая клетка монтирует инспектор заново с вкладкой по умолчанию. Та же
-          клетка на базе и на платформе — разные клетки, отсюда префикс.
+          key по клетке (и платформе): другая клетка монтирует инспектор заново — на «Обзоре», а у здания того
+          же вида на той вкладке, что была. Та же клетка на базе и на платформе — разные клетки, отсюда префикс.
         */
-        <BuildingInspector key={`${platformId ?? 'base'}:${ctx.tileKey}`} ctx={ctx} />
+        <BuildingInspector
+          key={`${platformId ?? 'base'}:${ctx.tileKey}`}
+          ctx={ctx}
+          initialTab={keptTab?.buildingId === ctx.buildingId ? keptTab.tab : 'overview'}
+          onTab={(tab) => setKeptTab({ buildingId: ctx.buildingId, tab })}
+        />
       ) : (
         <EmptyTileView deposit={deposit} depositInfo={depositInfo} />
       )}

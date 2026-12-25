@@ -11,6 +11,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
+import { D } from '../math/format';
 import { galaxyEffectsOf } from './galaxyBonuses';
 import type { Enemy, GameState } from '../gameTypes';
 import {
@@ -181,8 +182,7 @@ function energyShare(state: DefenseInput, turrets: number, shields: number, seco
   const perSecond =
     ((building(BASE_TURRET_ID)?.combat?.energyPerSecond.toNumber() ?? 0) * turrets +
       (building(BASE_SHIELD_ID)?.defense?.energyPerSecond.toNumber() ?? 0) * shields) *
-    prestigeRunMultipliers(state.prestige).energyConsumption *
-    megastructureEffects(state.megastructures.built).energyConsumption;
+    defenseEnergyMultiplier(state);
   if (!(perSecond > 0)) return 1;
   const income = Math.max(0, energyNet(state).toNumber());
   return Math.min(1, state.resources.energy.amount.toNumber() / (perSecond * seconds) + income / perSecond);
@@ -202,6 +202,42 @@ export type DefenseInput = Pick<
   | 'research' | 'resources'
 >;
 
+export type DefenseUnitInput = Pick<DefenseInput, 'aegis' | 'artifacts' | 'buildings' | 'megastructures' | 'politics' | 'prestige' | 'research'>;
+
+/** Во сколько раз больше паспорта оборона базы берёт из накопителя. */
+const defenseEnergyMultiplier = (state: Pick<DefenseInput, 'prestige' | 'megastructures'>): number =>
+  prestigeRunMultipliers(state.prestige).energyConsumption * megastructureEffects(state.megastructures.built).energyConsumption;
+
+/**
+ * Одна турель и один щит базы со всеми множителями боя. Их берут и расчёт волны, и карточка здания: та показывала
+ * паспорт, и турель с «Урон 3.00/с» на деле стреляла втрое сильнее (bigplan 77).
+ */
+export function baseDefenseUnit(state: DefenseUnitInput) {
+  const turret = state.buildings.find((b) => b.id === BASE_TURRET_ID);
+  const shield = state.buildings.find((b) => b.id === BASE_SHIELD_ID)?.defense;
+  const levels = state.aegis.levels;
+  const { specials } = aggregatePolicyEffects(state.politics.activePolicies);
+  const combat = computeCombatMultiplier(state.research.levels).mul(
+    calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).combatPower,
+  );
+  return {
+    combat,
+    specials,
+    energy: defenseEnergyMultiplier(state),
+    turretDps: baseTurretDps(turret?.combat?.dps ?? D(0), 1, {
+      combat,
+      proximity: turret?.proximityMultiplier ?? 1,
+      overdrive: computeAegisTurretOverdriveMultiplier(levels.turret_overdrive ?? 0),
+      damage: specials.damage,
+      defense: specials.defense,
+    }),
+    shieldMax: D(shield?.shieldMaxHp ?? 0).mul(specials.defense),
+    shieldRegen: D(shield?.shieldRegenPerSecond ?? 0)
+      .mul(combat)
+      .mul(computeAegisShieldBoostMultiplier(levels.shield_boost ?? 0)),
+  };
+}
+
 /**
  * Оборона, которая встретит волну: с резервом флота и с поправкой на накопитель. `seconds` — сколько ей ещё
  * работать: в середине боя энергии нужно меньше, чем на целую волну.
@@ -217,18 +253,9 @@ export function waveDefenseOf(
   const turrets = turret?.combat ? countOf(BASE_TURRET_ID) : 0;
   const shields = shield ? countOf(BASE_SHIELD_ID) : 0;
   const levels = state.aegis.levels;
-  const { specials } = aggregatePolicyEffects(state.politics.activePolicies);
-  const combat = computeCombatMultiplier(state.research.levels).mul(
-    calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped).combatPower,
-  );
-
-  const turretDps = turrets === 0 ? 0 : baseTurretDps(turret!.combat!.dps, turrets, {
-    combat,
-    proximity: turret!.proximityMultiplier ?? 1,
-    overdrive: computeAegisTurretOverdriveMultiplier(levels.turret_overdrive ?? 0),
-    damage: specials.damage,
-    defense: specials.defense,
-  }).toNumber();
+  const unit = baseDefenseUnit(state);
+  const { combat, specials } = unit;
+  const turretDps = turrets === 0 ? 0 : unit.turretDps.mul(turrets).toNumber();
   const { total, allocation } = state.nanoSwarm;
   const nanoDps = computeNanoAttackDpsPerSecond(total, allocation.attack ?? 0, combat).mul(specials.damage).toNumber();
 
@@ -236,9 +263,8 @@ export function waveDefenseOf(
   fleet.engage(BASE_POST, baseNeedDps);
 
   const fed = energyShare(state, turrets, shields, seconds);
-  const shieldMax = shields === 0 ? 0 : shield!.shieldMaxHp.mul(shields).mul(specials.defense).toNumber();
-  const moduleRegen = shields === 0 ? 0 : shield!.shieldRegenPerSecond
-    .mul(combat).mul(computeAegisShieldBoostMultiplier(levels.shield_boost ?? 0)).mul(shields).toNumber();
+  const shieldMax = shields === 0 ? 0 : unit.shieldMax.mul(shields).toNumber();
+  const moduleRegen = shields === 0 ? 0 : unit.shieldRegen.mul(shields).toNumber();
 
   return {
     dps: turretDps * fed + nanoDps,

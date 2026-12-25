@@ -11,6 +11,7 @@ import { resourceLabel } from '../../../core/i18n/label';
 import { formatNumber } from '../../../core/math/format';
 import { tileTrade, type TileTradeRow } from '../../../core/systems/tileTrade';
 import { useOpenSpotGoods } from '../../../hooks/useSpotGoods';
+import { Switch } from '../../ui';
 import { BuildingSettingsContent } from '../building/BuildingSettingsContent';
 import type { BuildingTileContext } from './model';
 
@@ -31,8 +32,8 @@ export function SettingsTab({ ctx, openRules }: SettingsTabProps) {
         <BuildingSettingsContent tileKey={tileKey} openRules={openRules} />
       ) : (
         <p className="text-[12px] leading-snug text-content-muted">
-          Режимов и правил у этого здания нет: энергетику, склады, оборону, лаборатории и политические здания
-          нельзя остановить.
+          Режимов и правил у этого здания нет: станции, склады, оборона, лаборатории и политические здания работают
+          всегда.
         </p>
       )}
       {marketUnlocked && <TileTradeSettings ctx={ctx} />}
@@ -50,26 +51,21 @@ function TileTradeSettings({ ctx }: { ctx: BuildingTileContext }) {
   const { inputs, outputs, leftovers } = tileTrade(building, grid.marketPolicy[tileKey], { prices, tradeMargin, openToBuy });
   if (inputs.length + outputs.length + leftovers.length === 0) return null;
 
+  // Переключатель, а не кнопка «Выключено»: по ней не понять, состояние это или команда (bigplan 77).
   const line = (row: TileTradeRow, name: string) => (
-    <div key={`${row.resource}-${row.side}`} className="flex items-center justify-between gap-2 text-[12px]">
-      <div className="min-w-0">
-        <div className="text-content-primary">{name}</div>
-        <div className="text-[12px] font-normal text-content-muted">
-          {row.locked
-            ? 'рынок пока не продаёт: откройте производство'
-            : `${row.side === 'import' ? 'заплатит' : 'получит'} ${formatNumber(row.energyPerUnit)} ⚡ за единицу`}
-        </div>
-      </div>
-      <button
-        type="button"
-        aria-pressed={row.enabled}
-        disabled={row.locked}
-        className={`btn hud-touch shrink-0 px-2.5 py-1 text-[12px] ${row.enabled ? 'btn-primary' : ''}`}
-        onClick={() => setTileMarketPolicy(tileKey, row.resource, { [row.side]: !row.enabled })}
-      >
-        {row.enabled ? 'Включено' : 'Выключено'}
-      </button>
-    </div>
+    <Switch
+      key={`${row.resource}-${row.side}`}
+      checked={row.enabled}
+      disabled={row.locked}
+      onChange={(on) => setTileMarketPolicy(tileKey, row.resource, { [row.side]: on })}
+      hint={
+        row.locked
+          ? 'рынок пока не продаёт: откройте производство'
+          : `${row.side === 'import' ? 'заплатит' : 'получит'} ${formatNumber(row.energyPerUnit)} ⚡ за единицу`
+      }
+    >
+      {name}
+    </Switch>
   );
 
   return (

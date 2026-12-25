@@ -9,12 +9,14 @@ import type Decimal from 'break_eternity.js';
 import type { ReactNode } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import type { ResourceType } from '../../../core/gameTypes';
-import { D, formatTime } from '../../../core/math/format';
+import { D, formatNumber, formatTime } from '../../../core/math/format';
 import { shortageOf } from '../../../core/systems/placement';
 import { shortageNote } from '../../../core/systems/priceWait';
 import { MAX_BUILDING_LEVEL, planUpgrade, quoteUpgrade, type UpgradePlan } from '../../../core/systems/upgradePlan';
-import { isUpgradeUseful } from '../../../core/systems/upgradeUse';
+import { upgradePause } from '../../../core/systems/upgradePause';
+import { isUpgradeUseful, USELESS_UPGRADE } from '../../../core/systems/upgradeUse';
 import { PriceLine } from '../build/BuildRow';
+import { PlaceLink } from '../PlaceLink';
 import type { BuildingTileContext } from './model';
 
 function UpgradeRow({
@@ -68,7 +70,7 @@ function UpgradeRow({
 }
 
 export function UpgradeBlock({ ctx, givesAt }: { ctx: BuildingTileContext; givesAt: (level: number) => string | null }) {
-  const { building, coord, level } = ctx;
+  const { building, coord, level, tileKey, platformId } = ctx;
   // Улучшение и на платформе оплачивается складом базы (аудит 12.2026, п. 49).
   const resources = useGameStore((s) => s.resources);
   const credits = useGameStore((s) => s.currency.credits);
@@ -76,9 +78,21 @@ export function UpgradeBlock({ ctx, givesAt }: { ctx: BuildingTileContext; gives
   const upgradeMany = useGameStore((s) => s.upgradeBuildingsAt);
   const upgradeMax = useGameStore((s) => s.maxUpgradeBuildingAt);
 
+  const flows = useGameStore((s) => s.energyFlow.tiles);
+
   // Обороне, броне и подстанциям уровень ничего не даёт — цену за него не предлагаем (п. 151).
   if (!isUpgradeUseful(building)) {
-    return <Note>Уровень этому зданию ничего не даёт.</Note>;
+    return (
+      <Note>
+        {USELESS_UPGRADE}
+        {platformId === null && (building.combat || building.defense) && (
+          <>
+            {' '}
+            Силу обороны поднимает <PlaceLink target={{ to: 'icarus', tab: 'defense' }}>Ядро ИКАРа</PlaceLink>
+          </>
+        )}
+      </Note>
+    );
   }
   const one = quoteUpgrade(building, level, 1);
   const five = quoteUpgrade(building, level, 5);
@@ -86,8 +100,18 @@ export function UpgradeBlock({ ctx, givesAt }: { ctx: BuildingTileContext; gives
 
   const held = (r: ResourceType): Decimal => resources[r]?.amount ?? D(0);
   const max = planUpgrade(building, level, held, credits, MAX_BUILDING_LEVEL);
+  // Простой — до нажатия: «+5» у единственного генератора оставлял станцию без тока на полминуты (bigplan 77).
+  const pause = upgradePause(platformId ? {} : flows, [tileKey]);
   return (
     <div className="border-t border-edge-subtle pt-2">
+      <p className="flex flex-wrap items-baseline justify-between gap-x-3 pb-0.5">
+        <span className="text-sm font-semibold text-content-primary">Улучшить</span>
+        <span className={`text-[12px] ${pause.blackout ? 'text-warning' : 'text-content-muted'}`}>
+          {pause.blackout
+            ? 'на это время станция останется без выработки'
+            : `на это время здание стоит${pause.energy > 0 ? ` (−${formatNumber(pause.energy)} ⚡/с)` : ''}`}
+        </span>
+      </p>
       <UpgradeRow label="+1" primary plan={one} gives={givesAt(one.level)} onClick={() => upgradeOne(coord)} />
       {five.level > one.level && (
         <UpgradeRow

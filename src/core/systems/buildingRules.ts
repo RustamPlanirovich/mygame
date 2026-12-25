@@ -23,6 +23,7 @@
  * предыдущее. Это делает конфликт двух истинных правил предсказуемым вместо «как повезёт».
  */
 
+import { BASE_RESOURCE_PRICES } from '../constants/market';
 import type { ResourceType } from '../gameTypes';
 import type { AutoSellConfig, BuildingMode } from '../gameTypes.buildings';
 import { BUILDING_MODES, isRetiredMode } from '../gameTypes.buildings';
@@ -753,15 +754,19 @@ export interface RuleTemplateContext {
   consumed?: ResourceType;
   /** Первый производимый ресурс, который торгуется на бирже. */
   tradeableProduced?: ResourceType;
+  /** Здание стоит на жиле: только ему есть о чём предупреждать. */
+  extractor?: boolean;
 }
 
 export interface RuleTemplate {
   id: string;
   name: string;
-  emoji: string;
+  /** Имя плоского значка (GameIcon). */
+  icon: string;
+  /** Что изменит и когда вернёт назад. */
   description: string;
-  /** `null` — шаблон не подходит зданию (нужен ресурс, которого у него нет). */
-  build: (ctx: RuleTemplateContext, idSeed: string) => BuildingRule | null;
+  /** Правила сценария; `null` — зданию он не подходит (нужен ресурс, которого у него нет). */
+  build: (ctx: RuleTemplateContext, idSeed: string) => BuildingRule[] | null;
 }
 
 function makeRule(
@@ -781,136 +786,149 @@ function makeRule(
   };
 }
 
+type RuleDraft = [name: string, match: RuleMatch, triggers: Array<Omit<RuleTrigger, 'id'>>, action: RuleAction];
+
+/** Пара «сделать» и «вернуть»: у каждого правила свой id, иначе второе затёрло бы первое. */
+const pair = (seed: string, on: RuleDraft, back: RuleDraft): BuildingRule[] => [
+  makeRule(`${seed}_on`, ...on),
+  makeRule(`${seed}_back`, ...back),
+];
+
+const NORMAL: RuleAction = { type: 'switch_mode', mode: 'normal' };
+
+/*
+ * Про энергию судим по накопителю, а не по выработке: остановил правилом всю базу — расход упал, «выработки»
+ * сразу 150 %, правило включило всё обратно, и так каждую секунду. Накопитель же пустеет и полнеет минутами.
+ */
+const ENERGY_LOW: RuleDraft[2] = [
+  { metric: 'energy_balance', op: 'lt', value: 0 },
+  { metric: 'resource_fill', resource: 'energy', op: 'lt', value: 30 },
+];
+const ENERGY_BACK: RuleDraft[2] = [{ metric: 'resource_fill', resource: 'energy', op: 'gt', value: 70 }];
+
+/** Порог цены для ресурса — от его обычной цены: общие «20 и 12» руда за две монеты не проходила никогда. */
+const priceMark = (resource: ResourceType, share: number): number =>
+  Number(((BASE_RESOURCE_PRICES[resource]?.toNumber() ?? 10) * share).toPrecision(3));
+
 /**
  * Заготовки под типовые сценарии. Нужны не для экономии кликов, а как ОБРАЗЦЫ: чистый
  * конструктор из пустого списка не подсказывает, что вообще имеет смысл автоматизировать,
  * и вкладка снова читалась бы как декоративная.
+ *
+ * Всё, что можно сделать и вернуть, ставится сразу двумя правилами с запасом между порогами (bigplan 77):
+ * «Форсаж на избытке» добавлял одно, и здание оставалось в форсаже навсегда — вместе с потерей счастья.
  */
 export const RULE_TEMPLATES: RuleTemplate[] = [
   {
     id: 'save_energy',
     name: 'Беречь энергию',
-    emoji: '🔌',
-    description: 'Выключает здание, когда выработка перестаёт покрывать потребление базы.',
+    icon: '🔌',
+    description: 'Выключает здание, когда энергия убывает и в накопителе меньше 30 %, и включает, когда он заполнится на 70 %.',
     build: (_ctx, seed) =>
-      makeRule(seed, 'Беречь энергию', 'all', [{ metric: 'energy_coverage', op: 'lt', value: 100 }], {
-        type: 'disable',
-      }),
-  },
-  {
-    id: 'resume_on_energy',
-    name: 'Вернуть при запасе энергии',
-    emoji: '🔋',
-    description: 'Пара к «Беречь энергию»: включает обратно, когда появился запас.',
-    build: (_ctx, seed) =>
-      makeRule(seed, 'Вернуть при запасе энергии', 'all', [{ metric: 'energy_coverage', op: 'gt', value: 120 }], {
-        type: 'enable',
-      }),
-  },
-  {
-    id: 'overclock_on_surplus',
-    name: 'Форсаж на избытке',
-    emoji: '⚡',
-    description: 'Включает форсаж, пока энергии заметно больше, чем нужно базе.',
-    build: (_ctx, seed) =>
-      makeRule(seed, 'Форсаж на избытке', 'all', [{ metric: 'energy_coverage', op: 'gt', value: 160 }], {
-        type: 'switch_mode',
-        mode: 'overclock',
-      }),
+      pair(
+        seed,
+        ['Беречь энергию', 'all', ENERGY_LOW, { type: 'disable' }],
+        ['Вернуть при запасе энергии', 'all', ENERGY_BACK, { type: 'enable' }],
+      ),
   },
   {
     id: 'economy_on_deficit',
     name: 'Экономия при дефиците',
-    emoji: '💰',
-    description: 'Переводит в экономию, когда энергосеть уходит в минус.',
+    icon: '💰',
+    description: 'Переводит в экономию, когда энергия убывает и в накопителе меньше 30 %. Обычный режим вернётся, когда он заполнится на 70 %.',
     build: (_ctx, seed) =>
-      makeRule(seed, 'Экономия при дефиците', 'all', [{ metric: 'energy_balance', op: 'lt', value: 0 }], {
-        type: 'switch_mode',
-        mode: 'economy',
-      }),
+      pair(
+        seed,
+        ['Экономия при дефиците', 'all', ENERGY_LOW, { type: 'switch_mode', mode: 'economy' }],
+        ['Обычный режим при запасе энергии', 'all', ENERGY_BACK, NORMAL],
+      ),
+  },
+  {
+    id: 'overclock_on_surplus',
+    name: 'Форсаж на избытке',
+    icon: '⚡',
+    description: 'Включает форсаж, когда выработка выше 160 % от нужной, и возвращает обычный режим ниже 120 %. Форсаж снижает счастье.',
+    // Форсаж всей базы просит энергии ×1.3: 160 % превращаются в 123 %, и порог выше гонял бы режим туда-сюда.
+    build: (_ctx, seed) =>
+      pair(
+        seed,
+        ['Форсаж на избытке', 'all', [{ metric: 'energy_coverage', op: 'gt', value: 160 }], { type: 'switch_mode', mode: 'overclock' }],
+        ['Обычный режим без избытка', 'all', [{ metric: 'energy_coverage', op: 'lt', value: 120 }], NORMAL],
+      ),
   },
   {
     id: 'stop_on_full',
     name: 'Стоп на полном складе',
-    emoji: '📦',
-    description: 'Выключает здание, когда его продукцию больше некуда девать.',
-    build: (ctx, seed) =>
-      ctx.produced
-        ? makeRule(seed, 'Стоп на полном складе', 'all', [
-            { metric: 'resource_fill', resource: ctx.produced, op: 'gt', value: 95 },
-          ], { type: 'disable' })
-        : null,
-  },
-  {
-    id: 'resume_on_space',
-    name: 'Пуск при свободном складе',
-    emoji: '📥',
-    description: 'Пара к «Стоп на полном складе»: включает обратно, когда место освободилось.',
-    build: (ctx, seed) =>
-      ctx.produced
-        ? makeRule(seed, 'Пуск при свободном складе', 'all', [
-            { metric: 'resource_fill', resource: ctx.produced, op: 'lt', value: 80 },
-          ], { type: 'enable' })
+    icon: '📦',
+    description: 'Выключает здание, когда склад его продукции полон на 95 %, и включает, когда опустеет до 80 %.',
+    build: ({ produced }, seed) =>
+      produced
+        ? pair(
+            seed,
+            ['Стоп на полном складе', 'all', [{ metric: 'resource_fill', resource: produced, op: 'gt', value: 95 }], { type: 'disable' }],
+            ['Пуск при свободном складе', 'all', [{ metric: 'resource_fill', resource: produced, op: 'lt', value: 80 }], { type: 'enable' }],
+          )
         : null,
   },
   {
     id: 'stop_on_starvation',
     name: 'Не проедать сырьё',
-    emoji: '🥀',
-    description: 'Выключает здание, когда его сырьё уходит в минус по всей базе.',
-    build: (ctx, seed) =>
-      ctx.consumed
-        ? makeRule(seed, 'Не проедать сырьё', 'any', [
-            { metric: 'resource_rate', resource: ctx.consumed, op: 'lt', value: 0 },
-            { metric: 'resource_fill', resource: ctx.consumed, op: 'lt', value: 5 },
-          ], { type: 'disable' })
+    icon: 'hourglass_bottom',
+    description: 'Выключает здание, когда его сырья осталось меньше 10 % склада и оно убывает, и включает, когда накопится 25 %.',
+    build: ({ consumed }, seed) =>
+      consumed
+        ? pair(
+            seed,
+            ['Не проедать сырьё', 'all', [
+              { metric: 'resource_fill', resource: consumed, op: 'lt', value: 10 },
+              { metric: 'resource_rate', resource: consumed, op: 'lt', value: 0 },
+            ], { type: 'disable' }],
+            ['Пуск, когда сырьё накопилось', 'all', [{ metric: 'resource_fill', resource: consumed, op: 'gt', value: 25 }], { type: 'enable' }],
+          )
         : null,
   },
   {
     id: 'sell_on_peak',
     name: 'Продавать на пике цены',
-    emoji: '📈',
-    description: 'Включает авто-продажу, когда цена на рынке поднялась выше порога.',
-    build: (ctx, seed) =>
-      ctx.tradeableProduced
-        ? makeRule(seed, 'Продавать на пике цены', 'all', [
-            { metric: 'market_price', resource: ctx.tradeableProduced, op: 'gt', value: 20 },
-          ], { type: 'auto_sell_on', resource: ctx.tradeableProduced, threshold: 50 })
-        : null,
-  },
-  {
-    id: 'hold_on_dip',
-    name: 'Придержать в просадку',
-    emoji: '📉',
-    description: 'Пара к «Продавать на пике»: перестаёт продавать, пока цена низкая.',
-    build: (ctx, seed) =>
-      ctx.tradeableProduced
-        ? makeRule(seed, 'Придержать в просадку', 'all', [
-            { metric: 'market_price', resource: ctx.tradeableProduced, op: 'lt', value: 12 },
-          ], { type: 'auto_sell_off', resource: ctx.tradeableProduced })
+    icon: '📈',
+    description: 'Включает авто-продажу, когда цена на пятую часть выше обычной, и выключает, когда опустится ниже обычной.',
+    build: ({ tradeableProduced: resource }, seed) =>
+      resource
+        ? pair(
+            seed,
+            ['Продавать на пике цены', 'all', [{ metric: 'market_price', resource, op: 'gt', value: priceMark(resource, 1.2) }], { type: 'auto_sell_on', resource, threshold: 50 }],
+            ['Придержать в просадку', 'all', [{ metric: 'market_price', resource, op: 'lt', value: priceMark(resource, 1) }], { type: 'auto_sell_off', resource }],
+          )
         : null,
   },
   {
     id: 'warn_deposit',
     name: 'Предупредить о выработке жилы',
-    emoji: '⛏️',
-    description: 'Одно уведомление, когда месторождение под зданием подходит к концу.',
-    build: (_ctx, seed) =>
-      makeRule(seed, 'Жила заканчивается', 'all', [{ metric: 'deposit_left', op: 'lt', value: 15 }], {
-        type: 'notify',
-        message: 'Жила под зданием почти выработана — пора переносить добычу.',
-      }),
+    icon: '⛏️',
+    description: 'Одно уведомление, когда в жиле под зданием останется меньше 15 %.',
+    build: ({ extractor }, seed) =>
+      extractor
+        ? [makeRule(seed, 'Жила заканчивается', 'all', [{ metric: 'deposit_left', op: 'lt', value: 15 }], {
+            type: 'notify',
+            message: 'Жила под зданием почти выработана — пора переносить добычу.',
+          })]
+        : null,
   },
+  /*
+   * Был сценарий «Сбавить при загрязнении»: мусор считается от числа зданий, и ни режим, ни уровень на него
+   * не влияют, — экономия только добавляла потерю к потере. Счастье же она и правда поднимает.
+   */
   {
-    id: 'ease_on_pollution',
-    name: 'Сбавить при загрязнении',
-    emoji: '☣️',
-    description: 'Переводит в экономию, когда загрязнение начинает резать производство.',
+    id: 'ease_on_unhappiness',
+    name: 'Сбавить при низком счастье',
+    icon: 'sentiment_dissatisfied',
+    description: 'Переводит в экономию, когда счастье ниже 25: она его поднимает. Обычный режим вернётся с 45.',
     build: (_ctx, seed) =>
-      makeRule(seed, 'Сбавить при загрязнении', 'any', [
-        { metric: 'pollution_penalty', op: 'gt', value: 25 },
-        { metric: 'happiness', op: 'lt', value: 25 },
-      ], { type: 'switch_mode', mode: 'economy' }),
+      pair(
+        seed,
+        ['Сбавить при низком счастье', 'all', [{ metric: 'happiness', op: 'lt', value: 25 }], { type: 'switch_mode', mode: 'economy' }],
+        ['Обычный режим, когда счастье вернулось', 'all', [{ metric: 'happiness', op: 'gt', value: 45 }], NORMAL],
+      ),
   },
 ];
 

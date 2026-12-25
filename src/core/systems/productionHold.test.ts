@@ -23,9 +23,14 @@ interface Scene {
   efficiency?: number;
   ecology?: number;
   spareDeposits?: DepositType[];
+  /** Сторона поля и клетка генератора: без размера поля покрытие сетью не проверяется. */
+  size?: number;
+  generatorAt?: number;
+  /** Сколько первых клеток стоят на выработанной жиле. */
+  ruined?: number;
 }
 
-function scene({ base, stock = {}, efficiency = 1, ecology = 1, spareDeposits = [] }: Scene): HoldState {
+function scene({ base, stock = {}, efficiency = 1, ecology = 1, spareDeposits = [], size, generatorAt, ruined = 0 }: Scene): HoldState {
   const tiles: Record<string, string> = {};
   const tileLevels: Record<string, number> = {};
   const deposits: Record<string, DepositType> = {};
@@ -39,11 +44,13 @@ function scene({ base, stock = {}, efficiency = 1, ecology = 1, spareDeposits = 
     }
   }
   spareDeposits.forEach((d, i) => { deposits[`${i},5`] = d; });
+  if (generatorAt !== undefined) tiles[`${generatorAt},0`] = 'generator_mk1';
+  const depositReserves = Object.fromEntries(Array.from({ length: ruined }, (_, i) => [`${i},0`, { left: '0', total: '100' }]));
   const resources = Object.fromEntries(
     Object.keys(BASE_RESOURCE_PRICES).map((r) => [r, { amount: D(1000 * (stock[r as ResourceType] ?? 0.5)), max: D(1000), production: D(0) }]),
   );
   return {
-    grid: { tiles, tileLevels, deposits, basePos: { x: 40, y: 40 } },
+    grid: { tiles, tileLevels, deposits, depositReserves, basePos: { x: 40, y: 40 }, width: size, height: size },
     buildings: BUILDINGS_WITH_PROXIMITY,
     resources: { ...resources, energy: { amount: D(10), max: D(1000), production: D(0) } },
     energyProduction: D(100), energyConsumption: D(100), energyDemonRent: D(0), energyOther: D(0),
@@ -129,6 +136,25 @@ describe('что держит выпуск (bigplan 73)', () => {
     expect(dirty).toMatchObject({ kind: 'ecology', label: 'экология' });
     expect(dirty.lossPerSec).toBeCloseTo(value * 0.95, 5);
     expect(dirty.advice).toContain('Санитар');
+  });
+
+  it('здания вне энергосети потерей больше, чем нехватка сырья, — их и называет (bigplan 77)', () => {
+    const hold = productionHold(scene({ base: { [STEEL]: [5, 10] }, size: 60, generatorAt: 40 }))!;
+    expect(hold).toMatchObject({ kind: 'offgrid', label: '5 зданий вне энергосети' });
+    expect(hold.lossPerSec).toBeCloseTo(5 * 10 * makes(STEEL, 'steel') * price('steel'), 5);
+    expect(hold.advice).toContain(`${building(STEEL).name} ×5`);
+    // Генератор рядом — называть нечего.
+    expect(productionHold(scene({ base: { [STEEL]: [2, 10] }, size: 60, generatorAt: 2 }))?.kind).not.toBe('offgrid');
+  });
+
+  it('добытчики на выработанной жиле — потеря, и совет помнит, есть ли куда их переставить (bigplan 77)', () => {
+    const base: Scene['base'] = { [MINER]: [3, 10] };
+    const hold = productionHold(scene({ base, ruined: 2 }))!;
+    expect(hold).toMatchObject({ kind: 'ruined', label: '2 выработанные жилы' });
+    expect(hold.lossPerSec).toBeCloseTo(2 * 10 * makes(MINER, 'ore') * price('ore'), 5);
+    expect(hold.advice).toContain('Свободных жил этого вида не осталось');
+    expect(productionHold(scene({ base, ruined: 2, spareDeposits: ['ore'] }))!.advice).toContain('поставьте на новую жилу');
+    expect(productionHold(scene({ base }))?.kind).not.toBe('ruined');
   });
 
   it('станциям не хватает топлива — совет про топливо, а не про новую станцию', () => {

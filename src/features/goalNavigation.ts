@@ -18,7 +18,7 @@ function openCatalog(buildingId: string | null, category?: BuildPanelCategory): 
 }
 
 /** Выбрать стоящее здание и привести к нему карту: на компьютере рядом откроется оно само. */
-function openTile(key: string): void {
+export function openTile(key: string): void {
   const [x, y] = key.split(',').map(Number);
   // Здание в руке: нажатие на клетку читалось бы как «поставить сюда».
   useGameStore.getState().selectBuild(null);
@@ -35,7 +35,7 @@ export function followGoalLink({ target, stayOnGrid = false }: Pick<GoalLink, 't
   const ui = useUiStore.getState();
   // Цели — про базу: на платформе каталог другой, и турели базы в нём нет.
   const catalog = target.to === 'building' || target.to === 'catalog';
-  const onMap = catalog || ['deposit', 'placed', 'upgrade'].includes(target.to);
+  const onMap = catalog || ['deposit', 'placed', 'upgrade', 'buildings'].includes(target.to);
   if (onMap && !(catalog && stayOnGrid) && useGameStore.getState().galaxies.activePlatformId) useGameStore.getState().setActivePlatform(null);
   const state = useGameStore.getState();
 
@@ -111,6 +111,14 @@ export function followGoalLink({ target, stayOnGrid = false }: Pick<GoalLink, 't
       // Сообщение переживает платформу: погибшей на карте нет, остаётся запись о ней в разделе.
       if (state.galaxies.platforms.some((p) => p.id === target.platformId)) goToPlatform(target.platformId);
       else ui.open('platforms');
+      return;
+    case 'buildings':
+      // Выбранная клетка подменила бы список карточкой здания.
+      useGameStore.getState().selectTile(null);
+      ui.openBuildings(target.filter);
+      return;
+    case 'ecology':
+      ui.openEcology();
       return;
     case 'section':
       ui.open(target.section);

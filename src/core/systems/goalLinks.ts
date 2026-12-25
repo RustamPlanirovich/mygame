@@ -12,6 +12,7 @@ import type { BuildPanelCategory, DepositType, GameState, TradeResourceType } fr
 import type {
   AnalyticsTabId,
   AppWindowId,
+  BuildingsFilter,
   FinanceTabId,
   GuildTabId,
   IcarusTabId,
@@ -59,6 +60,10 @@ export type GoalTarget =
   | { to: 'caravan'; platformId: string; cargo: string }
   /** Сама платформа на карте. */
   | { to: 'platform'; platformId: string }
+  /** «Здания» без выбранной клетки, сразу с отбором. */
+  | { to: 'buildings'; filter: BuildingsFilter }
+  /** «Энергия и экология», прокрученная к экологии. */
+  | { to: 'ecology' }
   | { to: 'section'; section: PanelSectionId };
 
 export interface GoalLink {
@@ -156,8 +161,11 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'tile':
     case 'platform':
       return null;
+    case 'ecology':
+      return 'power';
     case 'placed':
     case 'upgrade':
+    case 'buildings':
       return 'inspector';
     default:
       return 'build';
