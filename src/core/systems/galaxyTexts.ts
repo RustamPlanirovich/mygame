@@ -62,7 +62,7 @@ export function veinLines({ availableDeposits = [] }: Pick<GalaxyOffer, 'availab
   const fresh = availableDeposits.filter((id) => !planet.includes(id));
   const known = availableDeposits.filter((id) => planet.includes(id));
   return [
-    { text: fresh.length > 0 ? `Новое для вас: ${names(fresh)}` : 'Новых жил нет: выгода только в бонусах', fresh: fresh.length > 0 },
+    { text: fresh.length > 0 ? `Новое для вас: ${names(fresh)}` : 'Новых для вас жил здесь нет', fresh: fresh.length > 0 },
     ...(known.length > 0 ? [{ text: `Есть и на вашей планете: ${names(known)}`, fresh: false }] : []),
   ];
 }

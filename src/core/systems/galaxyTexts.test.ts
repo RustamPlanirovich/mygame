@@ -19,7 +19,7 @@ describe('жилы галактики против своей планеты (bi
   it('нового нет — сказано прямо, а не обещано обратное', () => {
     const lines = veinLines(giants, ['natural_gas', 'oil', 'carbon', 'ore']);
     expect(lines[0]).toMatchObject({ fresh: false });
-    expect(lines[0].text).toContain('Новых жил нет');
+    expect(lines[0].text).toBe('Новых для вас жил здесь нет');
     expect(veinLines(giants, ['ore'])).toHaveLength(1);
     expect(veinLines(giants, undefined)[0].text).toMatch(/^Жилы: /);
   });

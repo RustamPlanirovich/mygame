@@ -415,7 +415,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
         </section>
       )}
 
-      {!isRuined && !activeJob && <UpgradeBlock ctx={ctx} givesAt={givesAt} />}
+      {/* Здание, которое здесь не действует, улучшать незачем: «ур. 2 → Влияние 0.40/с» обещало бы то, чего не будет. */}
+      {!isRuined && !activeJob && !wrongGrid && <UpgradeBlock ctx={ctx} givesAt={givesAt} />}
 
       {sameKeys.length > 1 && (
         <button type="button" className="btn btn-block hud-touch" onClick={() => selectBuildings(sameKeys)}>

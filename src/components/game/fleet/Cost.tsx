@@ -1,11 +1,16 @@
 /** Цена и нехватка во «Флоте»: одна запись на постройку, улучшение и ремонт. */
+import type Decimal from 'break_eternity.js';
 import { costLabel } from '../../../core/i18n/costLabel';
 import { formatNumber } from '../../../core/math/format';
 import type { CostLine } from '../../../core/systems/shipCost';
 import type { ShortageRow } from '../../../core/systems/shortage';
+import { pieces } from '../../../core/systems/spotDeal';
 import { supplyGoalLink } from '../../../features/supplyLinks';
 import { BuyMissing } from '../BuyMissing';
 import { PlaceLink } from '../PlaceLink';
+
+/** Штуки — без дробей: «Сталь 8.00» читалась восемью сотыми (bigplan 77). Тысячи — сокращённо, как везде. */
+const amount = (value: Decimal): string => (value.lt(1000) ? pieces(value) : formatNumber(value));
 
 /** «Сталь 100 · Оружие 1 из 5»: нехватка — цветом и с тем, сколько есть. */
 export function CostText({ lines }: { lines: readonly CostLine[] }) {
@@ -14,8 +19,8 @@ export function CostText({ lines }: { lines: readonly CostLine[] }) {
       {lines.map(({ id, need, have, short }, i) => (
         <span key={id} className={short ? 'text-warning' : ''}>
           {i > 0 && ' · '}
-          {costLabel(id)} {short ? `${formatNumber(have)} из ` : ''}
-          {formatNumber(need)}
+          {costLabel(id)} {short ? `${amount(have)} из ` : ''}
+          {amount(need)}
         </span>
       ))}
     </>

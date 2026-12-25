@@ -35,7 +35,7 @@ export function usePlatformOffer() {
   const lackInfluence = D(price.influence).sub(influence).max(0);
   const lacks = [
     ...(lackCredits.gt(0) ? [`${formatNumber(lackCredits)} ₡`] : []),
-    ...(lackInfluence.gt(0) ? [`влияния ${formatNumber(lackInfluence)}`] : []),
+    ...(lackInfluence.gt(0) ? [`${formatNumber(lackInfluence)} влияния`] : []),
   ];
   return {
     price,
@@ -44,7 +44,7 @@ export function usePlatformOffer() {
     lackCredits,
     lackInfluence,
     lockTech,
-    reason: lockTech ? `Нужна технология «${technologyLabel(lockTech)}»` : lacks.length > 0 ? `Не хватает: ${lacks.join(', ')}` : null,
+    reason: lockTech ? `Нужна технология «${technologyLabel(lockTech)}»` : lacks.length > 0 ? `Не хватает: ${lacks.join(' и ')}` : null,
   };
 }
 

@@ -8,15 +8,21 @@ import { formatRemaining } from '../../../core/systems/jobs';
 import { PlaceLink } from '../PlaceLink';
 import { useInfluenceFlow } from '../useInfluenceFlow';
 
-export function InfluenceSource({ lack }: { lack: Decimal | number }) {
+/** «накопится за 5м 00с»; не копится — null. `flow` — приход за вычетом содержания политик. */
+export const influenceWait = (lack: Decimal | number, flow: number): string | null =>
+  flow > 0 && D(lack).gt(0) ? `накопится за ${formatRemaining(D(lack).div(flow).toNumber() * 1000)}` : null;
+
+/** `lack` — сколько не хватает на одну покупку; без него — только источники и приход (список галактик). */
+export function InfluenceSource({ lack }: { lack?: Decimal | number }) {
   const { income, upkeep } = useInfluenceFlow();
   const flow = income - upkeep;
-  const rate = `${flow < 0 ? '−' : '+'}${formatNumber(D(Math.abs(flow)))}/с`;
+  const wait = lack === undefined ? null : influenceWait(lack, flow);
   return (
     <p className="text-content-muted">
       Влияние дают <PlaceLink target={{ to: 'market', tab: 'contracts' }}>контракты</PlaceLink> и{' '}
-      <PlaceLink target={{ to: 'building', buildingId: 'political_center_mk1' }}>Политический Центр</PlaceLink>.{' '}
-      {flow > 0 ? `При ${rate} накопится за ${formatRemaining(D(lack).div(flow).toNumber() * 1000)}.` : `Сейчас приход ${rate}: само не накопится.`}
+      <PlaceLink target={{ to: 'building', buildingId: 'political_center_mk1' }}>Политический Центр</PlaceLink>. Сейчас приход{' '}
+      {flow < 0 ? '−' : '+'}
+      {formatNumber(D(Math.abs(flow)))}/с{wait ? `: ${wait}` : flow > 0 ? '' : ': само не накопится'}.
     </p>
   );
 }

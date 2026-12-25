@@ -26,7 +26,8 @@ import { ProceduralGalaxies } from './galaxies/ProceduralGalaxies';
 import { Veins } from './galaxies/Veins';
 import { PlaceLink } from './PlaceLink';
 import { usePlatformOffer } from './platforms/BuildPlatform';
-import { InfluenceSource } from './platforms/InfluenceSource';
+import { InfluenceSource, influenceWait } from './platforms/InfluenceSource';
+import { useInfluenceFlow } from './useInfluenceFlow';
 
 /** Цвет опасности — ступень палитры, а не hex: цвета правит администратор (core/tuning/colorParams.ts). */
 const DANGER_COLOR: Record<string, ColorParam> = {
@@ -44,6 +45,7 @@ export function GalaxyMap() {
   const opened = useGameStore((s) => s.galaxies.unlockedGalaxies.length);
   const planet = useGameStore((s) => getMapDefinition(s.maps.currentMapId ?? '')?.name);
   const canChangePlanet = useGameStore((s) => isFeatureUnlocked('maps', selectChapterPrestige(s)));
+  const influence = useInfluenceFlow();
   const procedural = useGameStore((s) => s.ascension.unlocks.proceduralGalaxies);
   // «Карта Звёзд»: цена на карточке и в списании одна.
   const costMultiplier = useGameStore(
@@ -64,15 +66,17 @@ export function GalaxyMap() {
       <p className="text-content-muted">
         Открыто галактик: {opened} из {ALL.length}. В открытых ставят платформы ради жил, а бонусы одной из них действуют и на базе.
       </p>
+      {/* Источники влияния — один раз на все карточки, а срок у каждой свой. */}
+      <InfluenceSource />
       {ALL.map((galaxy) => (
-        <GalaxyCard key={galaxy.id} galaxy={galaxy} costMultiplier={costMultiplier} />
+        <GalaxyCard key={galaxy.id} galaxy={galaxy} costMultiplier={costMultiplier} influenceFlow={influence.income - influence.upkeep} />
       ))}
       {procedural && <ProceduralGalaxies costMultiplier={costMultiplier} />}
     </div>
   );
 }
 
-function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier: number }) {
+function GalaxyCard({ galaxy, costMultiplier, influenceFlow }: { galaxy: Galaxy; costMultiplier: number; influenceFlow: number }) {
   const id = galaxy.id as GalaxyId;
   const isCurrent = useGameStore((s) => s.galaxies.currentGalaxyId === id);
   const isOpen = useGameStore((s) => s.galaxies.unlockedGalaxies.includes(id));
@@ -110,9 +114,9 @@ function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier
       <p className="text-content-muted">{galaxy.description}</p>
 
       {isOpen ? (
-        <Opened id={id} platforms={platforms} isCurrent={isCurrent} onBonuses={() => select(id)} />
+        <Opened id={id} platforms={platforms} isCurrent={isCurrent} influenceFlow={influenceFlow} onBonuses={() => select(id)} />
       ) : (
-        <Unlock galaxy={galaxy} costMultiplier={costMultiplier} reward={reward} />
+        <Unlock galaxy={galaxy} costMultiplier={costMultiplier} influenceFlow={influenceFlow} reward={reward} />
       )}
     </article>
   );
@@ -122,8 +126,22 @@ function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier
  * Два разных дела — две кнопки (bigplan 77). «Сделать активной» и переносила бонусы на базу, и выбирала, где встанет
  * платформа: ради второй платформы база теряла свои +50%, и вернуть их было легко забыть.
  */
-function Opened({ id, platforms, isCurrent, onBonuses }: { id: GalaxyId; platforms: number; isCurrent: boolean; onBonuses: () => void }) {
-  const { priceText, reason, lackInfluence, lockTech } = usePlatformOffer();
+function Opened({
+  id,
+  platforms,
+  isCurrent,
+  influenceFlow,
+  onBonuses,
+}: {
+  id: GalaxyId;
+  platforms: number;
+  isCurrent: boolean;
+  influenceFlow: number;
+  onBonuses: () => void;
+}) {
+  const { priceText, reason, lackCredits, lackInfluence, lockTech } = usePlatformOffer();
+  // Срок — только когда дело в одном влиянии: кредиты копятся по-своему.
+  const wait = !lockTech && lackCredits.lte(0) ? influenceWait(lackInfluence, influenceFlow) : null;
   return (
     <div className="space-y-1.5">
       {isCurrent && <p className="text-accent">Бонусы включены: действуют и на базе.</p>}
@@ -133,17 +151,26 @@ function Opened({ id, platforms, isCurrent, onBonuses }: { id: GalaxyId; platfor
         </p>
       )}
       <div className="flex flex-wrap items-start gap-2">
-        <ActionButton onClick={() => void askAndBuildPlatform(id)} reason={reason}>
+        <ActionButton onClick={() => void askAndBuildPlatform(id)} reason={reason && wait ? `${reason}, ${wait}` : reason}>
           Построить платформу · {priceText}
         </ActionButton>
         {!isCurrent && <ActionButton onClick={onBonuses}>Включить бонусы на базе</ActionButton>}
       </div>
-      {!lockTech && lackInfluence.gt(0) && <InfluenceSource lack={lackInfluence} />}
     </div>
   );
 }
 
-function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultiplier: number; reward: string | null }) {
+function Unlock({
+  galaxy,
+  costMultiplier,
+  influenceFlow,
+  reward,
+}: {
+  galaxy: Galaxy;
+  costMultiplier: number;
+  influenceFlow: number;
+  reward: string | null;
+}) {
   const id = galaxy.id as GalaxyId;
   const unlockedGalaxies = useGameStore((s) => s.galaxies.unlockedGalaxies);
   const technologies = useGameStore((s) => s.research.technologies);
@@ -172,6 +199,7 @@ function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultip
     .filter(Boolean)
     .join(' и ');
   const technology = block?.kind === 'technology' ? block.technology : null;
+  const wait = block?.kind === 'funds' && !block.missingCredits ? influenceWait(block.missingInfluence, influenceFlow) : null;
   const reason =
     block?.kind === 'funds'
       ? `Не хватает: ${[
@@ -179,7 +207,7 @@ function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultip
           block.missingInfluence > 0 && `${formatNumber(block.missingInfluence)} влияния`,
         ]
           .filter(Boolean)
-          .join(' и ')}`
+          .join(' и ')}${wait ? `, ${wait}` : ''}`
       : block?.kind === 'technology'
         ? `Нужна технология${technology ? ` «${technologyLabel(technology)}»` : ''}`
         : null;
@@ -189,7 +217,6 @@ function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultip
       <ActionButton tone="primary" onClick={() => void open()} reason={reason}>
         Открыть{price ? ` за ${price}` : ''}
       </ActionButton>
-      {block?.kind === 'funds' && block.missingInfluence > 0 && <InfluenceSource lack={block.missingInfluence} />}
       {technology && (
         <p>
           <PlaceLink target={{ to: 'technology', technologyId: technology }}>Исследовать «{technologyLabel(technology)}»</PlaceLink>
