@@ -31,10 +31,10 @@ describe('возврат за руину', () => {
 
 describe('demolishMessage', () => {
   it('называет потерянную эволюцию и возврат вместе с улучшениями', () => {
-    const text = demolishMessage({ name: 'Шахта', level: 12, evolution: 1, refund: { steel: D(30) } });
+    const text = demolishMessage({ name: 'Шахта', level: 12, evolution: 1, refund: { steel: D(30) }, rate: 0.75 });
     expect(text).toContain('Эволюция пропадёт без возврата');
     expect(text).toContain('Сталь 30');
-    expect(text).toContain('улучшениями до 12 уровня: за них — 50%');
+    expect(text).toContain('— 75% постройки и 50% улучшений.');
   });
 
   it('без улучшений о них не говорит', () => {
