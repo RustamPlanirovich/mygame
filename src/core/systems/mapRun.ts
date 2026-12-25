@@ -64,7 +64,7 @@ export function mapRunPatch(
   const mapField = generateDepositField({
     width,
     height,
-    base: getBasePos({ width, height }),
+    base: getBasePos({ width, height, basePos: null }),
     ratePerSecond: depositRateOf,
     types: depositOptions.types,
     coverage: depositOptions.coverage,

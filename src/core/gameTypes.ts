@@ -1703,6 +1703,9 @@ export interface GameState {
   // ФАЗА 5: Продвинутые настройки зданий
   updateTileSettings: (tileKey: string, updates: Partial<import('./gameTypes.buildings').TileBuildingSettings>) => void;
   setBuildingMode: (tileKey: string, mode: import('./gameTypes.buildings').BuildingMode) => void;
+  /** Режим сразу многим клеткам базы и раздача настроек одной клетки всем таким же зданиям (bigplan 77). */
+  setBuildingsMode: (tileKeys: string[], mode: import('./gameTypes.buildings').BuildingMode) => void;
+  copyTileSettings: (tileKey: string, part: import('./systems/bulkSettings').SettingsPart) => void;
   updateAutoSell: (tileKey: string, config: import('./gameTypes.buildings').AutoSellConfig) => void;
   /*
    * Правила автоматизации (bigplan 42). Заменили нерабочие «условия» Фазы 5.

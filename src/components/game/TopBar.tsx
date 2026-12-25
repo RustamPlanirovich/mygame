@@ -3,6 +3,8 @@ import { platformTitle } from '../../core/i18n/label';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
+import { followGoalLink } from '../../features/goalNavigation';
+import { holdCure } from '../../features/holdCure';
 import { D, formatCountdown, formatMultiplier, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
@@ -421,8 +423,11 @@ export function TopBar({ compact = false }: TopBarProps) {
     />
   );
   // Число-герой: производство и что его держит (Scens/19, этап 3.1). Клик — «Цепочки», когда они открыты.
-  const heroClick =
-    hero.hold?.kind === 'storage' ? () => setWarehouseOpen(true) : chainsOpen ? () => openPanel('chains') : undefined;
+  // Стоящие без сети и на пустой жиле — сразу к ним: в «Цепочках» самих зданий нет (bigplan 77).
+  const heroCure = hero.hold && ['storage', 'offgrid', 'ruined'].includes(hero.hold.kind) ? holdCure(hero.hold.kind) : null;
+  const heroClick = heroCure
+    ? () => followGoalLink({ target: heroCure.target })
+    : chainsOpen ? () => openPanel('chains') : undefined;
   const heroChip = (
     <Chip
       key="hero"
@@ -435,7 +440,7 @@ export function TopBar({ compact = false }: TopBarProps) {
           hero.hold
             ? `\nДержит: ${hero.hold.label}, теряется ${formatNumber(hero.hold.lossPerSec)} ₡/с. ${hero.hold.advice}`
             : `\n${hero.calm}`
-        }${heroClick ? `\nКлик: ${hero.hold?.kind === 'storage' ? 'склад' : 'цепочки'}` : ''}`}
+        }${heroClick ? `\nКлик: ${heroCure?.place ?? 'цепочки'}` : ''}`}
       onClick={heroClick}
     >
       {hero.hold && (

@@ -8,10 +8,11 @@
  * «Ресурсы» были четвёртой вкладкой: за выпуском и расходом — тем, ради чего здание и открывают, — ходили
  * в отдельный экран. Теперь они в «Обзоре».
  *
- * ВКЛАДКА СБРАСЫВАЕТСЯ НА «ОБЗОР» при выборе другой клетки. Это обеспечивает не эффект, а
+ * ВКЛАДКА СБРАСЫВАЕТСЯ НА «ОБЗОР», когда выбрали здание другого вида. Это обеспечивает не эффект, а
  * ключ: TileInspector монтирует этот компонент с key по клетке, и новое здание получает
  * свежий useState. Эффект со сбросом на один кадр показывал бы у нового здания вкладку
- * прошлого.
+ * прошлого. У соседнего такого же вкладка остаётся: иначе каждый из пятнадцати майнеров открывался
+ * заново на «Обзоре», и «Настройки» искали пятнадцать раз (bigplan 77).
  */
 
 import { useMemo, useState } from 'react';
@@ -21,7 +22,7 @@ import { OverviewTab } from './OverviewTab';
 import { NeighborhoodTab } from './NeighborhoodTab';
 import { SettingsTab } from './SettingsTab';
 
-type InspectorTabId = 'overview' | 'neighborhood' | 'settings';
+export type InspectorTabId = 'overview' | 'neighborhood' | 'settings';
 
 const INSPECTOR_TABS: TabItem<InspectorTabId>[] = [
   { id: 'overview', label: 'Обзор' },
@@ -29,8 +30,21 @@ const INSPECTOR_TABS: TabItem<InspectorTabId>[] = [
   { id: 'settings', label: 'Настройки' },
 ];
 
-export function BuildingInspector({ ctx }: { ctx: BuildingTileContext }) {
-  const [tab, setTab] = useState<InspectorTabId>('overview');
+export function BuildingInspector({
+  ctx,
+  initialTab,
+  onTab,
+}: {
+  ctx: BuildingTileContext;
+  /** Вкладка, открытая у прошлого здания того же вида. */
+  initialTab: InspectorTabId;
+  onTab: (tab: InspectorTabId) => void;
+}) {
+  const [tab, setOwnTab] = useState<InspectorTabId>(ctx.platformId && initialTab === 'settings' ? 'overview' : initialTab);
+  const setTab = (next: InspectorTabId) => {
+    setOwnTab(next);
+    onTab(next);
+  };
   // Ссылка «Правила» из «Обзора» ведёт в «Настройки» с уже раскрытыми правилами.
   const [openRules, setOpenRules] = useState(false);
 

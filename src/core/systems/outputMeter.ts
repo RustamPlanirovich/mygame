@@ -113,3 +113,36 @@ export function noteOutputGain(meter: OutputMeter, tileKey: string, resource: st
 
 export const outputGain = (meter: OutputMeter, tileKey: string, resource: string): number =>
   meter.gains.get(gainKey(tileKey, resource)) ?? 1;
+
+/**
+ * Тот же измеритель, в котором у ни разу не работавших клеток — средний множитель таких же зданий. Клетка вне
+ * энергосети своего не записала, и без этого при престиже в сотни раз её потеря выглядела бы копейками (bigplan 77).
+ */
+export function borrowGains(meter: OutputMeter, tiles: Record<string, string>): OutputMeter {
+  const known = new Map<string, { sum: number; count: number }>();
+  const add = (key: string, gain: number) => {
+    const row = known.get(key);
+    if (row) { row.sum += gain; row.count += 1; } else known.set(key, { sum: gain, count: 1 });
+  };
+  for (const [key, gain] of meter.gains) {
+    const bar = key.indexOf('|');
+    const id = tiles[key.slice(0, bar)];
+    if (!id) continue;
+    add(gainKey(id, key.slice(bar + 1)), gain);
+    add(gainKey('', key.slice(bar + 1)), gain);
+  }
+  if (known.size === 0) return meter;
+  const gains = new Map(meter.gains);
+  for (const [tileKey, id] of Object.entries(tiles)) {
+    for (const [key, { sum, count }] of known) {
+      const bar = key.indexOf('|');
+      const owner = key.slice(0, bar);
+      const own = gainKey(tileKey, key.slice(bar + 1));
+      if (meter.gains.has(own) || (owner !== id && owner !== '')) continue;
+      // Своё здание точнее соседних: общая запись его не перебивает.
+      if (owner === '' && known.has(gainKey(id, key.slice(bar + 1)))) continue;
+      gains.set(own, sum / count);
+    }
+  }
+  return { ...meter, gains };
+}

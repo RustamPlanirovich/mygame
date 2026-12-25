@@ -12,6 +12,7 @@ import { DEMON_DEFS } from '../constants/progression';
 import { formatNumber, formatPercent } from '../math/format';
 import { demonMasteryProgress } from './demonMastery';
 import { isOracleCandidate } from './oracleAdvice';
+import { baseOutputMeter, type WasteRates } from './outputMeter';
 
 export type EcologyState = Pick<GameState, 'buildings' | 'research' | 'scenario' | 'culture' | 'demons' | 'prestige' | 'stats'> &
   Parameters<typeof chapterPrestigeOf>[0];
@@ -30,7 +31,11 @@ export interface EcologyAdvice {
 /** Включить освоенного «Санитара»; дойти до него, пока он не освоен; поставить переработчик. */
 export type EcologyAction = 'scrubber' | 'scrubber_locked' | 'recycler';
 
-export function ecologyAdvice(state: EcologyState): EcologyAdvice {
+/** Мусор всё равно копится: «Санитар» и переработчики вместе не успевают. */
+const wasteGrows = (rates: WasteRates): boolean =>
+  rates.waste - rates.recycled > rates.burnsWaste || rates.radioactive > rates.burnsRadioactive;
+
+export function ecologyAdvice(state: EcologyState, rates: WasteRates = baseOutputMeter.waste): EcologyAdvice {
   const prestige = chapterPrestigeOf(state);
   const scrubber = DEMON_DEFS.scrubber;
   const recycler = state.buildings.find((b) => b.id === RECYCLER_ID);
@@ -53,15 +58,30 @@ export function ecologyAdvice(state: EcologyState): EcologyAdvice {
       actions: canBuild ? ['scrubber', 'recycler'] : ['scrubber'],
     };
   }
-  if (canBuild) return { text: `Поставьте «${recycler.name}»: он убирает мусор.`, actions: ['recycler'] };
+  /*
+   * Работает и справляется — ничего строить не нужно. Совет звал ставить переработчик за двенадцать тысяч, пока
+   * «Санитар» убирал в сорок раз больше, чем прибывало: `canBuild` стоял раньше (bigplan 77).
+   */
+  if (working && !wasteGrows(rates)) {
+    return { text: `«${scrubber.name}» уже жжёт мусор, и быстрее, чем он прибывает: выпуск вернётся сам. Следите, чтобы хватало энергии.`, actions: [] };
+  }
+  if (canBuild) {
+    return {
+      text: working
+        ? `«${scrubber.name}» один не успевает: поставьте в помощь «${recycler.name}».`
+        : `Поставьте «${recycler.name}»: он убирает мусор.`,
+      actions: ['recycler'],
+    };
+  }
   if (reachable) {
     return {
       text: `«${scrubber.name}» в «Ядре ИКАРа» уберёт мусор, но сначала его надо открыть: ${mastery.label}, сделано ${mastery.have} из ${mastery.need}.`,
       actions: ['scrubber_locked'],
     };
   }
-  if (working) return { text: `«${scrubber.name}» уже жжёт мусор — следите, чтобы ему хватало энергии.`, actions: [] };
-  return { text: 'Убирать мусор пока нечем: выключите здания, без которых можно обойтись.', actions: [] };
+  // Мусорит само здание, а не его работа (pollution.ts): выключенное чище не делает.
+  if (working) return { text: `«${scrubber.name}» не успевает: снесите здания, без которых можно обойтись, — мусорит и выключенное.`, actions: [] };
+  return { text: 'Убирать мусор пока нечем: снесите здания, без которых можно обойтись, — мусорит и выключенное.', actions: [] };
 }
 
 /** Реплика ИКАРа и подпись на экранах: во что обходится мусор и чем его убрать. */

@@ -26,6 +26,8 @@ const REQUIRED: Record<GoalTarget['to'], readonly string[]> = {
   prestige: ['tab'],
   research: ['tab'],
   megastructures: ['tab'],
+  buildings: ['filter'],
+  ecology: [],
   section: ['section'],
 };
 

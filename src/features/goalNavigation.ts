@@ -18,7 +18,7 @@ function openCatalog(buildingId: string | null, category?: BuildPanelCategory): 
 }
 
 /** Выбрать стоящее здание и привести к нему карту: на компьютере рядом откроется оно само. */
-function openTile(key: string): void {
+export function openTile(key: string): void {
   const [x, y] = key.split(',').map(Number);
   // Здание в руке: нажатие на клетку читалось бы как «поставить сюда».
   useGameStore.getState().selectBuild(null);
@@ -30,7 +30,7 @@ function openTile(key: string): void {
 export function followGoalLink({ target }: Pick<GoalLink, 'target'>): void {
   const ui = useUiStore.getState();
   // Цели — про базу: на платформе каталог другой, и турели базы в нём нет.
-  const onMap = ['building', 'catalog', 'deposit', 'placed', 'upgrade'].includes(target.to);
+  const onMap = ['building', 'catalog', 'deposit', 'placed', 'upgrade', 'buildings'].includes(target.to);
   if (onMap && useGameStore.getState().galaxies.activePlatformId) useGameStore.getState().setActivePlatform(null);
   const state = useGameStore.getState();
 
@@ -94,6 +94,14 @@ export function followGoalLink({ target }: Pick<GoalLink, 'target'>): void {
       return;
     case 'megastructures':
       ui.openMegastructures(target.tab);
+      return;
+    case 'buildings':
+      // Выбранная клетка подменила бы список карточкой здания.
+      useGameStore.getState().selectTile(null);
+      ui.openBuildings(target.filter);
+      return;
+    case 'ecology':
+      ui.openEcology();
       return;
     case 'section':
       ui.open(target.section);

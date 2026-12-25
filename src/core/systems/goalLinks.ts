@@ -11,6 +11,7 @@
 import type { BuildPanelCategory, DepositType, GameState, TradeResourceType } from '../gameTypes';
 import type {
   AppWindowId,
+  BuildingsFilter,
   FinanceTabId,
   GuildTabId,
   IcarusTabId,
@@ -53,6 +54,10 @@ export type GoalTarget =
   | { to: 'prestige'; tab: PrestigeTabId }
   | { to: 'research'; tab: ResearchTabId }
   | { to: 'megastructures'; tab: MegaTabId }
+  /** «Здания» без выбранной клетки, сразу с отбором. */
+  | { to: 'buildings'; filter: BuildingsFilter }
+  /** «Энергия и экология», прокрученная к экологии. */
+  | { to: 'ecology' }
   | { to: 'section'; section: PanelSectionId };
 
 export interface GoalLink {
@@ -146,8 +151,11 @@ export function targetSection(target: GoalTarget): PanelSectionId | null {
     case 'window':
     case 'tile':
       return null;
+    case 'ecology':
+      return 'power';
     case 'placed':
     case 'upgrade':
+    case 'buildings':
       return 'inspector';
     default:
       return 'build';

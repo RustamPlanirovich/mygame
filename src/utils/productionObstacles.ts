@@ -47,7 +47,7 @@ function offGrid(graph: ProductionGraph): Obstacle[] {
   for (const node of graph.values()) for (const row of node.unpowered) idle.set(row.key, `${row.label} ×${row.tiles}`);
   if (idle.size === 0) return [];
   return [{
-    key: 'offgrid', tone: 'bad', go: ADD_POWER,
+    key: 'offgrid', tone: 'bad', go: { label: 'Показать здания', target: { to: 'buildings', filter: 'stuck' } },
     text: `Вне зоны энергосети стоят без дела: ${[...idle.values()].join(', ')}. Поставьте рядом генератор или подстанцию.`,
   }];
 }
@@ -104,7 +104,7 @@ function scarce(graph: ProductionGraph): Obstacle[] {
 
 const isSaid = (obstacle: Obstacle, hold: ProductionHold | null): boolean => {
   if (!hold) return false;
-  if (hold.kind === 'storage' || hold.kind === 'energy') return obstacle.key === hold.kind;
+  if (hold.kind === 'storage' || hold.kind === 'energy' || hold.kind === 'offgrid') return obstacle.key === hold.kind;
   return hold.kind === 'resource' && obstacle.key === RESOURCE_KEY + hold.resource;
 };
 

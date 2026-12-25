@@ -30,6 +30,10 @@ export interface ActiveGrid {
   tileJobs: GridState['tileJobs'];
   marketPolicy: NonNullable<GridState['marketPolicy']>;
   selectedBuildId: GridState['selectedBuildId'];
+  /** Закреплённая клетка базы. Без неё после «Расширить поле» карточка базы открывалась на центре поля (bigplan 77). */
+  basePos: GridState['basePos'];
+  /** Режимы и правила клеток. У платформы их нет — там всегда пусто. */
+  tileSettings: NonNullable<GridState['tileSettings']>;
   width: number;
   height: number;
 }
@@ -75,6 +79,9 @@ export function useActiveGrid(): {
   const tileJobs = useGameStore((s) => (platformGrid(s) ?? s.grid).tileJobs);
   const marketPolicy = useGameStore((s) => (platformGrid(s) ?? s.grid).marketPolicy ?? EMPTY);
   const selectedBuildId = useGameStore((s) => (platformGrid(s) ?? s.grid).selectedBuildId);
+  const basePos = useGameStore((s) => (platformGrid(s) ?? s.grid).basePos);
+  // Без режима клетки карточка считала выпуск паспортным: «Форсаж» был включён, а число не менялось (bigplan 77).
+  const tileSettings = useGameStore((s) => (platformGrid(s) ? EMPTY : (s.grid.tileSettings ?? EMPTY)));
   const width = useGameStore((s) => (platformGrid(s) ?? s.grid).width);
   const height = useGameStore((s) => (platformGrid(s) ?? s.grid).height);
 
@@ -92,10 +99,12 @@ export function useActiveGrid(): {
       tileJobs,
       marketPolicy,
       selectedBuildId,
+      basePos,
+      tileSettings,
       width,
       height,
     }),
-    [selected, tiles, deposits, depositReserves, buffers, tileLevels, tileEvolutionLevels, tileDisabled, tileJobs, marketPolicy, selectedBuildId, width, height],
+    [selected, tiles, deposits, depositReserves, buffers, tileLevels, tileEvolutionLevels, tileDisabled, tileJobs, marketPolicy, selectedBuildId, basePos, tileSettings, width, height],
   );
 
   return { grid, platformId, platformTileState };

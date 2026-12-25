@@ -88,6 +88,9 @@ export type FinanceTabId = 'savings' | 'invest' | 'loans' | 'advisor';
 export type InvestTabId = 'funds' | 'stocks';
 export type LoansTabId = 'bank' | 'players' | 'lent';
 
+/** Отбор в «Зданиях»: «держит: 11 зданий вне энергосети» обязано привести к этим зданиям (bigplan 77). */
+export type BuildingsFilter = 'stuck' | 'busy' | 'all' | 'overclock' | 'economy';
+
 /** Вкладки «Флота» на телефоне; на компьютере корабли и верфь видны разом. */
 export type FleetTabId = 'ships' | 'build';
 
@@ -222,10 +225,17 @@ interface UiState {
    * Клетка, к которой надо привести карту: «Показать где» (bigplan 71). Карта встаёт на неё и
    * несколько секунд подсвечивает. Время — в паре с клеткой: повторное нажатие ведёт туда же снова.
    * `building` — показываем само здание; без него — место под постройку, и рамка гаснет, когда
-   * клетку заняли.
+   * клетку заняли. `beside` — ставить надо рядом с этим зданием: его имя стоит в полосе «в руке».
    */
-  mapHint: { x: number; y: number; at: number; building?: boolean } | null;
-  showTile: (coord: { x: number; y: number; building?: boolean }) => void;
+  mapHint: { x: number; y: number; at: number; building?: boolean; beside?: string } | null;
+  showTile: (coord: { x: number; y: number; building?: boolean; beside?: string }) => void;
+
+  /** С каким отбором открыть «Здания»; время — чтобы та же ссылка сработала и во второй раз. */
+  buildingsFocus: { filter: BuildingsFilter; at: number } | null;
+  openBuildings: (filter: BuildingsFilter) => void;
+  /** Раздел энергии открыли ради экологии: она ниже края экрана, и к ней надо прокрутить. */
+  ecologyFocus: number | null;
+  openEcology: () => void;
 
   /**
    * Место под одно сообщение внизу открытой на весь экран панели: поверх неё плашка закрывала
@@ -353,7 +363,12 @@ export const useUiStore = create<UiState>((set) => ({
     set((state) => (state.isBoxSelecting === active ? state : { isBoxSelecting: active })),
 
   mapHint: null,
-  showTile: ({ x, y, building }) => set({ mapHint: { x, y, at: Date.now(), building } }),
+  showTile: ({ x, y, building, beside }) => set({ mapHint: { x, y, at: Date.now(), building, beside } }),
+
+  buildingsFocus: null,
+  openBuildings: (filter) => set({ section: 'inspector', buildingsFocus: { filter, at: Date.now() } }),
+  ecologyFocus: null,
+  openEcology: () => set({ section: 'power', ecologyFocus: Date.now() }),
 
   noticeSlot: null,
   setNoticeSlot: (noticeSlot) => set({ noticeSlot }),

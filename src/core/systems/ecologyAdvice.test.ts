@@ -37,4 +37,12 @@ describe('чем убрать мусор прямо сейчас', () => {
   it('«Санитар» уже работает, а строить нечего — кнопки нет', () => {
     expect(ecologyAdvice(state({ demolished: 3, active: true })).actions).toEqual([]);
   });
+
+  it('«Санитар» справляется — переработчик не советуют; не справляется — в помощь ему (bigplan 77)', () => {
+    const on = state({ demolished: 3, active: true, tech: true });
+    const rates = { waste: 0.56, radioactive: 0, recycled: 0, burnsWaste: 25, burnsRadioactive: 5 };
+    expect(ecologyAdvice(on, rates)).toMatchObject({ actions: [], text: expect.stringContaining('быстрее, чем он прибывает') });
+    expect(ecologyAdvice(on, { ...rates, waste: 40 })).toMatchObject({ actions: ['recycler'], text: expect.stringContaining('не успевает') });
+    expect(ecologyAdvice(on, { ...rates, radioactive: 9 }).actions).toEqual(['recycler']);
+  });
 });
