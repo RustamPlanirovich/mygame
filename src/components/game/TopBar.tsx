@@ -13,7 +13,7 @@ import { MARKET_TAB_LABEL, SECTION_LABEL } from '../../core/constants/sectionLab
 import { dailyRunPhase } from '../../core/constants/daily';
 import { energyNet } from '../../core/systems/energyBalance';
 import { nextTechnology } from '../../core/systems/freeTechnology';
-import { fullStorages } from '../../core/systems/storageAlarm';
+import { fullStorages, madeByBuildings } from '../../core/systems/storageAlarm';
 import { waveAdvice } from '../../core/systems/waveAdvice';
 import { nextWave } from '../../core/systems/waveForecast';
 import { attackLine, waveOutcome } from '../../core/systems/attackLine';
@@ -288,6 +288,9 @@ export function TopBar({ compact = false }: TopBarProps) {
   const setActivePlatform = useGameStore((s) => s.setActivePlatform);
   const baseResources = useGameStore((s) => s.resources);
   const resources = platform?.resources ?? baseResources;
+  const baseTiles = useGameStore((s) => s.grid.tiles);
+  const shownTiles = platform ? platform.grid.tiles : baseTiles;
+  const buildings = useGameStore((s) => s.buildings);
   const inSandbox = useGameStore((s) => isSandboxMap(s.maps?.currentMapId));
 
   // Готовое число из шага игры: своя формула не знала престижа, политик и планеты и занижала науку
@@ -376,7 +379,9 @@ export function TopBar({ compact = false }: TopBarProps) {
     [wanted, pins, resources],
   );
 
-  const full = useMemo(() => fullStorages(resources), [resources]);
+  // Только то, что здесь делают: плашка пишет «выпуск простаивает» (madeByBuildings).
+  const made = useMemo(() => madeByBuildings(shownTiles, buildings), [shownTiles, buildings]);
+  const full = useMemo(() => fullStorages(resources).filter((key) => made.has(key)), [resources, made]);
 
   /*
    * Аренда подпрограмм — такой же постоянный расход, как у зданий, только списывается с

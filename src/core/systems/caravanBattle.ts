@@ -25,7 +25,7 @@ const CARAVAN_HULL = balanceNumber({
   group: GROUP,
   section: 'Прочность',
   label: 'Прочность каравана без улучшений',
-  unit: 'HP',
+  unit: 'ед.',
   default: 300,
   min: 1,
   max: 1e12,
@@ -116,7 +116,7 @@ for (const danger of Object.keys(AMBUSH_BY_DANGER) as GalaxyDangerLevel[]) {
         step: 0.05,
       },
       dps: { label: 'Урон засады в секунду', min: 0, max: 1e12, step: 1 },
-      hp: { label: 'Прочность засады', hint: 'Её снимают только корабли охраны', unit: 'HP', min: 1, max: 1e12, step: 10 },
+      hp: { label: 'Прочность засады', hint: 'Её снимают только корабли охраны', unit: 'ед.', min: 1, max: 1e12, step: 10 },
     },
   });
 }

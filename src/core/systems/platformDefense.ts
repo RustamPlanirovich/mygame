@@ -94,7 +94,7 @@ const PLATFORM_BASE_SHIELD_PARAM = balanceNumber({
   group: 'Платформы',
   section: 'Оборона',
   label: 'Запас щита платформы без генераторов',
-  unit: 'HP',
+  unit: 'ед.',
   default: 500,
   min: 0,
   max: 1e12,

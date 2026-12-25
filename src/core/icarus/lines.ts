@@ -53,7 +53,7 @@ import { defenseStorageHint, waveVerdict } from '../systems/defenseAdvice';
 import { facedWave, nextWave } from '../systems/waveForecast';
 import { outOfFuelLine, platformOutOfFuel } from '../systems/platformFuel';
 import { ECOLOGY_ALARM, ecologyAlarmLine } from '../systems/ecologyAdvice';
-import { STOCK_FULL_RATIO, fullStorages } from '../systems/storageAlarm';
+import { STOCK_FULL_RATIO, fullStorages, madeByBuildings } from '../systems/storageAlarm';
 import { formatMultiplier } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
 import { resourceLabel } from '../i18n/label';
@@ -233,11 +233,7 @@ function defenseWorking(state: GameState): boolean {
  * определению ноль, — реплика не звучала никогда. Энергия не в счёт: про неё есть «Архивариус».
  */
 function producedFull(state: GameState, fullShare = STOCK_FULL_RATIO): ResourceType[] {
-  const placed = new Set(Object.values(state.grid.tiles));
-  const made = new Set(
-    (state.buildings ?? []).filter((b) => placed.has(b.id)).flatMap((b) => Object.keys(b.production ?? {}) as ResourceType[]),
-  );
-  return [...made].filter((res) => {
+  return [...madeByBuildings(state.grid.tiles, state.buildings ?? [])].filter((res) => {
     if (res === 'energy') return false;
     const stock = state.resources[res];
     return !!stock && stock.max.gt(0) && stock.amount.gte(stock.max.mul(fullShare));

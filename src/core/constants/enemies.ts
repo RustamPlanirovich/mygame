@@ -469,7 +469,7 @@ for (const def of Object.values(ENEMY_DEFINITIONS)) {
     group: 'Враги платформ',
     section: def.name,
     fields: {
-      baseHp: { label: 'Прочность на наименьшем уровне', unit: 'HP', min: 1, max: 1e15, step: 10 },
+      baseHp: { label: 'Прочность на наименьшем уровне', unit: 'ед.', min: 1, max: 1e15, step: 10 },
       baseDps: { label: 'Урон в секунду на наименьшем уровне', min: 0, max: 1e15, step: 1 },
       baseArmor: { label: 'Броня на наименьшем уровне', min: 0, max: 1e15, step: 1 },
       baseSpeed: { label: 'Скорость', min: 0.001, max: 10, step: 0.01 },

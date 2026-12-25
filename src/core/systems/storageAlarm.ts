@@ -9,7 +9,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
-import type { ResourceType } from '../gameTypes';
+import type { Building, ResourceType } from '../gameTypes';
 
 /** С этой доли выпуск уже режется: последнюю крошку то отъедает расход, то доливает добытчик. */
 export const STOCK_FULL_RATIO = 0.99;
@@ -26,4 +26,18 @@ export function fullStorages(
     const r = resources[key];
     return key !== 'energy' && r !== undefined && isStorageFull(r);
   });
+}
+
+/**
+ * Что делают стоящие здания. Плашка пишет «выпуск простаивает», а у новичка она горела из-за стартового
+ * урана, которого никто не добывает: места нет — и терять нечего (bigplan 77).
+ */
+export function madeByBuildings(
+  tiles: Record<string, string>,
+  buildings: readonly Pick<Building, 'id' | 'production'>[],
+): Set<ResourceType> {
+  const placed = new Set(Object.values(tiles));
+  return new Set(
+    buildings.filter((b) => placed.has(b.id)).flatMap((b) => Object.keys(b.production ?? {}) as ResourceType[]),
+  );
 }

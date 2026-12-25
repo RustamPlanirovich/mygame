@@ -41,7 +41,7 @@ for (const type of Object.keys(ENEMY_TRAITS) as Array<Enemy['type']>) {
     group: 'Бой',
     section,
     fields: {
-      maxHp: { label: 'Прочность', unit: 'HP', min: 0.1, max: 1e12, step: 1 },
+      maxHp: { label: 'Прочность', unit: 'ед.', min: 0.1, max: 1e12, step: 1 },
       speed: {
         label: 'Скорость',
         hint: 'Доля пути до базы в секунду: 0.1 — дойдёт за 10 с',
@@ -56,7 +56,7 @@ for (const type of Object.keys(ENEMY_TRAITS) as Array<Enemy['type']>) {
     group: 'Бой',
     section,
     fields: {
-      dps: { label: 'Урон вблизи базы', unit: 'HP/с', min: 0, max: 1e12, step: 0.1 },
+      dps: { label: 'Урон вблизи базы', unit: 'ед./с', min: 0, max: 1e12, step: 0.1 },
       contactRange: {
         label: 'Дистанция, с которой начинает бить',
         hint: 'Доля пути: 0.2 — последние 20% пути',
