@@ -95,16 +95,27 @@ export const REGIME_PARAMS = {
   },
 };
 
+/** Все — мужского рода: фразы строятся как «на рынке рост, он держится…» (narrative.js). */
 export const REGIME_RU = {
-  bull: 'бычий рынок',
-  bear: 'медвежий рынок',
-  sideways: 'боковик',
+  bull: 'рост',
+  bear: 'спад',
+  sideways: 'застой',
   crisis: 'кризис',
-  melt_up: 'эйфория',
+  melt_up: 'бурный рост',
 };
 
+/**
+ * Настроение рынка — из того же состояния, что и обзор (bigplan 77). Раньше его считали ещё и по прогнозам бумаг, и
+ * «бычье» настроение стояло над словами «на рынке боковик, 0 из 12 в плюсе».
+ */
+const REGIME_SENTIMENT = { bull: 'bullish', melt_up: 'bullish', bear: 'bearish', crisis: 'bearish' };
+
+export function regimeSentiment(regime) {
+  return REGIME_SENTIMENT[regime] ?? 'neutral';
+}
+
 export function regimeLabelRu(regime) {
-  return REGIME_RU[regime] || 'неопределённый режим';
+  return REGIME_RU[regime] || 'застой';
 }
 
 /** Возраст режима в часах (12 тиков = 1 час). */

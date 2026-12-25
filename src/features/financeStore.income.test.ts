@@ -158,6 +158,32 @@ describe('«за час принесёт» под формой — то, что 
     expect(fin.extraIncomePerHour({ kind: 'fund', id: 'growth_leaders' }, D(5000)).toNumber()).toBe(0);
     expect(fin.extraIncomePerHour({ kind: 'fund', id: 'growth_leaders' }, D(6000)).toNumber()).toBeCloseTo(16, 6);
   });
+
+  it('акции: обещанные дивиденды сходятся с выплаченными (bigplan 77)', async () => {
+    give({ balance: '100000' });
+    const promised = fin.extraIncomePerHour({ kind: 'stock', id: STOCK.id }, D(10_000)).toNumber();
+    store().buyStock(STOCK.id, D(10_000).div(STOCK.basePrice));
+    const before = bank();
+    await play(HOUR);
+    expect(promised).toBeCloseTo(75, 6);
+    expect(bank() - before).toBeCloseTo(promised, 6);
+  });
+
+  it('место под пределом: положенное ровно до него ещё приносит доход, а сверх — уже нет (bigplan 77)', () => {
+    give({ savingsBalance: '400000' });
+    const left = () => { const { cap, used } = fin.incomeRoom('vault'); return cap.sub(used); };
+    expect(left().toNumber()).toBe(600_000);
+    const whole = fin.extraIncomePerHour({ kind: 'vault' }, left()).toNumber();
+    expect(whole).toBeCloseTo(600_000 * VAULT, 6);
+    expect(fin.extraIncomePerHour({ kind: 'vault' }, left().mul(10)).toNumber()).toBeCloseTo(whole, 6);
+    // Долг освобождает место: доход идёт только со своих денег.
+    fin.useFinanceStore.setState({ loans: [{ id: 'l', status: 'active', remainingBalance: '100000' } as never] });
+    expect(left().toNumber()).toBe(700_000);
+    // Занято больше предела — места нет, а не «минус».
+    give({ savingsBalance: '5000000' });
+    expect(left().toNumber()).toBe(0);
+    expect(fin.incomeRoom('fund').used.toNumber()).toBe(0);
+  });
 });
 
 describe('«занял и вложил» не окупается', () => {

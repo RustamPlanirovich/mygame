@@ -93,11 +93,11 @@ export function buildDividends(snap) {
     if (newYield <= 0) {
       reason = 'Компания роста: вся прибыль идёт в развитие';
     } else if (change === 'increased') {
-      reason = `Прибыль позволяет повысить выплату (${regimeLabelRu(snap.regime)})`;
+      reason = `Прибыль позволяет платить больше: на рынке ${regimeLabelRu(snap.regime)}`;
     } else if (change === 'decreased') {
-      reason = `Выплата урезана: ${regimeLabelRu(snap.regime)} давит на маржу`;
+      reason = `Выплату урезали: на рынке ${regimeLabelRu(snap.regime)}`;
     } else {
-      reason = 'Дивидендная политика без изменений';
+      reason = 'Выплата прежняя';
     }
 
     return {
@@ -118,6 +118,9 @@ export function buildDividends(snap) {
 }
 
 /** ===== 3. Рекомендации ===== */
+
+/** Меньше — в тексте совета было бы «+0.00 %». */
+const MIN_GAIN_PCT = 0.005;
 
 const PROFILES = {
   conservative: {
@@ -151,6 +154,7 @@ function candidates(snap, profile) {
       kind: 'stock',
       id: s.id,
       t: s.forecast.t,
+      pct: s.forecast.pct,
       confidence: s.forecast.confidence,
       // Веса профилей (PROFILES) подобраны под коридор ДО масштаба и сравнивают акции с фондами:
       // от спокойного рынка риск «экстремальной» бумаги относительно фонда не меняется.
@@ -170,6 +174,7 @@ function candidates(snap, profile) {
       kind: 'fund',
       id: f.id,
       t: f.t,
+      pct: f.pct,
       confidence: f.confidence,
       risk: 0.08 * def.riskLevel,
       yield: 0.02,
@@ -184,10 +189,10 @@ function candidates(snap, profile) {
 function buildProfile(snap, profile) {
   const list = candidates(snap, profile);
 
-  // Покупку предлагаем только там, где ожидаемая доходность не отрицательна:
-  // «топ-3 из чего попало» приводил бы к рекомендации купить падающую бумагу.
+  // Покупку предлагаем, только если бумага вырастет: «Купить: ожидаемое движение −0.0%» — совет против
+  // самого себя, а раньше таких было девять из десяти (bigplan 77).
   const buys = list
-    .filter((c) => c.t > -0.15)
+    .filter((c) => c.pct >= MIN_GAIN_PCT)
     .sort((a, b) => b.score - a.score)
     .slice(0, 3)
     .map((c, i) => {

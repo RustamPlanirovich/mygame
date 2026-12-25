@@ -16,6 +16,7 @@ import { serverNumber } from '../game-params.js';
 import { postGuildMessage } from '../guilds.js';
 import { closeOrderAndRefund, placeMarketOrder } from '../market.js';
 import { acquireMarketLock, beginTx, dbUnits, lockVaultRows, vaultCredit, vaultDebit, VAULT_CREDITS } from '../market-vault.js';
+import { pushLoanNotices } from '../p2p-notices.js';
 import { closePlayerExchange } from '../player-exchange-cleanup.js';
 import { realtimeHub } from '../realtime.js';
 import { initialState, STEP_MS, stepHousehold } from './economy.js';
@@ -45,6 +46,7 @@ export function createStations(pool) {
       await acquireMarketLock(client);
       const result = await action(client);
       await client.query('COMMIT');
+      await pushLoanNotices(client);
       return result;
     } catch (e) {
       await client.query('ROLLBACK').catch(() => undefined);

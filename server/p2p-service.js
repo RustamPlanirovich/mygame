@@ -2,6 +2,7 @@
 import { beginTx, acquireMarketLock, lockVaultRows, vaultBalance, vaultLock, vaultUnlock,
   vaultSpendLocked, vaultCredit, vaultDebit, dbUnits, fromUnits, readPositiveAmount,
   feeUnits, VAULT_CREDITS } from './market-vault.js';
+import { initLoanNotices, noteDueLoans, noteLoanPaid, noteLoanTaken, noteOfferExpired, pushLoanNotices } from './p2p-notices.js';
 
 const U = dbUnits;
 const DAY = 86400000;
@@ -14,6 +15,7 @@ export async function p2pTransaction(pool, action) {
     await acquireMarketLock(client);
     const result = await action(client);
     await client.query('COMMIT');
+    await pushLoanNotices(client);
     return result;
   } catch (error) {
     // Сбой самого отката (соединение оборвалось) не должен подменить настоящую причину.
@@ -87,13 +89,17 @@ export async function closeLoanOffer(client, id, lenderId, status = 'cancelled')
   const result = await client.query("SELECT * FROM p2p_loan_offers WHERE id = $1 AND lender_id = $2 FOR UPDATE", [id, lenderId]);
   const offer = result.rows[0];
   if (!offer) throw p2pError('Предложение не найдено.');
+  // «Отменено, деньги вернулись» о предложении, которое уже взяли, — неправда: деньги у заёмщика (bigplan 77).
+  if (offer.status === 'active') throw p2pError('Этот заём уже взяли: он в списке «Вам должны», деньги у заёмщика.');
   if (offer.status !== 'open') return;
   await cashRows(client, [lenderId]);
   if (U(offer.escrow_credits) > 0n) await vaultUnlock(client, lenderId, VAULT_CREDITS, U(offer.escrow_credits), 'p2p_offer_release', id);
   await client.query('UPDATE p2p_loan_offers SET status = $2, escrow_credits = 0 WHERE id = $1', [id, status]);
+  if (status === 'expired') await noteOfferExpired(client, offer);
 }
 
-export async function borrowLoan(client, offerId, borrowerId, now = Date.now()) {
+/** @param {{ requested?: boolean }} [options] `requested` — кредитор сам ответил на просьбу: сообщать ему не о чем. */
+export async function borrowLoan(client, offerId, borrowerId, now = Date.now(), { requested = false } = {}) {
   const result = await client.query("SELECT * FROM p2p_loan_offers WHERE id = $1 AND status = 'open' AND settlement_version = 2 AND expires_at > $2 FOR UPDATE", [offerId, new Date(now)]);
   const offer = result.rows[0];
   if (!offer) throw p2pError('Предложение уже закрыто или истекло.');
@@ -139,10 +145,12 @@ export async function borrowLoan(client, offerId, borrowerId, now = Date.now()) 
   await vaultCredit(client, borrowerId, VAULT_CREDITS, terms.principal, 'p2p_principal_in', loan.id);
   if (fee) await vaultDebit(client, borrowerId, VAULT_CREDITS, fee, 'p2p_fee', loan.id);
   await client.query("UPDATE p2p_loan_offers SET status = 'active', escrow_credits = 0 WHERE id = $1", [offer.id]);
+  if (!requested) await noteLoanTaken(client, loan);
   return { loan, amountReceived: fromUnits(terms.principal - fee) };
 }
 
-export async function payLoan(client, loanId, borrowerId, amount, { secured = false } = {}) {
+/** @param {{ secured?: boolean, deadline?: boolean }} [options] `secured` — из залога, `deadline` — его списывает сама игра в срок. */
+export async function payLoan(client, loanId, borrowerId, amount, { secured = false, deadline = false } = {}) {
   const payment = readPositiveAmount(amount);
   if (payment === null) throw p2pError('Платёж должен быть положительным числом с точностью до 6 знаков.');
   const loan = (await client.query('SELECT * FROM p2p_loans WHERE id = $1 AND borrower_id = $2 FOR UPDATE', [loanId, borrowerId])).rows[0];
@@ -186,7 +194,18 @@ export async function payLoan(client, loanId, borrowerId, amount, { secured = fa
     [loan.id, fromUnits(left), fromUnits(interest), fromUnits(remainingCollateral), fromUnits(remainingGuarantee)]);
   await client.query(`INSERT INTO p2p_loan_payments (loan_id, amount, principal_part, interest_part, settlement_version)
     VALUES ($1,$2,$3,$4,2)`, [loan.id, fromUnits(paid), fromUnits(paid - interest), fromUnits(interest)]);
+  await noteLoanPaid(client, loan, { paidU: paid, leftU: left, deadline });
   return { amount: fromUnits(paid), remainingBalance: fromUnits(left), isFullyPaid: left === 0n };
+}
+
+/** Вернуть весь остаток из своего залога, не дожидаясь срока (bigplan 77): деньги уже лежат, а «Погасить» отвечало «не хватает». */
+export async function payLoanFromCollateral(client, loanId, borrowerId) {
+  const loan = (await client.query('SELECT remaining_balance::text AS debt, collateral_credits::text AS collateral FROM p2p_loans WHERE id = $1 AND borrower_id = $2 FOR UPDATE',
+    [loanId, borrowerId])).rows[0];
+  if (!loan) throw p2pError('Заём не найден.');
+  if (U(loan.debt) === 0n) throw p2pError('Этот заём уже закрыт.');
+  if (U(loan.collateral) < U(loan.debt)) throw p2pError('Залога не хватает на весь долг.');
+  return payLoan(client, loanId, borrowerId, loan.debt, { secured: true });
 }
 
 export async function maintainLoans(client, now = Date.now()) {
@@ -196,7 +215,8 @@ export async function maintainLoans(client, now = Date.now()) {
   const due = await client.query(`SELECT id, borrower_id, remaining_balance::text AS amount FROM p2p_loans
     WHERE status IN ('active','defaulted') AND remaining_balance > 0 AND due_date <= $1
     AND guarantee_credits + collateral_credits >= remaining_balance ORDER BY due_date, id`, [new Date(now)]);
-  for (const loan of due.rows) await payLoan(client, loan.id, loan.borrower_id, loan.amount, { secured: true });
+  for (const loan of due.rows) await payLoan(client, loan.id, loan.borrower_id, loan.amount, { secured: true, deadline: true });
+  await noteDueLoans(client, now);
   await client.query(`UPDATE p2p_loans SET days_overdue = FLOOR(EXTRACT(EPOCH FROM ($1::timestamptz - due_date)) / 86400),
     status = CASE WHEN due_date < $1::timestamptz - INTERVAL '30 days' THEN 'defaulted' ELSE status END
     WHERE remaining_balance > 0 AND due_date < $1 AND status IN ('active','defaulted')`, [new Date(now)]);
@@ -261,6 +281,7 @@ export async function initP2PSettlement(pool) {
       expires_at TIMESTAMPTZ NOT NULL, created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       loan_id UUID REFERENCES p2p_loans(id));
     CREATE UNIQUE INDEX IF NOT EXISTS p2p_one_request ON p2p_loan_requests(borrower_id) WHERE status = 'open';`);
+  await initLoanNotices(pool);
   if (await isSettlementReady(pool)) return;
   await pool.query(`ALTER TABLE p2p_loan_offers ADD COLUMN IF NOT EXISTS settlement_version INTEGER NOT NULL DEFAULT 1;
     ALTER TABLE p2p_loan_offers ADD COLUMN IF NOT EXISTS escrow_credits NUMERIC NOT NULL DEFAULT 0;
@@ -287,7 +308,7 @@ export async function fundLoanRequest(client, requestId, lenderId, now = Date.no
   const row = (await client.query("SELECT * FROM p2p_loan_requests WHERE id = $1 AND status = 'open' AND expires_at > $2 FOR UPDATE", [requestId, new Date(now)])).rows[0];
   if (!row) throw p2pError('Запрос финансирования уже закрыт.');
   const offer = await createLoanOffer(client, lenderId, { amount: row.amount, interestRate: row.interest_rate, termDays: row.term_days }, now);
-  const result = await borrowLoan(client, offer.id, row.borrower_id, now);
+  const result = await borrowLoan(client, offer.id, row.borrower_id, now, { requested: true });
   await client.query("UPDATE p2p_loan_requests SET status = 'funded', loan_id = $2 WHERE id = $1", [row.id, result.loan.id]);
   return result;
 }

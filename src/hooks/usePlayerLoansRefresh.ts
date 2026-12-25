@@ -4,7 +4,7 @@ import { useMarketStore } from '../features/marketStore';
 
 const REFRESH_MS = 30_000;
 
-/** Предложения, запросы и свои займы: сервер о чужих действиях сам не сообщает. */
+/** Предложения и запросы других игроков. О своих займах сервер сообщает сам (`playerNotices.ts`), здесь — запас на обрыв связи. */
 export function usePlayerLoansRefresh(): void {
   const fetchOffers = useAdvisorStore((s) => s.fetchP2POffers);
   const fetchMine = useAdvisorStore((s) => s.fetchMyP2PData);

@@ -278,7 +278,7 @@ describe.skipIf(!url)('Имена игроков — PostgreSQL', () => {
       const named = Object.keys(byRoute).filter((r) => byRoute[r].includes(publicName));
       expect(named).toEqual([
         '/api/chat/global', '/api/daily', '/api/guilds', '/api/guilds/:id', '/api/guilds/:id/chat', '/api/guilds/my', '/api/market/offers',
-        '/api/market/offers/mine', '/api/market/orders', '/api/p2p/my/loans-as-borrower', '/api/p2p/my/loans-as-lender', '/api/p2p/offers', '/api/p2p/requests',
+        '/api/market/offers/mine', '/api/market/orders', '/api/notices', '/api/p2p/my/loans-as-borrower', '/api/p2p/my/loans-as-lender', '/api/p2p/offers', '/api/p2p/requests',
         '/api/traders/:id', '/api/traders/leaderboard',
       ]);
       // Ответы на его собственные действия: вступление, заём, сделка.

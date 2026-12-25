@@ -10409,6 +10409,7 @@ registerGameCreditsAdapter({
     });
     return ok;
   },
+  notice: (notice) => useGameStore.getState().addNotification(notice),
 });
 
 // Множитель и формула цены — в ядре: ими же ИКАР решает, влезет ли турель в накопитель (bigplan 71).

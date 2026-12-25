@@ -1,11 +1,14 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
+import { useAdvisorStore } from '../../features/advisorStore';
 import { useChatStore } from '../../features/chatStore';
 import { selectContactBadge, useContactStore } from '../../features/contactStore';
+import { useFinanceStore } from '../../features/financeStore';
 import { useGameStore } from '../../features/gameStore';
 import { selectPinnedItems, usePlansStore } from '../../features/plansStore';
 import { isItemDone } from '../../core/plans/planProgress';
 import { useBuiltCount } from './plans/useBuiltCount';
+import { loansWaiting } from '../../core/systems/loansDue';
 import { menuBadges, menuTotal } from '../../core/systems/menuBadges';
 import type { MenuItemId } from '../../core/constants/menu';
 
@@ -18,6 +21,12 @@ export function useMenuBadges(): { badges: Partial<Record<MenuItemId, number>>; 
   const pinned = usePlansStore(useShallow(selectPinnedItems));
   const built = useBuiltCount(pinned);
   const plans = pinned.filter((item) => !isItemDone(item, built)).length;
-  const badges = useGameStore(useShallow((s) => menuBadges(s, { chat, contact, plans })));
+  const bankLoans = useFinanceStore((s) => s.loans);
+  const playerLoans = useAdvisorStore((s) => s.myLoansAsBorrower);
+  const badges = useGameStore(
+    useShallow((s) =>
+      menuBadges(s, { chat, contact, plans, finance: loansWaiting(bankLoans, playerLoans, s.currency.credits, Date.now()) }),
+    ),
+  );
   return useMemo(() => ({ badges, total: menuTotal(badges) }), [badges]);
 }

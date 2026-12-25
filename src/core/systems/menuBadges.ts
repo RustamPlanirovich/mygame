@@ -13,11 +13,12 @@ import { canOpenSection, type SectionAccessState } from './sectionAccess';
 
 export type MenuBadgeState = SectionAccessState & Pick<GameState, 'quests' | 'retention' | 'market' | 'grid'>;
 
-/** Счётчики, которые живут вне партии: чат, «Связь», закреплённые планы. */
+/** Счётчики, которые живут вне партии: чат, «Связь», закреплённые планы, займы у срока (`loansDue.ts`). */
 export interface OutsideBadges {
   chat: number;
   contact: number;
   plans: number;
+  finance: number;
 }
 
 /** Готов к сдаче — тем же правилом, что completeContract: всё лежит на складе базы. */

@@ -7,17 +7,16 @@
 import { useState } from 'react';
 import { incomeSummary, useFinanceStore } from '../../../features/financeStore';
 import { getCreditScoreCategory, getCreditScoreCategoryName, getCreditScoreColor } from '../../../core/gameTypes.finance';
-import { LOAN_COLLATERAL_PERCENT } from '../../../core/constants/financeParams';
+import { LOAN_COLLATERAL_PERCENT, LOAN_HISTORY_MIN_DAYS, LOAN_MISSED_PENALTY_PERCENT } from '../../../core/constants/financeParams';
 import { LOAN_PRODUCTS, calculateInterestRate, interestRateModifier } from '../../../core/constants/funds';
-import { plural } from '../../../core/i18n/plural';
-import { amountFromText, snapToAll } from '../../../core/math/amountDraft';
+import { amountFromText, amountProblem, snapToAll } from '../../../core/math/amountDraft';
 import { D, formatNumber } from '../../../core/math/format';
-import { defaultLockReason, loanOverpaymentPercent, outstandingDebt, pledgedSavings, requiredCollateral } from '../../../utils/loanCalculator';
+import { defaultLockReason, loanOverpaymentPercent, loanPlan, outstandingDebt, pledgedSavings, requiredCollateral } from '../../../utils/loanCalculator';
 import { bankOfferText, loanAmountProblem, loanOffer } from '../../../utils/loanOffers';
 import { notify } from '../../../utils/notifications';
 import { ActionButton, Alert, Fold } from '../../ui';
 import { AmountRow } from './MoneyForm';
-import { bankLoanName, shortDate } from './loanTexts';
+import { bankLoanName, daysText, overpayText, shortDate } from './loanTexts';
 
 const MAX_ACTIVE = 3;
 
@@ -61,22 +60,30 @@ export function BankLoans() {
           <ul className="space-y-2">
             {offers.map((offer) => {
               const { product, min, max, blocked } = offer;
-              const overpay = loanOverpaymentPercent(calculateInterestRate(product.baseInterestRate, creditScore), product.termDays);
+              const rate = calculateInterestRate(product.baseInterestRate, creditScore);
+              const overpay = loanOverpaymentPercent(rate, product.termDays);
               const reason = blocked
                 ? `${blocked}.`
-                : amount.lte(0) ? `Сумма — от ${formatNumber(min)} до ${formatNumber(max)} ₡.`
+                : amount.lte(0) ? (text.trim() && amountProblem(text)) || `Сумма — от ${formatNumber(min)} до ${formatNumber(max)} ₡.`
                 : loanAmountProblem(amount.toString(), offer);
+              // Сколько платежей, по сколько и когда первый, узнавали только после «Взять» (bigplan 77).
+              const plan = reason ? null : loanPlan(product, amount, rate);
               return (
                 <li key={product.id} className="space-y-1.5 rounded-md border border-edge p-2">
-                  <div className="flex items-baseline justify-between gap-2">
+                  <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                     <span className="text-sm font-semibold text-content-primary">{product.name}</span>
-                    <span className="shrink-0 font-mono text-xs tabular-nums text-content-secondary">
-                      {product.termDays} {plural(product.termDays, 'день', 'дня', 'дней')} · переплата {overpay.toFixed(1)} %
+                    <span className="text-xs tabular-nums text-content-secondary">
+                      {plan
+                        ? overpayText(plan.total.sub(amount), overpay, product.termDays)
+                        : `${daysText(product.termDays)} · переплата ${overpay.toFixed(1)} %`}
                     </span>
                   </div>
-                  {!reason && (
+                  {plan && (
                     <p className="text-xs text-content-muted">
-                      Вернуть {formatNumber(amount.mul(1 + overpay / 100))} ₡.
+                      Вернуть {formatNumber(plan.total)} ₡
+                      {plan.payments > 1
+                        ? `: платежей ${plan.payments}, по ${formatNumber(plan.payment)} ₡, первый ${shortDate(plan.firstDate)}.`
+                        : ` одним платежом ${shortDate(plan.firstDate)}.`}
                       {product.requiresCollateral && (
                         <span className="text-warning">
                           {' '}В залог уйдёт {formatNumber(requiredCollateral(product, amount))} ₡ вклада ({LOAN_COLLATERAL_PERCENT.get()} %): не вернёте
@@ -93,7 +100,8 @@ export function BankLoans() {
             })}
           </ul>
           <p className="text-xs text-content-muted">
-            Деньги придут в кассу базы, платежи списываются оттуда же. Дни — настоящие, а не игровые. Пока долг не погашен, он
+            Деньги придут в кассу базы. В срок банк сам спишет платёж оттуда же; не хватит — штраф {LOAN_MISSED_PENALTY_PERCENT.get()} % от
+            остатка долга. Дни — настоящие, а не игровые. Пока долг не погашен, он
             вычитается из вклада, акций и фондов: вкладывать заёмное невыгодно.
             {incomeLoss.gt(0) && <span className="text-warning"> С этим кредитом дохода будет меньше на {formatNumber(incomeLoss)} ₡ в час.</span>}
           </p>
@@ -106,8 +114,8 @@ export function BankLoans() {
           {creditScore}
         </span>{' '}
         из 850, {getCreditScoreCategoryName(category).toLowerCase()}
-        {ratePercent !== 0 && <> · ставка {ratePercent > 0 ? 'выше' : 'ниже'} обычной на {Math.abs(ratePercent)} %</>}. Растёт с платежами
-        вовремя.
+        {ratePercent !== 0 && <> · ставка {ratePercent > 0 ? 'выше' : 'ниже'} обычной на {Math.abs(ratePercent)} %</>}. Новый кредит его
+        немного снижает, платежи вовремя поднимают. Возврат — тоже, но не раньше чем через {daysText(LOAN_HISTORY_MIN_DAYS.get())}.
       </p>
 
       {closed.length > 0 && (

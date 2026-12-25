@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { stepGuildLending } from './lending.js';
 import { realtimeHub } from '../realtime.js';
+import { pushLoanNotices } from '../p2p-notices.js';
 import { RESOURCE_REFERENCE_PRICES } from '../market-sim/universe.js';
 import { placeMarketOrder, closeOrderAndRefund } from '../market.js';
 import { acquireMarketLock, beginTx, lockVaultRows, vaultCredit, vaultDebit,
@@ -134,6 +135,7 @@ export async function stepTradingGuild(pool, { now = Date.now(), enabled = true,
       SELECT available + locked FROM market_vault WHERE player_id = $2 AND resource = $3
     ) WHERE id = $4`, [1 + state.completed, row.player_id, VAULT_CREDITS, row.guild_id]);
     await client.query('COMMIT');
+    await pushLoanNotices(client);
     if (announcement) {
       // Не откатываем уже завершённую сделку из-за недоступного уведомления.
       try { realtimeHub.broadcast('market.order.created', announcement); }

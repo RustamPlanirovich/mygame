@@ -6,19 +6,22 @@
  */
 import { useState } from 'react';
 import { useAdvisorStore } from '../../../features/advisorStore';
+import { extraIncomePerHour, incomeSummary } from '../../../features/financeStore';
 import { useMarketStore } from '../../../features/marketStore';
 import { askConfirm } from '../../../features/confirmStore';
+import { useUiStore } from '../../../features/uiStore';
 import { P2P_LENDING_CONFIG, type P2PLoanOffer } from '../../../core/gameTypes.ai';
-import { plural } from '../../../core/i18n/plural';
-import { amountFromText } from '../../../core/math/amountDraft';
+import { amountFromText, amountProblem } from '../../../core/math/amountDraft';
 import { D, formatNumber } from '../../../core/math/format';
-import { p2pBorrowMessage, p2pBorrowTerms } from '../../../core/systems/p2pTerms';
+import { p2pBorrowMessage, p2pBorrowTerms, p2pOverpay } from '../../../core/systems/p2pTerms';
 import { notify } from '../../../utils/notifications';
-import { ActionButton, EmptyState, Field, Fold } from '../../ui';
-import { loanStatus, shortDate } from './loanTexts';
+import { ActionButton, EmptyState, Field, Fold, Switch } from '../../ui';
+import { daysText, dueText, loanStatus, overpayText, shortDate, vaultShortText } from './loanTexts';
+import { ToVaultButton } from './ToVaultButton';
 import type { TransferPreset } from './TransferModal';
 
-const terms = (rate: number, days: number) => `${(rate * 100).toFixed(1)} % годовых · ${days} ${plural(days, 'день', 'дня', 'дней')}`;
+/** Только для того, кто даёт: он ставку и назначает. Заёмщику цена названа переплатой — её можно сравнить с банком. */
+const terms = (rate: number, days: number) => `${(rate * 100).toFixed(1)} % годовых · ${daysText(days)}`;
 
 /** Одно действие с сейфом за раз: второе нажатие до ответа — это второй заём. */
 function useVaultAction() {
@@ -45,34 +48,41 @@ function MarketSummary() {
       <p className="text-xs text-content-muted">
         Предложений: {stats.openOffers}, в них {formatNumber(D(stats.availableAmount))} ₡. Средняя ставка{' '}
         {(stats.averageRate * 100).toFixed(1)} % годовых. Всего сделок: {stats.totalLoans}. Комиссия выдачи — 1 % суммы, возврата —
-        1 % процентов; сам долг возвращается полностью. По займам старых условий комиссия — 1 % каждого платежа.
+        1 % процентов; сам долг возвращается полностью.
       </p>
     </Fold>
   );
 }
 
 /** «У игроков»: взять. */
-export function BorrowFromPlayers() {
-  const offers = useAdvisorStore((s) => s.p2pOffers);
+export function BorrowFromPlayers({ onTransfer }: { onTransfer: (preset: TransferPreset) => void }) {
+  const allOffers = useAdvisorStore((s) => s.p2pOffers);
+  const ownIds = new Set(useAdvisorStore((s) => s.myP2POffers).map((offer) => offer.id));
+  const setLoansTab = useUiStore((s) => s.setLoansTab);
   const reputation = useAdvisorStore((s) => s.p2pCreditScore);
   const borrowP2P = useAdvisorStore((s) => s.borrowP2P);
   const history = useAdvisorStore((s) => s.myLoansAsBorrower).filter((l) => l.status === 'paid');
   const vaultFree = D(useMarketStore((s) => s.vaultCredits.available));
   const { busy, perform } = useVaultAction();
 
+  // Своё предложение стояло здесь с живой «Взять» и отказывало уже после вопроса.
+  const offers = allOffers.filter((offer) => !ownIds.has(offer.id));
+  const collateralOf = (offer: P2PLoanOffer) => p2pBorrowTerms(offer, 0).collateral;
   const refusal = (offer: P2PLoanOffer): string | null => {
     if (busy) return 'Ждём ответа…';
     if (reputation < offer.minCreditScore) return `Нужна репутация от ${offer.minCreditScore}, у вас ${reputation}.`;
-    const { collateral } = p2pBorrowTerms(offer, Date.now());
-    if (collateral.gt(vaultFree)) return `Для залога нужно ${formatNumber(collateral)} ₡ в сейфе биржи, там ${formatNumber(vaultFree)} ₡.`;
-    return null;
+    const collateral = collateralOf(offer);
+    return collateral.gt(vaultFree) ? vaultShortText(collateral, vaultFree, ' для залога') : null;
   };
 
   const borrow = async (offer: P2PLoanOffer) => {
+    // Залог — свои деньги, запертые в сейфе: таким долгом доход вклада не уменьшается. Без залога — уменьшается.
+    const debt = offer.requiresCollateral ? D(0) : p2pBorrowTerms(offer, 0).total;
+    const loss = incomeSummary(debt).debtCostPerHour.sub(incomeSummary().debtCostPerHour);
     // Сумма возврата, срок и залог — до нажатия «Взять заём», а не после (bigplan 71).
     const agreed = await askConfirm({
       title: `Взять ${formatNumber(D(offer.amount))} ₡ в долг?`,
-      message: p2pBorrowMessage(offer, Date.now()),
+      message: p2pBorrowMessage(offer, Date.now(), loss),
       confirmText: 'Взять заём',
     });
     if (!agreed) return;
@@ -88,22 +98,37 @@ export function BorrowFromPlayers() {
         <EmptyState title="Сейчас никто не даёт в долг" hint="Предложения появляются и уходят сами: список обновляется, пока вкладка открыта. Быстрее — кредит в банке." />
       ) : (
         <ul className="space-y-2">
-          {offers.map((offer) => (
-            <li key={offer.id} className="space-y-1.5 rounded-md border border-edge p-2">
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="font-mono text-sm font-semibold tabular-nums text-content-primary">{formatNumber(D(offer.amount))} ₡</span>
-                <span className="shrink-0 text-xs text-content-secondary">{terms(offer.interestRate, offer.termDays)}</span>
-              </div>
-              <p className="text-xs text-content-muted">
-                {offer.lenderName} · репутация от {offer.minCreditScore}
-                {offer.requiresCollateral && ' · под залог всей суммы долга'} · до {shortDate(offer.expiresAt)}
-              </p>
-              <ActionButton block tone="primary" reason={refusal(offer)} onClick={() => void perform(() => borrow(offer))}>
-                Взять
-              </ActionButton>
-            </li>
-          ))}
+          {offers.map((offer) => {
+            const { total, collateral } = p2pBorrowTerms(offer, 0);
+            const price = p2pOverpay(offer);
+            return (
+              <li key={offer.id} className="space-y-1.5 rounded-md border border-edge p-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2">
+                  <span className="font-mono text-sm font-semibold tabular-nums text-content-primary">{formatNumber(D(offer.amount))} ₡</span>
+                  <span className="text-xs text-content-secondary">{overpayText(price.sum, price.percent, offer.termDays)}</span>
+                </div>
+                {/* Дата в этой строке была сроком самого предложения, а читалась как день возврата (bigplan 77). */}
+                <p className="text-xs text-content-secondary">
+                  Вернуть {formatNumber(total)} ₡ за {daysText(offer.termDays)}
+                  {collateral.gt(0) ? ` · под залог ${formatNumber(collateral)} ₡` : ' · без залога'}
+                </p>
+                <p className="text-xs text-content-muted">
+                  {offer.lenderName} · репутация от {offer.minCreditScore} · предложение открыто до {shortDate(offer.expiresAt)}
+                </p>
+                <ActionButton block tone="primary" reason={refusal(offer)} onClick={() => void perform(() => borrow(offer))}>
+                  Взять
+                </ActionButton>
+                {!busy && reputation >= offer.minCreditScore && <ToVaultButton need={collateral} have={vaultFree} onTransfer={onTransfer} />}
+              </li>
+            );
+          })}
         </ul>
+      )}
+      {allOffers.length > offers.length && (
+        <p className="text-xs text-content-muted">
+          Ваши предложения стоят на вкладке{' '}
+          <button type="button" className="place-link" onClick={() => setLoansTab('lent')}>«Я дал в долг»</button>.
+        </p>
       )}
       <p className="text-xs text-content-muted">
         Ваша репутация заёмщика <span className="font-mono tabular-nums text-content-secondary">{reputation}</span>: её видят игроки, рейтинг в банке
@@ -126,7 +151,8 @@ export function BorrowFromPlayers() {
   );
 }
 
-const FORM = { amount: '10000', rate: '10', days: '30', reputation: '500', collateral: false };
+// Залог включён сразу: без него долг не взыскивает никто, и это решение игрок должен принять сам (bigplan 77).
+const FORM = { amount: '10000', rate: '10', days: '30', reputation: '500', collateral: true };
 
 /** «Я дал в долг»: выданное, запросы и своё предложение. */
 export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPreset) => void }) {
@@ -149,21 +175,26 @@ export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPre
   const within = (value: number, min: number, max: number) => value >= min && value <= max;
   const problem =
     busy ? 'Ждём ответа…'
+    : amount.lte(0) ? amountProblem(form.amount)
     : amount.lt(MIN_LOAN_AMOUNT) || amount.gt(MAX_LOAN_AMOUNT) ? `Сумма — от ${formatNumber(D(MIN_LOAN_AMOUNT))} до ${formatNumber(D(MAX_LOAN_AMOUNT))} ₡.`
     : !within(rate, MIN_INTEREST_RATE, MAX_INTEREST_RATE) ? `Ставка — от ${MIN_INTEREST_RATE * 100} до ${MAX_INTEREST_RATE * 100} % годовых.`
     : !within(days, MIN_TERM_DAYS, MAX_TERM_DAYS) ? `Срок — от ${MIN_TERM_DAYS} до ${MAX_TERM_DAYS} дней.`
     : !within(reputation, 300, 850) ? 'Репутация — от 300 до 850.'
-    : amount.gt(vaultFree) ? `В сейфе биржи ${formatNumber(vaultFree)} ₡.`
+    : amount.gt(vaultFree) ? vaultShortText(amount, vaultFree)
     : null;
+  // С чем сравнить свои проценты: вклад с той же суммы за час даёт больше, чем заём за месяц (bigplan 77).
+  const onSavings = days > 0 ? extraIncomePerHour({ kind: 'vault' }, amount).mul(24 * days) : D(0);
 
-  const active = given.filter((l) => l.status === 'active');
+  const active = given.filter((l) => l.status === 'active').sort((a, b) => a.dueDate - b.dueDate);
   const past = given.filter((l) => l.status !== 'active');
   const open = myOffers.filter((o) => o.status === 'open');
 
   const create = async () => {
     const result = await createOffer(amount.toString(), rate, days, reputation, form.collateral);
-    if (result.success) notify.success(`Предложение создано: ${formatNumber(amount)} ₡ заморожено, пока заём не возьмут или вы не отмените`);
-    else notify.error(result.error ?? 'Не удалось создать предложение');
+    if (!result.success) return notify.error(result.error ?? 'Не удалось создать предложение');
+    // Второе нажатие по той же форме создавало такое же предложение и замораживало ещё столько же.
+    setForm((prev) => ({ ...prev, amount: '' }));
+    notify.success(`Предложение создано: ${formatNumber(amount)} ₡ заморожено, пока заём не возьмут или вы не отмените`);
   };
   const field = (key: 'amount' | 'rate' | 'days' | 'reputation', label: string) => (
     <Field label={label}>
@@ -197,9 +228,9 @@ export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPre
                 <span className="truncate text-sm font-semibold text-content-primary">{loan.borrowerName}</span>
                 <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-accent">{formatNumber(D(loan.remainingBalance))} ₡</span>
               </div>
-              Выдано {formatNumber(D(loan.principal))} ₡ · {(loan.interestRate * 100).toFixed(1)} % годовых · вернёт до {shortDate(loan.dueDate)}
-              {loan.daysOverdue > 0 && <span className="text-danger"> · просрочка {loan.daysOverdue} дн.</span>} · процентов получено{' '}
-              {formatNumber(D(loan.interestPaid))} ₡
+              Выдано {formatNumber(D(loan.principal))} ₡ {D(loan.collateralCredits ?? '0').gt(0) ? 'под залог' : 'без залога'} · вернёт до{' '}
+              {shortDate(loan.dueDate)}, <span className={dueText(loan.dueDate).late ? 'text-danger' : undefined}>{dueText(loan.dueDate).text}</span> ·
+              процентов получено {formatNumber(D(loan.interestPaid))} ₡
             </div>
           ))}
         </section>
@@ -222,7 +253,7 @@ export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPre
               <ActionButton
                 block
                 tone="primary"
-                reason={busy ? 'Ждём ответа…' : D(request.amount).gt(vaultFree) ? `В сейфе биржи ${formatNumber(vaultFree)} ₡.` : null}
+                reason={busy ? 'Ждём ответа…' : D(request.amount).gt(vaultFree) ? vaultShortText(D(request.amount), vaultFree) : null}
                 onClick={() =>
                   void perform(async () => {
                     const result = await fundRequest(request.id);
@@ -233,6 +264,7 @@ export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPre
               >
                 Дать в долг
               </ActionButton>
+              {!busy && <ToVaultButton need={D(request.amount)} have={vaultFree} onTransfer={onTransfer} />}
             </div>
           ))
         )}
@@ -253,8 +285,9 @@ export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPre
                 className="btn hud-touch shrink-0 text-xs"
                 onClick={() =>
                   void perform(async () => {
-                    if (await cancelOffer(offer.id)) notify.success(`Предложение отменено: ${formatNumber(D(offer.amount))} ₡ вернулось в сейф биржи`);
-                    else notify.error('Не удалось отменить предложение');
+                    const result = await cancelOffer(offer.id);
+                    if (result.success) notify.success(`Предложение отменено: ${formatNumber(D(offer.amount))} ₡ вернулось в сейф биржи`);
+                    else notify.error(result.error ?? 'Не удалось отменить предложение');
                   })
                 }
               >
@@ -273,17 +306,28 @@ export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPre
           {field('days', 'Дней')}
           {field('reputation', 'Репутация от')}
         </div>
-        <label className="hud-touch flex items-center gap-2 text-xs text-content-secondary">
-          <input type="checkbox" checked={form.collateral} onChange={(e) => setForm({ ...form, collateral: e.target.checked })} />
-          Под залог: заёмщик замораживает всю сумму долга, и вы её не потеряете
-        </label>
+        <Switch
+          checked={form.collateral}
+          onChange={(collateral) => setForm({ ...form, collateral })}
+          hint={
+            form.collateral ? (
+              'Заёмщик замораживает всю сумму долга: не вернёт — вы получите её из залога.'
+            ) : (
+              <span className="text-warning">Без залога долг могут не вернуть: игра его не взыщет.</span>
+            )
+          }
+        >
+          Под залог
+        </Switch>
         <p className="text-xs text-content-muted">
-          Вернётся {formatNumber(amount.add(profit))} ₡, из них ваши проценты +{formatNumber(profit)} ₡ до комиссии. Деньги замораживаются,
-          пока заём не возьмут или вы не отмените.
+          {amount.gt(0) && `Вернётся ${formatNumber(amount.add(profit))} ₡, из них ваши проценты +${formatNumber(profit)} ₡ до комиссии.`}
+          {onSavings.gt(0) && ` На вкладе та же сумма за это время принесёт до ${formatNumber(onSavings)} ₡.`} Деньги замораживаются, пока заём
+          не возьмут или вы не отмените.
         </p>
         <ActionButton block tone="primary" reason={problem} onClick={() => void perform(create)}>
-          Предложить {formatNumber(amount)} ₡
+          {amount.gt(0) ? `Предложить ${formatNumber(amount)} ₡` : 'Предложить'}
         </ActionButton>
+        {!busy && amount.lte(MAX_LOAN_AMOUNT) && <ToVaultButton need={amount} have={vaultFree} onTransfer={onTransfer} />}
       </section>
 
       {(past.length > 0 || myOffers.length > open.length) && (

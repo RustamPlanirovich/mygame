@@ -195,8 +195,9 @@ export function processLoanPayment(
   let credited = D(loan.periodPaid ?? '0').add(paid);
   let nextPaymentDate = loan.nextPaymentDate;
   if (active && !isFullyPaid && installment.gt(0)) {
-    while (credited.gte(installment)) {
-      credited = credited.sub(installment);
+    // Допуск — на округление: «взнос минус внесённое» плюс внесённое не обязано дать ровно взнос.
+    while (credited.gte(installment.mul(1 - 1e-9))) {
+      credited = credited.sub(installment).max(0);
       nextPaymentDate = nextInstallmentDate(nextPaymentDate, loan.dueDate);
     }
   }
@@ -217,6 +218,34 @@ export function processLoanPayment(
   };
 
   return { updatedLoan, payment, paid, isFullyPaid, onTime };
+}
+
+/** Сколько платежей, какой первый и когда — игрок видит это ДО «Взять» (bigplan 77). Тем же графиком, что у взятого. */
+export function loanPlan(product: LoanProduct, amount: Decimal, effectiveRate: number) {
+  const loan = createLoan(product, amount, effectiveRate);
+  const schedule = generatePaymentSchedule(loan);
+  return { total: D(loan.remainingBalance), payments: schedule.length, payment: D(schedule[0]?.amount ?? 0), firstDate: loan.nextPaymentDate };
+}
+
+/** Сколько осталось внести за текущий срок: взнос за вычетом уже внесённого, но не больше всего долга. */
+export function installmentLeft(loan: Loan): Decimal {
+  return D(loan.monthlyPayment).sub(D(loan.periodPaid ?? '0')).max(0).min(D(loan.remainingBalance));
+}
+
+/** Платёж, срок которого наступил, — банк спишет его сам (bigplan 77). null — срок ещё не подошёл. */
+export function duePayment(loan: Loan, now: number): Decimal | null {
+  if (loan.status !== 'active' || now < loan.nextPaymentDate) return null;
+  const amount = installmentLeft(loan);
+  return amount.gt(0) ? amount : null;
+}
+
+/** За сколько до списания предупреждаем. */
+export const PAYMENT_REMINDER_MS = DAY_MS;
+
+/** Пора ли сказать о близком платеже: один раз на каждый срок, поэтому срок запоминает сам кредит. */
+export function isReminderDue(loan: Loan, now: number): boolean {
+  const left = loan.nextPaymentDate - now;
+  return loan.status === 'active' && left > 0 && left <= PAYMENT_REMINDER_MS && loan.remindedFor !== loan.nextPaymentDate;
 }
 
 /**
