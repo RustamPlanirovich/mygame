@@ -18,7 +18,7 @@ npm run dev            # vite (5173) + node server/index.js (5174) через co
 npm run dev:web        # только фронт; /api проксируется на VITE_DEV_API_TARGET (по умолчанию 127.0.0.1:5174)
 npm run dev:api        # только API
 npm run typecheck      # tsc -b (strict, noUnusedLocals/Parameters)
-npm test               # vitest run — ~215 файлов, ~2200 тестов; интеграционные на PostgreSQL без TEST_GUILD_DATABASE_URL пропускаются
+npm test               # vitest run — ~460 файлов, ~4700 тестов; интеграционные на PostgreSQL без TEST_GUILD_DATABASE_URL пропускаются
 npm run test:watch
 npm run lint           # lint:labels + eslint .
 npm run build          # tools/build.mjs: vite build в dist.next → карты кода в sourcemaps/ → подмена dist (прежняя — в dist.prev)
