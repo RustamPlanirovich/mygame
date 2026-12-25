@@ -18,6 +18,7 @@ import { ADMIN_RESET_TTL_MS, issueResetToken, resetPathFor, resolvePublicUrl } f
 import { runOracleUpdateGuarded } from './ai-oracle.js';
 import { playerNameSql, resetPlayerName } from './player-names.js';
 import { realtimeHub } from './realtime.js';
+import { noteNewLeader, pushGuildNotices } from './guild-notices.js';
 import { lockGuild, replaceLeader } from './guilds.js';
 import { beginTx, isBusyError } from './market-vault.js';
 import { closePlayerExchange } from './player-exchange-cleanup.js';
@@ -1700,10 +1701,12 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       // Гильдии, которыми игрок руководит: передаём лидерство или удаляем гильдию.
       const ledGuilds = await client.query('SELECT id, name FROM guilds WHERE leader_id = $1', [target.id]);
       const guildActions = [];
+      const guildNotices = [];
       for (const guild of ledGuilds.rows) {
         // Без замка наследник мог в эту же секунду выйти, и гильдия оставалась без лидера навсегда.
         await lockGuild(client, guild.id);
         const heirId = await replaceLeader(client, guild.id, target.id);
+        if (heirId !== null) guildNotices.push(...await noteNewLeader(client, guild, heirId, { formerId: target.id, gone: true }));
         guildActions.push(heirId === null
           ? { guildId: guild.id, name: guild.name, action: 'guild_deleted' }
           : { guildId: guild.id, name: guild.name, action: 'leadership_transferred', to: heirId });
@@ -1717,6 +1720,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       }
 
       await client.query('COMMIT');
+      pushGuildNotices(guildNotices);
       realtimeHub.disconnectUser(target.id);
 
       // Счётчики удалённых строк остаются на верхнем уровне сводки: так их читает журнал.

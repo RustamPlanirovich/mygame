@@ -29,15 +29,19 @@ const RATE_LIMIT = { minIntervalMs: 1000, maxPerWindow: 10, windowMs: 30_000 };
 /** userId -> массив таймстемпов последних сообщений. */
 const recentByUser = new Map();
 
-/** Общий счётчик на оба канала: гильдейский чат ограничения не имел (аудит 12.2026, п. 96). */
+/**
+ * Общий счётчик на оба канала: гильдейский чат ограничения не имел (аудит 12.2026, п. 96).
+ * `retryAfterMs` — сколько ждать: «слишком много сообщений подряд» без срока читалось как запрет навсегда (bigplan 77).
+ */
 export function checkRateLimit(userId, now) {
   const times = (recentByUser.get(userId) ?? []).filter((t) => now - t < RATE_LIMIT.windowMs);
 
-  if (times.length > 0 && now - times[times.length - 1] < RATE_LIMIT.minIntervalMs) {
-    return { ok: false, error: 'TOO_FAST' };
+  const sinceLast = now - (times.at(-1) ?? -Infinity);
+  if (sinceLast < RATE_LIMIT.minIntervalMs) {
+    return { ok: false, error: 'TOO_FAST', retryAfterMs: RATE_LIMIT.minIntervalMs - sinceLast };
   }
   if (times.length >= RATE_LIMIT.maxPerWindow) {
-    return { ok: false, error: 'TOO_MANY_MESSAGES' };
+    return { ok: false, error: 'TOO_MANY_MESSAGES', retryAfterMs: times[0] + RATE_LIMIT.windowMs - now };
   }
 
   times.push(now);
@@ -60,6 +64,22 @@ export function normalizeMessage(raw, maxLength = MAX_MESSAGE_LENGTH) {
   if (cleaned.length === 0) return null;
   if (cleaned.length > maxLength) return null;
   return cleaned;
+}
+
+/**
+ * Письмо, а не реплика: строки остаются строками (bigplan 77). В «Связи» список шагов или две мысли с новой строки
+ * склеивались в одну. Пустых строк подряд — не больше одной; прочие управляющие символы — по-прежнему пробел.
+ * Поток событий от этого не рвётся: он пишет JSON, а там перевод строки уже экранирован.
+ */
+export function normalizeLetter(raw, maxLength) {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, ' ')
+    .replace(/[ ]+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return cleaned.length === 0 || cleaned.length > maxLength ? null : cleaned;
 }
 
 /** Глава из тела запроса; null — не прислали или негодная. */
@@ -145,7 +165,7 @@ export function createChatRoutes(app, pool, authMiddleware) {
 
       const limit = checkRateLimit(req.userId, Date.now());
       if (!limit.ok) {
-        res.status(429).json({ ok: false, error: limit.error });
+        res.status(429).json({ ok: false, error: limit.error, retryAfterMs: limit.retryAfterMs });
         return;
       }
 

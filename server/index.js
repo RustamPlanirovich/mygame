@@ -29,6 +29,7 @@ import { createContactRoutes, initContactTables } from './contact.js';
 import { createCharacterRoutes, createContactCharacter, initCharacterTables } from './contact-character.js';
 import { createCharacterChat } from './characters/chat.js';
 import { createStations, startCharacters, stopCharacters } from './characters/index.js';
+import { startGuildMaintenance, stopGuildMaintenance } from './guild-notices.js';
 import { createNoticeRoutes, initNoticeTables } from './notices.js';
 import { createPlansRoutes, initPlansTables } from './plans.js';
 import { createDailyRoutes, initDailyTables } from './daily.js';
@@ -819,6 +820,7 @@ await startStep('рыночная симуляция', () => startMarketSim(sche
 // Инициализация таблиц для P2P кредитования
 await startStep('таблицы кредитов', () => initP2PLendingTables(schemaPool));
 await startP2PMaintenance(pool);
+await startGuildMaintenance(pool);
 await startStep('гильдия торговцев', () => startTradingGuild(schemaPool));
 
 // Чат: общий канал (гильдейский живёт в market.js вместе с таблицами гильдий)
@@ -979,7 +981,7 @@ async function shutdown(signal) {
   stopMarketMaintenance();
   stopAIOracle();
   try {
-    await Promise.all([stopTradingGuild(), stopP2PMaintenance(), stopCharacters()]);
+    await Promise.all([stopTradingGuild(), stopP2PMaintenance(), stopGuildMaintenance(), stopCharacters()]);
   } catch (e) {
     console.error('[server] фоновый процесс остановлен с ошибкой:', describeError(e));
   }

@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { stepGuildLending } from './lending.js';
 import { realtimeHub } from '../realtime.js';
+import { guildNameKey } from '../guild-rules.js';
 import { pushLoanNotices } from '../p2p-notices.js';
 import { RESOURCE_REFERENCE_PRICES } from '../market-sim/universe.js';
 import { placeMarketOrder, closeOrderAndRefund } from '../market.js';
@@ -31,8 +32,8 @@ export async function initTradingGuild(pool, now = Date.now()) {
     const account = await client.query(`INSERT INTO users (email, password, service_account)
       VALUES ($1, '', TRUE) RETURNING id`, [`${GUILD_NAME}@trade.invalid`]);
     const playerId = account.rows[0].id;
-    const guild = await client.query(`INSERT INTO guilds (name, tag, leader_id, organization_key, max_members)
-      VALUES ($1, 'ГВТ', $2, $3, 0) RETURNING id`, [GUILD_NAME, playerId, GUILD_KEY]);
+    const guild = await client.query(`INSERT INTO guilds (name, tag, leader_id, organization_key, max_members, name_key)
+      VALUES ($1, 'ГВТ', $2, $3, 0, $4) RETURNING id`, [GUILD_NAME, playerId, GUILD_KEY, guildNameKey(GUILD_NAME)]);
     const guildId = guild.rows[0].id;
     await client.query(`INSERT INTO traders (player_id, player_name, guild_id) VALUES ($1, $2, $3)`,
       [playerId, GUILD_NAME, guildId]);

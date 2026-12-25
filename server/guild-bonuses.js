@@ -164,3 +164,9 @@ export function depositExperience(beforeText, afterText) {
 export function guildLevelExperience(level) {
   return 1000 * level * level;
 }
+
+/** Потолок уровня. */
+export const MAX_GUILD_LEVEL = 10;
+
+/** Сколько мест для живых участников на этом уровне. */
+export const guildSeats = (level) => 10 + (level - 1) * 5;

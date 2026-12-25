@@ -13,6 +13,7 @@
 import crypto from 'node:crypto';
 import { postGlobalMessage } from '../chat.js';
 import { serverNumber } from '../game-params.js';
+import { pushGuildNotices } from '../guild-notices.js';
 import { postGuildMessage } from '../guilds.js';
 import { closeOrderAndRefund, placeMarketOrder } from '../market.js';
 import { acquireMarketLock, beginTx, dbUnits, lockVaultRows, vaultCredit, vaultDebit, VAULT_CREDITS } from '../market-vault.js';
@@ -160,16 +161,13 @@ export function createStations(pool) {
       if (!row) return null;
       const result = await leadGuild(client, row, { now, want });
       await saveState(client, id, result.state);
-      return { ...result, playerId: row.player_id };
+      return result;
     });
     if (!done) return false;
-    const { guildId, bought, welcome, kick, playerId } = done;
+    const { guildId, bought, welcome, kick, notices } = done;
+    pushGuildNotices(notices);
     if (kick) realtimeHub.setUserGuild(kick, null);
-    if (bought) {
-      realtimeHub.broadcastToGuild(guildId, 'guild.changed', {
-        boost: { kind: bought.kind, strength: bought.strength, buyerId: String(playerId) },
-      });
-    }
+    if (kick || bought) realtimeHub.broadcastToGuild(guildId, 'guild.changed', {});
     if (welcome.length > 0) await speak(id, phrase(id, 'welcome', { names: new Intl.ListFormat('ru').format(welcome) }), { now, guildId });
     if (bought) {
       const { title, gives } = BOOSTS[bought.kind];
@@ -393,11 +391,15 @@ export function createStations(pool) {
         }
         await client.query('UPDATE ai_characters SET removed = TRUE, enabled = FALSE, player_id = NULL, state = $2::jsonb WHERE id = $1',
           [id, leads && row.state ? JSON.stringify(shiftMemory(row.state)) : null]);
-        return { name: row.name, exchange, ...(guild && { guild }) };
+        return { name: row.name, exchange, guild };
       });
+      if (!removed) return null;
+      const { guild, ...summary } = removed;
+      if (!guild) return summary;
       // Новый лидер видит свои права сразу, а не после перезагрузки.
-      if (removed?.guild?.heirId) realtimeHub.broadcastToGuild(removed.guild.id, 'guild.changed', {});
-      return removed;
+      pushGuildNotices(guild.notices);
+      if (guild.heirId) realtimeHub.broadcastToGuild(guild.id, 'guild.changed', {});
+      return { ...summary, guild: { id: guild.id, heirId: guild.heirId } };
     },
   };
 }

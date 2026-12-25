@@ -15,6 +15,7 @@
  */
 
 import { serverNumber } from './game-params.js';
+import { initNoticeTables } from './notices.js';
 import { playerNameSql } from './player-names.js';
 
 /** Числа из «Редактора игры»; объявления для редактора — src/core/constants/exchangeParams.ts. */
@@ -77,6 +78,20 @@ export function boostStrength(kind, activeMembers) {
   return Math.round(raw * 100) / 100;
 }
 
+/** Правила словами экрана: сколько даёт каждый активный, где предел, с какого уровня усилений больше. */
+export const boostRules = () => ({
+  enabled: BOOST_PARAMS.ENABLED.get() > 0,
+  hours: BOOST_PARAMS.HOURS.get(),
+  activeDays: BOOST_PARAMS.ACTIVE_DAYS.get(),
+  priceGrowth: BOOST_PARAMS.PRICE_GROWTH.get(),
+  secondLevel: BOOST_PARAMS.SECOND_LEVEL.get(),
+  thirdLevel: BOOST_PARAMS.THIRD_LEVEL.get(),
+  kinds: Object.fromEntries(BOOST_KINDS.map((kind) => {
+    const { flat, perMember, limit } = KINDS[kind];
+    return [kind, flat ? { flat: flat.get() } : { perMember: perMember.get(), limit: limit.get() }];
+  })),
+});
+
 /** Сколько разных усилений действует одновременно. */
 export function boostSlots(level) {
   const lvl = Number(level) || 0;
@@ -107,6 +122,22 @@ export async function initGuildBoostTables(pool) {
     );
   `);
   await pool.query('CREATE INDEX IF NOT EXISTS idx_guild_boosts_guild ON guild_boosts (guild_id, ends_at DESC)');
+  // Сказано ли, что усиление кончилось. Пусто — куплено до появления таких уведомлений: о прошлом не пишем.
+  await pool.query('ALTER TABLE guild_boosts ADD COLUMN IF NOT EXISTS end_told BOOLEAN');
+
+  // Гильдия сообщает о себе сама (guild-notices.js), а биржу поднимают и без остального сервера.
+  await initNoticeTables(pool);
+  // Ключ названия, закрытый набор и запрет вернуться сразу после исключения — guild-rules.js.
+  await pool.query('ALTER TABLE guilds ADD COLUMN IF NOT EXISTS name_key TEXT');
+  await pool.query('ALTER TABLE guilds ADD COLUMN IF NOT EXISTS recruiting BOOLEAN NOT NULL DEFAULT TRUE');
+  await pool.query(`
+    CREATE TABLE IF NOT EXISTS guild_bans (
+      guild_id UUID NOT NULL REFERENCES guilds(id) ON DELETE CASCADE,
+      player_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      until TIMESTAMPTZ NOT NULL,
+      PRIMARY KEY (guild_id, player_id)
+    );
+  `);
 }
 
 /**
@@ -133,6 +164,45 @@ async function countActiveMembers(db, guildId) {
     [guildId, BOOST_PARAMS.ACTIVE_DAYS.get() * 86_400]
   );
   return rows[0].n;
+}
+
+/**
+ * Что видно о гильдиях в списке «Найти»: сколько активных и что включено сейчас. Без этого вступали наугад (bigplan 77).
+ * @returns {Promise<Map<string, { activeMembers: number, boosts: { kind: string, strength: number, endsAt: number }[] }>>}
+ */
+export async function describeGuildsActivity(db, guildIds) {
+  const found = new Map(guildIds.map((id) => [id, { activeMembers: 0, boosts: [] }]));
+  if (guildIds.length === 0) return found;
+  const [active, live] = await Promise.all([
+    db.query(
+      `SELECT m.guild_id, COUNT(*)::int AS n FROM guild_members m JOIN users u ON u.id = m.player_id
+        WHERE m.guild_id = ANY($1::uuid[]) AND u.ai_character IS NULL AND u.last_seen_at > NOW() - make_interval(secs => $2)
+        GROUP BY 1`,
+      [guildIds, BOOST_PARAMS.ACTIVE_DAYS.get() * 86_400]
+    ),
+    // Купленное наперёд идёт следом за действующим: силу берём нынешнюю, а срок — последний.
+    BOOST_PARAMS.ENABLED.get()
+      ? db.query(
+        `SELECT guild_id, kind, (ARRAY_AGG(strength ORDER BY starts_at))[1]::float8 AS strength, MAX(ends_at) AS ends_at
+           FROM guild_boosts WHERE guild_id = ANY($1::uuid[]) AND ends_at > NOW() GROUP BY 1, 2 ORDER BY MIN(starts_at)`,
+        [guildIds]
+      )
+      : { rows: [] },
+  ]);
+  for (const row of active.rows) found.get(row.guild_id).activeMembers = row.n;
+  for (const row of live.rows) found.get(row.guild_id).boosts.push({ kind: row.kind, strength: row.strength, endsAt: row.ends_at.getTime() });
+  return found;
+}
+
+/** Что действует на участника сейчас. Спрашивать ДО того, как он вышел: правило смотрит на время вступления. */
+export async function liveBoostsOf(db, guildId, playerId) {
+  if (!BOOST_PARAMS.ENABLED.get()) return [];
+  const { rows } = await db.query(
+    `SELECT DISTINCT b.kind FROM guild_boosts b JOIN guild_members m ON m.guild_id = b.guild_id AND m.player_id = $2
+      WHERE b.guild_id = $1 AND b.ends_at > NOW() AND b.created_at >= m.joined_at ORDER BY b.kind`,
+    [guildId, playerId]
+  );
+  return rows.map((row) => row.kind);
 }
 
 const LOG_LIMIT = 20;
@@ -243,9 +313,9 @@ export async function buyGuildBoost(client, { guild, playerId, kind, expectedPri
 
   const strength = boostStrength(kind, await countActiveMembers(client, guild.id));
   await client.query(
-    `INSERT INTO guild_boosts (guild_id, kind, strength, price, bought_by, buyer_name, created_at, starts_at, ends_at)
-     VALUES ($1, $2, $3, $4, $5, (SELECT ${playerNameSql('u')} FROM users u WHERE u.id = $5), $6, $7, $8)`,
+    `INSERT INTO guild_boosts (guild_id, kind, strength, price, bought_by, buyer_name, created_at, starts_at, ends_at, end_told)
+     VALUES ($1, $2, $3, $4, $5, (SELECT ${playerNameSql('u')} FROM users u WHERE u.id = $5), $6, $7, $8, FALSE)`,
     [guild.id, kind, strength, String(cost), playerId, new Date(now), new Date(startsAt), new Date(endsAt)]
   );
-  return { ok: true, kind, strength, price: String(cost), startsAt, endsAt, treasury: paid.rows[0].treasury };
+  return { ok: true, kind, strength, price: String(cost), startsAt, endsAt, extended: Boolean(same), treasury: paid.rows[0].treasury };
 }

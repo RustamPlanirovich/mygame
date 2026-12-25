@@ -14,7 +14,9 @@
  */
 
 import { serverNumber } from '../game-params.js';
-import { BOOST_KINDS, BOOST_PARAMS, boostPrice, boostSlots, boostStrength, buyGuildBoost, currentStep } from '../guild-boosts.js';
+import { BOOST_KINDS, BOOST_PARAMS, boostPrice, boostSlots, boostStrength, buyGuildBoost, currentStep, liveBoostsOf } from '../guild-boosts.js';
+import { noteBoostBought, noteKicked, noteNewLeader } from '../guild-notices.js';
+import { guildNameKey } from '../guild-rules.js';
 import { lockGuild, replaceLeader } from '../guilds.js';
 import { playerNameSql } from '../player-names.js';
 import { STEP_MS } from './economy.js';
@@ -134,15 +136,14 @@ async function readShift(db, guild, now) {
 
 async function createGuild(client, leaderId) {
   const { name, tag } = ROSTER[FOREMAN].guild;
-  // Сравниваем здесь, а не в базе: LOWER() с локалью C не понижает кириллицу.
   const { rows: others } = await client.query('SELECT name, tag FROM guilds');
   for (let n = 1; ; n += 1) {
     const [title, sign] = n === 1 ? [name, tag] : [`${name} ${n}`, `${tag}${n}`];
-    if (others.some((g) => g.name.toLowerCase() === title.toLowerCase() || g.tag.toUpperCase() === sign)) continue;
+    if (others.some((g) => guildNameKey(g.name) === guildNameKey(title) || g.tag.toUpperCase() === sign)) continue;
     // Название могли занять в эту же секунду — тогда следующий номер.
     const { rows: [guild] } = await client.query(
-      'INSERT INTO guilds (name, tag, leader_id, treasury_total) VALUES ($1, $2, $3, 0) ON CONFLICT DO NOTHING RETURNING *',
-      [title, sign, leaderId]);
+      'INSERT INTO guilds (name, tag, leader_id, treasury_total, name_key) VALUES ($1, $2, $3, 0, $4) ON CONFLICT DO NOTHING RETURNING *',
+      [title, sign, leaderId, guildNameKey(title)]);
     if (!guild) continue;
     await client.query("INSERT INTO guild_members (guild_id, player_id, role) VALUES ($1, $2, 'leader')", [guild.id, leaderId]);
     return guild;
@@ -163,7 +164,7 @@ async function syncCharacters(client, guildId) {
 
 /**
  * Шаг Старшей внутри транзакции вызывающего: он держит замок биржи и её строку. Рассказать об этом игрокам
- * (поток событий, чат) вызывающий должен после COMMIT.
+ * (поток событий, уведомления `notices`, чат) вызывающий должен после COMMIT.
  * @param {{ name: string, player_id: number, state: object }} row строка ai_characters
  */
 export async function leadGuild(client, row, { now, want }) {
@@ -182,9 +183,13 @@ export async function leadGuild(client, row, { now, want }) {
     await client.query('UPDATE guild_members SET contribution = contribution + $3::numeric WHERE guild_id = $1 AND player_id = $2',
       [guildId, playerId, String(amount)]);
   }
+  const notices = [];
   if (kick) {
+    const lost = await liveBoostsOf(client, guildId, kick);
     await client.query('DELETE FROM guild_members WHERE guild_id = $1 AND player_id = $2', [guildId, kick]);
     await client.query('UPDATE traders SET guild_id = NULL WHERE player_id = $1', [kick]);
+    // Запрета вернуться здесь нет: место уступил отсутствующий, а не провинившийся.
+    notices.push(...await noteKicked(client, guild, { playerId: kick, actorId: row.player_id, lost, absentDays: ABSENT_DAYS.get() }));
   }
   let bought = null;
   if (buy) {
@@ -195,19 +200,21 @@ export async function leadGuild(client, row, { now, want }) {
     if (result.ok) {
       state.goal = null;
       bought = { kind: result.kind, strength: result.strength, price: Number(result.price), hours: (result.endsAt - result.startsAt) / HOUR };
+      notices.push(...await noteBoostBought(client, guild, result, row.player_id));
     }
   }
-  return { guildId, state, bought, welcome, kick };
+  return { guildId, state, bought, welcome, kick, notices };
 }
 
 /** Старшую удаляют: персонажи выходят, гильдия с казной достаётся живому участнику, а без живых закрывается. */
 export async function handOverGuild(client, leaderId) {
-  const { rows: [found] } = await client.query('SELECT id FROM guilds WHERE leader_id = $1', [leaderId]);
+  const { rows: [found] } = await client.query('SELECT id, name FROM guilds WHERE leader_id = $1', [leaderId]);
   if (!found) return null;
   await lockGuild(client, found.id);
   await client.query(
     'DELETE FROM guild_members m USING users u WHERE m.guild_id = $1 AND u.id = m.player_id AND u.ai_character IS NOT NULL', [found.id]);
-  return { id: found.id, heirId: await replaceLeader(client, found.id, leaderId) };
+  const heirId = await replaceLeader(client, found.id, leaderId);
+  return { id: found.id, heirId, notices: heirId ? await noteNewLeader(client, found, heirId, { gone: true }) : [] };
 }
 
 /** Гильдия для админки, приглашения и нейросети (`CharacterGuild` в src/utils/adminApi.ts). null — её нет. */
