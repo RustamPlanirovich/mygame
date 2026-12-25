@@ -2,13 +2,17 @@
  * ЧТО УЖЕ СТОИТ В ФОРМЕ КАРАВАНА (bigplan 73).
  *
  * «Куда» было пустым и при единственной платформе, а топливо на неё возят одним и тем же рейсом раз за разом —
- * каждый раз набирая его заново. Форма подставляет получателя, а прошлый рейс можно повторить.
+ * каждый раз набирая его заново. Форма подставляет получателя, а прошлый рейс можно повторить. По ссылке
+ * «нет топлива» приезжает уже заполненной (bigplan 77).
  */
 
-import type { CaravanTrip, ResourceType } from '../gameTypes';
-import { resourceLabel } from '../i18n/label';
-import { formatNumber } from '../math/format';
+import type Decimal from 'break_eternity.js';
+import type { Building, CaravanTrip, IntergalacticLogisticsState, ResourceState, ResourceType, SpacePlatform } from '../gameTypes';
+import { platformTitle, resourceLabel } from '../i18n/label';
+import { D, formatNumber } from '../math/format';
 import { caravanRoute } from '../systems/caravanBattle';
+import { platformFlows } from '../systems/platformExport';
+import { destinationRoom, type Incoming } from './cargoInput';
 
 export const BASE_ID = 'main_base';
 
@@ -22,6 +26,22 @@ export interface CaravanFormState {
   /** Платформа, на которую игрок сейчас смотрит. */
   activePlatformId?: string | null;
   lastTrip?: CaravanTrip;
+  /** Последние рейсы к другим получателям: свёз бензин домой — рейс «бензин на платформу» не забыт (bigplan 77). */
+  olderTrips?: readonly CaravanTrip[];
+}
+
+type Stock = Partial<Record<ResourceType, ResourceState>>;
+
+/** Столько получателей помним: больше платформ обычно и не держат. */
+const TRIPS_KEPT = 8;
+
+/** Запомнить рейс: по одному на получателя, новый — первым. */
+export function rememberTrip(
+  { lastTrip, olderTrips = [] }: Pick<IntergalacticLogisticsState, 'lastTrip' | 'olderTrips'>,
+  trip: CaravanTrip,
+): Pick<IntergalacticLogisticsState, 'lastTrip' | 'olderTrips'> {
+  const rest = [...(lastTrip ? [lastTrip] : []), ...olderTrips].filter((old) => old.toId !== trip.toId);
+  return { lastTrip: trip, olderTrips: rest.slice(0, TRIPS_KEPT - 1) };
 }
 
 const standing = (id: string, platforms: readonly Place[]): boolean => id === BASE_ID || platforms.some((p) => p.id === id);
@@ -44,24 +64,86 @@ export interface RepeatOffer {
   input: Partial<Record<ResourceType, string>>;
   /** «Бензин 300 → «Платформа 1»». */
   label: string;
+  /** Почему повторить нечем; null — груз на складе есть. */
+  reason: string | null;
 }
 
 /** Сколько видов груза назвать на кнопке. */
 const NAMED = 2;
 
-/** Прошлый рейс, если оба конца ещё стоят. Груз — как был: чего не хватит на складе, форма покажет сама. */
-export function repeatOffer({ platforms, lastTrip }: CaravanFormState): RepeatOffer | null {
-  if (!lastTrip || !standing(lastTrip.fromId, platforms) || !standing(lastTrip.toId, platforms)) return null;
-  const cargo = (Object.entries(lastTrip.cargo) as [ResourceType, NonNullable<CaravanTrip['cargo'][ResourceType]>][]).filter(([, amount]) =>
-    amount.gt(0),
+/**
+ * Прошлый рейс к выбранному получателю, а не было такого — просто прошлый; оба конца ещё должны стоять. Груз — как
+ * был: чего не хватит, форма покажет сама. Нет ничего из него — причина на кнопке, а не пустая форма (bigplan 77).
+ */
+export function repeatOffer(
+  { platforms, lastTrip, olderTrips = [] }: CaravanFormState,
+  toId = '',
+  stockOf?: (id: string) => Stock,
+): RepeatOffer | null {
+  const cargoOf = (trip: CaravanTrip) => (Object.entries(trip.cargo) as [ResourceType, Decimal][]).filter(([, amount]) => amount.gt(0));
+  const trips = [...(lastTrip ? [lastTrip] : []), ...olderTrips].filter(
+    (trip) => standing(trip.fromId, platforms) && standing(trip.toId, platforms) && cargoOf(trip).length > 0,
   );
-  if (cargo.length === 0) return null;
+  const trip = trips.find((t) => t.toId === toId) ?? trips[0];
+  if (!trip) return null;
+  const cargo = cargoOf(trip);
   const named = cargo.slice(0, NAMED).map(([id, amount]) => `${resourceLabel(id)} ${formatNumber(amount)}`);
   const rest = cargo.length - named.length;
+  const stock = stockOf?.(trip.fromId);
+  const nothing = stock !== undefined && cargo.every(([id]) => !stock[id]?.amount.gt(0));
+  const from = platforms.find((p) => p.id === trip.fromId);
   return {
-    fromId: lastTrip.fromId,
-    toId: lastTrip.toId,
+    fromId: trip.fromId,
+    toId: trip.toId,
     input: Object.fromEntries(cargo.map(([id, amount]) => [id, amount.toString()])),
-    label: `${named.join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''} · ${caravanRoute(lastTrip, platforms)}`,
+    label: `${named.join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''} · ${caravanRoute(trip, platforms)}`,
+    reason: nothing ? `Везти нечего. На складе «${from ? platformTitle(from.name) : 'Главная база'}» нет: ${cargo.map(([id]) => resourceLabel(id)).join(', ')}` : null,
   };
+}
+
+/** Чего ждёт платформа: топливо её станций — первым, потом сырьё её заводов. */
+export function platformNeeds(platform: Pick<SpacePlatform, 'grid' | 'status'>, buildingsById: ReadonlyMap<string, Building>): ResourceType[] {
+  const fuel = (platform.status?.fuel ?? []).map((f) => f.resource);
+  return [...new Set([...fuel, ...platformFlows(platform.grid.tiles, buildingsById).uses])];
+}
+
+/**
+ * Груз по ссылке «нет бензина — Караваны» (bigplan 77): каждого — сколько есть, сколько влезет и сколько увезёт один
+ * караван, целыми. Раньше ссылка открывала пустую форму, а до гибели платформы оставалось полминуты.
+ */
+export function draftCargo(input: {
+  wanted: readonly ResourceType[];
+  stock: Stock;
+  destStock: Stock;
+  incoming: Incoming;
+  capacity: Decimal;
+}): Partial<Record<ResourceType, string>> {
+  const out: Partial<Record<ResourceType, string>> = {};
+  let left = input.capacity;
+  for (const id of input.wanted) {
+    const have = input.stock[id]?.amount ?? D(0);
+    const room = destinationRoom(input.destStock, id, input.incoming);
+    const amount = have.min(left).min(room ?? have).floor();
+    if (amount.lt(1)) continue;
+    out[id] = amount.toString();
+    left = left.sub(amount);
+  }
+  return out;
+}
+
+/** Меньше этой доли бака останется станциям — о грузе предупреждаем. */
+const FUEL_LEFT = 1 / 3;
+
+/** Груз — топливо станций той же платформы: «Всё» увозило бак целиком, и турели вставали во время волны (bigplan 77). */
+export function takesStationFuel(
+  platform: Pick<SpacePlatform, 'resources' | 'status'>,
+  cargo: ReadonlyArray<readonly [ResourceType, Decimal]>,
+): ResourceType[] {
+  const burnt = new Set((platform.status?.fuel ?? []).map((f) => f.resource));
+  return cargo
+    .filter(([id, amount]) => {
+      const tank = platform.resources[id];
+      return burnt.has(id) && tank && tank.amount.sub(amount).lt(tank.max.mul(FUEL_LEFT));
+    })
+    .map(([id]) => id);
 }

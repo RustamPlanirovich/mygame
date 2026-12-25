@@ -292,7 +292,8 @@ import {
 } from '../core/systems/caravanBattle';
 import { addBoost, boostEffects } from '../core/systems/activeBoosts';
 import { innovationGift } from '../core/systems/freeTechnology';
-import { canPlaceOnGrid } from '../core/systems/defensePlacement';
+import { rememberTrip } from '../core/logistics/caravanForm';
+import { gridRefusal } from '../core/systems/defensePlacement';
 import { hullOutputMultiplier } from '../core/systems/hullPenalty';
 import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { fullResources } from '../core/systems/payback';
@@ -1419,15 +1420,10 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (buildingId) {
       const current = get();
       const onPlatform = activeGridOf(current).kind === 'platform';
-      if (!canPlaceOnGrid(buildingId, onPlatform ? 'platform' : 'base')) {
-        const name = current.buildings.find((b) => b.id === buildingId)?.name ?? 'Это здание';
-        current.addNotification({
-          type: 'warning',
-          title: 'Здесь не работает',
-          message: onPlatform
-            ? `${name} защищает только главную базу — на платформе ставьте оборону платформы.`
-            : `${name} работает только на орбитальной платформе.`,
-        });
+      const name = current.buildings.find((b) => b.id === buildingId)?.name ?? 'Это здание';
+      const refusal = gridRefusal({ id: buildingId, name }, onPlatform ? 'platform' : 'base');
+      if (refusal) {
+        current.addNotification({ type: 'warning', title: 'Здесь не работает', message: refusal });
         return;
       }
     }
@@ -5169,6 +5165,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         ? stepAutoTransport({
             platforms: survivingPlatforms,
             buildingsById: buildingsMap,
+            bringFuel: state.galaxies.autoFuelEnabled,
             base: (r) => ({ amount: getBuf(buffers, baseKey, r), max: newResources[r]?.max ?? D(0) }),
             fuel: {
               reserve: D(state.galaxies.fuelReserve),
@@ -5200,15 +5197,16 @@ export const useGameStore = create<GameState>((set, get) => ({
          * Привезённое прибавляем, сожжённое вычитаем — по отдельности. Раньше остаток топлива клался
          * поверх склада целиком, и бензин, приехавший тем же рейсом, пропадал.
          */
-        const { delivered, fuelSpent } = autoTransport;
+        const { delivered, taken, fuelSpent } = autoTransport;
         const change = (r: ResourceType, delta: Decimal) => {
           if (!delta.eq(0)) buffers = setBuf(buffers, baseKey, r, getBuf(buffers, baseKey, r).add(delta));
         };
         for (const [r, amount] of Object.entries(delivered)) change(r as ResourceType, amount);
+        for (const [r, amount] of Object.entries(taken)) change(r as ResourceType, amount.neg());
         change('liquid_fuel', fuelSpent.liquidFuel.neg());
         change('gasoline', fuelSpent.gasoline.neg());
         // Зеркало склада пересобираем, только если рейс трогал топливо, — как и раньше.
-        if (fuelSpent.liquidFuel.gt(0) || fuelSpent.gasoline.gt(0)) {
+        if (fuelSpent.liquidFuel.gt(0) || fuelSpent.gasoline.gt(0) || Object.keys(taken).length > 0) {
           newResources = syncResourcesFromBase(newResources, buffers);
         }
       }
@@ -6807,6 +6805,10 @@ export const useGameStore = create<GameState>((set, get) => ({
     }));
   },
 
+  toggleAutoFuel: () => {
+    set((state) => ({ galaxies: { ...state.galaxies, autoFuelEnabled: !state.galaxies.autoFuelEnabled } }));
+  },
+
   buyFuel: (amount: number) => {
     set((state) => {
       const cost = D(amount * 10); // 10 кредитов за единицу топлива
@@ -7944,7 +7946,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         intergalacticLogistics: {
           ...intergalacticLogistics,
           caravans: [...intergalacticLogistics.caravans, newCaravan],
-          lastTrip: { fromId, toId, cargo: resources },
+          ...rememberTrip(intergalacticLogistics, { fromId, toId, cargo: resources }),
         },
       };
     });

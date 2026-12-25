@@ -944,6 +944,8 @@ export interface GalaxiesState {
   platforms: SpacePlatform[];
   // Auto-transport resources to main station?
   autoTransportEnabled: boolean;
+  /** Автовывоз возвращается с топливом для станций платформы. */
+  autoFuelEnabled: boolean;
   // Fuel resources for transport
   fuelReserve: Decimal;
   // Notifications
@@ -1553,6 +1555,7 @@ export interface GameState {
   upgradePlatform: (platformId: string, upgradeType: 'defense' | 'mining' | 'storage') => void;
   removePlatform: (platformId: string) => void;
   toggleAutoTransport: () => void;
+  toggleAutoFuel: () => void;
   buyFuel: (amount: number) => void;
   setActivePlatform: (platformId: string | null) => void;
   // Fleet system actions
@@ -1823,6 +1826,8 @@ export interface CaravanTrip {
 export interface IntergalacticLogisticsState {
   /** Нет — в этом забеге ещё ничего не отправляли. */
   lastTrip?: CaravanTrip;
+  /** Прошлые рейсы к другим получателям, новые впереди: «Повторить» помнит каждого. */
+  olderTrips?: CaravanTrip[];
   // Active caravans
   caravans: Caravan[];
   // Upgrades

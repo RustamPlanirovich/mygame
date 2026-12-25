@@ -1,8 +1,8 @@
 /** Форма каравана подставляет получателя и прошлый рейс (bigplan 73). */
 import { describe, expect, it } from 'vitest';
-import type { CaravanTrip } from '../gameTypes';
+import type { CaravanTrip, ResourceType, SpacePlatform } from '../gameTypes';
 import { D } from '../math/format';
-import { BASE_ID, defaultDestination, repeatOffer } from './caravanForm';
+import { BASE_ID, defaultDestination, draftCargo, rememberTrip, repeatOffer, takesStationFuel } from './caravanForm';
 
 const one = [{ id: 'p1', name: 'Платформа 1' }];
 const two = [...one, { id: 'p2', name: 'Платформа 2' }];
@@ -40,5 +40,59 @@ describe('«Повторить»', () => {
     expect(repeatOffer({ platforms: two })).toBeNull();
     expect(repeatOffer({ platforms: two, lastTrip: trip({ cargo: {} }) })).toBeNull();
     expect(repeatOffer({ platforms: one, lastTrip: trip() })).toBeNull();
+  });
+});
+
+const stock = (amounts: Partial<Record<ResourceType, [number, number]>>) =>
+  Object.fromEntries(Object.entries(amounts).map(([r, [amount, max]]) => [r, { amount: D(amount), max: D(max), production: D(0) }]));
+
+describe('рейс на каждого получателя (bigplan 77)', () => {
+  it('свёз груз домой — рейс на платформу не забыт', () => {
+    const home = trip({ fromId: 'p2', toId: BASE_ID, cargo: { gasoline: D(73) } });
+    const memory = rememberTrip(rememberTrip(rememberTrip({}, trip({ toId: 'p1' })), trip()), home);
+    expect(memory.lastTrip).toEqual(home);
+    expect(memory.olderTrips?.map((t) => t.toId)).toEqual(['p2', 'p1']);
+    expect(repeatOffer({ platforms: two, ...memory }, 'p2')).toMatchObject({ fromId: BASE_ID, toId: 'p2', input: { gasoline: '300' } });
+    expect(repeatOffer({ platforms: two, ...memory }, BASE_ID)).toMatchObject({ fromId: 'p2', toId: BASE_ID });
+    // Второй рейс туда же заменяет первый, а не копится.
+    expect(rememberTrip(memory, trip({ cargo: { ore: D(5) } })).olderTrips).toHaveLength(2);
+  });
+
+  it('везти нечего — сказано, чего и где нет', () => {
+    const state = { platforms: two, lastTrip: trip({ fromId: 'p2', toId: BASE_ID }) };
+    expect(repeatOffer(state, '', () => stock({ gasoline: [0, 300] }))!.reason).toContain('Платформа 2» нет: Бензин');
+    expect(repeatOffer(state, '', () => stock({ gasoline: [5, 300] }))!.reason).toBeNull();
+  });
+});
+
+describe('форма, заполненная ссылкой (bigplan 77)', () => {
+  const wanted: ResourceType[] = ['gasoline', 'steel'];
+
+  it('сколько есть, сколько влезет и сколько увезёт караван — целыми', () => {
+    const draft = draftCargo({
+      wanted,
+      stock: stock({ gasoline: [900.7, 1000], steel: [900, 1000] }),
+      destStock: stock({ gasoline: [10.4, 300], steel: [0, 1000] }),
+      incoming: { gasoline: D(100) },
+      capacity: D(500),
+    });
+    expect(draft).toEqual({ gasoline: '189', steel: '311' });
+  });
+
+  it('чего нет или что не влезет, в форму не попадает', () => {
+    const draft = draftCargo({
+      wanted,
+      stock: stock({ gasoline: [0.5, 1000], steel: [900, 1000] }),
+      destStock: stock({ gasoline: [0, 300], steel: [1000, 1000] }),
+      incoming: {},
+      capacity: D(500),
+    });
+    expect(draft).toEqual({});
+  });
+
+  it('груз, который оставит станции без топлива, назван', () => {
+    const platform = { resources: stock({ gasoline: [300, 300], oil: [300, 300] }), status: { fuel: [{ resource: 'gasoline' }] } } as unknown as SpacePlatform;
+    expect(takesStationFuel(platform, [['gasoline', D(300)], ['oil', D(300)]])).toEqual(['gasoline']);
+    expect(takesStationFuel(platform, [['gasoline', D(100)]])).toEqual([]);
   });
 });

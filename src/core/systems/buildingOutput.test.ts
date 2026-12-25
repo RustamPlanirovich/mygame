@@ -32,6 +32,8 @@ describe('строка каталога (bigplan 73)', () => {
   it('выпуск, урон, щит, место и культура — до постройки', () => {
     expect(offerText(byId('miner_mk1'))).toBe('Руда +0.60/с');
     expect(offerText(byId('turret_mk1'))).toBe('Урон 3.00/с · в бою −0.90 ⚡/с');
+    expect(offerText(byId('defense_turret_mk1'))).toBe('Урон 25.0/с · 12.0 ⚡/с, в бою 20.0 ⚡/с');
+    expect(offerText(byId('shield_generator_mk1'))).toContain('25.0 ⚡/с, в бою 45.0 ⚡/с');
     expect(offerText(byId('shield_mk1'))).toContain('Щит 35');
     expect(offerText(byId('battery_mk1'))).toBe('Место: Энергия +50.0');
     expect(offerText(byId('warehouse_mk1'))).toContain('и всё остальное');

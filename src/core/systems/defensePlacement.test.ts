@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { canPlaceOnGrid, defenseGridOf } from './defensePlacement';
+import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
+import { isCurrencyBuilding } from '../production/currencyRates';
+import { canPlaceOnGrid, defenseGridOf, gridRefusal, strayBuildingText } from './defensePlacement';
 
 describe('defensePlacement', () => {
   it('оборона платформы на базу не ставится', () => {
@@ -15,6 +17,18 @@ describe('defensePlacement', () => {
       expect(canPlaceOnGrid(id, 'platform')).toBe(false);
       expect(canPlaceOnGrid(id, 'base')).toBe(true);
     }
+  });
+
+  it('здания, которые на платформе ничего не дают, ставятся только на базе (bigplan 77)', () => {
+    const idle = BUILDINGS_WITH_PROXIMITY.filter((b) => isCurrencyBuilding(b.id) || Object.keys(b.productionMultipliers ?? {}).length > 0);
+    expect(idle.length).toBeGreaterThan(5);
+    for (const b of idle) {
+      expect(canPlaceOnGrid(b.id, 'base'), b.id).toBe(true);
+      expect(gridRefusal(b, 'platform'), b.id).toContain('ничего не даёт');
+      expect(strayBuildingText(b.id, 'platform'), b.id).toContain('Снесите');
+    }
+    expect(gridRefusal({ id: 'turret_mk1', name: 'Турель' }, 'platform')).toContain('защищает только главную базу');
+    expect(gridRefusal({ id: 'gas_well_mk1', name: 'Скважина' }, 'platform')).toBeNull();
   });
 
   it('радар и обычные здания ставятся куда угодно', () => {
