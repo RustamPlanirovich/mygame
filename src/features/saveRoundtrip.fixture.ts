@@ -343,6 +343,7 @@ export function fullGameState(now: number): LoadedGameState {
       upgrades: { quantum_production: 3 }, blueprints: ['steel_mill_mk2'], paidChapters: [1, 2, 3, 4],
       paidGalaxies: ['galaxy_2_gas_giants'],
       runPeakValuePerSec: D(44),
+      runStart: { credits: D(11_000), influence: D(500), researchPoints: D(1_000), technologies: true },
       stats: {
         totalPlaytime: 100, totalCreditsEarned: D(200), totalResearchPoints: D(300), maxBuildingsBuilt: 40,
         endingsAchieved: ['liberator'],

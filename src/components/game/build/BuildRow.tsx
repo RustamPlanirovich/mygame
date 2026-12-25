@@ -65,6 +65,13 @@ function LockLine({ lock }: { lock: BuildingLock }) {
         <>
           нужен чертёж «{lock.blueprint.name}» за {lock.blueprint.cost} QP:{' '}
           <PlaceLink target={{ to: 'prestige', tab: 'blueprints' }}>Чертежи</PlaceLink>
+          {lock.then && (
+            <>
+              {' '}и технология{' '}
+              <PlaceLink target={{ to: 'technology', technologyId: lock.then.technology.id }}>{lock.then.technology.name}</PlaceLink>{' '}
+              <span className="whitespace-nowrap">({formatNumber(lock.then.left)} ОИ)</span>
+            </>
+          )}
         </>
       );
     case 'culture':

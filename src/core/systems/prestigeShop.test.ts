@@ -1,9 +1,18 @@
 /** Порядок магазина улучшений и вкладка, с которой открывается «Престиж» (bigplan 73). */
 import { describe, expect, it } from 'vitest';
 import type { PrestigeState, PrestigeUpgradeId } from '../gameTypes';
-import { PRESTIGE_UPGRADES, canBuyPrestigeUpgrade, getTotalPrestigeBonuses, getUpgradeEffect, shownPrestigeUpgrades } from '../constants/prestige';
+import {
+  PRESTIGE_UPGRADES,
+  canBuyPrestigeUpgrade,
+  getTotalPrestigeBonuses,
+  getUpgradeEffect,
+  isInfinitePrestigeUpgrade,
+  prestigeLevelsFor,
+  prestigeUpgradeCost,
+  shownPrestigeUpgrades,
+} from '../constants/prestige';
 import { INITIAL_PRESTIGE } from '../constants/initialState';
-import { defaultPrestigeTab, prestigeEffectLines, prestigeShop, shopHeadline } from './prestigeShop';
+import { defaultPrestigeTab, keepShopLayout, prestigeEffectLines, prestigeShop, shopAdvice, shopHeadline, shopLayout } from './prestigeShop';
 
 const prestige = (points: number, upgrades: PrestigeState['upgrades'] = {}): PrestigeState => ({
   ...INITIAL_PRESTIGE,
@@ -54,6 +63,84 @@ describe('магазин улучшений', () => {
     expect(say(8)).toBe('У вас 8 QP — хватает на любое из 4');
     expect(say(3)).toBe('У вас 3 QP — хватает на «Квантовый Стартер»');
     expect(say(1)).toBe('У вас 1 QP — до ближайшего улучшения не хватает 2');
+  });
+});
+
+/** Купить один уровень так, как это делает стор. */
+const buy = (state: PrestigeState, id: PrestigeUpgradeId): PrestigeState => {
+  const level = state.upgrades[id] ?? 0;
+  return {
+    ...state,
+    availableQuantumPoints: state.availableQuantumPoints - prestigeUpgradeCost(id, level),
+    upgrades: { ...state.upgrades, [id]: level + 1 },
+  };
+};
+
+describe('карточки стоят на месте, пока вкладка открыта (bigplan 77)', () => {
+  it('шесть покупок в одну точку — шесть уровней одной карточки', () => {
+    let state = prestige(5000);
+    let layout = shopLayout(prestigeShop(state, []));
+    const spot = layout.front.indexOf('quantum_production');
+    for (let i = 0; i < 6; i++) {
+      state = buy(state, layout.front[spot]);
+      layout = keepShopLayout(layout, prestigeShop(state, []));
+    }
+    expect(state.upgrades).toEqual({ quantum_production: 6 });
+  });
+
+  it('то, что покупка открыла, встаёт в конец; купленное целиком не уходит', () => {
+    const { maxLevel } = PRESTIGE_UPGRADES.quantum_starter;
+    const before = prestige(1e6, { quantum_starter: maxLevel - 1 });
+    const held = shopLayout(prestigeShop(before, []));
+    const after = keepShopLayout(held, prestigeShop(buy(buy(before, 'quantum_starter'), 'quantum_production'), []));
+    expect(after.front.slice(0, held.front.length)).toEqual(held.front);
+    expect(after.front.length).toBeGreaterThan(held.front.length);
+    expect(after.maxed).not.toContain('quantum_starter');
+    const all = [...after.front, ...after.locked, ...after.ending, ...after.maxed];
+    expect(all.sort()).toEqual([...shownPrestigeUpgrades()].sort());
+  });
+
+  it('ничего не открылось — раскладка та же самая', () => {
+    const shop = prestigeShop(prestige(3), []);
+    const held = shopLayout(shop);
+    expect(keepShopLayout(held, shop)).toBe(held);
+  });
+});
+
+describe('с чего начать (bigplan 77)', () => {
+  it('советуют открывающее больше всего других, и только пока оно не куплено', () => {
+    expect(shopAdvice(prestigeShop(prestige(100), []))).toBe('quantum_production');
+    expect(shopAdvice(prestigeShop(prestige(100, { quantum_production: 1 }), []))).toBeNull();
+  });
+
+  it('первым встаёт, когда на него хватает; не хватает — первым то, что можно купить', () => {
+    expect(shopLayout(prestigeShop(prestige(100), [])).front[0]).toBe('quantum_production');
+    expect(shopLayout(prestigeShop(prestige(3), [])).front[0]).toBe('quantum_starter');
+  });
+});
+
+describe('несколько уровней за раз (bigplan 77)', () => {
+  const costOf = (id: PrestigeUpgradeId, from: number, levels: number) =>
+    Array.from({ length: levels }, (_, i) => prestigeUpgradeCost(id, from + i)).reduce((a, b) => a + b, 0);
+
+  it('цена — сумма цен уровней; лишнего не берёт', () => {
+    const { levels, cost } = prestigeLevelsFor('quantum_production', prestige(1000), 10);
+    expect(cost).toBe(costOf('quantum_production', 0, levels));
+    expect(levels === 10 || cost + prestigeUpgradeCost('quantum_production', levels) > 1000).toBe(true);
+    expect(cost).toBeLessThanOrEqual(1000);
+  });
+
+  it('выше предела не поднимает, а бесконечное берёт столько, на сколько хватает', () => {
+    const { maxLevel } = PRESTIGE_UPGRADES.quantum_starter;
+    expect(prestigeLevelsFor('quantum_starter', prestige(1e9, { quantum_starter: 1 }), Infinity).levels).toBe(maxLevel - 1);
+    const endless = shownPrestigeUpgrades().find(isInfinitePrestigeUpgrade)!;
+    const { levels, cost } = prestigeLevelsFor(endless, prestige(1e5), Infinity);
+    expect(levels).toBeGreaterThan(1);
+    expect(cost + prestigeUpgradeCost(endless, levels)).toBeGreaterThan(1e5);
+  });
+
+  it('не хватает и на один — ноль', () => {
+    expect(prestigeLevelsFor('quantum_production', prestige(0), 10)).toEqual({ levels: 0, cost: 0 });
   });
 });
 

@@ -2369,6 +2369,8 @@ interface SavedPrestige {
   upgrades: Record<string, number>;
   /** Пик производства забега (Scens/19, этап 0.2). Старые сейвы: нет поля → ноль. */
   runPeakValuePerSec?: DecStr;
+  /** Подарок на старте забега (bigplan 77). Старые сейвы: нет поля → считается по улучшениям (runStart.ts). */
+  runStart?: { credits: DecStr; influence: DecStr; researchPoints: DecStr; technologies: boolean };
   stats: {
     totalPlaytime: number;
     totalCreditsEarned: DecStr;
@@ -2388,6 +2390,12 @@ const encPrestige = (src: PrestigeState): SavedPrestige => ({
   paidChapters: encArray(src.paidChapters ?? [], (n) => nonNegInt(n, 0)),
   paidGalaxies: encArray(src.paidGalaxies ?? [], (id) => String(id)),
   runPeakValuePerSec: encD(src.runPeakValuePerSec),
+  runStart: src.runStart && {
+    credits: encD(src.runStart.credits),
+    influence: encD(src.runStart.influence),
+    researchPoints: encD(src.runStart.researchPoints),
+    technologies: bool(src.runStart.technologies, false),
+  },
   stats: {
     totalPlaytime: num(src.stats?.totalPlaytime, 0),
     totalCreditsEarned: encD(src.stats?.totalCreditsEarned),
@@ -2410,6 +2418,7 @@ const chaptersPaidBy = (prestigeCount: number): number[] =>
 const decPrestige = (raw: unknown): PrestigeState => {
   const r = rec(raw);
   const stats = rec(r.stats);
+  const start = rec(r.runStart);
   return {
     lifetimeQuantumPoints: Math.max(0, num(r.lifetimeQuantumPoints, 0)),
     availableQuantumPoints: Math.max(0, num(r.availableQuantumPoints, 0)),
@@ -2422,6 +2431,15 @@ const decPrestige = (raw: unknown): PrestigeState => {
       : chaptersPaidBy(nonNegInt(r.prestigeCount, 0)),
     paidGalaxies: Array.isArray(r.paidGalaxies) ? r.paidGalaxies.filter(isCatalogGalaxy) : [],
     runPeakValuePerSec: decD(r.runPeakValuePerSec, 0).max(0),
+    // Нет поля — его и не заводим: с нулевым подарком стартовые валюты старой партии пошли бы в QP.
+    ...('credits' in start && {
+      runStart: {
+        credits: decD(start.credits, 0).max(0),
+        influence: decD(start.influence, 0).max(0),
+        researchPoints: decD(start.researchPoints, 0).max(0),
+        technologies: bool(start.technologies, false),
+      },
+    }),
     stats: {
       totalPlaytime: Math.max(0, num(stats.totalPlaytime, 0)),
       totalCreditsEarned: decD(stats.totalCreditsEarned, 0),

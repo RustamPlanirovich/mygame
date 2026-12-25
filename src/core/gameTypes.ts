@@ -1661,7 +1661,8 @@ export interface GameState {
    * планета принимается с пятой главы и только открытая; иначе — место крушения.
    */
   performPrestige: (targetMapId?: import('./gameTypes.maps').MapId) => void;
-  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId) => void;
+  /** `levels` — сколько уровней за раз; купится столько, на сколько хватит очков. */
+  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId, levels?: number) => void;
   /** Купить квантовый чертёж за QP (Scens/18, §6). */
   buyBlueprint: (blueprintId: string) => void;
   toggleFastMode: () => void;
@@ -2028,6 +2029,14 @@ export interface PrestigeUpgrade {
   unavailableReason?: string;
 }
 
+/** Стартовый подарок забега: валюты и — от «Квантовой Базы Знаний» — технологии первых трёх эр. */
+export interface RunStart {
+  credits: Decimal;
+  influence: Decimal;
+  researchPoints: Decimal;
+  technologies: boolean;
+}
+
 export interface PrestigeState {
   // Total lifetime quantum points earned
   lifetimeQuantumPoints: number;
@@ -2052,6 +2061,11 @@ export interface PrestigeState {
    * Обнуляется престижем; это и есть «прогресс забега», за который платит формула QP.
    */
   runPeakValuePerSec: Decimal;
+  /**
+   * Что забег получил в подарок на старте (core/systems/runStart.ts): в Quantum Points это не идёт. Нет у партий,
+   * начатых раньше, — там подарок считается по купленным улучшениям.
+   */
+  runStart?: RunStart;
   // Statistics from previous runs
   stats: {
     totalPlaytime: number; // seconds

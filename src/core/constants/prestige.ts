@@ -215,14 +215,14 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
      * стройка и таймеры идут по часам и не ускоряются. Раньше переключатель «Fast Mode» в
      * панели менял флаг, который не читал никто (bigplan 59).
      */
-    description: 'Открывает переключатель ×2: пока он включён, производство идёт вдвое быстрее',
+    description: 'Производство идёт вдвое быстрее, пока включён переключатель ×2. После покупки он включён',
     icon: '⏩',
     cost: 20,
     maxLevel: 1,
     prerequisites: ['quantum_production', 'quantum_research'],
     effects: {
       gameSpeedMultiplier: 2.0,
-      special: 'Переключатель — на вкладке «Улучшения»',
+      special: 'Выключается здесь же, на вкладке «Улучшения»',
     },
     tier: 2,
     category: 'special',
@@ -720,6 +720,33 @@ export function prestigeUpgradeCost(upgradeId: PrestigeUpgradeId, currentLevel: 
     return Math.ceil(upgrade.cost * Math.pow(upgrade.costGrowth, currentLevel));
   }
   return upgrade.cost * (currentLevel + 1);
+}
+
+/** Предел одной покупки: цену без роста администратор может поставить любую, и счёт уровней шёл бы без конца. */
+const MAX_LEVELS_AT_ONCE = 1000;
+
+/**
+ * Сколько уровней купят `want` нажатий и во что они обойдутся: не больше, чем хватает очков и чем осталось до
+ * предела (bigplan 77). Со 123 тысячами QP до упора было полторы сотни нажатий. Можно ли купить вообще, решает
+ * `canBuyPrestigeUpgrade`: тут только счёт.
+ */
+export function prestigeLevelsFor(
+  upgradeId: PrestigeUpgradeId,
+  prestige: Pick<PrestigeState, 'upgrades' | 'availableQuantumPoints'>,
+  want: number,
+): { levels: number; cost: number } {
+  const level = prestige.upgrades[upgradeId] ?? 0;
+  const { maxLevel } = PRESTIGE_UPGRADES[upgradeId];
+  const left = Math.min(want, maxLevel > 0 ? maxLevel - level : Infinity, MAX_LEVELS_AT_ONCE);
+  let levels = 0;
+  let cost = 0;
+  while (levels < left) {
+    const next = cost + prestigeUpgradeCost(upgradeId, level + levels);
+    if (next > prestige.availableQuantumPoints) break;
+    cost = next;
+    levels += 1;
+  }
+  return { levels, cost };
 }
 
 /** Есть ли у улучшения потолок уровней. `maxLevel: 0` — без предела. */

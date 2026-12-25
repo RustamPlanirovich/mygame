@@ -107,7 +107,7 @@ import {
   freshTraderDemand,
   quoteTraderSale,
 } from '../core/constants/npcTrader';
-import { canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeRunMultipliers, prestigeUpgradeCost, quantumPointBreakdown, type QuantumPointsInput } from '../core/constants/prestige';
+import { canBuyPrestigeUpgrade, getTotalPrestigeBonuses, prestigeLevelsFor, prestigeRunMultipliers, quantumPointBreakdown, type QuantumPointsInput } from '../core/constants/prestige';
 import { calculateArtifactBonuses, calculateMaxSlots, calculateUsedSlots, getUpgradeCost, shouldDropArtifactFromGalaxy, generateGalaxyArtifact } from '../utils/artifactHelpers';
 import {
   canClaimDailyReward,
@@ -181,7 +181,7 @@ import { outputMultiplier } from '../core/systems/productionOutput';
 import { BROKER_KEEP_SHARE, baseBrokerMeter, createBrokerMeter, noteBrokerSales } from '../core/systems/broker';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
-import { startBonusNow } from '../core/systems/runStart';
+import { boughtUpgrades, runStartNow, runStartOf } from '../core/systems/runStart';
 import { netRatePerSecond } from '../core/systems/netRate';
 import {
   buyUnitPrice,
@@ -947,7 +947,7 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
    * в QP: у прокачанного игрока свежий забег начинается с сотен тысяч кредитов и тысяч
    * влияния, то есть кнопка «Престиж» снова была бы активна сразу после престижа.
    */
-  const runStart = getRunStartCurrency(state.prestige, state.ascension);
+  const runStart = runStartNow(state);
   /*
    * Планета тоже даёт стартовые кредиты: престиж с выбором планеты поднимает кредиты до её
    * минимума (mapRunPatch, keepEconomy). У «Творческого режима» это миллион — без этой
@@ -983,7 +983,7 @@ export function quantumPointsInputOf(state: GameState): QuantumPointsInput {
       (tech) =>
         state.research.technologies[tech.id] &&
         tech.cost > 0 &&
-        !(state.prestige.upgrades['quantum_tech_unlock'] && tech.era <= 3),
+        !(runStart.technologies && tech.era <= 3),
     ).length,
     influence: runInfluence.lt(0) ? D(0) : runInfluence,
     megastructuresBuilt: Object.keys(state.megastructures.built).length,
@@ -5682,7 +5682,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: 'success',
             title: `🎉 Мегаструктура построена!`,
-            message: `${megastructure.name} завершена и активна!`,
+            message: `${megastructure.name}: стройка закончена, работает.`,
+            link: { to: 'megastructures', tab: 'build' },
           });
         }
       });
@@ -8533,7 +8534,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           id: `ending_achieved_${endingId}_${now}`,
           type: 'success' as const,
           title: `🎉 КОНЦОВКА ДОСТИГНУТА!`,
-          message: `${endingData.name} - Вы достигли концовки игры!`,
+          message: `«${endingData.name}». Игра продолжается, а награда — на вкладке «Концовки».`,
+          link: { to: 'megastructures' as const, tab: 'endings' as const },
           timestamp: now,
           read: false,
         },
@@ -8693,7 +8695,8 @@ export const useGameStore = create<GameState>((set, get) => ({
 
       // Применяем стартовые бонусы (prestige + ascension). Те же значения вычитает
       // calculatePrestigeGain, считая прогресс забега, — расчёт обязан быть один.
-      const runStart = getRunStartCurrency(newPrestige, state.ascension);
+      const runStart = runStartOf(newPrestige, state.ascension);
+      newPrestige.runStart = runStart;
       const startingCredits = runStart.credits;
       const startingInfluence = runStart.influence;
       const startingResearchPoints = runStart.researchPoints;
@@ -8849,7 +8852,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   // Купить улучшение престижа
-  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId) => {
+  buyPrestigeUpgrade: (upgradeId: PrestigeUpgradeId, want = 1) => {
     set((state) => {
       /*
        * Проверка — та же, что у кнопки панели, включая награды за концовки: каждая открывается
@@ -8861,20 +8864,22 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!check.canBuy) return state;
 
       const currentLevel = state.prestige.upgrades[upgradeId] || 0;
-      const cost = prestigeUpgradeCost(upgradeId, currentLevel);
+      const { levels, cost } = prestigeLevelsFor(upgradeId, state.prestige, want);
+      if (levels === 0) return state;
 
       const newUpgrades = {
         ...state.prestige.upgrades,
-        [upgradeId]: currentLevel + 1,
+        [upgradeId]: currentLevel + levels,
       };
 
       const prestige = {
         ...state.prestige,
         availableQuantumPoints: state.prestige.availableQuantumPoints - cost,
         upgrades: newUpgrades,
+        // ×2 — сразу: минусов у режима нет, а купленное за 20 QP стояло выключенным (bigplan 77).
+        fastModeEnabled: state.prestige.fastModeEnabled || upgradeId === 'quantum_fast_mode',
       };
-      // Стартовый бонус на ещё пустом забеге приходит сразу, а не со следующего (bigplan 71).
-      return { prestige, ...startBonusNow(state, prestige) };
+      return boughtUpgrades(state, prestige);
     });
   },
 
@@ -9056,7 +9061,7 @@ export const useGameStore = create<GameState>((set, get) => ({
 
         // Сбрасываем престиж (но не Ascension!). Вместе с ним — и список оплаченных глав:
         // новый цикл платит за них снова (аудит 12.2026, п. 45).
-        prestige: INITIAL_PRESTIGE,
+        prestige: { ...INITIAL_PRESTIGE, runStart: runStartOf(INITIAL_PRESTIGE, newAscension) },
         
         // Сохраняем Ascension
         ascension: newAscension,

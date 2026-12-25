@@ -34,8 +34,15 @@ describe('что откроется раньше (bigplan 73)', () => {
   it('технологию за чертежом изучить нельзя — первым назван чертёж', () => {
     const bp = QUANTUM_BLUEPRINTS.find((one) => (one.technologies ?? []).some((id) => TECHNOLOGIES[id].unlocks.buildings?.length))!;
     const tech = bp.technologies!.find((id) => TECHNOLOGIES[id].unlocks.buildings?.length)!;
-    expect(lock(TECHNOLOGIES[tech].unlocks.buildings![0])).toEqual({ kind: 'blueprint', blueprint: bp });
+    expect(lock(TECHNOLOGIES[tech].unlocks.buildings![0])).toMatchObject({ kind: 'blueprint', blueprint: bp });
     expect(buildingLock(TECHNOLOGIES[tech].unlocks.buildings![0], start, 1, () => true)?.kind).toBe('technology');
+  });
+
+  it('чертёж на здание и технология к нему — обе преграды сразу (bigplan 77)', () => {
+    const hub = lock('logistics_hub_mk1')!;
+    const technology = Object.values(TECHNOLOGIES).find((t) => t.unlocks.buildings?.includes('logistics_hub_mk1'))!;
+    expect(hub).toMatchObject({ kind: 'blueprint', then: { technology, left: researchLeft(technology, start) } });
+    expect(lock('logistics_hub_mk1', known(...Object.keys(TECHNOLOGIES)))).not.toHaveProperty('then');
   });
 
   it('ближнее — выше, а не по алфавиту', () => {
