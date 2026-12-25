@@ -80,7 +80,7 @@ describe('шестая глава с пустой карты', () => {
 
     // Стартовые кредиты — ни при чём: деталей и цены корабля игрок добился сам, дальше платят шаги.
     set((s) => ({ currency: { credits: SHIP_DEFINITIONS.fighter.buildCost.credits!, researchPoints: D(0), influence: D(0) }, combat: { ...s.combat, baseHp: s.combat.baseMaxHp } }));
-    stock({ steel: 100, weapon: 5, jet_engine: 2, ore: 50 });
+    stock({ steel: 100, weapon: 5, jet_engine: 2 });
     S().buildShip('fighter');
     run(35);
     expect(left()).toEqual(['fleet_battle', 'fleet_escort']);
@@ -107,6 +107,8 @@ describe('шестая глава с пустой карты', () => {
 
     // Караван без охраны шаг не закрывает — и с «вызванным» кораблём тоже.
     set((s) => ({ galaxies: { ...s.galaxies, fuelReserve: D(100) } }));
+    // Груз — только сейчас: первая волна изредка пробивает корпус пустой базы, и запас уходит вместе с ним.
+    stock({ ore: 50 });
     const send = () => {
       S().sendCaravan('main_base', S().galaxies.platforms[0].id, { ore: D(10) });
       return S().intergalacticLogistics.caravans.at(-1)!.id;
