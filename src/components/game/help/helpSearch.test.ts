@@ -30,6 +30,8 @@ const names = (query: string, prestige?: number) => search(query, prestige).cata
  * отвечали 16 из 38, а 13 заканчивались пустотой или чужой статьёй. Глава — третья: раздел «Политика» ещё закрыт.
  */
 const QUESTIONS: [string, article: string | null, place?: string, item?: string][] = [
+  ['рябит и мигает', 'settings', 'motion'],
+  ['убрать здание из руки', 'buildings'],
   ['почему не копится железо', 'storage', 'warehouse', 'Руда'],
   ['железо', 'deposits', 'more-ore', 'Руда'],
   ['как заработать', 'currencies', 'trade'],
