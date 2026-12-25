@@ -880,6 +880,13 @@
     scroll-behavior: auto !important;
   }
 }
+/* То же, если система молчит, а «Меньше движения» выбрал сам игрок (utils/motion.ts, bigplan 77). */
+[data-less-motion] :is(*, *::before, *::after) {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
 
 @media (prefers-contrast: more) {
   :root {

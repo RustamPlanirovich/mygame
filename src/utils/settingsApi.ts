@@ -4,6 +4,7 @@ import type { GameSettings } from '../core/gameTypes.settings';
 import type { ResourceType } from '../core/gameTypes';
 import { DEFAULT_SETTINGS, normalizeSettings } from '../core/gameTypes.settings';
 import { closeSaveSession, getSaveSession, getSaveSlotId } from '../features/saveRevision';
+import { applyMotion } from './motion';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
 
@@ -166,6 +167,7 @@ export const getCachedSettings = (): GameSettings => cachedSettings;
 /** Игрок поменял настройку: игра слушается сразу, запись на сервер — отдельно, `saveSettingsToServer`. */
 export const applySettings = (settings: GameSettings): void => {
   cachedSettings = settings;
+  applyMotion(settings.graphics.motion);
 };
 
 /**
@@ -187,7 +189,7 @@ export const loadSettingsFromServer = async (): Promise<GameSettings | null> => 
 
     const data = await response.json();
     if (!data?.ok) return null;
-    cachedSettings = normalizeSettings(data.settings);
+    applySettings(normalizeSettings(data.settings));
     return cachedSettings;
   } catch (err) {
     console.error('Ошибка загрузки настроек:', err);

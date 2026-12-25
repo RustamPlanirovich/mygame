@@ -9,7 +9,7 @@ import { SIGNAL_CONFIG } from '../../utils/signalHelpers';
 import { BASE_EVENT_INTERVAL_MAX, BASE_EVENT_INTERVAL_MIN } from '../../core/constants/randomEvents';
 import { useUiStore } from '../../features/uiStore';
 import { useConfirmDialog } from './ConfirmDialog';
-import { Tabs } from '../ui';
+import { Segmented, Tabs } from '../ui';
 import { applyAudioSettings } from '../../hooks/useAudio';
 import { HOTKEY_HELP } from '../../hooks/useHotkeys';
 
@@ -322,7 +322,7 @@ export const SettingsPanel: React.FC = () => {
                   value={settings.graphics.targetFPS}
                   disabled={!ready}
                   aria-label="Предел кадров карты"
-                  onChange={(e) => change({ ...settings, graphics: { targetFPS: Number(e.target.value) } })}
+                  onChange={(e) => change({ ...settings, graphics: { ...settings.graphics, targetFPS: Number(e.target.value) } })}
                   className="hud-touch w-full px-2 py-1.5 text-sm"
                 >
                   {MAP_FPS_OPTIONS.map((fps) => (
@@ -331,6 +331,18 @@ export const SettingsPanel: React.FC = () => {
                     </option>
                   ))}
                 </select>
+              </Group>
+
+              <Group title="Движение на экране" hint="«Меньше» убирает мигание на карте и переходы в окнах: вместо них — ровная яркость.">
+                <Segmented
+                  label="Движение на экране"
+                  value={settings.graphics.motion}
+                  onChange={(motion) => change({ ...settings, graphics: { ...settings.graphics, motion } })}
+                  items={[
+                    { id: 'system', label: 'Как в системе', disabled: !ready },
+                    { id: 'less', label: 'Меньше', disabled: !ready },
+                  ]}
+                />
               </Group>
             </>
           )}

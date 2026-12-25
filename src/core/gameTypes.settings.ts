@@ -5,10 +5,14 @@
  * «пауза при потере фокуса», переназначаемые клавиши. Экран настроек их показывал и сохранял, а
  * читать было некому. Новое поле заводят вместе с местом, которое его читает.
  */
+export type MotionSetting = 'system' | 'less';
+
 export interface GameSettings {
   graphics: {
     /** Сколько раз в секунду карта самое большее обновляет картинку: `core/systems/mapFrameGate.ts`. */
     targetFPS: number;
+    /** Мигание и переходы: как просит система или меньше — `utils/motion.ts` (bigplan 77). */
+    motion: MotionSetting;
   };
   gameplay: {
     /** Спрашивать перед сносом: `features/confirmStore.ts`. */
@@ -25,7 +29,7 @@ export interface GameSettings {
 export const MAP_FPS_OPTIONS = [30, 60, 120] as const;
 
 export const DEFAULT_SETTINGS: GameSettings = {
-  graphics: { targetFPS: 60 },
+  graphics: { targetFPS: 60, motion: 'system' },
   gameplay: { confirmDestruction: true },
   audio: {
     masterVolume: 0.7,
@@ -56,6 +60,7 @@ export function normalizeSettings(raw: unknown): GameSettings {
   return {
     graphics: {
       targetFPS: MAP_FPS_OPTIONS.find((option) => option === fps) ?? base.graphics.targetFPS,
+      motion: asObject(graphics).motion === 'less' ? 'less' : base.graphics.motion,
     },
     gameplay: {
       confirmDestruction: asFlag(asObject(gameplay).confirmDestruction, base.gameplay.confirmDestruction),
