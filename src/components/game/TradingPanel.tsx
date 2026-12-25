@@ -3,6 +3,8 @@
  *
  * Вкладка звалась «Биржа», хотя с другими игроками здесь не торгуют: их биржа — соседняя, «Игроки». Размещённые
  * ордера стоят первыми: за ними сюда и возвращаются.
+ *
+ * Форма и список говорят ценами «Торговли» — теми, что спишутся и придут (bigplan 77). Сам ордер хранит котировку.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
@@ -12,13 +14,14 @@ import { TRADE_LABEL } from '../../core/constants/labels';
 import { amountFromText } from '../../core/math/amountDraft';
 import { formatNumber, formatTime } from '../../core/math/format';
 import { buildingGateOf } from '../../core/systems/buildingAccess';
-import { buyMultiplier, buyUnitPrice, marketQuote, tradeTermsOf } from '../../core/systems/marketPrice';
-import { buyOrderCollateral, orderRefusal } from '../../core/systems/marketOrders';
+import { buyUnitPrice, marketQuote, sellUnitPrice, tradeTermsOf, type TradeTerms } from '../../core/systems/marketPrice';
+import { buyOrderCollateral, orderPriceFactor, orderRefusal, orderShownPrice } from '../../core/systems/marketOrders';
 import { pieces } from '../../core/systems/spotDeal';
 import { spotBuyLock } from '../../core/systems/spotMarket';
 import { checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
 import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
 import { ActionButton, Fold, Tabs } from '../ui';
+import { BrokerWarning } from './market/BrokerWarning';
 import { GoodsPicker } from './market/GoodsPicker';
 
 const SIDES = [
@@ -38,23 +41,24 @@ function useNow() {
   return now;
 }
 
-function OrderRow({ order }: { order: TradingOrder }) {
+function OrderRow({ order, terms }: { order: TradingOrder; terms: TradeTerms }) {
   const now = useNow();
   const cancel = useGameStore((s) => s.cancelTradingOrder);
   const buying = order.type === 'buy';
+  const price = orderShownPrice(order, terms);
   return (
     <li className="flex items-center gap-2 border-b border-edge py-1.5 last:border-0">
       <div className="min-w-0 flex-1 text-xs text-content-muted">
         <div className="text-content-primary">
           <span className={buying ? 'text-info' : 'text-accent'}>{buying ? 'Купить' : 'Продать'}</span>{' '}
-          {TRADE_LABEL[order.resource]} {pieces(order.amount)} по {formatNumber(order.targetPrice)} ₡
+          {TRADE_LABEL[order.resource]} {pieces(order.amount)} по {formatNumber(price)} ₡
         </div>
         <div>
-          залог {pieces(order.collateral)} {buying ? '₡' : TRADE_LABEL[order.resource]} · ещё{' '}
+          {buying ? `отложено ${formatNumber(order.collateral)} ₡` : `не меньше ${formatNumber(price.mul(order.amount))} ₡`} · ещё{' '}
           {formatTime(Math.max(0, Math.ceil((order.expiresAt - now) / 1000)))}
         </div>
       </div>
-      <button type="button" className="btn hud-touch shrink-0 text-xs" title="Залог вернётся" onClick={() => cancel(order.id)}>
+      <button type="button" className="btn hud-touch shrink-0 text-xs" title={buying ? 'Кредиты вернутся' : 'Товар вернётся на склад'} onClick={() => cancel(order.id)}>
         Отменить
       </button>
     </li>
@@ -82,9 +86,12 @@ export function TradingPanel() {
   const terms = useMemo(() => tradeTermsOf(policies, levels), [policies, levels]);
   const quoteOf = (r: TradeResourceType) => marketQuote(prices[r], event?.multiplier);
   const quote = quoteOf(good);
-  const targetPrice = amountFromText(priceText);
   const amount = amountFromText(amountText);
   const buying = side === 'buy';
+  const factor = orderPriceFactor(side, terms, good);
+  const nowPrice = quote.mul(factor);
+  const wantPrice = amountFromText(priceText);
+  const targetPrice = wantPrice.div(factor);
   // Залог — по той же цене покупки, что спишет стор (marketPrice.ts).
   const collateral = buying ? buyOrderCollateral(targetPrice, amount, terms, good) : amount;
 
@@ -115,26 +122,32 @@ export function TradingPanel() {
           <h3 className="text-xs font-semibold text-content-secondary">Ждут своей цены</h3>
           <ul>
             {orders!.map((order) => (
-              <OrderRow key={order.id} order={order} />
+              <OrderRow key={order.id} order={order} terms={terms} />
             ))}
           </ul>
         </section>
       )}
 
-      <GoodsPicker selected={good} onSelect={setSpotGood} openToBuy={openToBuy} buyPriceOf={(r) => buyUnitPrice(quoteOf(r), terms, r)} />
+      <GoodsPicker
+        selected={good}
+        onSelect={setSpotGood}
+        openToBuy={openToBuy}
+        buyPriceOf={(r) => buyUnitPrice(quoteOf(r), terms, r)}
+        sellPriceOf={(r) => sellUnitPrice(quoteOf(r), terms)}
+      />
       <Tabs items={SIDES} value={side} onChange={setSide} size="sm" />
 
       <div className="grid grid-cols-2 gap-2">
         <label className="min-w-0 space-y-1 text-xs text-content-muted">
           <span className="block">
-            Цена, ₡ <span className="text-content-secondary">— сейчас {formatNumber(quote)}</span>
+            Цена за штуку, ₡ <span className="text-content-secondary">— сейчас {formatNumber(nowPrice)}</span>
           </span>
           <input
             type="text"
             inputMode="decimal"
             value={priceText}
             onChange={(e) => setPriceText(e.target.value)}
-            placeholder={inputAmount(quote)}
+            placeholder={inputAmount(nowPrice)}
             className="hud-touch w-full px-2 py-1.5 font-mono text-sm tabular-nums"
           />
         </label>
@@ -157,7 +170,7 @@ export function TradingPanel() {
             key={percent}
             type="button"
             className="btn hud-touch flex-1 px-1 text-xs"
-            onClick={() => setPriceText(inputAmount(quote.mul(1 + percent / 100)))}
+            onClick={() => setPriceText(inputAmount(nowPrice.mul(1 + percent / 100)))}
           >
             {percent > 0 ? '+' : '−'}
             {Math.abs(percent)} %
@@ -167,8 +180,9 @@ export function TradingPanel() {
 
       {targetPrice.gt(0) && amount.gt(0) && (
         <p className="text-xs text-content-muted">
-          Залог: <span className="font-mono text-content-primary">{pieces(collateral)} {buying ? '₡' : TRADE_LABEL[good]}</span>
-          {buying && ` — покупка в ${buyMultiplier(terms, good).toFixed(2)} раза дороже цены`}. Не дождётся — вернётся.
+          {buying ? 'Спишется' : 'Получите не меньше'}{' '}
+          <span className="font-mono text-content-primary">{formatNumber(wantPrice.mul(amount))} ₡</span>. Не дождётся —{' '}
+          {buying ? 'кредиты вернутся' : 'товар вернётся на склад'}.
         </p>
       )}
       {room && (
@@ -176,6 +190,7 @@ export function TradingPanel() {
           {room.title}. {room.text}
         </p>
       )}
+      {buying && !refusal && <BrokerWarning good={good} incoming={amount} />}
       <ActionButton block tone="primary" reason={refusal} onClick={submit}>
         {buying ? 'Ждать и купить' : 'Ждать и продать'}
       </ActionButton>
@@ -183,7 +198,7 @@ export function TradingPanel() {
       <Fold title="Как это работает">
         <ul className="list-inside list-disc space-y-1 text-xs text-content-muted">
           <li>Ордер ждёт 5 минут и исполняется сам, когда цена дойдёт до названной.</li>
-          <li>Кредиты или товар на это время уходят в залог. Не дождались или отменили — залог вернётся.</li>
+          <li>Кредиты или товар на это время отложены: потратить их нельзя. Не дождались или отменили — вернутся.</li>
           <li>Продажа проходит по рынку на тот момент: цена выше названной — ваша выгода.</li>
         </ul>
       </Fold>

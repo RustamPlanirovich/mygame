@@ -20,6 +20,7 @@
 
 import { useGameStore } from './gameStore';
 import { D, formatNumber } from '../core/math/format';
+import { expandShortAmount } from '../core/math/amountDraft';
 import { resourceLabel } from '../core/i18n/label';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { borrowedDepositRefusal, borrowedGoodsRefusal } from '../core/systems/borrowedDeposit';
@@ -59,7 +60,7 @@ const EPSILON_TEXT = '0.000001';
  * Возвращает null и код ошибки, чтобы форма показала внятный текст ДО запроса.
  */
 export function parseAmountInput(raw: string): { amount: string } | { error: string } {
-  const text = String(raw ?? '').trim().replace(',', '.').replace(/\s/g, '');
+  const text = expandShortAmount(String(raw ?? ''));
   if (!text) return { error: 'Укажите количество.' };
   if (!/^\d+(\.\d+)?$/.test(text)) {
     return { error: 'Только положительное число, без пробелов и знака экспоненты.' };
@@ -103,6 +104,20 @@ export function floorToDepositable(value: Dec): string {
     candidate = D(candidate).sub(D(EPSILON_TEXT)).toFixed(MAX_DP);
   }
   const parsed = parseAmountInput(candidate);
+  return 'amount' in parsed ? parsed.amount : '0';
+}
+
+/**
+ * Недостающее для сделки (vaultShortfall) -> строка для сервера, ровно или чуть больше. Округление вниз здесь съедало
+ * последний знак: «Внести 216 ₡» оставляло нехватку в 0.000001, и форма просила внести «0.00 ₡» (bigplan 77).
+ */
+export function ceilToDepositable(value: Dec): string {
+  if (value.lte(0)) return '0';
+  if (value.gt(MAX_OPERATION)) return MAX_OPERATION_TEXT;
+  const nearest = value.toFixed(MAX_DP);
+  // Хвост меньше десятой доли последнего знака — двоичная погрешность, а не сумма.
+  const enough = value.sub(nearest).lte(1e-7);
+  const parsed = parseAmountInput(enough ? nearest : D(nearest).add(EPSILON_TEXT).toFixed(MAX_DP));
   return 'amount' in parsed ? parsed.amount : '0';
 }
 

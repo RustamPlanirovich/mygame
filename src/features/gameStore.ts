@@ -195,12 +195,10 @@ import {
 } from '../core/systems/marketPrice';
 import { buildingGateOf } from '../core/systems/buildingAccess';
 import { isSpotBuyOpen } from '../core/systems/spotMarket';
-import { buyOrderCollateral, returnSaleCollateral, settleLimitOrders, type SoldOverflow } from '../core/systems/marketOrders';
+import { buyOrderCollateral, closedOrderNotice, returnSaleCollateral, settleLimitOrders, type ClosedOrder, type SoldOverflow } from '../core/systems/marketOrders';
+import { deliverContracts, deliveryText } from '../core/systems/contractDelivery';
 import {
-  contractCredits,
-  speedBonusText,
   createContract,
-  hasSpeedBonus,
   lateGoodsOutput,
   type ContractInput,
   type MarketView,
@@ -1866,86 +1864,45 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  // Complete a contract
-  completeContract: (contractId: string) => {
-    // Set inside set() and dispatched after it: calling addNotification from within a
-    // Zustand updater is setState-during-setState.
-    let queuedNotification: { type: 'success'; title: string; message: string } | null = null;
+  // Сдача контрактов: что уйдёт и что придёт, считает core/systems/contractDelivery.ts.
+  completeContract: (contractIds) => {
+    const ids = typeof contractIds === 'string' ? [contractIds] : contractIds;
+    // Уведомление — после set(): из апдейтера это был бы setState посреди setState.
+    let told: ReturnType<typeof deliveryText> | null = null;
 
     set((state) => {
       const contracts = state.market.contracts ?? [];
-      const contract = contracts.find(c => c.id === contractId);
-      if (!contract) return state;
-      
-      // Check if player has required resources
       let buffers = state.grid.buffers;
-      for (const [resType, amount] of Object.entries(contract.requirements)) {
-        const rType = resType as ResourceType;
-        const have = getBuf(buffers, 'base', rType);
-        if (have.lt(amount)) return state; // Can't afford
+      const delivery = deliverContracts({
+        contracts: ids.flatMap((id) => contracts.find((c) => c.id === id) ?? []),
+        haveOf: (r) => getBuf(buffers, 'base', r),
+        market: contractMarketOf(state),
+        now: Date.now(),
+      });
+      if (delivery.done.length === 0) return state;
+      for (const [r, amount] of Object.entries(delivery.cargo) as Array<[ResourceType, Decimal]>) {
+        buffers = setBuf(buffers, 'base', r, getBuf(buffers, 'base', r).sub(amount).max(D(0)));
       }
-      
-      // Deduct resources
-      for (const [resType, amount] of Object.entries(contract.requirements)) {
-        const rType = resType as ResourceType;
-        const cur = getBuf(buffers, 'base', rType);
-        buffers = setBuf(buffers, 'base', rType, cur.sub(amount).max(D(0)));
-      }
-      
-      // Check if player gets speed bonus (completed in less than half the time)
-      const now = Date.now();
-      const earnedSpeedBonus = hasSpeedBonus(contract, now);
-      // Кредиты — с потолком от цены покупки груза, иначе «купил — сдал» печатал бы деньги.
-      const pay = contractCredits(contract, contractMarketOf(state), now);
-      
-      // Add base rewards
-      let nextCurrency = {
-        credits: state.currency.credits.add(pay.reward),
-        researchPoints: state.currency.researchPoints.add(contract.rewards.researchPoints ?? D(0)),
-        influence: state.currency.influence.add(contract.rewards.influence ?? D(0)),
-      };
-      
-      // Add speed bonus if earned
-      if (earnedSpeedBonus && contract.speedBonus) {
-        const bonus = contract.speedBonus;
-        nextCurrency = {
-          credits: nextCurrency.credits.add(pay.bonus),
-          researchPoints: nextCurrency.researchPoints.add(bonus.researchPoints ?? D(0)),
-          influence: nextCurrency.influence.add(bonus.influence ?? D(0)),
-        };
+      told = deliveryText(delivery);
 
-        // `state.eventLog` is not a GameState field — this used to spread `undefined`, which
-        // threw and aborted the whole contract completion after the reward was computed but
-        // before it was committed. The notification system is the real channel for this.
-        const gained = speedBonusText(contract, pay.bonus, now);
-        if (gained) {
-          queuedNotification = { type: 'success' as const, title: 'Бонус за скорость', message: `🚀 ${gained} за досрочную сдачу` };
-        }
-
-        return {
-          resources: syncResourcesFromBase({ ...state.resources }, buffers),
-          grid: { ...state.grid, buffers },
-          currency: nextCurrency,
-          market: { ...state.market, contracts: contracts.filter(c => c.id !== contractId) },
-          stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
-        };
-      }
-      
-      // Remove completed contract
-      const nextContracts = contracts.filter(c => c.id !== contractId);
-      
-      const nextResources = syncResourcesFromBase({ ...state.resources }, buffers);
-      
       return {
-        resources: nextResources,
+        resources: syncResourcesFromBase({ ...state.resources }, buffers),
         grid: { ...state.grid, buffers },
-        currency: nextCurrency,
-        market: { ...state.market, contracts: nextContracts },
-        stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
+        currency: {
+          credits: state.currency.credits.add(delivery.credits),
+          researchPoints: state.currency.researchPoints.add(delivery.researchPoints),
+          influence: state.currency.influence.add(delivery.influence),
+        },
+        market: { ...state.market, contracts: contracts.filter((c) => !delivery.done.includes(c)) },
+        stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + delivery.done.length }),
       };
     });
 
-    if (queuedNotification) get().addNotification(queuedNotification);
+    if (!told) return null;
+    const { title, message }: ReturnType<typeof deliveryText> = told;
+    // Рядовое: на телефоне итог стоит в самих «Контрактах», плашка закрыла бы следующую карточку.
+    get().addNotification({ type: 'success', title, message, routine: true, link: { to: 'market', tab: 'contracts' } });
+    return `${title}: ${message}.`;
   },
 
   // Place a trading order (buy/sell at target price)
@@ -3932,10 +3889,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       let nextMarket = state.market;
       let orderCredits = D_ZERO;
       let soldOrderOverflow: SoldOverflow[] = [];
+      let closedOrders: ClosedOrder[] = [];
       if (now >= state.market.nextUpdateAt) {
         const event = rollEvent();
         const prices = updateMarketPrices(state.market.prices);
-        const history = recordPrices(state.market.history, prices);
+        const history = recordPrices(state.market.history, prices, event?.multiplier);
         
         // Выдача и протухание контрактов вынесены из обновления рынка в отдельный блок ниже:
         // они живут по своему таймеру, а не по 30-секундному тику цен.
@@ -3954,6 +3912,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           roomOf: (r) => newResources[r].max.sub(getBuf(buffers, baseKey, r)),
         });
         soldOrderOverflow = settled.sold;
+        closedOrders = settled.closed;
         orderCredits = settled.credits;
         for (const [res, amount] of Object.entries(settled.goods) as Array<[TradeResourceType, Decimal]>) {
           buffers = setBuf(buffers, baseKey, res, getBuf(buffers, baseKey, res).add(amount));
@@ -4064,7 +4023,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       // Сколько принёс Брокер — карточке на «Рынке»: в общем приходе кредитов его выручка не видна (bigplan 73).
-      noteBrokerSales(baseBrokerMeter, dt, brokerCredits, brokerEnergy);
+      noteBrokerSales(baseBrokerMeter, dt, brokerCredits, brokerEnergy, Boolean(state.demons.active.smart_broker));
 
       // Demons: tick telemetry
       let nextDemons: DemonsState = {
@@ -4777,6 +4736,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Update platforms (autonomous mining and combat)
       const newNotifications: Array<Omit<import('../core/gameTypes').Notification, 'id' | 'timestamp' | 'read'>> = [];
       newNotifications.push(...soldOrderOverflow.map((sold) => orderOverflowNotice('истёк', sold)));
+      // Ордер исполнился или истёк: игрок узнавал об этом, только открыв вкладку (bigplan 77).
+      for (const order of closedOrders) {
+        const link = { to: 'market' as const, tab: order.filled ? ('spot' as const) : ('trading' as const), good: order.resource };
+        newNotifications.push({ ...closedOrderNotice(order, resourceLabel(order.resource)), routine: true, link });
+      }
       // Оповещения об атаке на базу собраны выше, в боевом блоке (bigplan 39).
       if (baseWaveNotices.length > 0) newNotifications.push(...baseWaveNotices);
       // Находка стояла последним словом в отчёте вылета: без надетого артефакта она ничего не даёт (bigplan 73).

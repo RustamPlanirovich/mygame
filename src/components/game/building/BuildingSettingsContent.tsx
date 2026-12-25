@@ -1,7 +1,7 @@
 /**
- * Настройки здания: режим, авто-продажа, правила. Живут во вкладке «Настройки» инспектора (Scens/17, §3.8).
+ * Настройки здания: режим, автопродажа, правила. Живут во вкладке «Настройки» инспектора (Scens/17, §3.8).
  *
- * Одной страницей, без подвкладок (bigplan 73): вкладки внутри вкладок прятали авто-продажу, а «Режим»
+ * Одной страницей, без подвкладок (bigplan 73): вкладки внутри вкладок прятали автопродажу, а «Режим»
  * открывался вторым выключателем, пятью режимами — два из них тоже «выключено» — и пресетами, которые
  * выбирали один из тех же режимов. Выключатель теперь один — в «Обзоре».
  */
@@ -108,7 +108,7 @@ export function BuildingSettingsContent({ tileKey, openRules = false }: Building
 
 interface RuleControlNoteProps {
   rules: BuildingRule[];
-  /** Чем распоряжаются правила, с большой буквы: «Остановкой», «Режимом», «Авто-продажей». */
+  /** Чем распоряжаются правила, с большой буквы: «Остановкой», «Режимом», «Автопродажей». */
   what: string;
   /** Что будет, если игрок всё равно нажмёт. */
   hint: string;
@@ -197,7 +197,7 @@ interface AutoSellProps {
   settings: TileBuildingSettings;
   tileKey: string;
   producedResources: ResourceType[];
-  /** Все правила клетки: по ним видно, чью авто-продажу дёргает автоматика. */
+  /** Все правила клетки: по ним видно, чью автопродажу дёргает автоматика. */
   rules: BuildingRule[];
 }
 
@@ -206,7 +206,7 @@ function AutoSell({ settings, tileKey, producedResources, rules }: AutoSellProps
 
   return (
     <section>
-      <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Авто-продажа</h3>
+      <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Автопродажа</h3>
       <div className="space-y-2">
         {producedResources.map((resource) => {
           const config = settings.autoSell.find((c) => c.resource === resource);
@@ -223,9 +223,9 @@ function AutoSell({ settings, tileKey, producedResources, rules }: AutoSellProps
                 <span className="min-w-0 text-content-secondary">
                   <span className="text-sm text-content-primary">{resourceLabel(resource)}</span>
                   <br />
-                  {isEnabled ? `продаёт, когда склад полнее ${threshold}%` : 'не продаёт сама'}
+                  {isEnabled ? `продаёт за ₡ по цене «Рынка», когда склад полнее ${threshold} %` : 'не продаёт сама'}
                 </span>
-                <Switch on={isEnabled} label={`Авто-продажа: ${resourceLabel(resource)}`} onChange={(enabled) => update({ enabled })} />
+                <Switch on={isEnabled} label={`Автопродажа: ${resourceLabel(resource)}`} onChange={(enabled) => update({ enabled })} />
               </div>
               {isEnabled && (
                 <input
@@ -241,7 +241,7 @@ function AutoSell({ settings, tileKey, producedResources, rules }: AutoSellProps
               )}
               <RuleControlNote
                 rules={sellRules}
-                what="Авто-продажей"
+                what="Автопродажей"
                 hint="Выключатель и порог переставит ближайшая проверка правил."
               />
             </div>

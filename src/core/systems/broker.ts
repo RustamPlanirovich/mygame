@@ -9,10 +9,26 @@
  * после загрузки счёт начинается заново — и карточка пишет, за сколько минут он собран, а не «за час».
  */
 import type Decimal from 'break_eternity.js';
+import type { DemonsState, TradeResourceType } from '../gameTypes';
 import { D } from '../math/format';
 
 /** Доля склада, выше которой Брокер продаёт: остальное — запас игрока. */
 export const BROKER_KEEP_SHARE = D('0.90');
+
+/**
+ * Сколько этого товара Брокер оставит на складе; null — он его не тронет (выключен или товар в «Не продавать»).
+ *
+ * «До полного» покупало доверху, а Брокер тут же продавал верхние 10 % по цене продажи — на трети дешевле
+ * (bigplan 77). Аренду не спрашиваем: без ⚡ Брокер стоит минуту, а купленное сгорит, как только ток вернётся.
+ */
+export function brokerKeep(
+  resource: TradeResourceType,
+  cap: Decimal,
+  demons: Pick<DemonsState, 'active' | 'brokerExcludeFromAutoSell'>,
+): Decimal | null {
+  if (!demons.active.smart_broker || demons.brokerExcludeFromAutoSell[resource]) return null;
+  return cap.mul(BROKER_KEEP_SHARE);
+}
 
 const MINUTE = 60;
 const MINUTES = 60;
@@ -27,18 +43,29 @@ export interface BrokerMeter {
   minutes: MinuteSales[];
   /** Сколько секунд прошло в текущей минуте. */
   elapsed: number;
+  /** Был ли Брокер включён на прошлом шаге. */
+  on: boolean;
 }
 
 const nothing = (): MinuteSales => ({ credits: D(0), energy: D(0) });
 
-export const createBrokerMeter = (): BrokerMeter => ({ minutes: [nothing()], elapsed: 0 });
+export const createBrokerMeter = (): BrokerMeter => ({ minutes: [nothing()], elapsed: 0, on: false });
 
 /** Счётчик базы: его пишет шаг игры и читает карточка Брокера. */
 export const baseBrokerMeter = createBrokerMeter();
 
-/** Записать шаг. Зовут и при выключенном Брокере: иначе вчерашняя выручка висела бы «за последний час». */
-export function noteBrokerSales(meter: BrokerMeter, dt: number, credits: Decimal, energy: Decimal): void {
+/**
+ * Записать шаг. Зовут и при выключенном Брокере: иначе вчерашняя выручка висела бы «за последний час».
+ * Включили — счёт с нуля: через десять секунд после «Включить» карточка писала «За 40 минут», считая с загрузки
+ * игры (bigplan 77).
+ */
+export function noteBrokerSales(meter: BrokerMeter, dt: number, credits: Decimal, energy: Decimal, on = true): void {
   if (!(dt > 0)) return;
+  if (on && !meter.on) {
+    meter.minutes = [nothing()];
+    meter.elapsed = 0;
+  }
+  meter.on = on;
   if (credits.gt(0) || energy.gt(0)) {
     const current = meter.minutes[meter.minutes.length - 1];
     current.credits = current.credits.add(credits);

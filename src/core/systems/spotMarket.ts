@@ -50,6 +50,8 @@ export interface SpotBuyLock {
   text: string;
   /** Чем открывается: по нему форма решает, куда вести ссылку. null — ждать следующей главы. */
   kind: BuildingKey['kind'] | null;
+  /** Название технологии или чертежа. */
+  name?: string;
   technologyId?: string;
 }
 
@@ -66,8 +68,8 @@ export function spotBuyLock(
     .sort((a, b) => a.rank - b.rank)[0];
   if (!key) return { text: 'Рынок продаст его, когда вы откроете здание, которое его выпускает.', kind: null };
   return key.kind === 'technology'
-    ? { text: `Рынок продаст его, когда вы изучите технологию «${key.name}».`, kind: 'technology', technologyId: key.technologyId }
-    : { text: `Рынок продаст его, когда вы купите чертёж «${key.name}».`, kind: 'blueprint' };
+    ? { text: `Рынок продаст его, когда вы изучите технологию «${key.name}».`, kind: 'technology', name: key.name, technologyId: key.technologyId }
+    : { text: `Рынок продаст его, когда вы купите чертёж «${key.name}».`, kind: 'blueprint', name: key.name };
 }
 
 export interface SpotGoods {
@@ -91,6 +93,41 @@ export function spotGoods(
   }
   return { held, buyable };
 }
+
+export interface ClosedGoods {
+  goods: TradeResourceType[];
+  /** Чем открываются; у ждущих следующей главы названия нет. */
+  lock: SpotBuyLock;
+}
+
+/**
+ * Чего рынок ещё не продаёт — по тому, чем оно открывается (bigplan 77). Цель посылала за реактивным двигателем, а в
+ * списке его не было вовсе: молчание читалось как «на рынке такого не бывает». Безымянные — последними.
+ */
+export function closedSpotGoods(
+  goods: readonly TradeResourceType[],
+  buildings: readonly Building[],
+  gate: BuildingGate,
+): ClosedGoods[] {
+  const groups = new Map<string, ClosedGoods>();
+  for (const r of goods) {
+    const lock = spotBuyLock(r, buildings, gate);
+    if (!lock) continue;
+    const group = groups.get(lock.name ?? '') ?? { goods: [], lock };
+    group.goods.push(r);
+    groups.set(lock.name ?? '', group);
+  }
+  return [...groups.values()].sort((a, b) => Number(a.lock.kind === null) - Number(b.lock.kind === null));
+}
+
+/** Не товар: энергия и отходы. На складе их видно, но спрашивать о них рынок никто не станет. */
+const NEVER_GOODS: readonly ResourceType[] = ['energy', 'waste', 'radioactive_waste'];
+
+/** Что лежит на складе, но рынку не нужно, — чтобы химикаты не искали по списку товаров (bigplan 77). */
+export const unsellable = (resources: Readonly<Record<ResourceType, { amount: Decimal }>>): ResourceType[] =>
+  (Object.keys(resources) as ResourceType[]).filter(
+    (r) => !isTradeable(r) && !NEVER_GOODS.includes(r) && resources[r].amount.gte(1),
+  );
 
 /** Склад забит этим товаром: дальше он только пропадает, и продать его — первое дело. */
 export const isStockFull = (amount: Decimal, cap: Decimal): boolean => cap.gt(0) && amount.gte(cap.mul(0.995));

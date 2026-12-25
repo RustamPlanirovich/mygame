@@ -18,7 +18,7 @@
 
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
-import { BASIC_GOODS } from '../constants/market';
+import { BASIC_GOODS, MARKET_BASE_PRICES_BY_RESOURCE } from '../constants/market';
 import { computeBandwidth, computeTradeMultiplier } from '../constants/progression';
 import { aggregatePolicyEffects, type PolicyEffects } from '../production/policyEffects';
 import { balanceNumber } from '../tuning/balance';
@@ -129,6 +129,18 @@ export function tradeTermsOf(activePolicies: readonly PolicyId[], levels: Record
 /** Котировка: цена ресурса с учётом события рынка. С ней сравнивают целевую цену ордера. */
 export const marketQuote = (price: Decimal, eventMultiplier: number | undefined): Decimal =>
   price.mul(D(eventMultiplier ?? 1));
+
+/**
+ * «Дороже обычного на 9 %» — ответ на вопрос «продавать ли сейчас» (bigplan 77). Обычная цена — та, к которой рынок
+ * возвращается сам; условия игрока стоят и в ней, и в нынешней, поэтому сравнивать можно котировки.
+ */
+export function priceMood(quote: Decimal, resource: ResourceType): string | null {
+  const usual = MARKET_BASE_PRICES_BY_RESOURCE[resource];
+  if (!usual?.gt(0)) return null;
+  const percent = Math.round((quote.div(usual).toNumber() - 1) * 100);
+  if (percent === 0) return 'обычная цена';
+  return percent > 0 ? `дороже обычного на ${percent} %` : `дешевле обычного на ${-percent} %`;
+}
 
 /** Сколько кредитов игрок получит за единицу. */
 export const sellUnitPrice = (quote: Decimal, terms: TradeTerms): Decimal => quote.mul(terms.sell);

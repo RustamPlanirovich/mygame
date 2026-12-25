@@ -35,15 +35,19 @@ export type PriceHistory = Partial<Record<TradeResourceType, number[]>>;
 /** Четыре значащие цифры: столько показывают и подписи под графиком, а пятая стоила бы сейву 3 КБ. */
 const chartPrice = (price: number): number => Number(price.toPrecision(4));
 
-/** Дописать текущие цены, вытеснив самые старые точки. */
+/**
+ * Дописать текущие цены, вытеснив самые старые точки. Пишем котировку — вместе с событием рынка: без него график
+ * показывал 8.74 там, где продают по 9.35, и «Экономический бум» на нём не был виден (bigplan 77).
+ */
 export function recordPrices(
   prev: PriceHistory | undefined,
   prices: Readonly<Record<TradeResourceType, Decimal>>,
+  eventMultiplier = 1,
 ): PriceHistory {
   const limit = MARKET_HISTORY_POINTS.get();
   const next: PriceHistory = {};
   for (const res of MARKET_RESOURCES) {
-    next[res] = [...(prev?.[res] ?? []), chartPrice(prices[res].toNumber())].slice(-limit);
+    next[res] = [...(prev?.[res] ?? []), chartPrice(prices[res].toNumber() * eventMultiplier)].slice(-limit);
   }
   return next;
 }
