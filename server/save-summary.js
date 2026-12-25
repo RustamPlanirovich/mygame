@@ -51,6 +51,7 @@ const FIELDS = `
   ${text('s.ascension', 'ascensionCount')} AS ascensions,
   ${text('s.maps', 'currentMapId')} AS map,
   ${text('s.stats', 'contractsCompleted')} AS contracts,
+  ${text('s.stats', 'totalPlayTime')} AS played,
   ${text('s.culture', 'currentLevel')} AS culture,
   CASE WHEN jsonb_typeof(s.grid->'tiles') = 'object'
        THEN (SELECT count(*)::int FROM jsonb_object_keys(s.grid->'tiles')) END AS buildings,
@@ -101,6 +102,8 @@ export const describeSummary = (row) => ({
   buildings: row.buildings,
   credits: amount(row.credits),
   qp: count(row.qp),
+  // Прежние версии одной игры отличаются только этим: здания и глава у них часто одни и те же (bigplan 77).
+  playedSeconds: count(row.played),
   sandbox: row.map === SANDBOX_MAP_ID,
 });
 
@@ -146,6 +149,15 @@ export function createSaveSummaryRoutes(app, { pool, authMiddleware }) {
       [req.userId, slotId],
     );
     return { games, copies };
+  }));
+
+  /** Одна записанная партия и когда: спор двух вкладок обязан назвать, что лежит «там» (bigplan 77). */
+  app.get('/api/save-summary/saves/:id', authMiddleware, route(async (req) => {
+    const saveId = idOf(req.params.id);
+    const picked = 'SELECT id, data FROM game_save WHERE id = $2 AND user_id = $3';
+    const party = (await summaries(pool, picked, [saveId, req.userId]))[saveId];
+    if (!party) throw new Refusal(404, 'SAVE_NOT_FOUND');
+    return { party };
   }));
 
   /** Прежние версии строки. `limit` — сколько их на экране: остальные спросят, когда игрок раскроет список. */

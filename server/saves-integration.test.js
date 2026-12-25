@@ -238,7 +238,7 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
     const working = (await auto(p, 2)).body.save;
     const latest = (await call(p, 'GET', '/api/saves/latest/manual')).body;
     expect(latest.save.id).toBe(working.id);
-    expect(latest.working).toEqual({ saveId: working.id, revision: 1, writerId: 'вкладка-1', vaultSeq: 0 });
+    expect(latest.working).toEqual({ saveId: working.id, revision: 1, writerId: 'вкладка-1', vaultSeq: 0, fileRun: null });
     expect((await call(p, 'GET', '/api/saves/working')).body.working).toMatchObject({ saveId: working.id, revision: 1 });
   });
 
@@ -282,7 +282,7 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
     for (const day of [11, 12]) expect((await tab.save(day)).status).toBe(200);
     expect(await dayOf(copy.id)).toBe(10);
     expect(await dayOf(working.id)).toBe(12);
-    expect((await history(working.id))[0]).toMatchObject({ reason: 'takeover', data: { day: 1 } });
+    expect((await history(working.id))[0]).toMatchObject({ reason: 'open', data: { day: 1 } });
     expect(await rows(p.slotId)).toHaveLength(2);
   });
 
@@ -390,14 +390,52 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
     await next(3);
     expect((await history(save.id)).map((h) => h.data.day)).toEqual([1]);
     await next(4, { takeover: true });
-    expect((await history(save.id)).map((h) => [h.reason, h.data.day])).toEqual([['autosave', 1], ['takeover', 3]]);
+    expect((await history(save.id)).map((h) => [h.reason, h.data.day])).toEqual([['autosave', 1], ['other_tab', 3]]);
     await db.query(`UPDATE game_save_history SET created_at = created_at - INTERVAL '61 minutes' WHERE save_id = $1`, [save.id]);
     await next(5);
     expect((await history(save.id)).map((h) => h.data.day)).toEqual([1, 3, 4]);
 
     const list = (await call(p, 'GET', `/api/saves/${save.id}/history`)).body.history;
-    expect(list.map((h) => h.reason)).toEqual(['autosave', 'takeover', 'autosave']);
+    expect(list.map((h) => h.reason)).toEqual(['autosave', 'other_tab', 'autosave']);
     expect(list[0]).not.toHaveProperty('data');
+  });
+
+  it('новый забег откладывает прежнюю станцию сразу: престиж, песочница, выход из неё, вознесение (bigplan 77)', async () => {
+    const p = await newPlayer();
+    const run = (day, prestigeCount, { map = 'map_crash_site', startedAt, ascensionCount = 0 } = {}) => ({
+      data: {
+        saveVersion: 5, day, prestige: { prestigeCount }, ascension: { ascensionCount },
+        maps: { currentMapId: map, activeMapData: startedAt ? { startedAt } : null },
+      },
+    });
+    let save = (await auto(p, 0, run(1, 0))).body.save;
+    const next = async (...args) => {
+      save = (await auto(p, 0, { ...run(...args), saveId: save.id, baseRevision: save.revision })).body.save;
+      return (await history(save.id)).at(-1);
+    };
+    await next(2, 0); // первая часовая версия: дальше автосейв истории не пополняет
+    expect(await next(3, 0)).toMatchObject({ reason: 'autosave', data: { day: 1 } });
+    expect(await next(4, 1)).toMatchObject({ reason: 'prestige', data: { day: 3 } });
+    expect(await next(5, 1)).toMatchObject({ reason: 'prestige', data: { day: 3 } });
+    expect(await next(6, 2, { map: 'map_creative', startedAt: 100 })).toMatchObject({ reason: 'sandbox', data: { day: 5 } });
+    // Песочница заново: счётчики стоят, но станция стёрта.
+    expect(await next(7, 2, { map: 'map_creative', startedAt: 200 })).toMatchObject({ reason: 'sandbox_exit', data: { day: 6 } });
+    expect(await next(8, 2)).toMatchObject({ reason: 'sandbox_exit', data: { day: 7 } });
+    expect(await next(9, 0, { ascensionCount: 1 })).toMatchObject({ reason: 'ascension', data: { day: 8 } });
+    expect(await history(save.id)).toHaveLength(6);
+  });
+
+  it('открытие копии подписывает отложенную версию: что открывали (bigplan 77)', async () => {
+    const p = await newPlayer();
+    const save = (await auto(p, 1)).body.save;
+    const copy = (await manual(p, 'До вклада', 2)).body.save;
+    const open = (id, extra) => call(p, 'POST', `/api/saves/${id}/open`, { slotId: p.slotId, writerId: 'вкладка-1', now: Date.now(), ...extra });
+    await open(copy.id);
+    await open(copy.id, { detail: 'версии 25.12, 19:10' });
+    const list = (await call(p, 'GET', `/api/saves/${save.id}/history`)).body.history;
+    expect(list.map((h) => [h.reason, h.detail])).toEqual([['open', 'версии 25.12, 19:10'], ['open', 'копии «До вклада»']]);
+    const named = await call(p, 'POST', `/api/saves/history/${list[0].id}/restore`, { name: 'Версия 25.12, 19:10' });
+    expect(named.body.save.name).toBe('Версия 25.12, 19:10');
   });
 
   it('хранятся 24 последних снимка и по одному в сутки за 14 дней', async () => {
@@ -765,7 +803,7 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
         expect(done.body.save.data.currency.credits).toBe('1000');
         expect(await state(tab)).toEqual(['1000', 0]);
         expect((await rows(tab.p.slotId)).find((r) => r.id === id)).toMatchObject({ save_type: 'manual', revision: 1 });
-        expect((await history(tab.saveId)).at(-1)).toMatchObject({ reason: 'takeover', data: { currency: { credits: '600' } } });
+        expect((await history(tab.saveId)).at(-1)).toMatchObject({ reason: 'open', data: { currency: { credits: '600' } } });
         // Партия продолжается с новой строки, а прежнее состояние — уже нет, даже по «Играть здесь».
         const stale = await write({ ...tab, baseRevision: 3 }, { takeover: true, writerId: 'вкладка-2' });
         expect([stale.status, stale.body.error]).toEqual([409, 'SAVE_OUTDATED']);
@@ -921,6 +959,183 @@ describe.skipIf(!url)('Сервер и сохранения — PostgreSQL', () 
         expect((await open(tab, id, { slotId: 'x' })).status).toBe(400);
         expect((await open(tab, 2_000_000_000)).status).toBe(404);
         expect((await open(tab, id, { now: 'вчера', accepted: 'да' })).status).toBe(200);
+      });
+    });
+
+    /*
+     * ПАРТИЯ ИЗ ФАЙЛА (bigplan 77). «В файл» → «Новая игра» → «из файла» → взнос: сталь в сейфе удваивалась, и править
+     * файл было не нужно. Проверяются все дороги наружу, все способы унести партию от отметки и то, что честный файл
+     * своей игры отметки не получает.
+     */
+    describe('партия из файла другой игры', () => {
+      const run = (credits, steel, prestigeCount = 3, ascensionCount = 0) => ({
+        ...party(credits, steel), prestige: { prestigeCount }, ascension: { ascensionCount },
+      });
+      const importFile = (tab, data, mark, extra = {}) =>
+        put(tab.p, {
+          saveType: 'manual', name: `Из файла ${randomUUID()}`, slotId: tab.p.slotId, writerId: 'вкладка-1',
+          vaultSeq: mark?.slotId === tab.p.slotId ? mark.seq : 0, fileMark: mark, fileRun: null, data, ...extra,
+        });
+      /** Открыть копию, соглашаясь с сейфом; вкладка дальше ведёт рабочую строку и помнит отметку, как настоящая. */
+      const openIn = async (tab, id, writerId = 'вкладка-1') => {
+        const ask = (accepted) =>
+          call(tab.p, 'POST', `/api/saves/${id}/open`, { slotId: tab.p.slotId, writerId, now: Date.now(), ...(accepted ? { accepted } : {}) });
+        let reply = await ask();
+        if (reply.body.error === 'VAULT_ROLLBACK_CONFIRM') reply = await ask(reply.body.changes);
+        expect(reply.status).toBe(200);
+        const { save, vaultSeq } = reply.body;
+        Object.assign(tab, { saveId: save.id, baseRevision: save.revision, vaultSeq, fileRun: save.fileRun, data: save.data });
+        return reply;
+      };
+      const send = async (tab, extra = {}) => {
+        const { saveId, baseRevision, vaultSeq, fileRun, data } = tab;
+        const reply = await auto(tab.p, 0, { data, saveId, baseRevision, vaultSeq, fileRun, ...extra });
+        if (reply.status === 200) {
+          Object.assign(tab, { baseRevision: reply.body.save.revision, vaultSeq: reply.body.vaultSeq, fileRun: reply.body.save.fileRun });
+        }
+        return reply;
+      };
+      const deposit = (tab, extra = {}) => send(tab, { vaultOp: op('deposit', '100', { resource: 'steel' }), ...extra });
+      const refused = async (tab) => {
+        const steel = await savedIn(tab.p.slotId, 'steel');
+        const reply = await deposit(tab);
+        expect([reply.status, reply.body.error]).toEqual([400, 'FILE_RUN_DEPOSIT']);
+        expect([await savedIn(tab.p.slotId, 'steel'), await inVault(tab.p.id, 'steel')]).toEqual([steel, 0]);
+      };
+      /** Новая игра того же игрока, в которой открыт файл первой. */
+      const duplicated = async () => {
+        const first = await newTab('5000', '900');
+        const slotId = (await call(first.p, 'POST', '/api/slots', { name: 'Вторая' })).body.slot.id;
+        const tab = { p: { ...first.p, slotId } };
+        await auto(tab.p, 0, { data: party('10'), vaultSeq: 0, fileRun: null });
+        const copy = (await importFile(tab, run('5000', '900'), { slotId: first.p.slotId, seq: 0 })).body.save;
+        expect(copy.fileRun).toEqual({ prestiges: 3, ascensions: 0 });
+        await openIn(tab, copy.id);
+        return { first, tab, copyId: copy.id };
+      };
+
+      it('взнос закрыт, а с пустым сейфом закрыты заявка, сделка, займ и казна', async () => {
+        const { tab } = await duplicated();
+        await refused(tab);
+        expect((await send(tab, { vaultOp: op('deposit', '100') })).body.error).toBe('FILE_RUN_DEPOSIT');
+        const { p } = tab;
+        const other = await newPlayer();
+        const tries = [
+          ['/api/market/orders', { type: 'sell', resource: 'steel', quantity: '10', pricePerUnit: '5' }],
+          ['/api/market/orders', { type: 'buy', resource: 'steel', quantity: '10', pricePerUnit: '5' }],
+          ['/api/market/offers', { offerResource: 'steel', offerAmount: '10', wantCredits: '50', buyerId: other.id, durationHours: 24 }],
+          ['/api/p2p/offers', { amount: '1000', interestRate: 0.1, termDays: 5, minCreditScore: 300 }],
+        ];
+        const headers = { 'X-P2P-Version': '2', 'Idempotency-Key': randomUUID() };
+        for (const [path, body] of tries) {
+          const { body: answer } = await call(p, 'POST', path, body, { headers });
+          expect([path, answer.message ?? answer.error]).toEqual([path, expect.stringMatching(/недостаточно .*сейфе|сейфе .*недостаточно/i)]);
+        }
+        const guild = await call(p, 'POST', '/api/guilds', { name: `Файл ${p.id}`, tag: `F${p.id}`, description: '' });
+        const guildId = guild.body.guild?.id ?? guild.body.id;
+        expect(guildId).toBeTruthy();
+        expect((await call(p, 'POST', `/api/guilds/${guildId}/treasury/deposit`, { amount: '100' })).body.error).toBe('INSUFFICIENT_VAULT_BALANCE');
+        // Своё из сейфа взять можно: на биржу это ничего не добавляет.
+        await db.query(`INSERT INTO market_vault (player_id, resource, available) VALUES ($1, 'steel', 50)`, [p.id]);
+        await db.query(
+          `INSERT INTO market_vault_ledger (player_id, resource, delta, reason, balance_after) VALUES ($1, 'steel', 50, 'deposit', 50)`,
+          [p.id],
+        );
+        expect((await send(tab, { vaultOp: op('withdraw', '50', { resource: 'steel' }) })).status).toBe(200);
+      });
+
+      it('отметка идёт за партией: автосейвы, копия, прежняя версия, другая игра, вход заново', async () => {
+        const { first, tab } = await duplicated();
+        await send(tab);
+        await refused(tab);
+
+        // Копия из вкладки и версия из истории.
+        const copy = (await put(tab.p, {
+          saveType: 'manual', name: 'моя', slotId: tab.p.slotId, writerId: 'вкладка-1', vaultSeq: 0, fileRun: tab.fileRun, data: tab.data,
+        })).body.save;
+        await openIn(tab, (await manual(tab.p, 'пустая', 0, { data: party('10'), vaultSeq: 0, fileRun: null })).body.save.id);
+        expect(tab.fileRun).toBeNull();
+        const version = (await call(tab.p, 'GET', `/api/saves/${tab.saveId}/history`)).body.history[0];
+        const restored = (await call(tab.p, 'POST', `/api/saves/history/${version.id}/restore`)).body.save;
+        for (const id of [copy.id, restored.id]) {
+          await openIn(tab, id);
+          await refused(tab);
+        }
+
+        // Ушли в первую игру и вернулись.
+        await call(tab.p, 'POST', `/api/slots/${first.p.slotId}/switch`);
+        await call(tab.p, 'POST', `/api/slots/${tab.p.slotId}/switch`);
+        const loaded = (await call(tab.p, 'GET', '/api/saves/latest/manual')).body;
+        expect(loaded.working).toMatchObject({ saveId: tab.saveId, fileRun: { prestiges: 3, ascensions: 0 } });
+        await refused(tab);
+      });
+
+      it('две вкладки: «Играть здесь» отметку не смывает, а чистой партии не навязывает', async () => {
+        const { tab } = await duplicated();
+        const clean = (await manual(tab.p, 'чистая', 0, { data: party('10', '200'), vaultSeq: 0, fileRun: null })).body.save;
+        const second = { p: tab.p };
+        await openIn(second, clean.id, 'вкладка-2');
+        // Первая вкладка всё ещё держит партию из файла и забирает строку себе.
+        expect((await deposit(tab, { baseRevision: second.baseRevision, takeover: true })).body.error).toBe('FILE_RUN_DEPOSIT');
+        expect((await send(tab, { baseRevision: second.baseRevision, takeover: true })).body.save.fileRun).toEqual({ prestiges: 3, ascensions: 0 });
+        await refused(tab);
+        // А чистая вкладка, забрав строку обратно, вносит своё.
+        expect((await send(second, { baseRevision: tab.baseRevision, takeover: true, writerId: 'вкладка-2' })).body.save.fileRun).toBeNull();
+        expect((await deposit(second, { writerId: 'вкладка-2' })).status).toBe(200);
+      });
+
+      it('добавленная, но не открытая партия из файла не открывается сама при следующем входе', async () => {
+        const tab = await newTab('10');
+        await importFile(tab, run('5000', '900'), null);
+        const loaded = (await call(tab.p, 'GET', '/api/saves/latest/manual')).body;
+        expect([loaded.save.id, loaded.save.fileRun]).toEqual([tab.saveId, null]);
+      });
+
+      it('файл из этой партии помнит отметку и в своей игре, и в третьей', async () => {
+        const { tab } = await duplicated();
+        const own = (await importFile(tab, tab.data, { slotId: tab.p.slotId, seq: 0, fileRun: tab.fileRun })).body.save;
+        expect(own.fileRun).toEqual({ prestiges: 3, ascensions: 0 });
+        const third = { p: { ...tab.p, slotId: (await call(tab.p, 'POST', '/api/slots', { name: 'Третья' })).body.slot.id } };
+        expect((await importFile(third, tab.data, { slotId: tab.p.slotId, seq: 0 })).body.save.fileRun).not.toBeNull();
+        expect((await importFile(third, tab.data, null)).body.save.fileRun).not.toBeNull();
+      });
+
+      it('файл своей же игры открывается без отметки, и своё вносится', async () => {
+        const tab = await newTab('1000', '300');
+        const copy = (await importFile(tab, run('1000', '300'), { slotId: tab.p.slotId, seq: 0 })).body.save;
+        expect(copy.fileRun).toBeNull();
+        await openIn(tab, copy.id);
+        expect((await deposit(tab)).status).toBe(200);
+        // И не удваивается: тот же файл ещё раз — и сейф возвращается к его моменту.
+        await openIn(tab, copy.id);
+        expect([await savedIn(tab.p.slotId, 'steel'), await inVault(tab.p.id, 'steel')]).toEqual(['300', 0]);
+      });
+
+      it('снимает отметку престиж или вознесение, а выход из песочницы — нет', async () => {
+        const { tab } = await duplicated();
+        tab.data = { ...run('1000', '100'), maps: { currentMapId: 'map_crash_site' } };
+        await refused(tab);
+        // Взнос может приехать вместе с первой записью нового забега.
+        tab.data = run('1000', '100', 4);
+        const done = await deposit(tab);
+        expect([done.status, done.body.save.fileRun, await inVault(tab.p.id, 'steel')]).toEqual([200, null, 100]);
+        // Обратно — версия «до престижа», и отметка при ней.
+        const before = (await call(tab.p, 'GET', `/api/saves/${tab.saveId}/history`)).body.history[0];
+        expect(before.reason).toBe('prestige');
+        const restored = (await call(tab.p, 'POST', `/api/saves/history/${before.id}/restore`)).body.save;
+        await openIn(tab, restored.id);
+        await refused(tab);
+        tab.data = run('1000', '0', 0, 1);
+        expect((await send(tab)).body.save.fileRun).toBeNull();
+      });
+
+      it('вкладка прежней сборки: чужой файл не кладёт, отметку не теряет', async () => {
+        const { tab } = await duplicated();
+        const old = await manual(tab.p, 'Импорт 25.12.2026, 19:21:39', 0, { data: run('5000', '900'), vaultSeq: 0 });
+        expect([old.status, old.body.error]).toEqual([400, 'CLIENT_OUTDATED']);
+        expect((await deposit(tab, { fileRun: undefined })).body.error).toBe('FILE_RUN_DEPOSIT');
+        const copy = (await manual(tab.p, 'копия', 0, { data: tab.data, vaultSeq: 0 })).body.save;
+        expect(copy.fileRun).toEqual({ prestiges: 3, ascensions: 0 });
       });
     });
 
