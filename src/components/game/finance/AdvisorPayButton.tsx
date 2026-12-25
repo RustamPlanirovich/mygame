@@ -2,14 +2,14 @@
 import type Decimal from 'break_eternity.js';
 import { useFinanceStore } from '../../../features/financeStore';
 import { useGameStore } from '../../../features/gameStore';
-import { D, formatNumber } from '../../../core/math/format';
+import { D, formatPrice } from '../../../core/math/format';
 import { ActionButton } from '../../ui';
 
 export function AdvisorPayButton({ verb, price, onClick }: { verb: string; price: Decimal | string; onClick: () => void }) {
   const account = useFinanceStore((s) => s.bank.balance);
   // Селектор отдаёт «да/нет», а не сумму: касса меняется каждый шаг, и советник перерисовывался бы вместе с ней.
   const enough = useGameStore((s) => s.currency.credits.max(0).add(D(account)).gte(D(price)));
-  const cost = formatNumber(D(price));
+  const cost = formatPrice(D(price));
   return (
     <ActionButton
       block

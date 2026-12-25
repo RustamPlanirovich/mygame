@@ -12,7 +12,7 @@ const healthy = {
 };
 
 describe('эффективность клетки на карте', () => {
-  it('всё по 100 % — зелёная', () => {
+  it('всё по 100% — зелёная', () => {
     expect(tileEfficiency(healthy)).toEqual({ ratio: 1, tone: 'ok' });
   });
 
@@ -22,7 +22,7 @@ describe('эффективность клетки на карте', () => {
     expect(tileEfficiency({ ...healthy, pollutionEfficiency: 0.7, logisticsEfficiency: 0.9 }).ratio).toBeCloseTo(0.63);
   });
 
-  it('без питания и с пустым входом — красная, даже если множители по 100 %', () => {
+  it('без питания и с пустым входом — красная, даже если множители по 100%', () => {
     expect(tileEfficiency({ ...healthy, powered: false }).tone).toBe('bad');
     expect(tileEfficiency({ ...healthy, starved: true }).tone).toBe('bad');
   });

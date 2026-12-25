@@ -40,8 +40,8 @@ export function MegastructureFunding({ id, locked, open }: { id: MegastructureId
       <div className="flex items-baseline justify-between gap-2">
         <div className="min-w-0 text-content-secondary">
           <p>
-            <b className="text-content-primary">Внесено {paid} %</b>
-            {behind < paid && ` · отстаёт ${costLabel(lagging.key)}, ${behind} %`}
+            <b className="text-content-primary">Внесено {paid}%</b>
+            {behind < paid && ` · отстаёт ${costLabel(lagging.key)}, ${behind}%`}
           </p>
           {slowest && <p>{slowest.charAt(0).toUpperCase() + slowest.slice(1)}</p>}
         </div>

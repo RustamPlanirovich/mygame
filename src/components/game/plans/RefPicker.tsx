@@ -90,7 +90,7 @@ export function RefPicker({ kind, value, onChange, placeholder }: RefPickerProps
   if (selected) {
     return (
       <div
-        className="flex items-center gap-1.5 rounded-md border px-2 py-1.5"
+        className="flex items-center gap-1.5 rounded-md border py-0.5 pl-2 pr-0.5"
         style={{ borderColor: 'var(--edge)', background: 'var(--surface-3)' }}
       >
         <GameIcon icon={kind === 'building' ? 'crane' : 'crate'} size={13} className="shrink-0 text-info" mono />
@@ -101,11 +101,11 @@ export function RefPicker({ kind, value, onChange, placeholder }: RefPickerProps
             onChange(null, null);
             setQuery('');
           }}
-          className="icon-btn h-5 w-5"
+          className="icon-btn shrink-0"
           title="Выбрать другое"
           aria-label="Выбрать другое"
         >
-          <X size={11} />
+          <X size={16} />
         </button>
       </div>
     );
@@ -136,7 +136,7 @@ export function RefPicker({ kind, value, onChange, placeholder }: RefPickerProps
               key={option.id}
               type="button"
               onClick={() => onChange(option.id, option.label)}
-              className="flex w-full items-start gap-1.5 rounded px-1.5 py-1 text-left transition-colors hover:bg-white/[0.06]"
+              className="hud-touch flex w-full items-start gap-1.5 rounded px-1.5 py-1 text-left transition-colors hover:bg-white/[0.06]"
             >
               <GameIcon
                 icon={kind === 'building' ? 'crane' : 'crate'}

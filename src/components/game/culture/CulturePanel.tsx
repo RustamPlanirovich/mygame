@@ -40,7 +40,7 @@ import { PlaceLink } from '../PlaceLink';
 const bonusText = (multiplier: number): string => {
   const percent = Math.round((multiplier - 1) * 1000) / 10;
   if (percent === 0) return 'без изменений';
-  return `${percent > 0 ? '+' : '−'}${Math.abs(percent)} %`;
+  return `${percent > 0 ? '+' : '−'}${Math.abs(percent)}%`;
 };
 const bonusTone = (multiplier: number): string => {
   const percent = Math.round((multiplier - 1) * 1000);
@@ -112,7 +112,7 @@ function Steps() {
     <section>
       <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Чем поднять</h3>
       <ul className="space-y-2">
-        {steps.map(({ buildingId, name, gives, culturePerSecond, happiness, count, lines, short }, i) => {
+        {steps.map(({ buildingId, name, gives, culturePerSecond, happiness, count, lines, short }) => {
           const forCulture = culturePerSecond.gt(0) && `+${formatNumber(culturePerSecond)} культуры в секунду`;
           const forHappiness = happiness > 0 && `+${happiness} к счастью`;
           const gain = (gives === 'culture' ? [forCulture, forHappiness] : [forHappiness, forCulture]).filter(Boolean).join(', ');
@@ -131,7 +131,7 @@ function Steps() {
               </div>
               <button
                 type="button"
-                className={`${i === 0 && canPay(lines) ? 'btn-primary' : 'btn'} hud-touch shrink-0`}
+                className="btn hud-touch shrink-0"
                 onClick={() => followGoalLink({ target: { to: 'building', buildingId } })}
               >
                 {canPay(lines) ? 'Построить' : 'В каталог'}
@@ -167,11 +167,11 @@ function Happiness({ happiness }: { happiness: HappinessState }) {
           <span style={{ color: tier.color }}>
             <GameIcon icon={tier.icon} size={16} />
           </span>{' '}
-          Счастье {now} % · {tier.name.toLowerCase()}
+          Счастье {now}% · {tier.name.toLowerCase()}
         </h3>
         {target !== now && (
           <span className={`shrink-0 text-[0.75rem] ${target > now ? 'text-accent' : 'text-warning'}`}>
-            {target > now ? 'растёт' : 'падает'} до {target} %
+            {target > now ? 'растёт' : 'падает'} до {target}%
           </span>
         )}
       </div>
@@ -211,8 +211,8 @@ function Happiness({ happiness }: { happiness: HappinessState }) {
       */}
       <div className="space-y-0.5 text-[0.75rem] leading-snug text-content-secondary">
         <p>
-          Выпуск шахт и заводов: <b className={bonusTone(factories)}>{bonusText(factories)}</b>. С {limits.to} % растёт, до{' '}
-          {bonusText(1 + limits.bonus)}; ниже {limits.from} % падает, до {bonusText(1 - limits.penalty)}. Энергию счастье не меняет.
+          Выпуск шахт и заводов: <b className={bonusTone(factories)}>{bonusText(factories)}</b>. С {limits.to}% растёт, до{' '}
+          {bonusText(1 + limits.bonus)}; ниже {limits.from}% падает, до {bonusText(1 - limits.penalty)}. Энергию счастье не меняет.
         </p>
         <p>
           Культура и очки от культурных зданий:{' '}
@@ -254,7 +254,7 @@ function Effects() {
 function effectLines(effects: CultureEffects): { label: string; value: string }[] {
   const line = (label: string, share: number, sign: '+' | '−') => {
     const percent = Math.round(share * 100);
-    return percent === 0 ? [] : [{ label, value: `${sign}${percent} %` }];
+    return percent === 0 ? [] : [{ label, value: `${sign}${percent}%` }];
   };
   return [
     ...line('Выпуск зданий базы, кроме энергии', effects.globalProductivity - 1, '+'),

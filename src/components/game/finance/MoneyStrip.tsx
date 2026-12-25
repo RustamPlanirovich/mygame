@@ -79,31 +79,36 @@ function MoneyStripImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (from
 
   return (
     <div className="border-b border-edge px-1.5 py-1.5">
+      {/* Пустых счетов не показываем: пять нулей из шести стояли на каждой вкладке (bigplan 77). Открыть их — «Перевести» и вкладки. */}
       {/* По верхнему краю: у «Вложено» на телефоне третья строка, и соседи сползали вниз. */}
       <div className="grid grid-cols-3 items-start gap-x-1">
         <Cell label={MONEY_PLACE_LABEL.cash} value={money(cash)} title="Перевести из кассы базы" onClick={() => onTransfer('cash', 'account')} />
-        <Cell label={MONEY_PLACE_LABEL.account} value={money(account)} title="Положить на счёт в банке" onClick={() => onTransfer('cash', 'account')} />
-        <Cell label={MONEY_PLACE_LABEL.savings} value={money(savings)} title="Открыть вклад" onClick={() => setFinanceTab('savings')} />
-        <Cell
-          label={MONEY_PLACE_LABEL.vault}
-          value={vaultKnown ? money(vaultFree) : '…'}
-          title={locked.gt(0) ? `Свободно. Ещё ${money(locked)} ₡ держат ваши заявки и залоги` : 'Положить в сейф биржи'}
-          onClick={() => onTransfer('cash', 'vault')}
-        />
-        <Cell
-          label="Вложено"
-          value={money(invested)}
-          note={perHour.gt(0) ? `+${money(perHour)}/ч` : undefined}
-          title="Открыть вложения"
-          onClick={() => setFinanceTab('invest')}
-        />
-        <Cell
-          label="Долг"
-          value={money(debt)}
-          tone={debt.gt(0) ? 'text-warning' : undefined}
-          title="Открыть займы"
-          onClick={() => setFinanceTab('loans')}
-        />
+        {D(account).gt(0) && (
+          <Cell label={MONEY_PLACE_LABEL.account} value={money(account)} title="Положить на счёт в банке" onClick={() => onTransfer('cash', 'account')} />
+        )}
+        {D(savings).gt(0) && (
+          <Cell label={MONEY_PLACE_LABEL.savings} value={money(savings)} title="Открыть вклад" onClick={() => setFinanceTab('savings')} />
+        )}
+        {vaultKnown && D(vaultFree).add(locked).gt(0) && (
+          <Cell
+            label={MONEY_PLACE_LABEL.vault}
+            value={money(vaultFree)}
+            title={locked.gt(0) ? `Свободно. Ещё ${money(locked)} ₡ держат ваши заявки и залоги` : 'Положить в сейф биржи'}
+            onClick={() => onTransfer('cash', 'vault')}
+          />
+        )}
+        {D(invested).gt(0) && (
+          <Cell
+            label="Вложено"
+            value={money(invested)}
+            note={perHour.gt(0) ? `+${money(perHour)}/ч` : undefined}
+            title="Открыть вложения"
+            onClick={() => setFinanceTab('invest')}
+          />
+        )}
+        {debt.gt(0) && (
+          <Cell label="Долг" value={money(debt)} tone="text-warning" title="Открыть займы" onClick={() => setFinanceTab('loans')} />
+        )}
       </div>
       <div className="mt-1 flex items-center justify-between gap-2 px-1.5">
         <span className="min-w-0 truncate text-xs text-content-muted">

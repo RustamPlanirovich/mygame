@@ -94,7 +94,7 @@ describe('купил груз на рынке базы — сдал', () => {
 });
 
 describe('награда', () => {
-  it('в спокойном рынке — 65 % цены груза, с бонусом почти вся цена, но не больше неё', () => {
+  it('в спокойном рынке — 65% цены груза, с бонусом почти вся цена, но не больше неё', () => {
     const rnd = seededRng(7);
     for (let i = 0; i < 200; i++) {
       const contract = createContract(input({ random: rnd }));
@@ -131,7 +131,7 @@ describe('груз по складу (bigplan 71)', () => {
   const cramped = (seed: number, cap = 500) => createContract(input({ random: seededRng(seed), capOf: () => cap }));
   const seeds = Array.from({ length: 200 }, (_, i) => i + 1);
 
-  it('обычный заказ просит не больше 80 % вместимости, и пустых заказов нет', () => {
+  it('обычный заказ просит не больше 80% вместимости, и пустых заказов нет', () => {
     let cut = 0;
     for (const seed of seeds) {
       const [small, big] = [cramped(seed), roomy(seed)];

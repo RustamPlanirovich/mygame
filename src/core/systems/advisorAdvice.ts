@@ -141,4 +141,4 @@ export function traderIdleReason(facts: TraderFacts): TraderIdle | null {
 }
 
 /** Вниз: 54.6 % рядом с порогом 55 % не должно читаться как «55 %, а порог 55 %». */
-const percent = (share: number) => `${Math.floor(share * 100 + 1e-9)} %`;
+const percent = (share: number) => `${Math.floor(share * 100 + 1e-9)}%`;

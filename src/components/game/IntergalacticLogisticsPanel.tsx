@@ -6,7 +6,7 @@
 import { megastructureEffects } from '../../core/constants/megastructures';
 import type { Caravan, CaravanUpgrades } from '../../core/gameTypes';
 import { resourceLabel } from '../../core/i18n/label';
-import { D, formatNumber, formatPercent } from '../../core/math/format';
+import { D, formatNumber, formatPercent, formatPrice } from '../../core/math/format';
 import { caravanCapacity, caravanHull, caravanRoute, caravanSeconds, caravanUpgradeCost } from '../../core/systems/caravanBattle';
 import { fleetRoster } from '../../core/systems/fleetBattle';
 import { formatRemaining } from '../../core/systems/jobs';
@@ -131,7 +131,7 @@ function Upgrades() {
                   <b>{label}</b> · уровень {upgrades[type]}
                 </p>
                 <p className="text-content-muted">{gain}</p>
-                {lack.gt(0) && <p className="text-warning">Не хватает {formatNumber(lack)} ₡</p>}
+                {lack.gt(0) && <p className="text-warning">Не хватает {formatPrice(lack)} ₡</p>}
               </div>
               <button
                 type="button"
@@ -139,7 +139,7 @@ function Upgrades() {
                 disabled={lack.gt(0)}
                 onClick={() => upgrade(type)}
               >
-                {formatNumber(cost)} ₡
+                {formatPrice(cost)} ₡
               </button>
             </li>
           );

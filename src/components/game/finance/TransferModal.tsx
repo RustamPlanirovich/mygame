@@ -55,9 +55,7 @@ function PlaceRow({
               type="button"
               aria-pressed={value === place}
               onClick={() => onChange(place)}
-              className={`hud-touch flex items-baseline justify-between gap-2 rounded-md border px-2 py-1.5 text-left text-xs ${
-                value === place ? 'border-accent bg-accent/10 text-content-primary' : 'border-edge text-content-secondary hover:border-edge-strong'
-              }`}
+              className="pick hud-touch flex items-baseline justify-between gap-2 px-2 py-1.5 text-xs text-content-secondary"
             >
               <span className="truncate">{MONEY_PLACE_LABEL[place]}</span>
               <span className="shrink-0 font-mono tabular-nums">{sum ? formatNumber(sum) : '…'}</span>

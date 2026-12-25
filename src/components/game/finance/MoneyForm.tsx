@@ -11,8 +11,8 @@ import { formatNumber } from '../../../core/math/format';
 import { ActionButton } from '../../ui';
 
 const PARTS = [
-  { label: '25 %', share: 0.25 },
-  { label: '50 %', share: 0.5 },
+  { label: '25%', share: 0.25 },
+  { label: '50%', share: 0.5 },
   { label: 'Всё', share: 1 },
 ] as const;
 
@@ -86,7 +86,7 @@ export function MoneyForm({
   upTo?: Decimal | null;
   /** Подпись кнопки без суммы: «Внести». Сумму допишет форма. */
   action: string;
-  tone?: 'default' | 'primary' | 'info';
+  tone?: 'default' | 'primary';
   /** Сумма ничего не даст: можно, но зелёной кнопкой не зовём. */
   idle?: (amount: Decimal) => boolean;
   placeholder?: string;

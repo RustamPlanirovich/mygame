@@ -44,7 +44,7 @@ export interface AwayStory {
   storesFull: boolean;
 }
 
-const percent = (share: number): string => `${Math.round(share * 100)} %`;
+const percent = (share: number): string => `${Math.round(share * 100)}%`;
 
 /** Почему встала — одна главная причина: полные склады, сырьё, энергия, жилы. */
 function reason(report: OfflineMiningReport): string {

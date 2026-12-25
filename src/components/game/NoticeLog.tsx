@@ -92,7 +92,7 @@ function NoticeItem({ row: { head, rest }, now, missed }: { row: NoticeRow; now:
           {place ? <PlaceLink target={place}>{title}</PlaceLink> : title}
         </span>
         {rest.length > 0 && (
-          <button type="button" className="btn-xs shrink-0 text-xs text-info" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <button type="button" className="btn-xs hud-touch shrink-0 text-xs text-info" aria-expanded={open} onClick={() => setOpen(!open)}>
             ×{rest.length + 1} {open ? '▴' : '▾'}
           </button>
         )}

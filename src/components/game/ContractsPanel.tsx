@@ -24,7 +24,7 @@ import { buyUnitPrice, marketQuote } from '../../core/systems/marketPrice';
 import { pieces } from '../../core/systems/spotDeal';
 import { isTradeable } from '../../core/systems/spotMarket';
 import { resourceLabel } from '../../core/i18n/label';
-import { rewardLabel } from '../../core/i18n/rewardLabel';
+import { rewardLabel, wholeNumber } from '../../core/i18n/rewardLabel';
 import { formatNumber, formatPercent } from '../../core/math/format';
 import { analyzeContract, formatTimeRemaining } from '../../utils/contractHelpers';
 import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
@@ -105,15 +105,26 @@ function CargoRow({ row, card, onBuy }: { row: ContractResourceAnalysis; card: C
         tone={enough || row.willComplete ? 'accent' : 'warning'}
       />
       {offer && (
-        <ActionButton tone="info" reason={offer.refusal} onClick={() => onBuy(card, row)}>
-          Докупить {pieces(offer.amount)} за {formatNumber(offer.cost)} ₡
+        <ActionButton reason={offer.refusal} onClick={() => onBuy(card, row)}>
+          Докупить {pieces(offer.amount)} за {wholeNumber(offer.cost.ceil())} ₡
         </ActionButton>
       )}
     </div>
   );
 }
 
-function CardBody({ card, onBuy, onComplete }: { card: Card; onBuy: (card: Card, row: ContractResourceAnalysis) => void; onComplete: (id: string) => void }) {
+function CardBody({
+  card,
+  main = false,
+  onBuy,
+  onComplete,
+}: {
+  card: Card;
+  /** Главная кнопка раздела — одна: зелёная «Сдать» стояла на каждой карточке, и у несобранных тоже (bigplan 77). */
+  main?: boolean;
+  onBuy: (card: Card, row: ContractResourceAnalysis) => void;
+  onComplete: (id: string) => void;
+}) {
   const { contract, analysis, speed, verdict } = card;
   const missing = analysis.perResource.filter((row) => row.remaining.gt(0));
   return (
@@ -133,12 +144,12 @@ function CardBody({ card, onBuy, onComplete }: { card: Card; onBuy: (card: Card,
           </>
         )}
         {card.marketValue && (
-          <span className="block">«Торговля» за тот же груз даст {formatNumber(card.marketValue)} ₡.</span>
+          <span className="block">«Торговля» за тот же груз даст {wholeNumber(card.marketValue)} ₡.</span>
         )}
       </p>
       <ActionButton
         block
-        tone="primary"
+        tone={main ? 'primary' : 'default'}
         reason={missing.length > 0 ? `Не хватает: ${missing.map((r) => `${resourceLabel(r.resource)} ${pieces(r.remaining)}`).join(', ')}.` : null}
         onClick={() => onComplete(contract.id)}
       >
@@ -213,7 +224,7 @@ export function ContractsPanel() {
             </h3>
             <span className="shrink-0 text-xs text-content-muted">осталось {timeLeft(card.contract)}</span>
           </div>
-          <CardBody card={card} onBuy={buy} onComplete={complete} />
+          <CardBody card={card} main={card === cards[0] && card.stage === 'ready' && all.done.length <= 1} onBuy={buy} onComplete={complete} />
         </section>
       ))}
 

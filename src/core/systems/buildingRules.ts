@@ -157,7 +157,7 @@ export const RULE_METRICS: Record<RuleMetric, RuleMetricMeta> = {
     label: 'Здоровье здания (убрано)',
     needsResource: false,
     unit: '%',
-    hint: 'Износа в игре нет, и здоровье всегда 100 %. Замените условие другим.',
+    hint: 'Износа в игре нет, и здоровье всегда 100%. Замените условие другим.',
     defaultValue: 50,
     retired: true,
   },
@@ -823,7 +823,7 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     id: 'save_energy',
     name: 'Беречь энергию',
     icon: '🔌',
-    description: 'Выключает здание, когда энергия убывает и в накопителе меньше 30 %, и включает, когда он заполнится на 70 %.',
+    description: 'Выключает здание, когда энергия убывает и в накопителе меньше 30%, и включает, когда он заполнится на 70%.',
     build: (_ctx, seed) =>
       pair(
         seed,
@@ -835,7 +835,7 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     id: 'economy_on_deficit',
     name: 'Экономия при дефиците',
     icon: '💰',
-    description: 'Переводит в экономию, когда энергия убывает и в накопителе меньше 30 %. Обычный режим вернётся, когда он заполнится на 70 %.',
+    description: 'Переводит в экономию, когда энергия убывает и в накопителе меньше 30%. Обычный режим вернётся, когда он заполнится на 70%.',
     build: (_ctx, seed) =>
       pair(
         seed,
@@ -847,7 +847,7 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     id: 'overclock_on_surplus',
     name: 'Форсаж на избытке',
     icon: '⚡',
-    description: 'Включает форсаж, когда выработка выше 160 % от нужной, и возвращает обычный режим ниже 120 %. Форсаж снижает счастье.',
+    description: 'Включает форсаж, когда выработка выше 160% от нужной, и возвращает обычный режим ниже 120%. Форсаж снижает счастье.',
     // Форсаж всей базы просит энергии ×1.3: 160 % превращаются в 123 %, и порог выше гонял бы режим туда-сюда.
     build: (_ctx, seed) =>
       pair(
@@ -860,7 +860,7 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     id: 'stop_on_full',
     name: 'Стоп на полном складе',
     icon: '📦',
-    description: 'Выключает здание, когда склад его продукции полон на 95 %, и включает, когда опустеет до 80 %.',
+    description: 'Выключает здание, когда склад его продукции полон на 95%, и включает, когда опустеет до 80%.',
     build: ({ produced }, seed) =>
       produced
         ? pair(
@@ -874,7 +874,7 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     id: 'stop_on_starvation',
     name: 'Не проедать сырьё',
     icon: 'hourglass_bottom',
-    description: 'Выключает здание, когда его сырья осталось меньше 10 % склада и оно убывает, и включает, когда накопится 25 %.',
+    description: 'Выключает здание, когда его сырья осталось меньше 10% склада и оно убывает, и включает, когда накопится 25%.',
     build: ({ consumed }, seed) =>
       consumed
         ? pair(
@@ -905,7 +905,7 @@ export const RULE_TEMPLATES: RuleTemplate[] = [
     id: 'warn_deposit',
     name: 'Предупредить о выработке жилы',
     icon: '⛏️',
-    description: 'Одно уведомление, когда в жиле под зданием останется меньше 15 %.',
+    description: 'Одно уведомление, когда в жиле под зданием останется меньше 15%.',
     build: ({ extractor }, seed) =>
       extractor
         ? [makeRule(seed, 'Жила заканчивается', 'all', [{ metric: 'deposit_left', op: 'lt', value: 15 }], {

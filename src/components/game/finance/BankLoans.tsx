@@ -75,7 +75,7 @@ export function BankLoans() {
                     <span className="text-xs tabular-nums text-content-secondary">
                       {plan
                         ? overpayText(plan.total.sub(amount), overpay, product.termDays)
-                        : `${daysText(product.termDays)} · переплата ${overpay.toFixed(1)} %`}
+                        : `${daysText(product.termDays)} · переплата ${overpay.toFixed(1)}%`}
                     </span>
                   </div>
                   {plan && (
@@ -86,7 +86,7 @@ export function BankLoans() {
                         : ` одним платежом ${shortDate(plan.firstDate)}.`}
                       {product.requiresCollateral && (
                         <span className="text-warning">
-                          {' '}В залог уйдёт {formatNumber(requiredCollateral(product, amount))} ₡ вклада ({LOAN_COLLATERAL_PERCENT.get()} %): не вернёте
+                          {' '}В залог уйдёт {formatNumber(requiredCollateral(product, amount))} ₡ вклада ({LOAN_COLLATERAL_PERCENT.get()}%): не вернёте
                           кредит — банк заберёт его.
                         </span>
                       )}
@@ -100,7 +100,7 @@ export function BankLoans() {
             })}
           </ul>
           <p className="text-xs text-content-muted">
-            Деньги придут в кассу базы. В срок банк сам спишет платёж оттуда же; не хватит — штраф {LOAN_MISSED_PENALTY_PERCENT.get()} % от
+            Деньги придут в кассу базы. В срок банк сам спишет платёж оттуда же; не хватит — штраф {LOAN_MISSED_PENALTY_PERCENT.get()}% от
             остатка долга. Дни — настоящие, а не игровые. Пока долг не погашен, он
             вычитается из вклада, акций и фондов: вкладывать заёмное невыгодно.
             {incomeLoss.gt(0) && <span className="text-warning"> С этим кредитом дохода будет меньше на {formatNumber(incomeLoss)} ₡ в час.</span>}
@@ -114,7 +114,7 @@ export function BankLoans() {
           {creditScore}
         </span>{' '}
         из 850, {getCreditScoreCategoryName(category).toLowerCase()}
-        {ratePercent !== 0 && <> · ставка {ratePercent > 0 ? 'выше' : 'ниже'} обычной на {Math.abs(ratePercent)} %</>}. Новый кредит его
+        {ratePercent !== 0 && <> · ставка {ratePercent > 0 ? 'выше' : 'ниже'} обычной на {Math.abs(ratePercent)}%</>}. Новый кредит его
         немного снижает, платежи вовремя поднимают. Возврат — тоже, но не раньше чем через {daysText(LOAN_HISTORY_MIN_DAYS.get())}.
       </p>
 

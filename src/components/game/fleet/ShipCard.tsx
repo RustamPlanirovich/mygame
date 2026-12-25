@@ -129,7 +129,7 @@ export function ShipCard({ ship, posts, status, upgrade, repair, shortageOf }: S
               <CostText lines={upgrade} />
             </p>
             {canUpgrade ? (
-              <ActionButton tone="primary" onClick={() => upgradeShip(ship.id)}>
+              <ActionButton onClick={() => upgradeShip(ship.id)}>
                 Улучшить корабль
               </ActionButton>
             ) : (

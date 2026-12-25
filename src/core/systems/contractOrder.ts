@@ -8,7 +8,8 @@
  */
 import type Decimal from 'break_eternity.js';
 import type { ContractAnalysis, ContractResourceAnalysis, ResourceType, TradeResourceType } from '../gameTypes';
-import { D, formatNumber } from '../math/format';
+import { wholeNumber } from '../i18n/rewardLabel';
+import { D } from '../math/format';
 
 /** Что игроку делать: сдать сейчас, довести до конца, пропустить. */
 export type ContractStage = 'ready' | 'possible' | 'late';
@@ -53,9 +54,9 @@ export function contractTopUp(perResource: readonly ContractResourceAnalysis[], 
     const cost = price.mul(amount);
     total = total.add(cost);
     const refusal = needed.gt(cap)
-      ? `Склад вмещает ${formatNumber(cap)}, а нужно ${formatNumber(needed)}.`
+      ? `Склад вмещает ${wholeNumber(cap)}, а нужно ${wholeNumber(needed.ceil())}.`
       : cost.gt(view.credits)
-        ? `Не хватает ${formatNumber(cost.sub(view.credits))} ₡.`
+        ? `Не хватает ${wholeNumber(cost.sub(view.credits).ceil())} ₡.`
         : null;
     if (refusal) complete = false;
     offers.push({ resource: resource as TradeResourceType, amount, cost, refusal });
@@ -83,6 +84,6 @@ export function topUpVerdict(total: Decimal, reward: Decimal): string | null {
   if (total.lte(0)) return null;
   const rest = reward.sub(total);
   return rest.gte(0)
-    ? `После докупки от награды останется ${formatNumber(rest)} ₡.`
-    : `Докупка на ${formatNumber(rest.neg())} ₡ дороже кредитов в награде — выгода только во влиянии и ОИ.`;
+    ? `После докупки от награды останется ${wholeNumber(rest)} ₡.`
+    : `Докупка на ${wholeNumber(rest.neg().ceil())} ₡ дороже кредитов в награде — выгода только во влиянии и ОИ.`;
 }

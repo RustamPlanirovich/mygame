@@ -13,7 +13,7 @@
 
 import type { GameState } from '../gameTypes';
 import { plural } from '../i18n/plural';
-import { formatCountdown, formatMultiplier, formatNumber, formatPercent } from '../math/format';
+import { formatCountdown, formatMultiplier, formatNumber, formatPercent, formatPrice } from '../math/format';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, type DefenseWorks } from './baseDefenseStatus';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
 import { formatPoints } from './confirmTexts';
@@ -46,7 +46,7 @@ export function defenseStorageHint(state: DefenseAdviceInput): string | null {
   if (gaps.length === 0) return null;
 
   const needs = gaps.map(({ label, cost, batteries }, i) =>
-    `на ${label} (${formatNumber(cost)} ⚡) ${
+    `на ${label} (${formatPrice(cost)} ⚡) ${
       i === 0
         ? `${plural(batteries, 'нужен', 'нужны', 'нужно')} ещё ${batteries} × «${battery.name}»`
         : `— ${batteries}`

@@ -95,7 +95,7 @@ export function TraderPanel() {
                 </p>
               )}
               {deal.tutorial && <p className="text-xs text-warning">Один к одному — срочная нужда.</p>}
-              <ActionButton block tone="primary" reason={traderDealRefusal(deal, { stock, room })} onClick={() => accept(deal.id)}>
+              <ActionButton block reason={traderDealRefusal(deal, { stock, room })} onClick={() => accept(deal.id)}>
                 Обменять
               </ActionButton>
             </div>

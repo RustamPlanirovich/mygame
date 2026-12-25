@@ -31,7 +31,7 @@ export function StepObstacle({ step }: { step: PlanStep }) {
 }
 
 /** Молоток: здание сразу в руку. Закрытому и тому, чему негде встать, молотка нет. */
-export function TakeButton({ step, size = 12, className = 'h-6 w-6' }: { step: PlanStep | null; size?: number; className?: string }) {
+export function TakeButton({ step }: { step: PlanStep | null }) {
   const action = step?.action;
   if (!action || !('build' in action)) return null;
   return (
@@ -40,9 +40,9 @@ export function TakeButton({ step, size = 12, className = 'h-6 w-6' }: { step: P
       onClick={() => takeFromPlan(action.build)}
       title="Взять здание в руку и поставить на карте"
       aria-label="Взять здание в руку и поставить на карте"
-      className={`icon-btn shrink-0 ${className}`}
+      className="icon-btn h-7 w-7 shrink-0"
     >
-      <Hammer size={size} />
+      <Hammer size={14} />
     </button>
   );
 }

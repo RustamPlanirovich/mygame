@@ -278,7 +278,7 @@ export function useServerStream(): StreamStatus {
             /*
              * Кто-то выставил заявку на материал (bigplan.md, пункт 17). Показываем плашку
              * «проверьте, не продать ли ему» — кликабельную, она ведёт прямо в раздел биржи
-             * (см. components/game/MarketOfferToast.tsx).
+             * (см. components/game/Toasts.tsx).
              */
             const now = Date.now();
             if (now - lastOrderToastAtRef.current < ORDER_TOAST_COOLDOWN_MS) break;

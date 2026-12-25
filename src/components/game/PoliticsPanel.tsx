@@ -15,18 +15,18 @@ import { POLICY_TABS, policyList, type PolicyRow, type PolicyTab } from '../../c
 import { askConfirm } from '../../features/confirmStore';
 import { formatTimeRemaining } from '../../utils/contractHelpers';
 import { secondsUntilBroke } from '../../core/systems/influenceReserve';
-import { ActionButton, Fold } from '../ui';
+import { ActionButton, Fold, Tabs } from '../ui';
 import { IconText } from '../ui/icons';
 import { PlaceLink } from './PlaceLink';
 import { TechLink } from './TechLink';
 import { useInfluenceFlow } from './useInfluenceFlow';
 
 /** Цена, а под ней по нажатию — что политика делает словами и чем рискуете. */
-function Details({ policy }: { policy: Policy }) {
+function Details({ policy, lasts }: { policy: Policy; lasts: number | null }) {
   const idle = policy.effects.specialEffect && !HANDLED_SPECIAL_EFFECTS.has(policy.effects.specialEffect);
   return (
     <details className="group mt-1 text-[0.75rem] leading-snug text-content-secondary">
-      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+      <summary className="text-summary cursor-pointer list-none [&::-webkit-details-marker]:hidden">
         {policyPriceText(policy)} <span className="whitespace-nowrap text-info group-open:hidden">подробнее ▾</span>
         <span className="hidden whitespace-nowrap text-info group-open:inline">скрыть ▴</span>
       </summary>
@@ -37,6 +37,8 @@ function Details({ policy }: { policy: Policy }) {
         {policy.risks && policy.risks.length > 0 && <p className="text-warning">Риски: {policy.risks.join(', ')}.</p>}
         {/* Эффект без обработчика в шаге: купить его за влияние нельзя дать молча. */}
         {idle && <p className="text-warning">Особый эффект пока не влияет на игру. Числовые множители работают.</p>}
+        {/* Стояло янтарной строкой у каждой карточки, хотя о том же спрашивает «Включить», когда срок мал (bigplan 77). */}
+        {lasts !== null && <p>С ней влияния хватит на {formatTimeRemaining(lasts)}.</p>}
         <p className="text-content-muted">{policyOffHint(policy)}</p>
       </div>
     </details>
@@ -142,7 +144,7 @@ export function PoliticsPanel() {
               Отключить
             </ActionButton>
           ) : canStart ? (
-            <ActionButton tone="primary" className="shrink-0" onClick={() => void activate(policy)}>
+            <ActionButton className="shrink-0" onClick={() => void activate(policy)}>
               Включить
             </ActionButton>
           ) : canSwap ? (
@@ -154,7 +156,7 @@ export function PoliticsPanel() {
             </ActionButton>
           ) : null}
         </div>
-        <Details policy={policy} />
+        <Details policy={policy} lasts={lasts} />
         {isActive && <p className="mt-0.5 text-[0.75rem] font-semibold text-accent">Включена</p>}
         {missing.length > 0 && (
           <p className="mt-0.5 text-[0.75rem] text-warning">
@@ -179,13 +181,12 @@ export function PoliticsPanel() {
             </div>
           </div>
         )}
-        {(canSwap ? [] : reasons).map((reason) => (          <p key={reason} className="mt-0.5 text-[0.75rem] text-warning">
+        {(canSwap ? [] : reasons).map((reason) => (
+          <p key={reason} className="mt-0.5 text-[0.75rem] text-warning">
             {reason}
           </p>
         ))}
-        {lasts !== null && (
-          <p className="mt-0.5 text-[0.75rem] text-warning">С ней влияния хватит на {formatTimeRemaining(lasts)}</p>
-        )}
+
       </article>
     );
   };
@@ -227,8 +228,7 @@ export function PoliticsPanel() {
                   <span className="font-mono tabular-nums text-danger">−{policy.influenceUpkeep}/с</span>
                   <button
                     type="button"
-                    className="btn hud-touch"
-                    style={{ minHeight: '1.75rem' }}
+                    className="btn hud-touch py-1 text-xs"
                     aria-label={`Отключить «${policy.name}»`}
                     onClick={() => void deactivate(policy)}
                   >
@@ -240,27 +240,19 @@ export function PoliticsPanel() {
           </ul>
         )}
 
-        {/* На телефоне — одной прокручиваемой строкой: три ряда кнопок по 44 px отнимали у списка первую карточку. */}
-        <div className="flex gap-1.5 max-md:overflow-x-auto md:flex-wrap" role="tablist" aria-label="Какие политики показать">
-          {POLICY_TABS.map(({ id, label }) => (
-            <button
-              key={id}
-              type="button"
-              role="tab"
-              aria-selected={tab === id}
-              onClick={() => {
-                setTab(id);
-                setKept([]);
-                setSwapFor(null);
-              }}
-              className={`shrink-0 whitespace-nowrap rounded border px-2 py-1 text-[0.75rem] font-semibold ${
-                tab === id ? 'border-accent text-accent' : 'border-edge text-content-secondary hover:text-content-primary'
-              }`}
-            >
-              {label}
-              {id === 'available' && ` ${availableCount}`}
-            </button>
-          ))}
+        {/* На телефоне — одной прокручиваемой строкой: три ряда по 44 px отнимали у списка первую карточку. */}
+        <div className="-mx-2.5 max-md:overflow-x-auto">
+          <Tabs
+            items={POLICY_TABS.map(({ id, label }) => ({ id, label, badge: id === 'available' ? availableCount : undefined }))}
+            value={tab}
+            onChange={(id) => {
+              setTab(id);
+              setKept([]);
+              setSwapFor(null);
+            }}
+            scroll
+            className="px-1 md:w-auto md:flex-wrap"
+          />
         </div>
 
         <div className="space-y-2">

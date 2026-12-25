@@ -11,7 +11,7 @@ import { GALAXIES, galaxyUnlockBlock, galaxyUnlockCost } from '../../core/consta
 import { getMapDefinition, isSandboxMap } from '../../core/constants/maps';
 import type { Galaxy, GalaxyId } from '../../core/gameTypes';
 import { dangerLabel, technologyLabel } from '../../core/i18n/label';
-import { formatNumber } from '../../core/math/format';
+import { formatPrice } from '../../core/math/format';
 import { galaxyRewardNote } from '../../core/systems/galaxyReward';
 import { bonusLines, galaxyPlainName, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
@@ -203,7 +203,7 @@ function Unlock({
     else notify.warning('Не получилось: средств уже не хватает');
   };
 
-  const price = [cost.credits > 0 && `${formatNumber(cost.credits)} ₡`, cost.influence > 0 && `${formatNumber(cost.influence)} влияния`]
+  const price = [cost.credits > 0 && `${formatPrice(cost.credits)} ₡`, cost.influence > 0 && `${formatPrice(cost.influence)} влияния`]
     .filter(Boolean)
     .join(' и ');
   const technology = block?.kind === 'technology' ? block.technology : null;
@@ -211,8 +211,8 @@ function Unlock({
   const reason =
     block?.kind === 'funds'
       ? `Не хватает: ${[
-          block.missingCredits > 0 && `${formatNumber(block.missingCredits)} ₡`,
-          block.missingInfluence > 0 && `${formatNumber(block.missingInfluence)} влияния`,
+          block.missingCredits > 0 && `${formatPrice(block.missingCredits)} ₡`,
+          block.missingInfluence > 0 && `${formatPrice(block.missingInfluence)} влияния`,
         ]
           .filter(Boolean)
           .join(' и ')}${wait ? `, ${wait}` : ''}`
@@ -222,7 +222,7 @@ function Unlock({
 
   return (
     <div className="space-y-1">
-      <ActionButton tone="primary" onClick={() => void open()} reason={reason}>
+      <ActionButton tone={reason ? 'default' : 'primary'} onClick={() => void open()} reason={reason}>
         Открыть{price ? ` за ${price}` : ''}
       </ActionButton>
       {technology && (

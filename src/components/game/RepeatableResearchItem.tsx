@@ -5,7 +5,7 @@
 import { Fragment, useState } from 'react';
 import type Decimal from 'break_eternity.js';
 import type { RepeatableFundKey, RepeatableResearch } from '../../core/gameTypes';
-import { formatNumber } from '../../core/math/format';
+import { formatPrice } from '../../core/math/format';
 import { costLabel } from '../../core/i18n/costLabel';
 import { plural } from '../../core/i18n/plural';
 import { isPaidUp, paidShare } from '../../core/systems/funding';
@@ -30,7 +30,7 @@ import { FundingForm } from './FundingForm';
 /** Валюты — значком: в строке рядом с ценой им тесно. */
 const UNIT: Record<string, string> = { credits: '₡', quantumPoints: 'QP' };
 const amountText = (key: RepeatableFundKey, amount: Decimal) =>
-  UNIT[key] ? `${formatNumber(amount)} ${UNIT[key]}` : `${costLabel(key)} ${formatNumber(amount)}`;
+  UNIT[key] ? `${formatPrice(amount)} ${UNIT[key]}` : `${costLabel(key)} ${formatPrice(amount)}`;
 
 /** `atOnce` — сколько уровней поднимать за раз, выбирают над списком. */
 export function RepeatableResearchItem({ research, atOnce }: { research: RepeatableResearch; atOnce: number }) {
@@ -88,7 +88,7 @@ export function RepeatableResearchItem({ research, atOnce }: { research: Repeata
             ))}
           </span>
         </span>
-        {paid > 0 && <span className="shrink-0 text-right text-content-muted">внесено {paid} %</span>}
+        {paid > 0 && <span className="shrink-0 text-right text-content-muted">внесено {paid}%</span>}
         <GameIcon icon={open ? 'expand_less' : 'expand_more'} size={18} className="shrink-0 text-content-muted" />
       </button>
 

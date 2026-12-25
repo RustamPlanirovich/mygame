@@ -5,7 +5,7 @@ import { guildBoostsOf, useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { followGoalLink } from '../../features/goalNavigation';
 import { holdCure } from '../../features/holdCure';
-import { D, formatCountdown, formatExact, formatMultiplier, formatNumber } from '../../core/math/format';
+import { D, formatCountdown, formatExact, formatHave, formatMultiplier, formatNumber, formatPrice } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
 import { CHAPTERS, isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { QP_INFLUENCE_PER_POINT } from '../../core/constants/prestige';
@@ -518,8 +518,8 @@ export function TopBar({ compact = false }: TopBarProps) {
           nextTech === null
               ? ''
               : currency.researchPoints.gte(nextTech.cost)
-                ? `\nХватает на «${nextTech.name}»: ${formatNumber(nextTech.cost)}`
-                : `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} из ${formatNumber(nextTech.cost)}`
+                ? `\nХватает на «${nextTech.name}»: ${formatPrice(nextTech.cost)}`
+                : `\nДо «${nextTech.name}»: ${formatHave(currency.researchPoints)} из ${formatPrice(nextTech.cost)}`
         }${guildResearch > 0 ? `\nГильдия: +${guildBoostStrengthText(guildResearch)}%` : ''}`,
         researchOpen ? toSection('research') : undefined,
       )}

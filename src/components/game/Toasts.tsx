@@ -77,13 +77,13 @@ export function Toasts() {
   const contactVisible = useContactStore((s) => s.visible);
   const openJournal = useUiStore((s) => s.openJournal);
   const journalOpen = useSectionOpen('archive');
-  const { isDesktop, isMobile, screenHeight } = useDevice();
+  const { isMobile, screenHeight } = useDevice();
   const lowScreen = screenHeight < LOW_SCREEN_PX;
   // Телефон с открытой панелью: место под сообщение даёт сама панель.
   const panelSlot = useUiStore((s) => s.noticeSlot);
   const oneSlot = panelSlot !== null || lowScreen || isMobile;
 
-  // Предложение биржи на большом экране живёт своей карточкой внизу справа (MarketOfferToast).
+  // И на компьютере — последним в этой же очереди: своя карточка внизу справа ложилась на «К базе» (bigplan 77).
   const offers = useMarketAlertStore((s) => s.alerts);
   const dismissOffer = useMarketAlertStore((s) => s.dismiss);
   const uiNotices = useNotificationStore((s) => s.notifications);
@@ -191,25 +191,23 @@ export function Toasts() {
       });
     }
 
-    if (!isDesktop) {
-      for (const offer of offers) {
-        list.push({
-          key: `offer_${offer.id}`,
-          tone: 'success',
-          title: 'Игрок покупает',
-          message: offerText(offer),
-          priority: 5,
-          at: offer.shownAt,
-          // Срок у предложения свой: уходит само (marketAlertStore).
-          showMs: null,
-          onDismiss: () => dismissOffer(offer.id),
-          onClick: () => openOffer(offer),
-          action: 'Открыть заявку',
-        });
-      }
+    for (const offer of offers) {
+      list.push({
+        key: `offer_${offer.id}`,
+        tone: 'success',
+        title: 'Игрок покупает',
+        message: offerText(offer),
+        priority: 5,
+        at: offer.shownAt,
+        // Срок у предложения свой: уходит само (marketAlertStore).
+        showMs: null,
+        onDismiss: () => dismissOffer(offer.id),
+        onClick: () => openOffer(offer),
+        action: 'Открыть заявку',
+      });
     }
     return list;
-  }, [section, signal, signalText, uiNotices, freshNotices, dismissed, scenarioVisible, claimSignal, removeUiNotice, isDesktop, isMobile, oneSlot, panelSlot, offers, dismissOffer]);
+  }, [section, signal, signalText, uiNotices, freshNotices, dismissed, scenarioVisible, claimSignal, removeUiNotice, isMobile, oneSlot, panelSlot, offers, dismissOffer]);
 
   // Личный ответ прочли и без плашки, открыв его раздел, — висеть ей больше незачем.
   useEffect(() => {
@@ -285,6 +283,7 @@ export function Toasts() {
   return (
     <div
       ref={columnRef}
+      data-map-toasts=""
       // Телефон боком: карточка опускалась до кнопки «К базе» у правого края — встаём левее неё.
       className={`pointer-events-none absolute z-50 flex flex-col gap-1.5 ${
         lowScreen ? 'right-16 w-[min(20rem,calc(100%-4.75rem))]' : 'right-3 w-[min(20rem,calc(100%-1.5rem))]'

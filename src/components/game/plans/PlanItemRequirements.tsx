@@ -140,7 +140,7 @@ function BuildingLine({ building }: { building: RequirementBuilding }) {
           building.deposit && <span className="text-content-faint"> · ставится на жилу «{depositLabel(building.deposit)}»</span>
         )}
       </span>
-      <TakeButton step={step} size={10} className="h-5 w-5" />
+      <TakeButton step={step} />
     </li>
   );
 }

@@ -91,7 +91,7 @@ export function NoticeCard({
         <button
           type="button"
           onClick={item.onDismiss}
-          className="hud-touch shrink-0 text-content-faint transition-colors hover:text-content-primary"
+          className="hud-touch -mx-2 shrink-0 px-2 text-content-faint transition-colors hover:text-content-primary"
           aria-label="Скрыть"
         >
           <X className="h-3.5 w-3.5" />

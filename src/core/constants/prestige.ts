@@ -322,7 +322,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_overdrive: {
     id: 'quantum_overdrive',
     name: 'Квантовый Разгон',
-    description: 'Без предела: +3 % ко всему производству за уровень. Цена растёт с каждым уровнем.',
+    description: 'Без предела: +3% ко всему производству за уровень. Цена растёт с каждым уровнем.',
     icon: '♾️',
     cost: 8,
     costGrowth: 1.15,
@@ -338,7 +338,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_archive: {
     id: 'quantum_archive',
     name: 'Квантовый Архив',
-    description: 'Без предела: +3 % к скорости исследований за уровень. Цена растёт с каждым уровнем.',
+    description: 'Без предела: +3% к скорости исследований за уровень. Цена растёт с каждым уровнем.',
     icon: '♾️',
     cost: 8,
     costGrowth: 1.15,

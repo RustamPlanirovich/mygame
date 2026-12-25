@@ -38,7 +38,7 @@ const HARMFUL_SPECIALS: ReadonlySet<string> = new Set(['quality_penalty_10']);
 /** Множитель → «+30 %» / «−20 %». Знак важнее числа: голое «30 %» читается как «осталось тридцать». */
 function pct(multiplier: number): string {
   const delta = Math.round((multiplier - 1) * 100);
-  return `${delta > 0 ? '+' : delta < 0 ? '−' : ''}${Math.abs(delta)} %`;
+  return `${delta > 0 ? '+' : delta < 0 ? '−' : ''}${Math.abs(delta)}%`;
 }
 
 /**

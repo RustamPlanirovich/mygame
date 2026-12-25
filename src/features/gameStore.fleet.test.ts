@@ -311,7 +311,7 @@ describe('60 караванов сразу', () => {
     ['galaxy_2_gas_giants', 5],
     ['galaxy_4_uranium_depths', 9],
     ['galaxy_7_ancient_ruins', 15],
-  ])('%s: с «Защитой» %i-го уровня доходит около 80–90 %%', (galaxy, level) => {
+  ])('%s: с «Защитой» %i-го уровня доходит около 80–90%%', (galaxy, level) => {
     const guarded = send(galaxy, level);
     const bare = send(galaxy, 0);
     expect(guarded).toBeGreaterThanOrEqual(46);

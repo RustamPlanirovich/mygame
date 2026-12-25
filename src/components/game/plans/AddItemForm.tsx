@@ -9,13 +9,13 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { PlanItemDraft, PlanItemKind } from '../../../utils/plansApi';
+import { Segmented } from '../../ui';
 import { RefPicker } from './RefPicker';
-import { UI_COLOR, cssColor } from '../../../core/tuning/colorParams';
 
-const KINDS: Array<{ id: PlanItemKind; label: string; icon: string }> = [
-  { id: 'building', label: 'Здание', icon: 'crane' },
-  { id: 'resource', label: 'Ресурс', icon: 'crate' },
-  { id: 'note', label: 'Заметка', icon: 'clipboard' },
+const KINDS: Array<{ id: PlanItemKind; label: string }> = [
+  { id: 'building', label: 'Здание' },
+  { id: 'resource', label: 'Ресурс' },
+  { id: 'note', label: 'Заметка' },
 ];
 
 interface AddItemFormProps {
@@ -54,26 +54,15 @@ export function AddItemForm({ onAdd }: AddItemFormProps) {
       className="space-y-1.5 rounded-md border p-2"
       style={{ borderColor: 'var(--edge)', background: 'var(--surface-2)' }}
     >
-      <div className="flex gap-1">
-        {KINDS.map((option) => (
-          <button
-            key={option.id}
-            type="button"
-            onClick={() => {
-              setKind(option.id);
-              setRefId(null);
-            }}
-            className="flex-1 rounded border px-1.5 py-1 text-3xs font-semibold transition-colors"
-            style={{
-              borderColor: kind === option.id ? 'var(--info)' : 'var(--edge)',
-              background: kind === option.id ? cssColor(UI_COLOR.azure[400], 0.14) : 'var(--surface-3)',
-              color: kind === option.id ? 'var(--info)' : 'var(--text-muted)',
-            }}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
+      <Segmented
+        label="Что добавить"
+        items={KINDS}
+        value={kind}
+        onChange={(id) => {
+          setKind(id);
+          setRefId(null);
+        }}
+      />
 
       {kind === 'note' ? (
         <textarea
@@ -112,9 +101,9 @@ export function AddItemForm({ onAdd }: AddItemFormProps) {
         type="button"
         onClick={submit}
         disabled={!canSubmit || busy}
-        className="btn btn-info btn-xs btn-block"
+        className="btn btn-block hud-touch"
       >
-        <Plus size={12} />
+        <Plus size={16} />
         {busy ? 'Добавляю…' : 'Добавить пункт'}
       </button>
     </div>

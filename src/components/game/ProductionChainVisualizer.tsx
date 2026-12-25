@@ -122,7 +122,7 @@ export const ProductionChainVisualizer = () => {
           <h3 className="text-sm font-bold text-cyber-text">Что мешает</h3>
           <span
             className="text-xs text-cyber-text-dim"
-            title="Средняя доля закрытой потребности по всем потребляемым ресурсам: 100 % — ни один потребитель не голодает"
+            title="Средняя доля закрытой потребности по всем потребляемым ресурсам: 100% — ни один потребитель не голодает"
           >
             потребность в сырье закрыта на{' '}
             <span className="font-bold" style={{ color: getEfficiencyColor(efficiency) }}>
@@ -164,7 +164,7 @@ export const ProductionChainVisualizer = () => {
             Стоящие здания не считаются, завод без сырья — за ту долю времени, что он работает.
           </p>
           <p>
-            <span className="text-cyber-text">Процент</span> — какую долю потребности закрывает производство. 50 % —
+            <span className="text-cyber-text">Процент</span> — какую долю потребности закрывает производство. 50% —
             потребители работают вполсилы.
           </p>
           <p>
@@ -251,9 +251,9 @@ const ProductionChainCard = ({ chain, status }: { chain: ChainPath; status: { la
 
       {/* Bottleneck warning */}
       {chain.bottleneck && (
-        <div className="mt-2 p-2 rounded bg-red-900/20 border border-red-500/30 flex items-center gap-2">
-          <AlertTriangle className="w-3 h-3 text-red-400 shrink-0" />
-          <span className="text-xs text-red-300">
+        <div className="mt-2 p-2 rounded border border-danger/40 bg-danger/10 flex items-center gap-2">
+          <AlertTriangle className="w-3 h-3 text-danger shrink-0" />
+          <span className="text-xs text-danger">
             {idle ?? (
               <>
                 Узкое место: <span className="font-medium">{resourceLabel(chain.bottleneck)}</span>
@@ -302,7 +302,7 @@ const FlowList = ({ title, rows, sign, icon }: { title: string; rows: FlowSource
         <span key={row.key}>
           {i > 0 && ', '}
           <span className="text-cyber-text">{flowTitle(row)}</span>{' '}
-          <span className={sign === '+' ? 'text-green-400' : 'text-red-400'}>
+          <span className={sign === '+' ? 'text-accent' : 'text-danger'}>
             {sign}
             {formatPerSecond(row.rate)}
           </span>
@@ -331,7 +331,7 @@ const StockLine = ({ stock, overflow }: { stock: StockInfo; overflow: string | n
         на деле: <span className="font-mono" style={{ color: actualColor }}>{formatBalance(stock.actual)}</span>
       </span>
       {overflow && (
-        <span className="px-1.5 py-0.5 rounded bg-amber-900/30 border border-amber-500/40 text-amber-300">
+        <span className="px-1.5 py-0.5 rounded border border-warning/40 bg-warning/10 text-warning">
           {overflow}
         </span>
       )}
@@ -359,11 +359,11 @@ const ResourceNode = ({
 
   return (
     <details className="border-b border-cyber-border last:border-b-0">
-      <summary className="cursor-pointer list-none px-3 py-2 hover:bg-cyber-bg-dark">
+      <summary className="row-summary cursor-pointer list-none px-3 py-2 hover:bg-cyber-bg-dark">
         <div className="flex items-center justify-between gap-2 text-sm">
           <span className="min-w-0 truncate font-bold text-cyber-text">{resourceLabel(node.resource)}</span>
           {stuffed ? (
-            <span className="shrink-0 text-xs text-amber-300">склад полон</span>
+            <span className="shrink-0 text-xs text-warning">склад полон</span>
           ) : (
             <span className="flex shrink-0 items-center gap-2 text-xs">
               <span className="font-mono" style={{ color: node.balance.gte(0) ? TONE_GOOD : TONE_CRITICAL }}>
@@ -390,7 +390,7 @@ const ResourceNode = ({
         * это главное, что игрок должен узнать на этой вкладке.
         */}
       {isEnergy && energyEfficiency < 0.995 && (
-        <div className="mb-2 text-[11px] text-red-400">
+        <div className="mb-2 text-[11px] text-danger">
           Сеть работает на {(energyEfficiency * 100).toFixed(0)}%: выпуск всех зданий урезан.
         </div>
       )}
@@ -399,11 +399,11 @@ const ResourceNode = ({
       <div className="grid grid-cols-3 gap-2 text-xs">
         <div>
           <div className="text-cyber-text-dim">Производство</div>
-          <div className="text-green-400 font-medium">+{formatPerSecond(node.production)}</div>
+          <div className="text-accent font-medium">+{formatPerSecond(node.production)}</div>
         </div>
         <div>
           <div className="text-cyber-text-dim">Потребление</div>
-          <div className="text-red-400 font-medium">−{formatPerSecond(node.consumption)}</div>
+          <div className="text-danger font-medium">−{formatPerSecond(node.consumption)}</div>
         </div>
         <div>
           <div className="text-cyber-text-dim">Остаток</div>
@@ -427,7 +427,7 @@ const ResourceNode = ({
         <FlowList title={isEnergy ? 'Куда идёт' : 'Потребляют'} rows={node.consumers} sign="−" icon="down" />
         {node.unpowered.length > 0 && (
           <div
-            className="text-2xs text-amber-300"
+            className="text-2xs text-warning"
             title="Здание за пределами зоны энергосети не работает вовсе: поставьте рядом генератор или подстанцию"
           >
             <AlertTriangle className="w-3 h-3 inline mr-1" />

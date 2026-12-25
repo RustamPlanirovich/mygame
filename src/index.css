@@ -331,17 +331,6 @@
     border-color: transparent;
   }
 
-  .btn-info {
-    @apply btn;
-    background: linear-gradient(180deg, rgb(var(--c-azure-300)) 0%, rgb(var(--c-azure-500)) 100%);
-    border-color: transparent;
-    color: var(--ink-950);
-    text-shadow: 0 1px rgb(0 0 0 / 0.2);
-  }
-  .btn-info:hover:not(:disabled) {
-    background: linear-gradient(180deg, rgb(var(--c-extra-info-light)) 0%, var(--info) 100%);
-    border-color: transparent;
-  }
 
   .btn-danger {
     @apply btn;
@@ -355,15 +344,16 @@
     border-color: transparent;
   }
 
+  /* Рамка — чтобы второстепенная кнопка не читалась серым текстом: «Все товары: ещё 22» принимали за подпись (bigplan 77). */
   .btn-ghost {
     @apply btn;
     background-color: transparent;
-    border-color: transparent;
-    color: var(--text-muted);
+    border-color: var(--edge);
+    color: var(--text-secondary);
   }
   .btn-ghost:hover:not(:disabled) {
     background-color: rgb(var(--c-ink-50) / 0.06);
-    border-color: transparent;
+    border-color: var(--edge-strong);
     color: var(--text-primary);
   }
 
@@ -436,7 +426,7 @@
 
   /* ---- icon button: many icon-only buttons had no hit area ---- */
   .icon-btn {
-    @apply inline-flex items-center justify-center rounded-md transition-colors;
+    @apply relative inline-flex items-center justify-center rounded-md transition-colors;
     width: 2rem;
     height: 2rem;
     color: var(--text-muted);
@@ -492,6 +482,27 @@
     opacity: 0.45;
   }
 
+  /*
+   * ---- выбрано: карточка из ряда или кнопка, которых можно отметить несколько (bigplan 77) ----
+   * Выбранное красили зелёной заливкой, голубой заливкой, голубой и зелёной рамкой: зелёное «Простаивают 52» нажимали
+   * как действие. Заливка осталась главной кнопке, а выбранное — рамка и лёгкий фон, одни на всю игру.
+   */
+  .pick {
+    @apply rounded-md border text-left transition-colors;
+    border-color: var(--edge);
+    transition-duration: var(--dur-fast);
+  }
+  .pick:hover:not(:disabled) {
+    border-color: var(--edge-strong);
+  }
+  :is(.pick, .btn):is([aria-pressed='true'], [aria-checked='true']),
+  :is(.pick, .btn):is([aria-pressed='true'], [aria-checked='true']):hover:not(:disabled) {
+    border-color: var(--accent);
+    background: rgb(var(--c-mint-400) / 0.1);
+    color: var(--text-primary);
+    text-shadow: none;
+  }
+
   /* ---- переключатель «включено / выключено» (bigplan 77) ---- */
   .switch-row {
     @apply flex w-full items-center gap-3 rounded-md py-1.5 text-sm transition-colors;
@@ -500,6 +511,10 @@
   }
   .switch-row:disabled {
     opacity: 0.5;
+  }
+  .switch-row--bare {
+    @apply w-auto shrink-0 justify-center;
+    min-width: 2.25rem;
   }
   .switch-track {
     @apply relative inline-block shrink-0 rounded-full border transition-colors;
@@ -849,7 +864,48 @@
      buttons inside dense rows and broke those layouts. */
   button:not(.icon-btn):not(.tab):not(.btn-xs):not(.place-link),
   [role='button'] {
-    min-height: 40px;
+    min-height: 44px;
+  }
+}
+
+/* Палец (bigplan 77). */
+@media (max-width: 767px), (pointer: coarse) {
+  /* Мельче 16 px — и Safari сам приближает экран при наборе, а обратно не отдаляет. */
+  input:not([type='checkbox']):not([type='radio']):not([type='range']),
+  select,
+  textarea {
+    font-size: 1rem !important;
+  }
+  /*
+   * Значок остаётся своего размера, а нажимается всё вокруг него. Вбок — только на 4 px: значки стоят рядами, и
+   * полный квадрат накрыл бы соседа.
+   */
+  .icon-btn::after {
+    content: '';
+    position: absolute;
+    inset: min(0px, calc((100% - 44px) / 2)) -4px;
+  }
+  /* Ссылка внутри текста: область выше и ниже строки, а сама строка не раздвигается. */
+  .place-link {
+    padding-block: 8px;
+    margin-block: -8px;
+  }
+  .fold-title {
+    min-height: 44px;
+  }
+  .row-summary {
+    padding-block: 12px;
+  }
+  /* «подробнее» в карточке — конец строки текста: выше и ниже него нажимать больше нечего. */
+  .text-summary {
+    padding-block: 12px;
+    margin-block: -10px;
+  }
+  /* «1», «10»: по высоте палец попадал, по ширине — в соседа. Не min-width: с ним длинная подпись рядом сжималась и обрезалась. */
+  .segmented-item::after {
+    display: block;
+    width: 24px;
+    content: '';
   }
 }
 

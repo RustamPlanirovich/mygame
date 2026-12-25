@@ -121,7 +121,7 @@ it('склад партии из чужого файла престиж не п�
   veteran([]);
   useGameStore.setState((s) => ({ prestige: { ...s.prestige, upgrades: { quantum_production: 1, quantum_resource_retention: 5 } } }));
   const stock = () => prestigeSummaryNow(undefined).lose.find((line) => line.startsWith('склад'));
-  expect(stock()).toContain('останется 50 %');
+  expect(stock()).toContain('останется 50%');
   patchSaveSession({ fileRun: { prestiges: 6, ascensions: 0 } });
   expect(stock()).toMatch(/весь запас.*чужого файла/);
   patchSaveSession({ fileRun: null });

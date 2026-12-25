@@ -108,7 +108,7 @@ function MegastructureNote({ state }: { state: GameState }) {
     return (
       <>
         Дальше <PlaceLink target={build}>«{MEGASTRUCTURES[current].name}»</PlaceLink>: отстающая позиция внесена на{' '}
-        {Math.floor(fundingProgress(current, megastructures) * 100)} %.
+        {Math.floor(fundingProgress(current, megastructures) * 100)}%.
       </>
     );
   }
@@ -145,7 +145,7 @@ function AscensionUpgrades() {
                 </p>
               </div>
               {missing <= 0 ? (
-                <ActionButton tone="info" className="shrink-0" onClick={() => buy(upgrade.id)}>
+                <ActionButton className="shrink-0" onClick={() => buy(upgrade.id)}>
                   Купить за {formatPoints(upgrade.cost)} AP
                 </ActionButton>
               ) : (

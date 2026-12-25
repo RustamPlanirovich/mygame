@@ -39,7 +39,7 @@ function hours(n) {
 
 function pct(v, digits = 1) {
   const s = v.toFixed(digits);
-  return v > 0 ? `+${s} %` : `${s} %`;
+  return v > 0 ? `+${s}%` : `${s}%`;
 }
 
 /** Крупнейший скачок за последний час (по всем акциям). */
@@ -100,7 +100,7 @@ export function marketNarrative(snap) {
       `${jump.stock.symbol} ушла на ${pct(jump.jump.size * 100)}, повод — ${jump.jump.reason}.`,
     ]);
   } else {
-    const volTxt = `цены колеблются на ${Math.round(snap.volRatio * 100)} % от обычного`;
+    const volTxt = `цены колеблются на ${Math.round(snap.volRatio * 100)}% от обычного`;
     const rateTxt =
       snap.rateDirection === 'rising'
         ? 'кредитная ставка подрастает'
@@ -108,9 +108,9 @@ export function marketNarrative(snap) {
           ? 'кредитная ставка снижается'
           : 'кредитная ставка стоит на месте';
     s3 = pickVariant(snap, '3v', [
-      `Крупных новостей нет: ${volTxt}, ${rateTxt} (${(snap.baseRate * 100).toFixed(1)} %).`,
+      `Крупных новостей нет: ${volTxt}, ${rateTxt} (${(snap.baseRate * 100).toFixed(1)}%).`,
       `Крупных новостей нет: ${volTxt}, ${rateTxt}.`,
-      `Обошлось без крупных новостей: ${volTxt}; ${rateTxt} — ${(snap.baseRate * 100).toFixed(1)} %.`,
+      `Обошлось без крупных новостей: ${volTxt}; ${rateTxt} — ${(snap.baseRate * 100).toFixed(1)}%.`,
     ]);
   }
 
@@ -178,12 +178,12 @@ export function stockReasoning(snap, stockId) {
 export function rateReasoning(snap) {
   const regime = regimeLabelRu(snap.regime);
   if (snap.rateDirection === 'rising') {
-    return `Ставка растёт: на рынке ${regime}, банк ведёт её к ${(snap.rateTarget * 100).toFixed(1)} %`;
+    return `Ставка растёт: на рынке ${regime}, банк ведёт её к ${(snap.rateTarget * 100).toFixed(1)}%`;
   }
   if (snap.rateDirection === 'falling') {
-    return `Ставка снижается: на рынке ${regime}, банк ведёт её к ${(snap.rateTarget * 100).toFixed(1)} %`;
+    return `Ставка снижается: на рынке ${regime}, банк ведёт её к ${(snap.rateTarget * 100).toFixed(1)}%`;
   }
-  return `Ставка стабильна около ${(snap.baseRate * 100).toFixed(1)} % при цели ${(snap.rateTarget * 100).toFixed(1)} %`;
+  return `Ставка стабильна около ${(snap.baseRate * 100).toFixed(1)}% при цели ${(snap.rateTarget * 100).toFixed(1)}%`;
 }
 
 /** Условия, влияющие на дивиденды. */
@@ -194,9 +194,9 @@ export function dividendConditions(snap, updates) {
   const regime = regimeLabelRu(snap.regime);
 
   return pickVariant(snap, 'div', [
-    `На рынке ${regime}: ${payers} компаний платят дивиденды, ${inc} повысили ставку, ${dec} урезали. Базовая ставка ${(snap.baseRate * 100).toFixed(1)} %.`,
+    `На рынке ${regime}: ${payers} компаний платят дивиденды, ${inc} повысили ставку, ${dec} урезали. Базовая ставка ${(snap.baseRate * 100).toFixed(1)}%.`,
     `Пока на рынке ${regime}: повышений ${inc}, снижений ${dec}, платят ${payers} из ${snap.total}.`,
-    `На рынке ${regime}, ставка ${(snap.baseRate * 100).toFixed(1)} %. Повысили выплаты ${inc}, снизили ${dec}.`,
+    `На рынке ${regime}, ставка ${(snap.baseRate * 100).toFixed(1)}%. Повысили выплаты ${inc}, снизили ${dec}.`,
   ]);
 }
 
@@ -231,7 +231,7 @@ export function recReasoning(snap, item, profile) {
     return `За час ждём ${pct(s.forecast.pct, 2)}. Цена спокойная${s.dividendYield > 0 ? ', платит дивиденды' : ''}. ${why}`;
   }
   if (profile === 'aggressive') {
-    return `За час ждём ${pct(s.forecast.pct, 2)}, но цена скачет: ${Math.round(s.relVol * 100)} % от обычного. ${why}`;
+    return `За час ждём ${pct(s.forecast.pct, 2)}, но цена скачет: ${Math.round(s.relVol * 100)}% от обычного. ${why}`;
   }
   return `За час ждём ${pct(s.forecast.pct, 2)}, риск умеренный. ${why}`;
 }

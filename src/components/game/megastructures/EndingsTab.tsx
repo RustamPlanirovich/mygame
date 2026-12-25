@@ -57,7 +57,7 @@ function EndingCard({ id }: { id: EndingId }) {
       <header className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-content-primary">{ending.name}</h3>
         <span className={`shrink-0 font-semibold tabular-nums ${achieved ? 'text-accent' : 'text-content-secondary'}`}>
-          {achieved ? 'Достигнута' : `${progress} %`}
+          {achieved ? 'Достигнута' : `${progress}%`}
         </span>
       </header>
       {!achieved && <Meter value={progress} max={100} tone={met ? 'warning' : 'info'} />}

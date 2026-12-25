@@ -90,7 +90,7 @@ export function defenseText(
 
 /** Подпись особого эффекта культурного здания — ровно того, что применяет тик (bigplan 52). */
 function cultureEffectText(effect: CultureBuildingEffect): string {
-  const pct = `${Math.round(effect.value * 100)} %`;
+  const pct = `${Math.round(effect.value * 100)}%`;
   switch (effect.type) {
     case 'global_productivity':
       return `+${pct} выпуска базы`;

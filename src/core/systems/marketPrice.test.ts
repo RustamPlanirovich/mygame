@@ -86,8 +86,8 @@ describe('дорого сейчас или дёшево (bigplan 77)', () => {
   it('сравнивает с базовой ценой, а не с прошлой, и об обычной так и говорит', () => {
     const usual = marketQuote(D(15), 1); // сталь
     expect(priceMood(usual, 'steel')).toBe('обычная цена');
-    expect(priceMood(usual.mul(1.09), 'steel')).toBe('дороже обычного на 9 %');
-    expect(priceMood(usual.mul(0.95), 'steel')).toBe('дешевле обычного на 5 %');
+    expect(priceMood(usual.mul(1.09), 'steel')).toBe('дороже обычного на 9%');
+    expect(priceMood(usual.mul(0.95), 'steel')).toBe('дешевле обычного на 5%');
     expect(priceMood(D(1), 'radioactive_waste')).toBeNull();
   });
 });

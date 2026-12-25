@@ -50,7 +50,7 @@ function Column({
   title: string;
   have: ReactNode;
   max: Decimal;
-  tone: 'primary' | 'info';
+  tone: 'primary' | 'default';
   action: string;
   verdict: (amount: Decimal) => { refusal: string | null; note: string | null };
   onRun: (amount: Decimal) => Promise<boolean>;
@@ -117,7 +117,7 @@ function VaultRow({
           </span>
         </button>
         {free && (
-          <button type="button" className="btn btn-info hud-touch shrink-0 px-2 text-xs" disabled={Boolean(blocked ?? refusal)} onClick={() => onTake(available)}>
+          <button type="button" className="btn hud-touch shrink-0 px-2 text-xs" disabled={Boolean(blocked ?? refusal)} onClick={() => onTake(available)}>
             Забрать
           </button>
         )}
@@ -210,7 +210,7 @@ export function VaultGoods({ waiting }: { waiting: boolean }) {
           title="На складе базы"
           have={formatAmount(room.held)}
           max={room.held}
-          tone="primary"
+          tone={room.held.gt(0) ? 'primary' : 'default'}
           action="Внести в сейф"
           verdict={(amount) => ({ refusal: blocked ?? depositGoodsRefusal(good, amount), note: null })}
           onRun={(amount) => run('deposit', amount)}
@@ -219,7 +219,7 @@ export function VaultGoods({ waiting }: { waiting: boolean }) {
           title={locked.gt(0) ? `В сейфе · ${formatAmount(locked)} заморожено` : 'В сейфе'}
           have={formatAmount(available)}
           max={available}
-          tone="info"
+          tone={room.held.gt(0) ? 'default' : 'primary'}
           action="Забрать на базу"
           verdict={(amount) => {
             // Склад ещё не прочитан — место неизвестно, и «склад полон» было бы неправдой.

@@ -63,7 +63,7 @@ describe('жила на исходе', () => {
     const state = mined(DEPOSIT_LOW_RATIO - 0.05);
     const picked = selectIcarusLine({ state, said: prologueDone, nowMs: NOW, verbosity: 'all', lastSpokeAt: 0 });
     expect(picked?.line.id).toBe('deposit_running_low');
-    expect(picked!.line.dynamicText!(state)).toContain('10 %');
+    expect(picked!.line.dynamicText!(state)).toContain('10%');
   });
 
   describe('о каждой клетке — один раз и поимённо (bigplan 73)', () => {
@@ -102,7 +102,7 @@ describe('жила на исходе', () => {
 
     it('сразу несколько — одной репликой', () => {
       const { text, said } = speak(cells('3,3', '4,7', '9,1'), {}, NOW);
-      expect(text).toMatch(/^Жилы на исходе: ([^;]+ — 10 %; ){2}[^;]+ — 10 %\./);
+      expect(text).toMatch(/^Жилы на исходе: ([^;]+ — 10%; ){2}[^;]+ — 10%\./);
       // Координат игрок нигде не видит — место показывает кнопка (bigplan 77).
       expect(text).not.toMatch(/клетка|\d,/);
       expect(pick(cells('3,3', '4,7', '9,1'), said, NOW + HOUR)?.id).not.toBe('deposit_running_low');

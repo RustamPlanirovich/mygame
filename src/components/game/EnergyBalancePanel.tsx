@@ -5,6 +5,7 @@ import { offGridText, shortageText, stationsFor, SUPPORT_GROWTH_PER_HOUR, SUPPOR
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { Meter } from '../ui';
 import { PlaceLink } from './PlaceLink';
+import { GameIcon } from '../ui/icons';
 
 /** `+1,05K/с` или `−12/с`: знак виден всегда. */
 const rate = (value: number) => `${value < 0 ? '−' : '+'}${formatNumber(D(Math.abs(value)))}/с`;
@@ -38,7 +39,7 @@ export function EnergyBalancePanel() {
       </div>
       <Meter value={stock.amount.toNumber()} max={Math.max(1, stock.max.toNumber())} tone={starved ? 'danger' : 'accent'} className="mt-1" />
       <div className="mt-1 text-xs text-content-muted">
-        В накопителе {formatNumber(stock.amount)} из {formatNumber(stock.max)} ⚡
+        В накопителе {formatNumber(stock.amount)} из {formatNumber(stock.max)} <GameIcon icon="⚡" />
         {runway !== null && runway < RUNWAY_SHOWN_SECONDS && !starved && (
           <span className="text-warning"> — опустеет через {formatTime(runway)}</span>
         )}
@@ -114,7 +115,7 @@ function SupportShare({ net }: { net: number }) {
         <div>
           Склады, лаборатории, фермы и культура подключаются к энергосети: платят{' '}
           <span className="font-mono text-content-primary">{formatPercent(share, 1)}</span> своего расхода
-          {SUPPORT_GROWTH_PER_HOUR.get() > 0 ? `, каждый час игры +${Math.round(SUPPORT_GROWTH_PER_HOUR.get() * 100)} %, предел ${supportLimitText()}` : ''}.
+          {SUPPORT_GROWTH_PER_HOUR.get() > 0 ? `, каждый час игры +${Math.round(SUPPORT_GROWTH_PER_HOUR.get() * 100)}%, предел ${supportLimitText()}` : ''}.
         </div>
       )}
       {lack && <div className="mt-1 text-warning">{growing ? 'В конце не хватит' : 'Не хватает'} {lack}.</div>}

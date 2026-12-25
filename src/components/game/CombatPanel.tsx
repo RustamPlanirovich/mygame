@@ -11,7 +11,7 @@ import { EMERGENCY_REPAIR_COST_ENERGY, EMERGENCY_REPAIR_COST_STEEL, EMERGENCY_RE
 import { ENEMY_LABEL } from '../../core/constants/labels';
 import type { CombatState } from '../../core/gameTypes';
 import { plural } from '../../core/i18n/plural';
-import { D, formatCountdown, formatMultiplier, formatNumber, formatPercent, formatTime } from '../../core/math/format';
+import { D, formatCountdown, formatMultiplier, formatNumber, formatPercent, formatPrice, formatTime } from '../../core/math/format';
 import { aggregatePolicyEffects } from '../../core/production/policyEffects';
 import { BASE_SHIELD_ID, BASE_TURRET_ID, defenseWorks } from '../../core/systems/baseDefenseStatus';
 import {
@@ -40,7 +40,7 @@ import { useUiStore } from '../../features/uiStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { ActionButton, Fold, Meter } from '../ui';
-import { IconText } from '../ui/icons';
+import { GameIcon, IconText } from '../ui/icons';
 import { BuyMissing } from './BuyMissing';
 import { PlaceLink } from './PlaceLink';
 import { SendShip } from './platforms/SendShip';
@@ -135,7 +135,7 @@ export function CombatPanel() {
 
 const optionLabel = (option: DefenseOption): string => {
   if (option.kind === 'fleet') return `Корабли к базе (${option.ships.length}): до ${formatMultiplier(option.held)}`;
-  const price = option.credits.gt(0) ? ` · ${formatNumber(option.credits)} ₡` : '';
+  const price = option.credits.gt(0) ? ` · ${formatPrice(option.credits)} ₡` : '';
   return `${option.kind === 'turret' ? '+ Турель' : '+ Щит'}: до ${formatMultiplier(option.held)}${price} · ${formatTime(option.seconds)}`;
 };
 
@@ -310,8 +310,8 @@ function Hull({ waveActive, underAttack }: { waveActive: boolean; underAttack: b
   const costEnergy = EMERGENCY_REPAIR_COST_ENERGY.dec();
   const costSteel = EMERGENCY_REPAIR_COST_STEEL.dec();
   const lacks = [
-    ...(energy.lt(costEnergy) ? [`${formatNumber(costEnergy.sub(energy))} ⚡`] : []),
-    ...(steel.lt(costSteel) ? [`стали ${formatNumber(costSteel.sub(steel))}`] : []),
+    ...(energy.lt(costEnergy) ? [`${formatPrice(costEnergy.sub(energy))} ⚡`] : []),
+    ...(steel.lt(costSteel) ? [`стали ${formatPrice(costSteel.sub(steel))}`] : []),
   ];
 
   // Стальной завод на разбитой базе строить поздно, а купить двадцать штук можно сразу (bigplan 77).
@@ -350,7 +350,7 @@ function Hull({ waveActive, underAttack }: { waveActive: boolean; underAttack: b
             {regen.gt(0) ? `Чинится сам: +${formatNumber(regen)} в секунду.` : underAttack ? 'Сам начнёт чиниться после атаки.' : ''}
           </p>
           <ActionButton block tone={hull <= 0 ? 'primary' : 'default'} onClick={repair} reason={lacks.length > 0 ? `Не хватает: ${lacks.join(', ')}` : null}>
-            Починить +{formatNumber(EMERGENCY_REPAIR_HP.dec())} · {formatNumber(costEnergy)} ⚡ и {formatNumber(costSteel)} стали
+            Починить +{formatNumber(EMERGENCY_REPAIR_HP.dec())} · {formatPrice(costEnergy)} <GameIcon icon="⚡" /> и {formatPrice(costSteel)} стали
           </ActionButton>
           {steelOffer && <BuyMissing offer={steelOffer} />}
         </>
@@ -422,7 +422,7 @@ function Details({ underAttack, forecast }: { underAttack: boolean; forecast: Fo
           <>
             {combat.defenseEnergyNeedPerSecond.gt(0) && (
               <p className={fire < 0.5 ? 'text-danger' : fire < 0.99 ? 'text-warning' : ''}>
-                Энергия турелей: {formatNumber(combat.defenseEnergyUsedPerSecond)} из {formatNumber(combat.defenseEnergyNeedPerSecond)} ⚡/с (
+                Энергия турелей: {formatNumber(combat.defenseEnergyUsedPerSecond)} из {formatNumber(combat.defenseEnergyNeedPerSecond)} <GameIcon icon="⚡" />/с (
                 {formatPercent(fire, 0)})
               </p>
             )}
@@ -437,7 +437,7 @@ function Details({ underAttack, forecast }: { underAttack: boolean; forecast: Fo
             {combat.shieldMaxHp.gt(0) && (
               <p>
                 Щит: +{formatNumber(combat.shieldRegenPerSecond)}/с, поглощает {formatNumber(combat.shieldAbsorbedPerSecond)}/с, берёт{' '}
-                {formatNumber(combat.shieldEnergyUsedPerSecond)} из {formatNumber(combat.shieldEnergyNeedPerSecond)} ⚡/с
+                {formatNumber(combat.shieldEnergyUsedPerSecond)} из {formatNumber(combat.shieldEnergyNeedPerSecond)} <GameIcon icon="⚡" />/с
               </p>
             )}
           </>

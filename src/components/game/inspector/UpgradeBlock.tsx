@@ -18,6 +18,7 @@ import { LackNote } from '../build/LackNote';
 import { useShortage } from '../build/useShortage';
 import { PlaceLink } from '../PlaceLink';
 import type { BuildingTileContext } from './model';
+import { IconText } from '../../ui/icons';
 
 function UpgradeRow({
   label,
@@ -51,7 +52,7 @@ function UpgradeRow({
       <div className="min-w-0 flex-1 text-[12px] leading-snug text-content-secondary">
         <p>
           ур. <span className="tabular-nums text-content-primary">{plan.level}</span>
-          {gives && <span> → {gives}</span>}
+          {gives && <span> → <IconText>{gives}</IconText></span>}
           <span className="whitespace-nowrap text-content-muted"> · {formatTime(Math.ceil(plan.seconds))}</span>
         </p>
         <p className="text-content-muted">
@@ -103,9 +104,11 @@ export function UpgradeBlock({ ctx, givesAt }: { ctx: BuildingTileContext; gives
       <p className="flex flex-wrap items-baseline justify-between gap-x-3 pb-0.5">
         <span className="text-sm font-semibold text-content-primary">Улучшить</span>
         <span className={`text-[12px] ${pause.blackout ? 'text-warning' : 'text-content-muted'}`}>
-          {pause.blackout
-            ? 'на это время станция останется без выработки'
-            : `на это время здание стоит${pause.energy > 0 ? ` (−${formatNumber(pause.energy)} ⚡/с)` : ''}`}
+          <IconText>
+            {pause.blackout
+              ? 'на это время станция останется без выработки'
+              : `на это время здание стоит${pause.energy > 0 ? ` (−${formatNumber(pause.energy)} ⚡/с)` : ''}`}
+          </IconText>
         </span>
       </p>
       <UpgradeRow label="+1" primary ctx={ctx} plan={one} gives={givesAt(one.level)} onClick={() => upgradeOne(coord)} />

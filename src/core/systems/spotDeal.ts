@@ -6,7 +6,7 @@
  * ограничено, а у серой кнопки — причина. Проводит сделку по-прежнему стор (`sellResource`, `buyResource`).
  */
 import type Decimal from 'break_eternity.js';
-import { D, formatNumber } from '../math/format';
+import { D, formatNumber, formatPrice } from '../math/format';
 import { buyPreview } from './storageRoom';
 
 export interface SpotDeal {
@@ -63,7 +63,7 @@ export function buyDeal(input: {
   if (room.lt(0.01)) return none('Склад полон: продайте часть или постройте ещё склад.');
   if (want.lte(0)) return none(ASK_AMOUNT);
   const { buys, cost, limit } = buyPreview({ want, room, credits, unitPrice });
-  if (buys.lt(0.01)) return none(`Не хватает ${formatNumber(cost.sub(credits.max(0)))} ₡.`);
+  if (buys.lt(0.01)) return none(`Не хватает ${formatPrice(cost.sub(credits.max(0)))} ₡.`);
   return {
     amount: buys,
     credits: cost,

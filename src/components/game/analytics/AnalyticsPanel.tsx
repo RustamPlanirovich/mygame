@@ -12,7 +12,7 @@ import { askConfirm } from '../../../features/confirmStore';
 import { useAnalyticsStore } from '../../../features/analyticsStore';
 import { useUiStore, type AnalyticsTabId } from '../../../features/uiStore';
 import { resourceLabel } from '../../../core/i18n/label';
-import { Fold, Tabs, type TabItem } from '../../ui';
+import { Fold, Segmented, Tabs, type TabItem } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
 import { ProductionChartsGrid } from './ProductionChart';
 import { ROICalculator } from './ROICalculator';
@@ -52,10 +52,7 @@ const PeriodTabs = memo(function PeriodTabs() {
   const timeRange = useAnalyticsStore((s) => s.timeRange);
   const setTimeRange = useAnalyticsStore((s) => s.setTimeRange);
   return (
-    <div className="flex items-center gap-2">
-      <span className="shrink-0 text-2xs text-cyber-gray-500">Период:</span>
-      <Tabs items={TIME_RANGE_TABS} value={timeRange} onChange={setTimeRange} size="sm" />
-    </div>
+    <Segmented label="Период" className="flex w-full" items={TIME_RANGE_TABS} value={timeRange} onChange={setTimeRange} />
   );
 });
 
@@ -90,7 +87,7 @@ const ProductionTab = memo(function ProductionTab() {
                 key={resource}
                 onClick={() => toggleResource(resource)}
                 aria-pressed={selectedResources.includes(resource)}
-                className={`btn btn-xs hud-touch ${selectedResources.includes(resource) ? 'btn-primary' : ''}`}
+                className="btn btn-xs hud-touch"
               >
                 {resourceLabel(resource)}
               </button>
@@ -103,13 +100,13 @@ const ProductionTab = memo(function ProductionTab() {
           </div>
         </Fold>
       )}
-      <p className="text-2xs leading-relaxed text-cyber-gray-500">
+      <p className="text-xs leading-relaxed text-content-muted">
         Мощность базы: сколько здания выпускали бы с учётом уровней, режимов, бонусов и доли энергии. Простой без сырья и
         из-за полных складов здесь не вычитается — его показывают <PlaceLink target={{ to: 'section', section: 'chains' }}>«Цепочки»</PlaceLink>.
       </p>
       <ProductionChartsGrid />
       {available.length > 0 && (
-        <button onClick={() => void confirmReset()} className="btn btn-xs btn-block">
+        <button type="button" onClick={() => void confirmReset()} className="btn btn-xs btn-block hud-touch">
           Очистить историю
         </button>
       )}

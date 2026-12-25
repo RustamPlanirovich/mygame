@@ -10,7 +10,7 @@ import type Decimal from 'break_eternity.js';
 import type { LostPlatform, ResourceType } from '../gameTypes';
 import { GALAXIES } from '../constants/galaxies';
 import { platformTitle, resourceLabel } from '../i18n/label';
-import { formatNumber, formatPercent } from '../math/format';
+import { formatNumber, formatPercent, formatPrice } from '../math/format';
 import { formatRemaining } from './jobs';
 import { pieces } from './spotDeal';
 
@@ -39,7 +39,7 @@ export const canAffordTurret = ({ turret }: NewPlatformFacts): boolean =>
 const turretLack = ({ turret }: NewPlatformFacts): string =>
   [
     ...Object.entries(turret.missing).flatMap(([res, lack]) => (lack?.gt(0) ? [`${resourceLabel(res)} ${pieces(lack.ceil())}`] : [])),
-    ...(turret.missingCredits.gt(0) ? [`${formatNumber(turret.missingCredits)} ₡`] : []),
+    ...(turret.missingCredits.gt(0) ? [`${formatPrice(turret.missingCredits)} ₡`] : []),
   ].join(', ');
 
 const howMany = (needed: number | null): string => {
@@ -54,7 +54,7 @@ const howMany = (needed: number | null): string => {
 export function newPlatformMessage(facts: NewPlatformFacts): string {
   const { turret, reserve } = facts;
   return [
-    `Цена: ${formatNumber(facts.credits)} ₡ и ${formatNumber(facts.influence)} влияния.`,
+    `Цена: ${formatPrice(facts.credits)} ₡ и ${formatPrice(facts.influence)} влияния.`,
     `Первая волна — через ${formatRemaining(facts.firstWaveSeconds * 1000)}, дальше — каждые ${formatRemaining(facts.waveIntervalSeconds * 1000)}. Сразу поставьте электростанцию и «Защитную Турель» (строится ${formatRemaining(turret.buildSeconds * 1000)}), иначе платформа погибнет. ${howMany(facts.turretsNeeded)}`,
     canAffordTurret(facts) ? 'На турель сейчас хватает.' : `На турель не хватит: ${turretLack(facts)}. Лучше сначала накопить.`,
     ...(reserve && reserve.ships > 0

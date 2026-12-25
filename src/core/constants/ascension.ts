@@ -162,7 +162,7 @@ for (const upgrade of Object.values(ASCENSION_UPGRADES)) {
     section: upgrade.name,
     fields: {
       cost: { label: 'Цена уровня', unit: 'AP', min: 1, max: 1e6, int: true },
-      bonus: { label: 'Прибавка за уровень', hint: '0.05 — это +5 %', min: 0, max: 10, step: 0.01 },
+      bonus: { label: 'Прибавка за уровень', hint: '0.05 — это +5%', min: 0, max: 10, step: 0.01 },
     },
   });
 }

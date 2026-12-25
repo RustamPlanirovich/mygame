@@ -96,7 +96,7 @@ for (const research of Object.values(REPEATABLE_RESEARCHES)) {
     fields: {
       // Не меньше единицы: дешевеющая цена сделала бы «бесконечное» бесплатным.
       costScaling: { label: 'Во сколько раз дороже следующий уровень', min: 1, max: 100, step: 0.05 },
-      valuePerLevel: { label: 'Прибавка за уровень', hint: '0.02 — это 2 %', min: 0, max: 1, step: 0.005 },
+      valuePerLevel: { label: 'Прибавка за уровень', hint: '0.02 — это 2%', min: 0, max: 1, step: 0.005 },
     },
   });
   const cost = research.baseCost as Partial<Record<RepeatableFundKey, number>>;

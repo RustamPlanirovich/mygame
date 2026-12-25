@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type Decimal from 'break_eternity.js';
 import type { ResourceType } from '../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../core/constants/labels';
@@ -20,8 +21,11 @@ import { useUiStore } from '../../features/uiStore';
 import { useDevice } from '../../hooks/useDevice';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
 import { hasMouse } from '../../utils/pointer';
+import { MENU_ICON } from '../../core/constants/menu';
+import { SECTION_LABEL } from '../../core/constants/sectionLabels';
 import { Fold, Segmented } from '../ui';
-import { Pin, X, Search } from 'lucide-react';
+import { GameIcon } from '../ui/icons';
+import { ChevronLeft, Pin, X, Search } from 'lucide-react';
 
 type Stock = { amount: Decimal; max: Decimal; production: Decimal };
 
@@ -57,14 +61,14 @@ function StockRow({
   const fullIn = id === 'energy' ? Infinity : secondsToFull(stock);
   return (
     <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
-      <span className="min-w-0 flex-1 truncate text-sm text-cyber-text">{RESOURCE_LABEL[id]}</span>
-      <span className="text-right font-mono text-xs tabular-nums text-cyber-text sm:flex sm:items-baseline sm:gap-3">
+      <span className="min-w-0 flex-1 text-sm leading-snug text-cyber-text">{RESOURCE_LABEL[id]}</span>
+      <span className="text-right font-mono text-xs tabular-nums text-cyber-text">
         <span className="block whitespace-nowrap">
           {formatNumber(stock.amount)}
           <span className="text-cyber-text-dim"> / {formatNumber(stock.max)}</span>
         </span>
         {!full && (
-          <span className={`block whitespace-nowrap sm:w-20 ${rateTone(stock.production)}`}>
+          <span className={`block whitespace-nowrap ${rateTone(stock.production)}`}>
             {stock.production.gt(0) ? '+' : ''}
             {formatNumber(stock.production)}/с
           </span>
@@ -141,6 +145,15 @@ export function WarehousePopover(props: {
     };
   }, [open, onClose]);
 
+  // Раздел под складом сменили клавишей или ссылкой — склад уходит: иначе новый раздел открывался под ним невидимо (bigplan 77).
+  useEffect(() => {
+    if (!open) return;
+    const under = useUiStore.getState().section;
+    return useUiStore.subscribe((s) => {
+      if (s.section !== under) onClose();
+    });
+  }, [open, onClose]);
+
   const preview = useAwayPreview(open);
   const leaving = preview ? forecastText(preview) : '';
 
@@ -205,11 +218,14 @@ export function WarehousePopover(props: {
   const grid = platform?.grid ?? baseGrid;
   const growable = useMemo(() => (open ? upgradableStorages(grid) : []), [open, grid]);
 
-  if (!open) return null;
+  const section = useUiStore((s) => s.section);
+
+  const map = document.querySelector('.hud-map');
+  if (!open || !map) return null;
 
   const pinButton = (key: ResourceType) => {
     // У энергии закрепления нет: запас и так всегда в шапке.
-    if (key === 'energy') return <span className="w-7 shrink-0" />;
+    if (key === 'energy') return <span className="w-8 shrink-0 max-md:w-11" />;
     const pinned = isPinned(key);
     const refused = !pinned && pinLimitReached;
     return (
@@ -220,7 +236,7 @@ export function WarehousePopover(props: {
         disabled={refused}
         aria-pressed={pinned}
         aria-label={`${pinned ? 'Открепить' : 'Закрепить'}: ${RESOURCE_LABEL[key]}`}
-        className={`icon-btn hud-touch w-7 shrink-0 ${pinned ? 'text-cyber-green' : refused ? 'opacity-40' : 'text-cyber-text-dim'}`}
+        className={`icon-btn hud-touch shrink-0 max-md:w-11 ${pinned ? 'text-cyber-green' : refused ? 'opacity-40' : 'text-cyber-text-dim'}`}
         onClick={() => togglePin(key)}
         title={pinned ? 'Открепить' : refused ? `Закреплено максимум ${maxPins} ресурсов — открепите любой` : 'Закрепить в шапке'}
       >
@@ -252,28 +268,53 @@ export function WarehousePopover(props: {
   const held = filteredEntries.filter((e) => !full.includes(e) && (searching || isHeld(e))).sort((a, b) => fullIn(a) - fullIn(b));
   const none = searching ? [] : entries.filter((e) => !full.includes(e) && !isHeld(e));
 
-  return (
-    <div
+  /*
+   * Место и шапка — как у любого раздела (bigplan 77). Склад был листом со своим зелёным заголовком: на телефоне из-под
+   * него торчали кнопки меню, на компьютере он ложился наискось на открытый раздел. Поверх раздела он встаёт ровно, и
+   * «‹» возвращает к нему, а крестик над «Меню» закрывает и его: меню — дорога, а не место.
+   */
+  const close = () => {
+    onClose();
+    if (section === 'menu') useUiStore.getState().close();
+  };
+
+  return createPortal(
+    <aside
       ref={panelRef}
-      className="hud-warehouse absolute right-3 sm:right-4 top-full mt-2 w-[min(560px,calc(100vw-1.5rem))] max-h-[calc(100dvh-9.5rem-env(safe-area-inset-bottom))] md:max-h-[calc(100dvh-8rem)] cyber-panel z-50 flex flex-col"
+      className="hud-drawer hud-drawer--over absolute bottom-0 right-0 top-0 z-30 flex w-full flex-col border-l shadow-elev-4 sm:w-[400px] xl:w-[420px]"
       role="dialog"
       aria-label="Склад"
     >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-3 mb-3 flex-shrink-0">
-        <div className="text-sm text-cyber-green uppercase tracking-wider font-bold">
-          {ofPlatform ? `Склад: ${platformTitle(platform.name)}` : platform ? 'Склад базы' : 'Склад'}
-        </div>
-        <button 
-          type="button" 
-          className="p-1.5 rounded border border-cyber-gray/50 hover:border-cyber-red hover:bg-cyber-red/10 transition-colors" 
-          onClick={onClose} 
+      <div className="hud-drawer-header flex h-9 shrink-0 items-center gap-1 px-1">
+        {section !== null && (
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`Назад: ${SECTION_LABEL[section]}`}
+            className="hud-drawer-btn hud-drawer-back flex h-7 items-center rounded transition-colors hover:bg-black/10"
+          >
+            <ChevronLeft size={17} className="shrink-0" />
+            <span className="truncate">{SECTION_LABEL[section]}</span>
+          </button>
+        )}
+        <span className="hud-drawer-title flex min-w-0 flex-1 items-center justify-center gap-1.5 px-1 text-sm font-bold">
+          <GameIcon icon={MENU_ICON.warehouse} size={15} mono />
+          <span className="line-clamp-2 leading-tight">
+            {ofPlatform ? `Склад: ${platformTitle(platform.name)}` : platform ? 'Склад базы' : 'Склад'}
+          </span>
+        </span>
+        <button
+          type="button"
+          onClick={close}
           title="Закрыть (Esc)"
+          aria-label="Закрыть склад"
+          className="hud-drawer-btn flex h-7 w-7 items-center justify-center rounded transition-colors hover:bg-black/10"
         >
-          <X size={14} className="text-cyber-text-dim hover:text-cyber-red" />
+          <X size={17} />
         </button>
       </div>
 
+      <div className="hud-drawer-body min-h-0 flex-1 overflow-y-auto p-3">
       {platform && (
         <Segmented
           items={[
@@ -283,38 +324,38 @@ export function WarehousePopover(props: {
           value={ofPlatform ? 'platform' : 'base'}
           onChange={(id) => setShowBase(id === 'base')}
           label="Чей склад показать"
-          className="mb-3 flex-shrink-0"
+          className="mb-3 flex w-full"
         />
       )}
 
-      {/* Search */}
-      <div className="relative mb-3 flex-shrink-0">
+      <div className="relative mb-3">
         <Search size={14} className="absolute left-2.5 top-1/2 -translate-y-1/2 text-cyber-text-dim" />
         <input
           ref={searchInputRef}
           type="text"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Поиск ресурса..."
-          className="w-full pl-8 pr-3 py-2 bg-cyber-black/50 border border-cyber-gray/50 rounded text-sm text-cyber-text placeholder:text-cyber-text-dim focus:border-cyber-blue focus:outline-none"
+          placeholder="Поиск ресурса…"
+          className="hud-touch w-full py-2 pl-8 pr-9 text-sm"
         />
         {searchQuery && (
           <button
             type="button"
-            className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-cyber-text-dim hover:text-cyber-text"
+            className="icon-btn absolute right-0.5 top-1/2 -translate-y-1/2"
+            aria-label="Очистить поиск"
             onClick={() => setSearchQuery('')}
           >
-            <X size={12} />
+            <X size={14} />
           </button>
         )}
       </div>
 
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+      <div className="space-y-4">
         {!searching && !ofPlatform && leaving && preview && (
           <p className="text-sm text-cyber-text">
             {leaving}{' '}
             <span className="text-xs text-cyber-text-dim">
-              Без вас база идёт на {Math.round(preview.efficiency * 100)} % и не дольше {awaySpan(OFFLINE_MAX_SECONDS)}.
+              Без вас база идёт на {Math.round(preview.efficiency * 100)}% и не дольше {awaySpan(OFFLINE_MAX_SECONDS)}.
             </span>
           </p>
         )}
@@ -369,15 +410,16 @@ export function WarehousePopover(props: {
         )}
       </div>
 
-      {/* Footer */}
-      <div className="text-[11px] text-cyber-text-dim mt-3 pt-2 border-t border-cyber-gray/30 flex-shrink-0 flex items-center gap-2">
+      </div>
+      <div className="flex shrink-0 items-center gap-2 border-t border-edge px-3 py-2 text-xs text-cyber-text-dim">
         <Pin size={10} className="text-cyber-green" />
         <span>
           Закреплённые стоят в шапке
           {pinLimitReached && `. Их уже ${maxPins} — чтобы добавить, открепите любой`}
         </span>
       </div>
-      {isMobile && <div ref={noticeRef} className="flex-shrink-0" />}
-    </div>
+      {isMobile && <div ref={noticeRef} className="shrink-0" />}
+    </aside>,
+    map,
   );
 }

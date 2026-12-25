@@ -78,12 +78,11 @@ export function VaultPanel() {
           </span>
         </div>
         <div className="grid grid-cols-2 gap-2">
-          <ActionButton block tone="primary" onClick={() => setTransfer({ from: 'cash', to: 'vault' })}>
+          <ActionButton block onClick={() => setTransfer({ from: 'cash', to: 'vault' })}>
             Внести из кассы…
           </ActionButton>
           <ActionButton
             block
-            tone="info"
             reason={D(credits.available).lt(0.01) ? 'Свободных кредитов нет.' : null}
             onClick={() => setTransfer({ from: 'vault', to: 'cash' })}
           >

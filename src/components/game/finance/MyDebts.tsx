@@ -14,7 +14,7 @@ import type { Loan } from '../../../core/gameTypes.finance';
 import type { P2PLoan } from '../../../core/gameTypes.ai';
 import { LOAN_MISSED_PENALTY_PERCENT } from '../../../core/constants/financeParams';
 import { amountFromText, amountProblem, shortBy, snapToAll } from '../../../core/math/amountDraft';
-import { D, formatNumber } from '../../../core/math/format';
+import { D, formatNumber, formatPrice } from '../../../core/math/format';
 import { p2pBorrowTerms } from '../../../core/systems/p2pTerms';
 import { calculateEarlyPayoff, formatLoanSummary, generatePaymentSchedule, installmentLeft, isOwedDefault, loanOverpaymentPercent } from '../../../utils/loanCalculator';
 import { notify } from '../../../utils/notifications';
@@ -38,7 +38,7 @@ function BankDebt({ loan, cash }: { loan: Loan; cash: Decimal }) {
   const partial = !defaulted && next.lt(earlyPayoffAmount);
   const custom = snapToAll(amountFromText(text), D(totalRemaining).min(cash));
   const overpay = loanOverpaymentPercent(loan.interestRate, loan.termDays);
-  const short = (sum: Decimal) => (sum.gt(cash) ? `Не хватает ${formatNumber(shortBy(sum, cash))} ₡ в кассе базы.` : null);
+  const short = (sum: Decimal) => (sum.gt(cash) ? `Не хватает ${formatPrice(shortBy(sum, cash))} ₡ в кассе базы.` : null);
 
   const pay = (sum: Decimal) => {
     const result = makePayment(loan.id, sum);
@@ -90,8 +90,8 @@ function BankDebt({ loan, cash }: { loan: Loan; cash: Decimal }) {
             </ActionButton>
             <Meter value={progressPercent} max={100} tone="accent" />
             <p className="text-xs text-content-muted">
-              Выплачено {progressPercent.toFixed(1)} %, {overpayText(D(loan.principal).mul(overpay / 100), overpay, loan.termDays)}. Не хватит
-              в кассе на платёж — штраф {LOAN_MISSED_PENALTY_PERCENT.get()} % от остатка, третий пропуск — банк взыщет долг сам.
+              Выплачено {progressPercent.toFixed(1)}%, {overpayText(D(loan.principal).mul(overpay / 100), overpay, loan.termDays)}. Не хватит
+              в кассе на платёж — штраф {LOAN_MISSED_PENALTY_PERCENT.get()}% от остатка, третий пропуск — банк взыщет долг сам.
             </p>
             <div className="max-h-48 overflow-auto rounded-md border border-edge">
               <table className="data-table">

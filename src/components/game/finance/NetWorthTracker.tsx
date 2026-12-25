@@ -79,7 +79,7 @@ function NetWorthTrackerImpl() {
         {historyStats.period &&
           line(
             `Изменение ${historyStats.period}`,
-            `${change.gt(0) ? '+' : ''}${formatNumber(change)} ₡ (${historyStats.changePercent > 0 ? '+' : ''}${historyStats.changePercent.toFixed(2)} %)`,
+            `${change.gt(0) ? '+' : ''}${formatNumber(change)} ₡ (${historyStats.changePercent > 0 ? '+' : ''}${historyStats.changePercent.toFixed(2)}%)`,
             change.lt(0) ? 'text-danger' : 'text-accent',
           )}
         {line(`Больше всего ${historyStats.period}`, `${formatNumber(historyStats.high)} ₡`)}

@@ -172,7 +172,7 @@ export function PlatformBanner() {
               {opened ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
             </button>
           )}
-          <button type="button" onClick={() => setActivePlatform(null)} className="btn btn-info hud-touch shrink-0 px-3 py-1 text-xs">
+          <button type="button" onClick={() => setActivePlatform(null)} className="btn hud-touch shrink-0 px-3 py-1 text-xs">
             <Home size={14} /> На базу
           </button>
         </div>

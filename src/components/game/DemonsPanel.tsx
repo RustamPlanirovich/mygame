@@ -7,6 +7,7 @@ import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { demonMasteryProgress } from '../../core/systems/demonMastery';
 import { PlaceLink } from './PlaceLink';
+import { Switch } from '../ui';
 import { GameIcon, IconText } from '../ui/icons';
 import { NightShiftPreview } from './icarus/NightShiftPreview';
 import { BrokerIncome } from './market/BrokerCard';
@@ -97,16 +98,17 @@ export function DemonsPanel() {
           }
 
           return (
-            <div key={id} className={`cyber-panel p-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:border-edge-strong transition-colors ${active ? (paid ? 'border-accent/60' : 'border-danger/60') : ''}`}>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center gap-1.5">
-                  <div className="text-sm text-content-primary font-semibold truncate">{def.name}</div>
-                  {active && (
-                    <span className={`shrink-0 text-2xs ${effective ? 'text-accent' : 'text-danger'}`}>
-                      {!effective ? 'стоит: не хватает энергии' : id === 'night_shift' ? 'ждёт вашего ухода' : 'работает'}
-                    </span>
-                  )}
-                </div>
+            <div key={id} className={`cyber-panel p-2 ${active ? (paid ? 'border-accent/60' : 'border-danger/60') : ''}`}>
+              {/* Переключатель — в строке с именем: столбик «Включить» во всю ширину не говорил, что включено (bigplan 77). */}
+              <Switch checked={active} onChange={() => toggleDemon(id)} className="py-0.5">
+                <span className="font-semibold">{def.name}</span>
+                {active && (
+                  <span className={`ml-1.5 text-2xs ${effective ? 'text-accent' : 'text-danger'}`}>
+                    {!effective ? 'стоит: не хватает энергии' : id === 'night_shift' ? 'ждёт вашего ухода' : 'работает'}
+                  </span>
+                )}
+              </Switch>
+              <div className="min-w-0">
                 <div className="text-xs text-content-secondary mt-0.5">
                   <IconText>{def.description}</IconText>
                 </div>
@@ -148,13 +150,6 @@ export function DemonsPanel() {
                   аренда {formatNumber(def.energyPerSecond)}<GameIcon icon="⚡" />/с
                 </div>
               </div>
-
-              <button
-                className="cyber-button text-xs py-1.5 px-3 w-full sm:w-auto sm:min-w-[100px] shrink-0"
-                onClick={() => toggleDemon(id)}
-              >
-                {active ? 'Выключить' : 'Включить'}
-              </button>
             </div>
           );
         })}

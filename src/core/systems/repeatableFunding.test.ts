@@ -136,12 +136,12 @@ describe('что даёт уровень', () => {
     });
     setTuningOverrides({ 'repeatable.neural_networks.value_per_level': 0.05 });
     expect(getTotalRepeatableBonuses(levels).researchSpeedMultiplier).toBe(1.5);
-    expect(repeatableEffectText(REPEATABLE_RESEARCHES.neural_networks, 10)).toBe('Очки исследований +50 %');
+    expect(repeatableEffectText(REPEATABLE_RESEARCHES.neural_networks, 10)).toBe('Очки исследований +50%');
   });
 
   it('расход энергии уменьшается, и знак это говорит', () => {
-    expect(repeatableEffectText(REPEATABLE_RESEARCHES.energy_optimization, 3)).toBe('Расход энергии −3 %');
-    expect(repeatableEffectText(REPEATABLE_RESEARCHES.dark_matter_manipulation, 1)).toContain('+1.5 %');
+    expect(repeatableEffectText(REPEATABLE_RESEARCHES.energy_optimization, 3)).toBe('Расход энергии −3%');
+    expect(repeatableEffectText(REPEATABLE_RESEARCHES.dark_matter_manipulation, 1)).toContain('+1.5%');
   });
 
   it('«Манипуляция Тёмной Материей» действует на тёмную материю', () => {

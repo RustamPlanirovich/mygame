@@ -39,9 +39,7 @@ export function TradedGoods({ onPick }: { onPick: (good: TradeResourceType) => v
             type="button"
             aria-pressed={resource === selected}
             onClick={() => onPick(resource)}
-            className={`hud-touch flex min-w-0 items-center justify-between gap-1.5 rounded border px-2 py-1 text-left text-xs hover:border-edge-strong ${
-              resource === selected ? 'border-info bg-info/10' : 'border-edge'
-            }`}
+            className="pick hud-touch flex min-w-0 items-center justify-between gap-1.5 px-2 py-1 text-xs"
           >
             <span className="min-w-0 break-words text-content-primary">{RESOURCE_NAMES[resource]}</span>
             <span className="shrink-0 text-right tabular-nums text-content-muted">

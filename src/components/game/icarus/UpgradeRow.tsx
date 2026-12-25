@@ -8,7 +8,7 @@
 
 import type { ReactNode } from 'react';
 import Decimal from 'break_eternity.js';
-import { formatNumber } from '../../../core/math/format';
+import { formatPrice } from '../../../core/math/format';
 import type { ResourceType } from '../../../core/gameTypes';
 import { resourceLabel } from '../../../core/i18n/label';
 import { useGameStore } from '../../../features/gameStore';
@@ -20,7 +20,7 @@ export const percentUp = (multiplier: number) => `+${Math.round((multiplier - 1)
 
 // Название — впереди: «1.55K сталь» просит падежа, которого у подписей ресурсов нет.
 const withName = (res: string, amount: Decimal) =>
-  res === 'energy' ? `${formatNumber(amount)} ⚡` : `${resourceLabel(res).toLocaleLowerCase('ru')} ${formatNumber(amount)}`;
+  res === 'energy' ? `${formatPrice(amount)} ⚡` : `${resourceLabel(res).toLocaleLowerCase('ru')} ${formatPrice(amount)}`;
 
 /** Цена и недостача словами. Списывает покупка с того же склада, поэтому и сверяемся с ним. */
 export function useUpgradePrice(cost: UpgradePrice): { price: string; missing: string } {
@@ -80,7 +80,7 @@ export function UpgradeRow({
       ) : (
         <button
           type="button"
-          className="cyber-button min-w-[104px] max-w-[45%] shrink-0 flex-col gap-0 px-3 py-1.5 text-xs"
+          className="btn hud-touch min-w-[104px] max-w-[45%] shrink-0 flex-col gap-0 px-3 py-1.5 text-xs"
           disabled={reason !== ''}
           onClick={onBuy}
         >

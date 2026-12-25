@@ -9,7 +9,7 @@ import {
   getEvolutionMultiplier,
   getNextEvolution,
 } from '../../../core/constants/buildingEvolutions';
-import { formatNumber } from '../../../core/math/format';
+import { formatPrice } from '../../../core/math/format';
 import { Fold, Meter } from '../../ui';
 import { IconText } from '../../ui/icons';
 import type { BuildingTileContext } from './model';
@@ -82,8 +82,8 @@ export function EvolutionBlock({ ctx }: { ctx: BuildingTileContext }) {
           <p className="text-content-muted">
             Цена:{' '}
             {[
-              cost.credits ? `${formatNumber(cost.credits)} ₡` : null,
-              cost.quantum_points ? `${formatNumber(cost.quantum_points)} QP` : null,
+              cost.credits ? `${formatPrice(cost.credits)} ₡` : null,
+              cost.quantum_points ? `${formatPrice(cost.quantum_points)} QP` : null,
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -91,7 +91,7 @@ export function EvolutionBlock({ ctx }: { ctx: BuildingTileContext }) {
         )}
         {/* Платят тем, что переживает перезапуск, а сама она — нет (bigplan 77). */}
         <p className="text-content-muted">Действует до перезапуска: здание уйдёт вместе с базой.</p>
-        <button type="button" disabled={reason !== null} onClick={() => evolve(coord)} className="btn btn-info btn-block hud-touch">
+        <button type="button" disabled={reason !== null} onClick={() => evolve(coord)} className="btn btn-block hud-touch">
           Эволюционировать
         </button>
         {reason && <p className="text-warning">{reason}</p>}

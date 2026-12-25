@@ -8,7 +8,7 @@
  * проводит `financeStore.settlePurchase`: сначала все проверки сделки, потом касса, потом счёт вместе с позицией.
  */
 import type Decimal from 'break_eternity.js';
-import { D, formatNumber } from '../math/format';
+import { D, formatHave, formatNumber, formatPrice } from '../math/format';
 
 export interface TopUpPlan {
   /** Сколько спишется со счёта в банке. */
@@ -44,5 +44,5 @@ export function topUpText(plan: TopUpPlan): string | null {
 export function shortageText(cost: Decimal, account: Decimal, cash: Decimal | null): string {
   const have = cash === null ? D(account) : purchasePower(account, cash);
   const where = cash === null ? 'на счёте в банке' : 'на счёте в банке и в кассе базы вместе';
-  return `Нужно ${formatNumber(cost)} ₡, а ${where} ${formatNumber(have)} ₡.`;
+  return `Нужно ${formatPrice(cost)} ₡, а ${where} ${formatHave(have)} ₡.`;
 }

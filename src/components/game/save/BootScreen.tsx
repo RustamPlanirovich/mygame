@@ -46,7 +46,7 @@ export function BootScreen({
   return (
     <div className="flex h-[100dvh] items-center justify-center bg-cyber-black p-4">
       <div className="max-w-sm space-y-3 text-center" role={onRetry ? 'alert' : 'status'}>
-        <div className={onRetry ? 'text-base font-semibold text-content-primary' : 'text-cyan-400'}>{title}</div>
+        <div className={onRetry ? 'text-base font-semibold text-content-primary' : 'text-info'}>{title}</div>
         {message && <p className="text-sm text-content-muted">{message}</p>}
         {onRetry && (
           <button type="button" onClick={onRetry} disabled={busy} className="btn-primary w-full">

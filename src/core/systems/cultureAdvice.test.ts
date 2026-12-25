@@ -108,11 +108,11 @@ describe('слова к факторам счастья', () => {
     const { factors } = calculateHappiness(inputs({ workModes: { overclock: 0.25, economy: 0 } }));
     // Нажимается: кто именно в форсаже, видно только в «Зданиях» с отбором (bigplan 77).
     expect(happinessReason(factors[0])).toMatchObject({
-      name: 'Здания в форсаже', why: '25 % шахт и заводов; если все — −20', target: { to: 'buildings', filter: 'overclock' },
+      name: 'Здания в форсаже', why: '25% шахт и заводов; если все — −20', target: { to: 'buildings', filter: 'overclock' },
     });
     // Уже все — хвост повторил бы число рядом (bigplan 77).
     const all = calculateHappiness(inputs({ workModes: { overclock: 1, economy: 0 } })).factors[0];
-    expect(happinessReason(all).why).toBe('100 % шахт и заводов');
+    expect(happinessReason(all).why).toBe('100% шахт и заводов');
     setTuningOverrides({ 'culture.overclock_penalty': 0, 'culture.economy_mode_bonus': 0 });
     expect(work(1, 1)).toEqual([]);
     setTuningOverrides({});
@@ -126,13 +126,13 @@ describe('слова к факторам счастья', () => {
     expect(clean(0.86)).toEqual([['clean_energy', 5]]);
     expect(clean(1, 100)).toEqual([['ecology', -20], ['clean_energy', 5]]);
     const why = (share: number) => happinessReason(calculateHappiness(inputs({ cleanEnergyShare: share })).factors[0]).why;
-    expect(why(0.57)).toBe('57 % энергии от солнца; больше 80 % — +5');
-    expect(why(0.9)).toBe('90 % энергии от солнца');
+    expect(why(0.57)).toBe('57% энергии от солнца; больше 80% — +5');
+    expect(why(0.9)).toBe('90% энергии от солнца');
     // Не «80 %» рядом с «больше 80 %»: доля округляется вниз (bigplan 77).
-    expect(why(0.796)).toMatch(/^79 % /);
+    expect(why(0.796)).toMatch(/^79% /);
     // Зная выработку, говорим дело. Ровно 1 дал бы четыре пятых, а нужно больше них.
     const sunny = calculateHappiness(inputs({ cleanEnergyShare: 0.796 })).factors[0];
-    expect(happinessReason(sunny, { output: 50, share: 0.796 }).why).toBe('79 % энергии от солнца; ещё +1.10 ⚡/с от панелей — и будет +5');
+    expect(happinessReason(sunny, { output: 50, share: 0.796 }).why).toBe('79% энергии от солнца; ещё +1.10 ⚡/с от панелей — и будет +5');
     setTuningOverrides({ 'culture.clean_energy_most_bonus': 0 });
     expect(clean(0.86)).toEqual([['clean_energy', 2]]);
     setTuningOverrides({});
@@ -155,7 +155,7 @@ describe('что ещё подняло бы счастье (bigplan 77)', () => 
     }));
     const all = chances([]);
     expect(all.map((c) => c.id)).toEqual(['clean_energy', 'economy', 'work_economy']);
-    expect(all[0].text).toBe('сейчас 0 % от солнца; ещё +100 ⚡/с от панелей — и будет +2');
+    expect(all[0].text).toBe('сейчас 0% от солнца; ещё +100 ⚡/с от панелей — и будет +2');
     expect(all[1].text).toMatch(/^на счету 27.00K ₡, от 100.000 ₡ при работающей базе — \+5$/);
     expect(all[2].target).toEqual({ to: 'placed', buildingId: 'miner_mk1' });
     const active = ['clean_energy', 'economy_stable', 'work_economy'].map((id) => ({ id, source: '', category: 'economy' as const, value: 1, description: '' }));

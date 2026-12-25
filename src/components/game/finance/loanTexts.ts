@@ -38,7 +38,7 @@ export function dueText(dueDate: number, now = Date.now()): { late: boolean; tex
 
 /** «переплата 384 ₡ (0.4 %) за 7 дней» — одними словами у банка и у игроков, чтобы их можно было сравнить (bigplan 77). */
 export const overpayText = (sum: Decimal, percent: number, termDays: number) =>
-  `переплата ${formatNumber(sum)} ₡ (${percent.toFixed(1)} %) за ${daysText(termDays)}`;
+  `переплата ${formatNumber(sum)} ₡ (${percent.toFixed(1)}%) за ${daysText(termDays)}`;
 
 /** «Не хватает 1.92 ₡» вместо двух одинаковых округлённых сумм: «нужно 200.82K, там 200.82K» (bigplan 77). */
 export const vaultShortText = (need: Decimal, vaultFree: Decimal, purpose = '') =>

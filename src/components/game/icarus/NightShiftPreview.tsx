@@ -16,7 +16,7 @@ export function NightShiftPreview() {
   const whole = preview.efficiency >= best - 0.005;
   return (
     <div className="mt-0.5 text-xs text-content-primary">
-      На вашей базе: {Math.round(preview.efficiency * 100)} %
+      На вашей базе: {Math.round(preview.efficiency * 100)}%
       {whole
         ? `, ${wholeNumber(fee)} энергии/с из избытка ${wholeNumber(spare)}/с.`
         : ` — на всю смену не хватает избытка энергии: нужно ${wholeNumber(fee)}/с.`}

@@ -195,7 +195,7 @@ describe('прогресс концовки (bigplan 73)', () => {
     expect(progress('rebirth_cycle', { technologies: { ai_restoration: true } })).toBe(50);
   });
 
-  it('100 % — только у выполненной: без одного контракта и при военной политике — 99', () => {
+  it('100% — только у выполненной: без одного контракта и при военной политике — 99', () => {
     expect(progress('liberator', { contracts: 499 })).toBe(99);
     expect(progress('liberator', { contracts: 500, activePolicies: ['aggressive_expansion'] })).toBe(99);
     expect(progress('liberator', { contracts: 500 })).toBe(100);

@@ -29,7 +29,7 @@ const FEE = FINANCE_CONFIG.STOCK_TRADING_FEE;
 /** Та же ставка, по которой придёт выплата: у владельца советника она отличается от биржевой. */
 const dividendPercent = (stock: Parameters<typeof getEffectiveDividendYield>[0]) => {
   const hourly = dividendHourlyRate(getEffectiveDividendYield(stock));
-  return hourly > 0 ? `${(hourly * 100).toFixed(2)} %` : '—';
+  return hourly > 0 ? `${(hourly * 100).toFixed(2)}%` : '—';
 };
 
 const signTone = (value: number) => (value > 0 ? 'text-accent' : value < 0 ? 'text-danger' : 'text-content-secondary');
@@ -105,7 +105,7 @@ function Deal({ stock, cash, onClose }: { stock: Stock; cash: Decimal; onClose: 
           <div className="text-xs text-content-muted">
             <span className="font-mono tabular-nums">{formatNumber(price)}</span> ₡{' '}
             <span className={`font-mono tabular-nums ${signTone(stock.dayChange)}`}>
-              {stock.dayChange > 0 ? '+' : ''}{stock.dayChange.toFixed(1)} %
+              {stock.dayChange > 0 ? '+' : ''}{stock.dayChange.toFixed(1)}%
             </span>{' '}
             · дивиденды {dividendPercent(stock)} в час
           </div>
@@ -134,7 +134,7 @@ function Deal({ stock, cash, onClose }: { stock: Stock; cash: Decimal; onClose: 
           </div>
           {buyShares.gt(0) && (
             <p className="text-xs text-content-muted">
-              {topUpText(topUpPlan(cost, D(account), cash))} С комиссией {(FEE * 100).toFixed(1)} %. {incomeText}
+              {topUpText(topUpPlan(cost, D(account), cash))} С комиссией {(FEE * 100).toFixed(1)}%. {incomeText}
             </p>
           )}
           <ActionButton block tone="primary" reason={buyReason} onClick={buy}>
@@ -149,7 +149,7 @@ function Deal({ stock, cash, onClose }: { stock: Stock; cash: Decimal; onClose: 
               Все
             </button>
           </div>
-          {sellShares.gt(0) && own.gt(0) && <p className="text-xs text-content-muted">Придёт в кассу базы, комиссия {(FEE * 100).toFixed(1)} %.</p>}
+          {sellShares.gt(0) && own.gt(0) && <p className="text-xs text-content-muted">Придёт в кассу базы, комиссия {(FEE * 100).toFixed(1)}%.</p>}
           <ActionButton block reason={sellReason} onClick={sell}>
             {sellShares.gt(0) && own.gt(0) ? `Продать за ${formatNumber(proceeds)} ₡` : 'Продать'}
           </ActionButton>
@@ -227,7 +227,7 @@ export function StockMarket({ cash }: { cash: Decimal }) {
             type="button"
             aria-pressed={sector === chip.id}
             onClick={() => setSector(chip.id)}
-            className={`btn hud-touch px-2 text-xs ${sector === chip.id ? 'btn-info' : ''}`}
+            className="btn hud-touch px-2 text-xs"
           >
             {chip.label}
           </button>
@@ -269,7 +269,7 @@ export function StockMarket({ cash }: { cash: Decimal }) {
                     </td>
                     <td className="whitespace-nowrap text-right font-mono text-xs tabular-nums">{formatNumber(D(stock.currentPrice))}</td>
                     <td className={`whitespace-nowrap text-right font-mono text-xs tabular-nums ${signTone(stock.dayChange)}`}>
-                      {stock.dayChange > 0 ? '+' : ''}{stock.dayChange.toFixed(1)} %
+                      {stock.dayChange > 0 ? '+' : ''}{stock.dayChange.toFixed(1)}%
                     </td>
                     <td className="whitespace-nowrap text-right font-mono text-xs tabular-nums text-accent">{dividendPercent(stock)}</td>
                   </tr>

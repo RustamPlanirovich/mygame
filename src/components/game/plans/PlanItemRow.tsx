@@ -245,17 +245,17 @@ export function PlanItemRow({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-1">
           {!done && <TakeButton step={step} />}
           <button
             type="button"
             onClick={() => onTogglePinned(!item.pinned)}
             title={item.pinned ? 'Открепить' : 'Закрепить сверху'}
             aria-label={item.pinned ? 'Открепить' : 'Закрепить сверху'}
-            className="icon-btn h-6 w-6"
+            className="icon-btn h-7 w-7"
             style={{ color: item.pinned ? 'var(--warning)' : undefined }}
           >
-            <Pin size={12} />
+            <Pin size={14} />
           </button>
           {/*
             Удаление в два клика: пункты стоят вплотную, и промах по крестику стирал бы
@@ -267,10 +267,10 @@ export function PlanItemRow({
             onBlur={() => setConfirmRemove(false)}
             title={confirmRemove ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить пункт'}
             aria-label="Удалить пункт"
-            className={confirmRemove ? 'btn btn-xs whitespace-nowrap' : 'icon-btn h-6 w-6'}
+            className={confirmRemove ? 'btn hud-touch whitespace-nowrap px-2 py-1 text-xs' : 'icon-btn h-7 w-7'}
             style={{ color: confirmRemove ? 'var(--danger)' : undefined }}
           >
-            {confirmRemove ? 'Удалить?' : <Trash2 size={12} />}
+            {confirmRemove ? 'Удалить?' : <Trash2 size={14} />}
           </button>
         </div>
       </div>

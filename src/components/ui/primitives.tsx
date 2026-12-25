@@ -142,7 +142,7 @@ export function Segmented<T extends string | number>({
   label,
   className = '',
 }: {
-  items: readonly { id: T; label: ReactNode; disabled?: boolean }[];
+  items: readonly { id: T; label: ReactNode; badge?: ReactNode; disabled?: boolean }[];
   value: T;
   onChange: (id: T) => void;
   /** Что выбирают — для читалки с экрана. */
@@ -162,6 +162,7 @@ export function Segmented<T extends string | number>({
           className="segmented-item"
         >
           {item.label}
+          {item.badge != null && <span className="ml-1.5 tabular-nums text-content-muted">{item.badge}</span>}
         </button>
       ))}
     </div>
@@ -176,13 +177,16 @@ export function Switch({
   checked,
   onChange,
   children,
+  label,
   hint,
   disabled = false,
   className = '',
 }: {
   checked: boolean;
   onChange: (checked: boolean) => void;
-  children: ReactNode;
+  children?: ReactNode;
+  /** Имя для читалки с экрана — там, где подпись уже стоит рядом и строка занята ею (карточка правила). */
+  label?: string;
   /** Вторая строка: что даёт, почему нельзя. */
   hint?: ReactNode;
   disabled?: boolean;
@@ -193,14 +197,17 @@ export function Switch({
       type="button"
       role="switch"
       aria-checked={checked}
+      aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`switch-row hud-touch ${className}`}
+      className={`switch-row hud-touch ${children ? '' : 'switch-row--bare'} ${className}`}
     >
-      <span className="min-w-0 flex-1 text-left">
-        {children}
-        {hint && <span className="block text-xs text-content-muted">{hint}</span>}
-      </span>
+      {children && (
+        <span className="min-w-0 flex-1 text-left">
+          {children}
+          {hint && <span className="block text-xs font-normal text-content-muted">{withIcons(hint)}</span>}
+        </span>
+      )}
       <span aria-hidden="true" className="switch-track">
         <span className="switch-thumb" />
       </span>
@@ -596,7 +603,8 @@ export function ActionButton({
   title,
   children,
 }: {
-  tone?: 'default' | 'primary' | 'info' | 'danger' | 'ghost';
+  /** Голубой заливки нет: она спорила с зелёной, и главных кнопок на экране выходило две (bigplan 77). */
+  tone?: 'default' | 'primary' | 'danger' | 'ghost';
   reason?: string | null;
   block?: boolean;
   small?: boolean;
@@ -606,7 +614,7 @@ export function ActionButton({
   children: ReactNode;
 }) {
   const reasonId = useId();
-  const toneClass = { default: '', primary: 'btn-primary', info: 'btn-info', danger: 'btn-danger', ghost: 'btn-ghost' }[tone];
+  const toneClass = { default: '', primary: 'btn-primary', danger: 'btn-danger', ghost: 'btn-ghost' }[tone];
   return (
     <div className={`${block ? 'w-full' : 'inline-flex flex-col items-start'} ${className}`}>
       <button
@@ -621,7 +629,7 @@ export function ActionButton({
       </button>
       {reason && (
         <p id={reasonId} className="mt-0.5 text-xs text-warning">
-          {reason}
+          {withIcons(reason)}
         </p>
       )}
     </div>

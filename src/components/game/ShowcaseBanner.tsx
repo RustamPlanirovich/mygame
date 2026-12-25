@@ -71,7 +71,7 @@ export function ShowcaseBanner() {
               Только вид: база, сейв и игра не затронуты
             </div>
           </div>
-          <button type="button" onClick={close} className="btn btn-xs shrink-0">
+          <button type="button" onClick={close} className="btn hud-touch shrink-0">
             <GameIcon icon="←" /> К базе
           </button>
         </div>

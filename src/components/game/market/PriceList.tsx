@@ -54,7 +54,7 @@ export function PriceList() {
       {chart && (
         <>
           <PriceHistoryChart resource={chart} />
-          <button type="button" className="btn btn-info hud-touch text-xs" onClick={() => trade(chart)}>
+          <button type="button" className="btn hud-touch text-xs" onClick={() => trade(chart)}>
             Торговать: {RESOURCE_NAMES[chart]}
           </button>
           <ul className="max-h-96 overflow-auto">

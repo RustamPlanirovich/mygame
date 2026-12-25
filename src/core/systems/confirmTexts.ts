@@ -12,7 +12,7 @@ import type { Building, GameState, MegastructureFunds, MegastructureId, Repeatab
 import { MEGASTRUCTURES } from '../constants/megastructures';
 import { costLabel } from '../i18n/costLabel';
 import { resourceLabel } from '../i18n/label';
-import { formatNumber } from '../math/format';
+import { formatHave, formatNumber } from '../math/format';
 import { downgradeRefund, upgradePrice } from './baseStock';
 import { DOWNGRADE_REFUND_RATE } from './construction';
 import { paidShare } from './funding';
@@ -26,8 +26,8 @@ export function formatRefund(
 ): string {
   const parts = Object.entries(refund)
     .filter(([, amount]) => amount && amount.gt(0))
-    .map(([res, amount]) => `${resourceLabel(res)} ${formatNumber(amount!)}`);
-  if (credits.gt(0)) parts.push(`кредиты ${formatNumber(credits)}`);
+    .map(([res, amount]) => `${resourceLabel(res)} ${formatHave(amount!)}`);
+  if (credits.gt(0)) parts.push(`кредиты ${formatHave(credits)}`);
   return parts.join(', ');
 }
 
@@ -42,7 +42,7 @@ interface Refund {
  */
 export function formatRefundRange(least: Refund, most: Refund): string {
   const range = (from: Decimal, to: Decimal): string => {
-    const [a, b] = [formatNumber(from), formatNumber(to)];
+    const [a, b] = [formatHave(from), formatHave(to)];
     return a === b ? a : `${a}–${b}`;
   };
   const parts = Object.entries(most.refund)
@@ -165,7 +165,7 @@ export function withdrawQuestion(
   if (Object.keys(stay).length > 0) blocks.push({ tone: 'keep', title: 'Не поместится на склад и останется во взносах', items: list(stay) });
   return {
     title: `Забрать внесённое: ${MEGASTRUCTURES[id].name}?`,
-    message: `Внесено станет ${percent(stay)} % вместо ${percent(state.megastructures.funds[id])} %.`,
+    message: `Внесено станет ${percent(stay)}% вместо ${percent(state.megastructures.funds[id])}%.`,
     blocks,
   };
 }

@@ -39,15 +39,15 @@ describe('реплики боя', () => {
     expect(say('first_wave_repelled', S())).toContain('Корпус цел');
     patch({ combat: { ...S().combat, baseHp: D(70) } });
     expect(say('first_wave_repelled', S())).not.toContain('Корпус цел');
-    expect(say('first_wave_repelled', S())).toContain('70 %');
+    expect(say('first_wave_repelled', S())).toContain('70%');
     expect(say('first_wave_repelled', S())).not.toContain('каждой волной');
   });
 
-  it('прочность на нуле — это «корпус разбит», а не «осталось 0 %» (bigplan 71)', () => {
+  it('прочность на нуле — это «корпус разбит», а не «осталось 0%» (bigplan 71)', () => {
     for (const hp of [0, 0.4]) {
       patch({ combat: { ...S().combat, baseHp: D(hp), baseMaxHp: D(100) } });
       expect(say('first_wave_repelled', S())).toContain('Корпус разбит');
-      expect(say('first_wave_repelled', S())).not.toContain('0 %');
+      expect(say('first_wave_repelled', S())).not.toContain('0%');
     }
   });
 

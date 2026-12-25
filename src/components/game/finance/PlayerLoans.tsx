@@ -21,7 +21,7 @@ import { ToVaultButton } from './ToVaultButton';
 import type { TransferPreset } from './TransferModal';
 
 /** Только для того, кто даёт: он ставку и назначает. Заёмщику цена названа переплатой — её можно сравнить с банком. */
-const terms = (rate: number, days: number) => `${(rate * 100).toFixed(1)} % годовых · ${daysText(days)}`;
+const terms = (rate: number, days: number) => `${(rate * 100).toFixed(1)}% годовых · ${daysText(days)}`;
 
 /** Одно действие с сейфом за раз: второе нажатие до ответа — это второй заём. */
 function useVaultAction() {
@@ -47,8 +47,8 @@ function MarketSummary() {
     <Fold title="Сводка по займам игроков">
       <p className="text-xs text-content-muted">
         Предложений: {stats.openOffers}, в них {formatNumber(D(stats.availableAmount))} ₡. Средняя ставка{' '}
-        {(stats.averageRate * 100).toFixed(1)} % годовых. Всего сделок: {stats.totalLoans}. Комиссия выдачи — 1 % суммы, возврата —
-        1 % процентов; сам долг возвращается полностью.
+        {(stats.averageRate * 100).toFixed(1)}% годовых. Всего сделок: {stats.totalLoans}. Комиссия выдачи — 1% суммы, возврата —
+        1% процентов; сам долг возвращается полностью.
       </p>
     </Fold>
   );
@@ -115,7 +115,7 @@ export function BorrowFromPlayers({ onTransfer }: { onTransfer: (preset: Transfe
                 <p className="text-xs text-content-muted">
                   {offer.lenderName} · репутация от {offer.minCreditScore} · предложение открыто до {shortDate(offer.expiresAt)}
                 </p>
-                <ActionButton block tone="primary" reason={refusal(offer)} onClick={() => void perform(() => borrow(offer))}>
+                <ActionButton block reason={refusal(offer)} onClick={() => void perform(() => borrow(offer))}>
                   Взять
                 </ActionButton>
                 {!busy && reputation >= offer.minCreditScore && <ToVaultButton need={collateral} have={vaultFree} onTransfer={onTransfer} />}
@@ -177,7 +177,7 @@ export function LendToPlayers({ onTransfer }: { onTransfer: (preset: TransferPre
     busy ? 'Ждём ответа…'
     : amount.lte(0) ? amountProblem(form.amount)
     : amount.lt(MIN_LOAN_AMOUNT) || amount.gt(MAX_LOAN_AMOUNT) ? `Сумма — от ${formatNumber(D(MIN_LOAN_AMOUNT))} до ${formatNumber(D(MAX_LOAN_AMOUNT))} ₡.`
-    : !within(rate, MIN_INTEREST_RATE, MAX_INTEREST_RATE) ? `Ставка — от ${MIN_INTEREST_RATE * 100} до ${MAX_INTEREST_RATE * 100} % годовых.`
+    : !within(rate, MIN_INTEREST_RATE, MAX_INTEREST_RATE) ? `Ставка — от ${MIN_INTEREST_RATE * 100} до ${MAX_INTEREST_RATE * 100}% годовых.`
     : !within(days, MIN_TERM_DAYS, MAX_TERM_DAYS) ? `Срок — от ${MIN_TERM_DAYS} до ${MAX_TERM_DAYS} дней.`
     : !within(reputation, 300, 850) ? 'Репутация — от 300 до 850.'
     : amount.gt(vaultFree) ? vaultShortText(amount, vaultFree)

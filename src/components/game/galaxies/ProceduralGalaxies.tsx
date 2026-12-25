@@ -1,7 +1,7 @@
 /** Процедурные галактики (после третьего вознесения): общий итог с пределом, поиск новой и список. */
 import { isSandboxMap } from '../../../core/constants/maps';
 import { localizeGeneratedName, specialFeatureLabel } from '../../../core/i18n/label';
-import { D, formatNumber } from '../../../core/math/format';
+import { D, formatPrice } from '../../../core/math/format';
 import { galaxyBonusReport, specialFeatureText } from '../../../core/systems/galaxyBonuses';
 import { useGameStore } from '../../../features/gameStore';
 import { getDiscoveryCost, getSpecialFeatureColor } from '../../../utils/galaxyGenerator';
@@ -21,7 +21,7 @@ export function ProceduralJump({ costMultiplier, onJump }: { costMultiplier: num
   return (
     <button type="button" className="place-link block text-left" onClick={onJump}>
       Процедурные: открыто {galaxies.filter((g) => g.discovered).length} · следующая{' '}
-      {formatNumber(nextOf(galaxies.length, costMultiplier).cost)} ₡<span aria-hidden="true"> ▸</span>
+      {formatPrice(nextOf(galaxies.length, costMultiplier).cost)} ₡<span aria-hidden="true"> ▸</span>
     </button>
   );
 }
@@ -79,9 +79,9 @@ export function ProceduralGalaxies({ costMultiplier }: { costMultiplier: number 
           block
           tone="primary"
           onClick={openNext}
-          reason={sandbox ?? (lack.gt(0) ? `Не хватает ${formatNumber(lack)} ₡` : null)}
+          reason={sandbox ?? (lack.gt(0) ? `Не хватает ${formatPrice(lack)} ₡` : null)}
         >
-          Открыть галактику №{number} · {formatNumber(cost)} ₡
+          Открыть галактику №{number} · {formatPrice(cost)} ₡
         </ActionButton>
       )}
 
@@ -105,7 +105,7 @@ export function ProceduralGalaxies({ costMultiplier }: { costMultiplier: number 
             {gives.length > 0 && <p className="text-accent">{gives.map(({ text }) => text).join(' · ')}</p>}
             {galaxy.discovered && feature && <p className="text-content-muted">{specialFeatureText(feature)}</p>}
             {!galaxy.discovered && (
-              <ActionButton tone="primary" onClick={() => explore(galaxy.galaxyNumber)} reason={sandbox}>
+              <ActionButton onClick={() => explore(galaxy.galaxyNumber)} reason={sandbox}>
                 Исследовать
               </ActionButton>
             )}

@@ -167,7 +167,7 @@ export function repeatableBulk(
 /** «+3 %» — сколько дают `levels` уровней. */
 export function repeatablePercentText(research: RepeatableResearch, levels: number): string {
   const percent = Math.round(research.valuePerLevel * levels * 1000) / 10;
-  return `${levels === 0 || percent === 0 ? '+0' : `${research.effect.less ? '−' : '+'}${percent}`} %`;
+  return `${levels === 0 || percent === 0 ? '+0' : `${research.effect.less ? '−' : '+'}${percent}`}%`;
 }
 
 /** «Скорость зданий базы +3 %» — эффект `levels` уровней словами. */

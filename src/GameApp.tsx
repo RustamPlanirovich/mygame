@@ -20,7 +20,6 @@ import { useAudio } from './hooks/useAudio';
 import { SidePanel } from './components/game/SidePanel';
 import { QuickRail } from './components/game/QuickRail';
 import { Toasts } from './components/game/Toasts';
-import { MarketOfferToast } from './components/game/MarketOfferToast';
 import { SignalOverlay } from './components/game/SignalOverlay';
 import { Minimap } from './components/game/Minimap';
 import { FlowLegend } from './components/game/FlowLegend';
@@ -362,7 +361,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       </div>
       {/* FPS Counter (F3 в dev режиме) */}
       {showFPS && (
-        <div className="fixed bottom-2 left-1/2 z-50 -translate-x-1/2 rounded bg-black/80 px-2 py-1 font-mono text-xs text-green-400">
+        <div className="fixed bottom-2 left-1/2 z-50 -translate-x-1/2 rounded bg-black/80 px-2 py-1 font-mono text-xs text-accent">
           FPS: {getFPS()}
         </div>
       )}
@@ -462,10 +461,6 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           {/* Одна очередь сообщений: уведомления, события, сигнал перехвата, бусты (Scens/17, §3.6) */}
           <QuietBoundary label="Сообщения">
             <Toasts />
-          </QuietBoundary>
-          {/* Предложения продать по чужой заявке на бирже (пункт 17): клик ведёт в раздел биржи */}
-          <QuietBoundary label="Предложения биржи">
-            <MarketOfferToast />
           </QuietBoundary>
         </div>
         <QuietBoundary label="Правая панель">

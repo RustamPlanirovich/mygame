@@ -804,7 +804,7 @@ body[data-hud] {
     height: 17px;
   }
   .hud-rail:not(.hud-rail--bottom) .hud-rail-label {
-    font-size: 10px;
+    font-size: 11px;
   }
 }
 /* «Ждёт вас» — у значка, а не в углу кнопки: в углу его принимали за счётчик соседней. */
@@ -1197,10 +1197,12 @@ body[data-hud] {
   }
   .hud-goal-step .place-link {
     padding-block: 14px;
+    margin-block: 0;
   }
   /* Две ссылки рядом: стояли через 21 px, и палец попадал в соседнюю (bigplan 77). */
   .touch-links .place-link {
     padding-block: 14px;
+    margin-block: 0;
   }
   .hud-topbar-row button:not(.icon-btn):not(.tab) {
     min-height: 0;
@@ -1261,6 +1263,14 @@ body[data-hud] {
   height: 34px;
   border: 1px solid transparent;
   color: var(--text-muted);
+}
+/* Крестик и «назад» нажимают чаще всего, а на телефоне они стоят у самого угла (bigplan 77). */
+@media (max-width: 767px), (pointer: coarse) {
+  /* С именем тега — тяжелее правила «Атласа», у которого свои 38 px. */
+  [data-hud] button.hud-drawer-btn {
+    width: 44px;
+    height: 44px;
+  }
 }
 [data-hud] .hud-drawer-btn:hover {
   border-color: rgb(var(--hud-glow) / 0.45);
@@ -1452,6 +1462,10 @@ body[data-hud] {
     inset 0 1px 0 rgb(var(--hud-glow) / 0.16),
     0 0 22px rgb(var(--hud-glow) / 0.1);
 }
+/* «Склад» открывается поверх раздела, который был открыт: сквозь полупрозрачный фон читались его строки (bigplan 77). */
+[data-hud] .hud-drawer.hud-drawer--over {
+  background-color: rgb(var(--c-ink-900));
+}
 [data-hud='command'] .hud-drawer-header {
   border-bottom: 1px solid rgb(var(--hud-glow) / 0.3);
   background: linear-gradient(90deg, rgb(var(--hud-glow) / 0.16), transparent 78%);
@@ -1550,24 +1564,7 @@ body[data-hud] {
   .hud-tabs-short > * {
     flex: none;
   }
-  /* Крестик — в строку к поиску, а не отдельным рядом с заголовком. */
-  .hud-warehouse {
-    max-height: calc(100dvh - 76px);
-    padding-top: 8px;
-  }
-  .hud-warehouse > :first-child {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    z-index: 1;
-    margin: 0;
-  }
-  .hud-warehouse > :first-child > :first-child {
-    display: none;
-  }
-  .hud-warehouse > :first-child + * {
-    margin: 0 44px 8px 0;
-  }
+
   .hud-menu-foot {
     height: 36px;
     flex-direction: row;
@@ -1618,10 +1615,11 @@ body[data-hud] {
 [data-hud] .hud-tech {
   background: rgb(var(--c-ink-850) / 0.75);
 }
+/* Изученное — без рамки и свечения: пятнадцать рамок на экран, а звать взгляд должно то, что ещё можно изучить (bigplan 77). */
 [data-hud] .hud-tech[data-state='done'] {
-  border-color: rgb(var(--c-mint-400) / 0.55);
-  background: linear-gradient(90deg, rgb(var(--c-mint-400) / 0.12), rgb(var(--c-ink-850) / 0.75) 70%);
-  box-shadow: inset 0 0 14px rgb(var(--c-mint-400) / 0.08);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 [data-hud] .hud-tech[data-state='ready'] {
   border-color: rgb(var(--hud-glow) / 0.6);
@@ -1937,11 +1935,9 @@ body[data-hud] {
   box-shadow: var(--steel-bevel);
 }
 [data-hud='steel'] .hud-tech[data-state='done'] {
-  border-color: rgb(var(--c-mint-400) / 0.45);
-  background: linear-gradient(90deg, rgb(var(--c-mint-400) / 0.1), transparent 60%), var(--steel-plate);
-  box-shadow:
-    var(--steel-bevel),
-    0 0 10px rgb(var(--c-mint-400) / 0.12);
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
 [data-hud='steel'] .hud-tech[data-state='ready'] {
   border-color: rgb(var(--hud-glow) / 0.55);

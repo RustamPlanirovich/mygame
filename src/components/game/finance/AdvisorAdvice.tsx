@@ -72,7 +72,7 @@ export function AdvisorAdvice() {
                     {target && <span className="font-semibold text-content-primary"> {target}</span>}
                   </span>
                   <span className="shrink-0 text-xs text-content-muted">
-                    уверенность <span className="font-mono tabular-nums text-content-secondary">{Math.floor(rec.confidence * 100)} %</span>
+                    уверенность <span className="font-mono tabular-nums text-content-secondary">{Math.floor(rec.confidence * 100)}%</span>
                   </span>
                 </div>
                 <p className="text-xs text-content-muted">{rec.reasoning}</p>

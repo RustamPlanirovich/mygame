@@ -24,7 +24,7 @@ export function ProductionHoldNote({ hold }: { hold: ProductionHold | null }) {
   const place = holdCure(hold.kind);
   const cures = actions.split(' ').filter(Boolean).map((action) => ecologyCure(action as EcologyAction));
   return (
-    <div className="rounded border border-amber-700/40 bg-amber-900/20 p-3 text-xs text-amber-300">
+    <div className="rounded border border-warning/40 bg-warning/10 p-3 text-xs text-warning">
       <div className="font-semibold">
         <GameIcon icon="⚠️" /> Держит выпуск: {hold.label} (−{formatNumber(D(hold.lossPerSec))} ₡/с)
       </div>

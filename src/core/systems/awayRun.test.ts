@@ -144,7 +144,7 @@ describe('«Ночная смена»', () => {
   const night = { rentPerSecond: 12, efficiency: 0.95 };
   const lines = [line('station', { makes: 1300 }), mine('ore', 1)];
 
-  it('при полном накопителе и избытке энергии даёт полные 95 %', () => {
+  it('при полном накопителе и избытке энергии даёт полные 95%', () => {
     const result = run({ efficiency: 0.75, nightShift: night, lines, stocks: { energy: { amount: 500, max: 500 }, ore: { amount: 0, max: 1e9 } } });
     expect(result.efficiency).toBeCloseTo(0.95, 9);
     expect(result.nightShare).toBeCloseTo(1, 9);

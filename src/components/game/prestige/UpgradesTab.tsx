@@ -55,7 +55,7 @@ function BuyButton({ item, levels, cost, onBuy }: { item: ShopItem; levels: numb
   if (item.group === 'maxed') return <span className="shrink-0 text-[0.75rem] font-semibold text-accent">Куплено</span>;
   if (item.group === 'affordable') {
     return (
-      <button type="button" className="btn btn-primary hud-touch shrink-0" disabled={guarded} onClick={guard(onBuy)}>
+      <button type="button" className="btn hud-touch shrink-0" disabled={guarded} onClick={guard(onBuy)}>
         {cost === 0 ? 'Забрать' : levels > 1 ? `+${levelsText(levels)} за ${formatPoints(cost)} QP` : `Купить за ${formatPoints(cost)} QP`}
       </button>
     );
@@ -127,7 +127,7 @@ function UpgradeCard({
       )}
       {/* Раскрывается само описание: отдельная строка «Точные числа» под каждым добавляла карточке треть высоты. */}
       {detailed && <details className="group mt-1 text-[0.75rem] leading-snug text-content-secondary">
-        <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+        <summary className="text-summary cursor-pointer list-none [&::-webkit-details-marker]:hidden">
           <IconText>{upgrade.description}</IconText>{' '}
           <span className="whitespace-nowrap text-info group-open:hidden">числа ▾</span>
           <span className="hidden whitespace-nowrap text-info group-open:inline">скрыть ▴</span>

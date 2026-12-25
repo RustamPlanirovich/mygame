@@ -3,7 +3,7 @@ import { memo } from 'react';
 import type Decimal from 'break_eternity.js';
 import { useUiStore, type LoansTabId } from '../../../features/uiStore';
 import { usePlayerLoansRefresh } from '../../../hooks/usePlayerLoansRefresh';
-import { Tabs, type TabItem } from '../../ui';
+import { Segmented, type TabItem } from '../../ui';
 import { BankLoans } from './BankLoans';
 import { MyDebts } from './MyDebts';
 import { BorrowFromPlayers, LendToPlayers } from './PlayerLoans';
@@ -24,7 +24,7 @@ function LoansTabImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (preset
   return (
     <div className="space-y-3">
       <MyDebts cash={cash} onTransfer={onTransfer} />
-      <Tabs items={TABS} value={tab} onChange={setTab} />
+      <Segmented label="Чьи займы показать" className="flex w-full" items={TABS} value={tab} onChange={setTab} />
       {tab === 'bank' && <BankLoans />}
       {tab === 'players' && <BorrowFromPlayers onTransfer={onTransfer} />}
       {tab === 'lent' && <LendToPlayers onTransfer={onTransfer} />}
