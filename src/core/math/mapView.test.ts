@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centerIn, clearTop, isInside, keepCenter, revealShift } from './mapView';
+import { centerIn, clearTop, isInside, keepCenter, revealShift, seesAny, viewCenter } from './mapView';
 
 // Планшет 768×966: панель 400 px справа, рельс слева.
 const FREE = { left: 80, top: 0, right: 356, bottom: 966 };
@@ -62,5 +62,29 @@ describe('поворот телефона (bigplan 73)', () => {
     expect(turned.x + 900).toBe(landscape.w / 2);
     expect(turned.y + 700).toBe(landscape.h / 2);
     expect(keepCenter(turned, landscape, portrait)).toEqual(cam);
+  });
+});
+
+describe('сохранённая камера на другом экране (bigplan 77)', () => {
+  const pc = { w: 1440, h: 800 };
+  const phone = { w: 390, h: 700 };
+  const whole = (v: { w: number; h: number }) => ({ left: 0, top: 0, right: v.w, bottom: v.h });
+
+  it('точка под серединой экрана на телефоне снова в середине', () => {
+    const cam = { x: -300, y: -120, zoom: 1.2 };
+    const center = viewCenter(cam, pc);
+    const onPhone = { ...centerIn(center, cam.zoom, whole(phone)), zoom: cam.zoom };
+    expect(viewCenter(onPhone, phone).px).toBeCloseTo(center.px);
+    expect(viewCenter(onPhone, phone).py).toBeCloseTo(center.py);
+    // Прежний сдвиг в пикселях увёл бы её за край.
+    expect(isInside({ x: center.px * cam.zoom + cam.x, y: 1 }, whole(phone))).toBe(false);
+  });
+
+  it('видно ли хоть что-то своё: под панелью — не видно', () => {
+    const cam = { x: 0, y: 0, zoom: 2 };
+    const base = { px: 150, py: 100 };
+    expect(seesAny(cam, whole(phone), [{ px: 900, py: 900 }, base])).toBe(true);
+    expect(seesAny(cam, { ...whole(phone), right: 200 }, [base])).toBe(false);
+    expect(seesAny(cam, whole(phone), [])).toBe(false);
   });
 });

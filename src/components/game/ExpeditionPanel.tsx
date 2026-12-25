@@ -182,7 +182,6 @@ function ModuleSlot({ slot }: { slot: ShipSlot }) {
         <b>{SHIP_MODULE_DEFS[installed]?.name ?? 'не установлен'}</b>
         {all[all.length - 1]?.id === installed && <span className="text-accent"> · лучший</span>}
         {moduleEffect(installed) && <span className="text-content-muted"> · {moduleEffect(installed)}</span>}
-        {better.length === 0 && locked.length === 0 && <span className="text-content-muted"> · лучший</span>}
       </p>
       {/* Прежний модуль хуже во всём, и вернуть его незачем: список звал выбирать из одного. */}
       {better.map(({ id, name }) => (

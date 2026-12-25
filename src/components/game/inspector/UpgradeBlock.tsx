@@ -10,12 +10,12 @@ import type { ReactNode } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import type { ResourceType } from '../../../core/gameTypes';
 import { D, formatNumber, formatTime } from '../../../core/math/format';
-import { shortageOf } from '../../../core/systems/placement';
-import { shortageNote } from '../../../core/systems/priceWait';
 import { MAX_BUILDING_LEVEL, planUpgrade, quoteUpgrade, type UpgradePlan } from '../../../core/systems/upgradePlan';
 import { upgradePause } from '../../../core/systems/upgradePause';
 import { isUpgradeUseful, USELESS_UPGRADE } from '../../../core/systems/upgradeUse';
 import { PriceLine } from '../build/BuildRow';
+import { LackNote } from '../build/LackNote';
+import { useShortage } from '../build/useShortage';
 import { PlaceLink } from '../PlaceLink';
 import type { BuildingTileContext } from './model';
 
@@ -23,6 +23,7 @@ function UpgradeRow({
   label,
   plan,
   gives,
+  ctx,
   primary = false,
   onClick,
 }: {
@@ -30,24 +31,17 @@ function UpgradeRow({
   plan: UpgradePlan;
   /** Что здание будет давать на новом уровне. */
   gives: string | null;
+  ctx: Pick<BuildingTileContext, 'building' | 'platformId'>;
   primary?: boolean;
   onClick: () => void;
 }) {
-  const resources = useGameStore((s) => s.resources);
-  const credits = useGameStore((s) => s.currency.credits);
   const { credits: creditCost = D(0), ...cost } = plan.price;
-  const shortage = shortageOf(
-    cost,
-    creditCost,
-    (r) => ({ held: resources[r]?.amount ?? D(0), cap: resources[r]?.max ?? D(0) }),
-    credits,
-  );
-  const lack = shortageNote(shortage, (r) => resources[r]?.production ?? D(0));
+  const shortage = useShortage(cost, creditCost);
   return (
     <div className="flex items-start gap-3 py-1">
       <button
         type="button"
-        disabled={lack !== ''}
+        disabled={shortage !== null}
         onClick={onClick}
         aria-label={`Улучшить до уровня ${plan.level}`}
         className={`btn hud-touch w-[76px] shrink-0 px-2 py-1.5 text-sm ${primary ? 'btn-primary' : ''}`}
@@ -61,9 +55,11 @@ function UpgradeRow({
           <span className="whitespace-nowrap text-content-muted"> · {formatTime(Math.ceil(plan.seconds))}</span>
         </p>
         <p className="text-content-muted">
-          <PriceLine cost={cost} credits={creditCost} shortage={shortage} />
+          <PriceLine cost={cost} credits={creditCost} shortage={shortage ?? { missing: {} }} />
         </p>
-        {lack && <p className="text-warning">не хватает: {lack}</p>}
+        {shortage && (
+          <LackNote cost={cost} credits={creditCost} buildingId={ctx.building.id} onPlatform={ctx.platformId !== null} />
+        )}
       </div>
     </div>
   );
@@ -112,17 +108,18 @@ export function UpgradeBlock({ ctx, givesAt }: { ctx: BuildingTileContext; gives
             : `на это время здание стоит${pause.energy > 0 ? ` (−${formatNumber(pause.energy)} ⚡/с)` : ''}`}
         </span>
       </p>
-      <UpgradeRow label="+1" primary plan={one} gives={givesAt(one.level)} onClick={() => upgradeOne(coord)} />
+      <UpgradeRow label="+1" primary ctx={ctx} plan={one} gives={givesAt(one.level)} onClick={() => upgradeOne(coord)} />
       {five.level > one.level && (
         <UpgradeRow
           label={`+${five.level - level}`}
+          ctx={ctx}
           plan={five}
           gives={givesAt(five.level)}
           onClick={() => upgradeMany([coord], 5)}
         />
       )}
       {max ? (
-        <UpgradeRow label="МАКС" plan={max} gives={givesAt(max.level)} onClick={() => upgradeMax(coord)} />
+        <UpgradeRow label="МАКС" ctx={ctx} plan={max} gives={givesAt(max.level)} onClick={() => upgradeMax(coord)} />
       ) : (
         <div className="flex items-start gap-3 py-1">
           <button type="button" disabled className="btn hud-touch w-[76px] shrink-0 px-2 py-1.5 text-sm">

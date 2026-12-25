@@ -19,10 +19,11 @@ import {
   releaseOrphanShips,
   sendToDock,
   shipDamageFactor,
+  shipEvasion,
   withExperience,
 } from './fleetBattle';
 import { fleetNotices } from './fleetNotices';
-import { baseGuard, baseGuardLine, fleetPosts, fleetSummary, shipStatus } from './fleetStatus';
+import { baseGuard, baseGuardLine, fleetPosts, fleetSummary, shipStatus, shipTitle, shipsInOrder, waveGuard } from './fleetStatus';
 
 let n = 0;
 const ship = (type: ShipType, over: Partial<Ship> = {}): Ship => {
@@ -297,10 +298,43 @@ describe('что видит игрок', () => {
     expect(baseGuard([ship('fighter')], 1)).toBeNull();
     expect(baseGuardLine(ships, false, 1)).toContain('У базы кораблей: 1');
     // Резерв у базы не числится, но с «Автозащитой» к волне прилетит — и панель обязана это сказать.
-    expect(baseGuardLine([ship('fighter')], true, 1)).toContain('вылетит резерв: готово кораблей — 1');
+    expect(baseGuardLine([ship('fighter')], true, 1)).toContain('вылетит резерв: кораблей 1');
     expect(baseGuardLine([ship('fighter')], false, 1)).toContain('только турели');
     expect(baseGuardLine([], true, 1)).toContain('только турели');
     expect(baseNeedDps()).toBe(400);
+  });
+
+  it('к волне считается и резерв — теми же кораблями, что позовёт бой (bigplan 77)', () => {
+    const ships = [ship('dreadnought', { assignedTo: BASE_POST }), ship('cruiser'), ship('fighter', { status: 'repairing' }), ship('corvette', { assignedTo: 'p' })];
+    const fight = session(ships);
+    fight.engage(BASE_POST, baseNeedDps);
+    expect(waveGuard({ ships, autoDefend: true }, 1)).toEqual({ count: 2, called: 1, share: fleetWaveShare(fight.dps(BASE_POST)) });
+    expect(waveGuard({ ships, autoDefend: false }, 1)).toMatchObject({ count: 1, called: 0 });
+    expect(waveGuard({ ships: [ship('fighter')], autoDefend: false }, 1)).toBeNull();
+    expect(baseGuardLine(ships, true, 1)).toContain('кораблей: 2, из них 1 из резерва');
+  });
+
+  it('карточки: повреждённые, потом сильные; рана не переставляет их посреди боя (bigplan 77)', () => {
+    const [weak, strong, hurt, hurtMore] = [
+      ship('fighter'),
+      ship('flagship'),
+      ship('cruiser', { hp: D(100) }),
+      ship('corvette', { hp: D(1) }),
+    ];
+    expect(shipsInOrder([weak, strong, hurtMore, hurt]).map((s) => s.type)).toEqual(['cruiser', 'corvette', 'flagship', 'fighter']);
+    expect(shipTitle(weak)).toBe(`${SHIP_DEFINITIONS.fighter.name} «${weak.name}»`);
+  });
+
+  it('уклонение на карточке — то самое, что в бою', () => {
+    const fighter = ship('fighter', { armor: D(0) });
+    expect(shipDamageFactor(fighter, 10)).toBeCloseTo(1 - shipEvasion(fighter.speed), 9);
+    expect(shipEvasion(fighter.speed)).toBeGreaterThan(0.3);
+  });
+
+  it('каждое сообщение о флоте ведёт во «Флот»', () => {
+    const one = [ship('fighter')];
+    const notices = fleetNotices({ lost: one, endangered: one, retreated: one, promoted: one, repaired: one });
+    expect(notices.map((n) => n.section)).toEqual(Array(5).fill('fleet'));
   });
 
   it('двадцать кораблей вышли из боя — одно сообщение, а не двадцать', () => {

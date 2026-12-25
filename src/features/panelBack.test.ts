@@ -132,7 +132,7 @@ describe('карточка здания', () => {
   });
 });
 
-it('каталог по ссылке — на названной вкладке, а открытый заново — на вкладке игрока', () => {
+it('каталог по ссылке — на названной вкладке, по клетке — на «Все», а из меню — на вкладке игрока', () => {
   useGameStore.getState().setUiPrefs({ buildPanel: { category: 'mining' } });
   followGoalLink({ target: { to: 'catalog', category: 'storage' } });
   show();
@@ -143,6 +143,10 @@ it('каталог по ссылке — на названной вкладке,
   expect(ui().catalogCategory).toBe('storage');
   ui().close();
   pick({ x: 1, y: 1 }, 'build');
+  // «Добыча» прошлого раза на клетке без жилы не предлагала ничего, что туда встаёт.
+  expect(ui().catalogCategory).toBe('all');
+  ui().close();
+  ui().open('build');
   expect(ui().catalogCategory).toBeNull();
   expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('mining');
 });

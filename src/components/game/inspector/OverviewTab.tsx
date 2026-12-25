@@ -15,6 +15,7 @@ import {
 import { askDestruction } from '../../../features/confirmStore';
 import { selectBuildings } from '../../../features/mapNavigation';
 import { ruinRefundText } from '../../../features/ruins';
+import { useMediaQuery } from '../../../hooks/useMediaQuery';
 import { aggregateCultureEffects, countCultureBuildings, isCultureBuilding } from '../../../core/constants/cultureBuildings';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
 import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
@@ -28,11 +29,13 @@ import { describeRule, rulesControlling, rulesOf } from '../../../core/systems/b
 import { baseTileProblem, type RosterProblem } from '../../../core/systems/buildingRoster';
 import { capacityText, cultureText, currencyText, defenseText, outputText } from '../../../core/systems/buildingOutput';
 import { demolishMessage, downgradeMessage, formatRefund } from '../../../core/systems/confirmTexts';
+import { defenseLossNote } from '../../../core/systems/defenseHelp';
 import { jobProgress } from '../../../core/systems/construction';
 import { PASSPORT_FORCE, defenseForce, passportGap } from '../../../core/systems/defenseForce';
 import { strayBuildingText } from '../../../core/systems/defensePlacement';
 import { planDemolition } from '../../../core/systems/demolition';
 import { depositSeconds } from '../../../core/systems/depositLife';
+import { energyAfterDemolition, energyWarning } from '../../../core/systems/demolitionEnergy';
 import { RUIN_REFUND_MAX, RUIN_REFUND_MIN, requiredDepositForBuilding } from '../../../core/systems/deposits';
 import { happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { hullOutputMultiplier } from '../../../core/systems/hullPenalty';
@@ -115,6 +118,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
   // Понижение отдаёт ₡ только из уплаченных за улучшения этой клетки (bigplan 71, А1).
   const paidUpgradeCredits = useGameStore((s) => activeGridOf(s).grid.tileUpgradeCredits?.[tileKey]);
 
+  const touch = useMediaQuery('(hover: none)');
   const removeBuildingAt = useGameStore((s) => s.removeBuildingAt);
   const selectTile = useGameStore((s) => s.selectTile);
   const downgradeBuildingAt = useGameStore((s) => s.downgradeBuildingAt);
@@ -138,13 +142,19 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       );
       const agreed = await askDestruction({
         title: `Снести «${building.name}»?`,
-        message: demolishMessage({
-          name: building.name,
-          level,
-          evolution: evolutionLevel,
-          refund: plan.refund,
-          refundCredits: plan.refundCredits,
-        }),
+        message: [
+          // Последняя турель перед волной — первой строкой (bigplan 77). На платформе бой свой.
+          state.galaxies.activePlatformId ? null : defenseLossNote(state, [tileKey]),
+          demolishMessage({
+            name: building.name,
+            level,
+            evolution: evolutionLevel,
+            refund: plan.refund,
+            refundCredits: plan.refundCredits,
+            rate: activeJob?.kind === 'build' ? undefined : plan.rate,
+          }),
+        ].filter(Boolean).join('\n'),
+        warning: platformId ? undefined : energyWarning(energyAfterDemolition(state, state.energyFlow.tiles, [tileKey])),
         confirmText: 'Снести',
         type: 'alert',
       });
@@ -457,8 +467,14 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       {!isRuined && !activeJob && !wrongGrid && <UpgradeBlock ctx={ctx} givesAt={givesAt} />}
 
       {sameKeys.length > 1 && (
-        <button type="button" className="btn btn-block hud-touch" onClick={() => selectBuildings(sameKeys)}>
+        <button type="button" className="btn btn-block hud-touch" onClick={() => selectBuildings(sameKeys, tileKey)}>
           Выделить все такие же · {sameKeys.length}
+        </button>
+      )}
+      {/* Рамку и Shift пальцем не повторить: с этого здания выделение начинают, дальше — касанием (bigplan 77). */}
+      {touch && (
+        <button type="button" className="btn btn-block hud-touch" onClick={() => selectBuildings([tileKey], tileKey)}>
+          Выделить несколько
         </button>
       )}
 

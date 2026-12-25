@@ -8,6 +8,7 @@
 import { useEffect } from 'react';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { watchPlayerActivity } from '../../../features/playerActivity';
+import { agoText } from '../../../features/savePolicy';
 import { closeSaveSession, useSaveSession } from '../../../features/saveRevision';
 import { ReloginDialog } from './ReloginDialog';
 import { SaveConflict } from './SaveConflict';
@@ -18,9 +19,14 @@ const reloadPage = () => {
   window.location.reload();
 };
 
+/** Что пропадёт при обновлении: запись остановлена, и всё после последней живёт только в этой вкладке (bigplan 77). */
+const unsavedText = (lastSavedAt: number | null): string =>
+  `Сделанное здесь после последней записи${lastSavedAt === null ? '' : ` (${agoText(Date.now() - lastSavedAt)})`} пропадёт.`;
+
 export function SaveGuard({ email }: { email: string }) {
   const halt = useSaveSession((s) => s.halt);
   const authLost = useSaveSession((s) => s.authLost);
+  const lastSavedAt = useSaveSession((s) => s.lastSavedAt);
   const dismissed = useSaveGuard((s) => s.dismissed);
   const dismiss = useSaveGuard((s) => s.dismiss);
   const reopen = useSaveGuard((s) => s.reopen);
@@ -48,7 +54,7 @@ export function SaveGuard({ email }: { email: string }) {
         message={
           gone
             ? 'Игру, открытую в этой вкладке, удалили, или в браузере вошли под другим аккаунтом. Прогресс отсюда больше не сохраняется.'
-            : 'Партию уже сохранила новая версия игры, а эта вкладка открыта в старой. Чтобы не потерять новые данные, запись отсюда остановлена.'
+            : 'Партию уже сохранила новая версия игры, а эта вкладка открыта в старой. Чтобы не испортить её, запись отсюда остановлена.\n\n' + unsavedText(lastSavedAt)
         }
         type="warning"
         confirmText="Обновить страницу"

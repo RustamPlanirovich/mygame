@@ -4,11 +4,9 @@
  * Сверху — держится ли она и три дела: перейти, починить, прислать корабль. «Перейти» пряталась за шестерёнкой
  * без подписи, а красная корзина стояла к ней вплотную: теперь у перехода есть слова, а удаление — в «Ещё».
  */
-import type { SpacePlatform } from '../../../core/gameTypes';
 import { GALAXIES } from '../../../core/constants/galaxies';
 import { resourceLabel } from '../../../core/i18n/label';
 import { D, formatNumber, formatPercent } from '../../../core/math/format';
-import { fleetRoster } from '../../../core/systems/fleetBattle';
 import {
   platformUpgradeCost,
   repairOffers,
@@ -20,11 +18,10 @@ import { removePlatformMessage } from '../../../core/systems/platformTexts';
 import { askConfirm } from '../../../features/confirmStore';
 import { useGameStore } from '../../../features/gameStore';
 import { goToPlatform } from '../../../features/platformNavigation';
-import { useSectionOpen } from '../../../hooks/useSectionOpen';
 import { ActionButton, Fold, Meter } from '../../ui';
 import { IconText } from '../../ui/icons';
-import { PlaceLink } from '../PlaceLink';
 import { PlatformStatus } from './PlatformStatus';
+import { SendShip } from './SendShip';
 
 const VERDICT_CLASS = { danger: 'text-danger font-bold', warning: 'text-warning font-semibold', ok: 'text-accent' } as const;
 
@@ -98,7 +95,7 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
             Починить · {formatNumber(repairs.all.cost)} ₡
           </ActionButton>
         )}
-        <SendShip platform={platform} needed={verdict.tone !== 'ok'} />
+        <SendShip platformId={platform.id} needed={verdict.tone !== 'ok'} />
       </div>
 
       <PlatformStatus view={view} buildings={buildings} />
@@ -154,26 +151,6 @@ export function PlatformCard({ view, isActive }: { view: PlatformView; isActive:
         </ActionButton>
       </Fold>
     </article>
-  );
-}
-
-/** Отправить на пост сильнейший корабль из резерва; резерва нет — показать, где его строят. */
-function SendShip({ platform, needed }: { platform: SpacePlatform; needed: boolean }) {
-  const open = useSectionOpen('fleet');
-  const reserve = useGameStore((s) => fleetRoster(s.fleet.ships).reserve);
-  const assignShip = useGameStore((s) => s.assignShip);
-  if (!open) return null;
-  if (reserve.length === 0) {
-    return needed ? (
-      <p className="self-center text-content-muted">
-        Свободных кораблей нет: <PlaceLink target={{ to: 'section', section: 'fleet' }}>Флот</PlaceLink>
-      </p>
-    ) : null;
-  }
-  return (
-    <ActionButton onClick={() => assignShip(reserve[0].id, platform.id)} title={`Сильнейший из резерва: ${reserve[0].name}`}>
-      Прислать корабль · в резерве {reserve.length}
-    </ActionButton>
   );
 }
 

@@ -1,5 +1,5 @@
 /**
- * Окупаемость зданий: таблица видов зданий, которые стоят на поле.
+ * Окупаемость зданий: таблица видов зданий, которые стоят на поле или уже открыты.
  *
  * Все числа — про ОДНО здание первого уровня по базовым ценам рынка (core/systems/payback.ts, формула общая с
  * «Аналитиком»): таблица отвечает на вопрос «что выгоднее поставить ещё», а не «сколько приносит база».
@@ -13,6 +13,8 @@ import type { DepositType } from '../../../core/gameTypes';
 import { formatDuration, type BuildingROI } from '../../../core/gameTypes.analytics';
 import { formatNumber } from '../../../core/math/format';
 import { resourceLabel } from '../../../core/i18n/label';
+import { buildingGateOf, isBuildingOpen } from '../../../core/systems/buildingAccess';
+import { canPlaceOnGrid } from '../../../core/systems/defensePlacement';
 import { energyNet } from '../../../core/systems/energyBalance';
 import { fullResources } from '../../../core/systems/payback';
 import { requiredDepositForBuilding } from '../../../core/systems/deposits';
@@ -59,7 +61,11 @@ const ROITableRow = memo(function ROITableRow({ roi, deposit, isExpanded, onTogg
             <Chevron className="h-3 w-3 shrink-0 text-cyber-gray-500" />
             <span className="min-w-0 hyphens-auto text-xs text-cyber-gray-200 [hyphenate-limit-chars:16] [overflow-wrap:anywhere]">
               {roi.buildingName}
-              {deposit && <span className="block text-cyber-gray-500">свободных жил нет</span>}
+              {deposit ? (
+                <span className="block text-cyber-gray-500">свободных жил нет</span>
+              ) : (
+                roi.count === 0 && <span className="block text-cyber-gray-500">ещё не построено</span>
+              )}
             </span>
           </div>
         </td>
@@ -102,7 +108,7 @@ const ROITableRow = memo(function ROITableRow({ roi, deposit, isExpanded, onTogg
               {deposit ? (
                 <VeinNext deposit={deposit} buildingId={roi.buildingId} />
               ) : (
-                <PlaceLink target={{ to: 'building', buildingId: roi.buildingId }}>Построить ещё</PlaceLink>
+                <PlaceLink target={{ to: 'building', buildingId: roi.buildingId }}>{roi.count > 0 ? 'Построить ещё' : 'Построить'}</PlaceLink>
               )}
             </p>
           </td>
@@ -118,15 +124,19 @@ export const ROICalculator = memo(function ROICalculator() {
   const costMultiplier = useGameStore(buildingCostMultiplierOf);
   // Строкой, а не набором: набор каждый шаг новый, и таблица пересчитывалась бы пять раз в секунду.
   const fullKey = useGameStore((s) => [...fullResources(s.resources, energyNet(s))].sort().join(' '));
-  const rois = useMemo(
-    () =>
-      calculateAllBuildingsROI(
-        buildings,
-        (b) => ({ ...calculateCost(b, costMultiplier), credits: calculateCreditCost(b, costMultiplier) }),
-        new Set(fullKey.split(' ')),
-      ),
-    [buildings, costMultiplier, fullKey],
-  );
+  // Открывают здание в других разделах — следить за этим на каждом шаге незачем.
+  const technologies = useGameStore((s) => s.research.technologies);
+  const cultureLevel = useGameStore((s) => s.culture.currentLevel);
+  const rois = useMemo(() => {
+    const gate = buildingGateOf(useGameStore.getState());
+    return calculateAllBuildingsROI(
+      buildings,
+      (b) => ({ ...calculateCost(b, costMultiplier), credits: calculateCreditCost(b, costMultiplier) }),
+      new Set(fullKey.split(' ')),
+      (b) => isBuildingOpen(b, gate) && canPlaceOnGrid(b.id, 'base'),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- технологии и культура входят в замки через getState()
+  }, [buildings, costMultiplier, fullKey, technologies, cultureLevel]);
 
   const [sort, setSort] = useState<{ field: SortField; reversed: boolean }>({ field: 'payback', reversed: false });
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -155,7 +165,7 @@ export const ROICalculator = memo(function ROICalculator() {
         <p className="flex gap-1.5 text-2xs leading-relaxed text-cyber-gray-400">
           <Info className="mt-0.5 h-3 w-3 shrink-0" />
           <span>
-            За сколько вернётся цена ещё одного такого здания первого уровня, если продавать выпуск и покупать сырьё
+            За сколько вернётся цена одного такого здания первого уровня, если продавать выпуск и покупать сырьё
             по базовым ценам рынка; единица энергии считается за кредит. Чем полон склад, то не стоит ничего. Расход
             сети — отдельный столбец, в прибыль он не входит. Так же считает и «Аналитик».
           </span>
@@ -166,7 +176,7 @@ export const ROICalculator = memo(function ROICalculator() {
         <EmptyState
           icon={<Info className="h-8 w-8" />}
           title="Сравнивать пока нечего"
-          hint="Здесь появятся здания на поле, выпуск которых покупает рынок."
+          hint="Здесь появятся открытые здания, выпуск которых покупает рынок."
         />
       ) : (
         <div className="panel overflow-hidden">

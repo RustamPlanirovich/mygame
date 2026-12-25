@@ -5,6 +5,7 @@
  * напоминанием была строка в подвале каталога. Здание остаётся в руке и после постройки, поэтому цена и
  * нехватка — здесь же: вторая плавильня дороже первой, и отказ не должен быть неожиданностью.
  */
+import { useMemo } from 'react';
 import { X } from 'lucide-react';
 import { useGameStore, calculateCost, calculateCreditCost } from '../../../features/gameStore';
 import { dropBuilding } from '../../../features/placement';
@@ -12,8 +13,11 @@ import { useUiStore } from '../../../features/uiStore';
 import { getBuildingEmoji } from '../../../core/constants/buildingEmoji';
 import type { Building } from '../../../core/gameTypes';
 import { depositLabel } from '../../../core/i18n/label';
+import { plural } from '../../../core/i18n/plural';
 import { D } from '../../../core/math/format';
+import { activeGridOf } from '../../../core/systems/activeGrid';
 import { requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { freeVeins, noVeinText, veinPlaceOf } from '../../../core/systems/freeVeins';
 import { shortageOf } from '../../../core/systems/placement';
 import { shortageNote } from '../../../core/systems/priceWait';
 import { GameIcon } from '../../ui/icons';
@@ -30,8 +34,16 @@ export function HandBar({ building }: { building: Building }) {
     (r) => ({ held: resources[r]?.amount ?? D(0), cap: resources[r]?.max ?? D(0) }),
     credits,
   );
+  const waiting = useUiStore((s) => s.handReturn?.buildingId);
+  const waitingName = useGameStore((s) => (waiting ? s.buildings.find((b) => b.id === waiting)?.name : undefined));
   const lack = shortageNote(shortage, (r) => resources[r]?.production ?? D(0));
   const deposit = requiredDepositForBuilding(building.id);
+  // Последнюю жилу заняли, а полоса всё звала её нажать (bigplan 77).
+  const tiles = useGameStore((s) => activeGridOf(s).grid.tiles);
+  const noVein = useMemo(() => {
+    const { kind, grid } = activeGridOf(useGameStore.getState());
+    return noVeinText(veinPlaceOf(building.id, freeVeins({ ...grid, tiles }), grid.deposits), kind);
+  }, [building.id, tiles]);
   // Пришли по «вне энергосети: поставить генератор» — ставить надо не где угодно, а у этого здания (bigplan 77).
   const beside = useUiStore((s) => (building.powerGridRadius ? s.mapHint?.beside : undefined));
   const near = `рядом с «${beside}» — не дальше ${building.powerGridRadius} кл.`;
@@ -44,6 +56,7 @@ export function HandBar({ building }: { building: Building }) {
   return (
     <div
       role="status"
+      data-map-dock=""
       className="pointer-events-auto flex w-full min-w-0 items-center gap-2 rounded-md border border-accent/50 bg-surface-2/95 py-1.5 pl-3 pr-1.5 text-[12px] leading-snug shadow-elev-3 md:w-auto md:max-w-[520px]"
     >
       <GameIcon icon={getBuildingEmoji(building.id)} size={18} className="shrink-0 text-accent" />
@@ -53,8 +66,16 @@ export function HandBar({ building }: { building: Building }) {
           {' · '}
           <PriceLine cost={cost} credits={creditCost} shortage={shortage} />
         </p>
-        {lack ? (
+        {noVein ? (
+          <p className="text-warning">{noVein}</p>
+        ) : lack ? (
           <p className="text-warning">не хватает: {lack}</p>
+        ) : waitingName && building.powerGridRadius ? (
+          // Генератор берут не сам по себе, а ради здания, которому не хватило тока (bigplan 77).
+          <p className="text-content-muted">
+            Для «{waitingName}»: поставьте не дальше {building.powerGridRadius}{' '}
+            {plural(building.powerGridRadius, 'клетки', 'клеток', 'клеток')} от отмеченной, оно вернётся в руку
+          </p>
         ) : (
           <p className="text-content-muted">
             <span className="hidden [@media(hover:none)]:inline">{touch}</span>

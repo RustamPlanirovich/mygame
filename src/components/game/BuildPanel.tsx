@@ -7,9 +7,9 @@ import { useUiStore } from '../../features/uiStore';
 import { hexDistance } from '../../core/math/hexGeometry';
 import { D, formatNumber, formatTime } from '../../core/math/format';
 import { calculateProximityBonus, getAdjacentBuildings, getTotalProximityMultiplier } from '../../core/math/proximity';
-import { formatDuration } from '../../core/gameTypes.analytics';
-import type { Building, BuildPanelCategory, ResourceType, UiPrefsState } from '../../core/gameTypes';
-import { QUANTUM_BLUEPRINTS, blueprintForBuilding, isBlueprintOwned } from '../../core/constants/blueprints';
+import { formatDuration, type BuildingROI } from '../../core/gameTypes.analytics';
+import type { Building, BuildPanelCategory, UiPrefsState } from '../../core/gameTypes';
+import { QUANTUM_BLUEPRINTS, isBlueprintOwned } from '../../core/constants/blueprints';
 import {
   BUILD_CATEGORY_TABS,
   buildingCategory,
@@ -19,20 +19,34 @@ import {
 import { getDepositEmoji } from '../../core/constants/buildingEmoji';
 import { isBuildCategoryOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import { plural } from '../../core/i18n/plural';
-import { depositLabel, resourceLabel } from '../../core/i18n/label';
+import { depositLabel } from '../../core/i18n/label';
+import { activeGridOf } from '../../core/systems/activeGrid';
 import { getBasePos } from '../../core/systems/baseGrid';
-import { buildingLock, compareLocks, isShipQuery, minerFor, type BuildingLock } from '../../core/systems/buildCatalog';
+import { buildingLock, isShipQuery, minerFor, type BuildingLock } from '../../core/systems/buildCatalog';
+import {
+  browseSections,
+  catalogTab,
+  isFieldQuery,
+  matchesQuery,
+  searchSections,
+  type CatalogItem,
+  type CatalogSection,
+} from '../../core/systems/catalogList';
 import { buildDurationSeconds } from '../../core/systems/construction';
 import { canPlaceOnGrid } from '../../core/systems/defensePlacement';
-import { depositLeft, isDepositExhausted, requiredDepositForBuilding } from '../../core/systems/deposits';
-import { shortageOf } from '../../core/systems/placement';
-import { shortageNote, storageBuildingFor } from '../../core/systems/priceWait';
+import { depositLeft, isDepositExhausted } from '../../core/systems/deposits';
+import { energyNet } from '../../core/systems/energyBalance';
+import { freeVeins, veinPlaceOf, type VeinPlace } from '../../core/systems/freeVeins';
+import { fullResources } from '../../core/systems/payback';
 import { canOpenSection } from '../../core/systems/sectionAccess';
+import { isTradeable } from '../../core/systems/spotMarket';
 import { getBuildingsWithCoordinates } from '../../utils/proximityHelpers';
+import { calculateBuildingROI, incomeText, paybackText } from '../../utils/roiCalculator';
 import { Tabs } from '../ui';
 import { GameIcon } from '../ui/icons';
 import { BuildOptions } from './build/BuildOptions';
 import { BuildRow, type RowAction } from './build/BuildRow';
+import { canPayPrice, type Cost } from './build/useShortage';
 import { PlaceLink } from './PlaceLink';
 
 /*
@@ -44,9 +58,12 @@ import { PlaceLink } from './PlaceLink';
  * же применяет тик.
  *
  * Над списком — вкладки-категории (Scens/17, §3.9), выводятся из паспорта здания (core/constants/
- * buildCategories.ts). Доступное идёт первым, закрытое собрано в «Откроются позже», ближайшее — сверху.
+ * buildCategories.ts). Что в каком порядке и под каким заголовком — core/systems/catalogList.ts.
  * Поиск ищет по всему каталогу главы, мимо вкладок: игрок, который набрал «сталь», не должен гадать, в
  * какой категории лежит плавильня.
+ *
+ * Панель не подписана ни на склад, ни на кредиты: на большой базе она пересчитывала сотню строк на каждом шаге игры.
+ * Хватает ли на здание, каждая строка следит сама (build/useShortage.ts, bigplan 77).
  */
 
 /*
@@ -57,21 +74,10 @@ import { PlaceLink } from './PlaceLink';
  */
 type Filters = UiPrefsState['buildPanel'];
 
-/** Сколько ссылка «покажи это здание» ждёт, пока каталог откроется: он грузится отдельным файлом. */
-const FOCUS_FRESH_MS = 5000;
-const freshFocus = (focus: { buildingId: string; at: number } | null): string | null =>
-  focus && Date.now() - focus.at < FOCUS_FRESH_MS ? focus.buildingId : null;
-
-/** Ресурс в паспорте здания подходит под запрос: «руда» находит и добытчик, и тех, кому она нужна. */
-const mentions = (dict: Partial<Record<ResourceType, unknown>> | undefined, q: string): boolean =>
-  Object.keys(dict ?? {}).some((res) => resourceLabel(res).toLowerCase().includes(q) || res.toLowerCase().includes(q));
-
-const matches = (b: Building, q: string): boolean =>
-  b.name.toLowerCase().includes(q) ||
-  Boolean(b.description?.toLowerCase().includes(q)) ||
-  mentions(b.production, q) ||
-  mentions(b.consumption, q) ||
-  mentions(b.baseCost, q);
+interface Price {
+  cost: Cost;
+  credits: ReturnType<typeof calculateCreditCost>;
+}
 
 export function BuildPanel() {
   const buildings = useGameStore((s) => s.buildings);
@@ -98,14 +104,10 @@ export function BuildPanel() {
   // Активная сетка: платформа, если игрок на ней, иначе главная база.
   const grid = useGameStore(
     useShallow((s) => {
-      const platformId = s.galaxies.activePlatformId;
-      const active =
-        (platformId ? s.galaxies.platforms.find((p) => p.id === platformId)?.grid : null) ?? s.grid;
+      const active = activeGridOf(s).grid;
       return {
         tiles: active.tiles,
         deposits: active.deposits,
-        // Остатки жил (bigplan.md, пункт 38): на выработанной шахту ставить нельзя.
-        depositReserves: active.depositReserves,
         selected: active.selected,
         selectedBuildId: active.selectedBuildId,
         width: active.width,
@@ -116,18 +118,7 @@ export function BuildPanel() {
     }),
   );
 
-  /*
-   * Доступность считается по складу ГЛАВНОЙ БАЗЫ — и когда игрок стоит на платформе тоже
-   * (bigplan.md, пункт 45).
-   *
-   * Панель раньше брала склад платформы, а `placeSelectedBuildAt` списывал стоимость с базы.
-   * Расхождение выглядело как поломка: на свежей платформе всё серое («не хватает ресурсов»),
-   * хотя стройка проходит, — или наоборот, здание подсвечено как доступное, клик ничего не
-   * делает и никто не объясняет почему.
-   */
-  const resources = useGameStore((s) => s.resources);
-  const credits = useGameStore((s) => s.currency.credits);
-  const onPlatform = useGameStore((s) => Boolean(s.galaxies.activePlatformId));
+  const onPlatform = useGameStore((s) => activeGridOf(s).kind === 'platform');
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -150,33 +141,36 @@ export function BuildPanel() {
   }, [query]);
 
   /*
-   * Здание, ради которого сюда пришли по ссылке цели (bigplan 73): первой строкой и в рамке, мимо
-   * вкладки, поиска и фильтров, — «Показать где» открывала каталог, в котором плавильни не было видно.
-   * Живёт до первого своего выбора: другой вкладки, поиска или закрытия каталога.
+   * Что просила показать ссылка: вкладку или здание — первой строкой и в рамке, мимо вкладки, поиска и фильтров.
+   * Живёт до первого своего выбора: другой вкладки или закрытия каталога. Своей копии здесь нет: она переживала
+   * следующую ссылку, и та не меняла ничего (bigplan 77).
    */
-  const buildFocus = useUiStore((s) => s.buildFocus);
-  const [focusId, setFocusId] = useState(() => freshFocus(buildFocus));
+  const link = useUiStore(useShallow((s) => ({ category: s.catalogCategory, building: s.catalogBuilding, at: s.catalogAt })));
   const listRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    const id = freshFocus(buildFocus);
-    if (!id) return;
-    setFocusId(id);
     setQuery('');
     setDebouncedQuery('');
     listRef.current?.scrollTo({ top: 0 });
-  }, [buildFocus]);
+  }, [link.at]);
 
   const selectedKey = grid.selected ? `${grid.selected.x},${grid.selected.y}` : null;
   const tileDeposit = selectedKey ? (grid.deposits?.[selectedKey] ?? null) : null;
   // Выработанная жила: месторождение на клетке ещё показывается, но добывать там нечего.
-  const tileDepositExhausted = Boolean(
-    selectedKey && tileDeposit && isDepositExhausted(grid.depositReserves, selectedKey),
+  const tileDepositExhausted = useGameStore((s) =>
+    Boolean(selectedKey && tileDeposit && isDepositExhausted(activeGridOf(s).grid.depositReserves, selectedKey)),
   );
   const tileOccupied = selectedKey ? Boolean(grid.tiles[selectedKey]) : false;
   const basePos = getBasePos(grid);
   const isBaseTile =
     grid.selected !== null && grid.selected.x === basePos.x && grid.selected.y === basePos.y;
   const canBuildHere = Boolean(grid.selected) && !tileOccupied && !isBaseTile;
+
+  // Под свободной клеткой жила не тает: пересчитывать нужно, только когда что-то построили или снесли.
+  const veins = useMemo(
+    () => freeVeins({ ...activeGridOf(useGameStore.getState()).grid, tiles: grid.tiles, deposits: grid.deposits, basePos }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- basePos собирается заново каждый раз, важны числа
+    [grid.tiles, grid.deposits, basePos.x, basePos.y],
+  );
 
   // Сколько зданий каждого типа уже стоит на карте.
   const placedCounts = useMemo(() => {
@@ -192,7 +186,8 @@ export function BuildPanel() {
    */
   const tileModifiers = useMemo(() => {
     const out: Record<string, number> = {};
-    if (!grid.selected) return out;
+    // На занятую клетку ничего не встанет — и «место +10 %» у неё ни о чём.
+    if (!grid.selected || !canBuildHere) return out;
 
     const placed = getBuildingsWithCoordinates(buildings, grid.tiles);
     const maxRadius = buildings.reduce((max, b) => {
@@ -219,7 +214,7 @@ export function BuildPanel() {
       if (percent !== 0) out[b.id] = percent;
     }
     return out;
-  }, [buildings, grid.tiles, grid.selected]);
+  }, [buildings, grid.tiles, grid.selected, canBuildHere]);
 
   /*
    * Каталог этой главы — одна точка правды для вкладок, поиска и списка. Здание из главы,
@@ -267,34 +262,55 @@ export function BuildPanel() {
     return map;
   }, [panelCatalog, technologies, cultureLevel, missingBlueprints]);
 
-  const affordable = useMemo(() => {
-    const map: Record<string, boolean> = {};
-    // Множитель политик один на весь каталог — не пересчитывать его на каждое здание.
-    const multiplier = buildingCostMultiplierOf(useGameStore.getState());
+  // Множитель политик один на весь каталог — не пересчитывать его на каждое здание.
+  const costMultiplier = useGameStore(buildingCostMultiplierOf);
+  const prices = useMemo(
+    () =>
+      new Map<string, Price>(
+        panelCatalog.map((b) => [b.id, { cost: calculateCost(b, costMultiplier), credits: calculateCreditCost(b, costMultiplier) }]),
+      ),
+    [panelCatalog, costMultiplier],
+  );
+
+  /*
+   * Доход и окупаемость — тем же расчётом, что «Аналитика» → «Окупаемость» (utils/roiCalculator.ts). До рынка продать
+   * выпуск негде, а с платформы его ещё надо вывезти: там чисел в кредитах нет.
+   */
+  const marketOpen = useGameStore((s) => canOpenSection(s, 'market'));
+  const withPayback = marketOpen && !onPlatform;
+  // Строкой, а не набором: набор каждый шаг новый, и каталог пересчитывался бы пять раз в секунду.
+  const fullKey = useGameStore((s) => (withPayback ? [...fullResources(s.resources, energyNet(s))].sort().join(' ') : ''));
+  const rois = useMemo(() => {
+    const full = new Set(fullKey.split(' '));
+    const map = new Map<string, BuildingROI>();
+    if (!withPayback) return map;
     for (const b of panelCatalog) {
-      map[b.id] =
-        credits.gte(calculateCreditCost(b, multiplier)) &&
-        Object.entries(calculateCost(b, multiplier)).every(([res, n]) => resources[res as ResourceType]?.amount.gte(n));
+      // Энергию рынок не берёт: «≈ +5 ₡/с» у генератора обещало бы деньги, которых не будет.
+      if (!Object.keys(b.production ?? {}).some((r) => isTradeable(r as never))) continue;
+      const { cost, credits } = prices.get(b.id)!;
+      const roi = calculateBuildingROI(b, { ...cost, credits }, full);
+      if (roi) map.set(b.id, roi);
     }
     return map;
-  }, [panelCatalog, resources, credits]);
+  }, [panelCatalog, prices, fullKey, withPayback]);
 
   const searching = debouncedQuery.trim().length > 0;
-  // Сохранённая вкладка могла опустеть (или прийти из сейва другой главы) — тогда «Все».
-  // В сейв это не пишется: вернётся глава — вернётся и вкладка.
-  // Вкладка, названная ссылкой («Расширить склад»), — на этот раз, а не в настройки: она оставалась навсегда (bigplan 77).
-  const linkCategory = useUiStore((s) => s.catalogCategory);
-  const wantedCategory = linkCategory ?? filters.category;
-  const savedCategory: BuildPanelCategory = tabs.some((tab) => tab.id === wantedCategory) ? wantedCategory : 'all';
+  // Вкладка ссылки — на этот раз, а не в настройки: она оставалась навсегда (bigplan 77).
+  const linked = link.building ? panelCatalog.find((b) => b.id === link.building) : undefined;
+  const activeCategory = catalogTab({
+    searching,
+    linked: linked && categoryOf[linked.id],
+    wanted: link.category ?? filters.category,
+    tabs,
+  });
 
   /*
    * Первые строки, мимо вкладки, поиска и фильтров: добытчик выбранной жилы и здание, за которым привела
    * ссылка. Жила раньше сама давала добытчик в руку, и второе нажатие по ней строило (bigplan 73).
    */
   const miner = canBuildHere && tileDeposit && !tileDepositExhausted ? minerFor(tileDeposit, panelCatalog) : undefined;
-  const focused = focusId && !searching ? panelCatalog.find((b) => b.id === focusId) : undefined;
+  const focused = searching ? undefined : linked;
   const pinned = useMemo(() => [...new Set([miner, focused])].filter((b): b is Building => Boolean(b)), [miner, focused]);
-  const activeCategory: BuildPanelCategory = searching ? 'all' : focused ? categoryOf[focused.id] : savedCategory;
 
   // Выбрали жилу — список наверх: иначе первая строка с добытчиком осталась бы за краем.
   const minerId = miner?.id;
@@ -302,54 +318,86 @@ export function BuildPanel() {
     if (minerId) listRef.current?.scrollTo({ top: 0 });
   }, [minerId, selectedKey]);
 
-  const { open, later } = useMemo(() => {
-    const q = debouncedQuery.trim().toLowerCase();
-    // Поиск — по всему каталогу главы, мимо вкладок.
-    const list = panelCatalog.filter(
-      (b) =>
-        !pinned.includes(b) &&
-        (searching ? matches(b, q) : activeCategory === 'all' || categoryOf[b.id] === activeCategory) &&
-        (!filters.onlyAffordable || affordable[b.id]) &&
-        (!filters.onlyPositive || (tileModifiers[b.id] ?? 0) > 0),
+  /*
+   * Порядок и «на что хватает» — на тот миг, когда список открыли: пересчитывай их на ходу, строки менялись бы местами
+   * под пальцем после каждой постройки (bigplan 77).
+   */
+  const order = useMemo(() => {
+    const total = (b: Building) => {
+      const { cost, credits } = prices.get(b.id)!;
+      return Object.values(cost).reduce((sum, n) => sum + n.toNumber(), credits.toNumber());
+    };
+    const payback = (b: Building) => rois.get(b.id)?.paybackSeconds ?? Number.MAX_VALUE;
+    const sorted = [...panelCatalog].sort(
+      (a, b) =>
+        (filters.sortBy === 'placed' ? (placedCounts[b.id] ?? 0) - (placedCounts[a.id] ?? 0) : 0) ||
+        (filters.sortBy === 'cost' ? total(a) - total(b) : 0) ||
+        (filters.sortBy === 'payback' ? payback(a) - payback(b) : 0) ||
+        a.name.localeCompare(b.name, 'ru'),
     );
-    const costOf = (b: Building) =>
-      Object.values(calculateCost(b)).reduce((sum, n) => sum + n.toNumber(), calculateCreditCost(b).toNumber());
-    list.sort((a, b) => {
-      if (filters.sortBy === 'placed') return (placedCounts[b.id] ?? 0) - (placedCounts[a.id] ?? 0);
-      if (filters.sortBy === 'cost') return costOf(a) - costOf(b);
-      return a.name.localeCompare(b.name);
-    });
+    const state = useGameStore.getState();
+    return {
+      rank: new Map(sorted.map((b, i) => [b.id, i])),
+      affordable: new Set(sorted.filter((b) => canPayPrice(prices.get(b.id)!, state)).map((b) => b.id)),
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeCategory, debouncedQuery, filters.sortBy, onPlatform, link.at]);
 
-    const ready: Building[] = [];
-    const needBlueprint: Building[] = [];
-    const closed: Building[] = [];
-    for (const b of list) {
-      const lock = locks.get(b.id);
-      if (!lock) ready.push(b);
-      // Здание за своим чертежом — выбор игрока, а не «ещё рано»: оно в общем списке, после доступных.
-      else if (lock.kind === 'blueprint' && blueprintForBuilding(b.id) === lock.blueprint) needBlueprint.push(b);
-      else closed.push(b);
-    }
-    // Порядок закрытых всегда один — кто откроется раньше; сортировка сохраняет прочее при равенстве.
-    closed.sort((a, b) => compareLocks(locks.get(a.id)!, locks.get(b.id)!));
-    return { open: [...pinned, ...ready, ...needBlueprint], later: closed };
-  }, [panelCatalog, pinned, categoryOf, searching, debouncedQuery, activeCategory, filters, affordable, tileModifiers, placedCounts, locks]);
+  // Фильтр «на которые хватает» — живой: его включают, чтобы видеть именно это.
+  const paidKey = useGameStore((s) =>
+    filters.onlyAffordable ? panelCatalog.filter((b) => canPayPrice(prices.get(b.id)!, s)).map((b) => b.id).join(' ') : '',
+  );
 
-  // Свёрнутый хвост — это флажок «свернуть закрытые» из меню «⋯», а не отдельное локальное
-  // состояние: одно значение в сейве слота, и клик по строке меняет ровно его. Найденное поиском не прячем.
-  const laterCollapsed = filters.onlyUnlocked && !searching;
+  const sections = useMemo<CatalogSection[]>(() => {
+    const paid = new Set(paidKey.split(' '));
+    const items = panelCatalog
+      .filter(
+        (b) =>
+          pinned.includes(b) ||
+          ((searching || activeCategory === 'all' || categoryOf[b.id] === activeCategory) &&
+            (!filters.onlyAffordable || paid.has(b.id)) &&
+            (!filters.onlyPositive || (tileModifiers[b.id] ?? 0) > 0)),
+      )
+      .map((b): CatalogItem => {
+        const vein = veinPlaceOf(b.id, veins, grid.deposits);
+        const elsewhere = canBuildHere && vein !== null && (vein.deposit !== tileDeposit || tileDepositExhausted);
+        return {
+          building: b,
+          lock: locks.get(b.id) ?? null,
+          place: vein && vein.state !== 'free' ? 'nowhere' : elsewhere ? 'elsewhere' : 'ok',
+          affordable: order.affordable.has(b.id),
+        };
+      })
+      .sort((a, b) => (order.rank.get(a.building.id) ?? Infinity) - (order.rank.get(b.building.id) ?? Infinity) || 0);
+    return searching
+      ? searchSections(items, debouncedQuery)
+      : browseSections(items, { pinned, affordableFirst: filters.sortBy === 'name' });
+  }, [
+    panelCatalog, pinned, searching, debouncedQuery, activeCategory, categoryOf, filters, paidKey, tileModifiers,
+    veins, grid.deposits, canBuildHere, tileDeposit, tileDepositExhausted, locks, order,
+  ]);
+
+  const open = sections.find((one) => one.id === 'open')?.buildings ?? [];
+  // Ставить на этой вкладке нечего — тогда главное в ней то, что откроется: пустая вкладка с одной серой строкой
+  // выглядела поломкой (bigplan 77). Найденное поиском тоже не прячем.
+  const onlyLater = sections.length === 1 && sections[0].id === 'later';
+  // Свёрнутый хвост — это «Свернуть «Откроются позже»» из меню «⋯», а не отдельное локальное состояние: одно значение
+  // в сейве слота, и нажатие на строку меняет ровно его.
+  const laterCollapsed = filters.onlyUnlocked && !searching && !onlyLater;
   const aboutShips = searching && isShipQuery(debouncedQuery);
+  const aboutField = searching && isFieldQuery(debouncedQuery);
   // Фильтр, спрятанный в «⋯», иначе выглядит как «зданий нет», и не догадаться, где их вернуть.
   const filtersHideRows = filters.onlyPositive || filters.onlyAffordable;
   /** Такое здание в игре есть, но в этой главе его ещё не показывают: «ничего нет» было бы неправдой. */
   const comesLater =
-    searching && open.length === 0 && later.length === 0 && !filtersHideRows &&
-    buildings.some((b) => canPlaceOnGrid(b.id, onPlatform ? 'platform' : 'base') && matches(b, debouncedQuery.trim().toLowerCase()));
+    searching && sections.length === 0 && !filtersHideRows &&
+    buildings.some((b) => canPlaceOnGrid(b.id, onPlatform ? 'platform' : 'base') && matchesQuery(b, debouncedQuery));
+  /** Вкладка открыта, а на выбранную клетку из неё не встаёт ничего. */
+  const wrongTab = canBuildHere && !searching && activeCategory !== 'all' && open.length === 0 && !onlyLater && sections.length > 0;
 
   const pickCategory = (category: BuildPanelCategory) => {
     patch({ category });
-    useUiStore.getState().clearCatalogCategory();
-    setFocusId(null);
+    useUiStore.getState().clearCatalogLink();
     // Клик по вкладке посреди поиска — это «покажи категорию», а не «ищи внутри неё».
     if (query) {
       setQuery('');
@@ -360,28 +408,30 @@ export function BuildPanel() {
   const [openRow, setOpenRow] = useState<string | null>(null);
   const toggleRow = useCallback((id: string) => setOpenRow((was) => (was === id ? null : id)), []);
 
-  const act = (id: string, action: RowAction) => {
+  // Ссылки на обработчики постоянные: строка, у которой ничего не изменилось, не перерисовывается.
+  const act = useCallback((id: string, action: RowAction) => {
+    const { selected } = activeGridOf(useGameStore.getState()).grid;
     if (action === 'held') dropBuilding();
-    else if (action === 'place' && grid.selected) placeFromCatalog(id, grid.selected);
+    else if (action === 'place' && selected) placeFromCatalog(id, selected);
     else takeBuilding(id);
-  };
+  }, []);
 
-  const hover = (id: string | null) => setHighlightedBuilding(id ?? grid.selectedBuildId);
+  const hover = useCallback(
+    (id: string | null) => setHighlightedBuilding(id ?? activeGridOf(useGameStore.getState()).grid.selectedBuildId),
+    [setHighlightedBuilding],
+  );
+
+  // Один объект на здание, пока жилы те же: новый на каждый показ будил бы строку.
+  const veinPlaces = useMemo(
+    () => new Map<string, VeinPlace | null>(panelCatalog.map((b) => [b.id, veinPlaceOf(b.id, veins, grid.deposits)])),
+    [panelCatalog, veins, grid.deposits],
+  );
 
   const renderRow = (b: Building) => {
-    const cost = calculateCost(b);
-    const creditCost = calculateCreditCost(b);
-    const lock = locks.get(b.id) ?? null;
-    const shortage = shortageOf(
-      cost,
-      creditCost,
-      (r) => ({ held: resources[r]?.amount ?? D(0), cap: resources[r]?.max ?? D(0) }),
-      credits,
-    );
-    const tooSmall = Object.keys(shortage.tooSmall ?? {})[0] as ResourceType | undefined;
-    const deposit = requiredDepositForBuilding(b.id);
-    // Выработанная жила — такой же отказ, как её отсутствие: строить шахту негде.
-    const depositMissing = canBuildHere && deposit !== null && (tileDeposit !== deposit || tileDepositExhausted);
+    const { cost, credits } = prices.get(b.id)!;
+    const vein = veinPlaces.get(b.id) ?? null;
+    const depositMissing = canBuildHere && vein !== null && (tileDeposit !== vein.deposit || tileDepositExhausted);
+    const roi = rois.get(b.id);
     return (
       <BuildRow
         key={b.id}
@@ -389,16 +439,15 @@ export function BuildPanel() {
         placed={placedCounts[b.id] ?? 0}
         modifier={tileModifiers[b.id] ?? 0}
         cost={cost}
-        credits={creditCost}
-        shortage={shortage}
-        lack={lock ? '' : shortageNote(shortage, (r) => resources[r]?.production ?? D(0))}
-        storage={tooSmall ? storageBuildingFor(tooSmall, panelCatalog) : undefined}
-        lock={lock}
+        credits={credits}
+        lock={locks.get(b.id) ?? null}
         action={grid.selectedBuildId === b.id ? 'held' : canBuildHere && !depositMissing ? 'place' : 'take'}
         // Срок — по числу построенных на всех сетках, как считает стор.
         buildSeconds={buildDurationSeconds(b, b.count)}
-        deposit={deposit}
+        vein={vein}
         depositMissing={depositMissing}
+        income={roi ? incomeText(roi) : ''}
+        payback={roi ? paybackText(roi) : ''}
         framed={pinned.includes(b)}
         open={openRow === b.id}
         highlighted={highlightedBuildingId === b.id}
@@ -412,7 +461,9 @@ export function BuildPanel() {
   };
 
   /** «запас 43.2K — на 20ч»: сколько проработает на этой жиле добытчик первого уровня. */
-  const reserve = selectedKey && tileDeposit && !tileDepositExhausted ? depositLeft(grid.depositReserves, selectedKey) : 0;
+  const reserve = useGameStore((s) =>
+    selectedKey && tileDeposit && !tileOccupied ? depositLeft(activeGridOf(s).grid.depositReserves, selectedKey) : 0,
+  );
   const minerRate = miner && tileDeposit ? Number(miner.production[tileDeposit] ?? 0) : 0;
 
   return (
@@ -444,7 +495,7 @@ export function BuildPanel() {
           </button>
         </div>
       </div>
-      {optionsOpen && <BuildOptions filters={filters} onChange={patch} />}
+      {optionsOpen && <BuildOptions filters={filters} withPayback={withPayback} onChange={patch} />}
 
       {/* ——— вкладки-категории: в две строки, а не за краем ——— */}
       <Tabs
@@ -510,27 +561,52 @@ export function BuildPanel() {
             )}
           </p>
         )}
-        {open.map(renderRow)}
-
-        {/* Закрытое — отдельно: список показывает, что можно поставить сейчас, а не всё, что когда-нибудь откроется. */}
-        {later.length > 0 && (
-          <button
-            type="button"
-            onClick={() => patch({ onlyUnlocked: !filters.onlyUnlocked })}
-            disabled={searching}
-            aria-expanded={!laterCollapsed}
-            className="hud-touch flex w-full items-center gap-1.5 border-b border-edge-subtle bg-surface-2 px-3 py-2 text-left font-semibold text-content-secondary"
-          >
-            <Lock size={12} className="shrink-0 text-content-faint" />
-            <span className="flex-1">
-              Откроются позже <span className="font-normal tabular-nums text-content-muted">· {later.length}</span>
-            </span>
-            {!searching && (laterCollapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />)}
-          </button>
+        {aboutField && (
+          <p className="border-b border-edge-subtle px-3 py-2 text-content-secondary">
+            Поле расширяют в «<PlaceLink target={{ to: 'icarus', tab: 'production' }}>Ядре ИКАРа</PlaceLink>».
+          </p>
         )}
-        {!laterCollapsed && later.map(renderRow)}
+        {wrongTab && (
+          <p className="border-b border-edge-subtle px-3 py-2 text-content-secondary">
+            На эту клетку из вкладки ничего не поставить.{' '}
+            <button type="button" className="place-link" onClick={() => pickCategory('all')}>
+              Показать все здания<span aria-hidden="true"> ▸</span>
+            </button>
+          </p>
+        )}
+        {sections.map(({ id, title, buildings: rows }) => {
+          const collapsed = id === 'later' && laterCollapsed;
+          const count = <span className="font-normal tabular-nums text-content-muted">· {rows.length}</span>;
+          return (
+            <section key={id}>
+              {/* Закрытое — отдельно: список показывает, что можно поставить сейчас, а не всё, что когда-нибудь откроется. */}
+              {id === 'later' && !onlyLater ? (
+                <button
+                  type="button"
+                  onClick={() => patch({ onlyUnlocked: !filters.onlyUnlocked })}
+                  disabled={searching}
+                  aria-expanded={!collapsed}
+                  className="hud-touch flex w-full items-center gap-1.5 border-b border-edge-subtle bg-surface-2 px-3 py-2 text-left font-semibold text-content-secondary"
+                >
+                  <Lock size={12} className="shrink-0 text-content-faint" />
+                  <span className="flex-1">
+                    {title} {count}
+                  </span>
+                  {!searching && (collapsed ? <ChevronRight size={14} /> : <ChevronDown size={14} />)}
+                </button>
+              ) : (
+                title && (
+                  <h3 className="border-b border-edge-subtle bg-surface-2 px-3 py-1.5 text-[12px] font-semibold text-content-secondary">
+                    {title} {count}
+                  </h3>
+                )
+              )}
+              {!collapsed && rows.map(renderRow)}
+            </section>
+          );
+        })}
 
-        {open.length === 0 && later.length === 0 && !aboutShips && (
+        {sections.length === 0 && !aboutShips && !aboutField && (
           <div className="empty-state m-3 text-[12px]">
             {filtersHideRows
               ? 'Ничего не найдено. Снимите фильтры в меню «⋯» или измените запрос.'

@@ -25,7 +25,8 @@ const API_URL = import.meta.env.VITE_API_URL || '';
 
 /** Типы событий, которые присылает сервер. */
 export type ServerStreamEvent =
-  | { type: 'stream.ready'; payload: { at: number; canModerate?: boolean } }
+  /** `entry` — главный файл сборки, которая лежит на сервере (utils/buildWatch.ts). */
+  | { type: 'stream.ready'; payload: { at: number; canModerate?: boolean; entry?: string | null } }
   | { type: 'chat.message'; payload: ChatMessagePayload }
   /** Модератор удалил сообщение: убираем его и с открытых экранов. */
   | { type: 'chat.deleted'; payload: { channel: 'global' | 'guild'; id: string } }

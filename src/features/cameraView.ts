@@ -21,17 +21,26 @@ export function visibleWorld(cam: { x: number; y: number; zoom: number }, view: 
   return { x: -cam.x / cam.zoom, y: -cam.y / cam.zoom, w: view.w / cam.zoom, h: view.h / cam.zoom };
 }
 
-type Mover = (px: number, py: number) => void;
-let mover: Mover | null = null;
+/** Что умеет сцена. */
+export interface MapCamera {
+  /** Поставить точку поля в середину свободной части экрана. */
+  moveTo: (px: number, py: number) => void;
+  /**
+   * Показать клетки: видна `anchor` (без неё — хоть одна) — карта стоит на месте, иначе едет к ней, не меняя масштаба.
+   * «Выделить все такие же» уводило карту к другому концу базы, хотя выделенное было на экране (bigplan 77).
+   */
+  reveal: (keys: readonly string[], anchor?: string) => void;
+}
+let camera: MapCamera | null = null;
 
 /** Сцена отдаёт умение двигать камеру; возвращает отписку. */
-export function provideCamera(move: Mover): () => void {
-  mover = move;
+export function provideCamera(next: MapCamera): () => void {
+  camera = next;
   return () => {
-    if (mover === move) mover = null;
+    if (camera === next) camera = null;
     useCameraView.setState({ visible: null });
   };
 }
 
-/** Поставить точку поля в середину свободной части экрана. */
-export const moveCameraTo: Mover = (px, py) => mover?.(px, py);
+export const moveCameraTo: MapCamera['moveTo'] = (px, py) => camera?.moveTo(px, py);
+export const revealCells: MapCamera['reveal'] = (keys, anchor) => camera?.reveal(keys, anchor);

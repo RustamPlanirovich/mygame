@@ -5,20 +5,26 @@
  * была выбрана клетка. Теперь строка раскрывает описание и числа, а строит только её кнопка — «Поставить»
  * на выбранную клетку или «Взять» в руку.
  */
+import { memo } from 'react';
 import type Decimal from 'break_eternity.js';
 import { Lock } from 'lucide-react';
-import type { Building, DepositType, ResourceType } from '../../../core/gameTypes';
+import type { Building, ResourceType } from '../../../core/gameTypes';
 import { getBuildingEmoji } from '../../../core/constants/buildingEmoji';
 import { depositLabel, resourceLabel } from '../../../core/i18n/label';
-import { formatNumber, formatTime } from '../../../core/math/format';
+import { formatNumber, formatPrice, formatTime } from '../../../core/math/format';
 import { ruleText } from '../../../core/math/proximity';
 import type { BuildingLock } from '../../../core/systems/buildCatalog';
 import { offerText, paceText } from '../../../core/systems/buildingOutput';
+import { noVeinText, type VeinPlace } from '../../../core/systems/freeVeins';
 import type { Shortage } from '../../../core/systems/placement';
 import { stationFuelOffer } from '../../../core/systems/platformFuel';
+import { canOpenSection } from '../../../core/systems/sectionAccess';
+import { isTradeable } from '../../../core/systems/spotMarket';
 import { useGameStore } from '../../../features/gameStore';
 import { GameIcon, IconText } from '../../ui/icons';
 import { PlaceLink } from '../PlaceLink';
+import { LackNote, LackSources } from './LackNote';
+import { useShortage, type Cost } from './useShortage';
 
 /** «250 ₡ · 100 ⚡ · Сталь 40»: чего не хватает — красным. Значки ресурсов без подсказки не узнать, поэтому слова. */
 export function PriceLine({
@@ -26,7 +32,7 @@ export function PriceLine({
   credits,
   shortage,
 }: {
-  cost: Partial<Record<ResourceType, Decimal>>;
+  cost: Cost;
   credits: Decimal;
   shortage: Shortage;
 }) {
@@ -38,12 +44,12 @@ export function PriceLine({
     <span className="inline-flex flex-wrap gap-x-2 tabular-nums">
       {credits.gt(0) && (
         <span className={`whitespace-nowrap ${shortage.missingCredits?.gt(0) ? 'text-danger' : ''}`}>
-          {formatNumber(credits)} ₡
+          {formatPrice(credits)} ₡
         </span>
       )}
       {parts.map(([res, n]) => (
         <span key={res} className={`whitespace-nowrap ${shortage.missing[res] ? 'text-danger' : ''}`}>
-          {res === 'energy' ? `${formatNumber(n)} ⚡` : `${resourceLabel(res)} ${formatNumber(n)}`}
+          {res === 'energy' ? `${formatPrice(n)} ⚡` : `${resourceLabel(res)} ${formatPrice(n)}`}
           {baseStock && <span className="text-content-muted"> (на базе {formatNumber(baseStock[res].amount)})</span>}
         </span>
       ))}
@@ -52,10 +58,17 @@ export function PriceLine({
 }
 
 /** Чем открыть здание: ссылкой туда, где это делают. */
-function LockLine({ lock }: { lock: BuildingLock }) {
+export function LockLine({ lock }: { lock: BuildingLock }) {
+  // Очки копили, а о том, что их уже хватает, строка молчала (bigplan 77).
+  const enough = useGameStore((s) => lock.kind === 'technology' && s.currency.researchPoints.gte(lock.left));
   switch (lock.kind) {
     case 'technology':
-      return (
+      return enough ? (
+        <span className="text-accent">
+          очков хватает — изучить{' '}
+          <PlaceLink target={{ to: 'technology', technologyId: lock.technology.id }}>«{lock.technology.name}»</PlaceLink>
+        </span>
+      ) : (
         <>
           нужна:{' '}
           <PlaceLink target={{ to: 'technology', technologyId: lock.technology.id }}>{lock.technology.name}</PlaceLink>{' '}
@@ -98,19 +111,18 @@ export interface BuildRowProps {
   placed: number;
   /** Бонус или штраф соседей на выбранной клетке, проценты; 0 — молчим. */
   modifier: number;
-  cost: Partial<Record<ResourceType, Decimal>>;
+  cost: Cost;
   credits: Decimal;
-  shortage: Shortage;
-  /** Чего не хватает и сколько ждать; '' — хватает. */
-  lack: string;
-  /** Склад или накопитель меньше цены: здание, которое его увеличит. */
-  storage: Building | undefined;
   lock: BuildingLock | null;
   action: RowAction;
   buildSeconds: number;
-  deposit: DepositType | null;
+  /** Жила добытчика и сколько таких свободно; null — ставится где угодно. */
+  vein: VeinPlace | null;
   /** Жила выбранной клетки не та: «Поставить» здесь нельзя, и сказать об этом надо сразу. */
   depositMissing: boolean;
+  /** Что здание приносит по ценам рынка и за сколько вернёт цену; '' — рынка ещё нет или выпуск не продать. */
+  income: string;
+  payback: string;
   /** Первая строка по ссылке или по жиле — в рамке. */
   framed: boolean;
   open: boolean;
@@ -124,27 +136,20 @@ export interface BuildRowProps {
   onHover: (id: string | null) => void;
 }
 
-function Details({ building: b, placed, buildSeconds, deposit, onPlatform }: BuildRowProps) {
+function Details({ building: b, placed, buildSeconds, vein, onPlatform, payback, lock, cost, credits, short }: BuildRowProps & { short: boolean }) {
   const inputs = Object.entries(b.consumption ?? {}).map(([res, n]) => `${resourceLabel(res as ResourceType)} ${paceText(n as Decimal)}`);
   if (b.energyConsumption?.gt(0)) inputs.push(`Энергия ${paceText(b.energyConsumption)}`);
   const offer = offerText(b);
   return (
-    <div className="space-y-1 px-3 pb-2.5 pl-[34px] text-[12px] leading-snug text-content-secondary">
+    <div className="space-y-1 px-3 pb-2.5 pl-9 text-[12px] leading-snug text-content-secondary">
       <p>
         <IconText>{b.description}</IconText>
       </p>
       {offer && <p>Даёт: {offer}</p>}
       {inputs.length > 0 && <p>Берёт: {inputs.join(' · ')}</p>}
-      {deposit && (
-        <p>
-          Ставится на жилу «{depositLabel(deposit)}»
-          {!onPlatform && (
-            <>
-              : <PlaceLink target={{ to: 'deposit', deposit, buildingId: b.id }}>показать на карте</PlaceLink>
-            </>
-          )}
-        </p>
-      )}
+      {payback && <p>{payback}</p>}
+      {/* Сколько свободно, строка уже сказала; закрытому добытчику жилу называем здесь. */}
+      {vein && lock && <p>Ставится на жилу «{depositLabel(vein.deposit)}»</p>}
       {/* Каждое следующее такое же строится быстрее: срок — у этого, а не у первого. */}
       <p>
         Строится {formatTime(buildSeconds)}
@@ -159,6 +164,7 @@ function Details({ building: b, placed, buildSeconds, deposit, onPlatform }: Bui
           </>
         )}
       </p>
+      {short && <LackSources cost={cost} credits={credits} />}
       {(b.proximityRules ?? []).length > 0 && (
         <ul className="list-disc pl-4 text-content-muted">
           {b.proximityRules!.map((rule, i) => (
@@ -177,13 +183,49 @@ function StationFuel({ building }: { building: Building }) {
   return text && <span className="block text-content-secondary">{text}</span>;
 }
 
-export function BuildRow(props: BuildRowProps) {
-  const { building: b, placed, modifier, cost, credits, shortage, lack, storage, lock, action, deposit, depositMissing } = props;
+/** Есть ли куда ставить добытчик — до «Взять», а не после обхода всей карты (bigplan 77). */
+function VeinLine({ vein, buildingId, onPlatform }: { vein: VeinPlace; buildingId: string; onPlatform: boolean }) {
+  const marketOpen = useGameStore((s) => canOpenSection(s, 'market'));
+  const none = noVeinText(vein, onPlatform ? 'platform' : 'base');
+  if (!none) {
+    return (
+      <p>
+        свободных жил: <span className="tabular-nums">{vein.free}</span>
+        {!onPlatform && (
+          <>
+            {' · '}
+            <PlaceLink target={{ to: 'deposit', deposit: vein.deposit, buildingId }}>показать</PlaceLink>
+          </>
+        )}
+      </p>
+    );
+  }
+  return (
+    <p className="text-warning">
+      {none}
+      {/* Купленное ложится на склад базы: платформе вместо шахты это не поможет. */}
+      {marketOpen && !onPlatform && isTradeable(vein.deposit) && (
+        <>
+          {' · '}
+          <PlaceLink target={{ to: 'market', tab: 'spot', good: vein.deposit }}>купить: {resourceLabel(vein.deposit)}</PlaceLink>
+        </>
+      )}
+    </p>
+  );
+}
+
+const PAID: Shortage = { missing: {} };
+
+/** Строк до сотни: перерисовывается та, у которой что-то изменилось, а не весь список пять раз в секунду (bigplan 77). */
+export const BuildRow = memo(function BuildRow(props: BuildRowProps) {
+  const { building: b, placed, modifier, cost, credits, lock, action, vein, depositMissing, income } = props;
   const { framed, open, highlighted, advice, onPlatform, onToggle, onAction, onHover } = props;
   const offer = offerText(b);
   const held = action === 'held';
-  // Место мало — «не хватает» звало бы ждать того, что не наступит никогда.
-  const tooSmall = Object.keys(shortage.tooSmall ?? {})[0] as ResourceType | undefined;
+  const shortage = useShortage(cost, credits);
+  // «Сюда вообще нельзя» — раньше, чем «не хватает»: копить сталь на шахту, которой негде встать, незачем.
+  const nowhere = vein !== null && vein.state !== 'free';
+  const short = shortage !== null && !nowhere && !lock;
 
   return (
     <div
@@ -206,7 +248,7 @@ export function BuildRow(props: BuildRowProps) {
             className={`mt-0.5 shrink-0 ${held ? 'text-accent' : 'text-content-muted'}`}
           />
           <span className="min-w-0 flex-1 text-[12px] leading-snug">
-            <span className={`text-sm font-semibold ${lock ? 'text-content-muted' : 'text-content-primary'}`}>{b.name}</span>
+            <span className={`text-sm font-semibold ${lock || nowhere ? 'text-content-muted' : 'text-content-primary'}`}>{b.name}</span>
             {placed > 0 && <span className="ml-1.5 tabular-nums text-content-faint">×{placed}</span>}
             {modifier !== 0 && (
               <span
@@ -224,10 +266,13 @@ export function BuildRow(props: BuildRowProps) {
             )}
             {!lock && (
               <>
-                <span className="block text-info">{offer ?? <IconText>{b.description}</IconText>}</span>
+                <span className="block text-info">
+                  {offer ?? <IconText>{b.description}</IconText>}
+                  {income && <span className="whitespace-nowrap text-content-muted"> · {income}</span>}
+                </span>
                 {onPlatform && <StationFuel building={b} />}
                 <span className="block text-content-secondary">
-                  <PriceLine cost={cost} credits={credits} shortage={shortage} />
+                  <PriceLine cost={cost} credits={credits} shortage={shortage ?? PAID} />
                 </span>
               </>
             )}
@@ -238,7 +283,7 @@ export function BuildRow(props: BuildRowProps) {
         ) : (
           <button
             type="button"
-            disabled={!held && lack !== ''}
+            disabled={!held && (short || nowhere)}
             onClick={() => onAction(b.id, action)}
             className={`btn hud-touch shrink-0 px-2.5 py-1 text-[12px] ${framed && !held ? 'btn-primary' : ''}`}
           >
@@ -248,39 +293,24 @@ export function BuildRow(props: BuildRowProps) {
       </div>
 
       {/* Ссылки — вне кнопки-строки: кнопка в кнопке не работает. */}
-      {(lock || lack || (depositMissing && deposit)) && (
-        <div className="-mt-1 space-y-0.5 px-3 pb-2 pl-[34px] text-[12px] leading-snug text-content-muted">
-          {lock ? (
+      {(lock || short || vein) && (
+        <div className="-mt-1 space-y-0.5 px-3 pb-2 pl-9 text-[12px] leading-snug text-content-muted">
+          {lock && (
             <p>
               <LockLine lock={lock} />
             </p>
-          ) : (
-            <>
-              {tooSmall ? (
-                <p className="text-warning">
-                  {tooSmall === 'energy' ? 'Накопитель мал' : `Склад мал для ресурса «${resourceLabel(tooSmall)}»`}: помещается{' '}
-                  {formatNumber(shortage.tooSmall![tooSmall]!.cap)}
-                  {storage && storage.id !== b.id && (
-                    <>
-                      {' — нужен '}
-                      {onPlatform ? (
-                        `«${storage.name}» на базе`
-                      ) : (
-                        <PlaceLink target={{ to: 'building', buildingId: storage.id }}>«{storage.name}»</PlaceLink>
-                      )}
-                    </>
-                  )}
-                </p>
-              ) : (
-                lack && <p className="text-warning">не хватает: {lack}</p>
-              )}
-              {depositMissing && deposit && <p>нужна клетка с жилой «{depositLabel(deposit)}»</p>}
-            </>
           )}
+          {/* Закрытому добытчику — только плохая новость: технологию иначе изучали бы ради жилы, которой здесь нет. */}
+          {vein && (!lock || vein.state === 'absent') && (
+            <VeinLine vein={vein} buildingId={b.id} onPlatform={onPlatform} />
+          )}
+          {vein && depositMissing && !nowhere && !lock && <p>на выбранной клетке нет жилы «{depositLabel(vein.deposit)}»</p>}
+          {/* Раскрытая строка расписывает то же подробнее, со всеми дорогами. */}
+          {short && <LackNote cost={cost} credits={credits} buildingId={b.id} onPlatform={onPlatform} offers={!open || onPlatform} />}
         </div>
       )}
 
-      {open && <Details {...props} />}
+      {open && <Details {...props} short={short && !onPlatform} />}
     </div>
   );
-}
+});

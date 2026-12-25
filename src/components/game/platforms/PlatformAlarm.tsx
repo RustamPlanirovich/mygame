@@ -11,14 +11,26 @@ import { useGameStore } from '../../../features/gameStore';
 import { goToPlatform } from '../../../features/platformNavigation';
 import { useNowTicker } from '../../../hooks/useNowTicker';
 
+/** Одно на шапку, меню и быструю панель: прогноз боя каждой платформы трижды в секунду не считаем. */
+let known: { second: number; alarm: Alarm | null } | null = null;
+
+function alarmAt(now: number): Alarm | null {
+  const second = Math.floor(now / 1000);
+  if (known?.second !== second) {
+    const { galaxies, buildings, fleet, politics, proceduralGalaxies } = useGameStore.getState();
+    const alarm =
+      galaxies.platforms.length === 0
+        ? null
+        : platformAlarm(platformViews(galaxies.platforms, platformBattleContext(buildings, fleet, politics.activePolicies, proceduralGalaxies.galaxies), now));
+    known = { second, alarm };
+  }
+  return known.alarm;
+}
+
 /** Раз в секунду, а не по подписке: платформы пересобирает каждый шаг. */
 export function usePlatformAlarm(): Alarm | null {
   const now = useNowTicker(1000);
-  return useMemo(() => {
-    const { galaxies, buildings, fleet, politics, proceduralGalaxies } = useGameStore.getState();
-    if (galaxies.platforms.length === 0) return null;
-    return platformAlarm(platformViews(galaxies.platforms, platformBattleContext(buildings, fleet, politics.activePolicies, proceduralGalaxies.galaxies), now));
-  }, [now]);
+  return useMemo(() => alarmAt(now), [now]);
 }
 
 export function PlatformAlarmButton() {

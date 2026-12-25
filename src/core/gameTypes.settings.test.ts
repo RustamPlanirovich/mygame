@@ -11,7 +11,7 @@ describe('настройки с сервера', () => {
       audio: { masterVolume: 0.2, musicVolume: 0, sfxVolume: 1, muteAll: true },
     });
     expect(settings).toEqual({
-      graphics: { targetFPS: 30 },
+      graphics: { targetFPS: 30, motion: 'system' },
       gameplay: { confirmDestruction: false },
       audio: { masterVolume: 0.2, musicVolume: 0, sfxVolume: 1, muteAll: true },
     });
@@ -28,12 +28,13 @@ describe('настройки с сервера', () => {
     for (const raw of [null, undefined, 'x', 5, [], { audio: null, graphics: 'x', gameplay: 3 }]) {
       expect(normalizeSettings(raw)).toEqual(DEFAULT_SETTINGS);
     }
+    expect(normalizeSettings({ graphics: { motion: 'less' } }).graphics.motion).toBe('less');
     const bad = normalizeSettings({
-      graphics: { targetFPS: 1 },
+      graphics: { targetFPS: 1, motion: 'fast' },
       gameplay: { confirmDestruction: 'нет' },
       audio: { masterVolume: '1', musicVolume: 7, sfxVolume: -1 },
     });
-    expect(bad.graphics.targetFPS).toBe(60);
+    expect(bad.graphics).toEqual(DEFAULT_SETTINGS.graphics);
     expect(bad.gameplay.confirmDestruction).toBe(true);
     expect(bad.audio).toEqual({ ...DEFAULT_SETTINGS.audio, musicVolume: 1, sfxVolume: 0 });
   });

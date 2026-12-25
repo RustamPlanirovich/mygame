@@ -130,6 +130,8 @@ export function PoliticsPanel() {
             <ul className="mt-0.5 space-y-0.5 text-[0.75rem] leading-snug">
               {policyEffectLines(policy).map((line) => (
                 <li key={line.text} className={line.good ? 'text-accent' : 'text-warning'}>
+                  {/* Цвет — не единственный признак: зелёный от янтарного отличают не все (bigplan 77). */}
+                  <span aria-hidden="true">{line.good ? '▲' : '▼'} </span>
                   {line.text}
                 </li>
               ))}

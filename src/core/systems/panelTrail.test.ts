@@ -7,7 +7,7 @@ const tabs: PanelTabs = {
   settingsTab: 'gameplay',
   marketTab: 'spot', prestigeTab: null, researchTab: 'tree', megaTab: 'build', journalTab: null, financeTab: 'savings',
   investTab: 'funds', loansTab: 'bank', guildTab: 'mine', fleetTab: null, icarusTab: 'automation', analyticsTab: 'production',
-  catalogCategory: null,
+  catalogCategory: null, catalogBuilding: null,
 };
 const at = (section: PanelPlace['section'], patch: Partial<PanelPlace> = {}): PanelPlace => ({
   section, tabs, tile: null, platformId: null, scroll: 0, ...patch,

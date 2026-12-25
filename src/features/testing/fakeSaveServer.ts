@@ -20,6 +20,8 @@ export interface FakeRow {
   vaultSeq?: number;
   /** Партия из файла другой игры: взнос закрыт до престижа (server/file-run.js). */
   fileRun?: { prestiges: number; ascensions: number } | null;
+  /** Когда строку записали — по часам сервера. */
+  touchedAt?: number;
 }
 
 const prestigesOf = (data: any): number => Number(data?.prestige?.prestigeCount) || 0;
@@ -56,8 +58,11 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
     withdrawals: [] as { id: string; resource: string; amount: string }[],
     /** Сервер прежней сборки: про операции и их номера не знает. */
     old: false,
+    /** Часы сервера. null — времени он не называет, как прежние сборки. */
+    clock: null as (() => number) | null,
   };
   let nextId = 100;
+  const timeOf = () => (state.clock ? { serverNow: state.clock() } : {});
   const seqOf = (slotId: number) => (state.old ? {} : { vaultSeq: state.vaultSeq.get(slotId) ?? 0 });
 
   const reply = (body: unknown, status = 200) =>
@@ -80,6 +85,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
       name: 'сейв',
       revision: 1,
       writerId: null,
+      touchedAt: state.clock?.(),
       ...row,
     };
     state.rows.push(full);
@@ -87,6 +93,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
   };
   /** Последней по времени становится строка в конце списка. */
   const touch = (row: FakeRow) => {
+    row.touchedAt = state.clock?.();
     state.rows = [...state.rows.filter((r) => r !== row), row];
   };
 
@@ -179,7 +186,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
       }
       row.vaultSeq = b.saveType === 'manual' ? b.vaultSeq : state.vaultSeq.get(slotId) ?? 0;
       const save = { id: row.id, revision: row.revision, fileRun: row.fileRun ?? null };
-      return reply({ ok: true, save, slotId, ...seqOf(slotId), ...(op ? { vaultOp: state.vaultOps.get(op.id) } : {}) });
+      return reply({ ok: true, save, slotId, ...timeOf(), ...seqOf(slotId), ...(op ? { vaultOp: state.vaultOps.get(op.id) } : {}) });
     };
     const named = state.rows.find((r) => r.id === b.saveId && r.slotId === slotId) ?? null;
     const row = b.saveType === 'manual' ? named : named?.type === 'auto' ? named : working(slotId);
@@ -223,7 +230,7 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
       // Прежний сервер про `empty` не знает и отвечает 404 — вкладка обязана понять оба ответа.
       if (!last) {
         const status = query.get('empty') === 'ok' && !state.old ? 200 : 404;
-        return reply({ ok: false, error: 'NO_SAVES_FOR_SLOT', ...seqOf(slotId) }, status);
+        return reply({ ok: false, error: 'NO_SAVES_FOR_SLOT', ...timeOf(), ...seqOf(slotId) }, status);
       }
       const w = working(slotId);
       return reply({
@@ -231,11 +238,13 @@ export function createFakeSaveServer(options: { slots?: number[]; currentSlotId?
         slotId,
         save: { id: last.id, revision: last.revision, name: last.name, save_type: last.type, data: last.data },
         working: w && describe(w),
+        ...timeOf(),
+        ...(state.clock && last.touchedAt !== undefined ? { idleMs: state.clock() - last.touchedAt } : {}),
       });
     }
     if (path === '/api/saves/working') {
       const w = slotId === null ? null : working(slotId);
-      return reply({ ok: true, working: w && describe(w) });
+      return reply({ ok: true, working: w && describe(w), ...timeOf() });
     }
     if (path.startsWith('/api/saves/vault-op/')) {
       if (state.old) return reply({ ok: false, error: 'INVALID_ID' }, 400);

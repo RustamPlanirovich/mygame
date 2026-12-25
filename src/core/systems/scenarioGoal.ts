@@ -37,7 +37,7 @@ import { TECHNOLOGIES } from '../constants/technologies';
 import { costLabel } from '../i18n/costLabel';
 import { plural } from '../i18n/plural';
 import { rewardLabel } from '../i18n/rewardLabel';
-import { D, formatNumber, formatPercent } from '../math/format';
+import { D, formatNumber, formatPercent, formatPrice } from '../math/format';
 import { BASE_TURRET_ID } from './baseDefenseStatus';
 import { formatPoints } from './confirmTexts';
 import { buildCreditCost } from './construction';
@@ -60,7 +60,7 @@ function lacking(state: GameState, cost: Partial<Record<string, Decimal>>): stri
       const have =
         id === 'credits' || id === 'influence' ? state.currency[id] : state.resources[id as keyof GameState['resources']]?.amount;
       const lack = (need ?? D(0)).sub(have ?? D(0));
-      return lack.gt(0) ? [`${costLabel(id)} ${whole(lack.ceil())}`] : [];
+      return lack.gt(0) ? [`${costLabel(id)} ${formatPrice(lack.ceil())}`] : [];
     })
     .join(', ');
 }

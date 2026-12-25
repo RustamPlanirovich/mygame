@@ -10,6 +10,7 @@ import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
 import { ICARUS_LINES } from './lines';
 import { obsoleteLines } from './icarus';
+import { buildingCategory } from '../constants/buildCategories';
 import { isBuildCategoryOpen, isSectionOpen } from '../constants/chapters';
 import { availableScenarioSteps } from '../constants/scenario';
 import { icarusLineLink } from '../../features/icarusLinks';
@@ -74,6 +75,29 @@ describe('реплики боя', () => {
     expect(warns(4, 400)).toBe(true);
     patch({ combat: { ...S().combat, nextWaveAt: Date.now() + 110_000 } });
     expect(line('wave_outmatched').when(S())).toBe(false);
+  });
+
+  it('идёт бой, который база держит, — реплика о слабой обороне не спорит с шапкой (bigplan 77)', () => {
+    const at = (enemies: boolean, power: number) => {
+      patch({
+        grid: { ...S().grid, tiles: Object.fromEntries(Array.from({ length: 4 }, (_, i) => [`${i},0`, 'turret_mk1'])), tileJobs: {} },
+        resources: { ...S().resources, energy: { ...S().resources.energy, amount: D(1e6), max: D(1e6) } },
+        stats: { ...S().stats, attacksDefended: 50 },
+        scenario: { ...S().scenario, unlockedAll: true },
+        combat: {
+          ...S().combat,
+          threat: 400,
+          nextWaveAt: Date.now() + 110_000,
+          waveEndsAt: enemies ? Date.now() + 8_000 : 1,
+          nextSpawnAt: Date.now() + 500,
+          wave: enemies ? { power, hullLost: 0, soft: false } : null,
+        },
+      });
+      return { settled: line('wave_outmatched').settled!(S()), alarm: line('wave_outmatched').alarm!(S()) };
+    };
+    expect(at(false, 1)).toEqual({ settled: false, alarm: true });
+    expect(at(true, 1)).toEqual({ settled: true, alarm: false });
+    expect(at(true, 1e4)).toEqual({ settled: false, alarm: true });
   });
 
   it('строящаяся турель уже гасит предупреждение о первой волне', () => {
@@ -150,8 +174,9 @@ describe('реплика не зовёт туда, чего ещё нет', () =
         spoken.add(l.id);
         const section = target.kind === 'icarus' ? 'demons' : target.section;
         expect(isSectionOpen(section, 0, S().scenario), `${step.id}: ${l.id} → ${section}`).toBe(true);
-        if (target.kind === 'section' && target.buildCategory) {
-          expect(isBuildCategoryOpen(target.buildCategory, 0, S().scenario), `${step.id}: ${l.id}`).toBe(true);
+        const building = target.kind === 'section' ? S().buildings.find((b) => b.id === target.buildingId) : undefined;
+        if (building) {
+          expect(isBuildCategoryOpen(buildingCategory(building), 0, S().scenario), `${step.id}: ${l.id}`).toBe(true);
         }
       }
     }

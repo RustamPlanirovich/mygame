@@ -245,6 +245,9 @@ export function fleetFireShare(force: PostForce | null, targetHp: number): numbe
   return Math.min(FLEET_FIRE_SHARE.get(), force.maxHp / (force.maxHp + Math.max(0, targetHp)));
 }
 
+/** Какую долю удара корабль пропускает мимо себя: больше скорость ничего не даёт (bigplan 77). */
+export const shipEvasion = (speed: number): number => FLEET_EVASION.get() * speed;
+
 /**
  * Доля удара, которая доходит до корпуса корабля.
  *
@@ -254,7 +257,7 @@ export function fleetFireShare(force: PostForce | null, targetHp: number): numbe
 export function shipDamageFactor(ship: Pick<Ship, 'armor' | 'speed'>, enemyPower: number): number {
   const power = Math.max(1, enemyPower);
   const armor = Math.max(0, ship.armor.toNumber());
-  return (power / (power + armor)) * Math.max(0, 1 - FLEET_EVASION.get() * ship.speed);
+  return (power / (power + armor)) * Math.max(0, 1 - shipEvasion(ship.speed));
 }
 
 /** Корабль с новым опытом: уровни растут, пока хватает накопленного, прочность — вместе с ними. */

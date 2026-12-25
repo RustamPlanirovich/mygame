@@ -16,8 +16,8 @@ const HOUR = 3_600_000;
 const NOW = new Date('2026-12-24T12:00:00Z').getTime();
 const boost = (kind: GuildBoost['kind'], strength: number, until = NOW + 24 * HOUR): GuildBoost => ({ kind, strength, from: NOW - HOUR, until });
 
-/** Добытчик на жиле и лаборатория с запасом энергии. */
-const TILES = { '1,1': 'generator_mk1', '1,2': 'miner_mk1', '2,1': 'research_center_mk1' };
+/** Добытчик на жиле и лаборатория, энергии с избытком: на нехватке усиление съедал бы сам недостаток. */
+const TILES = { '1,1': 'generator_mk1', '3,1': 'generator_mk1', '3,3': 'generator_mk1', '1,2': 'miner_mk1', '2,1': 'research_center_mk1' };
 const setUp = () => {
   S().resetGame();
   resetTickSchedule();
@@ -107,29 +107,27 @@ describe('шаг игры', () => {
 });
 
 describe('отсутствие', () => {
-  /** Доход за 4 часа, если ушёл с усилением, которое кончится через `left` мс. */
-  const away = (boosts?: GuildBoost[], patch: Partial<GameState> = {}) => {
+  const SPAN = 600_000;
+  /** Руда за десять минут отсутствия, если ушёл с этим усилением. */
+  const away = (boosts: GuildBoost[], patch: Partial<GameState> = {}) => {
     vi.setSystemTime(NOW);
-    S().resetGame();
-    useGameStore.setState((s) => ({
-      resources: { ...s.resources, ore: { ...s.resources.ore, amount: D(0), max: D(1e9), production: D(1.1) } },
-    }));
+    setUp();
     useGameStore.setState(patch);
-    if (boosts) setGuildBoosts(boosts);
-    vi.setSystemTime(NOW + 4 * HOUR);
+    setGuildBoosts(boosts);
+    vi.setSystemTime(NOW + SPAN);
     S().creditOfflineMining(NOW);
     return S().offlineMining!.gains.find((g) => g.resource === 'ore')!.amount.toNumber();
   };
 
-  it('усиление кончилось через час — остальные три часа без него', () => {
-    const always = away([boost('production', 10)]);
-    expect(always).toBeCloseTo(1.1 * 4 * 3600 * 0.75, 6);
-    expect(away([boost('production', 10, NOW + HOUR)])).toBeCloseTo((1.1 + 3) * 3600 * 0.75, 6);
+  it('усиление кончилось через четверть срока — остальное без него', () => {
+    const plain = away([]);
+    expect(away([boost('production', 10)]) / plain).toBeCloseTo(1.1, 2);
+    expect(away([boost('production', 10, NOW + SPAN / 4)]) / plain).toBeCloseTo(1.025, 2);
   });
 
-  it('в «Карте дня» ставка усиления не содержала — и вычитать нечего', () => {
+  it('в «Карте дня» усиления нет и в отсутствие', () => {
     const daily = { daily: { day: '2026-12-24', seed: 1, startedAt: NOW, submittedScore: null } };
-    expect(away([boost('production', 10, NOW + HOUR)], daily)).toBeCloseTo(1.1 * 4 * 3600 * 0.75, 6);
+    expect(away([boost('production', 10)], daily) / away([], daily)).toBeCloseTo(1, 3);
   });
 
   it('сейв помнит усиления, с которыми посчитаны его ставки', () => {

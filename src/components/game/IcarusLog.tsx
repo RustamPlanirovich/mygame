@@ -28,6 +28,8 @@ import { useUiStore } from '../../features/uiStore';
 import { followIcarusLink, icarusLineLink, type IcarusLink } from '../../features/icarusLinks';
 import { isAdviceSettled, spokenBy, standingEntry } from '../../core/icarus/icarus';
 import { canOpenSection } from '../../core/systems/sectionAccess';
+import { activeGridOf } from '../../core/systems/activeGrid';
+import { ONE_CARD_SCREEN } from '../../hooks/useMediaQuery';
 import type { GameState } from '../../core/gameTypes';
 
 type LogEntry = GameState['icarus']['log'][number];
@@ -101,7 +103,17 @@ const VISIBLE_LINES = 10;
 
 export function IcarusLog() {
   const log = useGameStore((s) => s.icarus.log);
-  const expanded = useGameStore((s) => s.uiPrefs.layout.icarusLogExpanded);
+  const savedExpanded = useGameStore((s) => s.uiPrefs.layout.icarusLogExpanded);
+  /*
+   * Со зданием в руке или с выделением плашка — в одну строку, даже для тревоги (bigplan 77): место внизу карты нужно
+   * полосе, по которой игрок сейчас и действует. Нажал сам — раскрывается и тут.
+   */
+  const inHand = useGameStore((s) => Boolean(activeGridOf(s).grid.selectedBuildId));
+  const selecting = useUiStore((s) => s.selectedTiles.length > 0);
+  const busy = inHand || selecting;
+  const [peek, setPeek] = useState(false);
+  useEffect(() => setPeek(false), [busy]);
+  const expanded = busy ? peek : savedExpanded;
   const setUiPrefs = useGameStore((s) => s.setUiPrefs);
   const openSection = useUiStore((s) => s.open);
 
@@ -122,8 +134,10 @@ export function IcarusLog() {
   }, [log.length, expanded]);
 
   const small = useMediaQuery('(max-width: 767px), (max-height: 500px)');
+  // Ниже этого развёрнутая цель и развёрнутый лог вместе не помещаются: открывают одно — сворачивается другое.
+  const low = useMediaQuery(ONE_CARD_SCREEN);
   // «Назад» сворачивает лог, а не уводит из игры: на телефоне он закрывает половину поля (bigplan 73).
-  useBackLayer(expanded && small, () => setUiPrefs({ layout: { icarusLogExpanded: false } }));
+  useBackLayer(expanded && small, () => (busy ? setPeek(false) : setUiPrefs({ layout: { icarusLogExpanded: false } })));
 
   const last: LogEntry | undefined = log[log.length - 1];
   /*
@@ -133,7 +147,7 @@ export function IcarusLog() {
   const standing = useGameStore((s) => standingEntry(s.icarus.log, s));
   const [folded, setFolded] = useState<string | null>(null);
   const keyOf = (entry: LogEntry) => `${entry.id}_${entry.at}`;
-  const tall = !expanded && standing !== null && folded !== keyOf(standing);
+  const tall = !busy && !expanded && standing !== null && folded !== keyOf(standing);
   const shown = tall ? standing : last;
   const shownLink = useAdviceLink(shown);
   if (!shown) return null;
@@ -142,7 +156,11 @@ export function IcarusLog() {
   const visible = log.slice(-VISIBLE_LINES);
   const unread = expanded ? 0 : log.filter((entry) => entry.at > seenAt).length;
 
-  const toggle = () => setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
+  const toggle = () => {
+    if (busy) setPeek(!expanded);
+    else setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
+    if (!expanded && low) useGameStore.getState().setScenarioCollapsed(true);
+  };
 
   return (
     /* Позицию задаёт левая нижняя колонка в GameApp.tsx. */

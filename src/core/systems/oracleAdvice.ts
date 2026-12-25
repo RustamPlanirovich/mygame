@@ -6,18 +6,17 @@
  * ещё нет, и добытчик, которому негде встать. Совет «постройте то, что построить нельзя»
  * хуже молчания — игрок идёт искать здание и не находит его.
  *
- * Поэтому кандидат проходит те же замки, что строка панели «Строительство» (buildingAccess.ts), и ещё один,
- * которого у панели нет: добытчику нужна свободная невыработанная клетка его жилы на базе.
- * Панель показывает добытчик всегда — игрок может выбрать клетку сам, — а Аналитик советует
- * то, что можно поставить прямо сейчас.
+ * Поэтому кандидат проходит те же замки, что строка панели «Строительство» (buildingAccess.ts), и добытчику нужна
+ * свободная невыработанная клетка его жилы на базе (freeVeins.ts).
  *
  * Сама окупаемость считается в payback.ts — той же формулой, что вкладка «Окупаемость» в «Аналитике».
  */
 
-import type { Building, DepositType, GridCoord } from '../gameTypes';
+import type { Building, DepositType } from '../gameTypes';
 import { isBuildingOpen, type BuildingGate } from './buildingAccess';
 import { canPlaceOnGrid } from './defensePlacement';
-import { BUILDING_DEPOSIT_REQUIREMENT, isDepositExhausted, type DepositReserves } from './deposits';
+import { BUILDING_DEPOSIT_REQUIREMENT } from './deposits';
+import { freeVeins, type VeinGrid } from './freeVeins';
 import { buildingPayback, type Amounts } from './payback';
 
 /** Совет Аналитика: что строить и через сколько секунд оно вернёт свою цену. */
@@ -36,22 +35,7 @@ export interface OracleGate extends BuildingGate {
  * Какие жилы на базе ещё есть куда ставить добытчик: клетка свободна, не база и не выработана.
  * Считается один раз на запуск, а не на каждое здание каталога.
  */
-export function freeDepositTypes(grid: {
-  tiles: Record<string, string>;
-  deposits?: Record<string, DepositType>;
-  depositReserves?: DepositReserves;
-  basePos?: GridCoord | null;
-}): Set<DepositType> {
-  const free = new Set<DepositType>();
-  const baseKey = grid.basePos ? `${grid.basePos.x},${grid.basePos.y}` : null;
-  for (const [key, deposit] of Object.entries(grid.deposits ?? {})) {
-    if (free.has(deposit)) continue;
-    if (key === baseKey || grid.tiles[key]) continue;
-    if (isDepositExhausted(grid.depositReserves, key)) continue;
-    free.add(deposit);
-  }
-  return free;
-}
+export const freeDepositTypes = (grid: VeinGrid): Set<DepositType> => new Set(freeVeins(grid).keys());
 
 /** Можно ли поставить здание на базе прямо сейчас — те же замки, что у строки «Строительства». */
 export function isOracleCandidate(b: Building, gate: OracleGate): boolean {

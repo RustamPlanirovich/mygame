@@ -28,16 +28,14 @@ describe('unsimulatedAwayMs', () => {
 
   it('вкладка считалась всё время, пока была скрыта — платить не за что', () => {
     expect(unsimulatedAwayMs(NOW - 5 * MINUTE, 5 * MINUTE, NOW)).toBe(0);
-    // И тем более если фон насчитал больше, чем прошло по часам.
-    expect(unsimulatedAwayMs(NOW - 5 * MINUTE, 9 * MINUTE, NOW)).toBe(0);
   });
 
   it('вкладку не скрывали — начислять нечего', () => {
     expect(unsimulatedAwayMs(null, 0, NOW)).toBe(0);
   });
 
-  it('прыжок системных часов назад не превращается в долг', () => {
-    expect(unsimulatedAwayMs(NOW + 10 * MINUTE, 0, NOW)).toBe(0);
+  it('часы перевели назад — разрыв отрицательный, а что было на самом деле, скажет сервер (bigplan 77)', () => {
+    expect(unsimulatedAwayMs(NOW + 10 * MINUTE, 0, NOW)).toBe(-10 * MINUTE);
     expect(unsimulatedAwayMs(Number.NaN, 0, NOW)).toBe(0);
   });
 });

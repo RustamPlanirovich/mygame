@@ -131,6 +131,25 @@ export function draftCargo(input: {
   return out;
 }
 
+/** Сколько строк груза помещается на телефон вместе с полями и кнопкой. */
+const FIRST_ROWS = 5;
+
+/**
+ * Что показать на телефоне первым (bigplan 77): нужное получателю, уже набранное и самые полные склады — с них и возят.
+ * Весь список лежал в окошке со своей прокруткой, и палец застревал в нём посреди формы.
+ */
+export function firstCargoRows(
+  ids: readonly ResourceType[],
+  { stock, keep }: { stock: Stock; keep: (id: ResourceType) => boolean },
+): Set<ResourceType> {
+  const fullness = (id: ResourceType): number => {
+    const { amount, max } = stock[id] ?? {};
+    return amount && max?.gt(0) ? amount.div(max).toNumber() : 0;
+  };
+  const rest = ids.filter((id) => !keep(id)).sort((a, b) => fullness(b) - fullness(a));
+  return new Set([...ids.filter(keep), ...rest.slice(0, FIRST_ROWS)]);
+}
+
 /** Меньше этой доли бака останется станциям — о грузе предупреждаем. */
 const FUEL_LEFT = 1 / 3;
 

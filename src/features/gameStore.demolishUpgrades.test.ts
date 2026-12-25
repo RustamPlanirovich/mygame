@@ -189,7 +189,7 @@ describe.each([
     RES.forEach((r, i) => expect(got[i + 1], r).toBeCloseTo(plan.refund[r]?.toNumber() ?? 0, 4));
     expect(plan.upgraded).toEqual({ count: 1, rate: 0.5 });
     const text = demolishMessage({ name: 'Плавильня', level: 4, evolution: 0, refund: plan.refund, refundCredits: plan.refundCredits });
-    expect(text).toContain('улучшениями до 4 уровня: за них — 50%');
+    expect(text).toContain('— 50% улучшений');
     expect(text).not.toContain('без возврата');
   });
 });

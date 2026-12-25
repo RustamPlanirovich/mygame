@@ -49,6 +49,8 @@ export interface PanelTabs {
   analyticsTab: AnalyticsTabId;
   /** Вкладка каталога, названная ссылкой; null — та, что выбрал игрок. */
   catalogCategory: BuildPanelCategory | null;
+  /** Здание первой строкой каталога, названное ссылкой. */
+  catalogBuilding: string | null;
 }
 
 export interface TileAt {
@@ -71,6 +73,7 @@ const TABS: readonly (keyof PanelTabs)[] = [
   'helpView', 'settingsTab',
   'marketTab', 'prestigeTab', 'researchTab', 'megaTab', 'journalTab', 'financeTab',
   'investTab', 'loansTab', 'guildTab', 'fleetTab', 'icarusTab', 'analyticsTab', 'catalogCategory',
+  'catalogBuilding',
 ];
 
 export function tabsOf(state: PanelTabs): PanelTabs {

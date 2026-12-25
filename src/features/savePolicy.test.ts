@@ -21,7 +21,6 @@ import {
   saveProblemText,
   snapshotContinues,
   toSaveReason,
-  unpaidSavedAt,
   vaultSeqOfFile,
   wallGapMs,
   type LocalSnapshot,
@@ -145,6 +144,10 @@ describe('локальный снимок', () => {
     expect(snapshotContinues(snapshot, { ...later, writtenAt: 6000 })).toBe(false);
   });
 
+  it('номер записи совпал — снимок новее, даже если часы перевели назад (bigplan 77)', () => {
+    expect(snapshotContinues(snapshot, { ...server, writtenAt: 9_000_000 })).toBe(true);
+  });
+
   it('запись самого автора могла нести операцию сейфа: снимок обязан о ней знать (п. 25)', () => {
     const vaultOp = { id: 'x', kind: 'deposit', resource: '__credits__', amount: '5' } as const;
     const after = (vaultSeq: number) => ({ ...server, working: { saveId: 4, revision: 11, writerId: ME, vaultSeq } });
@@ -257,19 +260,16 @@ describe('мелкие правила', () => {
     expect(pickWriterId(null, 'reload')).toBeTruthy();
   });
 
-  it('непринятый отчёт сдвигает точку отсчёта офлайна на свою длину', () => {
-    expect(unpaidSavedAt(100_000, null)).toBe(100_000);
-    expect(unpaidSavedAt(100_000, { elapsedSeconds: 60 })).toBe(40_000);
-    expect(unpaidSavedAt(100_000, { elapsedSeconds: Number.NaN })).toBe(100_000);
-  });
-
   it('после сбоя повтор через 5, 10, 20 секунд, дальше обычные 30', () => {
     expect([0, 1, 2, 3, 4, 50].map((n) => autosaveDelayMs(n, 30))).toEqual([30_000, 5000, 10_000, 20_000, 30_000, 30_000]);
   });
 
-  it('сон ноутбука — разрыв часов от минуты у видимой вкладки', () => {
+  it('сон ноутбука — разрыв часов у видимой вкладки, который шаги уже не догонят', () => {
     expect(wallGapMs(1000, 79_000, false)).toBe(78_000);
-    expect(wallGapMs(1000, 31_000, false)).toBe(0);
+    expect(wallGapMs(1000, 31_000, false)).toBe(30_000);
+    expect(wallGapMs(1000, 3_500, false)).toBe(0);
+    // Часы перевели назад: это тоже разрыв, со знаком.
+    expect(wallGapMs(79_000, 1000, false)).toBe(-78_000);
     // Скрытую оплачивает возвращение из фона: здесь было бы второй раз.
     expect(wallGapMs(1000, 79_000, true)).toBe(0);
     expect(wallGapMs(null, 79_000, false)).toBe(0);

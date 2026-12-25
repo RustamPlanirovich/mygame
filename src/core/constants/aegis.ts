@@ -14,14 +14,14 @@ export const AEGIS_UPGRADE_DEFS: Record<
 > = {
   smart_targeting: {
     name: 'Эгида: Наведение',
-    description: 'Турели и рой фокусируют цель с максимальным HP (меньше оверкилла).',
+    description: 'Турели и рой бьют сначала самого прочного врага: меньше выстрелов впустую.',
     maxLevel: 1,
     baseCost: { energy: D(420), steel: D(18) },
     costFactor: 1.0,
   },
   encryption: {
     name: 'Эгида: Шифрование',
-    description: 'Снижает влияние боевой интерференции на производство во время волны.',
+    description: 'Пока враги у базы, выпуск падает слабее.',
     maxLevel: 20,
     baseCost: { energy: D(360), steel: D(16) },
     costFactor: 1.45,
@@ -42,7 +42,7 @@ export const AEGIS_UPGRADE_DEFS: Record<
   },
   auto_repair: {
     name: 'Эгида: Саморемонт',
-    description: 'База восстанавливает +0.2 HP/сек за уровень даже во время боя.',
+    description: 'Корпус базы чинится на 0.2 в секунду быстрее за уровень, даже во время боя.',
     maxLevel: 10,
     baseCost: { energy: D(800), steel: D(40) },
     costFactor: 1.6,

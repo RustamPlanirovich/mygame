@@ -65,7 +65,7 @@ describe('задание шага', () => {
   it('глава 6: чего не хватает на первый корабль', () => {
     set((s) => ({ currency: { ...s.currency, credits: D(2000) } }));
     stock({ steel: 100 });
-    expect(task('fleet')).toBe('Постройте корабль «Истребитель»: не хватает — Кредиты 3 000, Оружие 5, Реактивный двигатель 2');
+    expect(task('fleet')).toBe('Постройте корабль «Истребитель»: не хватает — Кредиты 3.00K, Оружие 5, Реактивный двигатель 2');
   });
 
   describe('глава 6: бой и охрана (bigplan 72)', () => {
@@ -107,7 +107,7 @@ describe('задание шага', () => {
       set(() => ({ currency: { credits: D(20_000), influence: D(300), researchPoints: D(40_000) } }));
       expect(task('fleet_escort')).toMatch(/^Изучите «Защитные системы» для платформы, до неё ещё \d технолог\S+: очков исследований 40 000 из 113 050$/);
       learn('defense_systems');
-      expect(task('fleet_escort')).toBe('Постройте платформу: не хватает — Кредиты 30 000, Влияние 700');
+      expect(task('fleet_escort')).toBe('Постройте платформу: не хватает — Кредиты 30.00K, Влияние 700');
       set((s) => ({ galaxies: { ...s.galaxies, platforms: [{ id: 'p1' }] as never } }));
       expect(task('fleet_escort')).toBe('Отправьте караван с кораблём охраны');
       fleet([]);

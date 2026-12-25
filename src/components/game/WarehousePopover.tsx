@@ -5,10 +5,14 @@ import { RESOURCE_LABEL } from '../../core/constants/labels';
 import { platformTitle } from '../../core/i18n/label';
 import { formatNumber } from '../../core/math/format';
 import { plural } from '../../core/i18n/plural';
+import { awaySpan } from '../../core/i18n/away';
+import { forecastText } from '../../core/systems/awayForecast';
+import { OFFLINE_MAX_SECONDS } from '../../core/systems/offlineProgress';
 import { isTradeable } from '../../core/systems/spotMarket';
 import { isStorageFull } from '../../core/systems/storageAlarm';
 import { upgradableStorages } from '../../core/systems/storageModules';
 import { isBuildCategoryOpen, selectChapterPrestige } from '../../core/constants/chapters';
+import { useAwayPreview } from '../../features/awayPreview';
 import { useGameStore } from '../../features/gameStore';
 import { followGoalLink } from '../../features/goalNavigation';
 import { selectBuildings } from '../../features/mapNavigation';
@@ -23,6 +27,12 @@ type Stock = { amount: Decimal; max: Decimal; production: Decimal };
 
 /** Меньше сотой доли — остаток после округления, а не запас. */
 const isHeld = (stock: Stock) => stock.amount.gte(0.01) || !stock.production.eq(0);
+
+/** Через сколько секунд склад наполнится при нынешнем приходе. Бесконечность — не наполнится. */
+const secondsToFull = (stock: Stock): number =>
+  stock.production.gt(0) && stock.max.gt(stock.amount) ? stock.max.sub(stock.amount).div(stock.production).toNumber() : Infinity;
+/** Дальше суток — «нескоро»: точное число только отвлекает. */
+const DAY_SECONDS = 86_400;
 
 function rateTone(rate: Decimal): string {
   if (rate.gt(0)) return 'text-cyber-green';
@@ -43,8 +53,10 @@ function StockRow({
   full?: boolean;
   action?: ReactNode;
 }) {
+  // Накопитель энергии полон почти всегда: срок у него ни о чём не говорит.
+  const fullIn = id === 'energy' ? Infinity : secondsToFull(stock);
   return (
-    <li className="flex items-center gap-x-3 py-1.5">
+    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
       <span className="min-w-0 flex-1 truncate text-sm text-cyber-text">{RESOURCE_LABEL[id]}</span>
       <span className="text-right font-mono text-xs tabular-nums text-cyber-text sm:flex sm:items-baseline sm:gap-3">
         <span className="block whitespace-nowrap">
@@ -60,6 +72,7 @@ function StockRow({
       </span>
       {action}
       {pin}
+      {fullIn < DAY_SECONDS && <span className="-mt-1 w-full text-xs text-cyber-text-dim">полон через {awaySpan(Math.max(60, fullIn))}</span>}
     </li>
   );
 }
@@ -127,6 +140,9 @@ export function WarehousePopover(props: {
       window.removeEventListener('pointerdown', onDown);
     };
   }, [open, onClose]);
+
+  const preview = useAwayPreview(open);
+  const leaving = preview ? forecastText(preview) : '';
 
   const entries = useMemo(() => {
     const all = Object.keys(resources) as ResourceType[];
@@ -230,7 +246,10 @@ export function WarehousePopover(props: {
   const searching = searchQuery.trim() !== '';
   // Полный накопитель энергии — норма, а не потеря товара: чинить в нём нечего.
   const full = searching ? [] : entries.filter((e) => e.key !== 'energy' && isStorageFull(e));
-  const held = filteredEntries.filter((e) => !full.includes(e) && (searching || isHeld(e)));
+  // Кто наполнится раньше — выше: сюда заходят перед уходом (bigplan 77). Остальные — в привычном порядке.
+  // По минутам, а не секундам: соседние строки не должны меняться местами под пальцем.
+  const fullIn = (e: (typeof entries)[number]) => Math.round((e.key === 'energy' ? DAY_SECONDS : Math.min(secondsToFull(e), DAY_SECONDS)) / 60);
+  const held = filteredEntries.filter((e) => !full.includes(e) && (searching || isHeld(e))).sort((a, b) => fullIn(a) - fullIn(b));
   const none = searching ? [] : entries.filter((e) => !full.includes(e) && !isHeld(e));
 
   return (
@@ -291,6 +310,14 @@ export function WarehousePopover(props: {
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+        {!searching && !ofPlatform && leaving && preview && (
+          <p className="text-sm text-cyber-text">
+            {leaving}{' '}
+            <span className="text-xs text-cyber-text-dim">
+              Без вас база идёт на {Math.round(preview.efficiency * 100)} % и не дольше {awaySpan(OFFLINE_MAX_SECONDS)}.
+            </span>
+          </p>
+        )}
         {full.length > 0 && (
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
