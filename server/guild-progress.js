@@ -9,10 +9,7 @@
  * Пороги и размеры наград — в guild-bonuses.js, здесь только SQL.
  */
 
-import { GUILD_XP, guildLevelExperience } from './guild-bonuses.js';
-
-/** Потолок уровня. Держится здесь же, чтобы цикл повышения не ушёл в бесконечность. */
-const MAX_LEVEL = 10;
+import { GUILD_XP, MAX_GUILD_LEVEL, guildLevelExperience, guildSeats } from './guild-bonuses.js';
 
 /**
  * Начислить гильдии опыт и поднять уровень, пока порог перекрыт.
@@ -41,16 +38,15 @@ export async function grantGuildExperience(client, guildId, amount) {
   let { level } = updated.rows[0];
   const experience = Number(updated.rows[0].experience);
   let levelsGained = 0;
-  while (level < MAX_LEVEL && experience >= guildLevelExperience(level)) {
+  while (level < MAX_GUILD_LEVEL && experience >= guildLevelExperience(level)) {
     level++;
     levelsGained++;
   }
 
   if (levelsGained > 0) {
     await client.query(
-      // max_members задан той же формулой, что и в guilds.js: 10 + 5 за уровень сверх первого.
       'UPDATE guilds SET level = $1, max_members = $2 WHERE id = $3',
-      [level, 10 + (level - 1) * 5, guildId]
+      [level, guildSeats(level), guildId]
     );
   }
 

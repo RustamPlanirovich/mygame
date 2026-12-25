@@ -17,7 +17,6 @@
  * намеренно: лишний код без применения — лишние места для ошибок.
  */
 
-import type { GuildBoostKind } from '../core/gameTypes.market';
 import type { GoalTarget } from '../core/systems/goalLinks';
 import { getAuthToken } from './settingsApi';
 
@@ -39,10 +38,10 @@ export type ServerStreamEvent =
   /** Только персоналу: в одном из диалогов что-то изменилось (`message` пуст — прочитано или разобрано). */
   | { type: 'contact.staff'; payload: { playerId: string; playerName?: string; message: ContactMessagePayload | null } }
   /**
-   * Гильдия игрока изменилась: купили усиление (`boost`) или поменялся он сам — вступил, вышел,
-   * исключён. Подробности — обычным запросом.
+   * Гильдия игрока изменилась: состав, роли, казна, усиления или он сам в ней больше не состоит.
+   * Подробности — обычным запросом, слова для игрока — уведомлением `player.notice`.
    */
-  | { type: 'guild.changed'; payload: GuildChangedPayload }
+  | { type: 'guild.changed'; payload: Record<string, never> }
   /** Объявление создали или сняли — баннер перечитывает список. */
   | { type: 'announcement.changed'; payload: { id: number } }
   /** Аккаунт заблокировали во время игры. То же событие шлёт сам поток на ответ 403. */
@@ -72,10 +71,6 @@ export interface PlayerNoticePayload {
   /** Куда ведёт нажатие — GoalTarget; сервер его хранит, но не разбирает. */
   link?: GoalTarget;
   createdAt: number;
-}
-
-export interface GuildChangedPayload {
-  boost?: { kind: GuildBoostKind; strength: number; buyerId: string };
 }
 
 export interface AccountBannedPayload {
@@ -109,6 +104,8 @@ export interface ContactMessagePayload {
   createdAt: number;
   /** Только в событии с ответом персонажа: он пишет ещё один. */
   answering?: boolean;
+  /** Только в событии: вопрос игрока ждёт разработчика. */
+  waiting?: boolean;
 }
 
 export interface ChatMessagePayload {

@@ -129,14 +129,14 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
   it('отвечает сам: персонал не отвлечён, очередь пуста, игроку видно имя', async () => {
     const release = holdProvider();
     expect(await ask()).toMatchObject({ status: 200, answering: true });
-    expect(await own()).toMatchObject({ character: 'Связист', answering: true });
+    expect(await own()).toMatchObject({ character: 'Связист', answering: true, waiting: false, withStaff: false });
     // Пока он пишет, в очереди никто не ждёт.
     expect(await thread()).toMatchObject({ waiting: 0 });
     release(answer('Нажмите на здание, затем «СНЕСТИ».'));
     await running;
 
     expect((await own()).messages.at(-1)).toMatchObject({ author: 'character', name: 'Связист', message: 'Нажмите на здание, затем «СНЕСТИ».' });
-    expect(await own()).toMatchObject({ answering: false });
+    expect(await own()).toMatchObject({ answering: false, waiting: false, withStaff: false });
     expect(await thread()).toMatchObject({ waiting: 0, withStaff: false, handoff: null });
     expect(sent.filter((s) => s.event === 'contact.message' && s.userId === ann).at(-1).payload).toMatchObject({ author: 'character', answering: false });
     // Персоналу — только тихое обновление списка.
@@ -154,6 +154,9 @@ describe.skipIf(!url)('Персонаж в «Связи» — PostgreSQL', () =>
       waiting: 1, withStaff: true, handoff: { reason: 'нет в знаниях', draft: 'возможно, так' }, last: { author: 'player', message: 'как снести здание' },
     });
     expect(sent.find((s) => s.event === 'contact.staff' && s.payload.message)).toMatchObject({ payload: { playerName: 'Имя a', message: { message: 'как снести здание' } } });
+    // Игроку сказано, что вопрос у человека: раньше персонаж передавал его и под письмом не было ни слова.
+    expect(sent.filter((s) => s.event === 'contact.message' && s.userId === ann).at(-1).payload).toMatchObject({ answering: false, waiting: true });
+    expect(await own()).toMatchObject({ waiting: true, withStaff: true });
 
     // Дальше отвечает человек, и персонаж не вмешивается ни до ответа, ни после.
     asked = [];

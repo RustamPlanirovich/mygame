@@ -15,7 +15,16 @@ import {
   guildLevelExperience,
   hasGuildBonus,
   orderPriorityRank,
+  GUILD_XP,
 } from './guild-bonuses.js';
+import { guildDepositXp } from '../src/core/systems/guildRules.ts';
+
+it('«опыт +N» в вопросе о взносе — то же число, что начислит сервер (bigplan 77)', () => {
+  for (const [before, amount] of [['0', '1000'], ['100000', '200000'], ['0', '100000'], ['999', '1'], ['1000000000', '5'], ['0.5', '12.25'], ['0', '8.5']]) {
+    const after = String(Number(before) + Number(amount));
+    expect([before, amount, guildDepositXp(before, amount, GUILD_XP.DEPOSIT.get())]).toEqual([before, amount, depositExperience(before, after)]);
+  }
+});
 
 describe('пороги бонусов', () => {
   it('вне гильдии не действует ничего', () => {

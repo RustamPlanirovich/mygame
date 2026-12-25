@@ -254,8 +254,13 @@ describe.skipIf(!url)('Гильдия персонажей — PostgreSQL', () =
       const late = await user('late');
       await api('POST', `/${id}/join`, late);
       expect(await discount(late)).toBe(0);
-      expect(casts).toContainEqual([id, 'guild.changed', { boost: { kind: 'fee', strength: 0.5, buyerId: String(await accountOf(FOREMAN)) } }]);
-      expect(casts.filter(([, event]) => event === 'guild.changed')).toHaveLength(1);
+      // Покупка и вступление `late`: открытая «Гильдия» перечитывается по каждому.
+      expect(casts.filter(([, event]) => event === 'guild.changed')).toEqual([[id, 'guild.changed', {}], [id, 'guild.changed', {}]]);
+      // Сообщает сама гильдия и называет, кто потратил казну; самим персонажам не пишем.
+      expect(await all("SELECT player_id, title, message FROM player_notices WHERE title LIKE '%включила%' AND player_id <> $1", [sleeper])).toEqual([{
+        player_id: ann, title: 'Гильдия включила «Торговая сеть»',
+        message: 'Комиссия биржи ниже на 0,5 п. п. Из казны 50.00K ₡, решение: Старшая смены.',
+      }]);
       const [name, text] = (await said()).at(-1);
       expect(name).toBe('Старшая смены');
       expect(text).toMatch(/«Торговая сеть».*на 0,5 п\. п\..* 24 ч/);
@@ -464,6 +469,12 @@ describe.skipIf(!url)('Гильдия персонажей — PostgreSQL', () =
     expect(await members(id)).toEqual([FOREMAN, ...TRADERS, 'ann', 'older'].sort());
     expect(casts).toContainEqual([old, 'guild', null]);
     expect((await one('SELECT guild_id FROM traders WHERE player_id = $1', [old])).guild_id).toBeNull();
+    // Не наказание: сказано, почему, и вернуться можно, как только освободится место.
+    expect(await all("SELECT title, message FROM player_notices WHERE player_id = $1 AND tone = 'warning'", [old])).toEqual([{
+      title: 'Вас исключили из гильдии «Третья смена»',
+      message: 'Вас не было больше 30 дн., а мест в гильдии не осталось. Вернуться можно, когда будет место.',
+    }]);
+    expect(await all('SELECT 1 FROM guild_bans')).toEqual([]);
     now += 6 * MIN;
     await step();
     expect(await members(id)).toContain('older');
@@ -497,6 +508,9 @@ describe.skipIf(!url)('Гильдия персонажей — PostgreSQL', () =
       expect(await one('SELECT leader_id, treasury::float8 AS treasury FROM guilds')).toEqual({ leader_id: bob, treasury: 25_000 });
       expect(await all('SELECT player_id, role FROM guild_members ORDER BY role')).toEqual([{ player_id: bob, role: 'leader' }, { player_id: ann, role: 'member' }]);
       expect(casts).toEqual([[id, 'guild.changed', {}]]);
+      expect(await all("SELECT player_id, title FROM player_notices WHERE title LIKE '%лидер%' ORDER BY id")).toEqual([
+        { player_id: bob, title: 'Вы теперь лидер гильдии «Третья смена»' }, { player_id: ann, title: 'Новый лидер гильдии «Третья смена»: bob' },
+      ]);
       expect(await stations.guildOf()).toBeNull();
       // Торговцы без Старшей работают как прежде.
       expect(await stations.step('supplier', { now })).toBe(true);

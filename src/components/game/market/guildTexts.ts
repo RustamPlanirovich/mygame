@@ -5,9 +5,10 @@
  * она уже потрачена. Отдельно от панели — чтобы проверять фразы, не поднимая экран.
  */
 
-import type { GuildBoostsDTO, VaultBalanceDTO } from '../../../core/gameTypes.market';
+import type { GuildBoostsDTO, TradeGuildDTO, VaultBalanceDTO } from '../../../core/gameTypes.market';
+import { shortBy } from '../../../core/math/amountDraft';
 import { D } from '../../../core/math/format';
-import { GUILD_BOOST_INFO } from '../../../core/systems/guildBoosts';
+import { GUILD_BOOST_INFO, guildBoostStrengthText } from '../../../core/systems/guildBoosts';
 import { amountInText, formatExactAmount, formatTimeLeft } from '../../../features/marketEscrow';
 import { parseAmountInput } from '../../../features/vaultBridge';
 
@@ -16,6 +17,8 @@ export interface DepositCheck {
   amount: string | null;
   /** Почему нельзя; null — можно или поле ещё пустое. */
   problem: string | null;
+  /** Сколько игрок хотел, если в сейфе столько нет: рядом встанет «Перевести в сейф». */
+  wanted?: string;
 }
 
 /** Годится ли сумма взноса. `available` — свободные кредиты сейфа; null — сейф ещё не загружен, решит сервер. */
@@ -24,7 +27,8 @@ export function checkDeposit(input: string, available: string | null): DepositCh
   const parsed = parseAmountInput(input);
   if ('error' in parsed) return { amount: null, problem: parsed.error };
   if (available !== null && D(available).lt(parsed.amount)) {
-    return { amount: null, problem: `В сейфе биржи не хватает ${amountInText(D(parsed.amount).sub(available))} ₡.` };
+    const missing = amountInText(shortBy(D(parsed.amount), D(available)));
+    return { amount: null, problem: `В сейфе биржи не хватает ${missing} ₡.`, wanted: parsed.amount };
   }
   return { amount: parsed.amount, problem: null };
 }
@@ -37,9 +41,14 @@ export const freeVaultCredits = (credits: VaultBalanceDTO, loadedAt: number): st
 export const exactCredits = (amount: string): string =>
   D(amount).lt(1e15) ? Number(amount).toLocaleString('ru-RU', { maximumFractionDigits: 6 }) : formatExactAmount(amount);
 
-export const depositQuestion = (amount: string, guildName: string) => ({
+/** «+0» читалось поломкой: за взнос в уже богатую казну опыта и правда нет. */
+const depositXpText = (xp: number | null) =>
+  xp === null ? '' : xp > 0 ? ` Опыт гильдии: +${xp}.` : ' Опыта гильдии он не прибавит: его дают в основном сделки.';
+
+/** `xp` — сколько опыта прибавит взнос; null — правила ещё не пришли. Ждали «втрое больше денег — втрое больше опыта». */
+export const depositQuestion = (amount: string, guildName: string, xp: number | null) => ({
   title: `Внести ${exactCredits(amount)} ₡ в казну «${guildName}»?`,
-  message: 'Вернуть взнос нельзя, даже если вы выйдете из гильдии.',
+  message: `Вернуть взнос нельзя, даже если вы выйдете из гильдии.${depositXpText(xp)}`,
   confirmText: 'Внести',
 });
 
@@ -70,7 +79,7 @@ export function leaveMessage(boosts: GuildBoostsDTO | null | undefined, now: num
   const lost = runningBoosts(boosts, now, true);
   return (
     'Вы потеряете бонусы гильдии и доступ к её чату. ' +
-    (lost ? `Для вас сразу кончатся усиления: ${lost}. ` : '') +
+    (lost ? `Для вас сразу кончатся усиления: ${lost}. Вернётесь — эти уже не подействуют. ` : '') +
     'Внесённое в казну не возвращается.'
   );
 }
@@ -81,3 +90,18 @@ export function treasuryShortage(treasury: string, price: string): string | null
   if (missing.lte(0)) return null;
   return `В казне ${amountInText(treasury)} из ${amountInText(price)} ₡ — не хватает ${amountInText(missing)} ₡`;
 }
+
+/** Строка гильдии в «Найти»: во что вступаешь, раньше узнавали только вступив (bigplan 77). `now` — часы игрока. */
+export function guildNowText({ liveBoosts = [], activeMembers = 0 }: Pick<TradeGuildDTO, 'liveBoosts' | 'activeMembers'>, now: number): string {
+  const live = liveBoosts
+    .filter((b) => b.endsAt > now && Object.hasOwn(GUILD_BOOST_INFO, b.kind))
+    .map((b) => {
+      const { title, unit } = GUILD_BOOST_INFO[b.kind];
+      return `«${title}» ${unit(guildBoostStrengthText(b.strength))}, ещё ${formatTimeLeft(b.endsAt, now)}`;
+    });
+  return `${live.length > 0 ? `Сейчас: ${live.join('; ')}` : 'Усилений сейчас нет'} · активных ${activeMembers}`;
+}
+
+/** Текст, которым зовут друга: где искать и что набрать. */
+export const inviteText = ({ name, tag }: Pick<TradeGuildDTO, 'name' | 'tag'>): string =>
+  `Вступайте в гильдию «${name}» в «PROTOCOL: YGGDRASIL»: «Меню» → «Гильдия» → «Найти», в поиске наберите ${tag}.`;

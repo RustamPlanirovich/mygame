@@ -245,13 +245,17 @@ export function IcarusLog() {
               ))}
               <div ref={bottomRef} />
             </div>
-            <div className="flex items-center justify-between border-t border-cyber-blue/20 px-2.5 py-1">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 border-t border-cyber-blue/20 px-2.5 py-1">
               <button
                 type="button"
                 className="text-2xs text-cyber-text-dim hover:text-cyber-text"
                 onClick={() => useUiStore.getState().openJournal('lines')}
               >
                 Все реплики — в «Журнале» ▸
+              </button>
+              {/* Единственный «собеседник» на экране сам не отвечает — ведём туда, где ответят (bigplan 77). */}
+              <button type="button" className="text-2xs text-cyber-text-dim hover:text-cyber-text" onClick={() => openSection('contact')}>
+                Спросить ▸
               </button>
               <button
                 type="button"

@@ -69,7 +69,16 @@ function PlaceRow({
   );
 }
 
-export function TransferModal({ preset, onClose }: { preset: TransferPreset; onClose: () => void }) {
+export function TransferModal({
+  preset,
+  onClose,
+  onDone,
+}: {
+  preset: TransferPreset;
+  onClose: () => void;
+  /** Перевели столько: форма под окном подставит сумму сама. */
+  onDone?: (amount: string) => void;
+}) {
   const [from, setFrom] = useState(preset.from);
   const [to, setTo] = useState(preset.to);
   const [text, setText] = useState(preset.amount ? amountToText(D(preset.amount).add(0.01)) : '');
@@ -102,6 +111,7 @@ export function TransferModal({ preset, onClose }: { preset: TransferPreset; onC
       if (result.state === 'done') {
         // Удалось — окно закрывается: новые суммы видны в полосе счетов под ним.
         notify.success(result.message);
+        onDone?.(amountToText(amount));
         onClose();
         return;
       }

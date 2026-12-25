@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
-import { NAME_MAX_LENGTH, NAME_PLACEHOLDER, NAME_PRIVACY, renameRule } from '../../core/auth/playerName';
+import { NAME_PLACEHOLDER, NAME_PRIVACY, nameTooLong, renameRule, renameWait } from '../../core/auth/playerName';
+import { askConfirm } from '../../features/confirmStore';
 import { useOwnNameStore } from '../../features/ownNameStore';
 
 interface NameFieldProps {
@@ -9,20 +10,26 @@ interface NameFieldProps {
 }
 
 /** Поле имени. `off` — чтобы браузер не подставил сюда настоящие имя и фамилию: ровно их мы и прячем. */
-export const NameField = ({ value, onChange, autoFocus }: NameFieldProps) => (
-  <input
-    type="text"
-    name="game-name"
-    value={value}
-    onChange={(e) => onChange(e.target.value)}
-    maxLength={NAME_MAX_LENGTH}
-    placeholder={NAME_PLACEHOLDER}
-    autoComplete="off"
-    spellCheck={false}
-    autoFocus={autoFocus}
-    className="min-h-11 w-full px-2.5 py-1.5 text-sm sm:min-h-0"
-  />
-);
+export const NameField = ({ value, onChange, autoFocus }: NameFieldProps) => {
+  const tooLong = nameTooLong(value);
+  return (
+    <>
+      <input
+        type="text"
+        name="game-name"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        placeholder={NAME_PLACEHOLDER}
+        autoComplete="off"
+        spellCheck={false}
+        autoFocus={autoFocus}
+        aria-invalid={tooLong !== null}
+        className="min-h-11 w-full px-2.5 py-1.5 text-sm sm:min-h-0"
+      />
+      {tooLong && <span className="mt-1 block text-xs text-danger" role="alert">{tooLong}</span>}
+    </>
+  );
+};
 
 /** Выбрать или сменить имя: «Профиль» и предложение тем, кто играл до того, как имена появились (bigplan 73). */
 export const NameForm = ({ initial, renameDays, onSaved, children }: {
@@ -39,6 +46,9 @@ export const NameForm = ({ initial, renameDays, onSaved, children }: {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    // Опечатку в имени видят все и целую неделю: показываем его ещё раз до записи.
+    const wait = renameWait(renameDays);
+    if (wait && !(await askConfirm({ title: `Вас будут видеть как «${name.trim()}»`, message: wait, confirmText: 'Сохранить' }))) return;
     setBusy(true);
     const problem = await save(name);
     setBusy(false);
@@ -55,7 +65,7 @@ export const NameForm = ({ initial, renameDays, onSaved, children }: {
       <p className="text-xs text-content-muted">{NAME_PRIVACY} {renameRule(renameDays)}</p>
       {error && <p className="text-xs text-danger" role="alert">{error}</p>}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" disabled={busy || name.trim() === ''} className="btn-primary min-h-11 px-4 py-3 sm:min-h-0 sm:py-1.5">
+        <button type="submit" disabled={busy || name.trim() === '' || nameTooLong(name) !== null} className="btn-primary min-h-11 px-4 py-3 sm:min-h-0 sm:py-1.5">
           {busy ? 'Сохраняем…' : 'Сохранить'}
         </button>
         {children}

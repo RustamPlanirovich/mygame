@@ -12,7 +12,7 @@
 
 import { composeReply } from './ai-character.js';
 import { loadAiConnection, requestCompletion } from './ai-connection.js';
-import { normalizeMessage } from './chat.js';
+import { normalizeLetter, normalizeMessage } from './chat.js';
 import { MAX_CONTACT_LENGTH, MESSAGE_FIELDS, notifyStaff, readContext, rowToMessage, withThread } from './contact.js';
 import { serverNumber } from './game-params.js';
 import { playerHasName } from './player-names.js';
@@ -211,7 +211,7 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
     });
     if (!done) return false;
     await useDay(pool, done.answered ? 'answers' : 'handoffs');
-    if (done.saved) realtimeHub.sendToUser(playerId, 'contact.message', { ...done.saved, answering: done.more });
+    if (done.saved) realtimeHub.sendToUser(playerId, 'contact.message', { ...done.saved, answering: done.more, waiting: !done.answered });
     await notifyStaff(pool, { playerId: String(playerId), playerName, message: done.question ?? null });
     return done.more;
   }
@@ -219,6 +219,10 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
   return {
     active,
     createAsk,
+
+    /** Следующий вопрос возьмёт человек: диалог у него, и срок с последнего сообщения не вышел (`whoAnswers`). */
+    isWithStaff: (thread, lastAt) => thread.with_staff && Date.now() - lastAt < STAFF_HOURS.get() * 3_600_000,
+
     remembered,
     limitReached,
     count: (field) => useDay(pool, field),
@@ -238,7 +242,7 @@ export function createContactCharacter(pool, { fetchImpl, retryMs = 2_000 } = {}
             WHERE player_id = $1`, [playerId, reason, draft || null]);
         return rowToMessage(rows[0]);
       });
-      realtimeHub.sendToUser(playerId, 'contact.message', saved);
+      realtimeHub.sendToUser(playerId, 'contact.message', { ...saved, waiting: true });
       await notifyStaff(pool, { playerId: String(playerId), playerName, message: saved });
     },
 
@@ -398,7 +402,7 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
   }));
 
   app.post('/api/admin/characters/:id/try', authMiddleware, guard('admin'), handle(async (req, res) => {
-    const question = normalizeMessage(req.body?.question, MAX_CONTACT_LENGTH);
+    const question = normalizeLetter(req.body?.question, MAX_CONTACT_LENGTH);
     if (!question) return void refuse(res, 400, 'INVALID_MESSAGE', 'Вопрос пустой или слишком длинный.');
     const { id } = req.params;
     const { rows } = await pool.query('SELECT name FROM ai_characters WHERE id = $1 AND NOT removed', [id]);
@@ -416,7 +420,7 @@ export function createCharacterRoutes(app, pool, authMiddleware, { guard, audit,
 
   /** Ответ, который персонаж будет знать. Запоминает и модератор: он же и отвечает игрокам. */
   app.post('/api/admin/character-answers', authMiddleware, guard('moderator'), handle(async (req, res) => {
-    const [question, answer] = [normalizeMessage(req.body?.question, 500), normalizeMessage(req.body?.answer, MAX_CONTACT_LENGTH)];
+    const [question, answer] = [normalizeMessage(req.body?.question, 500), normalizeLetter(req.body?.answer, MAX_CONTACT_LENGTH)];
     if (!question || !answer) return void refuse(res, 400, 'INVALID_MESSAGE', 'Нужны вопрос (до 500 знаков) и ответ.');
     const chapter = readContext(req.body).chapter ?? 1;
     await pool.query('INSERT INTO ai_answers (question, answer, chapter) VALUES ($1, $2, $3)', [question, answer, chapter]);

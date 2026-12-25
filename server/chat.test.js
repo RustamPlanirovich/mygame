@@ -7,7 +7,19 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { MAX_MESSAGE_LENGTH, normalizeMessage } from './chat.js';
+import { MAX_MESSAGE_LENGTH, checkRateLimit, normalizeMessage } from './chat.js';
+
+it('частая отправка: отказ говорит, сколько ждать, и после этого срока пускает (bigplan 77)', () => {
+  const user = 'частый';
+  let now = 1_000_000;
+  for (let i = 0; i < 10; i += 1, now += 1500) expect(checkRateLimit(user, now)).toEqual({ ok: true });
+  // Десять за окно в 30 с, первое — 15 с назад: ждать ещё 15.
+  const refused = checkRateLimit(user, now);
+  expect(refused).toEqual({ ok: false, error: 'TOO_MANY_MESSAGES', retryAfterMs: 15_000 });
+  expect(checkRateLimit(user, now + refused.retryAfterMs - 1).ok).toBe(false);
+  expect(checkRateLimit(user, now + refused.retryAfterMs)).toEqual({ ok: true });
+  expect(checkRateLimit(user, now + refused.retryAfterMs + 400)).toEqual({ ok: false, error: 'TOO_FAST', retryAfterMs: 600 });
+});
 
 describe('normalizeMessage', () => {
   it('оставляет обычный текст, обрезая пробелы по краям', () => {

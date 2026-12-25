@@ -42,6 +42,10 @@ interface ContactState {
   character: string | null;
   /** Персонаж сейчас пишет этому игроку. */
   answering: boolean;
+  /** Вопрос ждёт разработчика: игрок писал в тишину, не зная, дошло ли (bigplan 77). */
+  waiting: boolean;
+  /** Диалог ведёт разработчик: персонаж пока не отвечает. */
+  withStaff: boolean;
   /** Очередь персонала; у игрока всегда пустая. */
   threads: ContactThread[];
   /** Какой диалог персонал открыл и что в нём. */
@@ -117,6 +121,8 @@ export const useContactStore = create<ContactState>((set, get) => {
     readId: '0',
     character: null,
     answering: false,
+    waiting: false,
+    withStaff: false,
     threads: [],
     openedId: null,
     opened: [],
@@ -126,28 +132,36 @@ export const useContactStore = create<ContactState>((set, get) => {
 
     load: async () => {
       await attempt(async () => {
-        const data = await request<Pick<ContactState, 'messages' | 'readId' | 'character' | 'answering'>>('/api/contact');
+        const data = await request<Pick<ContactState, 'messages' | 'readId' | 'character' | 'answering' | 'waiting' | 'withStaff'>>('/api/contact');
         // Пришедшее по потоку, пока ехал ответ, не теряем.
         set((s) => ({
           messages: s.messages.reduce(appendMessage, data.messages),
           readId: Number(s.readId) > Number(data.readId) ? s.readId : data.readId,
           character: data.character,
           answering: data.answering,
+          waiting: data.waiting,
+          withStaff: data.withStaff,
         }));
       });
     },
 
     send: (text, context) => attempt(async () => {
-      const { message, answering } = await request<{ message: ContactMessagePayload; answering: boolean }>('/api/contact', { message: text, context });
+      const { message, answering, waiting = false } = await request<{ message: ContactMessagePayload; answering: boolean; waiting: boolean }>(
+        '/api/contact', { message: text, context },
+      );
       get().receive(message);
-      // Передача без раздумий приходит по потоку раньше ответа на сам запрос.
-      set((s) => ({ answering: answering && !s.messages.some((m) => m.author !== 'player' && Number(m.id) > Number(message.id)) }));
+      // Передача без раздумий приходит по потоку раньше ответа на сам запрос: она и знает, у кого вопрос сейчас.
+      const overtaken = get().messages.some((m) => m.author !== 'player' && Number(m.id) > Number(message.id));
+      if (!overtaken) set((s) => ({ answering, waiting, withStaff: waiting || s.withStaff }));
     }),
 
-    receive: (message) => set((s) => ({
-      messages: appendMessage(s.messages, message),
-      answering: message.author === 'player' ? s.answering : message.answering === true,
-    })),
+    receive: (message) => set((s) => {
+      const messages = appendMessage(s.messages, message);
+      if (message.author === 'player') return { messages };
+      const waiting = message.waiting === true;
+      // Ответил человек — разговор пока его; ответил персонаж и вопрос никого не ждёт — снова персонажа.
+      return { messages, answering: message.answering === true, waiting, withStaff: waiting || message.author === 'staff' };
+    }),
 
     markRead: async () => {
       const { messages, readId } = get();

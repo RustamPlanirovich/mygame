@@ -111,6 +111,43 @@ describe.skipIf(!url)('Связь с разработчиком — PostgreSQL',
     expect(await waiting()).toEqual([]);
   });
 
+  it('игрок видит, что вопрос ждёт человека, и видит, когда уже не ждёт (bigplan 77)', async () => {
+    const state = async () => {
+      const { waiting: waits, withStaff } = await call(ann, 'GET', '/api/contact');
+      return [waits, withStaff];
+    };
+    expect(await state()).toEqual([false, false]);
+    // Персонажа здесь нет — вопрос сразу у человека.
+    expect(await call(ann, 'POST', '/api/contact', { message: 'первый' })).toMatchObject({ answering: false, waiting: true });
+    expect(await state()).toEqual([true, true]);
+    const [{ last: { id: first } }] = await queue();
+    await ask(ann, 'второй');
+    await call(boss, 'POST', `/api/admin/contact/${ann}`, { message: 'ответ на первый', seenId: first });
+    // Второй ещё ждёт — и поток говорит то же, что обычный запрос.
+    expect(sent.filter((s) => s.event === 'contact.message').at(-1).payload.waiting).toBe(true);
+    expect(await state()).toEqual([true, true]);
+    const [{ last: { id: second } }] = await queue();
+    await call(boss, 'POST', `/api/admin/contact/${ann}`, { message: 'ответ на второй', seenId: second });
+    expect(sent.filter((s) => s.event === 'contact.message').at(-1).payload.waiting).toBe(false);
+    expect(await state()).toEqual([false, true]);
+    await call(boss, 'POST', `/api/admin/contact/${ann}/handled`, { seenId: second });
+    expect(await state()).toEqual([false, false]);
+  });
+
+  it('письмо в несколько строк доходит строками — и вопрос, и ответ', async () => {
+    const asked = await call(ann, 'POST', '/api/contact', { message: 'Шаги:\r\n1. шахта\n2. провод\t\n\n\n\nА дальше?\u0000 ' });
+    expect(asked.message.message).toBe('Шаги:\n1. шахта\n2. провод\n\nА дальше?');
+    const answered = await call(boss, 'POST', `/api/admin/contact/${ann}`, { message: 'Да.\nДальше — печь.', seenId: asked.message.id });
+    expect(answered.message.message).toBe('Да.\nДальше — печь.');
+    expect((await call(ann, 'POST', '/api/contact', { message: '\n \n' })).status).toBe(400);
+  });
+
+  it('номер прочитанного из будущего не гасит значок новых ответов навсегда', async () => {
+    const id = await ask(ann, 'вопрос');
+    await call(ann, 'POST', '/api/contact/read', { id: Number(id) + 100_000 });
+    expect((await call(ann, 'GET', '/api/contact')).readId).toBe(id);
+  });
+
   it('очередь: сначала те, кто ждёт дольше, отвеченные — в конце', async () => {
     const third = await ask(helper, 'уже отвечено');
     await call(boss, 'POST', `/api/admin/contact/${helper}`, { message: 'да', seenId: third });
@@ -145,7 +182,9 @@ describe.skipIf(!url)('Связь с разработчиком — PostgreSQL',
     expect((await call(ann, 'POST', '/api/contact', { message: '   ' })).status).toBe(400);
     expect((await call(ann, 'POST', '/api/contact', { message: 'x'.repeat(MAX_CONTACT_LENGTH + 1) })).status).toBe(400);
     expect((await call(ann, 'POST', '/api/contact', { message: 'x'.repeat(MAX_CONTACT_LENGTH) })).status).toBe(200);
-    expect(await call(ann, 'POST', '/api/contact', { message: 'ещё' })).toMatchObject({ status: 429, error: 'TOO_FAST' });
+    const soon = await call(ann, 'POST', '/api/contact', { message: 'ещё' });
+    expect(soon).toMatchObject({ status: 429, error: 'TOO_FAST', message: 'Слишком часто. Следующее можно отправить через 1 с.' });
+    expect(soon.retryAfterMs).toBeGreaterThan(0);
 
     await pool.query('INSERT INTO contact_threads (player_id) VALUES ($1)', [bob]);
     const fill = (author, n) => pool.query(

@@ -9,34 +9,32 @@
  */
 
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { LifeBuoy, Send, Trash2, Users, Globe, WifiOff } from 'lucide-react';
+import { ChevronDown, LifeBuoy, Trash2, Users, Globe, WifiOff } from 'lucide-react';
 import { selectActiveMessages, useChatStore, type ChatChannel } from '../../features/chatStore';
 import { selectContactBadge, useContactStore } from '../../features/contactStore';
 import { useGameStore } from '../../features/gameStore';
 import { useMarketStore } from '../../features/marketStore';
+import { selectOwnName, useOwnNameStore } from '../../features/ownNameStore';
 import { useUiStore } from '../../features/uiStore';
 import { currentChapter, selectChapterPrestige } from '../../core/constants/chapters';
 import { openAdmin } from '../../features/adminWindow';
 import { EmptyState, Tabs, type TabItem } from '../ui';
+import { ChatLine } from './ChatLine';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ContactPanel } from './ContactPanel';
+import { MessageComposer } from './MessageComposer';
 import type { ChatMessagePayload } from '../../utils/serverStream';
 
 const MAX_LENGTH = 500;
-
-/** «14:03» — в чате важно время, а не дата: история всё равно короткая. */
-function formatTime(ts: number): string {
-  const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-}
 
 export function ChatPanel({ streamOnline = true }: { streamOnline?: boolean }) {
   const channel = useChatStore((s) => s.channel);
   const setChannel = useChatStore((s) => s.setChannel);
   const unreadBy = useChatStore((s) => s.unreadBy);
   const contactBadge = useContactStore(selectContactBadge);
-  // Ждёт ответ или вопрос — открываемся сразу на нём.
-  const [showContact, setShowContact] = useState(contactBadge > 0);
+  // Ждёт ответ или вопрос — открываемся сразу на нём; пришли за каналом по ссылке — на канале.
+  const [showContact, setShowContact] = useState(() => contactBadge > 0 && useChatStore.getState().asked === null);
+  useEffect(() => useChatStore.getState().askChannel(null), []);
 
   const tabs: TabItem<ChatChannel | 'contact'>[] = [
     { id: 'global', label: 'Общий', icon: <Globe size={12} />, badge: unreadBy.global || undefined },
@@ -74,6 +72,10 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
   const sendGlobal = useChatStore((s) => s.sendGlobal);
   const sendGuild = useChatStore((s) => s.sendGuild);
   const clearUnread = useChatStore((s) => s.clearUnread);
+  const scrolledUp = useChatStore((s) => s.scrolledUp);
+  const setScrolledUp = useChatStore((s) => s.setScrolledUp);
+  const newBelow = useChatStore((s) => s.unreadBy[s.channel]);
+  const ownName = useOwnNameStore(selectOwnName);
   const canModerate = useChatStore((s) => s.canModerate);
   const moderate = useChatStore((s) => s.moderate);
 
@@ -89,10 +91,11 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
   /** Держаться ли низа списка: игрок стоит на последних сообщениях, а не читает старые. */
   const stickRef = useRef(true);
 
-  // Открытый канал на экране — непрочитанного в нём нет (в соседнем счётчик остаётся).
+  // Открытый канал на экране — непрочитанного в нём нет (в соседнем счётчик остаётся). Листает старое — есть.
   useEffect(() => {
-    clearUnread();
-  }, [clearUnread, channel, messages.length]);
+    if (!scrolledUp) clearUnread();
+  }, [clearUnread, channel, messages.length, scrolledUp]);
+  useEffect(() => () => setScrolledUp(false), [setScrolledUp]);
 
   useEffect(() => {
     fetchMyGuild();
@@ -114,21 +117,29 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
    */
   useLayoutEffect(() => {
     stickRef.current = true;
-  }, [channel]);
+    setScrolledUp(false);
+  }, [channel, setScrolledUp]);
   useLayoutEffect(() => {
     const el = listRef.current;
     if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
+  const toNewest = () => {
+    stickRef.current = true;
+    setScrolledUp(false);
+    const el = listRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  };
+
   const canSend = channel === 'global' || Boolean(myGuild?.id);
 
   const handleSend = async () => {
     const value = text.trim();
-    if (!value || sending) return;
+    if (!value || value.length > MAX_LENGTH || sending) return;
 
     setSending(true);
     // Своё сообщение игрок хочет видеть, даже если до этого листал старые.
-    stickRef.current = true;
+    toNewest();
     const chapter = currentChapter(selectChapterPrestige(useGameStore.getState())).number;
     const result =
       channel === 'global'
@@ -173,91 +184,79 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
         </div>
       )}
 
-      <div
-        ref={listRef}
-        onScroll={(e) => {
-          const el = e.currentTarget;
-          stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-        }}
-        className="min-h-0 flex-1 space-y-1.5 overflow-y-auto rounded border border-cyber-border bg-cyber-black/40 p-2"
-      >
-        {loading && messages.length === 0 ? (
-          <div className="text-xs text-cyber-text-dim">Загрузка…</div>
-        ) : messages.length === 0 ? (
-          <EmptyState
-            title="Пока тихо"
-            hint={channel === 'global' ? 'Напишите первым' : 'В гильдии ещё не переписывались'}
-          />
-        ) : (
-          messages.map((m) => (
-            <div key={m.id} className="group text-xs leading-snug">
-              <span className="font-mono text-2xs text-cyber-text-dim">
-                {formatTime(m.createdAt)}
-              </span>{' '}
-              {canModerate ? (
-                <button
-                  type="button"
-                  className="place-link font-medium text-cyber-blue hover:underline"
-                  title="Открыть карточку игрока"
-                  onClick={() => openAdmin({ tab: 'players', playerId: m.playerId })}
-                >
-                  {m.playerName}
-                </button>
-              ) : (
-                <span className="font-medium text-cyber-blue">{m.playerName}</span>
-              )}
-              <span className="text-cyber-text-dim">: </span>
-              {/* Текст всегда как текст: сообщения приходят от других игроков. */}
-              <span className="text-cyber-text break-words">{m.message}</span>
-              {canModerate && (
-                <button
-                  type="button"
-                  onClick={() => setToDelete(m)}
-                  title="Удалить сообщение у всех"
-                  aria-label={`Удалить сообщение игрока ${m.playerName}`}
-                  className="ml-1 align-middle text-cyber-text-dim opacity-60 hover:text-cyber-red hover:opacity-100"
-                >
-                  <Trash2 size={11} />
-                </button>
-              )}
-            </div>
-          ))
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        <div
+          ref={listRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+            setScrolledUp(!stickRef.current);
+          }}
+          className="min-h-0 flex-1 space-y-1.5 overflow-y-auto rounded border border-cyber-border bg-cyber-black/40 p-2"
+        >
+          {loading && messages.length === 0 ? (
+            <div className="text-xs text-cyber-text-dim">Загрузка…</div>
+          ) : messages.length === 0 ? (
+            <EmptyState
+              title="Пока тихо"
+              hint={channel === 'global' ? 'Напишите первым' : 'В гильдии ещё не переписывались'}
+            />
+          ) : (
+            messages.map((m) => (
+              <ChatLine
+                key={m.id}
+                message={m}
+                ownName={ownName}
+                onAuthor={canModerate ? () => openAdmin({ tab: 'players', playerId: m.playerId }) : undefined}
+              >
+                {canModerate && (
+                  <button
+                    type="button"
+                    onClick={() => setToDelete(m)}
+                    title="Удалить сообщение у всех"
+                    aria-label={`Удалить сообщение игрока ${m.playerName}`}
+                    className="ml-1 align-middle text-cyber-text-dim opacity-60 hover:text-cyber-red hover:opacity-100"
+                  >
+                    <Trash2 size={11} />
+                  </button>
+                )}
+              </ChatLine>
+            ))
+          )}
+        </div>
+        {/* Листаешь старое — новое приходило молча. */}
+        {scrolledUp && newBelow > 0 && (
+          <button
+            type="button"
+            className="btn-primary hud-touch absolute bottom-2 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-full px-3 py-1 text-xs"
+            onClick={toNewest}
+          >
+            Новые: {newBelow} <ChevronDown size={12} aria-hidden="true" />
+          </button>
         )}
       </div>
 
       {error && <div className="text-[11px] text-cyber-red">{error}</div>}
 
-      <div className="flex items-end gap-2">
-        <textarea
-          value={text}
-          onChange={(e) => setDraft(channel, e.target.value.slice(0, MAX_LENGTH))}
-          onKeyDown={(e) => {
-            // Enter отправляет, Shift+Enter — перенос строки (сервер его всё равно вырежет,
-            // но привычное поведение поля важнее).
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              void handleSend();
-            }
-          }}
-          placeholder={canSend ? 'Сообщение…' : 'Недоступно'}
-          disabled={!canSend}
-          rows={2}
-          className="min-h-0 flex-1 resize-none rounded border border-cyber-border bg-cyber-bg-dark px-2 py-1.5 text-xs text-cyber-text placeholder:text-cyber-text-dim disabled:opacity-50"
-        />
-        <button
-          type="button"
-          className="btn-primary btn-xs flex items-center gap-1"
-          disabled={!canSend || sending || text.trim().length === 0}
-          onClick={() => void handleSend()}
-        >
-          <Send size={12} />
-        </button>
-      </div>
+      <MessageComposer
+        // Свой черновик у каждого канала — и поле своё: курсор прежнего канала здесь ни при чём.
+        key={channel}
+        value={text}
+        onChange={(next) => setDraft(channel, next)}
+        onSend={() => void handleSend()}
+        placeholder={canSend ? 'Сообщение…' : 'Недоступно'}
+        max={MAX_LENGTH}
+        countFrom={400}
+        rows={2}
+        busy={sending}
+        disabled={!canSend}
+      />
 
-      <div className="flex justify-between gap-2 text-2xs text-cyber-text-dim">
-        <span>{channel === 'global' && 'Кто отвечает в чате — в справке, статья «„Связь“: кто отвечает на вопросы».'}</span>
-        <span className="shrink-0">{text.length}/{MAX_LENGTH}</span>
-      </div>
+      {channel === 'global' && (
+        <button type="button" className="place-link self-start text-xs" onClick={() => useUiStore.getState().openHelp({ entryId: 'contact' })}>
+          Кто отвечает в чате<span aria-hidden="true"> ▸</span>
+        </button>
+      )}
 
       <ConfirmDialog
         isOpen={toDelete !== null}

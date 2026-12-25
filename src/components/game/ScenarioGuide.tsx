@@ -38,6 +38,7 @@ import { activeGridOf } from '../../core/systems/activeGrid';
 import { goalLinks } from '../../core/systems/goalLinks';
 import { FLASH_MS, flashLeft, lastStepDone } from '../../core/systems/scenarioFlash';
 import { isLongAway, rewardText, scenarioGoal } from '../../core/systems/scenarioGoal';
+import { OWN_DIALOG, goalDraft } from '../../utils/contactDraft';
 import { useBackLayer } from '../../hooks/useBackLayer';
 import { GoalSteps, useGoalSteps } from './GoalSteps';
 import { ONE_CARD_SCREEN, useMediaQuery } from '../../hooks/useMediaQuery';
@@ -141,8 +142,8 @@ export function ScenarioGuide() {
 
   /** Открывалось пустое поле, и вопрос начинали с пересказа цели. Начатое письмо не трогаем (bigplan 77). */
   const askAboutGoal = () => {
-    const ui = useUiStore.getState();
-    if (!ui.contactDrafts.own?.trim()) ui.setContactDraft('own', `Цель «${goal.brief}»: `);
+    const { contactDrafts, setContactDraft } = useUiStore.getState();
+    setContactDraft(OWN_DIALOG, goalDraft(contactDrafts[OWN_DIALOG] ?? '', goal.brief));
     openSection('contact');
   };
 

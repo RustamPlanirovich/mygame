@@ -1,7 +1,7 @@
 /** Чат: непрочитанные по каналам, догрузка после обрыва, удаление (аудит 12.2026, пп. 97, 104, 199). */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessagePayload } from '../utils/serverStream';
-import { humanizeError, mergeHistory, useChatStore } from './chatStore';
+import { humanizeError, mergeHistory, unreadMentions, useChatStore } from './chatStore';
 
 const msg = (id: number, channel: 'global' | 'guild' = 'global', patch: Partial<ChatMessagePayload> = {}): ChatMessagePayload => ({
   id: String(id), channel, playerId: '1', playerName: 'Сосед', message: `м${id}`, createdAt: id * 1000, ...patch,
@@ -38,6 +38,37 @@ describe('непрочитанные', () => {
     chat().clearUnread();
     expect(chat().unread).toBe(0);
   });
+
+  it('листает старое — новое считается, хотя канал открыт', () => {
+    chat().setScrolledUp(true);
+    chat().receive(msg(1), true);
+    expect(chat().unreadBy.global).toBe(1);
+    chat().setScrolledUp(false);
+    chat().receive(msg(2), true);
+    expect(chat().unreadBy.global).toBe(1);
+  });
+
+  it('вышел из гильдии — её переписка, счётчик и черновик уходят, общий чат цел', () => {
+    chat().receive(msg(1), false);
+    chat().receive(msg(2, 'guild'), false);
+    chat().setDraft('guild', 'это для своих');
+    chat().setDraft('global', 'куплю сталь');
+    chat().forgetGuild();
+    expect(chat()).toMatchObject({ guild: [], unread: 1, unreadBy: { global: 1, guild: 0 }, drafts: { global: 'куплю сталь', guild: '' } });
+    expect(ids(chat().global)).toEqual(['1']);
+  });
+
+  it('обращения по имени — только новые и чужие, из обоих каналов', () => {
+    const unread = () => unreadMentions(chat(), '7', 'Ветер');
+    chat().receive(msg(1, 'global', { message: 'Ветер, это уже прочитано' }), true);
+    chat().receive(msg(2, 'global', { message: 'продам сталь' }), false);
+    expect(unread()).toBe(0);
+    chat().receive(msg(3, 'global', { message: 'ветер, продам пластик' }), false);
+    chat().receive(msg(4, 'guild', { message: 'спасибо, Ветер!' }), false);
+    chat().receive(msg(5, 'guild', { message: 'Ветер — это я', playerId: '7' }), false);
+    expect(unread()).toBe(2);
+    expect(unreadMentions(chat(), '7', undefined)).toBe(0);
+  });
 });
 
 describe('модератор сбросил имя (bigplan 74)', () => {
@@ -65,6 +96,18 @@ describe('черновик (bigplan 73)', () => {
 });
 
 describe('отказ сервера', () => {
+  it('частые сообщения: сказано, сколько ждать, а отказ уходит, когда писать уже можно', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({ ok: false, error: 'TOO_MANY_MESSAGES', retryAfterMs: 11_200 }) })));
+    await chat().sendGlobal('ещё');
+    expect(chat().error).toBe('Слишком много сообщений подряд. Следующее — через 12 с.');
+    vi.advanceTimersByTime(11_000);
+    expect(chat().error).not.toBeNull();
+    vi.advanceTimersByTime(300);
+    expect(chat().error).toBeNull();
+    vi.useRealTimers();
+  });
+
   it('лимит запросов — с пояснением сервера, а код на экран не попадает', async () => {
     const refuse = (body: object) => vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({ ok: false, ...body }) })));
     refuse({ error: 'RATE_LIMITED', message: 'Слишком много запросов. Повторите через 12 с.' });

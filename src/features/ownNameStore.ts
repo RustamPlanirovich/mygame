@@ -17,6 +17,9 @@ interface OwnNameState {
   keep: () => Promise<void>;
 }
 
+/** Имя, под которым игрока видят другие; undefined — сервер ещё не ответил. */
+export const selectOwnName = (s: Pick<OwnNameState, 'own'>): string | undefined => s.own?.name;
+
 export const useOwnNameStore = create<OwnNameState>((set) => ({
   own: null,
 

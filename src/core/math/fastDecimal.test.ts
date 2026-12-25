@@ -156,7 +156,8 @@ describe('подключение', () => {
   }, 60_000);
 
   it('в src никто не меняет Decimal на месте: min и max отдают ту же ссылку', () => {
-    const mutation = /\.(?:sign|mag|layer|mantissa|exponent)\s*(?:=(?![=>])|[-+*/]=|\+\+|--)|\.(?:normalize|fromComponents|fromDecimal|fromValue|fromMantissaExponent)\w*\(/;
+    // normalize('NFKC') — это строка: у Decimal.normalize доводов нет.
+    const mutation = /\.(?:sign|mag|layer|mantissa|exponent)\s*(?:=(?![=>])|[-+*/]=|\+\+|--)|\.(?:normalize(?!\('NF)|fromComponents|fromDecimal|fromValue|fromMantissaExponent)\w*\(/;
     const found: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {

@@ -76,6 +76,20 @@ export const GUILD_TRADE_XP_PARTNER = defineNumber({
   step: 1,
 });
 
+/** bigplan 77: исключённый возвращался в ту же минуту тем же «Вступить». Проверяет server/guild-rules.js. */
+export const GUILD_KICK_BAN = defineNumber({
+  key: 'guild.kick_ban_hours',
+  group: GROUP,
+  section: 'Гильдии',
+  label: 'Исключённый не может вернуться',
+  hint: 'Срок считается от исключения и действует только на эту гильдию. 0 — может сразу.',
+  unit: 'ч',
+  default: 24,
+  min: 0,
+  max: 720,
+  step: 1,
+});
+
 /*
  * УСИЛЕНИЯ ЗА КАЗНУ ГИЛЬДИИ (docs/GUILD_TREASURY_PLAN.md). Покупку считает server/guild-boosts.js.
  * Имена здесь не нужны никому: числа приходят в игру с сервера уже посчитанными.

@@ -11,6 +11,7 @@ import { useUiStore, type ResearchTabId } from '../../features/uiStore';
 import { formatNumber, D } from '../../core/math/format';
 import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { Tabs } from '../ui';
+import { GuildBoostLine } from './GuildBoostLine';
 import { PlaceLink } from './PlaceLink';
 import { TechTreePanel } from './TechTreePanel';
 import { RepeatableResearchList } from './RepeatableResearchList';
@@ -67,6 +68,7 @@ function Points() {
           )}
         </span>
       )}
+      {perSecond > 0 && <GuildBoostLine kind="research" />}
       <span className="block">Технологии берут только очки исследований (ОИ): ресурсы и кредиты остаются на базе.</span>
     </p>
   );

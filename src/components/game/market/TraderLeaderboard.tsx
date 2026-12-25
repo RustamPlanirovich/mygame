@@ -1,5 +1,6 @@
 /**
- * Лидерборд трейдеров
+ * «Торговцы»: таблица игроков по торговле друг с другом. Вкладка звалась «Лидеры», и в «Гильдии» под этим именем
+ * ждали рейтинг гильдий, а из чего складывается «объём», не говорилось (bigplan 77).
  */
 
 import { useEffect, useState } from 'react';
@@ -21,8 +22,8 @@ const BADGE_TITLE: Record<TraderBadge, string> = {
 };
 
 const SORT = [
-  { id: 'volume' as const, label: 'По объёму' },
-  { id: 'trades' as const, label: 'По сделкам' },
+  { id: 'volume' as const, label: 'По обороту' },
+  { id: 'trades' as const, label: 'По числу сделок' },
 ];
 
 export function TraderLeaderboard() {
@@ -44,6 +45,7 @@ export function TraderLeaderboard() {
 
   return (
     <div className="space-y-2">
+      <p className="px-1 text-xs text-content-secondary">Кто больше наторговал с другими игроками на бирже.</p>
       <Segmented items={SORT} value={sortBy} onChange={setSortBy} label="Порядок" />
 
       {leaderboard.length === 0 && (

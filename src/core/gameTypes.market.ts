@@ -125,12 +125,47 @@ export interface TradeGuildDTO {
       title: string;
       effect: string;
       finishAt: number | null;
-      materials: { resource: string; required: string; supplied: string }[];
+      materials: { resource: TradeResourceType; required: string; supplied: string }[];
     } | null;
     events: { at: number; text: string }[];
   } | null;
   /** Усиления за казну; null — выключены или гильдия торговцев. Только /api/guilds/my. */
   boosts?: GuildBoostsDTO | null;
+  /** Внесено за всё время: от него считается опыт. Только /api/guilds/my. */
+  treasuryTotal?: string;
+  /** Набор открыт; закрывает лидер. */
+  recruiting?: boolean;
+  /** Кто заходил недавно и что включено сейчас — для «Найти». Сроки — в часах игрока, переводит marketStore. */
+  activeMembers?: number;
+  liveBoosts?: { kind: GuildBoostKind; strength: number; endsAt: number }[];
+}
+
+/** Что даёт гильдия, её уровни и правила — числами с сервера (server/guild-rules.js, describeGuildRules). */
+export interface GuildRulesDTO {
+  /** Комиссия биржи, %; `bulkOff` — скидка на заявки от `bulkFrom` ₡. */
+  fee: { base: number; member: number; bulkOff: number; bulkFrom: number };
+  /** Опыт за сделку участника с игроком не из гильдии. */
+  tradeXp: number;
+  /** Множитель логарифма казны: см. guildDepositXp. */
+  depositXp: number;
+  /** Сколько часов исключённый не может вернуться. */
+  kickHours: number;
+  levels: { level: number; experience: number; seats: number; opens: GuildLevelPerk[] }[];
+  boosts: {
+    enabled: boolean;
+    hours: number;
+    activeDays: number;
+    priceGrowth: number;
+    secondLevel: number;
+    thirdLevel: number;
+    kinds: Record<GuildBoostKind, { flat?: number; perMember?: number; limit?: number }>;
+  };
+}
+
+/** Куда игрока пока не пустят: его оттуда исключили. */
+export interface GuildBanDTO {
+  guildId: string;
+  until: number;
 }
 
 export type GuildBoostKind = 'production' | 'research' | 'fee';
@@ -153,6 +188,8 @@ export type GuildBonus =
   | 'priority_orders'         // Приоритет исполнения
   | 'bulk_discount'           // Скидка на большие объёмы
   | 'extended_order_time';    // Ордера живут 48ч вместо 24ч
+
+export type GuildLevelPerk = GuildBonus | 'second_boost' | 'third_boost';
 
 // История сделок
 export interface MarketTrade {
@@ -521,6 +558,10 @@ export interface CreateGuildRequest {
 export interface GuildResponse {
   ok: boolean;
   guild?: TradeGuildDTO;
+  rules?: GuildRulesDTO;
+  /** Только без гильдии. */
+  bans?: GuildBanDTO[];
+  serverNow?: number;
   error?: string;
 }
 
@@ -528,6 +569,8 @@ export interface GuildListResponse {
   ok: boolean;
   guilds: TradeGuildDTO[];
   total: number;
+  rules?: GuildRulesDTO;
+  serverNow?: number;
   error?: string;
 }
 
@@ -545,16 +588,6 @@ export interface GuildMemberDTO {
   role: 'leader' | 'officer' | 'member';
   joinedAt: number;
   contribution: string;
-}
-
-// Чат гильдии
-export interface GuildChatMessage {
-  id: string;
-  guildId: string;
-  playerId: string;
-  playerName: string;
-  message: string;
-  createdAt: number;
 }
 
 // Константы

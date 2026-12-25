@@ -39,6 +39,7 @@ import { productionObstacles, type Obstacle } from '../../utils/productionObstac
 import { Fold } from '../ui';
 import { IconText } from '../ui/icons';
 import { BaseOnlyNote } from './BaseOnlyNote';
+import { GuildBoostLine } from './GuildBoostLine';
 import { PlaceLink } from './PlaceLink';
 import { ProductionHoldNote } from './ProductionHoldNote';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
@@ -138,6 +139,7 @@ export const ProductionChainVisualizer = () => {
             Ничего: сырья, энергии и места на складах хватает.
           </p>
         )}
+        <GuildBoostLine kind="production" alone className="text-xs text-cyber-text-dim" />
       </section>
 
       <section className="space-y-2">

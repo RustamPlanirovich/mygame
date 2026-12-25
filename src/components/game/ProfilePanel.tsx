@@ -3,7 +3,7 @@ import { getCurrentSession, logout } from '../../utils/settingsApi';
 import { askConfirm } from '../../features/confirmStore';
 import { keepProgressBeforeLeaving } from '../../features/saveActions';
 import { saveStop } from '../../features/saveStop';
-import { Save, LogOut, Shield, Settings, HelpCircle } from 'lucide-react';
+import { Save, LogOut, Shield, Settings, HelpCircle, LifeBuoy } from 'lucide-react';
 import { Tabs } from '../ui';
 import { useUiStore } from '../../features/uiStore';
 import { useSaveSession } from '../../features/saveRevision';
@@ -182,7 +182,7 @@ export const ProfilePanel = ({
           <AccountSecurity email={sessionInfo?.email} />
 
           {/*
-            Настройки и справка продублированы здесь (Scens/17, §3.7): в профиль идут, когда
+            Настройки, справка и «Связь» продублированы здесь (Scens/17, §3.7): в профиль идут, когда
             «что-то не так», и искать их в меню разделов в этот момент — лишний круг.
           */}
           <div className="flex flex-wrap gap-2">
@@ -205,6 +205,17 @@ export const ProfilePanel = ({
               }}
             >
               <HelpCircle className="h-4 w-4" /> Справка
+            </button>
+            {/* «Сломалось, написать разработчику» первым делом ищут здесь, а не в меню разделов (bigplan 77). */}
+            <button
+              type="button"
+              className="btn hud-touch"
+              onClick={() => {
+                openSection('contact');
+                onClose();
+              }}
+            >
+              <LifeBuoy className="h-4 w-4" /> Связь
             </button>
             {onOpenAdmin && (
               <button
