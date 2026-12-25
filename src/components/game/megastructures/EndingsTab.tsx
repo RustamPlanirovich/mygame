@@ -4,6 +4,7 @@
  * Раньше список стоял под четырьмя мегаструктурами — четыре экрана прокрутки, — а награду отсюда посылали
  * искать в «Престиж». Условия собирает constants/megastructures.ts: те же проверяет и действие.
  */
+import { useState } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import {
   GAME_ENDINGS,
@@ -15,21 +16,13 @@ import {
 } from '../../../core/constants/megastructures';
 import { canBuyPrestigeUpgrade, endingRewardUpgrade, qpPerEnding } from '../../../core/constants/prestige';
 import type { EndingId } from '../../../core/gameTypes';
+import { endingOrder } from '../../../core/systems/endingOrder';
 import { ActionButton, Meter } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 import { PlaceLink } from '../PlaceLink';
 
 export function EndingsTab() {
-  const state = useGameStore.getState();
-  const collected = achievedEndingIds(state);
-  // Ради чего сюда пришли — первым: неполученная награда, потом то, что уже можно завершить.
-  const rank = (id: EndingId): number => {
-    const reward = endingRewardUpgrade(id);
-    if (reward && canBuyPrestigeUpgrade(reward.id, state.prestige, collected).canBuy) return 0;
-    if (state.endgame.endings[id]?.unlocked) return 3;
-    return checkEndingRequirements(id, endingCheckStateFrom(state)).met ? 1 : 2;
-  };
-  const ids = (Object.keys(GAME_ENDINGS) as EndingId[]).sort((a, b) => rank(a) - rank(b));
+  const [ids] = useState(() => endingOrder(useGameStore.getState()));
 
   return (
     <div className="space-y-3">

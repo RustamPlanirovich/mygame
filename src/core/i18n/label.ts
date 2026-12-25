@@ -21,6 +21,7 @@ import type { TechnologyId } from '../gameTypes';
 import type { TradeResourceType } from '../gameTypes.market';
 import { ENEMY_LABEL, RESOURCE_LABEL, RESOURCE_SHORT, TRADE_LABEL } from '../constants/labels';
 import { TECHNOLOGIES } from '../constants/technologies';
+import { agreeGalaxyName } from './galaxyName';
 import { TUNING_KEY_RE, registerTuningParam, tuningText } from '../tuning/tuning';
 
 /*
@@ -204,8 +205,8 @@ export function localizeGalaxyBonus(bonus: string): string {
 
 export function localizeGeneratedName(name: string): string {
   if (!name) return name;
-  // Быстрый выход: в названии нет латиницы — переводить нечего.
-  if (!/[A-Za-z]/.test(name)) return name;
+  // Быстрый выход: в названии нет латиницы — переводить нечего, разве что согласовать род.
+  if (!/[A-Za-z]/.test(name)) return agreeGalaxyName(name);
 
   const words = name.split(' ');
 
@@ -215,7 +216,7 @@ export function localizeGeneratedName(name: string): string {
     words.reverse();
   }
 
-  return words.map((word) => GENERATED_NAME_WORDS[word] ?? word).join(' ');
+  return agreeGalaxyName(words.map((word) => GENERATED_NAME_WORDS[word] ?? word).join(' '));
 }
 
 /**

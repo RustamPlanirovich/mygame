@@ -15,6 +15,7 @@ import {
   computeAegisTurretOverdriveMultiplier,
   computeAegisAutoRepairPerSecond,
 } from '../../../core/constants/aegis';
+import { CoreUpgradeRow } from './CoreUpgradesSection';
 import { Change, UpgradeRow, percentUp, useUpgradePrice } from './UpgradeRow';
 
 const ORDER: AegisUpgradeId[] = ['turret_overdrive', 'shield_boost', 'auto_repair', 'encryption', 'smart_targeting'];
@@ -39,6 +40,8 @@ export function AegisSection() {
     <section className="space-y-1.5">
       <h3 className="text-xs font-semibold text-content-primary">Эгида</h3>
       <Interference />
+      {/* Лежали в «Производстве» среди скорости и склада, и усиливая оборону их не находили (bigplan 77). */}
+      <CoreUpgradeRow id="combat_protocols" />
       {ORDER.map((id) => (
         <Row key={id} id={id} />
       ))}

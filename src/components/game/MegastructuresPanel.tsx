@@ -2,6 +2,7 @@
  * «МЕГАСТРУКТУРЫ» (bigplan 73): вкладки «Стройка» и «Концовки». Одним списком концовки стояли под четырьмя
  * стройками, и до награды за концовку игрок прокручивал пять экранов.
  */
+import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore, type MegaTabId } from '../../features/uiStore';
 import { ENDING_COUNT, MEGASTRUCTURES, achievedEndingIds, megastructureEffects } from '../../core/constants/megastructures';
@@ -9,6 +10,7 @@ import type { MegastructureId } from '../../core/gameTypes';
 import { D, formatNumber, formatPercent } from '../../core/math/format';
 import { ECOLOGY_ALARM } from '../../core/systems/ecologyAdvice';
 import { megastructureInfluence } from '../../core/systems/influenceIncome';
+import { endingWaits } from '../../core/systems/endingOrder';
 import { currentMegastructure } from '../../core/systems/megastructureFunding';
 import { megastructureTechnologies } from '../../core/systems/megastructureAccess';
 import { useNowTicker } from '../../hooks/useNowTicker';
@@ -20,7 +22,9 @@ import { MegastructureCard } from './megastructures/MegastructureCard';
 const IDS = Object.keys(MEGASTRUCTURES) as MegastructureId[];
 
 export function MegastructuresPanel() {
-  const tab = useUiStore((s) => s.megaTab);
+  // Открывались на той вкладке, где закрыли, и стройку заслоняли концовки, где делать нечего (bigplan 77).
+  const [first] = useState<MegaTabId>(() => (endingWaits(useGameStore.getState()) ? 'endings' : 'build'));
+  const tab = useUiStore((s) => s.megaTab) ?? first;
   const setTab = useUiStore((s) => s.setMegaTab);
   // Взнос, стройка и концовка видны сразу; склад и сроки — раз в секунду (bigplan.md, пункт 25).
   useGameStore((s) => s.megastructures);

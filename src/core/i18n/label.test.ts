@@ -72,7 +72,7 @@ describe('dangerLabel / specialFeatureLabel', () => {
 describe('localizeGeneratedName', () => {
   it('переводит сохранённые английские названия галактик', () => {
     expect(localizeGeneratedName('Crimson Expanse')).toBe('Багровая Ширь');
-    expect(localizeGeneratedName('Shadow Depths')).toBe('Теневая Глубины');
+    expect(localizeGeneratedName('Shadow Depths')).toBe('Теневые Глубины');
   });
 
   it('ставит греческую букву после существительного', () => {

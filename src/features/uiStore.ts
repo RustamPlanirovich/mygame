@@ -127,7 +127,8 @@ interface UiState {
   setResearchTab: (tab: ResearchTabId) => void;
   openResearch: (tab: ResearchTabId) => void;
 
-  megaTab: MegaTabId;
+  /** null — раздел открыли из меню, а не ссылкой: вкладку выберет он сам. */
+  megaTab: MegaTabId | null;
   setMegaTab: (tab: MegaTabId) => void;
   openMegastructures: (tab: MegaTabId) => void;
 
@@ -243,9 +244,11 @@ interface UiState {
   clearContactDrafts: () => void;
 }
 
-/** Раздел открыли без названной вкладки: «Престиж» выбирает её сам. */
-const opened = (section: PanelSectionId): Partial<UiState> =>
-  section === 'prestige' ? { section, prestigeTab: null } : { section };
+/** Раздел открыли без названной вкладки: «Престиж» и «Мегаструктуры» выбирают её сами. */
+const opened = (section: PanelSectionId): Partial<UiState> => {
+  if (section === 'prestige') return { section, prestigeTab: null };
+  return section === 'megastructures' ? { section, megaTab: null } : { section };
+};
 
 export const useUiStore = create<UiState>((set) => ({
   // Закрыта и на компьютере: меню само открывалось при каждом входе, и базу за ним искали (bigplan 73).
@@ -275,7 +278,7 @@ export const useUiStore = create<UiState>((set) => ({
   setResearchTab: (researchTab) => set((state) => (state.researchTab === researchTab ? state : { researchTab })),
   openResearch: (researchTab) => set({ section: 'research', researchTab }),
 
-  megaTab: 'build',
+  megaTab: null,
   setMegaTab: (megaTab) => set((state) => (state.megaTab === megaTab ? state : { megaTab })),
   openMegastructures: (megaTab) => set({ section: 'megastructures', megaTab }),
 

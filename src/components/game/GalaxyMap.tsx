@@ -5,6 +5,7 @@
  * говорилось нигде, и титан искали перебором. Карточка целиком была кнопкой, и одно касание то переходило, то
  * тратило 50 000 ₡: теперь у каждого действия своя кнопка со словами.
  */
+import { useRef } from 'react';
 import { isFeatureUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { GALAXIES, galaxyUnlockBlock, galaxyUnlockCost } from '../../core/constants/galaxies';
 import { getMapDefinition, isSandboxMap } from '../../core/constants/maps';
@@ -21,7 +22,7 @@ import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
 import { notify } from '../../utils/notifications';
 import { ActionButton } from '../ui';
 import { IconText } from '../ui/icons';
-import { ProceduralGalaxies } from './galaxies/ProceduralGalaxies';
+import { ProceduralGalaxies, ProceduralJump } from './galaxies/ProceduralGalaxies';
 import { PlaceLink } from './PlaceLink';
 
 /** Цвет опасности — ступень палитры, а не hex: цвета правит администратор (core/tuning/colorParams.ts). */
@@ -46,6 +47,8 @@ export function GalaxyMap() {
     (s) => calculateArtifactBonuses(s.artifacts.discovered, s.artifacts.equipped).galaxyUnlockCost,
   );
 
+  const proceduralRef = useRef<HTMLDivElement>(null);
+
   return (
     <div className="space-y-3 p-3 text-[0.75rem] leading-snug">
       <p className="text-content-secondary">
@@ -60,10 +63,15 @@ export function GalaxyMap() {
       <p className="text-content-muted">
         Открыто галактик: {opened} из {ALL.length}. В открытых ставят платформы — там есть жилы, которых нет на вашей планете.
       </p>
+      {procedural && <ProceduralJump costMultiplier={costMultiplier} onJump={() => proceduralRef.current?.scrollIntoView({ behavior: 'smooth' })} />}
       {ALL.map((galaxy) => (
         <GalaxyCard key={galaxy.id} galaxy={galaxy} costMultiplier={costMultiplier} />
       ))}
-      {procedural && <ProceduralGalaxies costMultiplier={costMultiplier} />}
+      {procedural && (
+        <div ref={proceduralRef}>
+          <ProceduralGalaxies costMultiplier={costMultiplier} />
+        </div>
+      )}
     </div>
   );
 }

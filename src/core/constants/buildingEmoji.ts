@@ -114,6 +114,41 @@ export const BUILDING_EMOJI: Record<string, string> = {
   rift_generator_mk1: '🌌',
   omega_synthesizer_mk1: 'Ω',
   ascension_altar_mk1: '✨',
+  /*
+   * Культура, оборона платформ, радар и политцентр значка не имели и стояли на карте одинаковым краном: свои
+   * тридцать зданий игрок отличал только нажатием на каждое (bigplan 77). Здесь уже имена значков набора, а не
+   * эмодзи: подходящего эмодзи для части зданий нет.
+   */
+  political_center_mk1: 'account_balance',
+  defense_turret_mk1: 'gps_fixed',
+  defense_turret_mk2: 'gps_fixed',
+  radar_station_mk1: 'radar',
+  shield_generator_mk1: 'shield',
+  shield_generator_mk2: 'shield',
+  armor_plating_mk1: 'fort',
+  park_mk1: 'park',
+  park_mk2: 'local_florist',
+  library_mk1: 'auto_stories',
+  library_mk2: 'auto_stories',
+  university_mk1: 'school',
+  university_mk2: 'school',
+  museum_mk1: 'museum',
+  museum_mk2: 'museum',
+  museum_mk3: 'museum',
+  theater_mk1: 'theater_comedy',
+  theater_mk2: 'piano',
+  opera_house_mk1: 'theater_comedy',
+  stadium_mk1: 'stadium',
+  stadium_mk2: 'stadium',
+  colosseum_mk1: 'castle',
+  amusement_park_mk1: 'attractions',
+  observatory_mk1: 'nights_stay',
+  observatory_mk2: 'nights_stay',
+  broadcast_tower_mk1: 'cell_tower',
+  broadcast_tower_mk2: 'cell_tower',
+  monument_mk1: 'emoji_events',
+  monument_mk2: 'emoji_events',
+  monument_mk3: 'wb_twilight',
 };
 
 export const DEPOSIT_EMOJI: Record<string, string> = {

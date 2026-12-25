@@ -1,5 +1,6 @@
 import seedrandom from 'seedrandom';
 import type { ProceduralGalaxy, SpecialGalaxyFeature, ResourceType } from '../core/gameTypes';
+import { agreeGalaxyName } from '../core/i18n/galaxyName';
 import { UI_SET } from '../core/tuning/colorParams';
 import { balanceNumber } from '../core/tuning/balance';
 import { GALAXY_BONUS_KINDS } from '../core/systems/galaxyBonuses';
@@ -12,7 +13,8 @@ import { GALAXY_BONUS_KINDS } from '../core/systems/galaxyBonuses';
  * Списки были английскими, и «Crimson Expanse» / «Alpha Nexus» уходили в сохранение — это и
  * есть английские названия во вкладке «Галактика». Порядок слов сохранён один в один, чтобы
  * генерация по тому же seed давала ту же позицию в списке: у уже открытых галактик название
- * останется на своём месте, просто по-русски. Прилагательные — в женском роде («галактика»).
+ * останется на своём месте, просто по-русски. Прилагательные — в женском роде («галактика»),
+ * с существительным их согласует agreeGalaxyName().
  *
  * Для галактик, уже сохранённых с английским названием, есть localizeGeneratedName()
  * в core/i18n/label.ts — она переводит их при отображении, без миграции сейвов.
@@ -46,7 +48,7 @@ function generateGalaxyName(rng: () => number): string {
   } else {
     const prefix = GALAXY_NAME_PREFIXES[Math.floor(rng() * GALAXY_NAME_PREFIXES.length)];
     const suffix = GALAXY_NAME_SUFFIXES[Math.floor(rng() * GALAXY_NAME_SUFFIXES.length)];
-    return `${prefix} ${suffix}`;
+    return agreeGalaxyName(`${prefix} ${suffix}`);
   }
 }
 
