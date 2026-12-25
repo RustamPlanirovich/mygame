@@ -502,7 +502,11 @@ export function TopBar({ compact = false }: TopBarProps) {
       {...hint(
         'research',
         `Очки исследований\nВ запасе ${formatNumber(currency.researchPoints)}, прибывает ${formatNumber(rpRate)}/с${
-          nextTech ? `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} / ${formatNumber(nextTech.cost)}` : ''
+          nextTech === null
+              ? ''
+              : currency.researchPoints.gte(nextTech.cost)
+                ? `\nХватает на «${nextTech.name}»: ${formatNumber(nextTech.cost)}`
+                : `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} из ${formatNumber(nextTech.cost)}`
         }`,
         researchOpen ? toSection('research') : undefined,
       )}
