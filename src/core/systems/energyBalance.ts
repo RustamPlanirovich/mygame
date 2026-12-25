@@ -478,6 +478,8 @@ export interface EnergyFlow {
   /** 0..1 — какая часть нужного достаётся культуре и фермам: их гасят раньше остальных. */
   shed: number;
   outputBoost: number;
+  /** 0..1 — доля выработки от солнца: «Культура» говорит по ней, сколько панелей осталось до прибавки. */
+  cleanShare: number;
 }
 
 export const EMPTY_ENERGY_FLOW: EnergyFlow = Object.freeze({
@@ -488,6 +490,7 @@ export const EMPTY_ENERGY_FLOW: EnergyFlow = Object.freeze({
   supportOffGrid: 0,
   shed: 1,
   outputBoost: 1,
+  cleanShare: 0,
 });
 
 /**

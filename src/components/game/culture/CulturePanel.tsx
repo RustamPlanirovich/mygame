@@ -6,9 +6,10 @@
  * надо её, а не отдельный стор, который никто не обновлял.
  */
 import { useMemo } from 'react';
-import { useGameStore } from '../../../features/gameStore';
+import { calculateCost, calculateCreditCost, useGameStore } from '../../../features/gameStore';
 import { followGoalLink } from '../../../features/goalNavigation';
 import { formatNumber } from '../../../core/math/format';
+import type { ResourceType } from '../../../core/gameTypes';
 import type { CultureEffects, HappinessState } from '../../../core/gameTypes.culture';
 import { getCultureLevelByNumber, getCultureProgress, getHappinessTier } from '../../../core/constants/cultureLevels';
 import {
@@ -16,13 +17,23 @@ import {
   countCultureBuildings,
   cultureResearchPerSecond,
 } from '../../../core/constants/cultureBuildings';
-import { cultureSteps, happinessReason, happinessTarget, nextCultureLevel } from '../../../core/systems/cultureAdvice';
+import {
+  cultureSteps,
+  happinessChances,
+  happinessReason,
+  happinessTarget,
+  nextCultureLevel,
+  type CultureStep,
+} from '../../../core/systems/cultureAdvice';
+import { canPay, costLines } from '../../../core/systems/shipCost';
+import { shortageRows } from '../../../core/systems/shortage';
 import { scaleCounts } from '../../../core/systems/supportUpkeep';
 import { happinessProductionLimits, happinessProductionMultiplier } from '../../../core/systems/happinessProduction';
 import { BASE_HAPPINESS } from '../../../utils/happinessCalculator';
 import { formatTimeRemaining } from '../../../utils/contractHelpers';
-import { Meter } from '../../ui';
+import { Fold, Meter } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
+import { CostText, Shortage } from '../fleet/Cost';
 import { PlaceLink } from '../PlaceLink';
 
 /** «+15 %», «−2.5 %», «без изменений»: до десятых, потому что пределы счастья — единицы процентов. */
@@ -79,19 +90,29 @@ function Level() {
   );
 }
 
-/** Чем поднять: здание и что оно даст, с кнопкой к нему в каталоге. */
+/** Цена и нехватка здания: кнопка «Построить» горела зелёным, а каталог отвечал «не хватает: Пластик 40» (bigplan 77). */
+function priceOf({ buildingId }: CultureStep) {
+  const state = useGameStore.getState();
+  const building = state.buildings.find((b) => b.id === buildingId)!;
+  const credits = calculateCreditCost(building);
+  const price = { ...calculateCost(building), ...(credits.gt(0) ? { credits } : {}) };
+  const lines = costLines(price, (id) => (id === 'credits' ? state.currency.credits : state.resources[id as ResourceType]?.amount));
+  return { lines, short: shortageRows(lines, state) };
+}
+
+/** Чем поднять: здание, что оно даст и чего на него не хватает, с кнопкой к нему в каталоге. */
 function Steps() {
   // Культура — раз в две секунды, вместе с фазой тика; каталог меняется, когда здание поставили.
   const culture = useGameStore((s) => s.culture);
   const buildings = useGameStore((s) => s.buildings);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- пересчёт по этим двум, остальное — на тот же момент
-  const steps = useMemo(() => cultureSteps(useGameStore.getState()), [culture, buildings]);
+  const steps = useMemo(() => cultureSteps(useGameStore.getState()).map((step) => ({ ...step, ...priceOf(step) })), [culture, buildings]);
   if (steps.length === 0) return null;
   return (
     <section>
       <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Чем поднять</h3>
       <ul className="space-y-2">
-        {steps.map(({ buildingId, name, gives, culturePerSecond, happiness, count }, i) => {
+        {steps.map(({ buildingId, name, gives, culturePerSecond, happiness, count, lines, short }, i) => {
           const forCulture = culturePerSecond.gt(0) && `+${formatNumber(culturePerSecond)} культуры в секунду`;
           const forHappiness = happiness > 0 && `+${happiness} к счастью`;
           const gain = (gives === 'culture' ? [forCulture, forHappiness] : [forHappiness, forCulture]).filter(Boolean).join(', ');
@@ -103,13 +124,17 @@ function Steps() {
                   {gain}
                   {count > 0 && ` · уже стоит ${count}`}
                 </p>
+                <p className="tabular-nums text-content-muted">
+                  <CostText lines={lines} />
+                </p>
+                <Shortage rows={short} />
               </div>
               <button
                 type="button"
-                className={`${i === 0 ? 'btn-primary' : 'btn'} hud-touch shrink-0`}
+                className={`${i === 0 && canPay(lines) ? 'btn-primary' : 'btn'} hud-touch shrink-0`}
                 onClick={() => followGoalLink({ target: { to: 'building', buildingId } })}
               >
-                Построить
+                {canPay(lines) ? 'Построить' : 'В каталог'}
               </button>
             </li>
           );
@@ -126,7 +151,15 @@ function Happiness({ happiness }: { happiness: HappinessState }) {
   const limits = happinessProductionLimits();
   const now = Math.round(happiness.current);
   const target = Math.round(happinessTarget(happiness.factors));
-  const reasons = happiness.factors.map(happinessReason).sort((a, b) => a.value - b.value);
+  // Счастье пересчитывает фаза тика, раз в две секунды: вместе с ним обновляются и слова.
+  const { reasons, chances } = useMemo(() => {
+    const state = useGameStore.getState();
+    const sun = { output: state.energyProduction.toNumber(), share: state.energyFlow.cleanShare };
+    return {
+      reasons: happiness.factors.map((factor) => happinessReason(factor, sun)).sort((a, b) => a.value - b.value),
+      chances: happinessChances(state, happiness.factors, sun),
+    };
+  }, [happiness]);
   return (
     <section className="space-y-1.5">
       <div className="flex items-baseline justify-between gap-2">
@@ -161,6 +194,17 @@ function Happiness({ happiness }: { happiness: HappinessState }) {
           </li>
         ))}
       </ul>
+      {chances.length > 0 && (
+        <Fold title="Что ещё поднимет">
+          <ul className="space-y-1 text-[0.75rem] leading-snug">
+            {chances.map(({ id, name, text, target: place }) => (
+              <li key={id} className="text-content-muted">
+                {place ? <PlaceLink target={place}>{name}</PlaceLink> : <span className="text-content-primary">{name}</span>} · {text}
+              </li>
+            ))}
+          </ul>
+        </Fold>
+      )}
       {/*
         Две строки, потому что действие разное: культурные здания счастье меняет ступенями до
         трети, а остальной выпуск базы — плавно и слабо, чтобы обычная база не потеряла ничего.

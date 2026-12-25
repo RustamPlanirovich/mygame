@@ -8,7 +8,7 @@ import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
 import { setTuningOverrides } from '../tuning/tuning';
 import { buildingGateOf, isBuildingOpen } from './buildingAccess';
-import { CULTURE_BUILDINGS_HAPPINESS_CAP, cultureSteps, happinessReason, happinessTarget, nextCultureLevel } from './cultureAdvice';
+import { CULTURE_BUILDINGS_HAPPINESS_CAP, cultureSteps, happinessChances, happinessReason, happinessTarget, nextCultureLevel, sunMissing } from './cultureAdvice';
 
 const S = () => useGameStore.getState();
 const set = (patch: (s: GameState) => Partial<GameState>) => useGameStore.setState(patch(S()));
@@ -68,7 +68,7 @@ describe('слова к факторам счастья', () => {
 
   it('у боя, мусора и бедности — своё объяснение, у боя и мусора — ещё и куда идти', () => {
     const { factors, current } = calculateHappiness(inputs({ pollutionLevel: 50, credits: D(10), isUnderAttack: true, enemyCount: 3 }));
-    const reasons = factors.map(happinessReason);
+    const reasons = factors.map((factor) => happinessReason(factor));
     expect(reasons.map((r) => r.name)).toEqual(['Экология', 'Экономика', 'Бой у базы']);
     expect(reasons.every((r) => r.why !== '')).toBe(true);
     expect(reasons.map((r) => r.target)).toEqual([{ to: 'section', section: 'power' }, undefined, { to: 'section', section: 'combat' }]);
@@ -88,6 +88,8 @@ describe('слова к факторам счастья', () => {
 
     const { factors } = calculateHappiness(inputs({ credits: D(2e6), baseValuePerSecond: D(1) }));
     expect(happinessReason(factors[0]).why).toBe('база работает, и на счету больше 1.00M ₡');
+    const stable = calculateHappiness(inputs({ credits: D(2e5), baseValuePerSecond: D(1) })).factors[0];
+    expect(happinessReason(stable).why).toMatch(/больше 100.000 ₡; от 1.00M ₡ — \+10$/);
     // Выключенная ступень не подменяется пустым «+0», а уступает место предыдущей.
     setTuningOverrides({ 'culture.economy_rich_bonus': 0 });
     expect(economy(1e6, 1)).toEqual([['economy_stable', 5]]);
@@ -105,6 +107,9 @@ describe('слова к факторам счастья', () => {
     expect(work(0.25, 0.4)).toEqual([['work_overclock', -5], ['work_economy', 2]]);
     const { factors } = calculateHappiness(inputs({ workModes: { overclock: 0.25, economy: 0 } }));
     expect(happinessReason(factors[0])).toMatchObject({ name: 'Здания в форсаже', why: '25 % шахт и заводов; если все — −20' });
+    // Уже все — хвост повторил бы число рядом (bigplan 77).
+    const all = calculateHappiness(inputs({ workModes: { overclock: 1, economy: 0 } })).factors[0];
+    expect(happinessReason(all).why).toBe('100 % шахт и заводов');
     setTuningOverrides({ 'culture.overclock_penalty': 0, 'culture.economy_mode_bonus': 0 });
     expect(work(1, 1)).toEqual([]);
     setTuningOverrides({});
@@ -120,6 +125,11 @@ describe('слова к факторам счастья', () => {
     const why = (share: number) => happinessReason(calculateHappiness(inputs({ cleanEnergyShare: share })).factors[0]).why;
     expect(why(0.57)).toBe('57 % энергии от солнца; больше 80 % — +5');
     expect(why(0.9)).toBe('90 % энергии от солнца');
+    // Не «80 %» рядом с «больше 80 %»: доля округляется вниз (bigplan 77).
+    expect(why(0.796)).toMatch(/^79 % /);
+    // Зная выработку, говорим дело. Ровно 1 дал бы четыре пятых, а нужно больше них.
+    const sunny = calculateHappiness(inputs({ cleanEnergyShare: 0.796 })).factors[0];
+    expect(happinessReason(sunny, { output: 50, share: 0.796 }).why).toBe('79 % энергии от солнца; ещё +1.10 ⚡/с от панелей — и будет +5');
     setTuningOverrides({ 'culture.clean_energy_most_bonus': 0 });
     expect(clean(0.86)).toEqual([['clean_energy', 2]]);
     setTuningOverrides({});
@@ -127,5 +137,34 @@ describe('слова к факторам счастья', () => {
 
   it('незнакомый фактор говорит своим описанием, а не молчит', () => {
     expect(happinessReason({ id: 'festival', source: 'Праздник', category: 'events', value: 5, description: 'ещё час' }).why).toBe('ещё час');
+  });
+});
+
+describe('что ещё подняло бы счастье (bigplan 77)', () => {
+  const chances = (factors: ReturnType<typeof calculateHappiness>['factors'], share = 0) =>
+    happinessChances(S(), factors, { output: 100, share });
+
+  it('называет то, что ещё не работает, — с нынешним числом и порогом; работающее молчит', () => {
+    set((s) => ({
+      grid: { ...s.grid, tiles: { '1,1': 'miner_mk1' } },
+      currency: { ...s.currency, credits: D(27_000) },
+      scenario: { ...s.scenario, unlockedAll: true },
+    }));
+    const all = chances([]);
+    expect(all.map((c) => c.id)).toEqual(['clean_energy', 'economy', 'work_economy']);
+    expect(all[0].text).toBe('сейчас 0 % от солнца; ещё +100 ⚡/с от панелей — и будет +2');
+    expect(all[1].text).toMatch(/^на счету 27.00K ₡, от 100.000 ₡ при работающей базе — \+5$/);
+    expect(all[2].target).toEqual({ to: 'placed', buildingId: 'miner_mk1' });
+    const active = ['clean_energy', 'economy_stable', 'work_economy'].map((id) => ({ id, source: '', category: 'economy' as const, value: 1, description: '' }));
+    expect(chances(active)).toEqual([]);
+  });
+
+  it('добавленного ровно хватает, чтобы перейти порог', () => {
+    for (const [output, share, from] of [[100, 0.2, 0.5], [50, 0.796, 0.8]]) {
+      const more = sunMissing({ output, share }, from)!;
+      expect((output * share + more) / (output + more)).toBeCloseTo(from, 10);
+    }
+    expect(sunMissing({ output: 100, share: 0.9 }, 0.5)).toBe(0);
+    expect(sunMissing({ output: 100, share: 0.9 }, 1)).toBeNull();
   });
 });

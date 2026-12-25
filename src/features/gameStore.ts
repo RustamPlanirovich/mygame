@@ -6295,6 +6295,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           supportOffGrid: supportWork.offGrid,
           shed: energyBalance.supportShed > 0 ? energyBalance.shedEfficiency : 1,
           outputBoost: energyBalance.outputBoost,
+          cleanShare: energyBalance.cleanShare,
         },
         ...(traceFlows
           ? {

@@ -43,6 +43,7 @@ import { RESOURCE_LABEL } from '../../../core/constants/labels';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
 import { TRADEABLE_RESOURCES } from '../../../core/constants/market';
 import { resourceLabel } from '../../../core/i18n/label';
+import { happinessReason } from '../../../core/systems/cultureAdvice';
 import { workModeLimits } from '../../../utils/happinessCalculator';
 import type { ResourceType } from '../../../core/gameTypes';
 import { GameIcon } from '../../ui/icons';
@@ -147,6 +148,9 @@ function ModeChoice({
   onChange: (mode: BuildingMode) => void;
 }) {
   const limits = workModeLimits();
+  // Решают здесь, поэтому и нынешний счёт — здесь: одно «до −20» не говорило, сколько уже потеряно (bigplan 77).
+  const factors = useGameStore((s) => s.culture.happiness.factors);
+  const modes = factors.filter(({ id }) => id === 'work_overclock' || id === 'work_economy').map((factor) => happinessReason(factor));
   return (
     <section>
       <h3 className="mb-1.5 text-sm font-semibold text-content-primary">Режим работы</h3>
@@ -182,6 +186,12 @@ function ModeChoice({
             .filter(Boolean)
             .join('; ')}{' '}
           — по доле таких шахт и заводов.
+          {modes.map(({ id, name, value, why }) => (
+            <span key={id} className={`block ${value < 0 ? 'text-warning' : 'text-accent'}`}>
+              {name} сейчас: {why} → {value < 0 ? '−' : '+'}
+              {Math.abs(value)}
+            </span>
+          ))}
         </p>
       )}
       <RuleControlNote
