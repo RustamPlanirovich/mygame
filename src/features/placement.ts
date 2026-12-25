@@ -9,7 +9,7 @@ import { checkBuildingPlacement, warnAboutVein } from '../utils/placementCheck';
 import type { DepositType, GameState, GridCoord } from '../core/gameTypes';
 import { storyPrestigeOf } from '../core/constants/chapters';
 import { isSandboxMap } from '../core/constants/maps';
-import { currentScenarioStep, type ScenarioStep } from '../core/constants/scenario';
+import { currentScenarioStep, isStepAnswered, type ScenarioStep } from '../core/constants/scenario';
 import { hexDistance } from '../core/math/hexGeometry';
 import { activeGridOf } from '../core/systems/activeGrid';
 import { requiredDepositForBuilding } from '../core/systems/deposits';
@@ -33,7 +33,7 @@ export function placementCheckAt(pos: GridCoord) {
 function openStep(state: GameState): ScenarioStep | null {
   if (isSandboxMap(state.maps?.currentMapId)) return null;
   const step = currentScenarioStep(storyPrestigeOf(state), state.scenario.completedIds);
-  return step && !step.check(state) ? step : null;
+  return step && !isStepAnswered(step, state) ? step : null;
 }
 
 /**
@@ -54,7 +54,8 @@ function place(pos: GridCoord): void {
     useUiStore.getState().showTile({ x: handReturn.x, y: handReturn.y });
     return;
   }
-  if (step?.check(useGameStore.getState())) dropBuilding();
+  // Шаг засчитается, когда здание достроят, а рука свободна уже теперь.
+  if (step && isStepAnswered(step, useGameStore.getState())) dropBuilding();
 }
 
 /**

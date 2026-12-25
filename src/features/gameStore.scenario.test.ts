@@ -139,11 +139,11 @@ describe('продвижение цепочки', () => {
 
 describe('все выполненные шаги закрываются за одну проверку (Scens/19, ревью этапа 0.3)', () => {
   it('застрявший впереди шаг не держит за собой уже выполненные', () => {
-    // Пять генераторов: «энергия» и «цепочки» (5 зданий) выполнены, «добыча» между ними — нет.
+    // Генераторы и сборщик углерода: «энергия» и «цепочки» (5 зданий) выполнены, «добыча» между ними — нет.
     useGameStore.setState((s) => ({
       grid: {
         ...s.grid,
-        tiles: { ...s.grid.tiles, '0,0': 'generator_mk1', '0,1': 'generator_mk1', '0,2': 'generator_mk1', '0,3': 'generator_mk1', '0,4': 'generator_mk1' },
+        tiles: { ...s.grid.tiles, '0,0': 'generator_mk1', '0,1': 'generator_mk1', '0,2': 'generator_mk1', '0,3': 'generator_mk1', '0,4': 'carbon_harvester_mk1' },
       },
     }));
     const creditsBefore = useGameStore.getState().currency.credits;
