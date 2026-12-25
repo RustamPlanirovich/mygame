@@ -6,6 +6,7 @@
  * платформу — её собственная сводка обороны.
  */
 import type { Building, SpacePlatform } from '../gameTypes';
+import { formatNumber } from '../math/format';
 import { aggregatePolicyEffects } from '../production/policyEffects';
 import { BASE_SHIELD_ID, BASE_TURRET_ID } from './baseDefenseStatus';
 import { PLATFORM_RADAR_IDS, PLATFORM_TURRET_IDS, computePlatformDefense } from './platformDefense';
@@ -59,6 +60,16 @@ export function defenseForce(
   return PASSPORT_FORCE;
 }
 
-/** Карточке есть что объяснить: бой заметно сильнее или слабее паспорта. */
-export const isBeyondPassport = ({ damage, shield, regen }: DefenseForce): boolean =>
-  [damage, shield, regen].some((times) => Math.abs(times - 1) >= 0.01);
+/**
+ * Паспортные числа, которые в бою другие; null — отличий нет. Совпавшее не называем: «Щит 35, по паспорту — щит 35;
+ * остальное дают улучшения» читается ошибкой.
+ */
+export function passportGap({ combat, defense }: Pick<Building, 'combat' | 'defense'>, force: DefenseForce): string | null {
+  const differs = (times: number) => Math.abs(times - 1) >= 0.01;
+  const parts = [
+    combat && differs(force.damage) && `урон ${formatNumber(combat.dps)}/с`,
+    defense && differs(force.shield) && `щит ${formatNumber(defense.shieldMaxHp)}`,
+    defense && differs(force.regen) && `восстановление ${formatNumber(defense.shieldRegenPerSecond)}/с`,
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(', ') : null;
+}

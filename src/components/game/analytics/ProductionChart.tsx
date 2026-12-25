@@ -68,7 +68,7 @@ export const ProductionChart = memo(function ProductionChart({
   const stats = useMemo(() => historyStats(history ?? [], timeRange), [history, timeRange]);
 
   const color = RESOURCE_COLORS[resource] || FALLBACK_RESOURCE_COLOR;
-  const title = <span className="capitalize">{resourceLabel(resource)}</span>;
+  const title = resourceLabel(resource);
   const icon = <span className="block h-3 w-3 rounded-full" style={{ backgroundColor: color }} />;
 
   if (!stats) {

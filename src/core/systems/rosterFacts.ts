@@ -13,7 +13,7 @@ import type { FlowSource, ProductionGraph } from './productionGraph';
 
 type Output = { resource: ResourceType; rate: FlowSource['rate'] };
 
-/** Что выпускает каждый вид зданий прямо сейчас: больше — первым. */
+/** Что выпускает каждый вид зданий в этом графе — живом или полной мощности: больше — первым. */
 export function outputsByBuilding(graph: ProductionGraph): Map<string, Output[]> {
   const out = new Map<string, Output[]>();
   for (const node of graph.values()) {
@@ -30,8 +30,11 @@ export function outputsByBuilding(graph: ProductionGraph): Map<string, Output[]>
 
 const NAMED = 2;
 
-/** «ур. 2–18 · Руда +12.3/с»; '' — сказать нечего: уровня нет, и выпуска тоже. */
-export function rosterLine(levels: readonly number[], outputs: readonly Output[] = []): string {
+/**
+ * «ур. 2–18 · Руда +12.3/с»; '' — сказать нечего: уровня нет, и выпуска тоже.
+ * `idle` — стоят все до одного, и ставка — то, что было бы: «Руда +51.5/с» над «склад полон» читалось работой.
+ */
+export function rosterLine(levels: readonly number[], outputs: readonly Output[] = [], idle = false): string {
   let low = Infinity;
   let high = 0;
   for (const level of levels) {
@@ -39,16 +42,18 @@ export function rosterLine(levels: readonly number[], outputs: readonly Output[]
     high = Math.max(high, level);
   }
   const parts = high === 0 ? [] : [low === high ? `ур. ${low}` : `ур. ${low}–${high}`];
-  for (const { resource, rate } of outputs.slice(0, NAMED)) {
-    parts.push(resource === 'energy' ? `+${formatNumber(D(rate))} ⚡/с` : `${resourceLabel(resource)} +${paceText(D(rate))}`);
-  }
+  const rates = outputs.slice(0, NAMED).map(({ resource, rate }) =>
+    resource === 'energy' ? `+${formatNumber(D(rate))} ⚡/с` : `${resourceLabel(resource)} +${paceText(D(rate))}`,
+  );
+  if (idle && rates.length > 0) parts.push(`без простоя: ${rates.join(', ')}`);
+  else parts.push(...rates);
   return parts.join(' · ');
 }
 
 /** «форсаж ×6 · экономия ×2»; обычный режим не называем: он у всех, о ком не сказано. */
 export function modesLine(count: Record<BuildingMode, number>): string {
   return [
-    count.overclock > 0 ? `форсаж ×${count.overclock}` : '',
-    count.economy > 0 ? `экономия ×${count.economy}` : '',
+    count.overclock > 0 ? `форсаж\u00a0×${count.overclock}` : '',
+    count.economy > 0 ? `экономия\u00a0×${count.economy}` : '',
   ].filter(Boolean).join(' · ');
 }

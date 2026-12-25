@@ -29,7 +29,7 @@ import { baseTileProblem, type RosterProblem } from '../../../core/systems/build
 import { capacityText, cultureText, currencyText, defenseText, outputText } from '../../../core/systems/buildingOutput';
 import { demolishMessage, downgradeMessage, formatRefund } from '../../../core/systems/confirmTexts';
 import { jobProgress } from '../../../core/systems/construction';
-import { PASSPORT_FORCE, defenseForce, isBeyondPassport } from '../../../core/systems/defenseForce';
+import { PASSPORT_FORCE, defenseForce, passportGap } from '../../../core/systems/defenseForce';
 import { defenseGridOf } from '../../../core/systems/defensePlacement';
 import { planDemolition } from '../../../core/systems/demolition';
 import { depositSeconds } from '../../../core/systems/depositLife';
@@ -236,6 +236,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
   const platform = platformId ? state.galaxies.platforms.find((p) => p.id === platformId) ?? null : null;
   const force = building.combat || building.defense ? defenseForce(building, state, platform) : PASSPORT_FORCE;
   const defense = defenseText(building, force);
+  const defenseGap = passportGap(building, force);
   const gives = givesAt(level) ?? defense ?? cultureText(buildingId);
 
   /*
@@ -374,7 +375,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
         </>
       );
     }
-    if (platformTileState) {
+    // «Вспомогательное здание» про турель — ничего не сказать: ей, как и на базе, — «Готово к бою» и сила (bigplan 77).
+    if (platformTileState && !(platformTileState === 'support' && defense)) {
       // Причину простоя на платформе называет её собственный тик (bigplan 45).
       return (
         <>
@@ -392,10 +394,10 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
           {stands ? `Стоит: ${cut?.label ?? 'условия'} ${formatPercent(cut?.value ?? 0, 0)}` : defense && !givesAt(level) ? 'Готово к бою' : 'Работает'}
           {gives && <span className="font-normal text-content-secondary"> · {gives}</span>}
         </StatusLine>
-        {defense && isBeyondPassport(force) && (
+        {defenseGap && (
           <Hint>
-            По паспорту — {defenseText(building)?.split(', в бою')[0].toLowerCase()}; остальное дают{' '}
-            {platformId ? 'радары и военные политики' : 'улучшения Ядра, артефакты, политики и соседство'}.
+            По паспорту — {defenseGap}; остальное дают{' '}
+            {platformId ? 'радары и военные политики' : 'исследования, Ядро, артефакты, политики и соседство'}.
           </Hint>
         )}
         {weak && !stands && cut && (

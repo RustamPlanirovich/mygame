@@ -16,6 +16,7 @@
  */
 
 import { useMemo, useState } from 'react';
+import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
 import { Tabs, type TabItem } from '../../ui';
 import { useTilePlacement, type BuildingTileContext } from './model';
 import { OverviewTab } from './OverviewTab';
@@ -52,6 +53,9 @@ export function BuildingInspector({
   const placement = useTilePlacement(ctx);
 
   const { grid, buildingId, level, platformId } = ctx;
+  // Режим стоял только в «Настройках»: «почему эта шахта даёт меньше соседней» по карточке было не понять (bigplan 77).
+  const modeId = grid.tileSettings?.[ctx.tileKey]?.mode;
+  const mode = !platformId && modeId && modeId !== 'normal' ? BUILDING_MODES[modeId].name.toLowerCase() : null;
   const same = useMemo(() => Object.values(grid.tiles).filter((id) => id === buildingId).length, [grid.tiles, buildingId]);
 
   /*
@@ -73,6 +77,7 @@ export function BuildingInspector({
       {/* Имя — в заголовке панели; строка с уровнем видна на всех вкладках. */}
       <p className="text-[12px] tabular-nums text-content-muted">
         <span className="font-semibold text-content-primary">ур. {level}</span>
+        {mode && ` · ${mode}`}
         {same > 1 && ` · таких ${same}`}
       </p>
 

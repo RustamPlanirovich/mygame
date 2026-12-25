@@ -89,8 +89,8 @@ export function FlowFold({
           <p>
             Энергия{' '}
             <span className="tabular-nums text-content-primary">
-              {energy.sign}
-              {formatNumber(flow === undefined ? energy.passport : D(energy.now))} ⚡/с
+              {/* У стоящего здания «−0.00» выглядело расходом. */}
+              {flow !== undefined && energy.now < 0.005 ? '0' : `${energy.sign}${formatNumber(flow === undefined ? energy.passport : D(energy.now))}`} ⚡/с
             </span>
             {flow !== undefined && (
               <span className="text-content-muted">

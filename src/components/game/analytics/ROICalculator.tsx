@@ -53,17 +53,18 @@ const ROITableRow = memo(function ROITableRow({ roi, deposit, isExpanded, onTogg
     <>
       <tr className="cursor-pointer transition-colors" onClick={onToggle}>
         <td>
-          {/* Имя целиком, в две строки: обрезанные «Завод Полупро…» и «Завод Полим…» не различить (bigplan 77). */}
+          {/* Имя целиком, в две строки: обрезанные «Завод Полупро…» и «Завод Полим…» не различить (bigplan 77).
+              Слово переносится само: из-за «Нефтеперерабатывающего» столбец «⚡/с» уходил за край. */}
           <div className="flex items-center gap-1.5">
             <Chevron className="h-3 w-3 shrink-0 text-cyber-gray-500" />
-            <span className="min-w-0 text-xs text-cyber-gray-200">
+            <span className="min-w-0 hyphens-auto text-xs text-cyber-gray-200 [hyphenate-limit-chars:16] [overflow-wrap:anywhere]">
               {roi.buildingName}
               {deposit && <span className="block text-cyber-gray-500">свободных жил нет</span>}
             </span>
           </div>
         </td>
         <td className="text-right">
-          <span className="text-xs font-bold" style={{ color: getROIColor(roi.hourlyReturn) }}>
+          <span className="whitespace-nowrap text-xs font-bold" style={{ color: getROIColor(roi.hourlyReturn) }}>
             {roi.paybackSeconds !== null ? formatDuration(roi.paybackSeconds) : roi.fullOutputs.length > 0 ? 'склад полон' : 'не окупится'}
           </span>
         </td>
@@ -170,7 +171,7 @@ export const ROICalculator = memo(function ROICalculator() {
       ) : (
         <div className="panel overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="data-table">
+            <table className="data-table [&_td]:px-1.5 [&_th]:px-1.5">
               <thead>
                 <tr>
                   {COLUMNS.map(({ field, label }) => {

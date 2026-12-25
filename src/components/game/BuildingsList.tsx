@@ -27,7 +27,7 @@ import {
 } from '../../core/systems/buildingRoster';
 import { endingDeposits, type EndingDeposit } from '../../core/systems/depositLife';
 import { requiredDepositForBuilding } from '../../core/systems/deposits';
-import { liveProductionGraph } from '../../core/systems/liveProduction';
+import { fieldProduction, liveProductionGraph } from '../../core/systems/liveProduction';
 import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { modesLine, outputsByBuilding, rosterLine } from '../../core/systems/rosterFacts';
 import { isUpgradeUseful } from '../../core/systems/upgradeUse';
@@ -59,13 +59,22 @@ function readRoster(): Roster {
   const grid: GridState = (platform ?? state).grid;
   // Ставки платформы её тик не публикует, режимов у её зданий нет: там — только уровни.
   const outputs = platform ? undefined : outputsByBuilding(liveProductionGraph(state));
+  // Кто стоит целиком, тот в живом графе то с полной ставкой, то с нулём: берём мощность и говорим «без простоя».
+  const capacity = platform ? undefined : outputsByBuilding(fieldProduction(state));
   const useful = new Set((platform ?? state).buildings.filter(isUpgradeUseful).map((b) => b.id));
   return {
     groups,
-    facts: new Map(groups.map(({ buildingId, keys }) => [buildingId, {
-      line: rosterLine(useful.has(buildingId) ? keys.map((key) => grid.tileLevels?.[key] ?? 1) : [], outputs?.get(buildingId)),
-      modes: platform ? '' : modesLine(countModes(grid, keys)),
-    }])),
+    facts: new Map(groups.map(({ buildingId, keys, stuck }) => {
+      const idle = stuck.length === keys.length;
+      return [buildingId, {
+        line: rosterLine(
+          useful.has(buildingId) ? keys.map((key) => grid.tileLevels?.[key] ?? 1) : [],
+          (idle ? capacity : outputs)?.get(buildingId),
+          idle,
+        ),
+        modes: platform ? '' : modesLine(countModes(grid, keys)),
+      }];
+    })),
     ending: platform ? [] : endingDeposits(state, baseOutputMeter),
     jobs: rosterJobs((platform ?? state).grid, (platform ?? state).buildings),
     onPlatform: platform !== undefined,
@@ -360,7 +369,8 @@ export function BuildingsList() {
                   key={group.buildingId}
                   group={group}
                   keys={keys}
-                  line={facts.get(group.buildingId)?.line ?? ''}
+                  // Уровни и выпуск — всего вида: рядом с «в форсаже ×2» из пятнадцати они были бы чужими.
+                  line={mode && keys.length < group.keys.length ? '' : (facts.get(group.buildingId)?.line ?? '')}
                   modes={mode ? '' : (facts.get(group.buildingId)?.modes ?? '')}
                   onPlatform={onPlatform}
                   withIssues={!mode}

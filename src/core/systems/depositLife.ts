@@ -26,7 +26,7 @@ export function depositSeconds(
   const left = depositLeft(grid.depositReserves, key);
   if (!deposit || grid.deposits?.[key] !== deposit || left <= 0) return null;
   const rate = tileRates(grid, building, key, grid.tileLevels?.[key] ?? 1, meter).output
-    .find(({ resource }) => resource === deposit)?.rate.toNumber() ?? 0;
+    .find((row) => row.resource === deposit)?.rate.toNumber() ?? 0;
   // Прибавка планеты приходит сверх взятого из жилы и её не тратит (mapBonuses.ts).
   const dug = rate / mapYield(planet, deposit);
   return dug > 0 ? left / dug : null;

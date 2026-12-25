@@ -23,8 +23,14 @@ describe('строка вида в «Зданиях» (bigplan 77)', () => {
     expect(rosterLine([])).toBe('');
   });
 
+  it('стоят все — ставка названа тем, что было бы, а не выпуском', () => {
+    const ore = [{ resource: 'ore' as const, rate: D(51.5) }];
+    expect(rosterLine([2, 3], ore, true)).toBe('ур. 2–3 · без простоя: Руда +51.5/с');
+    expect(rosterLine([2, 3], [], true)).toBe('ур. 2–3');
+  });
+
   it('режимы: обычный не называем', () => {
-    expect(modesLine({ normal: 9, overclock: 6, economy: 2 })).toBe('форсаж ×6 · экономия ×2');
+    expect(modesLine({ normal: 9, overclock: 6, economy: 2 })).toBe('форсаж\u00a0×6 · экономия\u00a0×2');
     expect(modesLine({ normal: 9, overclock: 0, economy: 0 })).toBe('');
   });
 });

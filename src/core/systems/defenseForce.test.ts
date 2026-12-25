@@ -4,7 +4,7 @@ import { computeAegisShieldBoostMultiplier, computeAegisTurretOverdriveMultiplie
 import { computeCombatMultiplier } from '../constants/progression';
 import type { SpacePlatform } from '../gameTypes';
 import { defenseText } from './buildingOutput';
-import { PASSPORT_FORCE, defenseForce, isBeyondPassport } from './defenseForce';
+import { PASSPORT_FORCE, defenseForce, passportGap } from './defenseForce';
 import type { DefenseUnitInput } from './waveForecast';
 
 const byId = (id: string) => BUILDINGS_WITH_PROXIMITY.find((b) => b.id === id)!;
@@ -30,14 +30,18 @@ describe('сила оборонного здания в бою (bigplan 77)', ()
     const times = computeCombatMultiplier({ combat_protocols: 10 } as never).toNumber() * computeAegisTurretOverdriveMultiplier(9);
     expect(times).toBeGreaterThan(3);
     expect(force.damage).toBeCloseTo(times, 9);
-    expect(isBeyondPassport(force)).toBe(true);
+    expect(passportGap(turret, force)).toBe('урон 3.00/с');
+    expect(passportGap(turret, PASSPORT_FORCE)).toBeNull();
     expect(defenseText(turret, force)).toContain(`Урон ${(3 * times).toFixed(1)}/с`);
   });
 
   it('щит восстанавливается быстрее, а запас от исследований не растёт', () => {
-    const force = defenseForce(byId('shield_mk1'), state({ protocols: 10, shield: 5 }), null);
+    const shield = byId('shield_mk1');
+    const force = defenseForce(shield, state({ protocols: 10, shield: 5 }), null);
     expect(force.shield).toBe(1);
     expect(force.regen).toBeCloseTo(2 * computeAegisShieldBoostMultiplier(5), 9);
+    // Запас совпал с паспортом — в пояснении его нет.
+    expect(passportGap(shield, force)).toMatch(/^восстановление /);
   });
 
   it('на платформе турели помогают её радары, а исследования базы — нет', () => {
@@ -48,6 +52,7 @@ describe('сила оборонного здания в бою (bigplan 77)', ()
   });
 
   it('заводу сказать нечего', () => {
-    expect(isBeyondPassport(defenseForce(byId('miner_mk1'), state({ protocols: 10 }), null))).toBe(false);
+    const miner = byId('miner_mk1');
+    expect(passportGap(miner, defenseForce(miner, state({ protocols: 10 }), null))).toBeNull();
   });
 });
