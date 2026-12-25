@@ -14,8 +14,22 @@ import type { TileRates } from '../../../core/systems/tileRates';
 import { Fold } from '../../ui';
 import type { BuildingTileContext, TilePlacement } from './model';
 
-export function FlowFold({ ctx, placement, rates }: { ctx: BuildingTileContext; placement: TilePlacement | null; rates: TileRates }) {
-  const { grid, tileKey, building, level, platformId } = ctx;
+export function FlowFold({
+  ctx,
+  placement,
+  rates,
+  idle,
+  modeEnergy,
+}: {
+  ctx: BuildingTileContext;
+  placement: TilePlacement | null;
+  rates: TileRates;
+  /** Здание не работает: ставки — то, что было бы. Таблица писала «+12.3/с» и на выработанной жиле (bigplan 77). */
+  idle: boolean;
+  /** Расход энергии в нынешнем режиме: 1.3 у «Форсажа». */
+  modeEnergy: number;
+}) {
+  const { grid, tileKey, building, level, platformId, isRuined } = ctx;
   // Склад сети, с которым работает клетка (bigplan 48); на платформе — её собственный склад.
   const storage = placement?.storage.label ?? 'склад платформы';
   /*
@@ -28,7 +42,7 @@ export function FlowFold({ ctx, placement, rates }: { ctx: BuildingTileContext; 
 
   // Культура платит как первый уровень: уровень ей ничего не даёт (supportUpkeep.ts).
   const paidLevel = supportRole(building) === 'main' || platformId ? level : supportLevel(building, level);
-  const needs = D(building.energyConsumption ?? 0).add(building.consumption?.energy ?? 0).mul(paidLevel);
+  const needs = D(building.energyConsumption ?? 0).add(building.consumption?.energy ?? 0).mul(paidLevel * modeEnergy);
   const makes = D(building.production?.energy ?? 0).mul(level);
   // Станция сначала питает себя: в энергобалансе её строка — уже за вычетом собственных нужд.
   const energy = makes.gt(0)
@@ -47,8 +61,22 @@ export function FlowFold({ ctx, placement, rates }: { ctx: BuildingTileContext; 
         <span className="block text-content-muted">{where}</span>
       </td>
       <td className="py-1 pr-2 text-right tabular-nums">
-        {sign}
-        {rate}
+        {idle && sign ? (
+          <>
+            0/с
+            {!isRuined && (
+              <span className="block text-content-muted">
+                должно {sign}
+                {rate}
+              </span>
+            )}
+          </>
+        ) : (
+          <>
+            {sign}
+            {rate}
+          </>
+        )}
       </td>
       <td className="py-1 text-right tabular-nums text-content-muted">{formatNumber(inside(r))}</td>
     </tr>
@@ -67,7 +95,7 @@ export function FlowFold({ ctx, placement, rates }: { ctx: BuildingTileContext; 
             {flow !== undefined && (
               <span className="text-content-muted">
                 {' '}
-                сейчас, по паспорту на этом уровне {energy.sign}
+                сейчас, по паспорту на этом уровне{modeEnergy !== 1 && ' и в этом режиме'} {energy.sign}
                 {formatNumber(energy.passport)}
               </span>
             )}

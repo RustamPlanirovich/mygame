@@ -120,7 +120,7 @@ export function happinessReason(factor: HappinessFactor): HappinessReason {
       return {
         ...base,
         why: 'мусор на базе: перерабатывайте его или стройте парки',
-        target: { to: 'section', section: 'power' },
+        target: { to: 'ecology' },
       };
     case 'clean_energy': {
       const { some, most } = cleanEnergyLimits();
@@ -128,9 +128,9 @@ export function happinessReason(factor: HappinessFactor): HappinessReason {
       return { ...base, why: `${factor.description}${more}`, target: { to: 'section', section: 'power' } };
     }
     case 'work_overclock':
-      return { ...base, why: `${factor.description}; если все — −${workModeLimits().overclock}` };
+      return { ...base, why: `${factor.description}; если все — −${workModeLimits().overclock}`, target: { to: 'buildings', filter: 'overclock' } };
     case 'work_economy':
-      return { ...base, why: `${factor.description}; если все — +${workModeLimits().economy}` };
+      return { ...base, why: `${factor.description}; если все — +${workModeLimits().economy}`, target: { to: 'buildings', filter: 'economy' } };
     case 'economy_poor':
       return { ...base, why: `на руках меньше ${wholeNumber(POOR_BELOW)} ₡, а база ничего не выпускает` };
     case 'economy_stable':

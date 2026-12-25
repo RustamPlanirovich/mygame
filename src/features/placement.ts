@@ -52,6 +52,8 @@ export function takeBuilding(buildingId: string): void {
   const store = useGameStore.getState();
   // Выделенные клетки ждут своего действия, и нажатие по карте было бы сразу про два дела.
   useUiStore.getState().clearSelectedTiles();
+  // «Рядом с «…»» относится к одной ссылке, а не к каждому генератору после неё.
+  if (useUiStore.getState().mapHint?.beside) useUiStore.setState({ mapHint: null });
   store.selectBuild(buildingId);
   store.setHighlightedBuilding(buildingId);
   // Клетку отпускаем и до постройки: откажи стор — выбранная, она ждала бы нажатия, чтобы построить на ней же.

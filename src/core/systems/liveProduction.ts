@@ -175,8 +175,9 @@ export function liveProductionGraph(state: LiveProductionState): ProductionGraph
   for (const node of graph.values()) {
     node.sellable = isMarketOpen && isTradeable(node.resource);
     if (node.resource === 'energy' || node.producers.length > 0 || node.consumption.lte(0)) continue;
-    const { text, place } = supplyAdvice(node.resource, state);
+    const { text, place, short } = supplyAdvice(node.resource, state);
     node.supply = text;
+    node.supplyShort = short;
     node.supplyPlace = place ?? undefined;
   }
   return graph;

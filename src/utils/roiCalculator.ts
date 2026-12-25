@@ -69,13 +69,3 @@ export function getROIColor(hourlyReturn: number): string {
     case 'negative': return UI_COLOR.rose[400].get();
   }
 }
-
-export function getProfitabilityIcon(level: ProfitabilityLevel): string {
-  switch (level) {
-    case 'excellent': return '🚀';
-    case 'good': return '✅';
-    case 'average': return '📊';
-    case 'poor': return '⚠️';
-    case 'negative': return '❌';
-  }
-}

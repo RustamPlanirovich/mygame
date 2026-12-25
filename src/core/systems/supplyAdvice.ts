@@ -32,6 +32,8 @@ export interface SupplyAdvice {
   /** Что именно названо: по ним ссылка встаёт на само здание или технологию, а не на раздел (bigplan 73). */
   buildingId?: string;
   technologyId?: string;
+  /** Причина в пять слов, когда дело в жиле: рядом с кнопкой весь совет не нужен (bigplan 77). */
+  short?: string;
 }
 
 /** Чего не хватает зданию, чтобы его поставить. Меньше ранг — ближе к делу. */
@@ -131,6 +133,7 @@ export function supplyAdvice(resource: ResourceType, state: SupplyState): Supply
     : deposit
       ? `Свободных жил «${depositLabel(deposit)}» не осталось.`
       : 'Здание, которое его выпускает, пока не открыто.';
+  const short = absent ? 'на этой планете жил нет' : deposit ? 'свободных жил не осталось' : undefined;
   const sources = outsideSources(resource, state, gate, absent);
   if (sources.length === 0) {
     return { text: `${why} Пока его взять негде — остановите здания, которым он нужен.`, place: null };
@@ -139,6 +142,7 @@ export function supplyAdvice(resource: ResourceType, state: SupplyState): Supply
   return {
     text: `${why} ${list[0].toUpperCase()}${list.slice(1)}.`,
     place: sources.find((source) => source.place)?.place ?? null,
+    short,
   };
 }
 

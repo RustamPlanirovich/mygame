@@ -1,7 +1,15 @@
+import { useEffect, useMemo, useRef } from 'react';
 import { useGameStore } from '../../features/gameStore';
+import { useUiStore } from '../../features/uiStore';
 import { D, formatNumber, formatPercent, formatRate } from '../../core/math/format';
+import { paceText } from '../../core/systems/buildingOutput';
 import { baseOutputMeter } from '../../core/systems/outputMeter';
+import { polluters } from '../../core/systems/pollution';
 import { EcologyAdviceNote } from './EcologyAdviceNote';
+import { PlaceLink } from './PlaceLink';
+
+/** Сколько виновников назвать: дальше идут сотые доли. */
+const NAMED = 3;
 
 /** Мусор: сколько лежит, прибывает ли, во что обходится и чем убрать. */
 export const PollutionPanel = () => {
@@ -10,8 +18,25 @@ export const PollutionPanel = () => {
   const cleaned = rates.recycled + rates.burnsWaste;
   const tone = efficiencyMultiplier >= 0.9 ? 'text-accent' : efficiencyMultiplier >= 0.7 ? 'text-warning' : 'text-danger';
 
+  const buildings = useGameStore((s) => s.buildings);
+  const tiles = useGameStore((s) => s.grid.tiles);
+  // Кто мусорит, не говорила ни одна строка, а совет звал «снести то, что мусорит» (bigplan 77).
+  const worst = useMemo(
+    () => polluters(buildings, tiles, { waste: rates.waste, radioactive: rates.radioactive }).slice(0, NAMED),
+    [buildings, tiles, rates.waste, rates.radioactive],
+  );
+
+  // Пришли по «держит: экология»: блок — последний в разделе, на телефоне он ниже края экрана.
+  const block = useRef<HTMLElement>(null);
+  const focus = useUiStore((s) => s.ecologyFocus);
+  useEffect(() => {
+    if (focus === null) return;
+    block.current?.scrollIntoView({ block: 'start' });
+    useUiStore.setState({ ecologyFocus: null });
+  }, [focus]);
+
   return (
-    <section className="rounded border border-edge bg-surface-1 p-3">
+    <section ref={block} className="scroll-mt-3 rounded border border-edge bg-surface-1 p-3">
       <div className="flex items-baseline justify-between gap-2">
         <h3 className="text-sm font-semibold text-content-primary">Экология</h3>
         <span className={`font-mono text-lg font-semibold tabular-nums ${tone}`} title="До этой доли мусор срезает выпуск ресурсов">
@@ -43,6 +68,25 @@ export const PollutionPanel = () => {
           </>
         )}
       </dl>
+      {worst.length > 0 && (
+        <div className="mt-2 text-xs text-content-secondary">
+          <p className="text-content-muted">Больше всех мусорят:</p>
+          {worst.map((row) => (
+            <p key={row.buildingId} className="flex justify-between gap-3 py-0.5">
+              <span className="min-w-0">
+                <PlaceLink target={{ to: 'placed', buildingId: row.buildingId }}>{row.name}</PlaceLink>
+                {row.tiles > 1 && <span className="tabular-nums text-content-muted"> ×{row.tiles}</span>}
+              </span>
+              <span className="shrink-0 text-right font-mono">
+                {row.waste > 0 && paceText(D(row.waste))}
+                {row.radioactive > 0 && (
+                  <span className="block text-warning">радиоактивных {paceText(D(row.radioactive))}</span>
+                )}
+              </span>
+            </p>
+          ))}
+        </div>
+      )}
       <div className="mt-2 empty:hidden">
         <EcologyAdviceNote below={0.9} />
       </div>

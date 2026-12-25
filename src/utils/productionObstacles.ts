@@ -12,6 +12,7 @@ import { formatDuration } from '../core/gameTypes.analytics';
 import type { GoalTarget } from '../core/systems/goalLinks';
 import type { ProductionHold } from '../core/systems/productionHold';
 import { isStuffed, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
+import { isTradeable } from '../core/systems/spotMarket';
 import type { SupplyPlace } from '../core/systems/supplyAdvice';
 import { formatRate } from '../core/math/format';
 import { detectBottlenecks } from './bottleneckDetector';
@@ -90,15 +91,26 @@ function goFor(node: GraphNode): Obstacle['go'] {
   const maker = node.producers[0];
   if (node.starved) return null;
   if (maker) return { label: 'Поставить ещё', target: { to: 'building', buildingId: maker.key } };
+  // Сразу к товару, а не просто на «Рынок»: искать его там незачем.
+  if (node.supplyPlace?.kind === 'spot' && isTradeable(node.resource)) {
+    return { label: 'Купить', target: { to: 'market', tab: 'spot', good: node.resource } };
+  }
   return node.supplyPlace ? { supply: node.supplyPlace } : null;
 }
+
+/**
+ * Нет жилы — одна строка: у хрома и титана стоял один и тот же абзац на шесть строк с перечнем всех путей, а
+ * кнопка рядом и так ведёт по первому из них (bigplan 77). Идти некуда — нужен весь совет.
+ */
+const veinText = ({ resource, supplyShort, supplyPlace, producers }: GraphNode): string | null =>
+  supplyShort && supplyPlace && producers.length === 0 ? `${resourceLabel(resource)}: ${supplyShort}.` : null;
 
 function scarce(graph: ProductionGraph): Obstacle[] {
   return detectBottlenecks(graph).map(({ resource, node, recommendation, timeToDepletion }) => ({
     key: RESOURCE_KEY + resource,
     tone: timeToDepletion === null ? 'bad' : 'warn',
     go: goFor(node),
-    text: `${recommendation}${timeToDepletion === null ? '' : ` Запаса хватит на ${formatDuration(timeToDepletion)}.`}`,
+    text: `${veinText(node) ?? recommendation}${timeToDepletion === null ? '' : ` Запаса хватит на ${formatDuration(timeToDepletion)}.`}`,
   }));
 }
 

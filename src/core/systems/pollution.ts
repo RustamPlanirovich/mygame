@@ -208,7 +208,7 @@ export interface WasteFlow {
 }
 
 /** Отходы одного здания в секунду. Уровень, режим и выключатель на них не влияют: мусорит само здание. */
-function buildingWaste(b: Building): { waste: Decimal; radioactive: number } {
+export function buildingWaste(b: Building): { waste: Decimal; radioactive: number } {
   let waste: Decimal = D(0);
   // Производственные здания мусорят; генераторы и панели — нет.
   if (b.production && !b.id.includes('generator') && !b.id.includes('solar')) {
