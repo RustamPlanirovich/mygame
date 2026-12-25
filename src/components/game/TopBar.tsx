@@ -14,7 +14,7 @@ import { dailyRunPhase } from '../../core/constants/daily';
 import { energyNet } from '../../core/systems/energyBalance';
 import { nextTechnology } from '../../core/systems/freeTechnology';
 import { fullStorages } from '../../core/systems/storageAlarm';
-import { waveVerdict } from '../../core/systems/defenseAdvice';
+import { waveAdvice } from '../../core/systems/waveAdvice';
 import { nextWave } from '../../core/systems/waveForecast';
 import { attackLine, waveOutcome } from '../../core/systems/attackLine';
 import { goalShortage } from '../../core/systems/goalShortage';
@@ -718,7 +718,7 @@ export function TopBar({ compact = false }: TopBarProps) {
           {...hint(
             'wave',
             combatOpen
-              ? `До следующей волны ${waveLabel}${upcoming ? `, сила ${formatMultiplier(upcoming.power)}\n${waveVerdict(upcoming)}` : ''}`
+              ? `До следующей волны ${waveLabel}${upcoming ? `, сила ${formatMultiplier(upcoming.power)}\n${waveAdvice(upcoming, useGameStore.getState())}` : ''}`
               : `До следующей волны ${waveLabel}\nТурель или щит — в «Строительстве», когда дойдёте до обороны`,
             combatOpen ? toSection('combat') : undefined,
           )}

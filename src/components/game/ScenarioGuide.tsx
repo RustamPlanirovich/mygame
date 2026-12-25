@@ -37,16 +37,13 @@ import { STEP_DONE } from '../../core/constants/scenarioDone';
 import { activeGridOf } from '../../core/systems/activeGrid';
 import { goalLinks } from '../../core/systems/goalLinks';
 import { FLASH_MS, flashLeft, lastStepDone } from '../../core/systems/scenarioFlash';
-import { rewardText, scenarioGoal } from '../../core/systems/scenarioGoal';
+import { isLongAway, rewardText, scenarioGoal } from '../../core/systems/scenarioGoal';
 import { useBackLayer } from '../../hooks/useBackLayer';
 import { GoalSteps, useGoalSteps } from './GoalSteps';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 
 /** Телефон стоймя или боком: карточка в полный рост закрывает поле. */
 const SMALL_SCREEN = '(max-width: 767px), (max-height: 500px)';
-
-/** Дольше — «на чём я остановился» уже не помнят. */
-const LONG_AWAY_SECONDS = 24 * 3600;
 
 export function ScenarioGuide() {
   const dismissed = useGameStore((s) => s.scenario.dismissed);
@@ -68,7 +65,7 @@ export function ScenarioGuide() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const sectionOpen = useUiStore((s) => s.section !== null);
   const inHand = useGameStore((s) => Boolean(activeGridOf(s).grid.selectedBuildId));
-  const longAway = useGameStore((s) => (s.offlineMining?.elapsedSeconds ?? 0) >= LONG_AWAY_SECONDS);
+  const longAway = useGameStore(isLongAway);
   const [reminding, setReminding] = useState(longAway);
   useEffect(() => {
     if (longAway) setReminding(true);

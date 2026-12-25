@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useGameStore } from '../../features/gameStore';
 import { STARTER_QUESTS, questReward, readyQuestRewards } from '../constants/quests';
+import { isAdviceSettled } from './icarus';
 import { ICARUS_LINES } from './lines';
 
 const S = () => useGameStore.getState();
@@ -24,10 +25,13 @@ describe('напоминание о «Поручениях»', () => {
     const text = line.dynamicText!(S()).replace(/\s/g, ' ');
     expect(text).toContain('лежат 3 награды, вместе 1 800 ₡');
 
+    expect(isAdviceSettled('quests_ready', S())).toBe(false);
     const before = S().currency.credits;
     for (const q of S().quests.activeQuests) if (q.isCompleted) S().claimQuestReward(q.id);
     expect(S().currency.credits.sub(before).toNumber()).toBe(sum);
     expect(line.when(S())).toBe(false);
+    // Забраны все — звать больше незачем: кнопка вела в пустой список (bigplan 77).
+    expect(isAdviceSettled('quests_ready', S())).toBe(true);
   });
 
   it('молчит об одной награде и о закрытом разделе', () => {

@@ -558,6 +558,13 @@ export function chapterIntro(state: GameState): ChapterIntro | null {
   };
 }
 
+/**
+ * Не было больше суток: карточка цели приходит раскрытой, а ИКАР первой репликой напоминает, на чём остановились
+ * (bigplan 77). Раньше неделю спустя игрока встречала обрезанная строка цели и речь о потерях на волне.
+ */
+export const isLongAway = (state: Pick<GameState, 'offlineMining'>): boolean =>
+  (state.offlineMining?.elapsedSeconds ?? 0) >= 24 * 3600;
+
 /** Что показать на карточке цели прямо сейчас. */
 export function scenarioGoal(state: GameState): ScenarioGoal {
   const story = storyPrestigeOf(state);

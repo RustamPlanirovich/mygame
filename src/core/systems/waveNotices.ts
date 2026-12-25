@@ -42,10 +42,13 @@ export function firstWaveNotice({ turrets, seconds, share }: { turrets: number; 
   };
 }
 
-/** Волна у базы началась. `null` — оборона держит, и тревожить незачем. */
+/**
+ * Волна у базы началась. `null` — оборона держит, и тревожить незачем. `energyLine` — обороне не хватит энергии
+ * (waveAdvice.ts): тогда совет о ней, а не «больше турелей» (bigplan 77).
+ */
 export function baseWaveNotice(
   forecast: NextWave | null,
-  { turrets, shields, fleetLine }: { turrets: number; shields: number; fleetLine: string },
+  { turrets, shields, fleetLine, energyLine }: { turrets: number; shields: number; fleetLine: string; energyLine?: string },
 ): WaveNotice | null {
   if (!forecast || forecast.verdict === 'holds') return null;
   if (turrets === 0 && shields === 0 && !fleetLine) {
@@ -61,7 +64,7 @@ export function baseWaveNotice(
   return {
     type: 'attack',
     title: '⚔️ База не удержит волну',
-    message: `Сила волны ${formatMultiplier(forecast.power)}. ${waveVerdict(forecast)} Сейчас турелей ${turrets}, щитов ${shields}. ${fleetLine}`.trim(),
+    message: `Сила волны ${formatMultiplier(forecast.power)}. ${energyLine || waveVerdict(forecast)} Сейчас турелей ${turrets}, щитов ${shields}. ${fleetLine}`.trim(),
     section: 'combat',
   };
 }

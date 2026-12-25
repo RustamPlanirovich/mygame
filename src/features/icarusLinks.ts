@@ -31,7 +31,9 @@ export type IcarusTarget =
   /** Клетка базы, о которой реплика: хранится в самой записи лога (bigplan 77). */
   | { kind: 'tile'; key: string }
   /** Форма каравана с топливом для той платформы, о которой речь (bigplan 77). */
-  | { kind: 'fuel'; section: 'logistics' };
+  | { kind: 'fuel'; section: 'logistics' }
+  /** Окно «Склад» поверх карты (bigplan 77). */
+  | { kind: 'warehouse' };
 
 export interface IcarusLink {
   /** Подпись кнопки: куда ведёт, двумя-тремя словами. */
@@ -49,11 +51,12 @@ const section = (
 const LINKS: Readonly<Record<string, IcarusLink>> = {
   prologue_8: section('Поставить генератор', 'build', { buildCategory: 'energy' }),
   energy_starving: section('Поставить генератор', 'build', { buildCategory: 'energy' }),
-  energy_balance: section('Энергобаланс', 'power'),
+  energy_balance: section('Энергия и экология', 'power'),
   base_under_fire: section('Бой', 'combat'),
   wave_in_three_minutes: section('Поставить турель', 'build', { buildCategory: 'defense' }),
   first_wave_incoming: section('Поставить турель', 'build', { buildCategory: 'defense' }),
   first_wave_repelled: section('Бой', 'combat'),
+  wave_unpowered: section('Энергия и экология', 'power'),
   wave_outmatched: section('Бой', 'combat'),
   threat_grows: section('Бой', 'combat'),
   // Обе реплики — про сам перезапуск, а не про магазин улучшений (bigplan 73).
@@ -62,7 +65,8 @@ const LINKS: Readonly<Record<string, IcarusLink>> = {
   proximity_rules: section('Строительство', 'build'),
   quests_ready: section('Забрать награды', 'quests'),
   research_points: section('Исследования', 'research'),
-  storage_caps: section('Построить склад', 'build', { buildCategory: 'storage' }),
+  // В «Складе» видно, что полно, что продать и где поставить место; каталог отвечал только на последнее (bigplan 77).
+  storage_caps: { label: 'Склад', target: { kind: 'warehouse' } },
   archivist_hint: { label: 'Ядро ИКАРа → Автоматика', target: { kind: 'icarus', tab: 'automation' } },
   market_prices: section('Рынок', 'market', { marketTab: 'spot' }),
   contracts_hint: section('Контракты', 'market', { marketTab: 'contracts' }),
@@ -119,6 +123,10 @@ export function followIcarusLink(target: IcarusTarget): void {
   const ui = useUiStore.getState();
   if (target.kind === 'tile') {
     showBaseTile(target.key);
+    return;
+  }
+  if (target.kind === 'warehouse') {
+    ui.setWarehouseOpen(true);
     return;
   }
   if (target.kind === 'icarus') {

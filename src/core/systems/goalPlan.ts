@@ -27,7 +27,7 @@ import { formatRemaining } from './jobs';
 import { fieldProduction } from './liveProduction';
 import { missingOffer, type MissingOffer } from './missingGoods';
 import { freeDepositTypes } from './oracleAdvice';
-import { storageBuildingFor } from './priceWait';
+import { storageBuildingFor, storagesNeeded } from './priceWait';
 import { supplyAdvice } from './supplyAdvice';
 
 /** Одна строка порядка действий. */
@@ -153,9 +153,7 @@ export function storageStep(state: GameState, resource: ResourceType, need: Deci
   if (need.lte(cap)) return null;
   const storage = storageBuildingFor(resource, state.buildings);
   if (!storage) return null;
-  const each = storage.productionMultipliers?.[resource]?.toNumber() ?? 0;
-  const count = each > 0 ? Math.ceil(need.sub(cap).toNumber() / each) : 1;
-  const left = count - underConstruction(state, storage.id);
+  const left = storagesNeeded(storage, resource, need.sub(cap)) - underConstruction(state, storage.id);
   if (left <= 0) return buildingWait(state, storage.id);
   const where = resource === 'energy' ? 'накопитель' : `склад под «${resourceLabel(resource)}»`;
   return placeStep(state, storage.id, left, `${where} вмещает ${whole(cap)}, а нужно ${whole(need.ceil())}`);

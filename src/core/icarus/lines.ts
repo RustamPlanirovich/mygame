@@ -19,8 +19,8 @@
  *
  * ПРАВИЛА, КОТОРЫМ ПОДЧИНЯЕТСЯ КАЖДАЯ РЕПЛИКА
  *   1. Говорит о том, что происходит СЕЙЧАС, и никогда про будущее.
- *   2. Формулирует проблему, а не задание: не «постройте генератор», а «энергии на
- *      четыре минуты, без источника я отключусь». Игрок не спрашивает «что происходит»,
+ *   2. Формулирует проблему, а не задание: не «постройте генератор», а «сама энергия не
+ *      прибывает, на всю станцию её не хватит». Игрок не спрашивает «что происходит»,
  *      если ему сказали, что случится, если он ничего не сделает.
  *   3. Не объясняет то, что игрок уже сделал сам, — для этого есть `obsolete`.
  *   4. Условие реплики читает только то, что живёт в ЭТОМ забеге. `scenario.completedIds`
@@ -28,7 +28,7 @@
  *      цепочки, звучала бы в первую секунду второго забега.
  */
 
-import type { BuildPanelCategory, GameState } from '../gameTypes';
+import type { BuildPanelCategory, GameState, ResourceType } from '../gameTypes';
 import type { PanelSectionId } from '../../features/uiStore';
 import {
   CHAPTERS,
@@ -56,6 +56,11 @@ import { ECOLOGY_ALARM, ecologyAlarmLine } from '../systems/ecologyAdvice';
 import { STOCK_FULL_RATIO, fullStorages } from '../systems/storageAlarm';
 import { formatMultiplier } from '../math/format';
 import { BUILDING_DEPOSIT_REQUIREMENT, depositLeft, depositRatio } from '../systems/deposits';
+import { resourceLabel } from '../i18n/label';
+import { roughTime } from '../i18n/roughTime';
+import { isDemonMastered } from '../systems/demonMastery';
+import { isLongAway, scenarioGoal } from '../systems/scenarioGoal';
+import { defenseStarves, starvedDefenseLine } from '../systems/waveAdvice';
 
 export type IcarusChannel = 'critical' | 'system' | 'flavor';
 
@@ -97,13 +102,21 @@ export interface IcarusLine {
    * полным весь вечер, и ИКАР сорок раз говорил об этом одними словами (bigplan 71).
    */
   rearm?: (state: GameState) => boolean;
-  /** Совет исполнен: кнопка при реплике больше никуда не зовёт. Без условия кнопка остаётся всегда. */
+  /**
+   * Совет исполнен или беда ушла: кнопка при реплике больше никуда не зовёт, а строка над картой её не держит.
+   * Без условия реплика остаётся в силе, пока не устареет (`obsolete`).
+   */
   settled?: (state: GameState) => boolean;
   /**
    * Беда, о которой реплика, ещё не ушла. Пока это так, строка ИКАРа над картой держит её целиком: при нуле
    * энергии он говорил ровно то, что нужно, а видно было «Накопитель пуст. Здани…» (bigplan 73).
    */
   alarm?: (state: GameState) => boolean;
+  /**
+   * Новость о том, что только что случилось: открылся раздел, отбита волна. Ждёт короткую паузу, а не
+   * ту, что между объяснениями (icarus.ts).
+   */
+  news?: true;
 }
 
 /** Сколько клеток занято зданиями. */
@@ -187,6 +200,25 @@ function withStorageHint(state: GameState, text: string): string {
   return hint ? `${text} ${hint}` : text;
 }
 
+/** Оборона стоит, но энергии ей не хватит: совет «ещё турель» тут только навредит (bigplan 77). */
+function defenseUnpowered(state: GameState): boolean {
+  return !!state.buildings && !!state.megastructures && defenseWorking(state) && defenseStarves(state);
+}
+
+/** Сколько складов назвать поимённо: остальные — числом. */
+const NAMED_STORAGES = 3;
+
+/** «Руда, Лёд, Углерод и ещё 2» — полные склады того, что база производит сама (bigplan 77). */
+function fullStorageNames(state: GameState): string {
+  const full = producedFull(state);
+  const rest = full.length - NAMED_STORAGES;
+  return `${full.slice(0, NAMED_STORAGES).map((res) => resourceLabel(res)).join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''}`;
+}
+
+/** Как освободить склад. Рынок приходит со второй главой: до неё «продайте лишнее» — совет в пустоту. */
+const roomAdvice = (state: GameState): string =>
+  placeOpen.section(state, 'market') ? 'Продайте лишнее или добавьте места.' : 'Нужен ещё один склад.';
+
 /** Турель или щит стоят и работают. */
 function defenseWorking(state: GameState): boolean {
   return countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs).some(
@@ -200,18 +232,18 @@ function defenseWorking(state: GameState): boolean {
  * Прежнее условие требовало «полон И прирост больше нуля», а прирост полного склада по
  * определению ноль, — реплика не звучала никогда. Энергия не в счёт: про неё есть «Архивариус».
  */
-function producedStorageFull(state: GameState, fullShare = STOCK_FULL_RATIO): boolean {
+function producedFull(state: GameState, fullShare = STOCK_FULL_RATIO): ResourceType[] {
   const placed = new Set(Object.values(state.grid.tiles));
-  return (state.buildings ?? []).some(
-    (building) =>
-      placed.has(building.id) &&
-      Object.keys(building.production ?? {}).some((res) => {
-        if (res === 'energy') return false;
-        const stock = state.resources[res as keyof GameState['resources']];
-        return !!stock && stock.max.gt(0) && stock.amount.gte(stock.max.mul(fullShare));
-      }),
+  const made = new Set(
+    (state.buildings ?? []).filter((b) => placed.has(b.id)).flatMap((b) => Object.keys(b.production ?? {}) as ResourceType[]),
   );
+  return [...made].filter((res) => {
+    if (res === 'energy') return false;
+    const stock = state.resources[res];
+    return !!stock && stock.max.gt(0) && stock.amount.gte(stock.max.mul(fullShare));
+  });
 }
+const producedStorageFull = (state: GameState, fullShare?: number): boolean => producedFull(state, fullShare).length > 0;
 
 /** Доля экологии; без данных — чисто: реплика не должна звучать наугад. */
 const ecologyShare = (state: GameState): number => state.pollution?.efficiencyMultiplier ?? 1;
@@ -252,17 +284,19 @@ function sectionOpenedLines(): IcarusLine[] {
     id,
     channel: 'system',
     text,
+    news: true,
     when: (state) => opened(state, section),
     obsolete: veteran,
   });
 
   return [
     line('section_chains', 'chains', 'Открыл «Цепочки». Там видно, какое звено держит станцию: чинить надо его, а не строить ещё.'),
-    line('section_research', 'research', 'Открыл «Исследования» и «Поручения». Чертежи читаются за очки исследований; поручения — второй их источник.'),
+    line('section_research', 'research', 'Открыл «Исследования» и «Поручения». Технологии изучают за очки исследований; поручения — второй их источник.'),
     line('section_plans', 'plans', 'Открыл «Планы». Записывайте, что строить: список переживает перезапуск, в отличие от станции.'),
     line('section_demons', 'demons', 'Открыл «Ядро ИКАРа». Там вкладка «Автоматика»: мои подпрограммы берут плату энергией, пока включены, — и делают за вас рутину.'),
     line('section_combat', 'combat', 'Открыл «Бой». Там расписание волн и состояние корпуса. Обороне нужна энергия во время боя — считайте её заранее.'),
-    line('section_analytics', 'analytics', 'Открыл остальное: «Аналитика», «Экспедиция», «Журнал», «Ежедневные награды», «Достижения». Станция уже большая — этим её и держат.'),
+    // «Журнал» здесь не назван намеренно: в меню он с первой минуты (bigplan 77).
+    line('section_analytics', 'analytics', 'Открыл остальное: «Аналитика», «Экспедиция», «Карта дня», «Ежедневные награды», «Достижения». Станция уже большая — этим её и держат.'),
     line('section_prestige', 'prestige', 'Открыл «Престиж». Это и есть перезапуск протокола. Читайте, что останется, а что уйдёт, прежде чем нажать: это расчёт, а не кнопка.'),
   ];
 }
@@ -325,7 +359,8 @@ export const PROLOGUE_LINES: readonly IcarusLine[] = [
   { id: 'prologue_7', order: 7, channel: 'critical', when: () => true,
     text: `Состояние системы критическое. Сканирую показатели жизни носителя. ${SCAN_REPORT} Оценка завершена.` },
   { id: 'prologue_8', order: 8, channel: 'critical', when: () => true,
-    text: 'Для выживания необходимо развитие станции. Энергии в накопителе — на четыре минуты.',
+    // «На четыре минуты» было неправдой: пока зданий нет, запас стоит, а тратят его постройки (bigplan 77).
+    text: 'Для выживания необходимо развитие станции. Энергии — на пару построек, и сама она не прибывает.',
     settled: hasPowerStation },
 ];
 
@@ -336,6 +371,24 @@ export const PROLOGUE_LINES: readonly IcarusLine[] = [
  * звучит первая по списку. Поэтому угрозы стоят выше объяснений.
  */
 export const ICARUS_LINES: readonly IcarusLine[] = [
+  {
+    /*
+     * Через неделю первой репликой была речь о потерях на волне, а «что я здесь делал» игрок вспоминал сам
+     * (bigplan 77). Первой стоит намеренно: остальное подождёт, пока он осмотрится.
+     */
+    id: 'welcome_back',
+    channel: 'critical',
+    cooldownSec: 12 * 3600,
+    text: 'С возвращением. Станция работала без вас. На чём остановились — в карточке цели.',
+    dynamicText: (state) => {
+      const goal = scenarioGoal(state);
+      const stopped =
+        goal.kind === 'restart' ? 'Мы её прошли: дальше — перезапуск.' : `Остановились на цели: ${goal.brief}`;
+      const full = producedStorageFull(state) ? ` Склады полны: ${fullStorageNames(state)}. ${roomAdvice(state)}` : '';
+      return `С возвращением. Вас не было ${roughTime(state.offlineMining?.elapsedSeconds ?? 0)}. Мы в главе ${goal.chapter}. ${stopped}${full}`;
+    },
+    when: (state) => isLongAway(state) && placedBuildings(state) > 0,
+  },
   // ── Критическое: то, что происходит с игроком прямо сейчас ────────────────
   {
     id: 'energy_starving',
@@ -360,12 +413,14 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     cooldownSec: 900,
     rearm: (state) => !hullLow(state),
     alarm: hullLow,
-    text: 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
+    settled: (state) => !hullLow(state),
+    text: 'По станции работают. Корпус теряет прочность: между ним и врагами сейчас ничего нет.',
     // С работающей турелью «ничего нет» — неправда, а совет другой: её одной мало.
-    dynamicText: (state) =>
-      defenseWorking(state)
-        ? withStorageHint(state, 'По станции работают. Прочность падает: обороны не хватает или ей не хватает энергии. Нужна ещё турель или щит.')
-        : 'По станции работают. Прочность падает, между ними и корпусом сейчас ничего нет.',
+    dynamicText: (state) => {
+      if (!defenseWorking(state)) return 'По станции работают. Корпус теряет прочность: между ним и врагами сейчас ничего нет.';
+      if (defenseUnpowered(state)) return `По станции работают. Корпус теряет прочность. ${starvedDefenseLine(state)}`;
+      return withStorageHint(state, 'По станции работают. Корпус теряет прочность: обороны не хватает. Нужна ещё турель или щит.');
+    },
     when: (state) =>
       // «Падает» — это потеря в нынешней волне, а не след прошлой.
       state.combat.enemies.length > 0 &&
@@ -388,7 +443,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       state.combat.nextWaveAt - Date.now() < FIRST_WAVE_WARNING_MS &&
       placeOpen.category(state, 'defense'),
     obsolete: defensePlaced,
-    settled: defensePlaced,
+    settled: (state) => !firstWaveUndefended(state),
     alarm: firstWaveUndefended,
   },
   {
@@ -423,7 +478,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'first_wave_incoming',
     channel: 'critical',
-    text: 'Сигнатуры на подходе. У станции 100 единиц прочности и ничего между ней и ними.',
+    text: 'Сигнатуры на подходе. Прочность корпуса — 100, и между ним и врагами ничего нет.',
     when: (state) =>
       state.stats.attacksDefended === 0 &&
       state.combat.nextWaveAt > 0 &&
@@ -432,8 +487,29 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     // Турель или щит уже поставлены — предупреждать не о чем, даже если они ещё строятся: с ними
     // реплика «между ними и корпусом ничего» была бы неправдой.
     obsolete: defensePlaced,
-    settled: defensePlaced,
+    settled: (state) => !firstWaveUndefended(state),
     alarm: firstWaveUndefended,
+  },
+  {
+    /*
+     * Оборона есть, а энергии ей не хватит (bigplan 77). ИКАР и тут советовал «больше турелей и щитов»: игрок
+     * ставил их, и накопитель пустел ещё раньше. Отдельная реплика, а не приписка к следующей: ведёт она к энергии.
+     */
+    id: 'wave_unpowered',
+    channel: 'critical',
+    cooldownSec: 1800,
+    text: 'Обороне не хватит энергии на следующую волну. Сначала энергия, новые турели и щиты — потом.',
+    dynamicText: (state) => `Следующая волна — и оборона её не удержит. ${starvedDefenseLine(state)}`,
+    when: (state) => {
+      const left = state.combat.nextWaveAt - Date.now();
+      return (
+        left > 0 && left < 90_000 && state.combat.baseHp.gt(0) && defenseUnpowered(state) &&
+        placeOpen.section(state, 'power') && nextWave(state)?.verdict === 'breaks'
+      );
+    },
+    rearm: (state) => !defenseUnpowered(state),
+    settled: (state) => !defenseUnpowered(state),
+    alarm: (state) => defenseUnpowered(state) && nextWave(state)?.verdict === 'breaks',
   },
   {
     /*
@@ -455,7 +531,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       const left = state.combat.nextWaveAt - Date.now();
       return (
         left > 0 && left < 90_000 && state.combat.baseHp.gt(0) && defenseWorking(state) &&
-        placeOpen.section(state, 'combat') && nextWave(state)?.verdict === 'breaks'
+        placeOpen.section(state, 'combat') && !defenseUnpowered(state) && nextWave(state)?.verdict === 'breaks'
       );
     },
     rearm: (state) => nextWave(state)?.verdict === 'holds',
@@ -476,7 +552,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'archive_exhausted',
     channel: 'critical',
-    text: 'На этом архив обрывается: дальше чертежи не читаются. Я проверил дважды. Они прочитаются после перезапуска протокола — и только после него.',
+    text: 'На этом архив обрывается: дальше технологии не читаются. Я проверил дважды. Они прочитаются после перезапуска протокола — и только после него.',
     when: archiveExhausted,
   },
 
@@ -488,6 +564,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
      */
     id: 'chapter_cleared',
     channel: 'system',
+    news: true,
     text: 'Глава пройдена. Перезапуск протокола открыт: я перенесусь, станция останется здесь. Спешить некуда — но следующий цикл поднимется быстрее.',
     dynamicText: (state) =>
       currentChapter(storyPrestigeOf(state)).number === 1
@@ -514,7 +591,8 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'energy_balance',
     channel: 'system',
-    text: 'Баланс энергии — светофор: зелёный это профицит, жёлтый почти дефицит, красный уже режет производство.',
+    // «Светофор» с жёлтым расходился с шапкой: там число либо копится, либо тает (bigplan 77).
+    text: 'Энергия в шапке: зелёное число — она копится, красное — тает. Выпуск упадёт, когда накопитель опустеет.',
     when: (state) => placedBuildings(state) >= 2,
   },
   {
@@ -540,6 +618,8 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     },
     when: (state) =>
       !!state.quests && readyQuestRewards(state.quests.activeQuests).count >= 2 && placeOpen.section(state, 'quests'),
+    // Забрал — звать больше не за чем: реплика стояла над картой ещё восемь минут (bigplan 77).
+    settled: (state) => readyQuestRewards(state.quests.activeQuests).count === 0,
   },
   {
     id: 'research_points',
@@ -551,6 +631,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'first_wave_repelled',
     channel: 'system',
+    news: true,
     // Интервал волн — 120 с (Scens/18, §9): «через минуту» было правдой до этой правки. «Сильнее» — тоже
     // правда: первые волны забега неполные, а дальше каждая чистая победа поднимает угрозу (bigplan 72).
     text: 'Отбились. Корпус цел. Следующая через две минуты, и она будет сильнее.',
@@ -558,7 +639,7 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
       const { baseHp, baseMaxHp } = state.combat;
       // «Осталось 0 %» — это не «задет»: база на нуле работает вполсилы и чинится сама (bigplan 71).
       if (baseHp.lt(baseMaxHp.mul(0.01))) {
-        return 'Они ушли. Корпус разбит: прочность на нуле, выпуск упал. Он чинится сам, но следующая волна через две минуты, и обороны нужно больше.';
+        return 'Они ушли. Корпус разбит, выпуск упал. Он чинится сам, но следующая волна через две минуты, и обороны нужно больше.';
       }
       return baseHp.gte(baseMaxHp)
         ? 'Отбились. Корпус цел. Следующая через две минуты, и она будет сильнее.'
@@ -579,13 +660,18 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
   {
     id: 'deposit_finite',
     channel: 'system',
-    text: 'Уточнение: жила конечна. Шахта десятого уровня выработает её в десять раз быстрее — это плата за разгон.',
+    text: 'Уточнение: жила конечна. Шахта десятого уровня выработает её в десять раз быстрее — это плата за скорость.',
     when: (state) => placedBuildings(state) >= 6,
   },
   {
     id: 'storage_caps',
     channel: 'system',
-    text: 'Один из складов заполнен. Всё, что производится сверх ёмкости, не копится — оно просто не производится.',
+    text: 'Склады полны, и здания, которые их наполняли, стоят. Нужно место.',
+    // Полных было пять, реплика пришла дважды и не назвала ни одного (bigplan 77).
+    dynamicText: (state) => {
+      const where = producedFull(state).length === 1 ? 'Полон склад' : 'Полны склады';
+      return `${where}: ${fullStorageNames(state)}. Выпуск этого стоит. ${roomAdvice(state)}`;
+    },
     cooldownSec: 600,
     when: (state) => producedStorageFull(state) && placeOpen.category(state, 'storage'),
     // Склад у потолка дышит на проценты — это не новость; новость — когда его разгрузили и он набрался снова.
@@ -634,7 +720,9 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     channel: 'system',
     text: 'Накопитель энергии полон — излишек уходит в никуда. Подпрограмма «Архивариус» перегоняет его в очки исследований: триста единиц энергии за очко. Ядро ИКАРа, вкладка «Автоматика».',
     when: (state) =>
-      placedBuildings(state) >= 6 && energyFraction(state) >= 0.95 && placeOpen.section(state, 'demons'),
+      placedBuildings(state) >= 6 && energyFraction(state) >= 0.95 && placeOpen.section(state, 'demons') &&
+      // Закрытую подпрограмму советовать рано: по кнопке игрок видел замок (bigplan 77).
+      isDemonMastered('archivist', state.stats),
     obsolete: (state) => Boolean(state.demons?.active?.archivist),
   },
 

@@ -1169,6 +1169,10 @@ body[data-hud] {
   .hud-goal-step .place-link {
     padding-block: 10px;
   }
+  /* Две ссылки рядом: стояли через 21 px, и палец попадал в соседнюю (bigplan 77). */
+  .touch-links .place-link {
+    padding-block: 14px;
+  }
   .hud-topbar-row button:not(.icon-btn):not(.tab) {
     min-height: 0;
   }

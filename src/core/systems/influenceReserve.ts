@@ -94,7 +94,7 @@ export function watchInfluence(memo: InfluenceMemo, input: InfluenceWatchInput):
       notice: {
         type: 'warning',
         title: names.length > 1 ? 'Политики отключены' : 'Политика отключена',
-        message: `Влияние кончилось: ${flow}. Отключено: ${names.join(', ')}. Накопите влияние и включите снова в разделе «Политика».`,
+        message: `Влияние кончилось: ${flow}. Отключено: ${names.join(', ')}. Сдайте контракт или добавьте политические центры и включите снова в разделе «Политика».`,
         section: 'politics',
       },
     };
@@ -109,7 +109,7 @@ export function watchInfluence(memo: InfluenceMemo, input: InfluenceWatchInput):
     notice: {
       type: 'warning',
       title: 'Влияние заканчивается',
-      message: `Хватит примерно на ${Math.max(1, Math.round(left))} с: ${flow}. На нуле все политики отключатся. Отключите лишние или добавьте политические центры.`,
+      message: `Хватит примерно на ${Math.max(1, Math.round(left))} с: ${flow}. На нуле все политики отключатся. Отключите лишние, сдайте контракт или добавьте политические центры.`,
       section: 'politics',
     },
   };

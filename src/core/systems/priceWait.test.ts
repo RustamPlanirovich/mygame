@@ -3,7 +3,7 @@ import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import type { ResourceType } from '../gameTypes';
 import { D } from '../math/format';
 import { shortageOf } from './placement';
-import { secondsToAfford, shortageNote, storageBuildingFor } from './priceWait';
+import { secondsToAfford, shortageNote, storageBuildingFor, storagesNeeded } from './priceWait';
 
 const lack = (held: number, cap = 1000, credits = 1e6) =>
   shortageOf({ energy: D(100), ore: D(50) }, D(200), (res) => ({ held: D(res === 'energy' ? held : 1000), cap: D(cap) }), D(credits));
@@ -29,6 +29,20 @@ describe('сколько ждать до нужного запаса (bigplan 73
     // Кредиты приходят рывками: сделками и наградами.
     expect(secondsToAfford(lack(72, 1000, 0), rates(5))).toBeNull();
     expect(shortageNote(lack(72, 1000, 0), rates(5))).not.toContain('через');
+  });
+
+  it('энергия убывает — ждать нечего, и об этом сказано (bigplan 77)', () => {
+    expect(shortageNote(lack(72), rates(-0.65))).toMatch(/^Энергия 28(\.0)? — энергия убывает, 0\.65\/с: нужен ещё генератор$/);
+    // Энергии на цену хватает — о ней и речи нет, хоть она и тает.
+    expect(shortageNote(lack(100, 1000, 0), rates(-0.65))).not.toContain('убывает');
+    expect(shortageNote(lack(100), rates(-0.65))).toBe('');
+  });
+
+  it('сколько конденсаторов нужно — числом (bigplan 77)', () => {
+    const battery = storageBuildingFor('energy', BUILDINGS_WITH_PROXIMITY)!;
+    const each = battery.productionMultipliers!.energy!.toNumber();
+    expect(storagesNeeded(battery, 'energy', D(each))).toBe(1);
+    expect(storagesNeeded(battery, 'energy', D(each * 2 + 1))).toBe(3);
   });
 
   it('хватает всего — пусто', () => {
