@@ -54,6 +54,18 @@ describe('ссылки реплик', () => {
     expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('energy');
   });
 
+  it('«нет топлива» открывает караван к той самой платформе с её топливом (bigplan 77)', () => {
+    const follow = () => followIcarusLink(icarusLineLink('platform_out_of_fuel')!.target);
+    follow();
+    expect(useUiStore.getState()).toMatchObject({ section: 'logistics', caravanDraft: null });
+    const tank = (share: number) => ({ fuel: [{ resource: 'gasoline', share, left: 0, grace: false }] });
+    useGameStore.setState((s) => ({
+      galaxies: { ...s.galaxies, platforms: [{ id: 'p1', name: 'П1', status: tank(1) }, { id: 'p2', name: 'П2', status: tank(0) }] as never },
+    }));
+    follow();
+    expect(useUiStore.getState().caravanDraft).toMatchObject({ platformId: 'p2', cargo: 'gasoline' });
+  });
+
   it('реплики о перезапуске открывают «Перезапуск», а совет про чертёж — «Чертежи» (bigplan 73)', () => {
     for (const id of ['prestige_offer', 'archive_exhausted', 'maps_differ']) {
       useUiStore.setState({ section: null, prestigeTab: 'upgrades' });
