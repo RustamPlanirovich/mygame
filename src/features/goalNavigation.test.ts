@@ -19,7 +19,9 @@ describe('ссылка на каталог', () => {
     followGoalLink({ target: { to: 'catalog', category: 'energy' }, stayOnGrid: true });
     expect(onPlatform()).toBe('p1');
     expect(useUiStore.getState().section).toBe('build');
-    expect(useGameStore.getState().uiPrefs?.buildPanel?.category).toBe('energy');
+    // Вкладку называет ссылка, выбор самого игрока она не трогает.
+    expect(useUiStore.getState().catalogCategory).toBe('energy');
+    expect(useGameStore.getState().uiPrefs?.buildPanel?.category).toBe('all');
 
     followGoalLink({ target: { to: 'building', buildingId: 'solar_panel_mk1' }, stayOnGrid: true });
     expect(onPlatform()).toBe('p1');
