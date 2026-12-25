@@ -1,9 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { GALAXIES, galaxyUnlockCost } from '../constants/galaxies';
 import type { GalaxyId } from '../gameTypes';
-import { bonusLines, galaxyDeposits, unlockGalaxyMessage } from './galaxyTexts';
+import { bonusLines, galaxyDeposits, unlockGalaxyMessage, veinLines } from './galaxyTexts';
 
 const ids = Object.keys(GALAXIES) as GalaxyId[];
+
+describe('жилы галактики против своей планеты (bigplan 77)', () => {
+  const giants = { availableDeposits: ['natural_gas', 'oil', 'carbon'] as const };
+
+  it('новое — первым, своё — отдельно', () => {
+    const lines = veinLines(giants, ['ore', 'carbon']);
+    expect(lines[0]).toMatchObject({ fresh: true });
+    expect(lines[0].text).toMatch(/^Новое для вас: .*нефть/);
+    expect(lines[0].text).not.toContain('углерод');
+    expect(lines[1].text).toBe('Есть и на вашей планете: углерод');
+  });
+
+  it('нового нет — сказано прямо, а не обещано обратное', () => {
+    const lines = veinLines(giants, ['natural_gas', 'oil', 'carbon', 'ore']);
+    expect(lines[0]).toMatchObject({ fresh: false });
+    expect(lines[0].text).toContain('Новых жил нет');
+    expect(veinLines(giants, ['ore'])).toHaveLength(1);
+    expect(veinLines(giants, undefined)[0].text).toMatch(/^Жилы: /);
+  });
+});
 
 describe('вопрос перед покупкой галактики (bigplan 71, Б6)', () => {
   it('называет цену и ВСЕ бонусы каждой галактики, без сырых id', () => {

@@ -7,14 +7,16 @@
  * нельзя ничего — говорит, что именно мешает.
  */
 
-import type { BuildPanelCategory, Building, DepositType, GameState, ResourceType } from '../gameTypes';
+import type { BuildPanelCategory, Building, DepositType, GalaxyId, GameState, ResourceType } from '../gameTypes';
 import { buildingCategory } from '../constants/buildCategories';
 import { isFeatureUnlocked, isSectionOpen } from '../constants/chapters';
+import { GALAXIES } from '../constants/galaxies';
 import { getTechnologyForBuilding } from '../constants/technologies';
 import { depositLabel } from '../i18n/label';
 import { buildingGateOf, buildingKey, type BuildingAccessState, type BuildingGate } from './buildingAccess';
 import { canPlaceOnGrid } from './defensePlacement';
 import { BUILDING_DEPOSIT_REQUIREMENT, absentOnGrid } from './deposits';
+import { galaxyPlainName } from './galaxyTexts';
 import { freeDepositTypes, isOracleCandidate } from './oracleAdvice';
 import { isSpotBuyOpen, isTradeable } from './spotMarket';
 
@@ -57,8 +59,15 @@ function wayTo(b: Building, gate: BuildingGate): Way | null {
   };
 }
 
+/** Галактика с такой жилой: открытая — раньше закрытой. */
+function galaxyWith(deposit: DepositType, unlocked: readonly GalaxyId[]): string | null {
+  const having = Object.values(GALAXIES).filter((galaxy) => galaxy.availableDeposits?.includes(deposit));
+  const galaxy = having.find(({ id }) => unlocked.includes(id as GalaxyId)) ?? having[0];
+  return galaxy ? galaxyPlainName(galaxy.name) : null;
+}
+
 /** Откуда привезти то, что здесь не добыть и не сделать. */
-function outsideSources(resource: ResourceType, state: SupplyState, gate: BuildingGate, absent: boolean): SupplyAdvice[] {
+function outsideSources(resource: ResourceType, state: SupplyState, gate: BuildingGate, absent: DepositType | null): SupplyAdvice[] {
   const sources: SupplyAdvice[] = [];
   const isOpen = (section: 'market' | 'platforms') => isSectionOpen(section, gate.prestigeCount, gate.scenario);
   if (isOpen('market')) {
@@ -70,7 +79,9 @@ function outsideSources(resource: ResourceType, state: SupplyState, gate: Buildi
   }
   // Торговец возит только то, чего нет под ногами (generateDeals).
   if (absent && state.npcTrader?.met) sources.push({ text: 'дождитесь его в предложениях Торговца', place: { kind: 'trader' } });
-  if (absent && isOpen('platforms')) sources.push({ text: 'поставьте добычу на платформе', place: { kind: 'platforms' } });
+  // Платформа поможет, только если эта жила есть в какой-то галактике, — и в какой, говорим сразу (bigplan 77).
+  const galaxy = absent && isOpen('platforms') ? galaxyWith(absent, state.galaxies.unlockedGalaxies) : null;
+  if (galaxy) sources.push({ text: `поставьте добычу на платформе в галактике «${galaxy}»`, place: { kind: 'platforms' } });
   // Планету выбирают на экране перезапуска: кнопкой туда не зовут.
   if (absent && isFeatureUnlocked('maps', gate.prestigeCount)) sources.push({ text: 'смените планету при перезапуске', place: null });
   return sources;
@@ -131,7 +142,7 @@ export function supplyAdvice(resource: ResourceType, state: SupplyState): Supply
     : deposit
       ? `Свободных жил «${depositLabel(deposit)}» не осталось.`
       : 'Здание, которое его выпускает, пока не открыто.';
-  const sources = outsideSources(resource, state, gate, absent);
+  const sources = outsideSources(resource, state, gate, absent ? deposit : null);
   if (sources.length === 0) {
     return { text: `${why} Пока его взять негде — остановите здания, которым он нужен.`, place: null };
   }

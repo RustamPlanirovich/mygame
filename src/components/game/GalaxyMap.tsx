@@ -12,17 +12,21 @@ import type { Galaxy, GalaxyId } from '../../core/gameTypes';
 import { dangerLabel, technologyLabel } from '../../core/i18n/label';
 import { formatNumber } from '../../core/math/format';
 import { galaxyRewardNote } from '../../core/systems/galaxyReward';
-import { bonusLines, galaxyDeposits, galaxyPlainName, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
+import { bonusLines, galaxyPlainName, unlockGalaxyMessage } from '../../core/systems/galaxyTexts';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
 import type { ColorParam } from '../../core/tuning/tuning';
 import { askConfirm } from '../../features/confirmStore';
 import { useGameStore } from '../../features/gameStore';
 import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
+import { askAndBuildPlatform } from '../../features/platformBuild';
 import { notify } from '../../utils/notifications';
 import { ActionButton } from '../ui';
 import { IconText } from '../ui/icons';
 import { ProceduralGalaxies } from './galaxies/ProceduralGalaxies';
+import { Veins } from './galaxies/Veins';
 import { PlaceLink } from './PlaceLink';
+import { usePlatformOffer } from './platforms/BuildPlatform';
+import { InfluenceSource } from './platforms/InfluenceSource';
 
 /** Цвет опасности — ступень палитры, а не hex: цвета правит администратор (core/tuning/colorParams.ts). */
 const DANGER_COLOR: Record<string, ColorParam> = {
@@ -58,7 +62,7 @@ export function GalaxyMap() {
         )}
       </p>
       <p className="text-content-muted">
-        Открыто галактик: {opened} из {ALL.length}. В открытых ставят платформы — там есть жилы, которых нет на вашей планете.
+        Открыто галактик: {opened} из {ALL.length}. В открытых ставят платформы ради жил, а бонусы одной из них действуют и на базе.
       </p>
       {ALL.map((galaxy) => (
         <GalaxyCard key={galaxy.id} galaxy={galaxy} costMultiplier={costMultiplier} />
@@ -88,9 +92,9 @@ function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier
           <span className="font-normal text-content-muted">Опасность:</span> {dangerLabel(galaxy.dangerLevel).toLowerCase()}
         </span>
       </header>
-      <p>
-        <span className="text-content-muted">Жилы:</span> {galaxyDeposits(galaxy)}
-      </p>
+      <div>
+        <Veins galaxy={galaxy} />
+      </div>
       <p>
         <span className="text-content-muted">Бонусы:</span>{' '}
         {bonuses.length === 0
@@ -105,22 +109,37 @@ function GalaxyCard({ galaxy, costMultiplier }: { galaxy: Galaxy; costMultiplier
       {reward && <p className={due ? 'font-semibold text-info' : 'text-content-muted'}>{reward}</p>}
       <p className="text-content-muted">{galaxy.description}</p>
 
-      {isCurrent ? (
-        <p className="text-accent">
-          Активная: её бонусы действуют и на базе. {platforms > 0 ? `Платформ здесь: ${platforms}` : 'Платформ здесь ещё нет'} ·{' '}
-          <PlaceLink target={{ to: 'section', section: 'platforms' }}>Платформы</PlaceLink>
-        </p>
-      ) : isOpen ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <ActionButton onClick={() => select(id)}>Сделать активной</ActionButton>
-          <span className="text-content-muted">
-            {platforms > 0 ? `платформ: ${platforms}` : 'бонусы перейдут на базу, новые платформы встанут здесь'}
-          </span>
-        </div>
+      {isOpen ? (
+        <Opened id={id} platforms={platforms} isCurrent={isCurrent} onBonuses={() => select(id)} />
       ) : (
         <Unlock galaxy={galaxy} costMultiplier={costMultiplier} reward={reward} />
       )}
     </article>
+  );
+}
+
+/**
+ * Два разных дела — две кнопки (bigplan 77). «Сделать активной» и переносила бонусы на базу, и выбирала, где встанет
+ * платформа: ради второй платформы база теряла свои +50%, и вернуть их было легко забыть.
+ */
+function Opened({ id, platforms, isCurrent, onBonuses }: { id: GalaxyId; platforms: number; isCurrent: boolean; onBonuses: () => void }) {
+  const { priceText, reason, lackInfluence, lockTech } = usePlatformOffer();
+  return (
+    <div className="space-y-1.5">
+      {isCurrent && <p className="text-accent">Бонусы включены: действуют и на базе.</p>}
+      {platforms > 0 && (
+        <p className="text-content-secondary">
+          Платформ здесь: {platforms} · <PlaceLink target={{ to: 'section', section: 'platforms' }}>Платформы</PlaceLink>
+        </p>
+      )}
+      <div className="flex flex-wrap items-start gap-2">
+        <ActionButton onClick={() => void askAndBuildPlatform(id)} reason={reason}>
+          Построить платформу · {priceText}
+        </ActionButton>
+        {!isCurrent && <ActionButton onClick={onBonuses}>Включить бонусы на базе</ActionButton>}
+      </div>
+      {!lockTech && lackInfluence.gt(0) && <InfluenceSource lack={lackInfluence} />}
+    </div>
   );
 }
 
@@ -170,6 +189,7 @@ function Unlock({ galaxy, costMultiplier, reward }: { galaxy: Galaxy; costMultip
       <ActionButton tone="primary" onClick={() => void open()} reason={reason}>
         Открыть{price ? ` за ${price}` : ''}
       </ActionButton>
+      {block?.kind === 'funds' && block.missingInfluence > 0 && <InfluenceSource lack={block.missingInfluence} />}
       {technology && (
         <p>
           <PlaceLink target={{ to: 'technology', technologyId: technology }}>Исследовать «{technologyLabel(technology)}»</PlaceLink>

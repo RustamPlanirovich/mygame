@@ -22,12 +22,15 @@ export function CostText({ lines }: { lines: readonly CostLine[] }) {
   );
 }
 
-/** Чего не хватает — ссылками: завод на карте, каталог, технология или рынок. */
-export function Shortage({ rows }: { rows: readonly ShortageRow[] }) {
+/**
+ * Чего не хватает — ссылками: завод на карте, каталог, технология или рынок. `brief` — купить можно сразу, и других
+ * способов рядом не называем: списку готовности хватает одной кнопки (bigplan 77).
+ */
+export function Shortage({ rows, brief = false, title = 'Не хватает:' }: { rows: readonly ShortageRow[]; brief?: boolean; title?: string }) {
   if (rows.length === 0) return null;
   return (
     <div className="text-warning">
-      Не хватает:
+      {title}
       <ul className="space-y-0.5">
         {rows.map((row) => {
           const source = row.placedId
@@ -36,11 +39,11 @@ export function Shortage({ rows }: { rows: readonly ShortageRow[] }) {
               ? supplyGoalLink(row.advice)
               : null;
           // Покупка с числом уже рядом: вторая ссылка в ту же «Торговлю» ничего не добавит.
-          const target = row.offer && source?.target.to === 'market' ? null : source;
+          const target = row.offer && (brief || source?.target.to === 'market') ? null : source;
           return (
             <li key={row.id}>
               {row.label}
-              {row.hint && <span className="text-content-muted"> — {row.hint}</span>}{' '}
+              {row.hint && !(brief && row.offer) && <span className="text-content-muted"> — {row.hint}</span>}{' '}
               {row.offer && <BuyMissing offer={row.offer} />}
               {row.offer && target && ' · '}
               {target && <PlaceLink target={target.target}>{target.label}</PlaceLink>}

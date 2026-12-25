@@ -6,6 +6,7 @@ import {
   newPlatformMessage,
   nextPlatformName,
   platformLossMessage,
+  platformTrophyText,
   rememberLostPlatforms,
   removePlatformMessage,
   type NewPlatformFacts,
@@ -18,13 +19,12 @@ const facts = (patch: Partial<NewPlatformFacts['turret']> = {}): NewPlatformFact
   firstWaveSeconds: 120,
   waveIntervalSeconds: 180,
   turret: {
-    cost: { steel: D(400), computer: D(4) },
-    credits: D(8000),
     missing: {},
     missingCredits: D(0),
     buildSeconds: 45,
     ...patch,
   },
+  turretsNeeded: 1,
 });
 
 const loss = (patch: Partial<LostPlatform> = {}): LostPlatform => ({
@@ -43,20 +43,24 @@ describe('вопрос перед постройкой платформы (bigpl
     expect(text).toContain('50.00K ₡ и 1.00K влияния');
     expect(text).toContain('через 2м 00с, дальше — каждые 3м 00с');
     expect(text).toContain('«Защитную Турель»');
-    expect(text).toContain('Сталь 400');
     expect(text).toContain('На турель сейчас хватает');
+    // Двенадцать строк никто не читал (bigplan 77).
+    expect(text.split('\n')).toHaveLength(3);
+  });
+
+  it('сколько турелей понадобится, сказано до оплаты (bigplan 77)', () => {
+    expect(newPlatformMessage(facts())).toContain('Одной турели с энергией здесь хватает');
+    expect(newPlatformMessage({ ...facts(), turretsNeeded: 8 })).toContain('нужно турелей: 8');
+    expect(newPlatformMessage({ ...facts(), turretsNeeded: null })).toContain('щиты и бронепластины');
   });
 
   it('говорит, чего не хватит на турель, и не обещает обратного', () => {
     const text = newPlatformMessage(facts({ missing: { computer: D(4) }, missingCredits: D(3000) }));
-    expect(text).toContain('На турель не хватит: Компьютер');
-    expect(text).toContain('кредиты 3');
+    expect(text).toContain('На турель не хватит: Компьютер 4, 3.00K ₡.');
     expect(text).not.toContain('сейчас хватает');
   });
 
-  it('по нехватке говорит, где взять, а про резерв — прилетит ли он сам (bigplan 73)', () => {
-    const lacking = facts({ missing: { computer: D(4) }, sources: ['Компьютер: постройте завод.'] });
-    expect(newPlatformMessage(lacking)).toContain('Компьютер: постройте завод.');
+  it('про резерв флота — прилетит ли он сам (bigplan 73)', () => {
     expect(newPlatformMessage({ ...facts(), reserve: { ships: 2, autoDefend: true } })).toContain('кораблей: 2 — к первой волне они вылетят сами');
     expect(newPlatformMessage({ ...facts(), reserve: { ships: 2, autoDefend: false } })).toContain('пришлите их на платформу сами');
     expect(newPlatformMessage({ ...facts(), reserve: { ships: 0, autoDefend: true } })).not.toContain('резерв');
@@ -69,6 +73,15 @@ describe('имя новой платформы', () => {
     expect(nextPlatformName([], [])).toBe('Платформа 1');
     expect(nextPlatformName(named('Платформа 2'), [])).toBe('Платформа 3');
     expect(nextPlatformName(named('Платформа 1'), named('Платформа 4', 'Верфь'))).toBe('Платформа 5');
+  });
+});
+
+describe('трофеи (bigplan 77)', () => {
+  it('названа платформа и чем кончилась волна', () => {
+    expect(platformTrophyText([{ name: 'Платформа 1', cleared: true }], 'Сталь +29').title).toContain('Платформа 1');
+    expect(platformTrophyText([{ name: 'Платформа 1', cleared: true }], 'Сталь +29').title).toContain('волна отбита');
+    expect(platformTrophyText([{ name: 'Платформа 1', cleared: false }], 'Сталь +29').title).not.toContain('отбита');
+    expect(platformTrophyText([{ name: 'А', cleared: true }, { name: 'Б', cleared: true }], 'x').title).toContain('Платформы');
   });
 });
 

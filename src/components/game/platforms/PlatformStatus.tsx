@@ -54,6 +54,7 @@ export function PlatformStatus({ view: { platform, battle }, buildings }: { view
   const catalog = useGameStore((s) => s.buildings);
   const base = useGameStore((s) => s.resources);
   const autoTransport = useGameStore((s) => s.galaxies.autoTransportEnabled);
+  const autoFuel = useGameStore((s) => s.galaxies.autoFuelEnabled);
   const reserve = useGameStore((s) => s.galaxies.fuelReserve);
   const buildingsById = useMemo(() => new Map(catalog.map((b) => [b.id, b])), [catalog]);
 
@@ -130,6 +131,8 @@ export function PlatformStatus({ view: { platform, battle }, buildings }: { view
       {shortFuel.length > 0 && (
         <Alert tone="warning">
           {fuelAdvice(shortFuel)} <Bring platformId={platform.id} cargo={shortFuel.map((f) => f.resource)} />
+          {/* Бака хватает минут на десять: о том, что возить можно не самому, говорим здесь же. */}
+          {!(autoTransport && autoFuel) && ' Чтобы не возить самому, включите подвоз в «Автовывозе» внизу раздела.'}
         </Alert>
       )}
 

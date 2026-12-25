@@ -10,9 +10,10 @@
  * энергии не зависят (стройматериалы берутся со склада базы), поэтому в совете всегда оба.
  */
 
-import type { PlatformFuel, SpacePlatform } from '../gameTypes';
+import type Decimal from 'break_eternity.js';
+import type { Building, PlatformFuel, ResourceType, SpacePlatform } from '../gameTypes';
 import { resourceLabel } from '../i18n/label';
-import { formatPercent } from '../math/format';
+import { formatNumber, formatPercent } from '../math/format';
 import { balanceNumber } from '../tuning/balance';
 import { formatRemaining } from './jobs';
 
@@ -59,6 +60,18 @@ export function platformFuelLine(fuel: PlatformFuel): { text: string; tone: Fuel
     tone: fuel.left < LOW_SECONDS && (fuel.fill ?? 0) < LOW_FILL ? 'warning' : 'ok',
     text: `Топливо: ${name}, хватит на ${formatRemaining(fuel.left * 1000)}.`,
   };
+}
+
+/**
+ * Станция в каталоге платформы: сколько жжёт и надолго ли хватит полного бака (bigplan 77). О том, что бензиновой
+ * нужен рейс каждые десять минут, а солнечной — ничего, узнавали, когда турели уже молчали. null — не станция.
+ */
+export function stationFuelOffer(building: Pick<Building, 'production' | 'consumption'>, cap: (r: ResourceType) => Decimal | undefined): string | null {
+  if (!building.production?.energy?.gt(0)) return null;
+  const burns = (Object.entries(building.consumption ?? {}) as [ResourceType, Decimal][]).filter(([r, perSecond]) => r !== 'energy' && perSecond.gt(0));
+  if (burns.length === 0) return 'Топливо не нужно';
+  const lasts = Math.min(...burns.map(([r, perSecond]) => (cap(r) ?? perSecond.mul(0)).div(perSecond).toNumber()));
+  return `Жжёт: ${burns.map(([r, perSecond]) => `${resourceLabel(r)} ${formatNumber(perSecond)}/с`).join(', ')} · полного бака хватит на ${formatRemaining(lasts * 1000)}`;
 }
 
 const lower = (fuel: readonly PlatformFuel[]): string => fuel.map((f) => resourceLabel(f.resource).toLowerCase()).join(' и ');

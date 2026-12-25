@@ -5,10 +5,23 @@
 import { describe, expect, it } from 'vitest';
 import type { GameState, PlatformFuel, SpacePlatform } from '../gameTypes';
 import { ICARUS_LINES } from '../icarus/lines';
-import { fuelAdvice, outOfFuelLine, platformFuelLine, platformOutOfFuel } from './platformFuel';
+import { D } from '../math/format';
+import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
+import { fuelAdvice, outOfFuelLine, platformFuelLine, platformOutOfFuel, stationFuelOffer } from './platformFuel';
 
 const fuel = (over: Partial<PlatformFuel> = {}): PlatformFuel => ({ resource: 'gasoline', share: 1, left: 3600, grace: false, ...over });
 const platform = (name: string, ...tanks: PlatformFuel[]) => ({ id: name, name, status: { fuel: tanks } }) as unknown as SpacePlatform;
+
+describe('станция в каталоге платформы (bigplan 77)', () => {
+  const offer = (id: string, cap = 300) => stationFuelOffer(BUILDINGS_WITH_PROXIMITY.find((b) => b.id === id)!, () => D(cap));
+
+  it('бензиновая: сколько жжёт и надолго ли бака; солнечной топливо не нужно; не станция — молчим', () => {
+    expect(offer('fuel_power_plant_mk1')).toBe('Жжёт: Бензин 0.50/с · полного бака хватит на 10м 00с');
+    expect(offer('fuel_power_plant_mk1', 600)).toContain('20м 00с');
+    expect(offer('solar_panel_mk1')).toBe('Топливо не нужно');
+    expect(offer('steel_smelter_mk1')).toBeNull();
+  });
+});
 
 describe('строка топлива', () => {
   it('говорит, на сколько хватит, и желтеет, пока ещё есть время снарядить караван', () => {

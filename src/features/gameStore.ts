@@ -264,7 +264,7 @@ import {
   normalizePlatformEnemies,
   spawnPlatformWave,
 } from '../core/systems/platformWaves';
-import { PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost, platformUpgradeCost } from '../core/systems/platformCost';
+import { NEW_PLATFORM_HULL, PLATFORM_CREDIT_COST, PLATFORM_INFLUENCE_COST, platformRepairCost, platformUpgradeCost } from '../core/systems/platformCost';
 import { shipRepairCost } from '../core/systems/shipCost';
 import { platformLossMessage, platformTrophyText, rememberLostPlatforms } from '../core/systems/platformTexts';
 import {
@@ -6643,10 +6643,10 @@ export const useGameStore = create<GameState>((set, get) => ({
           ) as Record<ResourceType, ResourceState>,
           0,
         ),
-        maxHp: D(1000),
-        hp: D(1000),
-        armor: D(200),
-        maxArmor: D(200),
+        maxHp: D(NEW_PLATFORM_HULL.hp),
+        hp: D(NEW_PLATFORM_HULL.hp),
+        armor: D(NEW_PLATFORM_HULL.armor),
+        maxArmor: D(NEW_PLATFORM_HULL.armor),
         shieldMaxHp: platformShieldMax(0),
         shieldHp: platformShieldMax(0),
         shieldRegenRate: D(5),

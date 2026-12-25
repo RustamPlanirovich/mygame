@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import { QUANTUM_BLUEPRINTS, blueprintForTechnology } from '../constants/blueprints';
+import { GALAXIES } from '../constants/galaxies';
 import { TECHNOLOGIES } from '../constants/technologies';
 import type { DepositType, TechnologyId } from '../gameTypes';
+import { galaxyPlainName } from './galaxyTexts';
 import { supplyAdvice, supplyHint, type SupplyState } from './supplyAdvice';
 
 // До эры главы и без закрытых чертежом: технология из будущей эры сама открыла бы главу (chapterEvidencePrestige).
@@ -32,7 +34,9 @@ describe('где взять ресурс, который база не дела�
     const hint = supplyHint('titanium', state());
     expect(hint).toContain('на этой планете нет');
     expect(hint).toContain('Торговца');
-    expect(hint).toContain('платформе');
+    // Не «на платформе вообще», а в какой галактике: иначе титан искали перебором (bigplan 77).
+    const named = Object.values(GALAXIES).find((g) => hint.includes(`«${galaxyPlainName(g.name)}»`))!;
+    expect(named.availableDeposits).toContain('titanium');
     expect(hint).not.toContain('Постройте');
   });
 

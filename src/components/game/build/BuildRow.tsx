@@ -15,6 +15,8 @@ import { ruleText } from '../../../core/math/proximity';
 import type { BuildingLock } from '../../../core/systems/buildCatalog';
 import { offerText, paceText } from '../../../core/systems/buildingOutput';
 import type { Shortage } from '../../../core/systems/placement';
+import { stationFuelOffer } from '../../../core/systems/platformFuel';
+import { useGameStore } from '../../../features/gameStore';
 import { GameIcon, IconText } from '../../ui/icons';
 import { PlaceLink } from '../PlaceLink';
 
@@ -158,6 +160,13 @@ function Details({ building: b, placed, buildSeconds, deposit, onPlatform }: Bui
   );
 }
 
+/** Электростанция на платформе: чем живёт и надолго ли хватит бака. */
+function StationFuel({ building }: { building: Building }) {
+  const platform = useGameStore((s) => s.galaxies.platforms.find((p) => p.id === s.galaxies.activePlatformId));
+  const text = stationFuelOffer(building, (r) => platform?.resources[r]?.max);
+  return text && <span className="block text-content-secondary">{text}</span>;
+}
+
 export function BuildRow(props: BuildRowProps) {
   const { building: b, placed, modifier, cost, credits, shortage, lack, storage, lock, action, deposit, depositMissing } = props;
   const { framed, open, highlighted, advice, onPlatform, onToggle, onAction, onHover } = props;
@@ -206,6 +215,7 @@ export function BuildRow(props: BuildRowProps) {
             {!lock && (
               <>
                 <span className="block text-info">{offer ?? <IconText>{b.description}</IconText>}</span>
+                {onPlatform && <StationFuel building={b} />}
                 <span className="block text-content-secondary">
                   <PriceLine cost={cost} credits={credits} shortage={shortage} />
                 </span>

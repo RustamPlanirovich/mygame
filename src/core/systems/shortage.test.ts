@@ -38,7 +38,7 @@ const weapon = (over: Parameters<typeof state>[0]) => shortageRows([lack('weapon
 describe('чего не хватает и куда идти', () => {
   it('только нехватка, и разницей: хватающее не названо', () => {
     const rows = shortageRows([lack('steel', 200, 100), lack('credits', 0, 5000), lack('weapon', 1, 6)], state());
-    expect(rows.map((r) => r.label)).toEqual(['Кредиты 5.00K', 'Оружие 5.00']);
+    expect(rows.map((r) => r.label)).toEqual(['Кредиты 5.00K', 'Оружие 5']);
     expect(rows[0].hint).toBeNull();
   });
 

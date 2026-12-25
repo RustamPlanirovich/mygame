@@ -9,10 +9,10 @@
 import type Decimal from 'break_eternity.js';
 import type { LostPlatform, ResourceType } from '../gameTypes';
 import { GALAXIES } from '../constants/galaxies';
-import { platformTitle } from '../i18n/label';
+import { platformTitle, resourceLabel } from '../i18n/label';
 import { formatNumber, formatPercent } from '../math/format';
-import { formatRefund } from './confirmTexts';
 import { formatRemaining } from './jobs';
+import { pieces } from './spotDeal';
 
 export interface NewPlatformFacts {
   credits: number;
@@ -21,14 +21,12 @@ export interface NewPlatformFacts {
   waveIntervalSeconds: number;
   /** Первая турель платформы: сколько стоит и чего не останется после оплаты самой платформы. */
   turret: {
-    cost: Partial<Record<ResourceType, Decimal>>;
-    credits: Decimal;
     missing: Partial<Record<ResourceType, Decimal>>;
     missingCredits: Decimal;
     buildSeconds: number;
-    /** Где взять то, чего не хватает: по строке на ресурс (supplyAdvice.ts). */
-    sources?: string[];
   };
+  /** Сколько турелей держат здесь любую волну; null — одних турелей мало (platformSafety.ts). */
+  turretsNeeded: number | null;
   /** Свободные корабли и прилетят ли они сами («Автозащита»). */
   reserve?: { ships: number; autoDefend: boolean };
 }
@@ -37,17 +35,28 @@ export interface NewPlatformFacts {
 export const canAffordTurret = ({ turret }: NewPlatformFacts): boolean =>
   turret.missingCredits.lte(0) && Object.values(turret.missing).every((lack) => !lack || lack.lte(0));
 
-/** Вопрос перед постройкой: цена, срок первой волны и чем от неё отбиться. */
+/** Чего не хватает на первую турель: «Оружие 20, Компьютер 4, 3.00K ₡» — штуки целыми. */
+const turretLack = ({ turret }: NewPlatformFacts): string =>
+  [
+    ...Object.entries(turret.missing).flatMap(([res, lack]) => (lack?.gt(0) ? [`${resourceLabel(res)} ${pieces(lack.ceil())}`] : [])),
+    ...(turret.missingCredits.gt(0) ? [`${formatNumber(turret.missingCredits)} ₡`] : []),
+  ].join(', ');
+
+const howMany = (needed: number | null): string => {
+  if (needed === null) return 'Одними турелями сильные волны здесь не отбить: понадобятся щиты и бронепластины.';
+  return needed <= 1 ? 'Одной турели с энергией здесь хватает.' : `Против сильных волн здесь нужно турелей: ${needed}.`;
+};
+
+/**
+ * Вопрос перед постройкой: цена, срок первой волны и чем от неё отбиться. Три строки: на двенадцати главного не
+ * было видно, а где взять недостающее, написано на самой панели кнопками (bigplan 77).
+ */
 export function newPlatformMessage(facts: NewPlatformFacts): string {
   const { turret, reserve } = facts;
   return [
     `Цена: ${formatNumber(facts.credits)} ₡ и ${formatNumber(facts.influence)} влияния.`,
-    `Первая волна врагов придёт через ${formatRemaining(facts.firstWaveSeconds * 1000)}, дальше — каждые ${formatRemaining(facts.waveIntervalSeconds * 1000)}. Без обороны платформа погибнет вместе со зданиями и складом.`,
-    `Сразу поставьте на ней электростанцию и «Защитную Турель»: строится ${formatRemaining(turret.buildSeconds * 1000)}, стоит ${formatRefund(turret.cost, turret.credits)}.`,
-    canAffordTurret(facts)
-      ? 'На турель сейчас хватает.'
-      : `На турель не хватит: ${formatRefund(turret.missing, turret.missingCredits)}. Лучше сначала накопить.`,
-    ...(turret.sources ?? []),
+    `Первая волна — через ${formatRemaining(facts.firstWaveSeconds * 1000)}, дальше — каждые ${formatRemaining(facts.waveIntervalSeconds * 1000)}. Сразу поставьте электростанцию и «Защитную Турель» (строится ${formatRemaining(turret.buildSeconds * 1000)}), иначе платформа погибнет. ${howMany(facts.turretsNeeded)}`,
+    canAffordTurret(facts) ? 'На турель сейчас хватает.' : `На турель не хватит: ${turretLack(facts)}. Лучше сначала накопить.`,
     ...(reserve && reserve.ships > 0
       ? [
           reserve.autoDefend
