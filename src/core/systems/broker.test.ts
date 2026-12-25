@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
-import { brokerSales, createBrokerMeter, noteBrokerSales } from './broker';
+import type { DemonsState } from '../gameTypes';
+import { brokerKeep, brokerSales, createBrokerMeter, noteBrokerSales } from './broker';
 
 const run = (seconds: number, credits: number, energy = 0, dt = 0.2, meter = createBrokerMeter()) => {
   for (let i = 0; i < Math.round(seconds / dt); i++) noteBrokerSales(meter, dt, D(credits * dt), D(energy * dt), credits > 0);
@@ -41,5 +42,35 @@ describe('выручка Брокера (bigplan 73)', () => {
     run(30, 2, 0, 0.2, meter);
     expect(brokerSales(meter).minutes).toBe(4);
     expect(brokerSales(meter).credits.toNumber()).toBeCloseTo(120, 6);
+  });
+});
+
+describe('счёт выручки идёт с включения (bigplan 77)', () => {
+  it('простоял выключенным 40 минут, включили — «за 1 минуту», а не «за 41»', () => {
+    const meter = createBrokerMeter();
+    for (let i = 0; i < 2400; i++) noteBrokerSales(meter, 1, D(0), D(0), false);
+    expect(brokerSales(meter).minutes).toBe(41);
+    noteBrokerSales(meter, 0.2, D(5), D(0), true);
+    expect(brokerSales(meter)).toMatchObject({ minutes: 1 });
+    expect(brokerSales(meter).credits.toNumber()).toBe(5);
+    // Дальше счёт копится: каждый следующий шаг его не обнуляет.
+    for (let i = 0; i < 70; i++) noteBrokerSales(meter, 1, D(1), D(0), true);
+    expect(brokerSales(meter).credits.toNumber()).toBe(75);
+    expect(brokerSales(meter).minutes).toBe(2);
+  });
+});
+
+describe('сколько Брокер оставит на складе (bigplan 77)', () => {
+  const demons = (active: boolean, kept: string[] = []) =>
+    ({
+      active: { smart_broker: active },
+      brokerExcludeFromAutoSell: Object.fromEntries(kept.map((r) => [r, true])),
+    }) as unknown as DemonsState;
+
+  it('девять десятых, а выключенный Брокер и «Не продавать» склада не касаются', () => {
+    expect(brokerKeep('ore', D(79_000), demons(true))!.toNumber()).toBeCloseTo(71_100, 6);
+    expect(brokerKeep('ore', D(79_000), demons(false))).toBeNull();
+    expect(brokerKeep('ore', D(79_000), demons(true, ['ore']))).toBeNull();
+    expect(brokerKeep('ice', D(79_000), demons(true, ['ore']))).not.toBeNull();
   });
 });

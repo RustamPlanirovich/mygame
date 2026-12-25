@@ -208,7 +208,7 @@ export function fullGameState(now: number): LoadedGameState {
       orders: [
         full<TradingOrder>({
           id: 'o1', resource: 'ore', type: 'buy', targetPrice: D(2), amount: D(50), collateral: D(100),
-          placedAt: now - 1000, expiresAt: soon,
+          placedAt: now - 1000, expiresAt: soon, boughtAmount: D(7), boughtCredits: D(14),
         }),
       ],
     },

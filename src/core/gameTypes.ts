@@ -631,6 +631,9 @@ export interface TradingOrder {
   placedAt: number;
   // When order expires
   expiresAt: number;
+  /** Уже выкуплено частями — на складе не хватало места (bigplan 77): итог называет ордер целиком. */
+  boughtAmount?: Decimal;
+  boughtCredits?: Decimal;
 }
 
 export interface GridCoord {
@@ -1476,7 +1479,8 @@ export interface GameState {
   buyBuilding: (buildingId: string) => void;
   sellResource: (type: TradeResourceType, amount: Decimal | number) => void;
   buyResource: (type: TradeResourceType, amount: Decimal | number) => void;
-  completeContract: (contractId: string) => void;
+  /** Сдать контракт или несколько разом; что получено — строкой, null — не сдан ни один. */
+  completeContract: (contractId: string | readonly string[]) => string | null;
   generateContract: () => void;
   placeTradingOrder: (resource: TradeResourceType, type: 'buy' | 'sell', targetPrice: Decimal, amount: Decimal) => void;
   cancelTradingOrder: (orderId: string) => void;

@@ -66,7 +66,8 @@ export function orderEscrowRequirement(
 
   const goods = qty.mul(D(pricePerUnit));
   const fee = ceilToScale(goods.mul(D(feePercent)).div(100));
-  return { resource: VAULT_CREDITS, required: goods.add(fee), goods, fee };
+  // Сумма заявки бывает с двенадцатью знаками, а внести в сейф можно с шестью: нужное считаем сразу вверх (bigplan 77).
+  return { resource: VAULT_CREDITS, required: ceilToScale(goods.add(fee)), goods, fee };
 }
 
 /** Сумма внутри фразы: «10», а не «10.0». */

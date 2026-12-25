@@ -123,7 +123,8 @@ export function WarehousePopover(props: {
       }
     }
     
-    return ordered.map((k) => ({ key: k, ...resources[k] }));
+    // Отходы на складе не лежат: их считает экология, и строка «Мусор 0.00» спорила с шапкой (bigplan 77).
+    return ordered.filter((k) => k !== 'waste' && k !== 'radioactive_waste').map((k) => ({ key: k, ...resources[k] }));
   }, [resources]);
 
   // Фильтрация по поиску

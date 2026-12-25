@@ -707,6 +707,8 @@ interface SavedTradingOrder {
   collateral: DecStr;
   placedAt: number;
   expiresAt: number;
+  boughtAmount?: DecStr;
+  boughtCredits?: DecStr;
 }
 
 const encTradingOrder = (o: TradingOrder): SavedTradingOrder => ({
@@ -718,6 +720,7 @@ const encTradingOrder = (o: TradingOrder): SavedTradingOrder => ({
   collateral: encD(o.collateral),
   placedAt: num(o.placedAt, 0),
   expiresAt: num(o.expiresAt, 0),
+  ...(o.boughtAmount && { boughtAmount: encD(o.boughtAmount), boughtCredits: encD(o.boughtCredits ?? D(0)) }),
 });
 
 const decTradingOrder = (raw: AnyRec): TradingOrder => ({
@@ -729,6 +732,10 @@ const decTradingOrder = (raw: AnyRec): TradingOrder => ({
   collateral: decD(raw.collateral, 0),
   placedAt: num(raw.placedAt, 0),
   expiresAt: num(raw.expiresAt, 0),
+  ...(raw.boughtAmount !== undefined && {
+    boughtAmount: decD(raw.boughtAmount, 0),
+    boughtCredits: decD(raw.boughtCredits, 0),
+  }),
 });
 
 interface SavedMarket {

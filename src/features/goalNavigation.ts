@@ -7,6 +7,7 @@ import type { BuildPanelCategory } from '../core/gameTypes';
 import { cheapestUpgradeTile } from '../core/systems/upgradePlan';
 import type { GoalLink } from '../core/systems/goalLinks';
 import { showBaseTile, showBuildingTile, showDepositTile } from './mapNavigation';
+import { openGlobalMarket } from './marketNavigation';
 import { useGameStore } from './gameStore';
 import { goToPlatform } from './platformNavigation';
 import { useUiStore } from './uiStore';
@@ -73,7 +74,8 @@ export function followGoalLink({ target, stayOnGrid = false }: Pick<GoalLink, 't
       ui.setWarehouseOpen(true);
       return;
     case 'market':
-      ui.openMarket(target.tab, target.good, target.amount);
+      if (target.players) openGlobalMarket({ tab: target.players, resource: target.good });
+      else ui.openMarket(target.tab, target.good, target.amount);
       return;
     case 'finance':
       ui.openFinance(target.tab);

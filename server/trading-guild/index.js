@@ -4,6 +4,7 @@ import { realtimeHub } from '../realtime.js';
 import { pushLoanNotices } from '../p2p-notices.js';
 import { RESOURCE_REFERENCE_PRICES } from '../market-sim/universe.js';
 import { placeMarketOrder, closeOrderAndRefund } from '../market.js';
+import { pushNotices } from '../notices.js';
 import { acquireMarketLock, beginTx, lockVaultRows, vaultCredit, vaultDebit,
   dbUnits, VAULT_CREDITS } from '../market-vault.js';
 import { GUILD_KEY, GUILD_NAME, INITIAL_CAPITAL, INITIAL_STOCK, RESOURCES,
@@ -55,6 +56,8 @@ export async function initTradingGuild(pool, now = Date.now()) {
 export async function stepTradingGuild(pool, { now = Date.now(), enabled = true, lendingEnabled = false } = {}) {
   const client = await beginTx(pool);
   let announcement = null;
+  // Хозяевам заявок, которые гильдия исполнила: записаны вместе со сделкой, уходят после COMMIT.
+  const notices = [];
   try {
     await acquireMarketLock(client);
     const result = await client.query('SELECT * FROM trading_guild_state FOR UPDATE');
@@ -105,7 +108,7 @@ export async function stepTradingGuild(pool, { now = Date.now(), enabled = true,
             amount > 0n ? amount : -amount, change.reason, refId);
         }
         for (const order of next.orders) {
-          await placeMarketOrder(client, { playerId: row.player_id, ...order, organization: true, now });
+          await placeMarketOrder(client, { playerId: row.player_id, ...order, organization: true, now, notices });
         }
         state = next.state;
         if (now - (state.lastAnnouncedAt ?? 0) >= 30 * 60 * 1000) {
@@ -136,6 +139,7 @@ export async function stepTradingGuild(pool, { now = Date.now(), enabled = true,
     ) WHERE id = $4`, [1 + state.completed, row.player_id, VAULT_CREDITS, row.guild_id]);
     await client.query('COMMIT');
     await pushLoanNotices(client);
+    pushNotices(notices);
     if (announcement) {
       // Не откатываем уже завершённую сделку из-за недоступного уведомления.
       try { realtimeHub.broadcast('market.order.created', announcement); }

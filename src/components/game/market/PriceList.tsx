@@ -32,7 +32,8 @@ export function PriceList() {
   }, [fetchPrices]);
 
   const rows = useMemo(
-    () => prices.filter((p) => parseFloat(p.lastPrice) > 0).sort((a, b) => parseFloat(b.volume24h) - parseFloat(a.volume24h)),
+    // Цена есть у каждого товара — её даёт рынок базы. Ценой игроков она становится, когда была хоть одна сделка (bigplan 77).
+    () => prices.filter((p) => parseFloat(p.volume24h) > 0).sort((a, b) => parseFloat(b.volume24h) - parseFloat(a.volume24h)),
     [prices],
   );
   const chart = picked ?? (rows[0]?.resource as TradeResourceType | undefined) ?? null;
@@ -49,7 +50,7 @@ export function PriceList() {
         <span className="text-sm font-semibold text-content-primary">Цены у игроков за сутки</span>
         {rows.length > 0 && <span>сверху — самые ходовые</span>}
       </h3>
-      {!chart && <p className="text-xs text-content-muted">Сделок ещё не было — цен нет.</p>}
+      {!chart && <p className="text-xs text-content-muted">За сутки никто ничего не купил.</p>}
       {chart && (
         <>
           <PriceHistoryChart resource={chart} />

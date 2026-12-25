@@ -4,6 +4,9 @@
  * На «Рынке» о ней не было ни слова: игрок продавал руду руками, а подпрограмма, которая делает это сама, ждала в
  * «Ядре ИКАРа» под замком с условием. Здесь — включить, что не продавать и сколько это принесло. В «Ядре» Брокер
  * остаётся среди остальных подпрограмм.
+ *
+ * Без игрока Брокер не продаёт — товар ложится на склад (bigplan 77). Об этом говорит карточка: на автопродажу
+ * рассчитывали, уходя на ночь.
  */
 import { useEffect, useState } from 'react';
 import { DEMON_DEFS } from '../../../core/constants/progression';
@@ -33,6 +36,8 @@ export function BrokerIncome() {
   const { credits, energy, minutes } = useBrokerSales();
   const period = minutes >= 60 ? 'За час' : `За ${minutes} ${plural(minutes, 'минуту', 'минуты', 'минут')}`;
   if (credits.lte(0) && energy.lte(0)) {
+    // Выручка появляется со следующим шагом игры, а «продавать нечего» при десяти полных складах — неправда.
+    if (minutes === 1) return <p className="text-xs text-content-muted">Только что включён — выручка появится здесь.</p>;
     return <p className="text-xs text-content-muted">Пока продавать нечего: выше {KEEP} склада ничего не лежит.</p>;
   }
   return (
@@ -83,7 +88,7 @@ export function BrokerCard() {
         <>
           <p className="text-xs text-content-muted">
             Продаёт всё, что выше {KEEP} склада: сначала за <GameIcon icon="⚡" />, при полном накопителе — за ₡. Аренда — {rent}{' '}
-            <GameIcon icon="⚡" />/с.
+            <GameIcon icon="⚡" />/с. Работает, только пока игра открыта: без вас товар ложится на склад.
           </p>
           {active && !paid && (
             <p className="text-xs text-warning">

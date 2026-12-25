@@ -5,18 +5,22 @@
  * заявку, которую сервер всё равно отклонит, — а недостающее довозит со склада сама (VaultTopUp, bigplan 73).
  */
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
 import { useUiStore } from '../../../features/uiStore';
-import { orderEscrowRequirement, formatAmount } from '../../../features/marketEscrow';
-import { D } from '../../../core/math/format';
+import { amountInText, orderEscrowRequirement, formatAmount } from '../../../features/marketEscrow';
+import { D, formatNumber } from '../../../core/math/format';
 import { amountFromText } from '../../../core/math/amountDraft';
-import { ActionButton, Alert, Tabs } from '../../ui';
+import { ActionButton, Alert, Segmented } from '../../ui';
+import { PlaceLink } from '../PlaceLink';
+import { BrokerWarning } from './BrokerWarning';
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES } from './resourceLabels';
 import type { TradeResourceType } from '../../../core/gameTypes.market';
 import { MARKET_CONSTANTS, VAULT_CREDITS } from '../../../core/gameTypes.market';
 import { VIP_PARTNER_SHARE, VIP_PRICE_TOLERANCE } from '../../../core/constants/exchangeParams';
+import { useSpotPrices } from '../../../hooks/useSpotPrices';
 import { useStorageRoom } from '../../../hooks/useStorageRoom';
+import { betterOnSpot } from '../../../core/market/spotAdvice';
 import { checkStorageRoom, storageRoomNotice } from '../../../core/systems/storageRoom';
 import { vaultShortfall } from '../../../core/systems/vaultGoods';
 import { VaultTopUp } from './VaultTopUp';
@@ -41,8 +45,8 @@ export function OrderForm() {
   const setOrderFormPrice = useMarketStore((s) => s.setOrderFormPrice);
   const setSelectedResource = useMarketStore((s) => s.setSelectedResource);
   const createOrder = useMarketStore((s) => s.createOrder);
-  const isLoading = useMarketStore((s) => s.isLoading);
-  const orderPlaced = useMarketStore((s) => s.orderPlaced);
+  const sending = useMarketStore((s) => s.orderSending);
+  const traded = useMarketStore((s) => s.tradedGoods);
 
   const myFeePercent = useMarketStore((s) => s.myFeePercent);
   const myVipVolume = useMarketStore((s) => s.myVipVolume);
@@ -55,14 +59,18 @@ export function OrderForm() {
     if (vaultLoadedAt === 0) fetchVault();
   }, [vaultLoadedAt, fetchVault]);
 
-  // Форма открывается с товаром: тот, что выбран на «Торговле», а не пустой список, за которым и книги заявок нет.
+  /*
+   * Форма открывается с товаром: пустой список прятал и книгу заявок. Товар «Торговли» — если им торгуют и здесь, иначе
+   * первый, на который есть заявки: на пустой книге решали, что пуста вся биржа (bigplan 77).
+   */
   useEffect(() => {
     const store = useMarketStore.getState();
-    if (store.orderFormResource) return;
-    const first = useUiStore.getState().spotGood ?? 'ore';
+    if (store.orderFormResource || !traded) return;
+    const spot = useUiStore.getState().spotGood;
+    const first = (traded.find((g) => g.resource === spot) ?? traded[0])?.resource ?? spot ?? 'ore';
     store.setOrderFormResource(first);
     store.setSelectedResource(first);
-  }, []);
+  }, [traded]);
 
   const selling = type === 'sell';
   const quantity = amountFromText(quantityText);
@@ -92,7 +100,14 @@ export function OrderForm() {
       ? null
       : storageRoomNotice(checkStorageRoom(quantity, storage.held, storage.cap), RESOURCE_NAMES[resource], 'stuck');
 
-  const reason = isLoading
+  const spot = useSpotPrices(resource);
+  const better = spot && betterOnSpot(type, price, myFeePercent, spot);
+  const { withOrders, others } = useMemo(() => {
+    const ids = new Set(traded?.map((g) => g.resource));
+    return { withOrders: TRADEABLE_RESOURCES.filter((id) => ids.has(id)), others: TRADEABLE_RESOURCES.filter((id) => !ids.has(id)) };
+  }, [traded]);
+
+  const reason = sending
     ? 'Отправляем…'
     : !resource
       ? 'Выберите товар.'
@@ -113,7 +128,7 @@ export function OrderForm() {
 
   return (
     <section className="space-y-2.5 rounded-md border border-edge p-2">
-      <Tabs items={SIDES} value={type} onChange={setOrderFormType} />
+      <Segmented items={SIDES} value={type} onChange={setOrderFormType} label="Купить или продать" className="flex w-full" />
 
       <label className="block space-y-1 text-xs text-content-muted">
         <span className="flex flex-wrap justify-between gap-x-2">
@@ -133,11 +148,22 @@ export function OrderForm() {
           className="hud-touch w-full px-2 py-1.5 text-sm"
         >
           {!resource && <option value="">Выберите товар…</option>}
-          {TRADEABLE_RESOURCES.map((id) => (
-            <option key={id} value={id}>
-              {RESOURCE_NAMES[id]}
-            </option>
-          ))}
+          {withOrders.length > 0 && (
+            <optgroup label="Есть заявки">
+              {withOrders.map((id) => (
+                <option key={id} value={id}>
+                  {RESOURCE_NAMES[id]}
+                </option>
+              ))}
+            </optgroup>
+          )}
+          <optgroup label="Заявок пока нет">
+            {others.map((id) => (
+              <option key={id} value={id}>
+                {RESOURCE_NAMES[id]}
+              </option>
+            ))}
+          </optgroup>
         </select>
       </label>
 
@@ -160,11 +186,23 @@ export function OrderForm() {
             inputMode="decimal"
             value={priceText}
             onChange={(e) => setOrderFormPrice(e.target.value)}
-            placeholder="1.50"
+            placeholder={spot ? formatNumber((selling ? null : spot.buy) ?? spot.sell) : ''}
             className="hud-touch w-full px-2 py-1.5 font-mono text-sm tabular-nums"
           />
         </label>
       </div>
+
+      {spot && resource && (
+        <p className="text-xs text-content-muted">
+          В <PlaceLink target={{ to: 'market', tab: 'spot', good: resource }}>«Торговле»</PlaceLink> сейчас:{' '}
+          {spot.buy ? `купить ${formatNumber(spot.buy)} ₡, ` : ''}продать {formatNumber(spot.sell)} ₡.
+          {better && (
+            <span className="block text-warning">
+              {selling ? 'Там получите больше' : 'Там дешевле'}, и ждать никого не нужно.
+            </span>
+          )}
+        </p>
+      )}
 
       {/* Итог: сколько заморозится и что получится на выходе */}
       {coverage && (
@@ -204,7 +242,40 @@ export function OrderForm() {
       <ActionButton block tone="primary" reason={reason} onClick={() => void createOrder()}>
         {selling ? 'Выставить продажу' : 'Выставить покупку'}
       </ActionButton>
-      {orderPlaced && <Alert tone="accent">{orderPlaced}</Alert>}
+      <PlacedOrder />
     </section>
+  );
+}
+
+/**
+ * Чем кончилась заявка — и купленное сразу забирают отсюда же (bigplan 77): «товар уже в сейфе биржи» посылало на другую
+ * вкладку, где надо было снова найти товар и набрать количество.
+ */
+function PlacedOrder() {
+  const placed = useMarketStore((s) => s.orderPlaced);
+  const takeBought = useMarketStore((s) => s.takeBought);
+  const busy = useMarketStore((s) => s.vaultBusy);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => setFailure(null), [placed]);
+  if (!placed) return null;
+  const { text, bought } = placed;
+  return (
+    <div className="space-y-1.5">
+      <Alert tone="accent">{text}</Alert>
+      {bought && (
+        <>
+          <ActionButton
+            block
+            tone="info"
+            reason={busy ? 'Переводим…' : null}
+            onClick={() => void takeBought().then((r) => setFailure(r.ok ? null : (r.message ?? 'Не получилось.')))}
+          >
+            Забрать на базу: {RESOURCE_NAMES[bought.resource]}, {amountInText(bought.amount)}
+          </ActionButton>
+          <BrokerWarning good={bought.resource} incoming={D(bought.amount)} />
+        </>
+      )}
+      {failure && <p className="text-xs text-danger">{failure}</p>}
+    </div>
   );
 }
