@@ -25,7 +25,7 @@ export const STEP_DONE: Record<string, string> = {
   fleet_battle: 'корабль вернулся из боя',
   fleet_escort: 'караван под охраной',
   mega_orbit: '«Космические станции» изучены',
-  mega_blueprint: 'чертёж Сферы Дайсона',
+  mega_blueprint: 'проект Сферы Дайсона',
   mega_first: 'первый взнос на Сферу',
   mega_quarter: 'четверть Сферы',
   mega_half: 'половина Сферы',

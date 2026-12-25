@@ -8,7 +8,7 @@
 import type Decimal from 'break_eternity.js';
 import type { Building, ResourceType } from '../gameTypes';
 import { resourceLabel } from '../i18n/label';
-import { formatPrice, formatTime } from '../math/format';
+import { formatPrice, formatRate, formatTime } from '../math/format';
 import { shortageLine, type Shortage } from './placement';
 
 const entriesOf = <T>(map: Partial<Record<ResourceType, T>> | undefined): Array<[ResourceType, T]> =>
@@ -28,7 +28,8 @@ export function secondsToAfford(shortage: Shortage, rateOf: (resource: ResourceT
 
 /**
  * Чего не хватает и сколько ждать: «Энергия 28 — через 24с»; '' — хватает всего. Цена больше самого склада —
- * ждать нечего, и об этом сказано: «Энергия 275 — накопитель вмещает 500».
+ * ждать нечего, и об этом сказано: «Энергия 275 — накопитель вмещает 500». Энергия убывает — тоже: новичок ждал, а
+ * «не хватает 204» превращалось в 286 и в 400 (bigplan 77).
  */
 export function shortageNote(shortage: Shortage, rateOf: (resource: ResourceType) => Decimal): string {
   const line = shortageLine(shortage);
@@ -37,8 +38,19 @@ export function shortageNote(shortage: Shortage, rateOf: (resource: ResourceType
     const [res, { cap }] = small;
     return `${line} — ${res === 'energy' ? 'накопитель' : `склад под «${resourceLabel(res)}»`} вмещает ${formatPrice(cap)}`;
   }
+  const energy = shortage.missing.energy ? rateOf('energy') : null;
+  if (energy?.lt(0)) {
+    const only = Object.keys(shortage.missing).length === 1 && !shortage.missingCredits?.gt(0);
+    return `${line} — ${only ? '' : 'энергия '}убывает, ${formatRate(energy.neg())}: нужен ещё генератор`;
+  }
   const wait = line ? secondsToAfford(shortage, rateOf) : null;
   return wait === null ? line : `${line} — через ${formatTime(wait)}`;
+}
+
+/** Сколько таких зданий прибавят недостающее место: «нужен конденсатор», а нужно их три (bigplan 77). */
+export function storagesNeeded(storage: Building, resource: ResourceType, lack: Decimal): number {
+  const each = storage.productionMultipliers?.[resource]?.toNumber() ?? 0;
+  return each > 0 ? Math.max(1, Math.ceil(lack.toNumber() / each)) : 1;
 }
 
 /** Первое в каталоге здание, которое прибавляет место под ресурс: совет «склад мал» обязан назвать его. */

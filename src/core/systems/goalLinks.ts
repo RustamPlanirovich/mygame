@@ -28,7 +28,8 @@ import type {
 import type { PlayersTabId } from '../gameTypes.market';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
 import { STEP_VEIN } from './mapFocus';
-import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
+import { firstTarget, type PlanStep } from './goalPlan';
+import { ascensionAim, stepAim, type ScenarioGoal } from './scenarioGoal';
 
 export type GoalTarget =
   /** Каталог: здание первой строкой и в рамке. `near` — ставить его рядом с этой жилой: карта к ней и подъедет. */
@@ -98,8 +99,9 @@ const STEP_LINKS: Record<string, (state: GameState) => GoalLink[]> = {
       ? show({ to: 'placed', buildingId: 'steel_smelter_mk1' })
       : show({ to: 'building', buildingId: 'steel_smelter_mk1' }),
   defense: () => show({ to: 'building', buildingId: 'turret_mk1' }),
-  second_turret: (s) => show({ to: 'building', buildingId: secondTurretBuilding(s) }),
+  second_turret: () => show({ to: 'building', buildingId: 'turret_mk1' }),
   storage: () => show({ to: 'building', buildingId: 'warehouse_mk1' }),
+  automation: () => show({ to: 'icarus', tab: 'automation' }),
   levels: () => show({ to: 'upgrade', level: 3 }),
   scale: () => catalogAll,
   market: () => show({ to: 'market', tab: 'spot' }),
@@ -135,13 +137,41 @@ const STEP_LINKS: Record<string, (state: GameState) => GoalLink[]> = {
 /** Шаги со своей ссылкой — для теста. */
 export const STEPS_WITH_LINK: readonly string[] = Object.keys(STEP_LINKS);
 
-/** Кнопки перехода на карточке цели: одна или две, пусто — вести некуда. */
-export function goalLinks(state: GameState, goal: Pick<ScenarioGoal, 'kind' | 'stepId' | 'section'>): GoalLink[] {
+const ASCENSION: GoalLink = { label: 'Открыть «Вознесение»', target: { to: 'prestige', tab: 'ascension' } };
+
+type GoalRef = Pick<ScenarioGoal, 'kind' | 'stepId' | 'section'>;
+
+const aimOf = (state: GameState, { kind, stepId }: GoalRef) =>
+  kind === 'ascension' ? ascensionAim(state) : stepId ? stepAim({ id: stepId, title: '' }, state) : null;
+
+/** Место самого задания, без того, что нужно сделать до него. */
+function ownLinks(state: GameState, goal: GoalRef): GoalLink[] {
   if (goal.kind === 'restart') return [{ label: 'Открыть «Престиж»', target: { to: 'prestige', tab: 'prestige' } }];
-  if (goal.kind === 'ascension') return [{ label: 'Открыть «Вознесение»', target: { to: 'prestige', tab: 'ascension' } }];
+  const target = aimOf(state, goal)?.target;
+  if (target?.to === 'prestige' && target.tab === 'ascension') return [ASCENSION];
+  if (target) return show(target);
   const own = goal.stepId ? STEP_LINKS[goal.stepId]?.(state) : undefined;
   if (own) return own;
   return goal.section ? show({ to: 'section', section: goal.section }) : [];
+}
+
+/**
+ * Кнопки перехода на карточке цели: одна или две, пусто — вести некуда. Что-то мешает — ведём к первому делу: кнопка
+ * приводила к плавильне, которую взять было нельзя, а не к генератору, без которого её не поставить (bigplan 77).
+ */
+export function goalLinks(state: GameState, goal: GoalRef): GoalLink[] {
+  const first = firstTarget(aimOf(state, goal)?.plan ?? []);
+  const links = first ? show(first) : ownLinks(state, goal);
+  // До вознесения ещё ступени, но что нужно всего, написано только на его вкладке.
+  if (goal.kind !== 'ascension' || links[0]?.label === ASCENSION.label) return links;
+  return [...links, ASCENSION];
+}
+
+/** Порядок действий для карточки: что мешает и последним — само задание. Одно дело или одно ожидание списка не стоят. */
+export function goalSteps(state: GameState, goal: GoalRef & Pick<ScenarioGoal, 'brief'>): PlanStep[] {
+  const plan = aimOf(state, goal)?.plan ?? [];
+  if (!plan.some((step) => step.kind === 'do')) return [];
+  return [...plan, { kind: 'do', text: goal.brief, target: ownLinks(state, goal)[0]?.target ?? null }];
 }
 
 /** Раздел, который откроет ссылка: закрытый не предлагают (sectionAccess.ts). null — окно, а не раздел. */

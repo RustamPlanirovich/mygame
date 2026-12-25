@@ -70,6 +70,31 @@ describe('счётчики мастерства', () => {
     expect(S().stats.mastery.manualUpgrades).toBe(1);
   });
 
+  it('«+5» и «МАКС» — тоже улучшения руками, по одному на здание (bigplan 77)', () => {
+    const { spot } = oreAndFree();
+    const finish = () => {
+      for (let i = 0; i < 1200; i++) {
+        vi.advanceTimersByTime(100);
+        S().tick(0.1);
+      }
+    };
+    const rich = () =>
+      useGameStore.setState((s) => {
+        const base = { ...s.grid.buffers.base };
+        for (const id of Object.keys(s.resources)) base[id as keyof typeof base] = '1000000';
+        return { currency: { ...s.currency, credits: D(1e9) }, grid: { ...s.grid, buffers: { ...s.grid.buffers, base } } };
+      });
+    place('generator_mk1', spot[0], spot[1]);
+    finish();
+    rich();
+    S().upgradeBuildingsAt([{ x: spot[0], y: spot[1] }], 5);
+    expect(S().stats.mastery.manualUpgrades).toBe(1);
+    finish();
+    rich();
+    S().maxUpgradeBuildingAt({ x: spot[0], y: spot[1] });
+    expect(S().stats.mastery.manualUpgrades).toBe(2);
+  });
+
   it('снос считает клетки', () => {
     const { spot } = oreAndFree();
     place('generator_mk1', spot[0], spot[1]);

@@ -651,6 +651,7 @@ import {
 } from '../core/constants/combatParams';
 import { ENEMY_TRAITS, createEnemy, enemyDamageFactor, pickMaxHpEnemyIndex } from '../core/systems/waveEnemies';
 import { baseTurretDps, nextWave } from '../core/systems/waveForecast';
+import { defenseStarves, starvedDefenseLine } from '../core/systems/waveAdvice';
 import { baseWaveNotice, firstWaveNotice, platformWaveNotice } from '../core/systems/waveNotices';
 import { closeWave, startWave, waveDamageFactor } from '../core/systems/waveThreat';
 import {
@@ -1149,8 +1150,9 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
     resources: purse.resources,
     currency: { ...state.currency, credits: purse.credits },
     ...patchActiveGrid(state, target, { tileJobs: { ...(grid.tileJobs ?? {}), [k]: job } }, purse.buffers),
-    // Улучшение руками — мастерство Разгона (Scens/19, этап 5). «МАКС» и платформа, как и раньше, не в счёт.
-    ...(maxSteps === 1 && target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
+    // Улучшение руками — мастерство Разгона (Scens/19, этап 5): на сколько уровней разом, не важно — «+5» и «МАКС» счёт
+    // не двигали, а карточка о том молчала (bigplan 77). Платформа, как и раньше, не в счёт.
+    ...(target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
   };
 }
 
@@ -1190,9 +1192,7 @@ function queueUpgrades(state: GameState, coords: readonly GridCoord[], steps: nu
     currency: { ...state.currency, credits: purse.credits },
     ...patchActiveGrid(state, target, { tileJobs }, purse.buffers),
     // Десять улучшений разом — те же десять, что по одному: и в мастерстве Разгона тоже.
-    ...(steps === 1 && target.kind === 'base'
-      ? { stats: bumpMastery(state.stats, 'manualUpgrades', plan.items.length) }
-      : {}),
+    ...(target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades', plan.items.length) } : {}),
   };
 }
 
@@ -4209,6 +4209,9 @@ export const useGameStore = create<GameState>((set, get) => ({
               }),
             );
           }
+          // Под окном «С возвращением!» волна не начинается, а после него даёт осмотреться: она приходила в первую же
+          // секунду, пока окно ещё закрывало карту (bigplan 77).
+          if (state.offlineMining) nextWaveAt = Math.max(nextWaveAt, now + WAVE_INTERVAL_SECONDS.get() * 1000);
           // Start a new wave
           if (now >= nextWaveAt && enemies.length === 0) {
             waveEndsAt = now + WAVE_DURATION_SECONDS.get() * 1000;
@@ -4236,7 +4239,8 @@ export const useGameStore = create<GameState>((set, get) => ({
             : fleet.hasReserve
               ? 'Резерв флота вылетает на помощь. '
               : '';
-          const alarm = baseWaveNotice(nextWave(state), { turrets: turretCount, shields: shieldCount, fleetLine });
+          const energyLine = defenseStarves(state) ? starvedDefenseLine(state) : '';
+          const alarm = baseWaveNotice(nextWave(state), { turrets: turretCount, shields: shieldCount, fleetLine, energyLine });
           if (alarm) baseWaveNotices.push(alarm);
         }
 
@@ -10751,8 +10755,8 @@ function prepareLoadedSave(rawSave: unknown, shiftMs?: number): () => void {
 
   /*
    * Голос ИКАРа (Scens/15, §2). Сейв старее этой секции приходит с пустым `said`, а это признак
-   * нового забега, по которому играется пролог. Для застроенной базы он был бы ложью («энергии
-   * на четыре минуты» при трёх десятках зданий), поэтому помечаем его прозвучавшим молча.
+   * нового забега, по которому играется пролог. Для застроенной базы он был бы ложью («энергии —
+   * на пару построек» при трёх десятках зданий), поэтому помечаем его прозвучавшим молча.
    */
   const icarus = Object.keys(tiles).length > 0 && Object.keys(restored.icarus.said).length === 0
     ? { ...restored.icarus, said: markPrologueSeen(restored.icarus.said, now) }

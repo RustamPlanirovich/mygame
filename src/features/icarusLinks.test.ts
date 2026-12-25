@@ -28,12 +28,12 @@ describe('ссылки реплик', () => {
     for (const id of linkedLineIds()) expect(real.has(id), id).toBe(true);
   });
 
-  it('у каждой реплики главы есть ссылка; чертежи корабля ведут во флот', () => {
+  it('у каждой реплики главы есть ссылка; проект корабля ведёт во флот', () => {
     for (const chapter of CHAPTERS.filter((c) => c.prestigeRequired > 0)) {
       expect(icarusLineLink(`chapter_${chapter.number}`), `глава ${chapter.number}`).not.toBeNull();
     }
-    const blueprints = CHAPTERS.find((c) => c.line.startsWith('Найдены чертежи корабля'))!;
-    expect(icarusLineLink(`chapter_${blueprints.number}`)?.target).toEqual({ kind: 'section', section: 'fleet' });
+    const ship = CHAPTERS.find((c) => c.line.startsWith('Найден проект корабля'))!;
+    expect(icarusLineLink(`chapter_${ship.number}`)?.target).toEqual({ kind: 'section', section: 'fleet' });
   });
 
   it('реплике-настроению ссылка не нужна', () => {
@@ -54,6 +54,12 @@ describe('ссылки реплик', () => {
     expect(useUiStore.getState().catalogBuilding).toBe('generator_mk1');
     // Вкладка каталога, выбранная игроком, остаётся его (bigplan 77).
     expect(useGameStore.getState().uiPrefs.buildPanel.category).toBe('all');
+  });
+
+  it('о полных складах — в «Склад», а не в каталог: там и что полно, и где место (bigplan 77)', () => {
+    followIcarusLink(icarusLineLink('storage_caps')!.target);
+    expect(useUiStore.getState()).toMatchObject({ warehouseOpen: true, section: null });
+    useUiStore.getState().setWarehouseOpen(false);
   });
 
   it('«нет топлива» открывает караван к той самой платформе с её топливом (bigplan 77)', () => {

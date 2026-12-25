@@ -1190,6 +1190,18 @@ body[data-hud] {
   button:is(.hud-touch, .hud-menu-item):not(.icon-btn):not(.tab) {
     min-height: 44px;
   }
+  /* Дело на карточке цели: ссылка строкой в 15 px, а под пальцем должна быть вся строка (bigplan 77). */
+  .hud-goal-step {
+    min-height: 44px;
+    align-items: center;
+  }
+  .hud-goal-step .place-link {
+    padding-block: 14px;
+  }
+  /* Две ссылки рядом: стояли через 21 px, и палец попадал в соседнюю (bigplan 77). */
+  .touch-links .place-link {
+    padding-block: 14px;
+  }
   .hud-topbar-row button:not(.icon-btn):not(.tab) {
     min-height: 0;
   }
