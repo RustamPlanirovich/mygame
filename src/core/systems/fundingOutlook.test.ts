@@ -41,6 +41,49 @@ describe('когда закроется взнос', () => {
     expect(one('steel', 1000).full).toBe(false);
   });
 
+  const station = initial.buildings.find((b) => b.production?.energy?.gt(0))!;
+  /** Плавильня на поле, сырья вдоволь, место для стали — сколько скажут. */
+  const smelter = (stock: number, max: number) => {
+    const maker = get().buildings.find((b) => b.production?.steel)!;
+    set({
+      buildings: get().buildings.map((b) => (b.id === maker.id ? { ...b, count: 1 } : b)),
+      grid: { ...get().grid, tiles: { '5,5': maker.id, '5,6': station.id } },
+      energyEfficiency: 1,
+    });
+    for (const input of Object.keys(maker.consumption ?? {}) as ResourceType[]) flow(input, 1e6, 0);
+    flow('steel', stock, 0, max);
+    return maker;
+  };
+
+  it('склад полон, а плавильня стоит: срок — по её выпуску, а не по нулю на складе (bigplan 77)', () => {
+    const maker = smelter(500, 500);
+    const { perSecond, seconds, source, waits, full } = one('steel', 1000);
+    expect(perSecond.toNumber()).toBeCloseTo(maker.production!.steel!.toNumber(), 5);
+    expect(seconds).toBeCloseTo(500 / perSecond.toNumber(), 3);
+    expect([source, waits, full]).toEqual([null, false, true]);
+    expect(slowestText([one('steel', 1000)])).toContain('дольше всего — Сталь');
+  });
+
+  it('дрожь полного склада приходом не считается: ни «ещё ≈ годы», ни упрёка плавильне', () => {
+    smelter(499.9, 500);
+    flow('steel', 499.9, 0.00001, 500);
+    const line = one('steel', 1000);
+    expect(line.seconds).toBeLessThan(3600 * 24);
+    expect(slowestText([line])).not.toContain('не прибывает');
+  });
+
+  it('всё, что делают, тут же съедают: срока нет, но и «не прибывает» — неправда', () => {
+    const maker = smelter(500, 500);
+    const eater = get().buildings.find((b) => b.consumption?.steel && !b.production?.steel)!;
+    set({
+      buildings: get().buildings.map((b) => (b.id === eater.id ? { ...b, count: 1, consumption: { steel: D(100) } } : b)),
+      grid: { ...get().grid, tiles: { '5,5': maker.id, '5,6': station.id, '6,6': eater.id } },
+    });
+    const line = one('steel', 1000);
+    expect(line).toMatchObject({ waits: true, seconds: null, source: null });
+    expect(slowestText([line])).toBe('ждёт взноса: Сталь, склад полон');
+  });
+
   it('не производится — называет, чем делают: открытое здание ссылкой в каталог', () => {
     flow('steel', 0, 0);
     set({ research: { ...get().research, technologies: { ...get().research.technologies, basic_processing: true } }, scenario: { ...get().scenario, unlockedAll: true } });

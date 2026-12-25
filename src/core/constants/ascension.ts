@@ -166,7 +166,7 @@ export const ascensionMultipliersFor = (count: number): AscensionMultipliers => 
 /** Что открывает каждое вознесение и где это искать. Порядок — порядок открытия. */
 export const ASCENSION_UNLOCKS: readonly { id: keyof AscensionUnlocks; count: number; label: string; where: string }[] = [
   { id: 'infiniteResearch', count: 1, label: 'повторяемые исследования', where: 'раздел «Исследования»' },
-  { id: 'buildingEvolution', count: 2, label: 'эволюция зданий', where: 'карточка здания максимального уровня' },
+  { id: 'buildingEvolution', count: 2, label: 'эволюция зданий', where: 'карточка здания, начиная с двадцатого уровня' },
   { id: 'proceduralGalaxies', count: 3, label: 'процедурные галактики', where: 'раздел «Галактики»' },
 ];
 

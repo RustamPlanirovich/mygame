@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
 import {
   INITIAL_AEGIS, INITIAL_FLEET, INITIAL_GALAXIES, INITIAL_INTERGALACTIC_LOGISTICS, INITIAL_MEGASTRUCTURES, INITIAL_META,
-  INITIAL_POLITICS, INITIAL_PRODUCTION_MATRIX, INITIAL_STAR_CHART,
+  INITIAL_POLITICS, INITIAL_PRODUCTION_MATRIX, INITIAL_RESEARCH, INITIAL_STAR_CHART,
 } from '../constants/initialState';
 import type { QuantumPointsInput } from '../constants/prestige';
 import { bankPoints, runLossLines, type RunLossFacts } from './runLoss';
@@ -20,6 +20,8 @@ const empty: RunLossFacts = {
     productionMatrix: INITIAL_PRODUCTION_MATRIX,
     aegis: INITIAL_AEGIS,
     starChart: INITIAL_STAR_CHART,
+    research: INITIAL_RESEARCH,
+    grid: { tiles: {}, tileEvolutionLevels: {} } as unknown as RunLossFacts['run']['grid'],
   },
 };
 const withRun = (run: object): RunLossFacts => ({ ...empty, run: { ...empty.run, ...run } as RunLossFacts['run'] });
@@ -53,6 +55,15 @@ describe('что сгорит при перезапуске (bigplan 71)', () =>
       'политики: 2 действующие',
       'ядро ИКАРа: 2 уровня улучшений, 12 деталей матрицы',
     ]);
+  });
+
+  it('называет улучшения ИИ и эволюцию: их тоже покупали (bigplan 77)', () => {
+    const levels = Object.fromEntries(Object.keys(INITIAL_RESEARCH.levels).map((id, i) => [id, i < 2 ? 3 : 0]));
+    expect(runLossLines(withRun({
+      research: { ...INITIAL_RESEARCH, levels },
+      // Запись снесённого здания не в счёт: терять там уже нечего.
+      grid: { tiles: { '1,1': 'mine', '2,1': 'mine' }, tileEvolutionLevels: { '1,1': 1, '2,1': 0, '9,9': 2 } },
+    }))).toEqual(['эволюция: 1 здание, оплаченная ступень не вернётся', 'ядро ИКАРа: 6 уровней улучшений']);
   });
 });
 

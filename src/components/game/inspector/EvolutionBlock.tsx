@@ -89,6 +89,8 @@ export function EvolutionBlock({ ctx }: { ctx: BuildingTileContext }) {
               .join(' · ')}
           </p>
         )}
+        {/* Платят тем, что переживает перезапуск, а сама она — нет (bigplan 77). */}
+        <p className="text-content-muted">Действует до перезапуска: здание уйдёт вместе с базой.</p>
         <button type="button" disabled={reason !== null} onClick={() => evolve(coord)} className="btn btn-info btn-block hud-touch">
           Эволюционировать
         </button>

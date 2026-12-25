@@ -40,7 +40,7 @@ export function formatFunds(funds: Funds<string>): string {
 export type RunLossState = Pick<
   GameState,
   | 'megastructures' | 'galaxies' | 'fleet' | 'intergalacticLogistics' | 'currency' | 'politics'
-  | 'meta' | 'productionMatrix' | 'aegis' | 'starChart'
+  | 'meta' | 'productionMatrix' | 'aegis' | 'starChart' | 'research' | 'grid'
 >;
 
 export interface RunLossFacts {
@@ -80,7 +80,8 @@ function spaceAndPowerLines(run: RunLossState): string[] {
   const policies = politics.activePolicies.length;
   if (policies > 0) lines.push(`политики: ${policies} ${plural(policies, 'действующая', 'действующие', 'действующих')}`);
 
-  const coreLevels = sum(run.productionMatrix.levels) + sum(run.aegis.levels) + sum(run.starChart.levels);
+  // «Улучшения ИИ» лежат в `research.levels`: их сброс и забывал назвать, а это уровни за тысячи ОИ (bigplan 77).
+  const coreLevels = sum(run.research.levels) + sum(run.productionMatrix.levels) + sum(run.aegis.levels) + sum(run.starChart.levels);
   const blueprints = Math.floor(run.meta.blueprints.toNumber());
   const core = [
     coreLevels > 0 && `${coreLevels} ${plural(coreLevels, 'уровень', 'уровня', 'уровней')} улучшений`,
@@ -123,6 +124,9 @@ export function runLossLines({ bank, run }: RunLossFacts): string[] {
     if (!hasFunds(funds) || building.includes(id)) continue;
     lines.push(`взносы, ${MEGASTRUCTURES[id].name}: ${formatFunds(funds)}`);
   }
+  // Эволюция куплена за QP, а QP перезапуск переживают: без строки её считали такой же вечной (bigplan 77).
+  const evolved = Object.entries(run.grid.tileEvolutionLevels ?? {}).filter(([key, level]) => level > 0 && run.grid.tiles[key]).length;
+  if (evolved > 0) lines.push(`эволюция: ${evolved} ${plural(evolved, 'здание', 'здания', 'зданий')}, оплаченная ступень не вернётся`);
   lines.push(...spaceAndPowerLines(run));
   return lines;
 }
