@@ -346,6 +346,15 @@ body[data-hud] {
   height: 36px;
   border-color: var(--edge);
 }
+/* На телефоне строка сама ростом под палец, а чип — ровно по ней (bigplan 77). */
+@media (max-width: 767px) {
+  .hud-topbar-row {
+    height: 44px;
+  }
+  .hud-topbar-row--low {
+    height: 40px;
+  }
+}
 .hud-topbar .badge {
   font-size: 11px;
 }
@@ -1204,7 +1213,9 @@ body[data-hud] {
     padding-block: 14px;
     margin-block: 0;
   }
-  .hud-topbar-row button:not(.icon-btn):not(.tab) {
+  /* Столько же :not, сколько у общего правила в index.css: иначе оно тяжелее, чипы вылезают за строку, а кредиты
+     новичка (не кнопка) стоят на 3 px выше соседей. */
+  .hud-topbar-row button:not(.icon-btn):not(.tab):not(.btn-xs):not(.place-link) {
     min-height: 0;
   }
 }

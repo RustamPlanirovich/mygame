@@ -6,12 +6,17 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { HELP_ARTICLES } from '../../components/game/help/articles';
+import { MENU_FOOTER, MENU_GROUPS, menuItemLabel } from './menu';
 import { SCENARIO } from './scenario';
 import { SECTION_LABEL } from './sectionLabels';
 
 /** Не разделы меню, а части экрана, которые текст называет разделом. */
 const PARTS = new Set(['Оборона']);
-const known = new Set<string>(Object.values(SECTION_LABEL));
+// «Склад» — пункт меню без своего номера раздела: игрок ищет его там же, где остальные.
+const known = new Set<string>([
+  ...Object.values(SECTION_LABEL),
+  ...[...MENU_GROUPS.flatMap((g) => g.items), ...MENU_FOOTER].map(menuItemLabel),
+]);
 
 /** «Раздел „Бой“», «в разделе …», «панель …», «Панели „Галактики“ и „Платформы“». */
 const NAMED = /(?:[Рр]аздел(?:е|а|ы|ом)?|[Пп]анел(?:ь|и|ью)) «([^»]+)»(?: и «([^»]+)»)?/g;

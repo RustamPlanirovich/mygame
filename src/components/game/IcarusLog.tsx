@@ -213,7 +213,8 @@ export function IcarusLog() {
                 <ChevronUp size={13} className="shrink-0 text-cyber-text-dim" />
               ))}
           </button>
-          {!tall && !expanded && shownLink && (
+          {/* Рука занята — на узком экране ссылка съедала бы реплику, а нажимать её сейчас незачем. */}
+          {!tall && !expanded && shownLink && !(busy && small) && (
             <span className="pr-2">
               <IcarusLinkButton link={shownLink} />
             </span>
