@@ -67,6 +67,8 @@ export const OfflineMiningModal: React.FC = () => {
     [report, buildings],
   );
   if (!story) return null;
+  // База могла простоять всё время: «Забрать» под списком трат обещало бы то, чего нет.
+  const came = story.came.length > 0;
 
   return (
     <Modal
@@ -77,7 +79,7 @@ export const OfflineMiningModal: React.FC = () => {
       footer={
         <div className="flex flex-wrap gap-2">
           <button type="button" data-autofocus onClick={close} className="btn-primary flex-1">
-            Забрать
+            {came ? 'Забрать' : 'Понятно'}
           </button>
           {story.storesFull && (
             <button
@@ -88,7 +90,7 @@ export const OfflineMiningModal: React.FC = () => {
                 followGoalLink({ target: { to: 'warehouse' } });
               }}
             >
-              Забрать и открыть «Склад»
+              {came ? 'Забрать и открыть «Склад»' : 'Открыть «Склад»'}
             </button>
           )}
         </div>
