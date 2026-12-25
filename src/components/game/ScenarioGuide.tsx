@@ -18,6 +18,9 @@
  *
  * СОВСЕМ НЕ ИСЧЕЗАЕТ (bigplan 73): в настройках от неё можно оставить одну строку «Цель: …». Кнопка,
  * которая прятала цели и заодно открывала все разделы, тоже там.
+ *
+ * ПОСЛЕ ДОЛГОГО ПЕРЕРЫВА карточка приходит развёрнутой, как бы её ни оставили: вернувшийся через три недели видел
+ * обрезанную строку и не помнил, на чём остановился (bigplan 77). Сохранённое «свёрнуто» при этом не меняется.
  */
 
 import { useEffect, useState } from 'react';
@@ -36,10 +39,14 @@ import { goalLinks } from '../../core/systems/goalLinks';
 import { FLASH_MS, flashLeft, lastStepDone } from '../../core/systems/scenarioFlash';
 import { rewardText, scenarioGoal } from '../../core/systems/scenarioGoal';
 import { useBackLayer } from '../../hooks/useBackLayer';
+import { GoalSteps, useGoalSteps } from './GoalSteps';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 
 /** Телефон стоймя или боком: карточка в полный рост закрывает поле. */
 const SMALL_SCREEN = '(max-width: 767px), (max-height: 500px)';
+
+/** Дольше — «на чём я остановился» уже не помнят. */
+const LONG_AWAY_SECONDS = 24 * 3600;
 
 export function ScenarioGuide() {
   const dismissed = useGameStore((s) => s.scenario.dismissed);
@@ -52,6 +59,7 @@ export function ScenarioGuide() {
       isSectionOpen('quests', selectChapterPrestige(s), s.scenario) ? readyQuestRewards(s.quests.activeQuests) : null,
     ),
   );
+  const steps = useGoalSteps(goal);
   const setCollapsed = useGameStore((s) => s.setScenarioCollapsed);
   const restore = useGameStore((s) => s.restoreScenario);
   const openSection = useUiStore((s) => s.open);
@@ -60,10 +68,20 @@ export function ScenarioGuide() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const sectionOpen = useUiStore((s) => s.section !== null);
   const inHand = useGameStore((s) => Boolean(activeGridOf(s).grid.selectedBuildId));
+  const longAway = useGameStore((s) => (s.offlineMining?.elapsedSeconds ?? 0) >= LONG_AWAY_SECONDS);
+  const [reminding, setReminding] = useState(longAway);
   useEffect(() => {
-    if (sectionOpen || inHand) setMobileOpen(false);
+    if (longAway) setReminding(true);
+  }, [longAway]);
+  useEffect(() => {
+    if (!sectionOpen && !inHand) return;
+    setMobileOpen(false);
+    setReminding(false);
   }, [sectionOpen, inHand]);
-  useBackLayer(small && mobileOpen, () => setMobileOpen(false));
+  useBackLayer(small && (mobileOpen || reminding), () => {
+    setMobileOpen(false);
+    setReminding(false);
+  });
 
   /*
    * Вспышка выполненного шага. Признак — свежее уведомление тика «Цель выполнена», а не рост
@@ -96,11 +114,24 @@ export function ScenarioGuide() {
 
   if (inSandbox || !goal) return null;
 
-  const collapsed = dismissed || (small ? !mobileOpen : savedCollapsed);
+  const collapsed = !reminding && (dismissed || (small ? !mobileOpen : savedCollapsed));
   const toggleCollapsed = () => {
+    if (reminding) {
+      setReminding(false);
+      setMobileOpen(false);
+      if (!dismissed) setCollapsed(true);
+      return;
+    }
     if (dismissed) restore();
     if (small) setMobileOpen((v) => dismissed || !v);
     else if (!dismissed) setCollapsed(!savedCollapsed);
+  };
+
+  /** Открывалось пустое поле, и вопрос начинали с пересказа цели. Начатое письмо не трогаем (bigplan 77). */
+  const askAboutGoal = () => {
+    const ui = useUiStore.getState();
+    if (!ui.contactDrafts.own?.trim()) ui.setContactDraft('own', `Цель «${goal.brief}»: `);
+    openSection('contact');
   };
 
   return (
@@ -122,8 +153,9 @@ export function ScenarioGuide() {
           title={collapsed ? 'Развернуть' : 'Свернуть'}
         >
           <Target size={13} className="shrink-0 text-cyber-green" />
-          <span className={`min-w-0 flex-1 text-xs leading-snug text-cyber-green ${dismissed ? 'truncate' : ''}`}>
-            {dismissed ? `Цель: ${goal.task}` : goal.task}
+          <span className={`min-w-0 flex-1 text-xs leading-snug text-cyber-green ${collapsed && dismissed ? 'truncate' : ''}`}>
+            {/* Развёрнутой хватает самого задания: с чего начать, стоит под ним по порядку. */}
+            {collapsed && dismissed ? `Цель: ${goal.task}` : !collapsed && steps.length > 0 ? goal.brief : goal.task}
           </span>
           <span
             className="shrink-0 font-mono text-[11px] tabular-nums text-cyber-text-dim"
@@ -145,8 +177,10 @@ export function ScenarioGuide() {
             {/* Зачем: собственно обучение механике */}
             <p className="mt-1 text-[11px] leading-snug text-cyber-text">{goal.why}</p>
 
-            {/* Где: ровно то, что просили в задании */}
-            {goal.where && (
+            {steps.length > 0 && <GoalSteps steps={steps} />}
+
+            {/* Где: ровно то, что просили в задании. У порядка действий место — ссылка в каждой строке. */}
+            {goal.where && steps.length === 0 && (
               <p className="mt-1.5 text-[11px] leading-snug text-cyber-text-dim">
                 <span className="text-cyber-blue">Где: </span>
                 {goal.where}
@@ -183,7 +217,7 @@ export function ScenarioGuide() {
                 </button>
               ))}
               {/* Застрявшему в первой главе спросить больше негде: чат открывает вторая (bigplan 65). */}
-              <button type="button" className="hud-touch btn btn-xs" onClick={() => openSection('contact')}>
+              <button type="button" className="hud-touch btn btn-xs" onClick={askAboutGoal}>
                 Спросить
               </button>
             </div>
