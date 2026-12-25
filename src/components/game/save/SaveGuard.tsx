@@ -7,20 +7,15 @@
  */
 import { useEffect } from 'react';
 import { ConfirmDialog } from '../ConfirmDialog';
-import { loadOtherVersion, playHere } from '../../../features/saveActions';
+import { watchPlayerActivity } from '../../../features/playerActivity';
 import { closeSaveSession, useSaveSession } from '../../../features/saveRevision';
 import { ReloginDialog } from './ReloginDialog';
+import { SaveConflict } from './SaveConflict';
 import { useSaveGuard } from './saveGuardStore';
 
 const reloadPage = () => {
   closeSaveSession();
   window.location.reload();
-};
-
-const whenText = (iso: string | null): string => {
-  const at = iso ? new Date(iso) : null;
-  if (!at || Number.isNaN(at.getTime())) return '';
-  return ` в ${at.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
 };
 
 export function SaveGuard({ email }: { email: string }) {
@@ -30,40 +25,19 @@ export function SaveGuard({ email }: { email: string }) {
   const dismiss = useSaveGuard((s) => s.dismiss);
   const reopen = useSaveGuard((s) => s.reopen);
 
+  // Спору двух вкладок нужно, когда здесь в последний раз что-то делали, — слушаем с самого начала игры.
+  useEffect(() => watchPlayerActivity(), []);
+
   // «Не сейчас» относится к одному вопросу: следующий должен показаться сам.
+  // `mustLoad` — уже другой вопрос: «Играть здесь» нажали, а там тем временем провели операцию с сейфом.
+  const question = halt && `${halt.kind}${halt.mustLoad ? '!' : ''}`;
   useEffect(() => {
-    if (halt || authLost) reopen();
-  }, [halt, authLost, reopen]);
+    if (question || authLost) reopen();
+  }, [question, authLost, reopen]);
 
   if (dismissed) return null;
 
-  if (halt?.kind === 'foreign') {
-    return (
-      <ConfirmDialog
-        isOpen
-        title="Партию продолжили в другом месте"
-        message={
-          `Сохранение изменили${whenText(halt.updatedAt)}: в другой вкладке, на другом устройстве или через поддержку. ` +
-          'Эта вкладка пока ничего не записывает.\n\n' +
-          '«Загрузить ту» — открыть изменённую партию. Сделанное здесь после последнего сохранения пропадёт.\n' +
-          (halt.mustLoad
-            ? 'Там провели операцию с сейфом биржи, поэтому продолжить можно только ту партию: здесь эти ресурсы посчитались бы дважды или пропали.'
-            : '«Играть здесь» — оставить то, что на этом экране. Та версия останется в истории сохранений.')
-        }
-        type="warning"
-        confirmText="Загрузить ту"
-        showCancel={!halt.mustLoad}
-        cancelText="Играть здесь"
-        onConfirm={() => void loadOtherVersion()}
-        onCancel={() => {
-          // Ответ дан — окно убираем сразу, не дожидаясь сервера: второй клик записал бы ещё раз.
-          dismiss();
-          void playHere();
-        }}
-        onDismiss={dismiss}
-      />
-    );
-  }
+  if (halt?.kind === 'foreign') return <SaveConflict halt={halt} onDismiss={dismiss} />;
 
   if (halt) {
     const gone = halt.kind === 'slot-gone';

@@ -1502,11 +1502,14 @@ export interface GameState {
    */
   saveGame: (reason?: import('../features/savePolicy').SaveReason) => Promise<import('../features/savePolicy').SaveResult>;
   saveGameManual: (saveName: string) => Promise<{ ok: boolean; save?: any; error?: string }>;
-  getSavesList: () => Promise<{ ok: boolean; saves?: any[]; error?: string }>;
+  /** `ofSlot` — чьи сохранения, когда партия вкладки не открылась и слота у неё ещё нет. */
+  getSavesList: (ofSlot?: number | null) => Promise<{ ok: boolean; saves?: any[]; error?: string }>;
   /** Открыть копию. `accepted` — изменения сейфа биржи, с которыми игрок согласился. */
   loadGameFromSave: (
     saveId: number,
     accepted?: import('../features/savePolicy').VaultChange[],
+    /** Что открываем — подпись версии, в которую уйдёт прежняя партия. */
+    detail?: string,
   ) => Promise<{ ok: true } | { ok: false; error: string; changes?: import('../features/savePolicy').VaultChange[] }>;
   deleteSave: (saveId: number) => Promise<{ ok: boolean; error?: string }>;
   /** Записывает текущее состояние поверх существующего слота (PUT /api/saves). */
@@ -1632,6 +1635,8 @@ export interface GameState {
   unlockAllSections: () => void;
   /** Карта дня (Scens/19, этап 7): новый забег на общей раскладке дня. */
   startDailyRun: (day: string, seed: number) => void;
+  /** Новая игра сразу в песочнице: только в свежей игре, прежнее состояние стирается. */
+  startSandboxRun: () => void;
   /** Счёт отправлен — второй раз не отправлять. */
   markDailySubmitted: (score: number) => void;
   /** Вернуть сценарий тем, кто его закрыл. */

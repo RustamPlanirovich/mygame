@@ -26,7 +26,7 @@ describe('тело запроса', () => {
   it('большой сейв уходит сжатым и распаковывается в то же самое', async () => {
     const calls = capture();
     const data = { note: 'база '.repeat(40_000) };
-    await putSave({ saveType: 'auto', data, writerId: 'w' });
+    await putSave({ saveType: 'auto', data, fileRun: null, writerId: 'w' });
     expect((calls[0].headers as Record<string, string>)['Content-Encoding']).toBe('gzip');
     const body = Buffer.from(calls[0].body as ArrayBuffer);
     expect(body.length).toBeLessThan(10_000);
@@ -35,9 +35,9 @@ describe('тело запроса', () => {
 
   it('маленький и браузер без CompressionStream — обычным текстом', async () => {
     const calls = capture();
-    await putSave({ saveType: 'auto', data: { a: 1 }, writerId: 'w' });
+    await putSave({ saveType: 'auto', data: { a: 1 }, fileRun: null, writerId: 'w' });
     vi.stubGlobal('CompressionStream', undefined);
-    await putSave({ saveType: 'auto', data: { note: 'x'.repeat(200_000) }, writerId: 'w' });
+    await putSave({ saveType: 'auto', data: { note: 'x'.repeat(200_000) }, fileRun: null, writerId: 'w' });
     for (const call of calls) {
       expect((call.headers as Record<string, string>)['Content-Encoding']).toBeUndefined();
       expect(typeof call.body).toBe('string');
@@ -72,7 +72,7 @@ it('зависший запрос заканчивается по сроку, а
 it('working не прислан и working = null — разные ответы', () => {
   expect(readWorking(undefined)).toBeUndefined();
   expect(readWorking(null)).toBeNull();
-  expect(readWorking({ saveId: 4, revision: 2, writerId: null })).toEqual({ saveId: 4, revision: 2, writerId: null, updatedAt: null, vaultSeq: null });
+  expect(readWorking({ saveId: 4, revision: 2, writerId: null })).toEqual({ saveId: 4, revision: 2, fileRun: null, writerId: null, updatedAt: null, vaultSeq: null });
 });
 
 describe('локальный снимок', () => {

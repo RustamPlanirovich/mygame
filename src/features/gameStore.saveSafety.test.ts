@@ -12,6 +12,8 @@ let server: ReturnType<typeof createFakeSaveServer>;
 /** Сейв развитой базы: 5000 кредитов против стартовых. */
 let saved: Record<string, any>;
 const yes = async () => true;
+/** Версия из списка истории: у поддельного сервера номер — порядковый. */
+const version = (id: number) => ({ id, savedAt: '2026-12-23T10:00:00.000Z' });
 const creditsOf = (row: { data: any } | null | undefined) => Number(row?.data.currency.credits);
 
 const useServer = (options?: Parameters<typeof createFakeSaveServer>[0]) => {
@@ -287,8 +289,11 @@ describe('ручные сохранения — отдельные копии (�
     Object.assign(working, { writerId: 'phone', revision: working.revision + 1, data: { ...saved, currency: { ...saved.currency, credits: '9000' } } });
     await tab.save();
     expect(tab.session().halt).toMatchObject({ kind: 'foreign' });
-    expect(await tab.actions.openSaveCopy(working.id, yes)).toEqual({ ok: true });
+    // Партия этой вкладки в ту строку уже не запишется — ложится копией, а не пропадает (bigplan 77).
+    const opened = await tab.actions.openSaveCopy(working.id, yes);
+    expect(opened).toEqual({ ok: true, partyKeptAs: expect.stringMatching(/^С этой вкладки, /) });
     expect(tab.credits()).toBe(9000);
+    expect(creditsOf(server.state.rows.find((r) => r.type === 'manual'))).toBe(6000);
   });
 
   it('прежняя версия открывается одним шагом: партия возвращается, нынешняя — в истории, лишней копии нет', async () => {
@@ -297,7 +302,7 @@ describe('ручные сохранения — отдельные копии (�
     const tab = await openTab();
     await tab.load();
     tab.setCredits(6000);
-    expect(await tab.actions.openSaveVersion(1, yes)).toEqual({ ok: true });
+    expect(await tab.actions.openSaveVersion(version(1), yes)).toEqual({ ok: true });
     expect(tab.credits()).toBe(100);
     expect(server.state.rows).toEqual([working]);
     expect(creditsOf(working)).toBe(100);
@@ -309,10 +314,10 @@ describe('ручные сохранения — отдельные копии (�
     server.state.history.push({ ...working, data: { ...saved, saveVersion: 99_999 } });
     const tab = await openTab();
     await tab.load();
-    expect(await tab.actions.openSaveVersion(1, yes)).toMatchObject({ ok: false, keptAs: 'Из истории' });
+    expect(await tab.actions.openSaveVersion(version(1), yes)).toMatchObject({ ok: false, keptAs: expect.stringMatching(/^Версия 23\.12 в /) });
     expect(tab.credits()).toBe(5000);
     expect(server.state.rows.filter((r) => r.type === 'manual')).toHaveLength(1);
-    expect(await tab.actions.openSaveVersion(77, yes)).toMatchObject({ ok: false, error: 'HISTORY_NOT_FOUND' });
+    expect(await tab.actions.openSaveVersion(version(77), yes)).toMatchObject({ ok: false, error: 'HISTORY_NOT_FOUND' });
   });
 
   it('импортировали и отложили — при следующем входе открывается своя партия, а не файл', async () => {
@@ -483,4 +488,147 @@ it('сейв новой сборки старая вкладка не откры
   expect(await tab.load()).toMatchObject({ ok: false, error: 'CLIENT_OUTDATED' });
   expect(await tab.save()).toMatchObject({ ok: false });
   expect(row.revision).toBe(1);
+});
+
+/*
+ * Сделанное здесь не пропадает, когда строку держит другая вкладка (bigplan 77). Раньше «Открыть», «Выйти» и «Новая игра»
+ * в такой вкладке теряли её партию: одни — молча, другие — обещая, что она сохранится.
+ */
+describe('вкладка, которую остановили', () => {
+  /** Партию продолжили на телефоне, а здесь накопили 6000. */
+  const halted = async () => {
+    const working = server.addRow({ data: saved });
+    const tab = await openTab();
+    await tab.load();
+    tab.setCredits(6000);
+    Object.assign(working, { writerId: 'phone', revision: working.revision + 1 });
+    await tab.save();
+    expect(tab.session().halt).toMatchObject({ kind: 'foreign' });
+    return { tab, working };
+  };
+  const copies = () => server.state.rows.filter((r) => r.type === 'manual');
+
+  it('уход: предлагает копию, кладёт её и отпускает; «Остаться» не кладёт ничего', async () => {
+    const { tab } = await halted();
+    const asked: string[] = [];
+    const answer = (agreed: boolean) => async (q: { title: string }) => (asked.push(q.title), agreed);
+    expect(await tab.actions.keepProgressBeforeLeaving(answer(false))).toBe(false);
+    expect(copies()).toHaveLength(0);
+    expect(await tab.actions.keepProgressBeforeLeaving(answer(true))).toBe(true);
+    expect(copies().map(creditsOf)).toEqual([6000]);
+    expect(new Set(asked)).toEqual(new Set(['Партия открыта в другом месте']));
+  });
+
+  it('копия не легла — уйти можно, только согласившись потерять', async () => {
+    const { tab } = await halted();
+    server.fail('PUT /api/saves', { status: 413, error: 'PAYLOAD_TOO_LARGE' }, { status: 413, error: 'PAYLOAD_TOO_LARGE' });
+    const answers = [true, false];
+    const asked: string[] = [];
+    expect(await tab.actions.keepProgressBeforeLeaving(async (q) => (asked.push(q.confirmText ?? ''), answers.shift()!))).toBe(false);
+    expect(asked).toEqual(['Отложить копией и уйти', 'Уйти без сохранения']);
+  });
+
+  it('открытие копии: партия вкладки ложится рядом; передумал у вопроса о сейфе — лишней копии нет', async () => {
+    const { tab } = await halted();
+    const other = server.addRow({ type: 'manual', name: 'до вклада', data: saved, vaultSeq: 0 });
+    // После копии в сейф внесли: её открытие спросит о возврате.
+    server.state.vaultSeq.set(1, 1);
+    server.state.vault.steel = 5;
+    server.state.vaultOps.set('x', { kind: 'deposit', resource: 'steel', amount: '5', slotId: 1, vaultSeq: 1 });
+    expect(await tab.actions.openSaveCopy(other.id, async () => false)).toEqual({ ok: false, error: 'CANCELLED' });
+    expect(copies()).toEqual([other]);
+    expect(await tab.actions.openSaveCopy(other.id, yes)).toMatchObject({ ok: true, partyKeptAs: expect.any(String) });
+    expect(copies().map(creditsOf).sort()).toEqual([5000, 6000]);
+  });
+
+  it('две копии в одну минуту не спорят из-за имени', async () => {
+    const { tab } = await halted();
+    const first = await tab.actions.keepPartyAsCopy();
+    const second = await tab.actions.keepPartyAsCopy();
+    expect(first.ok && second.ok && second.name).toBe(`${first.ok && first.name} (2)`);
+  });
+
+  it('«Играть здесь»: пока игрок думал, там внесли в сейф — записи нет, вопрос задаётся снова', async () => {
+    const { tab, working } = await halted();
+    expect(tab.session().halt?.mustLoad).toBe(false);
+    server.state.vaultSeq.set(1, 1);
+    working.revision++;
+    const puts = server.state.puts.length;
+    await tab.actions.playHere();
+    expect(tab.session().halt).toMatchObject({ kind: 'foreign', mustLoad: true, revision: working.revision });
+    expect(server.state.puts).toHaveLength(puts);
+  });
+});
+
+it('передумал открывать прежнюю версию — служебная копия убрана (bigplan 77)', async () => {
+  const working = server.addRow({ data: saved, vaultSeq: 1 });
+  server.state.vaultSeq.set(1, 1);
+  server.state.vault.steel = 5;
+  server.state.vaultOps.set('x', { kind: 'deposit', resource: 'steel', amount: '5', slotId: 1, vaultSeq: 1 });
+  server.state.history.push({ ...working, vaultSeq: 0 });
+  const tab = await openTab();
+  await tab.load();
+  expect(await tab.actions.openSaveVersion(version(1), async () => false)).toEqual({ ok: false, error: 'CANCELLED' });
+  expect(server.state.rows).toEqual([working]);
+});
+
+describe('перезапуск забега (bigplan 77)', () => {
+  it('станция записана перед сбросом, новый забег — сразу после, и прежняя лежит в истории', async () => {
+    const working = server.addRow({ data: saved });
+    const tab = await openTab();
+    await tab.load();
+    tab.setCredits(7777);
+    const restart = vi.fn(() => tab.store.setState((s) => ({ prestige: { ...s.prestige, prestigeCount: 1 } })));
+    // Второе нажатие, пока пишется первое, второго сброса не делает.
+    await Promise.all([tab.actions.restartRun(restart), tab.actions.restartRun(restart)]);
+    await settle();
+    expect(restart).toHaveBeenCalledTimes(1);
+    expect(creditsOf(server.state.history.at(-1))).toBe(7777);
+    expect(working.data.prestige.prestigeCount).toBe(1);
+  });
+});
+
+describe('F5 открывает игру этой вкладки (bigplan 77)', () => {
+  const reopen = async (storage: Storage, userId = 1) => {
+    const tab = await openTab(userId, storage);
+    await tab.load();
+    return tab;
+  };
+
+  it('рядом открыли другую — здесь после перезагрузки прежняя, а новая вкладка берёт последнюю', async () => {
+    useServer({ slots: [1, 2], currentSlotId: 1 });
+    server.addRow({ slotId: 1, data: saved });
+    server.addRow({ slotId: 2, data: { ...saved, currency: { ...saved.currency, credits: '200' } } });
+    const mine = createFakeStorage();
+    await reopen(mine);
+    server.state.currentSlotId = 2;
+    expect((await reopen(mine)).session().slotId).toBe(1);
+    expect((await reopen(createFakeStorage())).session().slotId).toBe(2);
+    // В этой же вкладке вошёл другой игрок: чужая игра ему не открывается.
+    expect((await reopen(mine, 9)).session().slotId).toBe(2);
+  });
+
+  it('ушли в другую игру — память вкладки её не держит', async () => {
+    useServer({ slots: [1, 2], currentSlotId: 1 });
+    server.addRow({ slotId: 1, data: saved });
+    server.addRow({ slotId: 2, data: saved });
+    const mine = createFakeStorage();
+    const tab = await reopen(mine);
+    tab.closeSession();
+    server.state.currentSlotId = 2;
+    expect((await reopen(mine)).session().slotId).toBe(2);
+  });
+
+  it('игру удалили — открывается последняя, и об этом сказано', async () => {
+    useServer({ slots: [1, 2], currentSlotId: 1 });
+    server.addRow({ slotId: 1, data: saved });
+    server.addRow({ slotId: 2, data: saved });
+    const mine = createFakeStorage();
+    await reopen(mine);
+    server.slots.delete(1);
+    server.state.currentSlotId = 2;
+    const tab = await reopen(mine);
+    expect(tab.session()).toMatchObject({ loaded: true, slotId: 2 });
+    expect(tab.game().galaxies.notifications.map((n) => n.title)).toContain('Открыта другая ваша игра');
+  });
 });

@@ -4,8 +4,11 @@
  */
 import { vi } from 'vitest';
 import { D } from '../../core/math/format';
+import { createFakeStorage } from './fakeSaveServer';
 
-export async function openTab(userId = 1) {
+/** `storage` — sessionStorage вкладки: у каждой свой, а F5 — это новая вкладка с прежним. */
+export async function openTab(userId = 1, storage: Storage = createFakeStorage()) {
+  vi.stubGlobal('sessionStorage', storage);
   vi.resetModules();
   const [{ useGameStore, snapshotWorkingSave }, session, actions] = await Promise.all([
     import('../gameStore'),

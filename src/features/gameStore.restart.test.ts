@@ -8,6 +8,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useGameStore } from './gameStore';
 import { resetRunFinance } from './financeStore';
+import { patchSaveSession } from './saveRevision';
 import { ascensionSummaryNow, prestigeSummaryNow, sandboxExitSummaryNow } from './restartFacts';
 import { D } from '../core/math/format';
 import { SCENARIO_IDS } from '../core/constants/scenario';
@@ -105,6 +106,27 @@ describe('вопрос «Начать новый забег?»', () => {
   });
 });
 
+describe('песочница отдельной игрой (bigplan 77)', () => {
+  it('начинается на «Творческом режиме» с открытыми разделами и с чистого листа', () => {
+    veteran([]);
+    S().startSandboxRun();
+    expect(S().maps.currentMapId).toBe(SANDBOX_MAP_ID);
+    expect(S().scenario.unlockedAll).toBe(true);
+    // Не продолжение прежней партии: ни её престижей, ни очков.
+    expect([S().prestige.prestigeCount, S().prestige.availableQuantumPoints]).toEqual([0, 0]);
+  });
+});
+
+it('склад партии из чужого файла престиж не переносит — и список «уйдёт» говорит об этом (bigplan 77)', () => {
+  veteran([]);
+  useGameStore.setState((s) => ({ prestige: { ...s.prestige, upgrades: { quantum_production: 1, quantum_resource_retention: 5 } } }));
+  const stock = () => prestigeSummaryNow(undefined).lose.find((line) => line.startsWith('склад'));
+  expect(stock()).toContain('останется 50 %');
+  patchSaveSession({ fileRun: { prestiges: 6, ascensions: 0 } });
+  expect(stock()).toMatch(/весь запас.*чужого файла/);
+  patchSaveSession({ fileRun: null });
+});
+
 describe('«Получите» и окно вопроса (bigplan 73)', () => {
   it('пять источников видны и на пустом забеге — с тарифом, а не только те, что уже платят', () => {
     const { rows } = prestigeSummaryNow(undefined);
@@ -168,7 +190,7 @@ describe('«Получите» и окно вопроса (bigplan 73)', () => {
     expect(blocks.map((b) => b.tone)).toEqual(['gain', 'lose', 'keep']);
     expect(blocks[1].items).toEqual(summary.lose);
     expect(blocks[2].items).toEqual(summary.keep);
-    expect(note).toContain('Отменить нельзя');
+    expect(note).toContain('Вернуться назад');
   });
 });
 
@@ -257,7 +279,7 @@ describe('выход из песочницы', () => {
     expect(gain).toContain('не начисляются');
     expect(message).toContain('планета «');
     expect(keep.replace(/\s/g, '')).toContain('1234QP');
-    expect(note).toContain('Отменить нельзя');
+    expect(note).toContain('Вернуться назад');
   });
 });
 

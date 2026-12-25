@@ -5,6 +5,7 @@ import { PasswordInput } from './PasswordInput';
 import { authErrorMessage } from '../../core/auth/authErrors';
 import { PASSWORD_MIN_LENGTH, validateNewPassword } from '../../core/auth/passwordPolicy';
 import { describeUserAgent } from '../../core/auth/userAgent';
+import { whenText } from '../../core/i18n/saveTexts';
 import {
   changePassword,
   endSession,
@@ -12,14 +13,6 @@ import {
   logoutOtherSessions,
   type SessionInfo,
 } from '../../utils/authApi';
-
-const formatWhen = (value: string) =>
-  new Date(value).toLocaleString('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 
 /**
  * Безопасность аккаунта в профиле (bigplan 55): смена пароля и устройства, где выполнен вход.
@@ -189,7 +182,7 @@ export const AccountSecurity = ({ email }: { email?: string }) => {
                 )}
               </div>
               <div className="text-content-muted">
-                {session.ip_address ? `${session.ip_address} · ` : ''}активность {formatWhen(session.last_activity_at)}
+                {session.ip_address ? `${session.ip_address} · ` : ''}активность {whenText(session.last_activity_at, Date.now())}
               </div>
             </div>
             {!session.current && (

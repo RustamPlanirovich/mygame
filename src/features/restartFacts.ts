@@ -15,6 +15,7 @@ import { runLossLines } from '../core/systems/runLoss';
 import { useAdvisorStore } from './advisorStore';
 import { bankFacts } from './financeStore';
 import { prestigeGainMultiplier, quantumPointsInputOf, useGameStore } from './gameStore';
+import { getSaveSession } from './saveRevision';
 
 /** Общее для всех трёх: суммы — на момент вызова, а не на момент отрисовки. */
 const factsNow = () => {
@@ -33,6 +34,7 @@ export function prestigeSummaryNow(target: MapId | undefined): RestartSummary {
     target,
     points: quantumPointsInputOf(facts.state),
     multiplier: prestigeGainMultiplier(facts.state),
+    fromFile: getSaveSession().fileRun !== null,
   });
 }
 

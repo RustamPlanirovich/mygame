@@ -28,13 +28,13 @@ export const PasswordInput = ({ value, onChange, autoComplete, autoFocus, id }: 
         autoCapitalize="none"
         autoCorrect="off"
         spellCheck={false}
-        className="min-h-11 w-full py-1.5 pl-2.5 pr-9 text-sm sm:min-h-0"
+        className="min-h-11 w-full py-1.5 pl-2.5 pr-11 text-sm sm:min-h-0 sm:pr-9"
         required
       />
       <button
         type="button"
         onClick={() => setVisible((v) => !v)}
-        className="icon-btn absolute right-1 top-1/2 h-7 w-7 -translate-y-1/2"
+        className="icon-btn absolute right-0 top-1/2 h-11 w-11 -translate-y-1/2 sm:right-1 sm:h-7 sm:w-7"
         aria-label={visible ? 'Скрыть пароль' : 'Показать пароль'}
         title={visible ? 'Скрыть пароль' : 'Показать пароль'}
       >

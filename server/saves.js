@@ -15,12 +15,17 @@
  * СТАРУЮ КОПИЮ ОТКРЫВАЕТ СЕРВЕР (POST /api/saves/:id/open, п. 205): копия становится рабочим сейвом, а
  * сейф биржи возвращается к её моменту — одной транзакцией. Раньше копию открывала вкладка и просто
  * записывала поверх рабочей строки, и внесённое в сейф после копии удваивалось.
+ *
+ * ПАРТИЯ ИЗ ФАЙЛА ДРУГОЙ ИГРЫ (bigplan 77) играется, но в сейф не вносит до первого престижа — file-run.js. Какая партия
+ * записывается, решает дорога записи: обычный автосейв продолжает рабочую строку, а копию и «Играть здесь» пишет вкладка, у
+ * которой партия может быть другой, — она называет свою отметку сама.
  */
 
 import { sendServerError } from './http-middleware.js';
 import { isUuid } from './market-vault.js';
 import { Refusal } from './refusal.js';
-import { listSaveHistory, restoreFromHistory, snapshotSave } from './save-history.js';
+import { listSaveHistory, restartReason, restoreFromHistory, runKeyOf, snapshotSave } from './save-history.js';
+import { continueFileRun, fileRunOfImport, readFileRun, refuseFileRunDeposit } from './file-run.js';
 import {
   assertSameOp, conductRollback, conductVaultOp, findVaultOp, moveInSave, planRollback, readVaultOp,
   refuseBorrowedDeposit, refuseSandboxDeposit, takeFromCopy,
@@ -30,7 +35,8 @@ const INT4_MAX = 2_147_483_647;
 const WRITER_ID_MAX = 100;
 
 const SLOT_COLUMNS = 'id, name, description, created_at, updated_at, last_played_at, play_time_seconds';
-const SAVE_RESULT_COLUMNS = 'id, name, save_type, slot_id, revision, writer_id, created_at, updated_at';
+const SAVE_RESULT_COLUMNS =
+  'id, name, save_type, slot_id, revision, writer_id, created_at, updated_at, file_run AS "fileRun"';
 
 /** Положительное целое, помещающееся в INTEGER, иначе null. Принимает число и строку из адреса. */
 export function parseId(value) {
@@ -183,7 +189,7 @@ async function slotFromQuery(pool, req) {
 // ============================================================================
 
 /** Строка сейва без данных; версия формата — из самих данных, отдельной колонки для неё нет. */
-const ROW_FOR_WRITE = `id, save_type, revision, writer_id, updated_at, (data->>'saveVersion') AS save_version`;
+const ROW_FOR_WRITE = `id, save_type, revision, writer_id, updated_at, file_run, run_key, (data->>'saveVersion') AS save_version`;
 
 const versionOf = (value) => {
   const n = Number(value);
@@ -247,38 +253,58 @@ const revisionRequired = () =>
     message: 'В слоте уже есть сохранение, а вкладка его не загрузила. Обновите страницу.',
   });
 
-async function insertSave(client, input) {
+/** `fileRun` — отметка записываемой партии: у вставки и перезаписи она приходит с партией, а не со строкой. */
+async function insertSave(client, input, fileRun = input.fileRun ?? null) {
   const { rows } = await client.query(
-    `INSERT INTO game_save (user_id, slot_id, name, save_type, data, writer_id, vault_seq)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
+    `INSERT INTO game_save (user_id, slot_id, name, save_type, data, writer_id, vault_seq, file_run, run_key)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7, $8::jsonb, $9)
      RETURNING ${SAVE_RESULT_COLUMNS}`,
-    [input.userId, input.slotId, input.name, input.type, input.json, input.writerId, input.dataVaultSeq]
+    [
+      input.userId, input.slotId, input.name, input.type, input.json, input.writerId, input.dataVaultSeq,
+      fileRunColumn(fileRun, input), input.runKey,
+    ]
   );
   return rows[0];
 }
 
-async function overwriteSave(client, row, input, snapshot) {
+async function overwriteSave(client, row, input, snapshot, fileRun = input.fileRun ?? null) {
   await snapshotSave(client, row.id, snapshot);
   const { rows } = await client.query(
     `UPDATE game_save
-        SET data = $1::jsonb, writer_id = $2, updated_at = NOW(), revision = revision + 1, vault_seq = $4
+        SET data = $1::jsonb, writer_id = $2, updated_at = NOW(), revision = revision + 1, vault_seq = $4,
+            file_run = $5::jsonb, run_key = $6
       WHERE id = $3
       RETURNING ${SAVE_RESULT_COLUMNS}`,
-    [input.json, input.writerId, row.id, input.dataVaultSeq]
+    [input.json, input.writerId, row.id, input.dataVaultSeq, fileRunColumn(fileRun, input), input.runKey]
   );
   return rows[0];
+}
+
+/** Престиж в записываемой партии отметку снимает — здесь, чтобы ни одна дорога записи мимо этого не прошла. */
+function fileRunColumn(fileRun, input) {
+  const left = continueFileRun(fileRun, input.data);
+  return left && JSON.stringify(left);
+}
+
+/** Отметка партии, которую кладут копией: у файла — по нему самому, у вкладки — та, что она назвала. */
+async function fileRunOfCopy(client, input) {
+  if (input.fileMark !== undefined) return fileRunOfImport(input.data, input.fileMark, input.slotId);
+  if (input.fileRun !== undefined) return input.fileRun;
+  // Вкладка прежней сборки отметок не знает: её партия — рабочая партия игры.
+  return (await findWorkingSave(client, input.slotId))?.file_run ?? null;
 }
 
 /** Ручное сохранение: новая копия или явная перезапись выбранной. */
 async function writeManualSave(client, input, named) {
+  const fileRun = await fileRunOfCopy(client, input);
   if (!named) {
     if (!input.name) throw new Refusal(400, 'NAME_REQUIRED_FOR_MANUAL_SAVE');
-    return insertSave(client, input);
+    return insertSave(client, input, fileRun);
   }
   refuseOlderVersion(named, input);
   if (input.baseRevision !== null && input.baseRevision !== named.revision) throw outdated(named, input);
   // Перезапись выбрал сам игрок, ошибиться строкой легко — прежняя версия всегда в истории.
-  return overwriteSave(client, named, input, { reason: 'overwrite', force: true });
+  return overwriteSave(client, named, input, { reason: 'overwrite', force: true }, fileRun);
 }
 
 /**
@@ -296,10 +322,15 @@ async function writeAutoSave(client, input, named) {
     if (input.baseRevision === null) throw revisionRequired();
     if (input.baseRevision !== working.revision) throw outdated(working, input);
     refuseMissedVaultOp(working, input);
-    return overwriteSave(client, working, input, {
-      reason: input.takeover ? 'takeover' : 'autosave',
-      force: input.takeover,
-    });
+    if (input.takeover) {
+      // «Играть здесь»: партия вкладки, а не продолжение строки. Чья отметка у партии, знает только она.
+      const fileRun = input.fileRun !== undefined ? input.fileRun : working.file_run;
+      return overwriteSave(client, working, input, { reason: 'other_tab', force: true }, fileRun);
+    }
+    // Новый забег: прежняя станция стёрта, и версия «до престижа» нужна сейчас, а не раз в час (bigplan 77).
+    const restart = restartReason(working.run_key, input.runKey);
+    const snapshot = { reason: restart ?? 'autosave', force: restart !== null };
+    return overwriteSave(client, working, input, snapshot, working.file_run ?? input.fileRun);
   }
 
   if (input.writerId) {
@@ -322,8 +353,8 @@ async function writeAutoSaveOfOldClient(client, input, named, working) {
     // …но не поверх операции сейфа, которой в этой копии нет: пусть перечитает партию (п. 25).
     if (working && input.slotVaultSeq > 0) throw outdated(working, input);
     // Игра честно продолжает ручную копию: копия остаётся точкой, пишем в рабочий сейв.
-    if (working) return overwriteSave(client, working, input, { reason: 'takeover', force: true });
-    return insertSave(client, input);
+    if (working) return overwriteSave(client, working, input, { reason: 'open', force: true }, named.file_run);
+    return insertSave(client, input, named.file_run);
   }
 
   const elsewhere =
@@ -380,6 +411,14 @@ function parseSaveRequest(req) {
     if (id === null) throw new Refusal(400, error);
     return id;
   };
+  const { fileRun, fileMark } = req.body;
+  /*
+   * Вкладка прежней сборки кладёт партию из файла обычной копией, и чужой файл от своей партии не отличить. Причину она
+   * покажет игроку сама: «обновите страницу» (bigplan 77).
+   */
+  if (type === 'manual' && fileRun === undefined && fileMark === undefined && /^Импорт \d/.test(name ?? '')) {
+    throw new Refusal(400, 'CLIENT_OUTDATED', { message: 'Игра обновилась. Обновите страницу и откройте файл ещё раз.' });
+  }
   const vaultOp = readVaultOp(req.body.vaultOp);
   if (vaultOp) {
     // Операция меняет партию, а не её копию, и без номера прошлой операции её состоянию верить нельзя.
@@ -402,6 +441,10 @@ function parseSaveRequest(req) {
     baseRevision: Number.isInteger(baseRevision) && baseRevision > 0 ? baseRevision : null,
     writerId: readWriterId(writerId),
     takeover: takeover === true,
+    runKey: runKeyOf(data),
+    // undefined — вкладка прежней сборки: отметку берём со строки, которую она продолжает.
+    fileRun: fileRun === undefined ? undefined : readFileRun(fileRun),
+    fileMark: type === 'manual' ? fileMark : undefined,
   };
 }
 
@@ -449,6 +492,7 @@ async function writeSave(client, request) {
   const save =
     input.type === 'manual' ? await writeManualSave(client, input, named) : await writeAutoSave(client, input, named);
 
+  if (op) refuseFileRunDeposit(save.fileRun, op);
   const vaultOp = op && (await conductVaultOp(client, { playerId: input.userId, slotId, save, vaultSeq, op }));
 
   await touchSlot(client, slotId, vaultSeq);
@@ -480,7 +524,7 @@ const pointToWorkingSave = (client, userId, slotId, saveId) =>
  * операция и её сейв записаны одной транзакцией, то есть в одно и то же время.
  */
 const FIND_COPY = `
-  SELECT id, data, COALESCE(vault_seq, (
+  SELECT id, data, name, save_type, file_run, COALESCE(vault_seq, (
            SELECT COALESCE(MAX(o.vault_seq), 0) FROM market_vault_ops o
             WHERE o.slot_id = g.slot_id AND o.created_at <= g.updated_at
          )) AS vault_seq
@@ -497,7 +541,7 @@ const readClock = (value) =>
  * Если сейф при этом меняется, первый запрос получает 409 со списком изменений, и только повтор с тем же
  * списком (`accepted`) проводит их: игрок должен видеть, что уйдёт из сейфа. Прежняя партия — в истории.
  */
-async function openCopy(client, { userId, copyId, slotId: requestedSlotId, writerId, now, accepted }) {
+async function openCopy(client, { userId, copyId, slotId: requestedSlotId, writerId, now, accepted, detail }) {
   const { slotId, slotVaultSeq } = await lockSlot(client, userId, requestedSlotId);
   const working = await findWorkingSave(client, slotId, { lock: true });
   const copy = (await client.query(FIND_COPY, [copyId, userId, slotId])).rows[0];
@@ -527,11 +571,11 @@ async function openCopy(client, { userId, copyId, slotId: requestedSlotId, write
 
   const vaultSeq = changes.some((c) => c.toVault || c.fromVault) ? slotVaultSeq + 1 : slotVaultSeq;
   const input = {
-    userId, slotId, writerId, type: 'auto', name: autoSaveName(), json: JSON.stringify(data), dataVaultSeq: vaultSeq,
+    userId, slotId, writerId, type: 'auto', name: autoSaveName(), data, json: JSON.stringify(data), dataVaultSeq: vaultSeq,
+    fileRun: copy.file_run, runKey: runKeyOf(data),
   };
-  const save = working
-    ? await overwriteSave(client, working, input, { reason: 'takeover', force: true })
-    : await insertSave(client, input);
+  const opening = { reason: 'open', force: true, detail: detail ?? (copy.save_type === 'manual' ? `копии «${copy.name}»` : null) };
+  const save = working ? await overwriteSave(client, working, input, opening) : await insertSave(client, input);
   await conductRollback(client, { playerId: userId, slotId, save, vaultSeq, changes });
   await touchSlot(client, slotId, vaultSeq);
   await pointToWorkingSave(client, userId, slotId, save.id);
@@ -709,7 +753,7 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
   app.get('/api/saves/working', authMiddleware, route(async (req, res) => {
     const slotId = await slotFromQuery(pool, req);
     const { row, vaultSeq } = await workingWithSeq(slotId);
-    res.json({ ok: true, working: row && { ...describeRow(row), vaultSeq }, vaultSeq });
+    res.json({ ok: true, working: row && { ...describeRow(row), vaultSeq, fileRun: row.file_run }, vaultSeq });
   }));
 
   /**
@@ -719,7 +763,7 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
    */
   async function workingWithSeq(slotId) {
     const slot = await pool.query('SELECT vault_seq FROM game_slots WHERE id = $1', [slotId]);
-    const row = await findWorkingSave(pool, slotId, { columns: 'id, revision, writer_id, updated_at' });
+    const row = await findWorkingSave(pool, slotId, { columns: 'id, revision, writer_id, updated_at, file_run' });
     return { row, vaultSeq: slot.rows[0]?.vault_seq ?? 0 };
   }
 
@@ -735,11 +779,13 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
     // Рабочую строку читаем ПЕРВОЙ: запись между двумя чтениями даст старую ревизию и честный
     // 409, а в обратном порядке — старые данные с новой ревизией и право их записать.
     const { row: working, vaultSeq } = await workingWithSeq(slotId);
-    // Копию, не знающую последней операции сейфа, вместо партии не открываем, какой бы свежей она ни была.
+    // Копию, не знающую последней операции сейфа, вместо партии не открываем, какой бы свежей она ни была. Партию из
+    // чужого файла — тоже: открытая молча, она продолжила бы рабочую строку без своей отметки (bigplan 77).
     const { rows } = await pool.query(
-      `SELECT id, name, save_type, slot_id, data, revision, created_at, updated_at
+      `SELECT id, name, save_type, slot_id, data, revision, created_at, updated_at, file_run AS "fileRun"
          FROM game_save WHERE slot_id = $1
-        ORDER BY (save_type = 'manual' AND COALESCE(vault_seq < $2, FALSE)), updated_at DESC, id DESC LIMIT 1`,
+        ORDER BY (save_type = 'manual' AND (COALESCE(vault_seq < $2, FALSE) OR file_run IS NOT NULL)), updated_at DESC, id DESC
+        LIMIT 1`,
       [slotId, vaultSeq]
     );
     if (rows.length === 0) {
@@ -754,7 +800,9 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
       ok: true,
       save: rows[0],
       slotId,
-      working: working && { saveId: working.id, revision: working.revision, writerId: working.writer_id, vaultSeq },
+      working: working && {
+        saveId: working.id, revision: working.revision, writerId: working.writer_id, vaultSeq, fileRun: working.file_run,
+      },
       vaultSeq,
     });
   }));
@@ -792,6 +840,7 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
     if (req.body.slotId !== undefined && slotId === null) throw new Refusal(400, 'INVALID_SLOT_ID');
     const request = {
       userId: req.userId, copyId: req.ids.id, slotId, writerId, now: readClock(req.body.now), accepted: req.body.accepted,
+      detail: shortText(req.body.detail),
     };
     res.json(await inTransaction(pool, (client) => openCopy(client, request)));
   }));
@@ -814,11 +863,15 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
   }));
 
   app.post('/api/saves/history/:historyId/restore', authMiddleware, idParam('historyId'), route(async (req, res) => {
-    const save = await inTransaction(pool, (client) => restoreFromHistory(client, req.ids.historyId, req.userId));
+    const save = await inTransaction(pool, (client) =>
+      restoreFromHistory(client, req.ids.historyId, req.userId, shortText(req.body?.name)));
     if (!save) throw new Refusal(404, 'HISTORY_NOT_FOUND');
     res.json({ ok: true, save, slotId: save.slot_id });
   }));
 }
+
+/** Подпись от вкладки: имя копии или что открывали. Короткая — она ложится одной строкой в списке. */
+const shortText = (value) => (typeof value === 'string' && value.trim() ? value.trim().slice(0, 120) : null);
 
 const cleanDescription = (value) => (typeof value === 'string' && value.trim()) || null;
 

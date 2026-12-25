@@ -22,7 +22,7 @@
  * совпадении значений тихо разрешил бы запись поверх чужого прогресса.
  */
 import { create } from 'zustand';
-import { asVaultSeq, pickWriterId, type PendingVaultOp } from './savePolicy';
+import { asFileRun, asVaultSeq, pickWriterId, type FileRun, type PendingVaultOp } from './savePolicy';
 
 /** Почему вкладка перестала писать: дальше решает игрок (components/game/save/SaveGuard). */
 export interface SaveHalt {
@@ -50,6 +50,8 @@ export interface SaveSession {
   vaultSeq: number | null;
   /** Операция сейфа без известного исхода. */
   vaultOp: PendingVaultOp | null;
+  /** Партия из файла другой игры: взнос в сейф закрыт до престижа. null — обычная партия. */
+  fileRun: FileRun | null;
   /** Когда записан сейв, с которого вкладка начала (часы браузера). */
   baseWrittenAt: number;
   /** Состояние в памяти — действительно база этого слота. Без этого не пишется НИЧЕГО. */
@@ -83,6 +85,7 @@ const EMPTY: SaveSession = {
   revision: null,
   vaultSeq: null,
   vaultOp: null,
+  fileRun: null,
   baseWrittenAt: 0,
   loaded: false,
   loading: false,
@@ -135,6 +138,40 @@ export function getWriterId(): string {
   return writerId;
 }
 
+/*
+ * КАКАЯ ИГРА ОТКРЫТА В ЭТОЙ ВКЛАДКЕ — через перезагрузку (bigplan 77). Сервер помнит одну игру на аккаунт, последнюю
+ * открытую: две вкладки с разными играми, F5 в первой — и в ней открывалась вторая. sessionStorage у каждой вкладки свой;
+ * уход в другую игру и выход его чистят (closeSaveSession), и тогда открывается та, что назвал сервер.
+ */
+const TAB_SLOT_KEY = 'saveTabSlot';
+
+function rememberTabSlot({ userId, slotId }: SaveSession): void {
+  if (userId === null || slotId === null) return;
+  try {
+    sessionStorage.setItem(TAB_SLOT_KEY, `${userId}.${slotId}`);
+  } catch {
+    /* хранилища нет — после F5 откроется последняя игра аккаунта, как раньше */
+  }
+}
+
+export function forgetTabSlot(): void {
+  try {
+    sessionStorage.removeItem(TAB_SLOT_KEY);
+  } catch {
+    /* см. выше */
+  }
+}
+
+/** Игра, открытая здесь до перезагрузки. null — вкладка новая или в ней вошёл другой игрок. */
+export function recallTabSlot(): number | null {
+  try {
+    const [userId, slotId] = (sessionStorage.getItem(TAB_SLOT_KEY) ?? '').split('.');
+    return positiveInt(userId) !== null && positiveInt(userId) === getSaveSession().userId ? positiveInt(slotId) : null;
+  } catch {
+    return null;
+  }
+}
+
 const positiveInt = (value: unknown): number | null => {
   const n = Number(value);
   return value !== null && Number.isInteger(n) && n > 0 ? n : null;
@@ -156,6 +193,7 @@ export interface WorkingRow {
   saveId: unknown;
   revision: unknown;
   vaultSeq?: unknown;
+  fileRun?: unknown;
 }
 
 const workingPatch = (row: WorkingRow) => {
@@ -170,7 +208,13 @@ const workingPatch = (row: WorkingRow) => {
  * ждавшая исхода, относилась к прежнему состоянию: в сейве с сервера она либо уже есть, либо её нет.
  */
 export function noteWorkingRow(row: WorkingRow): void {
-  patchSaveSession({ slotId: positiveInt(row.slotId), ...workingPatch(row), vaultSeq: asVaultSeq(row.vaultSeq), vaultOp: null });
+  patchSaveSession({
+    slotId: positiveInt(row.slotId),
+    ...workingPatch(row),
+    vaultSeq: asVaultSeq(row.vaultSeq),
+    vaultOp: null,
+    fileRun: asFileRun(row.fileRun),
+  });
 }
 
 /**
@@ -189,10 +233,12 @@ export function markSaveLoaded(now: number = Date.now()): void {
     authLost: false,
     lastSavedAt: now,
   });
+  rememberTabSlot(getSaveSession());
 }
 
 /** Вкладка больше не хозяйка этой партии: смена слота, выход. Дальше ни записи, ни снимка. */
 export function closeSaveSession(): void {
+  forgetTabSlot();
   patchSaveSession({ ...EMPTY, userId: getSaveSession().userId });
 }
 

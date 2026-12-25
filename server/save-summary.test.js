@@ -119,7 +119,7 @@ describe.skipIf(!url)('маршруты сводки — PostgreSQL', () => {
     const mine = await slot(2);
     const id = await save(2, mine, 'manual', party({ prestiges: 2 }));
     const { body } = await get(2, `/slots/${mine}`);
-    expect(body.copies).toEqual({ [id]: { chapter: 3, buildings: 3, credits: '96543.21', qp: 8, sandbox: false } });
+    expect(body.copies).toEqual({ [id]: { chapter: 3, buildings: 3, credits: '96543.21', qp: 8, playedSeconds: null, sandbox: false } });
   });
 
   it('другие игры — по их последней записанной партии, нынешняя в список не входит', async () => {
@@ -131,6 +131,12 @@ describe.skipIf(!url)('маршруты сводки — PostgreSQL', () => {
     expect(Object.keys(body.games)).toEqual([String(other)]);
     expect(body.games[other]).toMatchObject({ chapter: 6, sandbox: true });
     expect(body.games[empty]).toBeUndefined();
+  });
+
+  it('одна партия — для спора двух вкладок; чужая — 404 (bigplan 77)', async () => {
+    const id = await save(8, await slot(8), 'auto', { ...party({ prestiges: 2 }), stats: { totalPlayTime: 7261.4 } });
+    expect((await get(8, `/saves/${id}`)).body.party).toMatchObject({ chapter: 3, credits: '96543.21', playedSeconds: 7261 });
+    expect(await get(9, `/saves/${id}`)).toMatchObject({ status: 404, body: { error: 'SAVE_NOT_FOUND' } });
   });
 
   it('чужое не отдаёт: 404, как у соседних маршрутов', async () => {
@@ -160,7 +166,7 @@ describe.skipIf(!url)('маршруты сводки — PostgreSQL', () => {
     const good = await save(6, mine, 'manual', party({ prestiges: 1 }));
     const { status, body } = await get(6, `/slots/${mine}`);
     expect(status).toBe(200);
-    for (const id of ids) expect(body.copies[id]).toEqual({ chapter: null, buildings: null, credits: null, qp: null, sandbox: false });
+    for (const id of ids) expect(body.copies[id]).toEqual({ chapter: null, buildings: null, credits: null, qp: null, playedSeconds: null, sandbox: false });
     expect(body.copies[good].chapter).toBe(2);
   });
 

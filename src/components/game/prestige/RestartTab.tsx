@@ -29,6 +29,7 @@ import { SANDBOX_RULES, isSandboxMap } from '../../../core/constants/maps';
 import { bankFacts } from '../../../features/financeStore';
 import { askConfirm } from '../../../features/confirmStore';
 import { prestigeSummaryNow } from '../../../features/restartFacts';
+import { restartRun } from '../../../features/saveActions';
 import type { GameState } from '../../../core/gameTypes';
 import type { MapId } from '../../../core/gameTypes.maps';
 import { useNowTicker } from '../../../hooks/useNowTicker';
@@ -148,7 +149,7 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
       confirmText: 'Престиж',
       type: 'alert',
     });
-    if (agreed) performPrestige(targetMap);
+    if (agreed) await restartRun(() => performPrestige(targetMap));
   };
 
   return (

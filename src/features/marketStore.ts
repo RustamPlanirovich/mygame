@@ -34,6 +34,7 @@ import { humanizeError } from './chatStore';
 import { serverErrorText } from '../core/i18n/serverError';
 import { D } from '../core/math/format';
 import { SANDBOX_DEPOSIT_REFUSED, isSandboxMap } from '../core/constants/maps';
+import { FILE_RUN_DEPOSIT_REFUSED } from '../core/i18n/saveTexts';
 import { borrowedDepositRefusal, borrowedGoodsRefusal } from '../core/systems/borrowedDeposit';
 import {
   currentGuildBoosts, guildBoostsForMe, guildBoostStrength, nextGuildBoostChange, setGuildBoosts,
@@ -904,6 +905,8 @@ export const useMarketStore = create<MarketStore>((set, get) => ({
   depositToVault: async (resource, amount) => {
     // Выпуск ×10 «Творческого режима» на общую биржу не уходит (аудит 12.2026, п. 68). Вывод открыт.
     if (isSandboxMap(useGameStore.getState().maps.currentMapId)) return { ok: false, message: SANDBOX_DEPOSIT_REFUSED };
+    // Партия из файла другой игры: последнее слово за сервером, здесь — чтобы ответить словами сразу (bigplan 77).
+    if (getSaveSession().fileRun) return { ok: false, message: FILE_RUN_DEPOSIT_REFUSED };
     const parsed = parseAmountInput(amount);
     if ('error' in parsed) return { ok: false, message: parsed.error };
     if (!isKnownGameResource(resource)) {
