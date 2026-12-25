@@ -12,7 +12,6 @@ import { useEffect, useState } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
 import { useSaveSession } from '../../../features/saveRevision';
 import { formatAmount, formatExactAmount } from '../../../features/marketEscrow';
-import { MARKET_CONSTANTS } from '../../../core/gameTypes.market';
 import { D } from '../../../core/math/format';
 import { ActionButton, Alert } from '../../ui';
 import { TransferModal, type TransferPreset } from '../finance/TransferModal';
@@ -97,9 +96,7 @@ export function VaultPanel() {
       <VaultLedger />
 
       <p className="text-xs text-content-muted">
-        «Заморожено» — держат ваши заявки, предложения и займы: вернётся, если их отменить. За одну операцию — не
-        больше {formatAmount(MARKET_CONSTANTS.VAULT_MAX_OPERATION)} и {MARKET_CONSTANTS.VAULT_MAX_DECIMALS} знаков
-        после запятой.
+        «Заморожено» — держат ваши заявки, предложения и займы: вернётся, если их отменить.
       </p>
 
       {transfer && <TransferModal preset={transfer} onClose={() => setTransfer(null)} />}

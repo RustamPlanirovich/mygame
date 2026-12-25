@@ -9,6 +9,8 @@ import { useEffect } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
 import { Alert, Tabs } from '../../ui';
 import type { TabItem } from '../../ui';
+import type { PlayersTabId } from '../../../core/gameTypes.market';
+import { PlaceLink } from '../PlaceLink';
 import { OrderBook } from './OrderBook';
 import { OrderForm } from './OrderForm';
 import { MyActiveOrders, MyClosedOrders } from './MyOrders';
@@ -16,18 +18,20 @@ import { TradeHistory } from './TradeHistory';
 import { PriceList } from './PriceList';
 import { VaultPanel } from './VaultPanel';
 import { DirectOffers } from './DirectOffers';
-
-type PlayersTab = ReturnType<typeof useMarketStore.getState>['activeTab'];
+import { TradedGoods } from './TradedGoods';
 
 export function GlobalMarketPanel() {
   const activeTab = useMarketStore((s) => s.activeTab);
   const setActiveTab = useMarketStore((s) => s.setActiveTab);
+  const setOrderFormResource = useMarketStore((s) => s.setOrderFormResource);
+  const setSelectedResource = useMarketStore((s) => s.setSelectedResource);
   const isLoading = useMarketStore((s) => s.isLoading);
   const error = useMarketStore((s) => s.error);
   const clearError = useMarketStore((s) => s.clearError);
   const fetchPrices = useMarketStore((s) => s.fetchPrices);
   const fetchMyGuild = useMarketStore((s) => s.fetchMyGuild);
   const fetchVault = useMarketStore((s) => s.fetchVault);
+  const fetchOffers = useMarketStore((s) => s.fetchOffers);
   const fetchMyFeePercent = useMarketStore((s) => s.fetchMyFeePercent);
 
   const pendingWithdrawals = useMarketStore((s) => s.pendingWithdrawals.length);
@@ -40,9 +44,11 @@ export function GlobalMarketPanel() {
     // хватает ли покрытия, и кнопка «Купить» вводила бы в заблуждение.
     fetchVault();
     fetchMyFeePercent();
-  }, [fetchPrices, fetchMyGuild, fetchVault, fetchMyFeePercent]);
+    // Ради числа на вкладке: предложение ждало бы, пока её не откроют.
+    fetchOffers();
+  }, [fetchPrices, fetchMyGuild, fetchVault, fetchMyFeePercent, fetchOffers]);
 
-  const tabs: TabItem<PlayersTab>[] = [
+  const tabs: TabItem<PlayersTabId>[] = [
     { id: 'orders', label: 'Торговать' },
     { id: 'vault', label: 'Сейф', badge: pendingWithdrawals || undefined },
     { id: 'offers', label: 'Одному игроку', badge: openIncoming || undefined },
@@ -62,6 +68,17 @@ export function GlobalMarketPanel() {
 
       {activeTab === 'orders' && (
         <>
+          <p className="text-xs text-content-muted">
+            Сделки с другими игроками через сейф биржи.{' '}
+            <PlaceLink target={{ to: 'market', tab: 'spot' }}>«Торговля»</PlaceLink> покупает и продаёт сразу, здесь ждут второго игрока, зато
+            цену назначаете вы.
+          </p>
+          <TradedGoods
+            onPick={(good) => {
+              setOrderFormResource(good);
+              setSelectedResource(good);
+            }}
+          />
           <OrderForm />
           <OrderBook />
           <MyActiveOrders />

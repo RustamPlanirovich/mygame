@@ -26,6 +26,14 @@ describe('уведомления с сервера', () => {
     expect(list.map((n) => n.id).slice(1)).toEqual(['a', 'srv_3', 'srv_2', 'srv_1']);
   });
 
+  it('биржа шлёт товар и числа знаками подстановки, а ссылка доводит до вкладки внутри «Игроков» (bigplan 77)', () => {
+    const [notice] = mergeNotices([], [incoming(5, {
+      message: 'Продажа «{steel}»: {100} за {980} ₡.', link: { to: 'market', tab: 'global', players: 'vault', good: 'steel' } as never,
+    })], NOW)!;
+    expect(notice.message).toBe('Продажа «Сталь»: 100 за 980 ₡.');
+    expect(notice.link).toEqual({ to: 'market', tab: 'global', players: 'vault', good: 'steel' });
+  });
+
   it('пришедшее второй раз не двоится', () => {
     const once = mergeNotices([], [incoming(1)], NOW)!;
     expect(mergeNotices(once, [incoming(1)], NOW + 10)).toBeNull();

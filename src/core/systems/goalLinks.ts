@@ -22,6 +22,7 @@ import type {
   PrestigeTabId,
   ResearchTabId,
 } from '../../features/uiStore';
+import type { PlayersTabId } from '../gameTypes.market';
 import { hasOwnProduction, placedCount } from '../constants/scenario';
 import { secondTurretBuilding, type ScenarioGoal } from './scenarioGoal';
 
@@ -41,8 +42,11 @@ export type GoalTarget =
   | { to: 'icarus'; tab: IcarusTabId }
   /** Окно «Склад» поверх любого раздела. */
   | { to: 'warehouse' }
-  /** Рынок на вкладке; для «Торговли» — ещё и товар с количеством: «Купить 5 за 834 ₡» (bigplan 77). */
-  | { to: 'market'; tab: MarketTabId; good?: TradeResourceType; amount?: string }
+  /**
+   * Рынок на вкладке; для «Торговли» — ещё и товар с количеством: «Купить 5 за 834 ₡» (bigplan 77). `players` — вкладка
+   * внутри «Игроков»: сделку сервера открывают на сейфе, а предложение — на предложениях.
+   */
+  | { to: 'market'; tab: MarketTabId; good?: TradeResourceType; amount?: string; players?: PlayersTabId }
   | { to: 'finance'; tab: FinanceTabId; loans?: LoansTabId }
   | { to: 'guild'; tab: GuildTabId }
   | { to: 'journal'; tab: JournalTabId }

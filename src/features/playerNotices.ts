@@ -5,6 +5,7 @@
  * уведомление оказалось в партии: оборвалось посередине — придёт ещё раз, а повтор отсеет номер.
  */
 import type { Notification } from '../core/gameTypes';
+import { noticeText } from '../core/i18n/noticeText';
 import { readGoalTarget } from '../core/systems/goalTarget';
 import { keepNotices } from '../core/systems/noticeLog';
 import type { PlayerNoticePayload } from '../utils/serverStream';
@@ -16,7 +17,7 @@ const noticeId = (id: string) => `srv_${id}`;
 
 const toNotification = (n: PlayerNoticePayload, timestamp: number): Notification => {
   const link = readGoalTarget(n.link);
-  return { id: noticeId(n.id), type: n.tone, title: n.title, message: n.message, timestamp, read: false, ...(link && { link }) };
+  return { id: noticeId(n.id), type: n.tone, title: noticeText(n.title), message: noticeText(n.message), timestamp, read: false, ...(link && { link }) };
 };
 
 /**
@@ -32,7 +33,7 @@ export function mergeNotices(current: readonly Notification[], incoming: readonl
     id: `srv_summary_${fresh.at(-1)!.id}`,
     type: 'info',
     title: `Пока вас не было: ${fresh.length} новых`,
-    message: `${fresh.slice(-2).map((n) => n.title).join('. ')}${fresh.length > 2 ? ' — и другое' : ''}.`,
+    message: `${fresh.slice(-2).map((n) => noticeText(n.title)).join('. ')}${fresh.length > 2 ? ' — и другое' : ''}.`,
     timestamp: now,
     link: { to: 'journal', tab: 'messages' },
     read: false,
