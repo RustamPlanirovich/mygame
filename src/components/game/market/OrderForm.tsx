@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
 import { useUiStore } from '../../../features/uiStore';
-import { orderEscrowRequirement, formatAmount } from '../../../features/marketEscrow';
+import { amountInText, orderEscrowRequirement, formatAmount } from '../../../features/marketEscrow';
 import { D, formatNumber } from '../../../core/math/format';
 import { amountFromText } from '../../../core/math/amountDraft';
 import { ActionButton, Alert, Segmented } from '../../ui';
@@ -270,7 +270,7 @@ function PlacedOrder() {
             reason={busy ? 'Переводим…' : null}
             onClick={() => void takeBought().then((r) => setFailure(r.ok ? null : (r.message ?? 'Не получилось.')))}
           >
-            Забрать на базу: {RESOURCE_NAMES[bought.resource]}, {formatAmount(bought.amount)}
+            Забрать на базу: {RESOURCE_NAMES[bought.resource]}, {amountInText(bought.amount)}
           </ActionButton>
           <BrokerWarning good={bought.resource} incoming={D(bought.amount)} />
         </>

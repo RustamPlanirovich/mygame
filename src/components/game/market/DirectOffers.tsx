@@ -136,7 +136,9 @@ export function DirectOffers() {
   const shortHint = (offer: DirectOfferDTO) => {
     const pay = payLeg(offer);
     const lack = vaultShortfall(D(pay.amount), D(availableOf(pay.resource)));
-    return lack.gt(0) ? `В сейфе не хватает: ${vaultResourceName(pay.resource)}, ${formatAmount(lack)}. Внести можно, нажав «Принять».` : null;
+    if (lack.lte(0)) return null;
+    const what = pay.resource === VAULT_CREDITS ? `${formatAmount(lack)} ₡` : `${vaultResourceName(pay.resource)}, ${formatAmount(lack)}`;
+    return `В сейфе не хватает: ${what}. Внести можно, нажав «Принять».`;
   };
 
   const button = (action: 'accept' | 'decline' | 'cancel', offer: DirectOfferDTO, label: string, tone: string) => (
@@ -262,7 +264,7 @@ export function DirectOffers() {
                 <p className="text-content-secondary">
                   Вы заплатите:{' '}
                   <span className="font-mono tabular-nums">
-                    {formatAmount(confirmingPay.amount)} {vaultResourceName(confirmingPay.resource)}
+                    {formatAmount(confirmingPay.amount)} {confirmingPay.resource === VAULT_CREDITS ? '₡' : vaultResourceName(confirmingPay.resource)}
                   </span>
                 </p>
                 <p className="text-xs text-content-muted">Оплата и товар проходят через сейф биржи: на базу купленное заберёте оттуда.</p>
@@ -340,8 +342,8 @@ function OfferList({
                 {offer.isMine
                   ? offer.isPublic
                     ? 'Ваше предложение · любому игроку'
-                    : `Ваше предложение · ${displayPlayerName(offer.buyerName)}`
-                  : `От ${displayPlayerName(offer.sellerName)}`}
+                    : `Ваше предложение · игроку ${displayPlayerName(offer.buyerName)}`
+                  : `От игрока ${displayPlayerName(offer.sellerName)}`}
               </span>
               {renderActions?.(offer)}
             </div>
@@ -351,7 +353,7 @@ function OfferList({
                 «{offer.message}»
               </p>
             )}
-            {hint && <p className="text-xs text-danger">{hint}</p>}
+            {hint && <p className="text-xs text-warning">{hint}</p>}
           </div>
         );
       })}

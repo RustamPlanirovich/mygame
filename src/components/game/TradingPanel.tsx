@@ -20,7 +20,7 @@ import { pieces } from '../../core/systems/spotDeal';
 import { spotBuyLock } from '../../core/systems/spotMarket';
 import { checkStorageRoom, inputAmount, storageRoomNotice } from '../../core/systems/storageRoom';
 import { useOpenSpotGoods } from '../../hooks/useSpotGoods';
-import { ActionButton, Fold, Tabs } from '../ui';
+import { ActionButton, Fold, Segmented } from '../ui';
 import { BrokerWarning } from './market/BrokerWarning';
 import { GoodsPicker } from './market/GoodsPicker';
 
@@ -135,9 +135,10 @@ export function TradingPanel() {
         buyPriceOf={(r) => buyUnitPrice(quoteOf(r), terms, r)}
         sellPriceOf={(r) => sellUnitPrice(quoteOf(r), terms)}
       />
-      <Tabs items={SIDES} value={side} onChange={setSide} size="sm" />
+      <Segmented items={SIDES} value={side} onChange={setSide} label="Купить или продать" className="flex w-full" />
 
-      <div className="grid grid-cols-2 gap-2">
+      {/* По нижнему краю: подпись цены на телефоне в две строки, и поля стояли лесенкой. */}
+      <div className="grid grid-cols-2 items-end gap-2">
         <label className="min-w-0 space-y-1 text-xs text-content-muted">
           <span className="block">
             Цена за штуку, ₡ <span className="text-content-secondary">— сейчас {formatNumber(nowPrice)}</span>
@@ -147,7 +148,7 @@ export function TradingPanel() {
             inputMode="decimal"
             value={priceText}
             onChange={(e) => setPriceText(e.target.value)}
-            placeholder={inputAmount(nowPrice)}
+            placeholder={formatNumber(nowPrice)}
             className="hud-touch w-full px-2 py-1.5 font-mono text-sm tabular-nums"
           />
         </label>
