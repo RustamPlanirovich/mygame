@@ -434,6 +434,97 @@ describe('кредиты', () => {
     expect(store().takeLoan('quick_loan', D(1000)).success).toBe(true);
   });
 
+  describe('банк списывает платёж сам (bigplan 77)', () => {
+    type Notice = Parameters<NonNullable<import('./financeStore').GameCreditsAdapter['notice']>>[0];
+    let told: Notice[];
+    const loan = () => store().loans[0];
+    beforeEach(() => {
+      told = [];
+      fin.registerGameCreditsAdapter({
+        read: () => credits,
+        add: (a: Decimal) => { credits = credits.add(a); },
+        spend: (a: Decimal) => {
+          if (credits.lt(a)) return false;
+          credits = credits.sub(a);
+          return true;
+        },
+        notice: (n) => told.push(n),
+      });
+      fin.useFinanceStore.setState({ creditScore: 800 });
+      setBank({ savingsBalance: '50000' });
+      credits = D(1e6);
+      store().takeLoan('business_loan', D(100_000));
+    });
+
+    it('срок наступил, в кассе хватает — взнос списан, просрочки и штрафа нет', () => {
+      const [debt, payment, first] = [D(loan().remainingBalance), D(loan().monthlyPayment), loan().nextPaymentDate];
+      const score = store().creditScore;
+      credits = D(50_000);
+      vi.setSystemTime(first - 1);
+      store().checkAllLoans();
+      expect(credits.toNumber()).toBe(50_000);
+      vi.setSystemTime(first + 1);
+      for (let i = 0; i < 5; i++) store().checkAllLoans();
+      expect(credits.toNumber()).toBeCloseTo(50_000 - payment.toNumber(), 6);
+      expect(Number(loan().remainingBalance)).toBeCloseTo(debt.sub(payment).toNumber(), 6);
+      expect(loan()).toMatchObject({ missedPayments: 0, nextPaymentDate: first + 30 * DAY });
+      expect(store().creditScore).toBeGreaterThan(score);
+      expect(told.filter((n) => n.title.startsWith('Платёж по кредиту списан'))).toHaveLength(1);
+      expect(told.at(-1)!.link).toEqual({ to: 'finance', tab: 'loans', loans: 'bank' });
+    });
+
+    it('внёс часть сам — банк возьмёт только остаток взноса', () => {
+      const payment = Number(loan().monthlyPayment);
+      store().makePayment(loan().id, D(10_000.1));
+      const [before, first] = [credits, loan().nextPaymentDate];
+      vi.setSystemTime(first + 1);
+      store().checkAllLoans();
+      expect(before.sub(credits).toNumber()).toBeCloseTo(payment - 10_000.1, 6);
+      expect(loan()).toMatchObject({ missedPayments: 0, nextPaymentDate: first + 30 * DAY });
+    });
+
+    it('не было полгода — все платежи прошли, кредит закрыт, сообщение одно', () => {
+      const debt = Number(loan().remainingBalance);
+      const before = credits;
+      vi.setSystemTime(START + 180 * DAY);
+      store().checkAllLoans();
+      expect(loan().status).toBe('paid');
+      expect(before.sub(credits).toNumber()).toBeCloseTo(debt, 4);
+      expect(told.map((n) => n.title)).toEqual([expect.stringMatching(/^Платежи по кредиту списаны \(3\)/)]);
+      expect(told[0].message).toContain('закрыт');
+    });
+
+    it('не хватает хоть немного — не берёт ничего, дальше обычная просрочка', () => {
+      credits = D(loan().monthlyPayment).sub(1);
+      const before = credits.toNumber();
+      vi.setSystemTime(loan().nextPaymentDate + 1);
+      store().checkAllLoans();
+      expect(credits.toNumber()).toBe(before);
+      expect(loan().missedPayments).toBe(1);
+      expect(told.map((n) => n.type)).toEqual(['warning']);
+    });
+
+    it('за сутки предупреждает один раз на срок — и после загрузки сейва тоже', () => {
+      const first = loan().nextPaymentDate;
+      vi.setSystemTime(first - 25 * 3_600_000);
+      store().checkAllLoans();
+      expect(told).toEqual([]);
+      credits = D(100);
+      vi.setSystemTime(first - 23 * 3_600_000);
+      store().checkAllLoans();
+      fin.hydrateFinance(JSON.parse(JSON.stringify(fin.serializeFinance())));
+      store().checkAllLoans();
+      expect(told).toHaveLength(1);
+      expect(told[0]).toMatchObject({ type: 'warning', title: expect.stringContaining('Скоро платёж') });
+      credits = D(1e6);
+      vi.setSystemTime(first + 1);
+      store().checkAllLoans();
+      vi.setSystemTime(first + 30 * DAY - 3_600_000);
+      store().checkAllLoans();
+      expect(told.map((n) => n.type)).toEqual(['warning', 'success', 'info']);
+    });
+  });
+
   it('старый дефолт, случившийся за 15 секунд, ничего не взыскивает и не запрещает', () => {
     credits = D(100_000);
     const old = { id: 'x', principal: '1000', interestRate: 0.1, termDays: 7, remainingBalance: '1100', monthlyPayment: '1100', startDate: 0, dueDate: 0, nextPaymentDate: 0, status: 'defaulted', missedPayments: 3, paymentHistory: [] };

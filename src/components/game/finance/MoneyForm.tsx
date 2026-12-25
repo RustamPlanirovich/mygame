@@ -6,7 +6,7 @@
  */
 import { useId, useState, type ReactNode } from 'react';
 import type Decimal from 'break_eternity.js';
-import { amountFromText, amountToText, snapToAll } from '../../../core/math/amountDraft';
+import { amountFromText, amountProblem, amountToText, snapToAll } from '../../../core/math/amountDraft';
 import { formatNumber } from '../../../core/math/format';
 import { ActionButton } from '../../ui';
 
@@ -21,12 +21,15 @@ export function AmountRow({
   value,
   onChange,
   max,
+  upTo,
   placeholder,
   label,
 }: {
   value: string;
   onChange: (text: string) => void;
   max: Decimal;
+  /** Сколько имеет смысл класть: «Всё» у богатого замораживало миллионы сверх предела дохода (bigplan 77). */
+  upTo?: Decimal | null;
   placeholder?: string;
   label: string;
 }) {
@@ -54,6 +57,11 @@ export function AmountRow({
           </button>
         ))}
       </div>
+      {upTo && (
+        <button type="button" onClick={() => onChange(amountToText(upTo))} className="btn btn-block hud-touch px-1 text-xs">
+          До предела {formatNumber(upTo)} ₡
+        </button>
+      )}
     </div>
   );
 }
@@ -62,8 +70,10 @@ export function MoneyForm({
   title,
   have,
   max,
+  upTo,
   action,
   tone = 'primary',
+  idle,
   placeholder,
   refusal,
   note,
@@ -73,9 +83,12 @@ export function MoneyForm({
   /** Откуда берём и сколько там: «в кассе 24.4K ₡». */
   have: ReactNode;
   max: Decimal;
+  upTo?: Decimal | null;
   /** Подпись кнопки без суммы: «Внести». Сумму допишет форма. */
   action: string;
   tone?: 'default' | 'primary' | 'info';
+  /** Сумма ничего не даст: можно, но зелёной кнопкой не зовём. */
+  idle?: (amount: Decimal) => boolean;
   placeholder?: string;
   /** Почему эту сумму провести нельзя; null — можно. Пустое поле форма объясняет сама. */
   refusal?: (amount: Decimal) => string | null;
@@ -90,7 +103,7 @@ export function MoneyForm({
   const reason =
     max.lte(0) || !empty
       ? (refusal?.(amount) ?? (amount.gt(max) ? `Можно до ${formatNumber(max)} ₡.` : max.lte(0) ? 'Здесь пока пусто.' : null))
-      : 'Укажите сумму.';
+      : amountProblem(text);
 
   return (
     <div role="group" aria-labelledby={titleId} className="min-w-0 space-y-1.5 rounded-md border border-edge p-2">
@@ -98,11 +111,11 @@ export function MoneyForm({
         <div id={titleId} className="text-xs font-semibold text-content-primary">{title}</div>
         <div className="text-xs text-content-muted">{have}</div>
       </div>
-      <AmountRow value={text} onChange={setText} max={max} placeholder={placeholder} label={`${title}: сумма`} />
+      <AmountRow value={text} onChange={setText} max={max} upTo={upTo} placeholder={placeholder} label={`${title}: сумма`} />
       {!empty && note && <div className="text-xs text-content-muted">{note(amount)}</div>}
       <ActionButton
         block
-        tone={tone}
+        tone={!empty && idle?.(amount) ? 'default' : tone}
         reason={reason}
         onClick={() => {
           if (onSubmit(amount)) setText('');

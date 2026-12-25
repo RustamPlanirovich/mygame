@@ -12,6 +12,7 @@ import { initTradingGuild, stepTradingGuild } from './trading-guild/index.js';
 import { STEP_MS } from './trading-guild/engine.js';
 import { createTradingGuildMetrics } from './trading-guild/metrics.js';
 import { createRoleGuard } from './admin.js';
+import { realtimeHub } from './realtime.js';
 
 const url = process.env.TEST_GUILD_DATABASE_URL;
 describe.skipIf(!url)('Серверное кредитование — PostgreSQL', () => {
@@ -290,6 +291,120 @@ describe.skipIf(!url)('Серверное кредитование — PostgreSQ
       expect([query, response.status < 500]).toEqual([query, true]);
     }
   }, 15000);
+
+  /** Уведомления игрока: заголовок, текст и куда ведёт. */
+  const notices = async (playerId) => (await pool.query(
+    'SELECT tone, title, message, link FROM player_notices WHERE player_id = $1 ORDER BY id', [playerId])).rows;
+
+  it('кредитор узнаёт, что заём взяли, вернули часть и закрыли; мелочь его не тревожит (bigplan 77)', async () => {
+    const o = await offer({ amount: '20000', termDays: 7 });
+    const pushed = [];
+    const real = realtimeHub.sendToUser;
+    realtimeHub.sendToUser = (id, event, data) => { pushed.push([id, event, data.title]); };
+    try {
+      const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+      await fund(borrower, '1000');
+      await tx(c => payLoan(c, loan.id, borrower, '0.5'));
+      await tx(c => payLoan(c, loan.id, borrower, '5000'));
+      await tx(c => payLoan(c, loan.id, borrower, '100000')).catch(() => {});
+      await fund(borrower, '20000');
+      await tx(c => payLoan(c, loan.id, borrower, '100000'));
+    } finally { realtimeHub.sendToUser = real; }
+    const told = await notices(lender);
+    expect(told.map(n => n.title)).toEqual(['Ваш заём взяли: 20.00K ₡', 'Часть займа вернули: 5.00K ₡', 'Заём вернули: 15.04K ₡']);
+    expect(told[0].message).toBe('Заёмщик — Игрок. Вернёт 20.04K ₡ за 7 дней, залога нет.');
+    expect(told[0].link).toEqual({ to: 'finance', tab: 'loans', loans: 'lent' });
+    // Почта, даже её начало, другим игрокам не уходит.
+    expect(JSON.stringify(told)).not.toMatch(/borrower|test\.invalid/);
+    expect(pushed).toEqual(told.map(n => [lender, 'player.notice', n.title]));
+    expect(await notices(borrower)).toEqual([]);
+  });
+
+  it('уведомление откатившейся сделки не остаётся и не уходит с чужой сделкой (bigplan 77)', async () => {
+    const first = await offer({ termDays: 7 });
+    const second = await offer({ termDays: 7 });
+    const pushed = [];
+    const real = realtimeHub.sendToUser;
+    realtimeHub.sendToUser = (_id, _event, data) => { pushed.push(data.title); };
+    try {
+      await expect(tx(async c => { await borrowLoan(c, first.id, borrower); throw new Error('сорвалось'); })).rejects.toThrow('сорвалось');
+      expect(pushed).toEqual([]);
+      // Соединение вернулось в пул: следующая сделка, скорее всего, пойдёт по нему же.
+      for (let i = 0; i < 8; i++) await tx(c => c.query('SELECT 1'));
+      await tx(c => borrowLoan(c, second.id, borrower));
+    } finally { realtimeHub.sendToUser = real; }
+    expect(pushed).toHaveLength(1);
+    expect(await notices(lender)).toHaveLength(1);
+  });
+
+  it('о сроке и просрочке говорят по одному разу, обеим сторонам (bigplan 77)', async () => {
+    const o = await offer({ termDays: 7 });
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    const due = new Date(loan.due_date).getTime();
+    const HOUR = 3600000;
+    await tx(c => maintainLoans(c, due - 25 * HOUR));
+    expect(await notices(borrower)).toEqual([]);
+    for (const at of [due - 23 * HOUR, due - 22 * HOUR]) await tx(c => maintainLoans(c, at));
+    expect((await notices(borrower)).map(n => n.title)).toEqual(['Скоро срок займа: 1.00K ₡']);
+    for (const at of [due + 1, due + HOUR, due + 40 * 24 * HOUR]) await tx(c => maintainLoans(c, at));
+    const told = await notices(borrower);
+    expect(told.map(n => n.title)).toEqual(['Скоро срок займа: 1.00K ₡', 'Заём просрочен: 1.00K ₡']);
+    expect(told[1]).toMatchObject({ tone: 'warning', link: { to: 'finance', tab: 'loans', loans: 'players' } });
+    expect((await notices(lender)).map(n => n.title)).toEqual(['Ваш заём взяли: 1.00K ₡', 'Вам не вернули заём в срок: 1.00K ₡']);
+  });
+
+  it('заём на день не пугает сроком в минуту выдачи (bigplan 77)', async () => {
+    const o = await offer({ termDays: 1 });
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    const due = new Date(loan.due_date).getTime();
+    await tx(c => maintainLoans(c, due - 20 * 3600000));
+    expect(await notices(borrower)).toEqual([]);
+    await tx(c => maintainLoans(c, due - 11 * 3600000));
+    expect(await notices(borrower)).toHaveLength(1);
+  });
+
+  it('взыскание залога в срок и закрытое по сроку предложение не молчат (bigplan 77)', async () => {
+    const o = await offer({ requiresCollateral: true });
+    await fund(borrower, '1100');
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    const stale = await offer();
+    await tx(c => maintainLoans(c, new Date(loan.due_date).getTime() + 1));
+    expect((await notices(borrower)).map(n => n.title)).toEqual(['Заём закрыт из залога: 1.10K ₡']);
+    const lent = await notices(lender);
+    expect(lent.map(n => n.title)).toEqual(['Ваш заём взяли: 1.00K ₡', 'Ваш заём никто не взял: 1.00K ₡', 'Заём вернули: 1.10K ₡']);
+    expect(lent[2].message).toContain('списан из залога');
+    expect((await pool.query('SELECT status FROM p2p_loan_offers WHERE id = $1', [stale.id])).rows[0].status).toBe('expired');
+  });
+
+  it('отмена уже взятого предложения — отказ, а не «деньги вернулись» (bigplan 77)', async () => {
+    const o = await offer();
+    await tx(c => borrowLoan(c, o.id, borrower));
+    const answer = await api(`/offers/${o.id}`, lender, undefined, undefined, '2', 'DELETE');
+    expect(answer.status).toBe(400);
+    expect(answer.body.error).toContain('уже взяли');
+    expect(await balance(lender)).toBe(dbUnits('99000'));
+    await ledger();
+  });
+
+  it('долг закрывается из своего залога до срока; без полного залога — отказ (bigplan 77)', async () => {
+    const o = await offer({ requiresCollateral: true });
+    await fund(borrower, '1100');
+    const { loan } = await tx(c => borrowLoan(c, o.id, borrower));
+    await tx(c => payLoan(c, loan.id, borrower, '100'));
+    const free = await balance(borrower);
+    expect((await api(`/loans/${loan.id}/pay-collateral`, lender, {})).status).toBe(400);
+    const answer = await api(`/loans/${loan.id}/pay-collateral`, borrower, {});
+    expect(answer.body).toMatchObject({ ok: true, payment: { isFullyPaid: true, amount: '1000' } });
+    // Из залога 1100 ушло 1000, остальное снова свободно; со счёта сейфа не взято ничего.
+    expect(await balance(borrower)).toBe(free + dbUnits('100'));
+    expect(await balance(borrower, 'locked')).toBe(0n);
+    expect((await api(`/loans/${loan.id}/pay-collateral`, borrower, {})).status).toBe(400);
+
+    const bare = await offer();
+    const { loan: second } = await tx(c => borrowLoan(c, bare.id, borrower));
+    expect((await api(`/loans/${second.id}/pay-collateral`, borrower, {})).body.error).toContain('Залога не хватает');
+    await ledger();
+  });
 
   it('кредитный выключатель срабатывает сразу и сохраняет торговые ордеры', async () => {
     const now = Date.now();

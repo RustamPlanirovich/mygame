@@ -3,7 +3,8 @@
  *
  * Раньше над вкладками стояли «Ликвидные активы» и «Сбережения», сейфа не было вовсе, а чтобы сложить свои деньги,
  * нужно было обойти четыре вкладки. Названное здесь нажимается: вклад, вложения и долг ведут на свои вкладки,
- * касса, счёт и сейф открывают перевод.
+ * касса, счёт и сейф открывают перевод. Нажали на счёт или сейф — кладём В НЕГО из кассы: туда деньги и нужны, а
+ * перевод ИЗ пустого сейфа приходилось переставлять руками (bigplan 77).
  */
 import { memo } from 'react';
 import type Decimal from 'break_eternity.js';
@@ -43,7 +44,8 @@ function Cell({
       <span className="block truncate text-xs text-content-muted">{label} ▸</span>
       <span className={`block truncate font-mono text-sm font-semibold tabular-nums ${tone}`}>
         {value}
-        {note && <span className="ml-1 text-xs font-normal text-accent">{note}</span>}
+        {/* На телефоне — своей строкой: «+3.64…» не говорило ничего. */}
+        {note && <span className="block text-xs font-normal text-accent sm:ml-1 sm:inline">{note}</span>}
       </span>
     </button>
   );
@@ -77,15 +79,16 @@ function MoneyStripImpl({ cash, onTransfer }: { cash: Decimal; onTransfer: (from
 
   return (
     <div className="border-b border-edge px-1.5 py-1.5">
-      <div className="grid grid-cols-3 gap-x-1">
+      {/* По верхнему краю: у «Вложено» на телефоне третья строка, и соседи сползали вниз. */}
+      <div className="grid grid-cols-3 items-start gap-x-1">
         <Cell label={MONEY_PLACE_LABEL.cash} value={money(cash)} title="Перевести из кассы базы" onClick={() => onTransfer('cash', 'account')} />
-        <Cell label={MONEY_PLACE_LABEL.account} value={money(account)} title="Перевести со счёта в банке" onClick={() => onTransfer('account', 'cash')} />
+        <Cell label={MONEY_PLACE_LABEL.account} value={money(account)} title="Положить на счёт в банке" onClick={() => onTransfer('cash', 'account')} />
         <Cell label={MONEY_PLACE_LABEL.savings} value={money(savings)} title="Открыть вклад" onClick={() => setFinanceTab('savings')} />
         <Cell
           label={MONEY_PLACE_LABEL.vault}
           value={vaultKnown ? money(vaultFree) : '…'}
-          title={locked.gt(0) ? `Свободно. Ещё ${money(locked)} ₡ держат ваши заявки и залоги` : 'Перевести из сейфа биржи'}
-          onClick={() => onTransfer('vault', 'cash')}
+          title={locked.gt(0) ? `Свободно. Ещё ${money(locked)} ₡ держат ваши заявки и залоги` : 'Положить в сейф биржи'}
+          onClick={() => onTransfer('cash', 'vault')}
         />
         <Cell
           label="Вложено"

@@ -12,6 +12,8 @@ import {
   calculateTotalPayment,
   checkMissedPayments,
   createLoan,
+  duePayment,
+  loanPlan,
   maxLoanForProduct,
   processLoanPayment,
   trimLoans,
@@ -108,6 +110,40 @@ describe('срок кредита (п. 132)', () => {
     const capacity = D(20_000_000);
     expect(maxLoanForProduct(quick, 600, capacity, D(2000)).toNumber()).toBe(4000);
     expect(maxLoanForProduct(quick, 600, capacity, D(300_000)).toNumber()).toBe(0);
+  });
+});
+
+describe('платёж, который спишет банк (bigplan 77)', () => {
+  it('остаток взноса закрывает срок, какую бы часть ни внесли раньше', () => {
+    // «Взнос минус часть» плюс часть не всегда ровно взнос: без допуска кредит считался бы просроченным.
+    const loan = { ...createLoan(product('business_loan'), D(100_000), 0.137), monthlyPayment: '381.77048999999994' };
+    for (const periodPaid of ['0', '5.712276658354114', '13.328645536159598', '20.945014413965083', '380']) {
+      const part = { ...loan, periodPaid };
+      const due = duePayment(part, part.nextPaymentDate)!;
+      const after = processLoanPayment(part, due).updatedLoan;
+      expect([periodPaid, after.nextPaymentDate]).toEqual([periodPaid, loan.nextPaymentDate + 30 * DAY]);
+      expect(D(after.periodPaid!).toNumber()).toBeCloseTo(0, 6);
+    }
+  });
+
+  it('план до «Взять» совпадает с тем, что окажется у взятого кредита', () => {
+    for (const id of ['quick_loan', 'business_loan']) {
+      const plan = loanPlan(product(id), D(50_000), 0.15);
+      let loan = createLoan(product(id), D(50_000), 0.15);
+      expect(plan.firstDate).toBe(loan.nextPaymentDate);
+      expect(plan.total.toString()).toBe(loan.remainingBalance);
+      let paid = 0;
+      for (; loan.status === 'active' && paid < 20; paid++) loan = processLoanPayment(loan, duePayment(loan, loan.nextPaymentDate)!).updatedLoan;
+      expect([id, paid]).toEqual([id, plan.payments]);
+    }
+  });
+
+  it('до срока списывать нечего, а с закрытого кредита — никогда', () => {
+    const loan = createLoan(product('quick_loan'), D(1000), 0.15);
+    expect(duePayment(loan, loan.nextPaymentDate - 1)).toBeNull();
+    expect(duePayment(loan, loan.nextPaymentDate)!.toString()).toBe(loan.remainingBalance);
+    expect(duePayment({ ...loan, status: 'paid' }, loan.nextPaymentDate + DAY)).toBeNull();
+    expect(duePayment({ ...loan, status: 'defaulted' }, loan.nextPaymentDate + DAY)).toBeNull();
   });
 });
 

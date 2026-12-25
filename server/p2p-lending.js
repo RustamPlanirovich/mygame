@@ -1,10 +1,13 @@
 /** Предложения и займы. Денежные операции выполняет общий серверный сервис. */
 import { isUuid, isBusyError, isUnavailableError } from './market-vault.js';
+import { initNoticeTables } from './notices.js';
 import { playerNameSql } from './player-names.js';
 import { initP2PSettlement, p2pTransaction, createLoanOffer, closeLoanOffer, borrowLoan,
-  payLoan, maintainLoans, creditProfile, fundLoanRequest } from './p2p-service.js';
+  payLoan, payLoanFromCollateral, maintainLoans, creditProfile, fundLoanRequest } from './p2p-service.js';
 
 export async function initP2PLendingTables(pool) {
+  // Расчёт займа пишет уведомления своей транзакцией: без таблицы не прошёл бы сам расчёт (bigplan 77).
+  await initNoticeTables(pool);
   // Таблица офферов (предложений кредитов)
   await pool.query(`
     CREATE TABLE IF NOT EXISTS p2p_loan_offers (
@@ -161,6 +164,7 @@ export function createP2PLendingRoutes(app, pool, authMiddleware) {
     return { loan: loanDTO(result.loan), amountReceived: result.amountReceived };
   }));
   app.post('/api/p2p/loans/:id/pay', authMiddleware, mutate(async (client, req) => ({ payment: await payLoan(client, req.params.id, req.userId, req.body?.amount) })));
+  app.post('/api/p2p/loans/:id/pay-collateral', authMiddleware, mutate(async (client, req) => ({ payment: await payLoanFromCollateral(client, req.params.id, req.userId) })));
 
   app.get('/api/p2p/requests', read(async () => {
     const rows = await pool.query(`SELECT r.*, ${playerNameSql('u')} AS borrower_name

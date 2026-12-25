@@ -4,12 +4,13 @@
  */
 import { useState } from 'react';
 import type Decimal from 'break_eternity.js';
-import { extraIncomePerHour, useFinanceStore } from '../../../features/financeStore';
+import { extraIncomePerHour, incomeRoom, useFinanceStore } from '../../../features/financeStore';
 import { withdrawFundToCash } from '../../../features/moneyTransfer';
 import { getFundTypeName, getRiskLevelColor, getRiskLevelDescription } from '../../../core/gameTypes.finance';
 import { FUND_DEFINITIONS } from '../../../core/constants/funds';
-import { FUND_PRINCIPAL_CAP, INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
+import { INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
 import { purchasePower, topUpPlan, topUpText } from '../../../core/systems/bankTopUp';
+import { idleMoneyText, upToCap } from '../../../core/systems/incomeCap';
 import { fundHourlyRate } from '../../../core/systems/investmentIncome';
 import { D, formatNumber } from '../../../core/math/format';
 import { notify } from '../../../utils/notifications';
@@ -28,6 +29,7 @@ export function FundList({ cash }: { cash: Decimal }) {
   const power = purchasePower(D(account), cash);
   const waiting = pricesLive ? null : 'Ждём цены с сервера.';
   const minutes = INCOME_PAYOUT_MINUTES.get();
+  const room = incomeRoom('fund');
 
   return (
     <div className="space-y-2">
@@ -37,6 +39,7 @@ export function FundList({ cash }: { cash: Decimal }) {
         const profit = D(investment?.unrealizedPnL ?? 0);
         const open = openId === fund.id;
         const rate = fundHourlyRate(fund, stocks);
+        const extra = (amount: Decimal) => extraIncomePerHour({ kind: 'fund', id: fund.id }, amount);
         return (
           <section key={fund.id} className={`rounded-md border ${open ? 'border-edge-strong' : 'border-edge'}`}>
             <button
@@ -49,8 +52,8 @@ export function FundList({ cash }: { cash: Decimal }) {
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm font-semibold text-content-primary">{fund.name}</span>
                 <span className="block truncate text-xs text-content-muted">
-                  {getFundTypeName(fund.type)} ·{' '}
-                  <span style={{ color: getRiskLevelColor(fund.riskLevel) }}>{getRiskLevelDescription(fund.riskLevel)}</span>
+                  {getFundTypeName(fund.type)} · риск{' '}
+                  <span style={{ color: getRiskLevelColor(fund.riskLevel) }}>{getRiskLevelDescription(fund.riskLevel).toLowerCase()}</span>
                 </span>
               </span>
               <span className="shrink-0 text-right">
@@ -76,6 +79,8 @@ export function FundList({ cash }: { cash: Decimal }) {
                     title="Вложить"
                     have={<>счёт и касса: <span className="font-mono tabular-nums">{formatNumber(power)}</span> ₡</>}
                     max={power}
+                    upTo={upToCap(room, power, D(fund.minInvestment))}
+                    idle={(amount) => extra(amount).lte(0)}
                     action="Вложить"
                     placeholder={`от ${formatNumber(fund.minInvestment)} ₡`}
                     refusal={(amount) =>
@@ -90,8 +95,9 @@ export function FundList({ cash }: { cash: Decimal }) {
                     }
                     note={(amount) => (
                       <>
-                        {topUpText(topUpPlan(amount, D(account), cash))} За {minutes} мин ≈ +
-                        {formatNumber(extraIncomePerHour({ kind: 'fund', id: fund.id }, amount).mul(minutes / 60))} ₡.
+                        {topUpText(topUpPlan(amount, D(account), cash))}{' '}
+                        {extra(amount).gt(0) && `За ${minutes} мин ≈ +${formatNumber(extra(amount).mul(minutes / 60))} ₡. `}
+                        {idleMoneyText(amount, extra(amount), room)}
                       </>
                     )}
                     onSubmit={(amount) => {
@@ -130,8 +136,7 @@ export function FundList({ cash }: { cash: Decimal }) {
         );
       })}
       <p className="text-xs text-content-muted">
-        Доход — раз в {minutes} мин с первых {formatNumber(D(FUND_PRINCIPAL_CAP.get()))} ₡, один предел на все фонды. Бумаги
-        фонда за сутки выросли — выплата больше, упали — меньше.
+        Доход приходит на счёт раз в {minutes} мин. Бумаги фонда за сутки выросли — выплата больше, упали — меньше.
       </p>
     </div>
   );

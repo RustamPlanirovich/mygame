@@ -5,7 +5,7 @@
  * половины сейфа биржи. Правила — `core/systems/moneyTransfer.ts`, деньги двигает `features/moneyTransfer.ts`.
  */
 import { useEffect, useState } from 'react';
-import { amountFromText, amountToText, snapToAll } from '../../../core/math/amountDraft';
+import { amountFromText, amountProblem, amountToText, snapToAll } from '../../../core/math/amountDraft';
 import { D, formatNumber } from '../../../core/math/format';
 import { MONEY_PLACES, MONEY_PLACE_LABEL, transferLimit, transferRefusal, type MoneyFacts, type MoneyPlace } from '../../../core/systems/moneyTransfer';
 import { moneyFacts, transferMoney } from '../../../features/moneyTransfer';
@@ -91,7 +91,8 @@ export function TransferModal({ preset, onClose }: { preset: TransferPreset; onC
 
   const limit = transferLimit(from, to, facts);
   const amount = snapToAll(amountFromText(text), limit.max);
-  const reason = busy ? 'Переводим…' : transferRefusal(from, to, amount, facts);
+  const unread = text.trim() !== '' && amount.lte(0) && limit.max.gt(0) ? amountProblem(text) : null;
+  const reason = busy ? 'Переводим…' : (unread ?? transferRefusal(from, to, amount, facts));
 
   const submit = async () => {
     setBusy(true);

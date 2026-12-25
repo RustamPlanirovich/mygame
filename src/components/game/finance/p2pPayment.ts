@@ -8,6 +8,7 @@
  */
 
 import type Decimal from 'break_eternity.js';
+import { shortBy } from '../../../core/math/amountDraft';
 import { D, formatNumber } from '../../../core/math/format';
 
 export interface P2PPaymentDeps {
@@ -47,7 +48,7 @@ export async function payP2PLoanFromVault(
   if (available !== null && due.gt(D(available))) {
     return {
       ok: false,
-      error: `В сейфе биржи ${formatNumber(D(available))} ₡, а нужно ${formatNumber(due)} ₡. Пополните сейф: «Перевести» → «Сейф биржи».`,
+      error: `Не хватает ${formatNumber(shortBy(due, D(available)))} ₡: в сейфе биржи ${formatNumber(D(available))} ₡, а нужно ${formatNumber(due)} ₡. Пополните сейф: «Перевести» → «Сейф биржи».`,
     };
   }
 

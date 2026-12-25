@@ -9,7 +9,9 @@ import { readGoalTarget } from '../core/systems/goalTarget';
 import { keepNotices } from '../core/systems/noticeLog';
 import type { PlayerNoticePayload } from '../utils/serverStream';
 import { getAuthHeaders } from '../utils/settingsApi';
+import { useAdvisorStore } from './advisorStore';
 import { useGameStore } from './gameStore';
+import { useMarketStore } from './marketStore';
 import { isSaveLoaded } from './saveRevision';
 
 const noticeId = (id: string) => `srv_${id}`;
@@ -46,6 +48,11 @@ function deliver(incoming: readonly PlayerNoticePayload[]): void {
     const notifications = mergeNotices(state.galaxies.notifications, incoming, Date.now());
     return notifications ? { galaxies: { ...state.galaxies, notifications } } : state;
   });
+  // Заём взяли или вернули — деньги в сейфе и списки займов уже другие, а на экране стояли прежние.
+  if (incoming.some((n) => readGoalTarget(n.link)?.to === 'finance')) {
+    void useAdvisorStore.getState().fetchMyP2PData();
+    void useMarketStore.getState().fetchVault();
+  }
   const upTo = Math.max(...incoming.map((n) => Number(n.id)));
   void fetch('/api/notices/received', {
     method: 'POST',
