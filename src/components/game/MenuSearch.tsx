@@ -31,7 +31,7 @@ export function MenuSearch({ query, onChange, onEnter }: { query: string; onChan
           }
         }}
         aria-label="Найти место или ответ"
-        placeholder="Найти: звук, поле, займы…"
+        placeholder="Найти: звук, поле…"
         className="w-full rounded border border-edge bg-surface-base pl-7 pr-8 text-sm text-content-primary placeholder-content-faint focus:border-accent focus:outline-none"
       />
       {query && (

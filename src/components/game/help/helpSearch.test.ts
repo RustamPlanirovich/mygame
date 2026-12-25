@@ -40,6 +40,7 @@ const QUESTIONS: [string, article: string | null, place?: string, item?: string]
   ['в минусе энергия', 'energy', 'section-power'],
   ['как продать', 'market', 'trade'],
   ['что такое QP', 'glossary', 'qp-upgrades'],
+  ['как получить QP', 'prestige'],
   ['что такое ОИ', 'glossary'],
   ['AP', 'glossary', 'ascension'],
   ['зачем нужно влияние', 'currencies'],
