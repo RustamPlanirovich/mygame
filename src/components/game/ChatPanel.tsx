@@ -16,6 +16,7 @@ import { useGameStore } from '../../features/gameStore';
 import { useMarketStore } from '../../features/marketStore';
 import { useUiStore } from '../../features/uiStore';
 import { currentChapter, selectChapterPrestige } from '../../core/constants/chapters';
+import { openAdmin } from '../../features/adminWindow';
 import { EmptyState, Tabs, type TabItem } from '../ui';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ContactPanel } from './ContactPanel';
@@ -193,7 +194,18 @@ function ChannelView({ streamOnline }: { streamOnline: boolean }) {
               <span className="font-mono text-2xs text-cyber-text-dim">
                 {formatTime(m.createdAt)}
               </span>{' '}
-              <span className="font-medium text-cyber-blue">{m.playerName}</span>
+              {canModerate ? (
+                <button
+                  type="button"
+                  className="place-link font-medium text-cyber-blue hover:underline"
+                  title="Открыть карточку игрока"
+                  onClick={() => openAdmin({ tab: 'players', playerId: m.playerId })}
+                >
+                  {m.playerName}
+                </button>
+              ) : (
+                <span className="font-medium text-cyber-blue">{m.playerName}</span>
+              )}
               <span className="text-cyber-text-dim">: </span>
               {/* Текст всегда как текст: сообщения приходят от других игроков. */}
               <span className="text-cyber-text break-words">{m.message}</span>

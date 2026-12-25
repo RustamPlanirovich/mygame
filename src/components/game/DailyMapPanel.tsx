@@ -12,10 +12,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatCountdown, formatNumber } from '../../core/math/format';
-import { DAILY_RUN_MINUTES, dailyDateText, dailyRunPhase, dailySlotName, pickMainSlot } from '../../core/constants/daily';
+import { DAILY_RUN_MINUTES, dailyDateText, dailyDayText, dailyRunPhase, dailySlotName, pickMainSlot } from '../../core/constants/daily';
 import { getDaily, setDailyHandoff, type DailyResponse } from '../../utils/dailyApi';
 import { createGameSlot, getGameSlots, switchGameSlot } from '../../utils/settingsApi';
-import { GameIcon } from '../ui/icons';
+import { roughTime } from '../../core/i18n/roughTime';
+import { untilNextDay } from '../../utils/dailyRewardsHelpers';
 import { keepProgressBeforeLeaving, leaveForAnotherGame } from '../../features/saveActions';
 import { getSaveSlotId } from '../../features/saveRevision';
 import { SLOT_ERROR_TEXT, serverErrorText } from '../../core/i18n/serverError';
@@ -60,6 +61,19 @@ export function DailyMapPanel() {
   // Забег прошлого дня: сегодняшняя карта уже другая.
   const isToday = daily.day !== null && (info?.day === undefined || info.day === daily.day);
 
+  /*
+   * Новая попытка стирает базу забега, про который строкой ниже написано «к нему можно вернуться» (bigplan 77).
+   * Результат при этом не пропадает: в таблице — лучший за день.
+   */
+  const agreeToRestart = () =>
+    showConfirm({
+      title: 'Начать забег заново?',
+      message: 'База прошлого забега сотрётся. Результат в таблице останется: в зачёт идёт лучший за день.',
+      type: 'warning',
+      confirmText: 'Начать заново',
+      cancelText: 'Отмена',
+    });
+
   const start = async () => {
     if (!info?.day || info.seed === undefined) return;
     setBusy(true);
@@ -73,6 +87,7 @@ export function DailyMapPanel() {
       if (created.ok && created.slot) {
         slotId = created.slot.id;
       } else if (created.error === 'SLOT_NAME_EXISTS') {
+        if (!(await agreeToRestart())) return;
         const slots = await getGameSlots();
         slotId = slots.slots?.find((s) => s.name === name)?.id ?? null;
       } else {
@@ -128,16 +143,19 @@ export function DailyMapPanel() {
   return (
     <div className="p-3 space-y-3">
       <ConfirmDialogComponent />
-      <div>
-        <h2 className="text-lg text-cyber-green uppercase tracking-wide flex items-center gap-1.5">
-          <GameIcon icon="event" size={16} />
-          <span>Карта дня{info?.day ? ` · ${dailyDateText(info.day)}` : ''}</span>
-        </h2>
-        <div className="text-2xs text-cyber-text-dim mt-1">
+      <div className="space-y-1 text-xs text-content-secondary">
+        {info?.day && (
+          <p className="text-sm font-semibold text-content-primary">
+            {dailyDayText(info.day)} · до конца {roughTime(untilNextDay(now) / 1000)}
+          </p>
+        )}
+        <p>
           Одна раскладка на всех на сутки. Зачёт — пик производства (₡/с) за первые{' '}
           {info?.minutes ?? DAILY_RUN_MINUTES} минут забега; дальше можно играть, но в таблицу идёт только этот пик.
           Это отдельная игра: основная не тронута.
-        </div>
+        </p>
+        {/* Раздел стоит в «Заданиях и наградах», и награду в нём искали (bigplan 77). */}
+        <p>Награды нет — только место в таблице.</p>
       </div>
 
       {error && <div className="text-xs text-cyber-red">{error}</div>}
@@ -175,7 +193,11 @@ export function DailyMapPanel() {
               type="button"
               className="cyber-button text-[11px] py-1.5 px-3 shrink-0"
               disabled={busy || info?.seed === undefined}
-              onClick={() => info?.day && info.seed !== undefined && startDailyRun(info.day, info.seed)}
+              onClick={() =>
+                void agreeToRestart().then((agreed) => {
+                  if (agreed && info?.day && info.seed !== undefined) startDailyRun(info.day, info.seed);
+                })
+              }
             >
               Ещё попытка
             </button>

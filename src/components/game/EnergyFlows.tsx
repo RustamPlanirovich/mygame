@@ -8,6 +8,7 @@ import { useGameStore } from '../../features/gameStore';
 import { D, formatNumber, formatPercent } from '../../core/math/format';
 import { energySides, type EnergyShare } from '../../core/systems/energySides';
 import { Fold } from '../ui';
+import { PlaceLink } from './PlaceLink';
 
 /** Сколько строк видно сразу: первые пять — это обычно девять десятых расхода. */
 const SHOWN = 5;
@@ -17,7 +18,8 @@ function ShareRow({ row, sign }: { row: EnergyShare; sign: '+' | '−' }) {
     <li className="py-1">
       <div className="flex items-baseline justify-between gap-2 text-xs">
         <span className="min-w-0 truncate text-content-primary">
-          {row.name}
+          {/* «Кто съел энергию» — и к этому зданию на карте; у подпрограмм и экспорта места нет (bigplan 77). */}
+          {row.tiles > 0 ? <PlaceLink target={{ to: 'placed', buildingId: row.id }}>{row.name}</PlaceLink> : row.name}
           {row.tiles > 0 && <span className="text-content-muted"> ×{row.tiles}</span>}
         </span>
         <span className="shrink-0 font-mono tabular-nums">

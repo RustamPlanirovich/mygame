@@ -211,6 +211,8 @@ describe('разбор руины', () => {
     const store = () => useGameStore.getState();
     const actions = [store().upgradeBuildingAt, store().maxUpgradeBuildingAt, store().evolveBuildingAt];
     setReserve(key, 0);
+    // Постройку доводили, переведя часы вперёд: её сообщение осталось бы «свежее» отказа.
+    useGameStore.setState((s) => ({ galaxies: { ...s.galaxies, notifications: [] } }));
     for (const act of actions) {
       const before = store();
       const told = before.galaxies.notifications.length;

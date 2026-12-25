@@ -9,9 +9,10 @@
 import type { GameState, ResourceType } from '../gameTypes';
 import { D } from '../math/format';
 import { menuItemSection, type MenuItemId } from '../constants/menu';
+import { missedCount } from './noticeLog';
 import { canOpenSection, type SectionAccessState } from './sectionAccess';
 
-export type MenuBadgeState = SectionAccessState & Pick<GameState, 'quests' | 'retention' | 'market' | 'grid'>;
+export type MenuBadgeState = SectionAccessState & Pick<GameState, 'quests' | 'retention' | 'market' | 'grid' | 'galaxies'>;
 
 /** Счётчики, которые живут вне партии: чат, «Связь», закреплённые планы, займы у срока (`loansDue.ts`). */
 export interface OutsideBadges {
@@ -41,6 +42,8 @@ export function menuBadges(state: MenuBadgeState, outside: OutsideBadges): Parti
     quests: state.quests.activeQuests.filter((quest) => quest.isCompleted && quest.isActive).length,
     rewards: rewardsReady(state.retention),
     contracts: contractsReady(state),
+    // Сообщения, которые мелькнули без игрока.
+    archive: missedCount(state.galaxies.notifications),
     ...outside,
   };
   return Object.fromEntries(
@@ -52,7 +55,13 @@ export function menuBadges(state: MenuBadgeState, outside: OutsideBadges): Parti
   );
 }
 
-/** Число на кнопке «Меню». Чат не входит: там пишут всё время, и счётчик не гас бы никогда. */
+/**
+ * В число на «Меню» не входят: чат и «Журнал» — там копится всё время, счётчик не гас бы никогда; ответ разработчика —
+ * у него своя зелёная метка, а «8» вместо «7» не говорило ничего (bigplan 77).
+ */
+const OUTSIDE_TOTAL: readonly string[] = ['chat', 'archive', 'contact'];
+
+/** Число на кнопке «Меню». */
 export function menuTotal(badges: Partial<Record<MenuItemId, number>>): number {
-  return Object.entries(badges).reduce((sum, [id, count]) => (id === 'chat' ? sum : sum + (count ?? 0)), 0);
+  return Object.entries(badges).reduce((sum, [id, count]) => (OUTSIDE_TOTAL.includes(id) ? sum : sum + (count ?? 0)), 0);
 }

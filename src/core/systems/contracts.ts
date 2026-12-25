@@ -24,7 +24,7 @@ import { D } from '../math/format';
 import { balanceNumber, resourceName, tuneFields, tuneRecord } from '../tuning/balance';
 import type { Building, Contract, ResourceType } from '../gameTypes';
 import type { TradeResourceType } from '../gameTypes.market';
-import { buyUnitPrice, marketQuote, type TradeTerms } from './marketPrice';
+import { buyUnitPrice, marketQuote, sellUnitPrice, type TradeTerms } from './marketPrice';
 import { pieces } from './spotDeal';
 import { RESEARCH_POINTS_SHORT } from '../i18n/rewardLabel';
 
@@ -344,6 +344,20 @@ function cargoBuyCost(contract: Contract, market: MarketView): Decimal | null {
     cost = cost.add(buyUnitPrice(marketQuote(price, market.eventMultiplier), market.terms, res as ResourceType).mul(amount));
   }
   return cost;
+}
+
+/**
+ * Сколько дала бы «Торговля» за тот же груз; null — хотя бы один ресурс рынок не берёт. «65 % рыночной цены» под
+ * контрактами игроку ни о чём не говорили: цены без наценки и «Маржи» он нигде не видит (bigplan 77).
+ */
+export function cargoSellValue(contract: Contract, market: MarketView): Decimal | null {
+  let value = D(0);
+  for (const [res, amount] of Object.entries(contract.requirements)) {
+    const price = market.prices[res];
+    if (!price) return null;
+    value = value.add(sellUnitPrice(marketQuote(price, market.eventMultiplier), market.terms).mul(amount));
+  }
+  return value;
 }
 
 /** Кредиты за сдачу «сейчас»: награда и бонус за скорость отдельно, оба уже с потолком. */

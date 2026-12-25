@@ -35,6 +35,11 @@ describe('recordPrices', () => {
     expect(history.ore![0]).toBe(200 - MARKET_HISTORY_POINTS.default + 1);
   });
 
+  it('точка — котировка: событие рынка видно на графике (bigplan 77)', () => {
+    expect(recordPrices(undefined, pricesAt(10), 1.07).ore).toEqual([10.7]);
+    expect(recordPrices(undefined, pricesAt(10)).ore).toEqual([10]);
+  });
+
   it('пишет ряд каждому товару рынка: у любого из них есть график', () => {
     expect(Object.keys(recordPrices(undefined, pricesAt(1))).sort()).toEqual([...MARKET_RESOURCES].sort());
   });
@@ -115,10 +120,10 @@ describe('рынок в игре', () => {
     const before = S().market.history!;
     useGameStore.setState((s) => ({ market: { ...s.market, nextUpdateAt: 0 } }));
     S().tick(0.05);
-    const { history, prices } = S().market;
+    const { history, prices, event } = S().market;
     for (const res of MARKET_RESOURCES) {
       expect(history![res]).toHaveLength(before[res]!.length + 1);
-      expect(history![res]!.at(-1)! / prices[res].toNumber()).toBeCloseTo(1, 2);
+      expect(history![res]!.at(-1)! / (prices[res].toNumber() * (event?.multiplier ?? 1))).toBeCloseTo(1, 2);
     }
   });
 });

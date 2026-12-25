@@ -8,7 +8,7 @@ import { formatVolume } from '../../../utils/marketApi';
 import { plural } from '../../../core/i18n/plural';
 import type { TraderBadge } from '../../../core/gameTypes.market';
 import { getUserId } from '../../../utils/settingsApi';
-import { Tabs } from '../../ui';
+import { Segmented } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
 
 const BADGE_TITLE: Record<TraderBadge, string> = {
@@ -44,7 +44,7 @@ export function TraderLeaderboard() {
 
   return (
     <div className="space-y-2">
-      <Tabs items={SORT} value={sortBy} onChange={setSortBy} />
+      <Segmented items={SORT} value={sortBy} onChange={setSortBy} label="Порядок" />
 
       {leaderboard.length === 0 && (
         <p className="px-1 text-xs text-content-muted">{isLoading ? 'Загрузка…' : 'Сделок пока не было.'}</p>

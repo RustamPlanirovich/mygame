@@ -28,6 +28,8 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { realtimeHub } from './realtime.js';
 import { setServerTuning } from './game-params.js';
+import { configChanges } from './config-changes.js';
+import { playerNameSql } from './player-names.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..');
@@ -375,6 +377,8 @@ export async function initTileVisualTables(pool) {
     `ALTER TABLE tile_visuals_meta ADD COLUMN IF NOT EXISTS tuning JSONB NOT NULL DEFAULT '{}'::jsonb;`
   );
   await pool.query(`ALTER TABLE tile_visual_presets ADD COLUMN IF NOT EXISTS tuning JSONB;`);
+  // Чем сохранение отличалось от действовавшего (bigplan 77). У прежних строк пусто: сравнить их уже не с чем.
+  await pool.query(`ALTER TABLE tile_visual_presets ADD COLUMN IF NOT EXISTS changes JSONB;`);
 
   // Биржа и гильдии читают часть параметров на сервере: правки нужны им до первой сделки.
   const saved = await pool.query('SELECT tuning FROM tile_visuals_meta WHERE id = true');
@@ -472,9 +476,14 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
   /** Строка истории без самого набора: список показывает названия, а не содержимое. */
   const PRESET_COLUMNS = `id, name, auto, created_at, updated_at, created_by,
     (SELECT COUNT(*)::int FROM jsonb_object_keys(entries)) AS entry_count,
-    (SELECT COUNT(*)::int FROM jsonb_object_keys(COALESCE(tuning, '{}'::jsonb))) AS tuning_count`;
+    (SELECT COUNT(*)::int FROM jsonb_object_keys(COALESCE(tuning, '{}'::jsonb))) AS tuning_count,
+    changes,
+    (SELECT ${playerNameSql('u')} FROM users u WHERE u.id = tile_visual_presets.created_by) AS author`;
 
-  function rowToPreset(row) {
+  /** Сколько правок называть в строке списка: остальные — по клику, вместе с самим набором. */
+  const CHANGES_IN_ROW = 2;
+
+  function rowToPreset(row, changesLimit = CHANGES_IN_ROW) {
     return {
       id: row.id,
       name: row.name,
@@ -484,17 +493,19 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       createdBy: row.created_by ?? null,
+      author: row.author ?? null,
+      changes: row.changes ? { total: row.changes.total, list: row.changes.list.slice(0, changesLimit) } : null,
     };
   }
 
   /** Кладёт набор в историю и подчищает лишние автоснимки. Возвращает id новой строки. */
-  async function pushHistory(client, entries, tuning, name, userId) {
+  async function pushHistory(client, entries, tuning, name, userId, changes) {
     const auto = name === null;
     const finalName = auto ? autoPresetName(new Date()) : name;
     const inserted = await client.query(
-      `INSERT INTO tile_visual_presets (name, entries, tuning, auto, created_by)
-       VALUES ($1, $2::jsonb, $3::jsonb, $4, $5) RETURNING id`,
-      [finalName, JSON.stringify(entries), JSON.stringify(tuning), auto, userId ?? null]
+      `INSERT INTO tile_visual_presets (name, entries, tuning, auto, created_by, changes)
+       VALUES ($1, $2::jsonb, $3::jsonb, $4, $5, $6::jsonb) RETURNING id`,
+      [finalName, JSON.stringify(entries), JSON.stringify(tuning), auto, userId ?? null, JSON.stringify(changes)]
     );
     if (auto) {
       // Названное человеком не трогаем никогда: это его сохранение, а не служебный снимок.
@@ -547,11 +558,36 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
        */
       const restoredId = Number.isInteger(req.body?.presetId) ? req.body.presetId : null;
       const label = normalizePresetName(req.body?.label);
+      /*
+       * Поверх какой версии правили (bigplan 77). Запись заменяет набор целиком: два администратора, открывшие редактор
+       * одновременно, стирали правки друг друга, и второй об этом не узнавал. Старая вкладка версии не присылает — ей как раньше.
+       */
+      const baseVersion = Number.isInteger(req.body?.baseVersion) ? req.body.baseVersion : null;
+      const snapshot = {};
+      for (const e of parsed.entries) {
+        const { key, ...rest } = e;
+        snapshot[key] = rest;
+      }
 
       const client = await pool.connect();
       let version = 0;
+      let changes;
       try {
         await client.query('BEGIN');
+        const current = await client.query('SELECT version, tuning FROM tile_visuals_meta WHERE id = true FOR UPDATE');
+        const currentVersion = Number(current.rows[0]?.version ?? 0);
+        if (baseVersion !== null && baseVersion !== currentVersion) {
+          await client.query('ROLLBACK');
+          fail(res, 409, 'CONFIG_OUTDATED', 'Пока вы правили, настройки сохранил другой администратор.');
+          return;
+        }
+        const currentTuning = current.rows[0]?.tuning ?? {};
+        const currentEntries = {};
+        for (const row of (await client.query('SELECT * FROM tile_visuals')).rows) currentEntries[row.key] = rowToEntry(row);
+        // Клиент не прислал параметры — оставляем действующие (см. normalizeTuningPayload).
+        const tuning = parsedTuning.tuning ?? currentTuning;
+        changes = configChanges({ entries: currentEntries, tuning: currentTuning }, { entries: snapshot, tuning });
+
         await client.query('DELETE FROM tile_visuals');
         for (const e of parsed.entries) {
           await client.query(
@@ -573,22 +609,8 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
           );
         }
 
-        // Клиент не прислал параметры — оставляем действующие (см. normalizeTuningPayload).
-        let tuning = parsedTuning.tuning;
-        if (tuning === null) {
-          const current = await client.query('SELECT tuning FROM tile_visuals_meta WHERE id = true');
-          tuning = current.rows[0]?.tuning ?? {};
-        }
-
-        let appliedId = restoredId;
-        if (restoredId === null) {
-          const snapshot = {};
-          for (const e of parsed.entries) {
-            const { key, ...rest } = e;
-            snapshot[key] = rest;
-          }
-          appliedId = await pushHistory(client, snapshot, tuning, label, req.userId);
-        }
+        const appliedId =
+          restoredId ?? (await pushHistory(client, snapshot, tuning, label, req.userId, changes));
 
         const meta = await client.query(
           `UPDATE tile_visuals_meta SET version = version + 1, updated_at = NOW(),
@@ -622,6 +644,7 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
               version,
               label,
               restoredId,
+              changes,
             }),
             req.ip ?? null,
           ]
@@ -660,7 +683,7 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
       res.json({
         ok: true,
         appliedPresetId: meta.rows[0]?.applied_preset_id ?? null,
-        presets: rows.rows.map(rowToPreset),
+        presets: rows.rows.map((row) => rowToPreset(row)),
       });
     })
   );
@@ -688,7 +711,7 @@ export function createTileVisualRoutes(app, pool, authMiddleware, requireAdmin) 
       res.json({
         ok: true,
         // Снимок, сделанный до появления параметров, их не содержит: tuning = {} — «всё по коду».
-        preset: { ...rowToPreset(row), entries: row.entries ?? {}, tuning: row.tuning ?? {} },
+        preset: { ...rowToPreset(row, Infinity), entries: row.entries ?? {}, tuning: row.tuning ?? {} },
       });
     })
   );

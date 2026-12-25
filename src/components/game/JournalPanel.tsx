@@ -13,29 +13,38 @@
  */
 
 import { useGameStore } from '../../features/gameStore';
-import { ARCHIVE_FRAGMENTS, archiveFragment } from '../../core/icarus/archive';
+import { ARCHIVE_FRAGMENTS, archiveFragment, archiveRemaining } from '../../core/icarus/archive';
 import { spokenBy } from '../../core/icarus/icarus';
 import { clockText } from '../../core/i18n/saveTexts';
 import { Tabs } from '../ui';
 import { useUiStore, type JournalTabId } from '../../features/uiStore';
 import { IcarusAdvice } from './IcarusLog';
+import { missedCount } from '../../core/systems/noticeLog';
 import { NoticeLog } from './NoticeLog';
-import { RandomEventsPanel } from './RandomEventsPanel';
+
+/** Клетка, о которой речь: «жила кончается: клетка (4, 7)». Её здание снесли — вести уже некуда. */
+function tileOf(text: string, tiles: Record<string, unknown>): string | null {
+  const found = /клетка \((\d+), (\d+)\)/.exec(text);
+  const key = found && `${found[1]},${found[2]}`;
+  return key && tiles[key] ? key : null;
+}
 
 export function JournalPanel() {
   const unlocked = useGameStore((s) => s.icarus.archive);
   const log = useGameStore((s) => s.icarus.log);
   const hasNotices = useGameStore((s) => s.galaxies.notifications.length > 0);
+  const missed = useGameStore((s) => missedCount(s.galaxies.notifications));
+  const tiles = useGameStore((s) => s.grid.tiles);
   // Ссылка называет вкладку сама; пришли из меню — открываем сообщения, а пока их не было — реплики.
   const asked = useUiStore((s) => s.journalTab);
   const setTab = useUiStore((s) => s.setJournalTab);
   const tab: JournalTabId = asked ?? (hasNotices ? 'messages' : 'lines');
 
+  const remaining = archiveRemaining(unlocked);
   const now = Date.now();
 
   const tabs = [
-    { id: 'messages' as const, label: 'Сообщения' },
-    { id: 'events' as const, label: 'События' },
+    { id: 'messages' as const, label: 'Сообщения', badge: missed > 0 ? missed : undefined },
     { id: 'lines' as const, label: 'Реплики' },
     { id: 'fragments' as const, label: 'Архив', badge: `${unlocked.length}/${ARCHIVE_FRAGMENTS.length}` },
   ];
@@ -46,8 +55,6 @@ export function JournalPanel() {
 
       {tab === 'messages' ? (
         <NoticeLog />
-      ) : tab === 'events' ? (
-        <RandomEventsPanel />
       ) : tab === 'lines' ? (
         <div className="flex flex-col gap-1">
           {log.length === 0 && (
@@ -69,7 +76,8 @@ export function JournalPanel() {
               <p className="mt-0.5 text-sm leading-snug text-content-primary">{text}</p>
               {/* Та же ссылка «туда, о чём речь», что и в логе на карте. */}
               <div className="mt-1 empty:hidden">
-                <IcarusAdvice entry={entry} />
+                {/* Клетку помнит сама запись; у реплик, сказанных раньше, её читаем из текста. */}
+                <IcarusAdvice entry={{ id: entry.id, tile: entry.tile ?? tileOf(text, tiles) ?? undefined }} />
               </div>
             </div>
             );
@@ -96,6 +104,11 @@ export function JournalPanel() {
               </div>
             );
           })}
+          {unlocked.length > 0 && remaining.length > 0 && (
+            <p className="px-1 text-xs text-content-muted">
+              Осталось {ARCHIVE_FRAGMENTS.length - unlocked.length}: {remaining.join(', ')}.
+            </p>
+          )}
         </div>
       )}
     </div>

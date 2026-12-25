@@ -7,7 +7,7 @@
 import { useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Badge } from '../ui';
-import { formatBytes, formatFull, formatWhen, roleLabel, safeJson } from '../../utils/adminFormat';
+import { formatAbsolute, formatBytes, formatFull, formatWhen, humanGap, roleLabel, safeJson } from '../../utils/adminFormat';
 
 /* ==========================================================================
    Дата и числа
@@ -68,9 +68,11 @@ export function BanBadge({
 }) {
   if (!isBanned) return <Badge tone="neutral">активен</Badge>;
   if (banPermanent) return <Badge tone="danger">бан навсегда</Badge>;
+  // formatWhen сам говорит «через 1 дн» или называет дату: «бан до через 1 дн» не читалось.
+  const left = bannedUntil ? Date.parse(bannedUntil) - Date.now() : 0;
   return (
     <Badge tone="warning">
-      <span title={formatFull(bannedUntil)}>бан до {formatWhen(bannedUntil)}</span>
+      <span title={formatFull(bannedUntil)}>{left < 86_400_000 ? `бан ещё ${humanGap(left)}` : `бан до ${formatAbsolute(bannedUntil).slice(0, 5)}`}</span>
     </Badge>
   );
 }
@@ -197,7 +199,7 @@ export function JsonBlock({
         <span>символов показано: {text.length.toLocaleString('ru-RU')}</span>
         {truncated && (
           <span className="text-warning">
-            показано первые {maxChars.toLocaleString('ru-RU')} символов
+            только первые {maxChars.toLocaleString('ru-RU')} символов
           </span>
         )}
       </div>

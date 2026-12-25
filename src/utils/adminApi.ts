@@ -15,6 +15,8 @@
  */
 
 import type { GuildBoostKind } from '../core/gameTypes.market';
+import type { PartySummary } from '../core/i18n/saveTexts';
+import type { VaultChange } from '../features/savePolicy';
 import { getAuthHeaders, isAuthenticated, removeAuthToken } from './settingsApi';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -24,7 +26,7 @@ const API_URL = import.meta.env.VITE_API_URL || '';
 // ============================================================================
 
 export type AdminRole = 'player' | 'moderator' | 'admin';
-export type PlayerStatusFilter = 'all' | 'online' | 'banned' | 'staff';
+export type PlayerStatusFilter = 'all' | 'online' | 'today' | 'week' | 'new' | 'banned' | 'staff' | 'ai';
 export type PlayerSortField = 'created_at' | 'last_seen_at' | 'email' | 'play_time' | 'total_volume';
 export type SortOrder = 'asc' | 'desc';
 export type AnnouncementSeverity = 'info' | 'warning' | 'critical';
@@ -40,8 +42,27 @@ export interface OkResponse {
 // Обзор
 // ============================================================================
 
+/** Что ждёт человека. */
+export interface OverviewAttention {
+  /** Диалогов «Связи», где игрок ждёт ответа. */
+  questions: number;
+  /** null — нейросеть не подключена. */
+  ai: { tokens: number; dailyTokens: number } | null;
+  backup: BackupMark | null;
+}
+
+/** Последняя копия базы. null вместо всей отметки — скрипт копий ещё не отмечался. */
+export interface BackupMark {
+  at: IsoDate;
+  bytes: number | null;
+  copies: number | null;
+}
+
 export interface OverviewPlayers {
   total: number;
+  /** Персонажей сети: в `total` они не входят. */
+  characters: number;
+  playedToday: number;
   onlineNow: number;
   registeredToday: number;
   registered7d: number;
@@ -68,6 +89,7 @@ export interface TopTrader {
   totalVolume: string;
   totalTrades: number;
   successfulTrades: number;
+  isCharacter: boolean;
 }
 
 export interface OverviewMarket {
@@ -114,6 +136,7 @@ export interface OverviewDatabase {
 
 export interface AdminOverview extends OkResponse {
   generatedAt: IsoDate;
+  attention: OverviewAttention;
   players: OverviewPlayers;
   content: OverviewContent;
   market: OverviewMarket;
@@ -304,6 +327,7 @@ export interface AuditEntry {
   created_at: IsoDate;
   /** Есть только в /api/admin/audit, в карточке игрока отсутствует. */
   target_email?: string | null;
+  target_name?: string | null;
 }
 
 export interface PlayerDetailResponse extends OkResponse {
@@ -394,6 +418,25 @@ export interface GrantRequest {
   researchPoints?: string;
   influence?: string;
   resources?: Record<string, string>;
+  /** Причина: её прочитает игрок. */
+  note?: string;
+}
+
+/** Запас в рабочем сохранении партии: к нему и прибавит выдача. */
+export interface PlayerStock {
+  savedAt: IsoDate;
+  currency: Record<string, string> | null;
+  base: Record<string, string> | null;
+}
+
+/** Прежняя версия сохранения глазами администратора. */
+export interface PlayerSaveVersion {
+  id: number;
+  revision: number;
+  reason: string;
+  savedAt: IsoDate;
+  sizeBytes: number | null;
+  party: PartySummary | null;
 }
 
 export interface GrantAppliedEntry {
@@ -461,9 +504,10 @@ export interface DeletePlayerResponse extends OkResponse {
 export interface AuditQuery {
   limit?: number;
   offset?: number;
-  adminId?: number | null;
   action?: string;
-  targetUserId?: number | null;
+  /** Почта или имя: кого касалась запись и кто её сделал. */
+  target?: string;
+  admin?: string;
 }
 
 export interface AuditResponse extends OkResponse {
@@ -804,6 +848,28 @@ export function grantToPlayer(id: number, payload: GrantRequest): Promise<GrantR
   });
 }
 
+export function getPlayerStock(id: number, slotId: number | null): Promise<OkResponse & { stock: PlayerStock | null }> {
+  return request(`/api/admin/players/${id}/stock${query({ slotId })}`);
+}
+
+/** Что за партия в каждом сохранении; номера, которых нет в ответе, слишком старые. */
+export function getPlayerSaveSummary(id: number): Promise<OkResponse & { saves: Record<number, PartySummary> }> {
+  return request(`/api/admin/players/${id}/save-summary`);
+}
+
+export function getPlayerSaveVersions(id: number, saveId: number): Promise<OkResponse & { versions: PlayerSaveVersion[] }> {
+  return request(`/api/admin/players/${id}/saves/${saveId}/history`);
+}
+
+/** `accepted` — изменения сейфа биржи, которые администратор видел: без них сервер ответит 409 со списком. */
+export function restorePlayerSave(
+  id: number,
+  historyId: number,
+  accepted?: readonly VaultChange[],
+): Promise<OkResponse & { saveId: number; slotId: number }> {
+  return request(`/api/admin/players/${id}/history/${historyId}/restore`, { method: 'POST', ...jsonBody({ accepted }) });
+}
+
 export function cancelAllOrders(id: number): Promise<CancelOrdersResponse> {
   return request<CancelOrdersResponse>(`/api/admin/players/${id}/orders/cancel-all`, {
     method: 'POST',
@@ -843,6 +909,10 @@ export function createAnnouncement(
   });
 }
 
+export function updateAnnouncement(id: number, payload: CreateAnnouncementRequest): Promise<CreateAnnouncementResponse> {
+  return request<CreateAnnouncementResponse>(`/api/admin/announcements/${id}`, { method: 'PUT', ...jsonBody(payload) });
+}
+
 export function deleteAnnouncement(id: number): Promise<DeleteAnnouncementResponse> {
   return request<DeleteAnnouncementResponse>(`/api/admin/announcements/${id}`, {
     method: 'DELETE',
@@ -874,6 +944,21 @@ export function maintenanceOracleRefresh(): Promise<OracleRefreshResponse> {
   });
 }
 
+export interface ServerStatus extends OkResponse {
+  startedAt: IsoDate;
+  build: { commit: string | null; builtAt: IsoDate | null };
+  /** null — система не сказала. */
+  disk: { totalBytes: number; freeBytes: number } | null;
+  databaseBytes: number;
+  backup: BackupMark | null;
+  /** Ответы «сервер не справился» за сутки (или с запуска, если он был позже). */
+  errors: { day: number; recent: { at: number; route: string }[] };
+}
+
+export function getServerStatus(): Promise<ServerStatus> {
+  return request<ServerStatus>('/api/admin/server');
+}
+
 // ============================================================================
 // Подключение нейросети
 // ============================================================================
@@ -884,6 +969,8 @@ export interface AiConnection {
   hasKey: boolean;
   /** Последние знаки ключа: сам ключ сервер не отдаёт. */
   keyTail: string | null;
+  /** Цена провайдера за миллион токенов, $; null — не указана. */
+  pricePerMillion: number | null;
   updatedAt: number | null;
 }
 
@@ -902,7 +989,7 @@ export function getAiConnection(): Promise<AiConnectionResponse> {
 }
 
 /** `apiKey` не задан — прежний остаётся, пустая строка — удалить. */
-export function saveAiConnection(patch: { baseUrl: string; model: string; apiKey?: string }): Promise<AiConnectionResponse> {
+export function saveAiConnection(patch: { baseUrl: string; model: string; apiKey?: string; pricePerMillion?: number | null }): Promise<AiConnectionResponse> {
   return request<AiConnectionResponse>('/api/admin/ai-connection', { method: 'PUT', body: JSON.stringify(patch) });
 }
 

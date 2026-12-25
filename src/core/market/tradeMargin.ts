@@ -2,8 +2,8 @@
  * «Моя маржа» по сделкам на бирже (Scens/19, этап 6).
  *
  * Гик видит спред и начинает его ловить — если ему показать, сколько он на этом сделал.
- * Считаем денежный поток за окно: за проданное получено `totalAmount − sellerFee`, за
- * купленное отдано `totalAmount + buyerFee`. Это не «прибыль» в бухгалтерском смысле (ресурс,
+ * Считаем денежный поток за окно: проданное минус купленное минус свои комиссии. Все три числа стоят на экране рядом,
+ * поэтому комиссия — отдельно, а не внутри «продано» и «куплено»: иначе её вычитали дважды (bigplan 77). Это не «прибыль» в бухгалтерском смысле (ресурс,
  * купленный час назад и проданный сейчас, попадает в два окна), а честный ответ на «сколько
  * биржа принесла или забрала за час». Старый ответ сервера без buyerFee/sellerFee — комиссия
  * делится пополам: точнее не узнать, а ноль был бы ложью.
@@ -20,13 +20,13 @@ export interface MarginTrade {
 }
 
 export interface TradeMargin {
-  /** Получено за проданное, за вычетом комиссии продавца. */
+  /** Сумма проданного, без вычета комиссии. */
   sold: number;
-  /** Отдано за купленное, вместе с комиссией покупателя. */
+  /** Сумма купленного, без комиссии. */
   bought: number;
   /** Комиссии обеих ролей. */
   fees: number;
-  /** sold − bought. */
+  /** sold − bought − fees. */
   margin: number;
   /** Сделок в окне, где я был стороной. */
   count: number;
@@ -56,15 +56,15 @@ export function tradeMargin(
     const sellerFee = t.sellerFee !== undefined ? num(t.sellerFee) : fee / 2;
     const buyerFee = t.buyerFee !== undefined ? num(t.buyerFee) : fee / 2;
     if (isSeller) {
-      out.sold += total - sellerFee;
+      out.sold += total;
       out.fees += sellerFee;
     }
     if (isBuyer) {
-      out.bought += total + buyerFee;
+      out.bought += total;
       out.fees += buyerFee;
     }
     out.count += 1;
   }
-  out.margin = out.sold - out.bought;
+  out.margin = out.sold - out.bought - out.fees;
   return out;
 }

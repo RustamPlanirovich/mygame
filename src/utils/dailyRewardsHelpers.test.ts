@@ -7,6 +7,8 @@ import {
   claimDailyReward,
   collectContainer,
   generateDailyRewardsCalendar,
+  sumRewards,
+  untilNextDay,
   updateDailyLogin,
   updateTimeBasedRewards,
 } from './dailyRewardsHelpers';
@@ -69,9 +71,10 @@ describe('ежедневная награда (аудит 12.2026, п. 46)', () 
     expect(next.rewards[0].rewards.credits?.toNumber()).toBe(777);
   });
 
-  it('в тот же день возвращает ту же ссылку — таймер никого не перерисовывает', () => {
+  it('в тот же день меняется только отметка о заходе, и то раз в пять минут: таймер никого не перерисовывает', () => {
     const s = updateDailyLogin(freshLogin(), START);
-    expect(updateDailyLogin(s, START + HOUR)).toBe(s);
+    expect(updateDailyLogin(s, START + 60_000)).toBe(s);
+    expect(updateDailyLogin(s, START + HOUR)).toEqual({ ...s, lastSeenAt: START + HOUR });
   });
 });
 
@@ -86,8 +89,49 @@ describe('серия входов и перевод часов (аудит 12.20
     process.env.TZ = 'Europe/Berlin';
     // Пояс действительно применился, иначе проверка ничего не проверяет.
     expect(new Date(Date.UTC(2026, 2, 29, 23, 30)).getHours()).toBe(1);
-    expect(checkStreakContinuity('2026-03-28', Date.UTC(2026, 2, 29, 23, 30))).toBe(true);
-    expect(checkStreakContinuity('2026-03-27', Date.UTC(2026, 2, 29, 23, 30))).toBe(false);
+    // Сейв без отметки о заходе: дата и двое суток сверх неё.
+    expect(checkStreakContinuity({ lastLoginDate: '2026-03-28' }, Date.UTC(2026, 2, 29, 23, 30))).toBe(true);
+    expect(checkStreakContinuity({ lastLoginDate: '2026-03-26' }, Date.UTC(2026, 2, 29, 23, 30))).toBe(false);
+  });
+});
+
+describe('серия — двое суток от захода, а не два числа календаря (bigplan 77)', () => {
+  /** Местное время игрока в UTC+7. */
+  const local = (day: number, hour: number) => Date.UTC(2026, 11, day, hour - 7);
+
+  it('25-го в шесть утра и 26-го в восемь — для Гринвича 24-е и 26-е, а игрок был каждый день', () => {
+    const first = updateDailyLogin(freshLogin(), local(25, 6));
+    const second = updateDailyLogin(first, local(26, 8));
+    expect([first.lastLoginDate, second.lastLoginDate]).toEqual(['2026-12-24', '2026-12-26']);
+    expect(second).toMatchObject({ currentStreak: 2, currentDay: 2 });
+  });
+
+  it('считается от последней минуты в игре, а не от первой за день', () => {
+    let s = updateDailyLogin(freshLogin(), START);
+    s = updateDailyLogin(s, START + 10 * HOUR);
+    expect(updateDailyLogin(s, START + 10 * HOUR + 2 * DAY).currentStreak).toBe(2);
+    expect(updateDailyLogin(s, START + 10 * HOUR + 2 * DAY + 1).currentStreak).toBe(1);
+  });
+
+  it('пока игрок в игре, список не меняется чаще раза в пять минут', () => {
+    const s = updateDailyLogin(freshLogin(), START);
+    expect(updateDailyLogin(s, START + 60_000)).toBe(s);
+    expect(updateDailyLogin(s, START + 6 * 60_000).lastSeenAt).toBe(START + 6 * 60_000);
+  });
+
+  it('новый день — в полночь по Гринвичу', () => {
+    expect(untilNextDay(Date.UTC(2026, 11, 25, 21, 17))).toBe(2 * HOUR + 43 * 60_000);
+  });
+});
+
+describe('«Забрать всё»', () => {
+  it('складывает деньги, очки, влияние и ресурсы, пустого не выдумывает', () => {
+    const [day1, , , , , day6] = generateDailyRewardsCalendar().map((r) => r.rewards);
+    const total = sumRewards([day1, day6]);
+    expect([total.credits, total.researchPoints, total.influence].map((n) => n?.toNumber())).toEqual([80_000, 1_600, 50]);
+    expect(total.resources?.ore?.toNumber()).toBe(10_000);
+    expect(sumRewards([day1])).not.toHaveProperty('influence');
+    expect(sumRewards([day1])).not.toHaveProperty('resources');
   });
 });
 

@@ -631,6 +631,9 @@ export interface TradingOrder {
   placedAt: number;
   // When order expires
   expiresAt: number;
+  /** Уже выкуплено частями — на складе не хватало места (bigplan 77): итог называет ордер целиком. */
+  boughtAmount?: Decimal;
+  boughtCredits?: Decimal;
 }
 
 export interface GridCoord {
@@ -1127,6 +1130,8 @@ export interface DailyLoginState {
   currentStreak: number;            // Текущая серия дней подряд
   longestStreak: number;            // Рекорд серии
   lastLoginDate: string;            // ISO date string (YYYY-MM-DD)
+  /** Когда игрока видели последний раз, мс: по нему рвётся серия. Нет у старых сейвов (bigplan 77). */
+  lastSeenAt?: number;
   totalLogins: number;              // Всего входов
   rewards: DailyReward[];           // Календарь наград на 7 дней
   currentDay: number;               // Текущий день в цикле (1-7)
@@ -1476,7 +1481,8 @@ export interface GameState {
   buyBuilding: (buildingId: string) => void;
   sellResource: (type: TradeResourceType, amount: Decimal | number) => void;
   buyResource: (type: TradeResourceType, amount: Decimal | number) => void;
-  completeContract: (contractId: string) => void;
+  /** Сдать контракт или несколько разом; что получено — строкой, null — не сдан ни один. */
+  completeContract: (contractId: string | readonly string[]) => string | null;
   generateContract: () => void;
   placeTradingOrder: (resource: TradeResourceType, type: 'buy' | 'sell', targetPrice: Decimal, amount: Decimal) => void;
   cancelTradingOrder: (orderId: string) => void;
@@ -1705,6 +1711,8 @@ export interface GameState {
   /** Наступление нового дня и контейнеры при открытой вкладке — без счёта входа. */
   refreshRetention: () => void;
   // Signal Interception (infinitely.md - Active Play Bonuses)
+  /** Награда дня и все контейнеры одним нажатием и одним сообщением. */
+  claimAllRewards: () => void;
   spawnNewSignal: () => void;
   claimSignal: (signalId: string) => void;
   updateSignals: () => void;
@@ -1718,6 +1726,9 @@ export interface GameState {
   // ФАЗА 5: Продвинутые настройки зданий
   updateTileSettings: (tileKey: string, updates: Partial<import('./gameTypes.buildings').TileBuildingSettings>) => void;
   setBuildingMode: (tileKey: string, mode: import('./gameTypes.buildings').BuildingMode) => void;
+  /** Режим сразу многим клеткам базы и раздача настроек одной клетки всем таким же зданиям (bigplan 77). */
+  setBuildingsMode: (tileKeys: string[], mode: import('./gameTypes.buildings').BuildingMode) => void;
+  copyTileSettings: (tileKey: string, part: import('./systems/bulkSettings').SettingsPart) => void;
   updateAutoSell: (tileKey: string, config: import('./gameTypes.buildings').AutoSellConfig) => void;
   /*
    * Правила автоматизации (bigplan 42). Заменили нерабочие «условия» Фазы 5.

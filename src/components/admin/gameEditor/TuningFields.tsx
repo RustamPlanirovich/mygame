@@ -14,53 +14,22 @@
  * складам лимит 5 — и свои запасы терял ещё до того, как дописал число.
  */
 
-import { useState, type ChangeEvent, type KeyboardEvent } from 'react';
+import { useId, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
-import { formatExact } from '../../../core/math/format';
-import {
-  isDefaultTuningValue,
-  normalizeTuningValue,
-  type TuningParam,
-  type TuningValue,
-} from '../../../core/tuning/tuning';
+import { isDefaultTuningValue, type TuningParam, type TuningValue } from '../../../core/tuning/tuning';
+import { useEscape } from '../useEscape';
+import { readTuningText, tuningLimitsText, tuningNumberText, tuningSlider } from '../../../core/tuning/tuningText';
 
-/** Значение для подписи «по умолчанию»: точно, но без двадцати знаков после запятой. */
+/** Значение для подписи «по умолчанию» и списка «было → стало»: число — ровно тем текстом, который поле прочитает обратно. */
 export function formatTuningValue(param: Pick<TuningParam, 'kind' | 'unit'>, value: TuningValue): string {
   if (typeof value === 'number') {
-    const abs = Math.abs(value);
-    const text =
-      abs !== 0 && (abs >= 1e12 || abs < 1e-4)
-        ? value.toExponential(3)
-        : Number.isInteger(value)
-          ? formatExact(value)
-          : String(Number(value.toPrecision(6)));
+    const text = tuningNumberText(value);
     return param.unit ? `${text} ${param.unit}` : text;
   }
   if (param.kind === 'longtext' || param.kind === 'text') {
     return value.length > 60 ? `${value.slice(0, 60)}…` : value || '—';
   }
   return value;
-}
-
-/**
- * Границы ползунка. У параметра без max ползунок строится от значения по умолчанию (до 10×):
- * «множитель цены 1.15» и «цена 1e9» не могут делить одну шкалу, а без шкалы нечем быстро
- * крутить. Точный ввод рядом границами ползунка не ограничен — только границами параметра.
- */
-function sliderRange(param: TuningParam, value: number): { min: number; max: number; step: number } | null {
-  const def = typeof param.default === 'number' ? param.default : 0;
-  const min = param.min ?? Math.min(0, def);
-  let max = param.max;
-  if (max === undefined) {
-    const base = Math.max(Math.abs(def), Math.abs(value));
-    if (base === 0) max = 10;
-    else max = base * 10;
-  }
-  if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return null;
-  // Ползунок на пять порядков бесполезен: для больших чисел — только ввод.
-  if (max - min > 1e7) return null;
-  const step = param.step ?? (param.kind === 'int' ? 1 : (max - min) / 1000);
-  return { min, max, step };
 }
 
 export function TuningInput({
@@ -90,44 +59,49 @@ export function TuningInput({
   }
 }
 
-/** Набранное в поле → значение параметра; null — это не число (и не цвет), применять нечего. */
-export function parseTuningText(param: Pick<TuningParam, 'kind' | 'min' | 'max'>, text: string): TuningValue | null {
-  // «1e6» и «1,5» — тоже числа: админ копирует значения отовсюду.
-  return normalizeTuningValue(param, param.kind === 'color' ? text : text.replace(',', '.'));
-}
-
 /**
  * Поле, которое применяет набранное по Enter или уходу фокуса, а по Escape возвращает прежнее.
- * `pending` — набрано, но ещё не применено.
+ * `pending` — набрано, но ещё не применено. `message` — что вышло не так, как набрали: значение подвинули границы
+ * или его не удалось прочитать (bigplan 77): раньше поле молча показывало другое число.
  */
-function useCommittedText(
-  param: Pick<TuningParam, 'kind' | 'min' | 'max'>,
+export function useCommittedText(
+  param: Pick<TuningParam, 'kind' | 'min' | 'max' | 'unit'>,
   value: string,
-  onChange: (value: TuningValue | null) => void,
+  onChange: (value: TuningValue) => void,
+  /** Что значит пустое поле; без него пустое — это «передумал». */
+  onEmpty?: () => void,
 ) {
   /** null — поле не редактируют, показываем действующее значение. */
   const [text, setText] = useState<string | null>(null);
+  const [message, setMessage] = useState('');
   const commit = () => {
     if (text === null) return;
-    const next = parseTuningText(param, text);
+    const typed = text.trim();
     setText(null);
-    if (next !== null && String(next) !== value) onChange(next);
+    if (typed === value) return setMessage('');
+    if (typed === '' && onEmpty) return onEmpty();
+    const read = readTuningText(param, text);
+    if (!read.ok) return setMessage(typed === '' ? 'Пусто — осталось прежнее' : `${read.reason}. Осталось прежнее`);
+    setMessage(read.note ?? '');
+    if (String(read.value) !== value) onChange(read.value);
   };
   const pending = text !== null && text !== value;
+  useEscape(text !== null, () => setText(null));
   return {
     pending,
+    message,
+    /** Значение поменяли не через поле (ползунком, палитрой, сбросом) — прежнее пояснение уже не про него. */
+    forget: () => setMessage(''),
     props: {
       value: text ?? value,
       title: pending ? 'Enter — применить, Esc — вернуть прежнее' : undefined,
-      onChange: (e: ChangeEvent<HTMLInputElement>) => setText(e.target.value),
+      onChange: (e: ChangeEvent<HTMLInputElement>) => {
+        setText(e.target.value);
+        setMessage('');
+      },
       onBlur: commit,
       onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'Enter') commit();
-        else if (e.key === 'Escape' && text !== null) {
-          // Иначе тот же Escape закрыл бы всю админку.
-          e.stopPropagation();
-          setText(null);
-        }
       },
     },
   };
@@ -143,47 +117,73 @@ function NumberInput({
   onChange: (value: TuningValue | null) => void;
 }) {
   const field = useCommittedText(param, String(value), onChange);
-  const range = sliderRange(param, value);
+  const slider = tuningSlider(param, value);
+  const limits = tuningLimitsText(param);
+  const noteId = useId();
 
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      {range && (
+    <div className="min-w-0">
+      <div className="flex min-w-0 items-center gap-2">
+        {slider && (
+          <input
+            type="range"
+            className="min-w-0 flex-1"
+            min={slider.from}
+            max={slider.to}
+            step={1}
+            value={slider.at}
+            aria-label={param.label}
+            aria-valuetext={formatTuningValue(param, value)}
+            onChange={(e) => {
+              field.forget();
+              onChange(slider.valueAt(Number(e.target.value)));
+            }}
+          />
+        )}
         <input
-          type="range"
-          className="min-w-0 flex-1"
-          min={range.min}
-          max={range.max}
-          step={range.step}
-          value={Math.min(range.max, Math.max(range.min, value))}
-          onChange={(e) => onChange(normalizeTuningValue(param, Number(e.target.value)))}
+          className={`input input-xs ${slider ? 'w-24' : 'w-40'} shrink-0`}
+          inputMode="decimal"
+          aria-label={param.label}
+          aria-describedby={noteId}
+          {...field.props}
         />
-      )}
-      <input
-        className={`input input-xs ${range ? 'w-24' : 'w-40'} shrink-0`}
-        inputMode="decimal"
-        {...field.props}
-      />
-      {field.pending && <span className="shrink-0 text-3xs text-warning">Enter ↵</span>}
-      {param.unit && <span className="shrink-0 text-3xs text-content-faint">{param.unit}</span>}
+        {field.pending && <span className="shrink-0 text-3xs text-warning">Enter ↵</span>}
+        {param.unit && <span className="shrink-0 text-3xs text-content-faint">{param.unit}</span>}
+      </div>
+      <p id={noteId} aria-live="polite" className={`text-3xs ${field.message ? 'text-warning' : 'text-content-faint'}`}>
+        {field.message || limits}
+      </p>
     </div>
   );
 }
 
-function ColorInput({ value, onChange }: { value: string; onChange: (value: TuningValue | null) => void }) {
-  const field = useCommittedText({ kind: 'color' }, value, onChange);
+/** Цвет: палитра и hex. Своё поле есть и у цвета в редакторе тайлов — набрать «#1a2b3c» по знаку можно только так. */
+export function ColorInput({
+  value,
+  onChange,
+  onEmpty,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  onEmpty?: () => void;
+}) {
+  const field = useCommittedText({ kind: 'color' }, value, (next) => onChange(String(next)), onEmpty);
   return (
-    <div className="flex items-center gap-2">
-      <input
-        type="color"
-        className="h-6 w-10 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-      />
-      <input
-        className="input input-xs w-24"
-        placeholder="#rrggbb"
-        {...field.props}
-      />
+    <div>
+      <div className="flex items-center gap-2">
+        <input
+          type="color"
+          className="h-6 w-10 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+          aria-label="Выбрать цвет"
+          value={value || '#e6e6e6'}
+          onChange={(e) => {
+            field.forget();
+            onChange(e.target.value);
+          }}
+        />
+        <input className="input input-xs w-24" aria-label="Цвет числом" placeholder="#rrggbb" {...field.props} />
+      </div>
+      {field.message && <p className="text-3xs text-warning">{field.message}</p>}
     </div>
   );
 }
@@ -244,8 +244,8 @@ export function TuningRow({
           {changed && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" aria-hidden="true" />}
           <span className="min-w-0 break-words">{param.label}</span>
         </div>
-        {/* На телефоне пояснение переносится: дочитать обрезанное наведением там нельзя. */}
-        <div className="text-3xs text-content-faint md:truncate" title={param.hint ? `${param.hint}\n${param.key}` : param.key}>
+        {/* Пояснение переносится: обрезанным терялось значение по умолчанию — оно стоит последним. */}
+        <div className="break-words text-3xs text-content-faint" title={param.hint ? `${param.hint}\n${param.key}` : param.key}>
           {context ? `${context} · ` : ''}
           {param.hint ? `${param.hint} · ` : ''}
           по умолчанию: {formatTuningValue(param, param.default)}

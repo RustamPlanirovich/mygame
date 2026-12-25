@@ -9,9 +9,10 @@ import { calculateCost, calculateCreditCost, useGameStore } from '../../features
 import { IconText } from '../ui/icons';
 import { Meter } from '../ui';
 import { PlaceLink } from './PlaceLink';
-import { QUEST_DEFS, questReward, splitQuests } from '../../core/constants/quests';
+import { QUEST_DEFS, questOutlook, questReward, splitQuests } from '../../core/constants/quests';
 import { questTarget } from '../../core/systems/questTarget';
 import { resourceLabel } from '../../core/i18n/label';
+import { plural } from '../../core/i18n/plural';
 import { rewardLabel } from '../../core/i18n/rewardLabel';
 import { selectChapterPrestige } from '../../core/constants/chapters';
 
@@ -103,6 +104,8 @@ export const QuestsPanel = ({ quests, onClaimReward }: QuestsPanelProps) => {
   const prestigeCount = useGameStore(selectChapterPrestige);
   // Поручение из будущей главы не показывается: невыполнимый пункт — это вопрос «а где это?».
   const { ready, inProgress } = splitQuests(quests, prestigeCount);
+  const completed = useGameStore((s) => s.quests.completedQuests);
+  const { done, total, restarts } = questOutlook(quests, completed, prestigeCount);
 
   return (
     <div className="space-y-4 p-3">
@@ -123,9 +126,24 @@ export const QuestsPanel = ({ quests, onClaimReward }: QuestsPanelProps) => {
           ))}
         </section>
       )}
-      {ready.length === 0 && inProgress.length === 0 && (
-        <p className="text-sm text-content-muted">Новых поручений пока нет.</p>
-      )}
+      <p className="text-sm text-content-secondary">
+        {done >= total ? (
+          <>
+            Все поручения выполнены. Дальше — <PlaceLink target={{ to: 'section', section: 'achievements' }}>Достижения</PlaceLink>
+          </>
+        ) : (
+          <>
+            Выполнено {done} из {total}.
+            {restarts !== null && (
+              <>
+                {' '}
+                Следующее откроется {restarts === 1 ? 'после перезапуска' : `через ${restarts} ${plural(restarts, 'перезапуск', 'перезапуска', 'перезапусков')}`}:{' '}
+                <PlaceLink target={{ to: 'section', section: 'prestige' }}>Престиж</PlaceLink>
+              </>
+            )}
+          </>
+        )}
+      </p>
     </div>
   );
 };

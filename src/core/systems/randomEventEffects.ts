@@ -147,6 +147,12 @@ let eventIdCounter = 0;
 
 // Проверка условий для события
 function canGenerateEvent(eventType: import('../gameTypes').RandomEventType, state: GameState): boolean {
+  // «Не чаще, чем раз в» стояло в редакторе и не читалось нигде: две «Цепные реакции» за четверть часа (bigplan 77).
+  const now = Date.now();
+  const since = now - EVENT_CONFIGS[eventType].minInterval;
+  // Запись «из будущего» — от убегавших часов: она закрыла бы событие на дни.
+  const recent = ({ type, timestamp }: { type: string; timestamp: number }) => type === eventType && timestamp > since && timestamp <= now;
+  if (state.randomEvents.eventHistory.some(recent)) return false;
   switch (eventType) {
     case 'pirate_raid':
       // Пиратский рейд только если есть платформы

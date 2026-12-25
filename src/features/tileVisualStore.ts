@@ -24,6 +24,7 @@ import {
   type TileVisual,
 } from '../core/tiles/tileVisual';
 import { setIconOverrides } from '../core/tiles/iconOverrides';
+import { rebaseTable } from '../core/tuning/configChanges';
 import {
   markTuningReady,
   normalizeTuningTable,
@@ -35,6 +36,7 @@ import {
 import {
   fetchTileVisuals,
   saveTileVisuals,
+  TileApiError,
   type TileVisualConfig,
 } from '../utils/tileVisualApi';
 
@@ -107,19 +109,7 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
   reload: async () => {
     set({ status: 'loading', error: null });
     try {
-      const config = await fetchTileVisuals();
-      const tuning = normalizeTuningTable(config.tuning);
-      set((s) => ({
-        entries: publishIcons(normalizeTileVisuals(config.entries)),
-        tuning,
-        version: config.version,
-        appliedPresetId: config.appliedPresetId,
-        status: 'ready',
-        error: null,
-        revision: s.revision + 1,
-      }));
-      // Вне set(): публикация будит подписчиков (gameStore пересобирает каталог зданий своим set).
-      if (get().tuningDraft === null) publishTuning(tuning);
+      get().applyRemote(await fetchTileVisuals());
     } catch (e) {
       /*
        * Ошибка загрузки — не повод ломать игру: без конфигурации карта рисуется значениями
@@ -134,23 +124,28 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
 
   applyRemote: (config) => {
     /*
-     * Черновик сбрасываем: сервер только что сказал, как теперь выглядит карта у всех, и
-     * держать поверх этого свою неотправленную правку значит смотреть на мир, которого нет.
-     * Потерять при этом можно только НЕсохранённые изменения второго администратора —
-     * случай редкий, а альтернатива (молча разъехаться с сервером) хуже.
+     * Черновик остаётся, но переезжает на то, что теперь у всех (bigplan 77): что правил этот администратор — его, остальное —
+     * с сервера. Раньше чужое сохранение стирало несохранённую работу молча, а своё поверх него стирало бы чужую.
      */
     const tuning = normalizeTuningTable(config.tuning);
+    const entries = normalizeTileVisuals(config.entries);
+    const { draft, tuningDraft, entries: baseEntries, tuning: baseTuning } = get();
+    const nextDraft = draft && rebaseTable(baseEntries, draft, entries);
+    const nextTuningDraft = tuningDraft && rebaseTable(baseTuning, tuningDraft, tuning);
+    publishIcons(nextDraft ?? entries);
     set((s) => ({
-      entries: publishIcons(normalizeTileVisuals(config.entries)),
+      entries,
       tuning,
       version: config.version,
       appliedPresetId: config.appliedPresetId,
-      draft: null,
-      tuningDraft: null,
+      draft: nextDraft,
+      tuningDraft: nextTuningDraft,
       status: 'ready',
+      error: null,
       revision: s.revision + 1,
     }));
-    publishTuning(tuning);
+    // Вне set(): публикация будит подписчиков (gameStore пересобирает каталог зданий своим set).
+    publishTuning(nextTuningDraft ?? tuning);
     markTuningReady();
   },
 
@@ -178,20 +173,16 @@ export const useTileVisualStore = create<TileVisualState>((set, get) => ({
   },
 
   save: async (entries, tuning, options) => {
-    const config = await saveTileVisuals(entries, tuning, options);
-    const saved = normalizeTuningTable(config.tuning);
-    set((s) => ({
-      entries: publishIcons(normalizeTileVisuals(config.entries)),
-      tuning: saved,
-      version: config.version,
-      appliedPresetId: config.appliedPresetId,
-      draft: null,
-      tuningDraft: null,
-      status: 'ready',
-      error: null,
-      revision: s.revision + 1,
-    }));
-    publishTuning(saved);
+    let config: TileVisualConfig;
+    try {
+      config = await saveTileVisuals(entries, tuning, { ...options, baseVersion: get().version });
+    } catch (e) {
+      // Другой администратор успел раньше: берём его правки под свои, и сохранить можно ещё раз — уже видя обе.
+      if (e instanceof TileApiError && e.code === 'CONFIG_OUTDATED') await get().reload();
+      throw e;
+    }
+    set({ draft: null, tuningDraft: null });
+    get().applyRemote(config);
   },
 }));
 

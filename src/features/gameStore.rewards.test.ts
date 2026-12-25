@@ -95,7 +95,7 @@ describe('«Тайник» и энергия (bigplan 71)', () => {
         energy: { ...s.resources.energy, production: D(110), max: D(850) },
       },
       grid: { ...s.grid, buffers: { ...s.grid.buffers, base: { ...s.grid.buffers.base, energy: String(energyHeld) } } },
-      signalInterception: { ...s.signalInterception, signalsEnabled: true, activeSignal: null, nextSignalAt: 0 },
+      signalInterception: { ...s.signalInterception, signalsEnabled: true, activeSignal: null, nextSignalAt: Date.now() },
     }));
     S().spawnNewSignal();
     vi.restoreAllMocks();
@@ -113,10 +113,29 @@ describe('«Тайник» и энергия (bigplan 71)', () => {
     expect(Object.keys(cacheAt(850, 2).activeSignal?.reward.resources ?? {})).toEqual(['ore']);
   });
 
-  it('пустой «Тайник» не приходит: следующий сигнал — в свой срок', () => {
+  it('пустой контейнер не приходит: вместо него — другой сигнал', () => {
     const { activeSignal, nextSignalAt } = cacheAt(850, 0);
-    expect(activeSignal).toBeNull();
+    expect(activeSignal).not.toBeNull();
+    expect(activeSignal!.type).not.toBe('resource_cache');
     expect(nextSignalAt).toBeGreaterThan(Date.now());
+  });
+
+  it('после отлучки и под окном «С возвращением!» сигнал ждёт (bigplan 77)', () => {
+    const put = (over: Partial<ReturnType<typeof S>>, dueAgo: number) => {
+      useGameStore.setState((s) => ({
+        offlineMining: null,
+        ...over,
+        signalInterception: { ...s.signalInterception, signalsEnabled: true, activeSignal: null, nextSignalAt: Date.now() - dueAgo },
+      }));
+      S().spawnNewSignal();
+      return S().signalInterception;
+    };
+    const report = { elapsedSeconds: 3600, gains: [] } as unknown as ReturnType<typeof S>['offlineMining'];
+    expect(put({ offlineMining: report }, 0).activeSignal).toBeNull();
+    const late = put({}, 8 * HOUR);
+    expect(late.activeSignal).toBeNull();
+    expect(late.nextSignalAt - Date.now()).toBeGreaterThanOrEqual(60_000);
+    expect(put({}, 0).activeSignal).not.toBeNull();
   });
 });
 
@@ -126,7 +145,7 @@ describe('«Золотая комета» по главам (bigplan 72)', () =>
     // Меньше шанса кометы — выпадает она; место на карте от того же числа.
     vi.spyOn(Math, 'random').mockReturnValue(0.01);
     useGameStore.setState((s) => ({
-      signalInterception: { ...s.signalInterception, signalsEnabled: true, activeSignal: null, nextSignalAt: 0 },
+      signalInterception: { ...s.signalInterception, signalsEnabled: true, activeSignal: null, nextSignalAt: Date.now() },
     }));
     S().spawnNewSignal();
     vi.restoreAllMocks();
@@ -155,11 +174,11 @@ describe('«Золотая комета» по главам (bigplan 72)', () =>
 
   it('на плашке ровно то, что придёт на счёт', () => {
     chapter(0);
-    expect(comet()).toMatchObject({ label: '2.04K ₡, 2 очка исследований', credits: 2_040, research: 2, dark: 0 });
+    expect(comet()).toMatchObject({ label: '2\u00a0040 ₡, 2 очка исследований', credits: 2_040, research: 2, dark: 0 });
     chapter(6);
     const last = comet();
-    expect(last).toMatchObject({ label: '100.00K ₡, 100 очков исследований, 10 тёмной материи', credits: 100_000, research: 100, dark: 10 });
-    expect(last.message).toContain('100.00K ₡');
+    expect(last).toMatchObject({ label: '100\u00a0000 ₡, 100 очков исследований, 10 тёмной материи', credits: 100_000, research: 100, dark: 10 });
+    expect(last.message).toContain('100\u00a0000 ₡');
   });
 
   it('после вознесения глава — по престижам круга, дальше седьмой не растёт', () => {
@@ -192,8 +211,44 @@ describe('открытая вкладка (аудит 12.2026, п. 48)', () => {
 
   it('пока ничего не наступило, состояние не меняется вовсе', () => {
     const before = S().retention;
-    vi.advanceTimersByTime(HOUR);
+    vi.advanceTimersByTime(60_000);
     S().refreshRetention();
     expect(S().retention).toBe(before);
+    // Раз в пять минут меняется одна отметка — когда игрок был здесь: от неё считается серия.
+    vi.advanceTimersByTime(HOUR);
+    S().refreshRetention();
+    expect(S().retention).toEqual({ ...before, dailyLogin: { ...before.dailyLogin, lastSeenAt: Date.now() } });
+  });
+});
+
+describe('«Забрать всё» (bigplan 77)', () => {
+  it('день и контейнеры приходят разом, одним сообщением, и второй раз не даются', () => {
+    vi.advanceTimersByTime(4 * HOUR);
+    S().refreshRetention();
+    const { dailyLogin, timeBasedRewards } = S().retention;
+    const boxes = timeBasedRewards.containers.filter((box) => !box.collected);
+    expect(boxes.length).toBeGreaterThan(0);
+    const today = dailyLogin.rewards.find((r) => r.day === dailyLogin.currentDay)!;
+    const promised = [today, ...boxes].reduce((sum, { rewards }) => sum.add(rewards.credits ?? 0), D(0));
+    const credits = S().currency.credits;
+    useGameStore.setState((s) => ({ galaxies: { ...s.galaxies, notifications: [] } }));
+
+    S().claimAllRewards();
+    const got = S().currency.credits.sub(credits);
+    expect(got.gte(promised)).toBe(true);
+    expect(S().galaxies.notifications).toHaveLength(1);
+
+    S().claimAllRewards();
+    expect(S().currency.credits.sub(credits).eq(got)).toBe(true);
+    expect(S().galaxies.notifications).toHaveLength(1);
+  });
+
+  it('«Забрать» у поручения говорит, что пришло', () => {
+    const quest = S().quests.activeQuests[0];
+    useGameStore.setState((s) => ({
+      quests: { ...s.quests, activeQuests: s.quests.activeQuests.map((q) => (q.id === quest.id ? { ...q, isCompleted: true } : q)) },
+    }));
+    S().claimQuestReward(quest.id);
+    expect(S().galaxies.notifications[0]).toMatchObject({ title: 'Награда за поручение', message: expect.stringContaining('₡') });
   });
 });

@@ -13,7 +13,7 @@ import { chapterPrestigeOf, isSectionOpen } from '../constants/chapters';
 import type { GameState } from '../gameTypes';
 import { isDepositExhausted, requiredDepositForBuilding } from './deposits';
 import { energyByBuilding, energyNet } from './energyBalance';
-import { baseOutputMeter } from './outputMeter';
+import { baseOutputMeter, borrowGains } from './outputMeter';
 import { applyLiveData, buildFieldGraph, type ProductionGraph } from './productionGraph';
 import { isTradeable } from './spotMarket';
 import { isStorageFull } from './storageAlarm';
@@ -70,6 +70,64 @@ export function fieldProduction(state: LiveProductionState): ProductionGraph {
   return field;
 }
 
+/** Простой клетки, который граф поля не показывает: она в нём просто отсутствует. */
+export type IdleReason = 'offgrid' | 'ruined';
+
+export interface IdleField {
+  /** Мощность поля, если эту причину убрать. */
+  field: ProductionGraph;
+  /** Сколько клеток стоит из-за неё. */
+  tiles: number;
+  /** Здания этих клеток: где их больше — первыми. */
+  rows: { key: string; label: string; tiles: number }[];
+}
+
+const idleFields = new WeakMap<ProductionGraph, Record<IdleReason, IdleField | null>>();
+
+/**
+ * Поле, каким оно было бы с этими клетками в работе. Шапка писала «держит: Титан», пока одиннадцать зданий
+ * стояли вне энергосети: потеряно было вчетверо больше, но в сравнении причин их не было вовсе (bigplan 77).
+ * Поле меняется редко — второй расчёт живёт, пока живо первое.
+ */
+export function idleField(state: LiveProductionState, reason: IdleReason): IdleField | null {
+  const field = fieldProduction(state);
+  let known = idleFields.get(field);
+  if (!known) idleFields.set(field, (known = { offgrid: buildIdle(state, field, 'offgrid'), ruined: buildIdle(state, field, 'ruined') }));
+  return known[reason];
+}
+
+function buildIdle(state: LiveProductionState, field: ProductionGraph, reason: IdleReason): IdleField | null {
+  const { grid, buildings } = state;
+  const exhausted = exhaustedKey(state);
+  const counts = new Map<string, { key: string; label: string; tiles: number }>();
+  if (reason === 'offgrid') {
+    // Одно здание числится в узле каждого своего ресурса, клеток у него везде одинаково.
+    for (const node of field.values()) for (const { key, label, tiles } of node.unpowered) counts.set(key, { key, label, tiles });
+  } else {
+    for (const key of exhausted ? exhausted.split(';') : []) {
+      const building = buildings.find((b) => b.id === grid.tiles[key]);
+      if (!building || grid.tileDisabled?.[key] || grid.tileJobs?.[key]) continue;
+      const row = counts.get(building.id);
+      if (row) row.tiles += 1;
+      else counts.set(building.id, { key: building.id, label: building.name, tiles: 1 });
+    }
+  }
+  if (counts.size === 0) return null;
+  const rows = [...counts.values()].sort((a, b) => b.tiles - a.tiles || a.label.localeCompare(b.label, 'ru'));
+  return {
+    tiles: rows.reduce((sum, row) => sum + row.tiles, 0),
+    rows,
+    field: buildFieldGraph({
+      ...grid,
+      buildings,
+      // Без размера поля покрытие не проверяется: все клетки считаются запитанными.
+      ...(reason === 'offgrid' ? { width: undefined, height: undefined } : {}),
+      exhaustedTiles: new Set(reason === 'offgrid' && exhausted ? exhausted.split(';') : []),
+      meter: borrowGains(baseOutputMeter, grid.tiles),
+    }),
+  };
+}
+
 export interface FieldPower {
   /** Доля энергосети, 0..1. */
   efficiency: number;
@@ -117,8 +175,9 @@ export function liveProductionGraph(state: LiveProductionState): ProductionGraph
   for (const node of graph.values()) {
     node.sellable = isMarketOpen && isTradeable(node.resource);
     if (node.resource === 'energy' || node.producers.length > 0 || node.consumption.lte(0)) continue;
-    const { text, place } = supplyAdvice(node.resource, state);
+    const { text, place, short } = supplyAdvice(node.resource, state);
     node.supply = text;
+    node.supplyShort = short;
     node.supplyPlace = place ?? undefined;
   }
   return graph;

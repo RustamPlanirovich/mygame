@@ -21,6 +21,8 @@ import { startMarketSim, stopMarketSim, createMarketSimRoutes, getSnapshot, TICK
 import { createP2PLendingRoutes, initP2PLendingTables, startP2PMaintenance, stopP2PMaintenance } from './p2p-lending.js';
 import { createOfflineTradingRoutes, initOfflineTradingTables } from './offline-trading.js';
 import { createAdminRoutes, createAuditLog, createRoleGuard, initAdminTables, bootstrapRoleForEmail } from './admin.js';
+import { createAdminSaveRoutes } from './admin-saves.js';
+import { createErrorMeter, createServerStatusRoutes, initServerMarks } from './admin-server.js';
 import { createAiConnectionRoutes, initAiConnectionTable } from './ai-connection.js';
 import { createTileVisualRoutes, initTileVisualTables } from './tile-visuals.js';
 import { realtimeHub } from './realtime.js';
@@ -110,6 +112,9 @@ if (TRUST_PROXY && TRUST_PROXY !== '0') {
 
 // Cheap and unconditional: security headers, a hard request deadline, and response compression.
 app.use(securityHeaders({ isProduction }));
+// Сбои за сутки — для вкладки «Сервер» в админке (bigplan 77). Стоит первым, чтобы видеть и ответы стражей ниже.
+const serverErrors = createErrorMeter();
+app.use(serverErrors.middleware);
 /*
  * Запись сейва ждём дольше: предел включает передачу тела, а развитая база на слабом мобильном
  * интернете идёт минуту и больше (аудит 12.2026, п. 18). Сжатое тело (Content-Encoding: gzip)
@@ -828,6 +833,7 @@ await startStep('таблицы чата', () => initChatTables(schemaPool));
 // Личная связь игрока с разработчиком и подключение нейросети (bigplan 65)
 await startStep('таблицы связи', () => initContactTables(schemaPool));
 await startStep('таблица подключения нейросети', () => initAiConnectionTable(schemaPool));
+await startStep('отметки обслуживания', () => initServerMarks(schemaPool));
 await startStep('таблицы персонажей', () => initCharacterTables(schemaPool));
 
 // Списки производства: «что мне нужно построить» + заметки игрока (bigplan.md, пункт 37)
@@ -896,6 +902,8 @@ createDailyRoutes(app, pool, authMiddleware);
 
 // Админ-панель (/api/admin/*) и публичные объявления (/api/announcements)
 createAdminRoutes(app, pool, authMiddleware);
+createAdminSaveRoutes(app, { pool, authMiddleware, guard: createRoleGuard(pool), audit: createAuditLog(pool) });
+createServerStatusRoutes(app, { pool, authMiddleware, guard: createRoleGuard(pool), buildInfo, errors: serverErrors, dir: path.dirname(distDir) });
 createAiConnectionRoutes(app, pool, authMiddleware, { guard: createRoleGuard(pool), audit: createAuditLog(pool) });
 
 /*

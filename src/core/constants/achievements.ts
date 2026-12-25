@@ -85,7 +85,8 @@ export const ACHIEVEMENTS: Achievement[] = [
   },
   {
     id: 'mega_structure',
-    name: 'Мегаструктура',
+    // «Мегаструктура» посылала строить кольца и сферы, а она про уровень обычного здания (bigplan 77).
+    name: 'Башня до небес',
     description: 'Улучшите одно здание до 500 уровня',
     category: 'construction',
     icon: '🗼',
@@ -104,7 +105,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'miner',
     name: 'Шахтёр',
-    description: 'Добудьте 10,000 руды',
+    description: 'Добудьте 10 000 руды',
     category: 'production',
     icon: '⛏️',
     requirement: {
@@ -119,7 +120,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'steel_tycoon',
     name: 'Стальной магнат',
-    description: 'Произведите 50,000 стали',
+    description: 'Произведите 50 000 стали',
     category: 'production',
     icon: '🔩',
     requirement: {
@@ -149,7 +150,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'computer_age',
     name: 'Компьютерная эра',
-    description: 'Произведите 1,000 компьютеров',
+    description: 'Произведите 1 000 компьютеров',
     category: 'production',
     icon: '💻',
     requirement: {
@@ -260,7 +261,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'power_plant',
     name: 'Электростанция',
-    description: 'Достигните 100 кВт энергопроизводства',
+    description: 'Производите 100 энергии в секунду',
     category: 'production',
     icon: '⚡',
     requirement: {
@@ -274,7 +275,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'energy_magnate',
     name: 'Энергетический магнат',
-    description: 'Достигните 1000 кВт энергопроизводства',
+    description: 'Производите 1 000 энергии в секунду',
     category: 'production',
     icon: '⚡',
     requirement: {
@@ -477,7 +478,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'businessman',
     name: 'Бизнесмен',
-    description: 'Накопите 100,000 кредитов',
+    description: 'Накопите 100 000 кредитов',
     category: 'economy',
     icon: '💰',
     requirement: {
@@ -491,7 +492,7 @@ export const ACHIEVEMENTS: Achievement[] = [
   {
     id: 'millionaire',
     name: 'Миллионер',
-    description: 'Накопите 1,000,000 кредитов',
+    description: 'Накопите 1 000 000 кредитов',
     category: 'economy',
     icon: '💎',
     requirement: {

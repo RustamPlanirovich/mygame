@@ -15,6 +15,7 @@ import type {
   ResourceType,
   ShipModuleId,
   TradeResourceType,
+  SignalType,
   TradingOrder,
   MegastructureId,
   EndingId,
@@ -27,7 +28,7 @@ import { SAVE_VERSION, serializeGame, deserializeGame, migrateSave, type LoadedG
 import { bankFacts, serializeFinance, hydrateFinance, registerGameCreditsAdapter, resetFinanceState, resetRunFinance } from './financeStore';
 import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../core/production/currencyRates';
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
-import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
+import { ackGrants, fetchPendingGrants, markGrantsSeen, type PendingGrant } from '../utils/grantsApi';
 import { forgetTabSlot, getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession, recallTabSlot } from './saveRevision';
 import { isReadableSave, saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultMark, type VaultOp } from './savePolicy';
 import { createSaveWriter, type VaultTransfer } from './saveWriter';
@@ -114,10 +115,11 @@ import {
   claimDailyReward as applyDailyRewardClaim,
   collectContainer,
   generateDailyRewardsCalendar,
+  sumRewards,
   updateDailyLogin,
   updateTimeBasedRewards,
 } from '../utils/dailyRewardsHelpers';
-import { describeGrantedReward, describeOverflow, energyWithinRoom, settleResourceReward } from '../core/systems/rewardGrant';
+import { describeGrantedReward, energyWithinRoom, settleResourceReward, type SettledReward } from '../core/systems/rewardGrant';
 import { STARTER_QUESTS, questReward } from '../core/constants/quests';
 import { getTotalRepeatableBonuses } from '../utils/repeatableResearchHelpers';
 import { canFundRepeatable, payRepeatable, planRepeatablePayment, repeatableBulk, repeatableLines, repeatableStock } from '../core/systems/repeatableFunding';
@@ -142,7 +144,7 @@ import { createStorageRouter } from '../core/systems/storageNetwork';
 import { keepReference } from '../core/systems/keepReference';
 import { createBufferAccess, deliveryBuffer } from '../core/systems/tickBuffers';
 import { createLogisticsRouteCache } from '../core/systems/logisticsRoutes';
-import { EXPEDITION_COST, expeditionLootLine, expeditionPlan } from '../core/systems/expeditionLoot';
+import { EXPEDITION_COST, expeditionPlan, expeditionReport } from '../core/systems/expeditionLoot';
 import { SHIP_SCRAP_REFUND_RATE, formatPoints } from '../core/systems/confirmTexts';
 import { unpaidGalaxies } from '../core/systems/galaxyReward';
 import {
@@ -179,6 +181,8 @@ import { megastructureInfluence } from '../core/systems/influenceIncome';
 import { createInfluenceMemo, watchInfluence } from '../core/systems/influenceReserve';
 import { outputMultiplier } from '../core/systems/productionOutput';
 import { BROKER_KEEP_SHARE, baseBrokerMeter, createBrokerMeter, noteBrokerSales } from '../core/systems/broker';
+import { dueAfterAway } from '../core/systems/afterAway';
+import { ordinaryOutput } from '../core/systems/signalReward';
 import { baseOutputMeter, beginOutputSample, noteOutputGain, resetOutputMeter } from '../core/systems/outputMeter';
 import { baseOutputValue, noteOutputValue } from '../core/systems/outputValue';
 import { advancePeakMeter, createPeakMeter } from '../core/systems/runPeak';
@@ -196,19 +200,17 @@ import {
 } from '../core/systems/marketPrice';
 import { buildingGateOf } from '../core/systems/buildingAccess';
 import { isSpotBuyOpen } from '../core/systems/spotMarket';
-import { buyOrderCollateral, returnSaleCollateral, settleLimitOrders, type SoldOverflow } from '../core/systems/marketOrders';
+import { buyOrderCollateral, closedOrderNotice, returnSaleCollateral, settleLimitOrders, type ClosedOrder, type SoldOverflow } from '../core/systems/marketOrders';
+import { deliverContracts, deliveryText } from '../core/systems/contractDelivery';
 import {
-  contractCredits,
-  speedBonusText,
   createContract,
-  hasSpeedBonus,
   lateGoodsOutput,
   type ContractInput,
   type MarketView,
 } from '../core/systems/contracts';
 import { autoStoppedBuildings } from '../core/systems/autoStop';
 import { recordPrices } from '../core/systems/marketHistory';
-import { keepNotices } from '../core/systems/noticeLog';
+import { awayNotice, keepNotices, noticesOfPastRun, waveNotice, type TickNotice } from '../core/systems/noticeLog';
 import { isInputStarved } from '../core/systems/flowMap';
 import { autoSellAmount } from '../core/systems/autoSell';
 import { autoSortVictims } from '../core/systems/autoSort';
@@ -217,6 +219,7 @@ import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFull
 import { bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
 import { dropExpiredEvents, eventNotificationType, nextEventDelay, recordEvents } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
+import { bulkSettingsNotice, copySettings, hasWorkMode, modeOf, siblingsOf, spreadMode } from '../core/systems/bulkSettings';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
 import { activeGridOf, clearTiles, patchActiveGrid } from '../core/systems/activeGrid';
@@ -235,6 +238,7 @@ import {
 } from '../core/systems/deposits';
 import {
   describeGrant,
+  grantMessage,
   measureGrant,
   type GrantOutcome,
   isEmptyGrant,
@@ -1861,86 +1865,45 @@ export const useGameStore = create<GameState>((set, get) => ({
     });
   },
 
-  // Complete a contract
-  completeContract: (contractId: string) => {
-    // Set inside set() and dispatched after it: calling addNotification from within a
-    // Zustand updater is setState-during-setState.
-    let queuedNotification: { type: 'success'; title: string; message: string } | null = null;
+  // Сдача контрактов: что уйдёт и что придёт, считает core/systems/contractDelivery.ts.
+  completeContract: (contractIds) => {
+    const ids = typeof contractIds === 'string' ? [contractIds] : contractIds;
+    // Уведомление — после set(): из апдейтера это был бы setState посреди setState.
+    let told: ReturnType<typeof deliveryText> | null = null;
 
     set((state) => {
       const contracts = state.market.contracts ?? [];
-      const contract = contracts.find(c => c.id === contractId);
-      if (!contract) return state;
-      
-      // Check if player has required resources
       let buffers = state.grid.buffers;
-      for (const [resType, amount] of Object.entries(contract.requirements)) {
-        const rType = resType as ResourceType;
-        const have = getBuf(buffers, 'base', rType);
-        if (have.lt(amount)) return state; // Can't afford
+      const delivery = deliverContracts({
+        contracts: ids.flatMap((id) => contracts.find((c) => c.id === id) ?? []),
+        haveOf: (r) => getBuf(buffers, 'base', r),
+        market: contractMarketOf(state),
+        now: Date.now(),
+      });
+      if (delivery.done.length === 0) return state;
+      for (const [r, amount] of Object.entries(delivery.cargo) as Array<[ResourceType, Decimal]>) {
+        buffers = setBuf(buffers, 'base', r, getBuf(buffers, 'base', r).sub(amount).max(D(0)));
       }
-      
-      // Deduct resources
-      for (const [resType, amount] of Object.entries(contract.requirements)) {
-        const rType = resType as ResourceType;
-        const cur = getBuf(buffers, 'base', rType);
-        buffers = setBuf(buffers, 'base', rType, cur.sub(amount).max(D(0)));
-      }
-      
-      // Check if player gets speed bonus (completed in less than half the time)
-      const now = Date.now();
-      const earnedSpeedBonus = hasSpeedBonus(contract, now);
-      // Кредиты — с потолком от цены покупки груза, иначе «купил — сдал» печатал бы деньги.
-      const pay = contractCredits(contract, contractMarketOf(state), now);
-      
-      // Add base rewards
-      let nextCurrency = {
-        credits: state.currency.credits.add(pay.reward),
-        researchPoints: state.currency.researchPoints.add(contract.rewards.researchPoints ?? D(0)),
-        influence: state.currency.influence.add(contract.rewards.influence ?? D(0)),
-      };
-      
-      // Add speed bonus if earned
-      if (earnedSpeedBonus && contract.speedBonus) {
-        const bonus = contract.speedBonus;
-        nextCurrency = {
-          credits: nextCurrency.credits.add(pay.bonus),
-          researchPoints: nextCurrency.researchPoints.add(bonus.researchPoints ?? D(0)),
-          influence: nextCurrency.influence.add(bonus.influence ?? D(0)),
-        };
+      told = deliveryText(delivery);
 
-        // `state.eventLog` is not a GameState field — this used to spread `undefined`, which
-        // threw and aborted the whole contract completion after the reward was computed but
-        // before it was committed. The notification system is the real channel for this.
-        const gained = speedBonusText(contract, pay.bonus, now);
-        if (gained) {
-          queuedNotification = { type: 'success' as const, title: 'Бонус за скорость', message: `🚀 ${gained} за досрочную сдачу` };
-        }
-
-        return {
-          resources: syncResourcesFromBase({ ...state.resources }, buffers),
-          grid: { ...state.grid, buffers },
-          currency: nextCurrency,
-          market: { ...state.market, contracts: contracts.filter(c => c.id !== contractId) },
-          stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
-        };
-      }
-      
-      // Remove completed contract
-      const nextContracts = contracts.filter(c => c.id !== contractId);
-      
-      const nextResources = syncResourcesFromBase({ ...state.resources }, buffers);
-      
       return {
-        resources: nextResources,
+        resources: syncResourcesFromBase({ ...state.resources }, buffers),
         grid: { ...state.grid, buffers },
-        currency: nextCurrency,
-        market: { ...state.market, contracts: nextContracts },
-        stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + 1 }),
+        currency: {
+          credits: state.currency.credits.add(delivery.credits),
+          researchPoints: state.currency.researchPoints.add(delivery.researchPoints),
+          influence: state.currency.influence.add(delivery.influence),
+        },
+        market: { ...state.market, contracts: contracts.filter((c) => !delivery.done.includes(c)) },
+        stats: lifetimeStatsOf(state, { ...state.stats, contractsCompleted: state.stats.contractsCompleted + delivery.done.length }),
       };
     });
 
-    if (queuedNotification) get().addNotification(queuedNotification);
+    if (!told) return null;
+    const { title, message }: ReturnType<typeof deliveryText> = told;
+    // Рядовое: на телефоне итог стоит в самих «Контрактах», плашка закрыла бы следующую карточку.
+    get().addNotification({ type: 'success', title, message, routine: true, link: { to: 'market', tab: 'contracts' } });
+    return `${title}: ${message}.`;
   },
 
   // Place a trading order (buy/sell at target price)
@@ -3929,10 +3892,11 @@ export const useGameStore = create<GameState>((set, get) => ({
       let nextMarket = state.market;
       let orderCredits = D_ZERO;
       let soldOrderOverflow: SoldOverflow[] = [];
+      let closedOrders: ClosedOrder[] = [];
       if (now >= state.market.nextUpdateAt) {
         const event = rollEvent();
         const prices = updateMarketPrices(state.market.prices);
-        const history = recordPrices(state.market.history, prices);
+        const history = recordPrices(state.market.history, prices, event?.multiplier);
         
         // Выдача и протухание контрактов вынесены из обновления рынка в отдельный блок ниже:
         // они живут по своему таймеру, а не по 30-секундному тику цен.
@@ -3951,6 +3915,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           roomOf: (r) => newResources[r].max.sub(getBuf(buffers, baseKey, r)),
         });
         soldOrderOverflow = settled.sold;
+        closedOrders = settled.closed;
         orderCredits = settled.credits;
         for (const [res, amount] of Object.entries(settled.goods) as Array<[TradeResourceType, Decimal]>) {
           buffers = setBuf(buffers, baseKey, res, getBuf(buffers, baseKey, res).add(amount));
@@ -4601,17 +4566,18 @@ export const useGameStore = create<GameState>((set, get) => ({
       let nextExpedition = state.expedition;
       let nextArtifacts = state.artifacts;
       let foundAncient: ReturnType<typeof nextAncientArtifact> = null;
+      let expeditionCredits = D_ZERO;
       if (state.expedition.active && now >= state.expedition.endsAt && state.expedition.reward) {
-        const parts: string[] = [];
-        for (const [k, v] of Object.entries(state.expedition.reward)) {
-          const r = k as TradeResourceType;
-          const amt = D(v);
-          if (amt.lte(0)) continue;
-          const cur = getBuf(buffers, baseKey, r);
-          buffers = setBuf(buffers, baseKey, r, cur.add(amt));
-          countOneOff(r, amt);
-          parts.push(expeditionLootLine(r, amt, cur, newResources[r].max));
+        // Не поместившееся — кредитами, как у остальных наград: вылет один отдавал его впустую (bigplan 77).
+        const settled = settleResourceReward(
+          Object.fromEntries(Object.entries(state.expedition.reward).map(([r, v]) => [r, D(v)])),
+          (r) => ({ held: getBuf(buffers, baseKey, r), cap: newResources[r]?.max ?? D_ZERO }),
+        );
+        for (const line of settled.lines) {
+          buffers = setBuf(buffers, baseKey, line.resource, getBuf(buffers, baseKey, line.resource).add(line.granted));
+          countOneOff(line.resource, line.granted);
         }
+        expeditionCredits = settled.overflowCredits;
 
         const bp = 1
           + (state.expedition.anomaly ? 1 : 0)
@@ -4619,7 +4585,6 @@ export const useGameStore = create<GameState>((set, get) => ({
           + (Math.random() < 0.25 ? 1 : 0);
         if (bp > 0) {
           blueprints = blueprints.add(D(bp));
-          parts.push(`детали матрицы: +${bp}`);
         }
 
         /*
@@ -4652,9 +4617,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           reward: null,
           anomaly: false,
           foundArtifactId: foundAncient?.id ?? null,
-          lastReport: parts.length > 0
-            ? `Экспедиция завершена${state.expedition.anomaly ? ' · Аномалия' : ''} · Добыча: ${parts.join(', ')}`
-            : 'Экспедиция завершена · Добыча: нет',
+          lastReport: expeditionReport(settled, bp, state.expedition.anomaly === true),
         };
       }
 
@@ -4717,6 +4680,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (waveRewardCredits.gt(0)) {
         nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.add(waveRewardCredits) };
       }
+      if (expeditionCredits.gt(0)) nextCurrency = { ...nextCurrency, credits: nextCurrency.credits.add(expeditionCredits) };
       if (samplingOutput) baseOutputMeter.research = currencyStep.researchIncome;
 
       /*
@@ -4772,10 +4736,19 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       // Update platforms (autonomous mining and combat)
-      const newNotifications: Array<Omit<import('../core/gameTypes').Notification, 'id' | 'timestamp' | 'read'>> = [];
+      const newNotifications: TickNotice[] = [];
       newNotifications.push(...soldOrderOverflow.map((sold) => orderOverflowNotice('истёк', sold)));
+      // Ордер исполнился или истёк: игрок узнавал об этом, только открыв вкладку (bigplan 77).
+      for (const order of closedOrders) {
+        const link = { to: 'market' as const, tab: order.filled ? ('spot' as const) : ('trading' as const), good: order.resource };
+        newNotifications.push({ ...closedOrderNotice(order, resourceLabel(order.resource)), routine: true, link });
+      }
       // Оповещения об атаке на базу собраны выше, в боевом блоке (bigplan 39).
       if (baseWaveNotices.length > 0) newNotifications.push(...baseWaveNotices);
+      if (nextCombat.lastWave && nextCombat.lastWave !== state.combat.lastWave) newNotifications.push(waveNotice(nextCombat.lastWave));
+      if (state.expedition.active && !nextExpedition.active && nextExpedition.lastReport) {
+        newNotifications.push({ type: 'success', title: 'Экспедиция вернулась', message: nextExpedition.lastReport, section: 'expedition' });
+      }
       // Находка стояла последним словом в отчёте вылета: без надетого артефакта она ничего не даёт (bigplan 73).
       if (foundAncient) {
         newNotifications.push({
@@ -5082,7 +5055,7 @@ export const useGameStore = create<GameState>((set, get) => ({
               turrets: platformDefense.turretCount,
               powered: platformTick.status.energyEfficiency > 0,
             };
-            // Плашка гаснет через пять секунд — запись остаётся в панели и в «Событиях» (bigplan 71, А8).
+            // Плашка гаснет через пять секунд — запись остаётся в панели и в «Журнале» (bigplan 71, А8).
             platformsLostThisTick.push(loss);
             newNotifications.push({
               type: 'warning',
@@ -5251,6 +5224,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           type: 'success',
           title: '🔬 Научный прорыв',
           message: `Исследователи наткнулись на неожиданный результат: +${wholeNumber(lump)} очков исследований.`,
+          // Политика приносит его раз в минуту-две: на телефоне он не сходил бы с экрана (bigplan 77).
+          routine: true,
         });
       }
 
@@ -5538,7 +5513,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       let eventBoosts = state.signalInterception.activeBoosts;
       
       // Проверяем, пора ли генерировать новое событие
-      if (nextRandomEvents.eventsEnabled && now >= nextRandomEvents.nextEventAt) {
+      // После отлучки и под окном «С возвращением!» — не сразу (afterAway.ts).
+      const eventDue = nextRandomEvents.eventsEnabled && !state.offlineMining && now >= nextRandomEvents.nextEventAt;
+      const eventSettled = eventDue ? dueAfterAway(nextRandomEvents.nextEventAt, now) : null;
+      if (eventSettled !== null) {
+        nextRandomEvents = { ...nextRandomEvents, nextEventAt: eventSettled };
+      } else if (eventDue) {
         // Создаем временное состояние для проверки условий
         const tempState: GameState = {
           ...state,
@@ -6179,7 +6159,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           ...notif,
           id: `notif_${now}_${Math.random().toString(36).slice(2, 11)}`,
           timestamp: now,
-          read: false,
+          read: notif.read ?? false,
         } as import('../core/gameTypes').Notification));
 
         nextGalaxies = {
@@ -7197,7 +7177,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     grantDrainInFlight = true;
     try {
-      const pending = await fetchPendingGrants();
+      const { grants: pending, done } = await fetchPendingGrants();
+      // Начислено в сейв, пока игрока не было: оно уже в партии, но без слов запас вырос сам собой (bigplan 77).
+      const seen = selectGrantsForSlot(done, getCurrentSlotId());
+      for (const { deltas, outcome, note } of seen) {
+        const message = grantMessage(describeGrant(parseGrantDeltas(deltas), outcome, resourceLabel), note);
+        if (message) get().addNotification({ type: 'success', title: 'Изменение от администратора', message });
+      }
+      if (seen.length > 0) void markGrantsSeen(seen.map((g) => g.grantId));
       if (pending.length === 0) return;
 
       /*
@@ -7225,7 +7212,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
 
         const summary = freshlyApplied
-          .map((g) => describeGrant(parseGrantDeltas(g.deltas), grantOutcomes.get(g.grantId)!, resourceLabel))
+          .map((g) => grantMessage(describeGrant(parseGrantDeltas(g.deltas), grantOutcomes.get(g.grantId)!, resourceLabel), g.note))
           .filter(Boolean)
           .join(' ');
         const lossy = freshlyApplied.some((g) => grantOutcomes.get(g.grantId)!.clamped.length > 0);
@@ -7351,6 +7338,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       return {
         resources: nextResources,
         grid: { ...state.grid, buffers },
+        // Окно второй раз не открыть, а сколько база наработала, хочется перечитать (bigplan 77).
+        galaxies: { ...state.galaxies, notifications: keepNotices([awayNotice(report, Date.now()), ...state.galaxies.notifications]) },
         // База работала и без игрока: её выпуск — такой же произведённый (producedTotals.ts).
         stats: lifetimeStatsOf(state, {
           ...state.stats,
@@ -8746,6 +8735,8 @@ export const useGameStore = create<GameState>((set, get) => ({
           timestamp: now,
           read: false,
         },
+        // «Журнал» — летопись станции, а не забега: с ним терялось и прочитанное, и пропущенное (bigplan 77).
+        ...noticesOfPastRun(state.galaxies.notifications),
       ];
 
       const reset = {
@@ -9007,6 +8998,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           timestamp: now,
           read: false,
         },
+        ...noticesOfPastRun(state.galaxies.notifications),
       ];
       
       /*
@@ -9739,6 +9731,37 @@ export const useGameStore = create<GameState>((set, get) => ({
     }
   },
 
+  // После ночи всегда лежат три награды: три одинаковых «Забрать» подряд каждый день (bigplan 77).
+  claimAllRewards: () => {
+    let message = '';
+    set((s) => {
+      const { dailyLogin, timeBasedRewards } = s.retention;
+      const day = dailyLogin.currentDay;
+      const today = canClaimDailyReward(dailyLogin, day) ? dailyLogin.rewards.filter((r) => r.day === day) : [];
+      const containers = timeBasedRewards.containers.filter((c) => !c.collected);
+      if (today.length + containers.length === 0) return s;
+      const total = sumRewards([...today, ...containers].map((r) => r.rewards));
+      const { grid, settled } = grantResourceReward(s, total.resources);
+      message = describeGrantedReward(total, settled);
+      const now = Date.now();
+      return {
+        currency: {
+          ...s.currency,
+          credits: s.currency.credits.add(total.credits ?? D_ZERO).add(settled.overflowCredits),
+          researchPoints: s.currency.researchPoints.add(total.researchPoints ?? D_ZERO),
+          influence: s.currency.influence.add(total.influence ?? D_ZERO),
+        },
+        grid,
+        retention: {
+          ...s.retention,
+          dailyLogin: today.length > 0 ? applyDailyRewardClaim(dailyLogin, day) : dailyLogin,
+          timeBasedRewards: containers.reduce((state, c) => collectContainer(state, c.id, now), timeBasedRewards),
+        },
+      };
+    });
+    if (message) get().addNotification({ type: 'success', title: 'Награды получены', message, section: 'rewards' });
+  },
+
   // Собрать time-based reward
   collectTimeBasedReward: (rewardId: string) => {
     let collected = false;
@@ -9793,32 +9816,29 @@ export const useGameStore = create<GameState>((set, get) => ({
    */
   spawnNewSignal: () => {
     set((s) => {
-      if (!shouldSpawnSignal(s.signalInterception)) {
+      // Под окном «С возвращением!» до сигнала не дотянуться, а сразу после отлучки игроку не до него (bigplan 77).
+      if (!shouldSpawnSignal(s.signalInterception) || s.offlineMining) {
         return s;
       }
+      const settled = dueAfterAway(s.signalInterception.nextSignalAt, Date.now());
+      if (settled !== null) return { signalInterception: { ...s.signalInterception, nextSignalAt: settled } };
 
-      // Получаем текущее производство для расчёта наград
-      const currentProduction: Partial<Record<ResourceType, Decimal>> = {};
-      // Награда — минуты ОБЫЧНОГО производства. Буст «×7» длится полминуты, а «Тайник» под ним выдал бы
-      // пять минут семикратного: два клика подряд стоили бы получаса игры.
+      // Награда — минуты обычного выпуска: без действующего буста и без полных складов (signalReward.ts).
       const boosted = boostEffects(s.signalInterception.activeBoosts, Date.now()).production;
-      for (const [type, resState] of Object.entries(s.resources)) {
-        // Поля perSecond у ResourceState нет — выработка за секунду лежит в `production`.
-        // Прежний код клал сюда undefined, и награда за сигнал считалась от нулевого дохода.
-        currentProduction[type as ResourceType] = resState.production.div(boosted);
-      }
-
-      let signal: ReturnType<typeof spawnSignal> | null = spawnSignal(currentProduction, currentChapter(storyPrestigeOf(s)).number);
-      if (signal.reward.resources) {
+      const output = ordinaryOutput(s, boosted);
+      const spawn = (without?: SignalType) => {
+        const signal = spawnSignal(output, currentChapter(storyPrestigeOf(s)).number, baseOutputMeter.research / boosted, without);
+        if (!signal.reward.resources) return signal;
         // Энергии — не больше, чем примет накопитель; остальному остаток возместят кредитами.
         const resources = energyWithinRoom(signal.reward.resources, {
           held: getBuf(s.grid.buffers, 'base', 'energy'),
           cap: s.resources.energy.max,
         });
-        signal = { ...signal, reward: { ...signal.reward, resources } };
-        // «Тайник», в котором ничего не осталось, не показываем: клик по нему не дал бы ничего.
-        if (signal.type === 'resource_cache' && Object.keys(resources).length === 0) signal = null;
-      }
+        return { ...signal, reward: { ...signal.reward, resources } };
+      };
+      let signal = spawn();
+      // Пустой контейнер не показываем: нажатие не дало бы ничего. Вместо него — другой сигнал.
+      if (signal.type === 'resource_cache' && Object.keys(signal.reward.resources ?? {}).length === 0) signal = spawn(signal.type);
 
       return {
         signalInterception: {
@@ -9991,7 +10011,7 @@ export const useGameStore = create<GameState>((set, get) => ({
   
 
   claimQuestReward: (questId: string) => {
-    let overflowNote = '';
+    let message = '';
     set((state) => {
       const quest = state.quests.activeQuests.find(q => q.id === questId);
       if (!quest || !quest.isCompleted) return state;
@@ -10022,10 +10042,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         };
       }
       
+      let resources: SettledReward = { lines: [], overflowCredits: D_ZERO };
       if (reward.resources) {
         // Остаток сверх склада приходит кредитами, как у остальных наград (аудит 12.2026, п. 138).
         const { grid, settled } = grantResourceReward(newState, reward.resources);
-        overflowNote = describeOverflow(settled);
+        resources = settled;
         newState = {
           ...newState,
           grid,
@@ -10037,6 +10058,11 @@ export const useGameStore = create<GameState>((set, get) => ({
         };
       }
       
+      message = describeGrantedReward(
+        { credits: D(reward.credits ?? 0), researchPoints: D(reward.researchPoints ?? 0), influence: D(reward.influence ?? 0) },
+        resources,
+      );
+
       // Убираем квест из активных и добавляем в завершенные
       return {
         ...newState,
@@ -10046,9 +10072,8 @@ export const useGameStore = create<GameState>((set, get) => ({
         },
       };
     });
-    if (overflowNote) {
-      get().addNotification({ type: 'info', title: 'Склад полон', message: overflowNote });
-    }
+    // Карточка просто исчезала: пришла ли награда, приходилось проверять по шапке (bigplan 77).
+    if (message) get().addNotification({ type: 'success', title: 'Награда за поручение', message, section: 'quests' });
   },
 
   /*
@@ -10220,6 +10245,23 @@ export const useGameStore = create<GameState>((set, get) => ({
   setBuildingMode: (tileKey: string, mode: BuildingMode) => {
     const updateTileSettings = get().updateTileSettings;
     updateTileSettings(tileKey, { mode });
+  },
+
+  // Режим и настройки сразу многим зданиям (bigplan 77): какие клетки меняются, решает bulkSettings.ts.
+  setBuildingsMode: (tileKeys, mode) => {
+    const { settings, changed } = spreadMode(get().grid, tileKeys, mode);
+    if (changed === 0) return;
+    set((state) => ({ grid: { ...state.grid, tileSettings: settings } }));
+    get().addNotification(bulkSettingsNotice('mode', tileKeys.filter((key) => hasWorkMode(get().grid.tiles[key])).length, mode));
+  },
+
+  copyTileSettings: (tileKey, part) => {
+    const { grid } = get();
+    const { settings, changed } = copySettings(grid, tileKey, part);
+    if (changed === 0) return;
+    set((state) => ({ grid: { ...state.grid, tileSettings: settings } }));
+    // Считаем и само здание: «Режим «Экономия»: 15 зданий» — столько же, сколько на кнопке.
+    get().addNotification(bulkSettingsNotice(part, siblingsOf(grid.tiles, tileKey).length + 1, modeOf(settings, tileKey)));
   },
 
   /**

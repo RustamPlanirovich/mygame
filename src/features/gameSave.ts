@@ -707,6 +707,8 @@ interface SavedTradingOrder {
   collateral: DecStr;
   placedAt: number;
   expiresAt: number;
+  boughtAmount?: DecStr;
+  boughtCredits?: DecStr;
 }
 
 const encTradingOrder = (o: TradingOrder): SavedTradingOrder => ({
@@ -718,6 +720,7 @@ const encTradingOrder = (o: TradingOrder): SavedTradingOrder => ({
   collateral: encD(o.collateral),
   placedAt: num(o.placedAt, 0),
   expiresAt: num(o.expiresAt, 0),
+  ...(o.boughtAmount && { boughtAmount: encD(o.boughtAmount), boughtCredits: encD(o.boughtCredits ?? D(0)) }),
 });
 
 const decTradingOrder = (raw: AnyRec): TradingOrder => ({
@@ -729,6 +732,10 @@ const decTradingOrder = (raw: AnyRec): TradingOrder => ({
   collateral: decD(raw.collateral, 0),
   placedAt: num(raw.placedAt, 0),
   expiresAt: num(raw.expiresAt, 0),
+  ...(raw.boughtAmount !== undefined && {
+    boughtAmount: decD(raw.boughtAmount, 0),
+    boughtCredits: decD(raw.boughtCredits, 0),
+  }),
 });
 
 interface SavedMarket {
@@ -1680,6 +1687,8 @@ const encNotification = (n: Notification) => ({
   ...(n.routine ? { routine: true } : {}),
   link: readGoalTarget(n.link),
   read: bool(n.read, false),
+  // Отдельным полем: в старых сейвах `read: false` стоит у всех, и «Журнал» звал бы за полусотней давних записей.
+  ...(n.read ? {} : { unread: true }),
 });
 
 const decNotification = (raw: AnyRec): Notification => {
@@ -1688,8 +1697,9 @@ const decNotification = (raw: AnyRec): Notification => {
     type: oneOf(raw.type, NOTIFICATION_TYPES, 'info'),
     title: str(raw.title, ''),
     message: str(raw.message, ''),
-    timestamp: num(raw.timestamp, 0),
-    read: bool(raw.read, false),
+    // Часы убегали вперёд — запись «из будущего» стояла бы в «Журнале» выше всех новых, пока это будущее не наступит.
+    timestamp: Math.min(num(raw.timestamp, 0), Date.now()),
+    read: raw.unread !== true,
   };
   const platformId = strOrNull(raw.platformId);
   if (platformId) out.platformId = platformId;
@@ -3142,6 +3152,7 @@ const encRetention = (src: RetentionState) => ({
     currentStreak: nonNegInt(src.dailyLogin?.currentStreak, 0),
     longestStreak: nonNegInt(src.dailyLogin?.longestStreak, 0),
     lastLoginDate: str(src.dailyLogin?.lastLoginDate, ''),
+    lastSeenAt: num(src.dailyLogin?.lastSeenAt, 0),
     totalLogins: nonNegInt(src.dailyLogin?.totalLogins, 0),
     currentDay: Math.max(1, int(src.dailyLogin?.currentDay, 1)),
     rewards: encArray(src.dailyLogin?.rewards, (d) => ({
@@ -3186,6 +3197,7 @@ const decRetention = (raw: unknown): RetentionState => {
       longestStreak: nonNegInt(daily.longestStreak, 0),
       // Resetting this to '' made claimDailyReward grantable again on every reload.
       lastLoginDate: str(daily.lastLoginDate, ''),
+      ...(num(daily.lastSeenAt, 0) > 0 ? { lastSeenAt: num(daily.lastSeenAt, 0) } : {}),
       totalLogins: nonNegInt(daily.totalLogins, 0),
       currentDay: Math.max(1, int(daily.currentDay, 1)),
       rewards: decArray(daily.rewards, (d) => {

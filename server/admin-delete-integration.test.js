@@ -14,6 +14,10 @@ import { borrowLoan, createLoanOffer, p2pTransaction } from './p2p-service.js';
 import { dbUnits, lockVaultRows, vaultCredit, VAULT_CREDITS } from './market-vault.js';
 import { initTradingGuild } from './trading-guild/index.js';
 import { createAdminRoutes, initAdminTables } from './admin.js';
+import { initServerMarks } from './admin-server.js';
+import { initAiConnectionTable } from './ai-connection.js';
+import { initContactTables } from './contact.js';
+import { initCharacterTables } from './contact-character.js';
 import { lockGuild } from './guilds.js';
 
 const url = process.env.TEST_GUILD_DATABASE_URL;
@@ -42,6 +46,11 @@ describe.skipIf(!url)('Удаление игрока из админки — Pos
     await pool.query('CREATE TABLE market_sim_resource_quotes (resource TEXT PRIMARY KEY, price NUMERIC)');
     await initTradingGuild(pool);
     await initAdminTables(pool);
+    // Сводка смотрит и туда: сколько вопросов ждёт, сколько потратила нейросеть, снималась ли копия.
+    await initContactTables(pool);
+    await initAiConnectionTable(pool);
+    await initCharacterTables(pool);
+    await initServerMarks(pool);
     const app = express();
     app.use(express.json());
     createAdminRoutes(app, pool, (req, _res, next) => { req.userId = Number(req.get('Test-User')); next(); });

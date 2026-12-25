@@ -8,6 +8,7 @@
 
 import { normalizeTileVisuals, type TileVisual } from '../core/tiles/tileVisual';
 import type { TuningValue } from '../core/tuning/tuning';
+import type { ConfigChanges } from '../core/tuning/configChanges';
 import { getAuthHeaders } from './settingsApi';
 
 const API_URL = import.meta.env.VITE_API_URL || '';
@@ -33,6 +34,10 @@ export interface TilePreset {
   createdAt: string;
   updatedAt: string;
   createdBy: number | null;
+  /** Имя администратора; null — его удалили или строка старше этого поля. */
+  author: string | null;
+  /** Чем сохранение отличалось от действовавшего; в списке — первые две правки. null — строка старше этого поля. */
+  changes: ConfigChanges | null;
 }
 
 export interface TilePresetWithEntries extends TilePreset {
@@ -125,11 +130,12 @@ export async function fetchTileVisuals(): Promise<TileVisualConfig> {
  * `label` — название, под которым сохранение попадёт в историю (пусто — снимок по дате).
  * `presetId` — «применяем ТО ЖЕ, что уже лежит в истории»: возврат к прошлой конфигурации
  * не должен плодить в списке копию за копией.
+ * `baseVersion` — поверх какой версии правили: сохранил другой администратор — ответит 409 CONFIG_OUTDATED.
  */
 export async function saveTileVisuals(
   entries: Record<string, TileVisual>,
   tuning: Record<string, TuningValue>,
-  options: { label?: string; presetId?: number } = {},
+  options: { label?: string; presetId?: number; baseVersion?: number } = {},
 ): Promise<TileVisualConfig> {
   const body = await request<ConfigResponse>('/api/tiles/visuals', {
     method: 'PUT',
@@ -138,6 +144,7 @@ export async function saveTileVisuals(
       tuning,
       label: options.label ?? null,
       presetId: options.presetId ?? null,
+      baseVersion: options.baseVersion ?? null,
     }),
   });
   return toConfig(body);

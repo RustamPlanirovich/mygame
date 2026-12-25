@@ -5,25 +5,29 @@
  * «Аналитиком»): таблица отвечает на вопрос «что выгоднее поставить ещё», а не «сколько приносит база».
  */
 
-import { memo, useMemo, useState } from 'react';
-import { TrendingUp, ArrowUpDown, ArrowUp, ArrowDown, Zap, Info, ChevronDown, ChevronUp } from 'lucide-react';
+import { memo, useCallback, useMemo, useState } from 'react';
+import { TrendingUp, ArrowUp, ArrowDown, Info, ChevronDown, ChevronUp } from 'lucide-react';
 import { buildingCostMultiplierOf, calculateCost, calculateCreditCost, useGameStore } from '../../../features/gameStore';
 import { EmptyState, Panel, Stat } from '../../ui';
+import type { DepositType } from '../../../core/gameTypes';
 import { formatDuration, type BuildingROI } from '../../../core/gameTypes.analytics';
 import { formatNumber } from '../../../core/math/format';
 import { resourceLabel } from '../../../core/i18n/label';
 import { energyNet } from '../../../core/systems/energyBalance';
 import { fullResources } from '../../../core/systems/payback';
-import { calculateAllBuildingsROI, getROIColor, getProfitabilityIcon } from '../../../utils/roiCalculator';
-import { GameIcon } from '../../ui/icons';
+import { requiredDepositForBuilding } from '../../../core/systems/deposits';
+import { freeDepositTypes } from '../../../core/systems/oracleAdvice';
+import { calculateAllBuildingsROI, getROIColor } from '../../../utils/roiCalculator';
+import { VeinNext } from '../building/VeinNext';
+import { PlaceLink } from '../PlaceLink';
 
 type SortField = 'name' | 'payback' | 'profit' | 'energy';
 
 const COLUMNS: readonly { field: SortField; label: string }[] = [
   { field: 'name', label: 'Здание' },
-  { field: 'payback', label: 'Окупится за' },
+  { field: 'payback', label: 'Окупится' },
   { field: 'profit', label: 'Прибыль/с' },
-  { field: 'energy', label: 'Энергия/с' },
+  { field: 'energy', label: '⚡/с' },
 ];
 
 /** Сравнение «лучшее первым»: короткий срок, большая прибыль, малый расход энергии. */
@@ -35,8 +39,10 @@ const COMPARE: Record<SortField, (a: BuildingROI, b: BuildingROI) => number> = {
   energy: (a, b) => a.energyPerSec.cmp(b.energyPerSec),
 };
 
-const ROITableRow = memo(function ROITableRow({ roi, isExpanded, onToggle }: {
+const ROITableRow = memo(function ROITableRow({ roi, deposit, isExpanded, onToggle }: {
   roi: BuildingROI;
+  /** Жила добытчика, свободных клеток которой больше нет: ставить ещё один негде. */
+  deposit: DepositType | null;
   isExpanded: boolean;
   onToggle: () => void;
 }) {
@@ -47,31 +53,30 @@ const ROITableRow = memo(function ROITableRow({ roi, isExpanded, onToggle }: {
     <>
       <tr className="cursor-pointer transition-colors" onClick={onToggle}>
         <td>
-          <div className="flex items-center gap-2">
-            <span className="text-base"><GameIcon icon={getProfitabilityIcon(roi.profitability)} /></span>
-            <span className="max-w-[150px] truncate text-xs text-cyber-gray-200" title={roi.buildingName}>
+          {/* Имя целиком, в две строки: обрезанные «Завод Полупро…» и «Завод Полим…» не различить (bigplan 77).
+              Слово переносится само: из-за «Нефтеперерабатывающего» столбец «⚡/с» уходил за край. */}
+          <div className="flex items-center gap-1.5">
+            <Chevron className="h-3 w-3 shrink-0 text-cyber-gray-500" />
+            <span className="min-w-0 hyphens-auto text-xs text-cyber-gray-200 [hyphenate-limit-chars:16] [overflow-wrap:anywhere]">
               {roi.buildingName}
+              {deposit && <span className="block text-cyber-gray-500">свободных жил нет</span>}
             </span>
-            <Chevron className="h-3 w-3 flex-shrink-0 text-cyber-gray-500" />
           </div>
         </td>
         <td className="text-right">
-          <span className="text-xs font-bold" style={{ color: getROIColor(roi.hourlyReturn) }}>
+          <span className="whitespace-nowrap text-xs font-bold" style={{ color: getROIColor(roi.hourlyReturn) }}>
             {roi.paybackSeconds !== null ? formatDuration(roi.paybackSeconds) : roi.fullOutputs.length > 0 ? 'склад полон' : 'не окупится'}
           </span>
         </td>
         <td className="text-right">
           {/* Токены интерфейса, а не hex: цвета правит администратор, переменная перекрашивается на лету. */}
-          <span className="text-xs font-medium" style={{ color: profitable ? 'var(--accent)' : 'var(--danger)' }}>
+          <span className="whitespace-nowrap text-xs font-medium" style={{ color: profitable ? 'var(--accent)' : 'var(--danger)' }}>
             {profitable ? '+' : ''}{formatNumber(roi.netProfitPerSec)} ₡
           </span>
         </td>
         <td className="text-right">
           {roi.energyPerSec.gt(0) ? (
-            <span className="flex items-center justify-end gap-1 text-xs text-yellow-400">
-              <Zap className="h-3 w-3" />
-              {formatNumber(roi.energyPerSec)}
-            </span>
+            <span className="whitespace-nowrap text-xs text-yellow-400">{formatNumber(roi.energyPerSec)}</span>
           ) : (
             <span className="text-xs text-cyber-gray-600">—</span>
           )}
@@ -93,6 +98,13 @@ const ROITableRow = memo(function ROITableRow({ roi, isExpanded, onToggle }: {
                 новый выпуск ничего не принесёт.
               </p>
             )}
+            <p className="whitespace-normal py-1 text-xs text-content-muted">
+              {deposit ? (
+                <VeinNext deposit={deposit} buildingId={roi.buildingId} />
+              ) : (
+                <PlaceLink target={{ to: 'building', buildingId: roi.buildingId }}>Построить ещё</PlaceLink>
+              )}
+            </p>
           </td>
         </tr>
       )}
@@ -119,10 +131,20 @@ export const ROICalculator = memo(function ROICalculator() {
   const [sort, setSort] = useState<{ field: SortField; reversed: boolean }>({ field: 'payback', reversed: false });
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
+  // Свободная жила пропадает, только когда на неё встали: добыча идёт под зданиями.
+  const tiles = useGameStore((s) => s.grid.tiles);
+  const free = useMemo(() => freeDepositTypes({ ...useGameStore.getState().grid, tiles }), [tiles]);
+  const lacking = useCallback((id: string): DepositType | null => {
+    const deposit = requiredDepositForBuilding(id);
+    return deposit && !free.has(deposit) ? deposit : null;
+  }, [free]);
+
   const sorted = useMemo(() => {
     const list = [...rois].sort(COMPARE[sort.field]);
-    return sort.reversed ? list.reverse() : list;
-  }, [rois, sort]);
+    if (sort.reversed) list.reverse();
+    // Лучшее по сроку, что поставить негде, занимало первую строку: такие — всегда в конец (bigplan 77).
+    return [...list.filter((roi) => !lacking(roi.buildingId)), ...list.filter((roi) => lacking(roi.buildingId))];
+  }, [rois, sort, lacking]);
 
   const toggleSort = (field: SortField) =>
     setSort((prev) => ({ field, reversed: prev.field === field && !prev.reversed }));
@@ -149,11 +171,11 @@ export const ROICalculator = memo(function ROICalculator() {
       ) : (
         <div className="panel overflow-hidden">
           <div className="overflow-x-auto">
-            <table className="data-table min-w-[380px] whitespace-nowrap">
+            <table className="data-table [&_td]:px-1.5 [&_th]:px-1.5">
               <thead>
                 <tr>
                   {COLUMNS.map(({ field, label }) => {
-                    const Icon = sort.field !== field ? ArrowUpDown : sort.reversed ? ArrowUp : ArrowDown;
+                    const Icon = sort.reversed ? ArrowUp : ArrowDown;
                     return (
                       <th
                         key={field}
@@ -161,8 +183,9 @@ export const ROICalculator = memo(function ROICalculator() {
                         onClick={() => toggleSort(field)}
                       >
                         <div className={`flex items-center gap-1 ${field === 'name' ? '' : 'justify-end'}`}>
-                          {label}
-                          <Icon className={`h-3 w-3 ${sort.field === field ? '' : 'opacity-30'}`} />
+                          <span className="whitespace-nowrap">{label}</span>
+                          {/* Стрелка — только у выбранного столбца: четыре значка съедали ширину последнего. */}
+                          {sort.field === field && <Icon className="h-3 w-3 shrink-0" />}
                         </div>
                       </th>
                     );
@@ -174,6 +197,7 @@ export const ROICalculator = memo(function ROICalculator() {
                   <ROITableRow
                     key={roi.buildingId}
                     roi={roi}
+                    deposit={lacking(roi.buildingId)}
                     isExpanded={expandedId === roi.buildingId}
                     onToggle={() => setExpandedId(expandedId === roi.buildingId ? null : roi.buildingId)}
                   />

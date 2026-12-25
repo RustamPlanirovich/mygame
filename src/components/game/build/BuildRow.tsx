@@ -30,6 +30,8 @@ export function PriceLine({
   credits: Decimal;
   shortage: Shortage;
 }) {
+  // На платформе в шапке — её склад, а платит всё равно база: без её запаса цена читалась как неподъёмная (bigplan 77).
+  const baseStock = useGameStore((s) => (s.galaxies.activePlatformId ? s.resources : null));
   const parts = (Object.entries(cost) as Array<[ResourceType, Decimal]>).filter(([, n]) => n.gt(0));
   if (parts.length === 0 && !credits.gt(0)) return <span className="text-accent">бесплатно</span>;
   return (
@@ -42,6 +44,7 @@ export function PriceLine({
       {parts.map(([res, n]) => (
         <span key={res} className={`whitespace-nowrap ${shortage.missing[res] ? 'text-danger' : ''}`}>
           {res === 'energy' ? `${formatNumber(n)} ⚡` : `${resourceLabel(res)} ${formatNumber(n)}`}
+          {baseStock && <span className="text-content-muted"> (на базе {formatNumber(baseStock[res].amount)})</span>}
         </span>
       ))}
     </span>

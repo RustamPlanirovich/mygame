@@ -2,7 +2,7 @@
  * Форматирование для админ-панели: даты, размеры, длительности и большие числа.
  *
  * Дата показывается одним правилом на всю панель: относительно — если меньше суток,
- * абсолютно — если больше; полный timestamp всегда уходит в title.
+ * абсолютно — если больше; полное время, с секундами, всегда уходит в title.
  */
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -14,7 +14,7 @@ function toDate(value: string | number | Date | null | undefined): Date | null {
 }
 
 /** «5 мин», «3 ч», «2 дн» — без предлогов, чтобы годилось и для «назад», и для «через». */
-function humanGap(ms: number): string {
+export function humanGap(ms: number): string {
   const seconds = Math.round(ms / 1000);
   if (seconds < 45) return `${seconds} с`;
   const minutes = Math.round(seconds / 60);
@@ -45,14 +45,14 @@ export function formatAbsolute(value: string | number | Date | null | undefined)
 export function formatFull(value: string | number | Date | null | undefined): string {
   const date = toDate(value);
   if (!date) return 'нет данных';
-  return `${date.toLocaleString('ru-RU', {
+  return date.toLocaleString('ru-RU', {
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     second: '2-digit',
-  })} (${date.toISOString()})`;
+  });
 }
 
 /**
@@ -144,7 +144,9 @@ export function formatAmount(value: string | number | null | undefined, maxRawLe
   for (const [threshold, suffix] of SCALE) {
     if (abs >= threshold) {
       const scaled = num / threshold;
-      return `${scaled.toFixed(scaled < 10 ? 2 : scaled < 100 ? 1 : 0)} ${suffix}`;
+      const digits = Math.abs(scaled) < 10 ? 2 : Math.abs(scaled) < 100 ? 1 : 0;
+      // Дробь — через запятую, как и у небольших чисел рядом: «2.88 тыс.» над «290,89» читалось как две разные записи.
+      return `${scaled.toLocaleString('ru-RU', { minimumFractionDigits: digits, maximumFractionDigits: digits })} ${suffix}`;
     }
   }
   if (Number.isInteger(num)) return num.toLocaleString('ru-RU');
@@ -193,6 +195,36 @@ export function roleLabel(role: string | null | undefined): string {
   return ROLE_LABELS[role] ?? role;
 }
 
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  open: 'стоит',
+  partial: 'исполнена частично',
+  filled: 'исполнена',
+  cancelled: 'снята',
+  expired: 'срок вышел',
+};
+
+const LOAN_STATUS_LABELS: Record<string, string> = {
+  active: 'выдан',
+  paid: 'возвращён',
+  defaulted: 'не возвращён',
+};
+
+const GUILD_ROLE_LABELS: Record<string, string> = { leader: 'глава', officer: 'офицер', member: 'участник' };
+
+const RISK_LABELS: Record<string, string> = {
+  conservative: 'осторожный',
+  balanced: 'средний',
+  aggressive: 'высокий',
+};
+
+// Незнакомое значение показываем как есть: в админке лучше чужое слово, чем пустое место.
+const labelOf = (labels: Record<string, string>) => (value: string | null | undefined): string =>
+  value ? labels[value] ?? value : '—';
+export const orderStatusLabel = labelOf(ORDER_STATUS_LABELS);
+export const loanStatusLabel = labelOf(LOAN_STATUS_LABELS);
+export const guildRoleLabel = labelOf(GUILD_ROLE_LABELS);
+export const riskLabel = labelOf(RISK_LABELS);
+
 const ACTION_LABELS: Record<string, string> = {
   'player.update': 'изменение игрока',
   'player.ban': 'блокировка',
@@ -203,10 +235,13 @@ const ACTION_LABELS: Record<string, string> = {
   'player.reset_link': 'ссылка сброса пароля',
   'player.grant': 'выдача ресурсов',
   'player.grant_applied': 'выдача применена у игрока',
-  'player.orders_cancel_all': 'отмена всех ордеров',
+  'player.save_restored': 'возврат прежней версии',
+  'player.orders_cancel_all': 'снятие заявок с биржи',
   'player.delete': 'удаление игрока',
   'announcement.create': 'создание объявления',
+  'announcement.update': 'правка объявления',
   'announcement.delete': 'удаление объявления',
+  'tiles.update': 'правка игры для всех',
   'chat.delete': 'удаление сообщения чата',
   'ai.connection': 'настройка нейросети',
   'ai.character': 'настройка персонажа',
@@ -214,9 +249,9 @@ const ACTION_LABELS: Record<string, string> = {
   'ai.character_restored': 'возврат персонажа',
   'ai.answer_saved': 'ответ для персонажа',
   'ai.answer_deleted': 'ответ персонажа удалён',
-  'maintenance.expire_orders': 'истечение ордеров',
+  'maintenance.expire_orders': 'закрытие просроченных заявок',
   'maintenance.cleanup_sessions': 'уборка сессий',
-  'maintenance.oracle_refresh': 'обновление оракула',
+  'maintenance.oracle_refresh': 'обновление прогнозов биржи',
 };
 
 /** Список действий для фильтра журнала — совпадает с тем, что пишет сервер. */

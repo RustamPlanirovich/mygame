@@ -1,6 +1,7 @@
 /**
- * «ДОСТИЖЕНИЯ» (bigplan 73): ближайшие три → невзятые по темам; взятые — отдельной вкладкой, одной строкой.
- * Что куда попадает, решает core/systems/achievementList.ts.
+ * «ДОСТИЖЕНИЯ» (bigplan 73): ближайшие три → нетронутые, за которые можно взяться сейчас → невзятые по темам;
+ * взятые — отдельной вкладкой, одной строкой. Что куда попадает, решает core/systems/achievementList.ts, где это
+ * делают и открыто ли — achievementPlace.ts (bigplan 77).
  */
 import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
@@ -20,7 +21,9 @@ import {
   type AchievementRow,
   type AchievementView,
 } from '../../core/systems/achievementList';
+import { achievementBlocked, achievementLock, achievementPlace, readyToStart } from '../../core/systems/achievementPlace';
 import { useNowTicker } from '../../hooks/useNowTicker';
+import { PlaceLink } from './PlaceLink';
 import { Fold, Meter, Tabs } from '../ui';
 import { GameIcon, IconText } from '../ui/icons';
 
@@ -39,8 +42,10 @@ const CATEGORY_NAMES: Record<AchievementCategory, string> = {
 const count = (n: number): string => (n < 1000 ? wholeNumber(n) : formatNumber(D(n)));
 
 /** Невзятое: что сделать, сколько осталось и что за это дадут. */
-function ActiveRow({ row }: { row: AchievementRow }) {
-  const { achievement, progress, unmet } = row;
+function ActiveRow({ row, lock }: { row: AchievementRow; lock: string | null }) {
+  const { achievement, unmet } = row;
+  const progress = lock ? null : row.progress;
+  const place = lock ? null : achievementPlace(achievement);
   const reward = rewardLabel(achievement.reward);
   return (
     <div className="flex items-start gap-2 rounded-md border border-edge bg-surface-3 px-3 py-2">
@@ -60,8 +65,14 @@ function ActiveRow({ row }: { row: AchievementRow }) {
           <IconText>{achievement.description}</IconText>
         </p>
         {progress && <Meter value={shareOf(row)} />}
-        {unmet && <p className="text-xs text-warning">Мешает: {unmet}</p>}
-        {reward && <p className="text-xs text-content-muted">Награда: {reward}</p>}
+        {lock && <p className="text-xs text-content-muted">{lock.charAt(0).toUpperCase() + lock.slice(1)}.</p>}
+        {!lock && unmet && <p className="text-xs text-warning">Мешает: {unmet}</p>}
+        {(reward || place) && (
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
+            <span className="text-content-muted">{reward && `Награда: ${reward}`}</span>
+            {place && <PlaceLink target={place}>Показать</PlaceLink>}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -100,7 +111,10 @@ export default function AchievementsPanel() {
    */
   const state = useGameStore.getState();
   const rows = achievementRows(ACHIEVEMENTS, unlocked, createAchievementMeter(state), (a) => unmetCondition(state, a));
-  const nearest = nearestAchievements(rows);
+  const locks = new Map(rows.map(({ achievement }) => [achievement.id, achievementLock(achievement, state)]));
+  const lockOf = (row: AchievementRow) => locks.get(row.achievement.id) ?? null;
+  const nearest = nearestAchievements(rows.filter((row) => lockOf(row) === null));
+  const ready = readyToStart(rows, (achievement) => achievementBlocked(achievement, state));
   const done = doneAchievements(rows);
   const { groups, hidden } = activeByCategory(rows);
 
@@ -119,7 +133,16 @@ export default function AchievementsPanel() {
         <section className="space-y-1.5">
           <h3 className="text-sm font-semibold text-content-primary">Ближе всего</h3>
           {nearest.map((row) => (
-            <ActiveRow key={row.achievement.id} row={row} />
+            <ActiveRow key={row.achievement.id} row={row} lock={null} />
+          ))}
+        </section>
+      )}
+
+      {view === 'active' && ready.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className="text-sm font-semibold text-content-primary">Можно начать сейчас</h3>
+          {ready.map((row) => (
+            <ActiveRow key={row.achievement.id} row={row} lock={null} />
           ))}
         </section>
       )}
@@ -129,8 +152,9 @@ export default function AchievementsPanel() {
           {groups.map(({ category, rows: list }) => (
             <Fold key={category} title={CATEGORY_NAMES[category]} note={list.length} defaultOpen={view === 'all'}>
               <div className="space-y-1.5 pb-2">
-                {list.map((row) => (
-                  <ActiveRow key={row.achievement.id} row={row} />
+                {/* Закрытые — в конец: первой строкой темы не должно быть то, за что взяться нельзя. */}
+                {[...list].sort((a, b) => Number(lockOf(a) !== null) - Number(lockOf(b) !== null)).map((row) => (
+                  <ActiveRow key={row.achievement.id} row={row} lock={lockOf(row)} />
                 ))}
               </div>
             </Fold>

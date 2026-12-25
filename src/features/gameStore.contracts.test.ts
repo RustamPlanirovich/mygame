@@ -79,6 +79,43 @@ describe('сдача', () => {
   });
 });
 
+describe('сдача говорит, что получено (bigplan 77)', () => {
+  const notices = () => S().galaxies.notifications;
+  const give = (patch: Partial<Contract>, id: string): Contract => ({
+    id, title: '', description: '', tier: 'easy', requirements: { ore: D(15_000) },
+    rewards: { credits: D(10), researchPoints: D(20), influence: D(5) },
+    acceptedAt: Date.now() - 60_000, expiresAt: Date.now() + 10_000, ...patch,
+  });
+
+  it('уведомление приходит и без надбавки; двоим груза не хватило — сдан один', () => {
+    const before = S().currency;
+    useGameStore.setState((s) => ({ market: { ...s.market, contracts: [give({}, 'a'), give({}, 'b')] } }));
+    expect(S().completeContract(['a', 'b'])).toBe('Контракт сдан: +10 ₡, +20 ОИ, +5 влияния.');
+    expect(notices()[0]).toMatchObject({ title: 'Контракт сдан', message: '+10 ₡, +20 ОИ, +5 влияния', routine: true });
+    expect(S().market.contracts!.map((c) => c.id)).toEqual(['b']);
+    expect(S().currency.credits.sub(before.credits).toNumber()).toBe(10);
+    expect(S().stats.contractsCompleted).toBe(1);
+
+    const quiet = notices().length;
+    expect(S().completeContract('b')).toBeNull();
+    expect(notices()).toHaveLength(quiet);
+  });
+
+  it('исполненный и истёкший ордер тоже дают о себе знать — ссылкой на товар', () => {
+    useGameStore.setState((s) => ({ currency: { ...s.currency, credits: D(1e6) } }));
+    S().placeTradingOrder('steel', 'sell', D(0.01), D(50));
+    S().placeTradingOrder('ore', 'buy', D(0.01), D(50));
+    useGameStore.setState((s) => ({
+      market: { ...s.market, nextUpdateAt: 0, orders: s.market.orders!.map((o) => (o.type === 'buy' ? { ...o, expiresAt: 1 } : o)) },
+    }));
+    S().tick(0.05);
+    expect(S().market.orders).toHaveLength(0);
+    const told = Object.fromEntries(notices().map((n) => [n.title, n]));
+    expect(told['Ордер исполнен: продано']).toMatchObject({ link: { to: 'market', tab: 'spot', good: 'steel' } });
+    expect(told['Ордер истёк: цена не дошла']).toMatchObject({ link: { to: 'market', tab: 'trading', good: 'ore' } });
+  });
+});
+
 describe('заказ на продукцию позднего завода', () => {
   const build = (level = 1) => patchGrid({ tiles: { [KEY]: FACTORY }, tileLevels: { [KEY]: level }, tileJobs: {}, tileDisabled: {} });
   beforeEach(() => {

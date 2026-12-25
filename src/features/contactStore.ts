@@ -47,6 +47,8 @@ interface ContactState {
   /** Какой диалог персонал открыл и что в нём. */
   openedId: string | null;
   opened: ContactMessagePayload[];
+  /** С кем диалог: игрока, который ещё не писал, в очереди нет. */
+  openedPlayer: Pick<ContactThread, 'playerName' | 'email'> | null;
   /** Панель на экране: тосты и бейдж не нужны. */
   visible: boolean;
   error: string | null;
@@ -118,6 +120,7 @@ export const useContactStore = create<ContactState>((set, get) => {
     threads: [],
     openedId: null,
     opened: [],
+    openedPlayer: null,
     visible: false,
     error: null,
 
@@ -165,12 +168,14 @@ export const useContactStore = create<ContactState>((set, get) => {
     },
 
     openThread: async (playerId) => {
-      if (playerId !== get().openedId) set({ openedId: playerId, opened: [], error: null });
+      if (playerId !== get().openedId) set({ openedId: playerId, opened: [], openedPlayer: null, error: null });
       if (playerId === null) return;
       await attempt(async () => {
-        const { messages } = await request<{ messages: ContactMessagePayload[] }>(`/api/admin/contact/${playerId}`);
+        const { messages, player } = await request<{ messages: ContactMessagePayload[]; player: ContactState['openedPlayer'] }>(
+          `/api/admin/contact/${playerId}`,
+        );
         // Пока ехал ответ, могли открыть другой диалог.
-        if (get().openedId === playerId) set({ opened: messages });
+        if (get().openedId === playerId) set({ opened: messages, openedPlayer: player });
       });
     },
 

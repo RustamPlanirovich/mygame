@@ -36,6 +36,20 @@ export const VIP_PARTNER_SHARE = defineNumber({
   step: 1,
 });
 
+/** bigplan 77: крупную заявку разбирают десятками мелких сделок, и уведомление о каждой завалило бы «Журнал». */
+export const MARKET_NOTICE_EVERY = defineNumber({
+  key: 'market.notice_every_min',
+  group: GROUP,
+  section: 'Уведомления',
+  label: 'Об одной заявке, исполненной частью, писать не чаще чем раз в',
+  hint: 'То же — о предложениях от одного игрока. О полном исполнении и об истёкшем сроке пишем сразу. 0 — о каждой сделке.',
+  unit: 'мин',
+  default: 10,
+  min: 0,
+  max: 1440,
+  step: 1,
+});
+
 /** Аудит 12.2026, п. 204: сто взносов по 10 ₡ давали в тридцать раз больше опыта, чем один на 1000 ₡. */
 export const GUILD_DEPOSIT_XP = defineNumber({
   key: 'guild.deposit_xp',

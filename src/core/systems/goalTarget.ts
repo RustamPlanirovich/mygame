@@ -29,6 +29,8 @@ const REQUIRED: Record<GoalTarget['to'], readonly string[]> = {
   megastructures: ['tab'],
   caravan: ['platformId', 'cargo'],
   platform: ['platformId'],
+  buildings: ['filter'],
+  ecology: [],
   section: ['section'],
 };
 

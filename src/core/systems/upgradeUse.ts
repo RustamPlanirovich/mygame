@@ -27,6 +27,9 @@ export function isUpgradeUseful(
   );
 }
 
+/** «Работает по паспортным числам» читали как «исследования ему не помогают» — а турели они утраивают силу. */
+export const USELESS_UPGRADE = 'Уровень этому зданию ничего не даёт.';
+
 /**
  * Почему не улучшить именно эту клетку; null — можно. «Улучшить» и «МАКС» брали полную цену и за шахту
  * на выработанной жиле, которая не заработает уже никогда (bigplan 73).
@@ -39,5 +42,5 @@ export function upgradeRefusal(
   if (isTileRuined(requiredDepositForBuilding(building.id), reserves, key)) {
     return 'Жила под зданием выработана, работать оно больше не будет. Разберите его — часть вложенного вернётся.';
   }
-  return isUpgradeUseful(building) ? null : 'Уровень этому зданию ничего не даёт.';
+  return isUpgradeUseful(building) ? null : USELESS_UPGRADE;
 }

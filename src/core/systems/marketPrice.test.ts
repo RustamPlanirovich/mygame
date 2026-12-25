@@ -12,7 +12,7 @@ import { POLICIES } from '../constants/policies';
 import { setTuningOverrides } from '../tuning/tuning';
 import type { PolicyId, UpgradeId } from '../gameTypes';
 import { MARKET_EVENTS } from './baseMarket';
-import { buyMultiplier, buyUnitPrice, exportEnergyPrice, importEnergyPrice, marketQuote, sellUnitPrice, tradeLinePerSecond, tradeTerms, tradeTermsOf } from './marketPrice';
+import { buyMultiplier, buyUnitPrice, exportEnergyPrice, importEnergyPrice, marketQuote, priceMood, sellUnitPrice, tradeLinePerSecond, tradeTerms, tradeTermsOf } from './marketPrice';
 import { seededRng } from '../math/seededRng';
 
 const levels = (patch: Partial<Record<UpgradeId, number>> = {}) => patch as Record<UpgradeId, number>;
@@ -79,6 +79,16 @@ describe('доплата за изделия (bigplan 73)', () => {
       expect(importEnergyPrice(D(10), 1, r).toNumber(), r).toBeCloseTo(basic ? 10 : 11.5, 12);
       expect(exportEnergyPrice(D(10), 1).toNumber()).toBe(10);
     }
+  });
+});
+
+describe('дорого сейчас или дёшево (bigplan 77)', () => {
+  it('сравнивает с базовой ценой, а не с прошлой, и об обычной так и говорит', () => {
+    const usual = marketQuote(D(15), 1); // сталь
+    expect(priceMood(usual, 'steel')).toBe('обычная цена');
+    expect(priceMood(usual.mul(1.09), 'steel')).toBe('дороже обычного на 9 %');
+    expect(priceMood(usual.mul(0.95), 'steel')).toBe('дешевле обычного на 5 %');
+    expect(priceMood(D(1), 'radioactive_waste')).toBeNull();
   });
 });
 

@@ -20,7 +20,8 @@
 import type Decimal from 'break_eternity.js';
 import { D, formatNumber } from '../math/format';
 import type { TradeResourceType, TradingOrder } from '../gameTypes';
-import { buyUnitPrice, sellUnitPrice, type TradeTerms } from './marketPrice';
+import { buyMultiplier, buyUnitPrice, sellUnitPrice, type TradeTerms } from './marketPrice';
+import { pieces } from './spotDeal';
 
 /** Залог ордера на покупку: сколько кредитов замораживается при размещении. */
 export const buyOrderCollateral = (
@@ -29,6 +30,19 @@ export const buyOrderCollateral = (
   terms: TradeTerms,
   resource: TradeResourceType,
 ): Decimal => buyUnitPrice(targetPrice, terms, resource).mul(amount);
+
+/**
+ * Во сколько раз цена, которую видит игрок, больше котировки, — для разговора об ордере (bigplan 77). Ордер хранит и
+ * сравнивает котировку, а форма просила её же: «сейчас 85.9» рядом с «Купить по 192 ₡» на соседней вкладке.
+ */
+export const orderPriceFactor = (type: TradingOrder['type'], terms: TradeTerms, resource: TradeResourceType): number =>
+  type === 'buy' ? buyMultiplier(terms, resource) : terms.sell;
+
+/** По какой цене за штуку ждёт стоящий ордер. У покупки — из залога: условия могли смениться после размещения. */
+export const orderShownPrice = (order: TradingOrder, terms: TradeTerms): Decimal =>
+  order.type === 'buy' && D(order.amount).gt(0)
+    ? D(order.collateral).div(order.amount)
+    : D(order.targetPrice).mul(terms.sell);
 
 /** Почему ордер не разместить; null — можно. Серая кнопка без слов оставляла гадать, чего не хватает (bigplan 73). */
 export function orderRefusal(input: {
@@ -45,7 +59,7 @@ export function orderRefusal(input: {
   if (type === 'buy' && lock) return lock;
   if (amount.lte(0)) return 'Укажите количество.';
   if (targetPrice.lte(0)) return 'Укажите цену.';
-  if (type === 'buy') return credits.gte(collateral) ? null : `Залог — ${formatNumber(collateral)} ₡, а в кассе базы ${formatNumber(credits)} ₡.`;
+  if (type === 'buy') return credits.gte(collateral) ? null : `Нужно ${formatNumber(collateral)} ₡, а в кассе базы ${formatNumber(credits)} ₡.`;
   return have.gte(collateral) ? null : `На складе только ${formatNumber(have)}.`;
 }
 
@@ -58,6 +72,36 @@ export interface OrdersSettlement {
   goods: Partial<Record<TradeResourceType, Decimal>>;
   /** Не поместившееся при возврате — уже продано, выручка внутри `credits`. */
   sold: SoldOverflow[];
+  /** Ордера, которых больше нет: игрок узнавал об этом, только зайдя на вкладку (bigplan 77). */
+  closed: ClosedOrder[];
+}
+
+export interface ClosedOrder {
+  type: TradingOrder['type'];
+  resource: TradeResourceType;
+  /** Исполнен целиком; иначе истёк. */
+  filled: boolean;
+  /** Сколько куплено или продано за всю жизнь ордера; у истёкшего — сколько успели. */
+  amount: Decimal;
+  /** Сколько за это заплачено или получено. */
+  credits: Decimal;
+  /** Что вернулось: кредиты за невыкупленное или сдача, товар — у истёкшей продажи. */
+  returned: Decimal;
+}
+
+/** Уведомление о закрытом ордере; `name` — подпись товара. */
+export function closedOrderNotice(order: ClosedOrder, name: string): { type: 'success' | 'info'; title: string; message: string } {
+  const { type, filled, amount, credits, returned } = order;
+  if (type === 'sell') {
+    return filled
+      ? { type: 'success', title: 'Ордер исполнен: продано', message: `${name}: ${pieces(amount)} за ${formatNumber(credits)} ₡.` }
+      : { type: 'info', title: 'Ордер истёк: цена не дошла', message: `${name}: ${pieces(returned)} снова на складе.` };
+  }
+  const back = returned.gte(0.01) ? ` Вернулось ${formatNumber(returned)} ₡.` : '';
+  if (filled) return { type: 'success', title: 'Ордер исполнен: куплено', message: `${name}: ${pieces(amount)} за ${formatNumber(credits)} ₡.${back}` };
+  return amount.gt(0)
+    ? { type: 'info', title: 'Ордер истёк: куплена часть', message: `${name}: ${pieces(amount)} за ${formatNumber(credits)} ₡.${back}` }
+    : { type: 'info', title: 'Ордер истёк: цена не дошла', message: `${name}: ничего не куплено.${back}` };
 }
 
 export interface SoldOverflow {
@@ -94,6 +138,16 @@ export function settleLimitOrders(input: {
   };
   const roomLeft = (resource: TradeResourceType) => roomOf(resource).sub(goods[resource] ?? D(0)).max(D(0));
   const sold: SoldOverflow[] = [];
+  const closed: ClosedOrder[] = [];
+  const close = (order: TradingOrder, filled: boolean, amount: Decimal, paid: Decimal, returned: Decimal) =>
+    closed.push({
+      type: order.type,
+      resource: order.resource,
+      filled,
+      amount: amount.add(order.boughtAmount ?? 0),
+      credits: paid.add(order.boughtCredits ?? 0),
+      returned,
+    });
 
   const left: TradingOrder[] = [];
   let changed = false;
@@ -103,20 +157,24 @@ export function settleLimitOrders(input: {
     if (next !== order) changed = true;
   }
 
-  return { orders: changed ? left : orders, credits, goods, sold };
+  return { orders: changed ? left : orders, credits, goods, sold, closed };
 
   /** Что осталось от ордера: он сам, его неисполненная часть или null. */
   function settle(order: TradingOrder): TradingOrder | null {
     if (order.expiresAt <= now) {
       if (order.type === 'buy') {
         credits = credits.add(order.collateral);
+        close(order, false, D(0), D(0), D(order.collateral));
         return null;
       }
       const returned = returnSaleCollateral(order, roomLeft(order.resource), quoteOf(order.resource), terms);
       addGoods(order.resource, returned.back);
+      // О проданном излишке говорит своё, тревожное уведомление — второе о том же ордере ни к чему.
       if (returned.sold) {
         sold.push(returned.sold);
         credits = credits.add(returned.sold.credits);
+      } else {
+        close(order, false, D(0), D(0), returned.back);
       }
       return null;
     }
@@ -124,7 +182,9 @@ export function settleLimitOrders(input: {
     const quote = quoteOf(order.resource);
     if (order.type === 'sell') {
       if (quote.lt(order.targetPrice)) return order;
-      credits = credits.add(sellUnitPrice(quote, terms).mul(order.amount));
+      const earned = sellUnitPrice(quote, terms).mul(order.amount);
+      credits = credits.add(earned);
+      close(order, true, D(order.amount), earned, D(0));
       return null;
     }
 
@@ -140,7 +200,9 @@ export function settleLimitOrders(input: {
     const room = roomLeft(order.resource);
     if (room.gte(amount)) {
       addGoods(order.resource, amount);
-      credits = credits.add(collateral.sub(unit.mul(amount)).max(D(0)));
+      const change = collateral.sub(unit.mul(amount)).max(D(0));
+      credits = credits.add(change);
+      close(order, true, amount, unit.mul(amount), change);
       return null;
     }
     // Крохи не выкупаем: иначе почти полный склад дробил бы ордер на каждом обновлении цен.
@@ -148,6 +210,12 @@ export function settleLimitOrders(input: {
     const share = collateral.mul(room.div(amount));
     addGoods(order.resource, room);
     credits = credits.add(share.sub(unit.mul(room)).max(D(0)));
-    return { ...order, amount: amount.sub(room), collateral: collateral.sub(share) };
+    return {
+      ...order,
+      amount: amount.sub(room),
+      collateral: collateral.sub(share),
+      boughtAmount: D(order.boughtAmount ?? 0).add(room),
+      boughtCredits: D(order.boughtCredits ?? 0).add(unit.mul(room)),
+    };
   }
 }

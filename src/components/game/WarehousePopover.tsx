@@ -2,43 +2,63 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type Decimal from 'break_eternity.js';
 import type { ResourceType } from '../../core/gameTypes';
 import { RESOURCE_LABEL } from '../../core/constants/labels';
+import { platformTitle } from '../../core/i18n/label';
 import { formatNumber } from '../../core/math/format';
 import { plural } from '../../core/i18n/plural';
 import { isTradeable } from '../../core/systems/spotMarket';
+import { isStorageFull } from '../../core/systems/storageAlarm';
+import { upgradableStorages } from '../../core/systems/storageModules';
 import { isBuildCategoryOpen, selectChapterPrestige } from '../../core/constants/chapters';
 import { useGameStore } from '../../features/gameStore';
 import { followGoalLink } from '../../features/goalNavigation';
+import { selectBuildings } from '../../features/mapNavigation';
 import { useUiStore } from '../../features/uiStore';
+import { useDevice } from '../../hooks/useDevice';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
-import { Fold } from '../ui';
+import { hasMouse } from '../../utils/pointer';
+import { Fold, Segmented } from '../ui';
 import { Pin, X, Search } from 'lucide-react';
 
 type Stock = { amount: Decimal; max: Decimal; production: Decimal };
 
 /** Меньше сотой доли — остаток после округления, а не запас. */
 const isHeld = (stock: Stock) => stock.amount.gte(0.01) || !stock.production.eq(0);
-const isFull = (stock: Stock) => stock.max.gt(0) && stock.amount.gte(stock.max);
 
 function rateTone(rate: Decimal): string {
   if (rate.gt(0)) return 'text-cyber-green';
   return rate.lt(0) ? 'text-cyber-red' : 'text-cyber-text-dim';
 }
 
-/** Одна строка склада. У полного вместо скорости — «Продать»: ноль в секунду и так понятен (bigplan 73). */
-function StockRow({ id, stock, pin, children }: { id: ResourceType; stock: Stock; pin: ReactNode; children?: ReactNode }) {
+/** Одна строка склада. `full` — без скорости: ноль в секунду у полного и так понятен (bigplan 73). */
+function StockRow({
+  id,
+  stock,
+  pin,
+  full = false,
+  action,
+}: {
+  id: ResourceType;
+  stock: Stock;
+  pin: ReactNode;
+  full?: boolean;
+  action?: ReactNode;
+}) {
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1 py-1.5">
+    <li className="flex items-center gap-x-3 py-1.5">
       <span className="min-w-0 flex-1 truncate text-sm text-cyber-text">{RESOURCE_LABEL[id]}</span>
-      <span className="font-mono text-xs tabular-nums text-cyber-text">
-        {formatNumber(stock.amount)}
-        <span className="text-cyber-text-dim"> / {formatNumber(stock.max)}</span>
-      </span>
-      {children || (
-        <span className={`w-20 text-right font-mono text-xs tabular-nums ${rateTone(stock.production)}`}>
-          {stock.production.gt(0) ? '+' : ''}
-          {formatNumber(stock.production)}/с
+      <span className="text-right font-mono text-xs tabular-nums text-cyber-text sm:flex sm:items-baseline sm:gap-3">
+        <span className="block whitespace-nowrap">
+          {formatNumber(stock.amount)}
+          <span className="text-cyber-text-dim"> / {formatNumber(stock.max)}</span>
         </span>
-      )}
+        {!full && (
+          <span className={`block whitespace-nowrap sm:w-20 ${rateTone(stock.production)}`}>
+            {stock.production.gt(0) ? '+' : ''}
+            {formatNumber(stock.production)}/с
+          </span>
+        )}
+      </span>
+      {action}
       {pin}
     </li>
   );
@@ -54,15 +74,32 @@ export function WarehousePopover(props: {
   isFull?: boolean;
   maxPins?: number;
 }) {
-  const { open, onClose, resources, isPinned, togglePin } = props;
+  const { open, onClose, isPinned, togglePin } = props;
+  // На платформе окно называлось просто «Склад», а платит за постройки другой — базы (bigplan 77).
+  const platform = useGameStore((s) => s.galaxies.platforms.find((p) => p.id === s.galaxies.activePlatformId) ?? null);
+  const baseResources = useGameStore((s) => s.resources);
+  const [showBase, setShowBase] = useState(false);
+  const ofPlatform = platform !== null && !showBase;
+  const resources = ofPlatform ? props.resources : baseResources;
   const openMarket = useUiStore((s) => s.openMarket);
   const marketOpen = useSectionOpen('market');
+  const baseGrid = useGameStore((s) => s.grid);
   const storageOpen = useGameStore((s) => isBuildCategoryOpen('storage', selectChapterPrestige(s), s.scenario));
   const pinLimitReached = props.isFull ?? false;
   const maxPins = props.maxPins ?? 0;
   const panelRef = useRef<HTMLDivElement | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Телефон: склад закрывает всю карту, и плашка ложилась на поиск и «Улучшить склады». Место ей — под списком, как у раздела.
+  const { isMobile } = useDevice();
+  const noticeRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (!open || !isMobile) return;
+    const { noticeSlot: before, setNoticeSlot } = useUiStore.getState();
+    setNoticeSlot(noticeRef.current);
+    return () => setNoticeSlot(before?.isConnected ? before : null);
+  }, [open, isMobile]);
 
   useEffect(() => {
     if (!open) return;
@@ -123,7 +160,8 @@ export function WarehousePopover(props: {
       }
     }
     
-    return ordered.map((k) => ({ key: k, ...resources[k] }));
+    // Отходы на складе не лежат: их считает экология, и строка «Мусор 0.00» спорила с шапкой (bigplan 77).
+    return ordered.filter((k) => k !== 'waste' && k !== 'radioactive_waste').map((k) => ({ key: k, ...resources[k] }));
   }, [resources]);
 
   // Фильтрация по поиску
@@ -136,15 +174,20 @@ export function WarehousePopover(props: {
     });
   }, [entries, searchQuery]);
 
-  // Фокус на поле поиска при открытии
+  // Фокус на поле поиска при открытии — с мышью: на телефоне клавиатура закрыла бы сам список (bigplan 77).
   useEffect(() => {
-    if (open && searchInputRef.current) {
+    if (open && searchInputRef.current && hasMouse()) {
       setTimeout(() => searchInputRef.current?.focus(), 50);
     }
     if (!open) {
       setSearchQuery('');
+      setShowBase(false);
     }
   }, [open]);
+
+  // Кнопки стройки работают с полем на экране: со склада базы, открытого на платформе, вели бы не туда.
+  const grid = platform?.grid ?? baseGrid;
+  const growable = useMemo(() => (open ? upgradableStorages(grid) : []), [open, grid]);
 
   if (!open) return null;
 
@@ -173,9 +216,20 @@ export function WarehousePopover(props: {
     onClose();
     go();
   };
+  /** Рынок торгует со склада базы. Продать можно любой запас, а не только упёршийся в потолок (bigplan 77). */
+  const sellAction = (key: ResourceType): ReactNode => {
+    if (!marketOpen || ofPlatform || key === 'energy') return null;
+    if (!isTradeable(key)) return <span className="w-20 shrink-0 text-center text-2xs text-cyber-text-dim">не продаётся</span>;
+    return (
+      <button type="button" className="btn btn-xs hud-touch w-20 shrink-0" onClick={goTo(() => openMarket('spot', key))}>
+        Продать
+      </button>
+    );
+  };
+  const buildHere = storageOpen && ofPlatform === (platform !== null);
   const searching = searchQuery.trim() !== '';
   // Полный накопитель энергии — норма, а не потеря товара: чинить в нём нечего.
-  const full = searching ? [] : entries.filter((e) => e.key !== 'energy' && isFull(e));
+  const full = searching ? [] : entries.filter((e) => e.key !== 'energy' && isStorageFull(e));
   const held = filteredEntries.filter((e) => !full.includes(e) && (searching || isHeld(e)));
   const none = searching ? [] : entries.filter((e) => !full.includes(e) && !isHeld(e));
 
@@ -188,7 +242,9 @@ export function WarehousePopover(props: {
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-3 mb-3 flex-shrink-0">
-        <div className="text-sm text-cyber-green uppercase tracking-wider font-bold">Склад</div>
+        <div className="text-sm text-cyber-green uppercase tracking-wider font-bold">
+          {ofPlatform ? `Склад: ${platformTitle(platform.name)}` : platform ? 'Склад базы' : 'Склад'}
+        </div>
         <button 
           type="button" 
           className="p-1.5 rounded border border-cyber-gray/50 hover:border-cyber-red hover:bg-cyber-red/10 transition-colors" 
@@ -198,6 +254,19 @@ export function WarehousePopover(props: {
           <X size={14} className="text-cyber-text-dim hover:text-cyber-red" />
         </button>
       </div>
+
+      {platform && (
+        <Segmented
+          items={[
+            { id: 'platform', label: 'Платформа' },
+            { id: 'base', label: 'База' },
+          ]}
+          value={ofPlatform ? 'platform' : 'base'}
+          onChange={(id) => setShowBase(id === 'base')}
+          label="Чей склад показать"
+          className="mb-3 flex-shrink-0"
+        />
+      )}
 
       {/* Search */}
       <div className="relative mb-3 flex-shrink-0">
@@ -226,26 +295,27 @@ export function WarehousePopover(props: {
           <section>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-semibold text-cyber-red">Полны ({full.length})</h3>
-              {storageOpen && (
-                <button
-                  type="button"
-                  className="btn btn-xs hud-touch"
-                  onClick={goTo(() => followGoalLink({ target: { to: 'catalog', category: 'storage' } }))}
-                >
-                  Расширить склад
-                </button>
+              {buildHere && (
+                <span className="flex flex-wrap gap-2">
+                  {growable.length > 0 && (
+                    <button type="button" className="btn btn-xs hud-touch" onClick={goTo(() => selectBuildings(growable))}>
+                      Улучшить склады · {growable.length}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-xs hud-touch"
+                    onClick={goTo(() => followGoalLink({ target: { to: 'catalog', category: 'storage' } }))}
+                  >
+                    Поставить ещё
+                  </button>
+                </span>
               )}
             </div>
             <p className="text-xs text-cyber-text-dim">Здания, которые это делают, стоят, пока нет места.</p>
             <ul className="divide-y divide-cyber-gray/30">
               {full.map(({ key, ...stock }) => (
-                <StockRow key={key} id={key} stock={stock} pin={pinButton(key)}>
-                  {marketOpen && isTradeable(key) && (
-                    <button type="button" className="btn btn-xs hud-touch w-20" onClick={goTo(() => openMarket('spot', key))}>
-                      Продать
-                    </button>
-                  )}
-                </StockRow>
+                <StockRow key={key} id={key} stock={stock} pin={pinButton(key)} full action={sellAction(key)} />
               ))}
             </ul>
           </section>
@@ -254,7 +324,9 @@ export function WarehousePopover(props: {
           <section>
             {!searching && <h3 className="text-sm font-semibold text-cyber-text">Есть на складе</h3>}
             <ul className="divide-y divide-cyber-gray/30">
-              {held.map(({ key, ...stock }) => <StockRow key={key} id={key} stock={stock} pin={pinButton(key)} />)}
+              {held.map(({ key, ...stock }) => (
+                <StockRow key={key} id={key} stock={stock} pin={pinButton(key)} action={isHeld(stock) && sellAction(key)} />
+              ))}
             </ul>
           </section>
         )}
@@ -278,6 +350,7 @@ export function WarehousePopover(props: {
           {pinLimitReached && `. Их уже ${maxPins} — чтобы добавить, открепите любой`}
         </span>
       </div>
+      {isMobile && <div ref={noticeRef} className="flex-shrink-0" />}
     </div>
   );
 }

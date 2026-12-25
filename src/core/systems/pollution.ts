@@ -207,6 +207,55 @@ export interface WasteFlow {
   recycled: Decimal;
 }
 
+/** Отходы одного здания в секунду. Уровень, режим и выключатель на них не влияют: мусорит само здание. */
+export function buildingWaste(b: Building): { waste: Decimal; radioactive: number } {
+  let waste: Decimal = D(0);
+  // Производственные здания мусорят; генераторы и панели — нет.
+  if (b.production && !b.id.includes('generator') && !b.id.includes('solar')) {
+    for (const amount of Object.values(b.production)) waste = waste.add(amount);
+    waste = waste.mul(WASTE_PER_OUTPUT.get());
+  }
+  return { waste, radioactive: b.id.includes('nuclear') || b.id.includes('enriched_uranium') ? RADIOACTIVE_PER_SECOND.get() : 0 };
+}
+
+export interface Polluter {
+  buildingId: string;
+  name: string;
+  tiles: number;
+  waste: number;
+  radioactive: number;
+}
+
+/**
+ * Кто мусорит больше всех — первыми (bigplan 77). Ставки шага делятся по паспорту: политика и парки режут
+ * мусор всем поровну, и повторять их здесь незачем.
+ */
+export function polluters(
+  buildings: readonly Building[],
+  tiles: Record<string, string>,
+  rates: { waste: number; radioactive: number },
+): Polluter[] {
+  const counts = new Map<string, number>();
+  for (const id of Object.values(tiles)) counts.set(id, (counts.get(id) ?? 0) + 1);
+  const rows = buildings.flatMap((b) => {
+    const placed = counts.get(b.id) ?? 0;
+    if (placed === 0) return [];
+    const own = buildingWaste(b);
+    return [{ buildingId: b.id, name: b.name, tiles: placed, waste: own.waste.toNumber() * placed, radioactive: own.radioactive * placed }];
+  });
+  const total = (side: 'waste' | 'radioactive') => rows.reduce((sum, row) => sum + row[side], 0) || 1;
+  const waste = rates.waste / total('waste');
+  const radioactive = rates.radioactive / total('radioactive');
+  // Меряем тем, сколько отходы отнимают выпуска: единица радиоактивных стоит дороже единицы мусора.
+  const perWaste = WASTE_PENALTY.get() / WASTE_PENALTY_STEP.get();
+  const perRadioactive = RADIOACTIVE_PENALTY.get() / RADIOACTIVE_PENALTY_STEP.get();
+  const harm = (row: Polluter) => row.waste * perWaste + row.radioactive * perRadioactive;
+  return rows
+    .map((row) => ({ ...row, waste: row.waste * waste, radioactive: row.radioactive * radioactive }))
+    .filter((row) => row.waste > 0 || row.radioactive > 0)
+    .sort((a, b) => harm(b) - harm(a) || a.name.localeCompare(b.name, 'ru'));
+}
+
 /** Сколько отходов даёт поле. Отдельно от шага: ставку показывают и там, где предупреждают о ней. */
 export function wasteFlow(input: PollutionInput): WasteFlow {
   const { buildings, tiles, tileEvolutionLevels, dt, autoRecycleWaste } = input;
@@ -229,19 +278,9 @@ export function wasteFlow(input: PollutionInput): WasteFlow {
     const placedCount = placedByBuilding[b.id] ?? 0;
     if (placedCount === 0) continue;
 
-    let wastePerBuilding = D(0);
-    let radioactivePerBuilding = D(0);
-
-    // Производственные здания мусорят; генераторы и панели — нет.
-    if (b.production && !b.id.includes('generator') && !b.id.includes('solar')) {
-      let productionTotal: Decimal = D(0);
-      for (const amount of Object.values(b.production)) productionTotal = productionTotal.add(amount);
-      wastePerBuilding = productionTotal.mul(WASTE_PER_OUTPUT.get()).mul(dt);
-    }
-
-    if (b.id.includes('nuclear') || b.id.includes('enriched_uranium')) {
-      radioactivePerBuilding = D(RADIOACTIVE_PER_SECOND.get()).mul(dt).mul(placedCount);
-    }
+    const own = buildingWaste(b);
+    let wastePerBuilding = own.waste.mul(dt);
+    let radioactivePerBuilding = D(own.radioactive).mul(dt).mul(placedCount);
 
     if (autoRecycleWaste) {
       const factor = AUTO_RECYCLE_FACTOR.get();

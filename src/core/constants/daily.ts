@@ -24,6 +24,10 @@ export function pickMainSlot<T extends { id: number; name: string }>(slots: read
 /** Дата карты дня по-русски: сервер присылает «2026-12-24», а везде в игре «24.12.2026». */
 export const dailyDateText = (day: string): string => day.split('-').reverse().join('.');
 
+/** «25 декабря»: в самом разделе год не нужен — карта живёт сутки. */
+export const dailyDayText = (day: string): string =>
+  new Date(`${day}T00:00:00Z`).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+
 export type DailyRunPhase =
   /** Обычная партия, забега нет. */
   | 'none'

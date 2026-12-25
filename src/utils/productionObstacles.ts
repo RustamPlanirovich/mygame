@@ -12,6 +12,7 @@ import { formatDuration } from '../core/gameTypes.analytics';
 import type { GoalTarget } from '../core/systems/goalLinks';
 import type { ProductionHold } from '../core/systems/productionHold';
 import { isStuffed, type GraphNode, type ProductionGraph } from '../core/systems/productionGraph';
+import { isTradeable } from '../core/systems/spotMarket';
 import type { SupplyPlace } from '../core/systems/supplyAdvice';
 import { formatRate } from '../core/math/format';
 import { detectBottlenecks } from './bottleneckDetector';
@@ -47,7 +48,7 @@ function offGrid(graph: ProductionGraph): Obstacle[] {
   for (const node of graph.values()) for (const row of node.unpowered) idle.set(row.key, `${row.label} ×${row.tiles}`);
   if (idle.size === 0) return [];
   return [{
-    key: 'offgrid', tone: 'bad', go: ADD_POWER,
+    key: 'offgrid', tone: 'bad', go: { label: 'Показать здания', target: { to: 'buildings', filter: 'stuck' } },
     text: `Вне зоны энергосети стоят без дела: ${[...idle.values()].join(', ')}. Поставьте рядом генератор или подстанцию.`,
   }];
 }
@@ -90,21 +91,32 @@ function goFor(node: GraphNode): Obstacle['go'] {
   const maker = node.producers[0];
   if (node.starved) return null;
   if (maker) return { label: 'Поставить ещё', target: { to: 'building', buildingId: maker.key } };
+  // Сразу к товару, а не просто на «Рынок»: искать его там незачем.
+  if (node.supplyPlace?.kind === 'spot' && isTradeable(node.resource)) {
+    return { label: 'Купить', target: { to: 'market', tab: 'spot', good: node.resource } };
+  }
   return node.supplyPlace ? { supply: node.supplyPlace } : null;
 }
+
+/**
+ * Нет жилы — одна строка: у хрома и титана стоял один и тот же абзац на шесть строк с перечнем всех путей, а
+ * кнопка рядом и так ведёт по первому из них (bigplan 77). Идти некуда — нужен весь совет.
+ */
+const veinText = ({ resource, supplyShort, supplyPlace, producers }: GraphNode): string | null =>
+  supplyShort && supplyPlace && producers.length === 0 ? `${resourceLabel(resource)}: ${supplyShort}.` : null;
 
 function scarce(graph: ProductionGraph): Obstacle[] {
   return detectBottlenecks(graph).map(({ resource, node, recommendation, timeToDepletion }) => ({
     key: RESOURCE_KEY + resource,
     tone: timeToDepletion === null ? 'bad' : 'warn',
     go: goFor(node),
-    text: `${recommendation}${timeToDepletion === null ? '' : ` Запаса хватит на ${formatDuration(timeToDepletion)}.`}`,
+    text: `${veinText(node) ?? recommendation}${timeToDepletion === null ? '' : ` Запаса хватит на ${formatDuration(timeToDepletion)}.`}`,
   }));
 }
 
 const isSaid = (obstacle: Obstacle, hold: ProductionHold | null): boolean => {
   if (!hold) return false;
-  if (hold.kind === 'storage' || hold.kind === 'energy') return obstacle.key === hold.kind;
+  if (hold.kind === 'storage' || hold.kind === 'energy' || hold.kind === 'offgrid') return obstacle.key === hold.kind;
   return hold.kind === 'resource' && obstacle.key === RESOURCE_KEY + hold.resource;
 };
 

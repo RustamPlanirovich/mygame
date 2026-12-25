@@ -17,7 +17,8 @@ import type Decimal from 'break_eternity.js';
 import type { ResourceType } from '../gameTypes';
 import { MARKET_BASE_PRICES_BY_RESOURCE } from '../constants/market';
 import { resourceLabel } from '../i18n/label';
-import { D, formatNumber } from '../math/format';
+import { wholeNumber } from '../i18n/rewardLabel';
+import { D } from '../math/format';
 import { balanceNumber } from '../tuning/balance';
 import { checkStorageRoom } from './storageRoom';
 
@@ -94,7 +95,7 @@ export function energyWithinRoom(
 const NAMED_LINES = 4;
 
 const listLines = (lines: RewardLine[], amountOf: (l: RewardLine) => Decimal): string => {
-  const named = lines.slice(0, NAMED_LINES).map((l) => `${resourceLabel(l.resource)} ${formatNumber(amountOf(l))}`);
+  const named = lines.slice(0, NAMED_LINES).map((l) => `${resourceLabel(l.resource)} ${wholeNumber(amountOf(l))}`);
   const rest = lines.length - named.length;
   return named.join(', ') + (rest > 0 ? ` и ещё ${rest}` : '');
 };
@@ -103,10 +104,10 @@ const listLines = (lines: RewardLine[], amountOf: (l: RewardLine) => Decimal): s
 export function describeOverflow(settled: SettledReward, ahead = false): string {
   const verb = ahead ? 'не поместится' : 'не поместилось';
   const paid = settled.lines.filter((l) => l.overflow.gt(0) && l.credits.gt(0));
-  const lost = settled.lines.filter((l) => l.overflow.gt(0) && l.credits.lte(0));
+  const lost = settled.lines.filter((l) => l.overflow.gte(1) && l.credits.lte(0));
   const parts: string[] = [];
   if (paid.length > 0) {
-    parts.push(`На склад ${verb}: ${listLines(paid, (l) => l.overflow)} — вместо этого ${formatNumber(settled.overflowCredits)} ₡.`);
+    parts.push(`На склад ${verb}: ${listLines(paid, (l) => l.overflow)} — вместо этого ${wholeNumber(settled.overflowCredits)} ₡.`);
   }
   // Цены нет — менять не на что, но промолчать об этом нельзя.
   if (lost.length > 0) parts.push(`${ahead ? 'Не поместится и пропадёт' : 'Не поместилось и пропало'}: ${listLines(lost, (l) => l.overflow)}.`);
@@ -119,10 +120,11 @@ export function describeGrantedReward(
   settled: SettledReward,
 ): string {
   const got: string[] = [];
-  if (currency.credits?.gt(0)) got.push(`${formatNumber(currency.credits)} ₡`);
-  if (currency.researchPoints?.gt(0)) got.push(`${formatNumber(currency.researchPoints)} очков исследований`);
-  if (currency.influence?.gt(0)) got.push(`${formatNumber(currency.influence)} влияния`);
-  const stored = settled.lines.filter((l) => l.granted.gt(0));
+  if (currency.credits?.gt(0)) got.push(`${wholeNumber(currency.credits)} ₡`);
+  if (currency.researchPoints?.gt(0)) got.push(`${wholeNumber(currency.researchPoints)} очков исследований`);
+  if (currency.influence?.gt(0)) got.push(`${wholeNumber(currency.influence)} влияния`);
+  // Крошку, которой хватило места, не называем: «Руда 0» — не новость.
+  const stored = settled.lines.filter((l) => l.granted.gte(1));
   if (stored.length > 0) got.push(listLines(stored, (l) => l.granted));
 
   const overflow = describeOverflow(settled);

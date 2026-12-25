@@ -12,7 +12,7 @@
 
 import { useUiStore } from './uiStore';
 import { useMarketStore } from './marketStore';
-import type { TradeResourceType } from '../core/gameTypes.market';
+import type { PlayersTabId, TradeResourceType } from '../core/gameTypes.market';
 import { tradeResourceLabel } from '../core/i18n/label';
 import { formatNumber } from '../core/math/format';
 import { useMarketAlertStore, type MarketOfferAlert } from './marketAlertStore';
@@ -23,12 +23,12 @@ export interface MarketFocus {
   resource?: TradeResourceType;
   /** Цена покупателя: подставляем в форму, чтобы продажа сматчилась сразу. */
   price?: string;
-  /** Что игрок собирается сделать. По умолчанию — продать (плашка про это и есть). */
+  /** Что игрок собирается сделать; не названо — форма остаётся, какой была. */
   side?: 'buy' | 'sell';
   /**
    * Вкладка внутри биржи, по умолчанию — книга заявок. Гильдии здесь нет: у неё свой раздел (openGuild).
    */
-  tab?: ReturnType<typeof useMarketStore.getState>['activeTab'];
+  tab?: PlayersTabId;
 }
 
 /**
@@ -47,7 +47,7 @@ export function openGlobalMarket(focus: MarketFocus = {}): void {
 
   if (!focus.resource) return;
 
-  market.setOrderFormType(focus.side ?? 'sell');
+  if (focus.side) market.setOrderFormType(focus.side);
   market.setOrderFormResource(focus.resource);
   if (focus.price) market.setOrderFormPrice(focus.price);
   // Ставим последним: сеттер сам дёргает загрузку книги ордеров по этому ресурсу.

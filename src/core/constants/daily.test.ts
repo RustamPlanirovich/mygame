@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { DAILY_RUN_MS, dailyRunPhase, dailySlotName, dailySubmitText, isDailySlotName, pickMainSlot } from './daily';
+import { DAILY_RUN_MS, dailyDayText, dailyRunPhase, dailySlotName, dailySubmitText, isDailySlotName, pickMainSlot } from './daily';
+
+it('дата в разделе — словами и по Гринвичу, где бы ни сидел игрок (bigplan 77)', () => {
+  const tz = process.env.TZ;
+  process.env.TZ = 'America/New_York';
+  expect(dailyDayText('2026-12-25')).toBe('25 декабря');
+  if (tz === undefined) delete process.env.TZ;
+  else process.env.TZ = tz;
+});
 
 describe('выход из карты дня', () => {
   it('слот карты дня узнаётся по имени, которое ему даёт панель', () => {

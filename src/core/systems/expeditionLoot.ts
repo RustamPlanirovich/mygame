@@ -1,9 +1,8 @@
-import type Decimal from 'break_eternity.js';
 import { clamp01, computeShipExpeditionDurationMs, computeShipRewardMultiplier, computeShipSteelBonusChance } from '../constants/ship';
 import { computeStarChartAnomalyChance, computeStarChartDurationMultiplier } from '../constants/starChart';
 import type { ShipState, StarChartState } from '../gameTypes';
-import { resourceLabel } from '../i18n/label';
-import { D, formatNumber } from '../math/format';
+import { D } from '../math/format';
+import { describeGrantedReward, type SettledReward } from './rewardGrant';
 
 /** Цена вылета — одна для списания и для кнопки. */
 export const EXPEDITION_COST = { energy: D(180), steel: D(8) };
@@ -52,25 +51,10 @@ export function expeditionChances(
 }
 
 /**
- * Строка добычи в отчёте экспедиции (аудит 12.2026, п. 188).
- *
- * Отчёт печатал сырой id («steel: +120») и врал при полном складе: добыча кладётся в буфер базы, а
- * следом тик обрезает буфер по вместимости. Игрок читал «+120» и не находил на складе ничего.
- *
- * @param stored сколько лежало на складе ДО начисления
- * @param cap    вместимость склада по этому ресурсу
+ * Отчёт вылета. Детали матрицы — первыми: их приносит каждый вылет, а шестьдесят руды у развитой базы теряются на складе
+ * в 79 000, и раздел казался бесполезным (bigplan 77). Чего склад не принял — кредитами, как у всех наград.
  */
-export function expeditionLootLine(
-  resource: string,
-  amount: Decimal,
-  stored: Decimal,
-  cap: Decimal,
-): string {
-  const room = cap.sub(stored).max(0);
-  const credited = amount.min(room);
-  const lost = amount.sub(credited);
-  const label = resourceLabel(resource);
-  if (lost.lte(0)) return `${label}: +${formatNumber(amount)}`;
-  if (credited.lte(0)) return `${label}: склад полон, ${formatNumber(amount)} не поместилось`;
-  return `${label}: +${formatNumber(credited)} (не поместилось ${formatNumber(lost)})`;
+export function expeditionReport(settled: SettledReward, blueprints: number, anomaly: boolean): string {
+  const loot = describeGrantedReward({}, settled);
+  return `${anomaly ? 'Аномалия! ' : ''}Детали матрицы: ${blueprints}.${loot ? ` ${loot}` : ''}`;
 }

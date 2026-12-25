@@ -76,6 +76,7 @@ describe('ключ правки', () => {
       kind: 'map',
     });
     expect(parseBuildingTuningKey('building.miner_mk1.combat.dps')?.kind).toBe('nested');
+    expect(parseBuildingTuningKey('building.shield_mk1.defense.shieldMaxHp')?.kind).toBe('nested');
   });
 
   it('чужие и испорченные ключи не разбираются', () => {

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { D } from '../math/format';
 import type { TradingOrder } from '../gameTypes';
-import { buyOrderCollateral, orderRefusal, settleLimitOrders } from './marketOrders';
+import { buyOrderCollateral, closedOrderNotice, orderPriceFactor, orderRefusal, orderShownPrice, settleLimitOrders } from './marketOrders';
 import { tradeTerms } from './marketPrice';
 
 const PLAIN = tradeTerms({ policyTradePrice: 1, sellCredits: 1, tradeMargin: 1 });
@@ -116,7 +116,7 @@ describe('почему ордер не разместить (bigplan 73)', () =>
     expect(ask({})).toBeNull();
     expect(ask({ targetPrice: D(0) })).toMatch(/цену/);
     expect(ask({ amount: D(0) })).toMatch(/количество/);
-    expect(ask({ credits: D(20) })).toMatch(/Залог — 26/);
+    expect(ask({ credits: D(20) })).toMatch(/Нужно 26/);
     expect(ask({ lock: 'Изучите «Нефтедобыча».' })).toMatch(/Нефтедобыча/);
   });
 
@@ -124,5 +124,50 @@ describe('почему ордер не разместить (bigplan 73)', () =>
     const sell = { type: 'sell' as const, collateral: D(2), credits: D(0), lock: 'закрыто' };
     expect(ask({ ...sell, have: D(2) })).toBeNull();
     expect(ask({ ...sell, have: D(1) })).toMatch(/На складе только/);
+  });
+});
+
+describe('закрытый ордер сообщает о себе (bigplan 77)', () => {
+  const said = (out: ReturnType<typeof settle>) => out.closed.map((c) => closedOrderNotice(c, 'Сталь')).map((n) => `${n.title}. ${n.message}`);
+
+  it('исполнен и истёк — разные слова, и числа в них те же, что ушли в кассу', () => {
+    expect(said(settle([order({ amount: D(200), collateral: D(200) })], 12))).toEqual(['Ордер исполнен: продано. Сталь: 200 за 2.40K ₡.']);
+    expect(said(settle([buy(10, 3)], 8))).toEqual(['Ордер исполнен: куплено. Сталь: 3 за 31.2 ₡. Вернулось 7.80 ₡.']);
+    expect(said(settle([{ ...buy(10, 2), expiresAt: NOW }], 20))).toEqual(['Ордер истёк: цена не дошла. Сталь: ничего не куплено. Вернулось 26.0 ₡.']);
+    expect(said(settle([order({ expiresAt: NOW })], 5))).toEqual(['Ордер истёк: цена не дошла. Сталь: 2 снова на складе.']);
+  });
+
+  it('ждущий ордер и купленный частью молчат, а в итог частями купленное входит', () => {
+    const part = settle([buy(10, 4)], 8, PLAIN, 1);
+    expect(part.closed).toEqual([]);
+    expect(settle(part.orders, 20).closed).toEqual([]);
+    expect(said(settle(part.orders, 8))).toEqual(['Ордер исполнен: куплено. Сталь: 4 за 41.6 ₡. Вернулось 7.80 ₡.']);
+    expect(said(settle([{ ...part.orders[0], expiresAt: NOW }], 8))).toEqual(['Ордер истёк: куплена часть. Сталь: 1 за 10.4 ₡. Вернулось 39.0 ₡.']);
+  });
+
+  it('истёкшая продажа, не поместившаяся на склад, говорит об этом один раз — тревогой о полном складе', () => {
+    const out = settle([order({ expiresAt: NOW, amount: D(7), collateral: D(7) })], 10, PLAIN, 3);
+    expect(out.sold).toHaveLength(1);
+    expect(out.closed).toEqual([]);
+  });
+});
+
+describe('ордер говорит ценами «Торговли» (bigplan 77)', () => {
+  it('назвал 100 ₡ за штуку — столько и спишется, и в списке стоит то же число', () => {
+    for (const terms of [PLAIN, RICH]) {
+      const quote = D(100).div(orderPriceFactor('buy', terms, 'weapon'));
+      const collateral = buyOrderCollateral(quote, D(7), terms, 'weapon');
+      expect(collateral.toNumber()).toBeCloseTo(700, 6);
+      const placed = order({ type: 'buy', resource: 'weapon', targetPrice: quote, amount: D(7), collateral });
+      expect(orderShownPrice(placed, terms).toNumber()).toBeCloseTo(100, 6);
+    }
+  });
+
+  it('продажа по 100 ₡ приносит не меньше 100 за штуку и ждёт, пока «Торговля» даёт меньше', () => {
+    const quote = D(100).div(orderPriceFactor('sell', RICH, 'steel'));
+    const placed = order({ targetPrice: quote });
+    expect(orderShownPrice(placed, RICH).toNumber()).toBeCloseTo(100, 6);
+    expect(settle([placed], quote.toNumber() * 1.0001, RICH).credits.toNumber()).toBeGreaterThanOrEqual(200);
+    expect(settle([placed], quote.toNumber() * 0.99, RICH).orders).toHaveLength(1);
   });
 });

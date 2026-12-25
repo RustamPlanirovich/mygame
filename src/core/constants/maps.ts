@@ -422,7 +422,7 @@ export const MAP_DEFINITIONS: MapDefinition[] = [
 const BONUS_LABEL = {
   production: 'Производство',
   research: 'Скорость исследований',
-  building_cost: 'Цена зданий',
+  building_cost: 'Цена зданий на этой планете',
   energy: 'Выработка энергии',
 } as const;
 for (const map of MAP_DEFINITIONS) {

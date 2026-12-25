@@ -1,4 +1,9 @@
-/** График цены на «Торговле»: свёрнут, но в заголовке — сейчас, самая низкая и самая высокая (bigplan 73). */
+/**
+ * График цены на «Торговле»: свёрнут, но в заголовке — сейчас, самая низкая и самая высокая (bigplan 73).
+ *
+ * Рисуем цену ПРОДАЖИ игрока. Котировка — третья цена на экране, и «8.74» под «Продать по 14.0» сравнить было не с
+ * чем (bigplan 77).
+ */
 import { D, formatNumber } from '../../../core/math/format';
 import { Fold } from '../../ui';
 
@@ -25,13 +30,14 @@ function Line({ points }: { points: readonly number[] }) {
   );
 }
 
-export function SpotPriceChart({ points }: { points: readonly number[] }) {
+export function SpotPriceChart({ quotes, sellMultiplier }: { quotes: readonly number[]; sellMultiplier: number }) {
+  const points = quotes.map((quote) => quote * sellMultiplier);
   const ready = points.length > 1;
   const price = (value: number) => formatNumber(D(value));
   return (
     <Fold
-      title="График цены"
-      note={ready ? `${price(points[points.length - 1])} · мин ${price(Math.min(...points))} · макс ${price(Math.max(...points))}` : undefined}
+      title="Почём продавали"
+      note={ready ? `сейчас ${price(points[points.length - 1])} · была от ${price(Math.min(...points))} до ${price(Math.max(...points))}` : undefined}
     >
       {ready ? <Line points={points} /> : <p className="text-xs text-content-muted">График появится со следующим обновлением цен.</p>}
     </Fold>

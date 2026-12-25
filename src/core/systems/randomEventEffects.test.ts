@@ -6,6 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../gameTypes';
 import { INITIAL_RESOURCES } from '../constants/initialState';
+import { EVENT_CONFIGS } from '../constants/randomEvents';
 import { D } from '../math/format';
 import { applyEventEffects, eventText, generateRandomEvent } from './randomEventEffects';
 
@@ -18,6 +19,7 @@ const base = (energy: number, cap: number): GameState => ({
   research: { technologies: {} },
   prestige: { prestigeCount: 0, blueprints: {} },
   signalInterception: { activeBoosts: [] },
+  randomEvents: { eventHistory: [] },
 }) as unknown as GameState;
 
 /** Повторяемая случайность: перебираем все виды событий, а не ждём удачи. */
@@ -28,6 +30,16 @@ const seeded = () => {
     return x / 2147483647;
   });
 };
+describe('«не чаще, чем раз в» (bigplan 77)', () => {
+  it('событие, бывшее недавно, не выпадает, пока не выйдет его срок', () => {
+    const type = 'power_surge';
+    const { minInterval } = EVENT_CONFIGS[type];
+    expect(minInterval).toBeGreaterThan(0);
+    const after = (ago: number) => surges({ ...base(100, 850), randomEvents: { eventHistory: [{ type, title: '', timestamp: Date.now() - ago }] } } as unknown as GameState);
+    expect(after(minInterval - 10_000)).toEqual([]);
+    expect(after(minInterval + 10_000).length).toBeGreaterThan(0);
+  });
+});
 const surges = (state: GameState) => {
   seeded();
   return Array.from({ length: 500 }, () => generateRandomEvent(state)).filter((e) => e?.type === 'power_surge');

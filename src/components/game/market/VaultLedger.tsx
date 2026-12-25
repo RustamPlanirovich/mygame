@@ -20,12 +20,14 @@ export function VaultLedger() {
         {ledger.map((entry) => {
           const delta = D(entry.delta);
           const zero = delta.eq(0);
+          // Заморозка итога сейфа не меняет; сколько заморожено, сервер пишет отдельно, а знак уже назван словом.
+          const frozen = D(entry.lockedDelta ?? 0).abs();
           return (
             <li key={entry.id} className="border-b border-edge py-1.5 text-xs text-content-muted last:border-0">
               <div className="flex justify-between gap-2">
                 <span className="min-w-0 text-content-primary">{ledgerReasonLabel(entry.reason)}</span>
                 <span className={`shrink-0 font-mono tabular-nums ${zero ? '' : delta.gt(0) ? 'text-accent' : 'text-danger'}`}>
-                  {zero ? '—' : `${delta.gt(0) ? '+' : '−'}${formatAmount(delta.abs())}`}
+                  {zero ? (frozen.gt(0) ? formatAmount(frozen) : '') : `${delta.gt(0) ? '+' : '−'}${formatAmount(delta.abs())}`}
                 </span>
               </div>
               <div className="flex justify-between gap-2">

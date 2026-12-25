@@ -1,7 +1,14 @@
+import { useMemo } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatNumber, formatPercent, formatRate } from '../../core/math/format';
+import { paceText } from '../../core/systems/buildingOutput';
 import { baseOutputMeter } from '../../core/systems/outputMeter';
+import { polluters } from '../../core/systems/pollution';
 import { EcologyAdviceNote } from './EcologyAdviceNote';
+import { PlaceLink } from './PlaceLink';
+
+/** Сколько виновников назвать: дальше идут сотые доли. */
+const NAMED = 3;
 
 /** Мусор: сколько лежит, прибывает ли, во что обходится и чем убрать. */
 export const PollutionPanel = () => {
@@ -9,6 +16,14 @@ export const PollutionPanel = () => {
   const rates = baseOutputMeter.waste;
   const cleaned = rates.recycled + rates.burnsWaste;
   const tone = efficiencyMultiplier >= 0.9 ? 'text-accent' : efficiencyMultiplier >= 0.7 ? 'text-warning' : 'text-danger';
+
+  const buildings = useGameStore((s) => s.buildings);
+  const tiles = useGameStore((s) => s.grid.tiles);
+  // Кто мусорит, не говорила ни одна строка, а совет звал «снести то, что мусорит» (bigplan 77).
+  const worst = useMemo(
+    () => polluters(buildings, tiles, { waste: rates.waste, radioactive: rates.radioactive }).slice(0, NAMED),
+    [buildings, tiles, rates.waste, rates.radioactive],
+  );
 
   return (
     <section data-block="ecology" className="rounded border border-edge bg-surface-1 p-3">
@@ -47,6 +62,25 @@ export const PollutionPanel = () => {
           </>
         )}
       </dl>
+      {worst.length > 0 && (
+        <div className="mt-2 text-xs text-content-secondary">
+          <p className="text-content-muted">Больше всех мусорят:</p>
+          {worst.map((row) => (
+            <p key={row.buildingId} className="flex justify-between gap-3 py-0.5">
+              <span className="min-w-0">
+                <PlaceLink target={{ to: 'placed', buildingId: row.buildingId }}>{row.name}</PlaceLink>
+                {row.tiles > 1 && <span className="tabular-nums text-content-muted"> ×{row.tiles}</span>}
+              </span>
+              <span className="shrink-0 text-right font-mono">
+                {row.waste > 0 && paceText(D(row.waste))}
+                {row.radioactive > 0 && (
+                  <span className="block text-warning">радиоактивных {paceText(D(row.radioactive))}</span>
+                )}
+              </span>
+            </p>
+          ))}
+        </div>
+      )}
       <div className="mt-2 empty:hidden">
         <EcologyAdviceNote below={0.9} />
       </div>

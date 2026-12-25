@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import type Decimal from 'break_eternity.js';
-import type { TradeResourceType } from '../../../core/gameTypes.market';
+import type { TradeResourceType, VaultBalanceDTO } from '../../../core/gameTypes.market';
 import { amountFromText, snapToAll } from '../../../core/math/amountDraft';
 import { D } from '../../../core/math/format';
 import { goodsWithdrawCheck } from '../../../core/systems/vaultGoods';
@@ -18,6 +18,7 @@ import { depositGoodsRefusal, heldOnBase } from '../../../features/vaultGoods';
 import { useStorageRoom } from '../../../hooks/useStorageRoom';
 import { ActionButton, Alert, EmptyState, SkeletonRows } from '../../ui';
 import { AmountRow } from '../finance/MoneyForm';
+import { BrokerWarning } from './BrokerWarning';
 import { RESOURCE_NAMES, TRADEABLE_RESOURCES, vaultAmountText } from './resourceLabels';
 
 /** Как часто пересчитывать, что лежит на складе. */
@@ -74,6 +75,59 @@ function Column({
   );
 }
 
+/**
+ * Товар в сейфе: нажатие выбирает его для формы, «Забрать» — забирает всё свободное сразу (bigplan 77). Через форму
+ * это были четыре нажатия, а купленное у игроков забирают почти всегда целиком.
+ */
+function VaultRow({
+  id,
+  balance,
+  selected,
+  blocked,
+  onPick,
+  onTake,
+}: {
+  id: TradeResourceType;
+  balance: VaultBalanceDTO;
+  selected: boolean;
+  blocked: string | null;
+  onPick: () => void;
+  onTake: (amount: Decimal) => void;
+}) {
+  const room = useStorageRoom(id);
+  const available = D(balance.available);
+  const frozen = D(balance.locked);
+  const refusal = goodsWithdrawCheck({ amount: available, available, room: room.known ? room.cap.sub(room.held).max(0) : available }).refusal;
+  const free = available.gt(0);
+  return (
+    <li className="border-b border-edge py-1 last:border-0">
+      <div className="flex items-center gap-2">
+        <button
+          type="button"
+          aria-pressed={selected}
+          onClick={onPick}
+          className={`hud-touch flex min-w-0 flex-1 items-baseline justify-between gap-2 px-1 py-1.5 text-left text-xs hover:bg-surface-3 ${
+            selected ? 'text-content-primary' : 'text-content-secondary'
+          }`}
+        >
+          <span className="min-w-0 truncate">{RESOURCE_NAMES[id]}</span>
+          <span className="shrink-0 text-right font-mono tabular-nums" title={formatExactAmount(available)}>
+            <span className="text-accent">{formatAmount(available)}</span>
+            {frozen.gt(0) && <span className="block text-warning">заморожено {formatAmount(frozen)}</span>}
+          </span>
+        </button>
+        {free && (
+          <button type="button" className="btn btn-info hud-touch shrink-0 px-2 text-xs" disabled={Boolean(blocked ?? refusal)} onClick={() => onTake(available)}>
+            Забрать
+          </button>
+        )}
+      </div>
+      {/* Для выбранного то же самое уже сказано под формой. */}
+      {free && !selected && (refusal ? <p className="px-1 text-xs text-content-muted">{refusal}</p> : <BrokerWarning good={id} incoming={available} />)}
+    </li>
+  );
+}
+
 export function VaultGoods({ waiting }: { waiting: boolean }) {
   const balances = useMarketStore((s) => s.vaultBalances);
   const loading = useMarketStore((s) => s.vaultLoading && s.vaultLoadedAt === 0);
@@ -90,9 +144,17 @@ export function VaultGoods({ waiting }: { waiting: boolean }) {
     return TRADEABLE_RESOURCES.filter((id) => ids.has(id));
   }, [onBase, inVault]);
 
-  // Товар со «Торговли» — тот, о котором игрок сейчас думает. Нет его ни там, ни тут — первый, что есть в сейфе.
+  /*
+   * Сюда приходят за купленным, поэтому форма открывается на том, что лежит в сейфе (bigplan 77): сначала товар последней
+   * заявки или уведомления, потом товар «Торговли». Сейф пуст — вносить будут их же.
+   */
+  const orderGood = useMarketStore((s) => s.orderFormResource);
   const spotGood = useUiStore((s) => s.spotGood);
-  const good = picked ?? (spotGood && goods.includes(spotGood) ? spotGood : (inVault[0] ?? goods[0] ?? null));
+  const likely = [orderGood, spotGood];
+  const good =
+    picked ?? likely.find((id) => id && inVault.includes(id)) ?? inVault[0] ?? likely.find((id) => id && goods.includes(id)) ?? goods[0] ?? null;
+  // Уведомление привело к другому товару, пока «Сейф» открыт: прежний выбор уступает.
+  useEffect(() => setPicked(null), [orderGood]);
   const room = useStorageRoom(good);
   const row = good ? balances[good] : undefined;
   const available = D(row?.available ?? 0);
@@ -105,17 +167,19 @@ export function VaultGoods({ waiting }: { waiting: boolean }) {
 
   const blocked = busy ? 'Переводим…' : waiting ? 'Ждём ответа сервера.' : null;
 
-  const run = async (kind: 'deposit' | 'withdraw', amount: Decimal): Promise<boolean> => {
+  const run = async (kind: 'deposit' | 'withdraw', amount: Decimal, id = good): Promise<boolean> => {
     setNote(null);
+    // Забрали последнее — форма остаётся на этом товаре, а не прыгает на соседний.
+    setPicked(id);
     const text = floorToDepositable(amount);
     const move: (resource: TradeResourceType, sum: string) => Promise<VaultOpResult> = kind === 'deposit' ? depositToVault : withdrawFromVault;
-    const result = await move(good, text);
+    const result = await move(id, text);
     if (!result.ok) {
       setNote({ tone: result.pending ? 'warning' : 'danger', text: result.message ?? 'Не получилось.' });
       return false;
     }
     const done = kind === 'deposit' ? 'Внесено в сейф' : 'На склад базы';
-    setNote(result.warning ? { tone: 'warning', text: result.warning } : { tone: 'accent', text: `${done}: ${vaultAmountText(good, text)}.` });
+    setNote(result.warning ? { tone: 'warning', text: result.warning } : { tone: 'accent', text: `${done}: ${vaultAmountText(id, text)}.` });
     return true;
   };
 
@@ -165,6 +229,7 @@ export function VaultGoods({ waiting }: { waiting: boolean }) {
           onRun={(amount) => run('withdraw', amount)}
         />
       </div>
+      <BrokerWarning good={good} incoming={available} />
       {note && (
         <Alert tone={note.tone} onDismiss={() => setNote(null)}>
           {note.text}
@@ -176,28 +241,17 @@ export function VaultGoods({ waiting }: { waiting: boolean }) {
           {inVault.length === 0 ? 'В сейфе пока нет товаров: внесите первый — и его можно будет выставить игрокам.' : 'Всё, что лежит в сейфе:'}
         </h3>
         <ul>
-          {inVault.map((id) => {
-            const balance = balances[id];
-            const frozen = D(balance.locked);
-            return (
-              <li key={id}>
-                <button
-                  type="button"
-                  aria-pressed={id === good}
-                  onClick={() => setPicked(id)}
-                  className={`hud-touch flex w-full items-baseline justify-between gap-2 border-b border-edge px-1 py-1.5 text-left text-xs hover:bg-surface-3 ${
-                    id === good ? 'text-content-primary' : 'text-content-secondary'
-                  }`}
-                >
-                  <span className="min-w-0 truncate">{RESOURCE_NAMES[id]}</span>
-                  <span className="shrink-0 font-mono tabular-nums" title={formatExactAmount(balance.available)}>
-                    {frozen.gt(0) && <span className="mr-2 text-warning">заморожено {formatAmount(frozen)}</span>}
-                    <span className="text-accent">{formatAmount(balance.available)}</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
+          {inVault.map((id) => (
+            <VaultRow
+              key={id}
+              id={id}
+              balance={balances[id]}
+              selected={id === good}
+              blocked={blocked}
+              onPick={() => setPicked(id)}
+              onTake={(amount) => void run('withdraw', amount, id)}
+            />
+          ))}
         </ul>
       </div>
     </section>

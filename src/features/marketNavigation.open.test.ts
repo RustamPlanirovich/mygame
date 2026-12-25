@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { followGoalLink } from './goalNavigation';
 import { openGlobalMarket } from './marketNavigation';
 import { useMarketStore } from './marketStore';
 import { useUiStore } from './uiStore';
@@ -19,6 +20,13 @@ describe('переход в биржу и гильдию', () => {
   it('без неё — книгу заявок', () => {
     openGlobalMarket();
     expect(useMarketStore.getState().activeTab).toBe('orders');
+  });
+
+  it('уведомление о сделке ведёт в сейф на купленный товар, а сторону формы не трогает (bigplan 77)', () => {
+    useMarketStore.setState({ orderFormType: 'buy', orderFormResource: null });
+    followGoalLink({ target: { to: 'market', tab: 'global', players: 'vault', good: 'steel' } });
+    expect(useUiStore.getState()).toMatchObject({ section: 'market', marketTab: 'global' });
+    expect(useMarketStore.getState()).toMatchObject({ activeTab: 'vault', orderFormResource: 'steel', orderFormType: 'buy' });
   });
 
   it('гильдия — свой раздел, а не вкладка биржи', () => {

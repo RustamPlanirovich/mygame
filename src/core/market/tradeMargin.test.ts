@@ -1,6 +1,5 @@
 /**
- * «Моя маржа» (Scens/19, этап 6): продажи в плюс без комиссии продавца, покупки в минус
- * с комиссией покупателя, чужие сделки и сделки вне окна не считаются.
+ * «Моя маржа» (Scens/19, этап 6): проданное минус купленное минус свои комиссии, чужие сделки и сделки вне окна не считаются.
  */
 import { describe, expect, it } from 'vitest';
 import { tradeMargin } from './tradeMargin';
@@ -19,9 +18,9 @@ const trade = (over: Partial<Parameters<typeof tradeMargin>[0][number]>) => ({
 });
 
 describe('tradeMargin', () => {
-  it('продажа — плюс без комиссии продавца, покупка — минус с комиссией покупателя', () => {
+  it('числа рядом складываются: проданное минус купленное минус комиссии — и есть итог', () => {
     const m = tradeMargin([trade({}), trade({ buyerId: '1', sellerId: '3', totalAmount: '50', buyerFee: '2', sellerFee: '1' })], '1', H, NOW);
-    expect(m).toEqual({ sold: 94, bought: 52, fees: 8, margin: 42, count: 2 });
+    expect(m).toEqual({ sold: 100, bought: 50, fees: 8, margin: 42, count: 2 });
   });
 
   it('чужие сделки и сделки вне окна не считаются, без id — ноль', () => {
@@ -36,7 +35,6 @@ describe('tradeMargin', () => {
 
   it('старый ответ без комиссий сторон делит fee пополам', () => {
     const m = tradeMargin([trade({ buyerFee: undefined, sellerFee: undefined })], '1', H, NOW);
-    expect(m.sold).toBe(95);
-    expect(m.fees).toBe(5);
+    expect(m).toMatchObject({ sold: 100, fees: 5, margin: 95 });
   });
 });

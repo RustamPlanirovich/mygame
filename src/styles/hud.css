@@ -822,6 +822,16 @@ body[data-hud] {
 .hud-rail-badge[data-tone='danger'] {
   background: var(--danger);
 }
+/* Ответ разработчика: точка слева, чтобы не спорить с числом справа. */
+.hud-rail-reply {
+  position: absolute;
+  top: 5px;
+  right: calc(50% + 11px);
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--accent);
+}
 
 /*
  * Нижняя полоса телефона — НАД панелью раздела: раньше открытая панель накрывала её, и из раздела в
@@ -1039,6 +1049,9 @@ body[data-hud] {
   font-weight: 700;
   line-height: 16px;
   text-align: center;
+}
+.hud-menu-badge[data-tone='reply'] {
+  background: var(--accent);
 }
 .hud-menu-footer {
   display: grid;

@@ -38,6 +38,7 @@ import { supplyLink } from '../../features/supplyLinks';
 import { productionObstacles, type Obstacle } from '../../utils/productionObstacles';
 import { Fold } from '../ui';
 import { IconText } from '../ui/icons';
+import { BaseOnlyNote } from './BaseOnlyNote';
 import { PlaceLink } from './PlaceLink';
 import { ProductionHoldNote } from './ProductionHoldNote';
 import { UI_COLOR, UI_EXTRA, cssColor } from '../../core/tuning/colorParams';
@@ -114,6 +115,7 @@ export const ProductionChainVisualizer = () => {
 
   return (
     <div className="space-y-4 p-3">
+      <BaseOnlyNote what="Производство" />
       <section className="space-y-2">
         <div className="flex items-baseline justify-between gap-2">
           <h3 className="text-sm font-bold text-cyber-text">Что мешает</h3>

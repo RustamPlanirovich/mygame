@@ -6,11 +6,18 @@
 import type { ReactNode } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { D, formatNumber } from '../../core/math/format';
-import { rewardLabel } from '../../core/i18n/rewardLabel';
+import { rewardLabel, wholeNumber } from '../../core/i18n/rewardLabel';
 import { plural } from '../../core/i18n/plural';
 import { describeOverflow, settleResourceReward } from '../../core/systems/rewardGrant';
 import type { DailyReward } from '../../core/gameTypes';
-import { canClaimDailyReward, formatTimeUntilNext, getTimeUntilNextContainer } from '../../utils/dailyRewardsHelpers';
+import { roughTime } from '../../core/i18n/roughTime';
+import {
+  canClaimDailyReward,
+  formatTimeUntilNext,
+  getTimeUntilNextContainer,
+  sumRewards,
+  untilNextDay,
+} from '../../utils/dailyRewardsHelpers';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { GameIcon } from '../ui/icons';
 
@@ -34,7 +41,18 @@ function OverflowHint({ resources }: { resources: DailyReward['rewards']['resour
   return text ? <p className="text-xs text-warning">{text}</p> : null;
 }
 
-function ReadyRow({ title, rewards, onClaim }: { title: string; rewards: DailyReward['rewards']; onClaim: () => void }) {
+function ReadyRow({
+  title,
+  rewards,
+  quiet,
+  onClaim,
+}: {
+  title: string;
+  rewards: DailyReward['rewards'];
+  /** Рядом стоит «Забрать всё» — главная кнопка она. */
+  quiet: boolean;
+  onClaim: () => void;
+}) {
   return (
     <div className="flex items-center gap-3 rounded-md border border-edge bg-surface-3 px-3 py-2">
       <div className="min-w-0 flex-1">
@@ -42,7 +60,7 @@ function ReadyRow({ title, rewards, onClaim }: { title: string; rewards: DailyRe
         <p className="text-xs text-content-secondary">{rewardLabel(rewards)}</p>
         <OverflowHint resources={rewards.resources} />
       </div>
-      <button type="button" className="btn btn-primary hud-touch shrink-0" onClick={onClaim} aria-label={`Забрать: ${title}`}>
+      <button type="button" className={`btn ${quiet ? '' : 'btn-primary'} hud-touch shrink-0`} onClick={onClaim} aria-label={`Забрать: ${title}`}>
         Забрать
       </button>
     </div>
@@ -58,26 +76,38 @@ export function DailyRewardsPanel() {
   const supply = useGameStore((s) => s.retention.timeBasedRewards);
   const claimDailyReward = useGameStore((s) => s.claimDailyReward);
   const collectTimeBasedReward = useGameStore((s) => s.collectTimeBasedReward);
+  const claimAllRewards = useGameStore((s) => s.claimAllRewards);
   const now = useNowTicker(1000);
 
   const { currentDay, currentStreak, longestStreak, rewards } = dailyLogin;
   const today = canClaimDailyReward(dailyLogin, currentDay) ? rewards.find((r) => r.day === currentDay) : undefined;
   const containers = supply.containers.filter((c) => !c.collected);
   const full = containers.length >= supply.maxStoredContainers;
-  const tomorrow = rewards.find((r) => r.day === (currentDay % rewards.length) + 1);
+  const next = rewards.find((r) => r.day === (currentDay % rewards.length) + 1);
+  const ready = [...(today ? [today] : []), ...containers].map((r) => r.rewards);
+  const all = sumRewards(ready);
+  const several = ready.length > 1;
+  // День сменяется по Гринвичу: «завтра» в три часа ночи оказывалось сегодня в семь утра (bigplan 77).
+  const newDayClock = new Date(now + untilNextDay(now)).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
   return (
     <div className="space-y-4 p-3">
       <section className="space-y-1.5">
         <Heading>Можно забрать сейчас</Heading>
+        {several && (
+          <button type="button" className="btn btn-primary btn-block hud-touch" onClick={claimAllRewards}>
+            Забрать всё · {rewardLabel({ ...all, resources: undefined })}
+          </button>
+        )}
         {today && (
-          <ReadyRow title={`Награда за день ${currentDay}`} rewards={today.rewards} onClaim={() => claimDailyReward(currentDay)} />
+          <ReadyRow title={`Награда за день ${currentDay}`} rewards={today.rewards} quiet={several} onClaim={() => claimDailyReward(currentDay)} />
         )}
         {containers.map((container) => (
           <ReadyRow
             key={container.id}
             title={container.name}
             rewards={container.rewards}
+            quiet={several}
             onClaim={() => collectTimeBasedReward(container.id)}
           />
         ))}
@@ -97,9 +127,10 @@ export function DailyRewardsPanel() {
             <span className="tabular-nums text-content-primary">{formatTimeUntilNext(getTimeUntilNextContainer(supply, now))}</span>
           </p>
         )}
-        {tomorrow && (
+        {next && (
           <p className="text-content-secondary">
-            Завтра, день {tomorrow.day}: <span className="text-content-primary">{rewardLabel(tomorrow.rewards)}</span>
+            День {next.day} — через <span className="tabular-nums text-content-primary">{roughTime(untilNextDay(now) / 1000)}</span>:{' '}
+            <span className="text-content-primary">{rewardLabel(next.rewards)}</span>
           </p>
         )}
       </section>
@@ -115,7 +146,7 @@ export function DailyRewardsPanel() {
               title={rewardLabel(reward.rewards)}
               className={`rounded border px-1 py-1.5 text-center ${
                 reward.day === currentDay ? 'border-accent bg-surface-3' : 'border-edge'
-              } ${reward.claimed ? 'opacity-60' : ''}`}
+              } ${reward.claimed || reward.day < currentDay ? 'opacity-60' : ''}`}
             >
               <div className="flex items-center justify-center gap-1 text-xs text-content-secondary">
                 День {reward.day}
@@ -127,6 +158,17 @@ export function DailyRewardsPanel() {
               </div>
               <div className="whitespace-nowrap text-xs tabular-nums text-content-primary">
                 {formatNumber(reward.rewards.credits ?? D(0))} ₡
+              </div>
+              {/* Влияние и ресурсы были только в подсказке при наведении — на телефоне их не увидеть. */}
+              <div className="text-2xs text-content-muted">
+                {!reward.claimed && reward.day < currentDay
+                  ? 'пропущен'
+                  : [
+                      reward.rewards.influence && `+${wholeNumber(reward.rewards.influence)} влияния`,
+                      Object.keys(reward.rewards.resources ?? {}).length > 0 && '+ ресурсы',
+                    ]
+                      .filter(Boolean)
+                      .join(' ')}
               </div>
             </li>
           ))}
@@ -140,8 +182,11 @@ export function DailyRewardsPanel() {
             </p>
           ))}
         <p className="text-xs text-content-muted">
+          Новый день начинается в {newDayClock}. Не забрали до этого — награда дня сгорает.
+        </p>
+        <p className="text-xs text-content-muted">
           Вы заходите {daysText(currentStreak)} подряд
-          {longestStreak > currentStreak && `, лучшее — ${daysText(longestStreak)}`}. Пропустите день — неделя начнётся
+          {longestStreak > currentStreak && `, лучшее — ${daysText(longestStreak)}`}. Не зайдёте двое суток — неделя начнётся
           заново.
         </p>
       </section>

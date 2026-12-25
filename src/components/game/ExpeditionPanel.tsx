@@ -4,14 +4,15 @@
  * Кнопка запуска стояла последней, под модулями корабля, а отчёт — строкой в 10 px над ними.
  */
 import { SHIP_MODULE_DEFS, SHIP_SLOT_LABEL } from '../../core/constants/ship';
-import type { ResourceType, ShipModuleId, ShipSlot, StarChartUpgradeId } from '../../core/gameTypes';
+import type { ResourceType, ShipModuleId, ShipSlot } from '../../core/gameTypes';
+import { PRODUCTION_MATRIX_UPGRADE_DEFS } from '../../core/constants/productionMatrix';
 import { STAR_CHART_UPGRADE_DEFS } from '../../core/constants/starChart';
-import { D, formatMultiplier } from '../../core/math/format';
+import { wholeNumber } from '../../core/i18n/rewardLabel';
+import { formatMultiplier } from '../../core/math/format';
 import { EXPEDITION_COST, expeditionPlan } from '../../core/systems/expeditionLoot';
 import { formatRemaining } from '../../core/systems/jobs';
 import { canPay, costLines } from '../../core/systems/shipCost';
 import { shortageRows } from '../../core/systems/shortage';
-import { pieces } from '../../core/systems/spotDeal';
 import { useGameStore } from '../../features/gameStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { calculateArtifactBonuses, canEquipArtifact } from '../../utils/artifactHelpers';
@@ -21,10 +22,16 @@ import { PlaceLink } from './PlaceLink';
 
 const SLOTS: ShipSlot[] = ['hull', 'engine', 'cargo'];
 const RECON = { to: 'icarus', tab: 'recon' } as const;
+const MATRIX = { to: 'icarus', tab: 'production' } as const;
 
 const percent = (share: number) => `${Math.round(share * 100)}%`;
 
+/** Хоть одно улучшение не на пределе. Ссылка «поднять» вела туда, где поднимать уже нечего (bigplan 77). */
+const canGrow = (defs: Readonly<Record<string, { maxLevel: number }>>, levels: Readonly<Partial<Record<string, number>>>): boolean =>
+  Object.entries(defs).some(([id, { maxLevel }]) => (levels[id] ?? 0) < maxLevel);
+
 export function ExpeditionPanel() {
+  const reconGrows = useGameStore((s) => canGrow(STAR_CHART_UPGRADE_DEFS, s.starChart.levels));
   return (
     <div className="space-y-3 p-3 text-[0.75rem] leading-snug">
       <Launch />
@@ -34,25 +41,13 @@ export function ExpeditionPanel() {
         {SLOTS.map((slot) => (
           <ModuleSlot key={slot} slot={slot} />
         ))}
-        <ReconNote />
+        {reconGrows && (
+          <p className="text-content-muted">
+            Быстрее летать и чаще встречать аномалии помогает навигационная карта: <PlaceLink target={RECON}>Разведка</PlaceLink>
+          </p>
+        )}
       </section>
     </div>
-  );
-}
-
-/**
- * Что даёт «Разведка» и сколько на неё накоплено деталей. Детали тратят только там, а счётчик стоял у модулей и звал
- * улучшать то, что уже на пределе (bigplan 77).
- */
-function ReconNote() {
-  const parts = useGameStore((s) => s.meta.blueprints);
-  const done = useGameStore((s) => Object.entries(STAR_CHART_UPGRADE_DEFS).every(([id, def]) => s.starChart.levels[id as StarChartUpgradeId] >= def.maxLevel));
-  if (done) return <p className="text-content-muted">«Разведка» улучшена до предела: быстрее и чаще уже не выйдет.</p>;
-  return (
-    <p className="text-content-muted">
-      Быстрее летать и чаще встречать аномалии помогает <PlaceLink target={RECON}>Разведка</PlaceLink>. Деталей матрицы на неё:{' '}
-      {pieces(D(parts))}
-    </p>
   );
 }
 
@@ -65,9 +60,10 @@ function Launch() {
   const steel = useGameStore((s) => s.resources.steel.amount);
   const start = useGameStore((s) => s.startExpedition);
   const success = useGameStore((s) => calculateArtifactBonuses(s.artifacts.discovered, s.artifacts.equipped).expeditionSuccess);
+  const blueprints = useGameStore((s) => s.meta.blueprints);
+  const matrixGrows = useGameStore((s) => canGrow(PRODUCTION_MATRIX_UPGRADE_DEFS, s.productionMatrix.levels));
   const now = useNowTicker(1000);
-
-  const scannersFull = starChart.levels.anomaly >= STAR_CHART_UPGRADE_DEFS.anomaly.maxLevel;
+  const scanners = starChart.levels.anomaly ?? 0;
   const { durationMs, rewardMult, chances } = expeditionPlan(ship, starChart, success);
   const have: Partial<Record<string, typeof energy>> = { energy, steel };
   const lines = costLines(EXPEDITION_COST, (id) => have[id]);
@@ -87,17 +83,28 @@ function Launch() {
       </p>
       {!active && <Shortage rows={shortageRows(lines, useGameStore.getState())} />}
       <ul className="space-y-0.5 text-content-secondary">
-        <li>Добыча: руда, лёд и углерод, {formatMultiplier(rewardMult)}. Приходит на склад базы — что не влезло, пропадает.</li>
+        {/* Ради них и летают, а раздел обещал шестьдесят руды и звучал бесполезным (bigplan 77). */}
+        <li className="text-content-primary">
+          Детали матрицы: 1–4 за вылет · у вас {wholeNumber(blueprints)} ·{' '}
+          {matrixGrows ? (
+            <>
+              тратятся в <PlaceLink target={MATRIX}>Ядро ИКАРа → Производство</PlaceLink>
+            </>
+          ) : (
+            'все улучшения за них куплены'
+          )}
+        </li>
+        <li>Руда, лёд и углерод, {formatMultiplier(rewardMult)}. Что не поместится на склад, придёт кредитами.</li>
         <li>Шанс привезти ещё и сталь: {percent(chances.steel)}</li>
         <li>
           Аномалия (ещё сталь и деталь матрицы): {percent(chances.anomaly)}
-          {scannersFull ? (
-            ' (предел)'
-          ) : (
+          {scanners < STAR_CHART_UPGRADE_DEFS.anomaly.maxLevel ? (
             <>
               {' '}
               · <PlaceLink target={RECON}>поднять: Сканеры</PlaceLink>
             </>
+          ) : (
+            ' (предел)'
           )}
         </li>
         {success > 1 && <li>Артефакты поднимают оба шанса: {formatMultiplier(success)}</li>}
@@ -165,6 +172,8 @@ function ModuleSlot({ slot }: { slot: ShipSlot }) {
   const all = Object.values(SHIP_MODULE_DEFS).filter((def) => def.slot === slot);
   const owned = all.filter(({ id }) => unlocked[id]);
   const inFlight = active ? 'Корабль в пути' : null;
+  const better = owned.filter((def) => all.indexOf(def) > all.findIndex(({ id }) => id === installed));
+  const locked = all.filter(({ id }) => !unlocked[id]);
 
   return (
     <article className="space-y-1.5 rounded border border-edge p-3">
@@ -173,30 +182,27 @@ function ModuleSlot({ slot }: { slot: ShipSlot }) {
         <b>{SHIP_MODULE_DEFS[installed]?.name ?? 'не установлен'}</b>
         {all[all.length - 1]?.id === installed && <span className="text-accent"> · лучший</span>}
         {moduleEffect(installed) && <span className="text-content-muted"> · {moduleEffect(installed)}</span>}
+        {better.length === 0 && locked.length === 0 && <span className="text-content-muted"> · лучший</span>}
       </p>
       {/* Прежний модуль хуже во всём, и вернуть его незачем: список звал выбирать из одного. */}
-      {owned
-        .filter((def) => all.indexOf(def) > all.findIndex(({ id }) => id === installed))
-        .map(({ id, name }) => (
-          <ActionButton key={id} onClick={() => select(slot, id)} reason={inFlight}>
-            Поставить «{name}»
-          </ActionButton>
-        ))}
-      {all
-        .filter(({ id }) => !unlocked[id])
-        .map(({ id, name, cost }) => {
-          const lines = costLines(cost, (res) => resources[res as ResourceType]?.amount);
-          return (
-            <div key={id} className="space-y-1">
-              <ActionButton onClick={() => unlock(id)} reason={inFlight ?? (canPay(lines) ? null : 'Не хватает ресурсов')}>
-                Собрать «{name}»
-              </ActionButton>
-              <p className="text-content-secondary">
-                {moduleEffect(id)} · <CostText lines={lines} />
-              </p>
-            </div>
-          );
-        })}
+      {better.map(({ id, name }) => (
+        <ActionButton key={id} onClick={() => select(slot, id)} reason={inFlight}>
+          Поставить «{name}»
+        </ActionButton>
+      ))}
+      {locked.map(({ id, name, cost }) => {
+        const lines = costLines(cost, (res) => resources[res as ResourceType]?.amount);
+        return (
+          <div key={id} className="space-y-1">
+            <ActionButton onClick={() => unlock(id)} reason={inFlight ?? (canPay(lines) ? null : 'Не хватает ресурсов')}>
+              Собрать «{name}»
+            </ActionButton>
+            <p className="text-content-secondary">
+              {moduleEffect(id)} · <CostText lines={lines} />
+            </p>
+          </div>
+        );
+      })}
     </article>
   );
 }

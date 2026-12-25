@@ -40,6 +40,7 @@ import { BootScreen } from './components/game/save/BootScreen';
 import { SaveGuard } from './components/game/save/SaveGuard';
 // Напрямую, а не через components/admin: сборный файл тянул каждому игроку всю админку (аудит 12.2026, п. 84).
 import { AnnouncementBanner } from './components/admin/AnnouncementBanner';
+import { closeAdmin, openAdmin, useAdminWindow } from './features/adminWindow';
 import { NameOffer } from './components/game/NameOffer';
 import { Modal, PanelBoundary, QuietBoundary, WindowBoundary, lazyWithRetry } from './components/ui';
 import { setReloadSave } from './utils/reloadPage';
@@ -63,6 +64,7 @@ const CheatPanel = lazyWithRetry(() => import('./components/game/CheatPanel').th
 const OfflineProfitModal = lazyWithRetry(() => import('./components/game/finance/OfflineProfitModal').then((m) => ({ default: m.OfflineProfitModal })));
 const OfflineMiningModal = lazyWithRetry(() => import('./components/game/OfflineMiningModal').then((m) => ({ default: m.OfflineMiningModal })));
 const AdminPanel = lazyWithRetry(() => import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel })));
+const TrialEditsBar = lazyWithRetry(() => import('./components/admin/TrialEditsBar').then((m) => ({ default: m.TrialEditsBar })));
 
 // «Обновить страницу» на экране незагрузившегося раздела сначала записывает игру (п. 8).
 setReloadSave(() => useGameStore.getState().saveGame());
@@ -114,7 +116,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
   const [showCheatPanel, setShowCheatPanel] = useState(false);
   
   // Admin panel state (вход показывается только персоналу)
-  const [showAdmin, setShowAdmin] = useState(false);
+  const showAdmin = useAdminWindow((s) => s.open);
   const staffRole: AdminRole | null =
     user.role === 'admin' || user.role === 'moderator' ? user.role : null;
 
@@ -129,10 +131,8 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
    */
   const closeHelpModal = useCallback(() => setShowHelpModal(false), []);
   const closeCheatPanel = useCallback(() => setShowCheatPanel(false), []);
-  const closeAdmin = useCallback(() => setShowAdmin(false), []);
   const openSaves = useCallback(() => openWindow('saves'), [openWindow]);
   const openHelpModal = useCallback(() => setShowHelpModal(true), []);
-  const openAdmin = useCallback(() => setShowAdmin(true), []);
 
   // Offline profit modal state
   const [showOfflineProfit, setShowOfflineProfit] = useState(true);
@@ -298,6 +298,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
       usePlansStore.getState().reset();
       useShowcaseStore.getState().close();
       useUiStore.getState().clearContactDrafts();
+      closeAdmin();
     },
     [],
   );
@@ -358,6 +359,11 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
         поверх карты баннер закрывал её верх и спорил с очередью сообщений за угол.
       */}
       <AnnouncementBanner />
+      {isAdmin && (
+        <QuietBoundary label="Пробные правки">
+          <Suspense fallback={null}><TrialEditsBar /></Suspense>
+        </QuietBoundary>
+      )}
       <QuietBoundary label="Имя в игре">
         <NameOffer />
       </QuietBoundary>
@@ -487,7 +493,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
                 onShowSaveManager={openSaves}
                 onClose={closeWindow}
                 onShowHelp={openHelpModal}
-                onOpenAdmin={staffRole ? openAdmin : undefined}
+                onOpenAdmin={staffRole ? () => openAdmin() : undefined}
               />
             </Suspense>
           </PanelBoundary>
@@ -521,7 +527,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
             // Сессия умерла (в том числе если админ сам её погасил) — токен уже
             // стёрт из localStorage, показываем форму входа.
             onAuthLost={() => {
-              setShowAdmin(false);
+              closeAdmin();
               // Партия закрыта вместе со входом: форма входа поверх живой сессии сохранения
               // отправила бы старую базу уже с новым токеном.
               snapshotWorkingSave();
