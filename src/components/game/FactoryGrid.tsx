@@ -209,11 +209,13 @@ const TEXT_STYLES = {
     fontWeight: '700',
     fontFamily: 'Arial, sans-serif',
   }),
+  // Обводка — потому что подпись ложится поверх белого значка здания и терялась на нём (bigplan 77).
   missing: new PIXI.TextStyle({
     fill: THEME_COLORS.cyberRed,
-    fontSize: 9,
+    fontSize: 10,
     fontWeight: '700',
     fontFamily: 'Arial, sans-serif',
+    stroke: { color: THEME_COLORS.cyberBlack, width: 3 },
   }),
   flow: new PIXI.TextStyle({
     fontSize: 8,
@@ -2751,7 +2753,7 @@ export function FactoryGrid() {
 
             // Текст со штрафом — в правом верхнем углу клетки, внутри её формы.
             if (textLayer) {
-              const penaltyText = getTextFromPool(`-${penalty}%`, TEXT_STYLES.missing);
+              const penaltyText = getTextFromPool(`−${penalty}%`, TEXT_STYLES.missing);
               penaltyText.anchor.set(1, 0);
               penaltyText.x = px + iconSpan / 2 - 4;
               penaltyText.y = py - iconSpan / 2 + 4;
