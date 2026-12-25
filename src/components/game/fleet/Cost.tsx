@@ -12,9 +12,11 @@ import { PlaceLink } from '../PlaceLink';
  * иначе одно и то же недостающее было написано дважды (bigplan 77).
  */
 export function CostText({ lines, have: showHave = false }: { lines: readonly CostLine[]; have?: boolean }) {
+  // Ремонт царапины берёт тысячную долю корпуса, и в цене стояло «Космический корабль 0» (bigplan 77).
+  const shown = lines.filter(({ need, short }) => short || formatPrice(need) !== '0');
   return (
     <>
-      {lines.map(({ id, need, have, short }, i) => (
+      {shown.map(({ id, need, have, short }, i) => (
         <span key={id} className={short ? 'text-warning' : ''}>
           {i > 0 && ' · '}
           {costLabel(id)} {short && showHave ? `${formatHave(have)} из ` : ''}
