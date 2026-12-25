@@ -58,8 +58,9 @@ const linkTitle = (link: IcarusLink) => (link.target.kind === 'tile' ? 'Пока
 /**
  * Ссылка «туда, о чём говорит ИКАР». Отдельная кнопка, а не вся строка: строка свёрнутого
  * лога — это ещё и кнопка «развернуть», и два действия на одном нажатии путали бы.
+ * `inText` — внутри реплики: рамка высотой под палец разрывала там строки (bigplan 77).
  */
-function IcarusLinkButton({ link }: { link: IcarusLink }) {
+function IcarusLinkButton({ link, inText = false }: { link: IcarusLink; inText?: boolean }) {
   return (
     <button
       type="button"
@@ -67,7 +68,11 @@ function IcarusLinkButton({ link }: { link: IcarusLink }) {
         e.stopPropagation();
         followIcarusLink(link.target);
       }}
-      className="hud-touch min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
+      className={
+        inText
+          ? 'place-link'
+          : 'hud-touch min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10'
+      }
       title={linkTitle(link)}
     >
       {link.label} ▸
@@ -91,8 +96,8 @@ function LogLine({ entry, isFirst, isLast }: { entry: LogEntry; isFirst: boolean
       <span className={`mr-1 ${entry.speaker ? 'text-cyber-yellow' : 'text-cyber-blue'}`}>{name}:</span>
       {text}
       {link && (
-        <span className="ml-1.5 inline-block align-baseline">
-          <IcarusLinkButton link={link} />
+        <span className="ml-1.5">
+          <IcarusLinkButton link={link} inText />
         </span>
       )}
     </p>
@@ -230,7 +235,7 @@ export function IcarusLog() {
         {expanded && (
           <>
             <div
-              className="max-h-48 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2"
+              className="max-h-[min(12rem,24dvh)] overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2"
               onScroll={({ currentTarget: box }) => {
                 atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
               }}

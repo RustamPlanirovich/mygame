@@ -890,6 +890,22 @@
     padding-block: 8px;
     margin-block: -8px;
   }
+  .fold-title {
+    min-height: 44px;
+  }
+  .row-summary {
+    padding-block: 12px;
+  }
+  /* «подробнее» в карточке — конец строки текста: выше и ниже него нажимать больше нечего. */
+  .text-summary {
+    padding-block: 12px;
+    margin-block: -10px;
+  }
+  /* «1», «10», «×2»: по высоте палец попадал, по ширине — в соседа. */
+  .segmented button,
+  .btn:not(.btn-xs) {
+    min-width: 44px;
+  }
 }
 
 /*

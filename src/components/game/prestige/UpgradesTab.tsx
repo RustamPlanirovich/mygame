@@ -127,7 +127,7 @@ function UpgradeCard({
       )}
       {/* Раскрывается само описание: отдельная строка «Точные числа» под каждым добавляла карточке треть высоты. */}
       {detailed && <details className="group mt-1 text-[0.75rem] leading-snug text-content-secondary">
-        <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+        <summary className="text-summary cursor-pointer list-none [&::-webkit-details-marker]:hidden">
           <IconText>{upgrade.description}</IconText>{' '}
           <span className="whitespace-nowrap text-info group-open:hidden">числа ▾</span>
           <span className="hidden whitespace-nowrap text-info group-open:inline">скрыть ▴</span>

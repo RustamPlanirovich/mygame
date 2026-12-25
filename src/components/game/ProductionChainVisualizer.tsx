@@ -357,7 +357,7 @@ const ResourceNode = ({
 
   return (
     <details className="border-b border-cyber-border last:border-b-0">
-      <summary className="cursor-pointer list-none px-3 py-2 hover:bg-cyber-bg-dark">
+      <summary className="row-summary cursor-pointer list-none px-3 py-2 hover:bg-cyber-bg-dark">
         <div className="flex items-center justify-between gap-2 text-sm">
           <span className="min-w-0 truncate font-bold text-cyber-text">{resourceLabel(node.resource)}</span>
           {stuffed ? (

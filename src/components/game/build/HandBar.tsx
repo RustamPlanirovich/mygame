@@ -61,9 +61,9 @@ export function HandBar({ building }: { building: Building }) {
     >
       <GameIcon icon={getBuildingEmoji(building.id)} size={18} className="shrink-0 text-accent" />
       <div className="min-w-0 flex-1">
-        <p className="text-content-secondary">
+        {/* Без точки между ними: цена на узком экране уходит на вторую строку, и точка повисала в конце первой (bigplan 77). */}
+        <p className="flex flex-wrap items-baseline gap-x-2 text-content-secondary">
           <span className="text-sm font-semibold text-content-primary">{building.name}</span>
-          {' · '}
           <PriceLine cost={cost} credits={creditCost} shortage={shortage} />
         </p>
         {noVein ? (

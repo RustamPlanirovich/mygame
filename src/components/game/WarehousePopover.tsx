@@ -145,6 +145,15 @@ export function WarehousePopover(props: {
     };
   }, [open, onClose]);
 
+  // Раздел под складом сменили клавишей или ссылкой — склад уходит: иначе новый раздел открывался под ним невидимо (bigplan 77).
+  useEffect(() => {
+    if (!open) return;
+    const under = useUiStore.getState().section;
+    return useUiStore.subscribe((s) => {
+      if (s.section !== under) onClose();
+    });
+  }, [open, onClose]);
+
   const preview = useAwayPreview(open);
   const leaving = preview ? forecastText(preview) : '';
 

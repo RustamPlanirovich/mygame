@@ -26,7 +26,7 @@ function Details({ policy, lasts }: { policy: Policy; lasts: number | null }) {
   const idle = policy.effects.specialEffect && !HANDLED_SPECIAL_EFFECTS.has(policy.effects.specialEffect);
   return (
     <details className="group mt-1 text-[0.75rem] leading-snug text-content-secondary">
-      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+      <summary className="text-summary cursor-pointer list-none [&::-webkit-details-marker]:hidden">
         {policyPriceText(policy)} <span className="whitespace-nowrap text-info group-open:hidden">подробнее ▾</span>
         <span className="hidden whitespace-nowrap text-info group-open:inline">скрыть ▴</span>
       </summary>
