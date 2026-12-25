@@ -92,6 +92,7 @@ import {
 import type { AdminRole } from '../../utils/adminApi';
 import { UI_BACKGROUND_IMAGE, isInterfaceTuningKey } from '../../core/tuning/interfaceParams';
 import { InterfaceEditor } from './gameEditor/InterfaceEditor';
+import { ColorInput } from './gameEditor/TuningFields';
 
 /**
  * Клетка превью — высота соты (та же единица, что у карты: HEX_HEIGHT). Крупнее игровой (~48),
@@ -1028,20 +1029,11 @@ export function AdminTiles({
 
                 <Field label="Цвет" hint="Пусто — цвет берётся из темы">
                   <div className="flex items-center gap-2">
-                    <input
-                      type="color"
-                      className="h-6 w-10 cursor-pointer rounded border-0 bg-transparent p-0"
-                      value={visual.color ?? '#e6e6e6'}
-                      onChange={(e) => patch({ color: e.target.value })}
-                    />
-                    <input
-                      className="input input-xs w-28"
-                      placeholder="#rrggbb"
+                    <ColorInput
+                      key={selected.key}
                       value={visual.color ?? ''}
-                      onChange={(e) => {
-                        const next = e.target.value.trim();
-                        patch({ color: /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/.test(next) ? next : null });
-                      }}
+                      onChange={(color) => patch({ color })}
+                      onEmpty={() => patch({ color: null })}
                     />
                     <button
                       type="button"
