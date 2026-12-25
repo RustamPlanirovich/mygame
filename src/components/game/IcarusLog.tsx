@@ -28,6 +28,8 @@ import { useUiStore } from '../../features/uiStore';
 import { followIcarusLink, icarusLineLink, type IcarusLink } from '../../features/icarusLinks';
 import { isAdviceSettled, spokenBy, standingEntry } from '../../core/icarus/icarus';
 import { canOpenSection } from '../../core/systems/sectionAccess';
+import { activeGridOf } from '../../core/systems/activeGrid';
+import { ONE_CARD_SCREEN } from '../../hooks/useMediaQuery';
 import type { GameState } from '../../core/gameTypes';
 
 type LogEntry = GameState['icarus']['log'][number];
@@ -39,6 +41,7 @@ function useAdviceLink(entry: Pick<LogEntry, 'id' | 'tile'> | undefined): Icarus
   const follows = useGameStore((s) => {
     if (entry === undefined || link === null || isAdviceSettled(entry.id, s)) return false;
     if (link.target.kind === 'tile') return s.grid.tiles[link.target.key] !== undefined;
+    if (link.target.kind === 'warehouse') return true;
     return canOpenSection(s, link.target.kind === 'icarus' ? 'demons' : link.target.section);
   });
   return follows ? link : null;
@@ -64,7 +67,7 @@ function IcarusLinkButton({ link }: { link: IcarusLink }) {
         e.stopPropagation();
         followIcarusLink(link.target);
       }}
-      className="min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
+      className="hud-touch min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
       title={linkTitle(link)}
     >
       {link.label} ▸
@@ -101,7 +104,17 @@ const VISIBLE_LINES = 10;
 
 export function IcarusLog() {
   const log = useGameStore((s) => s.icarus.log);
-  const expanded = useGameStore((s) => s.uiPrefs.layout.icarusLogExpanded);
+  const savedExpanded = useGameStore((s) => s.uiPrefs.layout.icarusLogExpanded);
+  /*
+   * Со зданием в руке или с выделением плашка — в одну строку, даже для тревоги (bigplan 77): место внизу карты нужно
+   * полосе, по которой игрок сейчас и действует. Нажал сам — раскрывается и тут.
+   */
+  const inHand = useGameStore((s) => Boolean(activeGridOf(s).grid.selectedBuildId));
+  const selecting = useUiStore((s) => s.selectedTiles.length > 0);
+  const busy = inHand || selecting;
+  const [peek, setPeek] = useState(false);
+  useEffect(() => setPeek(false), [busy]);
+  const expanded = busy ? peek : savedExpanded;
   const setUiPrefs = useGameStore((s) => s.setUiPrefs);
   const openSection = useUiStore((s) => s.open);
 
@@ -116,14 +129,20 @@ export function IcarusLog() {
   }, [expanded, log.length]);
 
   const bottomRef = useRef<HTMLDivElement | null>(null);
-  // Новая реплика всегда видна: иначе игрок узнаёт о ней, только пролистав вручную.
+  // Новая реплика видна сама — но только тому, кто внизу: кто отмотал и читает, того она с места не сдвигает (bigplan 77).
+  const atBottom = useRef(true);
   useEffect(() => {
-    if (expanded) bottomRef.current?.scrollIntoView({ block: 'end' });
+    atBottom.current = true;
+  }, [expanded]);
+  useEffect(() => {
+    if (expanded && atBottom.current) bottomRef.current?.scrollIntoView({ block: 'end' });
   }, [log.length, expanded]);
 
   const small = useMediaQuery('(max-width: 767px), (max-height: 500px)');
+  // Ниже этого развёрнутая цель и развёрнутый лог вместе не помещаются: открывают одно — сворачивается другое.
+  const low = useMediaQuery(ONE_CARD_SCREEN);
   // «Назад» сворачивает лог, а не уводит из игры: на телефоне он закрывает половину поля (bigplan 73).
-  useBackLayer(expanded && small, () => setUiPrefs({ layout: { icarusLogExpanded: false } }));
+  useBackLayer(expanded && small, () => (busy ? setPeek(false) : setUiPrefs({ layout: { icarusLogExpanded: false } })));
 
   const last: LogEntry | undefined = log[log.length - 1];
   /*
@@ -133,16 +152,26 @@ export function IcarusLog() {
   const standing = useGameStore((s) => standingEntry(s.icarus.log, s));
   const [folded, setFolded] = useState<string | null>(null);
   const keyOf = (entry: LogEntry) => `${entry.id}_${entry.at}`;
-  const tall = !expanded && standing !== null && folded !== keyOf(standing);
+  const tall = !busy && !expanded && standing !== null && folded !== keyOf(standing);
   const shown = tall ? standing : last;
   const shownLink = useAdviceLink(shown);
+  /*
+   * Исполненная просьба и ушедшая беда над картой не висят: «Забрать награды» звало ещё восемь минут после того, как их
+   * забрали, а «осталась без топлива» — и после подвоза (bigplan 77). Сама реплика остаётся в развёрнутом логе.
+   */
+  const over = useGameStore((s) => last !== undefined && isAdviceSettled(last.id, s));
   if (!shown) return null;
+  const quiet = over && !tall && !expanded;
   const said = spokenBy(shown);
 
   const visible = log.slice(-VISIBLE_LINES);
   const unread = expanded ? 0 : log.filter((entry) => entry.at > seenAt).length;
 
-  const toggle = () => setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
+  const toggle = () => {
+    if (busy) setPeek(!expanded);
+    else setUiPrefs({ layout: { icarusLogExpanded: !expanded } });
+    if (!expanded && low) useGameStore.getState().setScenarioCollapsed(true);
+  };
 
   return (
     /* Позицию задаёт левая нижняя колонка в GameApp.tsx. */
@@ -158,10 +187,10 @@ export function IcarusLog() {
           >
             <Radio size={13} className={`shrink-0 text-cyber-blue ${tall ? 'mt-0.5' : ''}`} />
             <span className={`min-w-0 flex-1 text-xs text-cyber-text ${tall ? 'line-clamp-3' : 'truncate'}`}>
-              <span className={shown.speaker && !expanded ? 'text-cyber-yellow' : 'text-cyber-blue'}>
-                {expanded ? 'ИКАР' : `${said.name}: `}
+              <span className={shown.speaker && !expanded && !quiet ? 'text-cyber-yellow' : 'text-cyber-blue'}>
+                {expanded ? 'ИКАР' : quiet ? 'ИКАР: ' : `${said.name}: `}
               </span>
-              {!expanded && said.text}
+              {!expanded && (quiet ? <span className="text-cyber-text-dim">на связи</span> : said.text)}
             </span>
             {unread > 0 && (
               <span
@@ -190,7 +219,7 @@ export function IcarusLog() {
             {shownLink ? <IcarusLinkButton link={shownLink} /> : <span />}
             <button
               type="button"
-              className="min-h-7 px-1 text-2xs text-cyber-text-dim hover:text-cyber-text"
+              className="hud-touch min-h-7 px-1 text-2xs text-cyber-text-dim hover:text-cyber-text"
               onClick={() => setFolded(keyOf(shown))}
             >
               Свернуть
@@ -200,7 +229,12 @@ export function IcarusLog() {
 
         {expanded && (
           <>
-            <div className="max-h-48 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2">
+            <div
+              className="max-h-48 overflow-y-auto border-t border-cyber-blue/20 px-2.5 py-2"
+              onScroll={({ currentTarget: box }) => {
+                atBottom.current = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+              }}
+            >
               {visible.map((entry, index) => (
                 <LogLine
                   key={keyOf(entry)}

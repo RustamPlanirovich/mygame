@@ -17,6 +17,19 @@ export const formatNumber = (num: any): string => {
   return formatBigNumberUtil(num, 2);
 };
 
+/**
+ * Цена и нехватка: до тысячи — целым вверх. «Сталь 80.0» в каталоге и «Сталь 80» в цели читались двумя разными
+ * числами, а «Титан 620, не хватает 621» — ошибкой в счёте (bigplan 77). Живым счётчикам не годится: запас вверх не
+ * округляют.
+ */
+export const formatPrice = (amount: any): string => {
+  const num = DecimalHelper(amount);
+  if (num.gte(1000)) return formatNumber(num);
+  // Хвост от умножений — не повод просить ещё одну единицу.
+  const whole = num.sub(0.005).ceil();
+  return whole.lt(1000) ? whole.max(0).toString() : formatNumber(whole);
+};
+
 // Дополнительные функции форматирования
 export { 
   formatExact,      // Точное значение с запятыми (для tooltip)

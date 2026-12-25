@@ -5,7 +5,7 @@
  * раздела «Бой» не расходится с боем и что исход не зависит от длины шага.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { currentWave, heldPower, nextWave } from '../core/systems/waveForecast';
+import { currentWave, facedWave, heldPower, nextWave, type CurrentWave } from '../core/systems/waveForecast';
 import { wavePower } from '../core/systems/waveThreat';
 import { calculateShipStats } from '../core/constants/ships';
 import { BASE_POST } from '../core/systems/fleetBattle';
@@ -233,7 +233,7 @@ describe('прогноз идущей волны (bigplan 73)', () => {
   const watch = (setup: Setup) => {
     base(setup);
     while (!S().combat.wave) step(0.2);
-    const said: { hullLost: number; holds: boolean }[] = [];
+    const said: CurrentWave[] = [];
     for (let i = 0; S().combat.wave; i++) {
       if (i % 25 === 0) said.push(currentWave(S(), now)!);
       step(0.2);
@@ -246,7 +246,7 @@ describe('прогноз идущей волны (bigplan 73)', () => {
       const { said, lost } = watch({ chapter: 4, turrets: 6, threat: 4 });
       expect(lost).toBeLessThan(3);
       expect(said.length).toBeGreaterThan(3);
-      for (const one of said) expect(one.holds).toBe(true);
+      for (const one of said) expect(one.verdict).toBe('holds');
     }
   });
 
@@ -263,9 +263,68 @@ describe('прогноз идущей волны (bigplan 73)', () => {
   it('не держит — говорит с первых секунд, а к концу называет потерю точно', () => {
     const { said, lost } = watch({ chapter: 1, turrets: 1 });
     expect(lost).toBeGreaterThan(30);
-    for (const one of said) expect(one.holds).toBe(false);
+    for (const one of said) expect(one.verdict).not.toBe('holds');
     expect(Math.abs(said[0].hullLost - lost)).toBeLessThan(35);
     expect(Math.abs(said.at(-1)!.hullLost - lost)).toBeLessThan(8);
+  });
+});
+
+describe('один ответ на все экраны (bigplan 77)', () => {
+  const job = (seconds: number) => ({ kind: 'build' as const, buildingId: 'turret_mk1', startedAt: now, duration: seconds * 1000 });
+  /** Стоит `standing` турелей и строятся ещё три, готовые через `seconds`; до волны — тридцать секунд. */
+  const building = (standing: number, seconds: number) => {
+    base({ chapter: 1, turrets: standing + 3 });
+    set((s) => ({
+      combat: { ...s.combat, nextWaveAt: now + 30_000 },
+      grid: {
+        ...s.grid,
+        tileJobs: Object.fromEntries(
+          Object.keys(s.grid.tiles).filter((k) => s.grid.tiles[k] === 'turret_mk1').slice(0, 3).map((k) => [k, job(seconds)]),
+        ),
+      },
+    }));
+  };
+
+  it('турель, которая встанет до волны, в прогнозе уже стоит — и бой это подтверждает', () => {
+    building(1, 40);
+    expect(nextWave(S())!.verdict).not.toBe('holds');
+    building(1, 16);
+    const soon = heldPower(S());
+    expect(nextWave(S())!.verdict).toBe('holds');
+    expect(waves(1).reports[0].lostShare).toBeLessThan(0.03);
+    base({ chapter: 1, turrets: 4 });
+    expect(heldPower(S())).toBeCloseTo(soon, 6);
+  });
+
+  it('стройка посреди боя идущей волне не помогает', () => {
+    building(0, 40);
+    set((s) => ({ combat: { ...s.combat, nextWaveAt: now + 100 } }));
+    step(0.2);
+    expect(S().combat.wave).not.toBeNull();
+    expect(currentWave(S(), now)).toMatchObject({ armed: false, verdict: 'breaks' });
+  });
+
+  it('корпус не теряет больше, чем в нём есть, хоть он и чинится прямо в бою', () => {
+    base({ chapter: 1, turrets: 0, threat: 0 });
+    set((s) => ({ aegis: { ...s.aegis, levels: { ...s.aegis.levels, auto_repair: 20 } } }));
+    expect(nextWave(S())!.hullLost).toBeLessThanOrEqual(100);
+    expect(nextWave(S())!.hullLost).toBeGreaterThan(50);
+  });
+
+  it('учебную волну сравнивают с учебной: «выдержит» значит, что держит она не меньше, чем придёт', () => {
+    base({ chapter: 1, turrets: 1, veteran: false });
+    const next = nextWave(S())!;
+    expect(next).toMatchObject({ share: 0.25, verdict: 'holds' });
+    expect(heldPower(S())).toBeLessThan(next.power);
+    expect(heldPower(S(), next.share)).toBeGreaterThanOrEqual(next.power);
+  });
+
+  it('идёт бой — речь о нём, тихо — о следующей волне', () => {
+    base({ chapter: 1, turrets: 1 });
+    expect(facedWave(S(), now)).toEqual(nextWave(S()));
+    while (!S().combat.wave) step(0.2);
+    step(0.2);
+    expect(facedWave(S(), now)).toEqual(currentWave(S(), now));
   });
 });
 

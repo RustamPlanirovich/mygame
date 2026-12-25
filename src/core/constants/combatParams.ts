@@ -141,7 +141,7 @@ export const BASE_MAX_HP = balanceDecimal({
   key: 'combat.base_max_hp',
   group: 'Бой',
   section: 'База',
-  label: 'Прочность базы',
+  label: 'Корпус базы',
   hint: 'Для нового забега: у идущего прочность лежит в сейве и меняется со следующим сбросом',
   unit: 'HP',
   default: 100,

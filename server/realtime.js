@@ -151,7 +151,7 @@ export function createRealtimeHub() {
     },
 
     /** Подключить ответ Express как SSE-поток. */
-    attach(req, res, { userId, guildId }) {
+    attach(req, res, { userId, guildId, entry = null }) {
       if (countFor(userId) >= MAX_CONNECTIONS_PER_USER) {
         res.status(429).json({ ok: false, error: 'TOO_MANY_STREAMS' });
         return;
@@ -171,7 +171,7 @@ export function createRealtimeHub() {
       // Сразу подтверждаем подключение: клиенту нужно знать, что канал живой, а не «висит».
       // canModerate — показывать ли в чате кнопку удаления; само право проверяет ручка админки.
       const canModerate = req.userRole === 'admin' || req.userRole === 'moderator';
-      write(client, 'stream.ready', { at: Date.now(), canModerate });
+      write(client, 'stream.ready', { at: Date.now(), canModerate, entry });
 
       /*
        * Heartbeat как SSE-комментарий (строка, начинающаяся с ':'). Нужен по двум причинам:

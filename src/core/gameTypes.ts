@@ -1031,6 +1031,11 @@ export interface GridState {
   cameraX?: number;
   cameraY?: number;
   cameraZoom?: number;
+  /**
+   * Точка поля под серединой экрана. Сдвиг выше — в пикселях того экрана, где его записали: с компьютера телефон
+   * открывал пустоту (bigplan 77). Нет — сейв прежний, и остаётся сдвиг.
+   */
+  cameraCenter?: { px: number; py: number };
 }
 
 // Фаза 8.6: Система случайных событий
@@ -1314,7 +1319,7 @@ export interface SignalInterceptionState {
 }
 
 /** Сортировка списка зданий в панели строительства. */
-export type BuildPanelSort = 'name' | 'cost' | 'placed';
+export type BuildPanelSort = 'name' | 'cost' | 'placed' | 'payback';
 
 /**
  * Вкладка-категория панели строительства (Scens/17, §3.9). `all` — весь каталог одним
@@ -1433,13 +1438,8 @@ export interface GameState {
   stats: PlayerStats;
 
   /**
-   * Непринятая офлайн-добыча: что база наработала, пока игрока не было в сети.
-   *
-   * Живёт только в памяти и НЕ сериализуется: отчёт целиком выводится из сейва
-   * (`savedAt` + ставки `resources[*].production`), а лишнее поле в сохранении означало бы
-   * второй источник правды и риск начислить одно и то же дважды. Считается при загрузке
-   * (`loadGame`) и при возвращении к свёрнутой вкладке (`creditOfflineMining`), обнуляется
-   * выдачей (`claimOfflineMining`) или отказом.
+   * Рассказ об отсутствии для окна «С возвращением». Всё, что в нём названо, уже начислено
+   * (`creditOfflineMining`), поэтому в сейв он не пишется и закрыть его — не значит что-то забрать.
    */
   offlineMining: import('./systems/offlineProgress').OfflineMiningReport | null;
 
@@ -1490,15 +1490,16 @@ export interface GameState {
   /** Открыть партию текущего слота. Пока не ответила `ok`, вкладка ничего не пишет на сервер. */
   loadGame: () => Promise<{ ok: true } | { ok: false; error: string }>;
   /**
-   * Посчитать офлайн-добычу за отрезок от `since` (мс) до сейчас и показать отчёт.
-   * Непрочитанный отчёт не перетирает: то, что игрок уже увидел, не должно исчезать.
+   * Засчитать отсутствие от `since` (мс) до сейчас и, если есть о чём, показать окно.
+   * `guildBoosts` — усиления, которые действовали при записи сейва; без них берутся нынешние.
+   * Возвращает true, если показано окно.
    */
-  /** `guildBoosts` — усиления, с которыми посчитаны сохранённые ставки; без них берутся нынешние. */
-  creditOfflineMining: (since: number, guildBoosts?: readonly GuildBoost[]) => void;
-  /**
-   * Начислить накопленную офлайн-добычу и очистить отчёт. Повторный вызов ничего не делает:
-   * отчёт уже пуст, а значит окно нельзя «нажать дважды».
-   */
+  creditOfflineMining: (since: number, guildBoosts?: readonly GuildBoost[]) => boolean;
+  /** Вкладка не считалась `gapMs`: сроки ждут, пока сервер не скажет, сколько прошло (features/awayClock.ts). */
+  freezeTimers: (gapMs: number) => void;
+  /** База прожила `awayMs` без игрока, вкладка была открыта. */
+  passAway: (awayMs: number) => boolean;
+  /** Закрыть окно «С возвращением»: начислено всё уже без него. */
   claimOfflineMining: () => void;
   /**
    * Возвращает результат: автосейв раньше игнорировал ответ сервера, поэтому 413/401/404
@@ -1521,7 +1522,7 @@ export interface GameState {
   /** Записывает текущее состояние поверх существующего слота (PUT /api/saves). */
   overwriteSave: (saveId: number, saveName: string, revision?: number) => Promise<{ ok: boolean; save?: unknown; error?: string }>;
   selectTile: (pos: GridCoord | null) => void;
-  setCameraPosition: (x: number, y: number, zoom: number) => void;
+  setCameraPosition: (x: number, y: number, zoom: number, center: { px: number; py: number }) => void;
   selectBuild: (buildingId: string | null) => void;
   setHighlightedBuilding: (buildingId: string | null) => void;
   /** Причина отказа словами для игрока; null — поставлено (или ничего не выбрано). */

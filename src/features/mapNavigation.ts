@@ -5,26 +5,39 @@
 
 import type { DepositType } from '../core/gameTypes';
 import { findDepositSpot } from '../core/systems/depositSpot';
-import { isPanelFullscreen } from '../hooks/usePanelFullscreen';
+import { isLowScreen, isPanelFullscreen } from '../hooks/usePanelFullscreen';
+import { revealCells } from './cameraView';
 import { useGameStore } from './gameStore';
+import { keepOnlyMinerOf } from './placement';
 import { useUiStore } from './uiStore';
 
 /**
  * Привести карту к свободной клетке с нужной жилой. false — показать нечего: игрок на платформе или
  * жилы на поле нет, тогда вызвавший открывает каталог, как раньше.
  */
-export function showDepositTile(deposit: DepositType): boolean {
+export function showDepositTile(deposit: DepositType, minerId: string | null = null): boolean {
   const state = useGameStore.getState();
   if (state.galaxies.activePlatformId) return false;
   const spot = findDepositSpot(state.grid, deposit, state.buildings);
   if (!spot) return false;
 
+  // Генератор, оставшийся в руке, вставал бы на показанную руду (bigplan 77).
+  keepOnlyMinerOf(deposit);
   const ui = useUiStore.getState();
   // На телефоне каталог закрыл бы ту самую клетку, на компьютере он рядом и сразу нужен.
   if (isPanelFullscreen()) ui.close();
-  else ui.open('build');
+  else ui.openCatalog(null, minerId);
   ui.showTile(spot);
   return true;
+}
+
+/**
+ * Шагу нужно место РЯДОМ с жилой, а не на ней: карта едет к ближайшей, но клетку не обводит и рукой не распоряжается.
+ */
+export function bringVeinIntoView(deposit: DepositType): void {
+  const state = useGameStore.getState();
+  const spot = findDepositSpot(state.grid, deposit, state.buildings);
+  if (spot) revealCells([`${spot.x},${spot.y}`]);
 }
 
 /**
@@ -49,13 +62,16 @@ export function showBaseTile(key: string): void {
 /**
  * Выделить здания для полосы массовых действий и привести к ним карту (bigplan 73). Здание из руки
  * убираем: нажатие по карте было бы сразу и «поставить», и «добавить к выделению». На телефоне раздел
- * уходит — полоса с кнопками лежит на карте.
+ * уходит — полоса с кнопками лежит на карте; боком панель занимает полполя, и её убираем тоже (bigplan 77).
+ * `from` — клетка, на которую игрок смотрит: видна она — карта стоит на месте.
  */
-export function selectBuildings(keys: string[]): void {
+export function selectBuildings(keys: string[], from?: string): void {
   if (keys.length === 0) return;
   const store = useGameStore.getState();
   store.selectBuild(null);
   store.setHighlightedBuilding(null);
-  useUiStore.getState().setSelectedTiles(keys);
-  showBuildingTile(keys[0]);
+  const ui = useUiStore.getState();
+  ui.setSelectedTiles(keys);
+  if (isPanelFullscreen() || isLowScreen()) ui.close();
+  revealCells(keys, from);
 }

@@ -61,6 +61,8 @@ export interface DemolishFacts {
   /** Возврат по плану сноса; null — на этой сетке его не посчитать, и число не показываем. */
   refund: Partial<Record<ResourceType, Decimal>> | null;
   refundCredits?: Decimal;
+  /** Доля цены постройки, которая вернётся; у недостроенного её нет — возвращается всё уплаченное. */
+  rate?: number;
 }
 
 const upgradeShare = (): string => `${Math.round(DOWNGRADE_REFUND_RATE.get() * 100)}%`;
@@ -72,13 +74,16 @@ export function demolishMessage(facts: DemolishFacts): string {
     const text = formatRefund(facts.refund, facts.refundCredits);
     /*
      * Доля улучшений — та же, что у «Понизить» (bigplan 72): раньше окно честно писало «улучшения
-     * пропадут без возврата», и знающий игрок сначала понижал здание до первого уровня.
+     * пропадут без возврата», и знающий игрок сначала понижал здание до первого уровня. Слова — как у сноса
+     * нескольких: перенести здание нельзя, и по этим долям решают, стоит ли строить его заново (bigplan 77).
      */
-    const upgrades =
-      facts.level > 1 ? ` Это вместе с улучшениями до ${facts.level} уровня: за них — ${upgradeShare()}, как при понижении.` : '';
+    const shares = [
+      ...(facts.rate === undefined ? [] : [`${Math.round(facts.rate * 100)}% постройки`]),
+      ...(facts.level > 1 ? [`${upgradeShare()} улучшений`] : []),
+    ].join(' и ');
     lines.push(
       text
-        ? `Вернётся: ${text}.${upgrades} Излишек сверх вместимости склада пропадёт.`
+        ? `Вернётся: ${text}${shares && ` — ${shares}`}. Излишек сверх вместимости склада пропадёт.`
         : 'Ресурсы за постройку не вернутся.',
     );
   }

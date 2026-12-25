@@ -42,16 +42,16 @@ describe('строка об атаке', () => {
 
   it('оборона держит — спокойно, не держит — сколько потеряет корпус', () => {
     attack(8, 12);
-    expect(line()).toEqual({ text: 'Атака · 12с · держим', tone: 'calm', secondsLeft: 12, holds: true });
+    expect(line()).toEqual({ text: 'Атака · 12с · держим', tone: 'calm', secondsLeft: 12 });
     attack(0, 12);
     const bad = line()!;
-    expect(bad).toMatchObject({ tone: 'danger', secondsLeft: 12, holds: false });
+    expect(bad).toMatchObject({ tone: 'danger', secondsLeft: 12 });
     expect(bad.text).toMatch(/^Атака · 12с · корпус −\d+$/);
   });
 
   it('потерянное в этой волне считается: остаток отобьём, а волна всё равно не чистая', () => {
     attack(8, 12, { baseHp: D(60), wave: { power: 1, hullLost: 40, soft: false } });
-    expect(line()).toMatchObject({ holds: false, text: 'Атака · 12с · корпус −40' });
+    expect(line()).toMatchObject({ tone: 'warning', text: 'Атака · 12с · корпус −40' });
   });
 
   it('спешит за боем: чем меньше осталось врагов, тем меньше впереди потерь', () => {
@@ -66,7 +66,8 @@ describe('строка об атаке', () => {
     attack(8, 0, { enemies: [enemy(0.9), enemy(0.8)] });
     expect(line()).toMatchObject({ text: 'Атака · врагов 2 · держим', secondsLeft: 0 });
     attack(0, 0, { enemies: [enemy(0.9), enemy(0.8)] });
-    expect(line()!.tone).toBe('danger');
+    // Двое последних полкорпуса не снимут: это «впритык», а красный — только про пробитую базу (bigplan 77).
+    expect(line()).toMatchObject({ tone: 'warning', text: expect.stringMatching(/^Атака · врагов 2 · корпус −\d+$/) });
   });
 
   it('корпус разбит — так и сказано', () => {
@@ -76,15 +77,11 @@ describe('строка об атаке', () => {
 });
 
 describe('исход рядом с отсчётом (bigplan 77)', () => {
-  const next = (verdict: 'holds' | 'leaks' | 'breaks', hullLost: number) => ({ verdict, outcome: { leaked: 0, total: 5, hullLost } });
+  const next = (verdict: 'holds' | 'leaks' | 'breaks', hullLost: number) => ({ verdict, hullLost });
 
   it('держит — спокойно, задет — жёлтым, пробит — красным', () => {
-    expect(waveOutcome(next('holds', 0.4), 100)).toEqual({ text: 'держим', tone: 'calm' });
-    expect(waveOutcome(next('leaks', 11.2), 100)).toEqual({ text: 'корпус −12', tone: 'warning' });
-    expect(waveOutcome(next('breaks', 64), 100)).toEqual({ text: 'корпус −64', tone: 'danger' });
-  });
-
-  it('корпус не теряет больше, чем в нём есть', () => {
-    expect(waveOutcome(next('breaks', 119), 100).text).toBe('корпус −100');
+    expect(waveOutcome(next('holds', 0.4))).toEqual({ text: 'держим', tone: 'calm' });
+    expect(waveOutcome(next('leaks', 11.2))).toEqual({ text: 'корпус −12', tone: 'warning' });
+    expect(waveOutcome(next('breaks', 64))).toEqual({ text: 'корпус −64', tone: 'danger' });
   });
 });

@@ -975,6 +975,8 @@ interface SavedGrid {
   cameraX: number | null;
   cameraY: number | null;
   cameraZoom: number | null;
+  /** Нет в сейвах до bigplan 77. */
+  cameraCenter?: { px: number; py: number };
 }
 
 /*
@@ -1138,6 +1140,10 @@ const encMarketPolicy = (
 const decMarketPolicy = (raw: unknown): NonNullable<GridState['marketPolicy']> =>
   encMarketPolicy(raw as GridState['marketPolicy']) as NonNullable<GridState['marketPolicy']>;
 
+/** Точка поля под серединой экрана; у прежних сейвов её нет, и `undefined` вместо неё не пишем. */
+const centerOf = (v: unknown): { cameraCenter?: { px: number; py: number } } =>
+  isRec(v) && Number.isFinite(v.px) && Number.isFinite(v.py) ? { cameraCenter: { px: Number(v.px), py: Number(v.py) } } : {};
+
 const encGrid = (src: GridState): SavedGrid => ({
   width: nonNegInt(src.width, DEFAULT_GRID.width),
   height: nonNegInt(src.height, DEFAULT_GRID.height),
@@ -1161,6 +1167,7 @@ const encGrid = (src: GridState): SavedGrid => ({
   cameraX: typeof src.cameraX === 'number' ? src.cameraX : null,
   cameraY: typeof src.cameraY === 'number' ? src.cameraY : null,
   cameraZoom: typeof src.cameraZoom === 'number' ? src.cameraZoom : null,
+  ...centerOf(src.cameraCenter),
 });
 
 /** DECODE карту «клетка → строка»: `null` или число на месте здания роняли бы каждый шаг. */
@@ -1244,7 +1251,8 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     // Живут один шаг и в сейв не пишутся: прежние версии клали туда двести штук.
     activeTransports: [],
     lastDtSeconds: num(r.lastDtSeconds, 0),
-    selectedBuildId: strOrNull(r.selectedBuildId),
+    // Рука после загрузки пуста: о здании, взятом вчера, игрок не помнит, а первое же касание его ставило (bigplan 77).
+    selectedBuildId: null,
     highlightedBuildingId: strOrNull(r.highlightedBuildingId),
     marketPolicy: decMarketPolicy(r.marketPolicy),
     // Phase-5 per-building configuration: modes, priorities, auto-sell rules,
@@ -1254,6 +1262,7 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     cameraX: typeof r.cameraX === 'number' ? r.cameraX : base.cameraX,
     cameraY: typeof r.cameraY === 'number' ? r.cameraY : base.cameraY,
     cameraZoom: typeof r.cameraZoom === 'number' ? r.cameraZoom : base.cameraZoom,
+    ...centerOf(r.cameraCenter),
   };
   return out;
 };
@@ -3130,7 +3139,7 @@ const decUiPrefs = (raw: unknown): import('../core/gameTypes').UiPrefsState | un
       onlyAffordable: bool(panel.onlyAffordable, false),
       onlyUnlocked: bool(panel.onlyUnlocked, true),
       sortBy:
-        sortBy === 'cost' || sortBy === 'placed' || sortBy === 'name'
+        sortBy === 'cost' || sortBy === 'placed' || sortBy === 'payback' || sortBy === 'name'
           ? (sortBy as import('../core/gameTypes').BuildPanelSort)
           : 'name',
       category: (BUILD_PANEL_CATEGORIES as readonly string[]).includes(category)

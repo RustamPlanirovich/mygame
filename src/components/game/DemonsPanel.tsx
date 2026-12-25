@@ -8,6 +8,7 @@ import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/cha
 import { demonMasteryProgress } from '../../core/systems/demonMastery';
 import { PlaceLink } from './PlaceLink';
 import { GameIcon, IconText } from '../ui/icons';
+import { NightShiftPreview } from './icarus/NightShiftPreview';
 import { BrokerIncome } from './market/BrokerCard';
 import { BrokerExclusions } from './market/BrokerExclusions';
 
@@ -101,7 +102,7 @@ export function DemonsPanel() {
                   <div className="text-sm text-content-primary font-semibold truncate">{def.name}</div>
                   {active && (
                     <span className={`shrink-0 text-2xs ${effective ? 'text-accent' : 'text-danger'}`}>
-                      {effective ? 'работает' : 'стоит: не хватает энергии'}
+                      {!effective ? 'стоит: не хватает энергии' : id === 'night_shift' ? 'ждёт вашего ухода' : 'работает'}
                     </span>
                   )}
                 </div>
@@ -136,6 +137,7 @@ export function DemonsPanel() {
                     <BrokerExclusions />
                   </div>
                 )}
+                {id === 'night_shift' && <NightShiftPreview />}
                 {def.variableCost && (
                   <div className="text-xs text-warning mt-0.5">
                     <GameIcon icon="🧾" /> сдельно: <IconText>{def.variableCost}</IconText>

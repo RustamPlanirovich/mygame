@@ -10,7 +10,10 @@ import { IconText } from '../ui/icons';
 import { Meter } from '../ui';
 import { PlaceLink } from './PlaceLink';
 import { QUEST_DEFS, questOutlook, questReward, splitQuests } from '../../core/constants/quests';
+import { targetSection } from '../../core/systems/goalLinks';
 import { questTarget } from '../../core/systems/questTarget';
+import { canOpenSection } from '../../core/systems/sectionAccess';
+import { SECTION_LABEL } from '../../core/constants/sectionLabels';
 import { resourceLabel } from '../../core/i18n/label';
 import { plural } from '../../core/i18n/plural';
 import { rewardLabel } from '../../core/i18n/rewardLabel';
@@ -58,6 +61,9 @@ function QuestCard({ quest, onClaim }: { quest: Quest; onClaim?: () => void }) {
   const building = useGameStore((s) => s.buildings.find((b) => b.id === quest.target));
   const done = quest.isCompleted;
   const target = done ? null : questTarget(quest);
+  // Раздел ещё закрыт: ссылка оставалась голым словом «Показать», которое не нажимается (bigplan 77).
+  const section = target && targetSection(target);
+  const closed = useGameStore((s) => (section && !canOpenSection(s, section) ? section : null));
   const need = quest.targetAmount ?? 1;
   const have = Math.min(need, quest.currentAmount || 0);
 
@@ -86,9 +92,13 @@ function QuestCard({ quest, onClaim }: { quest: Quest; onClaim?: () => void }) {
           </span>
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+      <div className="touch-links flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         <span className="text-content-muted">Награда: {rewardLabel(questReward(quest))}</span>
-        {target && <PlaceLink target={target}>Показать</PlaceLink>}
+        {closed ? (
+          <span className="text-content-muted">Откроется вместе с разделом «{SECTION_LABEL[closed]}»</span>
+        ) : (
+          target && <PlaceLink target={target}>Показать</PlaceLink>
+        )}
         {building && !done && (
           <button type="button" className="place-link" aria-expanded={open} onClick={() => setOpen(!open)}>
             {open ? 'Скрыть цену' : 'Хватает ли на постройку'}

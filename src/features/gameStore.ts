@@ -30,7 +30,7 @@ import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../co
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, markGrantsSeen, type PendingGrant } from '../utils/grantsApi';
 import { forgetTabSlot, getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession, recallTabSlot } from './saveRevision';
-import { isReadableSave, saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultMark, type VaultOp } from './savePolicy';
+import { isReadableSave, saveProblemText, toSaveReason, type VaultChange, type VaultMark, type VaultOp } from './savePolicy';
 import { createSaveWriter, type VaultTransfer } from './saveWriter';
 import { holdForVault, settleVaultOp, vaultOutcomeNotice, withVaultHold } from './vaultBridge';
 import { dropSnapshot, getSave, openSave, putSave, writeSnapshot } from './saveTransport';
@@ -210,7 +210,8 @@ import {
 } from '../core/systems/contracts';
 import { autoStoppedBuildings } from '../core/systems/autoStop';
 import { recordPrices } from '../core/systems/marketHistory';
-import { awayNotice, keepNotices, noticesOfPastRun, waveNotice, type TickNotice } from '../core/systems/noticeLog';
+import { keepNotices, noticesOfPastRun, waveNotice, withAwayNotice, type TickNotice } from '../core/systems/noticeLog';
+import { awayNotice, tellAway } from '../core/systems/awayText';
 import { isInputStarved } from '../core/systems/flowMap';
 import { autoSellAmount } from '../core/systems/autoSell';
 import { autoSortVictims } from '../core/systems/autoSort';
@@ -246,7 +247,7 @@ import {
   selectAckableGrants,
   selectGrantsForSlot,
 } from '../core/systems/adminGrant';
-import { computeOfflineMining } from '../core/systems/offlineProgress';
+import { computeOfflineMining, isWorthTelling } from '../core/systems/offlineProgress';
 import { currentGuildBoosts, guildMultiplier, NO_GUILD_BOOSTS, readSavedGuildBoosts } from '../core/systems/guildBoosts';
 import { computePlatformTick, withoutDisabledTiles } from '../core/systems/platformProduction';
 import { gatherPlatformForce, restPlatformShield, stepPlatformFight } from '../core/systems/platformFight';
@@ -303,7 +304,8 @@ import { hullOutputMultiplier } from '../core/systems/hullPenalty';
 import { freeDepositTypes, isOracleCandidate, pickFastestPayback, type OracleGate } from '../core/systems/oracleAdvice';
 import { fullResources } from '../core/systems/payback';
 import { payTransportFuel } from '../core/systems/transportFuel';
-import { settleFutureWave } from '../core/systems/futureWave';
+import { futureShiftMs, shiftTimers } from '../core/systems/timeShift';
+import { awayClock, noteSimulated, readSaveMarks, restartClock, trustedNow } from './awayClock';
 import { stockCeiling } from '../core/systems/stockCeiling';
 import { addProduced, createProducedMeter, flushProduced, noteProduced } from '../core/systems/producedTotals';
 import { playSfx } from '../core/audio/sfx';
@@ -316,6 +318,9 @@ import { balanceNumber } from '../core/tuning/balance';
  * а не игровое состояние, и в сейв ему попадать незачем.
  */
 let lastScenarioCheckAt = 0;
+
+/** Шаг, которым измеряют ставки перед расчётом отлучки: обычный шаг игры, база его и не заметит. */
+const AWAY_MEASURE_STEP = 0.2;
 const SCENARIO_CHECK_INTERVAL_MS = 1000;
 
 /**
@@ -393,11 +398,12 @@ export function buildSavePayload(): Record<string, unknown> {
   return {
     // Взнос в сейф биржи, на который сервер ещё не ответил, пока лежит на складе (п. 25).
     ...serializeGame(withVaultHold(state, getSaveSession().vaultOp)),
-    // Непринятый отчёт об отсутствии остаётся неоплаченным и в сейве — см. unpaidSavedAt.
-    savedAt: unpaidSavedAt(now, state.offlineMining),
-    // Когда собран payload. Отдельно от savedAt: тот — точка отсчёта офлайна и может быть сдвинут,
-    // а по этому полю локальный снимок решает, новее ли он серверной версии.
+    savedAt: now,
+    // Когда собран payload: по этому полю локальный снимок решает, новее ли он серверной версии. Отдельно от savedAt —
+    // у сейвов прежних сборок тот сдвинут назад на непринятый доход за отсутствие.
     writtenAt: now,
+    // Сколько партия прожила: по этому числу снимок и строка сервера сверяются без часов (awayClock.ts).
+    simulated: Math.round(awayClock.simulated),
     finance: serializeFinance(),
     appliedGrants: serializeAppliedGrants(),
     // Только для расчёта отсутствия: сохранённые ставки уже умножены на «Общую смену» (guildBoosts.ts).
@@ -645,6 +651,7 @@ import {
 } from '../core/constants/combatParams';
 import { ENEMY_TRAITS, createEnemy, enemyDamageFactor, pickMaxHpEnemyIndex } from '../core/systems/waveEnemies';
 import { baseTurretDps, nextWave } from '../core/systems/waveForecast';
+import { defenseStarves, starvedDefenseLine } from '../core/systems/waveAdvice';
 import { baseWaveNotice, firstWaveNotice, platformWaveNotice } from '../core/systems/waveNotices';
 import { closeWave, startWave, waveDamageFactor } from '../core/systems/waveThreat';
 import {
@@ -1143,8 +1150,9 @@ function queueUpgrade(state: GameState, coord: GridCoord, maxSteps: number): Gam
     resources: purse.resources,
     currency: { ...state.currency, credits: purse.credits },
     ...patchActiveGrid(state, target, { tileJobs: { ...(grid.tileJobs ?? {}), [k]: job } }, purse.buffers),
-    // Улучшение руками — мастерство Разгона (Scens/19, этап 5). «МАКС» и платформа, как и раньше, не в счёт.
-    ...(maxSteps === 1 && target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
+    // Улучшение руками — мастерство Разгона (Scens/19, этап 5): на сколько уровней разом, не важно — «+5» и «МАКС» счёт
+    // не двигали, а карточка о том молчала (bigplan 77). Платформа, как и раньше, не в счёт.
+    ...(target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades') } : {}),
   };
 }
 
@@ -1184,9 +1192,7 @@ function queueUpgrades(state: GameState, coords: readonly GridCoord[], steps: nu
     currency: { ...state.currency, credits: purse.credits },
     ...patchActiveGrid(state, target, { tileJobs }, purse.buffers),
     // Десять улучшений разом — те же десять, что по одному: и в мастерстве Разгона тоже.
-    ...(steps === 1 && target.kind === 'base'
-      ? { stats: bumpMastery(state.stats, 'manualUpgrades', plan.items.length) }
-      : {}),
+    ...(target.kind === 'base' ? { stats: bumpMastery(state.stats, 'manualUpgrades', plan.items.length) } : {}),
   };
 }
 
@@ -1415,9 +1421,9 @@ export const useGameStore = create<GameState>((set, get) => ({
     set((state) => patchActiveGrid(state, activeGridOf(state), { selected: pos }));
   },
 
-  setCameraPosition: (x, y, zoom) => {
+  setCameraPosition: (x, y, zoom, center) => {
     set((state) => ({
-      grid: { ...state.grid, cameraX: x, cameraY: y, cameraZoom: zoom },
+      grid: { ...state.grid, cameraX: x, cameraY: y, cameraZoom: zoom, cameraCenter: center },
     }));
   },
 
@@ -3013,6 +3019,18 @@ export const useGameStore = create<GameState>((set, get) => ({
         consumption: specials.consumption,
         stopped: autoStoppedBuildingIds,
       });
+      if (samplingOutput) {
+        baseOutputMeter.away = {
+          makes: energyBalance.output,
+          takes: energyBalance.demand,
+          supportMain: energyBalance.supportMain,
+          supportShed: energyBalance.supportShed,
+          bonusEnergy: megastructureEnergy,
+          passing: boosts.production * guildProductionMult * interferenceMult,
+          energyCost: boosts.energyCost,
+          influenceIncome: 0, // считается ниже по шагу, вместе с валютами
+        };
+      }
 
       for (const b of buildingsWithProximity) {
         if (b.count <= 0) continue;
@@ -4191,6 +4209,9 @@ export const useGameStore = create<GameState>((set, get) => ({
               }),
             );
           }
+          // Под окном «С возвращением!» волна не начинается, а после него даёт осмотреться: она приходила в первую же
+          // секунду, пока окно ещё закрывало карту (bigplan 77).
+          if (state.offlineMining) nextWaveAt = Math.max(nextWaveAt, now + WAVE_INTERVAL_SECONDS.get() * 1000);
           // Start a new wave
           if (now >= nextWaveAt && enemies.length === 0) {
             waveEndsAt = now + WAVE_DURATION_SECONDS.get() * 1000;
@@ -4218,7 +4239,8 @@ export const useGameStore = create<GameState>((set, get) => ({
             : fleet.hasReserve
               ? 'Резерв флота вылетает на помощь. '
               : '';
-          const alarm = baseWaveNotice(nextWave(state), { turrets: turretCount, shields: shieldCount, fleetLine });
+          const energyLine = defenseStarves(state) ? starvedDefenseLine(state) : '';
+          const alarm = baseWaveNotice(nextWave(state), { turrets: turretCount, shields: shieldCount, fleetLine, energyLine });
           if (alarm) baseWaveNotices.push(alarm);
         }
 
@@ -4788,6 +4810,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         activePolicies: state.politics.activePolicies,
       });
       if (influenceWatch.notice) newNotifications.push(influenceWatch.notice);
+      if (samplingOutput && baseOutputMeter.away) baseOutputMeter.away.influenceIncome = currencyStep.influenceIncome + megaInfluencePerSecond;
 
       /** Ресурсы с убитых у платформ: на склад базы кладутся одним разом после обхода. */
       const platformLoot: Partial<Record<ResourceType, Decimal>> = {};
@@ -5730,6 +5753,7 @@ export const useGameStore = create<GameState>((set, get) => ({
             type: 'success',
             title: '🚀 Корабль готов',
             message: `${SHIP_DEFINITIONS[shipType].name} присоединился к флоту.`,
+            section: 'fleet',
           });
         }
         nextFleet = {
@@ -6450,23 +6474,19 @@ export const useGameStore = create<GameState>((set, get) => ({
 
     try {
       // Одна функция на оба пути загрузки; сейв, который не разобрать, она не применяет вовсе.
-      applyLoadedSave(save);
+      applyLoadedSave(save, found.away.shiftMs);
 
       /*
        * ОФЛАЙН-ДОБЫЧА (см. core/systems/offlineProgress.ts).
        *
-       * Считается ЗДЕСЬ, а не в tick: точка отсчёта — savedAt сейва, и она известна ровно
-       * в момент загрузки. lastTick для этого не годится — строкой выше он переставлен на
+       * Считается ЗДЕСЬ, а не в tick: сколько партия пролежала, известно ровно в момент загрузки — от сервера
+       * (found.away, bigplan 77). lastTick для этого не годится — строкой выше он переставлен на
        * Date.now(), иначе первый же тик прогнал бы всю ночь одним шагом dt.
-       *
-       * Ставки берём из УЖЕ загруженного состояния (resources[*].production), а не из
-       * сырого payload: сейв может быть старым, а расчёт вместимости после загрузки —
-       * свежим, и обрезка по свободному месту должна идти по реальным складам.
        *
        * loadGameFromSave намеренно ничего не начисляет: ручная загрузка старого сейва
        * платила бы за одно и то же отсутствие столько раз, сколько его открыли.
        */
-      const savedAt = Number(save?.savedAt ?? save?.lastTick ?? 0);
+      const { awayMs } = found.away;
       /*
        * Чужой отчёт до этой точки не доживает: он посчитан по ставкам ПРЕДЫДУЩЕГО слота, и
        * «Забрать» после смены слота начислило бы его в новую базу.
@@ -6481,7 +6501,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       tellIfGone();
       try {
         // Нынешний список гильдии мог ещё не прийти, а ставки посчитаны с тем, что действовал при записи.
-        get().creditOfflineMining(savedAt, readSavedGuildBoosts(save?.guildBoosts));
+        get().creditOfflineMining(Date.now() - awayMs, readSavedGuildBoosts(save?.guildBoosts));
       } catch (e) {
         // База уже открыта и цела: сбой в расчёте отсутствия — не повод её не показывать.
         console.error('[offline] доход за отсутствие не посчитан', e);
@@ -7247,117 +7267,109 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   /**
-   * Посчитать офлайн-добычу за отрезок [since, сейчас] и показать отчёт.
+   * Засчитать отсутствие с `since` до сейчас: начислить, списать и рассказать (offlineProgress.ts, bigplan 77).
    *
-   * Двух вызывающих: `loadGame` (точка отсчёта — savedAt сейва) и игровой цикл, когда игрок
-   * возвращается к свёрнутой вкладке (точка отсчёта — момент, с которого база не считалась).
-   * Раньше расчёт жил прямо в loadGame, и офлайн существовал ТОЛЬКО для перезагрузки страницы.
+   * Двух вызывающих: `loadGame` и возвращение к вкладке (`resumeAfterAway`). Сколько игрока не было, решают они —
+   * по часам сервера; здесь это уже готовый отрезок.
    *
-   * Ставки берутся из ТЕКУЩЕГО состояния (resources[*].production): в loadGame это ставки
-   * только что загруженного сейва, при возвращении — ставки, замороженные на момент ухода
-   * (тик их не трогал, потому что не шёл). Вместимость складов тоже текущая, и обрезка по
-   * свободному месту идёт по реальным складам, а не по тем, что были при записи сейва.
+   * СНАЧАЛА ОДИН НАСТОЯЩИЙ ШАГ. Он достраивает всё, чему пришёл срок, и записывает ставки в измеритель — те же, по
+   * которым считают «Цепочки». Бусты на него снимаем: у «бесплатной энергии» спрос зданий — ноль, и вернуть его
+   * по сроку было бы не из чего. Действие бустов расчёт отлучки накладывает сам, до их конца.
+   *
+   * НАЧИСЛЯЕТСЯ СРАЗУ И В БАЗОВЫЙ БУФЕР: `resources[*].amount` ближайший шаг перетирает.
+   *
+   * @returns есть о чём рассказать: показано окно, в «Журнале» запись
    */
   creditOfflineMining: (since: number, guildBoosts) => {
-    const state = get();
-    /*
-     * Непрочитанный отчёт не перетираем: игрок уже увидел сумму, и подмена её другой была бы
-     * молчаливой потерей. Уход со страницы этот случай закрывает — игровой цикл забирает
-     * висящий отчёт за игрока, как это делает крестик в окне.
-     */
-    if (state.offlineMining) return;
+    const before = get();
+    const now = Date.now();
+    const awayMs = now - since;
+    if (!(since > 0) || !(awayMs >= 1000)) return false;
+    noteSimulated(awayClock, awayMs);
 
-    /*
-     * Демон «Ночная смена» читается из состояния НА МОМЕНТ РАСЧЁТА: важно, был ли он включён,
-     * когда база стояла, а не включён ли он сейчас. Плату он берёт из офлайн-энергии внутри
-     * computeOfflineMining — см. её шапку.
-     */
-    const nightShiftOn = state.demons.active.night_shift;
-    const report = computeOfflineMining({
-      resources: state.resources,
-      savedAt: since,
-      now: Date.now(),
-      guildBoosts: guildBoosts ?? guildBoostsOf(state),
-      // Сейв, ещё не начавший подключение, получает офлайн по прежним правилам (п. 55).
-      ...(state.energySupportShare > 0
-        ? { energyGrid: { production: state.energyProduction.toNumber(), efficiency: state.energyEfficiency } }
-        : {}),
-      ...(nightShiftOn
-        ? {
-            nightShift: {
-              rentPerSecond: DEMON_BALANCE.NIGHT_SHIFT_ENERGY_PER_SECOND,
-              boostedEfficiency: DEMON_BALANCE.NIGHT_SHIFT_EFFICIENCY,
-            },
-          }
+    const { activeBoosts } = before.signalInterception;
+    const withBoosts = (list: typeof activeBoosts) =>
+      set((s) => ({ signalInterception: { ...s.signalInterception, activeBoosts: list } }));
+    resetOutputMeter(baseOutputMeter);
+    if (activeBoosts.length > 0) withBoosts([]);
+    try {
+      get().tick(AWAY_MEASURE_STEP);
+    } finally {
+      if (activeBoosts.length > 0) withBoosts(activeBoosts);
+    }
+
+    const outcome = computeOfflineMining({
+      before,
+      after: get(),
+      meter: baseOutputMeter,
+      awayMs,
+      now,
+      calendarNow: trustedNow(awayClock, now),
+      guildBoosts: guildBoosts ?? guildBoostsOf(before),
+      ...(before.demons.active.night_shift
+        ? { nightShift: { rentPerSecond: DEMON_BALANCE.NIGHT_SHIFT_ENERGY_PER_SECOND, efficiency: DEMON_BALANCE.NIGHT_SHIFT_EFFICIENCY } }
         : {}),
     });
-
-    if (!report) return;
-    console.log(`⛏️ Офлайн-добыча: ${report.gains.length} ресурсов за ${report.creditedSeconds} с`);
-    set({ offlineMining: report });
-  },
-
-  /**
-   * Выдать офлайн-добычу (см. core/systems/offlineProgress.ts).
-   *
-   * Ресурсы прибавляются В БАЗОВЫЙ БУФЕР, а не только в resources[*].amount: ближайший же
-   * тик перетирает amount значением из буфера (syncResourcesFromBase), и «начисление»
-   * только в витрину исчезло бы через 50 мс — ровно та же ловушка, что у админской выдачи.
-   *
-   * Отчёт очищается ПЕРЕД выдачей — точнее, в том же set(), — поэтому двойной клик по
-   * кнопке не начислит дважды.
-   */
-  claimOfflineMining: () => {
-    const report = get().offlineMining;
-    if (!report || report.gains.length === 0) {
-      set((s) => (s.offlineMining ? { offlineMining: null } : s));
-      return;
-    }
+    if (!outcome) return false;
+    const { report } = outcome;
+    const tell = isWorthTelling(report);
+    const nameOf = (id: string) => before.buildings.find((b) => b.id === id)?.name ?? 'Здание';
 
     set((state) => {
       let buffers = state.grid.buffers;
-      const nextResources = { ...state.resources };
-      const mined: Partial<Record<ResourceType, Decimal>> = {};
-
-      for (const gain of report.gains) {
-        const res = nextResources[gain.resource];
+      const resources = { ...state.resources };
+      for (const key of Object.keys(outcome.delta) as ResourceType[]) {
+        const res = resources[key];
         if (!res) continue;
-        const cur = getBuf(buffers, 'base', gain.resource);
-        /*
-         * Ограничение по вместимости повторяется здесь, хотя отчёт уже обрезан: между
-         * загрузкой и нажатием «Забрать» идёт обычная игра, и склад мог успеть заполниться.
-         * Без потолка начисление ушло бы за потолок и было бы срезано clamp-ом позже —
-         * то есть тихо, уже после того как игрок увидел сумму.
-         */
-        const next = cur.add(gain.amount).max(D(0)).min(stockCeiling(cur, res.max));
-        buffers = setBuf(buffers, 'base', gain.resource, next);
-        nextResources[gain.resource] = { ...res, amount: next };
-        mined[gain.resource] = next.sub(cur);
+        const cur = getBuf(buffers, 'base', key);
+        const next = cur.add(outcome.delta[key]!).max(D(0)).min(stockCeiling(cur, res.max));
+        buffers = setBuf(buffers, 'base', key, next);
+        resources[key] = { ...res, amount: next };
       }
-
+      const { energy: _energy, ...goods } = outcome.made;
       return {
-        resources: nextResources,
+        resources,
         grid: { ...state.grid, buffers },
-        // Окно второй раз не открыть, а сколько база наработала, хочется перечитать (bigplan 77).
-        galaxies: { ...state.galaxies, notifications: keepNotices([awayNotice(report, Date.now()), ...state.galaxies.notifications]) },
+        currency: { ...state.currency, influence: state.currency.influence.sub(outcome.influenceSpent).max(D(0)) },
         // База работала и без игрока: её выпуск — такой же произведённый (producedTotals.ts).
         stats: lifetimeStatsOf(state, {
           ...state.stats,
-          lifetimeResourcesProduced: addProduced(state.stats.lifetimeResourcesProduced, mined),
+          lifetimeResourcesProduced: addProduced(state.stats.lifetimeResourcesProduced, goods),
         }),
-        offlineMining: null,
+        // Короткая отлучка окна не открывает, но и открытое не закрывает: его ещё не прочитали.
+        ...(tell
+          ? {
+              offlineMining: report,
+              galaxies: {
+                ...state.galaxies,
+                notifications: withAwayNotice(state.galaxies.notifications, before.galaxies.notifications, awayNotice(tellAway(report, nameOf)), now),
+              },
+            }
+          : {}),
       };
     });
-
-    /*
-     * Сразу же фиксируем результат на сервере. savedAt свежего сейва — это и есть точка
-     * отсчёта следующего офлайна: без записи игрок, перезагрузивший страницу до ближайшего
-     * автосейва, получил бы ту же добычу второй раз.
-     */
-    void get()
-      .saveGame()
-      .catch((e: unknown) => console.warn('[offline] не удалось сохранить после выдачи', e));
+    return tell;
   },
+
+  /*
+   * Вкладка не считалась `gapMs` по часам компьютера. Сколько прошло на самом деле, скажет сервер (awayClock.ts),
+   * а до тех пор база стоит: сроки уезжают вместе с часами. Начало сеанса — тоже, и уже насовсем: «Время в игре»
+   * не должно считать сон ноутбука.
+   */
+  freezeTimers: (gapMs: number) =>
+    set((s) => ({
+      ...shiftTimers(s, gapMs),
+      stats: { ...s.stats, currentSessionStart: s.stats.currentSessionStart > 0 ? s.stats.currentSessionStart + gapMs : 0 },
+    })),
+
+  /** База прожила `awayMs` без игрока: сроки подходят, доход начисляется. */
+  passAway: (awayMs: number) => {
+    set((s) => shiftTimers(s, -awayMs));
+    return get().creditOfflineMining(Date.now() - awayMs);
+  },
+
+  /** Закрыть окно «С возвращением». Всё, о чём в нём сказано, уже на складе. */
+  claimOfflineMining: () => set((s) => (s.offlineMining ? { offlineMining: null } : s)),
 
   /**
    * Одна реплика ИКАРа, если для неё пришло время (Scens/15, §2).
@@ -9627,7 +9639,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       // Обновляем daily login
-      dailyLogin = updateDailyLogin(dailyLogin);
+      dailyLogin = updateDailyLogin(dailyLogin, trustedNow(awayClock, Date.now()));
 
       // Обновляем time-based rewards
       const timeBasedRewards = updateTimeBasedRewards(s.retention.timeBasedRewards, Date.now());
@@ -9659,7 +9671,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       // Календаря ещё нет — сейв не загружен, первый вход оформит checkAndUpdateDailyLogin.
       if (dailyLogin.rewards.length === 0) return s;
       const now = Date.now();
-      const nextLogin = updateDailyLogin(dailyLogin, now);
+      const nextLogin = updateDailyLogin(dailyLogin, trustedNow(awayClock, now));
       const nextContainers = updateTimeBasedRewards(timeBasedRewards, now);
       if (nextLogin === dailyLogin && nextContainers === timeBasedRewards) return s;
       return { retention: { ...s.retention, dailyLogin: nextLogin, timeBasedRewards: nextContainers } };
@@ -10653,19 +10665,22 @@ function withTileDefaults(
  * 3. Сначала собирается весь патч, потом он применяется одним `setState`. Сейв, который не
  *    разобрать, — исключение, а состояние остаётся прежним.
  */
-export function applyLoadedSave(rawSave: unknown): void {
-  prepareLoadedSave(rawSave)();
+export function applyLoadedSave(rawSave: unknown, shiftMs?: number): void {
+  prepareLoadedSave(rawSave, shiftMs)();
 }
 
 /** Разобрать сейв, ничего не меняя. Возвращает «применить»; нечитаемый сейв — исключение здесь. */
-function prepareLoadedSave(rawSave: unknown): () => void {
+function prepareLoadedSave(rawSave: unknown, shiftMs?: number): () => void {
   const migrated = migrateSave(rawSave);
   // Пустой ответ, строка, чужой JSON: deserializeGame честно сделал бы из них новую партию,
   // и автосейв записал бы её поверх настоящей.
   if (!isReadableSave(migrated)) throw new Error('SAVE_UNREADABLE');
 
-  const restored = deserializeGame(migrated);
+  const read = deserializeGame(migrated);
   const now = Date.now();
+  // Часы компьютера с тех пор перевели или это другой компьютер: сроки едут вместе с ними (timeShift.ts).
+  const shift = shiftMs ?? futureShiftMs(read.lastTick, now);
+  const restored = shift === 0 ? read : { ...read, ...shiftTimers(read, shift) };
   const { tiles } = restored.grid;
 
   /*
@@ -10740,8 +10755,8 @@ function prepareLoadedSave(rawSave: unknown): () => void {
 
   /*
    * Голос ИКАРа (Scens/15, §2). Сейв старее этой секции приходит с пустым `said`, а это признак
-   * нового забега, по которому играется пролог. Для застроенной базы он был бы ложью («энергии
-   * на четыре минуты» при трёх десятках зданий), поэтому помечаем его прозвучавшим молча.
+   * нового забега, по которому играется пролог. Для застроенной базы он был бы ложью («энергии —
+   * на пару построек» при трёх десятках зданий), поэтому помечаем его прозвучавшим молча.
    */
   const icarus = Object.keys(tiles).length > 0 && Object.keys(restored.icarus.said).length === 0
     ? { ...restored.icarus, said: markPrologueSeen(restored.icarus.said, now) }
@@ -10757,7 +10772,6 @@ function prepareLoadedSave(rawSave: unknown): () => void {
     grid,
     fleet: { ...restored.fleet, ships },
     galaxies: { ...restored.galaxies, platforms },
-    combat: settleFutureWave(restored.combat, restored.lastTick, now),
     icarus,
     demons: {
       ...restored.demons,
@@ -10795,6 +10809,7 @@ function prepareLoadedSave(rawSave: unknown): () => void {
     hydrateFinance(migrated.finance);
     // Какие админские выдачи уже начислены в этом сейве — иначе очередь начислит их снова.
     hydrateAppliedGrants(migrated.appliedGrants);
+    restartClock(awayClock, readSaveMarks(migrated).simulated ?? 0);
     useGameStore.setState(loaded);
   };
 }

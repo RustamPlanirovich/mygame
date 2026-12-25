@@ -89,8 +89,8 @@ describe('улучшить десять зданий сразу', () => {
     const after = snapshot();
     S().upgradeBuildingsAt(CELLS, 5);
     expect(snapshot()).toEqual(after);
-    // «+5» — не ручное «+1»: мастерство Разгона растёт только от него, как и раньше.
-    expect(after.manual).toBe(before.manual);
+    // Мастерство Разгона считает улучшенные здания: «+5» на десяти — десять, а повторное нажатие впустую — ничего (bigplan 77).
+    expect(after.manual).toBe(before.manual + CELLS.length);
     for (const at of CELLS) S().cancelTileJob(at);
     expect(S().currency.credits.toNumber()).toBeCloseTo(1e8, 3);
     for (const res of Object.keys(before.base) as ResourceType[]) {

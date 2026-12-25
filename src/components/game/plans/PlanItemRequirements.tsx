@@ -4,7 +4,7 @@
  * Жалоба владельца игры: пункт «Пластик 0/100» показывал число и полоску — и больше ничего. Из
  * него нельзя было понять, что делать. Под пунктом теперь написано словами:
  *
- *   Нужно построить: Нефтеперерабатывающий завод · стоит 0 · нужна технология «…»
+ *   Нужно построить: Нефтеперерабатывающий завод · стоит 0 · нужна технология «…» · Изучить ▸
  *   Нужно добыть/произвести для «Нефтеперерабатывающий завод»:
  *     Нефть — вход 0.50/с · на складе 0            [+ подплан]
  *     Сталь — 50 на постройку · на складе 120
@@ -20,7 +20,7 @@
  */
 
 import { useMemo } from 'react';
-import { CornerDownRight, Hammer, Lock, Plus } from 'lucide-react';
+import { CornerDownRight, Plus } from 'lucide-react';
 import type { ResourceType } from '../../../core/gameTypes';
 import {
   explainRequirements,
@@ -28,13 +28,14 @@ import {
   type RequirementInput,
   type Requirements,
 } from '../../../core/plans/planChain';
-import { absentOnGrid } from '../../../core/systems/deposits';
+import { buildingGateOf, isBuildingOpen } from '../../../core/systems/buildingAccess';
 import { calculateCost, calculateCreditCost, useGameStore } from '../../../features/gameStore';
-import { useUiStore } from '../../../features/uiStore';
-import { depositLabel, resourceLabel, technologyLabel } from '../../../core/i18n/label';
-import { formatNumber } from '../../../core/math/format';
+import { baseFits, type PlanStep } from '../../../features/planSteps';
+import { depositLabel, resourceLabel } from '../../../core/i18n/label';
+import { formatNumber, formatPrice } from '../../../core/math/format';
 import { GameIcon } from '../../ui/icons';
 import { resourceGlyph } from '../../ui/icons/resourceGlyph';
+import { StepObstacle, TakeButton, usePlanStep } from './PlanStep';
 
 /** Что PlanCard знает о ресурсе в контексте всего списка. */
 export type SubplanState =
@@ -48,6 +49,8 @@ export type SubplanState =
 interface PlanItemRequirementsProps {
   kind: 'building' | 'resource';
   refId: string;
+  /** Шаг самого пункта: строка его уже посчитала. */
+  step: PlanStep | null;
   subplanState: (resource: string) => SubplanState;
   onPickResource: (input: RequirementInput, forBuilding: RequirementBuilding | null) => void;
 }
@@ -68,23 +71,27 @@ function useBuildRevision(): number {
 function useRequirements(kind: 'building' | 'resource', refId: string): Requirements | null {
   const technologies = useGameStore((s) => s.research.technologies);
   const deposits = useGameStore((s) => s.grid.deposits);
+  const cultureLevel = useGameStore((s) => s.culture.currentLevel);
   const activePolicies = useGameStore((s) => s.politics.activePolicies);
   const buildRevision = useBuildRevision();
 
   return useMemo(
-    () =>
-      explainRequirements({ kind, refId }, useGameStore.getState().buildings, {
-        unlockedTech: technologies,
-        absentDeposits: absentOnGrid(deposits ?? {}),
+    () => {
+      const state = useGameStore.getState();
+      const gate = buildingGateOf(state);
+      return explainRequirements({ kind, refId }, state.buildings, {
+        isOpen: (building) => isBuildingOpen(building, gate),
+        canPlace: baseFits(state),
         // Та же цена, что спишет покупка (рост по count и политики): показанная и списанная
         // цены обязаны совпадать — см. комментарий у calculateCost.
         costOf: (building) => calculateCost(building),
         creditCostOf: (building) => calculateCreditCost(building),
-      }),
+      });
+    },
     // buildRevision и activePolicies — сигналы «каталог или цены изменились»; сами здания
     // и политики читаются через getState()/calculateCost в момент расчёта.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [kind, refId, technologies, deposits, activePolicies, buildRevision],
+    [kind, refId, technologies, deposits, cultureLevel, activePolicies, buildRevision],
   );
 }
 
@@ -115,16 +122,7 @@ function buildingsWord(n: number): string {
 }
 
 function BuildingLine({ building }: { building: RequirementBuilding }) {
-  const selectBuild = useGameStore((s) => s.selectBuild);
-  const openSection = useUiStore((s) => s.open);
-  const locked = building.lockedBy !== null;
-
-  const handleBuild = () => {
-    if (locked) return;
-    selectBuild(building.refId);
-    openSection('build');
-  };
-
+  const step = usePlanStep({ kind: 'building', refId: building.refId });
   return (
     <li className="flex items-start gap-1.5">
       <GameIcon icon="crane" size={11} className="shrink-0 translate-y-0.5 text-info" mono />
@@ -133,31 +131,16 @@ function BuildingLine({ building }: { building: RequirementBuilding }) {
         <span className={building.built > 0 ? 'text-accent' : 'text-content-faint'}>
           {' '}· стоит {building.built}
         </span>
-        {building.lockedBy && (
-          <span className="text-warning">
-            {' '}
-            · <Lock size={8} className="inline -translate-y-px" /> нужна технология «
-            {technologyLabel(building.lockedBy)}»
-          </span>
-        )}
-        {building.deposit && (
-          <span className={building.depositAbsent ? 'text-warning' : 'text-content-faint'}>
-            {' '}· ставится на жилу «{depositLabel(building.deposit)}»
-            {building.depositAbsent && ' — на этой карте её нет'}
-          </span>
+        {step?.obstacle ? (
+          <>
+            {' · '}
+            <StepObstacle step={step} />
+          </>
+        ) : (
+          building.deposit && <span className="text-content-faint"> · ставится на жилу «{depositLabel(building.deposit)}»</span>
         )}
       </span>
-      {!locked && (
-        <button
-          type="button"
-          onClick={handleBuild}
-          title="Выбрать это здание в строительстве"
-          aria-label="Выбрать это здание в строительстве"
-          className="icon-btn h-5 w-5 shrink-0"
-        >
-          <Hammer size={10} />
-        </button>
-      )}
+      <TakeButton step={step} size={10} className="h-5 w-5" />
     </li>
   );
 }
@@ -177,7 +160,7 @@ function InputLine({
 
   const details: string[] = [];
   if (input.perSecond) details.push(`вход ${formatNumber(input.perSecond)}/с`);
-  if (input.toBuild) details.push(`${formatNumber(input.toBuild)} на постройку`);
+  if (input.toBuild) details.push(`${formatPrice(input.toBuild)} на постройку`);
 
   const hint =
     state === 'in-plan'
@@ -201,7 +184,7 @@ function InputLine({
           <span className="text-content-secondary underline decoration-dotted underline-offset-2">{label}</span>
           {details.length > 0 && <span className="text-content-faint"> — {details.join(', ')}</span>}
           <span className={enough ? 'text-accent' : 'text-content-faint'}> · на складе {stock}</span>
-          {!input.producible && <span className="text-warning"> · зданиями не делается</span>}
+          {!input.producible && <span className="text-warning"> · здесь не добыть</span>}
         </span>
         {state === 'in-plan' && (
           <span className="flex shrink-0 items-center gap-0.5 text-info">
@@ -219,7 +202,7 @@ function InputLine({
   );
 }
 
-export function PlanItemRequirements({ kind, refId, subplanState, onPickResource }: PlanItemRequirementsProps) {
+export function PlanItemRequirements({ kind, refId, step, subplanState, onPickResource }: PlanItemRequirementsProps) {
   const requirements = useRequirements(kind, refId);
   if (!requirements) return null;
 
@@ -230,9 +213,15 @@ export function PlanItemRequirements({ kind, refId, subplanState, onPickResource
       className="mt-1 space-y-1 rounded border px-1.5 py-1 text-3xs"
       style={{ borderColor: 'var(--edge)', background: 'var(--surface-2)' }}
     >
-      {build.length === 0 ? (
-        <p className="text-warning">Ни одно здание это не производит — остаётся биржа или торговец.</p>
-      ) : (
+      {build.length === 0 && (
+        // Препятствие с дорогой уже стоит в строке пункта; без него остаётся сказать, что заводов здесь нет.
+        <p className="text-content-faint">{step?.obstacle ? 'Строить для этого нечего.' : 'Здесь это не делают: купите или обменяйте.'}</p>
+      )}
+      {/* Пункт-здание уже назван строкой выше: повтор с тем же именем только растягивал список (bigplan 77). */}
+      {kind === 'building' && inputsFor?.deposit && !step?.obstacle && (
+        <p className="text-content-faint">Ставится на жилу «{depositLabel(inputsFor.deposit)}».</p>
+      )}
+      {kind === 'resource' && build.length > 0 && (
         <div>
           <p className="font-semibold text-content-muted">Нужно построить:</p>
           <ul className="mt-0.5 space-y-0.5">
@@ -273,7 +262,7 @@ export function PlanItemRequirements({ kind, refId, subplanState, onPickResource
           <span>
             Энергия:{' '}
             {[
-              energy.toBuild && `${formatNumber(energy.toBuild)} на постройку`,
+              energy.toBuild && `${formatPrice(energy.toBuild)} на постройку`,
               energy.perSecond && `${formatNumber(energy.perSecond)}/с в работе`,
             ]
               .filter(Boolean)
@@ -285,7 +274,7 @@ export function PlanItemRequirements({ kind, refId, subplanState, onPickResource
       {credits && (
         <p className="flex items-start gap-1.5 text-content-faint">
           <GameIcon icon="credits" size={11} className="shrink-0 translate-y-0.5 text-warning" mono />
-          <span>Кредиты: {formatNumber(credits)} ₡ на постройку</span>
+          <span>Кредиты: {formatPrice(credits)} ₡ на постройку</span>
         </p>
       )}
 

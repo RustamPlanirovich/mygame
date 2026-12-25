@@ -6,6 +6,8 @@
  * «Логистику». Теперь групп шесть, каждая отвечает на один вопрос, а то, что ищут на любом экране, —
  * профиль, сохранения, настройки, справка — прибито нижним рядом и видно всегда.
  *
+ * «Планы» — про то, что построить, и лежат рядом со «Строительством»: среди наград их не искали (bigplan 77).
+ *
  * Пункт меню — не обязательно раздел: «Склад» — окно, «Контракты» — вкладка «Рынка», «Профиль» и
  * «Сохранения» — окна поверх игры. Что открыть, решает SidePanel; здесь только порядок и названия.
  */
@@ -21,14 +23,14 @@ export interface MenuGroup {
 }
 
 export const MENU_GROUPS: readonly MenuGroup[] = [
-  { title: 'Фабрика', items: ['build', 'inspector', 'warehouse', 'chains', 'power', 'analytics'] },
+  { title: 'Фабрика', items: ['build', 'plans', 'inspector', 'warehouse', 'chains', 'power', 'analytics'] },
   {
     title: 'Развитие',
     items: ['research', 'demons', 'prestige', 'culture', 'politics', 'artifacts', 'megastructures'],
   },
   { title: 'Космос и бой', items: ['combat', 'fleet', 'expedition', 'galaxies', 'platforms', 'logistics'] },
   { title: 'Экономика', items: ['market', 'contracts', 'trader', 'finance'] },
-  { title: 'Задания и награды', items: ['quests', 'rewards', 'plans', 'daily', 'achievements', 'archive'] },
+  { title: 'Задания и награды', items: ['quests', 'rewards', 'daily', 'achievements', 'archive'] },
   { title: 'Люди', items: ['chat', 'guild', 'contact'] },
 ];
 

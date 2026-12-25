@@ -4,7 +4,6 @@ import { D } from '../math/format';
 import { EVENT_CONFIGS } from '../constants/randomEvents';
 import {
   NOTICE_LIMIT,
-  awayNotice,
   foldNotices,
   keepNotices,
   markRead,
@@ -14,6 +13,7 @@ import {
   noticesOfPastRun,
   olderEvents,
   waveNotice,
+  withAwayNotice,
 } from './noticeLog';
 
 const NOW = 1_800_000_000_000;
@@ -104,14 +104,6 @@ describe('как разложить', () => {
     expect(olderEvents([n('a', 1), n('b', 60)], history)).toMatchObject([{ title: 'старое', message: 'руда', read: true }]);
     expect(olderEvents([], history)).toHaveLength(2);
   });
-
-  it('отлучка: сколько не было и что добыто', () => {
-    const gains = (['ore', 'ice', 'carbon', 'steel', 'oil'] as const).map((resource) => ({ resource, amount: D(1000.4), capped: false }));
-    const said = awayNotice({ elapsedSeconds: 9 * 3600 + 300, gains }, NOW);
-    expect(said.title).toBe('Вас не было 9 ч 5 мин');
-    expect(said.message).toMatch(/^База добыла: .+ и ещё 1\.$/);
-    expect(said.message).not.toContain('.4');
-  });
 });
 
 describe('куда ведёт и чем кончилось', () => {
@@ -132,5 +124,32 @@ describe('куда ведёт и чем кончилось', () => {
     expect(wave(0.4, 4).message).toMatch(/корпус потерял 40\s?%/);
     expect(wave(0.4, 4).message).not.toContain('угроза');
     expect(wave(1, 3)).toMatchObject({ title: 'Волна разбила корпус', type: 'warning' });
+  });
+});
+
+/** Плашку показывают у записей свежее этого (FRESH_MS в components/game/Toasts.tsx). */
+const TOAST_MS = 10_000;
+const quietNote = (id: string, timestamp: number): Notification => ({ id, type: 'success', title: id, message: '', timestamp, read: false });
+const TALE = { title: 'Вас не было 8 ч', message: 'Стоит сейчас: сталь' };
+
+describe('рассказ об отлучке в журнале (bigplan 77)', () => {
+  const old = quietNote('старое', NOW - 9_000_000);
+  const during = [quietNote('улучшение 1', NOW), quietNote('улучшение 2', NOW - 5)];
+  const log = withAwayNotice([...during, old], [old], TALE, NOW);
+
+  it('лежит первым, теми же словами, и сам плашкой не всплывает', () => {
+    expect(log[0]).toMatchObject({ ...TALE, read: true });
+    expect(NOW - log[0].timestamp).toBeGreaterThan(TOAST_MS);
+  });
+
+  it('законченное без игрока — без плашек, а прежние записи не тронуты', () => {
+    for (const n of log.slice(1, 3)) expect(NOW - n.timestamp).toBeGreaterThan(TOAST_MS);
+    expect(log[3]).toBe(old);
+    expect(log).toHaveLength(4);
+  });
+
+  it('журнал не растёт сверх предела', () => {
+    const full = Array.from({ length: NOTICE_LIMIT }, (_, i) => quietNote(`n${i}`, i));
+    expect(withAwayNotice(full, full, TALE, NOW)).toHaveLength(NOTICE_LIMIT);
   });
 });

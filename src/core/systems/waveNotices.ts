@@ -42,10 +42,13 @@ export function firstWaveNotice({ turrets, seconds, share }: { turrets: number; 
   };
 }
 
-/** Волна у базы началась. `null` — оборона держит, и тревожить незачем. */
+/**
+ * Волна у базы началась. `null` — оборона держит, и тревожить незачем. `energyLine` — обороне не хватит энергии
+ * (waveAdvice.ts): тогда совет о ней, а не «больше турелей» (bigplan 77).
+ */
 export function baseWaveNotice(
   forecast: NextWave | null,
-  { turrets, shields, fleetLine }: { turrets: number; shields: number; fleetLine: string },
+  { turrets, shields, fleetLine, energyLine }: { turrets: number; shields: number; fleetLine: string; energyLine?: string },
 ): WaveNotice | null {
   if (!forecast || forecast.verdict === 'holds') return null;
   if (turrets === 0 && shields === 0 && !fleetLine) {
@@ -53,15 +56,16 @@ export function baseWaveNotice(
       type: 'warning',
       title: '☠️ База без обороны',
       message:
-        'Началась атака, а на базе нет ни турелей, ни щитов — весь урон идёт прямо по базе. ' +
+        'Началась атака, а на базе нет ни турелей, ни щитов — весь урон идёт в корпус. ' +
         'Постройте «Турель Mk.I» (стреляет) или «Щитовой Модуль Mk.I» (принимает урон на себя).',
       section: 'combat',
     };
   }
   return {
     type: 'attack',
-    title: '⚔️ База не удержит волну',
-    message: `Сила волны ${formatMultiplier(forecast.power)}. ${waveVerdict(forecast)} Сейчас турелей ${turrets}, щитов ${shields}. ${fleetLine}`.trim(),
+    // Теми же словами, что шапка и «Бой»: задетый корпус — «впритык», а не поражение (bigplan 77).
+    title: forecast.verdict === 'leaks' ? '⚔️ Оборона впритык' : '⚔️ База не удержит волну',
+    message: `Сила волны ${formatMultiplier(forecast.power)}. ${energyLine || waveVerdict(forecast)} Сейчас турелей ${turrets}, щитов ${shields}. ${fleetLine}`.trim(),
     section: 'combat',
   };
 }

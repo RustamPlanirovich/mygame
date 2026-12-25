@@ -9,6 +9,7 @@
 
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
+import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import type { Building } from '../gameTypes';
 import {
   buildingInputs,
@@ -135,6 +136,64 @@ describe('suggestChain', () => {
     expect(ids).toContain('miner_mk2');
   });
 
+  /** Экранам нужны полупроводники, а компьютеру — и те, и другие: до обоих заводов один шаг. */
+  const COMPUTER: Building[] = [
+    building({ id: 'computer_fab', production: { computer: D(1) }, consumption: { display: D(1), semiconductors: D(1) } }),
+    building({ id: 'display_fab', production: { display: D(1) }, consumption: { semiconductors: D(1) }, baseCost: { chrome: D(5) } }),
+    building({ id: 'semiconductor_fab', production: { semiconductors: D(1) }, consumption: { sand: D(1) }, baseCost: { display: D(2) } }),
+    building({ id: 'sand_quarry_mk1', production: { sand: D(1) } }),
+    building({ id: 'chrome_mine_mk1', production: { chrome: D(1) } }),
+  ];
+  const ids = (options?: Parameters<typeof suggestChain>[2], catalog = COMPUTER) =>
+    suggestChain({ kind: 'resource', refId: 'computer' }, catalog, options).map((s) => s.refId);
+
+  it('поставщик — всегда раньше того, кого снабжает, даже если до обоих один шаг (bigplan 77)', () => {
+    // Полупроводники хотят экран в цене постройки: круг рвётся на цене, а не на входе.
+    expect(ids()).toEqual(['chrome_mine_mk1', 'sand_quarry_mk1', 'semiconductor_fab', 'display_fab', 'computer_fab']);
+  });
+
+  it('в настоящем каталоге ни один завод не стоит раньше своего сырья (bigplan 77)', () => {
+    const resources = new Set(BUILDINGS_WITH_PROXIMITY.flatMap((b) => Object.keys(b.production)));
+    const wrong: string[] = [];
+    for (const refId of resources) {
+      const chain = suggestChain({ kind: 'resource', refId }, BUILDINGS_WITH_PROXIMITY, { maxItems: 100, maxDepth: 20 });
+      chain.forEach((item, at) => {
+        const inputs = Object.keys(BUILDINGS_WITH_PROXIMITY.find((b) => b.id === item.refId)?.consumption ?? {});
+        for (const later of chain.slice(at + 1)) {
+          if (later.producesFor && inputs.includes(later.producesFor)) wrong.push(`${refId}: ${item.label} раньше ${later.label}`);
+        }
+      });
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it('шахте встать негде — вместо неё ресурс, прямо перед тем, кому он нужен (bigplan 77)', () => {
+    const canPlace = (b: Building) => b.id !== 'chrome_mine_mk1';
+    expect(ids({ canPlace })).toEqual(['sand_quarry_mk1', 'semiconductor_fab', 'chrome', 'display_fab', 'computer_fab']);
+    expect(suggestChain({ kind: 'resource', refId: 'computer' }, COMPUTER, { canPlace }).find((s) => s.refId === 'chrome')).toMatchObject({
+      kind: 'resource',
+      label: 'Хром',
+      usedBy: ['display_fab'],
+    });
+    // Стоящая шахта жилу уже нашла.
+    const standing = COMPUTER.map((b) => (b.id === 'chrome_mine_mk1' ? { ...b, count: 1 } : b));
+    expect(ids({ canPlace }, standing)).toContain('chrome_mine_mk1');
+    // И сама цель может быть таким ресурсом.
+    expect(suggestChain({ kind: 'resource', refId: 'chrome' }, COMPUTER, { canPlace }).map((s) => s.kind)).toEqual(['resource']);
+  });
+
+  it('стоящему заводу материалы на постройку не ищут (bigplan 77)', () => {
+    const standing = COMPUTER.map((b) => (b.id === 'display_fab' ? { ...b, count: 1 } : b));
+    expect(ids({}, standing)).toEqual(['sand_quarry_mk1', 'semiconductor_fab', 'display_fab', 'computer_fab']);
+  });
+
+  it('закрыто не только технологией: чертёж и культуру знает `isOpen` (bigplan 77)', () => {
+    const twoMakers = [...COMPUTER, building({ id: 'sand_quarry_b', production: { sand: D(1) } })];
+    const chain = suggestChain({ kind: 'resource', refId: 'sand' }, twoMakers, { isOpen: (b) => b.id !== 'sand_quarry_mk1' });
+    expect(chain).toMatchObject([{ refId: 'sand_quarry_b', locked: false }]);
+    expect(suggestChain({ kind: 'building', refId: 'sand_quarry_mk1' }, twoMakers, { isOpen: () => false })[0].locked).toBe(true);
+  });
+
   it('показывает, сколько таких зданий уже стоит', () => {
     const withBuilt = CATALOG.map((b) => (b.id === 'miner_mk1' ? { ...b, count: 3 } : b));
     const chain = suggestChain({ kind: 'resource', refId: 'steel' }, withBuilt);
@@ -254,35 +313,24 @@ describe('explainRequirements', () => {
     expect(req?.inputs.find((i) => i.resource === 'glass')?.toBuild).toBeNull();
   });
 
-  it('называет технологию, которой не хватает, и молчит, когда она есть', () => {
-    const refinery = { kind: 'building', refId: 'oil_refinery_mk1' } as const;
+  it('закрытый производитель уступает первое место открытому', () => {
+    // Вход расписывается для того, что игрок может построить прямо сейчас (как в pickProducer).
     const noTech = {} as Record<string, boolean>;
-    const locked = explainRequirements(refinery, PLASTIC_CATALOG, { unlockedTech: noTech });
-    expect(locked?.build[0]).toMatchObject({ refId: 'oil_refinery_mk1', lockedBy: 'advanced_processing' });
-
-    const open = explainRequirements(refinery, PLASTIC_CATALOG, {
-      unlockedTech: { advanced_processing: true } as Record<string, boolean>,
-    });
-    expect(open?.build[0].lockedBy).toBeNull();
-
-    // Для ресурса закрытый производитель уступает первое место открытому (как в pickProducer):
-    // вход расписывается для того, что игрок может построить прямо сейчас.
     const plastic = explainRequirements({ kind: 'resource', refId: 'plastic' }, PLASTIC_CATALOG, { unlockedTech: noTech });
-    expect(plastic?.inputsFor).toMatchObject({ refId: 'plastic_press_a', lockedBy: null });
+    expect(plastic?.inputsFor?.refId).toBe('plastic_press_a');
+    const known = explainRequirements({ kind: 'resource', refId: 'plastic' }, PLASTIC_CATALOG, { isOpen: (b) => b.id === 'plastic_press_b' });
+    expect(known?.inputsFor?.refId).toBe('plastic_press_b');
   });
 
-  it('добытчику называет жилу и говорит, если её нет на этой карте', () => {
-    const req = explainRequirements({ kind: 'resource', refId: 'oil' }, PLASTIC_CATALOG);
-    expect(req?.build[0]).toMatchObject({ refId: 'oil_well_mk1', deposit: 'oil', depositAbsent: false });
-
-    const absent = explainRequirements({ kind: 'resource', refId: 'oil' }, PLASTIC_CATALOG, { absentDeposits: ['oil'] });
-    expect(absent?.build[0].depositAbsent).toBe(true);
-
-    // У перерабатывающего здания жилы нет, и «нет на карте» к нему не относится.
-    const refinery = explainRequirements({ kind: 'building', refId: 'oil_refinery_mk1' }, PLASTIC_CATALOG, {
-      absentDeposits: ['oil'],
-    });
-    expect(refinery?.build[0]).toMatchObject({ deposit: null, depositAbsent: false });
+  it('добытчику называет жилу, а без свободной жилы строить его не зовёт (bigplan 77)', () => {
+    const oil = { kind: 'resource', refId: 'oil' } as const;
+    expect(explainRequirements(oil, PLASTIC_CATALOG)?.build[0]).toMatchObject({ refId: 'oil_well_mk1', deposit: 'oil' });
+    const canPlace = (b: Building) => b.id !== 'oil_well_mk1';
+    expect(explainRequirements(oil, PLASTIC_CATALOG, { canPlace })).toMatchObject({ build: [], inputs: [], inputsFor: null });
+    // Заводу, которому нефть нужна, так и сказано: здесь её не добыть.
+    const refinery = explainRequirements({ kind: 'building', refId: 'oil_refinery_mk1' }, PLASTIC_CATALOG, { canPlace });
+    expect(refinery?.build[0].deposit).toBeNull();
+    expect(refinery?.inputs.find((i) => i.resource === 'oil')?.producible).toBe(false);
   });
 
   it('помечает вход, который не делает ни одно здание, — подплан по нему ответит «только биржа»', () => {

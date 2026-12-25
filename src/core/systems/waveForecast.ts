@@ -35,7 +35,7 @@ import { megastructureEffects } from '../constants/megastructures';
 import { prestigeRunMultipliers } from '../constants/prestige';
 import { aggregatePolicyEffects } from '../production/policyEffects';
 import { calculateArtifactBonuses } from '../../utils/artifactHelpers';
-import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense } from './baseDefenseStatus';
+import { BASE_SHIELD_ID, BASE_TURRET_ID, countBaseDefense, jobsPast } from './baseDefenseStatus';
 import { energyNet } from './energyBalance';
 import { BASE_POST, FleetSession, baseNeedDps, fleetWaveShare, isIntercepted } from './fleetBattle';
 import { ENEMY_TRAITS, enemyDamageFactor, typicalEnemy } from './waveEnemies';
@@ -188,11 +188,17 @@ function energyShare(state: DefenseInput, turrets: number, shields: number, seco
   return Math.min(1, state.resources.energy.amount.toNumber() / (perSecond * seconds) + income / perSecond);
 }
 
+/** Турели и щиты, которые будут в строю к моменту `at`: стоящие и те, чья работа к нему кончится. */
+function standingAt({ grid }: Pick<DefenseInput, 'grid'>, at: number): { turrets: number; shields: number } {
+  const counts = countBaseDefense(grid.tiles, grid.tileDisabled, jobsPast(grid.tileJobs, at));
+  const countOf = (id: string) => counts.find((c) => c.id === id)?.count ?? 0;
+  return { turrets: countOf(BASE_TURRET_ID), shields: countOf(BASE_SHIELD_ID) };
+}
+
 /** Хватит ли обороне энергии на целую волну: 1 — хватит, 0.4 — турели и щиты проработают 40 % боя (bigplan 73). */
 export function waveEnergyShare(state: DefenseInput): number {
-  const counts = countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs);
-  const countOf = (id: string) => counts.find((c) => c.id === id)?.count ?? 0;
-  return energyShare(state, countOf(BASE_TURRET_ID), countOf(BASE_SHIELD_ID), WAVE_DURATION_SECONDS.get() + FIGHT_TAIL_SECONDS);
+  const { turrets, shields } = standingAt(state, state.combat.nextWaveAt);
+  return energyShare(state, turrets, shields, WAVE_DURATION_SECONDS.get() + FIGHT_TAIL_SECONDS);
 }
 
 export type DefenseInput = Pick<
@@ -240,18 +246,19 @@ export function baseDefenseUnit(state: DefenseUnitInput) {
 
 /**
  * Оборона, которая встретит волну: с резервом флота и с поправкой на накопитель. `seconds` — сколько ей ещё
- * работать: в середине боя энергии нужно меньше, чем на целую волну.
+ * работать: в середине боя энергии нужно меньше, чем на целую волну. `at` — к какому моменту: достроенное до него уже
+ * в строю; без него — к следующей волне.
  */
 export function waveDefenseOf(
   state: DefenseInput,
   seconds = WAVE_DURATION_SECONDS.get() + FIGHT_TAIL_SECONDS,
+  at = state.combat.nextWaveAt,
 ): WaveDefense {
-  const counts = countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs);
-  const countOf = (id: string) => counts.find((c) => c.id === id)?.count ?? 0;
+  const standing = standingAt(state, at);
   const turret = state.buildings.find((b) => b.id === BASE_TURRET_ID);
   const shield = state.buildings.find((b) => b.id === BASE_SHIELD_ID)?.defense;
-  const turrets = turret?.combat ? countOf(BASE_TURRET_ID) : 0;
-  const shields = shield ? countOf(BASE_SHIELD_ID) : 0;
+  const turrets = turret?.combat ? standing.turrets : 0;
+  const shields = shield ? standing.shields : 0;
   const levels = state.aegis.levels;
   const unit = baseDefenseUnit(state);
   const { combat, specials } = unit;
@@ -281,29 +288,41 @@ export function waveDefenseOf(
 
 export type NextWaveInput = DefenseInput & ThreatInput & Pick<GameState, 'maps'>;
 
-export interface NextWave {
-  chapter: number;
-  threat: number;
+/** `holds` — отобьётся чисто, `leaks` — кто-то прорвётся, `breaks` — потеряет половину корпуса и больше. */
+export type WaveVerdict = 'holds' | 'leaks' | 'breaks';
+
+/**
+ * Чем кончится волна — одинаково для той, что идёт, и для следующей (bigplan 77): правила были разные, и одна и та же
+ * царапина до волны звалась «впритык» жёлтым, а в бою — «не держит» красным.
+ */
+export interface WaveOutlook {
   power: number;
   /** Какая часть врагов придёт: меньше единицы — учебная волна первого забега. */
   share: number;
   /** Есть чем встречать: турель, щит или корабли. */
   armed: boolean;
-  outcome: WaveOutcome;
-  /** `holds` — отобьётся чисто, `leaks` — кто-то прорвётся, `breaks` — потеряет половину корпуса и больше. */
-  verdict: 'holds' | 'leaks' | 'breaks';
+  /** Сколько прочности потеряет корпус — не больше, чем в нём есть. */
+  hullLost: number;
+  verdict: WaveVerdict;
 }
+
+export interface NextWave extends WaveOutlook {
+  chapter: number;
+  threat: number;
+}
+
+const verdictOf = (hullLost: number, hullMax: number): WaveVerdict => {
+  const share = hullLost / Math.max(1, hullMax);
+  return isCleanWave(share) ? 'holds' : share >= 0.5 ? 'breaks' : 'leaks';
+};
 
 const isPeaceful = (state: Pick<GameState, 'maps'>): boolean =>
   getMapDefinition(state.maps.currentMapId ?? '')?.modifiers.includes('peaceful') === true;
 
-export interface CurrentWave {
+/** `hullLost` здесь — за всю волну: потерянное и то, что корпус ещё потеряет. */
+export interface CurrentWave extends WaveOutlook {
   /** До конца выпуска врагов; ноль — летят последние. */
   secondsLeft: number;
-  /** Сколько прочности корпус потеряет за всю волну: потерянное и то, что ещё потеряет. */
-  hullLost: number;
-  /** Волна будет отбита без потерь — по тому же правилу, по которому считают угрозу. */
-  holds: boolean;
 }
 
 /**
@@ -318,12 +337,16 @@ export function currentWave(state: NextWaveInput, now: number): CurrentWave | nu
   const hullMax = combat.baseMaxHp.toNumber();
   const lost = combat.wave?.hullLost ?? 0;
   const time = Math.max(0, WAVE_DURATION_SECONDS.get() - left);
+  const power = combat.wave?.power ?? 1;
+  const share = softWaveShare(isFirstRun(state), state.stats.attacksDefended);
+  const { turrets, shields } = standingAt(state, now);
+  const defense = waveDefenseOf(state, left + FIGHT_TAIL_SECONDS, now);
   const rest = combat.baseHp.lte(0)
     ? hullMax
     : playWave(
-        waveDefenseOf(state, left + FIGHT_TAIL_SECONDS),
-        combat.wave?.power ?? 1,
-        softWaveShare(isFirstRun(state), state.stats.attacksDefended),
+        defense,
+        power,
+        share,
         {
           time,
           nextSpawn: time + Math.max(0, combat.nextSpawnAt - now) / 1000,
@@ -331,7 +354,14 @@ export function currentWave(state: NextWaveInput, now: number): CurrentWave | nu
         },
       ).hullLost;
   const hullLost = Math.min(hullMax, lost + rest);
-  return { secondsLeft: Math.ceil(left), hullLost, holds: isCleanWave(hullLost / Math.max(1, hullMax)) };
+  return {
+    secondsLeft: Math.ceil(left),
+    power,
+    share,
+    armed: defense.fleetDps > 0 || turrets + shields > 0,
+    hullLost,
+    verdict: verdictOf(hullLost, hullMax),
+  };
 }
 
 /** Следующая волна и чем она кончится. `null` — на мирной карте волн нет. */
@@ -342,29 +372,35 @@ export function nextWave(state: NextWaveInput): NextWave | null {
   const power = wavePower(chapter, threat);
   const share = softWaveShare(isFirstRun(state), state.stats.attacksDefended);
   const defense = waveDefenseOf(state);
-  const standing = countBaseDefense(state.grid.tiles, state.grid.tileDisabled, state.grid.tileJobs);
+  const { turrets, shields } = standingAt(state, state.combat.nextWaveAt);
   // Задетый корпус до волны ещё подлечится: без этого сразу после пробоины совет хоронил бы базу дважды.
   const waitSeconds = Math.max(0, state.combat.nextWaveAt - Date.now()) / 1000;
   const hull = Math.min(defense.hullMax, defense.hull + BASE_REGEN_PER_SECOND.dec().toNumber() * waitSeconds);
-  const outcome = playWave({ ...defense, hull }, power, share);
-  const lostShare = outcome.hullLost / Math.max(1, defense.hullMax);
+  // Ремонт прямо в бою даёт пропустить больше ударов, чем есть прочности: «потеряет 119» при корпусе 100 (bigplan 77).
+  const hullLost = Math.min(defense.hullMax, playWave({ ...defense, hull }, power, share).hullLost);
   return {
     chapter,
     threat,
     power,
     share,
-    armed: defense.fleetDps > 0 || standing.some((building) => building.count > 0),
-    outcome,
-    verdict: isCleanWave(lostShare) ? 'holds' : lostShare >= 0.5 ? 'breaks' : 'leaks',
+    armed: defense.fleetDps > 0 || turrets + shields > 0,
+    hullLost,
+    verdict: verdictOf(hullLost, defense.hullMax),
   };
 }
 
-/** Самая сильная волна, которую база отобьёт без потерь: с ней игрок сравнивает следующую. */
-export function heldPower(state: DefenseInput): number {
+/** Волна, о которой речь сейчас: идёт бой — о нём, тихо — о следующей. Один ответ на шапку, «Бой» и ИКАРа (bigplan 77). */
+export const facedWave = (state: NextWaveInput, now: number): WaveOutlook | null => currentWave(state, now) ?? nextWave(state);
+
+/**
+ * Самая сильная волна, которую база отобьёт без потерь: с ней игрок сравнивает следующую. `share` — какая часть врагов
+ * придёт: у учебной волны их меньше, и держит база таких больше (bigplan 77).
+ */
+export function heldPower(state: DefenseInput, share = 1): number {
   const defense = waveDefenseOf(state);
   // Мера обороны, а не дня: недочиненный корпус на неё не влияет.
   const whole = { ...defense, hull: defense.hullMax };
-  const holds = (power: number) => isCleanWave(playWave(whole, power).hullLost / Math.max(1, whole.hullMax));
+  const holds = (power: number) => isCleanWave(playWave(whole, power, share).hullLost / Math.max(1, whole.hullMax));
   let low = 0;
   let high = 1;
   while (holds(high) && high < 1e9) {

@@ -10,6 +10,7 @@ import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
 import {
   MIN_GAP_MS,
+  NEWS_GAP_MS,
   PROLOGUE_GAP_MS,
   isAdviceSettled,
   markPrologueSeen,
@@ -167,6 +168,28 @@ describe('реплики по триггеру', () => {
     expect(urgent?.line.channel).toBe('critical');
   });
 
+  /*
+   * bigplan 77: рынок, контракты, влияние и культура пришли за 38 секунд — ни одну реплику не успели дочитать.
+   */
+  it('объяснения идут не чаще раза в минуту с лишним, новость — раньше, тревога — сразу', () => {
+    const after = (state: GameState, silence: number) =>
+      selectIcarusLine({ state, said: prologueDone, nowMs: 1_000_000, verbosity: ALL, lastSpokeAt: 1_000_000 - silence })?.line.id;
+    const calm = stateWith({ grid: { tiles: { a: 'x', b: 'y' } } });
+    expect(MIN_GAP_MS).toBeGreaterThanOrEqual(60_000);
+    expect(after(calm, NEWS_GAP_MS)).toBeUndefined();
+    expect(after(calm, MIN_GAP_MS)).toBe('energy_balance');
+
+    // Отбитая волна — новость: через минуту она уже не новость.
+    const repelled = stateWith({ grid: { tiles: { a: 'x', b: 'y' } }, stats: { attacksDefended: 1, contractsCompleted: 0 } });
+    expect(after(repelled, NEWS_GAP_MS - 1)).toBeUndefined();
+    expect(after(repelled, NEWS_GAP_MS)).toBe('first_wave_repelled');
+
+    // Критическая без беды (глава открылась) ждёт короткую паузу, а не перебивает пролог.
+    const chapter = stateWith({ prestige: { prestigeCount: 1 } });
+    expect(after(chapter, NEWS_GAP_MS - 1)).toBeUndefined();
+    expect(after(chapter, NEWS_GAP_MS)).toBe('chapter_2');
+  });
+
   it('плотность «только важное» отсекает объяснения механик', () => {
     const state = stateWith({ grid: { tiles: { a: 'x', b: 'y', c: 'z' } } });
     const picked = selectIcarusLine({
@@ -225,13 +248,21 @@ describe('Архивариус (Scens/18, §9)', () => {
   const archivist = ICARUS_LINES.find((line) => line.id === 'archivist_hint')!;
   const sixBuildings = { grid: { tiles: Object.fromEntries([0, 1, 2, 3, 4, 5].map((i) => [`${i},0`, 'solar_panel_mk1'])) } };
 
+  const learned = (technologiesResearched: number) => ({
+    stats: { attacksDefended: 0, contractsCompleted: 0, mastery: { technologiesResearched } },
+  });
+
   it('говорит, когда накопитель полон и излишек пропадает', () => {
-    expect(archivist.when(stateWith(sixBuildings))).toBe(true);
+    expect(archivist.when(stateWith({ ...sixBuildings, ...learned(3) }))).toBe(true);
+  });
+
+  it('закрытую подпрограмму не советует: по кнопке был бы замок (bigplan 77)', () => {
+    expect(archivist.when(stateWith({ ...sixBuildings, ...learned(2) }))).toBe(false);
   });
 
   it('молчит, пока в накопителе есть место', () => {
     const half = { resources: { energy: { amount: D(200), max: D(500), production: D(0) } } };
-    expect(archivist.when(stateWith({ ...sixBuildings, ...half }))).toBe(false);
+    expect(archivist.when(stateWith({ ...sixBuildings, ...learned(3), ...half }))).toBe(false);
   });
 
   it('гаснет, если Архивариус уже включён', () => {
@@ -326,6 +357,11 @@ describe('совет исполнен — кнопка больше не зов�
   it('при пустом накопителе — когда он снова наполняется, а не когда генератор просто есть', () => {
     expect(isAdviceSettled('energy_starving', at({ '0,0': 'generator_mk1' }, 0, 0))).toBe(false);
     expect(isAdviceSettled('energy_starving', at({ '0,0': 'generator_mk1' }, 0, 3))).toBe(true);
+  });
+
+  it('объяснять уже нечего — реплика тоже отзвучала (bigplan 77)', () => {
+    const learned = stateWith({ research: { technologies: { basic_mining: true, simple_power: true }, levels: {} } });
+    expect(isAdviceSettled('research_points', learned)).toBe(true);
   });
 
   it('реплика без такого условия и незнакомая из старого сейва кнопку сохраняют', () => {

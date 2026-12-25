@@ -11,7 +11,7 @@ import { megastructureEffects } from '../../../core/constants/megastructures';
 import type { GalaxyId, ResourceState, ResourceType } from '../../../core/gameTypes';
 import { resourceLabel } from '../../../core/i18n/label';
 import { plural } from '../../../core/i18n/plural';
-import { BASE_ID, defaultDestination, draftCargo, platformNeeds, repeatOffer, takesStationFuel } from '../../../core/logistics/caravanForm';
+import { BASE_ID, defaultDestination, draftCargo, firstCargoRows, platformNeeds, repeatOffer, takesStationFuel } from '../../../core/logistics/caravanForm';
 import {
   destinationRoom,
   fitCargoToDestination,
@@ -25,11 +25,12 @@ import { D, formatNumber, formatPercent } from '../../../core/math/format';
 import { aggregatePolicyEffects } from '../../../core/production/policyEffects';
 import { caravanArrivalChance, caravanCapacity, caravanSeconds, overCapacity } from '../../../core/systems/caravanBattle';
 import { orderShip } from '../../../core/systems/fleetBattle';
-import { fleetPosts } from '../../../core/systems/fleetStatus';
+import { fleetPosts, shipTitle, strongestFirst } from '../../../core/systems/fleetStatus';
 import { formatRemaining } from '../../../core/systems/jobs';
 import { totalTransportFuel } from '../../../core/systems/transportFuel';
 import { useGameStore } from '../../../features/gameStore';
 import { useUiStore } from '../../../features/uiStore';
+import { useDevice } from '../../../hooks/useDevice';
 import { notify } from '../../../utils/notifications';
 import { ActionButton, Alert } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
@@ -200,7 +201,7 @@ export function CaravanForm() {
     if (escort) assignShip(escort.id, sent[sent.length - 1].id);
     setInput({});
     setEscortId('');
-    notify.success(escort ? `Караван отправлен, охрана — «${escort.name}»` : 'Караван отправлен');
+    notify.success(escort ? `Караван отправлен, охрана — ${shipTitle(escort)}` : 'Караван отправлен');
   };
 
   const reason =
@@ -298,12 +299,13 @@ export function CaravanForm() {
           <span className="text-content-muted">Охрана</span>
           <select value={escort?.id ?? ''} onChange={(e) => setEscortId(e.target.value)} className={FIELD}>
             <option value="">Без охраны</option>
-            {ships.map((ship) => {
+            {/* Тип — первым, сильные — выше: по имени «CSS Guardian-485» не понять, корвет это или дредноут (bigplan 77). */}
+            {strongestFirst(ships).map((ship) => {
               const post = posts.find((p) => p.id === ship.assignedTo)?.name;
               const docked = ship.status === 'repairing';
               return (
                 <option key={ship.id} value={ship.id} disabled={docked}>
-                  {ship.name}, ур. {ship.level} — {docked ? 'в доке' : post && !ship.onCall ? `пост: ${post}` : 'в резерве'}
+                  {shipTitle(ship)}, ур. {ship.level} — {docked ? 'в доке' : post && !ship.onCall ? `пост: ${post}` : 'в резерве'}
                 </option>
               );
             })}
@@ -312,7 +314,7 @@ export function CaravanForm() {
       )}
       {escort && (
         <p className="text-content-muted">
-          Пока караван в пути, «{escort.name}» защищает только его, потом {homeName ? `вернётся на пост: ${homeName}` : 'уйдёт в резерв'}.
+          Пока караван в пути, {shipTitle(escort)} защищает только его, потом {homeName ? `вернётся на пост: ${homeName}` : 'уйдёт в резерв'}.
         </p>
       )}
 
@@ -356,9 +358,12 @@ export function CaravanForm() {
       {/* Кнопка покупки прямо здесь: резерв продаётся в «Платформах», и об этом не догадывались. */}
       {fuelLack.gt(0) && <BuyFuel lack={fuelLack} credits={credits} buy={buyFuel} />}
 
-      <ActionButton block tone="primary" onClick={send} reason={reason}>
-        Отправить караван
-      </ActionButton>
+      {/* На телефоне кнопка держится у нижнего края: до неё листали весь список груза (bigplan 77). */}
+      <div className="sticky bottom-0 z-10 -mx-3 border-t border-edge bg-surface-1 px-3 py-2 md:static md:mx-0 md:border-0 md:bg-transparent md:p-0">
+        <ActionButton block tone="primary" onClick={send} reason={reason}>
+          Отправить караван
+        </ActionButton>
+      </div>
       <p className="text-content-muted">
         Топливо: резерв {formatNumber(fuelReserve)} → {resourceLabel('liquid_fuel').toLowerCase()} {formatNumber(liquidFuel)} →{' '}
         {resourceLabel('gasoline').toLowerCase()} {formatNumber(gasoline)}, в этом порядке
@@ -431,7 +436,18 @@ function Cargo({ stock, destStock, incoming, needs, input, setInput, query, setQ
           Number(b.available.gt(0)) - Number(a.available.gt(0)) || resourceLabel(a.id).localeCompare(resourceLabel(b.id), 'ru'),
       );
   }, [stock, destStock, incoming, needs, query, showEmpty]);
-  const needed = rows.filter((row) => needs.includes(row.id)).length;
+  /*
+   * На телефоне у списка нет своей прокрутки: палец застревал в окошке посреди формы (bigplan 77). Вместо неё — самое
+   * нужное и «Показать все». Поиск и «показать и то, чего нет» просят весь список сами.
+   */
+  const { isMobile } = useDevice();
+  const [all, setAll] = useState(false);
+  const short = isMobile && !all && !showEmpty && query.trim() === '';
+  const first = short
+    ? firstCargoRows(rows.map((row) => row.id), { stock, keep: (id) => needs.includes(id) || Boolean(input[id]) })
+    : null;
+  const shown = first ? rows.filter((row) => first.has(row.id)) : rows;
+  const needed = shown.filter((row) => needs.includes(row.id)).length;
 
   return (
     <div className="space-y-1.5">
@@ -460,8 +476,8 @@ function Cargo({ stock, destStock, incoming, needs, input, setInput, query, setQ
           {query.trim() ? 'По запросу ничего не найдено.' : 'Склад отправителя пуст.'}
         </p>
       ) : (
-        <ul className="max-h-64 divide-y divide-edge overflow-y-auto rounded border border-edge">
-          {rows.map(({ id, available, room, sendable }, index) => {
+        <ul className="divide-y divide-edge rounded border border-edge md:max-h-64 md:overflow-y-auto">
+          {shown.map(({ id, available, room, sendable }, index) => {
             const empty = available.lte(0);
             // Перебор красим сразу у поля.
             const overflow = room !== null && parseCargoAmount(input[id]).min(available).gt(room);
@@ -507,6 +523,11 @@ function Cargo({ stock, destStock, incoming, needs, input, setInput, query, setQ
             );
           })}
         </ul>
+      )}
+      {shown.length < rows.length && (
+        <button type="button" className={`${SMALL} w-full`} onClick={() => setAll(true)}>
+          Показать все ({rows.length})
+        </button>
       )}
     </div>
   );

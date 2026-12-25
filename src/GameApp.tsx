@@ -36,6 +36,7 @@ import { useMarketTransactions } from './hooks/useMarketTransactions';
 import { useDevice } from './hooks/useDevice';
 import { useGuideBelowNotices } from './hooks/useClearTop';
 import { closeSaveSession, getSaveSession, useSaveSession } from './features/saveRevision';
+import { useCornerRoom } from './hooks/useCornerRoom';
 import { isTemporaryLoadError, loadProblemText } from './features/saveLoader';
 import { BootScreen } from './components/game/save/BootScreen';
 import { SaveGuard } from './components/game/save/SaveGuard';
@@ -45,6 +46,8 @@ import { closeAdmin, openAdmin, useAdminWindow } from './features/adminWindow';
 import { NameOffer } from './components/game/NameOffer';
 import { Modal, PanelBoundary, QuietBoundary, WindowBoundary, lazyWithRetry } from './components/ui';
 import { setReloadSave } from './utils/reloadPage';
+import { reportCrashToContact } from './features/crashToContact';
+import { useSectionsAhead } from './hooks/useSectionsAhead';
 import type { AdminRole } from './utils/adminApi';
 import type { useHudTheme } from './hooks/useHudTheme';
 
@@ -61,11 +64,11 @@ import type { useHudTheme } from './hooks/useHudTheme';
 const HelpModal = lazyWithRetry(() => import('./components/game/help/HelpPanel').then((m) => ({ default: m.HelpModal })));
 const SaveManager = lazyWithRetry(() => import('./components/game/SaveManager').then((m) => ({ default: m.SaveManager })));
 const ProfilePanel = lazyWithRetry(() => import('./components/game/ProfilePanel').then((m) => ({ default: m.ProfilePanel })));
-const CheatPanel = lazyWithRetry(() => import('./components/game/CheatPanel').then((m) => ({ default: m.CheatPanel })));
+const CheatPanel = lazyWithRetry(() => import('./components/game/CheatPanel').then((m) => ({ default: m.CheatPanel })), { ahead: false });
 const OfflineProfitModal = lazyWithRetry(() => import('./components/game/finance/OfflineProfitModal').then((m) => ({ default: m.OfflineProfitModal })));
 const OfflineMiningModal = lazyWithRetry(() => import('./components/game/OfflineMiningModal').then((m) => ({ default: m.OfflineMiningModal })));
-const AdminPanel = lazyWithRetry(() => import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel })));
-const TrialEditsBar = lazyWithRetry(() => import('./components/admin/TrialEditsBar').then((m) => ({ default: m.TrialEditsBar })));
+const AdminPanel = lazyWithRetry(() => import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel })), { ahead: false });
+const TrialEditsBar = lazyWithRetry(() => import('./components/admin/TrialEditsBar').then((m) => ({ default: m.TrialEditsBar })), { ahead: false });
 
 // «Обновить страницу» на экране незагрузившегося раздела сначала записывает игру (п. 8).
 setReloadSave(() => useGameStore.getState().saveGame());
@@ -104,6 +107,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
   // Определяем устройство
   const device = useDevice();
   useGuideBelowNotices();
+  const cornerRef = useCornerRoom();
   
   // Help modal state
   const [showHelpModal, setShowHelpModal] = useState(false);
@@ -216,6 +220,8 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
    * на бирже. Один SSE-поток на вкладку вместо трёх независимых опросов.
    */
   const streamStatus = useServerStream();
+  useSectionsAhead();
+  useEffect(reportCrashToContact, []);
 
   /*
    * Звук (bigplan.md, пункты 15, 16): громкости из настроек, фоновая музыка, глушение
@@ -417,13 +423,17 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           поэтому развести их фиксированным отступом было нельзя — разводит flex.
         */}
         <div
+          ref={cornerRef}
           className="hud-corner pointer-events-none absolute bottom-3 left-3 z-20 flex flex-col items-start gap-2"
         >
           {/* Легенда слоя «Потоки»: кнопки слоя на телефоне нет, значит и легенды. */}
           {!device.isMobile && (
             <QuietBoundary label="Мини-карта">
-              <FlowLegend />
-              <Minimap />
+              {/* Рядом, а не столбиком: вместе с репликой ИКАРа они доставали до карточки цели (bigplan 77). */}
+              <div className="flex flex-wrap items-end gap-2">
+                <Minimap />
+                <FlowLegend />
+              </div>
             </QuietBoundary>
           )}
           <QuietBoundary label="Журнал ИКАРа">

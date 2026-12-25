@@ -56,6 +56,13 @@ describe('realtime-хаб', () => {
     expect(hub.connectionCount).toBe(1);
   });
 
+  it('называет сборку, которая лежит на сервере: по ней вкладка узнаёт о выкатке (bigplan 77)', () => {
+    hub = createRealtimeHub();
+    const res = Object.assign(new EventEmitter(), { sent: [], writeHead() {}, write(chunk) { this.sent.push(chunk); return true; }, end() {} });
+    hub.attach(Object.assign(new EventEmitter(), { userRole: 'player' }), res, { userId: 1, guildId: null, entry: 'assets/index-A.js' });
+    expect(JSON.parse(/^data: (.+)$/m.exec(res.sent[0])[1]).entry).toBe('assets/index-A.js');
+  });
+
   it('право модерации сообщает только модератору и администратору', () => {
     hub = createRealtimeHub();
     const ready = (role) => JSON.parse(/^data: (.+)$/m.exec(connect(1, null, role).sent[0])[1]).canModerate;

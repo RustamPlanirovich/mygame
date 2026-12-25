@@ -5,7 +5,7 @@
  * починить, на телефоне было два экрана прокрутки. Стройка — над всем: заказанный корабль был виден только
  * тому, кто догадался пролистать.
  */
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { SHIP_DEFINITIONS, calculateShipUpgradeCost } from '../../core/constants/ships';
 import type { ResourceType, ShipType } from '../../core/gameTypes';
 import { formatNumber, formatPercent } from '../../core/math/format';
@@ -17,8 +17,10 @@ import {
   FLEET_FIRE_SHARE,
   FLEET_FLAGSHIP_BONUS,
   FLEET_RETREAT_SHARE,
+  shipEvasion,
 } from '../../core/systems/fleetBattle';
-import { baseGuardLine, fleetPosts, fleetSummary, shipStatus } from '../../core/systems/fleetStatus';
+import { RETREAT_LABEL } from '../../core/systems/fleetNotices';
+import { baseGuardLine, fleetPosts, fleetSummary, shipStatus, shipsInOrder } from '../../core/systems/fleetStatus';
 import { galaxyEffectsOf } from '../../core/systems/galaxyBonuses';
 import { formatRemaining, progressOf, remainingMs, type Job } from '../../core/systems/jobs';
 import { SHIP_REPAIR_SHARE, canPay, costLines, shipRepairCost, type CostLine } from '../../core/systems/shipCost';
@@ -27,7 +29,7 @@ import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { usePanelFullscreen } from '../../hooks/usePanelFullscreen';
-import { EmptyState, Fold, Meter, Tabs } from '../ui';
+import { EmptyState, Fold, Meter, Switch, Tabs } from '../ui';
 import { GameIcon } from '../ui/icons';
 import { CostText, Shortage } from './fleet/Cost';
 import { ShipCard } from './fleet/ShipCard';
@@ -86,6 +88,9 @@ export function FleetPanel() {
             цены постройки.
           </li>
           <li>С караваном корабль уходит на один рейс и возвращается на прежний пост.</li>
+          <li>Уклонение — какую долю удара корабль пропускает мимо: истребители получают меньше, тяжёлые корабли — больше.</li>
+          <li>Топлива кораблям не нужно: его берут только караваны и автовывоз.</li>
+          <li>Опыт — за сбитых врагов, поровну на всех у поста. Быстрее всего он идёт у платформы: у базы врагов сбивают и турели.</li>
         </ul>
       </Fold>
     </div>
@@ -109,23 +114,17 @@ function Summary() {
     <section className="space-y-1.5 rounded border border-edge p-3">
       <p className="text-sm font-semibold">{places.map(({ name, count }) => `${name}: ${count}`).join(' · ')}</p>
       <p className="text-content-secondary">{baseGuardLine(ships, autoDefend, damage)}</p>
-      <Switch on={autoDefend} toggle={toggleAutoDefend}>
+      <Switch checked={autoDefend} onChange={toggleAutoDefend}>
         Автозащита: резерв сам летит туда, где идёт бой
       </Switch>
-      <Switch on={autoRetreat} toggle={toggleAutoRetreat}>
-        Уходить на ремонт при {formatPercent(FLEET_RETREAT_SHARE.get(), 0)} прочности
-        {!autoRetreat && <span className="text-danger">. Выключено: корабли сражаются до гибели, погибший не вернётся</span>}
+      <Switch
+        checked={autoRetreat}
+        onChange={toggleAutoRetreat}
+        hint={autoRetreat ? undefined : <span className="text-danger">Выключено: корабли сражаются до гибели, погибший не вернётся</span>}
+      >
+        {RETREAT_LABEL} при {formatPercent(FLEET_RETREAT_SHARE.get(), 0)} прочности
       </Switch>
     </section>
-  );
-}
-
-function Switch({ on, toggle, children }: { on: boolean; toggle: () => void; children: React.ReactNode }) {
-  return (
-    <label className="hud-touch flex cursor-pointer items-center gap-2">
-      <input type="checkbox" checked={on} onChange={toggle} className="h-4 w-4 shrink-0" />
-      <span>{children}</span>
-    </label>
   );
 }
 
@@ -169,6 +168,7 @@ function Ships({ now }: { now: number }) {
   const setTab = useUiStore((s) => s.setFleetTab);
   const phone = usePanelFullscreen();
   const posts = useMemo(() => fleetPosts(platforms, caravans), [platforms, caravans]);
+  const ordered = useMemo(() => shipsInOrder(ships), [ships]);
   const costs = useMemo(
     () =>
       new Map(
@@ -214,7 +214,7 @@ function Ships({ now }: { now: number }) {
           </button>
         </h3>
       )}
-      {ships.map((ship) => (
+      {ordered.map((ship) => (
         <ShipCard
           key={ship.id}
           ship={ship}
@@ -243,6 +243,12 @@ function Shipyard({ now }: { now: number }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- склад читаем раз в секунду; после заказа — сразу
     [now, queue],
   );
+  /*
+   * Где взять недостающее — у одного корабля: одна и та же строка про Оружейный Завод стояла у всех пяти (bigplan 77).
+   * Пока не выбрали, — у первого, кому чего-то не хватает: он и самый дешёвый.
+   */
+  const [asked, setAsked] = useState<ShipType | null>(null);
+  const helped = asked ?? rows.find(({ short }) => short.length > 0)?.type;
 
   return (
     <section id={SHIPYARD} className="space-y-2">
@@ -260,8 +266,8 @@ function Shipyard({ now }: { now: number }) {
                   {owned > 0 && <span className="font-normal text-content-muted"> · у вас {owned}</span>}
                 </h4>
                 <p className="text-content-secondary">
-                  Прочность {formatNumber(def.baseHp)} · урон {formatNumber(def.baseDps)} · броня {formatNumber(def.baseArmor)} · скорость{' '}
-                  {formatPercent(def.baseSpeed, 0)}
+                  Прочность {formatNumber(def.baseHp)} · урон {formatNumber(def.baseDps)} · броня {formatNumber(def.baseArmor)} · уклонение{' '}
+                  {formatPercent(shipEvasion(def.baseSpeed), 0)}
                 </p>
                 {type === 'flagship' && (
                   <p className="text-content-secondary">
@@ -286,7 +292,14 @@ function Shipyard({ now }: { now: number }) {
                 Строится: {building.length}, ближайший через {formatRemaining(Math.min(...building.map((job) => remainingMs(job, now))))}
               </p>
             )}
-            <Shortage rows={short} />
+            {short.length > 0 &&
+              (type === helped ? (
+                <Shortage rows={short} />
+              ) : (
+                <button type="button" className="place-link" onClick={() => setAsked(type)}>
+                  Чего не хватает и где взять <span aria-hidden="true">▾</span>
+                </button>
+              ))}
           </article>
         );
       })}

@@ -1,6 +1,8 @@
 import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react';
-import { AlertTriangle, RotateCcw, Copy, Check, RefreshCw } from 'lucide-react';
-import { isChunkLoadError, retryFailedChunks } from '../utils/chunkLoad';
+import { AlertTriangle, RotateCcw, Copy, Check, MessageCircle, RefreshCw } from 'lucide-react';
+import { isChunkLoadError, isOfflineChunkError, retryFailedChunks } from '../utils/chunkLoad';
+import { siteAnswers } from '../utils/connection';
+import { crashReporterFor, crashText } from '../utils/crashReport';
 import { saveAndReload } from '../utils/reloadPage';
 import { Modal } from './ui/Modal';
 
@@ -80,7 +82,7 @@ export class ErrorBoundary extends Component<Props, State> {
     if (isChunkLoadError(error)) {
       return (
         <div className="flex h-full min-h-[220px] w-full items-center justify-center p-4">
-          <ChunkErrorCard label={this.props.label} onRetry={this.reset} />
+          <ChunkErrorCard label={this.props.label} error={error} onRetry={this.reset} />
         </div>
       );
     }
@@ -111,24 +113,100 @@ export class ErrorBoundary extends Component<Props, State> {
               {info?.componentStack ? `\n${info.componentStack.trim().split('\n').slice(0, 8).join('\n')}` : ''}
             </pre>
 
-            <div className="flex gap-2">
-              <button type="button" onClick={this.reset} className="btn-primary btn-block">
+            <ReloadButtons text="Сохранить и обновить">
+              <button type="button" onClick={this.reset} className="btn-primary flex-1">
                 <RotateCcw size={14} />
                 Попробовать снова
               </button>
-              <button
-                type="button"
-                onClick={() => window.location.reload()}
-                className="btn btn-block"
-              >
-                Перезагрузить
-              </button>
-            </div>
+            </ReloadButtons>
+            <ReportButton label={this.props.label} error={error} />
           </div>
         </div>
       </div>
     );
   }
+}
+
+/** «Сохранить и обновить»: страницу без записи не трогаем, пока игрок сам не согласится потерять последние секунды. */
+function ReloadButtons({ text, primary, children }: { text: string; primary?: boolean; children?: ReactNode }) {
+  const [phase, setPhase] = useState<'idle' | 'saving' | 'unsaved'>('idle');
+
+  const reload = async () => {
+    setPhase('saving');
+    if (!(await saveAndReload())) setPhase('unsaved');
+  };
+
+  return (
+    <>
+      {phase === 'unsaved' && (
+        <p className="text-xs text-warning">
+          Сохранить игру не удалось: сервер не ответил. Подождите минуту и попробуйте ещё раз — или обновите страницу без
+          сохранения, тогда пропадёт сделанное после последней записи.
+        </p>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => void reload()}
+          disabled={phase === 'saving'}
+          className={`${primary ? 'btn-primary' : 'btn order-1'} flex-1`}
+        >
+          <RefreshCw size={14} />
+          {phase === 'saving' ? 'Сохраняю…' : text}
+        </button>
+        {phase === 'unsaved' && (
+          <button type="button" onClick={() => window.location.reload()} className="btn-danger order-2 flex-1">
+            Обновить без сохранения
+          </button>
+        )}
+        {children}
+      </div>
+    </>
+  );
+}
+
+/** Письмо о сбое — в «Связь», с готовым текстом: сам игрок прислал бы «не работает» (bigplan 77). */
+function ReportButton({ label, error, onReport }: { label?: string; error: Error; onReport?: () => void }) {
+  const reporter = crashReporterFor(label);
+  if (!reporter) return null;
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onReport?.();
+        reporter.report(crashText(label, error));
+      }}
+      className="btn btn-block min-h-11 sm:min-h-0"
+    >
+      <MessageCircle size={14} />
+      Сообщить разработчику
+    </button>
+  );
+}
+
+/** Как часто спрашиваем сервер, пока раздел ждёт связи. */
+const OFFLINE_CHECK_MS = 5_000;
+
+/** Нет связи — раздел ждёт её сам: обновлять страницу без связи значит потерять и игру на экране (bigplan 77). */
+function OfflineNote({ onBack }: { onBack: () => void }) {
+  const back = useRef(onBack);
+  back.current = onBack;
+  useEffect(() => {
+    let gone = false;
+    const check = () => void siteAnswers().then((answers) => void (answers && !gone && back.current()));
+    const id = window.setInterval(check, OFFLINE_CHECK_MS);
+    window.addEventListener('online', check);
+    return () => {
+      gone = true;
+      window.clearInterval(id);
+      window.removeEventListener('online', check);
+    };
+  }, []);
+  return (
+    <p className="text-xs text-content-muted">
+      Нет связи. База работает, прогресс хранится в этом браузере. Раздел откроется сам, когда связь вернётся.
+    </p>
+  );
 }
 
 /**
@@ -138,14 +216,8 @@ export class ErrorBoundary extends Component<Props, State> {
  * новая версия) или пропала связь. Стек ошибки здесь игроку ничего не скажет, а совет нужен один —
  * обновить страницу. Обновляем с сохранением и честно говорим, если записать не вышло.
  */
-function ChunkErrorCard({ label, onRetry }: { label?: string; onRetry: () => void }) {
-  const [phase, setPhase] = useState<'idle' | 'saving' | 'unsaved'>('idle');
-
-  const reload = async () => {
-    setPhase('saving');
-    if (!(await saveAndReload())) setPhase('unsaved');
-  };
-
+function ChunkErrorCard({ label, error, onRetry }: { label?: string; error: Error; onRetry: () => void }) {
+  const offline = isOfflineChunkError(error);
   return (
     <div className="panel w-full max-w-lg overflow-hidden">
       <div className="panel-header">
@@ -157,32 +229,21 @@ function ChunkErrorCard({ label, onRetry }: { label?: string; onRetry: () => voi
         </div>
       </div>
       <div className="space-y-3 p-4">
-        <p className="text-xs text-content-muted">
-          {phase === 'unsaved'
-            ? 'Сохранить игру не удалось: сервер не ответил. Подождите минуту и попробуйте ещё раз — или обновите страницу без сохранения, тогда пропадёт сделанное после последнего автосохранения.'
-            : 'Похоже, вышла новая версия игры или пропала связь. Обновите страницу: игра сохранится и откроется на том же месте.'}
-        </p>
-        <div className="flex flex-wrap gap-2">
-          <button
-            type="button"
-            onClick={() => void reload()}
-            disabled={phase === 'saving'}
-            className="btn-primary flex-1"
-          >
-            <RefreshCw size={14} />
-            {phase === 'saving' ? 'Сохраняю…' : 'Обновить страницу'}
-          </button>
-          {phase === 'unsaved' ? (
-            <button type="button" onClick={() => window.location.reload()} className="btn-danger flex-1">
-              Обновить без сохранения
-            </button>
-          ) : (
-            <button type="button" onClick={onRetry} disabled={phase === 'saving'} className="btn flex-1">
-              <RotateCcw size={14} />
-              Попробовать снова
-            </button>
-          )}
-        </div>
+        {offline ? (
+          <OfflineNote onBack={onRetry} />
+        ) : (
+          <>
+            <p className="text-xs text-content-muted">
+              Вышла новая версия игры или на минуту пропадала связь. Обновите страницу: игра сначала сохранится.
+            </p>
+            <ReloadButtons text="Сохранить и обновить" primary>
+              <button type="button" onClick={onRetry} className="btn flex-1">
+                <RotateCcw size={14} />
+                Попробовать снова
+              </button>
+            </ReloadButtons>
+          </>
+        )}
       </div>
     </div>
   );
@@ -228,7 +289,7 @@ export function WindowBoundary({
         <Modal open onClose={onClose} title={label} size="md">
           {isChunkLoadError(error) ? (
             <div className="p-4">
-              <ChunkErrorCard onRetry={reset} />
+              <ChunkErrorCard error={error} onRetry={reset} />
             </div>
           ) : (
             <div className="space-y-3 p-4">
@@ -242,6 +303,7 @@ export function WindowBoundary({
                 <RotateCcw size={14} />
                 Попробовать снова
               </button>
+              <ReportButton label={label} error={error} onReport={onClose} />
             </div>
           )}
         </Modal>

@@ -13,11 +13,11 @@
 
 import type { GameState } from '../gameTypes';
 import { plural } from '../i18n/plural';
-import { formatMultiplier, formatNumber, formatPercent } from '../math/format';
-import { BASE_SHIELD_ID, BASE_TURRET_ID } from './baseDefenseStatus';
+import { formatCountdown, formatMultiplier, formatNumber, formatPercent } from '../math/format';
+import { BASE_SHIELD_ID, BASE_TURRET_ID, type DefenseWorks } from './baseDefenseStatus';
 import { buildingCostMultiplierOf, nextCopyCost } from './buildingPrice';
 import { formatPoints } from './confirmTexts';
-import type { CurrentWave, NextWave } from './waveForecast';
+import type { NextWave, WaveOutlook } from './waveForecast';
 import { isCleanWave, type WaveReport } from './waveThreat';
 
 /** Здание, которое поднимает накопитель и доступно с первой минуты. */
@@ -59,9 +59,9 @@ export function defenseStorageHint(state: DefenseAdviceInput): string | null {
  * Чем кончится следующая волна. Расчёт — по средней волне, поэтому «около». Сколько врагов долетит, не
  * говорим: «прорвутся 10 из 10» при потере в один процент пугало впустую (bigplan 73).
  */
-export function waveVerdict({ verdict, outcome, armed }: NextWave): string {
+export function waveVerdict({ verdict, hullLost, armed }: WaveOutlook): string {
   if (verdict === 'holds') return armed ? 'Обороны хватает: отобьётся без потерь.' : 'Эту волну база переживёт и без обороны.';
-  const lost = `корпус потеряет около ${formatPoints(Math.ceil(outcome.hullLost))}`;
+  const lost = `корпус потеряет около ${formatPoints(Math.ceil(hullLost))}`;
   if (!armed) return `Обороны нет: ${lost}. Нужны турель или щит.`;
   return verdict === 'leaks'
     ? `Обороны впритык: ${lost}.`
@@ -72,15 +72,39 @@ export function waveVerdict({ verdict, outcome, armed }: NextWave): string {
  * Первая строка «Боя» — ответ одной фразой, крупно (bigplan 73). Причина и чего не хватает — ниже, числами и
  * кнопками: совет «нужно больше турелей» словами рядом с кнопкой «+ Турель» был бы сказан дважды.
  */
-export function waveHeadline({ verdict, outcome, armed }: NextWave): string {
+export function waveHeadline({ verdict, hullLost, armed }: WaveOutlook): string {
   if (verdict === 'holds') return armed ? 'Выдержит без потерь' : 'Переживёт и без обороны';
-  const lost = `корпус потеряет ≈ ${formatPoints(Math.ceil(outcome.hullLost))}`;
+  const lost = `корпус потеряет ≈\u00a0${formatPoints(Math.ceil(hullLost))}`;
   return `${armed ? (verdict === 'leaks' ? 'Впритык' : 'Не выдержит') : 'Обороны нет'}: ${lost}`;
 }
 
-/** То же о волне, которая идёт сейчас. */
-export function currentWaveHeadline({ holds, hullLost }: CurrentWave): string {
-  return holds ? 'Оборона держит' : `Не держит: корпус потеряет ≈ ${formatPoints(Math.ceil(hullLost))}`;
+/**
+ * То же о волне, которая идёт сейчас, — в «Бою» и на плашке над картой. У плашки были свои слова, и «ОБОРОНА НЕ ДЕРЖИТ»
+ * висело зелёным, пока шапка писала «держим» (bigplan 77).
+ */
+export function currentWaveHeadline({ verdict, hullLost, armed }: WaveOutlook): string {
+  if (verdict === 'holds') return armed ? 'Оборона держит' : 'Корпус выдержит и без обороны';
+  const lost = `корпус потеряет ≈\u00a0${formatPoints(Math.ceil(hullLost))}`;
+  return `${armed ? (verdict === 'leaks' ? 'Впритык' : 'Оборона не держит') : 'Обороны нет'}: ${lost}`;
+}
+
+/**
+ * Что строится и успеет ли к волне (bigplan 77). Без этой строки три поставленные турели не были видны в «Бою» вовсе:
+ * казалось, что постройка не удалась. `fighting` — волна уже идёт, и стройка поможет только следующей.
+ */
+export function worksLine({ turrets, shields, readyAt, inTime }: DefenseWorks, now: number, fighting: boolean): string {
+  const total = turrets + shields;
+  const what = [
+    turrets > 0 && `${turrets} ${plural(turrets, 'турель', 'турели', 'турелей')}`,
+    shields > 0 && `${shields} ${plural(shields, 'щит', 'щита', 'щитов')}`,
+  ].filter(Boolean).join(' и ');
+  const verb = total === 1 ? 'Строится' : 'Строятся';
+  const left = `через ${formatCountdown(Math.max(0, readyAt - now))}`;
+  const ready = total === 1 ? 'будет в строю' : 'все будут в строю';
+  if (fighting) return `${verb} ${what}: ${ready} ${left}, к следующей волне.`;
+  if (inTime === total) return `${verb} ${what}: ${ready} ${left}, до волны. Ответ выше — уже с ${total === 1 ? 'этим зданием' : 'ними'}.`;
+  if (inTime === 0) return `${verb} ${what}: ${ready} ${left}, к этой волне не ${plural(total, 'успеет', 'успеют', 'успеют')}.`;
+  return `${verb} ${what}: к волне ${plural(inTime, 'успеет', 'успеют', 'успеют')} ${inTime}, последнее здание — ${left}.`;
 }
 
 /** Почему волна такая, а не другая. */

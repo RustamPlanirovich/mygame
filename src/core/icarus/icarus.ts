@@ -25,8 +25,20 @@ const CHANNELS_BY_VERBOSITY: Record<IcarusVerbosity, readonly IcarusChannel[]> =
   critical: ['critical'],
 };
 
-/** Пауза между репликами. Критические её не соблюдают: угроза не ждёт очереди. */
-export const MIN_GAP_MS = 12_000;
+/**
+ * Пауза между объяснениями. Было 12 секунд: новая глава начиналась с рынка, контрактов, влияния и культуры за 38
+ * секунд, и дочитать не успевали ни одного (bigplan 77).
+ */
+export const MIN_GAP_MS = 75_000;
+
+/** Пауза перед новостью и важным, но не срочным: открылся раздел, пройдена глава, жила на исходе. */
+export const NEWS_GAP_MS = 20_000;
+
+/** Сколько реплика ждёт после предыдущей. Тревога не ждёт: угроза не стоит в очереди. */
+function gapBefore(line: IcarusLine): number {
+  if (line.channel === 'critical') return line.alarm ? 0 : NEWS_GAP_MS;
+  return line.news ? NEWS_GAP_MS : MIN_GAP_MS;
+}
 
 /** Пауза между репликами пролога — он должен читаться, а не мелькать. */
 export const PROLOGUE_GAP_MS = 3_500;
@@ -107,10 +119,13 @@ export function rearmedKeys(state: GameState, said: Readonly<Record<string, numb
   }).map((line) => rearmKey(line.id));
 }
 
-/** Совет уже исполнен — звать туда же незачем. Реплики без такого условия кнопку сохраняют. */
+/**
+ * Совет уже исполнен — звать туда же незачем. «Объяснять уже нечего» (`obsolete`) — то же самое: реплика, которую
+ * сейчас не сказали бы, не должна и стоять над картой. Реплики без этих условий кнопку сохраняют.
+ */
 export function isAdviceSettled(lineId: string, state: GameState): boolean {
   const line = ICARUS_LINES.find((l) => l.id === lineId) ?? PROLOGUE_LINES.find((l) => l.id === lineId);
-  return safe(line?.settled, state);
+  return safe(line?.settled, state) || safe(line?.obsolete, state);
 }
 
 type SaidEntry = GameState['icarus']['log'][number];
@@ -155,7 +170,7 @@ export function obsoleteLines(
  *
  * Порядок решений:
  *   1. пролог, если он ещё не досказан, — строго по order и со своей паузой;
- *   2. иначе: фильтр по плотности → готовности → условию, и первая по списку.
+ *   2. иначе: фильтр по плотности → готовности → условию, и первая по списку, чья пауза уже прошла.
  * Внутри ICARUS_LINES порядок массива и есть приоритет, поэтому угрозы стоят выше
  * объяснений: при одновременном срабатывании звучит то, что важнее.
  */
@@ -182,19 +197,18 @@ export function selectIcarusLine(input: IcarusSelectInput): IcarusSelection | nu
   );
   if (candidates.length === 0) return null;
 
-  // Критическое пробивает паузу; всё остальное её ждёт.
-  const critical = candidates.find((line) => line.channel === 'critical');
-  if (critical) return { line: critical, isPrologue: false };
-
-  if (lastSpokeAt > 0 && nowMs - lastSpokeAt < MIN_GAP_MS) return null;
-  return { line: candidates[0], isPrologue: false };
+  // Критическое — раньше прочего. Свою паузу выдерживает каждая: короткую — новость, длинную — объяснение.
+  const silence = lastSpokeAt > 0 ? nowMs - lastSpokeAt : Infinity;
+  const due = candidates.filter((line) => silence >= gapBefore(line));
+  const line = due.find((candidate) => candidate.channel === 'critical') ?? due[0];
+  return line ? { line, isPrologue: false } : null;
 }
 
 /**
  * Пометить пролог прозвучавшим, ничего не показывая.
  *
  * Нужно при загрузке сейва, сделанного ДО появления ИКАРа: у такого сейва пустой `said`,
- * и без этого игрок с развитой базой внезапно услышал бы «энергии на четыре минуты».
+ * и без этого игрок с развитой базой внезапно услышал бы «энергии — на пару построек».
  * Пролог — про первые секунды забега, и для чужого забега он ложь.
  */
 export function markPrologueSeen(

@@ -130,6 +130,15 @@ export function assetsOf(html) {
 }
 
 /**
+ * Главный файл страницы. Имя содержит хеш всего кода: другое имя — другая игра. По нему открытая вкладка узнаёт о
+ * выкатке (bigplan 77); дата сборки не годится — пересборка того же кода меняет её, а обновляться незачем.
+ */
+export function entryOf(html) {
+  const tag = html.match(/<script\b[^>]*\btype="module"[^>]*>/)?.[0] ?? '';
+  return tag.match(/\bsrc="\/(assets\/[^"?#]+)"/)?.[1] ?? null;
+}
+
+/**
  * Целостность сборки для /api/health: есть ли index.html и всё, что он подключает, и из какого
  * коммита она собрана (build.json пишет tools/publish-dist.mjs).
  *
@@ -141,14 +150,14 @@ export function createBuildInfo(distDir, { cacheMs = 5_000 } = {}) {
 
   const load = async () => {
     const meta = await readFile(path.join(distDir, 'build.json'), 'utf8').then(JSON.parse).catch(() => ({}));
-    const info = { ok: false, missing: [], commit: meta.commit ?? null, builtAt: meta.builtAt ?? null };
+    const info = { ok: false, missing: [], commit: meta.commit ?? null, builtAt: meta.builtAt ?? null, entry: null };
     const html = await readFile(path.join(distDir, 'index.html'), 'utf8').catch(() => null);
     if (html === null) return { ...info, missing: ['index.html'] };
     for (const file of assetsOf(html)) {
       const exists = await access(path.join(distDir, file)).then(() => true, () => false);
       if (!exists) info.missing.push(file);
     }
-    return { ...info, ok: info.missing.length === 0 };
+    return { ...info, entry: entryOf(html), ok: info.missing.length === 0 };
   };
 
   return {

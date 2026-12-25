@@ -12,3 +12,6 @@ export function useMediaQuery(query: string): boolean {
   );
   return useSyncExternalStore(subscribe, () => window.matchMedia(query).matches);
 }
+
+/** Окно невысокое: развёрнутые цель и лог ИКАРа вместе не помещаются (bigplan 77). */
+export const ONE_CARD_SCREEN = '(max-height: 800px)';
