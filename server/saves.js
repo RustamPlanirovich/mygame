@@ -883,3 +883,6 @@ async function slotNameGuard(work) {
     throw e;
   }
 }
+
+// Возврат версии игроку из админки идёт той же дорогой, что и кнопка самого игрока (server/admin-saves.js, bigplan 77).
+export { inTransaction, openCopy };

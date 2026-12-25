@@ -245,7 +245,10 @@ export function createContactRoutes(app, pool, authMiddleware, guard, character)
 
   app.get('/api/admin/contact/:playerId', authMiddleware, guard('moderator'), handle(async (req, res) => {
     const id = threadId(req);
-    res.json({ ok: true, messages: id === null ? [] : await readMessages(pool, id) });
+    // Имя — вместе с перепиской: игрока, который ещё не писал, в очереди нет (bigplan 77).
+    const { rows } = await pool.query(`SELECT u.email, ${playerNameSql('u')} AS player_name FROM users u WHERE u.id = $1`, [id]);
+    if (rows.length === 0) return void refuse(res, 404, 'PLAYER_NOT_FOUND', 'Такого игрока нет.');
+    res.json({ ok: true, player: { playerName: rows[0].player_name, email: rows[0].email }, messages: await readMessages(pool, id) });
   }));
 
   /**
@@ -256,6 +259,9 @@ export function createContactRoutes(app, pool, authMiddleware, guard, character)
     const [id, seenId] = [threadId(req), parseMessageId(req.body?.seenId)];
     const message = normalizeMessage(req.body?.message, MAX_CONTACT_LENGTH);
     if (!message || seenId === null) return void refuse(res, 400, 'INVALID_MESSAGE', 'Сообщение пустое или слишком длинное.');
+    // Первым может написать и персонал — из карточки игрока (bigplan 77). Служебному счёту писать некуда.
+    await pool.query(
+      `INSERT INTO contact_threads (player_id) SELECT id FROM users WHERE id = $1 AND NOT service_account ON CONFLICT (player_id) DO NOTHING`, [id]);
     const { rows } = await pool.query(
       `WITH thread AS (
          UPDATE contact_threads SET handled_id = GREATEST(handled_id, $3), updated_at = NOW(),

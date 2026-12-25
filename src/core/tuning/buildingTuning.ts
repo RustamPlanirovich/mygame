@@ -94,8 +94,10 @@ export function parseBuildingTuningKey(key: string): BuildingTuningKey | null {
     if (field in TEXT_FIELDS) return { buildingId, field: field as TextField, kind: 'text' };
     return null;
   }
-  if (parts.length !== 3 || !sub || !ID_RE.test(sub)) return null;
-  if (field in MAP_FIELDS) return { buildingId, field: field as MapField, resource: sub, kind: 'map' };
+  if (parts.length !== 3 || !sub) return null;
+  if (field in MAP_FIELDS) return ID_RE.test(sub) ? { buildingId, field: field as MapField, resource: sub, kind: 'map' } : null;
+  // Имена полей боя — с заглавной внутри (`shieldMaxHp`): проверка «как у id ресурса» их не пускала, и щит с расходом
+  // энергии в форме здания просто не появлялись (bigplan 77).
   if (field in NESTED_FIELDS && sub in NESTED_FIELDS[field as NestedField]) {
     return { buildingId, field: field as NestedField, sub, kind: 'nested' };
   }

@@ -107,6 +107,10 @@ export function selectAckableGrants<T extends { grantId: string }>(
   return grants.filter((g) => persistedGrantIds.has(g.grantId)).map((g) => g.grantId);
 }
 
+/** Причина стоит первой: «Изменение от администратора» без неё читалось как сбой (bigplan 77). */
+export const grantMessage = (summary: string, note: string | null | undefined): string =>
+  [note && `Причина: ${note}${/[.!?…]$/.test(note) ? '' : '.'}`, summary].filter(Boolean).join(' ');
+
 /** Есть ли что применять. */
 export function isEmptyGrant(parsed: ParsedGrant): boolean {
   return (

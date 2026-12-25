@@ -63,6 +63,7 @@ export async function initAiConnectionTable(pool) {
       key_tail TEXT,
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+    ALTER TABLE ai_connection ADD COLUMN IF NOT EXISTS price_per_million NUMERIC;
   `);
 }
 
@@ -73,6 +74,8 @@ const describe = (row) => ({
   model: row?.model ?? '',
   hasKey: Boolean(row?.api_key),
   keyTail: row?.key_tail ?? null,
+  // Цену знает только владелец счёта у провайдера; по ней админка показывает расход деньгами (bigplan 77).
+  pricePerMillion: row?.price_per_million == null ? null : Number(row.price_per_million),
   updatedAt: row ? new Date(row.updated_at).getTime() : null,
 });
 
@@ -138,7 +141,7 @@ export function createAiConnectionRoutes(app, pool, authMiddleware, { guard, aud
     res.json({ ok: true, connection: describe(await readRow(pool)) });
   }));
 
-  /** `apiKey` не прислан — прежний остаётся, пустая строка — удалить. */
+  /** `apiKey` не прислан — прежний остаётся, пустая строка — удалить. С ценой так же: не прислана — прежняя, null — убрать. */
   app.put('/api/admin/ai-connection', authMiddleware, guard('admin'), handle(async (req, res) => {
     const baseUrl = normalizeBaseUrl(req.body?.baseUrl);
     if (!baseUrl) return void refuse(res, 400, 'INVALID_URL', 'Адрес должен начинаться с https:// и вести на сервер провайдера.');
@@ -147,6 +150,10 @@ export function createAiConnectionRoutes(app, pool, authMiddleware, { guard, aud
     const { apiKey } = req.body;
     if (apiKey !== undefined && (typeof apiKey !== 'string' || apiKey.length > 500 || /[^\x21-\x7e]/.test(apiKey.trim()))) {
       return void refuse(res, 400, 'INVALID_KEY', 'В ключе лишние символы: скопируйте его ещё раз.');
+    }
+    const { pricePerMillion } = req.body;
+    if (pricePerMillion != null && (typeof pricePerMillion !== 'number' || !(pricePerMillion >= 0 && pricePerMillion <= 10_000))) {
+      return void refuse(res, 400, 'INVALID_PRICE', 'Цена — число от 0 до 10 000 $ за миллион токенов.');
     }
 
     const row = await readRow(pool);
@@ -157,15 +164,18 @@ export function createAiConnectionRoutes(app, pool, authMiddleware, { guard, aud
     const key = apiKey?.trim();
     const stored = apiKey === undefined ? row?.api_key ?? null : key ? encryptKey(key) : null;
     const tail = apiKey === undefined ? row?.key_tail ?? null : key ? key.slice(-4) : null;
+    const price = pricePerMillion === undefined ? row?.price_per_million ?? null : pricePerMillion;
     const { rows } = await pool.query(
-      `INSERT INTO ai_connection (id, base_url, model, api_key, key_tail) VALUES (1, $1, $2, $3, $4)
+      `INSERT INTO ai_connection (id, base_url, model, api_key, key_tail, price_per_million) VALUES (1, $1, $2, $3, $4, $5)
        ON CONFLICT (id) DO UPDATE SET base_url = EXCLUDED.base_url, model = EXCLUDED.model,
-         api_key = EXCLUDED.api_key, key_tail = EXCLUDED.key_tail, updated_at = NOW()
+         api_key = EXCLUDED.api_key, key_tail = EXCLUDED.key_tail,
+         price_per_million = EXCLUDED.price_per_million, updated_at = NOW()
        RETURNING *`,
-      [baseUrl, model, stored, tail]
+      [baseUrl, model, stored, tail, price]
     );
     await audit(req, 'ai.connection', null, {
       baseUrl, model, key: apiKey === undefined ? 'прежний' : key ? 'новый' : 'удалён',
+      ...(pricePerMillion !== undefined && { pricePerMillion }),
     });
     res.json({ ok: true, connection: describe(rows[0]) });
   }));

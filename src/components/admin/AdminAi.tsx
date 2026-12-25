@@ -1,5 +1,5 @@
 /**
- * Подключение к нейросети (bigplan.md, пункт 65): адрес провайдера, модель и ключ.
+ * ИИ и персонажи (bigplan 65, 77): сколько потрачено, адрес провайдера, модель, цена и ключ; рядом — персонажи.
  *
  * Ключ сюда только вводят. Обратно сервер отдаёт последние четыре знака — убедиться, что сохранён тот.
  */
@@ -17,16 +17,22 @@ import {
   type CharactersResponse,
 } from '../../utils/adminApi';
 import { formatWhen } from '../../utils/adminFormat';
+import { readTuningNumber, tuningNumberText } from '../../core/tuning/tuningText';
+import { askConfirm } from '../../features/confirmStore';
+import { costLine } from './aiCost';
 import { AdminCharacters, SignalmanOff } from './AdminCharacters';
 import { silentSignalman, type Character } from './characterStatus';
 
 /** `tested` — это ответ на «Проверить»: рядом с ним напоминаем о выключенном Связисте. */
 type Notice = { tone: 'accent' | 'danger'; title: string; text: string; tested?: boolean };
 
+const priceText = (price: number | null) => (price === null ? '' : tuningNumberText(price));
+
 export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
   const [saved, setSaved] = useState<AiConnection | null>(null);
   const [baseUrl, setBaseUrl] = useState('');
   const [model, setModel] = useState('');
+  const [price, setPrice] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
@@ -47,6 +53,7 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
     setSaved(connection);
     setBaseUrl(connection.baseUrl);
     setModel(connection.model);
+    setPrice(priceText(connection.pricePerMillion));
     setApiKey('');
   }, []);
 
@@ -66,13 +73,23 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
     );
   }
 
-  const changed = saved !== null && (baseUrl !== saved.baseUrl || model !== saved.model || apiKey !== '');
+  const changed = saved !== null && (baseUrl !== saved.baseUrl || model !== saved.model || price !== priceText(saved.pricePerMillion) || apiKey !== '');
 
   const save = (key: string | undefined, title: string) =>
     void run('Не сохранено', async () => {
-      show((await saveAiConnection({ baseUrl, model, apiKey: key })).connection);
+      const read = price.trim() === '' ? null : readTuningNumber({ kind: 'number', min: 0, max: 10_000, unit: '$' }, price);
+      if (read && (!read.ok || read.note)) throw new Error(`Цена: ${read.ok ? read.note : read.reason}`);
+      show((await saveAiConnection({ baseUrl, model, apiKey: key, pricePerMillion: read?.ok ? Number(read.value) : null })).connection);
       return { tone: 'accent', title, text: key === '' ? 'Запросы к нейросети остановлены.' : 'Нажмите «Проверить», чтобы убедиться, что провайдер отвечает.' };
     });
+
+  const forget = () =>
+    void askConfirm({
+      title: 'Удалить ключ провайдера?',
+      message: 'Персонажи сразу перестанут отвечать, на вопросы в «Связи» отвечать будете вы. Вернуть ключ можно только вводом заново.',
+      confirmText: 'Удалить ключ',
+      type: 'warning',
+    }).then((agreed) => { if (agreed) save('', 'Ключ удалён'); });
 
   const test = () =>
     void run('Не работает', async () => {
@@ -90,10 +107,17 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
   const silent = silentSignalman(characters?.characters, saved?.hasKey);
 
   return (
-    <div className="max-w-xl space-y-3">
+    <div className="space-y-3">
+      {characters && saved && (
+        <p className="text-sm text-content-primary">
+          {costLine(characters.usage, saved.pricePerMillion)}
+          {saved.pricePerMillion === null && <span className="text-content-muted"> · укажите цену, чтобы видеть деньги</span>}
+        </p>
+      )}
       {notice && <Alert tone={notice.tone} title={notice.title}>{notice.text}</Alert>}
       {notice?.tested && silent && <SignalmanOff character={silent} busy={busy} onEnable={() => enable(silent)} />}
 
+      <AdminCharacters data={characters} onChange={setCharacters} hasKey={saved?.hasKey}>
       <Panel title="Провайдер" icon={<BrainCircuit size={14} />}>
         <form
           className="space-y-3"
@@ -128,6 +152,19 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
             />
           </label>
           <label className="block space-y-1 text-xs text-content-secondary">
+            <span>Цена за миллион токенов, $</span>
+            <input
+              className="input input-xs w-full"
+              value={price}
+              onChange={(e) => setPrice(e.target.value)}
+              placeholder="не указана"
+              inputMode="decimal"
+            />
+            <span className="block text-2xs text-content-faint">
+              Есть на странице цен провайдера. Нужна только этой вкладке: показать расход деньгами.
+            </span>
+          </label>
+          <label className="block space-y-1 text-xs text-content-secondary">
             <span>Ключ</span>
             <input
               className="input input-xs w-full"
@@ -155,7 +192,7 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
               {busy ? 'Подождите…' : 'Проверить'}
             </button>
             {saved?.hasKey && (
-              <button type="button" className="btn-ghost btn-xs" disabled={busy} onClick={() => save('', 'Ключ удалён')}>
+              <button type="button" className="btn btn-xs order-last ml-auto text-danger" disabled={busy} onClick={forget}>
                 Удалить ключ
               </button>
             )}
@@ -165,11 +202,10 @@ export function AdminAi({ viewerRole }: { viewerRole: AdminRole }) {
           </div>
         </form>
         <p className="mt-3 text-2xs text-content-faint">
-          Ключ никого не включает: персонажей включают ниже, по одному. AI-оракул биржи берёт свой из настроек сервера и отсюда не меняется.
+          Ключ никого не включает: персонажей включают в списке, по одному. Прогнозы биржи берут свой ключ из настроек сервера, отсюда он не меняется.
         </p>
       </Panel>
-
-      <AdminCharacters data={characters} onChange={setCharacters} hasKey={saved?.hasKey} />
+      </AdminCharacters>
     </div>
   );
 }

@@ -18,6 +18,10 @@
 
 import { create } from 'zustand';
 import * as adminApi from '../utils/adminApi';
+import { describeGrant, parseGrantDeltas, type GrantOutcome } from '../core/systems/adminGrant';
+import { describeApplied } from '../core/systems/grantForm';
+import { resourceLabel } from '../core/i18n/label';
+import type { VaultChange } from './savePolicy';
 import {
   AdminApiError,
   type AdminAnnouncement,
@@ -55,9 +59,9 @@ export interface PlayersQueryState {
 
 export interface AuditFiltersState {
   action: string;
-  /** Пустая строка — фильтр не задан. Хранится строкой, потому что это поле ввода. */
-  adminId: string;
-  targetUserId: string;
+  /** Почта или имя: кого касалась запись и кто её сделал. Пустая строка — фильтр не задан. */
+  target: string;
+  admin: string;
   limit: number;
   offset: number;
 }
@@ -105,6 +109,13 @@ interface AdminActions {
   /** Ссылка сброса пароля для игрока; null — отказ (текст ошибки в action). */
   issueResetLink: () => Promise<adminApi.ResetLinkResponse | null>;
   grant: (payload: GrantRequest) => Promise<boolean>;
+  /** Вернуть игроку прежнюю версию. `askVault` — согласие на откат его сейфа, `shortText` — почему откатить нельзя. */
+  restoreSave: (
+    historyId: number,
+    when: string,
+    askVault: (changes: readonly VaultChange[]) => Promise<boolean>,
+    shortText: (changes: readonly VaultChange[]) => string,
+  ) => Promise<boolean>;
   cancelOrders: () => Promise<boolean>;
   patchPlayer: (patch: PlayerPatch) => Promise<boolean>;
   deletePlayer: (confirmEmail: string) => Promise<boolean>;
@@ -116,7 +127,8 @@ interface AdminActions {
 
   // --- объявления ---
   loadAnnouncements: (force?: boolean) => Promise<void>;
-  createAnnouncement: (payload: CreateAnnouncementRequest) => Promise<boolean>;
+  /** `id` — правка существующего, без него — новое. */
+  saveAnnouncement: (payload: CreateAnnouncementRequest, id?: number) => Promise<boolean>;
   removeAnnouncement: (id: number) => Promise<boolean>;
 
   // --- обслуживание ---
@@ -191,7 +203,8 @@ let auditSeq = 0;
 const DEFAULT_PLAYERS_QUERY: PlayersQueryState = {
   search: '',
   status: 'all',
-  sort: 'created_at',
+  // Кто играет сейчас, нужнее того, кто давно завёл счёт (bigplan 77).
+  sort: 'last_seen_at',
   order: 'desc',
   limit: 25,
   offset: 0,
@@ -199,20 +212,15 @@ const DEFAULT_PLAYERS_QUERY: PlayersQueryState = {
 
 const DEFAULT_AUDIT_FILTERS: AuditFiltersState = {
   action: '',
-  adminId: '',
-  targetUserId: '',
+  target: '',
+  admin: '',
   limit: 25,
   offset: 0,
 };
 
-/** Разбор поля-идентификатора из фильтра журнала. */
-function parseFilterId(raw: string): { ok: true; value: number | undefined } | { ok: false } {
-  const trimmed = raw.trim();
-  if (trimmed === '') return { ok: true, value: undefined };
-  const num = Number(trimmed);
-  if (!Number.isInteger(num) || num <= 0) return { ok: false };
-  return { ok: true, value: num };
-}
+/** Когда спросить, чем кончилась выдача игроку в игре: применяет её его вкладка, обычно за три-четыре секунды. */
+const GRANT_REPORT_DELAYS_MS = [4_000, 6_000, 15_000];
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const initialState = () => ({
   overview: null,
@@ -279,7 +287,7 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
     set({ action: { pending: name, error: null, code: null, result: null } });
     try {
       const result = await call();
-      set({ action: { pending: null, error: null, code: null, result: describe(result) } });
+      set({ action: { pending: null, error: null, code: null, result: describe(result) || null } });
       await afterSuccess?.(result);
       return true;
     } catch (error) {
@@ -287,6 +295,26 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
         action: { pending: null, error: errText(error), code: errCode(error), result: null },
       });
       return false;
+    }
+  }
+
+  /**
+   * Чем кончилась выдача на самом деле. Склад игрока в игре знает только его вкладка: «отправлено» ещё не значит, что
+   * влезло. Она пишет итог в журнал, оттуда и берём; не ответила — остаётся прежнее «отправлено».
+   */
+  async function reportGrant(playerId: number, grantId: string): Promise<void> {
+    for (const delay of GRANT_REPORT_DELAYS_MS) {
+      await wait(delay);
+      if (get().selectedPlayerId !== playerId) return;
+      await get().actions.loadDetail(true);
+      const report = get().detail?.auditLog.find((entry) => entry.action === 'player.grant_applied' && entry.details?.grantId === grantId)
+        ?.details as (Partial<GrantOutcome> & { requested?: Record<string, string> }) | undefined;
+      if (!report) continue;
+      const { action } = get();
+      if (!report.applied || action.pending !== null || action.error !== null) return;
+      const text = describeGrant(parseGrantDeltas(report.requested), { applied: report.applied, clamped: report.clamped ?? [] }, resourceLabel);
+      set({ action: { ...idleAction(), result: `Применено у игрока. ${text || 'Запасы не изменились.'}` } });
+      return;
     }
   }
 
@@ -518,24 +546,39 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
       return runAction(
         'grant',
         () => adminApi.grantToPlayer(id, payload),
-        (r) => {
-          /*
-           * Две ветки ответа (bigplan.md, пункт 9). Формулировки разные намеренно: «в очереди»
-           * означает, что сейв ещё не содержит начисления, и админ не должен принять это за
-           * готовый результат — раньше он видел «выдано», а выдача терялась под автосохранением.
-           */
-          if (r.queued) {
-            const fields = Object.keys(r.deltas ?? {}).length;
-            return `${r.message ?? 'Начисление поставлено в очередь.'} Полей: ${fields}.`;
-          }
-          const applied = Object.keys(r.applied ?? {}).length;
-          const parts = [`изменено полей: ${applied}`];
-          if (r.skipped?.length) parts.push(`пропущено: ${r.skipped.length}`);
-          if (r.clamped?.length) parts.push(`обрезано складом: ${r.clamped.join(', ')}`);
-          return `Выдача применена к сохранению #${r.saveId} — ${parts.join('; ')}`;
-        },
+        /*
+         * Две ветки ответа (bigplan.md, пункт 9). «В очереди» — сейв ещё без начисления, и принять это за готовый
+         * результат администратор не должен. «Изменено полей: 2» при полном складе тоже врало: теперь — что было и стало.
+         */
+        (r) => (r.queued ? r.message ?? 'Начисление поставлено в очередь.' : describeApplied(r, resourceLabel)),
         // Меняется только сохранение — список игроков и сводка не затронуты.
+        async (r) => {
+          await get().actions.loadDetail(true);
+          invalidate('audit');
+          if (r.queued && r.streamConnected && r.grantId) void reportGrant(id, r.grantId);
+        },
+      );
+    },
+
+    async restoreSave(historyId, when, askVault, shortText) {
+      const id = get().selectedPlayerId;
+      if (id === null) return false;
+      return runAction(
+        'restore-save',
         async () => {
+          try {
+            return await adminApi.restorePlayerSave(id, historyId);
+          } catch (e) {
+            const changes = e instanceof AdminApiError ? (e.details.changes as VaultChange[] | undefined) : undefined;
+            if (!changes) throw e;
+            if (errCode(e) !== 'VAULT_ROLLBACK_CONFIRM') throw new Error(shortText(changes));
+            // Отказался — это не ошибка: ничего не произошло, и говорить не о чем.
+            return (await askVault(changes)) ? adminApi.restorePlayerSave(id, historyId, changes) : null;
+          }
+        },
+        (r) => (r ? `Возвращена версия: ${when}. То, что было до возврата, — первой строкой в прежних версиях.` : ''),
+        async (r) => {
+          if (!r) return;
           await get().actions.loadDetail(true);
           invalidate('audit');
         },
@@ -548,7 +591,8 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
       return runAction(
         'cancel-orders',
         () => adminApi.cancelAllOrders(id),
-        (r) => `Отменено ордеров: ${r.cancelled}`,
+        (r) =>
+          r.cancelled === 0 ? 'Открытых заявок не было.' : `Снято заявок: ${r.cancelled}. Деньги и товары из них вернутся игроку в сейф биржи в течение минуты.`,
         async () => {
           // Открытые ордера показаны и в карточке, и в списке.
           await Promise.all([get().actions.loadDetail(true), get().actions.loadPlayers(true)]);
@@ -596,22 +640,13 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
       if (state.auditMeta.loading && !force) return;
       if (!force && state.auditMeta.loadedAt !== null) return;
 
-      const adminId = parseFilterId(state.auditFilters.adminId);
-      const targetUserId = parseFilterId(state.auditFilters.targetUserId);
-      if (!adminId.ok || !targetUserId.ok) {
-        set({
-          auditMeta: failedSection('ID администратора и игрока должны быть целыми числами больше нуля.'),
-        });
-        return;
-      }
-
       const seq = ++auditSeq;
       set({ auditMeta: busySection(state.auditMeta) });
       try {
         const response = await adminApi.getAudit({
           action: state.auditFilters.action || undefined,
-          adminId: adminId.value,
-          targetUserId: targetUserId.value,
+          target: state.auditFilters.target.trim(),
+          admin: state.auditFilters.admin.trim(),
           limit: state.auditFilters.limit,
           offset: state.auditFilters.offset,
         });
@@ -654,11 +689,11 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
       }
     },
 
-    async createAnnouncement(payload) {
+    async saveAnnouncement(payload, id) {
       return runAction(
-        'announcement-create',
-        () => adminApi.createAnnouncement(payload),
-        (r) => `Объявление «${r.announcement.title}» опубликовано`,
+        'announcement-save',
+        () => (id === undefined ? adminApi.createAnnouncement(payload) : adminApi.updateAnnouncement(id, payload)),
+        (r) => `Объявление «${r.announcement.title}» ${id === undefined ? 'опубликовано' : 'исправлено'}`,
         async () => {
           await get().actions.loadAnnouncements(true);
           invalidate('overview', 'audit');
@@ -687,13 +722,13 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
         let text: string;
         if (kind === 'expire-orders') {
           const r = await adminApi.maintenanceExpireOrders();
-          text = `истекло ордеров: ${r.expiredCount}`;
+          text = `Закрыто заявок: ${r.expiredCount}`;
         } else if (kind === 'cleanup-sessions') {
           const r = await adminApi.maintenanceCleanupSessions();
-          text = `удалено сессий: ${r.removedCount}`;
+          text = `Удалено записей: ${r.removedCount}`;
         } else {
           const r = await adminApi.maintenanceOracleRefresh();
-          text = `оракул обновлён за ${r.durationMs} мс, наборов: ${r.oracle.length}`;
+          text = `Прогнозы обновлены за ${(r.durationMs / 1000).toFixed(1)} с`;
         }
         set((s) => ({
           maintenanceMeta: doneSection(),

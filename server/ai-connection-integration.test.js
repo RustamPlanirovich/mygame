@@ -74,6 +74,18 @@ describe.skipIf(!url)('Подключение нейросети — PostgreSQL'
     expect(await loadAiConnection(pool)).toBeNull();
   });
 
+  it('цена за токены хранится рядом с моделью: не прислали — прежняя, null — убрана, ерунду не берём', async () => {
+    await call(BOSS, 'PUT', { ...full, pricePerMillion: 0.42 });
+    expect((await call(BOSS, 'PUT', { baseUrl: full.baseUrl, model: 'other' })).connection.pricePerMillion).toBe(0.42);
+    for (const pricePerMillion of [-1, 20_000, '3', Number.NaN]) {
+      const refused = await call(BOSS, 'PUT', { ...full, pricePerMillion });
+      // NaN в JSON превращается в null, то есть в «убрать».
+      if (Number.isNaN(pricePerMillion)) expect(refused.connection.pricePerMillion).toBeNull();
+      else expect(refused).toMatchObject({ status: 400, error: 'INVALID_PRICE' });
+    }
+    expect((await call(BOSS, 'GET')).connection.pricePerMillion).toBeNull();
+  });
+
   it('модератор и игрок не видят настроек и не меняют их', async () => {
     for (const [method, path] of [['GET', ''], ['PUT', ''], ['POST', '/test']]) {
       expect((await call(HELPER, method, method === 'GET' ? undefined : full, path)).status, method + path).toBe(403);

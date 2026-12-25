@@ -174,3 +174,5 @@ export function createSaveSummaryRoutes(app, { pool, authMiddleware }) {
     return { versions };
   }));
 }
+
+export { summaries };

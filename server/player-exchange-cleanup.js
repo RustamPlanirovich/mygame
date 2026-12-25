@@ -50,7 +50,7 @@ export async function closePlayerExchange(client, playerId, { character = false 
   const isCharacter = Boolean(account.rows[0]?.ai_character);
   if (account.rows[0]?.service_account && !(isCharacter && character)) {
     throw Object.assign(new Error(isCharacter
-      ? 'Это персонаж сети: он удаляется в разделе «Нейросеть».'
+      ? 'Это персонаж сети: он удаляется в разделе «ИИ и персонажи».'
       : 'Это счёт гильдии торговцев: на нём держится биржа, удалить его нельзя.'),
     { status: 409, code: 'SERVICE_ACCOUNT' });
   }
