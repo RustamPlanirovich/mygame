@@ -45,9 +45,10 @@ export function formatBigNumber(value: number | Decimal, decimals: number = 2): 
   // Стандартные суффиксы (до e63)
   if (exponent < 63) {
     const tier = Math.floor(exponent / 3);
-    const suffix = SUFFIXES[tier];
-    const mantissa = num.div(Decimal.pow(10, tier * 3));
-    return mantissa.toFixed(decimals) + suffix;
+    const text = num.div(Decimal.pow(10, tier * 3)).toFixed(decimals);
+    // Округлилось до тысячи — это уже следующая буква: в шапке стояло «1000.00B» вместо «1.00T» (bigplan 77).
+    if (text.startsWith('1000') && SUFFIXES[tier + 1]) return (1).toFixed(decimals) + SUFFIXES[tier + 1];
+    return text + SUFFIXES[tier];
   }
   
   // Научная нотация для очень больших чисел

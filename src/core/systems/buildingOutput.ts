@@ -93,13 +93,17 @@ function cultureEffectText(effect: CultureBuildingEffect): string {
   }
 }
 
-/** Что даёт базе культурное здание. «Наука» — это очки исследований, поэтому уже переведена в них. */
-export function cultureText(buildingId: string): string | null {
+/**
+ * Что даёт базе культурное здание. «Наука» — это очки исследований, поэтому уже переведена в них. income — доля
+ * паспорта, которая доходит на деле: счастье и энергосеть. Без неё карточка обещала 2.00, а давала 2.30 (bigplan 77).
+ */
+export function cultureText(buildingId: string, income = 1): string | null {
   const def = isCultureBuilding(buildingId) ? getCultureBuilding(buildingId as CultureBuildingType) : undefined;
   if (!def) return null;
-  const research = def.sciencePerSecond.mul(scienceToResearchRate());
+  const culture = def.culturePerSecond.mul(income);
+  const research = def.sciencePerSecond.mul(scienceToResearchRate() * income);
   const parts = [
-    def.culturePerSecond.gt(0) ? `Культура +${formatNumber(def.culturePerSecond)}/с` : null,
+    culture.gt(0) ? `Культура +${formatNumber(culture)}/с` : null,
     research.gt(0) ? `ОИ +${formatNumber(research)}/с` : null,
     def.happinessBonus > 0 ? `Счастье +${def.happinessBonus}` : null,
     ...(def.specialEffects ?? []).map(cultureEffectText),

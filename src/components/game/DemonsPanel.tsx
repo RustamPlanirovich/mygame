@@ -6,6 +6,7 @@ import type { DemonId } from '../../core/gameTypes';
 import { DEMON_DEFS } from '../../core/constants/progression';
 import { isDemonUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
 import { demonMasteryProgress } from '../../core/systems/demonMastery';
+import { PlaceLink } from './PlaceLink';
 import { GameIcon, IconText } from '../ui/icons';
 import { BrokerIncome } from './market/BrokerCard';
 import { BrokerExclusions } from './market/BrokerExclusions';
@@ -41,7 +42,7 @@ export function DemonsPanel() {
     if (!demons.oracleRecommendationId || demons.oracleRecommendationRoiSeconds == null) return null;
     const b = buildings.find((x) => x.id === demons.oracleRecommendationId);
     if (!b) return null;
-    return { name: b.name, roi: Math.max(1, Math.ceil(demons.oracleRecommendationRoiSeconds)) };
+    return { id: b.id, name: b.name, roi: Math.max(1, Math.ceil(demons.oracleRecommendationRoiSeconds)) };
   }, [demons.oracleRecommendationId, demons.oracleRecommendationRoiSeconds, buildings]);
 
   return (
@@ -116,7 +117,8 @@ export function DemonsPanel() {
                   <div className="text-xs mt-1 px-1.5 py-1 rounded border border-accent/40 bg-accent/10">
                     {oracleHint ? (
                       <>
-                        <GameIcon icon="🔮" /> Строить: <span className="text-content-primary font-semibold">{oracleHint.name}</span>
+                        <GameIcon icon="🔮" /> Строить:{' '}
+                        <PlaceLink target={{ to: 'building', buildingId: oracleHint.id }}>{oracleHint.name}</PlaceLink>
                         {/* Не «окупится»: в первой главе продукцию некому продать, и кредитов за неё не придёт (bigplan 71). */}
                         <span className="text-content-secondary"> · вернёт свою цену продукцией за {formatDuration(oracleHint.roi)}</span>
                       </>

@@ -5,7 +5,7 @@ import { BUILDINGS_WITH_PROXIMITY } from '../constants/buildings';
 import type { TradeResourceType } from '../gameTypes';
 import { baseMarketPricesSnapshot } from './baseMarket';
 import { importEnergyPrice } from './marketPrice';
-import { tileTrade } from './tileTrade';
+import { hasTileTrade, tileTrade } from './tileTrade';
 
 const building = (id: string) => BUILDINGS_WITH_PROXIMITY.find((b) => b.id === id)!;
 const market = (open: TradeResourceType[]) => ({
@@ -24,6 +24,15 @@ describe('торговля здания за энергию', () => {
     expect(names(trade.inputs)).toContain('titanium');
     expect(names(trade.outputs)).toEqual(['titanium_alloy']);
     expect(trade.leftovers).toEqual([]);
+  });
+
+  it('настраивать нечего у панели и библиотеки, пока на них не осталось включённых переключателей', () => {
+    for (const id of ['solar_panel_mk1', 'library_mk1']) {
+      expect(hasTileTrade(building(id), undefined), id).toBe(false);
+      expect(hasTileTrade(building(id), { ice: { import: false } } as never), id).toBe(false);
+      expect(hasTileTrade(building(id), { ice: { import: true } } as never), id).toBe(true);
+    }
+    expect(hasTileTrade(building('steel_smelter_mk1'), undefined)).toBe(true);
   });
 
   it('закрытое рынком докупать нельзя, но включённое раньше выключить можно', () => {

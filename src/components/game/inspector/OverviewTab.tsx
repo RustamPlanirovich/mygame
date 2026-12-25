@@ -14,7 +14,7 @@ import {
 } from '../../../features/gameStore';
 import { askDestruction } from '../../../features/confirmStore';
 import { selectBuildings } from '../../../features/mapNavigation';
-import { aggregateCultureEffects, countCultureBuildings } from '../../../core/constants/cultureBuildings';
+import { aggregateCultureEffects, countCultureBuildings, isCultureBuilding } from '../../../core/constants/cultureBuildings';
 import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
 import { BUILDING_MODES } from '../../../core/gameTypes.buildings';
 import type { ResourceType } from '../../../core/gameTypes';
@@ -101,6 +101,8 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
   const hull = useGameStore((s) => hullOutputMultiplier(s.combat));
   // Лаборатории, фермы и культура: какую часть своего они отдают при такой энергосети.
   const supportWork = useGameStore((s) => s.energyFlow.work[buildingId]);
+  // Культура и очки культурных зданий растут и падают со счастьем (шаг множит их сам); у прочих — null.
+  const cultureIncome = useGameStore((s) => (isCultureBuilding(buildingId) ? s.culture.happiness.productivityMultiplier : null));
   const energyFlow = useGameStore((s) => (platformId ? 0 : (s.energyFlow.tiles[tileKey] ?? 0)));
   const tileBuffer = useGameStore((s) => s.grid.buffers[tileKey]);
   // Настройки клеток есть только у базы: на платформе тот же ключ указывал бы на чужое здание.
@@ -236,7 +238,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     return parts.length > 0 ? parts.join(', ') : null;
   };
   const defense = defenseText(building);
-  const gives = givesAt(level) ?? defense ?? cultureText(buildingId);
+  const gives = givesAt(level) ?? defense ?? cultureText(buildingId, (cultureIncome ?? 1) * (supportWork ?? 1));
 
   /*
    * Эффективность — доля паспортной выработки, которую клетка получает от условий (tileConditions.ts).
@@ -247,8 +249,15 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
     const produced = Object.keys(building.production ?? {}) as ResourceType[];
     if (produced.length === 0) {
       // Очки, влияние и кредиты корпус не режет: они идут мимо выпуска заводов.
-      if (supportWork === undefined) return null;
-      return { total: supportWork, factors: supportWork < 0.995 ? [{ label: 'энергосеть', value: supportWork }] : [] };
+      if (supportWork === undefined && cultureIncome === null) return null;
+      const factors = [
+        { label: 'энергосеть', value: supportWork ?? 1 },
+        { label: 'счастье', value: cultureIncome ?? 1 },
+      ];
+      return {
+        total: factors.reduce((total, { value }) => total * value, 1),
+        factors: factors.filter(({ value }) => Math.abs(value - 1) >= 0.005),
+      };
     }
     return tileConditions({
       // Для смешанных зданий берём не энергию: к ней половина множителей не применяется.
@@ -262,7 +271,7 @@ export function OverviewTab({ ctx, placement, onOpenRules, onOpenNeighborhood }:
       happiness: happinessProduction,
       hull,
     });
-  }, [platformId, placement, building.production, building.proximityMultiplier, settings?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, hull]);
+  }, [platformId, placement, building.production, building.proximityMultiplier, settings?.mode, energyEfficiency, pollutionEfficiency, cultureProductivity, happinessProduction, supportWork, cultureIncome, hull]);
 
   // На какой сетке работает эта оборона, если стоит не на ней; null — всё на месте.
   const onlyGrid = defenseGridOf(buildingId);

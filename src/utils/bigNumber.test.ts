@@ -40,6 +40,13 @@ describe('formatBigNumber', () => {
     expect(formatBigNumber(1_234_567)).toBe('1.23M');
   });
 
+  it('округлилось до тысячи — берёт следующую букву', () => {
+    expect(formatBigNumber(999_999_050_000)).toBe('1.00T');
+    expect(formatBigNumber(999_999)).toBe('1.00M');
+    expect(formatBigNumber(999_989)).toBe('999.99K');
+    expect(formatBigNumber(D('9.99999e62'))).toBe('1.00Vg');
+  });
+
   /*
    * ИЗВЕСТНАЯ ОСОБЕННОСТЬ, а не проверка «так и надо»: 999.5 попадает в ветку «меньше 1000»
    * и печатается через toFixed(0), давая "1000" вместо "1.00K". На складах это выглядит как

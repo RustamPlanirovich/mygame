@@ -81,6 +81,7 @@ export function BuildingSettingsContent({ tileKey, openRules = false }: Building
       <ModeChoice
         mode={settings.mode}
         modeRules={rulesControlling(rules, 'mode')}
+        usesRaw={consumedResources.some((resource) => resource !== 'energy')}
         onChange={(mode) => setBuildingMode(tileKey, mode)}
       />
       {marketUnlocked && producedResources.length > 0 && (
@@ -140,11 +141,14 @@ const percent = (share: number): string => `${Math.round(share * 100)}%`;
 function ModeChoice({
   mode,
   modeRules,
+  usesRaw,
   onChange,
 }: {
   mode: BuildingMode;
   /** Правила, распоряжающиеся режимом работы. */
   modeRules: BuildingRule[];
+  /** Шахта сырья не берёт: «сырьё 200 %» у неё читалось как угроза жиле (bigplan 77). */
+  usesRaw: boolean;
   onChange: (mode: BuildingMode) => void;
 }) {
   const limits = workModeLimits();
@@ -171,7 +175,7 @@ function ModeChoice({
             <span className="shrink-0 text-right leading-snug text-content-muted">
               выпуск {percent(one.productionMultiplier)}
               <br />
-              сырьё {percent(one.consumptionMultiplier)} · энергия {percent(one.energyMultiplier)}
+              {usesRaw && `сырьё ${percent(one.consumptionMultiplier)} · `}энергия {percent(one.energyMultiplier)}
             </span>
           </button>
         ))}

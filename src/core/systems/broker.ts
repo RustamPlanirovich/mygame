@@ -27,18 +27,27 @@ export interface BrokerMeter {
   minutes: MinuteSales[];
   /** Сколько секунд прошло в текущей минуте. */
   elapsed: number;
+  /** Работал ли Брокер на прошлом шаге. */
+  working: boolean;
 }
 
 const nothing = (): MinuteSales => ({ credits: D(0), energy: D(0) });
 
-export const createBrokerMeter = (): BrokerMeter => ({ minutes: [nothing()], elapsed: 0 });
+export const createBrokerMeter = (): BrokerMeter => ({ minutes: [nothing()], elapsed: 0, working: false });
 
 /** Счётчик базы: его пишет шаг игры и читает карточка Брокера. */
 export const baseBrokerMeter = createBrokerMeter();
 
 /** Записать шаг. Зовут и при выключенном Брокере: иначе вчерашняя выручка висела бы «за последний час». */
-export function noteBrokerSales(meter: BrokerMeter, dt: number, credits: Decimal, energy: Decimal): void {
+export function noteBrokerSales(meter: BrokerMeter, dt: number, credits: Decimal, energy: Decimal, working: boolean): void {
   if (!(dt > 0)) return;
+  // Включили, а продаж за час не было: счёт — с этой минуты. Раньше он шёл с загрузки страницы, и только что
+  // включённый Брокер писал «за 14 минут», занижая заработок (bigplan 77).
+  if (working && !meter.working && meter.minutes.every((m) => m.credits.eq(0))) {
+    meter.minutes = [nothing()];
+    meter.elapsed = 0;
+  }
+  meter.working = working;
   if (credits.gt(0) || energy.gt(0)) {
     const current = meter.minutes[meter.minutes.length - 1];
     current.credits = current.credits.add(credits);

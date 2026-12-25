@@ -15,6 +15,10 @@
  */
 
 import { useMemo, useState } from 'react';
+import { chapterPrestigeOf, isSectionUnlocked } from '../../../core/constants/chapters';
+import { isBuildingDisableable } from '../../../core/constants/buildingCategories';
+import { hasTileTrade } from '../../../core/systems/tileTrade';
+import { useGameStore } from '../../../features/gameStore';
 import { Tabs, type TabItem } from '../../ui';
 import { useTilePlacement, type BuildingTileContext } from './model';
 import { OverviewTab } from './OverviewTab';
@@ -40,6 +44,12 @@ export function BuildingInspector({ ctx }: { ctx: BuildingTileContext }) {
   const { grid, buildingId, level, platformId } = ctx;
   const same = useMemo(() => Object.values(grid.tiles).filter((id) => id === buildingId).length, [grid.tiles, buildingId]);
 
+  // У панели и библиотеки в «Настройках» была одна фраза «здесь ничего нет»: вкладки у них нет (bigplan 77).
+  const marketUnlocked = useGameStore((s) => isSectionUnlocked('market', chapterPrestigeOf(s)));
+  const hasSettings =
+    !platformId &&
+    (isBuildingDisableable(buildingId) || (marketUnlocked && hasTileTrade(ctx.building, grid.marketPolicy[ctx.tileKey])));
+
   /*
    * «!» на «Соседстве», когда клетка вне энергосети: самая частая причина «здание стоит»
    * живёт именно там, и без метки её ищут по всем вкладкам.
@@ -47,7 +57,7 @@ export function BuildingInspector({ ctx }: { ctx: BuildingTileContext }) {
   const items = INSPECTOR_TABS.map((item) =>
     item.id === 'neighborhood' && placement && !placement.power.isPowered ? { ...item, badge: '!' } : item,
     // Режимов и правил платформа не знает, а переключатели писали в здание БАЗЫ с теми же координатами.
-  ).filter((item) => item.id !== 'settings' || !platformId);
+  ).filter((item) => item.id !== 'settings' || hasSettings);
 
   const changeTab = (next: InspectorTabId) => {
     setOpenRules(false);

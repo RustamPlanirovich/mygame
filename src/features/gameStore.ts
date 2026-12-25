@@ -4064,7 +4064,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       }
 
       // Сколько принёс Брокер — карточке на «Рынке»: в общем приходе кредитов его выручка не видна (bigplan 73).
-      noteBrokerSales(baseBrokerMeter, dt, brokerCredits, brokerEnergy);
+      noteBrokerSales(baseBrokerMeter, dt, brokerCredits, brokerEnergy, Boolean(demonsPaid.smart_broker));
 
       // Demons: tick telemetry
       let nextDemons: DemonsState = {
