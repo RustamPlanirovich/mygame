@@ -9,9 +9,10 @@ import { SIGNAL_CONFIG } from '../../utils/signalHelpers';
 import { BASE_EVENT_INTERVAL_MAX, BASE_EVENT_INTERVAL_MIN } from '../../core/constants/randomEvents';
 import { useUiStore } from '../../features/uiStore';
 import { useConfirmDialog } from './ConfirmDialog';
-import { Segmented, Tabs } from '../ui';
+import { Segmented, Switch, Tabs } from '../ui';
 import { applyAudioSettings } from '../../hooks/useAudio';
 import { HOTKEY_HELP } from '../../hooks/useHotkeys';
+import { hasMouse } from '../../utils/pointer';
 
 /** Ползунок громкости 0..1 с подписью в процентах. */
 function VolumeSlider({
@@ -100,35 +101,6 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
   );
 }
 
-/** Галочка во всю строку: на телефоне нажимают по подписи, а не по квадратику в 16 px. */
-function Switch({
-  title,
-  hint,
-  checked,
-  disabled,
-  onChange,
-}: {
-  title: string;
-  hint?: string;
-  checked: boolean;
-  disabled?: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="hud-touch block cursor-pointer">
-      <Row title={title} hint={hint}>
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={disabled}
-          onChange={(e) => onChange(e.target.checked)}
-          className="h-5 w-5 shrink-0"
-        />
-      </Row>
-    </label>
-  );
-}
-
 interface Status {
   text: string;
   ok: boolean;
@@ -210,15 +182,19 @@ export const SettingsPanel: React.FC = () => {
   const changeAudio = (patch: Partial<GameSettings['audio']>) =>
     change({ ...settings, audio: { ...settings.audio, ...patch } });
 
-  const handleReset = async () => {
+  // На вкладке «Звук» та же кнопка сбрасывала и кадры карты, и вопрос о сносе (bigplan 77).
+  const handleReset = async (part: 'all' | 'audio') => {
     const confirmed = await showConfirm({
-      title: 'Сброс настроек',
-      message: 'Вернуть звук, предел кадров карты и вопрос перед сносом к значениям по умолчанию?',
-      type: 'warning',
+      title: part === 'audio' ? 'Сбросить звук?' : 'Сбросить настройки?',
+      message:
+        part === 'audio'
+          ? 'Громкость музыки, звуков и общая вернутся к начальным.'
+          : 'К начальным вернутся звук, плавность карты, движение на экране и вопрос перед сносом. События, сигналы и голос ИКАРа останутся как есть.',
       confirmText: 'Сбросить',
-      cancelText: 'Отмена',
     });
-    if (confirmed) change(DEFAULT_SETTINGS);
+    if (!confirmed) return;
+    if (part === 'audio') changeAudio(DEFAULT_SETTINGS.audio);
+    else change(DEFAULT_SETTINGS);
   };
 
   const eventsEnabled = useGameStore((state) => state.randomEvents.eventsEnabled);
@@ -236,7 +212,7 @@ export const SettingsPanel: React.FC = () => {
       <ConfirmDialogComponent />
       <div className="flex h-full flex-col">
         <div className="shrink-0 px-4 pt-2">
-          <Tabs items={TABS} value={activeTab} onChange={setActiveTab} />
+          <Tabs items={hasMouse() ? TABS : TABS.filter((tab) => tab.id !== 'hotkeys')} value={activeTab} onChange={setActiveTab} />
         </div>
 
         <div className="min-w-0 flex-1 space-y-4 overflow-y-auto p-4">
@@ -247,18 +223,20 @@ export const SettingsPanel: React.FC = () => {
                   Карточка цели и замок разделов — здесь, а не на самой карточке (bigplan 73): рядом с
                   «Показать где» стояла кнопка, которая разом прятала цели и открывала все разделы.
                 */}
-                <Row
-                  title="Карточка цели на карте"
-                  hint={scenarioDismissed ? 'Одной строкой, без объяснений' : 'С объяснением, зачем и где'}
-                >
-                  <button
-                    type="button"
-                    className="btn hud-touch shrink-0"
-                    onClick={scenarioDismissed ? restoreScenario : dismissScenario}
-                  >
-                    {scenarioDismissed ? 'С объяснением' : 'Одной строкой'}
-                  </button>
-                </Row>
+                <div>
+                  <div className="mb-1 text-sm text-content-primary">Карточка цели на карте</div>
+                  {/* По кнопке «Одной строкой» было не понять, это сейчас так или станет так (bigplan 77). */}
+                  <Segmented
+                    label="Карточка цели на карте"
+                    className="flex w-full"
+                    value={scenarioDismissed ? 'line' : 'full'}
+                    onChange={(view) => (view === 'full' ? restoreScenario() : dismissScenario())}
+                    items={[
+                      { id: 'full', label: 'С объяснением' },
+                      { id: 'line', label: 'Одной строкой' },
+                    ]}
+                  />
+                </div>
                 {sectionsLocked && (
                   <Row title="Разделы открываются целями" hint="Если игра вам знакома, откройте их все сразу">
                     <button type="button" className="btn hud-touch shrink-0" onClick={() => void askUnlockAll()}>
@@ -267,48 +245,45 @@ export const SettingsPanel: React.FC = () => {
                   </Row>
                 )}
                 <Switch
-                  title="Спрашивать перед сносом"
                   checked={settings.gameplay.confirmDestruction}
                   disabled={!ready}
                   onChange={(confirmDestruction) =>
                     change({ ...settings, gameplay: { ...settings.gameplay, confirmDestruction } })
                   }
-                />
+                >
+                  Спрашивать перед сносом
+                </Switch>
               </Group>
 
               {/* Выключатель событий стоял в «Журнале», сигналов — в конце этой вкладки, под своей статистикой. */}
               <Group title="Что происходит само">
                 <Switch
-                  title="Случайные события"
                   hint={`Раз в ${minutes(BASE_EVENT_INTERVAL_MIN)}–${minutes(BASE_EVENT_INTERVAL_MAX)} мин: находки и открытия, но и пираты с авариями`}
                   checked={eventsEnabled}
                   onChange={toggleRandomEvents}
-                />
+                >
+                  Случайные события
+                </Switch>
                 <Switch
-                  title="Сигналы на карте"
                   hint={
                     `Раз в ${minutes(SIGNAL_CONFIG.BASE_FREQUENCY_MIN)}–${minutes(SIGNAL_CONFIG.BASE_FREQUENCY_MAX)} мин: успели нажать — временный бонус` +
                     (caught + missed > 0 ? `. Поймано ${caught} из ${caught + missed}` : '')
                   }
                   checked={signalsEnabled}
                   onChange={toggleSignals}
-                />
+                >
+                  Сигналы на карте
+                </Switch>
               </Group>
 
               <Group title="Голос ИКАРа" hint="Как часто ИКАР говорит. Выключить совсем нельзя: без него теряется сюжет.">
-                <div className="flex gap-1.5" role="group" aria-label="Голос ИКАРа">
-                  {ICARUS_VERBOSITY_OPTIONS.map((option) => (
-                    <button
-                      key={option.id}
-                      type="button"
-                      aria-pressed={icarusVerbosity === option.id}
-                      className={`btn hud-touch flex-1 ${icarusVerbosity === option.id ? 'btn-info' : ''}`}
-                      onClick={() => setIcarusVerbosity(option.id)}
-                    >
-                      {option.label}
-                    </button>
-                  ))}
-                </div>
+                <Segmented
+                  label="Голос ИКАРа"
+                  className="flex w-full"
+                  items={ICARUS_VERBOSITY_OPTIONS}
+                  value={icarusVerbosity}
+                  onChange={setIcarusVerbosity}
+                />
                 <p className="text-xs text-content-muted">
                   {ICARUS_VERBOSITY_OPTIONS.find((option) => option.id === icarusVerbosity)?.title}
                 </p>
@@ -336,6 +311,7 @@ export const SettingsPanel: React.FC = () => {
               <Group title="Движение на экране" hint="«Меньше» убирает мигание на карте и переходы в окнах: вместо них — ровная яркость.">
                 <Segmented
                   label="Движение на экране"
+                  className="flex w-full"
                   value={settings.graphics.motion}
                   onChange={(motion) => change({ ...settings, graphics: { ...settings.graphics, motion } })}
                   items={[
@@ -350,12 +326,10 @@ export const SettingsPanel: React.FC = () => {
           {/* bigplan.md, пункты 15, 16, 35 */}
           {activeTab === 'audio' && (
             <Group>
-              <Switch
-                title="Выключить весь звук"
-                checked={settings.audio.muteAll}
-                disabled={!ready}
-                onChange={(muteAll) => changeAudio({ muteAll })}
-              />
+              {/* Была галочка наоборот: «Выключить весь звук» — отмечено, значит звука нет (bigplan 77). */}
+              <Switch checked={!settings.audio.muteAll} disabled={!ready} onChange={(on) => changeAudio({ muteAll: !on })}>
+                Звук
+              </Switch>
               {/*
                 Три отдельных регулятора, а не один: музыка и звуки интерфейса нужны игрокам в разных пропорциях,
                 и «выключить музыку, оставить клики» — самый частый сценарий. Общий уровень поверх них.
@@ -403,8 +377,13 @@ export const SettingsPanel: React.FC = () => {
 
           {/* Сброс — последней строкой: прибитый к низу раздела, он был самой заметной кнопкой «Настроек». */}
           {activeTab !== 'hotkeys' && (
-            <button type="button" className="btn btn-ghost hud-touch" disabled={!ready} onClick={() => void handleReset()}>
-              Сбросить настройки…
+            <button
+              type="button"
+              className="btn btn-ghost hud-touch"
+              disabled={!ready}
+              onClick={() => void handleReset(activeTab === 'audio' ? 'audio' : 'all')}
+            >
+              {activeTab === 'audio' ? 'Сбросить звук…' : 'Сбросить настройки…'}
             </button>
           )}
         </div>

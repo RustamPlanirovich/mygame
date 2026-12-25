@@ -11,7 +11,7 @@ import { megastructureTechnologies } from '../../../core/systems/megastructureAc
 import { canFundMegastructure, hasFunds } from '../../../core/systems/megastructureFunding';
 import { megastructureWaste } from '../../../core/systems/ecologyOutlook';
 import { baseOutputMeter } from '../../../core/systems/outputMeter';
-import { ActionButton, Meter } from '../../ui';
+import { ActionButton, Meter, Switch } from '../../ui';
 import { GameIcon, IconText } from '../../ui/icons';
 import { PlaceLink } from '../PlaceLink';
 import { TechLink } from '../TechLink';
@@ -112,18 +112,9 @@ export function MegastructureCard({ id, now, openFunding }: { id: MegastructureI
 
       {built && (
         <div className="border-t border-edge pt-1">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={active}
-            onClick={() => toggle(id, !active)}
-            className="flex min-h-11 w-full items-center gap-2 text-left"
-          >
-            <span className="flex-1 text-sm font-semibold text-content-primary">Работает</span>
-            <span className={`relative h-4 w-8 shrink-0 rounded-full ${active ? 'bg-accent' : 'bg-surface-4'}`}>
-              <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-content-primary transition-all ${active ? 'left-[1.125rem]' : 'left-0.5'}`} />
-            </span>
-          </button>
+          <Switch checked={active} onChange={(on) => toggle(id, on)} className="font-semibold">
+            Работает
+          </Switch>
           <p className="text-content-secondary">{megastructureSwitchNote(id, active)}</p>
           <p className="mt-1 text-content-muted">Построена {new Date(built.completedAt).toLocaleDateString('ru-RU')}</p>
         </div>

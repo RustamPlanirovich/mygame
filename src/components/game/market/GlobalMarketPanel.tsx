@@ -7,7 +7,7 @@
 
 import { useEffect } from 'react';
 import { useMarketStore } from '../../../features/marketStore';
-import { Alert, Tabs } from '../../ui';
+import { Alert, Segmented } from '../../ui';
 import type { TabItem } from '../../ui';
 import type { PlayersTabId } from '../../../core/gameTypes.market';
 import { PlaceLink } from '../PlaceLink';
@@ -58,7 +58,8 @@ export function GlobalMarketPanel() {
   return (
     <div className="relative space-y-3">
       {isLoading && <div className="absolute inset-x-0 -top-1 h-0.5 animate-pulse bg-accent" />}
-      <Tabs items={tabs} value={activeTab} onChange={setActiveTab} />
+      {/* Рамка, а не черта: черта под словом — у вкладок самого «Рынка», они старше (bigplan 77). */}
+      <Segmented label="Что открыть на бирже" className="flex w-full" items={tabs} value={activeTab} onChange={setActiveTab} />
 
       {error && (
         <Alert tone="danger" onDismiss={clearError}>

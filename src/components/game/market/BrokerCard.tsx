@@ -17,6 +17,7 @@ import { BROKER_KEEP_SHARE, baseBrokerMeter, brokerSales } from '../../../core/s
 import { demonMasteryProgress } from '../../../core/systems/demonMastery';
 import { pieces } from '../../../core/systems/spotDeal';
 import { useGameStore } from '../../../features/gameStore';
+import { Switch } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { BrokerExclusions } from './BrokerExclusions';
 
@@ -67,19 +68,14 @@ export function BrokerCard() {
 
   return (
     <section className="space-y-1.5 rounded-md border border-edge p-2">
-      <div className="flex items-center gap-2">
-        <div className="min-w-0 flex-1 text-sm font-semibold text-content-primary">
-          Автопродажа: Брокер{' '}
-          <span className={active ? (paid ? 'text-accent' : 'text-danger') : 'text-content-muted'}>
-            {active ? (paid ? 'работает' : 'стоит') : 'выключен'}
-          </span>
-        </div>
-        {!locked && (
-          <button type="button" className={`btn hud-touch text-xs ${active ? '' : 'btn-primary'}`} onClick={() => toggleDemon('smart_broker')}>
-            {active ? 'Выключить' : 'Включить'}
-          </button>
-        )}
-      </div>
+      {locked ? (
+        <div className="text-sm font-semibold text-content-primary">Автопродажа: Брокер</div>
+      ) : (
+        <Switch checked={active} onChange={() => toggleDemon('smart_broker')} className="py-0.5 font-semibold">
+          Автопродажа: Брокер
+          {active && <span className={paid ? 'text-accent' : 'text-danger'}> {paid ? 'работает' : 'стоит'}</span>}
+        </Switch>
+      )}
       {locked ? (
         <p className="text-xs text-content-muted">
           Откроется после трёх ручных продаж: {Math.min(sold, need)} из {need}. Будет сам продавать всё, что выше {KEEP} склада.

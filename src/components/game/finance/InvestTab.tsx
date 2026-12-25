@@ -12,7 +12,7 @@ import { INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
 import { D, formatNumber } from '../../../core/math/format';
 import { usedText } from '../../../core/systems/incomeCap';
 import { OFFLINE_MAX_SECONDS } from '../../../core/systems/offlineProgress';
-import { Alert, Tabs, type TabItem } from '../../ui';
+import { Alert, Segmented, type TabItem } from '../../ui';
 import { FundList } from './FundList';
 import { StockMarket } from './StockMarket';
 
@@ -57,7 +57,7 @@ function InvestTabImpl({ cash }: { cash: Decimal }) {
         <Alert tone="warning">Долги отнимают {formatNumber(income.debtCostPerHour)} ₡ дохода в час: он идёт только со своих денег.</Alert>
       )}
       {!pricesLive && <Alert tone="warning">Ждём цены с сервера: купить и продать пока нельзя.</Alert>}
-      <Tabs items={tabs} value={tab} onChange={setTab} />
+      <Segmented label="Во что вложить" className="flex w-full" items={tabs} value={tab} onChange={setTab} />
       {/* Предел стоял последней строкой под пятью фондами, а о ночи не говорилось вовсе (bigplan 77). */}
       <p className="text-xs text-content-secondary">
         Доход — с первых {formatNumber(room.cap)} ₡{tab === 'stocks' ? ' акций' : ' на все фонды'} · {usedText(room)}. Пока игра

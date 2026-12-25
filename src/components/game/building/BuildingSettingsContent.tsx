@@ -174,9 +174,7 @@ function ModeChoice({
             role="radio"
             aria-checked={mode === one.id}
             onClick={() => onChange(one.id)}
-            className={`hud-touch flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left ${
-              mode === one.id ? 'border-accent bg-accent/10' : 'border-edge hover:border-info'
-            }`}
+            className="pick hud-touch flex w-full items-center gap-3 px-3 py-2"
           >
             <GameIcon icon={one.emoji} size={16} className="shrink-0 text-content-muted" />
             <span className="min-w-0 flex-1 text-sm font-semibold text-content-primary">{one.name}</span>
@@ -294,25 +292,6 @@ function ApplyToAll({ tileKey, part }: { tileKey: string; part: SettingsPart }) 
       className="btn btn-block hud-touch mt-2 px-2.5 py-1.5 text-[12px]"
     >
       {differ === 0 ? `У всех таких же · ${count} — так же` : `Применить ко всем таким же · ${count}`}
-    </button>
-  );
-}
-
-/** Выключатель без подписи: у карточки правила место строки занимает его имя. */
-function RuleSwitch({ on, label, onChange }: { on: boolean; label: string; onChange: (on: boolean) => void }) {
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      title={on ? 'Включено' : 'Выключено'}
-      onClick={() => onChange(!on)}
-      className={`icon-btn relative h-6 w-11 shrink-0 rounded-full border ${on ? 'border-accent bg-accent' : 'border-edge bg-surface-1'}`}
-    >
-      <span
-        className={`absolute top-1/2 h-4 w-4 -translate-y-1/2 rounded-full bg-content-primary transition-all ${on ? 'left-6' : 'left-1'}`}
-      />
     </button>
   );
 }
@@ -442,7 +421,7 @@ function Rules({ settings, tileKey, canDisable, consumedResources, producedResou
           title="Правил нет"
           hint="Здание работает так, как настроено выше."
           action={
-            <button onClick={addEmptyRule} className="btn btn-info">
+            <button type="button" onClick={addEmptyRule} className="btn hud-touch">
               + Своё правило
             </button>
           }
@@ -462,7 +441,8 @@ function Rules({ settings, tileKey, canDisable, consumedResources, producedResou
           ))}
           <button
             onClick={addEmptyRule}
-            className="w-full rounded border border-dashed border-edge px-4 py-2 text-[12px] text-content-muted hover:border-info hover:text-content-primary"
+            type="button"
+            className="btn btn-block hud-touch text-[12px]"
           >
             + Своё правило
           </button>
@@ -519,7 +499,7 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
     >
       {/* Заголовок */}
       <div className="mb-3 flex items-center gap-2">
-        <RuleSwitch on={rule.enabled} label={`Правило ${index + 1}`} onChange={(enabled) => onChange({ ...rule, enabled })} />
+        <Switch checked={rule.enabled} label={`Правило ${index + 1}`} onChange={(enabled) => onChange({ ...rule, enabled })} />
         <span className="text-[12px] text-content-muted">#{index + 1}</span>
         <input
           type="text"
@@ -528,7 +508,7 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
           placeholder="Название правила"
           className="flex-1 rounded px-2 py-1 text-sm"
         />
-        <button onClick={onRemove} className="text-danger" title="Удалить правило">
+        <button type="button" onClick={onRemove} className="icon-btn text-danger" aria-label="Удалить правило" title="Удалить правило">
           <GameIcon icon="✕" />
         </button>
       </div>
@@ -565,8 +545,9 @@ function RuleCard({ rule, index, canDisable, ownResources, onChange, onRemove }:
         </div>
 
         <button
+          type="button"
           onClick={addTrigger}
-          className="mt-2 rounded border border-dashed border-edge px-3 py-1 text-[12px] text-content-muted hover:border-info hover:text-content-primary"
+          className="btn hud-touch mt-2 px-3 py-1 text-[12px]"
         >
           + Условие
         </button>

@@ -112,9 +112,7 @@ export function FundingForm<K extends string>({ lines, plan, onFund, locked, def
                   setExact('');
                 }}
                 aria-pressed={chosen}
-                className={`hud-touch rounded border px-2 py-0.5 ${
-                  chosen ? 'border-accent text-accent' : 'border-edge text-content-secondary hover:text-content-primary'
-                }`}
+                className="pick hud-touch px-2 py-0.5"
               >
                 {option.label}
               </button>

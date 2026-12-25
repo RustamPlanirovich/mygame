@@ -155,9 +155,7 @@ function MapRow({
       type="button"
       onClick={onSelect}
       aria-pressed={selected}
-      className={`hud-touch flex w-full items-center gap-3 rounded border p-2.5 text-left ${
-        selected ? 'border-accent bg-surface-3' : 'border-edge hover:border-accent/50'
-      }`}
+      className="pick hud-touch flex w-full items-center gap-3 p-2.5"
     >
       <GameIcon icon={map.emoji} size={24} className="shrink-0" />
       <span className="min-w-0 flex-1">

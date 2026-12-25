@@ -31,7 +31,7 @@ import { fieldProduction, liveProductionGraph } from '../../core/systems/livePro
 import { baseOutputMeter } from '../../core/systems/outputMeter';
 import { modesLine, outputsByBuilding, rosterLine } from '../../core/systems/rosterFacts';
 import { isUpgradeUseful } from '../../core/systems/upgradeUse';
-import { Fold } from '../ui';
+import { Fold, Segmented } from '../ui';
 import { GameIcon } from '../ui/icons';
 import { ProblemText } from './building/ProblemText';
 import { VeinNext } from './building/VeinNext';
@@ -325,19 +325,14 @@ export function BuildingsList() {
 
   return (
     <div>
-      <div className="mb-1 grid grid-cols-[1.35fr_1.1fr_1fr] gap-1.5">
-        {filters.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            aria-pressed={filter === f.id}
-            onClick={() => setFilter(f.id)}
-            className={`btn hud-touch whitespace-nowrap px-1 py-1.5 text-[12px] ${filter === f.id ? 'btn-primary' : ''}`}
-          >
-            {f.label} <span className="tabular-nums">{f.count}</span>
-          </button>
-        ))}
-      </div>
+      {/* Зелёное «Простаивают 52» нажимали как действие (bigplan 77). Режим из правил — не из этих трёх: не отмечено ничего. */}
+      <Segmented
+        label="Какие здания показать"
+        className="mb-1 flex w-full"
+        items={filters.map((f) => ({ id: f.id, label: f.label, badge: f.count }))}
+        value={filter}
+        onChange={setFilter}
+      />
 
       {mode && (
         <div className="flex items-center justify-between gap-2 py-1 text-sm text-content-primary">

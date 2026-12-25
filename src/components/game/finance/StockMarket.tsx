@@ -227,7 +227,7 @@ export function StockMarket({ cash }: { cash: Decimal }) {
             type="button"
             aria-pressed={sector === chip.id}
             onClick={() => setSector(chip.id)}
-            className={`btn hud-touch px-2 text-xs ${sector === chip.id ? 'btn-info' : ''}`}
+            className="btn hud-touch px-2 text-xs"
           >
             {chip.label}
           </button>

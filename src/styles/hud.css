@@ -1537,24 +1537,7 @@ body[data-hud] {
   .hud-tabs-short > * {
     flex: none;
   }
-  /* Крестик — в строку к поиску, а не отдельным рядом с заголовком. */
-  .hud-warehouse {
-    max-height: calc(100dvh - 76px);
-    padding-top: 8px;
-  }
-  .hud-warehouse > :first-child {
-    position: absolute;
-    top: 10px;
-    right: 10px;
-    z-index: 1;
-    margin: 0;
-  }
-  .hud-warehouse > :first-child > :first-child {
-    display: none;
-  }
-  .hud-warehouse > :first-child + * {
-    margin: 0 44px 8px 0;
-  }
+
   .hud-menu-foot {
     height: 36px;
     flex-direction: row;

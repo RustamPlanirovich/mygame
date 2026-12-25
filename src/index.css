@@ -355,15 +355,16 @@
     border-color: transparent;
   }
 
+  /* Рамка — чтобы второстепенная кнопка не читалась серым текстом: «Все товары: ещё 22» принимали за подпись (bigplan 77). */
   .btn-ghost {
     @apply btn;
     background-color: transparent;
-    border-color: transparent;
-    color: var(--text-muted);
+    border-color: var(--edge);
+    color: var(--text-secondary);
   }
   .btn-ghost:hover:not(:disabled) {
     background-color: rgb(var(--c-ink-50) / 0.06);
-    border-color: transparent;
+    border-color: var(--edge-strong);
     color: var(--text-primary);
   }
 
@@ -492,6 +493,27 @@
     opacity: 0.45;
   }
 
+  /*
+   * ---- выбрано: карточка из ряда или кнопка, которых можно отметить несколько (bigplan 77) ----
+   * Выбранное красили зелёной заливкой, голубой заливкой, голубой и зелёной рамкой: зелёное «Простаивают 52» нажимали
+   * как действие. Заливка осталась главной кнопке, а выбранное — рамка и лёгкий фон, одни на всю игру.
+   */
+  .pick {
+    @apply rounded-md border text-left transition-colors;
+    border-color: var(--edge);
+    transition-duration: var(--dur-fast);
+  }
+  .pick:hover:not(:disabled) {
+    border-color: var(--edge-strong);
+  }
+  :is(.pick, .btn):is([aria-pressed='true'], [aria-checked='true']),
+  :is(.pick, .btn):is([aria-pressed='true'], [aria-checked='true']):hover:not(:disabled) {
+    border-color: var(--accent);
+    background: rgb(var(--c-mint-400) / 0.1);
+    color: var(--text-primary);
+    text-shadow: none;
+  }
+
   /* ---- переключатель «включено / выключено» (bigplan 77) ---- */
   .switch-row {
     @apply flex w-full items-center gap-3 rounded-md py-1.5 text-sm transition-colors;
@@ -500,6 +522,10 @@
   }
   .switch-row:disabled {
     opacity: 0.5;
+  }
+  .switch-row--bare {
+    @apply w-auto shrink-0 justify-center;
+    min-width: 2.25rem;
   }
   .switch-track {
     @apply relative inline-block shrink-0 rounded-full border transition-colors;

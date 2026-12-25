@@ -32,7 +32,7 @@ import { useGameStore } from '../../../features/gameStore';
 import { useUiStore } from '../../../features/uiStore';
 import { useDevice } from '../../../hooks/useDevice';
 import { notify } from '../../../utils/notifications';
-import { ActionButton, Alert } from '../../ui';
+import { ActionButton, Alert, Switch } from '../../ui';
 import { PlaceLink } from '../PlaceLink';
 
 type Stock = Partial<Record<ResourceType, ResourceState>>;
@@ -460,10 +460,9 @@ function Cargo({ stock, destStock, incoming, needs, input, setInput, query, setQ
           aria-label="Найти ресурс"
           className={`${FIELD} min-w-[8rem] flex-1`}
         />
-        <label className="hud-touch flex shrink-0 cursor-pointer items-center gap-1.5 text-content-muted">
-          <input type="checkbox" checked={showEmpty} onChange={(e) => setShowEmpty(e.target.checked)} />
-          показать и то, чего нет
-        </label>
+        <Switch checked={showEmpty} onChange={setShowEmpty} className="w-auto text-xs">
+          и то, чего нет
+        </Switch>
         {filled && (
           <button type="button" className={SMALL} onClick={() => setInput(() => ({}))}>
             Очистить

@@ -114,9 +114,7 @@ export function GoodsPicker({ selected, onSelect, openToBuy, buyPriceOf, sellPri
           onSelect(r);
           setAll(false);
         }}
-        className={`hud-touch rounded-md border px-2 py-1 text-left text-xs ${
-          r === selected ? 'border-info bg-info/10' : 'border-edge hover:border-edge-strong'
-        }`}
+        className="pick hud-touch px-2 py-1 text-xs"
       >
         <span className="block">
           <span className="font-semibold text-content-primary">{TRADE_LABEL[r]}</span>

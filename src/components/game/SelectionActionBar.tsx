@@ -116,13 +116,13 @@ function ModeRow({ keys, onPick }: { keys: string[]; onPick: (mode: BuildingMode
               type="button"
               aria-pressed={all}
               onClick={() => onPick(mode.id)}
-              className={`${BUTTON} flex-col gap-0 whitespace-nowrap ${all ? 'btn-primary' : ''}`}
+              className={`${BUTTON} flex-col gap-0 whitespace-nowrap`}
             >
               <span>
                 {mode.name}
                 {count[mode.id] > 0 && !all && <span className="tabular-nums"> · {count[mode.id]}</span>}
               </span>
-              <span className={`text-[11px] font-normal ${all ? '' : 'text-content-muted'}`}>
+              <span className="text-[11px] font-normal text-content-muted">
                 выпуск {percent(mode.productionMultiplier)}
               </span>
             </button>
