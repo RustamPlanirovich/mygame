@@ -12,6 +12,8 @@
  * можно только секундомером. Такая арифметика обязана быть под тестом, а не в комментарии.
  */
 
+import type { RandomEventsState } from '../gameTypes';
+
 /** Границы базового интервала между событиями, в миллисекундах. */
 export interface EventIntervalRange {
   min: number;
@@ -71,6 +73,15 @@ export function dropExpiredEvents<T extends ExpirableEvent>(
   if (!hasExpired) return events;
   return events.filter((event) => !(event.expiresAt && now >= event.expiresAt));
 }
+
+/** Сколько последних записей держит «Журнал»: он лежит в сейве. */
+export const EVENT_HISTORY_LIMIT = 20;
+
+type EventRecord = RandomEventsState['eventHistory'][number];
+
+/** Свежие записи — сверху, лишние старые уходят. */
+export const recordEvents = (history: EventRecord[], ...fresh: EventRecord[]): EventRecord[] =>
+  [...fresh, ...history].slice(0, EVENT_HISTORY_LIMIT);
 
 /**
  * Типы событий, которые игроку стоит показать как предупреждение, а не как новость.

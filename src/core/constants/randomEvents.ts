@@ -77,7 +77,7 @@ export const EVENT_CONFIGS: Record<RandomEventType, EventConfig> = {
     weight: 15,
     minInterval: 20 * 60 * 1000, // 20 минут
     title: '🔬 Научный прорыв',
-    descriptionTemplate: 'Ваши исследователи совершили важное открытие! Вы получили {rpGain} очков исследований.',
+    descriptionTemplate: 'Ваши исследователи совершили важное открытие! Вы получили {rpGain}.',
     icon: '🔬',
     soundEffect: 'breakthrough',
   },
@@ -97,7 +97,7 @@ export const EVENT_CONFIGS: Record<RandomEventType, EventConfig> = {
     weight: 8,
     minInterval: 30 * 60 * 1000, // 30 минут
     title: '🌌 Космическая аномалия',
-    descriptionTemplate: 'Обнаружена пространственная аномалия!',
+    descriptionTemplate: 'Обнаружена пространственная аномалия! {outcome}',
     icon: '🌌',
     soundEffect: 'anomaly',
   },

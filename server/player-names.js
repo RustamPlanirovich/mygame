@@ -36,6 +36,7 @@ export const playerNameSql = (users) =>
 /**
  * Колонки имени. Зовут и initDb, и initMarketTables: биржа и гильдии читают имя сразу, а часть тестов поднимает их без initDb.
  * `game_name_key` — то же имя без различий, которых не видно глазом (nameKey); по нему и держится уникальность.
+ * `game_name_refused` — ключ имени, которое убрал модератор: его больше не возьмёт никто, в том числе прежний владелец.
  */
 export async function addPlayerNameColumns(pool) {
   await pool.query(`
@@ -43,7 +44,8 @@ export async function addPlayerNameColumns(pool) {
       ADD COLUMN IF NOT EXISTS game_name TEXT,
       ADD COLUMN IF NOT EXISTS game_name_key TEXT,
       ADD COLUMN IF NOT EXISTS game_name_set_at TIMESTAMPTZ,
-      ADD COLUMN IF NOT EXISTS game_name_offer BOOLEAN NOT NULL DEFAULT TRUE;
+      ADD COLUMN IF NOT EXISTS game_name_offer BOOLEAN NOT NULL DEFAULT TRUE,
+      ADD COLUMN IF NOT EXISTS game_name_refused TEXT;
   `);
   await pool.query(`CREATE UNIQUE INDEX IF NOT EXISTS ${NAME_INDEX} ON users (game_name_key)`);
 }
@@ -127,6 +129,7 @@ export async function checkGameName(db, name, exceptId = null) {
   const problem = nameProblem(name);
   if (problem) return problem;
   if (resemblesStation(name, await stationNames(db))) return 'NAME_RESERVED';
+  if ((await db.query('SELECT 1 FROM users WHERE game_name_refused = $1 LIMIT 1', [nameKey(name)])).rowCount > 0) return 'NAME_REFUSED';
   return (await playerHasName(db, name, exceptId)) ? 'NAME_TAKEN' : null;
 }
 
@@ -186,6 +189,60 @@ export function renameInReply(text, before, after) {
 }
 
 /**
+ * Переписать имя там, где оно записано копией: в чатах, у торговцев, в журнале казны и в репликах персонажей.
+ * @param {{ id: number, name: string, before: string }[]} named имя в users к этому времени уже новое
+ */
+async function rewriteCopies(client, named) {
+  const ids = named.map((n) => n.id);
+  for (const [table, owner, column] of COPIES) {
+    await client.query(
+      `UPDATE ${table} t SET ${column} = u.game_name FROM users u WHERE u.id = t.${owner} AND u.id = ANY($1::int[])`, [ids]);
+  }
+  for (const table of ['global_chat', 'guild_chat']) {
+    const { rows } = await client.query(`SELECT c.id, c.message FROM ${table} c JOIN users u ON u.id = c.player_id WHERE u.service_account`);
+    for (const { id, message } of rows) {
+      const text = named.reduce((said, n) => (n.before ? renameInReply(said, n.before, n.name) : said), message);
+      if (text !== message) await client.query(`UPDATE ${table} SET message = $2 WHERE id = $1`, [id, text]);
+    }
+  }
+}
+
+/** Всё или ничего: `work` получает соединение с открытой транзакцией. */
+async function inTransaction(pool, work) {
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (e) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Модератор убирает имя: игрок снова «Игрок-…», а прежнего нет нигде, где его видят другие.
+ *
+ * Недельной паузы нет намеренно: полоса «выберите имя» появляется сразу, и человек, чьё имя убрали по ошибке, не ходит
+ * неделю безымянным. Прежнее имя при этом закрыто для всех, а тому, кто выбирает грубые раз за разом, — блокировка.
+ * @returns {Promise<{ name: string, before: string } | null>} null — имя и так дала игра
+ */
+export const resetPlayerName = (pool, userId) =>
+  withFreeName(null, (name, key) => inTransaction(pool, async (client) => {
+    const { rows: [own] } = await client.query(
+      'SELECT game_name, game_name_set_at FROM users WHERE id = $1 AND NOT service_account FOR UPDATE', [userId]);
+    if (!own || own.game_name_set_at === null) return null;
+    await client.query(
+      `UPDATE users SET game_name = $2, game_name_key = $3, game_name_refused = game_name_key,
+                        game_name_set_at = NULL, game_name_offer = TRUE WHERE id = $1`, [userId, name, key]);
+    await rewriteCopies(client, [{ id: userId, name, before: own.game_name }]);
+    return { name, before: own.game_name };
+  }));
+
+/**
  * Один раз для тех, кто играл до появления имён: дать «Игрок-…» и убрать начало почты из того, что уже записано. Зовётся
  * при старте, когда все таблицы готовы и до приёма запросов; когда безымянных нет, не делает ничего.
  * Всё одной транзакцией: оборвись она посередине, следующий старт уже не узнал бы, чьи строки поправлены не до конца.
@@ -194,9 +251,7 @@ export function renameInReply(text, before, after) {
 export async function settlePlayerNames(pool) {
   const NAMELESS = 'FROM users WHERE game_name IS NULL AND NOT service_account';
   if ((await pool.query(`SELECT 1 ${NAMELESS} LIMIT 1`)).rowCount === 0) return 0;
-  const client = await pool.connect();
-  try {
-    await client.query('BEGIN');
+  return inTransaction(pool, async (client) => {
     const { rows: nameless } = await client.query(`SELECT id, email ${NAMELESS} ORDER BY id FOR UPDATE`);
     const { rows: known } = await client.query('SELECT game_name_key AS key FROM users WHERE game_name_key IS NOT NULL');
     const taken = new Set(known.map((r) => r.key));
@@ -209,46 +264,33 @@ export async function settlePlayerNames(pool) {
         return { id, name, key, before: email.split('@')[0].trim().slice(0, 32) };
       }
     });
-    const ids = named.map((n) => n.id);
     await client.query(
       `UPDATE users u SET game_name = n.name, game_name_key = n.key
          FROM unnest($1::int[], $2::text[], $3::text[]) AS n(id, name, key) WHERE u.id = n.id`,
-      [ids, named.map((n) => n.name), named.map((n) => n.key)]);
-    for (const [table, owner, column] of COPIES) {
-      await client.query(
-        `UPDATE ${table} t SET ${column} = u.game_name FROM users u WHERE u.id = t.${owner} AND u.id = ANY($1::int[])`, [ids]);
-    }
+      [named.map((n) => n.id), named.map((n) => n.name), named.map((n) => n.key)]);
+    await rewriteCopies(client, named);
     // Покупатель удалил счёт: журнал подписывает его «Бывший участник», а начало почты осталось в строке.
     await client.query("UPDATE guild_boosts SET buyer_name = '' WHERE bought_by IS NULL");
-    for (const table of ['global_chat', 'guild_chat']) {
-      const { rows } = await client.query(`SELECT c.id, c.message FROM ${table} c JOIN users u ON u.id = c.player_id WHERE u.service_account`);
-      for (const { id, message } of rows) {
-        const text = named.reduce((said, n) => (n.before ? renameInReply(said, n.before, n.name) : said), message);
-        if (text !== message) await client.query(`UPDATE ${table} SET message = $2 WHERE id = $1`, [id, text]);
-      }
-    }
-    await client.query('COMMIT');
     console.log(`[names] имена даны игрокам: ${named.length}`);
     return named.length;
-  } catch (e) {
-    await client.query('ROLLBACK').catch(() => undefined);
-    throw e;
-  } finally {
-    client.release();
-  }
+  });
 }
 
 // ── Имя в профиле ───────────────────────────────────────────────────────────
 
-const OWN_FIELDS = 'game_name, game_name_set_at, game_name_offer';
+const OWN_FIELDS = 'game_name, game_name_set_at, game_name_offer, game_name_refused';
 
-/** Что игрок знает о своём имени. `offer` — предложить выбрать его: один раз, тем, кто при регистрации о нём не слышал. */
+/**
+ * Что игрок знает о своём имени. `offer` — предложить выбрать его: один раз, тем, кто при регистрации о нём не слышал, и тем,
+ * чьё убрал модератор (`removed`): без объяснения чужое «Игрок-…» вместо своего имени выглядело бы ошибкой игры.
+ */
 export function describeOwnName(row, now = Date.now()) {
   const nextChange = row.game_name_set_at === null ? 0 : new Date(row.game_name_set_at).getTime() + RENAME_DAYS.get() * DAY_MS;
   return {
     name: row.game_name,
     chosen: row.game_name_set_at !== null,
     offer: row.game_name_offer && row.game_name_set_at === null,
+    removed: Boolean(row.game_name_refused) && row.game_name_set_at === null,
     renameDays: RENAME_DAYS.get(),
     nextChangeAt: nextChange > now ? nextChange : null,
   };

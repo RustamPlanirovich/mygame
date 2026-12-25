@@ -18,14 +18,14 @@ export function RandomEventsPanel() {
       {history.length === 0 && <p className="px-1 text-xs text-content-muted">Пока ничего не случилось.</p>}
       {/* Значок у события один — он уже стоит в самом названии. */}
       {history.map((event, index) => (
-        <div
-          key={`${event.timestamp}-${index}`}
-          className="flex items-baseline gap-2 rounded-md border border-edge bg-surface-3 px-2 py-1.5"
-        >
-          <span className="min-w-0 flex-1 text-sm text-content-primary">
-            <IconText>{event.title}</IconText>
-          </span>
-          <span className="shrink-0 text-xs tabular-nums text-content-muted">{clockText(event.timestamp, now)}</span>
+        <div key={`${event.timestamp}-${index}`} className="rounded-md border border-edge bg-surface-3 px-2 py-1.5">
+          <div className="flex items-baseline gap-2">
+            <span className="min-w-0 flex-1 text-sm text-content-primary">
+              <IconText>{event.title}</IconText>
+            </span>
+            <span className="shrink-0 text-xs tabular-nums text-content-muted">{clockText(event.timestamp, now)}</span>
+          </div>
+          {event.details && <p className="mt-0.5 text-xs text-content-secondary">{event.details}</p>}
         </div>
       ))}
       <p className="px-1 text-xs text-content-muted">

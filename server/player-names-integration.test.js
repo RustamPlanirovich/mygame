@@ -324,6 +324,43 @@ describe.skipIf(!url)('Имена игроков — PostgreSQL', () => {
       const { threads } = (await call(boss, 'GET', '/api/admin/contact')).body;
       expect(threads[0]).toMatchObject({ playerName: 'Полярник', email: EMAIL });
     });
+
+    it('модератор сбрасывает имя: прежнего нет нигде, взять его не может никто, а игрок выбирает другое сразу', async () => {
+      const boss = await newPlayer('mod@names.invalid', 'Смотритель');
+      const reset = (player) => call(boss, 'POST', `/api/admin/players/${player.id}/reset-name`);
+      expect((await reset(ivan)).status).toBe(403);
+      await db.query("UPDATE users SET role = 'moderator' WHERE id = $1", [boss.id]);
+      const { rows: [{ id: smelter }] } = await db.query("SELECT id FROM users WHERE ai_character = 'smelter'");
+      await db.query("INSERT INTO global_chat (player_id, player_name, message) VALUES ($1, 'Литейщик', 'Полярник, беру руду, 5 штук.')", [smelter]);
+
+      const reply = await reset(ivan);
+      expect(reply, reply.text).toMatchObject({ status: 200, body: { before: 'Полярник' } });
+      const { name } = reply.body;
+      expect(name).toMatch(/^Игрок-\d+$/);
+      expect(await nameOf(ivan)).toMatchObject({ name, chosen: false, offer: true, removed: true, nextChangeAt: null });
+      // Сосед с открытым чатом узнаёт сразу, а в базе прежнее имя осталось только в журнале действий.
+      await waitFor(() => events.includes('event: player.renamed') && events.includes(name));
+      const { rows } = await db.query(`
+        SELECT player_name || message AS text FROM global_chat UNION ALL SELECT player_name || message FROM guild_chat
+        UNION ALL SELECT player_name FROM traders UNION ALL SELECT buyer_name FROM guild_boosts`);
+      for (const { text } of rows) expect(text).not.toContain('Полярник');
+      expect(rows.map((r) => r.text)).toContain(`Литейщик${name}, беру руду, 5 штук.`);
+      const { auditLog } = (await call(boss, 'GET', `/api/admin/players/${ivan.id}`)).body;
+      expect(auditLog[0]).toMatchObject({ action: 'player.name_reset', details: { before: 'Полярник', name } });
+
+      // Второй раз сбрасывать нечего; персонажа и начальство модератор не трогает.
+      expect(await reset(ivan)).toMatchObject({ status: 409, body: { error: 'NAME_NOT_CHOSEN' } });
+      expect((await reset({ id: smelter })).status).toBe(409);
+      await db.query("UPDATE users SET role = 'admin' WHERE id = $1", [neighbour.id]);
+      expect(await reset(neighbour)).toMatchObject({ status: 403, body: { error: 'CANNOT_TARGET_STAFF' } });
+      await db.query("UPDATE users SET role = 'player' WHERE id = $1", [neighbour.id]);
+
+      for (const same of ['Полярник', 'полярниk']) expect((await rename(ivan, same)).body.error, same).toBe('NAME_REFUSED');
+      expect((await register({ email: 'late2@names.invalid', gameName: 'ПОЛЯРНИК' })).body.error).toBe('NAME_REFUSED');
+      expect((await rename(ivan, 'Зимовщик')).body).toMatchObject({ ok: true, name: 'Зимовщик', chosen: true, offer: false, removed: false });
+      // И после нового выбора прежнее остаётся закрытым.
+      expect((await register({ email: 'late2@names.invalid', gameName: 'Полярник' })).body.error).toBe('NAME_REFUSED');
+    });
   });
 
   it('сервер за всё время не пожаловался на ошибку в именах', () => {

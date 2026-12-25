@@ -198,6 +198,7 @@ const ACTION_LABELS: Record<string, string> = {
   'player.ban': 'блокировка',
   'player.unban': 'разблокировка',
   'player.logout_all': 'выход со всех устройств',
+  'player.name_reset': 'сброс имени',
   'player.password_reset': 'сброс пароля',
   'player.reset_link': 'ссылка сброса пароля',
   'player.grant': 'выдача ресурсов',

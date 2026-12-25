@@ -16,7 +16,7 @@ import { encodePasswordForStorage } from './auth-password.js';
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from './auth-policy.js';
 import { ADMIN_RESET_TTL_MS, issueResetToken, resetPathFor, resolvePublicUrl } from './account-security.js';
 import { runOracleUpdateGuarded } from './ai-oracle.js';
-import { playerNameSql } from './player-names.js';
+import { playerNameSql, resetPlayerName } from './player-names.js';
 import { realtimeHub } from './realtime.js';
 import { lockGuild, replaceLeader } from './guilds.js';
 import { beginTx, isBusyError } from './market-vault.js';
@@ -186,6 +186,7 @@ const PLAYER_BASE_CTE = `
       u.id,
       u.email,
       ${playerNameSql('u')} AS game_name,
+      (u.game_name_set_at IS NOT NULL AND NOT u.service_account) AS name_chosen,
       u.role,
       u.created_at,
       u.last_seen_at,
@@ -853,6 +854,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       id: r.id,
       email: r.email,
       name: r.game_name,
+      nameChosen: r.name_chosen,
       role: r.role,
       createdAt: r.created_at,
       lastSeenAt: r.last_seen_at,
@@ -1236,6 +1238,26 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       sessionsRevoked: killed.rowCount,
     });
     res.json({ ok: true, sessionsRevoked: killed.rowCount });
+  }));
+
+  /*
+   * Грубое или чужое имя (bigplan 74). До этого убрать его можно было только запросом в базу, а игрока — заблокировать
+   * целиком, хотя мешает одно слово. Прежнее имя остаётся в журнале: спор «за что» решают по нему.
+   */
+  app.post('/api/admin/players/:id/reset-name', authMiddleware, guard('moderator'), mutationLimiter, route(async (req, res) => {
+    const target = await loadTarget(req, res, { moderatorSafeOnly: true });
+    if (!target) return;
+
+    const reset = await resetPlayerName(pool, target.id);
+    if (!reset) {
+      bad(res, 409, 'NAME_NOT_CHOSEN', 'Это имя дала игра, сбрасывать нечего.');
+      return;
+    }
+    // Открытые вкладки держат сообщения чата в памяти: без события прежнее имя висело бы в них до перезагрузки.
+    realtimeHub.broadcast('player.renamed', { playerId: String(target.id), name: reset.name });
+    realtimeHub.sendToUser(target.id, 'name.removed', {});
+    await audit(req, 'player.name_reset', target.id, { email: target.email, before: reset.before, name: reset.name });
+    res.json({ ok: true, ...reset });
   }));
 
   // --------------------------------------------------------------------------

@@ -10,6 +10,8 @@ const FILLED: Partial<Record<keyof typeof EVENT_CONFIGS, string[]>> = {
   meteor_shower: ['oreGain', 'carbonGain'],
   scientific_breakthrough: ['rpGain'],
   pirate_raid: ['resourcesLost'],
+  // Чем заполняется, проверяет randomEventEffects.test.ts: исходов четыре.
+  cosmic_anomaly: ['outcome'],
   chain_reaction: ['energyLoss'],
   power_surge: ['resources'],
   power_outage: ['energyLoss'],

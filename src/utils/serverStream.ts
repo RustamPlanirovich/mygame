@@ -28,6 +28,10 @@ export type ServerStreamEvent =
   | { type: 'chat.message'; payload: ChatMessagePayload }
   /** Модератор удалил сообщение: убираем его и с открытых экранов. */
   | { type: 'chat.deleted'; payload: { channel: 'global' | 'guild'; id: string } }
+  /** Модератор сбросил чьё-то имя: прежнее убираем и с открытых экранов. */
+  | { type: 'player.renamed'; payload: { playerId: string; name: string } }
+  /** Сбросили имя этому игроку: пора предложить ему выбрать другое. */
+  | { type: 'name.removed'; payload: Record<string, never> }
   /** Сообщение в личном диалоге игрока с разработчиком: ответ или своё — из соседней вкладки. */
   | { type: 'contact.message'; payload: ContactMessagePayload }
   /** Только персоналу: в одном из диалогов что-то изменилось (`message` пуст — прочитано или разобрано). */

@@ -1088,6 +1088,8 @@ export interface RandomEventsState {
     type: RandomEventType | 'platform_lost';
     timestamp: number;
     title: string;
+    /** Что событие дало или отняло — теми же словами, что в уведомлении. Нет у записей из старых сейвов. */
+    details?: string;
   }>;
   // Следующее событие
   nextEventAt: number;

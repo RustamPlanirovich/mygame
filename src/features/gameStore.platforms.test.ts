@@ -312,7 +312,7 @@ describe('платформа: гибель и ремонт (bigplan 71)', () => 
     expect(s.galaxies.platforms).toHaveLength(0);
     expect(s.galaxies.lostPlatforms).toMatchObject([{ id: platform.id, name: 'Тестовая', turrets: 0 }]);
     // Журнал «События» и уведомление, которое ведёт в раздел платформ.
-    expect(s.randomEvents.eventHistory[0]).toMatchObject({ type: 'platform_lost' });
+    expect(s.randomEvents.eventHistory[0]).toMatchObject({ type: 'platform_lost', details: expect.stringMatching(/^Враги уничтожили «.+»/) });
     expect(s.randomEvents.eventHistory[0].title).toContain('Тестовая');
     const notice = s.galaxies.notifications.find((n) => n.message.includes('Тестовая'));
     expect(notice).toMatchObject({ section: 'platforms' });

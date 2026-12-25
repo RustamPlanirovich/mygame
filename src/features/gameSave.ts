@@ -2165,6 +2165,7 @@ const encRandomEvents = (src: RandomEventsState) => ({
     type: String(h.type),
     timestamp: num(h.timestamp, 0),
     title: str(h.title, ''),
+    ...(h.details ? { details: str(h.details, '') } : {}),
   })),
   nextEventAt: num(src.nextEventAt, 0),
   eventsEnabled: bool(src.eventsEnabled, true),
@@ -2179,6 +2180,8 @@ const decRandomEvents = (raw: unknown): RandomEventsState => {
       type: str(h.type, 'cosmic_anomaly') as RandomEventsState['eventHistory'][number]['type'],
       timestamp: num(h.timestamp, 0),
       title: str(h.title, ''),
+      // Старая запись остаётся без подробностей: придумать их задним числом нечем.
+      ...(typeof h.details === 'string' && h.details !== '' ? { details: h.details } : {}),
     })),
     nextEventAt: num(r.nextEventAt, INITIAL_RANDOM_EVENTS.nextEventAt),
     eventsEnabled: bool(r.eventsEnabled, INITIAL_RANDOM_EVENTS.eventsEnabled),

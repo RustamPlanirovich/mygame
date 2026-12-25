@@ -40,6 +40,18 @@ describe('непрочитанные', () => {
   });
 });
 
+describe('модератор сбросил имя (bigplan 74)', () => {
+  it('прежнее имя уходит из обоих каналов, чужие и непрочитанное не меняются', () => {
+    chat().receive(msg(1, 'global', { playerId: '7', playerName: 'Грубиян' }), false);
+    chat().receive(msg(2), false);
+    chat().receive(msg(3, 'guild', { playerId: '7', playerName: 'Грубиян' }), false);
+    chat().rename('7', 'Игрок-4821');
+    expect(chat().global.map((m) => m.playerName)).toEqual(['Игрок-4821', 'Сосед']);
+    expect(chat().guild.map((m) => m.playerName)).toEqual(['Игрок-4821']);
+    expect(chat().unread).toBe(3);
+  });
+});
+
 describe('черновик (bigplan 73)', () => {
   it('у каждого канала свой и переживает смену вкладки; выход из игры его стирает', () => {
     chat().setDraft('global', 'куплю ста');

@@ -35,6 +35,7 @@ const AUTH_ERROR_TEXT: Record<string, string> = {
   NAME_TOO_LONG: `Имя — не длиннее ${NAME_MAX_LENGTH} знаков`,
   NAME_NO_LETTERS: 'Добавьте в имя хотя бы две буквы',
   NAME_RESERVED: 'Это имя похоже на имя станции или администрации. Выберите другое',
+  NAME_REFUSED: 'Это имя убрал модератор. Выберите другое',
   NAME_TAKEN: 'Такое имя уже есть. Выберите другое',
   NAME_TOO_SOON: 'Имя вы уже меняли недавно',
 };

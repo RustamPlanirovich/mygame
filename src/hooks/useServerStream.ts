@@ -17,6 +17,7 @@ import { canOpenSection } from '../core/systems/sectionAccess';
 import { useTileVisualStore } from '../features/tileVisualStore';
 import type { TileVisual } from '../core/tiles/tileVisual';
 import type { TuningValue } from '../core/tuning/tuning';
+import { useOwnNameStore } from '../features/ownNameStore';
 import { useServerNoticeStore } from '../features/serverNoticeStore';
 import { useMarketStore } from '../features/marketStore';
 import { rememberSaveRevision } from '../features/saveRevision';
@@ -185,6 +186,15 @@ export function useServerStream(): StreamStatus {
 
           case 'chat.deleted':
             useChatStore.getState().remove(event.payload.channel, event.payload.id);
+            break;
+
+          case 'player.renamed':
+            useChatStore.getState().rename(event.payload.playerId, event.payload.name);
+            break;
+
+          case 'name.removed':
+            // Полоса «выберите имя» появится сама: она читает этот же стор.
+            void useOwnNameStore.getState().load();
             break;
 
           case 'chat.message': {

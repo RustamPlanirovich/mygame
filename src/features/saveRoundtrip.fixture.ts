@@ -316,7 +316,7 @@ export function fullGameState(now: number): LoadedGameState {
           status: 'pending', expiresAt: soon,
         }),
       ],
-      eventHistory: [{ type: 'meteor_shower', timestamp: now - 500, title: 'Метеоры' }],
+      eventHistory: [{ type: 'meteor_shower', timestamp: now - 500, title: 'Метеоры', details: 'Собрано 120 руды.' }],
       nextEventAt: soon, eventsEnabled: false, eventFrequencyMultiplier: 1.3,
     },
     achievements: { unlocked: { first_steps: now - 10 }, recentlyUnlocked: [{ achievementId: 'first_steps', unlockedAt: now - 10 }] },

@@ -54,6 +54,8 @@ interface ChatState {
   clearUnread: () => void;
   /** Убрать сообщение, удалённое модератором. */
   remove: (channel: ChatChannel, id: string) => void;
+  /** Имя игрока сбросили — переписать его и под загруженными сообщениями. */
+  rename: (playerId: string, name: string) => void;
   /** Удалить чужое сообщение (модератор). */
   moderate: (channel: ChatChannel, id: string) => Promise<void>;
   setCanModerate: (value: boolean) => void;
@@ -185,6 +187,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   remove: (channel, id) =>
     set((state) => ({ [channel]: state[channel].filter((m) => m.id !== id) }) as Partial<ChatState>),
+
+  rename: (playerId, name) =>
+    set((state) => {
+      const renamed = (list: ChatMessagePayload[]) => list.map((m) => (m.playerId === playerId ? { ...m, playerName: name } : m));
+      return { global: renamed(state.global), guild: renamed(state.guild) };
+    }),
 
   moderate: async (channel, id) => {
     try {

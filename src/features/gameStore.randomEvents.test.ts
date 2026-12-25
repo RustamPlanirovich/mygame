@@ -64,6 +64,20 @@ describe('событие применяет шаг игры, и считать �
     expect(known().sort()).toEqual([...mine].sort());
   });
 
+  it('«Журнал» хранит то же, что было в уведомлении: сколько дали и какую технологию открыли (bigplan 74)', () => {
+    const said = () => S().galaxies.notifications.map((n) => n.message);
+    happen('scientific_breakthrough');
+    expect(S().randomEvents.eventHistory[0].details).toMatch(/Вы получили \d+ очк(о|а|ов) исследований\.$/);
+    expect(said()).toContain(S().randomEvents.eventHistory[0].details);
+
+    vi.advanceTimersByTime(1000);
+    const before = known();
+    happen('synergy_discovery');
+    const [opened] = known().filter((id) => !before.includes(id));
+    expect(S().randomEvents.eventHistory[0].details).toContain(`Это «${TECHNOLOGIES[opened].name}».`);
+    expect(S().randomEvents.eventHistory).toHaveLength(2);
+  });
+
   it('обычное событие в счётчики не идёт', () => {
     happen('resource_cache');
     // Вес в этом тесте занижен до редкого — поэтому смотрим на настоящий каталог.

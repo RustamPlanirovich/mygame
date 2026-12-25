@@ -14,6 +14,7 @@ import { addBoost } from './activeBoosts';
 import { formatRemaining } from './jobs';
 import { D } from '../math/format';
 import { resourceLabel } from '../i18n/label';
+import { plural } from '../i18n/plural';
 import { wholeNumber } from '../i18n/rewardLabel';
 import { pickFreeTechnology } from './freeTechnology';
 import { TECHNOLOGIES } from '../constants/technologies';
@@ -128,6 +129,10 @@ export function applyEventEffects(state: GameState, event: RandomEvent): { state
   return { state: newState, note: notes.join(' ') };
 }
 
+/** Что случилось — одним текстом: его показывает уведомление и хранит «Журнал». */
+export const eventText = (event: RandomEvent, note: string): string =>
+  note ? `${event.description} ${note}` : event.description;
+
 /** «Скачок энергии» приносит от стольких единиц: меньше места в накопителе — событию нечего дать. */
 const POWER_SURGE_MIN = 200;
 
@@ -158,7 +163,7 @@ function canGenerateEvent(eventType: import('../gameTypes').RandomEventType, sta
     case 'power_outage': {
       // Перегрузка сети только если есть энергия
       const currentEnergy = getBuf(state.grid.buffers, 'base', 'energy');
-      return currentEnergy.gt(0);
+      return currentEnergy.gte(1);
     }
     case 'solar_flare': {
       // Солнечная вспышка только если есть электроника
@@ -288,10 +293,11 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
             },
           };
         case 'resource_loss':
+          // Не больше, чем лежит: «Журнал» хранит эти числа, и отнятое с пустого склада было бы неправдой.
           return {
             resourceLoss: {
-              ore: D(50),
-              copper: D(40),
+              ore: getBuf(state.grid.buffers, 'base', 'ore').floor().min(50),
+              copper: getBuf(state.grid.buffers, 'base', 'copper').floor().min(40),
             },
           };
         case 'production_boost':
@@ -333,7 +339,8 @@ function generateEventEffects(eventType: import('../gameTypes').RandomEventType,
     
     case 'power_outage': {
       const energyCurrent = getBuf(state.grid.buffers, 'base', 'energy');
-      const energyLoss = energyCurrent.mul(0.3).floor().max(D(100)); // Теряем 30% или минимум 100
+      // 30 %, но не меньше ста — и не больше, чем есть: иначе написали бы «потеряно 100» при запасе в 20.
+      const energyLoss = energyCurrent.mul(0.3).floor().max(D(100)).min(energyCurrent.floor());
       return {
         energyLoss,
       };
@@ -403,7 +410,12 @@ const RESOURCE_NAMES_RU: Record<string, string> = {
 
 // Форматирование описания события
 function formatEventDescription(config: import('../constants/randomEvents').EventConfig, effects: RandomEvent['effects']): string {
-  let description = config.descriptionTemplate;
+  // Чем кончилась аномалия, известно только по выпавшему эффекту: шаблон у неё один на все четыре.
+  const outcome = effects?.resourceGain ? 'Получено: {resources}.'
+    : effects?.resourceLoss ? 'Потеряно: {resourcesLost}.'
+    : effects?.researchPointsGain ? 'Получено {rpGain}.'
+    : '';
+  let description = config.descriptionTemplate.replace('{outcome}', outcome).trim();
   
   // Заменяем плейсхолдеры на реальные значения
   if (effects?.resourceGain) {
@@ -424,7 +436,8 @@ function formatEventDescription(config: import('../constants/randomEvents').Even
   }
   
   if (effects?.researchPointsGain) {
-    description = description.replace('{rpGain}', wholeNumber(effects.researchPointsGain));
+    const points = effects.researchPointsGain.toNumber();
+    description = description.replace('{rpGain}', `${wholeNumber(points)} ${plural(points, 'очко', 'очка', 'очков')} исследований`);
   }
   
   if (effects?.energyLoss) {

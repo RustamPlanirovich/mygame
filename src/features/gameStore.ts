@@ -213,7 +213,7 @@ import { autoSortVictims } from '../core/systems/autoSort';
 import { megastructureTechnologies } from '../core/systems/megastructureAccess';
 import { addFunds, canFundMegastructure, canStartMegastructure, hasFunds, isFullyFunded, planContribution, withdrawalOf } from '../core/systems/megastructureFunding';
 import { bumpMastery, isDemonMastered } from '../core/systems/demonMastery';
-import { dropExpiredEvents, eventNotificationType, nextEventDelay } from '../core/systems/randomEventSchedule';
+import { dropExpiredEvents, eventNotificationType, nextEventDelay, recordEvents } from '../core/systems/randomEventSchedule';
 import { runScrubber, stepPollution, wasteFlow } from '../core/systems/pollution';
 import { advanceSchedule, createTickSchedule } from '../core/systems/tickSchedule';
 import { countBuildings, isEmptyPlan, planDemolition, uncountBuildings } from '../core/systems/demolition';
@@ -731,7 +731,7 @@ import {
   withUpgradePaid,
 } from '../core/systems/baseStock';
 import { MAX_BUILDING_LEVEL, planBulkUpgrade, planUpgrade } from '../core/systems/upgradePlan';
-import { applyEventEffects, generateRandomEvent } from '../core/systems/randomEventEffects';
+import { applyEventEffects, eventText, generateRandomEvent } from '../core/systems/randomEventEffects';
 import { STARTER_MAP_ID, lifetimeStatsOf, mapRunPatch, mapUnlockProgressOf, resolveRunMap } from '../core/systems/mapRun';
 import { plural } from '../core/i18n/plural';
 
@@ -5535,14 +5535,12 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (platformsLostThisTick.length > 0) {
         nextRandomEvents = {
           ...nextRandomEvents,
-          eventHistory: [
-            ...platformsLostThisTick.map((loss) => ({
-              type: 'platform_lost' as const,
-              timestamp: loss.at,
-              title: `${platformTitle(loss.name)} уничтожена`,
-            })),
-            ...nextRandomEvents.eventHistory,
-          ].slice(0, 20),
+          eventHistory: recordEvents(nextRandomEvents.eventHistory, ...platformsLostThisTick.map((loss) => ({
+            type: 'platform_lost' as const,
+            timestamp: loss.at,
+            title: `${platformTitle(loss.name)} уничтожена`,
+            details: platformLossMessage(loss),
+          }))),
         };
       }
       let statsAfterEvent = state.stats;
@@ -5598,16 +5596,15 @@ export const useGameStore = create<GameState>((set, get) => ({
           nextCurrency = { ...stateWithEffects.currency };
           statsAfterEvent = countEvent(state.stats, newEvent);
           
+          const details = eventText(newEvent, note);
           nextRandomEvents = {
             ...nextRandomEvents,
-            eventHistory: [
-              {
-                type: newEvent.type,
-                timestamp: Date.now(),
-                title: newEvent.title,
-              },
-              ...nextRandomEvents.eventHistory,
-            ].slice(0, 20),
+            eventHistory: recordEvents(nextRandomEvents.eventHistory, {
+              type: newEvent.type,
+              timestamp: Date.now(),
+              title: newEvent.title,
+              details,
+            }),
             nextEventAt: now + adjustedInterval,
           };
           
@@ -5615,7 +5612,7 @@ export const useGameStore = create<GameState>((set, get) => ({
           newNotifications.push({
             type: eventNotificationType(newEvent.type),
             title: newEvent.title,
-            message: note ? `${newEvent.description} ${note}` : newEvent.description,
+            message: details,
           });
         } else {
           // Событие пропущено (не подходит условие), просто обновляем время
@@ -8206,22 +8203,19 @@ export const useGameStore = create<GameState>((set, get) => ({
       if (!event || event.status !== 'pending') return state;
       
       // Применяем эффекты события
-      const { state: updatedState } = applyEventEffects(state, event);
+      const { state: updatedState, note } = applyEventEffects(state, event);
       
       // Обновляем статус события
       const updatedEvents = state.randomEvents.activeEvents.map(e =>
         e.id === eventId ? { ...e, status: 'resolved' as const } : e
       );
       
-      // Добавляем в историю
-      const eventHistory = [
-        {
-          type: event.type,
-          timestamp: Date.now(),
-          title: event.title,
-        },
-        ...state.randomEvents.eventHistory,
-      ].slice(0, 20); // Храним последние 20
+      const eventHistory = recordEvents(state.randomEvents.eventHistory, {
+        type: event.type,
+        timestamp: Date.now(),
+        title: event.title,
+        details: eventText(event, note),
+      });
 
       const nextStats = lifetimeStatsOf(state, countEvent(state.stats, event));
 

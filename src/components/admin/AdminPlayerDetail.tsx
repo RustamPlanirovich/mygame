@@ -35,6 +35,7 @@ import {
   ShoppingCart,
   StickyNote,
   Trash2,
+  UserX,
   Users,
   X,
 } from 'lucide-react';
@@ -70,6 +71,7 @@ type FormKind =
   | 'ban'
   | 'unban'
   | 'logout'
+  | 'name'
   | 'password'
   | 'reset-link'
   | 'grant'
@@ -464,6 +466,13 @@ export function AdminPlayerDetail({
                     Выйти со всех устройств
                   </button>
 
+                  {player.nameChosen && (
+                    <button type="button" className="btn btn-xs" onClick={() => openForm('name')} disabled={busy}>
+                      <UserX size={12} aria-hidden="true" />
+                      Сбросить имя
+                    </button>
+                  )}
+
                   {isAdmin && (
                     <>
                       <button
@@ -535,7 +544,7 @@ export function AdminPlayerDetail({
 
                 {!isAdmin && (
                   <p className="text-3xs text-content-faint">
-                    Роль «модератор»: доступны блокировка, разблокировка и завершение сессий.
+                    Роль «модератор»: доступны блокировка, разблокировка, завершение сессий и сброс имени.
                     Остальные действия требуют прав администратора.
                   </p>
                 )}
@@ -660,6 +669,29 @@ export function AdminPlayerDetail({
                         onClick={() => void actions.logoutAll(isSelf).then(finish)}
                       >
                         {isSelf ? 'Завершить сессии и выйти' : 'Завершить сессии'}
+                      </button>
+                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {form === 'name' && player.nameChosen && (
+                  <div className="card space-y-2">
+                    <p className="text-xs font-semibold text-content-primary">Сбросить имя «{player.name}»?</p>
+                    <p className="text-xs text-content-muted">
+                      Игрок станет «Игрок-…» и сможет сразу выбрать другое имя. Прежнее исчезнет из чатов и списков, и взять
+                      его больше не сможет никто.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-danger btn-xs"
+                        disabled={busy}
+                        onClick={() => void actions.resetName().then(finish)}
+                      >
+                        Сбросить имя
                       </button>
                       <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
                         Отмена

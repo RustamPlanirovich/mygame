@@ -99,6 +99,8 @@ interface AdminActions {
    * вместо этого сессия помечается мёртвой (см. noteAdminAuthLost).
    */
   logoutAll: (isSelf?: boolean) => Promise<boolean>;
+  /** Убрать имя, которое выбрал игрок: он снова «Игрок-…». */
+  resetName: () => Promise<boolean>;
   resetPassword: (newPassword: string, isSelf?: boolean) => Promise<boolean>;
   /** Ссылка сброса пароля для игрока; null — отказ (текст ошибки в action). */
   issueResetLink: () => Promise<adminApi.ResetLinkResponse | null>;
@@ -427,6 +429,20 @@ export const useAdminStore = create<AdminStoreState>((set, get) => {
         'unban',
         () => adminApi.unbanPlayer(id),
         (r) => `Блокировка снята, удалено сессий: ${r.sessionsPurged}`,
+        async () => {
+          await Promise.all([get().actions.loadDetail(true), get().actions.loadPlayers(true)]);
+          invalidate('overview', 'audit');
+        },
+      );
+    },
+
+    async resetName() {
+      const id = get().selectedPlayerId;
+      if (id === null) return false;
+      return runAction(
+        'reset-name',
+        () => adminApi.resetPlayerName(id),
+        (r) => `Имя «${r.before}» убрано, теперь игрок — ${r.name}`,
         async () => {
           await Promise.all([get().actions.loadDetail(true), get().actions.loadPlayers(true)]);
           invalidate('overview', 'audit');

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../gameTypes';
 import { INITIAL_RESOURCES } from '../constants/initialState';
 import { D } from '../math/format';
-import { applyEventEffects, generateRandomEvent } from './randomEventEffects';
+import { applyEventEffects, eventText, generateRandomEvent } from './randomEventEffects';
 
 /** Состояние, которого хватает генератору событий: склад, платформы и открытые технологии. */
 const base = (energy: number, cap: number): GameState => ({
@@ -48,6 +48,36 @@ describe('«Скачок энергии»', () => {
       expect(event!.effects!.resourceGain!.energy!.toNumber()).toBeLessThanOrEqual(300);
       expect(applyEventEffects(state, event!).note).toBe('');
     }
+  });
+});
+
+/** Все события этого вида за пятьсот попыток. */
+const eventsOf = (type: string, state: GameState) => {
+  seeded();
+  return Array.from({ length: 500 }, () => generateRandomEvent(state)!).filter((e) => e?.type === type);
+};
+
+describe('что дало событие (bigplan 74)', () => {
+  it('аномалия говорит, чем кончилась, — во всех четырёх исходах', () => {
+    const state = base(500, 1000);
+    for (const id of ['ore', 'copper', 'steel'] as const) state.resources[id] = { ...INITIAL_RESOURCES[id], amount: D(300), max: D(1000) };
+    Object.assign(state.grid.buffers.base, { ore: '300', copper: '300', steel: '300' });
+    const texts = new Set(eventsOf('cosmic_anomaly', state).map((e) => eventText(e, applyEventEffects(state, e).note)));
+    expect([...texts].sort()).toEqual([
+      'Обнаружена пространственная аномалия! Получено 200 очков исследований.',
+      'Обнаружена пространственная аномалия! Получено: 100 руды, 80 меди, 60 стали.',
+      'Обнаружена пространственная аномалия! Потеряно: 50 руды, 40 меди.',
+      'Обнаружена пространственная аномалия! Производство базы ×1.5 на 1м 00с.',
+    ].sort());
+  });
+
+  it('отняло столько, сколько написано: больше, чем было, потерять нельзя', () => {
+    const poor = base(20, 1000);
+    poor.resources.ore = { ...INITIAL_RESOURCES.ore, amount: D(12), max: D(1000) };
+    Object.assign(poor.grid.buffers.base, { ore: '12' });
+    expect(new Set(eventsOf('power_outage', poor).map((e) => e.description))).toEqual(new Set(['Перегрузка энергосети! Потеряно 20 энергии.']));
+    const losses = eventsOf('cosmic_anomaly', poor).filter((e) => e.effects?.resourceLoss);
+    expect(new Set(losses.map((e) => e.description))).toEqual(new Set(['Обнаружена пространственная аномалия! Потеряно: 12 руды.']));
   });
 });
 

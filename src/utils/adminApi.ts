@@ -140,6 +140,8 @@ export interface PlayerListItem {
   email: string;
   /** «Имя в игре»: под ним игрока видят остальные, и под ним на него пожалуются. */
   name: string;
+  /** Имя игрок выбрал сам, а не получил готовым: только такое есть смысл сбрасывать. */
+  nameChosen: boolean;
   role: AdminRole;
   createdAt: IsoDate;
   lastSeenAt: IsoDate | null;
@@ -771,6 +773,17 @@ export function unbanPlayer(id: number): Promise<UnbanResponse> {
 
 export function logoutAllSessions(id: number): Promise<LogoutAllResponse> {
   return request<LogoutAllResponse>(`/api/admin/players/${id}/logout-all`, { method: 'POST' });
+}
+
+export interface ResetNameResponse {
+  ok: true;
+  /** Новое имя — «Игрок-…». */
+  name: string;
+  before: string;
+}
+
+export function resetPlayerName(id: number): Promise<ResetNameResponse> {
+  return request<ResetNameResponse>(`/api/admin/players/${id}/reset-name`, { method: 'POST' });
 }
 
 export function setPlayerPassword(id: number, newPassword: string): Promise<PasswordResponse> {
