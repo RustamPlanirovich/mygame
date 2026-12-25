@@ -1121,6 +1121,19 @@ body[data-hud] {
     height: 40px;
   }
 }
+/* Поиск — в самой шапке: отдельной строкой он столкнул бы нижние группы меню за край телефона (bigplan 77). */
+.hud-menu-search input {
+  height: 28px;
+}
+.hud-drawer-header:has(.hud-menu-search) .hud-drawer-title {
+  flex: 0 0 auto;
+}
+@media (max-width: 767px) {
+  .hud-menu-search input {
+    height: 36px;
+    font-size: 16px;
+  }
+}
 /* Всё равно не влезло — нижний край тонет в тени, пока список не докручен. Высоты тень не прибавляет. */
 .hud-menu[data-more]::after {
   content: '';

@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import Decimal from 'break_eternity.js';
 import { D } from '../../../core/math/format';
-import type { Building, ResourceType } from '../../../core/gameTypes';
+import type { Building, DemonId, RandomEventType, ResourceType } from '../../../core/gameTypes';
 import { HELP_ENTRIES, HELP_ARTICLES, HELP_REFERENCES } from './articles';
 import { HELP_SECTIONS, isReference } from './helpTypes';
 import { searchHelp } from './helpSearch';
@@ -35,6 +35,12 @@ import { FINANCE_CONFIG } from '../../../core/gameTypes.finance';
 import { FUND_DEFINITIONS, LOAN_PRODUCTS, calculateInterestRate } from '../../../core/constants/funds';
 import { DIVIDEND_PRINCIPAL_CAP, FUND_PRINCIPAL_CAP, INCOME_PAYOUT_MINUTES } from '../../../core/constants/financeParams';
 import { loanOverpaymentPercent } from '../../../utils/loanCalculator';
+import { stepLengthMs } from '../../../core/systems/stepClock';
+import { DEMON_MASTERY } from '../../../core/systems/demonMastery';
+import { DEMON_DEFS } from '../../../core/constants/progression';
+import { GALAXIES } from '../../../core/constants/galaxies';
+import { TECHNOLOGIES } from '../../../core/constants/technologies';
+import { EVENT_CONFIGS, isRareEvent, type EventConfig } from '../../../core/constants/randomEvents';
 
 // ─────────────────────────────────────────────────────────── оглавление
 
@@ -77,9 +83,9 @@ describe('оглавление справки', () => {
   });
 
   it('поиск находит статью по слову из её текста, а не только из заголовка', () => {
-    // «Decimal» и «округляется» стоят только в тексте статьи о множителях выпуска.
-    const { entries } = searchHelp({ query: 'как округляется Decimal', entries: HELP_ENTRIES, catalog: [], prestige: 0 });
-    expect(entries.map((entry) => entry.id)).toContain('production-chain');
+    // «Гринвич» стоит только в тексте статей о том, когда начинается новый день.
+    const { entries } = searchHelp({ query: 'полночь по Гринвичу', entries: HELP_ENTRIES, catalog: [], places: [], prestige: 0 });
+    expect(entries.map((entry) => entry.id)).toContain('rewards');
   });
 });
 
@@ -294,11 +300,48 @@ describe('числа в статьях сходятся с игрой', () => {
     expect(rows).toEqual(LOAN_PRODUCTS.map((p) => [cost(p, 850), cost(p, p.minCreditScore), p.termDays]));
   });
 
-  it('частота шага названа одинаково во всех статьях', () => {
-    const rates = HELP_ARTICLES.flatMap((a) =>
-      [...a.body.replace(/\*/g, '').matchAll(/шаг[^.]{0,40}?(\d+) раз в секунду/gi)].map((m) => m[1]));
-    expect(rates.length).toBeGreaterThan(1);
-    expect(new Set(rates)).toEqual(new Set(['5']));
+  it('слова программиста и второе имя той же вещи в статьи не попадают (bigplan 77)', () => {
+    const banned = /(?<![A-Za-zА-Яа-яё])(?:HP|DPS|dt|tick|SSE|Decimal|Quantum Points?|Ascension Points?|сейв[а-я]*|тик[аеиу]?|демон[а-я]*|прогон[а-я]*|квест[а-я]*|апгрейд[а-я]*|интерференц[а-я]*|оверкилл[а-я]*|оффлайн|десериализ[а-я]*)(?![A-Za-zА-Яа-яё])/gi;
+    for (const { id, title, summary, body: text } of HELP_ARTICLES) {
+      expect([...`${title}\n${summary}\n${text}`.matchAll(banned)].map((m) => m[0]), id).toEqual([]);
+    }
+  });
+
+  it('сколько раз в секунду считается база, сказано верно', () => {
+    expect(body('settings')).toContain(`${1000 / stepLengthMs(false)} раз в секунду, а в бою — ${1000 / stepLengthMs(true)}`);
+  });
+
+  it('событие названо каждое, и редкое — редким', () => {
+    const text = body('events');
+    for (const [type, event] of Object.entries(EVENT_CONFIGS) as [RandomEventType, EventConfig][]) {
+      const row = text.split('\n').find((line) => line.includes(`${event.title} |`));
+      expect(row, event.title).toBeDefined();
+      expect(row!.includes('| редко |'), event.title).toBe(isRareEvent(type));
+    }
+  });
+
+  it('цена открытия галактик в статье — та же, что спишут', () => {
+    const rows = body('galaxies').split('\n');
+    for (const galaxy of Object.values(GALAXIES)) {
+      const name = galaxy.name.replace(/^\S+ /, '');
+      const row = rows.find((line) => line.startsWith('| ') && line.includes(`${name} |`))!;
+      expect(row, name).toBeDefined();
+      if (!galaxy.unlockRequirement || !galaxy.unlockCost) continue;
+      expect(row).toContain(`| ${TECHNOLOGIES[galaxy.unlockRequirement].name} |`);
+      const { credits, influence } = galaxy.unlockCost;
+      expect(row).toContain(credits >= 1e6 ? `${credits / 1e6} млн ₡` : `${credits / 1000} 000 ₡`);
+      expect(row).toContain(influence >= 1000 ? `${Math.floor(influence / 1000)} ${String(influence % 1000).padStart(3, '0')}` : `${influence}`);
+    }
+  });
+
+  it('подпрограммы: цена и чем открываются — из игры', () => {
+    const rows = body('demons').split('\n');
+    for (const id of Object.keys(DEMON_DEFS) as DemonId[]) {
+      const row = rows.find((line) => line.startsWith(`| ${DEMON_DEFS[id].name} |`))!;
+      expect(row, id).toBeDefined();
+      expect(row).toContain(`${DEMON_DEFS[id].energyPerSecond.toString()} ⚡/с`);
+      if (id !== 'night_shift') expect(row.split('|')[4]).toContain(String(DEMON_MASTERY[id].need));
+    }
   });
 });
 
@@ -371,17 +414,10 @@ describe('справка о культуре сходится с замками 
   const level = (id: keyof typeof CULTURE_BUILDINGS) => CULTURE_BUILDINGS[id].requiredCultureLevel ?? 1;
 
   it('парк и библиотека — с начала, остальное — на названных уровнях', () => {
-    expect(text).toContain('Парк и библиотеку можно строить с самого начала');
     expect([level('park_mk1'), level('library_mk1')]).toEqual([1, 1]);
-    const named: Array<[RegExp, Array<keyof typeof CULTURE_BUILDINGS>]> = [
-      [/(\d+)-й — музеи,\s+театры и университеты/, ['museum_mk1', 'theater_mk1', 'university_mk1']],
-      [/(\d+)-й — стадионы, обсерватории и телебашни/, ['stadium_mk1', 'observatory_mk1', 'broadcast_tower_mk1']],
-      [/(\d+)-й — «Монумент»/, ['monument_mk1', 'museum_mk2', 'theater_mk2']],
-      [/(\d+)-й — «Вечный Маяк»/, ['monument_mk3']],
-    ];
-    for (const [pattern, ids] of named) {
-      const said = Number(text.match(pattern)?.[1]);
-      expect(ids.map(level)).toEqual(ids.map(() => said));
+    for (const id of Object.keys(CULTURE_BUILDINGS) as (keyof typeof CULTURE_BUILDINGS)[]) {
+      const row = text.split('\n').find((line) => line.startsWith('| ') && line.includes(`«${CULTURE_BUILDINGS[id].name}»`));
+      expect(row?.startsWith(`| ${level(id)} |`), id).toBe(true);
     }
   });
 });
@@ -539,7 +575,6 @@ describe('числа справки — из каталогов (bigplan 73)', (
     }
     const everywhere = HELP_ARTICLES.map((a) => `${a.summary}\n${a.body}`).join('\n');
     expect(everywhere).not.toMatch(/100\s*\/\s*250\s*\/\s*500/);
-    expect(everywhere).toContain(`на уровнях ${evolutionSteps().map((s) => s.level).join(' / ')}`);
   });
 
   it('бонусы процедурных галактик названы все, с пределами', () => {

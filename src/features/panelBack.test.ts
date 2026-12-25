@@ -47,6 +47,24 @@ describe('назад по ссылкам', () => {
     expect(ui()).toMatchObject({ financeTab: 'invest', loansTab: 'bank' });
   });
 
+  it('найденное в меню → настройка → статья → назад: снова тот же список, а закрыли — поле чистое', () => {
+    ui().openSearch();
+    show();
+    ui().setMenuQuery('звук');
+    followGoalLink({ target: { to: 'settings', tab: 'audio' } });
+    show();
+    expect(ui()).toMatchObject({ section: 'settings', settingsTab: 'audio' });
+    ui().openHelp({ entryId: 'settings' });
+    show();
+    expect(ui()).toMatchObject({ section: 'help', helpView: { entryId: 'settings' } });
+    goBack();
+    expect(ui()).toMatchObject({ section: 'settings', settingsTab: 'audio' });
+    goBack();
+    expect(ui()).toMatchObject({ section: 'menu', menuQuery: 'звук' });
+    ui().close();
+    expect(ui().menuQuery).toBe('');
+  });
+
   it('раздел из меню: «Назад» телефона проходит через меню, а с полосы — сразу закрывает', () => {
     const steps = () => ui().trail.length + (ui().viaMenu ? 1 : 0);
     ui().open('menu');

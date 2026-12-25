@@ -136,7 +136,8 @@ interface Status {
 
 export const SettingsPanel: React.FC = () => {
   const [settings, setSettings] = useState<GameSettings>(getCachedSettings);
-  const [activeTab, setActiveTab] = useState<(typeof TABS)[number]['id']>('gameplay');
+  const activeTab = useUiStore((state) => state.settingsTab);
+  const setActiveTab = useUiStore((state) => state.setSettingsTab);
   const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [status, setStatus] = useState<Status | null>(null);
   const scenarioDismissed = useGameStore(state => state.scenario.dismissed);

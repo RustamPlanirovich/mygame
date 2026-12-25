@@ -22,6 +22,8 @@ export interface KnowledgeChunk {
   /** С какого престижа это знание не раскрывает будущую главу. */
   prestige: number;
   text: string;
+  /** Как об этом спрашивают: только для поиска, персонаж этого не читает. */
+  asks?: string;
 }
 
 export interface AiKnowledge {
@@ -85,13 +87,17 @@ function articleChunks(): KnowledgeChunk[] {
   return HELP_ARTICLES.filter((a) => a.section !== 'lore').flatMap((article) => {
     const [intro, ...parts] = `\n${article.body}`.split(/\n## /);
     const prestige = article.prestigeRequired ?? 0;
-    return [
+    const chunks: KnowledgeChunk[] = [
       { title: article.title, prestige, text: plain(`${article.summary}\n${intro}`) },
       ...parts.map((part) => {
         const end = part.indexOf('\n');
         return { title: `${article.title}: ${part.slice(0, end).trim()}`, prestige, text: plain(part.slice(end)) };
       }),
     ].filter((c) => c.text.length > 0);
+    // Слова игрока — тому куску, где стоит ответ: «энергия на нуле» в самой статье не написано (bigplan 77).
+    const answer = chunks[intro.trim() ? 0 : 1] ?? chunks[0];
+    if (article.keywords) answer.asks = article.keywords;
+    return chunks;
   });
 }
 

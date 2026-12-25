@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import { TRAIL_DEPTH, backLabel, trailAfterLink, trailAfterTile, type PanelPlace, type PanelTabs } from './panelTrail';
 
 const tabs: PanelTabs = {
+  helpView: null,
+  settingsTab: 'gameplay',
   marketTab: 'spot', prestigeTab: null, researchTab: 'tree', megaTab: 'build', journalTab: null, financeTab: 'savings',
   investTab: 'funds', loansTab: 'bank', guildTab: 'mine', fleetTab: null, icarusTab: 'automation', analyticsTab: 'production',
   catalogCategory: null, catalogBuilding: null,

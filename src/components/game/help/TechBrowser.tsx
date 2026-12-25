@@ -101,8 +101,8 @@ export const TechBrowser: React.FC = () => {
       </div>
 
       <p className="text-xs text-content-faint">
-        Открыто {openCount} из {rows.length}. Здание закрыто только если его явно упоминает
-        какая-то технология — всё остальное доступно с начала партии.
+        Открыто {openCount} из {rows.length}. Зданию, которого нет ни у одной технологии, исследование не нужно: оно ждёт
+        только своей главы.
       </p>
 
       {filtered.length === 0 ? (

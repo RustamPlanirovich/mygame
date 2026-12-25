@@ -1,134 +1,167 @@
 /**
- * ПОИСК ПО СПРАВКЕ (bigplan 73).
+ * ПОИСК ПО СПРАВКЕ И МЕСТАМ ИГРЫ (bigplan 73, 77).
  *
- * Искалась вся фраза целиком, как подстрока: «сменить пароль», «новая игра», «почему стоит завод» не находили ничего,
- * хотя статьи об этом есть. Теперь — по словам и по их основе («платформы» находит «платформа»), сначала совпавшее в
- * заголовке, потом в ключевых словах, потом в тексте. Справочник отвечает раньше статей: спросили про пластик —
- * первой строкой сам пластик.
+ * Спрашивают обычными словами: «почему не копится железо», «в минусе энергия». Искалось совпадение ВСЕХ слов, и такой
+ * вопрос заканчивался пустотой, а статья, где три слова мелькнули в тексте, обгоняла ту, что целиком об этом. Теперь
+ * каждое слово приносит очки — тем больше, чем заметнее место, где оно нашлось, — и слово, которого нет нигде, ничему
+ * не мешает. Формы слова считаются одним словом, одна опечатка прощается.
+ *
+ * Сначала места («Звук — Настройки ▸»), потом предметы справочника, потом статьи: спрашивают, чтобы сделать, а читать
+ * идут, если не получилось.
  *
  * Чистый модуль: компоненты в тестах не поднимаются.
  */
+import type { Place } from '../../../core/constants/places';
 import { isReference, type HelpEntry } from './helpTypes';
 
 /** Слова вопроса, которые ничего не уточняют: с ними «где взять пластик» нашло бы половину статей. */
 const STOP_WORDS = new Set(
   ('где как что это почему зачем когда куда откуда кто чем чего мне меня мой моя мое мои мою нужен нужна нужно нужны ' +
-    'надо можно нельзя взять есть еще для при про или если чтобы такое такой какой какая какие сколько тут там').split(' '),
+    'надо можно нельзя взять есть еще для при про или если чтобы такое такой такая какой какая какие сколько тут там ' +
+    'не нет ни ли бы же до от из на за по во со об делать делает сделать дает дать хватает стало стал все всё очень так ' +
+    'уже игра игре игру игры другую другой другие дальше сейчас потом быстро больше вот будет был была было могу хочу').split(' '),
 );
-
-const STEM = 5;
 
 const wordsOf = (text: string): string[] => text.toLowerCase().replace(/ё/g, 'е').match(/[\p{L}\p{N}]+/gu) ?? [];
 
-/**
- * Основа слова: первые пять букв, а у коротких — без гласной на конце («игра», «игры», «игру» — «игр»). Морфология
- * сложнее здесь не нужна: ошибка стоит лишней строки в конце списка.
- */
+const ENDING =
+  /(иями|ями|ами|ого|его|ому|ему|ыми|ими|иях|ях|ах|ов|ев|ей|ой|ый|ий|ая|яя|ое|ее|ые|ие|ия|ию|ии|ую|юю|ам|ям|ом|ем|ть|ся|а|я|о|е|ы|и|у|ю|ь|й)$/;
+
+const VERB_ENDING = /(ить|ать|ять|еть|ает|яет|ают|яют|аю|яю)$/;
+
+/** Слово без окончания: «платформы», «платформе» — «платформ». Короче трёх букв не режем: от «ОИ» ничего не осталось бы. */
 export function stem(word: string): string {
-  if (word.length > STEM) return word.slice(0, STEM);
-  const bare = word.replace(/[аеиоуыэюяйь]+$/, '');
+  // «Сломалась» и «сломалось»: возвратная частица стоит после окончания.
+  const long = word.length > 6;
+  const base = long ? word.replace(/с[яь]$/, '') : word;
+  // «Улучшить» и «улучшаю» — о том же, что «улучшение». У коротких так не режем: от «память» осталось бы «пам».
+  const verb = long ? base.replace(VERB_ENDING, '') : base;
+  if (verb !== base && verb.length >= 4) return verb;
+  const bare = base.replace(ENDING, '');
   return bare.length >= 3 ? bare : word;
 }
 
-/** Слово запроса: основа и как его набрали. */
+/** Отличаются ли слова одной буквой — лишней, пропущенной или другой. */
+function oneTypo(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i += 1;
+  const skip = (word: string, by: number) => word.slice(i + by);
+  return skip(a, 1) === skip(b, 1) || skip(a, 1) === skip(b, 0) || skip(a, 0) === skip(b, 1);
+}
+
+/** Слово запроса. */
 interface Term {
-  stem: string;
   word: string;
+  stem: string;
+  /** Такого слова нет нигде — значит, могла быть опечатка. Иначе «склад» находил бы «вклад». */
+  typo: boolean;
 }
 
-/** Слова запроса. Если остались одни служебные — ищем по ним: молчать на «QP» хуже, чем ошибиться. */
-function queryTerms(query: string): Term[] {
-  const words = wordsOf(query);
-  const useful = words.filter((word) => word.length >= 3 && !STOP_WORDS.has(word));
-  const terms = new Map((useful.length > 0 ? useful : words).map((word) => [stem(word), word]));
-  return [...terms].map(([stem, word]) => ({ stem, word }));
+/** Та же форма слова: «кредит» — о займе, а «кредиты» — о деньгах вообще. */
+const EXACT = 1.1;
+const WHOLE = 1;
+const PART = 0.6;
+/** Окончание, которое ещё не делает слово другим: «платформа» — «платформенный». */
+const TAIL = 3;
+const LONG = 5;
+
+/** Насколько слово текста — то, о котором спросили. */
+function likeness(term: Term, word: string): number {
+  if (term.word === word) return EXACT;
+  const other = stem(word);
+  if (term.stem === other) return WHOLE;
+  if (term.stem.length >= LONG - 1 && other.startsWith(term.stem) && other.length <= term.stem.length + TAIL) return WHOLE;
+  if (other.length >= LONG && term.stem.startsWith(other) && term.stem.length <= other.length + TAIL) return WHOLE;
+  // Ещё набирают («плас») или слово короткое, а в названии оно длиннее («щит» — «Щитовой Генератор»).
+  if (term.word.length >= 3 && word.startsWith(term.word)) return PART;
+  if (term.typo && term.stem.length >= LONG && other.length >= LONG && oneTypo(term.stem, other)) return PART;
+  return 0;
 }
 
-export const queryStems = (query: string): string[] => queryTerms(query).map((term) => term.stem);
+const best = (term: Term, words: readonly string[]): number =>
+  words.reduce((most, word) => (most === EXACT ? most : Math.max(most, likeness(term, word))), 0);
 
-/** Самое длинное окончание короткого слова: «поле» — «полями», «игра» — «играми». */
-const ENDING = 3;
-
-/**
- * Короткая основа без гласной на конце подходит чему угодно: «поле» первой строкой отвечало «Полупроводники» (bigplan 77).
- * Длинное слово засчитываем, только если оно начинается с набранного целиком: «щит» — «щитовой».
- */
-const matches = (word: string, { stem, word: typed }: Term): boolean =>
-  word.startsWith(stem) && (stem.length >= STEM || word.length <= stem.length + ENDING || word.startsWith(typed));
-
-const starts = (words: readonly string[], term: Term): boolean => words.some((word) => matches(word, term));
-
-/** Чем выше место, где слово встретилось, тем вернее статья об этом. */
+/** Чем заметнее место, где слово встретилось, тем вернее, что это об этом. */
 const TITLE = 100;
-const KEYWORD = 30;
-const SUMMARY = 10;
-const TIERS: { weight: number; text: (entry: HelpEntry) => string }[] = [
-  { weight: TITLE, text: (e) => e.title },
-  { weight: KEYWORD, text: (e) => e.keywords ?? '' },
-  { weight: SUMMARY, text: (e) => e.summary },
-  { weight: 1, text: (e) => (isReference(e) ? '' : e.body) },
-];
+const KEYWORD = 60;
+const SUMMARY = 20;
+const BODY = 3;
 
-/** Статьи неизменны, а разбирать их текст на слова на каждую букву запроса — работа впустую. */
-const entryWords = new WeakMap<HelpEntry, string[][]>();
-function tiersOf(entry: HelpEntry): string[][] {
-  let tiers = entryWords.get(entry);
-  if (!tiers) entryWords.set(entry, (tiers = TIERS.map(({ text }) => wordsOf(text(entry)))));
+type Tiers = readonly { weight: number; words: readonly string[] }[];
+
+/** Тексты неизменны, а разбирать их на слова на каждую букву запроса — работа впустую. */
+const memo = new WeakMap<object, Tiers>();
+function tiersOf<T extends object>(item: T, texts: (item: T) => [number, string][]): Tiers {
+  let tiers = memo.get(item);
+  if (!tiers) memo.set(item, (tiers = texts(item).map(([weight, text]) => ({ weight, words: wordsOf(text) }))));
   return tiers;
 }
 
-interface Match {
-  entry: HelpEntry;
-  /** Встретились все слова запроса. */
-  full: boolean;
-  /** Все слова — в заголовке или в ключевых: статья именно об этом. */
-  exact: boolean;
-  /** Хотя бы одно слово — в заголовке или в ключевых. */
-  named: boolean;
-  score: number;
-}
+const entryTiers = (entry: HelpEntry): Tiers =>
+  tiersOf(entry, (e) => [
+    [TITLE, e.title],
+    [KEYWORD, e.keywords ?? ''],
+    [SUMMARY, e.summary],
+    [BODY, isReference(e) ? '' : e.body],
+  ]);
+
+const placeTiers = (place: Place): Tiers =>
+  tiersOf(place, (p) => [
+    [TITLE, p.title],
+    [KEYWORD, p.asks],
+    [SUMMARY, p.path],
+  ]);
+
+/** Очки каждого слова запроса. */
+const scoresOf = (tiers: Tiers, terms: readonly Term[]): number[] =>
+  terms.map((term) => tiers.reduce((most, { weight, words }) => (most >= weight * EXACT ? most : Math.max(most, weight * best(term, words))), 0));
+
+const sum = (scores: readonly number[]): number => scores.reduce((a, b) => a + b, 0);
 
 /** Лучшие первыми. Сортировка устойчивая: при равном счёте остаётся порядок оглавления. */
-function matchEntries(entries: readonly HelpEntry[], stems: readonly Term[]): Match[] {
-  return entries
-    .map((entry) => {
-      const tiers = tiersOf(entry);
-      const best = stems.map((s) => TIERS[tiers.findIndex((words) => starts(words, s))]?.weight ?? 0);
-      return {
-        entry,
-        full: best.every((n) => n > 0),
-        exact: best.every((n) => n >= KEYWORD),
-        named: best.some((n) => n >= KEYWORD),
-        score: best.reduce((sum, n) => sum + n, 0),
-      };
+function rank<T>(items: readonly T[], tiers: (item: T) => Tiers, terms: readonly Term[]) {
+  return items
+    .map((item) => {
+      const scores = scoresOf(tiers(item), terms);
+      return { item, scores, score: sum(scores) };
     })
     .sort((a, b) => b.score - a.score);
 }
 
-/** Здание или ресурс, как их ищут: по названию. */
+/** Предмет справочника, как его ищут: по названию и по словам игрока («железо» — «Руда»). */
 export interface CatalogItem {
-  kind: 'resources' | 'buildings';
+  kind: 'resources' | 'buildings' | 'technologies';
   id: string;
   name: string;
+  asks?: string;
 }
 
-/** Больше строк справочника отодвинули бы статьи за край экрана; остальное — в самом справочнике. */
-const CATALOG_LIMIT = 5;
+/** Больше строк отодвинули бы статьи за край экрана телефона. */
+const PLACE_LIMIT = 3;
+const CATALOG_LIMIT = 4;
+const ENTRY_LIMIT = 8;
+
+/** «v1» и «Mk.II» в названии — не слово, которое игрок обязан набрать. */
+const nameWords = (item: CatalogItem): string[] => wordsOf(item.name).filter((word) => word.length >= 3);
 
 /**
- * Строки справочников: в названии есть весь запрос («завод») или весь ответ («где продать пластик» — «Пластик»).
+ * Предметы справочника: в названии есть весь запрос («завод») или весь ответ («где продать пластик» — «Пластик»).
  * Одного общего слова мало: на «почему стоит завод» пришли бы все заводы сразу.
  */
-function matchCatalog(items: readonly CatalogItem[], stems: readonly Term[]): CatalogItem[] {
+function matchCatalog(items: readonly CatalogItem[], terms: readonly Term[]): CatalogItem[] {
   return items
     .map((item) => {
-      // «v1» и «Mk.II» в названии — не слово, которое игрок обязан набрать.
-      const name = wordsOf(item.name).filter((word) => word.length >= 3);
-      const covered = name.length > 0 && name.every((word) => stems.some((s) => matches(word, s)));
-      return { item, covered, fits: covered || stems.every((s) => starts(name, s)) };
+      const name = nameWords(item);
+      const asked = wordsOf(item.asks ?? '');
+      const covered =
+        (name.length > 0 && name.every((word) => terms.some((term) => likeness(term, word) >= WHOLE))) ||
+        terms.some((term) => best(term, asked) >= WHOLE);
+      const fits = covered || terms.every((term) => best(term, name) > 0);
+      return { item, rank: covered ? 0 : fits ? 1 : 2 };
     })
-    .filter((row) => row.fits)
-    .sort((a, b) => Number(b.covered) - Number(a.covered))
+    .filter((row) => row.rank < 2)
+    .sort((a, b) => a.rank - b.rank)
     .slice(0, CATALOG_LIMIT)
     .map((row) => row.item);
 }
@@ -137,11 +170,14 @@ export interface HelpSearchInput {
   query: string;
   entries: readonly HelpEntry[];
   catalog: readonly CatalogItem[];
+  /** Места, куда сейчас можно попасть (`openPlaces`). */
+  places: readonly Place[];
   /** `selectChapterPrestige`: статьи о будущих главах не показываются — как и сами системы. */
   prestige: number;
 }
 
 export interface HelpSearchResult {
+  places: Place[];
   catalog: CatalogItem[];
   entries: HelpEntry[];
   /**
@@ -151,24 +187,54 @@ export interface HelpSearchResult {
   later: HelpEntry | null;
 }
 
-export function searchHelp({ query, entries, catalog, prestige }: HelpSearchInput): HelpSearchResult {
-  const stems = queryTerms(query);
-  if (stems.length === 0) return { catalog: [], entries: [], later: null };
+/** «Сколько стоит здание» — о цене, а «почему стоит здание» — о простое: слово одно, вопросы разные. */
+const PRICE_QUESTION = /сколько\s+(?:это\s+)?сто[а-я]+/i;
+
+/** Слова запроса. Если остались одни служебные — ищем по ним: молчать хуже, чем ошибиться. */
+function termsOf(query: string, known: readonly (readonly string[])[]): Term[] {
+  const words = [...new Set(wordsOf(query.replace(PRICE_QUESTION, 'цена')))];
+  const useful = words.filter((word) => word.length >= 2 && !STOP_WORDS.has(word));
+  return (useful.length > 0 ? useful : words).map((word) => {
+    const term: Term = { word, stem: stem(word), typo: false };
+    return { ...term, typo: !known.some((list) => best(term, list) > 0) };
+  });
+}
+
+export function searchHelp({ query, entries, catalog, places, prestige }: HelpSearchInput): HelpSearchResult {
+  const known = [
+    // Текст статьи — не название: опечатка, случайно совпавшая со словом из него, ничего не находит.
+    ...entries.flatMap((entry) => entryTiers(entry).filter((tier) => tier.weight > BODY).map((tier) => tier.words)),
+    ...places.flatMap((place) => placeTiers(place).map((tier) => tier.words)),
+    ...catalog.map((item) => [...nameWords(item), ...wordsOf(item.asks ?? '')]),
+  ];
+  const terms = termsOf(query, known);
+  if (terms.length === 0) return { places: [], catalog: [], entries: [], later: null };
 
   const isOpen = (entry: HelpEntry) => prestige >= (entry.prestigeRequired ?? 0);
-  const ranked = matchEntries(entries.filter(isOpen), stems);
-  const found = ranked.some((m) => m.exact);
-  // Статья ровно об этом нашлась — те, где слова лишь мелькнули в тексте, только удлиняют список.
-  const full = ranked.filter((m) => m.full && (!found || m.score >= SUMMARY));
-  const later = found
+  const ranked = rank(entries.filter(isOpen), entryTiers, terms);
+  const top = ranked[0]?.score ?? 0;
+  // Слова, лишь мелькнувшие в тексте, удлиняют список и ничего не отвечают.
+  const about = ranked.filter((m) => m.score >= SUMMARY * PART && m.score >= top * 0.4);
+  // Ровно об этом статьи нет — подойдёт и та, где в тексте есть всё, о чём спросили.
+  const found = about.length > 0 ? about.slice(0, ENTRY_LIMIT) : ranked.filter((m) => m.scores.every((score) => score > 0)).slice(0, PLACE_LIMIT);
+
+  // Место называют прямо: одного случайного слова из длинного вопроса мало.
+  const near = rank(places, placeTiers, terms);
+  const nearest = near[0]?.score ?? 0;
+  const atPlace = near
+    .filter((m) => m.score >= (KEYWORD * PART * Math.max(2, terms.length)) / 2 && m.score >= nearest * 0.7)
+    .slice(0, PLACE_LIMIT);
+
+  const names = (m: { scores: number[] }) => m.scores.every((score) => score >= KEYWORD * PART);
+  const later = ranked.some(names) || atPlace.some(names)
     ? undefined
-    : matchEntries(entries.filter((entry) => !isOpen(entry)), stems).find((m) => m.exact);
+    : rank(entries.filter((entry) => !isOpen(entry)), entryTiers, terms).find(names);
 
   return {
-    catalog: matchCatalog(catalog, stems),
-    // Всех слов нет нигде — берём статьи, где хоть одно в заголовке или в ключевых: слово из текста совпадает с чем угодно.
-    entries: (full.length > 0 ? full : ranked.filter((m) => m.named)).map((m) => m.entry),
-    later: later?.entry ?? null,
+    places: atPlace.map((m) => m.item),
+    catalog: matchCatalog(catalog, terms),
+    entries: found.map((m) => m.item),
+    later: later?.item ?? null,
   };
 }
 

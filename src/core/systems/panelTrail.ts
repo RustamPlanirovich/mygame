@@ -13,6 +13,7 @@ import type {
   FinanceTabId,
   FleetTabId,
   GuildTabId,
+  HelpView,
   IcarusTabId,
   InvestTabId,
   JournalTabId,
@@ -22,6 +23,7 @@ import type {
   PanelSectionId,
   PrestigeTabId,
   ResearchTabId,
+  SettingsTabId,
 } from '../../features/uiStore';
 import { BUILD_CATEGORY_TABS } from '../constants/buildCategories';
 import { MARKET_TAB_LABEL, SECTION_LABEL } from '../constants/sectionLabels';
@@ -31,6 +33,9 @@ export const TRAIL_DEPTH = 5;
 
 /** Открытые вкладки разделов: вернуть раздел без них значило бы вернуть не туда. */
 export interface PanelTabs {
+  /** Что читали в «Справке»: из места, названного статьёй, возвращаются к этой же статье. */
+  helpView: HelpView | null;
+  settingsTab: SettingsTabId;
   marketTab: MarketTabId;
   prestigeTab: PrestigeTabId | null;
   researchTab: ResearchTabId;
@@ -66,6 +71,7 @@ export interface PanelPlace {
 }
 
 const TABS: readonly (keyof PanelTabs)[] = [
+  'helpView', 'settingsTab',
   'marketTab', 'prestigeTab', 'researchTab', 'megaTab', 'journalTab', 'financeTab',
   'investTab', 'loansTab', 'guildTab', 'fleetTab', 'icarusTab', 'analyticsTab', 'catalogCategory',
   'catalogBuilding',

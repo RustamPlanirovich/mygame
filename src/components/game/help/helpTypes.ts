@@ -45,9 +45,9 @@ export const HELP_SECTIONS: readonly HelpSection[] = [
   { id: 'economy', title: 'Экономика', icon: 'market', hint: 'Валюты, рынок, биржа, финансы' },
   { id: 'progress', title: 'Развитие', icon: 'research', hint: 'Наука, культура, политика, престиж' },
   { id: 'space', title: 'Космос и бой', icon: 'rocket', hint: 'Оборона, галактики, платформы, флот' },
-  { id: 'meta', title: 'Мета и сервис', icon: 'gear', hint: 'Карты, сейвы, мультиплеер, настройки' },
-  { id: 'reference', title: 'Справочники', icon: 'clipboard', hint: 'Живые таблицы из данных игры' },
-  { id: 'lore', title: 'История мира', icon: 'book', hint: 'Лор, фракции, концовки' },
+  { id: 'meta', title: 'Задания, игроки, настройки', icon: 'gear', hint: 'Цели, награды, сохранения, гильдия' },
+  { id: 'reference', title: 'Справочники', icon: 'clipboard', hint: 'Все здания, ресурсы, технологии и политики' },
+  { id: 'lore', title: 'История мира', icon: 'book', hint: 'Хроника, фракции, концовки' },
 ] as const;
 
 /**
