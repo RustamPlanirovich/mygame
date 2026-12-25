@@ -181,9 +181,17 @@ describe('рука освобождается сама (bigplan 77)', () => {
 
   it('ушли в другой раздел — убираем; каталог и карточка здания руке не мешают', () => {
     S().selectBuild(SMELTER);
+    S().selectTile(FAR);
     for (const stays of [null, 'build', 'inspector'] as const) leaveHandFor(stays);
     expect(S().grid.selectedBuildId).toBe(SMELTER);
     leaveHandFor('research');
+    expect(S().grid.selectedBuildId).toBeNull();
+  });
+
+  it('список «Здания» — уже другой раздел: рука пустеет', () => {
+    S().selectBuild(SMELTER);
+    S().selectTile(null);
+    leaveHandFor('inspector');
     expect(S().grid.selectedBuildId).toBeNull();
   });
 

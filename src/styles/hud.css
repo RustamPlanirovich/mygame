@@ -68,6 +68,9 @@ body[data-hud] {
    ОБОЛОЧКА И ПОДЛОЖКА
    ========================================================================== */
 .hud-shell {
+  /* Телефон с вырезом, лежащий боком: полосы и плашки не уходят под вырез (bigplan 77). */
+  padding-right: env(safe-area-inset-right, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
   position: relative;
   isolation: isolate;
 }

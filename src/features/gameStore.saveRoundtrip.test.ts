@@ -144,6 +144,7 @@ describe('полнота образца', () => {
       'expedition.kind', // единственное значение типа
       'grid.activeTransports', // живут один шаг
       'grid.highlightedBuildingId', // наводка мыши
+      'grid.selectedBuildId', // рука после загрузки пуста (bigplan 77)
       'lastTick', // ставится на момент загрузки
       'stats.currentSessionStart', // начало сеанса — момент загрузки
     ].sort());

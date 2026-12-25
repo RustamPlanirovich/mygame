@@ -134,8 +134,8 @@ export function dropBuilding(): boolean {
   return true;
 }
 
-/** Разделы, ради которых здание из руки не убираем: каталог, само здание и меню, из которого ещё никуда не ушли. */
-const HAND_STAYS: readonly PanelSectionId[] = ['build', 'inspector', 'menu'];
+/** Разделы, ради которых здание из руки не убираем: каталог и меню, из которого ещё никуда не ушли. */
+const HAND_STAYS: readonly PanelSectionId[] = ['build', 'menu'];
 
 /**
  * Игрок открыл другой раздел — рука пустеет (bigplan 77): закрыв «Исследования», он касался карты и ставил третий
@@ -143,6 +143,8 @@ const HAND_STAYS: readonly PanelSectionId[] = ['build', 'inspector', 'menu'];
  */
 export function leaveHandFor(section: PanelSectionId | null): void {
   if (section === null || HAND_STAYS.includes(section)) return;
+  // Карточка здания, нажатого на карте, — не уход: ряд продолжают. Список «Здания» открывают без клетки.
+  if (section === 'inspector' && activeGridOf(useGameStore.getState()).grid.selected) return;
   useUiStore.getState().setPendingPlacement(null);
   dropBuilding();
 }

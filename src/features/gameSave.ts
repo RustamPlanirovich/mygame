@@ -1243,7 +1243,8 @@ const decGrid = (raw: unknown, base: GridState): GridState => {
     // Живут один шаг и в сейв не пишутся: прежние версии клали туда двести штук.
     activeTransports: [],
     lastDtSeconds: num(r.lastDtSeconds, 0),
-    selectedBuildId: strOrNull(r.selectedBuildId),
+    // Рука после загрузки пуста: о здании, взятом вчера, игрок не помнит, а первое же касание его ставило (bigplan 77).
+    selectedBuildId: null,
     highlightedBuildingId: strOrNull(r.highlightedBuildingId),
     marketPolicy: decMarketPolicy(r.marketPolicy),
     // Phase-5 per-building configuration: modes, priorities, auto-sell rules,
