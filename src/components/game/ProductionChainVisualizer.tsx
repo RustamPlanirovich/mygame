@@ -121,7 +121,7 @@ export const ProductionChainVisualizer = () => {
             className="text-xs text-cyber-text-dim"
             title="Средняя доля закрытой потребности по всем потребляемым ресурсам: 100 % — ни один потребитель не голодает"
           >
-            сырья хватает на{' '}
+            потребность в сырье закрыта на{' '}
             <span className="font-bold" style={{ color: getEfficiencyColor(efficiency) }}>
               {formatPercent(efficiency, 0)}
             </span>

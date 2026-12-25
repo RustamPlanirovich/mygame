@@ -187,6 +187,12 @@
     outline: none;
     border-color: var(--accent);
   }
+  /* Рамка «набираю сюда» видна у поля; у галочки, ползунка и списка фокус с клавиатуры не был виден вовсе (bigplan 77). */
+  input:is([type='checkbox'], [type='radio'], [type='range']):focus-visible,
+  select:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
   input::placeholder,
   textarea::placeholder {
     color: var(--text-faint);
@@ -843,6 +849,17 @@
      buttons inside dense rows and broke those layouts. */
   button:not(.icon-btn):not(.tab):not(.btn-xs):not(.place-link),
   [role='button'] {
+    min-height: 40px;
+  }
+}
+
+/*
+ * Планшет и телефон боком: палец тот же, а правило выше — только для узкого экрана, и вкладки там были 26 px (bigplan 77).
+ * Не для полосы и шапки: у них размеры свои, от высоты экрана (hud.css).
+ */
+@media (min-width: 768px) and (pointer: coarse) {
+  button:not(.icon-btn):not(.tab):not(.btn-xs):not(.place-link):not(.hud-rail-btn):not(.hud-chip):not(.hud-tool):not(.hud-alarm),
+  .tab {
     min-height: 40px;
   }
 }

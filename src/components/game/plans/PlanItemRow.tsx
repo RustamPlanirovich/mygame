@@ -284,10 +284,10 @@ export function PlanItemRow({
             onBlur={() => setConfirmRemove(false)}
             title={confirmRemove ? 'Нажмите ещё раз, чтобы удалить' : 'Удалить пункт'}
             aria-label="Удалить пункт"
-            className="icon-btn h-6 w-6"
+            className={confirmRemove ? 'btn btn-xs whitespace-nowrap' : 'icon-btn h-6 w-6'}
             style={{ color: confirmRemove ? 'var(--danger)' : undefined }}
           >
-            <Trash2 size={12} />
+            {confirmRemove ? 'Удалить?' : <Trash2 size={12} />}
           </button>
         </div>
       </div>

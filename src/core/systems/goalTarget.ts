@@ -21,6 +21,7 @@ const REQUIRED: Record<GoalTarget['to'], readonly string[]> = {
   finance: ['tab'],
   guild: ['tab'],
   journal: ['tab'],
+  analytics: ['tab'],
   window: ['window'],
   tile: ['key'],
   prestige: ['tab'],

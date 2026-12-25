@@ -268,10 +268,11 @@ export function PlanCard({
             onBlur={() => setConfirmRemove(false)}
             title={confirmRemove ? 'Нажмите ещё раз, чтобы удалить список' : 'Удалить список'}
             aria-label="Удалить список"
-            className="icon-btn h-6 w-6"
+            className={confirmRemove ? 'btn btn-xs whitespace-nowrap' : 'icon-btn h-6 w-6'}
             style={{ color: confirmRemove ? 'var(--danger)' : undefined }}
           >
-            <Trash2 size={12} />
+            {/* Словом, а не подсказкой: на телефоне корзина молча краснела, и второе касание удаляло (bigplan 77). */}
+            {confirmRemove ? 'Удалить?' : <Trash2 size={12} />}
           </button>
         </div>
       </div>

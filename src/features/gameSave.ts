@@ -2928,6 +2928,7 @@ const encIcarus = (src: import('../core/gameTypes.tutorial').IcarusState | undef
     at: nonNegInt(entry?.at, 0),
     // Автор реплики: без него сцена торговца после перезагрузки стала бы речью ИКАРа.
     ...(entry?.speaker ? { speaker: String(entry.speaker) } : {}),
+    ...(entry?.tile ? { tile: String(entry.tile) } : {}),
   })),
   // Журнал не обрезаем: фрагментов конечное число и это собираемая коллекция.
   archive: Array.isArray(src?.archive) ? src.archive.map((id) => String(id)) : [],
@@ -2952,6 +2953,7 @@ const decIcarus = (raw: unknown): import('../core/gameTypes.tutorial').IcarusSta
           ...(typeof entry.speaker === 'string' && entry.speaker.length > 0
             ? { speaker: entry.speaker }
             : {}),
+          ...(typeof entry.tile === 'string' && /^\d+,\d+$/.test(entry.tile) ? { tile: entry.tile } : {}),
         }))
         .slice(-ICARUS_SAVE_LOG_LIMIT)
     : [];

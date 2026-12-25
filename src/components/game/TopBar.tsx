@@ -3,16 +3,21 @@ import { platformTitle } from '../../core/i18n/label';
 import type Decimal from 'break_eternity.js';
 import { useGameStore } from '../../features/gameStore';
 import { useUiStore } from '../../features/uiStore';
-import { D, formatCountdown, formatMultiplier, formatNumber } from '../../core/math/format';
+import { D, formatCountdown, formatExact, formatMultiplier, formatNumber } from '../../core/math/format';
 import { RESOURCE_LABEL, RESOURCE_SHORT } from '../../core/constants/labels';
-import { isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { CHAPTERS, isSectionOpen, isSectionUnlocked, selectChapterPrestige } from '../../core/constants/chapters';
+import { QP_INFLUENCE_PER_POINT } from '../../core/constants/prestige';
+import { MARKET_TAB_LABEL, SECTION_LABEL } from '../../core/constants/sectionLabels';
 import { dailyRunPhase } from '../../core/constants/daily';
 import { energyNet } from '../../core/systems/energyBalance';
 import { nextTechnology } from '../../core/systems/freeTechnology';
 import { fullStorages } from '../../core/systems/storageAlarm';
 import { waveVerdict } from '../../core/systems/defenseAdvice';
 import { nextWave } from '../../core/systems/waveForecast';
-import { attackLine } from '../../core/systems/attackLine';
+import { attackLine, waveOutcome } from '../../core/systems/attackLine';
+import { goalShortage } from '../../core/systems/goalShortage';
+import { hullOutputMultiplier } from '../../core/systems/hullPenalty';
+import { baseOutputValue } from '../../core/systems/outputValue';
 import { productionValuePerSec } from '../../core/systems/runPeak';
 import { noBottleneckText } from '../../utils/bottleneckDetector';
 import { productionHold } from '../../core/systems/productionHold';
@@ -24,11 +29,13 @@ import { useBackLayer } from '../../hooks/useBackLayer';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { usePinnedResources } from '../../hooks/usePinnedResources';
 import { useSectionOpen } from '../../hooks/useSectionOpen';
+import { ChipNote, type ChipNoteText } from './ChipNote';
 import { useInfluenceFlow } from './useInfluenceFlow';
 import { WarehousePopover } from './WarehousePopover';
 import { SaveIndicator } from './save/SaveIndicator';
 import { GameIcon, hasGlyph } from '../ui/icons';
 import type { ResourceType } from '../../core/gameTypes';
+import type { PanelSectionId } from '../../features/uiStore';
 import { UserCircle, X } from 'lucide-react';
 
 /*
@@ -37,7 +44,7 @@ import { UserCircle, X } from 'lucide-react';
  * Scens/17, §3.1: здесь только то, за чем следят каждую секунду, — валюты, энергия, закреплённые
  * ресурсы и тревоги. Счётчики переехали в «Статистику» профиля, вход в админку — в профиль.
  *
- * ДВЕ СТРОКИ, ПОКА ЭКРАН УЖЕ 1700 px (bigplan 73). В одной строке на 1440 от четырёх закреплённых
+ * ДВЕ СТРОКИ, ПОКА ЭКРАН УЖЕ 2300 px (bigplan 73). В одной строке на 1440 от четырёх закреплённых
  * ресурсов оставался один значок, на 1280 — ни одного, а на телефоне за край уходили часы волны и
  * «СКЛАД ПОЛОН». Сверху — валюты, снизу — тревоги и закреплённые; что не поместилось, прячется за
  * «ещё N», а не обрезается посередине числа.
@@ -46,12 +53,19 @@ import { UserCircle, X } from 'lucide-react';
  * когда она есть. «100 %», «0.00» и второй чип энергии занимали место и ничего не сообщали. Кнопки
  * «Меню» здесь тоже нет: она первая на полосе.
  *
+ * ЧИСЛА С ИМЕНАМИ (bigplan 77): «5.00K» с медалью и оранжевый кружок «31.60K» без наведения не опознавал никто, а
+ * мусорку «81 %» читали как «заполнена на 81 %». На телефоне места на слова нет — там их говорит лист по касанию.
+ *
  * НА ПЛАТФОРМЕ шапка говорит о платформе: чужие энергия и волна базы рядом с её складом читались
  * как свои.
  */
 
-/** Ниже этой ширины одна строка не вмещает и валюты, и закреплённые. */
-const ONE_ROW = '(min-width: 1700px)';
+/** Ниже этой ширины одна строка не вмещает и валюты, и закреплённые: на 1920 их помещалось меньше, чем на 1280. */
+const ONE_ROW = '(min-width: 2300px)';
+
+/** «Гальванический аккумулятор» занял бы место двух соседей; целиком имя — в подсказке. */
+const NAME_LENGTH = 14;
+const shortName = (name: string) => (name.length > NAME_LENGTH ? `${name.slice(0, NAME_LENGTH - 1).trimEnd()}…` : name);
 
 const tone = (d: Decimal | number | null | undefined) => {
   if (d === null || d === undefined) return 'text-content-faint';
@@ -70,6 +84,7 @@ const signed = (d: Decimal | number) => {
 function Chip({
   icon,
   iconTone = 'text-content-muted',
+  label,
   value,
   valueTone = 'text-content-primary',
   delta,
@@ -80,8 +95,11 @@ function Chip({
   meterTone = 'bg-info',
   children,
 }: {
-  icon: string;
+  /** Нет — у числа есть имя, и значок ему не нужен. */
+  icon?: string;
   iconTone?: string;
+  /** Имя числа — на компьютере: «Влияние», «Медь». */
+  label?: string;
   value: string;
   valueTone?: string;
   delta?: string;
@@ -112,16 +130,19 @@ function Chip({
        * в наборе нет глифа. Без обёртки такой текст наследовал 15px из шапки и был крупнее
        * самого значения; глифам же нужен размер в em, поэтому ветки разные.
        */}
-      <span className="hud-chip-icon flex shrink-0 items-center">
-        {hasGlyph(icon) ? (
-          <GameIcon icon={icon} size={14} className={iconTone} />
-        ) : (
-          <span className={`text-[0.6875rem] font-bold uppercase ${iconTone}`}>{icon}</span>
-        )}
-      </span>
+      {icon !== undefined && (
+        <span className="hud-chip-icon flex shrink-0 items-center">
+          {hasGlyph(icon) ? (
+            <GameIcon icon={icon} size={14} className={iconTone} />
+          ) : (
+            <span className={`text-[0.6875rem] font-bold uppercase ${iconTone}`}>{icon}</span>
+          )}
+        </span>
+      )}
       {/* В классическом стиле обёртки «растворяются» (display: contents) — ряд как был. */}
       <span className="hud-chip-body">
         <span className="hud-chip-line">
+          {label && <span className="hud-chip-name whitespace-nowrap text-[0.6875rem] text-content-muted">{label}</span>}
           <span className={`hud-chip-value font-mono text-xs font-semibold tabular-nums ${valueTone}`}>
             {value}
           </span>
@@ -207,16 +228,42 @@ function PinnedRow({ children, onMore }: { children: ReactNode; onMore: () => vo
   );
 }
 
+const WAVE_BADGE = {
+  calm: 'badge',
+  warning: 'badge badge-warning',
+  danger: 'badge badge-danger',
+  alarm: 'badge badge-danger animate-pulse',
+} as const;
+
 interface TopBarProps {
   /** Телефон: ₡/с раньше науки, без кнопки «Склад» — она на нижней полосе. */
   compact?: boolean;
 }
 
 export function TopBar({ compact = false }: TopBarProps) {
-  const openPanel = useUiStore((s) => s.open);
   const openWindow = useUiStore((s) => s.openWindow);
-  const openPrestige = useUiStore((s) => s.openPrestige);
+  // Из шапки, как из меню и с полосы, раздел открывают сам по себе: дорога назад начинается заново (bigplan 77).
+  const openPanel = (section: PanelSectionId) => {
+    useUiStore.getState().open(section);
+    useUiStore.getState().clearTrail();
+  };
   const oneRow = useMediaQuery(ONE_ROW);
+
+  /** Подсказка числа: с мышью — по наведению, без неё — листом по касанию (ChipNote). */
+  const touch = useMediaQuery('(hover: none)');
+  const [noteKey, setNoteKey] = useState<string | null>(null);
+  const notes: Record<string, ChipNoteText> = {};
+  const hint = (key: string, text: string, go?: ChipNoteText['go']) => {
+    notes[key] = { text, go };
+    return {
+      title: go ? `${text}\nКлик: «${go.place}»` : text,
+      onClick: touch ? () => setNoteKey(key) : go?.run,
+    };
+  };
+  const toSection = (section: PanelSectionId): ChipNoteText['go'] => ({
+    place: SECTION_LABEL[section],
+    run: () => openPanel(section),
+  });
 
   const currency = useGameStore((s) => s.currency);
   const energyProduction = useGameStore((s) => s.energyProduction);
@@ -259,6 +306,7 @@ export function TopBar({ compact = false }: TopBarProps) {
   const warehouseOpen = useUiStore((s) => s.warehouseOpen);
   const setWarehouseOpen = useUiStore((s) => s.setWarehouseOpen);
   useBackLayer(warehouseOpen, () => setWarehouseOpen(false));
+  const toWarehouse: ChipNoteText['go'] = { place: 'Склад', run: () => setWarehouseOpen(true) };
 
   /*
    * ТАЙМЕР ВОЛНЫ С ПЕРВОЙ МИНУТЫ (Scens/19, этап 2.1). Дедлайн, который виден заранее, — это
@@ -275,21 +323,24 @@ export function TopBar({ compact = false }: TopBarProps) {
   // Чип в закрытый раздел — просто число: нажатие открывало вместо раздела общее меню (bigplan 71).
   const financeOpen = useSectionOpen('finance');
   const researchOpen = useSectionOpen('research');
+  const marketOpen = useSectionOpen('market');
 
   /*
-   * ЧИСЛО-ГЕРОЙ (Scens/19, этап 3.1): стоимость производства в секунду — то же число, по
-   * которому престиж считает пик (runPeak.ts), — и подпись «держит: …» из детектора узких
+   * ЧИСЛО-ГЕРОЙ (Scens/19, этап 3.1): стоимость производства в секунду — тот же выпуск, по
+   * которому престиж считает пик (outputValue.ts), — и подпись «держит: …» из детектора узких
    * мест. Азарт гика — «увидел число → понял, что держит → расшил → выросло», и всё три части
    * обязаны быть в одном чипе. Считается раз в секунду (по `now`), а не на каждый тик:
    * детектор обходит здания × ресурсы, а число всё равно меняется медленнее, чем тик.
    */
   const hero = useMemo(() => {
-    const rates: Partial<Record<ResourceType, Decimal>> = {};
-    for (const [key, r] of Object.entries(resources)) rates[key as ResourceType] = r.production;
-    // `production` — уже фактическая ставка: просадка энергии в ней учтена, второй раз не множим.
-    const value = productionValuePerSec(rates, 1);
-    // Причина — про базу: на платформе она была бы чужой.
-    if (platform) return { value, hold: null, calm: 'Причину простоя называет плашка платформы.' };
+    // Причина — про базу: на платформе она была бы чужой. Продаж там нет, и выпуск её — ставки склада.
+    if (platform) {
+      const rates: Partial<Record<ResourceType, Decimal>> = {};
+      for (const [key, r] of Object.entries(resources)) rates[key as ResourceType] = r.production;
+      return { value: productionValuePerSec(rates, 1), hold: null, calm: 'Причину простоя называет плашка платформы.' };
+    }
+    // Готовое число шага: по складу «выпуск» падал в десятки раз, стоило Брокеру начать продавать (bigplan 77).
+    const { value } = baseOutputValue;
     /*
      * Причина — самая дорогая в ₡/с, а не первое узкое место по сырью (bigplan 73): при полных складах
      * здесь стоял «Хром», и игрок чинил не то. Считает productionHold, те же множители, что у шага.
@@ -300,10 +351,19 @@ export function TopBar({ compact = false }: TopBarProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- нарочно раз в секунду, см. выше
   }, [now]);
 
+  /*
+   * Телефон показывает из закреплённых первые два, и чего ждёт цель, в них не было видно (bigplan 77). На
+   * компьютере видны все, и переставлять их под взглядом незачем.
+   */
+  const wanted = useMemo(
+    () => (compact && !platform ? goalShortage(useGameStore.getState()) : []),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- раз в секунду, как и число-герой
+    [now, compact, platform === null],
+  );
   // Энергия — в первой строке всегда; в старом сейве она ещё может стоять среди закреплённых.
   const pinned = useMemo(
-    () => pins.filter((k) => k !== 'energy' && Boolean(resources[k])).map((k) => k as ResourceType),
-    [pins, resources],
+    () => [...new Set([...wanted, ...pins])].filter((k) => k !== 'energy' && Boolean(resources[k])).map((k) => k as ResourceType),
+    [wanted, pins, resources],
   );
 
   const full = useMemo(() => fullStorages(resources), [resources]);
@@ -340,15 +400,18 @@ export function TopBar({ compact = false }: TopBarProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- раз в секунду и на смену числа врагов
     [now, platform === null, activeEnemies, waveActive],
   );
-  const threat = hullGone
-    ? { label: 'ОФФЛАЙН', cls: 'badge badge-danger' }
-    : attack
-      ? { label: attack.text, cls: `badge ${attack.tone === 'danger' ? 'badge-danger animate-pulse' : 'badge-info'}` }
-      : activeEnemies > 0
-        ? { label: `АТАКА ×${activeEnemies}`, cls: 'badge badge-danger animate-pulse' }
-        : waveActive
-          ? { label: 'ВОЛНА', cls: 'badge badge-warning' }
-          : null;
+  const threat = attack
+    ? { label: attack.text, cls: `badge ${attack.tone === 'danger' ? 'badge-danger animate-pulse' : 'badge-info'}` }
+    : activeEnemies > 0
+      ? { label: `АТАКА ×${activeEnemies}`, cls: 'badge badge-danger animate-pulse' }
+      : waveActive
+        ? { label: 'ВОЛНА', cls: 'badge badge-warning' }
+        : null;
+  /*
+   * Корпус разбит. Стояло «ОФФЛАЙН» — его читали как потерю связи с сервером, и отсчёт волны под ним пропадал
+   * (bigplan 77). Во время атаки об этом говорит её собственная строка.
+   */
+  const hullLoss = hullGone ? Math.round((1 - hullOutputMultiplier(combat)) * 100) : 0;
 
   const politicsOpen = isSectionUnlocked('politics', prestigeCount);
 
@@ -359,10 +422,12 @@ export function TopBar({ compact = false }: TopBarProps) {
       icon="credits"
       iconTone="text-warning"
       value={formatNumber(currency.credits)}
-      title={`Кредиты — основная валюта строительства${financeOpen ? '. Клик: финансы' : ''}`}
+      {...hint('credits', 'Кредиты — основная валюта строительства', financeOpen ? toSection('finance') : undefined)}
+      // Подсказка здесь ничего не прячет: на телефоне — сразу в раздел.
       onClick={financeOpen ? () => openPanel('finance') : undefined}
     />
   );
+  const ecologyText = `Экология ${(wasteMultiplier * 100).toFixed(1)}%, мусора ${formatNumber(pollution.wasteAmount)}`;
   // Запас и баланс одним чипом: по отдельности «+1.6K/с» не говорило, сколько уже накоплено.
   const energyChip = (
     <Chip
@@ -375,7 +440,8 @@ export function TopBar({ compact = false }: TopBarProps) {
       deltaTone={tone(energyBalance)}
       meter={battery?.max.gt(0) ? battery.amount.div(battery.max).toNumber() : undefined}
       meterTone={powerDeficit ? 'bg-danger' : 'bg-accent'}
-      title={
+      {...hint(
+        'energy',
         platform
           ? `Энергия платформы «${platform.name}»\nВ накопителе: ${formatNumber(battery?.amount ?? 0)} из ${formatNumber(battery?.max ?? 0)}\nБаланс: ${signed(energyBalance)}/с, сеть ${Math.round(gridShare * 100)}%`
           : `Энергия\nВ накопителе: ${formatNumber(battery?.amount ?? 0)} из ${formatNumber(battery?.max ?? 0)}\nПроизводство: +${formatNumber(energyProduction)}/с\nПотребление зданий: −${formatNumber(
@@ -386,57 +452,80 @@ export function TopBar({ compact = false }: TopBarProps) {
               energyOther.eq(0) ? '' : `\nЗакупки и работа подпрограмм: ${signed(energyOther.neg())}/с`
             }\nСеть даёт ${(energyEfficiency * 100).toFixed(0)}% нужного${
               shedShare < 1 ? `\nКультуре и фермам достаётся ${(shedShare * 100).toFixed(0)}% нужного` : ''
-            }\nМусор: ${formatNumber(
-              pollution.wasteAmount,
-            )}, экология ${(wasteMultiplier * 100).toFixed(1)}%\nКлик: энергия и экология`
-      }
-      onClick={platform ? undefined : () => openPanel('power')}
+            }\n${ecologyText}`,
+        platform ? undefined : toSection('power'),
+      )}
     >
       {powerDeficit && (
         <span className="ml-0.5 font-mono text-[0.6875rem] font-bold tabular-nums text-danger">
           сеть {Math.round(Math.min(gridShare, shedShare) * 100)}%
         </span>
       )}
-      {wastePenalty && (
+      {wastePenalty && compact && (
         <span className="ml-0.5 flex items-center gap-0.5 font-mono text-[0.6875rem] tabular-nums text-warning">
-          <GameIcon icon="waste" size={11} />
+          <GameIcon icon="leaf" size={11} />
           {(wasteMultiplier * 100).toFixed(0)}%
         </span>
       )}
     </Chip>
+  );
+  // Отдельным числом с именем: мусорку с «81 %» внутри энергии читали как «заполнена на 81 %» (bigplan 77).
+  const ecologyChip = wastePenalty && !compact && (
+    <Chip
+      key="ecology"
+      icon="leaf"
+      iconTone="text-warning"
+      label="Экология"
+      value={`${(wasteMultiplier * 100).toFixed(0)}%`}
+      valueTone="text-warning"
+      {...hint('ecology', `${ecologyText}\nНиже 100% мусор режет выпуск зданий`, {
+        place: SECTION_LABEL.power,
+        run: () => {
+          useUiStore.getState().openEcology();
+          useUiStore.getState().clearTrail();
+        },
+      })}
+    />
   );
   const researchChip = (
     <Chip
       key="research"
       icon="research"
       iconTone="text-info"
-      value={formatNumber(currency.researchPoints)}
-      delta={rpRate.gt(0) ? signed(rpRate) : undefined}
+      value={compact ? formatNumber(currency.researchPoints) : `${formatNumber(currency.researchPoints)} ОИ`}
+      delta={rpRate.gt(0) ? (compact ? signed(rpRate) : `${signed(rpRate)}/с`) : undefined}
       deltaTone={tone(rpRate)}
-      title={`Очки исследований\n+${formatNumber(rpRate)}/с${
-        nextTech ? `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} / ${formatNumber(nextTech.cost)}` : ''
-      }${researchOpen ? '\nКлик: исследования' : ''}`}
-      onClick={researchOpen ? () => openPanel('research') : undefined}
+      {...hint(
+        'research',
+        `Очки исследований\nВ запасе ${formatNumber(currency.researchPoints)}, прибывает ${formatNumber(rpRate)}/с${
+          nextTech ? `\nДо «${nextTech.name}»: ${formatNumber(currency.researchPoints)} / ${formatNumber(nextTech.cost)}` : ''
+        }`,
+        researchOpen ? toSection('research') : undefined,
+      )}
       meter={nextTech ? currency.researchPoints.toNumber() / nextTech.cost : undefined}
     />
   );
   // Число-герой: производство и что его держит (Scens/19, этап 3.1). Клик — «Цепочки», когда они открыты.
-  const heroClick =
-    hero.hold?.kind === 'storage' ? () => setWarehouseOpen(true) : chainsOpen ? () => openPanel('chains') : undefined;
+  const heroGo = hero.hold?.kind === 'storage' ? toWarehouse : chainsOpen ? toSection('chains') : undefined;
   const heroChip = (
     <Chip
       key="hero"
       icon="precision_manufacturing"
       iconTone={hero.hold ? 'text-warning' : 'text-success'}
+      // Слово впереди: «38 ₡/с» рядом с кассой читали как заработок, а касса от него не растёт (bigplan 77).
+      label={compact ? undefined : 'Выпуск'}
       value={`${formatNumber(hero.value)} ₡/с`}
-      title={`${platform ? 'Производство платформы' : 'Производство станции'}: стоимость выпуска в секунду по базовым ценам, с учётом энергии.${
-        platform ? '' : '\nПо пику этого числа считается престиж.'
-      }${
+      {...hint(
+        'hero',
+        `Выпуск ${platform ? 'платформы' : 'базы'}: ${formatNumber(hero.value)} ₡/с\nСтолько стоит по базовым ценам то, что здания производят за секунду. Это не доход: касса растёт, когда товар продан.${
+          platform ? '' : '\nПо пику выпуска, без временных усилений, считается престиж.'
+        }\n${
           hero.hold
-            ? `\nДержит: ${hero.hold.label}, теряется ${formatNumber(hero.hold.lossPerSec)} ₡/с. ${hero.hold.advice}`
-            : `\n${hero.calm}`
-        }${heroClick ? `\nКлик: ${hero.hold?.kind === 'storage' ? 'склад' : 'цепочки'}` : ''}`}
-      onClick={heroClick}
+            ? `Держит: ${hero.hold.label}, теряется ${formatNumber(hero.hold.lossPerSec)} ₡/с. ${hero.hold.advice}`
+            : hero.calm
+        }`,
+        heroGo,
+      )}
     >
       {hero.hold && (
         <span className="hud-hold ml-0.5 truncate text-[0.6875rem] text-warning">
@@ -446,30 +535,43 @@ export function TopBar({ compact = false }: TopBarProps) {
     </Chip>
   );
   /*
-   * Влияние появляется вместе с контрактами (вторая глава), а тратится только с четвёртой: до неё
-   * чип не кликается и честно говорит, что валюта копится (Scens/16, §1.3). В первом забеге его нет
-   * вовсе — как и того, что его даёт.
+   * Влияние появляется вместе с контрактами (вторая глава), а тратится только с четвёртой. До неё чип говорит, когда и
+   * на что оно пойдёт, и ведёт туда, где его дают: «копится: блок управления ещё не восстановлен» не объясняло ни того,
+   * ни другого (bigplan 77). В первом забеге его нет вовсе — как и того, что его даёт (Scens/16, §1.3).
    */
+  const politicsChapter = CHAPTERS.find((c) => c.sections.includes('politics'));
   const influenceChip = (prestigeCount >= 1 || currency.influence.gt(0)) && (
     <Chip
       key="influence"
       icon="crown"
       iconTone="text-violet-400"
+      label={compact ? undefined : 'Влияние'}
       value={formatNumber(currency.influence)}
-      delta={influenceRate.eq(0) ? undefined : signed(influenceRate)}
+      delta={influenceRate.eq(0) ? undefined : compact ? signed(influenceRate) : `${signed(influenceRate)}/с`}
       deltaTone={tone(influenceRate)}
-      title={
+      {...hint(
+        'influence',
         politicsOpen
-          ? `Влияние\nПриход: +${formatNumber(influenceFlow.income)}/с${
+          ? `Влияние\nВ запасе ${formatNumber(currency.influence)}, тратится на политики\nПриход: +${formatNumber(influenceFlow.income)}/с${
               influenceFlow.upkeep > 0 ? `\nСодержание политик: −${formatNumber(influenceFlow.upkeep)}/с` : ''
             }${
               influenceFlow.secondsLeft === null
                 ? ''
                 : `\nХватит на ${formatTimeRemaining(influenceFlow.secondsLeft)}, на нуле политики отключатся`
-            }\nКлик: политика`
-          : `Влияние\n+${formatNumber(influenceRate)}/с\nКопится: блок управления ещё не восстановлен`
-      }
-      onClick={politicsOpen ? () => openPanel('politics') : undefined}
+            }`
+          : `Влияние\nВ запасе ${formatNumber(currency.influence)}. Тратится на политики — они откроются в главе ${politicsChapter?.number} «${politicsChapter?.title}».\nПока его дают контракты; при престиже каждые ${formatExact(QP_INFLUENCE_PER_POINT.get())} станут 1 QP.`,
+        politicsOpen
+          ? toSection('politics')
+          : marketOpen
+            ? {
+                place: MARKET_TAB_LABEL.contracts,
+                run: () => {
+                  useUiStore.getState().openMarket('contracts');
+                  useUiStore.getState().clearTrail();
+                },
+              }
+            : undefined,
+      )}
     />
   );
   /*
@@ -478,7 +580,7 @@ export function TopBar({ compact = false }: TopBarProps) {
    */
   const currencies = compact
     ? [creditsChip, energyChip, heroChip, researchChip, influenceChip]
-    : [creditsChip, energyChip, researchChip, heroChip, influenceChip];
+    : [creditsChip, energyChip, researchChip, heroChip, ecologyChip, influenceChip];
 
   // На платформе: где стоим и дорога назад — первой, раньше любого числа.
   const platformChip = platform && (
@@ -500,23 +602,31 @@ export function TopBar({ compact = false }: TopBarProps) {
     const r = resources[key];
     if (!r?.amount || !r.max) return null;
     const rate = r.production ?? D(0);
-    // У полного — красное число без слова: о том, что склад полон, говорит плашка рядом.
+    /*
+     * Место под скорость — всегда, ширину держит hud.css (bigplan 77): склад переставал быть полным, скорость
+     * появлялась, и соседи уезжали на 80 px из-под курсора.
+     */
     const full = r.max.gt(0) && r.amount.gte(r.max);
     return (
       <Chip
         key={key}
-        icon={RESOURCE_SHORT[key]}
+        icon={compact ? RESOURCE_SHORT[key] : undefined}
         iconTone={full ? 'text-danger' : 'text-content-muted'}
+        label={compact ? undefined : shortName(RESOURCE_LABEL[key])}
         value={formatNumber(r.amount)}
         valueTone={full ? 'text-danger' : undefined}
-        delta={full || rate.eq(0) ? undefined : signed(rate)}
-        deltaTone={tone(rate)}
+        // На телефоне место под слово дороже: о полном говорят красное число и плашка рядом.
+        delta={full ? (compact ? undefined : 'полон') : rate.eq(0) ? (compact ? undefined : '') : signed(rate)}
+        deltaTone={full ? 'text-danger' : tone(rate)}
         meter={r.max.gt(0) ? r.amount.div(r.max).toNumber() : undefined}
         meterTone={full ? 'bg-danger' : 'bg-info'}
-        title={`${RESOURCE_LABEL[key]}\n${formatNumber(r.amount)} / ${formatNumber(
-          r.max,
-        )}\n${signed(rate)}/с\nКлик: склад`}
-        onClick={() => setWarehouseOpen(true)}
+        {...hint(
+          `pin-${key}`,
+          `${RESOURCE_LABEL[key]}\nНа складе ${formatNumber(r.amount)} из ${formatNumber(r.max)}, ${signed(rate)}/с${
+            full ? '\nСклад полон: новое не помещается' : ''
+          }${wanted.includes(key) ? '\nНужно текущей цели — пока не хватает' : ''}`,
+          toWarehouse,
+        )}
       />
     );
   });
@@ -524,8 +634,7 @@ export function TopBar({ compact = false }: TopBarProps) {
   // ——— тревоги: бейджи, а не чипы — у них нет числа, за которым следят ———
   /*
    * До волны: показывается всегда, пока волны нет и она вообще запланирована (у мирной карты
-   * nextWaveAt — «через 30 лет», такой отсчёт не показываем). Красным — когда расчёт говорит, что база
-   * не устоит, и только последняя минута тогда мигает; пока расчёта нет, красная любая последняя минута.
+   * nextWaveAt — «через 30 лет», такой отсчёт не показываем).
    * Клик ведёт в «Бой», только если раздел уже открыт: в первом забеге он приходит шагом
    * про оборону (Scens/19, этап 1.1), а до него бейдж — просто часы.
    */
@@ -540,6 +649,13 @@ export function TopBar({ compact = false }: TopBarProps) {
     [now, combatOpen, platform === null],
   );
 
+  /*
+   * Красным — когда расчёт говорит, что корпус пробьют; пока расчёта нет, красная последняя минута. Мигает только она.
+   */
+  const ahead = upcoming && waveOutcome(upcoming, combat.baseMaxHp.toNumber());
+  const lastMinute = waveCountdown !== null && waveCountdown <= 60;
+  const waveTone = ahead ? (ahead.tone === 'danger' && lastMinute ? 'alarm' : ahead.tone) : lastMinute ? 'alarm' : 'warning';
+
   // Забег карты дня: полчаса на счёт, и часы обязаны быть на виду, а не только в разделе (bigplan 71).
   const daily = useGameStore((s) => s.daily);
   const run = dailyRunPhase(daily, now);
@@ -550,8 +666,17 @@ export function TopBar({ compact = false }: TopBarProps) {
         <button
           type="button"
           className="hud-alarm flex h-full items-center px-2"
-          title="Творческий режим: Quantum Points, вознесение и сейф биржи здесь не работают. Клик: правила и выход"
-          onClick={() => openPrestige('prestige')}
+          {...hint(
+            'sandbox',
+            'Творческий режим\nQuantum Points, вознесение и сейф биржи здесь не работают. Правила и выход — в «Престиже»',
+            {
+              place: SECTION_LABEL.prestige,
+              run: () => {
+                useUiStore.getState().openPrestige('prestige');
+                useUiStore.getState().clearTrail();
+              },
+            },
+          )}
         >
           <span className="badge badge-info whitespace-nowrap">ПЕСОЧНИЦА</span>
         </button>
@@ -560,36 +685,42 @@ export function TopBar({ compact = false }: TopBarProps) {
         <button
           type="button"
           className="hud-alarm flex h-full items-center px-2"
-          title="Забег карты дня: сколько осталось до зачёта. Клик: пик, таблица и дорога в основную игру"
-          onClick={() => openPanel('daily')}
+          {...hint(
+            'daily',
+            `Забег карты дня\nДо зачёта осталось ${formatCountdown(run.leftMs)}. Пик, таблица и дорога в основную игру — в «Карте дня»`,
+            toSection('daily'),
+          )}
         >
           <span className="badge badge-info whitespace-nowrap tabular-nums">ЗАБЕГ {formatCountdown(run.leftMs)}</span>
+        </button>
+      )}
+      {hullGone && !threat && (
+        <button
+          type="button"
+          className="hud-alarm flex h-full items-center px-2"
+          {...hint('hull', `Корпус разбит\nПока он не починен, выпуск базы меньше на ${hullLoss}%`, combatOpen ? toSection('combat') : undefined)}
+        >
+          <span className="badge badge-danger whitespace-nowrap">КОРПУС РАЗБИТ · −{hullLoss}%</span>
         </button>
       )}
       {waveCountdown !== null && (
         <button
           type="button"
           className="hud-alarm flex h-full items-center px-2"
-          title={
+          {...hint(
+            'wave',
             combatOpen
-              ? `До следующей волны${upcoming ? `, сила ${formatMultiplier(upcoming.power)}. ${waveVerdict(upcoming)}` : '.'} Клик: раздел «Бой»`
-              : 'До следующей волны. Турель или щит — в «Строительстве», когда дойдёте до обороны'
-          }
-          onClick={combatOpen ? () => openPanel('combat') : undefined}
+              ? `До следующей волны ${waveLabel}${upcoming ? `, сила ${formatMultiplier(upcoming.power)}\n${waveVerdict(upcoming)}` : ''}`
+              : `До следующей волны ${waveLabel}\nТурель или щит — в «Строительстве», когда дойдёте до обороны`,
+            combatOpen ? toSection('combat') : undefined,
+          )}
         >
-          <span
-            className={`hud-wave whitespace-nowrap ${
-              upcoming && upcoming.verdict !== 'breaks'
-                ? 'badge badge-warning'
-                : waveCountdown <= 60
-                  ? 'badge badge-danger animate-pulse'
-                  : upcoming
-                    ? 'badge badge-danger'
-                    : 'badge badge-warning'
-            }`}
-          >
+          <span className={`hud-wave whitespace-nowrap tabular-nums ${WAVE_BADGE[waveTone]}`}>
             <GameIcon icon="show_chart" size={14} className="hud-wave-icon" />
             ВОЛНА {waveLabel}
+            {/* Ответ — тут же: рамка была жёлтой и у базы, которая держит с запасом (bigplan 77). На телефоне спокойный цвет и есть
+                «держим»: слово отнимало место у закреплённых. */}
+            {ahead && !(compact && ahead.tone === 'calm') && ` · ${ahead.text}`}
           </span>
         </button>
       )}
@@ -597,8 +728,13 @@ export function TopBar({ compact = false }: TopBarProps) {
         <button
           type="button"
           className="hud-alarm flex h-full items-center px-2"
-          title="Идёт атака — клик: раздел «Бой»"
-          onClick={() => openPanel('combat')}
+          {...hint(
+            'attack',
+            `Идёт атака\n${attack ? (attack.holds ? 'Оборона держит' : 'Оборона не держит') : 'Враги у цели'}${
+              hullGone ? `\nКорпус разбит: выпуск базы меньше на ${hullLoss}%` : ''
+            }`,
+            combatOpen ? toSection('combat') : undefined,
+          )}
         >
           <span className={`${threat.cls} whitespace-nowrap tabular-nums`}>{threat.label}</span>
         </button>
@@ -608,11 +744,10 @@ export function TopBar({ compact = false }: TopBarProps) {
           type="button"
           className="hud-alarm flex h-full items-center px-1"
           data-warehouse-toggle=""
-          title={`Некуда складывать: ${full.map((key) => RESOURCE_LABEL[key]).join(', ')} — их выпуск простаивает. Клик: склад`}
-          onClick={() => setWarehouseOpen(true)}
+          {...hint('full', `Склад полон\nНекуда складывать: ${full.map((key) => RESOURCE_LABEL[key]).join(', ')}. Их выпуск простаивает`, toWarehouse)}
         >
           <span className="badge badge-danger whitespace-nowrap">
-            {full.length === 1 ? `ПОЛОН: ${RESOURCE_LABEL[full[0]]}` : `СКЛАД ПОЛОН · ${full.length}`}
+            {full.length === 1 ? `ПОЛОН: ${RESOURCE_LABEL[full[0]]}` : compact ? `ПОЛНЫ: ${full.length}` : `СКЛАД ПОЛОН · ${full.length}`}
           </span>
         </button>
       )}
@@ -646,6 +781,12 @@ export function TopBar({ compact = false }: TopBarProps) {
       </button>
     </div>
   );
+
+  // Число пропало из шапки вместе с листом о нём: иначе лист всплыл бы сам, когда оно вернётся.
+  const note = noteKey === null ? undefined : notes[noteKey];
+  useEffect(() => {
+    if (noteKey !== null && !note) setNoteKey(null);
+  }, [noteKey, note]);
 
   const pinnedRow = <PinnedRow onMore={() => setWarehouseOpen(!warehouseOpen)}>{pinnedChips}</PinnedRow>;
   // Тревоги — вне ленты: на узком окне закреплённые уводили отсчёт волны за край, и о ней узнавали по взрывам.
@@ -692,6 +833,7 @@ export function TopBar({ compact = false }: TopBarProps) {
         isFull={pinsFull}
         maxPins={maxPins}
       />
+      {note && <ChipNote note={note} onClose={() => setNoteKey(null)} />}
     </header>
   );
 }

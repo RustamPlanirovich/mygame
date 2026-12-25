@@ -49,7 +49,7 @@ const qpParam = (key: string, label: string, def: number, spec: Partial<BalanceS
 const QP_TECHNOLOGIES_PER_POINT = qpParam('technologies_per_point', 'Технологий на одно очко', 3, { max: 1000, int: true });
 const QP_CREDITS_PER_POINT = qpParam('credits_per_point', 'Кредитов забега на одно очко', 500000, { unit: '₡', step: 10000 });
 const QP_RESEARCH_PER_POINT = qpParam('research_per_point', 'Остатка очков исследований на одно очко', 50000, { step: 1000 });
-const QP_INFLUENCE_PER_POINT = qpParam('influence_per_point', 'Влияния на одно очко', 1000, { step: 100 });
+export const QP_INFLUENCE_PER_POINT = qpParam('influence_per_point', 'Влияния на одно очко', 1000, { step: 100 });
 /*
  * С КАКОГО ОЧКА ВАЛЮТА ПЛАТИТ ПО КОРНЮ (bigplan 72).
  *

@@ -1,5 +1,6 @@
 import { create } from 'zustand';
-import type { TradeResourceType } from '../core/gameTypes';
+import type { BuildPanelCategory, TradeResourceType } from '../core/gameTypes';
+import { showsTile, tabsOf, trailAfterLink, trailAfterTile, type PanelPlace, type PanelTabs, type TileAt } from '../core/systems/panelTrail';
 
 /**
  * Состояние оболочки интерфейса (какой раздел открыт в правой панели).
@@ -91,13 +92,40 @@ export type LoansTabId = 'bank' | 'players' | 'lent';
 /** Вкладки «Флота» на телефоне; на компьютере корабли и верфь видны разом. */
 export type FleetTabId = 'ships' | 'build';
 
+/** Вкладки «Аналитики»: «за час +3.15K ₡» в «Финансах» ведёт сразу на кредиты (bigplan 77). */
+export type AnalyticsTabId = 'production' | 'roi' | 'credits';
+
 interface UiState {
   /** `null` — панель закрыта, карта занимает весь экран. */
   section: PanelSectionId | null;
   open: (section: PanelSectionId) => void;
   close: () => void;
-  /** Повторный клик по тому же разделу закрывает панель. */
+  /** Повторный клик по тому же разделу закрывает панель. Дорогу назад начинает заново: так зовёт только полоса. */
   toggle: (section: PanelSectionId) => void;
+
+  /**
+   * Откуда пришли по ссылкам, последнее место — последним (bigplan 77). Правила — core/systems/panelTrail.ts,
+   * возвращает features/panelBack.ts.
+   */
+  trail: readonly PanelPlace[];
+  /** Дорога началась с меню: «Назад» телефона тогда проходит и через него, а не сразу закрывает панель. */
+  viaMenu: boolean;
+  /** Меню, полоса и шапка открывают раздел сами по себе, а не по ссылке из прежнего: дорога назад — заново. */
+  clearTrail: () => void;
+  /** Клетку выбрали на карте или в списке: карточка здания или каталог для пустой клетки. */
+  openForTile: (panel: 'inspector' | 'build') => void;
+  /** Снять с дороги последнее место и открыть его; null — дорога пуста. */
+  stepBack: () => PanelPlace | null;
+  /** Что панель показывала в последнем кадре. К моменту перехода клетку в партии ссылка уже сменила. */
+  shown: { section: PanelSectionId | null; tile: TileAt | null; platformId: string | null };
+  noteShown: (shown: UiState['shown']) => void;
+  /**
+   * Куда докрутить открытый раздел: на прежнее место, когда вернулись, или к блоку внутри него. Время — в паре: в
+   * одно место возвращаются и дважды.
+   */
+  scrollBack: { top: number; at: number; block?: string } | null;
+  /** «Энергия и экология» на блоке «Экология»: он последний, и плашка «Экология 81%» открывала бы раздел не о том. */
+  openEcology: () => void;
 
   /** Клетка, о которой спрашивает окно «здесь здание работать не будет»; null — окна нет. */
   pendingPlacement: { x: number; y: number } | null;
@@ -153,6 +181,10 @@ interface UiState {
   fleetTab: FleetTabId | null;
   setFleetTab: (tab: FleetTabId) => void;
 
+  analyticsTab: AnalyticsTabId;
+  setAnalyticsTab: (tab: AnalyticsTabId) => void;
+  openAnalytics: (tab: AnalyticsTabId) => void;
+
   /**
    * Здание, которое каталог обязан показать первой строкой и в рамке (bigplan 73). Цель «поставьте
    * плавильню» открывала каталог на вкладке прошлого раза, и плавильни в нём не было видно. Время —
@@ -160,6 +192,13 @@ interface UiState {
    */
   buildFocus: { buildingId: string; at: number } | null;
   setBuildFocus: (buildingId: string | null) => void;
+  /**
+   * Вкладка каталога, названная ссылкой: «Расширить склад» — «Склады». Не в настройках партии (bigplan 77): там она
+   * оставалась навсегда, и через полчаса пустая клетка открывала каталог с одними складами. null — выбор игрока.
+   */
+  catalogCategory: BuildPanelCategory | null;
+  openCatalog: (category: BuildPanelCategory | null) => void;
+  clearCatalogCategory: () => void;
 
   /** Технология, к которой «Исследования» обязаны прокрутить дерево: ссылка из каталога, шапки и советов. */
   techFocus: { technologyId: string; at: number } | null;
@@ -244,19 +283,73 @@ interface UiState {
   clearContactDrafts: () => void;
 }
 
-/** Раздел открыли без названной вкладки: «Престиж» и «Мегаструктуры» выбирают её сами. */
-const opened = (section: PanelSectionId): Partial<UiState> => {
-  if (section === 'prestige') return { section, prestigeTab: null };
-  return section === 'megastructures' ? { section, megaTab: null } : { section };
+/** Раздел открыли без названной вкладки: «Престиж» и «Мегаструктуры» выбирают её сами, каталог встаёт на вкладку игрока. */
+const opened = (section: PanelSectionId): Partial<UiState> => ({
+  section,
+  ...(section === 'prestige' && { prestigeTab: null }),
+  ...(section === 'megastructures' && { megaTab: null }),
+  ...(section === 'build' && { catalogCategory: null }),
+});
+
+/** Прокрутка раздела — у самой панели: сюда её докладывать на каждый поворот колеса незачем. */
+let readScroll: () => number = () => 0;
+export const setPanelScrollReader = (read: () => number): void => {
+  readScroll = read;
 };
 
-export const useUiStore = create<UiState>((set) => ({
+/** Место, которое сейчас покидают. */
+const placeOf = (s: UiState): PanelPlace | null =>
+  s.section === null
+    ? null
+    : {
+        section: s.section,
+        tabs: tabsOf(s),
+        tile: showsTile(s.section) && s.shown.section === s.section ? s.shown.tile : null,
+        platformId: s.shown.platformId,
+        scroll: readScroll(),
+      };
+
+/** Перейти в раздел, запомнив, откуда. */
+const goTo = (s: UiState, section: PanelSectionId, tabs?: Partial<PanelTabs>): Partial<UiState> => ({
+  ...(tabs ? { section, ...tabs } : opened(section)),
+  trail: trailAfterLink(s.trail, placeOf(s), { section, tabs }),
+  viaMenu: section !== 'menu' && (s.section === 'menu' || (s.section !== null && s.viaMenu)),
+});
+
+export const useUiStore = create<UiState>((set, get) => ({
   // Закрыта и на компьютере: меню само открывалось при каждом входе, и базу за ним искали (bigplan 73).
   section: null,
-  open: (section) => set(opened(section)),
-  close: () => set({ section: null }),
+  open: (section) => set((state) => goTo(state, section)),
+  close: () => set({ section: null, trail: [], viaMenu: false }),
   toggle: (section) =>
-    set((state) => (state.section === section ? { section: null } : opened(section))),
+    set((state) => ({ ...(state.section === section ? { section: null } : opened(section)), trail: [], viaMenu: false })),
+
+  trail: [],
+  viaMenu: false,
+  clearTrail: () => set((state) => (state.trail.length === 0 && !state.viaMenu ? state : { trail: [], viaMenu: false })),
+  openForTile: (panel) =>
+    set((state) => ({
+      ...(state.section === panel ? null : opened(panel)),
+      // Раздел уже сменила ссылка («Показать ▸» у здания): место, откуда ушли, она и запомнила.
+      ...(state.section === state.shown.section && { trail: trailAfterTile(state.trail, placeOf(state), panel) }),
+    })),
+  stepBack: () => {
+    const { trail } = get();
+    const place = trail[trail.length - 1];
+    if (!place) return null;
+    set({
+      ...place.tabs,
+      section: place.section,
+      trail: trail.slice(0, -1),
+      shown: { section: place.section, tile: place.tile, platformId: place.platformId },
+      scrollBack: { top: place.scroll, at: Date.now() },
+    });
+    return place;
+  },
+  shown: { section: null, tile: null, platformId: null },
+  noteShown: (shown) => set({ shown }),
+  scrollBack: null,
+  openEcology: () => set((state) => ({ ...goTo(state, 'power'), scrollBack: { top: 0, at: Date.now(), block: 'ecology' } })),
 
   pendingPlacement: null,
   setPendingPlacement: (pendingPlacement) => set({ pendingPlacement }),
@@ -264,7 +357,11 @@ export const useUiStore = create<UiState>((set) => ({
   marketTab: 'spot',
   setMarketTab: (marketTab) => set((state) => (state.marketTab === marketTab ? state : { marketTab })),
   openMarket: (marketTab, good, amount) =>
-    set({ section: 'market', marketTab, ...(good && { spotGood: good }), ...(amount && { spotAmount: amount }) }),
+    set((state) => ({
+      ...goTo(state, 'market', { marketTab }),
+      ...(good && { spotGood: good }),
+      ...(amount && { spotAmount: amount }),
+    })),
   spotGood: null,
   setSpotGood: (spotGood) => set({ spotGood }),
   spotAmount: '100',
@@ -272,23 +369,23 @@ export const useUiStore = create<UiState>((set) => ({
 
   prestigeTab: null,
   setPrestigeTab: (prestigeTab) => set((state) => (state.prestigeTab === prestigeTab ? state : { prestigeTab })),
-  openPrestige: (prestigeTab) => set({ section: 'prestige', prestigeTab }),
+  openPrestige: (prestigeTab) => set((state) => goTo(state, 'prestige', { prestigeTab })),
 
   researchTab: 'tree',
   setResearchTab: (researchTab) => set((state) => (state.researchTab === researchTab ? state : { researchTab })),
-  openResearch: (researchTab) => set({ section: 'research', researchTab }),
+  openResearch: (researchTab) => set((state) => goTo(state, 'research', { researchTab })),
 
   megaTab: null,
   setMegaTab: (megaTab) => set((state) => (state.megaTab === megaTab ? state : { megaTab })),
-  openMegastructures: (megaTab) => set({ section: 'megastructures', megaTab }),
+  openMegastructures: (megaTab) => set((state) => goTo(state, 'megastructures', { megaTab })),
 
   journalTab: null,
   setJournalTab: (journalTab) => set({ journalTab }),
-  openJournal: (journalTab) => set({ section: 'archive', journalTab }),
+  openJournal: (journalTab) => set((state) => goTo(state, 'archive', { journalTab })),
 
   financeTab: 'savings',
   setFinanceTab: (financeTab) => set((state) => (state.financeTab === financeTab ? state : { financeTab })),
-  openFinance: (financeTab) => set({ section: 'finance', financeTab }),
+  openFinance: (financeTab) => set((state) => goTo(state, 'finance', { financeTab })),
   investTab: 'funds',
   setInvestTab: (investTab) => set((state) => (state.investTab === investTab ? state : { investTab })),
   loansTab: 'bank',
@@ -296,17 +393,27 @@ export const useUiStore = create<UiState>((set) => ({
 
   guildTab: 'mine',
   setGuildTab: (guildTab) => set((state) => (state.guildTab === guildTab ? state : { guildTab })),
-  openGuild: (guildTab) => set({ section: 'guild', guildTab }),
+  openGuild: (guildTab) => set((state) => goTo(state, 'guild', { guildTab })),
 
   fleetTab: null,
   setFleetTab: (fleetTab) => set({ fleetTab }),
 
+  analyticsTab: 'production',
+  setAnalyticsTab: (analyticsTab) => set((state) => (state.analyticsTab === analyticsTab ? state : { analyticsTab })),
+  openAnalytics: (analyticsTab) => set((state) => goTo(state, 'analytics', { analyticsTab })),
+
   buildFocus: null,
   setBuildFocus: (buildingId) => set({ buildFocus: buildingId ? { buildingId, at: Date.now() } : null }),
+  catalogCategory: null,
+  openCatalog: (catalogCategory) => set((state) => goTo(state, 'build', { catalogCategory })),
+  clearCatalogCategory: () => set((state) => (state.catalogCategory === null ? state : { catalogCategory: null })),
 
   techFocus: null,
   openTechnology: (technologyId) =>
-    set({ section: 'research', researchTab: 'tree', techFocus: { technologyId, at: Date.now() } }),
+    set((state) => ({
+      ...goTo(state, 'research', { researchTab: 'tree' }),
+      techFocus: { technologyId, at: Date.now() },
+    })),
   clearTechFocus: () => set({ techFocus: null }),
 
   appWindow: null,
@@ -323,7 +430,7 @@ export const useUiStore = create<UiState>((set) => ({
 
   icarusTab: 'automation',
   // Раздел панели называется 'demons' по историческим причинам (горячие клавиши, ссылки).
-  openIcarus: (icarusTab) => set({ section: 'demons', icarusTab }),
+  openIcarus: (icarusTab) => set((state) => goTo(state, 'demons', { icarusTab })),
   setIcarusTab: (icarusTab) => set((state) => (state.icarusTab === icarusTab ? state : { icarusTab })),
 
   selectedTiles: [],

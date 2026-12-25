@@ -83,6 +83,8 @@ export interface IcarusLine {
    * пять раз подряд об одной и той же клетке, а о соседней могла промолчать: таймер у них был общий.
    */
   subjects?: (state: GameState) => string[];
+  /** Предметы реплики — клетки базы: у неё появляется «Показать ▸» (bigplan 77). */
+  subjectsAreTiles?: true;
   /** Условие: пора ли это говорить. */
   when: (state: GameState) => boolean;
   /**
@@ -393,20 +395,22 @@ export const ICARUS_LINES: readonly IcarusLine[] = [
     /*
      * Жила на исходе (Scens/19, этап 2.4): выработанная жила — разрушенный добытчик
      * (deposits.ts, bigplan 38), и узнать об этом постфактум значит потерять здание молча.
-     * Говорим при 15 % остатка, о каждой клетке один раз и называем её: искать одну тощую жилу
-     * среди сорока добытчиков игроку было нечем (bigplan 73). Пауза собирает соседние в одну реплику.
+     * Говорим при 15 % остатка, о каждой клетке один раз: искать одну тощую жилу среди сорока
+     * добытчиков игроку было нечем (bigplan 73). Пауза собирает соседние в одну реплику. Клетку
+     * показывает кнопка: координат в игре не видно, и «клетка (3, 17)» никуда не вела (bigplan 77).
      */
     id: 'deposit_running_low',
     channel: 'critical',
     cooldownSec: 600,
     subjects: lowDeposits,
+    subjectsAreTiles: true,
     text: 'Жила под добытчиком почти выработана. Когда она кончится, здание разрушится — ставьте следующее на свежую жилу заранее.',
     dynamicText: (state, fresh = lowDeposits(state)) => {
       const cells = fresh.slice(0, NAMED_DEPOSITS).map((key) => {
         const type = state.grid.deposits?.[key];
         const pct = Math.max(1, Math.round(depositRatio(state.grid.depositReserves, key) * 100));
         // depositLabel, а не сырой id в запасном варианте (CLAUDE.md, «Подписи»).
-        return `${type ? `${depositLabel(type)}, ` : ''}клетка (${key.replace(',', ', ')}) — ${pct} %`;
+        return `${type ? depositLabel(type) : 'жила'} — ${pct} %`;
       });
       const rest = fresh.length - cells.length;
       const list = `${cells.join('; ')}${rest > 0 ? `; и ещё ${rest}` : ''}`;

@@ -146,7 +146,7 @@ describe('реплика не зовёт туда, чего ещё нет', () =
       reach(step.id);
       for (const l of ICARUS_LINES) {
         const target = icarusLineLink(l.id)?.target;
-        if (!target || !l.when(S())) continue;
+        if (!target || target.kind === 'tile' || !l.when(S())) continue;
         spoken.add(l.id);
         const section = target.kind === 'icarus' ? 'demons' : target.section;
         expect(isSectionOpen(section, 0, S().scenario), `${step.id}: ${l.id} → ${section}`).toBe(true);

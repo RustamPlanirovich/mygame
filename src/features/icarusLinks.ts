@@ -6,8 +6,7 @@
  * ссылка: клик открывает раздел, о котором речь.
  *
  * Связь живёт здесь, а не в самих репликах (core/icarus/lines.ts): реплики — чистые данные
- * сценария и ничего не знают об оболочке интерфейса, а переход связывает два стора (uiStore —
- * что открыто, gameStore — категория панели строительства в сейве слота). Ключ — id реплики:
+ * сценария и ничего не знают об оболочке интерфейса, а открывает раздел uiStore. Ключ — id реплики:
  * он же лежит в каждой записи лога (`icarus.log[].id`), поэтому ссылку получают и реплики из
  * старых сейвов, без новой секции сохранения.
  */
@@ -15,7 +14,7 @@
 import type { BuildPanelCategory } from '../core/gameTypes';
 import { CHAPTERS } from '../core/constants/chapters';
 import { CHAPTER_SECTION_LABEL } from '../core/constants/sectionLabels';
-import { useGameStore } from './gameStore';
+import { showBaseTile } from './mapNavigation';
 import { useUiStore, type IcarusTabId, type MarketTabId, type PanelSectionId, type PrestigeTabId } from './uiStore';
 
 export type IcarusTarget =
@@ -26,7 +25,9 @@ export type IcarusTarget =
       marketTab?: MarketTabId;
       prestigeTab?: PrestigeTabId;
     }
-  | { kind: 'icarus'; tab: IcarusTabId };
+  | { kind: 'icarus'; tab: IcarusTabId }
+  /** Клетка базы, о которой реплика: хранится в самой записи лога (bigplan 77). */
+  | { kind: 'tile'; key: string };
 
 export interface IcarusLink {
   /** Подпись кнопки: куда ведёт, двумя-тремя словами. */
@@ -89,7 +90,8 @@ export function linkedLineIds(): string[] {
  * Реплики глав (`chapter_N`) выводятся из CHAPTERS, как и сами реплики: «Найдены чертежи
  * корабля» — строка шестой главы, и её раздел (флот) берётся оттуда же, а не вторым списком.
  */
-export function icarusLineLink(lineId: string): IcarusLink | null {
+export function icarusLineLink(lineId: string, tile?: string): IcarusLink | null {
+  if (tile) return { label: 'Показать', target: { kind: 'tile', key: tile } };
   const fixed = LINKS[lineId];
   if (fixed) return fixed;
 
@@ -111,14 +113,22 @@ export function icarusLineLink(lineId: string): IcarusLink | null {
 /** Выполнить переход. */
 export function followIcarusLink(target: IcarusTarget): void {
   const ui = useUiStore.getState();
+  if (target.kind === 'tile') {
+    showBaseTile(target.key);
+    return;
+  }
   if (target.kind === 'icarus') {
     ui.openIcarus(target.tab);
     return;
   }
   if (target.buildCategory) {
-    useGameStore.getState().setUiPrefs({ buildPanel: { category: target.buildCategory } });
+    ui.openCatalog(target.buildCategory);
+    return;
   }
-  if (target.marketTab) ui.setMarketTab(target.marketTab);
+  if (target.marketTab) {
+    ui.openMarket(target.marketTab);
+    return;
+  }
   if (target.prestigeTab) {
     ui.openPrestige(target.prestigeTab);
     return;

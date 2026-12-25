@@ -39,8 +39,8 @@ export interface MarketFocus {
  */
 export function openGlobalMarket(focus: MarketFocus = {}): void {
   const ui = useUiStore.getState();
-  ui.open('market');
-  ui.setMarketTab('global');
+  // Одним действием: сменённая заранее вкладка попала бы в дорогу назад вместо прежней (bigplan 77).
+  ui.openMarket('global');
 
   const market = useMarketStore.getState();
   market.setActiveTab(focus.tab ?? 'orders');

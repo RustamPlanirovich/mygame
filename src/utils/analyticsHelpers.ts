@@ -27,6 +27,21 @@ export function filterByTimeRange(points: readonly DataPoint[], range: TimeRange
   return points.filter((p) => p.timestamp >= start);
 }
 
+/** Меньше десяти минут истории — это одна-две покупки, а не «сколько приносит база». */
+const CHANGE_MIN_MS = 10 * 60 * 1000;
+
+/**
+ * На сколько касса выросла за последний час (bigplan 77). «Выпуск ₡/с» в шапке принимали за заработок, а сколько денег
+ * прибавилось на самом деле, не говорил ни один экран. Истории меньше часа — за сколько есть.
+ */
+export function cashChange(points: readonly DataPoint[], cash: Decimal, now: number = Date.now()): { delta: Decimal; period: string } | null {
+  // Точки идут раз в пять минут: ровно час назад её почти никогда нет, берём ближайшую внутри него.
+  const from = points.find((p) => p.timestamp >= now - HOUR_MS - 60_000 && p.timestamp <= now - CHANGE_MIN_MS);
+  if (!from) return null;
+  const minutes = Math.round((now - from.timestamp) / 60_000);
+  return { delta: cash.sub(from.value), period: minutes >= 55 ? 'час' : `${minutes} мин` };
+}
+
 export interface HistoryStats {
   avg: Decimal;
   peak: Decimal;

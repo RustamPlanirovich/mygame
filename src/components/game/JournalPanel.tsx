@@ -69,7 +69,7 @@ export function JournalPanel() {
               <p className="mt-0.5 text-sm leading-snug text-content-primary">{text}</p>
               {/* Та же ссылка «туда, о чём речь», что и в логе на карте. */}
               <div className="mt-1 empty:hidden">
-                <IcarusAdvice lineId={entry.id} />
+                <IcarusAdvice entry={entry} />
               </div>
             </div>
             );

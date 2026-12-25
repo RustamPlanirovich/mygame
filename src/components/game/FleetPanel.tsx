@@ -146,7 +146,6 @@ function Queue({ jobs, now }: { jobs: readonly Job[]; now: number }) {
               <button
                 type="button"
                 className="btn hud-touch shrink-0 px-2.5 py-1 text-[0.75rem]"
-                title="Ресурсы вернутся на склад"
                 onClick={() => cancel(job.id)}
               >
                 Отменить
@@ -156,6 +155,7 @@ function Queue({ jobs, now }: { jobs: readonly Job[]; now: number }) {
           </div>
         );
       })}
+      <p className="text-xs text-content-muted">Отмените постройку — ресурсы вернутся на склад.</p>
     </section>
   );
 }

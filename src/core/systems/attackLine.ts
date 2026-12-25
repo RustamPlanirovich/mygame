@@ -7,7 +7,7 @@
  */
 
 import { formatPoints } from './confirmTexts';
-import { currentWave, type NextWaveInput } from './waveForecast';
+import { currentWave, type NextWave, type NextWaveInput } from './waveForecast';
 
 export interface AttackLine {
   text: string;
@@ -30,4 +30,18 @@ export function attackLine(state: NextWaveInput, now: number): AttackLine | null
       ? 'держим'
       : `корпус −${formatPoints(Math.ceil(hullLost))}`;
   return { text: `Атака · ${when} · ${outcome}`, tone: holds ? 'calm' : 'danger', secondsLeft, holds };
+}
+
+/**
+ * Чем кончится следующая волна — теми же словами рядом с отсчётом (bigplan 77): «ВОЛНА 1:39 · держим». Отсчёт был
+ * жёлтым и когда база держит с запасом, и когда впритык, а ответ прятался в подсказке, которой на телефоне нет.
+ * Больше, чем у корпуса есть, потерять нельзя.
+ */
+export function waveOutcome({ verdict, outcome }: Pick<NextWave, 'verdict' | 'outcome'>, hullMax: number): {
+  text: string;
+  tone: 'calm' | 'warning' | 'danger';
+} {
+  if (verdict === 'holds') return { text: 'держим', tone: 'calm' };
+  const lost = formatPoints(Math.ceil(Math.min(hullMax, outcome.hullLost)));
+  return { text: `корпус −${lost}`, tone: verdict === 'breaks' ? 'danger' : 'warning' };
 }

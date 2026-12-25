@@ -4,6 +4,7 @@ import { useUiStore } from '../../features/uiStore';
 import { useGameStore } from '../../features/gameStore';
 import { useShowcaseStore } from '../../features/showcaseStore';
 import { GameIcon } from '../ui/icons';
+import { activeGridOf } from '../../core/systems/activeGrid';
 import { attackLine } from '../../core/systems/attackLine';
 import { canOpenSection } from '../../core/systems/sectionAccess';
 import { MENU_ICON, menuItemLabel, menuItemSection, type MenuItemId } from '../../core/constants/menu';
@@ -123,10 +124,22 @@ export function QuickRail({
     // Повторное нажатие закрывает раздел — кроме «Рынка» на другой вкладке: там просят «Торговля».
     if (id === 'market' && !(ui.section === 'market' && ui.marketTab === 'spot')) {
       ui.openMarket('spot');
+      ui.clearTrail();
       return;
     }
-    // «Здания» — список стоящих. С выбранной клеткой раздел показывал бы её, поэтому клетку отпускаем.
-    if (id === 'inspector' && ui.section !== 'inspector') useGameStore.getState().selectTile(null);
+    /*
+     * «Здания» — список стоящих. С выбранной клеткой раздел показывал бы её, поэтому клетку отпускаем. Открыта
+     * карточка здания — просят список, а не закрыть панель (bigplan 77).
+     */
+    if (id === 'inspector') {
+      const game = useGameStore.getState();
+      const onCard = ui.section === 'inspector' && activeGridOf(game).grid.selected !== null;
+      game.selectTile(null);
+      if (onCard) {
+        ui.clearTrail();
+        return;
+      }
+    }
     ui.toggle(target);
   };
 
