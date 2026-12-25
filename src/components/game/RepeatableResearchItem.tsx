@@ -23,6 +23,7 @@ import {
 import { repeatableEmptyMessage } from '../../core/systems/confirmTexts';
 import { askConfirm } from '../../features/confirmStore';
 import { useGameStore } from '../../features/gameStore';
+import { useClickGuard } from '../../hooks/useClickGuard';
 import { GameIcon, IconText } from '../ui/icons';
 import { FundingForm } from './FundingForm';
 
@@ -37,6 +38,8 @@ export function RepeatableResearchItem({ research, atOnce }: { research: Repeata
   const fund = useGameStore((s) => s.fundRepeatableResearch);
   const raise = useGameStore((s) => s.raiseRepeatableResearch);
   const [open, setOpen] = useState(false);
+  // Уровень поднят — под пальцем уже другая кнопка: второй щелчок вносил деньги, которых не вернуть (bigplan 77).
+  const [guarded, guard] = useClickGuard();
 
   const state = useGameStore.getState();
   const level = repeatableLevel(state.repeatableResearch, id);
@@ -60,7 +63,7 @@ export function RepeatableResearchItem({ research, atOnce }: { research: Repeata
       });
       if (!agreed) return;
     }
-    pay();
+    guard(pay)();
   };
 
   return (
@@ -90,7 +93,7 @@ export function RepeatableResearchItem({ research, atOnce }: { research: Repeata
       </button>
 
       {open && (
-        <div className="space-y-2 border-t border-edge p-2.5">
+        <div className={`space-y-2 border-t border-edge p-2.5 ${guarded ? 'pointer-events-none' : ''}`}>
           <p className="text-content-secondary">
             <IconText>{research.description}</IconText>
           </p>

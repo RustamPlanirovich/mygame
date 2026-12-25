@@ -156,8 +156,11 @@ function RestartBody({ runMapId, setRunMapId }: { runMapId: MapId; setRunMapId: 
       {!cleared && <ChapterLeft state={view.state} steps={stepsLeft} />}
       <div className="text-[0.75rem] leading-snug text-content-secondary">
         <p>
-          Престиж сейчас даст <b className="text-info">{formatPoints(now)} QP</b>, через 30 минут — {formatPoints(inHalfHour)},
-          через 2 часа — {formatPoints(inTwoHours)}: {wait}
+          Престиж сейчас даст <b className="text-info">{formatPoints(now)} QP</b>
+          {/* Одно и то же число трижды подряд читалось как сбой (bigplan 77). */}
+          {(inHalfHour !== now || inTwoHours !== now) &&
+            `, через 30 минут — ${formatPoints(inHalfHour)}, через 2 часа — ${formatPoints(inTwoHours)}`}
+          : {wait}
         </p>
         {view.chapterIdle && (
           <p className="mt-1 text-content-muted">

@@ -78,7 +78,7 @@ export function UpgradeBlock({ ctx, givesAt }: { ctx: BuildingTileContext; gives
 
   // Обороне, броне и подстанциям уровень ничего не даёт — цену за него не предлагаем (п. 151).
   if (!isUpgradeUseful(building)) {
-    return <Note>Уровень этому зданию ничего не даёт: оно работает по паспортным числам.</Note>;
+    return <Note>Уровень этому зданию ничего не даёт.</Note>;
   }
   const one = quoteUpgrade(building, level, 1);
   const five = quoteUpgrade(building, level, 5);

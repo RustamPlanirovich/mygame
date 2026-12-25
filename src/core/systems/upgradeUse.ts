@@ -39,5 +39,5 @@ export function upgradeRefusal(
   if (isTileRuined(requiredDepositForBuilding(building.id), reserves, key)) {
     return 'Жила под зданием выработана, работать оно больше не будет. Разберите его — часть вложенного вернётся.';
   }
-  return isUpgradeUseful(building) ? null : 'Уровень этому зданию ничего не даёт: оно работает по паспортным числам.';
+  return isUpgradeUseful(building) ? null : 'Уровень этому зданию ничего не даёт.';
 }
