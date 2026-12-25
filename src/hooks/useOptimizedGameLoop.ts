@@ -1,7 +1,8 @@
 import { useEffect, useRef, useCallback } from 'react';
 import { snapshotWorkingSave, useGameStore } from '../features/gameStore';
-import { resumeAfterAway } from '../features/saveActions';
-import { wallGapMs } from '../features/savePolicy';
+import { resumeAfterAway, settleAway } from '../features/saveActions';
+import { awayClock, noteSimulated } from '../features/awayClock';
+import { WALL_GAP_MS, wallGapMs } from '../features/savePolicy';
 import { useFinanceStore } from '../features/financeStore';
 import { useAnalyticsStore } from '../features/analyticsStore';
 import { getSaveSlotId } from '../features/saveRevision';
@@ -13,7 +14,6 @@ import { getMapDefinition, mapCompletionGoal } from '../core/constants/maps';
 import type { GameState } from '../core/gameTypes';
 import { createLoopErrorGate, runGuardedFrame } from '../core/systems/loopGuard';
 import { createStepClock, isBattleOn, runDueSteps, stepLengthMs } from '../core/systems/stepClock';
-import { OFFLINE_MIN_SECONDS } from '../core/systems/offlineProgress';
 
 /**
  * Пройдена ли текущая карта (bigplan.md, замечание к итерации 11).
@@ -47,8 +47,7 @@ function isCurrentMapCompleted(state: GameState): boolean {
  * эти кадры выработка уже начислена по полной ставке. Оплачивать их вторым разом по офлайн-
  * ставке значило бы платить дважды, поэтому просчитанное игровое время вычитается.
  *
- * Отрицательного результата не бывает: системные часы могут прыгнуть назад, и «долгом»
- * это становиться не должно.
+ * Со знаком: часы могли перевести назад, и что из этого правда, решает сервер (awayClock.ts, bigplan 77).
  */
 export function unsimulatedAwayMs(
   hiddenSince: number | null,
@@ -56,7 +55,7 @@ export function unsimulatedAwayMs(
   now: number,
 ): number {
   if (hiddenSince === null || !Number.isFinite(hiddenSince) || !Number.isFinite(now)) return 0;
-  return Math.max(0, now - hiddenSince - Math.max(0, simulatedMs));
+  return now - hiddenSince - Math.max(0, simulatedMs);
 }
 
 /** Сколько незавершённых работ на базе. Дёшево: в очереди обычно 0-3 записи. */
@@ -155,19 +154,20 @@ export const useOptimizedGameLoop = () => {
     /*
      * СОН БЕЗ СКРЫТИЯ ВКЛАДКИ (аудит 12.2026, п. 126). Ноутбук засыпает с открытой игрой, и
      * visibilitychange приходит не всегда, а запас непосчитанного времени ниже ограничен: из 78 с
-     * сна считалось 3. Разрыв настенных часов между кадрами оплачиваем как офлайн.
+     * сна считалось 3. Разрыв настенных часов между кадрами оплачиваем как офлайн; отрицательный — часы перевели
+     * назад, и сроки базы едут за ними.
      */
     const wall = Date.now();
     const gap = wallGapMs(lastWallRef.current, wall, isHiddenRef.current);
     lastWallRef.current = wall;
-    if (gap > 0) void resumeAfterAway(gap);
+    if (gap !== 0) void resumeAfterAway(gap);
 
     /*
      * Непосчитанное время копится и догоняется, а не теряется: сколько шагов и почему столько —
      * core/systems/stepClock.ts (аудит 12.2026, п. 77). Разрыв, который уже оплачен как офлайн,
      * в запас не идёт: иначе его конец начислялся бы дважды.
      */
-    if (gap > 0) stepClockRef.current.backlogMs = 0;
+    if (gap !== 0) stepClockRef.current.backlogMs = 0;
 
     const step = (dt: number) => {
       // ОПТИМИЗАЦИЯ: Вызываем tick напрямую через ref
@@ -302,6 +302,8 @@ export const useOptimizedGameLoop = () => {
       // Finance update: раз в 5 секунд (обновление акций, процентов, кредитов)
       financeCheckRef.current += dt;
       if (financeCheckRef.current >= 5) {
+        // Долг за отсутствие, на который сервер ещё не ответил: связи не было, а теперь, может, есть.
+        if (awayClock.owedMs !== 0 && navigator.onLine !== false) void settleAway();
         const financeStore = useFinanceStore.getState();
         queueMicrotask(() => financeStore.updateFinance());
         useGameStore.getState().refreshRetention(); // новый день и контейнеры (аудит 12.2026, п. 48)
@@ -313,10 +315,11 @@ export const useOptimizedGameLoop = () => {
 
       // Просчитанное в фоне игровое время вычтется из офлайна: платить дважды не за что.
       if (isHiddenRef.current) simulatedWhileHiddenRef.current += dt * 1000;
+      noteSimulated(awayClock, dt * 1000);
     };
 
     runDueSteps(stepClockRef.current, {
-      elapsedMs: gap > 0 ? 0 : deltaTime,
+      elapsedMs: gap !== 0 ? 0 : deltaTime,
       stepMs: stepLengthMs(isBattleOn(useGameStore.getState(), wall)),
       now: () => performance.now(),
       step,
@@ -386,8 +389,8 @@ export const useOptimizedGameLoop = () => {
    * Считаем не «сколько вкладка была скрыта», а сколько времени НЕ БЫЛО ПРОСЧИТАНО:
    * фоновые кадры, если браузер их всё-таки дал, уже начислены по полной ставке.
    *
-   * Порог в 60 секунд (OFFLINE_MIN_SECONDS) остаётся за computeOfflineMining, поэтому
-   * переключение на соседнюю вкладку и обратно окна не открывает.
+   * Начисляется всё, что шаги не догонят, — с трёх секунд, а окно открывает только отлучка, о которой есть что
+   * сказать (isWorthTelling). Раньше между тремя секундами и минутой время просто пропадало (bigplan 77).
    */
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -397,27 +400,23 @@ export const useOptimizedGameLoop = () => {
         simulatedWhileHiddenRef.current = 0;
 
         /*
-         * Висящий отчёт забираем за игрока — тем же правилом, по которому его начисляет
-         * крестик в окне: потерять добычу, уйдя со страницы с открытой модалкой, нельзя.
-         * Заодно это гарантия для creditOfflineMining, что перетирать будет нечего.
-         * claimOfflineMining сам пишет сейв, поэтому отдельный сброс тут не нужен.
+         * Открытое окно «С возвращением» ничего не держит: всё, о чём в нём сказано, уже начислено.
          */
-        const store = useGameStore.getState();
-        if (store.offlineMining) store.claimOfflineMining();
-        else void saveGameRef.current('hide');
+        void saveGameRef.current('hide');
         snapshotWorkingSave();
         return;
       }
 
       isHiddenRef.current = false;
       const now = Date.now();
-      const away = unsimulatedAwayMs(hiddenSinceRef.current, simulatedWhileHiddenRef.current, now);
+      const gap = unsimulatedAwayMs(hiddenSinceRef.current, simulatedWhileHiddenRef.current, now);
+      const away = Math.abs(gap) >= WALL_GAP_MS ? gap : 0;
       hiddenSinceRef.current = null;
       simulatedWhileHiddenRef.current = 0;
       // Это время посчитано здесь: следующий кадр не должен принять его за сон.
       lastWallRef.current = now;
       // Оплаченное офлайном в догоняющие шаги не идёт; короче порога — игра догонит, сколько может.
-      if (away >= OFFLINE_MIN_SECONDS * 1000) {
+      if (away !== 0) {
         previousTimeRef.current = undefined;
         stepClockRef.current.backlogMs = 0;
       }

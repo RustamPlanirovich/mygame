@@ -242,10 +242,12 @@ export interface ServerSave {
 export function snapshotContinues(snapshot: LocalSnapshot | null, server: ServerSave): boolean {
   if (!snapshot || server.userId === null || server.slotId === null) return false;
   if (snapshot.userId !== server.userId || snapshot.slotId !== server.slotId) return false;
-  if (!(snapshot.takenAt > server.writtenAt)) return false;
   const w = server.working;
+  // Номер совпал — вкладка видела эту запись и сделала снимок после неё, что бы ни показывали часы:
+  // их могли перевести назад, и более новая партия выглядела старой (bigplan 77).
+  if (w && snapshot.saveId === w.saveId && snapshot.revision === w.revision) return true;
+  if (!(snapshot.takenAt > server.writtenAt)) return false;
   if (!w) return snapshot.saveId === null;
-  if (snapshot.saveId === w.saveId && snapshot.revision === w.revision) return true;
   if (w.writerId === null || w.writerId !== snapshot.writerId) return false;
   const known = snapshot.vaultSeq ?? null;
   return knowsVault(known, w.vaultSeq ?? null) || (!!snapshot.vaultOp && knowsVault((known ?? 0) + 1, w.vaultSeq ?? null));
@@ -344,36 +346,27 @@ export function pickWriterId(stored: string | null, navigation: string | null): 
     : `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-/**
- * Точка отсчёта офлайна в payload.
- *
- * Пока отчёт об отсутствии не принят, его добычи в ресурсах нет, а обычный savedAt = «сейчас»
- * говорил бы, что отсутствие оплачено: автосейв под открытым окном стирал доход за ночь (п. 118).
- * Сдвигаем на ДЛИНУ отсутствия, а не ставим его начало: минуты, сыгранные с открытым окном, уже
- * начислены тиком, и от начала периода они оплатились бы второй раз.
- */
-export function unpaidSavedAt(now: number, report: { elapsedSeconds: number } | null): number {
-  const unpaidMs = report && Number.isFinite(report.elapsedSeconds) ? Math.max(0, report.elapsedSeconds) * 1000 : 0;
-  return now - unpaidMs;
-}
-
 /** Пауза до следующей попытки: после сбоя 5, 10, 20 с и дальше обычные 30. */
 export function autosaveDelayMs(failures: number, intervalSeconds: number): number {
   const base = intervalSeconds * 1000;
   return failures <= 0 ? base : Math.min(base, 5000 * 2 ** (failures - 1));
 }
 
-/** Разрыв настенных часов между кадрами, начиная с которого время считается отсутствием. */
-export const WALL_GAP_MS = 60_000;
+/**
+ * Разрыв часов между кадрами, начиная с которого игра время не догоняет. Больше трёх секунд шаги не наверстают
+ * (stepClock.ts), и раньше всё между ними и минутой просто пропадало (bigplan 77).
+ */
+export const WALL_GAP_MS = 3_000;
 
 /**
- * Сколько времени видимая вкладка не считалась (п. 126): ноутбук уснул, не скрывая страницу.
+ * Сколько времени видимая вкладка не считалась (п. 126): ноутбук уснул, не скрывая страницу — или перевели часы,
+ * и тогда разрыв бывает отрицательным. Что из этого случилось, скажет сервер (awayClock.ts).
  * Скрытую не трогаем — её время считает возвращение из фона, и оплатить его дважды нельзя.
  */
 export function wallGapMs(previous: number | null, now: number, hidden: boolean): number {
   if (previous === null || hidden) return 0;
   const gap = now - previous;
-  return gap >= WALL_GAP_MS ? gap : 0;
+  return Math.abs(gap) >= WALL_GAP_MS ? gap : 0;
 }
 
 /** «только что», «40 с назад», «3 мин назад» — для индикатора. */

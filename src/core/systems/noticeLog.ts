@@ -6,12 +6,9 @@
  */
 import type { Notification, RandomEventsState } from '../gameTypes';
 import { EVENT_CONFIGS } from '../constants/randomEvents';
-import { roughTime } from '../i18n/roughTime';
 import { wholeNumber } from '../i18n/rewardLabel';
-import { resourceLabel } from '../i18n/label';
 import { formatMultiplier, formatPercent } from '../math/format';
 import type { GoalTarget } from './goalLinks';
-import type { OfflineMiningReport } from './offlineProgress';
 import { isCleanWave, type WaveReport } from './waveThreat';
 
 export const NOTICE_LIMIT = 150;
@@ -145,19 +142,21 @@ export function waveNotice({ power, lostShare, threatBefore, threatAfter, credit
   return { type: lostShare >= 1 ? 'warning' : 'info', title, message: details.join(' · '), section: 'combat', routine: true, read: true };
 }
 
-/** Сколько ресурсов назвать в записи об отлучке. */
-const NAMED_GAINS = 4;
+/** Плашку показывают только у свежего (FRESH_MS в Toasts): запись минутной давности ложится в журнал молча. */
+const QUIET_MS = 60_000;
 
-/** Что база наработала без игрока: окно «С возвращением!» закрывается одним нажатием, и второй раз его не открыть. */
-export function awayNotice({ elapsedSeconds, gains }: Pick<OfflineMiningReport, 'elapsedSeconds' | 'gains'>, now: number): Notification {
-  const named = gains.slice(0, NAMED_GAINS).map(({ resource, amount }) => `${resourceLabel(resource)} ${wholeNumber(amount)}`);
-  const rest = gains.length - named.length;
-  return {
-    id: `away_${now}`,
-    type: 'info',
-    title: `Вас не было ${roughTime(elapsedSeconds)}`,
-    message: `База добыла: ${named.join(', ')}${rest > 0 ? ` и ещё ${rest}` : ''}.`,
-    timestamp: now,
-    read: true,
-  };
+/**
+ * Рассказ об отлучке — в журнал: окно закрывают и второй раз не откроют (bigplan 77). Туда же, без плашек, — всё, что
+ * закончилось без игрока: двадцать «Улучшение завершено» разом закрывали окно, где то же самое уже сказано. Сам рассказ — прочитанный: он только что был на экране.
+ */
+export function withAwayNotice(
+  current: readonly Notification[],
+  before: readonly Notification[],
+  notice: { title: string; message: string },
+  now: number,
+): Notification[] {
+  const known = new Set(before.map((n) => n.id));
+  const at = now - QUIET_MS;
+  const quiet = current.map((n) => (known.has(n.id) ? n : { ...n, timestamp: Math.min(n.timestamp, at) }));
+  return keepNotices([{ id: `away_${now}`, type: 'info', ...notice, timestamp: at, read: true }, ...quiet]);
 }

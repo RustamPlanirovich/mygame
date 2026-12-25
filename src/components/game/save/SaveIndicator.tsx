@@ -6,15 +6,17 @@
  * не доезжает до сервера, и на пару секунд — в ответ на просьбу сохранить. Клик — записать сейчас, а если дело в споре вкладок или входе, то
  * снова показать вопрос.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, Cloud, CloudOff } from 'lucide-react';
 import { saveByRequest } from '../../../features/saveActions';
-import { agoText, saveProblemText, spanText } from '../../../features/savePolicy';
+import { OFFLINE_HINT, saveStatus } from '../../../features/saveStatus';
 import { useSaveSession } from '../../../features/saveRevision';
+import { browserOffline } from '../../../utils/connection';
+import { notify } from '../../../utils/notifications';
 import { useSaveGuard } from './saveGuardStore';
+import { UpdateOffer } from './UpdateOffer';
 
-/** Один сорвавшийся автосейв — не новость: следующий через пять секунд. */
-const QUIET_MS = 15_000;
+/** Сколько держать «Сохранено» после просьбы. */
 const ANSWER_MS = 2500;
 
 export function SaveIndicator() {
@@ -23,13 +25,20 @@ export function SaveIndicator() {
   const failingSince = useSaveSession((s) => s.failingSince);
   const lastError = useSaveSession((s) => s.lastError);
   const authLost = useSaveSession((s) => s.authLost);
-  const halted = useSaveSession((s) => s.halt !== null);
+  const halt = useSaveSession((s) => s.halt);
   const reopen = useSaveGuard((s) => s.reopen);
 
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 5000);
-    return () => window.clearInterval(id);
+    const refresh = () => setNow(Date.now());
+    const id = window.setInterval(refresh, 5000);
+    window.addEventListener('online', refresh);
+    window.addEventListener('offline', refresh);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener('online', refresh);
+      window.removeEventListener('offline', refresh);
+    };
   }, []);
 
   const answeredAt = useSaveSession((s) => s.answeredAt);
@@ -42,42 +51,47 @@ export function SaveIndicator() {
     return () => window.clearTimeout(id);
   }, [answeredAt]);
 
-  const saved = lastSavedAt === null ? 'Ещё не сохранялось' : `Сохранено ${agoText(now - lastSavedAt)}`;
-  const question = halted || authLost;
-  const failing = failingSince !== null && now - failingSince >= QUIET_MS;
+  const { label, title, click, offline } = saveStatus({ lastSavedAt, failingSince, lastError, authLost, halt }, now, browserOffline());
 
-  let label: string | null = null;
-  let title = `${saved}\nКлик: сохранить сейчас`;
-  if (halted) {
-    label = 'не сохраняется';
-    title = 'Партия изменена в другом месте — эта вкладка не сохраняется\nКлик: выбрать, что оставить';
-  } else if (authLost) {
-    label = 'нужен вход';
-    title = `Вход устарел — прогресс не сохраняется\n${saved}\nКлик: войти снова`;
-  } else if (failing) {
-    label = `не сохранено ${spanText(now - (lastSavedAt ?? failingSince))}`;
-    title = `${saveProblemText(lastError ?? 'NETWORK')}\n${saved}\nКлик: попробовать сейчас`;
-  }
+  // Беду видели — о её конце тоже говорим: иначе игрок не знает, можно ли уже закрывать вкладку (bigplan 77).
+  const lostAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (offline) lostAt.current ??= Date.now();
+    else if (lostAt.current !== null && failingSince === null && lastSavedAt !== null && lastSavedAt >= lostAt.current) {
+      lostAt.current = null;
+      notify.success('Связь вернулась, игра сохранена');
+    }
+  }, [offline, failingSince, lastSavedAt]);
+
+  const onClick = async () => {
+    if (click === 'question') return reopen();
+    const result = await saveByRequest();
+    // Нажал и ничего не увидел — нажмёт ещё раз, а потом обновит страницу.
+    if (!result.ok && (browserOffline() || result.error === 'NETWORK')) notify.info(OFFLINE_HINT, 7_000);
+  };
 
   const done = label === null && answered;
   const Icon = label ? CloudOff : done ? CheckCircle2 : Cloud;
   const tone = label ? 'text-warning' : saving || done ? 'text-accent' : 'text-content-faint';
   return (
-    <button
-      type="button"
-      title={title}
-      aria-label={title}
-      onClick={() => (question ? reopen() : void saveByRequest())}
-      data-quiet={label || done || saving ? undefined : ''}
-      className="hud-tool hud-save flex h-full items-center gap-1.5 px-2 text-2xs font-semibold transition-colors hover:bg-white/[0.06]"
-    >
-      <Icon size={14} className={`transition-colors ${tone}`} />
-      {label && <span className="whitespace-nowrap text-warning">{label}</span>}
-      {done && (
-        <span role="status" className="whitespace-nowrap text-accent">
-          Сохранено
-        </span>
-      )}
-    </button>
+    <>
+      <UpdateOffer />
+      <button
+        type="button"
+        title={title}
+        aria-label={title}
+        onClick={() => void onClick()}
+        data-quiet={label || done || saving ? undefined : ''}
+        className="hud-tool hud-save flex h-full items-center gap-1.5 px-2 text-2xs font-semibold transition-colors hover:bg-white/[0.06]"
+      >
+        <Icon size={14} className={`transition-colors ${tone}`} />
+        {label && <span className="whitespace-nowrap text-warning">{label}</span>}
+        {done && (
+          <span role="status" className="whitespace-nowrap text-accent">
+            Сохранено
+          </span>
+        )}
+      </button>
+    </>
   );
 }

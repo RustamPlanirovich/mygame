@@ -26,6 +26,8 @@ import { resourceLabel } from '../core/i18n/label';
 import { TRADE_LABEL } from '../core/constants/labels';
 import { describeGrant, measureGrant, parseGrantDeltas } from '../core/systems/adminGrant';
 import { GUILD_BOOST_INFO, guildBoostStrengthText } from '../core/systems/guildBoosts';
+import { noteServerBuild } from '../utils/buildWatch';
+import { noteConnection } from '../utils/connection';
 import { notify } from '../utils/notifications';
 import { getUserId } from '../utils/settingsApi';
 import type { ResourceType, TradeResourceType } from '../core/gameTypes';
@@ -163,6 +165,7 @@ export function useServerStream(): StreamStatus {
             useChatStore.getState().setCanModerate(event.payload.canModerate === true);
             // Поток снова пускает — значит блокировку сняли.
             useServerNoticeStore.getState().setBan(null);
+            noteServerBuild(event.payload.entry);
             void loadContact(event.payload.canModerate === true, !wasConnectedRef.current);
             if (shouldCatchUp(wasConnectedRef.current, Date.now() - startedAt)) catchUpAfterReconnect();
             wasConnectedRef.current = true;
@@ -317,7 +320,10 @@ export function useServerStream(): StreamStatus {
           }
         }
       },
-      setStatus,
+      (next) => {
+        setStatus(next);
+        if (next !== 'connecting') noteConnection(next === 'open');
+      },
     );
 
     return () => connection.close();

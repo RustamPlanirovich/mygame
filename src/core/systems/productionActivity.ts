@@ -18,13 +18,13 @@ import type { ResourceType } from '../gameTypes';
 import type { ProductionGraph } from './productionGraph';
 import { isStorageFull } from './storageAlarm';
 
-interface Flow {
+export interface Flow {
   /** Номер ресурса в `ActivityPlan.resources`. */
   res: number;
   rate: number;
 }
 
-interface MakerPlan {
+export interface MakerPlan {
   key: string;
   label: string;
   tiles: number;
@@ -54,6 +54,11 @@ export interface ActivityInput {
   power?: (key: string) => number;
   /** Во сколько раз изменить выпуск при том же расходе: снятый штраф экологии. */
   boost?: number;
+  /**
+   * Считать до последнего знака. Экрану хватает сотых долей процента, а отлучка держит эти доли
+   * часами: погрешность накопилась бы в сырьё, которого не было (awayRun.ts, bigplan 77).
+   */
+  exact?: boolean;
 }
 
 export interface Activity {
@@ -127,6 +132,8 @@ const MAX_ROUNDS = 40;
 /** Обычная база сходится за длину своей цепочки; дальше идём полшагами. */
 const FULL_ROUNDS = 12;
 const SETTLED = 1e-4;
+const EXACT_ROUNDS = 240;
+const EXACT_SETTLED = 1e-9;
 
 /**
  * Равновесие: сколько выдаёт каждое здание при таких складах.
@@ -138,6 +145,8 @@ const SETTLED = 1e-4;
 export function solveActivity(plan: ActivityPlan, input: ActivityInput): Activity {
   const { makers } = plan;
   const { full, empty, power, boost = 1 } = input;
+  const settled = input.exact ? EXACT_SETTLED : SETTLED;
+  const rounds = input.exact ? EXACT_ROUNDS : MAX_ROUNDS;
   const count = plan.resources.length;
   const cap = makers.map((m) => Math.max(0, Math.min(1, power?.(m.key) ?? 1)));
   /** Доля мощности, на которую здание пускают сырьё и склад; `cap` — сверх неё. */
@@ -171,7 +180,7 @@ export function solveActivity(plan: ActivityPlan, input: ActivityInput): Activit
     return { made, eaten };
   };
 
-  for (let round = 0; round < MAX_ROUNDS; round += 1) {
+  for (let round = 0; round < rounds; round += 1) {
     const { made, eaten } = flows();
     // Сколько занимают те, кого сильнее держит другое, и сколько просят остальные.
     const heldMade = new Array<number>(count).fill(0);
@@ -200,7 +209,7 @@ export function solveActivity(plan: ActivityPlan, input: ActivityInput): Activit
     });
     /** Сколько достаётся остальным. Не хватает даже тем, кого держит другое, — значит, делят все. */
     const divide = (flow: number, held: number, free: number, all: number): number => {
-      if (flow < held * (1 - SETTLED)) return flow / all;
+      if (flow < held * (1 - settled)) return flow / all;
       return free > 0 ? Math.min(1, Math.max(0, flow - held) / free) : 1;
     };
     // Две нехватки у одного завода могут уступать друг другу по очереди без конца — полшага это гасят.
@@ -225,7 +234,7 @@ export function solveActivity(plan: ActivityPlan, input: ActivityInput): Activit
       moved = Math.max(moved, Math.abs(next - share[i]));
       share[i] = next;
     });
-    if (moved < SETTLED && round > 0) break;
+    if (moved < settled && round > 0) break;
   }
   return { share, cap, by, blocked, room, ...flows() };
 }

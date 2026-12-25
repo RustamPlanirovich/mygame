@@ -7,6 +7,7 @@
  */
 import { getCurrentServerSlotId, switchGameSlot } from '../utils/settingsApi';
 import { openSlotForPlay } from '../utils/slotRecovery';
+import { awayOnLoad, readSaveMarks, type LoadedAway } from './awayClock';
 import { asFileRun, asVaultSeq, snapshotContinues, type FileRun, type VaultOp, type WorkingInfo } from './savePolicy';
 import { getSaveSession } from './saveRevision';
 import { getLatestSave, readSnapshot, readWorking } from './saveTransport';
@@ -24,6 +25,8 @@ export type SlotSave =
       fileRun?: FileRun | null;
       data: any;
       fromSnapshot: boolean;
+      /** Сколько партия не жила — по часам сервера. */
+      away: LoadedAway;
     }
   | { kind: 'empty'; slotId: number; vaultSeq: number | null }
   | { kind: 'failed'; error: string };
@@ -62,12 +65,16 @@ export async function fetchSlotSave(options: {
       // Без номера слота первая запись ушла бы неизвестно куда — это не «новая игра», а сбой.
       if (!slotId) return failed('NO_CURRENT_SLOT');
       const vaultSeq = asVaultSeq(body.vaultSeq);
-      if (orphan) return { kind: 'save', slotId, saveId: null, revision: null, vaultSeq, data: orphan, fromSnapshot: false };
+      // Партии на сервере ещё не было: времени её записи он не знает, остаются часы компьютера.
+      const awayOf = (data: unknown) => awayOnLoad({ idleMs: null, row: null, snapshot: readSaveMarks(data), now: Date.now() });
+      if (orphan) {
+        return { kind: 'save', slotId, saveId: null, revision: null, vaultSeq, data: orphan, fromSnapshot: false, away: awayOf(orphan) };
+      }
       // Новичок закрыл вкладку до первого автосейва: на сервере пусто, а база есть.
       const snapshot = readSnapshot(userId, slotId);
       if (snapshotContinues(snapshot, { userId, slotId, working: null, writtenAt: 0 })) {
         const { data, vaultOp } = snapshot!;
-        return { kind: 'save', slotId, saveId: null, revision: null, vaultSeq, vaultOp, data, fromSnapshot: true };
+        return { kind: 'save', slotId, saveId: null, revision: null, vaultSeq, vaultOp, data, fromSnapshot: true, away: awayOf(data) };
       }
       return { kind: 'empty', slotId, vaultSeq };
     }
@@ -119,6 +126,12 @@ export async function fetchSlotSave(options: {
       fileRun: working ? working.fileRun : asFileRun(row.fileRun),
       data: useSnapshot ? snapshot!.data : row.data,
       fromSnapshot: useSnapshot,
+      away: awayOnLoad({
+        idleMs: typeof body.idleMs === 'number' ? body.idleMs : null,
+        row: readSaveMarks(row.data),
+        snapshot: useSnapshot ? readSaveMarks(snapshot!.data) : null,
+        now: Date.now(),
+      }),
     };
   }
 }

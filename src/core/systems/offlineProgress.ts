@@ -1,5 +1,5 @@
 /**
- * ОФЛАЙН-ДОБЫЧА — сколько база наработала, пока игрока не было в сети.
+ * ОТСУТСТВИЕ — что база сделала, пока игрока не было в сети, и что об этом сказать.
  *
  * ЗАЧЕМ. Игра идёт только пока открыта вкладка: тик живёт в rAF-цикле
  * (`useOptimizedGameLoop`), и закрытая страница означала полностью остановленную базу.
@@ -7,20 +7,33 @@
  * тоже приносит ресурсы, но с эффективностью ниже 100%, чтобы живая игра оставалась
  * выгоднее офлайна.
  *
- * ПОЧЕМУ СТАВКА, А НЕ ДОГОНЯЮЩИЕ ТИКИ. Прогнать 8 часов настоящими тиками нельзя: это
- * 576 000 шагов, каждый со сканом сетки, логистикой, боем и рынком. Вместо этого берём
- * УЖЕ ПОСЧИТАННУЮ чистую ставку `resources[*].production` (выпуск минус потребление за
- * секунду), которую тик кладёт в состояние и которая уезжает в сейв. Это та же цифра,
- * что игрок видит в панели ресурсов, поэтому начисление сходится с обещанием интерфейса.
+ * ПОЧЕМУ НЕ ДОГОНЯЮЩИЕ ТИКИ. Прогнать 8 часов настоящими шагами нельзя: каждый — со сканом
+ * сетки, логистикой, боем и рынком. База раскладывается на линии зданий с готовыми ставками
+ * (awayPlan.ts), и время идёт отрезками от события до события (awayRun.ts).
  *
- * ЧТО НАМЕРЕННО НЕ ДЕЛАЕТСЯ ОФЛАЙН: бой, стройка, рынок, загрязнение, культура. Ставка
- * берётся замороженной на момент выхода — база офлайн не деградирует и не растёт.
+ * ЧТО БЫЛО ДО bigplan 77. Одна ставка, застывшая в момент ухода, умножалась на всё время: завод без
+ * сырья работал ночь, буст на 30 секунд — тоже, а расход не показывали. Теперь запас и
+ * тратится, и показывается: «титан −31, хватило на 1 мин».
+ *
+ * НАЧИСЛЯЕТСЯ СРАЗУ, окно только рассказывает. Раньше добыча ждала кнопки, и до неё партия была
+ * «недоплаченной»: отметку времени в сейве сдвигали назад, и всё, что успело достроиться при открытом
+ * окне, после перезагрузки считалось работавшим с самого ухода.
+ *
+ * ЧТО НАМЕРЕННО НЕ ДЕЛАЕТСЯ БЕЗ ИГРОКА: бой, рынок, загрязнение, культура, исследования, истощение жил.
  */
 
 import type Decimal from 'break_eternity.js';
 import { D } from '../math/format';
-import type { ResourceState, ResourceType } from '../gameTypes';
-import { averageGuildMultiplier, guildMultiplier, NO_GUILD_BOOSTS, type GuildBoost } from './guildBoosts';
+import type { ActiveBoost, Building, GameState, PolicyId, ResourceType } from '../gameTypes';
+import { boostEffects } from './activeBoosts';
+import { buildAwayPlan, poweredTiles, ruinedTiles } from './awayPlan';
+import { runAway, workedUntil, type AwayIdle, type AwayRunResult, type AwayStock } from './awayRun';
+import { effectiveDisabledTiles, type TileJobKind } from './construction';
+import { guildMultiplier, NO_GUILD_BOOSTS, type GuildBoost } from './guildBoosts';
+import { policyUpkeepPerSecond } from './influenceReserve';
+import { jobEndsAt } from './jobs';
+import { checkStreakContinuity } from '../../utils/dailyRewardsHelpers';
+import type { OutputMeter } from './outputMeter';
 import { balanceNumber } from '../tuning/balance';
 import { subscribeTuning } from '../tuning/tuning';
 
@@ -57,6 +70,19 @@ const OFFLINE_MIN_SECONDS_PARAM = balanceNumber({
   step: 1,
 });
 
+/** Окно «С возвращением» показывают всегда, даже если добавить нечего: молчание после ночи читалось как поломка. */
+const ALWAYS_TELL_SECONDS = balanceNumber({
+  key: 'offline.always_tell_seconds',
+  group: 'Офлайн',
+  label: 'С какого отсутствия окно «С возвращением» показывают всегда',
+  hint: '600 с — 10 минут; короче — только если базе есть что показать',
+  unit: 'с',
+  default: 600,
+  min: 60,
+  max: 86400,
+  step: 60,
+});
+
 /*
  * Три числа ниже — `let` с подпиской на правки, а не `const`. Их читают не только эта
  * функция, но и окно офлайн-добычи («не больше 12 часов»), и банк (потолок начисления
@@ -74,9 +100,9 @@ export let OFFLINE_EFFICIENCY = OFFLINE_EFFICIENCY_PARAM.get();
 export let OFFLINE_MAX_SECONDS = OFFLINE_MAX_SECONDS_PARAM.get();
 
 /**
- * Ниже этого порога окно не показывается. Перезагрузка страницы и переход между слотами
- * тоже проходят через загрузку сейва, и модалка «вы заработали 3 единицы руды» на каждый
- * F5 была бы шумом.
+ * Ниже этого порога окно не показывается, хотя добыча начисляется: перезагрузка страницы и переход
+ * между слотами тоже проходят через загрузку сейва, и окно «вы заработали 3 единицы руды» на
+ * каждый F5 было бы шумом.
  */
 export let OFFLINE_MIN_SECONDS = OFFLINE_MIN_SECONDS_PARAM.get();
 
@@ -95,183 +121,270 @@ const OFFLINE_EXCLUDED: ReadonlySet<string> = new Set(['waste', 'radioactive_was
 
 export interface OfflineMiningGain {
   resource: ResourceType;
-  /** Сколько реально начислится — уже с учётом эффективности и свободного места. */
+  /** На сколько прибыло на складе. */
   amount: Decimal;
-  /** true — упёрлись в вместимость склада, часть добычи потеряна. */
+  /** true — склад полон: остальное не поместилось. */
   capped: boolean;
+  /** Через сколько секунд после ухода склад наполнился. */
+  fullAfter?: number;
 }
 
-/** Что демон «Ночная смена» сделал за это отсутствие. */
+/** Чего на складе стало меньше: сырьё и энергия, которые съели заводы. */
+export interface OfflineSpending {
+  resource: ResourceType;
+  amount: Decimal;
+  /** На сколько секунд хватило запаса. Нет — ещё осталось. */
+  lastedSeconds?: number;
+}
+
+/** Что «Ночная смена» сделала за это отсутствие. */
 export interface NightShiftReport {
-  /** Эффективность, до которой он дотянул (базовая, если оплатить не удалось совсем). */
+  /** Средняя доля обычной работы, до которой она дотянула. */
   efficiency: number;
-  /** Сколько ⚡ он забрал из офлайн-выработки. */
+  /** Сколько энергии она взяла. */
   energyFee: Decimal;
-  /** Доля оплаченной смены 0..1: 1 — ночь оплачена целиком. */
+  /** Какую часть смены удалось оплатить, 0..1: 1 — вся ночь оплачена. */
   paidShare: number;
 }
 
+/** Работала ли база: всё время, встала на какой-то минуте или замедлилась. */
+export type OfflineWork =
+  | { kind: 'all' | 'none' }
+  | { kind: 'stopped'; seconds: number }
+  | { kind: 'slowed'; share: number };
+
+/** Стройка или улучшение, которые закончились без игрока. */
+export interface OfflineDone {
+  tile: string;
+  building: string;
+  kind: TileJobKind;
+  level?: number;
+}
+
 export interface OfflineMiningReport {
-  /** Момент, от которого считали (savedAt сейва), мс. */
+  /** Момент ухода, мс. */
   since: number;
   /** Сколько игрока реально не было, секунды. */
   elapsedSeconds: number;
   /** Сколько времени зачли — не больше OFFLINE_MAX_SECONDS, секунды. */
   creditedSeconds: number;
-  /** Применённая доля от онлайн-выработки (0..1). */
+  /** Средняя доля от обычной работы (0..1). */
   efficiency: number;
-  /** Хотя бы один ресурс уткнулся в потолок склада. */
+  /** Склад какого-то товара наполнился. Накопитель энергии не в счёт: полный он почти всегда. */
   anyCapped: boolean;
-  /** Начисления, по убыванию количества. Пустого отчёта не бывает — вместо него null. */
+  /** Прибыло, по убыванию; энергия последней. */
   gains: OfflineMiningGain[];
-  /** Демон «Ночная смена», если он был включён на момент выхода. */
+  spent: OfflineSpending[];
+  work: OfflineWork;
+  /** Что стоит к возвращению: полные склады из `goods` товаров базы, здания без сырья, выработанные жилы. */
+  full: ResourceType[];
+  goods: number;
+  starving: AwayIdle[];
+  ruined: { tile: string; building: string }[];
+  done: OfflineDone[];
+  /** Содержание политик сверх прихода влияния. */
+  policies?: { ids: PolicyId[]; spent: Decimal; offAfter: number | null };
+  contractsLost: number;
+  expeditionDone: boolean;
+  /** Сколько дней было в серии входов, если она прервалась. */
+  streakLost: number;
+  /** «Ночная смена», если она была включена при уходе. */
   nightShift?: NightShiftReport;
 }
 
+/** Часть состояния, по которой считается отсутствие. */
+export type AwayState = Pick<
+  GameState,
+  'grid' | 'buildings' | 'resources' | 'politics' | 'currency' | 'energySupportShare' | 'signalInterception' | 'market' | 'expedition' | 'retention'
+>;
+
 export interface OfflineMiningInput {
-  resources: Record<ResourceType, ResourceState>;
-  /** Время записи сейва, мс (savedAt). */
-  savedAt: number;
-  /** Текущее время, мс. Передаётся снаружи, чтобы функция оставалась чистой. */
+  /** База в момент ухода: работы, запасы, бусты. */
+  before: AwayState;
+  /** Она же после первого шага по возвращении: всё, что достроилось, уже стоит, а ставки измерены в `meter`. */
+  after: AwayState;
+  meter: OutputMeter;
+  /** Сколько игрока не было и сколько сейчас на часах, мс. */
+  awayMs: number;
   now: number;
-  efficiency?: number;
-  maxSeconds?: number;
-  minSeconds?: number;
-  /**
-   * Энергосеть на момент выхода. Не задана — считается, что энергии хватало бы на всё
-   * отсутствие.
-   */
-  energyGrid?: { production: number; efficiency: number };
-  /**
-   * Демон «Ночная смена» был включён на момент выхода. Поднимает эффективность до
-   * `boostedEfficiency`, но берёт `rentPerSecond` ⚡ за каждую секунду отсутствия.
-   */
-  nightShift?: {
-    rentPerSecond: number;
-    boostedEfficiency: number;
-  };
-  /**
-   * Усиления гильдии на момент выхода. Ставки уже посчитаны с ними, а действуют они до своего срока,
-   * поэтому часы после него считаются без них.
-   */
+  /** То же «сейчас» для календаря наград: переводом часов его не листают (features/awayClock.ts). */
+  calendarNow?: number;
+  nightShift?: { rentPerSecond: number; efficiency: number };
+  /** Усиления гильдии, которые действовали при уходе: дальше они идут до своего срока. */
   guildBoosts?: readonly GuildBoost[];
 }
 
-/**
- * Какую часть отсутствия база проработала на полную (аудит 12.2026, п. 56).
- *
- * Ставки заморожены на момент выхода. База, которая расходует больше, чем вырабатывает, держит
- * их, пока в накопителе есть запас, — а начислялись они за все 12 часов. Дальше работает та доля,
- * которую оплачивает выработка. Уже просевшая база сюда не попадает: её ставки и так урезаны, и
- * второго наказания быть не должно.
- */
-function offlinePower(energy: ResourceState | undefined, grid: OfflineMiningInput['energyGrid'], seconds: number): number {
-  if (!grid || !energy || !(grid.production >= 0) || grid.efficiency < 1) return 1;
-  const lack = -energy.production.toNumber();
-  if (!(lack > 0)) return 1;
-  const covered = Math.min(1, energy.amount.toNumber() / lack / seconds);
-  return covered + (1 - covered) * (grid.production / (grid.production + lack));
+export interface OfflineOutcome {
+  report: OfflineMiningReport;
+  /** На сколько изменить запас базы. */
+  delta: Partial<Record<ResourceType, Decimal>>;
+  /** Сделано всего, вместе с тем, что тут же съели заводы, — в счёт «произведено за всё время». */
+  made: Partial<Record<ResourceType, Decimal>>;
+  influenceSpent: Decimal;
 }
 
-/**
- * Посчитать офлайн-добычу. Возвращает null, если начислять нечего: слишком короткое
- * отсутствие, битые времена, нулевые ставки или все склады полны.
- *
- * Ограничение по вместимости применяется ЗДЕСЬ, а не только при выдаче: игрок должен
- * видеть в окне ту сумму, которую действительно получит, иначе «+10k руды» превратится
- * в +200 и будет прочитано как потеря прогресса.
- */
-export function computeOfflineMining(input: OfflineMiningInput): OfflineMiningReport | null {
-  const { resources, savedAt, now } = input;
-  const baseEfficiency = input.efficiency ?? OFFLINE_EFFICIENCY_PARAM.get();
-  const maxSeconds = input.maxSeconds ?? OFFLINE_MAX_SECONDS_PARAM.get();
-  const minSeconds = input.minSeconds ?? OFFLINE_MIN_SECONDS_PARAM.get();
+const number = (value: Decimal | undefined): number => {
+  const n = value?.toNumber() ?? 0;
+  return Number.isFinite(n) ? n : 1e300;
+};
 
-  if (!Number.isFinite(savedAt) || !Number.isFinite(now) || savedAt <= 0) return null;
+/** Меньшее на складе не заметить: «+0.01» в окне — шум, а не добыча. */
+const NOTICEABLE = 0.05;
 
-  // Часы игрока могут отстать от серверных — отрицательное отсутствие это не «долг».
-  const elapsedSeconds = Math.floor((now - savedAt) / 1000);
-  if (elapsedSeconds < minSeconds) return null;
+/** Здания, чья работа закончилась без игрока, и те, кому они дали энергию: клетка → с какой секунды работает. */
+function startsOf(before: AwayState, after: AwayState, since: number, now: number): { startOf: Map<string, number>; done: OfflineDone[]; lastDone: number } {
+  const startOf = new Map<string, number>();
+  const done: OfflineDone[] = [];
+  let lastDone = 0;
+  let powerAt = -1;
+  for (const [tile, job] of Object.entries(before.grid.tileJobs ?? {})) {
+    const endsAt = jobEndsAt(job);
+    if (endsAt > now || after.grid.tileJobs?.[tile]) continue;
+    const from = Math.max(0, (endsAt - since) / 1000);
+    startOf.set(tile, from);
+    lastDone = Math.max(lastDone, from);
+    done.push({ tile, building: job.buildingId, kind: job.kind, ...(job.targetLevel === undefined ? {} : { level: job.targetLevel }) });
+    if (after.buildings.find((b) => b.id === job.buildingId)?.powerGridRadius) powerAt = Math.max(powerAt, from);
+  }
+  if (powerAt > 0) {
+    // Достроенная подстанция подключила соседей: до неё они стояли без энергии.
+    const stopped = { ...effectiveDisabledTiles(before.grid.tileDisabled, before.grid.tileJobs) };
+    for (const key of ruinedTiles(before.grid)) stopped[key] = true;
+    const wasOff = poweredTiles(before.grid, before.buildings as Building[], stopped).stopped;
+    for (const key in after.grid.tiles) {
+      if (wasOff[key] && !stopped[key] && !startOf.has(key)) startOf.set(key, powerAt);
+    }
+  }
+  return { startOf, done, lastDone };
+}
 
-  const creditedSeconds = Math.min(elapsedSeconds, maxSeconds);
-  if (creditedSeconds <= 0 || baseEfficiency <= 0) return null;
+/** Ход времени: бусты и усиление гильдии действуют до своего срока и ни секундой дольше. */
+function tempoOf(boosts: readonly ActiveBoost[], guild: readonly GuildBoost[], since: number) {
+  const moments = [...boosts.map((b) => b.expiresAt), ...guild.flatMap((b) => [b.from, b.until])];
+  if (moments.length === 0) return undefined;
+  return {
+    edges: moments.map((at) => (at - since) / 1000),
+    at: (second: number) => {
+      // Полмиллисекунды — чтобы граница отрезка попала по ту сторону срока, а не на него.
+      const at = since + second * 1000 + 0.5;
+      const boost = boostEffects(boosts, at);
+      return { production: boost.production * guildMultiplier(guild, 'production', at), energyCost: boost.energyCost };
+    },
+  };
+}
 
-  /*
-   * ДЕМОН «НОЧНАЯ СМЕНА». Поднимает эффективность отсутствия, но платит за себя энергией —
-   * и платит ИЗ ОФЛАЙН-ВЫРАБОТКИ, а не из накопленного за игру запаса.
-   *
-   * Так сделано намеренно: списание из хранилища встречало бы вернувшегося игрока пустой
-   * энергосетью и вставшей базой, то есть демон наказывал бы за то, что им пользуются. А из
-   * заработанного за ночь он не может взять больше, чем ночь принесла, — значит смена
-   * никогда не оставляет игрока БЕДНЕЕ, чем без неё.
-   *
-   * Оплата частичная: слабая база (мало чистой ⚡/с) вытягивает не 95%, а сколько сумела —
-   * эффективность растёт от базовой пропорционально оплаченной доле. Полный бонус — только
-   * там, где энергетика реально с запасом.
-   */
-  let efficiency = baseEfficiency;
-  let nightShift: NightShiftReport | undefined;
-  if (input.nightShift && input.nightShift.rentPerSecond > 0) {
-    const boosted = Math.max(baseEfficiency, input.nightShift.boostedEfficiency);
-    const energyRate = resources.energy?.production;
-    /*
-     * Заработанное считаем с оглядкой на свободное место в хранилище: выйти из игры с
-     * полным энергохранилищем и получить смену бесплатно нельзя — платить будет нечем,
-     * потому что энергия за ночь всё равно никуда не поместится.
-     */
-    const energyRoom = resources.energy ? resources.energy.max.sub(resources.energy.amount) : D(0);
-    const earnedAtBase =
-      energyRate && energyRate.gt(0) && energyRoom.gt(0)
-        ? energyRate.mul(creditedSeconds).mul(baseEfficiency).min(energyRoom)
-        : D(0);
-    const fullFee = D(input.nightShift.rentPerSecond).mul(creditedSeconds);
+function workOf(run: AwayRunResult, seconds: number): OfflineWork {
+  const { activity } = run;
+  if (activity.length === 0 || run.goods === 0) return { kind: 'all' };
+  const until = workedUntil(activity);
+  if (until <= 0) return { kind: 'none' };
+  if (until < seconds * 0.98) return { kind: 'stopped', seconds: until };
+  const share = activity[activity.length - 1].share;
+  const best = Math.max(...activity.map((a) => a.share));
+  return share < best * 0.8 ? { kind: 'slowed', share } : { kind: 'all' };
+}
 
-    const paidShare =
-      fullFee.gt(0) && earnedAtBase.gt(0)
-        ? Math.min(1, Math.max(0, earnedAtBase.div(fullFee).toNumber()))
-        : 0;
+/** Посчитать отсутствие. null — считать нечего: времени не прошло. */
+export function computeOfflineMining(input: OfflineMiningInput): OfflineOutcome | null {
+  const { before, after, now } = input;
+  const elapsed = input.awayMs / 1000;
+  if (!(elapsed > 0) || !Number.isFinite(elapsed) || !Number.isFinite(now)) return null;
+  const since = now - input.awayMs;
+  const seconds = Math.min(elapsed, OFFLINE_MAX_SECONDS_PARAM.get());
+  const efficiency = OFFLINE_EFFICIENCY_PARAM.get();
 
-    efficiency = baseEfficiency + (boosted - baseEfficiency) * paidShare;
-    nightShift = { efficiency, energyFee: fullFee.mul(paidShare), paidShare };
+  const { startOf, done, lastDone } = startsOf(before, after, since, now);
+  const activePolicies = before.politics.activePolicies;
+  const plan = buildAwayPlan({
+    grid: after.grid, buildings: after.buildings, activePolicies,
+    supportShare: after.energySupportShare, meter: input.meter, startOf,
+  });
+
+  const stocks: Partial<Record<ResourceType, AwayStock>> = {};
+  for (const key of Object.keys(after.resources) as ResourceType[]) {
+    const was = before.resources[key];
+    const is = after.resources[key];
+    if (!was || !is) continue;
+    // Без достроенного места ничего не прибавило: вместимость та, что посчитал первый шаг.
+    stocks[key] = { amount: number(was.amount), max: number(done.length > 0 ? was.max : is.max), laterMax: number(is.max) };
   }
 
-  const factor = D(creditedSeconds).mul(efficiency).mul(offlinePower(resources.energy, input.energyGrid, creditedSeconds));
-  const guildBoosts = input.guildBoosts ?? NO_GUILD_BOOSTS;
-  const guildShare =
-    averageGuildMultiplier(guildBoosts, 'production', savedAt, savedAt + creditedSeconds * 1000) /
-    guildMultiplier(guildBoosts, 'production', savedAt);
+  const upkeep = policyUpkeepPerSecond(activePolicies);
+  const nightShift = input.nightShift;
+  const run = runAway({
+    seconds, efficiency, stocks, nightShift,
+    lines: plan.lines,
+    maxFrom: lastDone,
+    bonusEnergy: plan.bonusEnergy,
+    deficitRelief: plan.deficitRelief,
+    noGrowth: OFFLINE_EXCLUDED,
+    tempo: tempoOf(before.signalInterception.activeBoosts, input.guildBoosts ?? NO_GUILD_BOOSTS, since),
+    influence: { amount: number(before.currency.influence), drain: Math.max(0, upkeep - plan.influenceIncome) },
+  });
+
   const gains: OfflineMiningGain[] = [];
-  let anyCapped = false;
-
-  for (const key of Object.keys(resources) as ResourceType[]) {
+  const spent: OfflineSpending[] = [];
+  const delta: OfflineOutcome['delta'] = {};
+  const made: OfflineOutcome['made'] = {};
+  for (const key of Object.keys(run.stocks) as ResourceType[]) {
+    const row = run.stocks[key]!;
+    if (!stocks[key]) continue;
+    if (row.made > 0 && !OFFLINE_EXCLUDED.has(key)) made[key] = D(row.made);
+    const change = row.end - row.start;
+    if (change !== 0) delta[key] = D(change);
     if (OFFLINE_EXCLUDED.has(key)) continue;
-
-    const res = resources[key];
-    if (!res) continue;
-
-    // Отрицательная чистая ставка (потребление больше выпуска) офлайн не списывается:
-    // отсутствие не должно съедать накопленное, иначе выход из игры становится штрафом.
-    const rate = res.production;
-    if (!rate || rate.lte(0)) continue;
-
-    const room = res.max.sub(res.amount);
-    if (room.lte(0)) continue;
-
-    // Энергию «Общая смена» не поднимает: её ставка усиления не содержит.
-    let raw = rate.mul(key === 'energy' ? factor : factor.mul(guildShare));
-    // Аренда «Ночной смены» удерживается прямо из наработанной за ночь энергии (см. выше).
-    if (key === 'energy' && nightShift) raw = raw.sub(nightShift.energyFee).max(D(0));
-    if (raw.lte(0)) continue;
-
-    const capped = raw.gt(room);
-    if (capped) anyCapped = true;
-
-    gains.push({ resource: key, amount: capped ? room : raw, capped });
+    const capped = run.full.includes(key);
+    if (change >= NOTICEABLE) {
+      gains.push({ resource: key, amount: D(change), capped, ...(capped && row.fullAt !== null ? { fullAfter: row.fullAt } : {}) });
+    } else if (change <= -NOTICEABLE) {
+      // «Хватило на минуту» — только если больше не прибыло: пустой на миг склад не новость.
+      const ranOut = row.emptyAt !== null && row.end < NOTICEABLE;
+      spent.push({ resource: key, amount: D(-change), ...(ranOut ? { lastedSeconds: row.emptyAt! } : {}) });
+    }
   }
+  const byAmount = (a: { resource: ResourceType; amount: Decimal }, b: { resource: ResourceType; amount: Decimal }) =>
+    Number(a.resource === 'energy') - Number(b.resource === 'energy') || b.amount.cmp(a.amount);
+  gains.sort(byAmount);
+  spent.sort(byAmount);
 
-  if (gains.length === 0) return null;
+  const isPast = (at: number) => at > since && at <= now;
+  const login = before.retention.dailyLogin;
+  const streakBroken = login.currentStreak > 1 && !checkStreakContinuity(login, input.calendarNow ?? now);
+  const influenceSpent = D(run.influenceSpent);
+  return {
+    delta,
+    made,
+    influenceSpent,
+    report: {
+      since,
+      elapsedSeconds: Math.floor(elapsed),
+      creditedSeconds: Math.floor(seconds),
+      efficiency: run.efficiency,
+      anyCapped: gains.some((g) => g.capped && g.resource !== 'energy'),
+      gains,
+      spent,
+      work: workOf(run, seconds),
+      full: run.full,
+      goods: run.goods,
+      starving: run.starving,
+      ruined: [...ruinedTiles(after.grid)].map((tile) => ({ tile, building: after.grid.tiles[tile] })),
+      done,
+      ...(run.influenceSpent > NOTICEABLE || run.policiesOffAt !== null
+        ? { policies: { ids: [...activePolicies], spent: influenceSpent, offAfter: run.policiesOffAt } }
+        : {}),
+      contractsLost: (before.market.contracts ?? []).filter((c) => c.acceptedAt > 0 && isPast(c.expiresAt)).length,
+      expeditionDone: before.expedition.active && isPast(before.expedition.endsAt),
+      streakLost: streakBroken ? login.currentStreak : 0,
+      ...(nightShift
+        ? { nightShift: { efficiency: run.efficiency, energyFee: D(run.nightFee), paidShare: run.nightShare } }
+        : {}),
+    },
+  };
+}
 
-  gains.sort((a, b) => b.amount.cmp(a.amount));
-
-  return { since: savedAt, elapsedSeconds, creditedSeconds, efficiency, anyCapped, gains, nightShift };
+/** Показывать ли окно. Короткое отсутствие начисляется молча, длинное — всегда со словами. */
+export function isWorthTelling(report: OfflineMiningReport): boolean {
+  if (report.elapsedSeconds >= ALWAYS_TELL_SECONDS.get()) return true;
+  if (report.elapsedSeconds < OFFLINE_MIN_SECONDS_PARAM.get()) return false;
+  return report.gains.length > 0 || report.spent.length > 0 || report.done.length > 0;
 }

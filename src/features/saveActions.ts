@@ -6,11 +6,12 @@
  * автосейв успевал записать прежнюю базу уже в новую игру.
  */
 import { deleteGameSlot, getCurrentServerSlotId, switchGameSlot } from '../utils/settingsApi';
+import { awayClock, canSettle, noteGap, settleGap } from './awayClock';
 import { SAVE_VERSION } from './gameSave';
 import { buildSavePayload, useGameStore, writeSaveCopy } from './gameStore';
 import { useMarketStore } from './marketStore';
 import { clockText, fileCopyName, tabCopyName, versionCopyName } from '../core/i18n/saveTexts';
-import { agoText, knowsVault, parseSaveFile, saveProblemText, vaultSeqOfFile } from './savePolicy';
+import { agoText, knowsVault, parseSaveFile, saveProblemText, vaultSeqOfFile, type SaveResult } from './savePolicy';
 import { adoptWorkingRow, closeSaveSession, getSaveSession, isPartyOnScreen, patchSaveSession } from './saveRevision';
 import { dropSnapshot, getWorkingSave, restoreSaveVersion, type SaveVersion } from './saveTransport';
 import { verifyWorkingSave } from './saveWriter';
@@ -244,9 +245,10 @@ export async function refreshHalt(): Promise<void> {
  * Игрок попросил сохранить: облако в шапке или F5. Раньше на экране не менялось ничего, и шли проверять в «Сохранения»
  * (bigplan 77). О неудаче говорит сам индикатор.
  */
-export async function saveByRequest(): Promise<void> {
+export async function saveByRequest(): Promise<SaveResult> {
   const result = await useGameStore.getState().saveGame();
   if (result.ok) patchSaveSession({ answeredAt: Date.now() });
+  return result;
 }
 
 /** «Играть здесь»: пишем поверх чужой версии, сервер складывает её в историю. */
@@ -284,20 +286,39 @@ export async function loadOtherVersion({ keep }: { keep: boolean }): Promise<{ o
 }
 
 /**
- * Вкладка не считалась `awayMs`: вернулась из фона или проснулась вместе с ноутбуком.
- *
- * Сначала сверка версии, потом доход: если партию продолжили на телефоне, офлайн уже оплачен там,
- * и начислять его здесь — платить дважды за одно отсутствие (п. 13).
+ * Вкладка не считалась `gapMs` по своим часам: вернулась из фона, проснулась вместе с ноутбуком — или часы перевели.
+ * База замирает до ответа сервера: сколько прошло на самом деле, знает он (awayClock.ts).
  */
-export async function resumeAfterAway(awayMs: number): Promise<void> {
+export function resumeAfterAway(gapMs: number): Promise<void> {
+  if (gapMs !== 0) {
+    noteGap(awayClock, gapMs);
+    useGameStore.getState().freezeTimers(gapMs);
+  }
+  return settleAway();
+}
+
+let settling: Promise<void> | null = null;
+
+/**
+ * Рассчитаться за отсутствие. Сначала сверка версии, потом доход: если партию продолжили на телефоне, время уже
+ * оплачено там (п. 13). Связи нет — долг ждёт: позовут ещё раз игровой цикл и автосейв.
+ */
+export function settleAway(): Promise<void> {
+  settling ??= settleOnce().finally(() => {
+    settling = null;
+  });
+  return settling;
+}
+
+async function settleOnce(): Promise<void> {
   const store = useGameStore.getState();
-  // Начислять нечего, но выдача могла прийти, пока вкладка была скрыта: там она ждала возвращения.
-  if (!(awayMs > 0)) return void store.drainPendingGrants();
-  if (!(await verifyWorkingSave())) return;
-  // Второе отсутствие под непринятым отчётом: первый забираем за игрока, как это делает крестик.
-  if (useGameStore.getState().offlineMining) store.claimOfflineMining();
-  // Отсчёт от «сейчас», а не от момента возврата: пока шла сверка, база уже считалась тиком.
-  store.creditOfflineMining(Date.now() - awayMs);
+  if (awayClock.owedMs !== 0) {
+    if (!(await verifyWorkingSave())) return;
+    if (!canSettle(awayClock)) return;
+    const awayMs = settleGap(awayClock);
+    if (awayMs > 0) store.passAway(awayMs);
+  }
+  // Выдача могла прийти, пока вкладка была скрыта: там она ждала возвращения.
   void store.drainPendingGrants();
 }
 

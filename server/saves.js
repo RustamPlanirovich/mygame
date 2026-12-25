@@ -753,7 +753,7 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
   app.get('/api/saves/working', authMiddleware, route(async (req, res) => {
     const slotId = await slotFromQuery(pool, req);
     const { row, vaultSeq } = await workingWithSeq(slotId);
-    res.json({ ok: true, working: row && { ...describeRow(row), vaultSeq, fileRun: row.file_run }, vaultSeq });
+    res.json({ ok: true, working: row && { ...describeRow(row), vaultSeq, fileRun: row.file_run }, vaultSeq, serverNow: Date.now() });
   }));
 
   /**
@@ -782,7 +782,8 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
     // Копию, не знающую последней операции сейфа, вместо партии не открываем, какой бы свежей она ни была. Партию из
     // чужого файла — тоже: открытая молча, она продолжила бы рабочую строку без своей отметки (bigplan 77).
     const { rows } = await pool.query(
-      `SELECT id, name, save_type, slot_id, data, revision, created_at, updated_at, file_run AS "fileRun"
+      `SELECT id, name, save_type, slot_id, data, revision, created_at, updated_at, file_run AS "fileRun",
+              (EXTRACT(EPOCH FROM (NOW() - updated_at)) * 1000)::float8 AS idle_ms
          FROM game_save WHERE slot_id = $1
         ORDER BY (save_type = 'manual' AND (COALESCE(vault_seq < $2, FALSE) OR file_run IS NOT NULL)), updated_at DESC, id DESC
         LIMIT 1`,
@@ -793,13 +794,17 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
       // Новая игра — не ошибка, а 404 у каждого новичка краснел в консоли. Вкладки прежних сборок
       // ждут именно 404, поэтому обычный ответ получает только тот, кто сам о нём попросил.
       if (req.query.empty !== 'ok') throw nothing;
-      res.json(nothing.body);
+      res.json({ ...nothing.body, serverNow: Date.now() });
       return;
     }
+    const { idle_ms: idleMs, ...save } = rows[0];
     res.json({
       ok: true,
-      save: rows[0],
+      save,
       slotId,
+      // Сколько партия пролежала без игрока — по часам базы: часам компьютера верить нельзя (bigplan 77).
+      idleMs: Math.max(0, Math.round(idleMs)),
+      serverNow: Date.now(),
       working: working && {
         saveId: working.id, revision: working.revision, writerId: working.writer_id, vaultSeq, fileRun: working.file_run,
       },
@@ -820,7 +825,8 @@ export function createSaveRoutes(app, { pool, authMiddleware, writeGuards = [aut
   app.put('/api/saves', ...writeGuards, route(async (req, res) => {
     const request = parseSaveRequest(req);
     try {
-      res.json(await inTransaction(pool, (client) => writeSave(client, request)));
+      const written = await inTransaction(pool, (client) => writeSave(client, request));
+      res.json({ ...written, serverNow: Date.now() });
     } catch (e) {
       if (e?.code === '23505') {
         throw new Refusal(409, e.table === 'market_vault_ops' ? 'VAULT_OP_ID_REUSED' : 'SAVE_NAME_EXISTS');
