@@ -151,7 +151,7 @@ export function PlatformBanner() {
   const full = trouble || opened;
 
   return (
-    <div className="absolute top-4 left-1/2 z-10 w-[min(26rem,calc(100vw-1.5rem))] -translate-x-1/2 min-[1400px]:w-[28rem]">
+    <div className="absolute top-4 left-1/2 z-10 w-[min(26rem,calc(100vw-1.5rem))] -translate-x-1/2 min-[1400px]:w-[31rem]">
       <div className={`glass rounded-md border ${TONE_BORDER[status.tone]} shadow-elev-3`}>
         {/* Кто это и как вернуться на базу — то, ради чего плашка появилась изначально */}
         <div className="flex items-center gap-2 py-1.5 pl-3 pr-1.5">

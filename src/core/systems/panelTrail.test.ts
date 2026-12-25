@@ -78,4 +78,12 @@ describe('подпись у «‹»', () => {
     expect(backLabel(market('trading'), here('research'), null)).toBe('Рынок');
     expect(backLabel(market('contracts'), here('build'), null)).toBe('Контракты');
   });
+
+  it('вкладка того же раздела не зовётся именем раздела, в котором стоишь', () => {
+    const catalog = (catalogCategory: PanelTabs['catalogCategory']) => at('build', { tabs: { ...tabs, catalogCategory } });
+    expect(backLabel(catalog('energy'), here('build'), null)).toBe('Энергия');
+    expect(backLabel(catalog(null), here('build'), null)).toBe('Все');
+    expect(backLabel(catalog('energy'), here('research'), null)).toBe('Строительство');
+    expect(backLabel(at('prestige'), here('prestige'), null)).toBe('Назад');
+  });
 });

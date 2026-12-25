@@ -23,6 +23,7 @@ import type {
   PrestigeTabId,
   ResearchTabId,
 } from '../../features/uiStore';
+import { BUILD_CATEGORY_TABS } from '../constants/buildCategories';
 import { MARKET_TAB_LABEL, SECTION_LABEL } from '../constants/sectionLabels';
 
 /** Дальше пяти шагов назад не ходят, а длинная дорога держала бы «Назад» телефона внутри панели. */
@@ -126,5 +127,8 @@ export function backLabel(
   if (place.section === 'market' && (here.section === 'market' || place.tabs.marketTab === 'contracts')) {
     return MARKET_TAB_LABEL[place.tabs.marketTab];
   }
-  return SECTION_LABEL[place.section];
+  if (place.section !== here.section) return SECTION_LABEL[place.section];
+  // Вкладка того же раздела: «‹ Строительство» рядом с «Строительством» не говорит, куда вернёт.
+  const category = place.section === 'build' && BUILD_CATEGORY_TABS.find((tab) => tab.id === (place.tabs.catalogCategory ?? 'all'));
+  return category ? category.label : 'Назад';
 }
