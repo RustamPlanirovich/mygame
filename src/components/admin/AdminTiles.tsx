@@ -1252,16 +1252,19 @@ export function AdminTiles({
 
       {/*
         Нижняя панель действий — общая для всех вкладок: сохраняется конфигурация целиком. Прилипает к низу: сообщение
-        «Сохранено» над списком сдвигало её под край окна (bigplan 77).
+        «Сохранено» над списком сдвигало её под край окна (bigplan 77). На телефоне — только пока есть что сохранять, и лишь
+        «отменить» с «сохранить»: пять рядов кнопок закрывали список.
       */}
-      <div className="sticky -bottom-3 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-edge bg-surface-2 py-2">
+      <div className={`${dirty ? 'sticky' : 'md:sticky'} -bottom-3 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-edge bg-surface-2 py-2`}>
         <span className="flex flex-wrap items-center gap-2 text-2xs text-content-faint">
-          <ImageIcon size={12} aria-hidden="true" />
-          Изменено тайлов: <Badge tone={changedKeys.size > 0 ? 'accent' : 'neutral'}>{changedKeys.size}</Badge>
-          параметров:{' '}
-          <Badge tone={Object.keys(tuningOverrides).length > 0 ? 'accent' : 'neutral'}>
-            {Object.keys(tuningOverrides).length}
-          </Badge>
+          <span className="flex items-center gap-2 max-md:hidden">
+            <ImageIcon size={12} aria-hidden="true" />
+            Изменено тайлов: <Badge tone={changedKeys.size > 0 ? 'accent' : 'neutral'}>{changedKeys.size}</Badge>
+            параметров:{' '}
+            <Badge tone={Object.keys(tuningOverrides).length > 0 ? 'accent' : 'neutral'}>
+              {Object.keys(tuningOverrides).length}
+            </Badge>
+          </span>
           {dirty && <Badge tone="warning">есть несохранённое</Badge>}
           {status === 'error' && (
             <>
@@ -1281,7 +1284,7 @@ export function AdminTiles({
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            className="btn-ghost btn-xs"
+            className={`btn-ghost btn-xs ${dirty ? 'max-md:hidden' : ''}`}
             onClick={onExport}
             title="Скачать всю конфигурацию файлом — резервная копия или перенос на другой сервер"
           >
@@ -1290,7 +1293,7 @@ export function AdminTiles({
           </button>
           <button
             type="button"
-            className="btn-ghost btn-xs"
+            className={`btn-ghost btn-xs ${dirty ? 'max-md:hidden' : ''}`}
             disabled={busy}
             onClick={() => importRef.current?.click()}
             title="Загрузить конфигурацию из файла в редактор (игрокам — только после сохранения)"
@@ -1311,7 +1314,7 @@ export function AdminTiles({
           />
           <button
             type="button"
-            className="btn-ghost btn-xs"
+            className="btn-ghost btn-xs hud-touch"
             disabled={busy || !dirty}
             onClick={() => void discard()}
           >
@@ -1319,7 +1322,7 @@ export function AdminTiles({
             Отменить мои правки{dirty ? ` (${mine.length})` : ''}
           </button>
           <input
-            className="input input-xs w-56"
+            className="input input-xs w-56 max-md:hidden"
             placeholder="Название сохранения"
             maxLength={80}
             value={saveName}
@@ -1327,7 +1330,7 @@ export function AdminTiles({
           />
           <button
             type="button"
-            className="btn-ghost btn-xs"
+            className="btn-ghost btn-xs max-md:hidden"
             disabled={busy || !ready || saveName.trim() === ''}
             onClick={() => void onSaveAsPreset()}
             title={ready ? 'Сохранить набор в список, не показывая его игрокам' : NOT_READY_HINT}
@@ -1337,7 +1340,7 @@ export function AdminTiles({
           </button>
           <button
             type="button"
-            className="btn-primary btn-xs"
+            className="btn-primary btn-xs hud-touch"
             disabled={busy || !dirty || !ready}
             onClick={onSave}
             title={ready ? undefined : NOT_READY_HINT}

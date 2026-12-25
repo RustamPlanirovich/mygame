@@ -51,7 +51,7 @@ export function auditSummary({ action, details }: Pick<AuditEntry, 'action' | 'd
         resourceLabel,
       ) || 'Запасы не изменились.';
     case 'player.save_restored':
-      return d.versionAt ? `версия от ${formatAbsolute(text(d.versionAt))}` : '';
+      return text(d.versionAt) ? `версия от ${formatAbsolute(text(d.versionAt))}` : '';
     case 'player.orders_cancel_all':
       return `заявок: ${count(d.cancelled)}`;
     case 'player.update':

@@ -35,12 +35,12 @@ export function TrialEditsBar() {
   return (
     <div className="relative z-40 flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-warning/40 bg-surface-2 px-3 py-1 text-xs text-warning" role="status">
       <span className="min-w-0 flex-1">Вы видите пробные правки: {count}. У игроков их нет</span>
-      <button type="button" className="btn btn-xs" onClick={() => openAdmin({ tab: 'tiles' })}>
+      <button type="button" className="btn btn-xs hud-touch" onClick={() => openAdmin({ tab: 'tiles' })}>
         Открыть редактор
       </button>
       <button
         type="button"
-        className="btn-ghost btn-xs"
+        className="btn-ghost btn-xs hud-touch"
         onClick={async () => {
           const agreed = await askConfirm({
             title: `Убрать пробные правки: ${count}`,
