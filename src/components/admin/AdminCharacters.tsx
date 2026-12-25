@@ -4,11 +4,12 @@
  * только здесь и в «Связи» персонала.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { MessageCircleQuestion, Trash2, Users } from 'lucide-react';
 import { Alert, Panel } from '../ui';
 import { SCENARIO } from '../../core/constants/scenario';
 import { resourceLabel } from '../../core/i18n/label';
+import { openEditorGroup } from '../../features/adminWindow';
 import { formatInt, formatWhen } from '../../utils/adminFormat';
 import {
   forgetAnswer,
@@ -215,11 +216,13 @@ function TryOut({ characters, busy, run, canAsk }: { characters: Character[]; bu
 }
 
 /** Список держит AdminAi: выключенного Связиста он показывает и рядом с проверкой ключа. */
-export function AdminCharacters({ data, onChange: setData, hasKey }: {
+export function AdminCharacters({ data, onChange: setData, hasKey, children }: {
   data: CharactersResponse | null;
   onChange: (data: CharactersResponse) => void;
   /** Ключ провайдера сохранён; undefined — ещё не знаем. */
   hasKey: boolean | undefined;
+  /** Настройки провайдера: на ПК они слева, вместе с пробой, а персонажи — справа. */
+  children?: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ title: string; text: string } | null>(null);
@@ -249,8 +252,13 @@ export function AdminCharacters({ data, onChange: setData, hasKey }: {
           onEnable={() => void run('Не включён', async () => setData(await saveCharacter(silent.id, { name: silent.name, enabled: true })))}
         />
       )}
+      <div className="grid items-start gap-3 lg:grid-cols-2">
+        <div className="min-w-0 space-y-3">
+          {children}
+          {data && data.characters.length > 0 && <TryOut characters={data.characters} busy={busy} run={run} canAsk={hasKey === true} />}
+        </div>
       {data && (
-        <>
+        <div className="min-w-0 space-y-3">
           <Panel title="Персонажи" icon={<Users size={14} />}>
             <div className="space-y-3">
               <ul className="space-y-3">
@@ -282,11 +290,9 @@ export function AdminCharacters({ data, onChange: setData, hasKey }: {
                 <UsageLine label="Сегодня" usage={data.usage.today} limit={data.usage.dailyTokens} />
                 <UsageLine label="30 дней" usage={data.usage.month} />
               </div>
-              <p className="text-2xs text-content-faint">Пределы меняются в «Редакторе игры», группа «Персонажи сети».</p>
+              <button type="button" className="btn btn-xs" onClick={() => openEditorGroup('Персонажи сети')}>Изменить пределы</button>
             </div>
           </Panel>
-
-          {data.characters.length > 0 && <TryOut characters={data.characters} busy={busy} run={run} canAsk={hasKey === true} />}
 
           <Panel title={`Запомненные ответы: ${data.answers.length}`}>
             {data.answers.length === 0 && (
@@ -314,8 +320,9 @@ export function AdminCharacters({ data, onChange: setData, hasKey }: {
               ))}
             </ul>
           </Panel>
-        </>
+        </div>
       )}
+      </div>
     </>
   );
 }

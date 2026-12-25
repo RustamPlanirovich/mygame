@@ -2,9 +2,8 @@
  * Карточка игрока — выдвижная панель внутри модального окна админки.
  *
  * Почему панель, а не второе модальное окно: Modal слушает Escape на document,
- * и два вложенных окна закрылись бы одним нажатием. Здесь Escape перехватывается
- * на window в фазе capture и до document не доходит — сначала закрывается форма,
- * потом сама карточка.
+ * и два вложенных окна закрылись бы одним нажатием. Здесь Escape перехватывает
+ * useEscape: сначала закрывается форма, потом сама карточка.
  *
  * Права: сервер остаётся единственным авторитетом. UI лишь скрывает то, что
  * модератору всё равно запрещено (PATCH, пароль, выдача, отмена ордеров, удаление).
@@ -21,12 +20,12 @@ import {
   AlertTriangle,
   Ban,
   Coins,
-  Eye,
   Gavel,
   History,
   KeyRound,
   ListOrdered,
   LogOut,
+  MessageCircle,
   Radio,
   RefreshCw,
   Save,
@@ -39,33 +38,36 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { Alert, Badge, EmptyState, Field, SkeletonRows, Stat } from '../ui';
+import { Alert, Badge, EmptyState, Field, Fold, SkeletonRows, Stat } from '../ui';
 import { useAdminActions, useAdminStore } from '../../features/adminStore';
 import { PASSWORD_MIN_LENGTH } from '../../core/auth/passwordPolicy';
-import {
-  getPlayerSave,
-  type AdminRole,
-  type GrantRequest,
-  type P2PLoanRow,
-  type SaveDataResponse,
-} from '../../utils/adminApi';
+import type { AdminRole, P2PLoanRow } from '../../utils/adminApi';
+import { useContactStore } from '../../features/contactStore';
+import { setAdminTab } from '../../features/adminWindow';
+import { resourceLabel } from '../../core/i18n/label';
+import { gameTitle } from '../../core/i18n/saveTexts';
 import {
   actionLabel,
+  formatAbsolute,
   formatAmount,
-  formatBytes,
   formatDuration,
   formatFull,
   formatInt,
   formatPercent,
   formatRate,
+  guildRoleLabel,
+  loanStatusLabel,
+  orderStatusLabel,
+  riskLabel,
   roleLabel,
   shortId,
-  truncate,
 } from '../../utils/adminFormat';
 import { BanBadge, JsonBlock, KeyValue, Num, OnlineDot, RoleBadge, Section, When } from './parts';
 import { IconText } from '../ui/icons';
-import { RESOURCE_LABEL } from '../../core/constants/labels';
-import type { ResourceType } from '../../core/gameTypes';
+import { AuditDetails } from './AuditDetails';
+import { GrantForm } from './player/GrantForm';
+import { SavesSection } from './player/SavesSection';
+import { useEscape } from './useEscape';
 
 type FormKind =
   | 'ban'
@@ -89,22 +91,14 @@ const BAN_PRESETS: ReadonlyArray<{ value: string; label: string }> = [
   { value: '', label: 'Навсегда' },
 ];
 
-/**
- * Список ресурсов для выдачи.
- *
- * Раньше ключ вводили руками, и опечатка («steal» вместо «steel») уходила на сервер как
- * валидный ключ: applyGrantToSaveData клал такой ресурс в skipped, выдача считалась
- * успешной, но игроку не начислялось ничего. Выбор из списка убирает этот класс ошибок.
- *
- * Источник правды — RESOURCE_LABEL: это Record<ResourceType, string>, то есть новый ресурс
- * в игре обязан появиться и здесь, и список не разъедется с ResourceType молча.
- * Сортировка по подписи, а не по id: оператор ищет «Сталь», а не «steel».
- */
-const GRANT_RESOURCE_OPTIONS: ReadonlyArray<{ id: ResourceType; label: string }> = (
-  Object.keys(RESOURCE_LABEL) as ResourceType[]
-)
-  .map((id) => ({ id, label: RESOURCE_LABEL[id] }))
-  .sort((a, b) => a.label.localeCompare(b.label, 'ru'));
+/** Что даёт роль: назначая модератора, администратор не знал, что тот увидит и что сможет. */
+const ROLE_POWERS: Record<AdminRole, string> = {
+  player: 'Обычный игрок: админки не видит.',
+  moderator:
+    'Видит админку, почты и «Связь», отвечает игрокам, удаляет сообщения в чате, блокирует, сбрасывает имена и завершает входы. ' +
+    'Выдавать ресурсы, менять пароли и править игру не может.',
+  admin: 'Может всё: выдавать ресурсы, менять пароли и роли, удалять счета, править игру для всех.',
+};
 
 /** Строка таблицы кредитов: сторона зависит от того, кредитор игрок или заёмщик. */
 function LoanRows({ loans, side }: { loans: P2PLoanRow[]; side: 'lender' | 'borrower' }) {
@@ -160,7 +154,7 @@ function LoanRows({ loans, side }: { loans: P2PLoanRow[]; side: 'lender' | 'borr
                             : 'info'
                     }
                   >
-                    {loan.status}
+                    {loanStatusLabel(loan.status)}
                     {overdue ? ` · +${loan.days_overdue} дн` : ''}
                   </Badge>
                 </td>
@@ -215,18 +209,6 @@ export function AdminPlayerDetail({
   const [noteValue, setNoteValue] = useState('');
   // Удаление
   const [confirmEmail, setConfirmEmail] = useState('');
-  // Выдача
-  const [grantSlotId, setGrantSlotId] = useState<string>('');
-  const [grantCredits, setGrantCredits] = useState('');
-  const [grantResearch, setGrantResearch] = useState('');
-  const [grantInfluence, setGrantInfluence] = useState('');
-  const [grantResources, setGrantResources] = useState<Array<{ key: string; value: string }>>([]);
-
-  // Просмотр сохранения
-  const [saveView, setSaveView] = useState<SaveDataResponse['save'] | null>(null);
-  const [saveLoading, setSaveLoading] = useState<number | null>(null);
-  const [saveError, setSaveError] = useState<string | null>(null);
-
   const player = detail?.player ?? null;
 
   /** Открыта карточка самого оператора: часть действий ударит по его же сессии. */
@@ -238,40 +220,20 @@ export function AdminPlayerDetail({
     setRoleValue(player.role);
     setNoteValue(player.notes ?? '');
     setConfirmEmail('');
-    setGrantSlotId(player.currentSlotId ? String(player.currentSlotId) : '');
   }, [player?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Смена игрока — закрываем форму и просмотр сохранения.
+  // Смена игрока — закрываем форму.
   useEffect(() => {
     setForm(null);
-    setSaveView(null);
-    setSaveError(null);
     setBanReason('');
     setNewPassword('');
     setNewPasswordRepeat('');
     setSelfConfirmEmail('');
-    setGrantCredits('');
-    setGrantResearch('');
-    setGrantInfluence('');
-    setGrantResources([]);
   }, [playerId]);
 
   const close = () => actions.selectPlayer(null);
 
-  // Escape: сначала форма, затем карточка. stopImmediatePropagation не даёт
-  // обработчику Modal на document закрыть всю админку заодно.
-  useEffect(() => {
-    if (playerId === null) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      event.stopImmediatePropagation();
-      event.preventDefault();
-      if (form !== null) setForm(null);
-      else close();
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [playerId, form]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEscape(playerId !== null, () => (form !== null ? setForm(null) : close()));
 
   // Открыли форму — ставим курсор в её первое поле (Modal этого уже не сделает:
   // его автофокус срабатывает один раз при открытии окна).
@@ -309,49 +271,19 @@ export function AdminPlayerDetail({
     if (ok) setForm(null);
   };
 
-  const viewSave = async (saveId: number) => {
-    setSaveLoading(saveId);
-    setSaveError(null);
-    try {
-      const response = await getPlayerSave(playerId, saveId);
-      setSaveView(response.save);
-    } catch (error) {
-      setSaveView(null);
-      setSaveError(error instanceof Error ? error.message : 'Не удалось загрузить сохранение.');
-    } finally {
-      setSaveLoading(null);
-    }
+  /** Диалог откроется, даже если игрок ещё не писал: первым напишет поддержка. */
+  const write = () => {
+    void useContactStore.getState().openThread(String(playerId));
+    setAdminTab('contact');
+    close();
   };
 
-  const submitGrant = () => {
-    const payload: GrantRequest = {};
-    if (grantSlotId !== '') payload.slotId = Number(grantSlotId);
-    if (grantCredits.trim() !== '') payload.credits = grantCredits.trim();
-    if (grantResearch.trim() !== '') payload.researchPoints = grantResearch.trim();
-    if (grantInfluence.trim() !== '') payload.influence = grantInfluence.trim();
-    const resources: Record<string, string> = {};
-    for (const row of grantResources) {
-      if (row.key.trim() !== '' && row.value.trim() !== '') {
-        resources[row.key.trim()] = row.value.trim();
-      }
-    }
-    if (Object.keys(resources).length > 0) payload.resources = resources;
-    void actions.grant(payload).then(finish);
-  };
-
-  /*
-   * Уже выбранные ресурсы — чтобы не дать выбрать один и тот же дважды: payload
-   * собирается в объект, и вторая строка молча затирала бы первую.
-   */
-  const usedResourceKeys = new Set(
-    grantResources.map((row) => row.key).filter((key) => key !== ''),
+  const act = (kind: FormKind, label: string, Icon: typeof Ban, tone: 'btn' | 'btn-danger' = 'btn') => (
+    <button type="button" className={`${tone} btn-xs hud-touch w-full sm:w-auto`} aria-expanded={form === kind} onClick={() => openForm(kind)} disabled={busy}>
+      <Icon size={12} aria-hidden="true" />
+      {label}
+    </button>
   );
-
-  const grantHasSomething =
-    grantCredits.trim() !== '' ||
-    grantResearch.trim() !== '' ||
-    grantInfluence.trim() !== '' ||
-    grantResources.some((row) => row.key.trim() !== '' && row.value.trim() !== '');
 
   return (
     <>
@@ -429,124 +361,45 @@ export function AdminPlayerDetail({
 
           {!detail && meta.loading && <SkeletonRows rows={10} />}
 
+          {/* Прилипает к верху: кнопки есть и внизу карточки, и ответ на них обязан быть на экране. */}
+          {(action.error || action.result) && (
+            <div className="sticky top-0 z-10 bg-surface-1">
+              {action.error ? (
+                <Alert tone="danger" title="Не получилось" onDismiss={() => actions.clearActionState()}>{action.error}</Alert>
+              ) : (
+                <Alert tone="accent" title="Готово" onDismiss={() => actions.clearActionState()}>{action.result}</Alert>
+              )}
+            </div>
+          )}
+
           {detail && player && (
             <>
               {/* ------------------------------------------------ действия */}
-              <div className="space-y-2">
-                <div className="flex flex-wrap gap-1.5">
-                  {player.isBanned ? (
-                    <button
-                      type="button"
-                      className="btn btn-xs"
-                      onClick={() => openForm('unban')}
-                      disabled={busy}
-                    >
-                      <Gavel size={12} aria-hidden="true" />
-                      Разбанить
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn-danger btn-xs"
-                      onClick={() => openForm('ban')}
-                      disabled={busy}
-                    >
-                      <Ban size={12} aria-hidden="true" />
-                      Забанить
+              <div className="space-y-3">
+                <div className="grid gap-1.5 sm:flex sm:flex-wrap">
+                  {!player.isCharacter && !isSelf && (
+                    <button type="button" className="btn-primary btn-xs hud-touch w-full sm:w-auto" onClick={write}>
+                      <MessageCircle size={12} aria-hidden="true" />
+                      Написать
                     </button>
                   )}
-
-                  <button
-                    type="button"
-                    className="btn btn-xs"
-                    onClick={() => openForm('logout')}
-                    disabled={busy}
-                  >
-                    <LogOut size={12} aria-hidden="true" />
-                    Выйти со всех устройств
-                  </button>
-
-                  {player.nameChosen && (
-                    <button type="button" className="btn btn-xs" onClick={() => openForm('name')} disabled={busy}>
-                      <UserX size={12} aria-hidden="true" />
-                      Сбросить имя
-                    </button>
-                  )}
-
-                  {isAdmin && (
-                    <>
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        onClick={() => openForm('password')}
-                        disabled={busy}
-                      >
-                        <KeyRound size={12} aria-hidden="true" />
-                        Сменить пароль
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        onClick={() => openForm('reset-link')}
-                        disabled={busy}
-                      >
-                        <KeyRound size={12} aria-hidden="true" />
-                        Ссылка для сброса пароля
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        onClick={() => openForm('grant')}
-                        disabled={busy}
-                      >
-                        <Coins size={12} aria-hidden="true" />
-                        Выдать ресурсы
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        onClick={() => openForm('cancel-orders')}
-                        disabled={busy}
-                      >
-                        <ShoppingCart size={12} aria-hidden="true" />
-                        Отменить все ордера
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        onClick={() => openForm('role')}
-                        disabled={busy}
-                      >
-                        <Shield size={12} aria-hidden="true" />
-                        Изменить роль
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        onClick={() => openForm('note')}
-                        disabled={busy}
-                      >
-                        <StickyNote size={12} aria-hidden="true" />
-                        Заметка
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-danger btn-xs"
-                        onClick={() => openForm('delete')}
-                        disabled={busy}
-                      >
-                        <Trash2 size={12} aria-hidden="true" />
-                        Удалить
-                      </button>
-                    </>
-                  )}
+                  {isAdmin && !player.isCharacter && act('grant', 'Выдать или забрать ресурсы', Coins)}
+                  {isAdmin && act('note', 'Заметка', StickyNote)}
+                  {player.nameChosen && act('name', 'Сбросить имя', UserX)}
                 </div>
+                {!player.isCharacter && (
+                  <div className="space-y-1.5">
+                    <p className="stat-label">Вход</p>
+                    <div className="grid gap-1.5 sm:flex sm:flex-wrap">
+                      {isAdmin && act('reset-link', 'Ссылка для сброса пароля', KeyRound)}
+                      {isAdmin && act('password', 'Сменить пароль', KeyRound)}
+                      {act('logout', 'Выйти со всех устройств', LogOut)}
+                    </div>
+                  </div>
+                )}
 
                 {!isAdmin && (
-                  <p className="text-3xs text-content-faint">
-                    Роль «модератор»: доступны блокировка, разблокировка, завершение сессий и сброс имени.
-                    Остальные действия требуют прав администратора.
-                  </p>
+                  <p className="text-2xs text-content-faint">Выдача, пароли, роли и удаление — только у администратора.</p>
                 )}
 
                 {isSelf && (
@@ -554,94 +407,9 @@ export function AdminPlayerDetail({
                     <ShieldAlert size={12} className="mt-px shrink-0" aria-hidden="true" />
                     <span>
                       Это ваш аккаунт. «Выйти со всех устройств» и «Сменить пароль» применятся к вам и
-                      завершат текущий вход; бан, удаление и смену своей роли сервер не выполнит.
+                      завершат текущий вход; заблокировать, удалить себя и сменить свою роль нельзя.
                     </span>
                   </p>
-                )}
-
-                {action.error && (
-                  <Alert tone="danger" title="Действие не выполнено">
-                    {action.error}
-                  </Alert>
-                )}
-                {action.result && (
-                  <Alert tone="accent" title="Готово" onDismiss={() => actions.clearActionState()}>
-                    {action.result}
-                  </Alert>
-                )}
-
-                {/* --------------------------------------------- формы */}
-                {form === 'ban' && (
-                  <div className="card space-y-2 border-danger/40">
-                    <p className="text-xs font-semibold text-danger">Блокировка игрока</p>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <Field label="Срок">
-                        <select
-                          value={banDays}
-                          onChange={(e) => setBanDays(e.target.value)}
-                          className="rounded-md px-2 py-1.5 text-xs"
-                        >
-                          {BAN_PRESETS.map((preset) => (
-                            <option key={preset.label} value={preset.value}>
-                              <IconText>{preset.label}</IconText>
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Причина" hint="обязательно, до 500 символов">
-                        <input
-                          type="text"
-                          value={banReason}
-                          onChange={(e) => setBanReason(e.target.value)}
-                          maxLength={500}
-                          data-autofocus
-                          className="rounded-md px-2 py-1.5 text-xs"
-                        />
-                      </Field>
-                    </div>
-                    <p className="text-3xs text-content-faint">
-                      Все активные сессии игрока будут погашены.
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn-danger btn-xs"
-                        disabled={busy || banReason.trim() === ''}
-                        onClick={() =>
-                          void actions
-                            .banPlayer(banReason.trim(), banDays === '' ? null : Number(banDays))
-                            .then(finish)
-                        }
-                      >
-                        Подтвердить блокировку
-                      </button>
-                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
-                        Отмена
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {form === 'unban' && (
-                  <div className="card space-y-2">
-                    <p className="text-xs font-semibold text-content-primary">Снять блокировку?</p>
-                    <p className="text-3xs text-content-faint">
-                      Причина «{player.banReason ?? 'не указана'}» будет удалена, старые сессии — тоже.
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn-primary btn-xs"
-                        disabled={busy}
-                        onClick={() => void actions.unbanPlayer().then(finish)}
-                      >
-                        Разбанить
-                      </button>
-                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
-                        Отмена
-                      </button>
-                    </div>
-                  </div>
                 )}
 
                 {form === 'logout' && (
@@ -856,207 +624,8 @@ export function AdminPlayerDetail({
                 )}
 
                 {form === 'grant' && isAdmin && (
-                  <div className="card space-y-2">
-                    <p className="text-xs font-semibold text-content-primary">
-                      Выдача в сохранение
-                    </p>
-                    <div className="grid gap-2 sm:grid-cols-2">
-                      <Field label="Слот" hint="по умолчанию — текущий">
-                        <select
-                          value={grantSlotId}
-                          onChange={(e) => setGrantSlotId(e.target.value)}
-                          className="rounded-md px-2 py-1.5 text-xs"
-                        >
-                          <option value="">Текущий слот игрока</option>
-                          {detail.slots.map((slot) => (
-                            <option key={slot.id} value={slot.id}>
-                              #{slot.id} · {slot.name}
-                            </option>
-                          ))}
-                        </select>
-                      </Field>
-                      <Field label="Кредиты" hint="можно 1e12">
-                        <input
-                          type="text"
-                          value={grantCredits}
-                          onChange={(e) => setGrantCredits(e.target.value)}
-                          placeholder="0"
-                          data-autofocus
-                          className="rounded-md px-2 py-1.5 text-xs"
-                        />
-                      </Field>
-                      <Field label="Очки исследований">
-                        <input
-                          type="text"
-                          value={grantResearch}
-                          onChange={(e) => setGrantResearch(e.target.value)}
-                          placeholder="0"
-                          className="rounded-md px-2 py-1.5 text-xs"
-                        />
-                      </Field>
-                      <Field label="Влияние">
-                        <input
-                          type="text"
-                          value={grantInfluence}
-                          onChange={(e) => setGrantInfluence(e.target.value)}
-                          placeholder="0"
-                          className="rounded-md px-2 py-1.5 text-xs"
-                        />
-                      </Field>
-                    </div>
-
-                    <div className="space-y-1">
-                      <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">
-                        Ресурсы
-                      </span>
-                      {grantResources.map((row, index) => (
-                        <div key={index} className="flex items-center gap-1.5">
-                          <select
-                            value={row.key}
-                            onChange={(e) =>
-                              setGrantResources((rows) =>
-                                rows.map((r, i) => (i === index ? { ...r, key: e.target.value } : r)),
-                              )
-                            }
-                            aria-label={`Ресурс ${index + 1}`}
-                            className="min-w-0 flex-1 rounded-md px-2 py-1 text-xs"
-                          >
-                            <option value="">— выберите ресурс —</option>
-                            {GRANT_RESOURCE_OPTIONS.map((option) => (
-                              <option
-                                key={option.id}
-                                value={option.id}
-                                disabled={option.id !== row.key && usedResourceKeys.has(option.id)}
-                              >
-                                {option.label}
-                              </option>
-                            ))}
-                          </select>
-                          <input
-                            type="text"
-                            value={row.value}
-                            onChange={(e) =>
-                              setGrantResources((rows) =>
-                                rows.map((r, i) =>
-                                  i === index ? { ...r, value: e.target.value } : r,
-                                ),
-                              )
-                            }
-                            placeholder="1000"
-                            aria-label={`Количество ресурса ${index + 1}`}
-                            className="w-32 rounded-md px-2 py-1 text-xs"
-                          />
-                          <button
-                            type="button"
-                            className="icon-btn h-6 w-6"
-                            onClick={() =>
-                              setGrantResources((rows) => rows.filter((_, i) => i !== index))
-                            }
-                            aria-label={`Убрать ресурс ${index + 1}`}
-                            title="Убрать ресурс"
-                          >
-                            <X size={12} />
-                          </button>
-                        </div>
-                      ))}
-                      <button
-                        type="button"
-                        className="btn btn-xs"
-                        disabled={grantResources.length >= GRANT_RESOURCE_OPTIONS.length}
-                        onClick={() =>
-                          setGrantResources((rows) => [...rows, { key: '', value: '' }])
-                        }
-                      >
-                        Добавить ресурс
-                      </button>
-                    </div>
-
-                    {/*
-                      Пункт 9 в bigplan.md. Флажка «выдать принудительно» здесь больше нет:
-                      именно выдача с force и терялась — сервер патчил сейв, а автосохранение
-                      игрока повторяло свою запись поверх патча. Теперь игроку с активной
-                      сессией начисление кладётся в очередь и применяется его же клиентом,
-                      офлайн-игроку сейв патчится сразу. Форсировать стало нечего.
-                    */}
-                    <p className="text-3xs text-content-faint">
-                      Игроку в игре начисление уйдёт в очередь и применится у него в течение
-                      нескольких секунд; офлайн-игроку — прямо в сохранение. Завершать его
-                      сессии перед выдачей больше не нужно.
-                    </p>
-
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn-primary btn-xs"
-                        disabled={busy || !grantHasSomething}
-                        onClick={submitGrant}
-                      >
-                        Выдать
-                      </button>
-                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
-                        Отмена
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {form === 'cancel-orders' && isAdmin && (
-                  <div className="card space-y-2">
-                    <p className="text-xs font-semibold text-content-primary">
-                      Отменить все открытые ордера?
-                    </p>
-                    <p className="text-3xs text-content-faint">
-                      Открытых и частично исполненных ордеров: {formatInt(player.openOrderCount)}.
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn-danger btn-xs"
-                        disabled={busy}
-                        onClick={() => void actions.cancelOrders().then(finish)}
-                      >
-                        Отменить ордера
-                      </button>
-                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
-                        Отмена
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {form === 'role' && isAdmin && (
-                  <div className="card space-y-2">
-                    <p className="text-xs font-semibold text-content-primary">Роль игрока</p>
-                    <Field label="Новая роль">
-                      <select
-                        value={roleValue}
-                        onChange={(e) => setRoleValue(e.target.value as AdminRole)}
-                        className="rounded-md px-2 py-1.5 text-xs"
-                      >
-                        <option value="player">игрок</option>
-                        <option value="moderator">модератор</option>
-                        <option value="admin">администратор</option>
-                      </select>
-                    </Field>
-                    <p className="text-3xs text-content-faint">
-                      {isSelf
-                        ? 'Это ваш аккаунт: свою роль изменить нельзя — сервер отклонит запрос.'
-                        : 'Свою роль изменить нельзя; последнего администратора нельзя понизить.'}
-                    </p>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn-danger btn-xs"
-                        disabled={busy || isSelf || roleValue === player.role}
-                        onClick={() => void actions.patchPlayer({ role: roleValue }).then(finish)}
-                      >
-                        Назначить «{roleLabel(roleValue)}»
-                      </button>
-                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
-                        Отмена
-                      </button>
-                    </div>
-                  </div>
+                  // key: другая партия или игрок — другая форма, набранное для прежнего остаться не должно.
+                  <GrantForm key={player.id} detail={detail} onDone={() => setForm(null)} onCancel={() => setForm(null)} />
                 )}
 
                 {form === 'note' && isAdmin && (
@@ -1095,47 +664,10 @@ export function AdminPlayerDetail({
                   </div>
                 )}
 
-                {form === 'delete' && isAdmin && (
-                  <div className="card space-y-2 border-danger/60 bg-danger/5">
-                    <p className="flex items-center gap-1.5 text-xs font-semibold text-danger">
-                      <AlertTriangle size={13} aria-hidden="true" />
-                      Безвозвратное удаление аккаунта
-                    </p>
-                    <p className="text-3xs text-content-faint">
-                      Будут удалены сохранения, слоты, ордера, сделки и кредиты. Гильдии, которыми
-                      игрок руководит, получат нового лидера или будут расформированы.
-                    </p>
-                    <Field label="Подтвердите e-mail" hint="точное совпадение">
-                      <input
-                        type="text"
-                        value={confirmEmail}
-                        onChange={(e) => setConfirmEmail(e.target.value)}
-                        placeholder={player.email}
-                        autoComplete="off"
-                        data-autofocus
-                        className="rounded-md px-2 py-1.5 text-xs"
-                      />
-                    </Field>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="btn-danger btn-xs"
-                        disabled={busy || confirmEmail !== player.email}
-                        onClick={() => void actions.deletePlayer(confirmEmail).then(finish)}
-                      >
-                        <Trash2 size={12} aria-hidden="true" />
-                        Удалить навсегда
-                      </button>
-                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
-                        Отмена
-                      </button>
-                    </div>
-                  </div>
-                )}
               </div>
 
               {/* ------------------------------------------ идентификация */}
-              <Section title="Идентификация" icon={<Users size={13} />} defaultOpen>
+              <Section title="Кто это" icon={<Users size={13} />} defaultOpen>
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                   <KeyValue label="ID">
                     <Num>#{player.id}</Num>
@@ -1156,11 +688,8 @@ export function AdminPlayerDetail({
                   <KeyValue label="Активность">
                     <When value={player.lastActivityAt} />
                   </KeyValue>
-                  <KeyValue label="Текущий слот">
-                    <Num>{player.currentSlotId ?? '—'}</Num>
-                  </KeyValue>
-                  <KeyValue label="Текущее сохранение">
-                    <Num>{player.currentSaveId ?? '—'}</Num>
+                  <KeyValue label="Сейчас в игре">
+                    {gameTitle(detail.slots.find((slot) => slot.id === player.currentSlotId)?.name ?? '—')}
                   </KeyValue>
                   <KeyValue label="Время в игре">
                     <Num title={`${player.playTimeSeconds} с`}>
@@ -1178,7 +707,7 @@ export function AdminPlayerDetail({
                     value={`${formatInt(player.successfulTrades)}/${formatInt(player.totalTrades)}`}
                   />
                   <Stat label="Оборот для VIP" value={formatAmount(player.vipVolume)} hint={player.vipVolume} />
-                  <Stat label="Открытых ордеров" value={formatInt(player.openOrderCount)} />
+                  <Stat label="Заявок на бирже" value={formatInt(player.openOrderCount)} />
                 </div>
 
                 {player.isBanned && (
@@ -1186,8 +715,8 @@ export function AdminPlayerDetail({
                     <Alert tone="danger" title="Аккаунт заблокирован">
                       Причина: {player.banReason ?? 'не указана'}.{' '}
                       {player.banPermanent
-                        ? 'Бан бессрочный.'
-                        : `До ${formatFull(player.bannedUntil)}.`}
+                        ? 'Без срока.'
+                        : `До ${formatAbsolute(player.bannedUntil)}.`}
                     </Alert>
                   </div>
                 )}
@@ -1202,24 +731,19 @@ export function AdminPlayerDetail({
                 )}
 
                 <div className="mt-3 space-y-1">
-                  <p className="stat-label">
-                    Закреплённые ресурсы: {player.pinnedResources?.join(', ') || '—'}
+                  <p className="text-xs text-content-muted">
+                    Закреплённые ресурсы: {player.pinnedResources?.map(resourceLabel).join(', ') || 'нет'}
                   </p>
-                  <details>
-                    <summary className="cursor-pointer text-2xs text-content-faint hover:text-content-primary">
-                      Настройки игрока (JSON)
-                    </summary>
-                    <div className="mt-1">
-                      <JsonBlock value={player.settings} maxChars={8000} />
-                    </div>
-                  </details>
+                  <Fold title="Для разработчика" note="настройки игрока">
+                    <JsonBlock value={player.settings} maxChars={8000} />
+                  </Fold>
                 </div>
               </Section>
 
               {/* --------------------------------------------------- слоты */}
-              <Section title="Слоты" icon={<Save size={13} />} count={detail.slots.length}>
+              <Section title="Игры" icon={<Save size={13} />} count={detail.slots.length}>
                 {detail.slots.length === 0 ? (
-                  <EmptyState title="Слотов нет" />
+                  <EmptyState title="Игр нет" />
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="data-table">
@@ -1241,7 +765,7 @@ export function AdminPlayerDetail({
                               <Num>#{slot.id}</Num>
                             </td>
                             <td className="max-w-[14rem]">
-                              <span className="block truncate text-content-primary">{slot.name}</span>
+                              <span className="block truncate text-content-primary">{gameTitle(slot.name)}</span>
                               {slot.description && (
                                 <span className="block truncate text-3xs text-content-faint">
                                   <IconText>{slot.description}</IconText>
@@ -1267,96 +791,13 @@ export function AdminPlayerDetail({
 
               {/* ---------------------------------------------- сохранения */}
               <Section title="Сохранения" icon={<Save size={13} />} count={detail.saves.length}>
-                {detail.saves.length === 0 ? (
-                  <EmptyState title="Сохранений нет" />
-                ) : (
-                  <div className="space-y-2">
-                    <div className="overflow-x-auto">
-                      <table className="data-table">
-                        <thead>
-                          <tr>
-                            <th scope="col">ID</th>
-                            <th scope="col">Название</th>
-                            <th scope="col">Тип</th>
-                            <th scope="col">Слот</th>
-                            <th scope="col">Обновлено</th>
-                            <th scope="col" className="text-right">
-                              Размер
-                            </th>
-                            <th scope="col" />
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {detail.saves.map((save) => (
-                            <tr key={save.id}>
-                              <td>
-                                <Num>#{save.id}</Num>
-                              </td>
-                              <td className="max-w-[12rem] truncate" title={save.name}>
-                                {save.name}
-                              </td>
-                              <td>
-                                <Badge tone={save.save_type === 'auto' ? 'neutral' : 'info'}>
-                                  {save.save_type}
-                                </Badge>
-                              </td>
-                              <td>
-                                <Num>{save.slot_id ?? '—'}</Num>
-                              </td>
-                              <td>
-                                <When value={save.updated_at} />
-                              </td>
-                              <td className="text-right">
-                                <Num title={`${save.size_bytes} Б`}>
-                                  {formatBytes(save.size_bytes)}
-                                </Num>
-                              </td>
-                              <td className="text-right">
-                                <button
-                                  type="button"
-                                  className="btn btn-xs"
-                                  onClick={() => void viewSave(save.id)}
-                                  disabled={saveLoading !== null}
-                                  title={`Посмотреть JSON сохранения #${save.id}`}
-                                >
-                                  <Eye size={11} aria-hidden="true" />
-                                  {saveLoading === save.id ? 'Загрузка…' : 'Посмотреть'}
-                                </button>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-
-                    {saveError && <Alert tone="danger">{saveError}</Alert>}
-
-                    {saveView && (
-                      <details open className="rounded-md border border-edge bg-surface-3 p-2">
-                        <summary className="cursor-pointer text-xs text-content-secondary">
-                          Сохранение #{saveView.id} «{saveView.name}» ·{' '}
-                          {formatBytes(saveView.size_bytes)}
-                        </summary>
-                        <div className="mt-2">
-                          <JsonBlock value={saveView.data} sizeBytes={saveView.size_bytes} />
-                          <button
-                            type="button"
-                            className="btn-ghost btn-xs mt-1"
-                            onClick={() => setSaveView(null)}
-                          >
-                            Скрыть
-                          </button>
-                        </div>
-                      </details>
-                    )}
-                  </div>
-                )}
+                <SavesSection detail={detail} canRestore={isAdmin} />
               </Section>
 
               {/* ------------------------------------------------- сессии */}
-              <Section title="Сессии" icon={<Radio size={13} />} count={detail.sessions.length}>
+              <Section title="Входы" icon={<Radio size={13} />} count={detail.sessions.length}>
                 {detail.sessions.length === 0 ? (
-                  <EmptyState title="Активных сессий нет" />
+                  <EmptyState title="Сейчас нигде не вошёл" />
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="data-table">
@@ -1404,12 +845,12 @@ export function AdminPlayerDetail({
 
               {/* ------------------------------------------------- ордера */}
               <Section
-                title="Ордера"
+                title="Заявки на бирже"
                 icon={<ListOrdered size={13} />}
                 count={detail.marketOrders.length}
               >
                 {detail.marketOrders.length === 0 ? (
-                  <EmptyState title="Ордеров нет" />
+                  <EmptyState title="Заявок нет" />
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="data-table">
@@ -1439,7 +880,7 @@ export function AdminPlayerDetail({
                                 {order.order_type === 'buy' ? 'покупка' : 'продажа'}
                               </Badge>
                             </td>
-                            <td>{order.resource}</td>
+                            <td>{resourceLabel(order.resource)}</td>
                             <td className="text-right">
                               <Num title={`исполнено: ${order.quantity_filled ?? '0'}`}>
                                 {formatAmount(order.quantity)}
@@ -1462,7 +903,7 @@ export function AdminPlayerDetail({
                                         : 'neutral'
                                 }
                               >
-                                {order.status}
+                                {orderStatusLabel(order.status)}
                               </Badge>
                             </td>
                             <td>
@@ -1512,7 +953,7 @@ export function AdminPlayerDetail({
                                 {trade.side === 'buy' ? 'покупка' : 'продажа'}
                               </Badge>
                             </td>
-                            <td>{trade.resource}</td>
+                            <td>{resourceLabel(trade.resource)}</td>
                             <td className="text-right">
                               <Num title={trade.quantity}>{formatAmount(trade.quantity)}</Num>
                             </td>
@@ -1541,7 +982,7 @@ export function AdminPlayerDetail({
 
               {/* -------------------------------------------- кредиты P2P */}
               <Section
-                title="Кредиты P2P"
+                title="Займы между игроками"
                 icon={<Coins size={13} />}
                 count={detail.p2pLoansAsLender.length + detail.p2pLoansAsBorrower.length}
               >
@@ -1577,7 +1018,7 @@ export function AdminPlayerDetail({
                   <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <KeyValue label="Название">{player.guild.name ?? '—'}</KeyValue>
                     <KeyValue label="Тег">[{player.guild.tag}]</KeyValue>
-                    <KeyValue label="Роль в гильдии">{player.guild.role ?? '—'}</KeyValue>
+                    <KeyValue label="Роль в гильдии">{guildRoleLabel(player.guild.role)}</KeyValue>
                     <KeyValue label="Вклад" title={player.guild.contribution ?? undefined}>
                       <Num>{formatAmount(player.guild.contribution)}</Num>
                     </KeyValue>
@@ -1609,7 +1050,7 @@ export function AdminPlayerDetail({
                           </Badge>
                         </div>
                         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                          <KeyValue label="Риск">{state.risk_tolerance ?? '—'}</KeyValue>
+                          <KeyValue label="Риск">{riskLabel(state.risk_tolerance)}</KeyValue>
                           <KeyValue label="Макс. вложение">
                             <Num>{formatPercent(state.max_investment_percent)}</Num>
                           </KeyValue>
@@ -1655,7 +1096,7 @@ export function AdminPlayerDetail({
 
               {/* ------------------------------------------------- журнал */}
               <Section
-                title="Журнал действий"
+                title="Журнал"
                 icon={<History size={13} />}
                 count={detail.auditLog.length}
               >
@@ -1672,30 +1113,194 @@ export function AdminPlayerDetail({
                           <When value={entry.created_at} />
                         </div>
                         <p className="text-3xs text-content-faint">
-                          {entry.admin_email ?? `admin #${entry.admin_id ?? '—'}`} ·{' '}
-                          {entry.ip_address ?? 'без IP'} · {entry.action}
+                          {entry.admin_email ?? `администратор #${entry.admin_id ?? '—'}`}
+                          {entry.ip_address ? ` · ${entry.ip_address}` : ''}
                         </p>
-                        {entry.details && Object.keys(entry.details).length > 0 && (
-                          <details className="mt-1">
-                            <summary className="cursor-pointer text-2xs text-content-faint hover:text-content-primary">
-                              Детали
-                            </summary>
-                            <div className="mt-1">
-                              <JsonBlock value={entry.details} maxChars={6000} />
-                            </div>
-                          </details>
-                        )}
+                        <AuditDetails entry={entry} />
                       </li>
                     ))}
                   </ul>
                 )}
               </Section>
 
-              <p className="pb-2 text-3xs text-content-faint">
-                Списки ордеров, сделок, кредитов, устройств и журнала сервер отдаёт не более 50
-                последних записей; сохранений — до 200. Заметка:{' '}
-                {player.notes ? truncate(player.notes, 60) : 'нет'}.
-              </p>
+              {/* ------------------------------------------------- опасное */}
+              <section className="space-y-2 rounded-lg border border-danger/40 p-3">
+                <p className="text-xs font-semibold text-danger">Опасное</p>
+                <div className="grid gap-1.5 sm:flex sm:flex-wrap">
+                  {player.isBanned ? act('unban', 'Разблокировать', Gavel) : act('ban', 'Заблокировать', Ban, 'btn-danger')}
+                  {isAdmin && act('cancel-orders', 'Снять заявки с биржи', ShoppingCart)}
+                  {isAdmin && !player.isCharacter && act('role', 'Изменить роль', Shield)}
+                  {isAdmin && act('delete', 'Удалить счёт', Trash2, 'btn-danger')}
+                </div>
+                {form === 'ban' && (
+                  <div className="card space-y-2 border-danger/40">
+                    <p className="text-xs font-semibold text-danger">Блокировка игрока</p>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <Field label="Срок">
+                        <select
+                          value={banDays}
+                          onChange={(e) => setBanDays(e.target.value)}
+                          className="rounded-md px-2 py-1.5 text-xs"
+                        >
+                          {BAN_PRESETS.map((preset) => (
+                            <option key={preset.label} value={preset.value}>
+                              <IconText>{preset.label}</IconText>
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field label="Причина" hint="обязательно, до 500 символов">
+                        <input
+                          type="text"
+                          value={banReason}
+                          onChange={(e) => setBanReason(e.target.value)}
+                          maxLength={500}
+                          data-autofocus
+                          className="rounded-md px-2 py-1.5 text-xs"
+                        />
+                      </Field>
+                    </div>
+                    <p className="text-3xs text-content-faint">
+                      Все активные сессии игрока будут погашены.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-danger btn-xs"
+                        disabled={busy || banReason.trim() === ''}
+                        onClick={() =>
+                          void actions
+                            .banPlayer(banReason.trim(), banDays === '' ? null : Number(banDays))
+                            .then(finish)
+                        }
+                      >
+                        Подтвердить блокировку
+                      </button>
+                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {form === 'unban' && (
+                  <div className="card space-y-2">
+                    <p className="text-xs font-semibold text-content-primary">Снять блокировку?</p>
+                    <p className="text-3xs text-content-faint">
+                      Причина «{player.banReason ?? 'не указана'}» будет удалена, старые сессии — тоже.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-primary btn-xs"
+                        disabled={busy}
+                        onClick={() => void actions.unbanPlayer().then(finish)}
+                      >
+                        Разблокировать
+                      </button>
+                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {form === 'cancel-orders' && isAdmin && (
+                  <div className="card space-y-2">
+                    <p className="text-xs font-semibold text-content-primary">
+                      Снять все заявки игрока с биржи?
+                    </p>
+                    <p className="text-xs text-content-muted">
+                      Открытых заявок: {formatInt(player.openOrderCount)}. Деньги и товары, отложенные под них, вернутся игроку
+                      в сейф биржи в течение минуты. Уже прошедшие сделки останутся.
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-danger btn-xs"
+                        disabled={busy}
+                        onClick={() => void actions.cancelOrders().then(finish)}
+                      >
+                        Снять заявки
+                      </button>
+                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {form === 'role' && isAdmin && (
+                  <div className="card space-y-2">
+                    <p className="text-xs font-semibold text-content-primary">Роль игрока</p>
+                    <Field label="Новая роль">
+                      <select
+                        value={roleValue}
+                        onChange={(e) => setRoleValue(e.target.value as AdminRole)}
+                        className="rounded-md px-2 py-1.5 text-xs"
+                      >
+                        <option value="player">игрок</option>
+                        <option value="moderator">модератор</option>
+                        <option value="admin">администратор</option>
+                      </select>
+                    </Field>
+                    <p className="text-xs text-content-secondary">{ROLE_POWERS[roleValue]}</p>
+                    {isSelf && <p className="text-xs text-warning">Это вы: свою роль изменить нельзя.</p>}
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-danger btn-xs"
+                        disabled={busy || isSelf || roleValue === player.role}
+                        onClick={() => void actions.patchPlayer({ role: roleValue }).then(finish)}
+                      >
+                        Назначить «{roleLabel(roleValue)}»
+                      </button>
+                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {form === 'delete' && isAdmin && (
+                  <div className="card space-y-2 border-danger/60 bg-danger/5">
+                    <p className="flex items-center gap-1.5 text-xs font-semibold text-danger">
+                      <AlertTriangle size={13} aria-hidden="true" />
+                      Безвозвратное удаление аккаунта
+                    </p>
+                    <p className="text-3xs text-content-faint">
+                      Будут удалены сохранения, игры, заявки, сделки и займы. Гильдии, которыми
+                      игрок руководит, получат нового лидера или будут расформированы.
+                    </p>
+                    <Field label="Подтвердите e-mail" hint="точное совпадение">
+                      <input
+                        type="text"
+                        value={confirmEmail}
+                        onChange={(e) => setConfirmEmail(e.target.value)}
+                        placeholder={player.email}
+                        autoComplete="off"
+                        data-autofocus
+                        className="rounded-md px-2 py-1.5 text-xs"
+                      />
+                    </Field>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        className="btn-danger btn-xs"
+                        disabled={busy || confirmEmail !== player.email}
+                        onClick={() => void actions.deletePlayer(confirmEmail).then(finish)}
+                      >
+                        <Trash2 size={12} aria-hidden="true" />
+                        Удалить навсегда
+                      </button>
+                      <button type="button" className="btn-ghost btn-xs" onClick={() => setForm(null)}>
+                        Отмена
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </section>
+
             </>
           )}
         </div>

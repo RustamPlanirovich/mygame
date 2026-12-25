@@ -1,16 +1,48 @@
 /**
- * Журнал действий администраторов: фильтры по действию, администратору и цели.
- * Сервер сортирует по времени убыванию и уже вычищает секреты из details.
+ * Журнал: кто из персонала что сделал, когда и с кем. Сервер уже вычищает секреты из details.
  */
 
+import { useEffect, useRef, useState } from 'react';
 import { History, RefreshCw } from 'lucide-react';
-import { Alert, EmptyState, Skeleton } from '../ui';
+import { Alert, EmptyState, SkeletonRows } from '../ui';
 import { useAdminActions, useAdminStore } from '../../features/adminStore';
 import { AUDIT_ACTIONS, actionLabel } from '../../utils/adminFormat';
-import { JsonBlock, Num, Pagination, When } from './parts';
+import { AuditDetails } from './AuditDetails';
+import { Pagination, When } from './parts';
 import { IconText } from '../ui/icons';
 
 const PAGE_SIZES = [25, 50, 100, 200] as const;
+
+/** Поле фильтра: пишут быстро, а запрос уходит, когда дописали. */
+function TextFilter({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  const [typed, setTyped] = useState(value);
+  const send = useRef(onChange);
+  useEffect(() => { send.current = onChange; });
+  useEffect(() => setTyped(value), [value]);
+  useEffect(() => {
+    if (typed === value) return;
+    const timer = window.setTimeout(() => send.current(typed), 300);
+    return () => window.clearTimeout(timer);
+  }, [typed, value]);
+  return (
+    <label className="flex min-w-0 flex-1 basis-44 flex-col gap-1">
+      <span className="text-2xs text-content-faint">{label}</span>
+      <input type="search" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="почта или имя" className="w-full rounded-md px-2 py-1.5 text-xs" />
+    </label>
+  );
+}
+
+/** Тот, кого назвали, — нажимается: из журнала почти всегда идут в его карточку. */
+function Person({ id, email, name }: { id: number | null; email: string | null; name?: string | null }) {
+  const actions = useAdminActions();
+  if (id === null) return <span className="text-content-faint">{email ?? '—'}</span>;
+  return (
+    <button type="button" className="place-link block max-w-full truncate text-left" title={email ?? undefined} onClick={() => actions.selectPlayer(id)}>
+      {email ?? 'счёт удалён'}
+      {name && <span className="text-content-muted"> · {name}</span>}
+    </button>
+  );
+}
 
 export function AdminAudit() {
   const entries = useAdminStore((s) => s.audit);
@@ -26,7 +58,7 @@ export function AdminAudit() {
     <div className="flex min-h-0 flex-col gap-3">
       <div className="flex flex-wrap items-end gap-2">
         <label className="flex flex-col gap-1">
-          <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">
+          <span className="text-2xs text-content-faint">
             Действие
           </span>
           <select
@@ -44,36 +76,11 @@ export function AdminAudit() {
           </select>
         </label>
 
-        <label className="flex flex-col gap-1">
-          <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">
-            ID администратора
-          </span>
-          <input
-            type="number"
-            min={1}
-            value={filters.adminId}
-            onChange={(e) => actions.setAuditFilters({ adminId: e.target.value })}
-            placeholder="любой"
-            className="w-32 rounded-md px-2 py-1.5 text-xs"
-          />
-        </label>
+        <TextFilter label="Кого касалось" value={filters.target} onChange={(target) => actions.setAuditFilters({ target })} />
+        <TextFilter label="Кто сделал" value={filters.admin} onChange={(admin) => actions.setAuditFilters({ admin })} />
 
         <label className="flex flex-col gap-1">
-          <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">
-            ID игрока
-          </span>
-          <input
-            type="number"
-            min={1}
-            value={filters.targetUserId}
-            onChange={(e) => actions.setAuditFilters({ targetUserId: e.target.value })}
-            placeholder="любой"
-            className="w-32 rounded-md px-2 py-1.5 text-xs"
-          />
-        </label>
-
-        <label className="flex flex-col gap-1">
-          <span className="text-2xs font-medium uppercase tracking-wider text-content-faint">
+          <span className="text-2xs text-content-faint">
             На странице
           </span>
           <select
@@ -101,12 +108,12 @@ export function AdminAudit() {
           <RefreshCw size={16} className={meta.loading ? 'animate-spin' : ''} />
         </button>
 
-        {(filters.action !== '' || filters.adminId !== '' || filters.targetUserId !== '') && (
+        {(filters.action !== '' || filters.target !== '' || filters.admin !== '') && (
           <button
             type="button"
             className="btn btn-xs"
             onClick={() =>
-              actions.setAuditFilters({ action: '', adminId: '', targetUserId: '' })
+              actions.setAuditFilters({ action: '', target: '', admin: '' })
             }
           >
             Сбросить фильтры
@@ -120,93 +127,34 @@ export function AdminAudit() {
         </Alert>
       )}
 
-      <div className="min-h-0 flex-1 overflow-auto rounded-lg border border-edge bg-surface-2">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th scope="col">Когда</th>
-              <th scope="col">Действие</th>
-              <th scope="col">Администратор</th>
-              <th scope="col">Цель</th>
-              <th scope="col">IP</th>
-              <th scope="col">Детали</th>
-            </tr>
-          </thead>
-          <tbody>
-            {showSkeleton &&
-              Array.from({ length: 8 }, (_, index) => (
-                <tr key={`skeleton-${index}`}>
-                  {Array.from({ length: 6 }, (_, cell) => (
-                    <td key={cell}>
-                      <Skeleton className="h-4 w-full" />
-                    </td>
-                  ))}
-                </tr>
-              ))}
-
-            {entries.map((entry) => (
-              <tr key={entry.id}>
-                <td className="whitespace-nowrap">
-                  <When value={entry.created_at} />
-                </td>
-                <td>
-                  <span className="block text-content-primary">{actionLabel(entry.action)}</span>
-                  <span className="block font-mono text-3xs text-content-faint">{entry.action}</span>
-                </td>
-                <td className="max-w-[12rem]">
-                  <span className="block truncate" title={entry.admin_email ?? undefined}>
-                    {entry.admin_email ?? '—'}
-                  </span>
-                  <Num className="block text-3xs text-content-faint">
-                    #{entry.admin_id ?? '—'}
-                  </Num>
-                </td>
-                <td className="max-w-[12rem]">
-                  {entry.target_user_id === null ? (
-                    <span className="text-content-faint">—</span>
-                  ) : (
-                    <>
-                      <span className="block truncate" title={entry.target_email ?? undefined}>
-                        {entry.target_email ?? 'удалён'}
-                      </span>
-                      <Num className="block text-3xs text-content-faint">
-                        #{entry.target_user_id}
-                      </Num>
-                    </>
-                  )}
-                </td>
-                <td>
-                  <Num>{entry.ip_address ?? '—'}</Num>
-                </td>
-                <td className="max-w-[18rem]">
-                  {entry.details && Object.keys(entry.details).length > 0 ? (
-                    <details>
-                      <summary className="cursor-pointer text-2xs text-content-faint hover:text-content-primary">
-                        показать
-                      </summary>
-                      <div className="mt-1">
-                        <JsonBlock value={entry.details} maxChars={6000} />
-                      </div>
-                    </details>
-                  ) : (
-                    <span className="text-content-faint">—</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-
-        {showEmpty && (
-          <div className="p-4">
-            <EmptyState
-              title="Записей нет"
-              hint="Журнал заполняется автоматически при каждом изменении."
-              icon={<History size={22} />}
-            />
-          </div>
-        )}
-      </div>
+      {showSkeleton && <SkeletonRows rows={8} />}
+      {/* Строками, а не таблицей: шесть столбцов на телефоне уезжали вбок, а на ПК полстроки занимали номера и адреса. */}
+      <ul className="divide-y divide-edge-subtle rounded-lg border border-edge bg-surface-2">
+        {entries.map((entry) => (
+          <li key={entry.id} className="grid gap-x-4 gap-y-1 px-3 py-2 md:grid-cols-[9rem_minmax(0,1fr)_minmax(0,16rem)]">
+            <When value={entry.created_at} />
+            <div className="min-w-0 space-y-1">
+              <p className="text-xs font-medium text-content-primary first-letter:uppercase">{actionLabel(entry.action)}</p>
+              <AuditDetails entry={entry} />
+            </div>
+            <div className="min-w-0 space-y-0.5 text-xs">
+              {entry.target_user_id !== null && (
+                <div className="flex min-w-0 gap-1.5"><span className="shrink-0 text-content-faint">Кого:</span><Person id={entry.target_user_id} email={entry.target_email ?? null} name={entry.target_name} /></div>
+              )}
+              <div className="flex min-w-0 gap-1.5" title={entry.ip_address ? `IP ${entry.ip_address}` : undefined}>
+                <span className="shrink-0 text-content-faint">Кто:</span><Person id={entry.admin_id} email={entry.admin_email} />
+              </div>
+            </div>
+          </li>
+        ))}
+      </ul>
+      {showEmpty && (
+        <EmptyState
+          title="Записей нет"
+          hint={filters.action || filters.target || filters.admin ? 'По этому отбору ничего нет.' : 'Журнал заполняется сам, когда кто-то из персонала что-то меняет.'}
+          icon={<History size={22} />}
+        />
+      )}
 
       <Pagination
         offset={filters.offset}

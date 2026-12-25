@@ -80,4 +80,14 @@ find "$dir" -maxdepth 1 -type f -name 'mygame-[0-9]*.dump' | sort -r | tail -n +
   echo "$(date -Is) удалена старая копия: $(basename "$old")"
 done
 
-echo "$(date -Is) копия снята: $file ($(stat -c %s "$file") байт), всего копий: $(find "$dir" -maxdepth 1 -type f -name 'mygame-[0-9]*.dump' | wc -l)"
+bytes="$(stat -c %s "$file")"
+copies="$(find "$dir" -maxdepth 1 -type f -name 'mygame-[0-9]*.dump' | wc -l)"
+echo "$(date -Is) копия снята: $file ($bytes байт), всего копий: $copies"
+
+# Отметка для вкладки «Сервер» в админке: по ней видно, что копии перестали сниматься (bigplan 77).
+# Копия к этому времени уже лежит на месте, поэтому неудача здесь её не отменяет.
+psql -qX -v ON_ERROR_STOP=1 -v bytes="$bytes" -v copies="$((copies))" <<'SQL' || echo "$(date -Is) отметка о копии не записана" >&2
+CREATE TABLE IF NOT EXISTS ops_marks (key TEXT PRIMARY KEY, at TIMESTAMPTZ NOT NULL DEFAULT NOW(), details JSONB NOT NULL DEFAULT '{}'::jsonb);
+INSERT INTO ops_marks (key, at, details) VALUES ('backup', NOW(), jsonb_build_object('bytes', :bytes::bigint, 'copies', :copies::int))
+ON CONFLICT (key) DO UPDATE SET at = EXCLUDED.at, details = EXCLUDED.details;
+SQL

@@ -17,6 +17,7 @@
 import { useId, useState, type ChangeEvent, type KeyboardEvent } from 'react';
 import { RotateCcw } from 'lucide-react';
 import { isDefaultTuningValue, type TuningParam, type TuningValue } from '../../../core/tuning/tuning';
+import { useEscape } from '../useEscape';
 import { readTuningText, tuningLimitsText, tuningNumberText, tuningSlider } from '../../../core/tuning/tuningText';
 
 /** Значение для подписи «по умолчанию» и списка «было → стало»: число — ровно тем текстом, который поле прочитает обратно. */
@@ -85,6 +86,7 @@ export function useCommittedText(
     if (String(read.value) !== value) onChange(read.value);
   };
   const pending = text !== null && text !== value;
+  useEscape(text !== null, () => setText(null));
   return {
     pending,
     message,
@@ -100,11 +102,6 @@ export function useCommittedText(
       onBlur: commit,
       onKeyDown: (e: KeyboardEvent<HTMLInputElement>) => {
         if (e.key === 'Enter') commit();
-        else if (e.key === 'Escape' && text !== null) {
-          // Иначе тот же Escape закрыл бы всю админку.
-          e.stopPropagation();
-          setText(null);
-        }
       },
     },
   };

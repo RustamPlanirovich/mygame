@@ -15,6 +15,7 @@ import { getScenarioStep } from '../../core/constants/scenario';
 import { scenarioGoal } from '../../core/systems/scenarioGoal';
 import type { ContactMessagePayload } from '../../utils/serverStream';
 import { formatWhen } from '../../utils/adminFormat';
+import { openAdmin } from '../../features/adminWindow';
 import { EmptyState } from '../ui';
 
 /** Где игрок застрял. Уходит вместе с вопросом, чтобы не переспрашивать «а что у вас на экране». */
@@ -107,12 +108,12 @@ function Dialog({ draftKey, messages, side, playerName, above, status, onSend, p
         />
         <button
           type="button"
-          className="btn-primary btn-xs flex items-center gap-1"
+          className="btn-primary hud-touch flex items-center gap-1 px-3 text-xs"
           aria-label="Отправить"
           disabled={sending || text.trim().length === 0}
           onClick={() => void submit()}
         >
-          <Send size={12} />
+          <Send size={14} />
         </button>
       </div>
     </>
@@ -226,6 +227,7 @@ function StaffContact() {
   const threads = useContactStore((s) => s.threads);
   const openedId = useContactStore((s) => s.openedId);
   const opened = useContactStore((s) => s.opened);
+  const openedPlayer = useContactStore((s) => s.openedPlayer);
   const loadThreads = useContactStore((s) => s.loadThreads);
   const openThread = useContactStore((s) => s.openThread);
   const reply = useContactStore((s) => s.reply);
@@ -248,6 +250,7 @@ function StaffContact() {
   }
 
   const thread = threads.find((t) => t.playerId === openedId);
+  const player = thread ?? openedPlayer;
   const where = thread ? contextText(thread.context) : '';
   const last = opened[opened.length - 1];
   const question = opened.filter((m) => m.author === 'player').at(-1);
@@ -255,12 +258,18 @@ function StaffContact() {
   return (
     <>
       <div className="flex items-center gap-2">
-        <button type="button" className="btn btn-xs flex items-center gap-1" onClick={() => void openThread(null)}>
+        <button type="button" className="btn hud-touch flex shrink-0 items-center gap-1 px-2 py-1 text-xs" onClick={() => void openThread(null)}>
           <ArrowLeft size={11} /> Все вопросы
         </button>
-        <span className="min-w-0 flex-1 truncate text-xs text-cyber-blue">
-          {thread?.playerName ?? 'Игрок'} <span className="text-cyber-text-dim">{thread?.email}</span>
-        </span>
+        {/* Чтобы помочь, нужна карточка: уровень, склад, сохранения. Раньше имя запоминали и искали в админке. */}
+        <button
+          type="button"
+          className="hud-touch min-w-0 flex-1 truncate text-left text-xs text-cyber-blue hover:underline"
+          title="Открыть карточку игрока"
+          onClick={() => openAdmin({ tab: 'contact', playerId: openedId })}
+        >
+          {player?.playerName ?? 'Игрок'} <span className="text-cyber-text-dim">{player?.email}</span>
+        </button>
         {(waiting || (thread?.withStaff && character)) && (
           <button
             type="button"
@@ -279,7 +288,7 @@ function StaffContact() {
         draftKey={String(openedId)}
         messages={opened}
         side="staff"
-        playerName={thread?.playerName ?? 'Игрок'}
+        playerName={player?.playerName ?? 'Игрок'}
         above={(insert) => waiting && thread.handoff && (
           <div className="rounded border border-warning/60 bg-warning/10 px-2 py-1.5 text-[11px] text-cyber-text">
             Передал персонаж: {thread.handoff.reason}
@@ -293,7 +302,7 @@ function StaffContact() {
         )}
         onSend={reply}
         placeholder="Ответ игроку…"
-        empty="Загрузка…"
+        empty={openedPlayer ? 'Вы ещё не переписывались: напишите первым.' : 'Загрузка…'}
       />
       {last && last.author !== 'player' && thread && (
         <p className="text-right text-2xs text-cyber-text-dim">
@@ -307,13 +316,20 @@ function StaffContact() {
   );
 }
 
+/** Панель бывает на экране дважды: сбоку и вкладкой админки. Закрыли одну — вторая ещё видна. */
+let shownPanels = 0;
+
 export function ContactPanel() {
   const isStaff = useChatStore((s) => s.canModerate);
   const error = useContactStore((s) => s.error);
 
   useEffect(() => {
+    shownPanels += 1;
     useContactStore.setState({ visible: true });
-    return () => useContactStore.setState({ visible: false });
+    return () => {
+      shownPanels -= 1;
+      useContactStore.setState({ visible: shownPanels > 0 });
+    };
   }, []);
 
   return (

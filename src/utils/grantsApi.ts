@@ -23,7 +23,14 @@ export interface PendingGrant {
   slotId: number | null;
   /** Плоские дельты вида `{'currency.credits': '500'}` — формат core/systems/adminGrant.ts. */
   deltas: Record<string, string>;
+  /** Что администратор написал игроку. */
+  note?: string | null;
   createdAt: number;
+}
+
+/** Начислено прямо в сохранение, пока игрока не было: применять нечего, осталось сказать. */
+export interface DoneGrant extends PendingGrant {
+  outcome: GrantOutcome;
 }
 
 /**
@@ -35,11 +42,22 @@ export interface GrantApplyReport {
   grants?: Record<string, GrantOutcome>;
 }
 
-export async function fetchPendingGrants(): Promise<PendingGrant[]> {
+export async function fetchPendingGrants(): Promise<{ grants: PendingGrant[]; done: DoneGrant[] }> {
   const response = await fetch('/api/grants/pending', { headers: getAuthHeaders() });
-  if (!response.ok) return [];
-  const body = await response.json().catch(() => null);
-  return Array.isArray(body?.grants) ? (body.grants as PendingGrant[]) : [];
+  const body = response.ok ? await response.json().catch(() => null) : null;
+  return {
+    grants: Array.isArray(body?.grants) ? (body.grants as PendingGrant[]) : [],
+    done: Array.isArray(body?.done) ? (body.done as DoneGrant[]) : [],
+  };
+}
+
+/** Сообщение показано. Не дошло — скажем ещё раз при следующем входе: это лучше, чем промолчать. */
+export async function markGrantsSeen(grantIds: string[]): Promise<void> {
+  await fetch('/api/grants/seen', {
+    method: 'POST',
+    headers: { ...getAuthHeaders(), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ grantIds }),
+  }).catch(() => undefined);
 }
 
 /**

@@ -27,7 +27,7 @@ import { SAVE_VERSION, serializeGame, deserializeGame, migrateSave, type LoadedG
 import { bankFacts, serializeFinance, hydrateFinance, registerGameCreditsAdapter, resetFinanceState, resetRunFinance } from './financeStore';
 import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../core/production/currencyRates';
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
-import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
+import { ackGrants, fetchPendingGrants, markGrantsSeen, type PendingGrant } from '../utils/grantsApi';
 import { getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession } from './saveRevision';
 import { saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultOp } from './savePolicy';
 import { createSaveWriter, type VaultTransfer } from './saveWriter';
@@ -234,6 +234,7 @@ import {
 } from '../core/systems/deposits';
 import {
   describeGrant,
+  grantMessage,
   measureGrant,
   type GrantOutcome,
   isEmptyGrant,
@@ -7189,7 +7190,14 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     grantDrainInFlight = true;
     try {
-      const pending = await fetchPendingGrants();
+      const { grants: pending, done } = await fetchPendingGrants();
+      // Начислено в сейв, пока игрока не было: оно уже в партии, но без слов запас вырос сам собой (bigplan 77).
+      const seen = selectGrantsForSlot(done, getCurrentSlotId());
+      for (const { deltas, outcome, note } of seen) {
+        const message = grantMessage(describeGrant(parseGrantDeltas(deltas), outcome, resourceLabel), note);
+        if (message) get().addNotification({ type: 'success', title: 'Изменение от администратора', message });
+      }
+      if (seen.length > 0) void markGrantsSeen(seen.map((g) => g.grantId));
       if (pending.length === 0) return;
 
       /*
@@ -7217,7 +7225,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         }
 
         const summary = freshlyApplied
-          .map((g) => describeGrant(parseGrantDeltas(g.deltas), grantOutcomes.get(g.grantId)!, resourceLabel))
+          .map((g) => grantMessage(describeGrant(parseGrantDeltas(g.deltas), grantOutcomes.get(g.grantId)!, resourceLabel), g.note))
           .filter(Boolean)
           .join(' ');
         const lossy = freshlyApplied.some((g) => grantOutcomes.get(g.grantId)!.clamped.length > 0);

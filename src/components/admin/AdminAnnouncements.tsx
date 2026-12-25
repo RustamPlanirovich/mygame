@@ -1,12 +1,13 @@
 /**
- * Объявления: список всех (включая скрытые и истёкшие) и форма создания.
- * Создание и удаление — только администратор, чтение — и модератор.
+ * Объявления: список всех (включая скрытые и истёкшие) и форма — новая запись или правка прежней.
+ * Менять может только администратор, читать — и модератор.
  */
 
 import { useState } from 'react';
-import { Megaphone, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Megaphone, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Alert, Badge, EmptyState, Field, Panel, SkeletonRows } from '../ui';
 import { useAdminActions, useAdminStore } from '../../features/adminStore';
+import { askConfirm } from '../../features/confirmStore';
 import type { AdminRole, AnnouncementSeverity } from '../../utils/adminApi';
 import { formatFull, formatWhen } from '../../utils/adminFormat';
 import { When } from './parts';
@@ -28,6 +29,15 @@ function severityLabel(severity: AnnouncementSeverity): string {
   return SEVERITIES.find((item) => item.value === severity)?.label ?? severity;
 }
 
+/** ISO → то, что понимает поле даты: местное «YYYY-MM-DDTHH:mm». */
+function toLocalInput(iso: string | null): string {
+  if (!iso) return '';
+  const at = new Date(iso);
+  return new Date(at.getTime() - at.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+}
+
+const BLANK = { title: '', body: '', severity: 'info' as AnnouncementSeverity, expiresAt: '' };
+
 export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
   const announcements = useAdminStore((s) => s.announcements);
   const meta = useAdminStore((s) => s.announcementsMeta);
@@ -36,37 +46,37 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
 
   const isAdmin = viewerRole === 'admin';
 
-  const [title, setTitle] = useState('');
-  const [body, setBody] = useState('');
-  const [severity, setSeverity] = useState<AnnouncementSeverity>('info');
-  const [expiresAt, setExpiresAt] = useState('');
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  const [form, setForm] = useState(BLANK);
+  /** Какое объявление правим; undefined — пишем новое. */
+  const [editing, setEditing] = useState<number | undefined>();
+  const change = (patch: Partial<typeof BLANK>) => setForm((current) => ({ ...current, ...patch }));
+  const stopEditing = () => {
+    setForm(BLANK);
+    setEditing(undefined);
+  };
 
   const busy = action.pending !== null;
-  const canSubmit = title.trim() !== '' && body.trim() !== '' && !busy;
+  const canSubmit = form.title.trim() !== '' && form.body.trim() !== '' && !busy;
 
   const submit = () => {
-    // Локальное «YYYY-MM-DDTHH:mm» переводим в ISO, чтобы часовой пояс не терялся.
-    let iso: string | null = null;
-    if (expiresAt !== '') {
-      const parsed = new Date(expiresAt);
-      iso = Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
-    }
+    // Поле даты отдаёт местное время без пояса — переводим сразу, пока пояс известен.
+    const expiresAt = form.expiresAt === '' ? null : new Date(form.expiresAt).toISOString();
     void actions
-      .createAnnouncement({
-        title: title.trim(),
-        body: body.trim(),
-        severity,
-        expiresAt: iso,
-      })
-      .then((ok) => {
-        if (!ok) return;
-        setTitle('');
-        setBody('');
-        setSeverity('info');
-        setExpiresAt('');
-      });
+      .saveAnnouncement({ title: form.title.trim(), body: form.body.trim(), severity: form.severity, expiresAt }, editing)
+      .then((ok) => { if (ok) stopEditing(); });
   };
+
+  const remove = (id: number, title: string) =>
+    void askConfirm({
+      title: 'Удалить объявление?',
+      message: `«${title}» исчезнет у всех игроков.`,
+      confirmText: 'Удалить',
+      type: 'warning',
+    }).then((agreed) => {
+      if (!agreed) return;
+      if (editing === id) stopEditing();
+      void actions.removeAnnouncement(id);
+    });
 
   return (
     <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_320px]">
@@ -99,7 +109,7 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
         {!meta.loading && !meta.error && announcements.length === 0 && (
           <EmptyState
             title="Объявлений нет"
-            hint="Созданное объявление увидят все игроки при входе."
+            hint="Объявление увидят все игроки: кто в игре — сразу, остальные при входе."
             icon={<Megaphone size={22} />}
           />
         )}
@@ -126,47 +136,37 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
                     {item.expires_at && (
                       <>
                         {' '}
-                        · истекает <When value={item.expires_at} />
+                        · до <When value={item.expires_at} />
                       </>
                     )}
                   </p>
                 </div>
 
                 {isAdmin && (
-                  <div className="shrink-0">
-                    {confirmDelete === item.id ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          className="btn-danger btn-xs"
-                          disabled={busy}
-                          onClick={() =>
-                            void actions.removeAnnouncement(item.id).then((ok) => {
-                              if (ok) setConfirmDelete(null);
-                            })
-                          }
-                        >
-                          Удалить
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-ghost btn-xs"
-                          onClick={() => setConfirmDelete(null)}
-                        >
-                          Отмена
-                        </button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        className="icon-btn"
-                        onClick={() => setConfirmDelete(item.id)}
-                        aria-label={`Удалить объявление «${item.title}»`}
-                        title="Удалить объявление"
-                      >
-                        <Trash2 size={14} />
-                      </button>
-                    )}
+                  <div className="flex shrink-0 gap-1">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => {
+                        actions.clearActionState();
+                        setEditing(item.id);
+                        setForm({ title: item.title, body: item.body, severity: item.severity, expiresAt: toLocalInput(item.expires_at) });
+                      }}
+                      aria-label={`Исправить объявление «${item.title}»`}
+                      title="Исправить"
+                    >
+                      <Pencil size={14} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      disabled={busy}
+                      onClick={() => remove(item.id, item.title)}
+                      aria-label={`Удалить объявление «${item.title}»`}
+                      title="Удалить"
+                    >
+                      <Trash2 size={14} />
+                    </button>
                   </div>
                 )}
               </div>
@@ -176,7 +176,7 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
       </Panel>
 
       {/* ---------------------------------------------------------- создание */}
-      <Panel title="Новое объявление" icon={<Plus size={14} />}>
+      <Panel title={editing === undefined ? 'Новое объявление' : 'Правка объявления'} icon={editing === undefined ? <Plus size={14} /> : <Pencil size={14} />}>
         {!isAdmin ? (
           <Alert tone="info" title="Только чтение">
             Создавать и удалять объявления может администратор.
@@ -194,20 +194,20 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
               </Alert>
             )}
 
-            <Field label="Заголовок" hint={`${title.trim().length}/200`}>
+            <Field label="Заголовок" hint={`${form.title.trim().length}/200`}>
               <input
                 type="text"
-                value={title}
-                onChange={(e) => setTitle(e.target.value)}
+                value={form.title}
+                onChange={(e) => change({ title: e.target.value })}
                 maxLength={200}
                 className="rounded-md px-2 py-1.5 text-xs"
               />
             </Field>
 
-            <Field label="Текст" hint={`${body.trim().length}/5000`}>
+            <Field label="Текст" hint={`${form.body.trim().length}/5000`}>
               <textarea
-                value={body}
-                onChange={(e) => setBody(e.target.value)}
+                value={form.body}
+                onChange={(e) => change({ body: e.target.value })}
                 rows={5}
                 maxLength={5000}
                 className="rounded-md px-2 py-1.5 text-xs"
@@ -216,8 +216,8 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
 
             <Field label="Важность">
               <select
-                value={severity}
-                onChange={(e) => setSeverity(e.target.value as AnnouncementSeverity)}
+                value={form.severity}
+                onChange={(e) => change({ severity: e.target.value as AnnouncementSeverity })}
                 className="rounded-md px-2 py-1.5 text-xs"
               >
                 {SEVERITIES.map((option) => (
@@ -228,14 +228,23 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
               </select>
             </Field>
 
-            <Field label="Истекает" hint="необязательно">
+            <Field label="Показывать до" hint="пусто — висит, пока игрок не закроет его или вы не удалите">
               <input
                 type="datetime-local"
-                value={expiresAt}
-                onChange={(e) => setExpiresAt(e.target.value)}
+                value={form.expiresAt}
+                onChange={(e) => change({ expiresAt: e.target.value })}
                 className="rounded-md px-2 py-1.5 text-xs"
               />
             </Field>
+
+            {canSubmit && (
+              <div className="space-y-1">
+                <p className="text-2xs text-content-faint">Так его увидят игроки:</p>
+                <Alert tone={severityTone(form.severity)} title={<span className="flex items-center gap-1.5"><Megaphone size={13} aria-hidden="true" /><IconText>{form.title.trim()}</IconText></span>}>
+                  <p className="whitespace-pre-wrap break-words"><IconText>{form.body.trim()}</IconText></p>
+                </Alert>
+              </div>
+            )}
 
             <button
               type="button"
@@ -244,8 +253,16 @@ export function AdminAnnouncements({ viewerRole }: { viewerRole: AdminRole }) {
               onClick={submit}
             >
               <Megaphone size={14} aria-hidden="true" />
-              {busy ? 'Публикуем…' : 'Опубликовать'}
+              {busy ? 'Сохраняем…' : editing === undefined ? 'Опубликовать' : 'Сохранить правку'}
             </button>
+            {editing !== undefined && (
+              <button type="button" className="btn-ghost btn-block" disabled={busy} onClick={stopEditing}>Не менять</button>
+            )}
+            <p className="text-2xs text-content-faint">
+              {editing === undefined
+                ? 'Увидят все игроки: кто в игре — сразу, остальные при входе.'
+                : 'Исправленное увидят все, кроме тех, кто это объявление уже закрыл. Им напишите новое.'}
+            </p>
           </div>
         )}
       </Panel>

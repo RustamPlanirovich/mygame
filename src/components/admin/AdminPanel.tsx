@@ -1,9 +1,9 @@
 /**
  * Оболочка админ-панели: одно модальное окно на весь экран и вкладки.
  *
- * Данные каждой вкладки грузятся лениво — при первом переходе на неё. Загрузчики
- * стора сами ничего не делают, если раздел уже загружен и не помечен устаревшим,
- * поэтому повторные переходы не дёргают сервер.
+ * Данные каждой вкладки грузятся лениво — при переходе на неё. «Обзор» и «Журнал»
+ * перечитываются каждый раз: это «что сейчас», и вчерашние числа на них обманывают
+ * (bigplan 77). Списки, которые человек настраивал фильтром, остаются как были.
  *
  * Отдельный случай — мёртвый токен: сессию может погасить и сам оператор (сменил
  * себе пароль, завершил свои сессии), и сервер (срок вышел). Тогда adminApi стирает
@@ -19,9 +19,10 @@ import {
   LogIn,
   Map as MapIcon,
   Megaphone,
+  MessageCircle,
+  Server,
   Shield,
   Users,
-  Wrench,
 } from 'lucide-react';
 import { Alert, ErrorBoundary, Modal, Tabs, type TabItem } from '../ui';
 import { useAdminActions, useAdminStore } from '../../features/adminStore';
@@ -38,21 +39,23 @@ import { AdminPlayers } from './AdminPlayers';
 import { AdminPlayerDetail } from './AdminPlayerDetail';
 import { AdminAudit } from './AdminAudit';
 import { AdminAnnouncements } from './AdminAnnouncements';
-import { AdminMaintenance } from './AdminMaintenance';
+import { AdminServer } from './AdminServer';
 import { AdminTiles } from './AdminTiles';
+import { ContactPanel } from '../game/ContactPanel';
+import { useContactStore } from '../../features/contactStore';
 import { useShowcaseStore } from '../../features/showcaseStore';
-import { RoleBadge } from './parts';
+import { setAdminTab, useAdminWindow, type AdminTabId } from '../../features/adminWindow';
+import { roleLabel } from '../../utils/adminFormat';
 
-type TabId = 'overview' | 'players' | 'audit' | 'announcements' | 'tiles' | 'ai' | 'maintenance';
-
-const TAB_LABELS: Record<TabId, string> = {
+const TAB_LABELS: Record<AdminTabId, string> = {
   overview: 'Обзор',
+  contact: 'Связь',
   players: 'Игроки',
-  audit: 'Аудит',
+  audit: 'Журнал',
   announcements: 'Объявления',
   tiles: 'Редактор игры',
-  ai: 'Нейросеть',
-  maintenance: 'Обслуживание',
+  ai: 'ИИ и персонажи',
+  server: 'Сервер',
 };
 
 export function AdminPanel({
@@ -70,13 +73,14 @@ export function AdminPanel({
   /** Сессия умерла: вызывающая сторона должна показать форму входа. */
   onAuthLost?: () => void;
 }) {
-  const [tab, setTab] = useState<TabId>('overview');
+  const tab = useAdminWindow((s) => s.tab);
+  const wantedPlayer = useAdminWindow((s) => s.playerId);
   const [authLost, setAuthLost] = useState<AdminAuthLostReason | null>(null);
   const actions = useAdminActions();
 
   const playersTotal = useAdminStore((s) => s.playersTotal);
   const announcementCount = useAdminStore((s) => s.announcements.length);
-  const auditTotal = useAdminStore((s) => s.auditTotal);
+  const questions = useContactStore((s) => s.threads.filter((t) => t.waiting > 0).length);
 
   // Подписка на потерю сессии. Флаг проверяется и сразу: токен мог умереть,
   // пока панель была закрыта.
@@ -92,13 +96,13 @@ export function AdminPanel({
     if (!open || authLost !== null) return;
     switch (tab) {
       case 'overview':
-        void actions.loadOverview();
+        void actions.loadOverview(true);
         break;
       case 'players':
         void actions.loadPlayers();
         break;
       case 'audit':
-        void actions.loadAudit();
+        void actions.loadAudit(true);
         break;
       case 'announcements':
         void actions.loadAnnouncements();
@@ -106,8 +110,9 @@ export function AdminPanel({
       case 'tiles':
         // Конфигурацию тайлов грузит сам редактор: она нужна и игре, а не только панели.
         break;
+      case 'contact':
       case 'ai':
-      case 'maintenance':
+      case 'server':
         break;
     }
   }, [open, tab, actions, authLost]);
@@ -119,27 +124,32 @@ export function AdminPanel({
     actions.reset();
   }, [authLost, actions]);
 
-  // Закрыли панель — забываем данные, чтобы при следующем открытии не показать
-  // устаревшую картину мира.
+  // Карточку просят из «Связи» и чата: показываем и забываем просьбу, иначе закрытая открылась бы снова.
   useEffect(() => {
-    if (open) return;
-    actions.reset();
-  }, [open, actions]);
+    if (!open || authLost !== null || wantedPlayer === null) return;
+    actions.selectPlayer(wantedPlayer);
+    useAdminWindow.setState({ playerId: null });
+  }, [open, authLost, wantedPlayer, actions]);
 
-  const items: ReadonlyArray<TabItem<TabId>> = [
+  // Закрытую панель GameApp убирает целиком, поэтому «open стал ложью» здесь не увидеть: прошлый поиск игрока
+  // встречал и на следующий день. Забываем всё при снятии (bigplan 77).
+  useEffect(() => () => actions.reset(), [actions]);
+
+  const items: ReadonlyArray<TabItem<AdminTabId>> = [
     { id: 'overview', label: TAB_LABELS.overview, icon: <LayoutDashboard size={13} /> },
+    {
+      id: 'contact',
+      label: TAB_LABELS.contact,
+      icon: <MessageCircle size={13} />,
+      badge: questions > 0 ? questions : undefined,
+    },
     {
       id: 'players',
       label: TAB_LABELS.players,
       icon: <Users size={13} />,
       badge: playersTotal > 0 ? playersTotal : undefined,
     },
-    {
-      id: 'audit',
-      label: TAB_LABELS.audit,
-      icon: <History size={13} />,
-      badge: auditTotal > 0 ? auditTotal : undefined,
-    },
+    { id: 'audit', label: TAB_LABELS.audit, icon: <History size={13} /> },
     {
       id: 'announcements',
       label: TAB_LABELS.announcements,
@@ -148,7 +158,7 @@ export function AdminPanel({
     },
     { id: 'tiles', label: TAB_LABELS.tiles, icon: <MapIcon size={13} /> },
     { id: 'ai', label: TAB_LABELS.ai, icon: <BrainCircuit size={13} /> },
-    { id: 'maintenance', label: TAB_LABELS.maintenance, icon: <Wrench size={13} /> },
+    { id: 'server', label: TAB_LABELS.server, icon: <Server size={13} /> },
   ];
 
   return (
@@ -159,18 +169,8 @@ export function AdminPanel({
       // Редактору тайлов нужна определённая высота: без неё список не прокручивается отдельно.
       fixedHeight
       title="Админ-панель"
-      subtitle="Игроки, экономика, журнал и обслуживание"
+      subtitle={`Вы — ${roleLabel(role)}`}
       icon={<Shield size={16} />}
-      footer={
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="flex items-center gap-2 text-2xs text-content-faint">
-            Ваша роль: <RoleBadge role={role} />
-          </span>
-          <span className="text-2xs text-content-faint">
-            Права проверяются на сервере: интерфейс лишь скрывает недоступное.
-          </span>
-        </div>
-      }
     >
       {authLost !== null ? (
         // Токен уже стёрт из localStorage: показывать нечего и запрашивать нечего.
@@ -207,13 +207,14 @@ export function AdminPanel({
         <div className="relative flex h-full min-h-0 flex-col">
           {/* Своя прокрутка у вкладок: на телефоне шесть подписей растягивали всё окно вбок (аудит 12.2026, п. 186). */}
           <div className="min-w-0 shrink-0 overflow-x-auto px-3 pt-3">
-            <Tabs items={items} value={tab} onChange={setTab} scroll />
+            <Tabs items={items} value={tab} onChange={setAdminTab} scroll />
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-3">
             {/* Сбой одного раздела не должен закрывать всю панель. */}
             <ErrorBoundary label={`Админка · ${TAB_LABELS[tab]}`} resetKeys={[tab]}>
-              {tab === 'overview' && <AdminOverview />}
+              {tab === 'overview' && <AdminOverview viewerRole={role} />}
+              {tab === 'contact' && <div className="mx-auto h-full max-w-3xl"><ContactPanel /></div>}
               {tab === 'players' && <AdminPlayers viewerId={currentUserId} />}
               {tab === 'audit' && <AdminAudit />}
               {tab === 'announcements' && <AdminAnnouncements viewerRole={role} />}
@@ -228,7 +229,7 @@ export function AdminPanel({
                 />
               )}
               {tab === 'ai' && <AdminAi viewerRole={role} />}
-              {tab === 'maintenance' && <AdminMaintenance viewerRole={role} />}
+              {tab === 'server' && <AdminServer viewerRole={role} />}
             </ErrorBoundary>
           </div>
 
@@ -239,6 +240,3 @@ export function AdminPanel({
     </Modal>
   );
 }
-
-export { TAB_LABELS as ADMIN_TAB_LABELS };
-export type { TabId as AdminTabId };

@@ -47,6 +47,7 @@ import { EMOJI_GLYPH, GLYPH_ALIASES, GLYPH_PATHS, GameIcon, NAMED_GLYPH } from '
 import { DEPOSIT_EMOJI, getBuildingEmoji } from '../../core/constants/buildingEmoji';
 import { depositLabel } from '../../core/i18n/label';
 import { useGameStore } from '../../features/gameStore';
+import { useAdminWindow } from '../../features/adminWindow';
 import { useTileVisualStore } from '../../features/tileVisualStore';
 import {
   TILE_SPECIALS,
@@ -69,10 +70,12 @@ import {
   isDefaultTuningValue,
   listTuningParams,
   normalizeTuningTable,
+  type TuningKind,
   type TuningValue,
 } from '../../core/tuning/tuning';
 import { getBaseBuildingCatalog, parseBuildingTuningKey } from '../../core/tuning/buildingTuning';
-import { TuningParamBrowser } from './gameEditor/TuningParamBrowser';
+import { matchesWords, searchParams, searchWords } from '../../core/tuning/paramSearch';
+import { TuningParamBrowser, type FoundElsewhere } from './gameEditor/TuningParamBrowser';
 import { BuildingTuningEditor } from './gameEditor/BuildingTuningEditor';
 import { ColorPreview } from './gameEditor/ColorPreview';
 import { getTileArt, loadTileArt, tileArtDataUrl } from '../game/tileArt';
@@ -86,6 +89,7 @@ import {
   fetchTilePresets,
   renameTilePreset,
   uploadTileAsset,
+  TileApiError,
   type TileAsset,
   type TilePreset,
 } from '../../utils/tileVisualApi';
@@ -93,6 +97,11 @@ import type { AdminRole } from '../../utils/adminApi';
 import { UI_BACKGROUND_IMAGE, isInterfaceTuningKey } from '../../core/tuning/interfaceParams';
 import { InterfaceEditor } from './gameEditor/InterfaceEditor';
 import { ColorInput } from './gameEditor/TuningFields';
+import { ChangesList, ConfirmChanges } from './gameEditor/ChangesList';
+import { changesSummary, describeTileVisual, diffConfig, type ConfigChanges, type ConfigTables } from '../../core/tuning/configChanges';
+import { askConfirm } from '../../features/confirmStore';
+import { formatFull, formatWhen } from '../../utils/adminFormat';
+import { useEscape } from './useEscape';
 
 /**
  * Клетка превью — высота соты (та же единица, что у карты: HEX_HEIGHT). Крупнее игровой (~48),
@@ -215,15 +224,6 @@ type EditorMode = 'tiles' | 'buildings' | 'colors' | 'interface' | 'balance' | '
 /** Формат файла экспорта: чтобы импорт не принял за конфигурацию случайный JSON. */
 const EXPORT_FORMAT = 'yggdrasil-game-config';
 
-/** Сравнение двух таблиц правок: одинаковые ключи и значения. */
-function sameTable(a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>): boolean {
-  const ak = Object.keys(a).sort();
-  const bk = Object.keys(b).sort();
-  if (ak.length !== bk.length) return false;
-  if (ak.some((key, i) => key !== bk[i])) return false;
-  return ak.every((key) => JSON.stringify(a[key]) === JSON.stringify(b[key]));
-}
-
 /** Сколько правок параметров приходится на вкладку. */
 function countTuning(table: Readonly<Record<string, TuningValue>>) {
   const counts = { buildings: 0, colors: 0, interface: 0, balance: 0, texts: 0 };
@@ -338,7 +338,11 @@ export function AdminTiles({
   const [workingTuning, setWorkingTuning] = useState<Record<string, TuningValue>>(
     () => useTileVisualStore.getState().tuningDraft ?? savedTuning,
   );
-  const [mode, setMode] = useState<EditorMode>('tiles');
+  // Раздел чисел, на который привели с другого экрана («ИИ и персонажи» → «Персонажи сети»).
+  const [initialGroup] = useState(() => useAdminWindow.getState().editorGroup);
+  const [mode, setMode] = useState<EditorMode>(initialGroup === null ? 'tiles' : 'balance');
+  const [search, setSearch] = useState('');
+  useEffect(() => useAdminWindow.setState({ editorGroup: null }), []);
 
   const catalog = useCatalog(working);
   const buildingCatalog = useBuildingCatalog();
@@ -353,6 +357,10 @@ export function AdminTiles({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  /** Что уйдёт игрокам после ответа «Разослать всем»; `presetId` — возврат набора из истории. */
+  const [toSend, setToSend] = useState<(ConfigTables & { changes: ConfigChanges; presetId?: number }) | null>(null);
+  /** Что действовало до последней отправки — для «Отменить». */
+  const [undo, setUndo] = useState<(ConfigTables & { presetId?: number }) | null>(null);
   /** Растёт, когда доехала очередная картинка: превью пересобирается по нему. */
   const [artTick, setArtTick] = useState(0);
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -376,7 +384,7 @@ export function AdminTiles({
   }, []);
 
   /*
-   * Правка другого администратора (или первая загрузка) — берём её за основу. Первый прогон
+   * Правка другого администратора (или первая загрузка) — берём её за основу, свои остаются поверх. Первый прогон
    * пропускаем: на монтировании рабочий набор уже взят из черновика, и эффект перетёр бы его
    * сохранённым.
    */
@@ -384,13 +392,13 @@ export function AdminTiles({
   useEffect(() => {
     if (seenEntries.current === entries) return;
     seenEntries.current = entries;
-    setWorking(entries);
+    setWorking(useTileVisualStore.getState().draft ?? entries);
   }, [entries]);
   const seenTuning = useRef(savedTuning);
   useEffect(() => {
     if (seenTuning.current === savedTuning) return;
     seenTuning.current = savedTuning;
-    setWorkingTuning(savedTuning);
+    setWorkingTuning(useTileVisualStore.getState().tuningDraft ?? savedTuning);
   }, [savedTuning]);
 
   useEffect(() => {
@@ -441,13 +449,12 @@ export function AdminTiles({
   const changedKeys = useMemo(() => new Set(Object.keys(collectOverrides(working))), [working]);
   const tuningOverrides = useMemo(() => collectTuningOverrides(workingTuning), [workingTuning]);
   const tuningCounts = useMemo(() => countTuning(tuningOverrides), [tuningOverrides]);
-  /** Есть ли что сохранять: сравниваем наборы отличий от значений по умолчанию с серверными. */
-  const dirty = useMemo(
-    () =>
-      !sameTable(collectOverrides(working), entries) ||
-      !sameTable(tuningOverrides, collectTuningOverrides(savedTuning)),
+  /** Что здесь отличается от действующего у игроков. */
+  const mine = useMemo(
+    () => diffConfig({ entries, tuning: collectTuningOverrides(savedTuning) }, { entries: collectOverrides(working), tuning: tuningOverrides }),
     [working, entries, tuningOverrides, savedTuning],
   );
+  const dirty = mine.length > 0;
 
   // Реестр параметров наполняется при загрузке модулей; версия — чтобы увидеть поздние объявления.
   const registryVersion = getTuningRegistryVersion();
@@ -572,20 +579,50 @@ export function AdminTiles({
    * заменяет её целиком, и с пустым набором в руках одна правка стирала все остальные.
    */
   const ready = status === 'ready';
-  const onSave = useCallback(async () => {
+  const onSave = () =>
+    setToSend({ entries: collectOverrides(working), tuning: tuningOverrides, changes: { total: mine.length, list: mine } });
+
+  /** Ответили «Разослать всем»: правка уходит игрокам, а действовавшее до неё остаётся под рукой. */
+  const send = async (next: ConfigTables & { presetId?: number; isUndo?: boolean }) => {
     if (!ready) return;
     setBusy(true);
     setError(null);
+    const before = { entries, tuning: collectTuningOverrides(savedTuning), presetId: appliedPresetId ?? undefined };
     try {
-      await save(collectOverrides(working), tuningOverrides, { label: saveName.trim() || undefined });
+      await save(next.entries, next.tuning, {
+        presetId: next.presetId,
+        label: next.presetId === undefined ? saveName.trim() || undefined : undefined,
+      });
       setSaveName('');
+      // Отменённая отправка второй раз не отменяется: иначе кнопка переключала бы игрокам баланс туда-сюда.
+      setUndo(next.isUndo ? null : before);
       setSaved(true);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(
+        e instanceof TileApiError && e.code === 'CONFIG_OUTDATED'
+          ? 'Пока вы правили, настройки сохранил другой администратор. Ваши правки целы и лежат поверх его — проверьте и сохраните ещё раз.'
+          : e instanceof Error ? e.message : String(e),
+      );
     } finally {
       setBusy(false);
+      setToSend(null);
     }
-  }, [ready, save, working, tuningOverrides, saveName]);
+  };
+
+  const discard = async () => {
+    const agreed = await askConfirm({
+      title: `Отменить правки: ${mine.length}`,
+      message: 'Всё, что вы изменили и не сохранили, пропадёт. У игроков ничего не поменяется.',
+      confirmText: 'Отменить правки',
+      cancelText: 'Оставить',
+      type: 'warning',
+    });
+    if (!agreed) return;
+    clearDraft();
+    setWorking(entries);
+    setWorkingTuning(savedTuning);
+    setSaved(false);
+  };
 
   /** Взять набор из истории в редактор: применение — отдельным действием. */
   const onLoadPreset = useCallback(async (id: number) => {
@@ -603,25 +640,23 @@ export function AdminTiles({
     }
   }, []);
 
-  /** Вернуть набор всем игрокам. presetId передаётся, чтобы возврат не плодил копии в истории. */
+  /** Вернуть набор всем игрокам — после того же вопроса. presetId передаётся, чтобы возврат не плодил копии в истории. */
   const onApplyPreset = useCallback(
     async (id: number) => {
       setBusy(true);
       setError(null);
       try {
         const preset = await fetchTilePreset(id);
-        const tuning = normalizeTuningTable(preset.tuning);
-        setWorking(preset.entries);
-        setWorkingTuning(tuning);
-        await save(preset.entries, tuning, { presetId: id });
-        setSaved(true);
+        const next = { entries: collectOverrides(preset.entries), tuning: collectTuningOverrides(normalizeTuningTable(preset.tuning)) };
+        const list = diffConfig({ entries, tuning: collectTuningOverrides(savedTuning) }, next);
+        setToSend({ ...next, changes: { total: list.length, list }, presetId: id });
       } catch (e) {
         setError(e instanceof Error ? e.message : String(e));
       } finally {
         setBusy(false);
       }
     },
-    [save],
+    [entries, savedTuning],
   );
 
   /** Отложить текущий набор под именем, не показывая его игрокам. */
@@ -743,6 +778,20 @@ export function AdminTiles({
     { id: 'history', label: 'История', badge: presets.length || undefined },
   ];
 
+  /** Где ещё нашлось то же самое: ищут «завод», стоя в «Балансе», а он — на вкладке «Здания». */
+  const foundOutside = (here: EditorMode): FoundElsewhere[] => {
+    const words = searchWords(search);
+    if (words.length === 0) return [];
+    const count = (kinds: readonly TuningKind[]) => searchParams(generalParams.filter((p) => kinds.includes(p.kind)), search).length;
+    const places: { id: EditorMode; label: string; count: number }[] = [
+      { id: 'buildings', label: 'Здания', count: buildingCatalog.filter((b) => matchesWords(b.name, words)).length },
+      { id: 'balance', label: 'Баланс', count: count(NUMBER_KINDS) },
+      { id: 'colors', label: 'Цвета', count: count(COLOR_KINDS) },
+      { id: 'texts', label: 'Тексты', count: count(TEXT_KINDS) },
+    ];
+    return places.filter((p) => p.id !== here && p.count > 0).map((p) => ({ ...p, open: () => setMode(p.id) }));
+  };
+
   const isUiIcon = selected?.kind === 'icon';
   const artData = visual?.art ? tileArtDataUrl(visual.art) : null;
   const artAspect = visual?.art ? (getTileArt(visual.art)?.aspect ?? null) : null;
@@ -751,10 +800,9 @@ export function AdminTiles({
 
   return (
     <div className="flex min-h-0 flex-col gap-3 lg:h-full" data-art-tick={artTick}>
-      <Alert tone="warning" title="Правка видна всем игрокам">
-        Сохранение становится значением по умолчанию для всей игры: у открытых вкладок карта,
-        цвета и баланс обновятся без перезагрузки. До сохранения изменения видит и проживает
-        только этот браузер — закройте панель, чтобы посмотреть их в настоящей игре.
+      <Alert tone="warning">
+        «Сохранить для всех» меняет игру у всех игроков сразу. До сохранения правки видите только вы —
+        закройте панель, чтобы посмотреть их в игре.
         {/*
           На своей базе редко стоит всё, что правишь: витрина показывает каждое здание и жилу,
           причём во всех состояниях (пауза, стройка, руина), — черновик виден и там.
@@ -774,9 +822,13 @@ export function AdminTiles({
         </Alert>
       )}
       {saved && !dirty && (
-        <Alert tone="info" title="Сохранено">
-          Конфигурация разослана игрокам и добавлена в список сохранённых — вернуться к ней
-          можно в любой момент.
+        <Alert tone="info" title="Сохранено у всех игроков">
+          {undo && (
+            <button type="button" className="btn btn-xs mt-1" disabled={busy || !ready} onClick={() => void send({ ...undo, isUndo: true })}>
+              <RotateCcw size={11} aria-hidden="true" />
+              Отменить
+            </button>
+          )}
         </Alert>
       )}
 
@@ -785,7 +837,11 @@ export function AdminTiles({
         <Tabs
           items={modeTabs}
           value={mode}
-          onChange={setMode}
+          onChange={(next) => {
+            // Запрос остаётся, только когда по нему и перешли: иначе вкладка откроется полупустой.
+            setSearch('');
+            setMode(next);
+          }}
           size="sm"
           scroll
         />
@@ -1100,7 +1156,7 @@ export function AdminTiles({
                       холст плитки грунта, поэтому ассеты художника не нужно подгонять.
                     </>
                   )}{' '}
-                  Значение по умолчанию: {formatVisual(defaultTileVisual(selected.key))}.
+                  Значение по умолчанию: {describeTileVisual(defaultTileVisual(selected.key))}.
                 </p>
               </div>
             )}
@@ -1116,6 +1172,8 @@ export function AdminTiles({
           table={workingTuning}
           onChange={setTuning}
           onResetKeys={resetTuningKeys}
+          query={search}
+          onQuery={setSearch}
           onOpenTile={(buildingId) => {
             setKindTab('building');
             setSelectedKey(tileVisualKey('building', buildingId));
@@ -1129,6 +1187,9 @@ export function AdminTiles({
         <TuningParamBrowser
           params={generalParams}
           kinds={COLOR_KINDS}
+          query={search}
+          onQuery={setSearch}
+          elsewhere={foundOutside('colors')}
           table={workingTuning}
           onChange={setTuning}
           onResetKeys={resetTuningKeys}
@@ -1152,6 +1213,10 @@ export function AdminTiles({
         <TuningParamBrowser
           params={generalParams}
           kinds={NUMBER_KINDS}
+          query={search}
+          onQuery={setSearch}
+          elsewhere={foundOutside('balance')}
+          initialGroup={initialGroup ?? undefined}
           table={workingTuning}
           onChange={setTuning}
           onResetKeys={resetTuningKeys}
@@ -1163,6 +1228,9 @@ export function AdminTiles({
         <TuningParamBrowser
           params={generalParams}
           kinds={TEXT_KINDS}
+          query={search}
+          onQuery={setSearch}
+          elsewhere={foundOutside('texts')}
           table={workingTuning}
           onChange={setTuning}
           onResetKeys={resetTuningKeys}
@@ -1182,8 +1250,11 @@ export function AdminTiles({
         />
       )}
 
-      {/* Нижняя панель действий — общая для всех вкладок: сохраняется конфигурация целиком. */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2">
+      {/*
+        Нижняя панель действий — общая для всех вкладок: сохраняется конфигурация целиком. Прилипает к низу: сообщение
+        «Сохранено» над списком сдвигало её под край окна (bigplan 77).
+      */}
+      <div className="sticky -bottom-3 z-10 flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-edge bg-surface-2 py-2">
         <span className="flex flex-wrap items-center gap-2 text-2xs text-content-faint">
           <ImageIcon size={12} aria-hidden="true" />
           Изменено тайлов: <Badge tone={changedKeys.size > 0 ? 'accent' : 'neutral'}>{changedKeys.size}</Badge>
@@ -1191,9 +1262,6 @@ export function AdminTiles({
           <Badge tone={Object.keys(tuningOverrides).length > 0 ? 'accent' : 'neutral'}>
             {Object.keys(tuningOverrides).length}
           </Badge>
-          <span title="Счётчик сохранений, а не список: сами наборы — на вкладке «История»">
-            сохранений всего: {version}
-          </span>
           {dirty && <Badge tone="warning">есть несохранённое</Badge>}
           {status === 'error' && (
             <>
@@ -1244,17 +1312,11 @@ export function AdminTiles({
           <button
             type="button"
             className="btn-ghost btn-xs"
-            disabled={busy}
-            onClick={() => {
-              setWorking(entries);
-              setWorkingTuning(savedTuning);
-              clearDraft();
-              setSaved(false);
-              void reload();
-            }}
+            disabled={busy || !dirty}
+            onClick={() => void discard()}
           >
             <RotateCcw size={11} aria-hidden="true" />
-            Вернуть сохранённое
+            Отменить мои правки{dirty ? ` (${mine.length})` : ''}
           </button>
           <input
             className="input input-xs w-56"
@@ -1285,6 +1347,10 @@ export function AdminTiles({
           </button>
         </div>
       </div>
+
+      {toSend && (
+        <ConfirmChanges changes={toSend.changes} busy={busy} onConfirm={() => void send(toSend)} onCancel={() => setToSend(null)} />
+      )}
     </div>
   );
 }
@@ -1480,6 +1546,16 @@ function PresetList({
   const [renameValue, setRenameValue] = useState('');
   // Удаление подтверждается вторым кликом по той же кнопке: набор восстановить неоткуда.
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+  /** Раскрытая строка: полный список «было → стало» едет вместе с набором. */
+  const [opened, setOpened] = useState<{ id: number; changes: ConfigChanges | null } | null>(null);
+  useEscape(renamingId !== null, () => setRenamingId(null));
+  const toggle = (id: number) => {
+    if (opened?.id === id) return setOpened(null);
+    setOpened({ id, changes: null });
+    fetchTilePreset(id)
+      .then((full) => setOpened((now) => (now?.id === id ? { id, changes: full.changes } : now)))
+      .catch(() => setOpened(null));
+  };
 
   return (
     // bodyClassName flex: без него у списка ниже не работали flex-1/min-h-0, панель
@@ -1521,7 +1597,6 @@ function PresetList({
                         onRename(preset.id, renameValue.trim());
                         setRenamingId(null);
                       }
-                      if (e.key === 'Escape') setRenamingId(null);
                     }}
                     onBlur={() => setRenamingId(null)}
                   />
@@ -1531,11 +1606,12 @@ function PresetList({
 
                 {applied && (
                   <Badge tone="accent">
-                    <Check size={10} aria-hidden="true" /> на карте
+                    <Check size={10} aria-hidden="true" /> сейчас у игроков
                   </Badge>
                 )}
-                <span className="shrink-0 text-content-faint">
-                  правок: {preset.entryCount} · {new Date(preset.createdAt).toLocaleString('ru-RU')}
+                <span className="shrink-0 text-content-faint" title={formatFull(preset.createdAt)}>
+                  {preset.author ? `${preset.author} · ` : ''}
+                  {formatWhen(preset.createdAt)}
                 </span>
 
                 <span className="flex shrink-0 gap-1">
@@ -1587,6 +1663,26 @@ function PresetList({
                     {confirmDeleteId === preset.id ? 'Точно?' : ''}
                   </button>
                 </span>
+                {preset.changes && preset.changes.total > 0 ? (
+                  <button
+                    type="button"
+                    className="btn-xs w-full text-left text-content-muted hover:text-content-primary"
+                    aria-expanded={opened?.id === preset.id}
+                    onClick={() => toggle(preset.id)}
+                  >
+                    {changesSummary(preset.changes)}
+                    <ChevronDown size={11} className={`ml-1 inline ${opened?.id === preset.id ? 'rotate-180' : ''}`} aria-hidden="true" />
+                  </button>
+                ) : (
+                  <span className="w-full px-2 text-3xs text-content-faint">
+                    Отличий от кода в наборе: {preset.entryCount + preset.tuningCount}
+                  </span>
+                )}
+                {opened?.id === preset.id && opened.changes && (
+                  <div className="max-h-64 w-full overflow-y-auto">
+                    <ChangesList changes={opened.changes} />
+                  </div>
+                )}
               </div>
             );
           })}
@@ -1639,14 +1735,4 @@ function SliderField({
       </div>
     </Field>
   );
-}
-
-function formatVisual(visual: TileVisual): string {
-  const parts = [`размер ${visual.scale}`];
-  if (visual.offsetX !== 0 || visual.offsetY !== 0) {
-    parts.push(`сдвиг ${visual.offsetX} / ${visual.offsetY}`);
-  }
-  if (visual.opacity !== 1) parts.push(`прозрачность ${visual.opacity}`);
-  parts.push(visual.art ? 'своя картинка' : 'штатный значок');
-  return parts.join(', ');
 }

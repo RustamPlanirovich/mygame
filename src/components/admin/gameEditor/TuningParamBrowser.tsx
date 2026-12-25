@@ -18,7 +18,16 @@ import {
   type TuningParam,
   type TuningValue,
 } from '../../../core/tuning/tuning';
+import { searchParams } from '../../../core/tuning/paramSearch';
 import { TuningRow } from './TuningFields';
+
+/** Совпадения на соседней вкладке редактора: «ещё 3 на вкладке „Здания“». */
+export interface FoundElsewhere {
+  id: string;
+  label: string;
+  count: number;
+  open: () => void;
+}
 
 /** Сколько строк рисуем за раз при поиске по всему: тысяча полей ввода тормозит любой браузер. */
 const SEARCH_LIMIT = 200;
@@ -31,6 +40,10 @@ export function TuningParamBrowser({
   onResetKeys,
   emptyHint,
   preview,
+  query,
+  onQuery,
+  elsewhere,
+  initialGroup = '',
 }: {
   /** Все объявленные параметры; компонент сам отберёт нужные виды. */
   params: readonly TuningParam[];
@@ -42,8 +55,13 @@ export function TuningParamBrowser({
   emptyHint?: string;
   /** Необязательное превью над полями (для цветов — образцы интерфейса). */
   preview?: React.ReactNode;
+  /** Запрос держит редактор: с ним переходят на соседнюю вкладку. */
+  query: string;
+  onQuery: (query: string) => void;
+  elsewhere: readonly FoundElsewhere[];
+  /** Раздел, с которого начать, — когда сюда привели с другого экрана. */
+  initialGroup?: string;
 }) {
-  const [query, setQuery] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(false);
 
   const own = useMemo(() => params.filter((p) => kinds.includes(p.kind)), [params, kinds]);
@@ -61,28 +79,17 @@ export function TuningParamBrowser({
       .sort((a, b) => a.name.localeCompare(b.name, 'ru'));
   }, [own]);
 
-  const [groupName, setGroupName] = useState<string>('');
+  const [groupName, setGroupName] = useState<string>(initialGroup);
   const activeGroup = groups.find((g) => g.name === groupName) ?? groups[0];
 
   const valueOf = (p: TuningParam): TuningValue => table[p.key] ?? p.default;
 
-  const q = query.trim().toLowerCase();
-  const searching = q !== '';
+  const searching = query.trim() !== '';
 
   const visible = useMemo(() => {
-    const pool = searching ? own : (activeGroup?.params ?? []);
-    return pool.filter((p) => {
-      if (onlyChanged && !(p.key in table)) return false;
-      if (!searching) return true;
-      return (
-        p.label.toLowerCase().includes(q) ||
-        p.key.toLowerCase().includes(q) ||
-        (p.section ?? '').toLowerCase().includes(q) ||
-        p.group.toLowerCase().includes(q) ||
-        (typeof p.default === 'string' && p.default.toLowerCase().includes(q))
-      );
-    });
-  }, [own, activeGroup, searching, q, onlyChanged, table]);
+    const pool = searching ? searchParams(own, query) : (activeGroup?.params ?? []);
+    return onlyChanged ? pool.filter((p) => p.key in table) : pool;
+  }, [own, activeGroup, searching, query, onlyChanged, table]);
 
   // Разбивка по подразделам — в порядке первого появления: так, как их объявил код.
   const sections = useMemo(() => {
@@ -116,7 +123,7 @@ export function TuningParamBrowser({
               className="input input-xs w-full pl-6"
               placeholder="Поиск по всем разделам"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => onQuery(e.target.value)}
             />
           </div>
           <label className="flex shrink-0 cursor-pointer items-center gap-2 text-2xs text-content-muted">
@@ -133,7 +140,7 @@ export function TuningParamBrowser({
                   type="button"
                   onClick={() => {
                     setGroupName(g.name);
-                    setQuery('');
+                    onQuery('');
                   }}
                   className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-2xs transition ${
                     active ? 'bg-surface-raised text-content-primary' : 'text-content-muted hover:bg-surface-raised/60'
@@ -175,8 +182,19 @@ export function TuningParamBrowser({
             </button>
           }
         >
+          {elsewhere.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-content-muted">
+              {visible.length > 0 ? 'Ещё есть:' : 'Есть на другой вкладке:'}
+              {elsewhere.map((tab) => (
+                <button key={tab.id} type="button" className="btn btn-xs" onClick={tab.open}>{tab.label}: {tab.count}</button>
+              ))}
+            </div>
+          )}
           {visible.length === 0 ? (
-            <EmptyState title={onlyChanged ? 'Изменённых нет' : 'Ничего не найдено'} />
+            <EmptyState
+              title={onlyChanged ? 'Изменённых нет' : 'Ничего не найдено'}
+              hint={onlyChanged ? undefined : 'Поищите одним словом: «разгон». Названия и цена одного здания — на вкладке «Здания».'}
+            />
           ) : (
             <div className="space-y-3">
               {sections.map(([name, list]) => (

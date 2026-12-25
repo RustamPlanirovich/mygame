@@ -26,6 +26,7 @@ import {
   parseBuildingTuningKey,
   type BuildingMapField,
 } from '../../../core/tuning/buildingTuning';
+import { matchesWords, searchWords } from '../../../core/tuning/paramSearch';
 import type { TuningValue } from '../../../core/tuning/tuning';
 import { TuningRow } from './TuningFields';
 
@@ -39,6 +40,8 @@ export function BuildingTuningEditor({
   onChange,
   onResetKeys,
   onOpenTile,
+  query,
+  onQuery,
 }: {
   catalog: readonly Building[];
   table: Readonly<Record<string, TuningValue>>;
@@ -46,8 +49,10 @@ export function BuildingTuningEditor({
   onResetKeys: (keys: string[]) => void;
   /** Перейти к виду этого здания на карте (вкладка «Тайлы»). */
   onOpenTile: (buildingId: string) => void;
+  /** Запрос держит редактор: с ним сюда приходят из поиска по числам. */
+  query: string;
+  onQuery: (query: string) => void;
 }) {
-  const [query, setQuery] = useState('');
   const [onlyChanged, setOnlyChanged] = useState(false);
   const [selectedId, setSelectedId] = useState<string>(catalog[0]?.id ?? '');
 
@@ -61,10 +66,11 @@ export function BuildingTuningEditor({
     return ids;
   }, [table]);
 
+  const words = searchWords(query);
   const q = query.trim().toLowerCase();
   const visible = catalog.filter((b) => {
     if (onlyChanged && !changedIds.has(b.id)) return false;
-    return q === '' || b.name.toLowerCase().includes(q) || b.id.includes(q);
+    return q === '' || matchesWords(b.name, words) || b.id.includes(q);
   });
 
   const selected = catalog.find((b) => b.id === selectedId) ?? catalog[0];
@@ -87,7 +93,7 @@ export function BuildingTuningEditor({
               className="input input-xs w-full pl-6"
               placeholder="Поиск здания"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => onQuery(e.target.value)}
             />
           </div>
           <label className="flex shrink-0 cursor-pointer items-center gap-2 text-2xs text-content-muted">

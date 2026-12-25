@@ -14,6 +14,7 @@
 import Decimal from 'break_eternity.js';
 import { encodePasswordForStorage } from './auth-password.js';
 import { PASSWORD_MIN_LENGTH, PASSWORD_MAX_LENGTH } from './auth-policy.js';
+import { readAttention } from './admin-server.js';
 import { ADMIN_RESET_TTL_MS, issueResetToken, resetPathFor, resolvePublicUrl } from './account-security.js';
 import { runOracleUpdateGuarded } from './ai-oracle.js';
 import { playerNameSql, resetPlayerName } from './player-names.js';
@@ -48,6 +49,18 @@ const PLAYER_SORTS = Object.freeze({
   total_volume: 'total_volume',
 });
 
+/** Кого показать. «Сегодня» и «новые» считаются так же, как числа в «Обзоре»: они сюда и ведут (bigplan 77). */
+const PLAYER_FILTERS = Object.freeze({
+  all: '',
+  online: 'online = true',
+  today: "last_seen_at >= date_trunc('day', NOW()) AND NOT service_account",
+  week: "last_seen_at >= NOW() - INTERVAL '7 days' AND NOT service_account",
+  new: "created_at >= date_trunc('day', NOW()) AND NOT service_account",
+  banned: 'is_banned = true',
+  staff: "role <> 'player'",
+  ai: 'ai_character IS NOT NULL',
+});
+
 /** Ресурсы в сохранении: ключи вида ore / dark_matter. */
 const RESOURCE_KEY_RE = /^[a-z][a-z0-9_]{0,39}$/;
 /** Допустимая запись величины для гранта (обычное число или экспоненциальная запись). */
@@ -56,6 +69,10 @@ const AMOUNT_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][-+]?\d+)?$/;
 // ============================================================================
 // Мелкие утилиты
 // ============================================================================
+
+/** Как поля выдачи зовутся на экране: ответ «Некорректное значение для credits» администратору ни о чём не говорил. */
+const GRANT_FIELD_NAMES = Object.freeze({ credits: 'Кредиты', researchPoints: 'Очки исследований', influence: 'Влияние' });
+const GRANT_NOTE_LIMIT = 300;
 
 const n = (v) => (v === null || v === undefined ? 0 : Number(v));
 
@@ -121,7 +138,8 @@ function parseAmount(raw) {
     return new Decimal(raw);
   }
   if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim();
+  // Пробелы между тысячами пишет сама игра: «10 000» — это число (bigplan 77).
+  const trimmed = raw.replace(/\s/g, '');
   // break_eternity молча превращает мусор в 0 — поэтому валидируем сами.
   if (!AMOUNT_RE.test(trimmed)) return null;
   return new Decimal(trimmed);
@@ -192,6 +210,7 @@ const PLAYER_BASE_CTE = `
       u.last_seen_at,
       u.notes,
       u.ai_character,
+      u.service_account,
       ${BAN_FIELDS_SQL},
       COALESCE(s.session_count, 0)::int AS session_count,
       s.last_activity_at,
@@ -351,6 +370,15 @@ export async function initAdminTables(pool) {
       applied_save_id INTEGER,
       applied_report JSONB
     );
+  `);
+
+  /*
+   * note — причина, которую администратор написал игроку. announced = FALSE — начислено прямо в сейв, пока игрока не было:
+   * партия при входе уже другая, и сказать об этом некому, кроме этой строки (bigplan 77).
+   */
+  await pool.query(`
+    ALTER TABLE player_grants ADD COLUMN IF NOT EXISTS note TEXT;
+    ALTER TABLE player_grants ADD COLUMN IF NOT EXISTS announced BOOLEAN NOT NULL DEFAULT TRUE;
   `);
 
   await pool.query(`
@@ -638,10 +666,14 @@ export function createAdminRoutes(app, pool, authMiddleware) {
 
   app.get('/api/admin/overview', authMiddleware, guard('moderator'), route(async (_req, res) => {
     await syncPlayTime(pool);
-    const [players, market, topTraders, p2p, oracle, dbSize, tables] = await Promise.all([
+    const [attention, players, market, topTraders, p2p, oracle, dbSize, tables] = await Promise.all([
+      readAttention(pool),
       pool.query(`
         SELECT
           (SELECT COUNT(*)::int FROM users WHERE NOT service_account) AS total_players,
+          (SELECT COUNT(*)::int FROM users WHERE ai_character IS NOT NULL) AS character_count,
+          (SELECT COUNT(*)::int FROM users
+             WHERE last_seen_at >= date_trunc('day', NOW()) AND NOT service_account) AS played_today,
           (SELECT COUNT(DISTINCT user_id)::int FROM sessions
              WHERE expires_at > NOW() AND last_activity_at > NOW() - ${ONLINE_WINDOW}) AS online_now,
           (SELECT COUNT(*)::int FROM users WHERE created_at >= date_trunc('day', NOW()) AND NOT service_account) AS registered_today,
@@ -681,9 +713,11 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       `),
       pool.query(`
         SELECT t.player_id, ${playerNameSql('u')} AS player_name, u.email, t.total_volume::text AS total_volume,
-               t.total_trades, t.successful_trades
+               t.total_trades, t.successful_trades, (u.ai_character IS NOT NULL) AS is_character
         FROM traders t
         LEFT JOIN users u ON u.id = t.player_id
+        -- Счёт трейдера заводится при первом входе на биржу: без сделок в «топе» стоять нечему.
+        WHERE t.total_volume > 0
         ORDER BY t.total_volume DESC NULLS LAST, t.total_trades DESC
         LIMIT 10
       `),
@@ -725,8 +759,11 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     res.json({
       ok: true,
       generatedAt: new Date().toISOString(),
+      attention,
       players: {
         total: p.total_players,
+        characters: p.character_count,
+        playedToday: p.played_today,
         onlineNow: p.online_now,
         registeredToday: p.registered_today,
         registered7d: p.registered_7d,
@@ -759,6 +796,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
           totalVolume: r.total_volume,
           totalTrades: r.total_trades,
           successfulTrades: r.successful_trades,
+          isCharacter: r.is_character,
         })),
       },
       p2p: {
@@ -812,13 +850,12 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     }
 
     const statusFilter = String(status);
-    if (statusFilter === 'online') where.push('online = true');
-    else if (statusFilter === 'banned') where.push('is_banned = true');
-    else if (statusFilter === 'staff') where.push(`role <> 'player'`);
-    else if (statusFilter !== 'all') {
-      bad(res, 400, 'INVALID_STATUS', 'status должен быть одним из: all, online, banned, staff.');
+    const filterSql = hasOwn(PLAYER_FILTERS, statusFilter) ? PLAYER_FILTERS[statusFilter] : null;
+    if (filterSql === null) {
+      bad(res, 400, 'INVALID_STATUS', `status должен быть одним из: ${Object.keys(PLAYER_FILTERS).join(', ')}.`);
       return;
     }
+    if (filterSql) where.push(filterSql);
 
     params.push(limit, offset);
     await syncPlayTime(pool);
@@ -1364,6 +1401,8 @@ export function createAdminRoutes(app, pool, authMiddleware) {
      * игнорируется молча: старая админка на новом сервере должна продолжать работать.
      */
     const { slotId, credits, researchPoints, influence, resources } = body;
+    // Причину видит игрок: «Изменение от администратора» без неё читалось как сбой (bigplan 77).
+    const note = typeof body.note === 'string' ? body.note.replace(/\s+/g, ' ').trim().slice(0, GRANT_NOTE_LIMIT) || null : null;
 
     // 1. Разбираем и валидируем величины ДО любых записей.
     const deltas = {};
@@ -1371,7 +1410,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       if (raw === undefined || raw === null) continue;
       const parsed = parseAmount(raw);
       if (!parsed) {
-        bad(res, 400, 'INVALID_AMOUNT', `Некорректное значение для ${field}: ожидается десятичная строка.`);
+        bad(res, 400, 'INVALID_AMOUNT', `${GRANT_FIELD_NAMES[field]}: это не число.`);
         return;
       }
       deltas[field] = parsed;
@@ -1395,7 +1434,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         }
         const parsed = parseAmount(resources[key]);
         if (!parsed) {
-          bad(res, 400, 'INVALID_AMOUNT', `Некорректное значение для ресурса ${key}.`);
+          bad(res, 400, 'INVALID_AMOUNT', `Количество ресурса «${key}» — не число.`);
           return;
         }
         resourceDeltas[key] = parsed;
@@ -1403,7 +1442,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     }
 
     if (Object.keys(deltas).length === 0 && Object.keys(resourceDeltas).length === 0) {
-      bad(res, 400, 'NOTHING_TO_GRANT', 'Укажите credits, researchPoints, influence или resources.');
+      bad(res, 400, 'NOTHING_TO_GRANT', 'Впишите хотя бы одно количество.');
       return;
     }
 
@@ -1454,10 +1493,10 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     if (activeSessions > 0) {
       const queuedDeltas = buildGrantDeltas(deltas, resourceDeltas);
       const inserted = await pool.query(
-        `INSERT INTO player_grants (user_id, slot_id, deltas, admin_id, admin_email)
-         VALUES ($1, $2, $3::jsonb, $4, $5)
+        `INSERT INTO player_grants (user_id, slot_id, deltas, admin_id, admin_email, note)
+         VALUES ($1, $2, $3::jsonb, $4, $5, $6)
          RETURNING id, created_at`,
-        [target.id, effectiveSlotId, JSON.stringify(queuedDeltas), req.userId, req.userEmail ?? null]
+        [target.id, effectiveSlotId, JSON.stringify(queuedDeltas), req.userId, req.userEmail ?? null, note]
       );
       const grantId = String(inserted.rows[0].id);
 
@@ -1479,6 +1518,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         slotId: effectiveSlotId,
         activeSessions,
         streamConnected,
+        note,
         requested: queuedDeltas,
       });
 
@@ -1561,6 +1601,23 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         [JSON.stringify(patch.data), saveRow.id]
       );
       const newRevision = patched.rows[0]?.revision ?? null;
+
+      /*
+       * Считаем ФАКТИЧЕСКОЕ изменение как after - before, а не берём info.delta: для ресурса, обрезанного складом,
+       * delta — это запрошенная величина, а сохранилось меньше. Отправив её, мы бы начислили клиенту больше, чем в БД.
+       */
+      const appliedDeltas = Object.fromEntries(
+        Object.entries(patch.applied).map(([field, info]) => [field, new Decimal(info.after).sub(new Decimal(info.before)).toString()])
+      );
+      // Игрок узнает о выдаче при входе. Той же транзакцией: сообщение без начисления было бы обещанием.
+      await client.query(
+        `INSERT INTO player_grants (user_id, slot_id, deltas, admin_id, admin_email, note, applied_at, applied_save_id, applied_report, announced)
+         VALUES ($1, $2, $3::jsonb, $4, $5, $6, NOW(), $7, $8::jsonb, $9)`,
+        [
+          target.id, saveRow.slot_id, JSON.stringify(buildGrantDeltas(deltas, resourceDeltas)), req.userId, req.userEmail ?? null,
+          note, saveRow.id, JSON.stringify({ applied: appliedDeltas, clamped: patch.clamped }), streamConnected,
+        ]
+      );
       await client.query('COMMIT');
 
       /*
@@ -1579,24 +1636,12 @@ export function createAdminRoutes(app, pool, authMiddleware) {
        */
       let pushedToClient = false;
       if (streamConnected) {
-        /*
-         * Считаем ФАКТИЧЕСКОЕ изменение как after - before, а не берём info.delta.
-         * Разница есть: для ресурса, обрезанного по вместимости склада, delta — это запрошенная
-         * величина, а сохранилось меньше. Отправив delta, мы бы начислили клиенту больше, чем
-         * лежит в БД, и расхождение уехало бы в следующее автосохранение.
-         */
-        const appliedDeltas = {};
-        for (const [field, info] of Object.entries(patch.applied)) {
-          const effective = new Decimal(info.after).sub(new Decimal(info.before));
-          if (effective.eq(0)) continue;
-          appliedDeltas[field] = effective.toString();
-        }
         realtimeHub.sendToUser(target.id, 'admin.grant.applied', {
           grantId: `${saveRow.id}:${Date.now()}`,
           saveId: saveRow.id,
           slotId: saveRow.slot_id,
           revision: newRevision,
-          deltas: appliedDeltas,
+          deltas: Object.fromEntries(Object.entries(appliedDeltas).filter(([, delta]) => !new Decimal(delta).eq(0))),
           clamped: patch.clamped,
         });
         pushedToClient = true;
@@ -1610,6 +1655,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
         activeSessions,
         streamConnected,
         pushedToClient,
+        note,
         requested: {
           credits: deltas.credits?.toString() ?? null,
           researchPoints: deltas.researchPoints?.toString() ?? null,
@@ -1777,6 +1823,17 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       params.push(targetId);
       where.push(`a.target_user_id = $${params.length}`);
     }
+    // Номера игрока никто не помнит: ищут по почте или имени — и того, кого касалась запись, и того, кто её сделал.
+    for (const [text, id, email] of [
+      [req.query.target, 'a.target_user_id', `a.details->>'email'`],
+      [req.query.admin, 'a.admin_id', 'a.admin_email'],
+    ]) {
+      const wanted = typeof text === 'string' ? text.trim().slice(0, 100) : '';
+      if (!wanted) continue;
+      params.push(`%${likeEscape(wanted)}%`);
+      where.push(`(${email} ILIKE $${params.length} OR ${id} IN (
+        SELECT u.id FROM users u WHERE u.email ILIKE $${params.length} OR ${playerNameSql('u')} ILIKE $${params.length}))`);
+    }
     if (req.query.action !== undefined && String(req.query.action).trim() !== '') {
       params.push(String(req.query.action).trim().slice(0, 100));
       where.push(`a.action = $${params.length}`);
@@ -1785,7 +1842,7 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     params.push(limit, offset);
     const result = await pool.query(
       `SELECT a.id, a.admin_id, a.admin_email, a.action, a.target_user_id, a.details, a.ip_address, a.created_at,
-              tu.email AS target_email,
+              tu.email AS target_email, ${playerNameSql('tu')} AS target_name,
               COUNT(*) OVER ()::int AS total_count
        FROM admin_audit_log a
        LEFT JOIN users tu ON tu.id = a.target_user_id
@@ -1821,43 +1878,50 @@ export function createAdminRoutes(app, pool, authMiddleware) {
     res.json({ ok: true, announcements: result.rows });
   }));
 
-  app.post('/api/admin/announcements', authMiddleware, guard('admin'), mutationLimiter, route(async (req, res) => {
+  /** Поля объявления из запроса — одни и для нового, и для правки. null — отказ уже отправлен. */
+  function readAnnouncement(req, res) {
     const { title, body, severity = 'info', expiresAt = null, active = true } = req.body ?? {};
 
     if (typeof title !== 'string' || title.trim().length === 0 || title.trim().length > 200) {
       bad(res, 400, 'INVALID_TITLE', 'Заголовок обязателен (до 200 символов).');
-      return;
+      return null;
     }
     if (typeof body !== 'string' || body.trim().length === 0 || body.trim().length > 5000) {
       bad(res, 400, 'INVALID_BODY', 'Текст обязателен (до 5000 символов).');
-      return;
+      return null;
     }
     if (!SEVERITIES.includes(String(severity))) {
       bad(res, 400, 'INVALID_SEVERITY', `severity должен быть одним из: ${SEVERITIES.join(', ')}.`);
-      return;
+      return null;
     }
     let expires = null;
     if (expiresAt !== null && expiresAt !== undefined && expiresAt !== '') {
       const date = new Date(expiresAt);
       if (Number.isNaN(date.getTime())) {
-        bad(res, 400, 'INVALID_EXPIRES_AT', 'expiresAt должен быть корректной датой.');
-        return;
+        bad(res, 400, 'INVALID_EXPIRES_AT', 'Срок — не дата: выберите её ещё раз.');
+        return null;
       }
       expires = date.toISOString();
     }
+    return { title: title.trim(), body: body.trim(), severity: String(severity), active: active !== false, expires };
+  }
+
+  app.post('/api/admin/announcements', authMiddleware, guard('admin'), mutationLimiter, route(async (req, res) => {
+    const input = readAnnouncement(req, res);
+    if (!input) return;
 
     const result = await pool.query(
       `INSERT INTO admin_announcements (title, body, severity, active, created_by, expires_at)
        VALUES ($1, $2, $3, $4, $5, $6::timestamptz)
        RETURNING id, title, body, severity, active, created_by, created_at, expires_at`,
-      [title.trim(), body.trim(), String(severity), active !== false, req.userId, expires]
+      [input.title, input.body, input.severity, input.active, req.userId, input.expires]
     );
 
     await audit(req, 'announcement.create', null, {
       announcementId: result.rows[0].id,
       title: result.rows[0].title,
       severity: result.rows[0].severity,
-      expiresAt: expires,
+      expiresAt: input.expires,
     });
 
     // Кто в игре — видит сразу: баннер читал список один раз, при запуске (аудит 12.2026, п. 98).
@@ -1866,6 +1930,31 @@ export function createAdminRoutes(app, pool, authMiddleware) {
       : 0;
 
     res.json({ ok: true, announcement: result.rows[0], delivered });
+  }));
+
+  /** Опечатку раньше исправляли удалением и новым объявлением — и закрытое игроком вставало перед ним второй раз. */
+  app.put('/api/admin/announcements/:id', authMiddleware, guard('admin'), mutationLimiter, route(async (req, res) => {
+    const id = parseId(req.params.id);
+    if (id === null) {
+      bad(res, 400, 'INVALID_ID', 'Некорректный идентификатор объявления.');
+      return;
+    }
+    const input = readAnnouncement(req, res);
+    if (!input) return;
+    const result = await pool.query(
+      `UPDATE admin_announcements SET title = $2, body = $3, severity = $4, expires_at = $5::timestamptz WHERE id = $1
+       RETURNING id, title, body, severity, active, created_by, created_at, expires_at`,
+      [id, input.title, input.body, input.severity, input.expires]
+    );
+    if (result.rowCount === 0) {
+      bad(res, 404, 'ANNOUNCEMENT_NOT_FOUND', 'Объявление не найдено.');
+      return;
+    }
+    await audit(req, 'announcement.update', null, {
+      announcementId: id, title: input.title, severity: input.severity, expiresAt: input.expires,
+    });
+    realtimeHub.broadcast('announcement.changed', { id });
+    res.json({ ok: true, announcement: result.rows[0] });
   }));
 
   app.delete('/api/admin/announcements/:id', authMiddleware, guard('admin'), mutationLimiter, route(async (req, res) => {
@@ -2018,22 +2107,35 @@ export function createAdminRoutes(app, pool, authMiddleware) {
    */
   app.get('/api/grants/pending', authMiddleware, route(async (req, res) => {
     const result = await pool.query(
-      `SELECT id, slot_id, deltas, created_at
+      `SELECT id, slot_id, deltas, note, created_at, applied_at IS NOT NULL AS done, applied_report
          FROM player_grants
-        WHERE user_id = $1 AND applied_at IS NULL
+        WHERE user_id = $1 AND (applied_at IS NULL OR NOT announced)
         ORDER BY id ASC
         LIMIT 100`,
       [req.userId]
     );
+    const describe = (r) => ({
+      grantId: String(r.id),
+      slotId: r.slot_id,
+      deltas: r.deltas,
+      note: r.note,
+      createdAt: new Date(r.created_at).getTime(),
+    });
     res.json({
       ok: true,
-      grants: result.rows.map((r) => ({
-        grantId: String(r.id),
-        slotId: r.slot_id,
-        deltas: r.deltas,
-        createdAt: new Date(r.created_at).getTime(),
-      })),
+      grants: result.rows.filter((r) => !r.done).map(describe),
+      // Уже лежит в сейве, осталось сказать. Отдельным полем: вкладка прежней сборки начислила бы это второй раз.
+      done: result.rows.filter((r) => r.done).map((r) => ({ ...describe(r), outcome: r.applied_report })),
     });
+  }));
+
+  /** Игрок увидел, что ему начислили без него. */
+  app.post('/api/grants/seen', authMiddleware, route(async (req, res) => {
+    const ids = Array.isArray(req.body?.grantIds)
+      ? req.body.grantIds.slice(0, 100).map(Number).filter((id) => Number.isSafeInteger(id) && id > 0)
+      : [];
+    await pool.query('UPDATE player_grants SET announced = TRUE WHERE user_id = $1 AND id = ANY($2::bigint[])', [req.userId, ids]);
+    res.json({ ok: true });
   }));
 
   /**
