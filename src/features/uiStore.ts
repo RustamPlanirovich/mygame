@@ -304,6 +304,9 @@ interface UiState {
   /** Открыть «Меню» с курсором в поиске: клавиша «/». Время — чтобы сработало и в уже открытом. */
   searchAt: number;
   openSearch: () => void;
+  /** Что ищут в «Меню». Живёт, пока ходят по найденному: «‹» возвращает к тому же списку. */
+  menuQuery: string;
+  setMenuQuery: (query: string) => void;
 
   settingsTab: SettingsTabId;
   setSettingsTab: (tab: SettingsTabId) => void;
@@ -368,13 +371,13 @@ export const useUiStore = create<UiState>((set, get) => ({
   // Закрыта и на компьютере: меню само открывалось при каждом входе, и базу за ним искали (bigplan 73).
   section: null,
   open: (section) => set((state) => goTo(state, section)),
-  close: () => set({ section: null, trail: [], viaMenu: false }),
+  close: () => set({ section: null, trail: [], viaMenu: false, menuQuery: '' }),
   toggle: (section) =>
-    set((state) => ({ ...(state.section === section ? { section: null } : opened(section)), trail: [], viaMenu: false })),
+    set((state) => ({ ...(state.section === section ? { section: null } : opened(section)), trail: [], viaMenu: false, menuQuery: '' })),
 
   trail: [],
   viaMenu: false,
-  clearTrail: () => set((state) => (state.trail.length === 0 && !state.viaMenu ? state : { trail: [], viaMenu: false })),
+  clearTrail: () => set((state) => (state.trail.length === 0 && !state.viaMenu ? state : { trail: [], viaMenu: false, menuQuery: '' })),
   openForTile: (panel) =>
     set((state) => ({
       ...(state.section === panel ? null : opened(panel)),
@@ -525,6 +528,8 @@ export const useUiStore = create<UiState>((set, get) => ({
 
   searchAt: 0,
   openSearch: () => set((state) => ({ ...goTo(state, 'menu'), searchAt: Date.now() })),
+  menuQuery: '',
+  setMenuQuery: (menuQuery) => set({ menuQuery }),
 
   settingsTab: 'gameplay',
   setSettingsTab: (settingsTab) => set((state) => (state.settingsTab === settingsTab ? state : { settingsTab })),

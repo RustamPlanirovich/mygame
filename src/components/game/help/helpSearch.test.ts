@@ -26,8 +26,8 @@ const places = (query: string, prestige?: number) => search(query, prestige).pla
 const names = (query: string, prestige?: number) => search(query, prestige).catalog.map((c) => c.name);
 
 /**
- * Вопросы, которые набирали на прохождении: первой обязана стоять статья об этом (bigplan 77). До этого верно отвечали
- * 16 из 38, а 13 заканчивались пустотой или чужой статьёй. Третья глава, как у того, кто спрашивал.
+ * Вопросы словами игрока: первой обязана стоять статья об этом (bigplan 77). До этого верно
+ * отвечали 16 из 38, а 13 заканчивались пустотой или чужой статьёй. Глава — третья: раздел «Политика» ещё закрыт.
  */
 const QUESTIONS: [string, article: string | null, place?: string, item?: string][] = [
   ['почему не копится железо', 'storage', 'warehouse', 'Руда'],

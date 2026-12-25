@@ -255,6 +255,8 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
   useEffect(() => {
     if (!isOpen) return;
     const focused = document.activeElement;
+    // «/» уже поставила курсор в поиск меню — заголовок его отбирал (bigplan 77).
+    if (headerRef.current?.contains(focused)) return;
     cameFrom.current = focused instanceof HTMLElement && focused !== document.body ? focused : null;
     // Нажатие по карте фокуса не ставит, и забирать его у неё незачем.
     if (cameFrom.current) headerRef.current?.focus({ preventScroll: true });
@@ -326,14 +328,14 @@ export function SidePanel({ streamOnline = true }: { streamOnline?: boolean }) {
     return id ? (s.buildings.find((b) => b.id === id)?.name ?? null) : null;
   });
 
-  // Поиск в шапке «Меню»: ушли из меню — следующий раз с чистого поля.
-  const [menuQuery, setMenuQuery] = useState('');
+  const menuQuery = useUiStore((s) => s.menuQuery);
   const [enterAt, setEnterAt] = useState(0);
+  // Вернулись к найденному — прежний Enter не должен снова увести на первую строку.
   useEffect(() => {
-    if (section !== 'menu') setMenuQuery('');
+    if (section !== 'menu') setEnterAt(0);
   }, [section]);
   const typeMenuQuery = (query: string) => {
-    setMenuQuery(query);
+    useUiStore.getState().setMenuQuery(query);
     setEnterAt(0);
   };
 
