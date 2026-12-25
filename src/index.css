@@ -901,10 +901,11 @@
     padding-block: 12px;
     margin-block: -10px;
   }
-  /* «1», «10», «×2»: по высоте палец попадал, по ширине — в соседа. */
-  .segmented button,
-  .btn:not(.btn-xs) {
-    min-width: 44px;
+  /* «1», «10»: по высоте палец попадал, по ширине — в соседа. Не min-width: с ним длинная подпись рядом сжималась и обрезалась. */
+  .segmented-item::after {
+    display: block;
+    width: 24px;
+    content: '';
   }
 }
 

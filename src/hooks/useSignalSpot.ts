@@ -4,7 +4,7 @@ import { signalSpot, type Footprint } from '../core/math/signalSpot';
 const GAP_PX = 8;
 const MEASURE_MS = 250;
 /** Всё, что на карте нажимают и читают: цель, плашки, строка ИКАРа с мини-картой, «К базе», полоса кнопок, сообщения. */
-const OBSTACLES = '.hud-guide > *, [data-map-notice] > *, .hud-corner > *, .hud-dock > *, .hud-rail, [data-map-toasts] > *';
+const OBSTACLES = '.hud-guide > *, [data-map-notice] > *, .hud-corner > *, .hud-dock > *, [data-map-dock], .hud-rail, [data-map-toasts] > *';
 
 /**
  * Место кружка сигнала. Меряем по экрану: карточку цели разворачивают, а ИКАР говорит то строкой, то абзацем. Кружок,
