@@ -11,6 +11,7 @@
  * «Творческий режим», выбранный вчера, начинался по нажатию «Престиж».
  */
 
+import type Decimal from 'break_eternity.js';
 import type { GameState } from '../gameTypes';
 import type { MapId } from '../gameTypes.maps';
 import {
@@ -24,6 +25,7 @@ import { SANDBOX_RULES, getMapDefinition, isSandboxMap } from '../constants/maps
 import { GAME_ENDINGS, MEGASTRUCTURES, achievedEndingIds } from '../constants/megastructures';
 import {
   getTotalPrestigeBonuses,
+  formatRound,
   qpPerEnding,
   quantumPointBreakdown,
   quantumPointSources,
@@ -35,6 +37,10 @@ import { plural } from '../i18n/plural';
 import { formatMultiplier } from '../math/format';
 import { calculateMaxSlots } from '../../utils/artifactHelpers';
 import { formatPoints } from './confirmTexts';
+import { prestigeEffectLines } from './prestigeShop';
+import { shopPromise } from './quantumOutlook';
+import { runStartNow } from './runStart';
+import { chapterPrize } from './scenarioGoal';
 import { hasFunds } from './funding';
 import { resolveRunMap } from './mapRun';
 
@@ -63,6 +69,8 @@ export interface RestartSummary {
   sandbox: string | null;
   keep: string[];
   lose: string[];
+  /** Что откроет и чем заплатит глава — ради этого и перезапускают (bigplan 77). */
+  chapter: string[];
   /** «Получите» престижа таблицей: из чего сложились очки. У остальных перезапусков — пусто, говорит `prize`. */
   rows: RestartRow[];
   /** «Получите» коротко: в вопросе разложение на слагаемые читать некогда. */
@@ -70,6 +78,8 @@ export interface RestartSummary {
 }
 
 const count = (n: number, one: string, few: string, many: string): string => `${formatPoints(n)} ${plural(n, one, few, many)}`;
+/** Три знака: штраф ×0.606 на экране был «×0.61», и сумма при пересчёте не сходилась (bigplan 77). */
+const factor = (value: number): string => `×${Number(value.toFixed(3))}`;
 const times = (value: number): string => formatMultiplier(value);
 const plus = (qp: number): string => (qp > 0 ? `+${formatPoints(qp)}` : '0');
 const upperFirst = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
@@ -161,6 +171,19 @@ export function prestigeSummary({ state, target, losses, points, multiplier, has
   const sources = quantumPointSources(points);
   const sourceIds = new Set<string>(sources.map((source) => source.id));
   const gain = Math.floor(breakdown.total * multiplier);
+  // Стартовый подарок в очки не идёт: в шапке 1.67K влияния, а здесь 1.17K — и почему, не говорил никто (bigplan 77).
+  const gift = runStartNow(state);
+  const gifts: Partial<Record<string, { gift: Decimal; own: Decimal }>> = {
+    credits: { gift: gift.credits, own: points.runCredits },
+    research: { gift: gift.researchPoints, own: points.researchPoints },
+    influence: { gift: gift.influence, own: points.influence },
+  };
+  // Тысяча ₡ рядом с миллионом ничего не объясняет: говорим о подарке, только когда он заметен.
+  const giftNote = (id: string) => {
+    const row = gifts[id];
+    return row && row.own.gt(0) && row.gift.gte(row.own.mul(0.1)) ? `без стартовых ${formatRound(row.gift)}` : '';
+  };
+  const promise = shopPromise(state.prestige, state.prestige.availableQuantumPoints + gain, achievedEndingIds(state));
   const upgrades = Object.values(state.prestige.upgrades).filter((level) => (level ?? 0) > 0).length;
   const blueprints = state.prestige.blueprints?.length ?? 0;
   const endings = achievedEndingIds(state).length;
@@ -183,7 +206,12 @@ export function prestigeSummary({ state, target, losses, points, multiplier, has
     lose: lostByAnyRestart(state, losses, retainedByUpgrades(state)),
     rows: [
       // Пять источников, которые растит сам игрок, — всегда: ноль тоже ответ, чем поднять число (bigplan 73).
-      ...sources.map(({ label, amount, tariff, qp }) => ({ label: `${label} ${amount}`, note: tariff, value: plus(qp), idle: qp === 0 })),
+      ...sources.map(({ id, label, amount, tariff, qp, next }) => ({
+        label: `${label} ${amount}`,
+        note: [giftNote(id), tariff, next].filter(Boolean).join(' · '),
+        value: plus(qp),
+        idle: qp === 0,
+      })),
       ...breakdown.terms
         .filter((term) => !sourceIds.has(term.id))
         .map((term) => ({ label: upperFirst(term.label), note: '', value: plus(term.qp) })),
@@ -191,15 +219,16 @@ export function prestigeSummary({ state, target, losses, points, multiplier, has
         ? [{ label: `Галактики, оплаченные раньше: ${paidGalaxies}`, note: 'платят один раз до вознесения', value: '0', idle: true }]
         : []),
       ...(state.prestige.prestigeCount > 0
-        ? [{ label: 'Штраф за повторы', note: count(state.prestige.prestigeCount, 'престиж', 'престижа', 'престижей'), value: `×${breakdown.penalty.toFixed(2)}` }]
+        ? [{ label: 'Штраф за повторы', note: count(state.prestige.prestigeCount, 'престиж', 'престижа', 'престижей'), value: factor(breakdown.penalty) }]
         : []),
       ...(breakdown.chapterBonus > 0 ? [{ label: 'Глава пройдена', note: 'вне штрафа', value: plus(breakdown.chapterBonus) }] : []),
       ...(multiplier !== 1
-        ? [{ label: 'Множители', note: 'артефакты, вознесение, повторяемые исследования, галактики', value: `×${multiplier.toFixed(2)}` }]
+        ? [{ label: 'Множители', note: 'артефакты, вознесение, повторяемые исследования, галактики', value: factor(multiplier) }]
         : []),
       { label: 'Итого', note: '', value: `${formatPoints(gain)} QP` },
     ],
-    prize: [`${formatPoints(gain)} Quantum Points`],
+    chapter: chapterPrize(state),
+    prize: [`${formatPoints(gain)} QP — очки перезапуска${promise && `, ${promise}`}`, ...chapterPrize(state)],
   };
 }
 
@@ -257,8 +286,9 @@ export function ascensionSummary({ state, losses, gain, hasAdvisor }: AscensionF
   const levels = Object.values(repeatableResearch.researches).reduce((sum, level) => sum + level, 0);
   const fundedRepeatable = Object.values(repeatableResearch.funds).some((funds) => funds && hasFunds(funds));
   const closing = sectionsClosedByAscension(state);
+  const effects = prestigeEffectLines(getTotalPrestigeBonuses(prestige)).map((line) => line.text);
   const reward = [
-    `Ascension Points: ${formatPoints(gain)}, станет ${formatPoints(ascension.ascensionPoints + gain)}`,
+    `+${formatPoints(gain)} AP (Ascension Points), станет ${formatPoints(ascension.ascensionPoints + gain)}`,
     ...ascensionRewardLines(ascension.ascensionCount + 1, ascension.upgrades),
     'история — с первой главы: её цели и награды придут снова',
   ];
@@ -272,8 +302,11 @@ export function ascensionSummary({ state, losses, gain, hasAdvisor }: AscensionF
       ...keptByAnyRestart(state, hasAdvisor),
     ],
     lose: [
-      `Quantum Points: ${formatPoints(prestige.availableQuantumPoints)}, очки этого забега на счёт не придут`,
-      ...(upgrades > 0 ? [`улучшения престижа: ${count(upgrades, 'купленное', 'купленных', 'купленных')}`] : []),
+      `${formatPoints(prestige.availableQuantumPoints)} QP со счёта, очки этого забега тоже не придут`,
+      // «3 купленных» не говорило, что пропадёт: называем сами прибавки (bigplan 77).
+      ...(upgrades > 0
+        ? [`улучшения престижа: ${count(upgrades, 'купленное', 'купленных', 'купленных')}${effects.length > 0 ? ` (${effects.join('; ')})` : ''}`]
+        : []),
       ...(blueprints > 0 ? [`квантовые чертежи: ${blueprints} — их покупают заново`] : []),
       ...(endings.length > 0
         ? [
@@ -291,6 +324,7 @@ export function ascensionSummary({ state, losses, gain, hasAdvisor }: AscensionF
       ...(closing.length > 0 ? [`разделы закроются до своих глав: ${closedSectionsText(closing)}`] : []),
       ...lostByAnyRestart(state, losses, NOTHING_RETAINED),
     ],
+    chapter: [],
     rows: [],
     prize: reward,
   };
@@ -315,6 +349,7 @@ export function sandboxExitSummary({ state, target, losses, hasAdvisor }: Sandbo
       ...keptByAnyRestart(state, hasAdvisor),
     ],
     lose: lostByAnyRestart(state, losses, { ...retainedByUpgrades(state), stockPercent: 0 }),
+    chapter: [],
     rows: [],
     prize: nothing,
   };

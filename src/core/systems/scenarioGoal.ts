@@ -308,6 +308,17 @@ export function restartOpens(state: GameState): string | null {
   return left === 1 ? `Откроется ${name}` : `До следующей главы перезапусков: ${left}. Потом — ${name}`;
 }
 
+/** Ради чего перезапускать: следующая глава и награда за пройденную, если её ещё не платили (bigplan 77). */
+export function chapterPrize(state: GameState): string[] {
+  const opens = restartOpens(state);
+  const final = SCENARIO.find((step) => step.id === CHAPTER_FINAL_STEP_ID);
+  const paid = state.scenario.completedIds.includes(CHAPTER_FINAL_STEP_ID);
+  return [
+    ...(opens ? [opens] : []),
+    ...(final?.reward && !paid ? [`за пройденную главу: ${rewardText(final.reward)}`] : []),
+  ];
+}
+
 function restartGoal(state: GameState, chapter: Chapter, next: Chapter): Pick<ScenarioGoal, 'task' | 'title' | 'why'> {
   const restarts = Math.max(1, next.prestigeRequired - state.prestige.prestigeCount);
   const opens = chapterOpens(next, state.buildings);

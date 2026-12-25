@@ -4,24 +4,41 @@
  *
  * Усиления за AP поднимаются наверх, когда на них есть очки: после вознесения сюда приходят именно за ними.
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useGameStore } from '../../../features/gameStore';
 import { askConfirm } from '../../../features/confirmStore';
 import { ascendWithCopy } from '../../../features/ascend';
+import { prestigeForecast } from '../../../features/prestigeForecast';
 import { ascensionSummaryNow } from '../../../features/restartFacts';
-import { ASCENSION_UNLOCKS, ASCENSION_UPGRADES, ascensionRunMultipliers, ascensionStatus } from '../../../core/constants/ascension';
+import {
+  ASCENSION_UNLOCKS,
+  ASCENSION_UPGRADES,
+  ascensionGain,
+  ascensionRunMultipliers,
+  ascensionStatus,
+  nextAscensionGain,
+} from '../../../core/constants/ascension';
 import { isSandboxMap } from '../../../core/constants/maps';
+import { MEGASTRUCTURES } from '../../../core/constants/megastructures';
+import type { GameState, MegastructureId } from '../../../core/gameTypes';
+import { roughTime } from '../../../core/i18n/roughTime';
 import { formatMultiplier, formatNumber, formatPercent } from '../../../core/math/format';
 import { formatPoints } from '../../../core/systems/confirmTexts';
+import { formatRemaining, remainingMs } from '../../../core/systems/jobs';
+import { megastructureTechnologies } from '../../../core/systems/megastructureAccess';
+import { currentMegastructure, fundingProgress } from '../../../core/systems/megastructureFunding';
+import { fastestSource, secondsUntil } from '../../../core/systems/quantumOutlook';
+import { calculateArtifactBonuses } from '../../../utils/artifactHelpers';
 import { restartQuestion } from '../../../core/systems/restartSummary';
 import { useNowTicker } from '../../../hooks/useNowTicker';
 import { ActionButton, Fold, Meter } from '../../ui';
 import { GameIcon } from '../../ui/icons';
 import { OutcomeBlocks } from '../OutcomeBlocks';
 import { PlaceLink } from '../PlaceLink';
+import { TechLink } from '../TechLink';
 import { BottomBar } from './BottomBar';
 
-function Need({ label, have, need, met }: { label: React.ReactNode; have: number; need: number; met: boolean }) {
+function Need({ label, have, need, met, note }: { label: ReactNode; have: number; need: number; met: boolean; note?: ReactNode }) {
   return (
     <li>
       <div className="flex items-baseline justify-between gap-3">
@@ -33,8 +50,74 @@ function Need({ label, have, need, met }: { label: React.ReactNode; have: number
         </span>
       </div>
       {!met && <Meter value={have} max={need} tone="warning" className="mt-1" />}
+      {!met && note && <p className="mt-1 leading-snug text-content-secondary">{note}</p>}
     </li>
   );
+}
+
+/** Час — чтобы ответить и тогда, когда до порога уже минута. */
+const HOUR = 3600;
+
+/**
+ * Числа для «сейчас или подождать» (bigplan 77): «48 377 из 100 000» стояло без срока, кнопка до порога обещала
+ * +4 AP, которых вознесение не даёт никогда, а когда прибавка вырастет, говорила одна справка.
+ */
+function outlook(state: GameState, needs: ReturnType<typeof ascensionStatus>) {
+  const { have, need, earned } = needs.quantumPoints;
+  const { input, inputAt, at } = prestigeForecast(state);
+  const total = (seconds: number) => earned + at(seconds);
+  const { ascensionPoints: artifacts } = calculateArtifactBonuses(state.artifacts.discovered, state.artifacts.equipped);
+  const { ascensionCount } = state.ascension;
+  // До порога вознестись нельзя: считаем с него, а не с набранного.
+  const from = Math.max(have, need);
+  const next = nextAscensionGain(from, ascensionCount, artifacts);
+  const seconds = secondsUntil(total, need);
+  return {
+    gain: ascensionGain(from, ascensionCount, artifacts),
+    next: { ...next, seconds: secondsUntil(total, next.at) },
+    seconds,
+    fastest: fastestSource(input, inputAt(Math.max(HOUR, seconds ?? HOUR))),
+  };
+}
+
+function PointsNote({ seconds, fastest }: { seconds: number | null; fastest: string | null }) {
+  return (
+    <>
+      {seconds === null ? 'При нынешних ставках — больше месяца' : `Ещё ≈ ${roughTime(seconds)}, если не перезапускаться`}
+      {fastest && `; больше всего даёт ${fastest}`}.
+    </>
+  );
+}
+
+/** Какая мегаструктура следующая: строится, оплачивается или ждёт технологии. */
+function MegastructureNote({ state }: { state: GameState }) {
+  const { megastructures, research, politics } = state;
+  const job = megastructures.constructionQueue[0];
+  const build = { to: 'megastructures', tab: 'build' } as const;
+  if (job) {
+    return (
+      <>
+        Строится <PlaceLink target={build}>«{MEGASTRUCTURES[job.megastructureId].name}»</PlaceLink>, осталось{' '}
+        {formatRemaining(remainingMs(job, Date.now()))}.
+      </>
+    );
+  }
+  const technologies = (id: MegastructureId) => megastructureTechnologies(id, research.technologies, politics.activePolicies);
+  const current = currentMegastructure(megastructures, technologies);
+  if (current) {
+    return (
+      <>
+        Дальше <PlaceLink target={build}>«{MEGASTRUCTURES[current].name}»</PlaceLink>: отстающая позиция внесена на{' '}
+        {Math.floor(fundingProgress(current, megastructures) * 100)} %.
+      </>
+    );
+  }
+  const locked = Object.values(MEGASTRUCTURES).find(({ id }) => !megastructures.built[id]);
+  return locked ? (
+    <>
+      «{locked.name}» откроет технология <TechLink id={locked.requiredTechnology} />.
+    </>
+  ) : null;
 }
 
 function AscensionUpgrades() {
@@ -120,12 +203,14 @@ export function AscensionTab() {
   const view = useMemo(() => {
     const state = useGameStore.getState();
     // Те же требования проверяет стор (checkAscensionRequirements).
-    return { needs: ascensionStatus(state), summary: ascensionSummaryNow(), gain: state.calculateAscensionGain() };
+    const needs = ascensionStatus(state);
+    return { state, needs, summary: ascensionSummaryNow(), ...outlook(state, needs) };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- раз в секунду и сразу после покупки за AP
   }, [second, upgrades]);
   const { prestiges, quantumPoints, megastructures, met } = view.needs;
   const canAscend = met && !inSandbox;
-  const hasPoints = Object.values(ASCENSION_UPGRADES).some((upgrade) => upgrade.cost <= points);
+  // Место усилений — на всё время, пока вкладка открыта: с последним очком они уезжали вниз из-под курсора (bigplan 77).
+  const [upgradesFirst] = useState(() => Object.values(ASCENSION_UPGRADES).some((upgrade) => upgrade.cost <= points));
 
   // Вознесение стирало всё одним кликом (аудит 12.2026, п. 127): спрашиваем всегда, а копию партии кладём сами.
   const confirmAscension = async () => {
@@ -155,38 +240,50 @@ export function AscensionTab() {
 
   return (
     <div className="space-y-4">
-      {hasPoints && <AscensionUpgrades />}
+      {upgradesFirst && <AscensionUpgrades />}
       <section>
         <h3 className="mb-1.5 text-sm font-semibold text-content-primary">
           {met ? 'Всё готово' : 'Чего не хватает'}
         </h3>
         <ul className="space-y-2 text-[0.75rem]">
           <Need label="Престижей" {...prestiges} />
-          <Need label="Quantum Points с прошлого вознесения" {...quantumPoints} />
+          <Need
+            label="Quantum Points (QP) с прошлого вознесения"
+            {...quantumPoints}
+            note={<PointsNote seconds={view.seconds} fastest={view.fastest} />}
+          />
           <Need
             label={<PlaceLink target={{ to: 'megastructures', tab: 'build' }}>Мегаструктур в этом забеге</PlaceLink>}
             {...megastructures}
+            note={<MegastructureNote state={view.state} />}
           />
         </ul>
         {/* Из чего сложилась сумма: QP этого забега ещё не на счёте, но в требование уже идут (bigplan 72). */}
         <p className="mt-1.5 text-[0.75rem] leading-snug text-content-muted">
-          Quantum Points: {formatPoints(quantumPoints.earned)} зачислено престижами + {formatPoints(quantumPoints.pending)} дал бы
+          QP: {formatPoints(quantumPoints.earned)} зачислено престижами + {formatPoints(quantumPoints.pending)} дал бы
           престиж сейчас.
           {megastructures.have > 0 && ' Перезапускаться ради них не нужно: престиж снёс бы мегаструктуры.'} При вознесении QP
           этого забега на счёт не придут.
         </p>
       </section>
       <OutcomeBlocks blocks={restartQuestion(view.summary).blocks} className="rounded border border-edge p-2.5" />
-      {!hasPoints && <AscensionUpgrades />}
+      {!upgradesFirst && <AscensionUpgrades />}
       <AscensionUnlockList />
       <BottomBar>
+        {!inSandbox && (
+          <p className="mb-1.5 text-[0.75rem] leading-snug text-content-secondary">
+            {met ? 'Сейчас' : 'На пороге'} +{formatPoints(view.gain)} AP. +{formatPoints(view.next.gain)} AP — при{' '}
+            {formatPoints(view.next.at)} QP
+            {view.next.seconds === null ? ': при нынешних ставках больше месяца' : `: ещё ≈ ${roughTime(view.next.seconds)}`}.
+          </p>
+        )}
         <button
           type="button"
           className="btn-primary btn-lg w-full"
           disabled={!canAscend || busy}
           onClick={() => void confirmAscension()}
         >
-          {busy ? 'Сохраняю копию…' : `ВОЗНЕСТИСЬ: +${formatPoints(view.gain)} AP`}
+          {busy ? 'Сохраняю копию…' : `ВОЗНЕСТИСЬ: ${met ? '' : 'будет '}+${formatPoints(view.gain)} AP`}
         </button>
         {inSandbox ? (
           <p className="mt-1 text-[0.75rem] text-warning">

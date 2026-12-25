@@ -497,6 +497,15 @@ export function softenedPoints(amount: Decimal, perPoint: number, knee: number):
   return Math.floor(knee * (2 * linear.div(knee).sqrt().toNumber() - 1));
 }
 
+/** Сколько валюты нужно на `points` очков — `softenedPoints` наоборот. */
+export function amountForPoints(points: number, perPoint: number, knee: number): Decimal {
+  if (points <= knee) return new Decimal(points).mul(perPoint);
+  return new Decimal(Math.pow((points / knee + 1) / 2, 2)).mul(knee).mul(perPoint);
+}
+
+/** С сотни очков одно лишнее уже ничего не решает: порог до него только удлинял бы строку. */
+const NEXT_POINT_UP_TO = 100;
+
 /** Слагаемое валюты. О пороге подпись говорит, только когда он пройден: в первых главах это лишний шум. */
 function currencyTerm(
   id: 'credits' | 'research' | 'influence',
@@ -522,7 +531,14 @@ export interface QuantumPointSource {
   /** «1 QP за 500K ₡»; за порогом — ещё и о том, что отдача упала. */
   tariff: string;
   qp: number;
+  /** «до +4 — 16 ₡/с»: сколько осталось до следующего очка (bigplan 77); у больших чисел — пусто. */
+  next: string;
 }
+
+/** «500K», а не «500.00K»: у круглого числа сотые ничего не значат. */
+export const formatRound = (value: Decimal | number): string => formatNumber(value).replace(/\.0+(?=\D|$)/, '');
+
+const nextPoint = (qp: number, left: string): string => (qp < NEXT_POINT_UP_TO ? `до +${qp + 1} — ${left}` : '');
 
 /**
  * Все пять источников, и с нулём тоже (bigplan 73). Разложение ниже нули опускает, и экран перезапуска молчал
@@ -536,31 +552,41 @@ export function quantumPointSources(state: QuantumPointsInput): QuantumPointSour
     unit: string,
     perPoint: { get(): number },
     knee: { get(): number },
-  ): QuantumPointSource => ({
-    id,
-    label,
-    amount: `${formatNumber(Decimal.max(amount, 0))}${unit}`,
-    // «500K», а не «500.00K»: тариф — круглое число, сотые в нём ничего не значат.
-    tariff: `1 QP за ${formatNumber(perPoint.get()).replace(/\.0+(?=\D|$)/, '')}${unit}${
-      amount.div(perPoint.get()).gt(knee.get()) ? `, выше ${knee.get().toLocaleString('ru-RU')} QP — медленнее` : ''
-    }`,
-    qp: softenedPoints(amount, perPoint.get(), knee.get()),
-  });
+  ): QuantumPointSource => {
+    const qp = softenedPoints(amount, perPoint.get(), knee.get());
+    const left = amountForPoints(qp + 1, perPoint.get(), knee.get()).sub(Decimal.max(amount, 0));
+    return {
+      id,
+      label,
+      amount: `${formatNumber(Decimal.max(amount, 0))}${unit}`,
+      tariff: `1 QP за ${formatRound(perPoint.get())}${unit}${
+        amount.div(perPoint.get()).gt(knee.get()) ? `, выше ${knee.get().toLocaleString('ru-RU')} QP — медленнее` : ''
+      }`,
+      qp,
+      next: nextPoint(qp, `ещё ${formatRound(left)}${unit}`),
+    };
+  };
   const technologies = state.technologiesResearched ?? 0;
+  const peakPoints = quantumPointsForPeak(state.peakValuePerSec);
+  const technologyStep = QP_TECHNOLOGIES_PER_POINT.get();
+  const technologyQp = Math.floor(technologies / technologyStep);
   return [
     {
       id: 'peak',
       label: 'Пик производства',
       amount: `${formatNumber(state.peakValuePerSec ?? 0)} ₡/с`,
       tariff: 'корень из этого числа',
-      qp: quantumPointsForPeak(state.peakValuePerSec),
+      qp: peakPoints,
+      next: nextPoint(peakPoints, `${formatRound((peakPoints + 1) ** 2)} ₡/с`),
     },
     {
       id: 'technologies',
       label: 'Технологии',
       amount: String(technologies),
-      tariff: `1 QP за ${QP_TECHNOLOGIES_PER_POINT.get()}`,
-      qp: Math.floor(technologies / QP_TECHNOLOGIES_PER_POINT.get()),
+      // Рядом стоит «Уйдёт: 3 исследованные»: без оговорки числа спорили друг с другом (bigplan 77).
+      tariff: `1 QP за ${technologyStep}, стартовые не в счёт`,
+      qp: technologyQp,
+      next: nextPoint(technologyQp, `ещё ${technologyStep * (technologyQp + 1) - technologies}`),
     },
     currency('credits', 'Кредиты забега', state.runCredits, ' ₡', QP_CREDITS_PER_POINT, QP_CREDITS_KNEE),
     currency('research', 'Остаток очков исследований', state.researchPoints, ' ОИ', QP_RESEARCH_PER_POINT, QP_RESEARCH_KNEE),

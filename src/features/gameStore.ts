@@ -91,7 +91,7 @@ import { calculateLogisticsEfficiency } from '../utils/logisticsHelpers';
 import { BASE_EVENT_INTERVAL_MIN, BASE_EVENT_INTERVAL_MAX, countEvent } from '../core/constants/randomEvents';
 import { getAchievementById } from '../core/constants/achievements';
 import { MEGASTRUCTURES, GAME_ENDINGS, achievedEndingIds, getMegastructureRewards, megastructureEffects, megastructureEnergyPerSecond, checkEndingRequirements, endingCheckStateFrom } from '../core/constants/megastructures';
-import { ASCENSION_UPGRADES, ascensionMultipliersFor, ascensionRunMultipliers, ascensionStatus, ascensionUnlocksFor } from '../core/constants/ascension';
+import { ASCENSION_UPGRADES, ascensionGain, ascensionMultipliersFor, ascensionRunMultipliers, ascensionStatus, ascensionUnlocksFor } from '../core/constants/ascension';
 import { ANCIENT_ARTIFACT_GALAXY, nextAncientArtifact } from '../core/constants/ancientArtifacts';
 import { freshSubjects, markPrologueSeen, obsoleteLines, rearmedKeys, saidKeys, selectIcarusLine, type IcarusVerbosity } from '../core/icarus/icarus';
 import { newArchiveFragments } from '../core/icarus/archive';
@@ -8937,14 +8937,8 @@ export const useGameStore = create<GameState>((set, get) => ({
       state.artifacts.discovered,
       state.artifacts.equipped
     );
-    
-    // AP = floor(log10(totalQP)) × ascensionCount
-    // Минимум 1 AP за первое вознесение
-    const baseAP = Math.max(1, Math.floor(Math.log10(totalQP)));
-    const multiplier = state.ascension.ascensionCount + 1;
-    
-    // Apply artifact ascension points bonus
-    return Math.floor(baseAP * multiplier * artifactBonuses.ascensionPoints);
+
+    return ascensionGain(totalQP, state.ascension.ascensionCount, artifactBonuses.ascensionPoints);
   },
 
   // Выполнить Ascension
