@@ -7,7 +7,12 @@
  * ошибок вокруг панелей не было — вместо игры на весь экран вставало «Сбой: Приложение».
  *
  * Здесь чистая часть, без React: её держат тесты. Компонент — components/ui/lazyWithRetry.tsx.
+ *
+ * ОБРЫВ СВЯЗИ (bigplan 77). Chromium помнит неудачный `import()`, пока открыта страница: сколько ни повторяй, запроса
+ * к серверу больше не будет. Раздел, открытый в минуту без связи, оставался мёртвым до перезагрузки. Поэтому без связи
+ * `import()` не зовём вовсе, а файлы всех разделов подтягиваем заранее, пока связь есть.
  */
+import { connectionDoubtful, siteAnswers } from './connection';
 
 /** Паузы перед повторами. Короткий обрыв связи переживаем сами, не показывая игроку ошибку. */
 export const CHUNK_RETRY_DELAYS_MS: readonly number[] = [400, 1200];
@@ -30,6 +35,66 @@ export async function loadWithRetry<T>(
   }
 }
 
+/** Раздел не открылся потому, что нет связи: файл цел, и раздел откроется сам, когда она вернётся. */
+export class OfflineChunkError extends Error {
+  constructor() {
+    super('Нет связи: файл раздела не загружался');
+    this.name = 'OfflineChunkError';
+  }
+}
+
+export const isOfflineChunkError = (error: unknown): boolean => error instanceof OfflineChunkError;
+
+export interface Connection {
+  /** Похоже, что связи нет. */
+  doubtful: () => boolean;
+  /** Ответил ли сервер на самом деле. */
+  answers: () => Promise<boolean>;
+}
+
+const REAL_CONNECTION: Connection = { doubtful: connectionDoubtful, answers: siteAnswers };
+
+/** Загрузить файл раздела, не дав браузеру запомнить отказ, когда связи заведомо нет. */
+export async function loadChunk<T>(
+  load: () => Promise<T>,
+  { doubtful, answers }: Connection = REAL_CONNECTION,
+  retry: (load: () => Promise<T>) => Promise<T> = loadWithRetry,
+): Promise<T> {
+  if (doubtful() && !(await answers())) throw new OfflineChunkError();
+  try {
+    return await retry(load);
+  } catch (error) {
+    // Обрыв мог случиться только что: совет «вышла новая версия, обновите страницу» без связи лишил бы и игры на экране.
+    if (isChunkLoadError(error) && !(await answers())) throw new OfflineChunkError();
+    throw error;
+  }
+}
+
+/** Разделы, чьи файлы ещё не подтянуты. Раздел со своими отложенными окнами дописывает их сюда, когда загрузится. */
+const waiting: (() => Promise<unknown>)[] = [];
+
+export function loadLater(load: () => Promise<unknown>): void {
+  waiting.push(load);
+}
+
+/**
+ * Подтянуть файлы разделов в фоне, по одному. Дальше игра переживает и обрыв связи, и выкатку: открывать уже нечего
+ * скачивать. Не вышло — раздел попробует сам, когда его откроют; повторять отсюда нельзя, см. начало файла.
+ *
+ * @param pause ждёт спокойной минуты перед следующим файлом; `false` — пора закончить.
+ */
+export async function loadAhead(
+  pause: () => Promise<boolean>,
+  { doubtful }: Pick<Connection, 'doubtful'> = REAL_CONNECTION,
+  queue: (() => Promise<unknown>)[] = waiting,
+): Promise<void> {
+  while (queue.length > 0) {
+    if (!(await pause())) return;
+    if (doubtful()) continue;
+    await queue.shift()!().catch(() => undefined);
+  }
+}
+
 /** Ошибки, о которых сам Vite сообщил событием `vite:preloadError`. */
 const preloadErrors = new WeakSet<object>();
 
@@ -49,7 +114,7 @@ export function markPreloadError(error: unknown): void {
  */
 export function isChunkLoadError(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;
-  if (preloadErrors.has(error)) return true;
+  if (preloadErrors.has(error) || isOfflineChunkError(error)) return true;
   return CHUNK_ERROR_TEXT.test(String((error as { message?: unknown }).message ?? ''));
 }
 

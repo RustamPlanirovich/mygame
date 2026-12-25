@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type ComponentType } from 'react';
 import type { GameAppProps } from '../GameApp';
 import { isChunkLoadError, loadWithRetry } from '../utils/chunkLoad';
+import { siteAnswers } from '../utils/connection';
 import { isAuthenticated } from '../utils/settingsApi';
 
 /*
@@ -19,14 +20,6 @@ if (isAuthenticated()) void importGame().catch(() => undefined);
 
 /** Сколько ждать спокойной минуты, прежде чем качать игру под формой входа. */
 const IDLE_TIMEOUT_MS = 3000;
-const SERVER_TIMEOUT_MS = 8000;
-
-/** Отвечает ли сервер, который раздаёт игру. Без кэша: ответ из него ничего не доказывает. */
-const siteAnswers = (): Promise<boolean> =>
-  fetch(window.location.pathname, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(SERVER_TIMEOUT_MS) }).then(
-    (response) => response.ok,
-    () => false,
-  );
 
 export interface GameModule {
   Game: ComponentType<GameAppProps> | null;

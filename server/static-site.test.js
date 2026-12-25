@@ -20,7 +20,7 @@ const write = (file, text) => {
 };
 /** Сборка с главным файлом и общим, который между сборками не меняется. */
 const build = (name) => {
-  write('dist.next/index.html', `<script src="/assets/index-${name}.js"></script><link href="/assets/common.css">`);
+  write('dist.next/index.html', `<script type="module" crossorigin src="/assets/index-${name}.js"></script><link href="/assets/common.css">`);
   write(`dist.next/assets/index-${name}.js`, `// ${name}`);
   write('dist.next/assets/common.css', 'body{}');
 };
@@ -127,6 +127,8 @@ describe('сведения о сборке для /api/health', () => {
     publish();
     const good = await info.read();
     expect(good).toMatchObject({ ok: true, missing: [] });
+    // По этому имени открытая вкладка узнаёт о выкатке (bigplan 77).
+    expect(good.entry).toBe('assets/index-A.js');
     expect(good.builtAt).toBeTruthy();
     rmSync(join(dist, 'assets', 'index-A.js'));
     expect(await info.read()).toMatchObject({ ok: false, missing: ['assets/index-A.js'] });

@@ -356,7 +356,9 @@ app.get('/api/stream', authMiddleware, async (req, res) => {
     console.warn('[stream] guild lookup failed:', e?.message ?? e);
   }
 
-  realtimeHub.attach(req, res, { userId: req.userId, guildId });
+  // Какая сборка лежит на сервере: вкладка сверяет со своей и предлагает обновиться (bigplan 77).
+  const { entry } = await buildInfo.read();
+  realtimeHub.attach(req, res, { userId: req.userId, guildId, entry });
 });
 
 // Регистрация
