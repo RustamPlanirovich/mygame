@@ -27,7 +27,7 @@ export function GoalSteps({ steps }: { steps: readonly PlanStep[] }) {
   return (
     <ol className="mt-1.5 space-y-0.5 text-[12px] leading-snug">
       {steps.map(({ kind, text, target, offer }, index) => (
-        <li key={text} className={`hud-goal-step flex items-baseline gap-1.5 ${kind === 'wait' ? 'text-cyber-text-dim' : 'text-cyber-text'}`}>
+        <li key={text} className={`hud-goal-step flex items-start gap-1.5 ${kind === 'wait' ? 'text-cyber-text-dim' : 'text-cyber-text'}`}>
           <span className="w-3 shrink-0 text-right font-mono tabular-nums text-cyber-text-dim">{index + 1}</span>
           <span className="min-w-0 flex-1">
             {target ? <PlaceLink target={target}>{text}</PlaceLink> : text}

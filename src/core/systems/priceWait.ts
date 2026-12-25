@@ -39,7 +39,10 @@ export function shortageNote(shortage: Shortage, rateOf: (resource: ResourceType
     return `${line} — ${res === 'energy' ? 'накопитель' : `склад под «${resourceLabel(res)}»`} вмещает ${formatNumber(cap)}`;
   }
   const energy = shortage.missing.energy ? rateOf('energy') : null;
-  if (energy?.lt(0)) return `${line} — энергия убывает, ${formatRate(energy.neg())}: нужен ещё генератор`;
+  if (energy?.lt(0)) {
+    const only = Object.keys(shortage.missing).length === 1 && !shortage.missingCredits?.gt(0);
+    return `${line} — ${only ? '' : 'энергия '}убывает, ${formatRate(energy.neg())}: нужен ещё генератор`;
+  }
   const wait = line ? secondsToAfford(shortage, rateOf) : null;
   return wait === null ? line : `${line} — через ${formatTime(wait)}`;
 }

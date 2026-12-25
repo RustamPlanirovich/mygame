@@ -65,7 +65,7 @@ function IcarusLinkButton({ link }: { link: IcarusLink }) {
         e.stopPropagation();
         followIcarusLink(link.target);
       }}
-      className="min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
+      className="hud-touch min-h-7 shrink-0 rounded border border-cyber-blue/40 px-2 text-2xs text-cyber-blue hover:border-cyber-blue hover:bg-cyber-blue/10"
       title={linkTitle(link)}
     >
       {link.label} ▸
@@ -172,7 +172,7 @@ export function IcarusLog() {
               <span className={shown.speaker && !expanded && !quiet ? 'text-cyber-yellow' : 'text-cyber-blue'}>
                 {expanded ? 'ИКАР' : quiet ? 'ИКАР: ' : `${said.name}: `}
               </span>
-              {!expanded && (quiet ? <span className="text-cyber-text-dim">новых сообщений нет</span> : said.text)}
+              {!expanded && (quiet ? <span className="text-cyber-text-dim">на связи</span> : said.text)}
             </span>
             {unread > 0 && (
               <span
@@ -201,7 +201,7 @@ export function IcarusLog() {
             {shownLink ? <IcarusLinkButton link={shownLink} /> : <span />}
             <button
               type="button"
-              className="min-h-7 px-1 text-2xs text-cyber-text-dim hover:text-cyber-text"
+              className="hud-touch min-h-7 px-1 text-2xs text-cyber-text-dim hover:text-cyber-text"
               onClick={() => setFolded(keyOf(shown))}
             >
               Свернуть

@@ -135,6 +135,15 @@ describe('реплики запасов', () => {
     expect(line('energy_starving').when(S())).toBe(true);
   });
 
+  it('пока в накопителе что-то есть, «пустым» его не называют', () => {
+    patch({
+      grid: { ...S().grid, tiles: { '1,1': 'generator_mk1' } },
+      resources: { ...S().resources, energy: { ...S().resources.energy, amount: D(9), max: D(500), production: D(0) } },
+    });
+    expect(line('energy_starving').when(S())).toBe(true);
+    expect(line('energy_starving').text).not.toMatch(/пуст|встал/);
+  });
+
   it('полный склад своего ресурса — реплика звучит, чужого или пустого — нет', () => {
     reach('storage');
     patch({ grid: { ...S().grid, tiles: { '1,1': 'miner_mk1' } } });

@@ -74,6 +74,24 @@ describe('энергия', () => {
   });
 });
 
+describe('энергия копится еле-еле', () => {
+  const plan = () => pricePlan(S(), { energy: D(200) }).map(({ kind, text, target }) => ({ kind, text: plain(text), target }));
+
+  it('ждать девять минут не зовёт — просит генератор; развитой базе — станцию', () => {
+    stock({ energy: { amount: 70, rate: 0.24, max: 1000 } });
+    expect(plan()).toEqual([
+      { kind: 'do', text: 'Поставьте «Аварийный Генератор»: энергии нужно ещё 130, ждать 9м 2с', target: { to: 'building', buildingId: 'generator_mk1' } },
+    ]);
+    stock({ energy: { amount: 0, rate: 5, max: 1e5 } });
+    expect(pricePlan(S(), { energy: D(5000) })[0].target).toEqual({ to: 'catalog', category: 'energy' });
+  });
+
+  it('пара минут — просто подождать', () => {
+    stock({ energy: { amount: 70, rate: 1.2, max: 1000 } });
+    expect(pricePlan(S(), { energy: D(200) })).toMatchObject([{ kind: 'wait' }]);
+  });
+});
+
 describe('место под запас', () => {
   it('говорит, сколько конденсаторов не хватает, и вычитает строящиеся', () => {
     stock({ energy: { amount: 500, max: 500 } });

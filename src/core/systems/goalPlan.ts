@@ -52,7 +52,7 @@ export const SMELTER_ID = 'steel_smelter_mk1';
 const GENERATORS_AT_ONCE = 3;
 /** Сырьё для сырья для сырья: дальше совет уже не про эту цель. */
 const DEPTH_LIMIT = 3;
-/** Ждать дольше — рядом стоит и покупка. */
+/** Ждать дольше — рядом стоит и покупка, а вместо ожидания энергии — её источник. */
 const LONG_WAIT_SECONDS = 180;
 const NEARLY_FULL = 0.9;
 /** Сколько ресурсов называть в ожидании. */
@@ -144,6 +144,17 @@ export function energyStep(state: GameState): PlanStep | null {
   const each = buildingOf(state, GENERATOR_ID)?.production?.energy?.toNumber() ?? 0;
   const count = each > 0 ? Math.floor(rate.neg().toNumber() / each) + 1 : Infinity;
   if (count <= GENERATORS_AT_ONCE) return placeStep(state, GENERATOR_ID, count, why);
+  return { kind: 'do', text: `Поставьте ещё электростанцию: ${why}`, target: { to: 'catalog', category: 'energy' } };
+}
+
+/**
+ * Энергия копится, но еле-еле: «подождите девять минут» при пустых клетках и полном кошельке — не совет. Генератор
+ * просим, пока он прибавит не меньше нынешнего прихода; развитой базе он — капля, ей нужна станция.
+ */
+function slowEnergyStep(state: GameState, lack: Decimal, seconds: number): PlanStep {
+  const why = `энергии нужно ещё ${whole(lack.ceil())}, ждать ${formatTime(Math.ceil(seconds))}`;
+  const each = buildingOf(state, GENERATOR_ID)?.production?.energy;
+  if (each?.gte(state.resources.energy.production)) return buildingWait(state, GENERATOR_ID) ?? placeStep(state, GENERATOR_ID, 1, why);
   return { kind: 'do', text: `Поставьте ещё электростанцию: ${why}`, target: { to: 'catalog', category: 'energy' } };
 }
 
@@ -298,7 +309,9 @@ export function pricePlan(state: GameState, cost: Cost): PlanStep[] {
     if (stock.production.gt(0)) {
       // Не поместится — и ждать нечего: про это сказано строкой выше.
       const lack = need.sub(stock.amount);
-      if (!storage) waits.push({ id: resource, need, lack, seconds: lack.div(stock.production).toNumber() });
+      const seconds = lack.div(stock.production).toNumber();
+      if (!storage && resource === 'energy' && seconds > LONG_WAIT_SECONDS) first.push(slowEnergyStep(state, lack, seconds));
+      else if (!storage) waits.push({ id: resource, need, lack, seconds });
     } else if (resource === 'energy') {
       // Накопитель полон, а цена больше него — дело в месте, а не в приходе.
       const step = storage && stock.amount.gte(stock.max.mul(NEARLY_FULL)) ? null : energyStep(state);
