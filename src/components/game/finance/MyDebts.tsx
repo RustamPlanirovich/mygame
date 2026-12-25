@@ -20,7 +20,7 @@ import { notify } from '../../../utils/notifications';
 import { ActionButton, Fold, Meter } from '../../ui';
 import { AmountRow } from './MoneyForm';
 import { payP2PLoanFromVault } from './p2pPayment';
-import { daysLeft, shortDate } from './loanTexts';
+import { bankLoanName, daysLeft, shortDate } from './loanTexts';
 import type { TransferPreset } from './TransferModal';
 
 const days = (count: number) => `${count} ${plural(count, 'день', 'дня', 'дней')}`;
@@ -53,7 +53,7 @@ function BankDebt({ loan, cash }: { loan: Loan; cash: Decimal }) {
     <section className={`space-y-2 rounded-md border p-2 ${defaulted ? 'border-danger/50' : 'border-edge'}`}>
       <header className="flex items-baseline justify-between gap-2">
         <span className="min-w-0 truncate text-sm font-semibold text-content-primary">
-          Банк <span className="font-mono text-xs font-normal text-content-muted">#{loan.id.slice(-6)}</span>
+          {bankLoanName(loan.termDays)} <span className="text-xs font-normal text-content-muted">от {shortDate(loan.startDate)}</span>
         </span>
         <span className="shrink-0 font-mono text-sm font-semibold tabular-nums text-warning">{formatNumber(D(totalRemaining))} ₡</span>
       </header>

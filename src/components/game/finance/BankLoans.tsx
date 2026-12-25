@@ -17,7 +17,7 @@ import { bankOfferText, loanAmountProblem, loanOffer } from '../../../utils/loan
 import { notify } from '../../../utils/notifications';
 import { ActionButton, Alert, Fold } from '../../ui';
 import { AmountRow } from './MoneyForm';
-import { shortDate } from './loanTexts';
+import { bankLoanName, shortDate } from './loanTexts';
 
 const MAX_ACTIVE = 3;
 
@@ -116,7 +116,7 @@ export function BankLoans() {
             {closed.slice().reverse().map((loan) => (
               <li key={loan.id} className="flex items-baseline justify-between gap-2 text-content-muted">
                 <span>
-                  <span className="font-mono">#{loan.id.slice(-6)}</span> от {shortDate(loan.startDate)}
+                  {bankLoanName(loan.termDays)} от {shortDate(loan.startDate)}
                 </span>
                 <span>
                   <span className="font-mono tabular-nums">{formatNumber(D(loan.principal))}</span> ₡ ·{' '}

@@ -165,7 +165,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_credits: {
     id: 'quantum_credits',
     name: 'Квантовый Капитал',
-    description: 'Начинайте с 100k кредитов за уровень',
+    description: 'Начинайте с 100 000 кредитов за уровень',
     icon: '💰',
     cost: 12,
     maxLevel: 5,
@@ -180,7 +180,7 @@ export const PRESTIGE_UPGRADES: Record<PrestigeUpgradeId, PrestigeUpgrade> = {
   quantum_influence: {
     id: 'quantum_influence',
     name: 'Квантовое Влияние',
-    description: 'Начинайте с 5k влияния за уровень',
+    description: 'Начинайте с 5 000 влияния за уровень',
     icon: '👑',
     cost: 12,
     maxLevel: 5,
