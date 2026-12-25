@@ -62,6 +62,42 @@ describe('счастье и выпуск', () => {
     expect(mined(100).ore).toBeCloseTo(usual.ore, 9);
   });
 
+  it('достаток видит работающую базу и без единой продажи, а стоящую — нет (bigplan 75)', () => {
+    const economy = (credits: number, powered: boolean) => {
+      S().resetGame();
+      resetTickSchedule();
+      const tiles: Record<string, string> = powered ? { '1,1': 'generator_mk1', '1,2': 'miner_mk1' } : {};
+      useGameStore.setState((s) => ({
+        grid: {
+          ...s.grid,
+          tiles,
+          deposits: { ...s.grid.deposits, '1,2': 'ore' },
+          depositReserves: { ...s.grid.depositReserves, '1,2': { left: '1e9', total: '1e9' } as never },
+        },
+        buildings: s.buildings.map((b) => ({ ...b, count: powered && ['generator_mk1', 'miner_mk1'].includes(b.id) ? 1 : 0 })),
+        currency: { ...s.currency, credits: D(credits) },
+        randomEvents: { ...s.randomEvents, eventsEnabled: false },
+        combat: { ...s.combat, nextWaveAt: Date.now() + 1e12, waveEndsAt: 0 },
+      }));
+      const run = (seconds: number) => {
+        for (let i = 0; i < seconds * 5; i++) {
+          vi.advanceTimersByTime(200);
+          S().tick(0.2);
+        }
+        return S().currency.credits.toNumber();
+      };
+      // Награда за первые постройки приходит сразу; дальше — ни автопродажи, ни ордеров, приход ноль.
+      const rewarded = run(5);
+      expect(run(10)).toBe(rewarded);
+      return S().culture.happiness.factors.filter((f) => f.category === 'economy').map((f) => f.id);
+    };
+    expect(economy(2_000_000, true)).toEqual(['economy_prosperity']);
+    expect(economy(200_000, true)).toEqual(['economy_stable']);
+    expect(economy(300, true)).toEqual([]);
+    expect(economy(2_000_000, false)).toEqual([]);
+    expect(economy(300, false)).toEqual(['economy_poor']);
+  });
+
   it('энергию счастье не меняет', () => {
     const usual = mined(50).energy;
     expect(usual).toBeGreaterThan(0);

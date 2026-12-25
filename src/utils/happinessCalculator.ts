@@ -1,4 +1,5 @@
 import type Decimal from 'break_eternity.js';
+import { balanceNumber } from '../core/tuning/balance';
 import type { Building } from '../core/gameTypes';
 import type { HappinessFactor, HappinessState, HappinessCategory } from '../core/gameTypes.culture';
 import { getCultureHappinessBonus, getHappinessTier } from '../core/constants/cultureLevels';
@@ -130,19 +131,43 @@ export function calculateEcologyFactor(ecology: EcologyFactors): HappinessFactor
 // ФАКТОРЫ ЭКОНОМИКИ
 // ==========================================
 
+/** Меньше стольких кредитов при стоящей базе — «Экономические трудности». */
+export const POOR_BELOW = 1000;
+
+const ECONOMY = { group: 'Культура', section: 'Счастье и достаток', min: 0, step: 1 } as const;
+const STABLE_FROM = balanceNumber({
+  ...ECONOMY, key: 'culture.economy_stable_from', label: '«Стабильная экономика»: от стольких кредитов', unit: '₡', default: 100_000, max: 1e15,
+});
+const STABLE_BONUS = balanceNumber({
+  ...ECONOMY, key: 'culture.economy_stable_bonus', label: 'Счастье за «Стабильную экономику»', hint: '0 — не даёт ничего', default: 5, max: 50,
+});
+const RICH_FROM = balanceNumber({
+  ...ECONOMY, key: 'culture.economy_rich_from', label: '«Процветающая экономика»: от стольких кредитов', unit: '₡', default: 1_000_000, max: 1e15,
+});
+const RICH_BONUS = balanceNumber({
+  ...ECONOMY, key: 'culture.economy_rich_bonus', label: 'Счастье за «Процветающую экономику»', hint: '0 — не даёт ничего', default: 10, max: 50,
+});
+
+/** Пороги достатка — для подписей. */
+export const prosperityLimits = () => ({ stable: STABLE_FROM.get(), rich: RICH_FROM.get() });
+
 interface EconomyFactors {
   credits: Decimal;
-  creditsPerSecond: Decimal;
+  /**
+   * Стоимость того, что база выпускает, ₡/с. Не приход кредитов: у того, кто продаёт руками, между продажами он ноль, и
+   * достаток доставался бы только автопродаже (bigplan 75).
+   */
+  baseValuePerSecond: Decimal;
   isInDebt: boolean;
 }
 
 /**
- * Calculate economy happiness factor
- * Debt = -10
- * Prosperity = +10
+ * Достаток: долг −10, нужда −5, запас кредитов при работающей базе — плюс. Одних кредитов мало: богач со стоящей базой —
+ * это не экономика, а кубышка.
  */
 export function calculateEconomyFactor(economy: EconomyFactors): HappinessFactor | null {
-  const { credits, creditsPerSecond, isInDebt } = economy;
+  const { credits, baseValuePerSecond, isInDebt } = economy;
+  const working = baseValuePerSecond.gt(0);
   
   if (isInDebt || credits.lt(0)) {
     return {
@@ -155,30 +180,29 @@ export function calculateEconomyFactor(economy: EconomyFactors): HappinessFactor
     };
   }
   
-  // High credits = prosperity
-  if (credits.gte(1000000) && creditsPerSecond.gt(0)) {
+  if (working && credits.gte(RICH_FROM.get()) && RICH_BONUS.get() > 0) {
     return {
       id: 'economy_prosperity',
       source: 'Экономика',
       category: 'economy',
-      value: 10,
+      value: RICH_BONUS.get(),
       description: 'Процветающая экономика',
       icon: '💰',
     };
   }
   
-  if (credits.gte(100000) && creditsPerSecond.gt(0)) {
+  if (working && credits.gte(STABLE_FROM.get()) && STABLE_BONUS.get() > 0) {
     return {
       id: 'economy_stable',
       source: 'Экономика',
       category: 'economy',
-      value: 5,
+      value: STABLE_BONUS.get(),
       description: 'Стабильная экономика',
       icon: '📊',
     };
   }
   
-  if (credits.lt(1000) && creditsPerSecond.lte(0)) {
+  if (credits.lt(POOR_BELOW) && !working) {
     return {
       id: 'economy_poor',
       source: 'Экономика',
@@ -299,7 +323,7 @@ export interface HappinessInputs {
   pollutionLevel: number;
   cleanEnergyRatio: number;
   credits: Decimal;
-  creditsPerSecond: Decimal;
+  baseValuePerSecond: Decimal;
   isInDebt: boolean;
   isUnderAttack: boolean;
   recentDamage: boolean;
@@ -344,7 +368,7 @@ export function calculateHappiness(inputs: HappinessInputs): HappinessState {
   // Economy factor
   const economyFactor = calculateEconomyFactor({
     credits: inputs.credits,
-    creditsPerSecond: inputs.creditsPerSecond,
+    baseValuePerSecond: inputs.baseValuePerSecond,
     isInDebt: inputs.isInDebt,
   });
   if (economyFactor) factors.push(economyFactor);

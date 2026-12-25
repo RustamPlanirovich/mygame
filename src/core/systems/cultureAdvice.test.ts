@@ -6,6 +6,7 @@ import { CULTURE_BUILDINGS } from '../constants/cultureBuildings';
 import { CULTURE_LEVELS } from '../constants/cultureLevels';
 import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
+import { setTuningOverrides } from '../tuning/tuning';
 import { buildingGateOf, isBuildingOpen } from './buildingAccess';
 import { CULTURE_BUILDINGS_HAPPINESS_CAP, cultureSteps, happinessReason, happinessTarget, nextCultureLevel } from './cultureAdvice';
 
@@ -55,7 +56,7 @@ describe('чем поднять', () => {
 
 describe('слова к факторам счастья', () => {
   const inputs = (over: Partial<HappinessInputs>): HappinessInputs => ({
-    buildings: [], cultureLevel: 1, pollutionLevel: 0, cleanEnergyRatio: 0.5, credits: D(5000), creditsPerSecond: D(0), isInDebt: false,
+    buildings: [], cultureLevel: 1, pollutionLevel: 0, cleanEnergyRatio: 0.5, credits: D(5000), baseValuePerSecond: D(0), isInDebt: false,
     isUnderAttack: false, recentDamage: false, enemyCount: 0, overclockActive: false, economyModeActive: false, overclockBuildings: 0, totalBuildings: 0, ...over,
   });
 
@@ -72,6 +73,25 @@ describe('слова к факторам счастья', () => {
     expect(reasons.every((r) => r.why !== '')).toBe(true);
     expect(reasons.map((r) => r.target)).toEqual([{ to: 'section', section: 'power' }, undefined, { to: 'section', section: 'combat' }]);
     expect(happinessTarget(factors)).toBe(current);
+  });
+
+  it('достаток: кредиты при работающей базе — плюс, со стоящей базой — нет (bigplan 75)', () => {
+    const economy = (credits: number, value: number, isInDebt = false) =>
+      calculateHappiness(inputs({ credits: D(credits), baseValuePerSecond: D(value), isInDebt })).factors.map((f) => [f.id, f.value]);
+    expect(economy(99_999, 1)).toEqual([]);
+    expect(economy(100_000, 1)).toEqual([['economy_stable', 5]]);
+    expect(economy(1_000_000, 0.01)).toEqual([['economy_prosperity', 10]]);
+    expect(economy(1e12, 0)).toEqual([]);
+    expect(economy(10, 0)).toEqual([['economy_poor', -5]]);
+    expect(economy(10, 1)).toEqual([]);
+    expect(economy(1e6, 1, true)).toEqual([['economy_debt', -10]]);
+
+    const { factors } = calculateHappiness(inputs({ credits: D(2e6), baseValuePerSecond: D(1) }));
+    expect(happinessReason(factors[0]).why).toBe('база работает, и на счету больше 1.00M ₡');
+    // Выключенная ступень не подменяется пустым «+0», а уступает место предыдущей.
+    setTuningOverrides({ 'culture.economy_rich_bonus': 0 });
+    expect(economy(1e6, 1)).toEqual([['economy_stable', 5]]);
+    setTuningOverrides({});
   });
 
   it('незнакомый фактор говорит своим описанием, а не молчит', () => {

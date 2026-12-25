@@ -10,7 +10,8 @@ import type { Building, GameState } from '../gameTypes';
 import type { CultureBuilding, CultureBuildingType, HappinessFactor } from '../gameTypes.culture';
 import { CULTURE_BUILDINGS } from '../constants/cultureBuildings';
 import { getCultureLevelByNumber, getNextCultureLevel } from '../constants/cultureLevels';
-import { BASE_HAPPINESS, MAX_HAPPINESS, MIN_HAPPINESS } from '../../utils/happinessCalculator';
+import { wholeNumber } from '../i18n/rewardLabel';
+import { BASE_HAPPINESS, MAX_HAPPINESS, MIN_HAPPINESS, POOR_BELOW, prosperityLimits } from '../../utils/happinessCalculator';
 import { buildingGateOf, isBuildingOpen, type BuildingAccessState } from './buildingAccess';
 import { cultureBuildingsUnlockedBetween } from './cultureLevelSignal';
 import type { GoalTarget } from './goalLinks';
@@ -122,7 +123,11 @@ export function happinessReason(factor: HappinessFactor): HappinessReason {
         target: { to: 'section', section: 'power' },
       };
     case 'economy_poor':
-      return { ...base, why: 'на руках меньше 1 000 ₡' };
+      return { ...base, why: `на руках меньше ${wholeNumber(POOR_BELOW)} ₡, а база ничего не выпускает` };
+    case 'economy_stable':
+      return { ...base, why: `база работает, и на счету больше ${wholeNumber(prosperityLimits().stable)} ₡` };
+    case 'economy_prosperity':
+      return { ...base, why: `база работает, и на счету больше ${wholeNumber(prosperityLimits().rich)} ₡` };
     case 'economy_debt':
       return { ...base, why: 'кредиты ушли в минус' };
     case 'warfare':

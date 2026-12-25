@@ -3896,13 +3896,15 @@ export const useGameStore = create<GameState>((set, get) => ({
        * перерисовывалась бы 20 раз в секунду впустую.
        */
       let nextPrestige = state.prestige;
+      /** Стоимость того, что база выпускает сейчас, ₡/с: по ней счастье узнаёт, работает ли экономика. */
+      let baseValuePerSecond = D_ZERO;
       {
         const peak = state.prestige.runPeakValuePerSec ?? D_ZERO;
         // Временные бусты вычитаются так же, как усиление гильдии: пойманный «×7» удваивал QP (bigplan 71).
         const boost = guildProductionMult * boosts.production;
-        const value = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost });
-        if (value.gt(peak)) {
-          nextPrestige = { ...state.prestige, runPeakValuePerSec: value };
+        baseValuePerSecond = advancePeakMeter(peakMeter, { runKey: state.grid.deposits, peak, net: netOutputTick, dt, boost });
+        if (baseValuePerSecond.gt(peak)) {
+          nextPrestige = { ...state.prestige, runPeakValuePerSec: baseValuePerSecond };
         }
       }
 
@@ -5922,7 +5924,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         pollutionLevel: pollutionLevel,
         cleanEnergyRatio: 0.5, // TODO: Calculate from actual energy sources
         credits: nextCurrency.credits,
-        creditsPerSecond: D_ZERO, // TODO: Calculate actual credits/sec
+        baseValuePerSecond,
         isInDebt: nextCurrency.credits.lt(0),
         isUnderAttack: nextCombat.enemies.length > 0,
         recentDamage: nextCombat.baseHp.lt(nextCombat.baseMaxHp.mul(0.9)),
