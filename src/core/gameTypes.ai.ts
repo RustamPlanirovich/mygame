@@ -223,7 +223,7 @@ export const ADVISOR_PRICES = {
   },
   premium: {
     credits: '500000',
-    description: 'Торгует сам и следит за займами.',
+    description: 'Торгует сам: покупает и продаёт по советам.',
   },
 } as const;
 

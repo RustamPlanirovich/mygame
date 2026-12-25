@@ -128,10 +128,12 @@ function AIAdvisorImpl({ onTransfer }: { onTransfer: (from: MoneyPlace, to: Mone
     return (
       <div className="space-y-4">
         <p className="text-sm text-content-secondary">
-          Советник подсказывает, что купить и продать, и следит за займами. Прогноз считает модель рынка — та же, что двигает
+          Советник подсказывает, какие акции и фонды купить и продать. Прогноз считает модель рынка — та же, что двигает
           цены.
         </p>
 
+        {/* Только то, что советник делает: «анализ ставок», «арбитраж» и «управление кредитами» стоили денег, а советов
+            о займах сервер не даёт вовсе (bigplan 77). */}
         {/* Тарифы в столбик: в половине панели пункты вроде «Рекомендации по
             покупке/продаже» рассыпались на три строки */}
         <div className="grid grid-cols-1 gap-2">
@@ -148,9 +150,6 @@ function AIAdvisorImpl({ onTransfer }: { onTransfer: (from: MoneyPlace, to: Mone
               </li>
               <li className="flex items-center gap-2">
                 <span className="text-accent"><GameIcon icon="✓" /></span> Рекомендации по покупке/продаже
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-accent"><GameIcon icon="✓" /></span> Анализ кредитных ставок
               </li>
               <li className="flex items-center gap-2 text-content-muted">
                 <span><GameIcon icon="✗" /></span> Автоматическая торговля
@@ -174,10 +173,7 @@ function AIAdvisorImpl({ onTransfer }: { onTransfer: (from: MoneyPlace, to: Mone
                 <span className="text-accent"><GameIcon icon="✓" /></span> Автоматическая торговля
               </li>
               <li className="flex items-center gap-2">
-                <span className="text-accent"><GameIcon icon="✓" /></span> Арбитражные стратегии
-              </li>
-              <li className="flex items-center gap-2">
-                <span className="text-accent"><GameIcon icon="✓" /></span> Управление кредитами
+                <span className="text-accent"><GameIcon icon="✓" /></span> Продажа при заданной прибыли или убытке
               </li>
             </ul>
             <AdvisorPayButton verb="Подключить" price={ADVISOR_PRICES.premium.credits} onClick={() => handlePurchase('premium')} />

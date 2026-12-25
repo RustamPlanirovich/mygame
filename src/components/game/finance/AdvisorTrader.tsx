@@ -63,10 +63,6 @@ function Settings({ trading, change }: { trading: Trading; change: (patch: Parti
         <span className="stat-label">Риск</span>
         <Segmented className="mt-1" label="Риск" items={RISK} value={trading.riskTolerance} onChange={(riskTolerance) => change({ riskTolerance })} />
       </div>
-      <div>
-        <Switch checked={trading.allowLoans} onChange={(allowLoans) => change({ allowLoans })}>Разрешить кредиты</Switch>
-        <Switch checked={trading.allowLending} onChange={(allowLending) => change({ allowLending })}>Разрешить выдачу кредитов</Switch>
-      </div>
       <Range label="Продать при прибыли" sign="+" min={5} max={30} value={trading.takeProfitPercent || 10} onChange={(v) => change({ takeProfitPercent: v })} />
       <Range label="Продать при убытке" sign="−" min={2} max={15} value={trading.stopLossPercent || 5} onChange={(v) => change({ stopLossPercent: v })} />
       <p className="text-xs text-content-muted">Советник сам продаст бумаги и фонды, когда прибыль или убыток дойдут до этого процента.</p>
