@@ -2,13 +2,13 @@
  * Строка ИКАРа держит тревогу целиком, пока причина не ушла (bigplan 73): совет при нуле энергии обрывался на
  * «Накопитель пуст. Здани…», а предупреждение перед волной уезжало из-под следующей реплики.
  */
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { GameState } from '../gameTypes';
 import { D } from '../math/format';
 import { useGameStore } from '../../features/gameStore';
 import { icarusLineLink } from '../../features/icarusLinks';
 import { spokenBy, standingEntry } from './icarus';
-import { ICARUS_LINES } from './lines';
+import { ICARUS_LINES, PROLOGUE_LINES } from './lines';
 
 const S = () => useGameStore.getState();
 const patch = (p: Partial<GameState>) => useGameStore.setState(p);
@@ -47,6 +47,14 @@ describe('строка ИКАРа', () => {
     expect(idOf('quests_ready')).toBeNull();
     expect(idOf('prologue_1', 'prologue_2')).toBe('prologue_2');
     expect(idOf('prologue_8', 'quests_ready')).toBeNull();
+    // Просьбу пролога выполнили — раскрытой ей держаться незачем.
+    const asked = PROLOGUE_LINES.find((line) => line.settled) as Required<(typeof PROLOGUE_LINES)[number]>;
+    const settled = vi.spyOn(asked, 'settled');
+    settled.mockReturnValue(false);
+    expect(idOf(asked.id)).toBe(asked.id);
+    settled.mockReturnValue(true);
+    expect(idOf(asked.id)).toBeNull();
+    settled.mockRestore();
     expect(standingEntry([], S())).toBeNull();
   });
 

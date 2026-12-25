@@ -1244,11 +1244,33 @@ body[data-hud] {
     font-size: 16px;
     letter-spacing: 0.04em;
   }
+  /* Со всеми разделами лист длиннее экрана на строку: «Чат», «Гильдия» и «Связь» уходили под край. */
+  .hud-menu {
+    padding: 4px 10px 6px;
+  }
+  .hud-menu-group + .hud-menu-group {
+    margin-top: 3px;
+  }
+  .hud-menu-title {
+    height: 16px;
+  }
+  .hud-menu-grid {
+    gap: 4px;
+  }
   /* Кнопки здесь не ниже 40 px, а ряд — 35: тревоги вырастали вниз, закреплённое — в обе стороны, и
    * строка шла ступенькой. */
   .hud-topbar-row--low .hud-pins,
   .hud-topbar-row--low .hud-pins > * {
     height: 40px;
+  }
+}
+/* Узкий телефон: «Мегаструктуры» шире своей кнопки. */
+@media (max-width: 379px) {
+  .hud-menu-item {
+    gap: 4px;
+    padding-inline: 5px 3px;
+    font-size: 11px;
+    letter-spacing: -0.01em;
   }
 }
 @media (max-height: 500px) {
