@@ -2536,7 +2536,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       const cultureCounts = countCultureBuildings(state.buildings);
       // Недоплаченная культура работает вполсилы — доля с прошлого шага (supportUpkeep.ts).
       const cultureEffects = aggregateCultureEffects(scaleCounts(cultureCounts, state.energyFlow.cultureWork));
-      // Счастье населения: до ±10 % выпуска, кроме энергии (happinessProduction.ts, п. 163).
+      // Счастье населения: от −10 до +30 % выпуска, кроме энергии (happinessProduction.ts, п. 163).
       const happinessProductionMult = happinessProductionMultiplier(state.culture.happiness.current);
 
       // OPTIMIZATION: Prepare data structures once (Move BEFORE caps and energy calc)

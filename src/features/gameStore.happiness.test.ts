@@ -53,10 +53,10 @@ afterEach(() => {
 });
 
 describe('счастье и выпуск', () => {
-  it('100 — на 10% больше, 0 — на 10% меньше, 50 — ровно как раньше', () => {
+  it('100 — на 30% больше, 0 — на 10% меньше, 50 — ровно как раньше', () => {
     const usual = mined(50);
     expect(usual.ore).toBeGreaterThan(0);
-    expect(mined(100).ore / usual.ore).toBeCloseTo(1.1, 6);
+    expect(mined(100).ore / usual.ore).toBeCloseTo(1.3, 6);
     expect(mined(0).ore / usual.ore).toBeCloseTo(0.9, 6);
     setTuningOverrides({ 'culture.happiness_production_bonus': 0, 'culture.happiness_production_penalty': 0 });
     expect(mined(100).ore).toBeCloseTo(usual.ore, 9);

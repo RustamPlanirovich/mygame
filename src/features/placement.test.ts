@@ -32,10 +32,16 @@ const fund = (money: number) =>
     return { resources, grid: { ...s.grid, buffers: { base } }, currency: { ...s.currency, credits: D(money) } };
   });
 
+/** Свои жилы: в новой партии раскладка случайная. */
+const veins = (deposits: Record<string, DepositType>) =>
+  useGameStore.setState((s) => ({ grid: { ...s.grid, deposits, depositReserves: {} } }));
+
 beforeEach(() => {
   S().resetGame();
   useUiStore.getState().setPendingPlacement(null);
   fund(1e9);
+  // Поле новой партии случайное: жила в углу — и игра законно переспрашивала, а тест изредка падал (bigplan 79).
+  veins({});
 });
 
 describe('поставить здание', () => {
@@ -99,9 +105,6 @@ const screen = (phone: boolean) => vi.stubGlobal('window', { matchMedia: () => (
 
 /** Шаги сценария, которые уже позади. */
 const passed = (...completedIds: string[]) => useGameStore.setState((s) => ({ scenario: { ...s.scenario, completedIds } }));
-/** Свои жилы: в новой партии раскладка случайная. */
-const veins = (deposits: Record<string, DepositType>) =>
-  useGameStore.setState((s) => ({ grid: { ...s.grid, deposits, depositReserves: {} } }));
 
 describe('здание в руке', () => {
   beforeEach(() => screen(false));
