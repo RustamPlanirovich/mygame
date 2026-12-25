@@ -25,6 +25,7 @@ import { describeMapBonus } from '../../core/systems/mapBonuses';
 import { useMediaQuery } from '../../hooks/useMediaQuery';
 import { ActionButton, Alert, Modal } from '../ui';
 import { GameIcon, IconText } from '../ui/icons';
+import { PlaceLink } from './PlaceLink';
 
 interface MapSelectorProps {
   /** Что решает, открыта ли планета, — тот же прогресс, по которому решает стор (mapUnlockProgressOf). */
@@ -117,7 +118,7 @@ export function MapSelector({ progress, value, currentMapId, onSelectMap, onClos
                     current={map.id === currentMapId}
                     onSelect={() => setSelectedId(map.id)}
                   />
-                  {!wide && map.id === selectedId && <MapPreview map={map} />}
+                  {!wide && map.id === selectedId && <MapPreview map={map} onClose={onClose} />}
                 </div>
               ))}
             </section>
@@ -125,7 +126,7 @@ export function MapSelector({ progress, value, currentMapId, onSelectMap, onClos
         </div>
         {wide && selected && (
           <div className="w-1/2 overflow-y-auto">
-            <MapPreview map={selected} />
+            <MapPreview map={selected} onClose={onClose} />
           </div>
         )}
       </div>
@@ -172,7 +173,7 @@ function MapRow({
   );
 }
 
-function MapPreview({ map }: { map: MapDefinition }) {
+function MapPreview({ map, onClose }: { map: MapDefinition; onClose: () => void }) {
   const start = [
     ...Object.entries(map.startingResources).map(([id, amount]) => `${resourceLabel(id)} ${formatNumber(D(amount ?? 0))}`),
     `${formatNumber(D(map.startingCredits))} ₡`,
@@ -191,7 +192,18 @@ function MapPreview({ map }: { map: MapDefinition }) {
         <IconText>{map.description}</IconText>
       </p>
       {/* Правила песочницы игрок обязан видеть ДО выбора, а не на экране престижа (аудит 12.2026, п. 68). */}
-      {isSandboxMap(map.id) && <Alert tone="warning">{SANDBOX_RULES}</Alert>}
+      {isSandboxMap(map.id) && (
+        <>
+          <Alert tone="warning">{SANDBOX_RULES}</Alert>
+          {/* Раньше песочница стоила забега: другого входа, кроме престижа, у неё не было (bigplan 77). */}
+          <p>
+            Попробовать, не теряя забег:{' '}
+            <PlaceLink target={{ to: 'window', window: 'saves' }} onGo={onClose}>
+              «Сохранения» → «Новая игра»
+            </PlaceLink>
+          </p>
+        </>
+      )}
       <dl className="space-y-1.5">
         {rows.map(([name, text]) => (
           <div key={name} className="flex gap-3">

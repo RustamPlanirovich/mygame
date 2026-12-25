@@ -66,6 +66,8 @@ export interface RecoveryOptions {
   /** Куда писать, если письма нет или оно не пришло (SUPPORT_CONTACT). */
   contact: string | null;
   passwordMinLength: number;
+  /** Как часто можно менять имя. Сервер прежней сборки не присылает. */
+  renameDays?: number;
 }
 
 export const getRecoveryOptions = () => call<RecoveryOptions>('/api/auth/recovery');

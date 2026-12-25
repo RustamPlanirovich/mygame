@@ -28,8 +28,8 @@ import { bankFacts, serializeFinance, hydrateFinance, registerGameCreditsAdapter
 import { baseResearchPointsPerSecond, currencyProximityMultipliers } from '../core/production/currencyRates';
 import { saveCurrentSaveIdToServer, getAuthHeaders, isAuthenticated, getCurrentSlotId } from '../utils/settingsApi';
 import { ackGrants, fetchPendingGrants, type PendingGrant } from '../utils/grantsApi';
-import { getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession } from './saveRevision';
-import { saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultOp } from './savePolicy';
+import { forgetTabSlot, getSaveSession, getWriterId, markSaveLoaded, noteWorkingRow, patchSaveSession, recallTabSlot } from './saveRevision';
+import { isReadableSave, saveProblemText, toSaveReason, unpaidSavedAt, type VaultChange, type VaultMark, type VaultOp } from './savePolicy';
 import { createSaveWriter, type VaultTransfer } from './saveWriter';
 import { holdForVault, settleVaultOp, vaultOutcomeNotice, withVaultHold } from './vaultBridge';
 import { dropSnapshot, getSave, openSave, putSave, writeSnapshot } from './saveTransport';
@@ -454,15 +454,20 @@ export async function writeSaveCopy(copy: {
   baseRevision?: number;
   data?: Record<string, unknown>;
   vaultSeq?: number;
+  /** Игра, когда партия вкладки не открылась и своего слота у неё ещё нет. */
+  slotId?: number;
+  /** Отметка файла (null — её в нём нет): по ней сервер решает, своя это партия или чужая (bigplan 77). */
+  fileMark?: VaultMark | null;
 }): Promise<{ ok: boolean; save?: any; error?: string }> {
   if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
-  const { loaded, slotId, vaultSeq } = getSaveSession();
+  const { loaded, slotId, vaultSeq, fileRun } = getSaveSession();
   // Копия стартовой заглушки базу не сотрёт, но игрок примет её за свою контрольную точку.
   if (!loaded && !copy.data) return { ok: false, error: 'NOT_LOADED' };
 
   const reply = await putSave({
     saveType: 'manual',
     ...(vaultSeq !== null ? { vaultSeq } : {}),
+    fileRun,
     ...copy,
     data: copy.data ?? buildSavePayload(),
     writerId: getWriterId(),
@@ -578,7 +583,7 @@ function collectRuleReadings(state: GameState): RuleReadings {
     happiness: state.culture?.happiness?.current ?? 100,
   };
 }
-import { getMapDefinition, isMapUnlocked, isSandboxMap, nextMapAfter } from '../core/constants/maps';
+import { SANDBOX_MAP_ID, getMapDefinition, isMapUnlocked, isSandboxMap, nextMapAfter } from '../core/constants/maps';
 import { baseEffectsOf, mapYield } from '../core/systems/mapBonuses';
 import { galaxyBonusReport, galaxyEffectsOf } from '../core/systems/galaxyBonuses';
 import { buildingCostMultiplierOf, nextCopyCost, runCostMultiplierOf } from '../core/systems/buildingPrice';
@@ -6325,12 +6330,12 @@ export const useGameStore = create<GameState>((set, get) => ({
   },
 
   // Получить список всех сохранений
-  getSavesList: async () => {
+  getSavesList: async (ofSlot) => {
     try {
       if (!isAuthenticated()) return { ok: false, error: 'NO_USER' };
       
       // Слот — свой: текущий на сервере мог сменить соседняя вкладка, а по этому списку удаляют.
-      const { slotId } = getSaveSession();
+      const slotId = getSaveSession().slotId ?? ofSlot ?? null;
       const response = await fetch(`/api/saves${slotId === null ? '' : `?slotId=${slotId}`}`, {
         headers: getAuthHeaders(),
       });
@@ -6353,7 +6358,7 @@ export const useGameStore = create<GameState>((set, get) => ({
    * Офлайн-добычу открытие копии не начисляет: иначе за одно и то же отсутствие платили бы столько
    * раз, сколько раз открыли сейв. Время в копии по той же причине переставляет сервер.
    */
-  loadGameFromSave: async (saveId, accepted) => {
+  loadGameFromSave: async (saveId, accepted, detail) => {
     if (!isAuthenticated()) return { ok: false, error: 'NO_USER' };
     if (activeLoad) return { ok: false, error: 'LOADING' };
     return runLoad(async () => {
@@ -6376,6 +6381,7 @@ export const useGameStore = create<GameState>((set, get) => ({
         writerId: getWriterId(),
         ...(slotId !== null ? { slotId } : {}),
         ...(accepted ? { accepted } : {}),
+        ...(detail ? { detail } : {}),
       });
       if ('error' in opened) return { ok: false, error: opened.error };
       const { body } = opened;
@@ -6391,7 +6397,9 @@ export const useGameStore = create<GameState>((set, get) => ({
         return { ok: false, error: 'SAVE_BROKEN' };
       }
       const openedSlotId = body.slotId ?? slotId;
-      noteWorkingRow({ slotId: openedSlotId, saveId: body.save.id, revision: body.save.revision, vaultSeq: body.vaultSeq });
+      noteWorkingRow({
+        slotId: openedSlotId, saveId: body.save.id, revision: body.save.revision, vaultSeq: body.vaultSeq, fileRun: body.save.fileRun,
+      });
       patchSaveSession({ baseWrittenAt: Number(body.save.data.writtenAt) || 0 });
       markSaveLoaded();
       // Страховка на случай сбитых часов: по ним снимок прежней партии мог бы показаться новее копии.
@@ -6438,11 +6446,21 @@ export const useGameStore = create<GameState>((set, get) => ({
     if (!isAuthenticated()) return { ok: false, error: 'NOT_AUTHENTICATED' };
 
     const before = getSaveSession();
-    const found = await fetchSlotSave({
-      expectSlotId: before.loaded ? before.slotId : null,
-      clientVersion: SAVE_VERSION,
-    });
+    // F5 открывает игру ЭТОЙ вкладки, а не последнюю на аккаунте: рядом могли открыть другую (bigplan 77).
+    const tabSlotId = before.loaded ? null : recallTabSlot();
+    let found = await fetchSlotSave({ expectSlotId: before.loaded ? before.slotId : tabSlotId, clientVersion: SAVE_VERSION });
+    let tabGameGone = false;
+    if (tabSlotId !== null && found.kind === 'failed' && found.error === 'SLOT_NOT_FOUND') {
+      forgetTabSlot();
+      found = await fetchSlotSave({ expectSlotId: null, clientVersion: SAVE_VERSION });
+      tabGameGone = true;
+    }
     if (found.kind === 'failed') return { ok: false, error: found.error };
+    /** Партию подменили не молча: иначе она выглядит потерянной. */
+    const tellIfGone = () => {
+      if (!tabGameGone) return;
+      get().addNotification({ type: 'warning', title: 'Открыта другая ваша игра', message: 'Ту, что шла в этой вкладке, удалили.' });
+    };
 
     if (found.kind === 'empty') {
       // Быстрая загрузка (F9) в партии, которую ещё не записали: раньше она начинала игру заново.
@@ -6452,6 +6470,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       get().resetGame();
       noteWorkingRow({ slotId: found.slotId, saveId: null, revision: null, vaultSeq: found.vaultSeq });
       markSaveLoaded();
+      tellIfGone();
       return { ok: true };
     }
 
@@ -6495,6 +6514,7 @@ export const useGameStore = create<GameState>((set, get) => ({
       patchSaveSession({ baseWrittenAt: Number(save.writtenAt ?? save.savedAt) || 0 });
       markSaveLoaded();
       if (found.vaultOp) workingSave.resumeOp(found.vaultOp);
+      tellIfGone();
       try {
         // Нынешний список гильдии мог ещё не прийти, а ставки посчитаны с тем, что действовал при записи.
         get().creditOfflineMining(savedAt, readSavedGuildBoosts(save?.guildBoosts));
@@ -7667,6 +7687,19 @@ export const useGameStore = create<GameState>((set, get) => ({
     get().checkAndUpdateDailyLogin();
   },
 
+  startSandboxRun: () => {
+    // Песочница отдельной игрой (bigplan 77): раньше попробовать её стоило забега. Разделы открыты сразу — шагов главы,
+    // которые их открывают, песочница не засчитывает.
+    const mapDef = getMapDefinition(SANDBOX_MAP_ID);
+    if (!mapDef) return;
+    get().resetGame();
+    set((state) => ({
+      ...mapRunPatch(state, SANDBOX_MAP_ID, mapDef, { keepEconomy: false }),
+      scenario: { ...state.scenario, unlockedAll: true },
+    }));
+    get().checkAndUpdateDailyLogin();
+  },
+
   markDailySubmitted: (score) => {
     set((s) => (s.daily.submittedScore !== null ? s : { daily: { ...s.daily, submittedScore: score } }));
   },
@@ -8678,8 +8711,9 @@ export const useGameStore = create<GameState>((set, get) => ({
       const startBuffers = startingBaseBuffers();
       const freshBase = { ...startBuffers.base };
       const freshResources = { ...INITIAL_RESOURCES };
-      // Из песочницы склад не уносят: добытое при ×10 ушло бы в обычный забег, а оттуда — на биржу.
-      if (bonuses.resourceRetention > 0 && !leavingSandbox) {
+      // Из песочницы склад не уносят: добытое при ×10 ушло бы в обычный забег, а оттуда — на биржу. Из партии чужого файла
+      // тоже: престиж снимает с неё замок сейфа, и вместе с замком ушла бы половина задвоенного склада (bigplan 77).
+      if (bonuses.resourceRetention > 0 && !leavingSandbox && !getSaveSession().fileRun) {
         const retentionRate = bonuses.resourceRetention / 100;
         for (const res of Object.keys(freshResources) as ResourceType[]) {
           const kept = state.resources[res].amount.mul(retentionRate);
@@ -10569,7 +10603,7 @@ function prepareLoadedSave(rawSave: unknown): () => void {
   const migrated = migrateSave(rawSave);
   // Пустой ответ, строка, чужой JSON: deserializeGame честно сделал бы из них новую партию,
   // и автосейв записал бы её поверх настоящей.
-  if (!migrated.grid && !migrated.resources && !migrated.buildings) throw new Error('SAVE_UNREADABLE');
+  if (!isReadableSave(migrated)) throw new Error('SAVE_UNREADABLE');
 
   const restored = deserializeGame(migrated);
   const now = Date.now();

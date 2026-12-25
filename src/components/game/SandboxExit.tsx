@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { useGameStore } from '../../features/gameStore';
 import { askConfirm } from '../../features/confirmStore';
 import { sandboxExitSummaryNow } from '../../features/restartFacts';
+import { restartRun } from '../../features/saveActions';
 import { SANDBOX_RULES, isSandboxMap } from '../../core/constants/maps';
 import { restartQuestion } from '../../core/systems/restartSummary';
 import type { MapId } from '../../core/gameTypes.maps';
@@ -27,7 +28,7 @@ export function SandboxExit({ onExit }: { onExit: (mapId: MapId) => void }) {
       type: 'alert',
     });
     if (!agreed) return;
-    performPrestige(target);
+    await restartRun(() => performPrestige(target));
     // Панель помнит планету прошлого выбора: без этого следующий престиж предложил бы песочницу снова.
     onExit(target);
   };

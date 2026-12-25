@@ -7,6 +7,7 @@ import { borrowedGoodsRefusal } from '../core/systems/borrowedDeposit';
 import { goodsDepositRefusal } from '../core/systems/vaultGoods';
 import { bankMoneyFacts } from './financeStore';
 import { useGameStore } from './gameStore';
+import { getSaveSession } from './saveRevision';
 
 export const heldOnBase = (resource: TradeResourceType): Decimal =>
   D(useGameStore.getState().grid.buffers.base?.[resource] ?? 0);
@@ -18,5 +19,6 @@ export function depositGoodsRefusal(resource: TradeResourceType, amount: Decimal
     held: heldOnBase(resource),
     borrowed: borrowedGoodsRefusal(state.currency.credits, bankMoneyFacts().debt),
     sandbox: isSandboxMap(state.maps.currentMapId),
+    fromFile: getSaveSession().fileRun !== null,
   });
 }

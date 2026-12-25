@@ -8,13 +8,42 @@
 import { useState, type ReactNode } from 'react';
 import { MoreHorizontal } from 'lucide-react';
 
-export function SaveSection({ title, action, children }: { title: string; action?: ReactNode; children: ReactNode }) {
+function MoreButton({ of, open, onToggle }: { of?: string; open: boolean; onToggle: () => void }) {
+  return (
+    <button
+      type="button"
+      className="icon-btn hud-touch w-11 shrink-0 sm:w-8"
+      aria-expanded={open}
+      aria-label={of ? `Ещё действия: ${of}` : 'Ещё действия'}
+      title="Ещё действия"
+      onClick={onToggle}
+    >
+      <MoreHorizontal size={16} />
+    </button>
+  );
+}
+
+export function SaveSection({
+  title,
+  action,
+  more,
+  children,
+}: {
+  title: string;
+  action?: ReactNode;
+  /** Что под «⋯» у заголовка: действия над всем списком сразу. */
+  more?: (close: () => void) => ReactNode;
+  children: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
   return (
     <section className="space-y-2 border-t border-edge px-4 py-3 first:border-t-0">
-      <div className="flex min-h-8 items-center justify-between gap-2">
-        <h3 className="text-xs font-semibold uppercase tracking-wider text-content-secondary">{title}</h3>
+      <div className="flex min-h-8 items-center gap-2">
+        <h3 className="flex-1 text-xs font-semibold uppercase tracking-wider text-content-secondary">{title}</h3>
         {action}
+        {more && <MoreButton of={title} open={open} onToggle={() => setOpen((was) => !was)} />}
       </div>
+      {open && more && <div className="flex flex-wrap justify-end gap-2">{more(() => setOpen(false))}</div>}
       {children}
     </section>
   );
@@ -46,16 +75,7 @@ export function SaveRow({
         </div>
         {action}
         {more && (
-          <button
-            type="button"
-            className="icon-btn hud-touch w-11 shrink-0 sm:w-8"
-            aria-expanded={open}
-            aria-label={typeof title === 'string' ? `Ещё действия: ${title}` : 'Ещё действия'}
-            title="Ещё действия"
-            onClick={() => setOpen((was) => !was)}
-          >
-            <MoreHorizontal size={16} />
-          </button>
+          <MoreButton of={typeof title === 'string' ? title : undefined} open={open} onToggle={() => setOpen((was) => !was)} />
         )}
       </div>
       {open && more && (

@@ -123,6 +123,8 @@ function keptByAnyRestart(state: GameState, hasAdvisor: boolean): string[] {
 interface Retained {
   stockPercent: number;
   firstEras: boolean;
+  /** Партия из файла другой игры: склад не переносится, и купившему «Квантовую Память» об этом говорят. */
+  fromFile?: boolean;
 }
 /** Вознесение сжигает и сами улучшения. */
 const NOTHING_RETAINED: Retained = { stockPercent: 0, firstEras: false };
@@ -139,7 +141,11 @@ function lostByAnyRestart(state: GameState, losses: readonly string[], retained:
   return [
     `станция: ${count(buildings, 'здание', 'здания', 'зданий')} и всё поле`,
     `технологии: ${count(technologies, 'исследованная', 'исследованные', 'исследованных')}${retained.firstEras ? ', кроме первых трёх эр' : ''}`,
-    keptStock > 0 ? `склад: останется ${keptStock.toFixed(0)} % («Квантовая Память»)` : 'склад: весь запас ресурсов',
+    keptStock <= 0
+      ? 'склад: весь запас ресурсов'
+      : retained.fromFile
+        ? 'склад: весь запас — из партии чужого файла «Квантовая Память» его не переносит'
+        : `склад: останется ${keptStock.toFixed(0)} % («Квантовая Память»)`,
     'кредиты и очки исследований сверх стартового бонуса',
     ...losses,
   ];
@@ -154,9 +160,11 @@ export interface PrestigeFacts {
   points: QuantumPointsInput;
   multiplier: number;
   hasAdvisor: boolean;
+  /** Партия из файла другой игры: её склад престиж не переносит (performPrestige, bigplan 77). */
+  fromFile?: boolean;
 }
 
-export function prestigeSummary({ state, target, losses, points, multiplier, hasAdvisor }: PrestigeFacts): RestartSummary {
+export function prestigeSummary({ state, target, losses, points, multiplier, hasAdvisor, fromFile }: PrestigeFacts): RestartSummary {
   const breakdown = quantumPointBreakdown(points);
   const sources = quantumPointSources(points);
   const sourceIds = new Set<string>(sources.map((source) => source.id));
@@ -180,7 +188,7 @@ export function prestigeSummary({ state, target, losses, points, multiplier, has
       ...(repeatable > 0 ? [`повторяемые исследования: ${count(repeatable, 'уровень', 'уровня', 'уровней')}`] : []),
       ...keptByAnyRestart(state, hasAdvisor),
     ],
-    lose: lostByAnyRestart(state, losses, retainedByUpgrades(state)),
+    lose: lostByAnyRestart(state, losses, { ...retainedByUpgrades(state), fromFile }),
     rows: [
       // Пять источников, которые растит сам игрок, — всегда: ноль тоже ответ, чем поднять число (bigplan 73).
       ...sources.map(({ label, amount, tariff, qp }) => ({ label: `${label} ${amount}`, note: tariff, value: plus(qp), idle: qp === 0 })),
@@ -332,13 +340,16 @@ export function waitAdvice({ now, inHour, inTwoHours }: { now: number; inHour: n
   return `примерно ${formatPoints(inHour - now)} QP за ближайший час при нынешних ставках валют.`;
 }
 
+/** Прежнюю станцию сервер откладывает сам, в ту же секунду (save-history.js: restartReason, bigplan 77). */
+export const RESTART_UNDO_NOTE = 'Передумаете — прежняя станция останется в «Сохранениях» → «Вернуться назад».';
+
 /**
  * Окно вопроса: сверху то, что меняет решение (снос мегаструктур, планета), ниже — те же три блока, что на
  * вкладке. Сплошным текстом на двадцать строк их никто не дочитывал (bigplan 73).
  */
 export function restartQuestion(
   { warning, planet, sandbox, prize, lose, keep }: RestartSummary,
-  note = 'Отменить нельзя.',
+  note = RESTART_UNDO_NOTE,
 ): { warning?: string; message: string; blocks: OutcomeBlock[]; note: string } {
   return {
     warning: warning ?? undefined,

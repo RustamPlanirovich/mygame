@@ -11,11 +11,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { FolderOpen, Plus, Save } from 'lucide-react';
 import { useGameStore } from '../../features/gameStore';
+import { currentParty } from '../../features/currentParty';
 import {
   deleteGame,
   deleteManualCopies,
   exportSaveText,
   importSaveText,
+  keepPartyAsCopy,
   keepProgressBeforeLeaving,
   leaveForAnotherGame,
   openSaveCopy,
@@ -23,21 +25,33 @@ import {
 } from '../../features/saveActions';
 import { agoText, saveProblemText } from '../../features/savePolicy';
 import { isPartyOnScreen, useSaveSession } from '../../features/saveRevision';
-import { getSlotSummary } from '../../features/saveSummary';
+import { getPartySummary, getSlotSummary } from '../../features/saveSummary';
+import { saveStop } from '../../features/saveStop';
 import { restoreSaveVersion, type SaveVersion } from '../../features/saveTransport';
 import { createGameSlot, getGameSlots, switchGameSlot, updateGameSlot, type GameSlot } from '../../utils/settingsApi';
 import { notify } from '../../utils/notifications';
-import { currentChapter, storyPrestigeOf } from '../../core/constants/chapters';
-import { isSandboxMap } from '../../core/constants/maps';
+import { setSandboxHandoff } from '../../utils/sandboxHandoff';
 import { SLOT_ERROR_TEXT, serverErrorText } from '../../core/i18n/serverError';
 import { formatTime } from '../../core/math/format';
 import { plural } from '../../core/i18n/plural';
-import { NO_VERSIONS_TEXT, copyName, gameTitle, partyLine, whenText, type PartySummary } from '../../core/i18n/saveTexts';
-import { Alert, Modal, SkeletonRows } from '../ui';
+import {
+  FILE_RUN_NOTE,
+  NO_VERSIONS_TEXT,
+  copyName,
+  gameTitle,
+  newGameName,
+  partyLine,
+  saveFileName,
+  versionCopyName,
+  whenText,
+  type PartySummary,
+} from '../../core/i18n/saveTexts';
+import { Alert, Modal, Segmented, SkeletonRows } from '../ui';
 import { useNowTicker } from '../../hooks/useNowTicker';
 import { useConfirmDialog } from './ConfirmDialog';
 import { SaveRow, SaveSection } from './save/SaveRow';
 import { SaveVersions } from './save/SaveVersions';
+import { useSaveGuard } from './save/saveGuardStore';
 
 interface SaveInfo {
   id: number;
@@ -58,13 +72,15 @@ type Form = { kind: 'copy' } | { kind: 'game' } | { kind: 'rename'; slotId: numb
 
 type Summaries = { games: Record<number, PartySummary>; copies: Record<number, PartySummary> };
 
-/** Партия на экране — теми же словами, что и записанные: сервер о ней ещё ничего нового не знает. */
-function useCurrentParty(): PartySummary {
-  const chapter = useGameStore((s) => currentChapter(storyPrestigeOf(s)).number);
-  const buildings = useGameStore((s) => Object.keys(s.grid.tiles).length);
-  const sandbox = useGameStore((s) => isSandboxMap(s.maps.currentMapId));
-  return { chapter, buildings, credits: null, qp: null, sandbox };
-}
+/** С чего начать новую игру. Песочница раньше стоила забега: войти в неё можно было только престижем (bigplan 77). */
+const GAME_KINDS = [
+  { id: 'normal' as const, label: 'Обычная', note: 'Начнётся с первой главы, а нынешняя партия останется в этом списке.' },
+  {
+    id: 'sandbox' as const,
+    label: 'Песочница',
+    note: 'Стройка почти бесплатна, врагов нет; QP, шаги главы и достижения не засчитываются.',
+  },
+];
 
 /** Поле имени с кнопками. Одно на новую копию, новую игру и переименование. */
 function NameRow({
@@ -122,13 +138,17 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
   const [form, setForm] = useState<Form>(null);
   /** Копия, у которой раскрыты прежние версии. */
   const [versionsOf, setVersionsOf] = useState<number | null>(null);
+  const daily = useGameStore((s) => s.daily.day !== null);
   /** Растёт с каждым перечитыванием списков: вместе с ними перечитываются и версии. */
   const [revision, setRevision] = useState(0);
   const now = useNowTicker(1000);
 
   const { confirm, DialogComponent: ConfirmDialogComponent, isConfirmOpen } = useConfirmDialog();
   const session = useSaveSession();
-  const party = useCurrentParty();
+  const askAgain = useSaveGuard((s) => s.reopen);
+  const [gameKind, setGameKind] = useState<'normal' | 'sandbox'>('normal');
+  const party = currentParty();
+  const stop = saveStop(session, now);
 
   const getSavesList = useGameStore((state) => state.getSavesList);
   const saveGame = useGameStore((state) => state.saveGame);
@@ -138,11 +158,12 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
 
   const { slotId } = session;
   const load = useCallback(async () => {
-    // База не открылась и слот неизвестен — остаются только другие игры.
-    const [list, games] = await Promise.all([slotId === null ? null : getSavesList(), getGameSlots()]);
+    const asked = getGameSlots();
+    // «Сейчас» — игра этой вкладки. Сервер помнит последнюю открытую, а её могли открыть рядом. База не открылась —
+    // своего слота у вкладки ещё нет, но копии той игры целы, и доставать их надо именно сейчас (bigplan 77).
+    const mine = slotId ?? (await asked).currentSlotId ?? null;
+    const [list, games] = await Promise.all([mine === null ? null : getSavesList(mine), asked]);
     setSaves(list?.ok && list.saves ? list.saves : []);
-    // «Сейчас» — игра этой вкладки. Сервер помнит последнюю открытую, а её могли открыть рядом.
-    const mine = slotId ?? games.currentSlotId ?? null;
     setCurrentSlotId(mine);
     setSlots(games.ok && games.slots ? games.slots : []);
     setRevision((n) => n + 1);
@@ -201,7 +222,11 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     confirm({
       title: 'Открыть эту партию?',
       message: session.loaded
-        ? `Игра вернётся к партии: ${what}.\n\nНынешняя (${partyLine(party)}) сначала запишется и останется в этом же окне, в «Вернуться назад».`
+        ? `Игра вернётся к партии: ${what}.\n\nНынешняя (${partyLine(party)}) ${
+            stop
+              ? 'отсюда не записывается, поэтому сначала ляжет копией — в «Мои копии».'
+              : 'сначала запишется и останется в этом же окне, в «Вернуться назад».'
+          }`
         : `Игра откроется с партии: ${what}.`,
       type: 'warning',
       confirmText: 'Открыть',
@@ -213,6 +238,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     if (result.ok) {
       // Перезагрузки страницы нет: состояние уже применено.
       notify.success(`Открыта партия: ${what}`);
+      if (result.partyKeptAs) notify.info(`Прежняя партия — в «Моих копиях»: «${result.partyKeptAs}»`);
       onClose();
       return;
     }
@@ -231,14 +257,24 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
 
   const openVersion = (version: SaveVersion, what: string) =>
     act(async () => {
-      if (await askOpen(what)) showOpened(await openSaveVersion(version.id, confirm), what);
+      if (await askOpen(what)) showOpened(await openSaveVersion(version, confirm), what);
     });
 
   const keepVersion = (version: SaveVersion) =>
     act(async () => {
-      const copy = await restoreSaveVersion(version.id);
+      const copy = await restoreSaveVersion(version.id, versionCopyName(version.savedAt));
       if (copy.ok) setDone(`Добавлено в «Мои копии»: «${copy.name}».`);
       else setError(saveProblemText(copy.error));
+      await load();
+    });
+
+  // ---------- Партия, которую ведёт другая вкладка ----------
+
+  const keepHere = () =>
+    act(async () => {
+      const copy = await keepPartyAsCopy();
+      if (copy.ok) setDone(`Партия этой вкладки — в «Моих копиях»: «${copy.name}».`);
+      else setError(`Копия не создана. ${saveProblemText(copy.error)}`);
       await load();
     });
 
@@ -317,8 +353,10 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
       // Новая игра сразу становится текущей — нынешнюю записываем до этого, а не теряем (п. 22 аудита).
       if (!(await keepProgressBeforeLeaving(confirm))) return;
       const result = await createGameSlot(name);
-      if (result.ok && result.slot) leaveForAnotherGame();
-      else setError(serverErrorText(result, 'Игра не создана', SLOT_ERROR_TEXT));
+      if (result.ok && result.slot) {
+        if (gameKind === 'sandbox') setSandboxHandoff(result.slot.id);
+        leaveForAnotherGame();
+      } else setError(serverErrorText(result, 'Игра не создана', SLOT_ERROR_TEXT));
     });
 
   const switchGame = (slot: GameSlot) =>
@@ -365,6 +403,8 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
       await load();
     });
 
+  const slot = slots?.find((s) => s.id === currentSlotId);
+
   // ---------- Файл ----------
 
   const toFile = () => {
@@ -377,8 +417,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
     const url = URL.createObjectURL(new Blob([save], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
-    // Двоеточия из ISO-даты в именах файлов Windows не принимает.
-    link.download = `yggdrasil_${new Date().toISOString().slice(0, 19).replace(/:/g, '-')}.json`;
+    link.download = saveFileName(slot ? gameTitle(slot.name) : 'партия', party.chapter ?? 1, Date.now());
     link.click();
     URL.revokeObjectURL(url);
     setDone(`Файл «${link.download}» — в загрузках браузера.`);
@@ -396,28 +435,33 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
   };
 
   const importFile = async (file: File) => {
-    const imported = await importSaveText(await file.text());
+    const imported = await importSaveText(await file.text(), currentSlotId);
     if (!imported.ok) {
       setError(`Файл не прочитан. ${saveProblemText(imported.error)}`);
       return;
     }
     await load();
+    // Тот ли это файл, видно только по партии внутри: имена у них похожи, а открывают их через месяц.
+    const what = partyLine(await getPartySummary(imported.saveId), { full: true });
+    const notes = [
+      `${what ? `${what}.\n` : ''}Лежит в «Моих копиях»: «${imported.name}».`,
+      imported.fromOther && FILE_RUN_NOTE,
+      daily && 'Сейчас открыта «Карта дня»: с партией из файла её забег закончится, и результат не засчитается.',
+      session.loaded && `Нынешняя партия ${stop ? 'ляжет в «Мои копии»' : 'запишется и останется в «Вернуться назад»'}.`,
+    ];
     const open = await confirm({
-      title: 'Партия из файла добавлена',
-      message:
-        `Она лежит в «Моих копиях» под именем «${imported.name}».\n\n` +
-        'Открыть её сейчас? Нынешняя партия запишется и останется в «Вернуться назад».',
+      title: 'Открыть партию из файла?',
+      message: notes.filter(Boolean).join('\n\n'),
       type: 'warning',
       confirmText: 'Открыть',
       cancelText: 'Позже',
     });
-    if (open) showOpened(await openSaveCopy(imported.saveId, confirm), 'из файла');
+    if (open) showOpened(await openSaveCopy(imported.saveId, confirm, 'партии из файла'), what || 'из файла');
     else setDone(`Добавлено в «Мои копии»: «${imported.name}».`);
   };
 
   if (!isOpen) return null;
 
-  const slot = slots?.find((s) => s.id === currentSlotId);
   const otherGames = slots?.filter((s) => s.id !== currentSlotId) ?? [];
   const copies = saves?.filter((s) => s.save_type === 'manual') ?? [];
   /*
@@ -503,35 +547,61 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
               title={slot ? gameTitle(slot.name) : 'Эта партия'}
               meta={
                 <>
-                  {partyLine(party)} ·{' '}
-                  <span className={session.failingSince === null ? '' : 'text-warning'}>
-                    {session.saving ? 'записывается…' : savedText}
-                  </span>
+                  {partyLine(party)}
+                  {!stop && (
+                    <span className={session.failingSince === null ? '' : 'text-warning'}>
+                      {' '}· {session.saving ? 'записывается…' : savedText}
+                    </span>
+                  )}
                 </>
               }
               action={
-                <button type="button" className="btn btn-primary hud-touch shrink-0" disabled={busy} onClick={() => void saveNow()}>
-                  Сохранить
-                </button>
+                !stop && (
+                  <button type="button" className="btn btn-primary hud-touch shrink-0" disabled={busy} onClick={() => void saveNow()}>
+                    Сохранить
+                  </button>
+                )
               }
               more={slot && gameMenu(slot)}
             >
               {slot && renameForm(slot)}
-              {session.failingSince !== null && (
-                <p className="mt-1 text-xs text-warning">{saveProblemText(session.lastError ?? 'NETWORK')}</p>
+              {stop ? (
+                <div className="mt-2 space-y-2 border-t border-edge pt-2">
+                  <p className="text-xs text-warning">{stop.text}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className="btn btn-primary hud-touch" onClick={askAgain}>
+                      {stop.action}
+                    </button>
+                    {session.halt?.kind === 'foreign' && (
+                      <button type="button" className="btn hud-touch" disabled={busy} onClick={() => void keepHere()}>
+                        Отложить копией
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                session.failingSince !== null && (
+                  <p className="mt-1 text-xs text-warning">{saveProblemText(session.lastError ?? 'NETWORK')}</p>
+                )
               )}
             </SaveRow>
-            <p className="text-xs text-content-muted">
-              Записывается сама каждые 30 секунд и хранится на сервере: продолжить можно с любого устройства.
-            </p>
+            {session.fileRun && <p className="text-xs text-warning">{FILE_RUN_NOTE}</p>}
+            {!stop && (
+              <p className="text-xs text-content-muted">
+                Записывается сама каждые 30 секунд и хранится на сервере: продолжить можно с любого устройства.
+              </p>
+            )}
           </SaveSection>
         ) : (
           <SaveSection title="Сейчас">
-            <p className="text-sm text-warning">База не открылась. Откройте одну из записанных партий или другую игру.</p>
+            <p className="text-sm text-warning">
+              {slot ? `«${gameTitle(slot.name)}» не открылась.` : 'База не открылась.'} Откройте одну из записанных партий или другую
+              игру.
+            </p>
           </SaveSection>
         )}
 
-        {slotId !== null && (
+        {currentSlotId !== null && (
           <SaveSection title="Вернуться назад">
             {saves === null && <SkeletonRows rows={2} />}
             {autoSaves.map((save) => {
@@ -565,9 +635,26 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
           </SaveSection>
         )}
 
-        {slotId !== null && (
+        {currentSlotId !== null && (
           <SaveSection
             title="Мои копии"
+            more={
+              copies.length > 1
+                ? (close) => (
+                    <button
+                      type="button"
+                      className="btn btn-danger hud-touch"
+                      disabled={busy}
+                      onClick={() => {
+                        close();
+                        void deleteAllCopies(copies.length);
+                      }}
+                    >
+                      Удалить все копии ({copies.length})
+                    </button>
+                  )
+                : undefined
+            }
             action={
               session.loaded && form?.kind !== 'copy' && (
                 <button type="button" className="btn hud-touch" disabled={busy} onClick={() => setForm({ kind: 'copy' })}>
@@ -665,11 +752,6 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
                 </SaveRow>
               );
             })}
-            {copies.length > 1 && (
-              <button type="button" className="btn btn-ghost hud-touch" disabled={busy} onClick={() => void deleteAllCopies(copies.length)}>
-                Удалить все копии ({copies.length})…
-              </button>
-            )}
           </SaveSection>
         )}
 
@@ -685,19 +767,20 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
         >
           {form?.kind === 'game' && (
             <>
+              <Segmented items={GAME_KINDS} value={gameKind} onChange={setGameKind} label="Какая игра" />
               <NameRow
-                initial=""
+                initial={newGameName((slots ?? []).map((s) => s.name))}
                 label="Название новой игры"
                 submit="Начать"
                 busy={busy}
                 onSubmit={(name) => void createGame(name)}
                 onCancel={() => setForm(null)}
               />
-              <p className="text-xs text-content-muted">Начнётся с первой главы. Нынешняя партия запишется и останется в этом списке.</p>
+              <p className="text-xs text-content-muted">{GAME_KINDS.find((kind) => kind.id === gameKind)?.note}</p>
             </>
           )}
           {slots === null && <SkeletonRows rows={2} />}
-          {slots !== null && otherGames.length === 0 && (
+          {slots !== null && otherGames.length === 0 && form?.kind !== 'game' && (
             <p className="text-xs text-content-muted">Других игр нет. Новая начинается с первой главы, а эта никуда не денется.</p>
           )}
           {otherGames.map((game) => (
@@ -738,7 +821,7 @@ export const SaveManager = ({ isOpen, onClose }: SaveManagerProps) => {
             <button type="button" className="btn hud-touch" disabled={busy || !session.loaded} onClick={toFile}>
               <Save size={14} /> Сохранить в файл
             </button>
-            <button type="button" className="btn hud-touch" disabled={busy || !session.loaded} onClick={fromFile}>
+            <button type="button" className="btn hud-touch" disabled={busy} onClick={fromFile}>
               <FolderOpen size={14} /> Открыть из файла
             </button>
           </div>

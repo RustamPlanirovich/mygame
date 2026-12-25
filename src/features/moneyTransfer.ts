@@ -24,6 +24,7 @@ export function moneyFacts(): MoneyFacts {
     ...bankMoneyFacts(),
     vault: vaultLoadedAt === 0 ? null : D(vaultCredits.available),
     sandbox: isSandboxMap(useGameStore.getState().maps.currentMapId),
+    fromFile: getSaveSession().fileRun !== null,
     vaultWaiting: vaultBusy || Boolean(getSaveSession().vaultOp?.lost),
   };
 }

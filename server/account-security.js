@@ -32,6 +32,7 @@ import {
   validateNewPassword,
 } from './auth-policy.js';
 import { buildPasswordResetMail } from './mailer.js';
+import { RENAME_DAYS } from './player-names.js';
 
 /** Ссылка из письма: час — достаточно, чтобы дойти до почты, и мало для пересланного письма. */
 export const EMAIL_RESET_TTL_MS = 60 * 60_000;
@@ -160,6 +161,8 @@ export function createAccountSecurityRoutes(app, deps) {
       email: emailRecovery,
       contact: supportContact,
       passwordMinLength: PASSWORD_MIN_LENGTH,
+      // Регистрация спрашивает «Имя в игре», и о паузе между сменами говорит до выбора, а не после (bigplan 77).
+      renameDays: RENAME_DAYS.get(),
     });
   });
 

@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { getCurrentSession, logout } from '../../utils/settingsApi';
-import { useGameStore } from '../../features/gameStore';
+import { askConfirm } from '../../features/confirmStore';
+import { keepProgressBeforeLeaving } from '../../features/saveActions';
+import { saveStop } from '../../features/saveStop';
 import { Save, LogOut, Shield, Settings, HelpCircle } from 'lucide-react';
 import { Tabs } from '../ui';
 import { useUiStore } from '../../features/uiStore';
@@ -77,14 +79,15 @@ function SavesRow({ onOpen }: { onOpen: () => void }) {
   const now = useNowTicker(1000);
   const savedAt = useSaveSession((s) => s.lastSavedAt);
   const failing = useSaveSession((s) => s.failingSince !== null);
+  const stop = saveStop(useSaveSession(), now);
   return (
     <section className="flex items-center gap-3 rounded-md border border-edge bg-surface-3 p-3">
       <div className="min-w-0 flex-1 text-sm">
         <div className="text-content-primary">
           {savedAt === null ? 'Партия ещё не записана' : `Партия записана ${agoText(now - savedAt)}`}
         </div>
-        <p className={`text-xs ${failing ? 'text-warning' : 'text-content-muted'}`}>
-          {failing ? 'Последняя запись не прошла — откройте «Сохранения».' : 'Вернуться назад, копии, другие игры, файл.'}
+        <p className={`text-xs ${stop || failing ? 'text-warning' : 'text-content-muted'}`}>
+          {stop ? stop.text : failing ? 'Последняя запись не прошла — откройте «Сохранения».' : 'Вернуться назад, копии, другие игры, файл.'}
         </p>
       </div>
       <button type="button" className="btn btn-primary hud-touch shrink-0" onClick={onOpen}>
@@ -107,7 +110,6 @@ export const ProfilePanel = ({
     createdAt: string;
     lastActivityAt: string;
   } | null>(null);
-  const saveGame = useGameStore(state => state.saveGame);
 
   useEffect(() => {
     const loadData = async () => {
@@ -133,15 +135,11 @@ export const ProfilePanel = ({
      * Прогресс сбрасываем на сервер ДО выхода: `logout` убивает токен, после него записать
      * уже нечем. Раньше выхода-с-сохранением не было вообще, и всё сделанное после последнего
      * автосейва (таймер на 30 секунд) пропадало — «внёс изменения, вышел, вошёл, изменений
-     * нет». Ошибку записи глотаем: не сохранившийся прогресс не повод запереть игрока в
-     * аккаунте — при сбое сервера он остаётся локальным снимком и вернётся при следующем входе
-     * с этого же браузера (features/saveTransport.ts).
+     * нет». При сбое сервера она остаётся локальным снимком и вернётся при следующем входе с этого же
+     * браузера (features/saveTransport.ts).
      */
-    try {
-      await saveGame('leave');
-    } catch (error) {
-      console.error('Не удалось сохранить прогресс перед выходом:', error);
-    }
+    // Не записалось — спрашиваем, а не выходим молча: сделанное здесь иначе пропадало без слова (bigplan 77).
+    if (!(await keepProgressBeforeLeaving(askConfirm))) return;
 
     try {
       await logout();

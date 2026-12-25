@@ -4,7 +4,7 @@ import { NameField } from './NameForm';
 import { PasswordInput } from './PasswordInput';
 import { authErrorMessage } from '../../core/auth/authErrors';
 import { PASSWORD_MIN_LENGTH, validateNewPassword } from '../../core/auth/passwordPolicy';
-import { NAME_PRIVACY } from '../../core/auth/playerName';
+import { NAME_PRIVACY, renameRule } from '../../core/auth/playerName';
 import { supportContactHref } from '../../core/auth/supportContact';
 import {
   checkResetToken,
@@ -16,6 +16,7 @@ import {
   requestPasswordReset,
   type RecoveryOptions,
 } from '../../utils/authApi';
+import { signedEmail } from '../../utils/settingsApi';
 
 type Mode = 'login' | 'register' | 'forgot' | 'reset';
 
@@ -29,6 +30,8 @@ interface AuthFormProps {
   resetToken?: string | null;
   /** Игрок ушёл со страницы сброса: App убирает токен из адреса и решает, что показать. */
   onLeaveReset?: () => void;
+  /** Вход кончился сам (месяц без игры, сменили пароль, завершили сеанс), а не игрок вышел. */
+  expired?: boolean;
 }
 
 /** Куда писать, если письма нет. Пустой контакт — ничего не рисуем. */
@@ -60,14 +63,15 @@ const SupportContact = ({ contact, lead }: { contact: string | null | undefined;
  * Название и строка об игре — над окном (bigplan 73): новичок видел тёмный экран и слово «Вход», а название и о чём
  * игра узнавал на заставке, то есть уже после входа.
  */
-export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => {
+export const AuthForm = ({ resetToken = null, onLeaveReset, expired = false }: AuthFormProps) => {
   const [mode, setMode] = useState<Mode>(resetToken ? 'reset' : 'login');
-  const [email, setEmail] = useState('');
+  const [known] = useState(signedEmail);
+  const [email, setEmail] = useState(known);
   const [gameName, setGameName] = useState('');
   const [password, setPassword] = useState('');
   const [passwordRepeat, setPasswordRepeat] = useState('');
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(expired ? 'Вход завершён — войдите снова. Ваша партия на сервере.' : '');
   const [loading, setLoading] = useState(false);
   /** null — ещё спрашиваем; 'unknown' — сервер не ответил, и что он умеет, неизвестно. */
   const [recovery, setRecovery] = useState<RecoveryOptions | 'unknown' | null>(null);
@@ -208,7 +212,7 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
     <div className="modal-backdrop z-50 flex flex-col items-center overflow-y-auto p-4">
       <header className="mb-4 mt-auto max-w-sm text-center">
         <h1 className="text-xl font-semibold tracking-wide text-content-primary">PROTOCOL: YGGDRASIL</h1>
-        <p className="mt-1 text-sm text-accent">Космический industrial idle</p>
+        <p className="mt-1 text-sm text-accent">Космическая стратегия о заводе</p>
         <p className="mt-1 text-xs text-content-muted">
           Стройте базу, она работает и без вас. Играть можно в браузере и с телефона.
         </p>
@@ -239,7 +243,8 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
                 <span className="stat-label mb-1 block">Имя в игре</span>
                 <NameField value={gameName} onChange={setGameName} />
                 <span className="mt-1 block text-xs text-content-muted">
-                  {NAME_PRIVACY} Можно оставить пустым: будете «Игрок-…» с номером, а своё имя выберете потом в «Профиле».
+                  {NAME_PRIVACY} {renameRule((recovery !== 'unknown' && recovery?.renameDays) || 7)} Оставите пустым — будете
+                  «Игрок-…» с номером.
                 </span>
               </label>
             )}
@@ -275,9 +280,12 @@ export const AuthForm = ({ resetToken = null, onLeaveReset }: AuthFormProps) => 
 
             {mode === 'login' ? (
               <>
-                {/* Новичку нужна кнопка, а не бледная строка под «Забыли пароль?» (bigplan 73). */}
+                {/*
+                  Новичку нужна кнопка, а не бледная строка под «Забыли пароль?» (bigplan 73). Но тому, кто здесь уже
+                  играл, «новая игра» обещала бы ещё одну партию, а даёт пустой аккаунт (bigplan 77).
+                */}
                 <button type="button" onClick={() => switchMode('register')} className="btn btn-lg btn-block">
-                  Начать новую игру
+                  {expired || known ? 'Создать аккаунт' : 'Начать новую игру'}
                 </button>
                 <button type="button" onClick={() => switchMode('forgot')} className={linkButton}>
                   Забыли пароль?

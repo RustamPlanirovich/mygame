@@ -3,6 +3,7 @@ import { useOptimizedGameLoop } from './hooks/useOptimizedGameLoop';
 import { snapshotWorkingSave, useGameStore } from './features/gameStore';
 import { useUiStore } from './features/uiStore';
 import { consumeDailyHandoff } from './utils/dailyApi';
+import { consumeSandboxHandoff } from './utils/sandboxHandoff';
 import { TopBar } from './components/game/TopBar';
 import { FactoryGrid } from './components/game/FactoryGrid';
 import { SelectionActionBar } from './components/game/SelectionActionBar';
@@ -33,7 +34,7 @@ import { useGameHotkeys } from './hooks/useHotkeys';
 import { useMarketTransactions } from './hooks/useMarketTransactions';
 import { useDevice } from './hooks/useDevice';
 import { useGuideBelowNotices } from './hooks/useClearTop';
-import { closeSaveSession, useSaveSession } from './features/saveRevision';
+import { closeSaveSession, getSaveSession, useSaveSession } from './features/saveRevision';
 import { isTemporaryLoadError, loadProblemText } from './features/saveLoader';
 import { BootScreen } from './components/game/save/BootScreen';
 import { SaveGuard } from './components/game/save/SaveGuard';
@@ -250,6 +251,10 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
             useGameStore.getState().startDailyRun(handoff.day, handoff.seed);
           }
         }
+        // «Новая игра» → «Песочница»: только в той самой свежей игре, где ещё нет ни одной записи (bigplan 77).
+        const sandboxSlot = consumeSandboxHandoff();
+        const { slotId: openedSlot, saveId } = getSaveSession();
+        if (sandboxSlot !== null && sandboxSlot === openedSlot && saveId === null) useGameStore.getState().startSandboxRun();
         /*
          * Очередь админских выдач (bigplan.md, пункт 9) — строго ПОСЛЕ загрузки: начисление
          * прибавляется к состоянию в памяти, и сделай мы это раньше, загруженный сейв его бы
@@ -317,7 +322,7 @@ export function GameApp({ user, covered, background, onSignedOut }: GameAppProps
           busy={gameLoading}
         >
           <button type="button" className="btn" onClick={openSaves}>
-            {sessionSlotId !== null ? 'Сохранения' : 'Мои игры'}
+            Сохранения
           </button>
         </BootScreen>
         <Suspense fallback={null}>

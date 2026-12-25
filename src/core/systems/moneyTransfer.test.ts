@@ -49,6 +49,9 @@ describe('окно «Перевести» (bigplan 73)', () => {
   it('песочница в сейф не вносит, но забрать своё можно', () => {
     for (const from of ['cash', 'account', 'savings'] as const) expect(max(from, 'vault', { sandbox: true })).toBe(0);
     expect(max('vault', 'account', { sandbox: true })).toBe(200);
+    // Партия из файла другой игры — так же: внести нельзя ниоткуда, забрать своё можно (bigplan 77).
+    for (const from of ['cash', 'account', 'savings'] as const) expect(refusal(from, 'vault', 1, { fromFile: true })).toContain('из файла другой игры');
+    expect(max('vault', 'cash', { fromFile: true })).toBe(200);
     expect(max('cash', 'savings', { sandbox: true })).toBe(1000);
   });
 

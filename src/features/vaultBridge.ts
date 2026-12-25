@@ -236,6 +236,8 @@ export function holdForVault(op: VaultOp): string | null {
   if (op.kind !== 'deposit') return isKnownGameResource(op.resource) ? before : null;
   // Второй замок песочницы: объяснение игрок уже получил в depositToVault (аудит 12.2026, п. 68).
   if (isSandboxMap(useGameStore.getState().maps.currentMapId)) return null;
+  // Замок чужого файла — тот же случай: словами его объяснили там же, а решает сервер (bigplan 77).
+  if (getSaveSession().fileRun) return null;
   // И второй замок банка: пока вопрос шёл до этой строки, игрок мог взять кредит (bigplan 71).
   const { debt } = bankFacts();
   const borrowed =
@@ -271,7 +273,7 @@ const lines = (items: string[]) => items.map((item) => `• ${item}`).join('\n')
 export function vaultRollbackText(changes: readonly VaultChange[]): string {
   const parts = changes.flatMap(({ resource, toVault, fromVault, fromSave }) => [
     ...(fromVault ? [`${vaultName(resource)}: из сейфа уйдёт ${formatNumber(D(fromVault))}`] : []),
-    ...(fromSave ? [`${vaultName(resource)}: в сейфе уже нет ещё ${formatNumber(D(fromSave))} — спишется со склада этой копии`] : []),
+    ...(fromSave ? [`${vaultName(resource)}: ${formatNumber(D(fromSave))} занято вашей заявкой или уже продано — спишется со склада этой копии`] : []),
     ...(toVault ? [`${vaultName(resource)}: в сейф вернётся ${formatNumber(D(toVault))}`] : []),
   ]);
   return (

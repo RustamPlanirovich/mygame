@@ -30,6 +30,22 @@ export const removeAuthToken = (): void => {
   localStorage.removeItem('authToken');
 };
 
+const SIGNED_EMAIL_KEY = 'signedInEmail';
+
+/**
+ * E-mail последнего входа в этом браузере (bigplan 77). Нужен, когда вход кончился сам: форма подставит его, и вернуться
+ * стоит одного пароля. Держится до «Выйти из аккаунта».
+ */
+export const rememberSignedEmail = (email: string): void => {
+  try {
+    localStorage.setItem(SIGNED_EMAIL_KEY, email);
+  } catch {
+    /* хранилище недоступно — e-mail введут руками */
+  }
+};
+
+export const signedEmail = (): string => localStorage.getItem(SIGNED_EMAIL_KEY) ?? '';
+
 /**
  * Очистить все пользовательские данные из localStorage
  * Вызывается при logout и при входе нового пользователя
@@ -47,6 +63,8 @@ export const clearAllUserData = (): void => {
   localStorage.removeItem('currentSaveId');
   localStorage.removeItem('currentSlotId');
   localStorage.removeItem('user');
+  // Вышли сами — следующий, кто сядет за этот браузер, не должен видеть чужой e-mail.
+  localStorage.removeItem(SIGNED_EMAIL_KEY);
   
   console.log('[Auth] All user data cleared from localStorage');
 };
