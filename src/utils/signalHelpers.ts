@@ -408,7 +408,7 @@ function resourcesText(resources: SignalReward['resources'], credits: number): s
   const worth = lines.reduce((sum, line) => sum + line.worth, credits);
   // Точная сумма здесь ни к чему: сколько ляжет на склад, а сколько сменится на кредиты, решится при нажатии.
   const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, worth))) - 1);
-  return named.join(', ') + (rest > 0 ? ` и ещё ${rest}` : '') + (worth >= 1 ? ` · всего ≈\u00a0${wholeNumber(Math.round(worth / step) * step)} ₡` : '');
+  return named.join(', ') + (rest > 0 ? ` и ещё ${rest}` : '') + (worth >= 1 ? ` · всего ≈\u00a0${wholeNumber(Math.round(worth / step) * step)}\u00a0₡` : '');
 }
 
 /**

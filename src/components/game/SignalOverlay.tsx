@@ -12,6 +12,7 @@ import { useUiStore } from '../../features/uiStore';
 import { useDevice } from '../../hooks/useDevice';
 import { useSignalSpot } from '../../hooks/useSignalSpot';
 import { useSignalText } from '../../hooks/useSignalText';
+import { GameIcon } from '../ui/icons/GameIcon';
 
 /** Половина кружка с полем под его волну: его место на карте задаёт центр. */
 const REACH_PX = { big: 52, small: 30 };
@@ -73,9 +74,7 @@ export const SignalOverlay = () => {
         }`}
         style={{ backgroundColor: color, borderColor: 'rgba(255,255,255,0.5)' }}
       >
-        <span className={isDesktop ? 'mb-1 text-4xl' : 'text-base leading-tight'} aria-hidden="true">
-          {getSignalIcon(signal.type)}
-        </span>
+        <GameIcon icon={getSignalIcon(signal.type)} mono size={isDesktop ? 36 : 18} className="text-surface-base" />
         <span className="rounded-full bg-black/40 px-1.5 text-xs font-bold tabular-nums text-white">{seconds}с</span>
       </button>
 
